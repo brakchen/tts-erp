@@ -289,3 +289,14 @@ it('shows lagging sync details inline instead of tooltip only', async () => {
   expect(freshness).not.toHaveTextContent('TEST 正常详情');
   expect(freshness.querySelector('[data-severity="crit"] .erp-freshness-dot')).not.toBeNull();
 });
+
+it('hides calculation notes on the SPU ROI page', async () => {
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.queryByText('计算依据与数据说明')).toBeNull();
+});
+it('keeps calculation notes on the focused SPU page', async () => {
+  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.getByText('计算依据与数据说明')).toBeVisible();
+});
