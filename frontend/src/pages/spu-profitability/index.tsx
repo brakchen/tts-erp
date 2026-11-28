@@ -106,7 +106,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       reportingRegion={shop?.region} projectionControl={projectionControl}
       salesPrices={!focused && <PriceSummary data={data} supported={priceCapability} loading={overview.loading} error={overview.error} kind="sales" />}
       costPrices={!focused && <PriceSummary data={data} supported={priceCapability} loading={overview.loading} error={overview.error} kind="purchase" />}
-      feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
+      feeFacts={focused ? <FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} /> : undefined}
     />
     {freshnessSection}
     {shops.error && <div role="alert"><p>店铺读取失败：{shops.error}</p><Button variant="secondary" isDisabled={shops.loading || shops.blocked} onPress={() => setShopRevision((value) => value + 1)}>重试店铺列表</Button></div>}{shops.loading && <p role="status">加载店铺中…</p>}

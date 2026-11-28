@@ -300,3 +300,33 @@ it('keeps calculation notes on the focused SPU page', async () => {
   await screen.findByText('TEST_RESULT');
   expect(screen.getByText('计算依据与数据说明')).toBeVisible();
 });
+
+it('hides fee basis on the SPU ROI page', async () => {
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?')) {
+      const result = payload(); result.meta = { fee: { source: 'shop_estimate', rate: '0.06', per_shop: [{ shop_name: 'TEST 店铺', source: 'shop_estimate', estimate: { kept_order_count: 10, kept_share: '0.82', calculated_on: '2026-11-09' } }] } }; return Promise.resolve(response(result));
+    }
+    return original(input, init);
+  });
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(document.getElementById('fee-card')).toBeNull();
+  expect(screen.queryByLabelText('本次费率依据')).toBeNull();
+  expect(screen.queryByText('费率依据')).toBeNull();
+});
+
+it('keeps fee basis on the focused SPU page', async () => {
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?')) {
+      const result = payload(); result.meta = { fee: { source: 'shop_estimate', rate: '0.06', per_shop: [{ shop_name: 'TEST 店铺', source: 'shop_estimate', estimate: { kept_order_count: 10, kept_share: '0.82', calculated_on: '2026-11-09' } }] } }; return Promise.resolve(response(result));
+    }
+    return original(input, init);
+  });
+  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(document.getElementById('fee-card')).not.toBeNull();
+  expect(screen.getByLabelText('本次费率依据')).toBeVisible();
+  expect(screen.getByRole('button', { name: '费率依据' })).toBeInTheDocument();
+});
