@@ -41,6 +41,7 @@ from tts_erp_v2.db.models import (
 from tts_erp_v2.jobs.runner import record_sync_issue
 from tts_erp_v2.jobs.tiktok import spu_link
 from tts_erp_v2.jobs.tiktok.order_prices import persist_price_observation
+from tts_erp_v2.jobs.tiktok.shipment_stubs import maybe_upsert_shipment_stub
 from tts_erp_v2.jobs.tiktok.orders import (
     ParseError,
     ProxyCall,
@@ -338,6 +339,14 @@ def run(
                     parent_currency=fields.get("currency"),
                     spu_pk=line_fields.get("spu_pk"),
                 )
+            # Only write a shipment stub when the detail payload actually
+            # carries tracking fields; many detail responses omit them.
+            maybe_upsert_shipment_stub(
+                session,
+                order_pk=so_row.id,
+                raw=raw,
+                raw_record_id=raw_row.id,
+            )
             # Success: resolve any open issues for this order so the next
             # tick doesn't re-fetch the same id.
             _resolve_matching_issues(session, order_id=order_id)

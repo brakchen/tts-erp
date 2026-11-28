@@ -57,6 +57,7 @@ from tts_erp_v2.db.models import (
 )
 from tts_erp_v2.jobs.tiktok import spu_link
 from tts_erp_v2.jobs.tiktok.order_prices import persist_price_observation
+from tts_erp_v2.jobs.tiktok.shipment_stubs import maybe_upsert_shipment_stub
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
 # Upstream path (TikTok 202309 spec). Frozen string so it appears
@@ -559,6 +560,13 @@ def run(
                     parent_currency=fields.get("currency"),
                     spu_pk=line_fields.get("spu_pk"),
                 )
+
+            maybe_upsert_shipment_stub(
+                session,
+                order_pk=sales_order.id,
+                raw=raw,
+                raw_record_id=raw_row.id,
+            )
 
             rows_inserted += 1
             update_ms = fields.get("order_modify_time") and _safe_int(

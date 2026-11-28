@@ -26,6 +26,7 @@ from tts_erp_v2.db.models import (
     RawRecord,
     SalesOrder,
     SalesOrderLine,
+    Shipment,
     SyncIssue,
 )
 from tts_erp_v2.jobs.tiktok import order_detail
@@ -509,3 +510,93 @@ def test_detail_links_spu_when_catalog_known(db_session) -> None:
         select(SalesOrderLine).where(SalesOrderLine.external_line_id == "L1")
     ).scalar_one()
     assert line.spu_pk == prod.id
+
+
+# ─── Shipment stubs from order detail (only when fields are present)
+
+
+def test_detail_writes_shipment_stub_when_tracking_fields_present(
+    db_session,
+) -> None:
+    account = _make_account(db_session)
+    payload = _order_payload(
+        "O_TN",
+        lines=[
+            {
+                "line_id": "L1",
+                "product_id": "P1",
+                "sku_id": "S1",
+                "quantity": 1,
+                "sale_price": {"amount": "9.99", "currency": "USD"},
+            }
+        ],
+    )
+    payload.update(
+        {
+            "tracking_number": "TN_DETAIL",
+            "shipping_provider_id": "SP_D",
+            "shipping_provider_name": "DHL Name",
+            "shipping_provider": "MUST_NOT_USE_THIS",
+            "packages": [{"id": "PKG_DETAIL"}],
+        }
+    )
+    proxy = FakeProxy(pages={"O_TN": {"code": 0, "message": "ok", "data": {"order": payload}}})
+    invoke_seeded_job(
+        run_with_sync_job,
+        db_session,
+        job_name="tiktok.order_detail",
+        credential_id=account.credential_id,
+        inner=order_detail.run,
+        inner_kwargs={
+            "proxy_call": proxy,
+            "shop_id": account.shop_id,
+            "order_ids": ["O_TN"],
+        },
+    )
+    so = db_session.execute(
+        select(SalesOrder).where(SalesOrder.order_id == "O_TN")
+    ).scalar_one()
+    shipment = db_session.execute(
+        select(Shipment).where(Shipment.order_pk == so.id)
+    ).scalar_one()
+    assert shipment.external_package_id == "PKG_DETAIL"
+    assert shipment.tracking_number == "TN_DETAIL"
+    assert shipment.provider_id == "SP_D"
+    assert shipment.provider_name == "DHL Name"
+
+
+def test_detail_does_not_write_shipment_stub_when_tracking_fields_absent(
+    db_session,
+) -> None:
+    """Existing detail fixtures have no tracking fields; must not invent a stub."""
+    account = _make_account(db_session)
+    proxy = FakeProxy(
+        pages={
+            "O1": {
+                "code": 0,
+                "message": "ok",
+                "data": {"order": _order_payload("O1")},
+            }
+        }
+    )
+    invoke_seeded_job(
+        run_with_sync_job,
+        db_session,
+        job_name="tiktok.order_detail",
+        credential_id=account.credential_id,
+        inner=order_detail.run,
+        inner_kwargs={
+            "proxy_call": proxy,
+            "shop_id": account.shop_id,
+            "order_ids": ["O1"],
+        },
+    )
+    so = db_session.execute(
+        select(SalesOrder).where(SalesOrder.order_id == "O1")
+    ).scalar_one()
+    shipments = (
+        db_session.execute(select(Shipment).where(Shipment.order_pk == so.id))
+        .scalars()
+        .all()
+    )
+    assert shipments == []
