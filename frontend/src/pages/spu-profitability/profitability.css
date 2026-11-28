@@ -70,19 +70,22 @@
 .erp-overview-comparison > div { min-width: 0; }
 .erp-overview-comparison h4 { margin: 0 0 8px; color: var(--ink-soft); font-size: 13px; font-weight: 600; }
 .erp-overview .erp-overview-comparison .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-.erp-overview-roi { width: 100%; table-layout: fixed; font-size: 13px; }
-.erp-overview-roi th, .erp-overview-roi td { padding: 7px 12px; text-align: center; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.erp-overview-roi th { font-weight: 500; }
-.erp-overview-roi thead th { color: var(--muted); background: var(--table-heading); }
+.erp-overview-roi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
+.erp-overview-roi-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
+.erp-overview-roi-pair > div { min-width: 0; }
+.erp-overview .erp-overview-roi .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
+.erp-overview-roi-projected { margin-top: 4px; }
+.erp-overview-roi-projected dt { color: var(--muted); font-size: 12px; font-weight: 500; }
+.erp-overview-roi-projected dd { margin-top: 2px; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .erp-overview-profit > div { min-width: 0; }
 @media (max-width: 900px) {
-  .erp-overview-grid, .erp-overview-comparison { grid-template-columns: minmax(0, 1fr); }
+  .erp-overview-grid, .erp-overview-comparison, .erp-overview-roi { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
   .erp-overview .erp-profit-exposure .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .erp-overview .erp-projection-basis .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
   .erp-overview-primary .erp-profit-metrics dd { font-size: 24px; }
-  .erp-overview-roi th, .erp-overview-roi td { padding-inline: 4px; }
+  .erp-overview-roi-pair { grid-template-columns: minmax(0, 1fr); }
 }
 .erp-profit-grid { min-width: 0; max-width: 100%; border: 1px solid var(--rule); border-radius: 12px; font-family: var(--sans); font-size: 13px; }
 .erp-profit-grid.tabulator, .erp-profit-grid .tabulator-tableholder { background: var(--surface); }

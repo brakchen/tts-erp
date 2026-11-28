@@ -32,6 +32,39 @@ function projectedProfitClass(value: unknown): string | undefined {
 function revenueClass(value: unknown): string | undefined {
   return numericPolarity(value) === 'negative' ? 'text-danger' : undefined;
 }
+/** Compare two server decimal strings without Number(). Missing or invalid values are not comparable. */
+export function compareDecimals(left: unknown, right: unknown): number | undefined {
+  const leftRaw = displayInput(left);
+  const rightRaw = displayInput(right);
+  if (leftRaw === undefined || rightRaw === undefined) return undefined;
+  const normalize = (raw: string) => {
+    const negative = raw.startsWith('-');
+    const unsigned = negative ? raw.slice(1) : raw;
+    const [integerRaw, fraction = ''] = unsigned.split('.');
+    const integer = integerRaw.replace(/^0+/, '') || '0';
+    const zero = integer === '0' && /^0*$/.test(fraction);
+    return { negative: negative && !zero, integer, fraction };
+  };
+  const a = normalize(leftRaw);
+  const b = normalize(rightRaw);
+  if (a.negative !== b.negative) return a.negative ? -1 : 1;
+  const sign = a.negative ? -1 : 1;
+  if (a.integer.length !== b.integer.length) return sign * (a.integer.length > b.integer.length ? 1 : -1);
+  if (a.integer !== b.integer) return sign * (a.integer > b.integer ? 1 : -1);
+  const width = Math.max(a.fraction.length, b.fraction.length);
+  const leftFraction = a.fraction.padEnd(width, '0');
+  const rightFraction = b.fraction.padEnd(width, '0');
+  if (leftFraction === rightFraction) return 0;
+  return sign * (leftFraction > rightFraction ? 1 : -1);
+}
+function roiActualClass(actual: unknown, breakeven: unknown): string | undefined {
+  const compared = compareDecimals(actual, breakeven);
+  if (compared === undefined) return undefined;
+  return compared >= 0 ? 'text-accent' : 'text-danger';
+}
+function roiEstimatePrefix(field: string, values: RecordValue): string {
+  return field === 'ad_system_breakeven_roi' && values.ad_system_breakeven_roi_status === 'estimated_known_costs' && displayInput(values[field]) !== undefined ? '≈' : '';
+}
 export const currentMetrics: [string, string, string, boolean?][] = [
   ['总单量', 'total_orders', 'sum-total-orders'], ['广告消耗', 'spend', 'sum-spend'], ['有效单量', 'effective_order_count', 'sum-orders'], ['有效销售', 'effective_sales', 'sum-sales'],
   ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true], ['严格全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['严格全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
@@ -71,10 +104,12 @@ const kpiMetrics: [string, string, string, boolean?][] = [
   ['有效GMV', 'effective_sales', 'effective-sales'], ['退款率', 'refund_rate', 'refund-rate', true],
 ];
 
-const comparisonRows: [string, string, string, string, string][] = currentRoiMetrics.map(([label, field, id], index) => {
-  const [, projectedField, projectedId] = projectedRoiMetrics[index];
-  return [label, field, id, projectedField, projectedId];
-});
+const roiPairs = [0, 2].map((offset) => ({
+  actual: currentRoiMetrics[offset],
+  breakeven: currentRoiMetrics[offset + 1],
+  projectedActual: projectedRoiMetrics[offset],
+  projectedBreakeven: projectedRoiMetrics[offset + 1],
+}));
 function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
   const totals = data.totals;
   const missingRevenue = showMissingNote && (totals.net_revenue == null || totals.net_revenue === '');
@@ -96,17 +131,27 @@ function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissing
   </div>;
 }
 
+function RoiSide({ current, projected, values, currentClass, projectedClass }: { current: (typeof currentMetrics)[number]; projected: (typeof currentMetrics)[number]; values: RecordValue; currentClass?: string; projectedClass?: string }) {
+  const [currentLabel, currentField, currentId] = current;
+  const [projectedLabel, projectedField, projectedId] = projected;
+  return <div id={currentField}>
+    <div className="erp-overview-primary"><dl className="erp-profit-metrics">
+      <div><dt>{currentLabel}</dt><dd id={currentId} className={currentClass}>{roiEstimatePrefix(currentField, values)}{displayValue(values[currentField])}</dd></div>
+    </dl></div>
+    <dl className="erp-overview-roi-projected">
+      <div><dt>{projectedLabel}</dt><dd id={projectedId} className={projectedClass}>{displayValue(values[projectedField])}</dd></div>
+    </dl>
+  </div>;
+}
+
 function ProfitComparison({ data }: { data: Overview }) {
   const totals = data.totals;
-  return <Table variant="secondary"><Table.ScrollContainer>
-    <Table.Content className="erp-overview-roi" aria-label="当前与预计最终对比">
-      <Table.Header><Table.Column isRowHeader>指标</Table.Column><Table.Column>当前</Table.Column><Table.Column>预计最终</Table.Column></Table.Header>
-      <Table.Body>{comparisonRows.map(([label, field, id, projectedField, projectedId]) => {
-        const estimate = field === 'ad_system_breakeven_roi' && totals.ad_system_breakeven_roi_status === 'estimated_known_costs' && totals[field] != null;
-        return <Table.Row key={field} id={field}><Table.Cell>{label}</Table.Cell><Table.Cell><span id={id}>{estimate ? '≈' : ''}{displayValue(totals[field])}</span></Table.Cell><Table.Cell><span id={projectedId}>{displayValue(totals[projectedField])}</span></Table.Cell></Table.Row>;
-      })}</Table.Body>
-    </Table.Content>
-  </Table.ScrollContainer></Table>;
+  return <div className="erp-overview-roi" role="group" aria-label="ROI对照">
+    {roiPairs.map(({ actual, breakeven, projectedActual, projectedBreakeven }) => <section key={actual[1]} className="erp-overview-roi-pair" aria-label={`${actual[0]}与${breakeven[0]}对照`}>
+      <RoiSide current={actual} projected={projectedActual} values={totals} currentClass={roiActualClass(totals[actual[1]], totals[breakeven[1]])} projectedClass={roiActualClass(totals[projectedActual[1]], totals[projectedBreakeven[1]])} />
+      <RoiSide current={breakeven} projected={projectedBreakeven} values={totals} />
+    </section>)}
+  </div>;
 }
 
 function ProfitHelp({ data }: { data: Overview }) {

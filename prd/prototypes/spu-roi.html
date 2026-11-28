@@ -108,16 +108,43 @@
             <dl class="erp-profit-metrics"><div><dt>预计净收入</dt><dd id="sum-projected-net-revenue">70,150.00</dd></div></dl>
           </div>
         </div>
-        <div class="erp-table-wrap erp-overview-roi">
-          <table class="erp-table" aria-label="当前与预计 ROI">
-            <thead><tr><th>ROI</th><th>当前</th><th>预计最终</th></tr></thead>
-            <tbody>
-              <tr><td>实际ROI</td><td><span id="sum-roi">0.69</span></td><td><span id="sum-projected-roi">0.61</span></td></tr>
-              <tr><td>实际保本ROI</td><td><span id="sum-roi-breakeven">0.52</span></td><td><span id="sum-projected-breakeven-roi">0.50</span></td></tr>
-              <tr><td>广告系统实际ROI</td><td><span id="sum-roi-ad-actual">1.84</span></td><td><span id="sum-projected-ad-roi">1.76</span></td></tr>
-              <tr><td>广告系统保本ROI</td><td><span id="sum-roi-ad">≈1.20</span></td><td><span id="sum-projected-ad-breakeven-roi">1.15</span></td></tr>
-            </tbody>
-          </table>
+        <div class="erp-overview-roi" role="group" aria-label="ROI对照">
+          <section class="erp-overview-roi-pair" aria-label="实际ROI与实际保本ROI对照">
+            <div id="roi_real">
+              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
+                <div><dt>实际ROI</dt><dd id="sum-roi" class="text-accent">0.69</dd></div>
+              </dl></div>
+              <dl class="erp-overview-roi-projected">
+                <div><dt>预计ROI</dt><dd id="sum-projected-roi" class="text-accent">0.61</dd></div>
+              </dl>
+            </div>
+            <div id="roi_breakeven">
+              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
+                <div><dt>实际保本ROI</dt><dd id="sum-roi-breakeven">0.52</dd></div>
+              </dl></div>
+              <dl class="erp-overview-roi-projected">
+                <div><dt>预计保本ROI</dt><dd id="sum-projected-breakeven-roi">0.50</dd></div>
+              </dl>
+            </div>
+          </section>
+          <section class="erp-overview-roi-pair" aria-label="广告系统实际ROI与广告系统保本ROI对照">
+            <div id="ad_system_actual_roi">
+              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
+                <div><dt>广告系统实际ROI</dt><dd id="sum-roi-ad-actual" class="text-accent">1.84</dd></div>
+              </dl></div>
+              <dl class="erp-overview-roi-projected">
+                <div><dt>预计广告系统ROI</dt><dd id="sum-projected-ad-roi" class="text-accent">1.76</dd></div>
+              </dl>
+            </div>
+            <div id="ad_system_breakeven_roi">
+              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
+                <div><dt>广告系统保本ROI</dt><dd id="sum-roi-ad">≈1.20</dd></div>
+              </dl></div>
+              <dl class="erp-overview-roi-projected">
+                <div><dt>预计广告系统保本ROI</dt><dd id="sum-projected-ad-breakeven-roi">1.15</dd></div>
+              </dl>
+            </div>
+          </section>
         </div>
         <dl class="erp-profit-metrics scope-exposure">
           <div><dt>未结算</dt><dd id="sum-unresolved-orders">36</dd></div>

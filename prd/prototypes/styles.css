@@ -593,7 +593,25 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
 .erp-overview-comparison .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
 .erp-overview-comparison h4 { margin: 0 0 8px; font-size: 14px; }
 .erp-overview-prices { margin-top: 16px; min-width: 0; max-width: 100%; }
-.erp-overview-roi { margin: 16px 0; width: 100%; min-width: 0; max-width: 100%; }
+.erp-overview-roi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 16px 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.erp-overview-roi-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  min-width: 0;
+}
+.erp-overview-roi-pair > div { min-width: 0; }
+.erp-overview-roi .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
+.erp-overview-roi-projected { margin-top: 4px; }
+.erp-overview-roi-projected dt { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.erp-overview-roi-projected dd { margin: 2px 0 0; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .erp-overview .erp-table-wrap { width: 100%; max-width: 100%; min-width: 0; }
 .erp-overview table.erp-table {
   width: 100%;
@@ -675,7 +693,7 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
 }
 .split-2 { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 @media (max-width: 1100px) {
-  .erp-overview-grid, .erp-overview-comparison, .split-2 { grid-template-columns: minmax(0, 1fr); }
+  .erp-overview-grid, .erp-overview-comparison, .erp-overview-roi, .split-2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
   .login-illustration, .login-brand-bottom, .login-access-caption { display: none; }

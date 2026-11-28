@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { displayPercent, displayValue, priceValue, Summary } from './Summary';
+import { compareDecimals, displayPercent, displayValue, priceValue, Summary } from './Summary';
 
 afterEach(cleanup);
 
@@ -52,9 +52,22 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(within(profit).getByText('未提供汇总；净利润为服务端结果')).toBeInTheDocument();
   expect(within(profit).getByText('412.51')).toBeInTheDocument();
   expect(within(profit).getByText('-33.79')).toBeInTheDocument();
-  expect(within(profit).getByRole('grid', { name: '当前与预计最终对比' })).toHaveTextContent('1.71');
-  expect(within(profit).getByRole('grid', { name: '当前与预计最终对比' })).toHaveTextContent('1.46');
-  expect(within(profit).getByRole('grid', { name: '当前与预计最终对比' })).toHaveTextContent('≈2.86');
+  const roi = within(profit).getByRole('group', { name: 'ROI对照' });
+  expect(within(roi).getByLabelText('实际ROI与实际保本ROI对照')).toBeInTheDocument();
+  expect(within(roi).getByLabelText('广告系统实际ROI与广告系统保本ROI对照')).toBeInTheDocument();
+  expect(profit.querySelector('#sum-roi')).toHaveTextContent('1.71');
+  expect(profit.querySelector('#sum-roi')).toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-breakeven')).toHaveTextContent('1.62');
+  expect(profit.querySelector('#sum-roi-breakeven')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-breakeven')).not.toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-roi')).toHaveTextContent('1.46');
+  expect(profit.querySelector('#sum-projected-roi')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-breakeven-roi')).toHaveTextContent('1.67');
+  expect(profit.querySelector('#sum-roi-ad')).toHaveTextContent('≈2.86');
+  expect(profit.querySelector('#sum-roi-ad-actual')).toHaveTextContent('—');
+  expect(profit.querySelector('#sum-roi-ad-actual')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-ad-actual')).not.toHaveClass('text-danger');
+  expect(within(profit).queryByRole('grid', { name: '当前与预计最终对比' })).toBeNull();
   expect(within(sales).queryByText('预计净收入')).toBeNull();
   expect(within(costs).queryByText('预计净收入')).toBeNull();
   expect(within(costs).queryByText('预计新增全损')).toBeNull();
@@ -101,7 +114,7 @@ it('shows the server default-cost warning when purchase cost includes estimates'
 it('pulls net revenue and net profit into a prominent headline and colors profit versus loss', () => {
   render(<Summary data={{ items: [], total: 0, totals: { net_revenue: '661.9793', net_profit: '14.6395', profit_status: 'profit', projected_net_revenue: '412.5134', projected_net_profit: '33.7859', roi_real: '1.71', roi_breakeven: '1.62' }, meta: {} }} />);
   const profit = screen.getByLabelText('利润');
-  const grid = within(profit).getByRole('grid', { name: '当前与预计最终对比' });
+  const roi = within(profit).getByRole('group', { name: 'ROI对照' });
   expect(profit.querySelector('#sum-net-profit')).toHaveTextContent('14.64');
   expect(profit.querySelector('#sum-net-profit')).toHaveClass('text-accent');
   expect(profit.querySelector('#sum-net-revenue')).toHaveTextContent('661.98');
@@ -112,11 +125,13 @@ it('pulls net revenue and net profit into a prominent headline and colors profit
   expect(profit.querySelector('#sum-projected-net-revenue')).toHaveTextContent('412.51');
   expect(profit.querySelector('#sum-projected-net-revenue')).not.toHaveClass('text-accent');
   expect(profit.querySelector('#sum-projected-net-revenue')).not.toHaveClass('text-danger');
-  expect(grid).not.toContainElement(profit.querySelector('#sum-net-profit'));
-  expect(grid).not.toContainElement(profit.querySelector('#sum-net-revenue'));
-  expect(grid).not.toContainElement(profit.querySelector('#sum-projected-net-profit'));
-  expect(grid).not.toContainElement(profit.querySelector('#sum-projected-net-revenue'));
-  expect(grid).toHaveTextContent('1.71');
+  expect(roi).not.toContainElement(profit.querySelector('#sum-net-profit'));
+  expect(roi).not.toContainElement(profit.querySelector('#sum-net-revenue'));
+  expect(roi).not.toContainElement(profit.querySelector('#sum-projected-net-profit'));
+  expect(roi).not.toContainElement(profit.querySelector('#sum-projected-net-revenue'));
+  expect(profit.querySelector('#sum-roi')).toHaveTextContent('1.71');
+  expect(profit.querySelector('#sum-roi')).toHaveClass('text-accent');
+  expect(within(profit).queryByRole('grid', { name: '当前与预计最终对比' })).toBeNull();
   expect(within(profit).getByText('盈利')).toHaveClass('text-accent');
   expect(profit.querySelector('.erp-overview-comparison')).not.toBeNull();
   expect(profit.querySelector('.erp-overview-primary #sum-net-profit')).not.toBeNull();
@@ -139,4 +154,45 @@ it('colors losses in danger and does not treat missing or zero projected profit 
   expect(within(profit).getByText('持平')).toHaveClass('erp-table-meta');
   expect(within(profit).getByText('持平')).not.toHaveClass('text-accent');
   expect(within(profit).getByText('持平')).not.toHaveClass('text-danger');
+});
+
+it('compares ROI decimal strings without converting them to Number', () => {
+  expect(compareDecimals('1.71', '1.62')).toBe(1);
+  expect(compareDecimals('1.10', '1.1')).toBe(0);
+  expect(compareDecimals('1.699', '1.70')).toBe(-1);
+  expect(compareDecimals('-0.00', '0.000')).toBe(0);
+  expect(compareDecimals('90071992547409913.10', '90071992547409913.09')).toBe(1);
+  expect(compareDecimals('90071992547409913.09', '90071992547409913.1')).toBe(-1);
+  expect(compareDecimals(null, '1.62')).toBeUndefined();
+  expect(compareDecimals('1.71', '')).toBeUndefined();
+  expect(compareDecimals('NaN', '1')).toBeUndefined();
+});
+
+it('colors actual ROI against breakeven and leaves missing pairs neutral', () => {
+  const view = render(<Summary data={{ items: [], total: 0, totals: { roi_real: '1.50', roi_breakeven: '1.5000', projected_roi_real: '0.90', projected_roi_breakeven: '1.00', ad_system_actual_roi: '1.10', ad_system_breakeven_roi: '1.20', projected_ad_system_actual_roi: '2.00', projected_ad_system_breakeven_roi: '1.50' }, meta: {} }} />);
+  const profit = screen.getByLabelText('利润');
+  expect(profit.querySelector('#sum-roi')).toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-projected-roi')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-roi-ad-actual')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-ad-roi')).toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-breakeven')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-breakeven')).not.toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-roi-ad')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-roi-ad')).not.toHaveClass('text-danger');
+  expect(within(profit).getByText('实际ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('实际保本ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('广告系统实际ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('广告系统保本ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('预计ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('预计保本ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('预计广告系统ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('预计广告系统保本ROI')).toBeInTheDocument();
+  view.rerender(<Summary data={{ items: [], total: 0, totals: { roi_real: '1.71', roi_breakeven: null, projected_roi_real: '', projected_roi_breakeven: '1.67', ad_system_actual_roi: '1.84', ad_system_breakeven_roi: '', ad_system_breakeven_roi_status: 'estimated_known_costs' }, meta: {} }} />);
+  expect(document.getElementById('sum-roi')).not.toHaveClass('text-accent');
+  expect(document.getElementById('sum-roi')).not.toHaveClass('text-danger');
+  expect(document.getElementById('sum-projected-roi')).toHaveTextContent('—');
+  expect(document.getElementById('sum-projected-roi')).not.toHaveClass('text-danger');
+  expect(document.getElementById('sum-roi-ad-actual')).not.toHaveClass('text-accent');
+  expect(document.getElementById('sum-roi-ad-actual')).not.toHaveClass('text-danger');
+  expect(document.getElementById('sum-roi-ad')).toHaveTextContent(/^—$/);
 });
