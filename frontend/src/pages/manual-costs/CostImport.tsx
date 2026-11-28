@@ -37,7 +37,7 @@ interface Props {
 
 export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailure, onImported }: Props) {
   const [busy, setBusy] = useState(false); const [uncertain, setUncertain] = useState(false);
-  const [fileName, setFileName] = useState(''); const picker = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | undefined>(undefined);
   const activeToast = useRef<string | undefined>(undefined);
   const mounted = useRef(true); const flight = useRef(false);
@@ -47,7 +47,6 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
   }; }, []);
   async function upload(file: File) {
     if (blocked || uncertain || flight.current) return;
-    setFileName(file.name);
     if (activeToast.current) toast.close(activeToast.current);
     if (!file.name.toLowerCase().endsWith('.xlsx') || file.size > 8 * 1024 * 1024) {
       activeToast.current = toast.danger('处理失败', { description: '请选择不超过 8 MB 的 .xlsx 文件', timeout: 6000 }); return;
@@ -78,10 +77,7 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
       if (mounted.current) { setBusy(false); onBusy(false); }
     }
   }
-  return <section className="erp-panel space-y-4" aria-label="文件导入采购价" aria-busy={busy}>
-    <div><h2 className="erp-section-heading">导入采购价</h2>
-      <p className="erp-table-meta">选择订单包裹 .xlsx 文件，自动匹配店铺并更新采购价。</p></div>
-    <div className="flex min-w-0 max-w-full items-center gap-3">
+  return <>
     <input ref={picker} type="file" hidden accept=".xlsx" aria-label="采购价 Excel 文件" disabled={blocked || busy || uncertain}
       onChange={(event) => {
         const selected = event.target.files?.[0];
@@ -89,8 +85,6 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
         event.target.value = '';
         if (selected) void upload(selected);
       }} />
-    <Button type="button" variant="secondary" className="shrink-0" isDisabled={blocked || busy || uncertain} onPress={() => picker.current?.click()}>选择文件</Button>
-    <span className="min-w-0 flex-1 truncate text-sm text-muted" title={fileName || undefined}>{fileName || '未选择文件'}</span>
-    </div>
-  </section>;
+    <Button type="button" variant="secondary" className="shrink-0" isDisabled={blocked || busy || uncertain} isPending={busy} onPress={() => picker.current?.click()}>导入采购价</Button>
+  </>;
 }

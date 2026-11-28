@@ -130,14 +130,9 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     }
   }
   return <div className="erp-page">
-    <PageIntro eyebrow="PROCUREMENT WORKSPACE" title="维护商品采购价" description="支持单条修改和文件导入。" />
+    <PageIntro eyebrow="PROCUREMENT WORKSPACE" title="维护商品采购价" />
     <section className="erp-panel erp-filter-workspace" aria-label="采购范围与筛选">
-      <div className="erp-tabs" role="group" aria-label="工作台视图">
-        {([['all', '全部 SPU'], ['missing', '缺采购价候选'], ['recent', '最近提交']] as const).map(([key, label]) =>
-          <Button key={key} className="whitespace-nowrap" variant={view === key ? 'primary' : 'ghost'} aria-pressed={view === key}
-            isDisabled={pending || cooldown} onPress={() => changeScope(() => setView(key))}>{label}</Button>)}
-      </div>
-      <form aria-label="工作台筛选" className="space-y-3 border-t border-separator pt-3"
+      <form aria-label="工作台筛选" className="space-y-3"
         onSubmit={(event) => { event.preventDefault(); changeScope(() => setQuery(searchInput.trim())); }}>
         <div className="grid min-w-0 gap-3 lg:grid-cols-[20rem_minmax(0,1fr)]" aria-label="店铺与搜索">
           <Select className="w-full min-w-0" value={shopId || 'all'} isDisabled={pending || cooldown} onChange={(key) => {
@@ -180,12 +175,21 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       {!canWrite && <p>当前仅浏览</p>}
       {cooldown && <p role="status">请求频繁，请稍后再操作。</p>}
     </section>
-    <CostImport rootPath={bootstrap.rootPath} blocked={commandBlocked || Boolean(editor)}
-      onBusy={(busy) => { singleFlight.current = busy; setImportBusy(busy); }} onFence={setWriteFenced}
-      onFailure={(error) => { gate(error); if (error instanceof ApiError && error.status === 403) setDenied(true); }}
-      onImported={() => setRefresh((value) => value + 1)} />
+    <div className="erp-toolbar justify-between">
+      <h2 className="erp-section-heading">{view === 'missing' ? '待补全采购价的商品' : view === 'recent' ? '最近提交记录' : '商品采购价明细'}</h2>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+        <div className="erp-tabs" role="group" aria-label="工作台视图">
+          {([['all', '全部 SPU'], ['missing', '缺采购价候选'], ['recent', '最近提交']] as const).map(([key, label]) =>
+            <Button key={key} className="whitespace-nowrap" variant={view === key ? 'primary' : 'ghost'} aria-pressed={view === key}
+              isDisabled={pending || cooldown} onPress={() => changeScope(() => setView(key))}>{label}</Button>)}
+        </div>
+        <CostImport rootPath={bootstrap.rootPath} blocked={commandBlocked || Boolean(editor)}
+          onBusy={(busy) => { singleFlight.current = busy; setImportBusy(busy); }} onFence={setWriteFenced}
+          onFailure={(error) => { gate(error); if (error instanceof ApiError && error.status === 403) setDenied(true); }}
+          onImported={() => setRefresh((value) => value + 1)} />
+      </div>
+    </div>
     {currentList.loading && <p role="status">加载列表中…</p>}{currentList.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{currentList.error}</Alert.Description><Button isDisabled={cooldown || pending} onPress={() => setRefresh((value) => value + 1)}>重试列表</Button></Alert.Content></Alert>}
-    {view !== 'recent' && <h2 className="erp-section-heading">{view === 'missing' ? '待补全采购价的商品' : '商品采购价明细'}</h2>}
     {currentList.products && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域"><Table.Content aria-label="SPU 采购价工作台" className="min-w-[75rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺 / SPU', '标题 / 状态', '采购价', '创建 / 更新', '图片', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前页暂无商品</div>}>{products.map((product) =>
       <Table.Row className="erp-table-row" key={product.id} id={product.id}>
         <Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{shopName(product.shop_pk)}</p><p className="w-48 break-all">{product.spu_id}</p><p className="erp-table-meta">PK {product.id}</p></Table.Cell>

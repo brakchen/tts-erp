@@ -121,7 +121,9 @@ describe('purchase-price workbench', () => {
   it('keeps readonly browsing usable without enabling editing or uploads', async () => {
     setup(); render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
     await screen.findByText('TEST 商品'); expect(screen.getByRole('button', { name: '编辑详情' })).toBeDisabled();
-    expect(screen.getByLabelText('采购价 Excel 文件')).toBeDisabled(); expect(workbenchFilters().getByRole('button', { name: '搜索' })).toBeEnabled();
+    expect(screen.getByLabelText('采购价 Excel 文件')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '导入采购价' })).toBeDisabled();
+    expect(workbenchFilters().getByRole('button', { name: '搜索' })).toBeEnabled();
   });
 });
 
@@ -208,5 +210,30 @@ describe('manual-costs server-total pagination', () => {
     expect(next()).toBeDisabled();
     expect(screen.queryByText(/共 \d+ 页/)).toBeNull();
     expect(fetcher.mock.calls.some(([url]) => url.includes('missing-cost-products?') && url.includes('offset=50') && !url.includes('q='))).toBe(true);
+  });
+});
+
+describe('purchase-price workbench layout', () => {
+  it('places view tabs and a compact import action on the merchandise header, not in the filter workspace', async () => {
+    setup(); const user = userEvent.setup(); render(<ManualCosts {...props} />);
+    await screen.findByText('TEST 商品');
+    expect(screen.queryByText('支持单条修改和文件导入。')).toBeNull();
+    const filters = screen.getByLabelText('采购范围与筛选');
+    expect(within(filters).queryByLabelText('工作台视图')).toBeNull();
+    const heading = screen.getByRole('heading', { name: '商品采购价明细' });
+    const toolbar = heading.closest('.erp-toolbar');
+    if (!(toolbar instanceof HTMLElement)) throw new Error('TEST missing merchandise toolbar');
+    expect(within(toolbar).getByLabelText('工作台视图')).toBeVisible();
+    expect(within(toolbar).getByRole('button', { name: '导入采购价' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: '导入采购价' })).toBeNull();
+    expect(screen.queryByText('未选择文件')).toBeNull();
+    expect(screen.queryByText('选择订单包裹 .xlsx 文件，自动匹配店铺并更新采购价。')).toBeNull();
+    await user.click(workbenchViews().getByRole('button', { name: '缺采购价候选' }));
+    expect(await screen.findByRole('heading', { name: '待补全采购价的商品' })).toBeVisible();
+    await user.click(workbenchViews().getByRole('button', { name: '最近提交' }));
+    expect(await screen.findByRole('heading', { name: '最近提交记录' })).toBeVisible();
+    const recentToolbar = screen.getByRole('heading', { name: '最近提交记录' }).closest('.erp-toolbar');
+    if (!(recentToolbar instanceof HTMLElement)) throw new Error('TEST missing recent toolbar');
+    expect(within(recentToolbar).getByRole('button', { name: '导入采购价' })).toBeEnabled();
   });
 });

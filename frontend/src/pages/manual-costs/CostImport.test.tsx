@@ -15,6 +15,9 @@ afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 it('imports immediately after choosing a file and displays the backend result with one request', async () => {
   const fetcher = vi.fn().mockResolvedValue(json(result)); vi.stubGlobal('fetch', fetcher);
   const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  expect(screen.getByRole('button', { name: '导入采购价' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '选择文件' })).not.toBeInTheDocument();
+  expect(screen.queryByText('未选择文件')).not.toBeInTheDocument();
   const source = file(); await user.upload(screen.getByLabelText('采购价 Excel 文件'), source);
   expect(await screen.findByText('处理成功')).toBeVisible();
   expect(screen.queryByRole('button', { name: /预览|确认导入/ })).not.toBeInTheDocument();
@@ -72,4 +75,5 @@ it.each(['network', 'invalid-success'] as const)('does not replay or report succ
 it('disables uploads when the page blocks writing', () => {
   const callbacks = props(); render(<><CostImport {...callbacks} blocked /><Toast.Provider /></>);
   expect(screen.getByLabelText('采购价 Excel 文件')).toBeDisabled();
+  expect(screen.getByRole('button', { name: '导入采购价' })).toBeDisabled();
 });
