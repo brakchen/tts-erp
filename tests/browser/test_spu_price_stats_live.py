@@ -337,7 +337,7 @@ def test_date_window_switch_refetches_price_stats(
     page.set_window(DAY_EMPTY_START, DAY_EMPTY_END)
     page.wait_price_state(empty.cells(), empty.summary_status())
     assert set(empty.cells().values()) == {"—"}
-    assert "无样本" in page.summary_status()
+    assert page.summary_status() == "已加载"
     assert page.wait_request(
         lambda url: f"w_start={DAY_EMPTY_START}" in url and f"w_end={DAY_EMPTY_END}" in url
     )
@@ -357,7 +357,7 @@ def test_partial_and_missing_price_samples_render_dash_not_zero(
     page.set_window(DAY_D1, DAY_D1)
     page.wait_price_state(expected.cells(), expected.summary_status())
 
-    assert page.summary_status() == "已加载 · 销售价：部分覆盖；实付价：完整"
+    assert page.summary_status() == "已加载"
 
     page.wait_rows((SPU_B1, SPU_B2, SPU_B3))
     no_observation = {field: page.row_cell(SPU_B1, field) for field in PRICE_FIELDS}

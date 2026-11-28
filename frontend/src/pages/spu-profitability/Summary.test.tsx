@@ -54,7 +54,7 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(within(profit).getByText('-33.79')).toBeInTheDocument();
   const roi = within(profit).getByRole('group', { name: 'ROI对照' });
   expect(within(roi).getByLabelText('实际ROI与实际保本ROI对照')).toBeInTheDocument();
-  expect(within(roi).getByLabelText('广告系统实际ROI与广告系统保本ROI对照')).toBeInTheDocument();
+  expect(within(roi).getByLabelText('广告实际ROI与广告保本ROI对照')).toBeInTheDocument();
   expect(profit.querySelector('#sum-roi')).toHaveTextContent('1.71');
   expect(profit.querySelector('#sum-roi')).toHaveClass('text-accent');
   expect(profit.querySelector('#sum-roi-breakeven')).toHaveTextContent('1.62');
@@ -66,8 +66,8 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(profit.querySelector('#sum-projected-ad-breakeven-roi')).toBeNull();
   expect(within(roi).queryByText('预计ROI')).toBeNull();
   expect(within(roi).queryByText('预计保本ROI')).toBeNull();
-  expect(within(roi).queryByText('预计广告系统ROI')).toBeNull();
-  expect(within(roi).queryByText('预计广告系统保本ROI')).toBeNull();
+  expect(within(roi).queryByText('预计广告ROI')).toBeNull();
+  expect(within(roi).queryByText('预计广告保本ROI')).toBeNull();
   expect(profit.querySelector('#sum-roi-ad')).toHaveTextContent('≈2.86');
   expect(profit.querySelector('#sum-roi-ad-actual')).toHaveTextContent('—');
   expect(profit.querySelector('#sum-roi-ad-actual')).not.toHaveClass('text-accent');
@@ -111,9 +111,9 @@ it('renders full-scope purchase cost and its loss subset directly from the serve
   expect(document.getElementById('sum-net-revenue')).toHaveTextContent('0.00');
 });
 
-it('shows the server default-cost warning when purchase cost includes estimates', () => {
+it('keeps the server default-cost warning out of the cost card', () => {
   render(<Summary data={{ items: [], total: 1, totals: { cogs_total: '40.0000' }, meta: { warnings: ['default_unit_cost_used'], presentation: { default_cost_alert_message: 'TEST 缺价按后端默认单价估算' } } }} />);
-  expect(within(screen.getByLabelText('成本')).getByText('采购成本含估算：TEST 缺价按后端默认单价估算')).toBeVisible();
+  expect(within(screen.getByLabelText('成本')).queryByText(/采购成本含估算/)).toBeNull();
 });
 
 it('pulls net revenue and net profit into a prominent headline and colors profit versus loss', () => {
@@ -137,7 +137,7 @@ it('pulls net revenue and net profit into a prominent headline and colors profit
   expect(profit.querySelector('#sum-roi')).toHaveTextContent('1.71');
   expect(profit.querySelector('#sum-roi')).toHaveClass('text-accent');
   expect(within(profit).queryByRole('grid', { name: '当前与预计最终对比' })).toBeNull();
-  expect(within(profit).getByText('盈利')).toHaveClass('text-accent');
+  expect(within(profit).queryByText('盈利')).toBeNull();
   expect(profit.querySelector('.erp-overview-comparison')).not.toBeNull();
   expect(profit.querySelector('.erp-overview-primary #sum-net-profit')).not.toBeNull();
 });
@@ -149,16 +149,14 @@ it('colors losses in danger and does not treat missing or zero projected profit 
   expect(profit.querySelector('#sum-projected-net-profit')).toHaveClass('text-danger');
   expect(profit.querySelector('#sum-net-revenue')).toHaveClass('text-danger');
   expect(profit.querySelector('#sum-projected-net-revenue')).toHaveClass('text-danger');
-  expect(within(profit).getByText('亏损')).toHaveClass('text-danger');
+  expect(within(profit).queryByText('亏损')).toBeNull();
   view.rerender(<Summary data={{ items: [], total: 0, totals: { net_profit: '0.0000', profit_status: 'break_even', projected_net_profit: '', projected_net_revenue: '-0.0000' }, meta: {} }} />);
   expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('—');
   expect(document.getElementById('sum-projected-net-profit')).not.toHaveClass('text-danger');
   expect(document.getElementById('sum-projected-net-profit')).not.toHaveClass('text-accent');
   expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('0.00');
   expect(document.getElementById('sum-projected-net-revenue')).not.toHaveClass('text-danger');
-  expect(within(profit).getByText('持平')).toHaveClass('erp-table-meta');
-  expect(within(profit).getByText('持平')).not.toHaveClass('text-accent');
-  expect(within(profit).getByText('持平')).not.toHaveClass('text-danger');
+  expect(within(profit).queryByText('持平')).toBeNull();
 });
 
 it('compares ROI decimal strings without converting them to Number', () => {
@@ -184,12 +182,12 @@ it('colors actual ROI against breakeven and leaves missing pairs neutral', () =>
   expect(profit.querySelector('#sum-roi-ad')).not.toHaveClass('text-danger');
   expect(within(profit).getByText('实际ROI')).toBeInTheDocument();
   expect(within(profit).getByText('实际保本ROI')).toBeInTheDocument();
-  expect(within(profit).getByText('广告系统实际ROI')).toBeInTheDocument();
-  expect(within(profit).getByText('广告系统保本ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('广告实际ROI')).toBeInTheDocument();
+  expect(within(profit).getByText('广告保本ROI')).toBeInTheDocument();
   expect(within(profit).queryByText('预计ROI')).toBeNull();
   expect(within(profit).queryByText('预计保本ROI')).toBeNull();
-  expect(within(profit).queryByText('预计广告系统ROI')).toBeNull();
-  expect(within(profit).queryByText('预计广告系统保本ROI')).toBeNull();
+  expect(within(profit).queryByText('预计广告ROI')).toBeNull();
+  expect(within(profit).queryByText('预计广告保本ROI')).toBeNull();
   expect(document.getElementById('sum-projected-roi')).toBeNull();
   expect(document.getElementById('sum-projected-breakeven-roi')).toBeNull();
   expect(document.getElementById('sum-projected-ad-roi')).toBeNull();
@@ -202,16 +200,16 @@ it('colors actual ROI against breakeven and leaves missing pairs neutral', () =>
   expect(document.getElementById('sum-roi-ad')).toHaveTextContent(/^—$/);
 });
 
-it('omits price-basis tip buttons and keeps coverage only on the sales price table', () => {
+it('omits price-basis tip buttons and drops the coverage column', () => {
   const data = { items: [], total: 0, totals: { priceStats: { purchase: { mean: '32.5', median: '31', status: 'partial', estimated: true }, originalSale: { mean: '89.9', median: '79.9', status: 'complete' }, paid: { mean: '76.4', median: '69.9', status: 'complete' } } }, meta: {} };
   const view = render(<PriceSummary data={data} supported loading={false} kind="sales" />);
   const sales = screen.getByLabelText('销售价格统计');
-  expect(within(sales).getByText('覆盖')).toBeInTheDocument();
-  expect(within(sales).getAllByText('完整')).toHaveLength(2);
+  expect(within(sales).queryByText('覆盖')).toBeNull();
+  expect(within(sales).queryByText('完整')).toBeNull();
   expect(screen.queryByText('销售价口径')).toBeNull();
   expect(screen.queryByText('实付价口径')).toBeNull();
   expect(document.getElementById('price-originalSale-mean')).toHaveTextContent('89.90');
-  expect(document.getElementById('price-status-originalSale')).toHaveTextContent('完整');
+  expect(document.getElementById('price-status-originalSale')).toBeNull();
   view.unmount();
 
   render(<PriceSummary data={data} supported loading={false} kind="purchase" />);

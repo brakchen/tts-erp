@@ -4333,7 +4333,7 @@ def test_spu_roi_dashboard_metrics_are_never_truncated():
 
 def test_spu_roi_drill_summary_matches_actual_dashboard_metrics():
     """Totals and row details share current-metric definitions and explanations."""
-    expected = {"总单量": "total_orders", "广告消耗": "spend", "有效单量": "effective_order_count", "有效销售": "effective_sales", "退款数": "refund_order_count", "退款率": "refund_rate", "严格全损单": "strict_full_loss_order_count", "严格全损率": "strict_full_loss_rate", "国内取消量": "domestic_cancelled_order_count", "国内取消率": "cancel_rate", "净利润": "net_profit", "实际ROI": "roi_real", "实际保本ROI": "roi_breakeven", "广告系统实际ROI": "ad_system_actual_roi", "广告系统保本ROI": "ad_system_breakeven_roi"}
+    expected = {"总单量": "total_orders", "广告消耗": "spend", "有效单量": "effective_order_count", "有效销售": "effective_sales", "退款数": "refund_order_count", "退款率": "refund_rate", "严格全损单": "strict_full_loss_order_count", "严格全损率": "strict_full_loss_rate", "国内取消量": "domestic_cancelled_order_count", "国内取消率": "cancel_rate", "净利润": "net_profit", "实际ROI": "roi_real", "实际保本ROI": "roi_breakeven", "广告实际ROI": "ad_system_actual_roi", "广告保本ROI": "ad_system_breakeven_roi"}
     assert {label: field for label, field, _ in _react_profitability_metrics("currentMetrics")} == expected
     summary = _react_profitability_source("Summary.tsx")
     details = _react_profitability_source("DrillDetails.tsx")
@@ -4526,9 +4526,9 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
     assert "查看" in summary and "口径" in summary and "aria-label=" in summary
     assert "metricHints[field]" in summary and "presentation.summary_hints" in summary
     assert "<Modal.Backdrop isOpen={Boolean(hint)}" in summary
-    assert "广告系统实际ROI = 广告归因GMV ÷ 广告实际消耗" in summary
-    assert "广告系统保本ROI = 广告归因GMV ÷ 最大可承受广告费" in summary
-    assert 'id="sum-projection-status"' in summary
+    assert "广告实际ROI = 广告归因GMV ÷ 广告实际消耗" in summary
+    assert "广告保本ROI = 广告归因GMV ÷ 最大可承受广告费" in summary
+    assert 'id="sum-projection-status"' not in summary
     assert "metrics={projectedMetrics.filter(" in summary and "<Disclosure" in summary
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
     for retired in ("sum-n", "sum-projected-terminal-loss-qty", "预计拒收金额率", "预计财务ROI"):
@@ -4546,7 +4546,7 @@ def test_spu_roi_drill_summary_excludes_projection_metrics():
     assert "<Metrics values={row}" in details
     assert "metrics={projectedMetrics}" not in details and "projection_status" not in details
     summary = _react_profitability_source("Summary.tsx")
-    assert 'id="sum-projection-status"' in summary
+    assert 'id="sum-projection-status"' not in summary
     assert "'sum-projected-net-profit'" in summary and "metrics={projectedMetrics.filter(" in summary
 
 
@@ -4810,7 +4810,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     table = _react_profitability_source("ProfitabilityTable.tsx")
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
-    assert labels == ["广告消耗", "广告系统实际ROI", "广告系统保本ROI", "总单量", "净利润", "有效单量", "严格全损率%", "取消率%", "有效销售"]
+    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "净利润", "有效单量", "严格全损率%", "取消率%", "有效销售"]
     assert "title: '商品', field: 'spu_id'" in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels

@@ -1,4 +1,4 @@
-import { Button, Drawer, Link, Toast, Tooltip, buttonVariants } from '@heroui/react';
+import { Breadcrumbs, Button, Drawer, Link, Toast, Tooltip, buttonVariants } from '@heroui/react';
 import { useEffect, useId, useState } from 'react';
 import type { AppShellProps, FrontendBootstrap } from '../shared/contracts';
 import AppBrand from './AppBrand';
@@ -61,6 +61,7 @@ function Navigation({ bootstrap, onNavigate }: { bootstrap: FrontendBootstrap; o
 export default function AppShell({ bootstrap, title, description, actions, children, layout = 'workspace' }: AppShellProps) {
   const fullscreen = layout === 'fullscreen';
   const activeNavigation = bootstrap.navigation.find((item) => item.id === bootstrap.pageId);
+  const homeHref = bootstrap.navigation.find((item) => item.id === 'dashboard')?.href;
   const hasNavigation = !fullscreen && bootstrap.navigation.length > 0;
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(desktopQuery).matches);
   const [collapsed, setCollapsed] = useState(readCollapsedPreference);
@@ -128,10 +129,18 @@ export default function AppShell({ bootstrap, title, description, actions, child
             </Drawer.Root>
           ))}
           <div className="erp-header-titles">
-            {!fullscreen && <p className="erp-header-context">运营工作台{activeNavigation?.group ? ` / ${activeNavigation.group}` : ''}</p>}
-            <h1 className="erp-header-title break-words">{title}</h1>
+            {!fullscreen ? (
+              <Breadcrumbs className="erp-header-breadcrumb" aria-label="页面位置">
+                <Breadcrumbs.Item href={homeHref}>运营工作台</Breadcrumbs.Item>
+                {activeNavigation?.group && <Breadcrumbs.Item>{activeNavigation.group}</Breadcrumbs.Item>}
+                <Breadcrumbs.Item><h1 className="erp-header-title break-words">{title}</h1></Breadcrumbs.Item>
+              </Breadcrumbs>
+            ) : (
+              <h1 className="erp-header-title break-words">{title}</h1>
+            )}
             {description && <p className="text-muted break-words">{description}</p>}
           </div>
+          {!fullscreen && <div id="erp-header-extra" className="erp-header-extra" />}
           {!fullscreen && actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
         <main className={fullscreen ? 'min-h-dvh min-w-0' : 'erp-main'}>{children}</main>

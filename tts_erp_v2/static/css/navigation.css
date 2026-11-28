@@ -18,6 +18,10 @@
 .erp-header-titles { min-width: 0; flex: 1; }
 .erp-header-title { margin: 0; color: var(--ink); font-size: 20px; font-weight: 600; line-height: 1.5; letter-spacing: -.5px; overflow-wrap: anywhere; }
 .erp-header-context { margin: 0 0 4px; color: var(--muted); font-size: 10px; line-height: 1.5; letter-spacing: 1.3px; }
+.erp-header-breadcrumb { font-size: 12px; }
+.erp-header-breadcrumb .erp-header-title { font-size: 15px; }
+.erp-header-extra { display: flex; min-width: 0; flex: 1 1 24rem; justify-content: flex-end; }
+.erp-header-extra:empty { flex-basis: 0; }
 .erp-navigation-toggle { flex-shrink: 0; border-radius: 8px; color: var(--ink-soft); }
 .erp-legacy-toggle { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .erp-legacy-toggle:hover { background: var(--default); }

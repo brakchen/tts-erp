@@ -127,8 +127,6 @@ PRICE_FIELDS = (
     "priceStats.paid.median",
 )
 
-METRIC_LABELS = {"purchase": "采购价", "originalSale": "销售价", "paid": "实付价"}
-STATUS_LABELS = {"complete": "完整", "partial": "部分覆盖", "no_samples": "无样本"}
 _METRIC_ATTRS = {"purchase": "purchase", "originalSale": "original_sale", "paid": "paid"}
 _METRICS = ("purchase", "originalSale", "paid")
 
@@ -192,12 +190,8 @@ class ScopeStats:
         }
 
     def summary_status(self) -> str:
-        """Assemble visible sales coverage labels to match the current page."""
-        parts = "；".join(
-            f"{METRIC_LABELS[metric]}：{STATUS_LABELS[self.metric(metric).status]}"
-            for metric in ("originalSale", "paid")
-        )
-        return f"已加载 · {parts}"
+        """`#price-summary-status` 的完整文案（与 page kernel 同式）。"""
+        return "已加载"
 
 
 def _price_at_rank(buckets: dict[Decimal, int], rank: int) -> Decimal:
@@ -791,16 +785,9 @@ def live_api_server(db_url: str) -> Iterator[LiveApi]:
 # ─── 真实浏览器 ──────────────────────────────────────────────────────
 
 
-# The React sales table presents coverage in visible cells rather than repeating
-# it in the status heading. Purchase coverage is no longer shown.
-_SUMMARY_TEXT_JS = """() => {
-  const status = document.getElementById('price-summary-status')?.textContent.trim() || '';
-  if (status !== '已加载') return status;
-  const entries = [['originalSale', '销售价'], ['paid', '实付价']];
-  return status + ' · ' + entries.map(([key, label]) =>
-    label + '：' + (document.getElementById('price-status-' + key)?.textContent.trim() || '')
-  ).join('；');
-}"""
+# The React summary no longer shows coverage anywhere; the status span
+# carries only the load state.
+_SUMMARY_TEXT_JS = """() => document.getElementById('price-summary-status')?.textContent.trim() || ''"""
 
 _PRICE_STATE_JS = """(expected) => {
   for (const key of Object.keys(expected.cells)) {

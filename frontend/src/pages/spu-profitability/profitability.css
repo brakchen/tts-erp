@@ -7,9 +7,8 @@
 .erp-profit-dates > label { width: 176px; flex: 0 1 176px; }
 .erp-profit-projection { width: 144px; }
 .erp-profit-controls .erp-spu-selection { min-width: 0; padding-top: 4px; }
-.erp-spu-selection-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.erp-spu-selection-heading label { margin: 0; cursor: text; }
-.erp-spu-selection-search { display: block; }
+.erp-spu-selection-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.erp-spu-selection-search { flex: 1 1 18rem; min-width: min(100%, 16rem); }
 .erp-spu-selection-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; min-width: 0; min-height: 38px; padding: 3px 9px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); }
 .erp-spu-selection-field:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .erp-spu-selection-field [data-slot=tag-group] { flex: 0 1 auto; min-width: 0; max-width: 100%; }
@@ -106,7 +105,7 @@
 .erp-profit-grid .tabulator-cell { padding: 14px; border-right-color: var(--rule); }
 .erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left { background: var(--surface); border-right: 1px solid var(--rule); }
 .erp-profit-grid .tabulator-row.erp-profit-loss .tabulator-cell.tabulator-frozen { background: var(--surface); box-shadow: inset 3px 0 var(--danger); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-content { padding: 13px 14px; }
+.erp-profit-grid.tabulator .tabulator-header .tabulator-col-content { padding: 6px 10px; }
 .erp-profit-product { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .erp-profit-product-facts { flex: 1 1 0; min-width: 0; }
 .erp-profit-product-facts > .erp-table-id { white-space: normal; }
@@ -135,4 +134,4 @@
   .erp-profit-product > button, .erp-profit-no-image { flex-basis: 32px; }
 }
 
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-weight: 600; }
+.erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-size: 12px; font-weight: 600; line-height: 1.3; }

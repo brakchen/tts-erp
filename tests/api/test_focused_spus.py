@@ -103,7 +103,7 @@ def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key
     )
     for hook in expected:
         assert f"'{hook}'" in summary, hook
-    for hook in ("summaries", "sum-projection-status", "fee-card"):
+    for hook in ("summaries", "fee-card"):
         assert f'id="{hook}"' in summary
     for component in ("<Summary ", "<FeeFacts ", "<PriceSummary ", "<ProfitabilityTable ", "<DrillDetails "):
         assert component in page

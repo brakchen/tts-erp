@@ -167,7 +167,8 @@ def test_null_and_empty_price_values_never_render_as_zero(browser_conftest, fron
                 assert summary.inner_text() == "—"
                 assert table.inner_text() == "—"
         expected_status = "无样本" if status == "no_samples" else "部分覆盖"
-        assert expected_status in page.locator("#price-summary").inner_text()
+        # 覆盖状态不再作为表格列展示，只在各指标口径 tooltip 中说明。
+        assert expected_status not in page.locator("#price-summary").inner_text()
 
 
 def test_each_price_header_sends_its_server_sort_id(browser_conftest, frontend_browser_renderer, monkeypatch):

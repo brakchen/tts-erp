@@ -28,6 +28,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const selectionFence = useRef(0);
   const [focusedCount, setFocusedCount] = useState<number | null>(null); const [drill, setDrill] = useState<{ row: ProfitRow; host: HTMLElement }>();
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
+  const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
+  useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
   const cache = useRef(new Map<string, RecordValue>());
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
   const shop = shops.data?.find((row) => row.id === query.shopPk);
@@ -40,7 +42,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
   const path = shop && !unknownZone && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
   const overview = useRead(root, path, decodeOverview, revision);
-  const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision, 30_000);
+  const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const enums = useRead(root, '/v2/config/enum-map', record);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
   useEffect(() => { persistQuery(profile, query); }, [profile, query]);
@@ -99,7 +101,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       {blocked && <p role="status">冷却结束后可重试。</p>}
       {shop && <Selection key={`${root}:${shop.id}:${profile}`} root={root} shopPk={shop.id} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
     </section>;
-  const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label="预测样本天数" value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Label>历史样本</Label><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
+  const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label="预测样本天数" value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
   const freshnessSection = <section id="data-freshness" className="erp-profit-freshness" aria-label="数据更新" aria-live="polite"><span>数据更新</span>{freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => { const source = optionalRecord(raw); const severity = ['ok', 'warn', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown'; const detail = text(source.detail); return <span key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={`${detail} · ${text(source.job_name)} · ${text(source.synced_at)}`}><i className="erp-freshness-dot" aria-hidden="true" /><strong>{text(source.label ?? source.key)}</strong> <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{displayTimestamp(source.synced_at, shop?.region)}</time> · {freshnessLabels[severity]}{source.scope === 'system' ? ' · 全账号' : ''}{(severity === 'warn' || severity === 'crit') && detail && detail !== '—' ? <span className="erp-freshness-detail">{detail}</span> : null}</span>; }) : <span>—</span>}<span data-source="fx" data-severity="unknown"><i className="erp-freshness-dot" aria-hidden="true" />汇率快照 <time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></section>;
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     <Summary data={data ?? emptyOverview} stateMessage={overview.error ? '经营概览加载失败' : overview.loading ? '加载中…' : !shop ? '请选择店铺' : undefined} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
@@ -108,7 +110,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       costPrices={!focused && <PriceSummary data={data} supported={priceCapability} loading={overview.loading} error={overview.error} kind="purchase" />}
       feeFacts={focused ? <FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} /> : undefined}
     />
-    {freshnessSection}
+    {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
     {shops.error && <div role="alert"><p>店铺读取失败：{shops.error}</p><Button variant="secondary" isDisabled={shops.loading || shops.blocked} onPress={() => setShopRevision((value) => value + 1)}>重试店铺列表</Button></div>}{shops.loading && <p role="status">加载店铺中…</p>}
     {filterBar}
     <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span></div>

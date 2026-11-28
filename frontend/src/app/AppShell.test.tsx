@@ -98,8 +98,8 @@ describe('AppShell', () => {
     rerender(<AppShell bootstrap={{ ...bootstrap, pageId: 'dashboard' }} title="控制台"><p>TEST_dashboard</p></AppShell>);
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: '控制台' })).toBeVisible();
-    expect(screen.getByRole('link', { name: '控制台' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: longLabel })).not.toHaveAttribute('aria-current');
+    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '控制台' })).toHaveAttribute('aria-current', 'page');
+    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: longLabel })).not.toHaveAttribute('aria-current');
     expect(screen.queryByText('查询捕获的请求')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '刷新列表' })).not.toBeInTheDocument();
   });
