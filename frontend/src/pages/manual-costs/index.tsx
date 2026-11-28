@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, toast } from '@heroui/react';
+import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, Tooltip, toast } from '@heroui/react';
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
@@ -190,12 +190,14 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       </div>
     </div>
     {currentList.loading && <p role="status">加载列表中…</p>}{currentList.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{currentList.error}</Alert.Description><Button isDisabled={cooldown || pending} onPress={() => setRefresh((value) => value + 1)}>重试列表</Button></Alert.Content></Alert>}
-    {currentList.products && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域"><Table.Content aria-label="SPU 采购价工作台" className="min-w-[75rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺 / SPU', '标题 / 状态', '采购价', '创建 / 更新', '图片', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前页暂无商品</div>}>{products.map((product) =>
+    {currentList.products && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域"><Table.Content aria-label="SPU 采购价工作台" className="min-w-[90rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺 / SPU', '标题', '状态', '采购价', '创建时间', '更新时间', '图片', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前页暂无商品</div>}>{products.map((product) =>
       <Table.Row className="erp-table-row" key={product.id} id={product.id}>
         <Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{shopName(product.shop_pk)}</p><p className="w-48 break-all">{product.spu_id}</p><p className="erp-table-meta">PK {product.id}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell"><p className="w-56 whitespace-normal break-words">{product.title ?? '—'}</p><p>{statusLabel(product.status)}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell">{product.title ? <Tooltip delay={400}><p tabIndex={0} className="block w-56 truncate">{product.title}</p><Tooltip.Content>{product.title}</Tooltip.Content></Tooltip> : <p>—</p>}</Table.Cell>
+        <Table.Cell className="erp-table-cell"><p>{statusLabel(product.status)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.unit_cost ?? '—'} {product.currency ?? '—'}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell"><p>{product.source_created_at ?? '—'}</p><p>{product.source_updated_at ?? '—'}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p>{product.source_created_at ?? '—'}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p>{product.source_updated_at ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 PK ${product.id}`} onPress={() => setImage(product.image_url!)}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={commandBlocked} onPress={() => setEditor({ target: { ...product }, fields: initialFields(product), errors: {} })}>编辑详情</Button></Table.Cell>
       </Table.Row>
