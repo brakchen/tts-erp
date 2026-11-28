@@ -74,9 +74,6 @@
 .erp-overview-roi-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
 .erp-overview-roi-pair > div { min-width: 0; }
 .erp-overview .erp-overview-roi .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-.erp-overview-roi-projected { margin-top: 4px; }
-.erp-overview-roi-projected dt { color: var(--muted); font-size: 12px; font-weight: 500; }
-.erp-overview-roi-projected dd { margin-top: 2px; font-size: 16px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .erp-overview-profit > div { min-width: 0; }
 @media (max-width: 900px) {
   .erp-overview-grid, .erp-overview-comparison, .erp-overview-roi { grid-template-columns: minmax(0, 1fr); }

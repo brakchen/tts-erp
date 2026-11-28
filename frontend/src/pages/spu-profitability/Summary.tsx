@@ -107,8 +107,6 @@ const kpiMetrics: [string, string, string, boolean?][] = [
 const roiPairs = [0, 2].map((offset) => ({
   actual: currentRoiMetrics[offset],
   breakeven: currentRoiMetrics[offset + 1],
-  projectedActual: projectedRoiMetrics[offset],
-  projectedBreakeven: projectedRoiMetrics[offset + 1],
 }));
 function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
   const totals = data.totals;
@@ -131,25 +129,21 @@ function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissing
   </div>;
 }
 
-function RoiSide({ current, projected, values, currentClass, projectedClass }: { current: (typeof currentMetrics)[number]; projected: (typeof currentMetrics)[number]; values: RecordValue; currentClass?: string; projectedClass?: string }) {
-  const [currentLabel, currentField, currentId] = current;
-  const [projectedLabel, projectedField, projectedId] = projected;
-  return <div id={currentField}>
+function RoiSide({ current, values, currentClass }: { current: (typeof currentMetrics)[number]; values: RecordValue; currentClass?: string }) {
+  const [label, field, id] = current;
+  return <div id={field}>
     <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-      <div><dt>{currentLabel}</dt><dd id={currentId} className={currentClass}>{roiEstimatePrefix(currentField, values)}{displayValue(values[currentField])}</dd></div>
+      <div><dt>{label}</dt><dd id={id} className={currentClass}>{roiEstimatePrefix(field, values)}{displayValue(values[field])}</dd></div>
     </dl></div>
-    <dl className="erp-overview-roi-projected">
-      <div><dt>{projectedLabel}</dt><dd id={projectedId} className={projectedClass}>{displayValue(values[projectedField])}</dd></div>
-    </dl>
   </div>;
 }
 
 function ProfitComparison({ data }: { data: Overview }) {
   const totals = data.totals;
   return <div className="erp-overview-roi" role="group" aria-label="ROI对照">
-    {roiPairs.map(({ actual, breakeven, projectedActual, projectedBreakeven }) => <section key={actual[1]} className="erp-overview-roi-pair" aria-label={`${actual[0]}与${breakeven[0]}对照`}>
-      <RoiSide current={actual} projected={projectedActual} values={totals} currentClass={roiActualClass(totals[actual[1]], totals[breakeven[1]])} projectedClass={roiActualClass(totals[projectedActual[1]], totals[projectedBreakeven[1]])} />
-      <RoiSide current={breakeven} projected={projectedBreakeven} values={totals} />
+    {roiPairs.map(({ actual, breakeven }) => <section key={actual[1]} className="erp-overview-roi-pair" aria-label={`${actual[0]}与${breakeven[0]}对照`}>
+      <RoiSide current={actual} values={totals} currentClass={roiActualClass(totals[actual[1]], totals[breakeven[1]])} />
+      <RoiSide current={breakeven} values={totals} />
     </section>)}
   </div>;
 }

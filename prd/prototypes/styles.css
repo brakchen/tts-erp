@@ -609,9 +609,6 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
 }
 .erp-overview-roi-pair > div { min-width: 0; }
 .erp-overview-roi .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-.erp-overview-roi-projected { margin-top: 4px; }
-.erp-overview-roi-projected dt { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
-.erp-overview-roi-projected dd { margin: 2px 0 0; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .erp-overview .erp-table-wrap { width: 100%; max-width: 100%; min-width: 0; }
 .erp-overview table.erp-table {
   width: 100%;
