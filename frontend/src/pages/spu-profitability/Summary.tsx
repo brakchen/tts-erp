@@ -211,30 +211,13 @@ export function Summary({ data, scope, stateMessage, salesPrices, costPrices, fe
 const priceLabels: Record<string, string> = { purchase: '采购价', originalSale: '销售价', paid: '实付价' };
 function priceStatus(raw: unknown) { return { complete: '完整', partial: '部分覆盖', no_samples: '无样本' }[String(raw)] ?? text(raw); }
 
-/** Dialog controls stay outside the table's row-focus ownership. Root/Button is
- * the standard Modal composition; restoring its opener must not re-enter a grid.
- * https://heroui.com/en/docs/react/components/modal (HeroUI 3.2.6, MIT).
- */
-function PriceTip({ metric, stats, meta }: { metric: string; stats: RecordValue; meta: RecordValue }) {
-  const fx = optionalRecord(meta.priceFx ?? meta.priceFX); const cost = optionalRecord(meta.priceCost);
-  return <Modal.Root>
-    <Button size="sm" variant="ghost" data-price-tip={metric} aria-label={`查看${priceLabels[metric]}统计口径`}>{priceLabels[metric]}口径</Button>
-    <Modal.Backdrop><Modal.Container size="lg" scroll="inside"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭价格说明" /><Modal.Header><Modal.Heading>{priceLabels[metric]}统计口径</Modal.Heading></Modal.Header><Modal.Body id="ops-tip" className="space-y-2">
-      <p>来源：{metric === 'purchase' ? 'ROI 当前有效成本' : metric === 'originalSale' ? 'TikTok line_items.original_price' : 'TikTok line_items.sale_price'}。按件数加权平均值 / 中位数，当前经营窗口，已付款且排除赠品。</p>
-      <p>覆盖：{priceStatus(stats.status)} · {displayValue(stats.observedQuantity)} / {displayValue(stats.eligibleQuantity)} 件</p><p>币种：{text(meta.priceCurrency ?? 'CNY')} · 汇率快照：{text(fx.snapshotId ?? fx.snapshot_id)}</p><p>成本基准：{text(cost.basisFingerprint)} · 计算时间：{text(meta.calculatedAt ?? meta.calculated_at)}</p>{stats.estimated === true && <p>≈ 表示服务端估算成本，非人工登记成本。</p>}
-    </Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
-  </Modal.Root>;
-}
-
 export function PriceSummary({ data, supported, loading, error, kind }: { data?: Overview; supported: boolean | undefined; loading: boolean; error?: string; kind: 'sales' | 'purchase' }) {
-  const all = optionalRecord(data?.totals.priceStats); const meta = data?.meta ?? {};
+  const all = optionalRecord(data?.totals.priceStats);
   const visiblePrices = Object.entries(priceLabels).filter(([metric]) => (metric === 'purchase') === (kind === 'purchase'));
+  const showCoverage = kind === 'sales';
   return <section id={kind === 'sales' ? 'price-summary' : 'price-summary-purchase'} hidden={supported !== true} className="erp-overview-prices space-y-2" aria-label={kind === 'sales' ? '销售价格' : '采购价格'} aria-busy={loading}>
     <span id={kind === 'sales' ? 'price-summary-status' : 'price-summary-purchase-status'} className={loading || error ? 'erp-table-meta' : 'sr-only'}>{loading ? '加载中…' : error ? `加载失败 · ${error}` : '已加载'}</span>
-    <div role="group" aria-label={kind === 'sales' ? '销售价格口径说明' : '采购价格口径说明'} className="flex flex-wrap gap-1">
-      {visiblePrices.map(([metric]) => <PriceTip key={metric} metric={metric} stats={optionalRecord(all[metric])} meta={meta} />)}
-    </div>
-    <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll"><Table.Content aria-label={kind === 'sales' ? '销售价格统计' : '采购价格统计'} className="erp-table-content erp-price-summary-table"><Table.Header><Table.Column isRowHeader>价格</Table.Column><Table.Column>均价</Table.Column><Table.Column>中位数</Table.Column><Table.Column>覆盖</Table.Column></Table.Header><Table.Body>{visiblePrices.map(([metric, label]) => { const value = optionalRecord(all[metric]); return <Table.Row key={metric} id={metric}><Table.Cell>{label}</Table.Cell>{['mean', 'median'].map((statistic) => <Table.Cell key={statistic} className="erp-table-number"><span id={`price-${metric}-${statistic}`}>{loading ? '加载中…' : error ? '—' : priceValue(value[statistic], metric === 'purchase' && value.estimated === true)}</span></Table.Cell>)}<Table.Cell><span id={`price-status-${metric}`}>{priceStatus(value.status)}</span></Table.Cell></Table.Row>; })}</Table.Body></Table.Content></Table.ScrollContainer></Table>
+    <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll"><Table.Content aria-label={kind === 'sales' ? '销售价格统计' : '采购价格统计'} className="erp-table-content erp-price-summary-table"><Table.Header><Table.Column isRowHeader>价格</Table.Column><Table.Column>均价</Table.Column><Table.Column>中位数</Table.Column>{showCoverage && <Table.Column>覆盖</Table.Column>}</Table.Header><Table.Body>{visiblePrices.map(([metric, label]) => { const value = optionalRecord(all[metric]); return <Table.Row key={metric} id={metric}><Table.Cell>{label}</Table.Cell>{['mean', 'median'].map((statistic) => <Table.Cell key={statistic} className="erp-table-number"><span id={`price-${metric}-${statistic}`}>{loading ? '加载中…' : error ? '—' : priceValue(value[statistic], metric === 'purchase' && value.estimated === true)}</span></Table.Cell>)}{showCoverage && <Table.Cell><span id={`price-status-${metric}`}>{priceStatus(value.status)}</span></Table.Cell>}</Table.Row>; })}</Table.Body></Table.Content></Table.ScrollContainer></Table>
   </section>;
 }
 

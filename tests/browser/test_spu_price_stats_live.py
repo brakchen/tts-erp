@@ -357,7 +357,7 @@ def test_partial_and_missing_price_samples_render_dash_not_zero(
     page.set_window(DAY_D1, DAY_D1)
     page.wait_price_state(expected.cells(), expected.summary_status())
 
-    assert page.summary_status() == "已加载 · 采购价：完整；销售价：部分覆盖；实付价：完整"
+    assert page.summary_status() == "已加载 · 销售价：部分覆盖；实付价：完整"
 
     page.wait_rows((SPU_B1, SPU_B2, SPU_B3))
     no_observation = {field: page.row_cell(SPU_B1, field) for field in PRICE_FIELDS}
@@ -368,50 +368,6 @@ def test_partial_and_missing_price_samples_render_dash_not_zero(
     assert page.row_cell(SPU_B3, "priceStats.originalSale.mean") == "—"
     assert page.row_cell(SPU_B3, "priceStats.originalSale.median") == "—"
     assert page.row_cell(SPU_B3, "priceStats.paid.mean") == "70.00"
-
-
-# ─── 5. 价格 tooltip（口径 + 同一读快照的 FX/成本基准）─────────────────
-
-
-def test_price_tooltip_keyboard_opens_and_closes_with_real_basis(
-    live: LiveBrowser, price_scene: PriceScene
-) -> None:
-    """Enter 打开/Escape 关闭价格 tooltip，文案来自真实响应 meta。"""
-    from playwright.sync_api import expect
-
-    shop = price_scene.shop_a
-    expected = shop.stats((DAY_D1,))
-    page = live.open(spu_roi_path(shop.pk))
-    page.set_window(DAY_D1, DAY_D1)
-    page.wait_price_state(expected.cells(), expected.summary_status())
-
-    button = page.price_tip("purchase")
-    button.focus()
-    page.page.keyboard.press("Enter")
-    page.page.get_by_role("dialog", name="采购价统计口径").wait_for(state="visible")
-    text = page.page.locator("#ops-tip").inner_text()
-    assert "来源：ROI 当前有效成本" in text
-    assert "TikTok" not in text  # 采购价权威是成本基准，不是 TikTok line item
-    assert "覆盖：完整·10/10件" in "".join(text.split())
-    assert f"汇率快照：{price_scene.fx_snapshot_id}" in text
-    assert "计算时间：20" in text
-
-    page.page.keyboard.press("Escape")
-    page.page.get_by_role("dialog", name="采购价统计口径").wait_for(state="hidden")
-    # HeroUI hides the role before Presence/FocusScope finishes returning focus.
-    # Wait for the real return before opening another keyboard-driven dialog.
-    expect(button).to_be_focused()
-
-    original = page.price_tip("originalSale")
-    original.focus()
-    page.page.keyboard.press("Enter")
-    page.page.get_by_role("dialog", name="销售价统计口径").wait_for(state="visible")
-    original_text = page.page.locator("#ops-tip").inner_text()
-    assert "来源：TikTok line_items.original_price" in original_text
-    assert "覆盖：完整·10/10件" in "".join(original_text.split())
-    page.page.keyboard.press("Escape")
-    page.page.get_by_role("dialog", name="销售价统计口径").wait_for(state="hidden")
-    expect(original).to_be_focused()
 
 
 # ─── 6. 失败态与重试 ────────────────────────────────────────────────

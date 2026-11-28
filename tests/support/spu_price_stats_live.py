@@ -192,10 +192,10 @@ class ScopeStats:
         }
 
     def summary_status(self) -> str:
-        """`#price-summary-status` 的完整文案（与 page kernel 同式）。"""
+        """Assemble visible sales coverage labels to match the current page."""
         parts = "；".join(
             f"{METRIC_LABELS[metric]}：{STATUS_LABELS[self.metric(metric).status]}"
-            for metric in _METRICS
+            for metric in ("originalSale", "paid")
         )
         return f"已加载 · {parts}"
 
@@ -791,12 +791,12 @@ def live_api_server(db_url: str) -> Iterator[LiveApi]:
 # ─── 真实浏览器 ──────────────────────────────────────────────────────
 
 
-# The React summary presents coverage in three visible cells rather than repeating
-# it in the status heading. Assemble only those DOM texts for the existing oracle.
+# The React sales table presents coverage in visible cells rather than repeating
+# it in the status heading. Purchase coverage is no longer shown.
 _SUMMARY_TEXT_JS = """() => {
   const status = document.getElementById('price-summary-status')?.textContent.trim() || '';
   if (status !== '已加载') return status;
-  const entries = [['purchase', '采购价'], ['originalSale', '销售价'], ['paid', '实付价']];
+  const entries = [['originalSale', '销售价'], ['paid', '实付价']];
   return status + ' · ' + entries.map(([key, label]) =>
     label + '：' + (document.getElementById('price-status-' + key)?.textContent.trim() || '')
   ).join('；');
@@ -1005,9 +1005,6 @@ class LivePage:
 
     def header_text(self) -> str:
         return self.page.locator(".tabulator-header").inner_text()
-
-    def price_tip(self, metric: str) -> Any:
-        return self.page.locator(f'[data-price-tip="{metric}"]')
 
     def retry_link(self) -> Any:
         return self.page.locator("#retry-link")

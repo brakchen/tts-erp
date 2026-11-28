@@ -193,52 +193,6 @@ def test_each_price_header_sends_its_server_sort_id(browser_conftest, frontend_b
         expect(page.locator("#rows").locator("..").get_by_role("status")).to_have_count(0)
 
 
-def test_price_tooltip_is_keyboard_openable_and_restores_focus(browser_conftest, frontend_browser_renderer, monkeypatch):
-    page = _open_with_supported_payload(browser_conftest, frontend_browser_renderer, monkeypatch, "/v2/pages/spu-roi")
-    button = page.locator('[data-price-tip="purchase"]')
-    button.focus()
-    page.keyboard.press("Enter")
-    page.get_by_role("dialog", name="采购价统计口径").wait_for(state="visible")
-    text = page.locator("#ops-tip").inner_text()
-    assert "TikTok" not in text
-    assert "ROI 当前有效成本" in text
-    assert "计算时间：2026-10-06T00:00:00+00:00" in text
-    page.keyboard.press("Escape")
-    page.get_by_role("dialog", name="采购价统计口径").wait_for(state="hidden")
-    expect(button).to_be_focused()
-
-
-def test_price_tooltip_survives_lazy_drill_cycles(browser_conftest, frontend_browser_renderer, monkeypatch):
-    page = _open_with_supported_payload(browser_conftest, frontend_browser_renderer, monkeypatch, "/v2/pages/spu-roi")
-    row = page.locator(".tabulator-row").first
-    for _ in range(2):
-        row.locator('.tabulator-cell[tabulator-field="priceStats.purchase.mean"]').click()
-        page.wait_for_timeout(80)
-        drill = page.locator(".op-drill-row").last
-        drill.wait_for(state="visible")
-        drill.locator('[data-tab="orders"]').click()
-        page.wait_for_timeout(120)
-        button = page.locator('[data-price-tip="purchase"]')
-        button.click()
-        page.get_by_role("dialog", name="采购价统计口径").wait_for(state="visible")
-        page.get_by_role("button", name="关闭价格说明").click()
-        page.get_by_role("dialog", name="采购价统计口径").wait_for(state="hidden")
-        # Role hiding may precede Presence teardown. Wait for the real FocusScope
-        # return before keyboard reopening instead of forcing focus during exit.
-        expect(button).to_be_focused()
-        page.keyboard.press("Enter")
-        page.get_by_role("dialog", name="采购价统计口径").wait_for(state="visible")
-        page.keyboard.press("Escape")
-        page.get_by_role("dialog", name="采购价统计口径").wait_for(state="hidden")
-        expect(button).to_be_focused()
-        # Modal 的退出动画和焦点返回由 HeroUI 完成；最终仍须回到原触发器。
-        # 每轮显式收起明细，防止上一轮残留的面板撑过下一轮可见性断言。
-        if page.locator(".op-drill-row").count():
-            page.get_by_role("button", name="收起商品详情").click()
-        page.locator(".op-drill-row").wait_for(state="detached")
-        page.wait_for_timeout(40)
-
-
 def test_price_error_can_retry_to_supported_payload(browser_conftest, frontend_browser_renderer, monkeypatch):
     original = cast(Callable[..., Any], browser_conftest._mock_payload)
     attempts = 0
