@@ -97,3 +97,46 @@ it('shows the server default-cost warning when purchase cost includes estimates'
   render(<Summary data={{ items: [], total: 1, totals: { cogs_total: '40.0000' }, meta: { warnings: ['default_unit_cost_used'], presentation: { default_cost_alert_message: 'TEST 缺价按后端默认单价估算' } } }} />);
   expect(within(screen.getByLabelText('成本')).getByText('采购成本含估算：TEST 缺价按后端默认单价估算')).toBeVisible();
 });
+
+it('pulls net revenue and net profit into a prominent headline and colors profit versus loss', () => {
+  render(<Summary data={{ items: [], total: 0, totals: { net_revenue: '661.9793', net_profit: '14.6395', profit_status: 'profit', projected_net_revenue: '412.5134', projected_net_profit: '33.7859', roi_real: '1.71', roi_breakeven: '1.62' }, meta: {} }} />);
+  const profit = screen.getByLabelText('利润');
+  const grid = within(profit).getByRole('grid', { name: '当前与预计最终对比' });
+  expect(profit.querySelector('#sum-net-profit')).toHaveTextContent('14.64');
+  expect(profit.querySelector('#sum-net-profit')).toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-net-revenue')).toHaveTextContent('661.98');
+  expect(profit.querySelector('#sum-net-revenue')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-net-revenue')).not.toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-net-profit')).toHaveTextContent('33.79');
+  expect(profit.querySelector('#sum-projected-net-profit')).toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-projected-net-revenue')).toHaveTextContent('412.51');
+  expect(profit.querySelector('#sum-projected-net-revenue')).not.toHaveClass('text-accent');
+  expect(profit.querySelector('#sum-projected-net-revenue')).not.toHaveClass('text-danger');
+  expect(grid).not.toContainElement(profit.querySelector('#sum-net-profit'));
+  expect(grid).not.toContainElement(profit.querySelector('#sum-net-revenue'));
+  expect(grid).not.toContainElement(profit.querySelector('#sum-projected-net-profit'));
+  expect(grid).not.toContainElement(profit.querySelector('#sum-projected-net-revenue'));
+  expect(grid).toHaveTextContent('1.71');
+  expect(within(profit).getByText('盈利')).toHaveClass('text-accent');
+  expect(profit.querySelector('.erp-overview-comparison')).not.toBeNull();
+  expect(profit.querySelector('.erp-overview-primary #sum-net-profit')).not.toBeNull();
+});
+
+it('colors losses in danger and does not treat missing or zero projected profit as a loss', () => {
+  const view = render(<Summary data={{ items: [], total: 0, totals: { net_revenue: '-12.3456', net_profit: '-10.5000', profit_status: 'loss', projected_net_revenue: '-4.0000', projected_net_profit: '-33.7859' }, meta: {} }} />);
+  const profit = screen.getByLabelText('利润');
+  expect(profit.querySelector('#sum-net-profit')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-net-profit')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-net-revenue')).toHaveClass('text-danger');
+  expect(profit.querySelector('#sum-projected-net-revenue')).toHaveClass('text-danger');
+  expect(within(profit).getByText('亏损')).toHaveClass('text-danger');
+  view.rerender(<Summary data={{ items: [], total: 0, totals: { net_profit: '0.0000', profit_status: 'break_even', projected_net_profit: '', projected_net_revenue: '-0.0000' }, meta: {} }} />);
+  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('—');
+  expect(document.getElementById('sum-projected-net-profit')).not.toHaveClass('text-danger');
+  expect(document.getElementById('sum-projected-net-profit')).not.toHaveClass('text-accent');
+  expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('0.00');
+  expect(document.getElementById('sum-projected-net-revenue')).not.toHaveClass('text-danger');
+  expect(within(profit).getByText('持平')).toHaveClass('erp-table-meta');
+  expect(within(profit).getByText('持平')).not.toHaveClass('text-accent');
+  expect(within(profit).getByText('持平')).not.toHaveClass('text-danger');
+});

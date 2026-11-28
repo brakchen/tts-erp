@@ -15,6 +15,23 @@ function roundedDisplay(formatter: Intl.NumberFormat, value: string): string { c
 export function displayValue(value: unknown): string { const raw = displayInput(value); if (raw === undefined) return '—'; return raw.includes('.') ? roundedDisplay(decimalDisplay, raw) : displayDecimal(raw); }
 export function displayPercent(value: unknown): string { const raw = displayInput(value); return raw === undefined ? '—' : roundedDisplay(percentDisplay, raw); }
 export function priceValue(value: unknown, estimated: boolean): string { const raw = displayInput(value); return raw === undefined ? '—' : `${estimated ? '≈' : ''}${roundedDisplay(priceDisplay, raw)}`; }
+function numericPolarity(value: unknown): 'positive' | 'negative' | 'neutral' {
+  const raw = displayInput(value);
+  if (raw === undefined || /^-?0+(?:\.0+)?$/.test(raw)) return 'neutral';
+  return raw.startsWith('-') ? 'negative' : 'positive';
+}
+function currentProfitClass(status: unknown): string | undefined {
+  if (status === 'loss') return 'text-danger';
+  if (status === 'profit') return 'text-accent';
+}
+function projectedProfitClass(value: unknown): string | undefined {
+  const polarity = numericPolarity(value);
+  if (polarity === 'negative') return 'text-danger';
+  if (polarity === 'positive') return 'text-accent';
+}
+function revenueClass(value: unknown): string | undefined {
+  return numericPolarity(value) === 'negative' ? 'text-danger' : undefined;
+}
 export const currentMetrics: [string, string, string, boolean?][] = [
   ['总单量', 'total_orders', 'sum-total-orders'], ['广告消耗', 'spend', 'sum-spend'], ['有效单量', 'effective_order_count', 'sum-orders'], ['有效销售', 'effective_sales', 'sum-sales'],
   ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true], ['严格全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['严格全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
@@ -54,30 +71,42 @@ const kpiMetrics: [string, string, string, boolean?][] = [
   ['有效GMV', 'effective_sales', 'effective-sales'], ['退款率', 'refund_rate', 'refund-rate', true],
 ];
 
-const comparisonRows: [string, string, string, string, string][] = [
-  ['净收入', 'net_revenue', 'sum-net-revenue', 'projected_net_revenue', 'sum-projected-net-revenue'],
-  ['净利润', 'net_profit', 'sum-net-profit', 'projected_net_profit', 'sum-projected-net-profit'],
-  ...currentRoiMetrics.map(([label, field, id], index) => {
-    const [, projectedField, projectedId] = projectedRoiMetrics[index];
-    return [label, field, id, projectedField, projectedId] as [string, string, string, string, string];
-  }),
-];
-function ProfitComparison({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
+const comparisonRows: [string, string, string, string, string][] = currentRoiMetrics.map(([label, field, id], index) => {
+  const [, projectedField, projectedId] = projectedRoiMetrics[index];
+  return [label, field, id, projectedField, projectedId];
+});
+function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
   const totals = data.totals;
-  return <>
-    <Table variant="secondary"><Table.ScrollContainer>
-      <Table.Content className="erp-overview-roi" aria-label="当前与预计最终对比">
-        <Table.Header><Table.Column isRowHeader>指标</Table.Column><Table.Column>当前</Table.Column><Table.Column>预计最终</Table.Column></Table.Header>
-        <Table.Body>{comparisonRows.map(([label, field, id, projectedField, projectedId]) => {
-          const estimate = field === 'ad_system_breakeven_roi' && totals.ad_system_breakeven_roi_status === 'estimated_known_costs' && totals[field] != null;
-          const currentClass = field === 'net_profit' && totals.profit_status === 'loss' ? 'text-danger' : field === 'net_profit' && totals.profit_status === 'profit' ? 'text-accent' : undefined;
-          const projectedClass = field === 'net_profit' && String(totals[projectedField] ?? '').startsWith('-') ? 'text-danger' : undefined;
-          return <Table.Row key={field} id={field}><Table.Cell>{label}</Table.Cell><Table.Cell><span id={id} className={currentClass}>{estimate ? '≈' : ''}{displayValue(totals[field])}</span></Table.Cell><Table.Cell><span id={projectedId} className={projectedClass}>{displayValue(totals[projectedField])}</span></Table.Cell></Table.Row>;
-        })}</Table.Body>
-      </Table.Content>
-    </Table.ScrollContainer></Table>
-    {showMissingNote && (totals.net_revenue == null || totals.net_revenue === '') && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}
-  </>;
+  const missingRevenue = showMissingNote && (totals.net_revenue == null || totals.net_revenue === '');
+  return <div className="erp-overview-comparison">
+    <div>
+      <h4>当前</h4>
+      <div className="erp-overview-primary"><dl className="erp-profit-metrics">
+        <div><dt>净利润</dt><dd id="sum-net-profit" className={currentProfitClass(totals.profit_status)}>{displayValue(totals.net_profit)}</dd></div>
+        <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
+      </dl></div>
+    </div>
+    <div>
+      <h4>预计最终</h4>
+      <div className="erp-overview-primary"><dl className="erp-profit-metrics">
+        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" className={projectedProfitClass(totals.projected_net_profit)}>{displayValue(totals.projected_net_profit)}</dd></div>
+        <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
+      </dl></div>
+    </div>
+  </div>;
+}
+
+function ProfitComparison({ data }: { data: Overview }) {
+  const totals = data.totals;
+  return <Table variant="secondary"><Table.ScrollContainer>
+    <Table.Content className="erp-overview-roi" aria-label="当前与预计最终对比">
+      <Table.Header><Table.Column isRowHeader>指标</Table.Column><Table.Column>当前</Table.Column><Table.Column>预计最终</Table.Column></Table.Header>
+      <Table.Body>{comparisonRows.map(([label, field, id, projectedField, projectedId]) => {
+        const estimate = field === 'ad_system_breakeven_roi' && totals.ad_system_breakeven_roi_status === 'estimated_known_costs' && totals[field] != null;
+        return <Table.Row key={field} id={field}><Table.Cell>{label}</Table.Cell><Table.Cell><span id={id}>{estimate ? '≈' : ''}{displayValue(totals[field])}</span></Table.Cell><Table.Cell><span id={projectedId}>{displayValue(totals[projectedField])}</span></Table.Cell></Table.Row>;
+      })}</Table.Body>
+    </Table.Content>
+  </Table.ScrollContainer></Table>;
 }
 
 function ProfitHelp({ data }: { data: Overview }) {
@@ -128,8 +157,8 @@ export function Summary({ data, scope, stateMessage, salesPrices, costPrices, fe
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
         {feeFacts}{costPrices}
       </Card.Content></Card>
-      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3"><span className={data.totals.profit_status === 'loss' ? 'text-danger' : 'erp-table-meta'}>{profitStatus[String(data.totals.profit_status)] ?? text(data.totals.profit_status)}</span><span id="sum-projection-status" className="erp-table-meta">{status[String(data.totals.projection_status)] ?? text(data.totals.projection_status)}</span>{projectionControl}<ProfitHelp data={data} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitComparison data={data} showMissingNote={!stateMessage} />
+      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3"><span className={data.totals.profit_status === 'loss' ? 'text-danger' : data.totals.profit_status === 'profit' ? 'text-accent' : 'erp-table-meta'}>{profitStatus[String(data.totals.profit_status)] ?? text(data.totals.profit_status)}</span><span id="sum-projection-status" className="erp-table-meta">{status[String(data.totals.projection_status)] ?? text(data.totals.projection_status)}</span>{projectionControl}<ProfitHelp data={data} /></div></Card.Header><Card.Content className="space-y-4">
+        <ProfitHeadline data={data} showMissingNote={!stateMessage} /><ProfitComparison data={data} />
         <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>
         <section id="projection-basis-card" className="erp-projection-basis" aria-label="历史预测依据">
           <header className="erp-overview-heading"><div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">历史预测依据</h3></div><span className="erp-report-range">计算日 {calculatedDay ?? '—'}</span></header>
