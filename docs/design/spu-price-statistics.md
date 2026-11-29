@@ -782,6 +782,8 @@ Test odd/even ties, zero-vs-null, missing/invalid independent original vs paid c
 
 ### 7.2 Test layers and concrete matrix
 
+> 2026-11-29 更新：`tests/browser` 浏览器回归层已退役。下表的 browser static / live browser 行及 §7.3 保留为历史设计契约，其中的旧文件与命令不再是当前执行入口。当前价格统计验证保留 `tests/api/test_spu_price_stats.py`、前端组件测试及共享 `tests/support/spu_price_stats_live.py`；`tests/e2e` 仅通过显式 isolated 选择执行。当前测试分层与命令以 [agent-testing.md](../guides/agent-testing.md) 为准。
+
 | Layer | Required test | Evidence / command |
 | --- | --- | --- |
 | parser unit | orders and order_detail same raw fixture; original/sale source, plain/object shape, quantity/gift/status/currency and provenance parity | narrow parser tests through `bash scripts/test_isolated.sh unit ...` |
@@ -792,7 +794,7 @@ Test odd/even ties, zero-vs-null, missing/invalid independent original vs paid c
 | browser static | shared kernel/profile markup, aria, grouped columns contract | useful regression only, never E2E evidence |
 | live browser E2E | real Playwright browser → temporary uvicorn → actual API → same isolated DB; seed then authenticate; prices, sort, totals invariance, errors/retry, mobile | `TTS_ERP_TEST_NO_DOTENV=1 bash scripts/test_isolated.sh e2e tests/browser/test_spu_price_stats_live.py`; pre-collection bootstrap sentinel must prove no `.env` import, collection >0, unavailable browser/API is failure, not skip-green |
 
-### 7.3 Real E2E execution contract
+### 7.3 Real E2E execution contract（历史设计，浏览器回归层已退役）
 
 The live test files are `tests/browser/test_spu_price_stats_live.py` and `tests/support/spu_price_stats_live.py` after explicit release (projection owner released these paths; this doc lane still does not edit them). The test module must declare the verified registry markers exactly:
 

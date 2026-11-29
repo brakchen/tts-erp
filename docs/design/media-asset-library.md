@@ -215,6 +215,6 @@ bash scripts/test_baseline.sh --scope auto \
 
 - `tests/api/test_media_api.py` 使用真实隔离数据库与受控对象存储，覆盖角色门槛、票据签名失败回滚、确认重试及并发结果、搜索筛选、共享引用、归档恢复、解绑及删除。
 - `frontend/src/pages/media-assets/contracts.test.ts` 和 `workflows.test.tsx` 覆盖 wire 契约及界面状态。组件测试由 `tests/frontend/test_components.py` 通过隔离入口调用。
-- `tests/browser/test_media_workflows.py` 操作本次构建的 Chromium 页面。浏览器请求转交同进程 FastAPI，使用真实会话权限与临时数据库。文件传输和读取使用受控字节存储，验证浏览器动作、预览、失败恢复及数据结果。真实 MinIO 网络与 CORS 属于运行环境验证。
+- `tests/browser` 浏览器回归层已退役，当前通过上述 API 与组件测试验证素材工作流。真实浏览器呈现、MinIO 网络与 CORS 属于运行环境验证。
 
-窄集通过 `bash scripts/test_isolated.sh fast tests/api/test_media_api.py tests/frontend/test_components.py tests/browser/test_media_workflows.py` 执行。快速基线使用 `bash scripts/test_baseline.sh`。
+窄集通过 `bash scripts/test_isolated.sh fast tests/api/test_media_api.py tests/frontend/test_components.py` 执行。快速基线使用 `bash scripts/test_baseline.sh`。
