@@ -107,7 +107,20 @@ def test_daily_page_layout_navigation_and_independent_facts(frontend_browser_ren
         expect(navigation_trigger).to_be_focused()
 
     trigger = page.get_by_role("button", name="查看批次 " + example["batch"]["batchId"], exact=True)
-    trigger.focus()
+    grid = page.get_by_role("grid", name="每日视频批次", exact=True)
+    row = grid.get_by_role("row").filter(has=trigger)
+    table_scroll = page.get_by_role("region", name="每日批次表格滚动区域", exact=True)
+    # Enter the grid through its real tab stop. Directly focusing a child in
+    # keyboard modality does not update React Aria's focusedKey, so the grid
+    # may correctly restore the previously focused row over that child.
+    table_scroll.focus()
+    expect(table_scroll).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(row).to_be_focused()
+    # ArrowRight moves row -> first cell -> subsequent cells. The last cell
+    # owns focusMode="child", so its first button receives keyboard focus.
+    for _ in range(row.locator('[role="rowheader"], [role="gridcell"]').count()):
+        page.keyboard.press("ArrowRight")
     expect(trigger).to_be_focused()
     page.keyboard.press("Enter")
     dialog = page.get_by_role("dialog", name="批次详情", exact=True)
