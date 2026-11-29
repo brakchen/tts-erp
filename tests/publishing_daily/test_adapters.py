@@ -70,6 +70,20 @@ def test_fixed_command_ignores_action_payload_and_rejects_unknown_operation():
         bridge._command("arbitrary_shell", {})
 
 
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_executor_stopped_fact_requires_a_consistent_finished_child(tmp_path, monkeypatch, exit_code):
+    import sys
+    script = "import sys,json; json.loads(sys.stdin.readline()); print(json.dumps({'type':'done','result':{'outcome':'blocked','facts':{}}}),flush=True); sys.exit(" + str(exit_code) + ")"
+    monkeypatch.setattr(bridge, "_command", lambda *_: [sys.executable, "-c", script])
+    ctx = context(tmp_path)
+    ctx.check = lambda: None
+    if exit_code:
+        with pytest.raises(UncertainEffect, match="ADAPTER_EXIT_RESULT_CONFLICT"):
+            bridge._run_child(ctx, {})
+    else:
+        assert bridge._run_child(ctx, {})["facts"]["executorStopped"] is True
+
+
 def test_screen_capture_does_not_treat_failed_read_as_null():
     with pytest.raises(RuntimeError, match="SCREEN_ORIGINALS_UNREADABLE"):
         screen_settings(lambda *_: (1, "null"), "d")

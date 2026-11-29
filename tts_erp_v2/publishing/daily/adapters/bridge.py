@@ -161,6 +161,7 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                     raise ExecutionError("ADAPTER_RESULT_INVALID")
                 if child.wait(timeout=5) != 0:
                     raise UncertainEffect("ADAPTER_EXIT_RESULT_CONFLICT")
+                result["facts"] = {**result.get("facts", {}), "executorStopped": True}
                 return result
             if message.get("type") != "step" or message.get("stepId") not in STEPS[operation]:
                 raise ExecutionError("ADAPTER_STEP_INVALID")
