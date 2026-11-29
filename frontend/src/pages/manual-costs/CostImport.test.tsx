@@ -2,13 +2,24 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { utils, write } from 'xlsx';
 import CostImport from './CostImport';
 
 const result = { totalRows: 4, blankCostRows: 1, skippedRows: 1, importRows: 2, importedCount: 1,
   issues: [{ row: 4, spuId: 'TEST_unknown', shopName: 'TEST 店铺', count: 1, reason: '店铺或商品未匹配' }] };
 const json = (data: unknown, status = 201) => new Response(JSON.stringify(data), { status });
 const props = () => ({ rootPath: '/tts', blocked: false, onBusy: vi.fn(), onFence: vi.fn(), onFailure: vi.fn(), onImported: vi.fn() });
-const file = () => new File(['TEST XLSX'], 'TEST_costs.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+const file = (rows: unknown[][] = [
+  ['采购金额(产品-RMB)', '店铺名称', '产品ID'],
+  ['10', 'TEST 店铺', '1730000000000000001'],
+  ['20', 'TEST 店铺', '1730000000000000001'],
+  [null, 'TEST 店铺', '1730000000000000001'],
+]) => {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, utils.aoa_to_sheet(rows), 'TEST');
+  const buffer = write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  return new File([buffer], 'TEST_costs.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+};
 
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -18,14 +29,22 @@ it('imports immediately after choosing a file and displays the backend result wi
   expect(screen.getByRole('button', { name: '导入采购价' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: '选择文件' })).not.toBeInTheDocument();
   expect(screen.queryByText('未选择文件')).not.toBeInTheDocument();
-  const source = file(); await user.upload(screen.getByLabelText('采购价 Excel 文件'), source);
+  await user.upload(screen.getByLabelText('采购价 Excel 文件'), file());
   expect(await screen.findByText('处理成功')).toBeVisible();
   expect(screen.queryByRole('button', { name: /预览|确认导入/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[0][0]).toBe('/tts/v2/reporting/purchase-prices/import');
   const init = fetcher.mock.calls[0][1] as RequestInit;
-  expect(init.body).toBe(source); expect(new Headers(init.headers).get('X-Requested-With')).toBe('tts-erp');
+  expect(typeof init.body).toBe('string');
+  expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+  expect(new Headers(init.headers).get('X-Requested-With')).toBe('tts-erp');
+  const payload = JSON.parse(init.body as string) as { rows: Record<string, unknown>[] };
+  expect(payload.rows).toEqual([
+    { row: 2, shopName: 'TEST 店铺', spuId: '1730000000000000001', spuIdKind: 's', amount: '10', amountKind: 's' },
+    { row: 3, shopName: 'TEST 店铺', spuId: '1730000000000000001', spuIdKind: 's', amount: '20', amountKind: 's' },
+    { row: 4, shopName: 'TEST 店铺', spuId: '1730000000000000001', spuIdKind: 's', amount: null, amountKind: 's' },
+  ]);
   expect(callbacks.onImported).toHaveBeenCalledOnce();
   expect(screen.queryByText(/查看跳过原因/)).not.toBeInTheDocument();
   expect(screen.queryByText(/已更新 1 个商品采购价/)).not.toBeInTheDocument();
@@ -76,4 +95,26 @@ it('disables uploads when the page blocks writing', () => {
   const callbacks = props(); render(<><CostImport {...callbacks} blocked /><Toast.Provider /></>);
   expect(screen.getByLabelText('采购价 Excel 文件')).toBeDisabled();
   expect(screen.getByRole('button', { name: '导入采购价' })).toBeDisabled();
+});
+
+it('rejects a workbook with missing headers locally without calling the server or fencing', async () => {
+  const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  const input = screen.getByLabelText('采购价 Excel 文件');
+  await user.upload(input, file([['TEST wrong header']]));
+  expect(await screen.findByText('处理失败')).toBeVisible();
+  expect(screen.getByText(/表头必须包含且仅包含一列/)).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled(); expect(callbacks.onFence).not.toHaveBeenCalledWith(true);
+  expect(input).toBeEnabled();
+});
+
+it('reports an unreadable workbook locally without calling the server', async () => {
+  const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  const input = screen.getByLabelText('采购价 Excel 文件');
+  await user.upload(input, new File(['TEST XLSX'], 'TEST_costs.xlsx'));
+  expect(await screen.findByText('处理失败')).toBeVisible();
+  expect(screen.getByText('无法读取文件，请上传有效的 .xlsx 工作簿')).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled(); expect(callbacks.onFence).not.toHaveBeenCalledWith(true);
+  expect(input).toBeEnabled();
 });

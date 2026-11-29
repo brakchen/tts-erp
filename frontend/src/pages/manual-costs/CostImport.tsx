@@ -3,8 +3,9 @@ import { Button, toast } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { record } from './contracts';
+import { buildImportPayload } from './importPayload';
 
-// File transfer + bounded XLSX work gets its own budget; ordinary writes stay at 30s.
+// Browser parsing + file transfer + bounded import work gets its own budget; ordinary writes stay at 30s.
 export const IMPORT_DEADLINE_MS = 240_000;
 interface ImportResult {
   totalRows: number; blankCostRows: number; importRows: number;
@@ -53,10 +54,21 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
     }
     flight.current = true; setBusy(true); onBusy(true);
     const notification = toast('处理中', { isLoading: true, timeout: 0 }); activeToast.current = notification;
+    let body: string;
+    try {
+      body = JSON.stringify(buildImportPayload(await file.arrayBuffer()));
+    } catch (error: unknown) {
+      // Local extraction failed: nothing was sent, so the page stays unfenced.
+      flight.current = false; setBusy(false); onBusy(false);
+      if (!mounted.current) return;
+      activeToast.current = toast.update(notification, '处理失败', { variant: 'danger', isLoading: false, timeout: 6000,
+        description: error instanceof Error ? error.message : '无法读取文件，请上传有效的 .xlsx 工作簿' });
+      return;
+    }
     const current = new AbortController(); controller.current = current;
     try {
       const { data, status } = await withinRequestLifetime(current, (signal) => requestJson<unknown>(rootPath, '/v2/reporting/purchase-prices/import', {
-        method: 'POST', body: file, headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, signal,
+        method: 'POST', body, signal,
       }), undefined, IMPORT_DEADLINE_MS);
       if (!mounted.current) return;
       if (status !== 201) throw new Error('导入结果未确认');
