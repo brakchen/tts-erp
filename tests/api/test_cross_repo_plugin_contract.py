@@ -3,6 +3,8 @@
 广告 daily 夹具来自 prod ``plugin.ad_raw_log`` id=432477；today 来自 id=367614。
 订单域按最近 ``dump_processed`` 日志的 endpoint/wire 形状重建（plugin_logs 不存原文）。
 after_sales 线上尚无 dump，夹具按 parser 契约补齐。
+campaignSnapshot 字节来自 ads-data-sync 的真实 createCampaignStatusSync builder，
+与插件 tests/_fixtures/campaign-status-v4-dump.json 保持一致。
 dumps 接口改动时必须同步改本文件和 ``tests/api/_fixtures/``。
 """
 
@@ -41,6 +43,7 @@ ANALYTICS_FIXTURES = (
     "cross-repo-analytics-v4-dump.json",
     "analytics-today-product-dump.json",
     "analytics-daily-campaign-opt-dump.json",
+    "analytics-campaign-snapshot-dump.json",
 )
 
 _CLEANUP_SQLS = (
@@ -58,6 +61,7 @@ _CLEANUP_SQLS = (
     "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
     "DELETE FROM plugin.ad_today WHERE seller_id = :s",
     "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
+    "DELETE FROM plugin.ad_campaigns WHERE seller_id = :s",
 )
 
 
@@ -109,9 +113,34 @@ def test_every_analytics_dump_kind_has_frozen_fixture() -> None:
         payload = _load_fixture(name)
         kinds.add(payload["dump"]["kind"])
         endpoints.add(payload["dump"]["endpoint"])
-    assert kinds == {"daily", "today"}
+    assert kinds == {"daily", "today", "campaignSnapshot"}
     assert "/oec_ads/shopping/v1/oec/stat/post_product_list" in endpoints
     assert "/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list" in endpoints
+    assert "/oec_ads/shopping/v1/oec/stat/post_campaign_list_v2" in endpoints
+
+
+def test_campaign_snapshot_fixture_stores_state_without_cost_facts(
+    api_client, readwrite_key, db_engine
+):
+    payload = _load_fixture("analytics-campaign-snapshot-dump.json")
+    response = _post_dumps(api_client, readwrite_key, ANALYTICS_DUMPS, payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == {"kind": "campaignSnapshot"}
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_campaigns WHERE seller_id = :s") == 1
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 1
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s") == 0
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s") == 0
+    with db_engine.connect() as conn:
+        state = conn.execute(text(
+            "SELECT raw_primary_status, raw_status, raw_opt_status, observed_at "
+            "FROM plugin.ad_campaigns WHERE seller_id = :s "
+            "AND advertiser_id = 'TEST_cross-advertiser' "
+            "AND campaign_id = 'TEST_cross-campaign'"
+        ), {"s": SELLER}).mappings().one()
+    assert state["raw_primary_status"] == "delivery_ok"
+    assert state["raw_status"] == "campaign_delivery_ok"
+    assert state["raw_opt_status"] == "1"
+    assert state["observed_at"].isoformat() == "2026-11-29T08:00:00+00:00"
 
 
 def test_plugin_dump_writes_business_rows_and_is_visible_next_round(
