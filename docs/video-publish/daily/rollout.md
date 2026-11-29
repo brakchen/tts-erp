@@ -12,7 +12,7 @@
 
 ## 2. 通知消费者与人工链路
 
-发布 `publishing.daily_notifications.v1` 的有效不可变版本；URL/Auth 使用现有 secret 引用。接收端实现稳定 X-Event-Id 去重与 2xx 接受合同，绝对 `publicBaseUrl` 带实际 `/tts` 前缀。独立消费者由宿主管理器托管，运行入口 `python -m tts_erp_v2.publishing.daily.notifications`；timer 可用 `--once`。只保留一套计划托管关系，避免被 API 多 worker 重复启动。
+发布 `publishing.daily_notifications.v1` 的有效不可变版本；本次选择飞书自定义机器人，配置 `format=feishu`、`allowedHosts=["open.feishu.cn"]`，URL 和可选 signingSecretRef 使用现有 secret 引用，不填 authRef。未提供真实 webhook 前保持 disabled。核对机器人关键词“每日视频通知”、出口 IP 和签名开关/宿主时钟；绝对 `publicBaseUrl` 带实际 `/tts` 前缀。独立消费者由宿主管理器托管，运行入口 `python -m tts_erp_v2.publishing.daily.notifications`；timer 可用 `--once`。只保留一套计划托管关系，避免被 API 多 worker 重复启动。
 
 消费者设置私有 `--health-file`，配合进程管理器检查最近心跳、最近成功周期及连续失败。安装脚本的 Check/DryRun 或生成 unit 不等于服务已启用；启用、启动、权限和开机行为由部署者核实。配置发布不自动触发测试 webhook。
 
@@ -25,7 +25,9 @@ python scripts/envsetup/install-daily-notifications.py --repo /opt/tts-erp --env
 
 需要时显式传 `--python <服务venv完整路径>`。管理员审核后使用 `--install` 仅写 unit；它不 daemon-reload、不 enable、不 start。后续人工核验 `systemd-analyze verify`、daemon-reload、启用与启动结果。RuntimeDirectory 负责建立 `/run/tts-erp-daily-notifications`，worker 原子写入私有 `0600` 的 `health.json`；直接运行 worker 时须预先准备 health-file 的父目录。`--check` 不核验数据库 schema、已发布渠道或真实网络通路。
 
-真实渠道需在明确授权的受控验收中核实：ERP 产生真实 incident → 通知到接收端 → 打开绝对链接只读查看 → 人工接手 → 手机上处理 → 交还控制并请求复查 → executor 复查。记录每一环节的实际结果。接收端返回 2xx 只证明接受，不证明用户已读；通知失败仍保留 hold。
+真实渠道需在明确授权的受控验收中核实：ERP 产生真实 incident → 飞书群收到文本通知 → 打开绝对链接只读查看 → 人工接手 → 手机上处理 → 交还控制并请求复查 → executor 复查。记录每一环节的实际结果。飞书 HTTP 2xx 加 JSON 整数 code=0 只证明接口接受，不证明用户已读；通知失败仍保留 hold。正文含稳定事件编号；重试可能重复，不能假设飞书按 X-Event-Id 去重。配置/隔离测试不替代真实群到达、链接权限、签名/白名单兼容性验收。
+
+generic 接收端兼容合同保持不变：自行按稳定 X-Event-Id 持久去重并返回 2xx。切换群或渠道前按 [通知运维说明](operations.md#通知与运行配置) 先停用并排空旧 channel、退役旧 secret，再发布新 ID/引用；不把旧消息静默改发新群。消费者的跨 worker 节流和有界重试已实现，其他调用同一机器人的程序仍须纳入实际限频核验。
 
 ## 3. 旧调度退役与单一入口
 
