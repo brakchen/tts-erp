@@ -6,6 +6,8 @@ import Page from './index';
 import type { FrontendBootstrap } from '../../shared/contracts';
 
 vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, error }: { rows: { spu_id: string }[]; error?: string }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}</span>)}{error && <p role="alert">{error}</p>}</div> }));
+// Keep Summary real by default for layout, dates and the focused-save integration.
+// Request/selection cases opt out explicitly; Summary.test.tsx owns metric detail.
 const componentScope = vi.hoisted(() => ({ renderSummary: true }));
 vi.mock('./Summary', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./Summary')>();
@@ -85,6 +87,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('keeps %s dates with results and t
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
 });
 it('checking 仅展示已上架 sends listed_only=true on the next overview read', async () => {
+  componentScope.renderSummary = false;
   await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   const readsBefore = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
@@ -141,17 +144,32 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing filters exclu
   expect(latestParams().get('offset')).toBe('0');
 });
 it('adding one focused search result never implicitly removes existing subscriptions', async () => {
+  // Keep the real Summary in this mutation → refreshed-overview integration.
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?')) {
+      calls.push({ url: String(input), init });
+      const result = payload(); result.totals.net_profit = stored.length === 1 ? '12.0000' : '24.0000';
+      return Promise.resolve(response(result));
+    }
+    return original(input, init);
+  });
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
+  await waitFor(() => expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00'));
   fireEvent.change(screen.getByLabelText('按 SPU ID / 标题搜索'), { target: { value: 'TEST 新' } });
   const option = await screen.findByRole('checkbox', { name: /TEST_NEW/ }); fireEvent.click(option);
   await waitFor(() => expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1));
   const patch = calls.find((call) => call.init?.method === 'PATCH')!;
   expect(JSON.parse(String(patch.init?.body))).toEqual({ addSpuIds: ['TEST_NEW'], removeSpuIds: [] });
   expect(patch.init?.headers && new Headers(patch.init.headers).get('X-Requested-With')).toBe('tts-erp');
+  await screen.findByRole('button', { name: '移除 SPU TEST_NEW' });
+  await waitFor(() => expect(document.getElementById('kpi-net-profit')).toHaveTextContent('24.00'));
   expect(screen.getByRole('button', { name: '移除 SPU TEST_OLD' })).toBeInTheDocument();
+  expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1);
 });
 it('shows every focused SPU inside the search field and removes only the clicked tag after saving', async () => {
+  componentScope.renderSummary = false;
   stored = Array.from({ length: 29 }, (_, i) => ({ spuId: `TEST_TAG_${i}`, title: `TEST 商品 ${i}` }));
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: () => void;
   fetcher.mockImplementation((input, init) => init?.method === 'PATCH' ? new Promise<Response>((resolve) => { finish = () => { void original(input, init).then(resolve); }; }) : original(input, init));
@@ -174,6 +192,7 @@ it('shows every focused SPU inside the search field and removes only the clicked
   expect(stored.map((item) => item.spuId)).toEqual(Array.from({ length: 29 }, (_, i) => `TEST_TAG_${i}`).filter((id) => id !== 'TEST_TAG_12'));
 });
 it('shows focused tags in the search field without allowing readonly removal', async () => {
+  componentScope.renderSummary = false;
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus', roleCapabilities: { readwrite: false, admin: false } }} /><Toast.Provider /></>);
   const remove = await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   expect(screen.getByRole('group', { name: 'SPU 搜索与已选标签' })).toContainElement(remove);
@@ -182,6 +201,7 @@ it('shows focused tags in the search field without allowing readonly removal', a
   expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(0);
 });
 it('a failed focused mutation preserves selection and requires reading facts before another write', async () => {
+  componentScope.renderSummary = false;
   patchFailure = 500; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   const remove = await screen.findByRole('button', { name: '移除 SPU TEST_OLD' }); fireEvent.click(remove);
   const retryRead = await screen.findByRole('button', { name: '重新读取关注事实' });
@@ -213,6 +233,7 @@ it('explains only the typed missing-FX error and leaves no old successful result
   expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
 });
 it('a server write denial remains a denial after reading the focused facts', async () => {
+  componentScope.renderSummary = false;
   patchFailure = 403; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   fireEvent.click(await screen.findByRole('button', { name: '移除 SPU TEST_OLD' }));
   fireEvent.click(await screen.findByRole('button', { name: '重新读取关注事实' }));
@@ -221,6 +242,7 @@ it('a server write denial remains a denial after reading the focused facts', asy
   expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1);
 });
 it('clear cancels a standard bulk lookup and ignores its late response', async () => {
+  componentScope.renderSummary = false;
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: (response: Response) => void;
   fetcher.mockImplementation((input, init) => String(input).includes('channel-product-options') ? new Promise<Response>((resolve) => { finish = resolve; }) : original(input, init));
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); await screen.findByText('TEST_RESULT');
@@ -257,6 +279,7 @@ it('removing a focused item on the last page resets offset before refreshing the
   expect(stored).toHaveLength(100);
 }, 15_000);
 it('a mixed bulk lookup keeps an uncertain focused save visible instead of overwriting it with missing IDs', async () => {
+  componentScope.renderSummary = false;
   patchFailure = 503; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   const input = screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' });
@@ -267,6 +290,7 @@ it('a mixed bulk lookup keeps an uncertain focused save visible instead of overw
   expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1);
 });
 it('changing shop retains the selection Retry-After fence and requires explicit readback after expiry', async () => {
+  componentScope.renderSummary = false;
   vi.useFakeTimers(); let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
   limitedFocusedShop = '7'; shopRows = [shop, { ...shop, id: 8, shop_id: 'TEST_SHOP_EIGHT', account_name: 'TEST 店铺八' }];
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
@@ -289,6 +313,7 @@ it('changing shop retains the selection Retry-After fence and requires explicit 
 });
 
 it.each(['spu-roi', 'focused-spus'])('shows alias in the %s shop picker', async (pageId) => {
+  componentScope.renderSummary = false;
   shopRows = [{ ...shop, shop_alias: 'TEST_alias' } as typeof shop];
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   const picker = screen.getByRole('button', { name: /TEST_alias.*当前店铺/ });
@@ -298,6 +323,7 @@ it.each(['spu-roi', 'focused-spus'])('shows alias in the %s shop picker', async 
 }, 10_000);
 
 it('flags unapplied standard SPU selections until 查询 applies them', async () => {
+  componentScope.renderSummary = false;
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   expect(screen.queryByText('有未应用的 SPU 选择，点击查询生效')).toBeNull();
@@ -311,6 +337,7 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
 });
 
 it('shows only a short lag label for critical sync sources', async () => {
+  componentScope.renderSummary = false;
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   const sources = ['crit', 'warn', 'ok', 'unknown'].map((severity) => ({
     key: `TEST_${severity}`, label: `TEST_${severity}`, synced_at: '2026-11-27T00:00:00Z',
