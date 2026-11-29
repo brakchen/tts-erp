@@ -25,6 +25,15 @@ Component and HTTP checks do not establish native layout, focus, cookie or CORS 
 dependencies/builds are failures, not skipped coverage. Production-mode shells omit dev dependencies
 by default, hence the explicit `--include=dev`; the component adapter explicitly uses `NODE_ENV=test`.
 
+Component interactions must follow the widget's public keyboard model: enter a composite table with
+Tab and move between cells with arrow keys before activating a child control. Calling a nested
+button's `focus()` alone does not synchronize React Aria's collection focus. Keep independent editing
+scenarios in separate cases so each retains meaningful failure/retry assertions within the case budget.
+JSDOM does not load the application's HeroUI CSS, including disabled `pointer-events: none`; when
+checking a disabled control followed by asynchronous enabling, finish its pending press timers while
+it is still disabled, then assert enabling alone makes no write and a new explicit action is required.
+Confirm suspected native interaction defects with the actual styles loaded before changing product code.
+
 ## Development
 
 `npm run dev --prefix frontend` binds Vite to loopback. For a deliberately prepared **local** FastAPI,
