@@ -22,6 +22,8 @@
 
 首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、账号、提交窗口和唯一候选建立作品归属。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
 
+明确未提交且补发预算耗尽/已过截止的缺项不会阻止成功子集挂链。全批发布进入确定终态后，仅核实已发布子集的链接，再核实全部设备收尾；有缺口最终是 `partial`，没有缺口才是 `complete`。结果未知、仍在途或有 hold 时不能用“部分完成”跳过恢复。
+
 注册执行会话前，管理员必须授予 principal 的资源、店铺和操作范围。`GET /me` 返回该 principal 的稳定 actor 标识。客户端注册声明只取授权交集，不能自己增加权限。会话 token 存 hash；executor 请求必须同时带执行会话身份、token 与当前 generation。服务端冻结输入 hash、controlVersion、步骤许可。客户端在不可逆动作前持久化 journal；重启后先同步事实。
 
 资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；客户端缺少作品唯一身份时只能报告 submitted/unknown。
@@ -54,6 +56,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | GET `/events` | 游标读取事件，不能以 memory 代替 |
 | GET/POST `/executor-grants` | 管理员维护执行授权和版本 |
 | POST `/actions/{id}/reconcile` | 人工确认旧执行者停止、无在途动作且交还设备后协调隔离；提交结果仍只核验 |
+| GET `/controls`、POST `/controls/pause`、`/controls/resume` | 管理员按 global/shop/device 暂停；解除指定暂停不解除验证码或其他阻塞 |
 
 命令携带稳定 `requestId`；重试同一个 HTTP 请求保留该 ID。设备动作不因 HTTP 重试而再次发生。429 按 Retry-After；断线、5xx 或响应丢失查询原对象。令牌、文件内容和 webhook 地址不写入错误响应。
 

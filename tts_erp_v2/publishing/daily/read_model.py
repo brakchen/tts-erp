@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import PurePosixPath
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, cast, func, or_, select
 
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction, DailyBatch, DailyEvent, DailyExecutionSession, DailyHold,
@@ -78,8 +78,13 @@ def batches(session, actor, *, status=None, cursor=None, limit=50):
     if status == "active":
         query = query.where(DailyBatch.phase.not_in(["complete", "partial"]))
     elif status == "paused":
-        query = query.where(DailyBatch.id.in_(select(DailyHold.batch_id).where(
-            DailyHold.kind == "user_pause", DailyHold.status != "resolved")))
+        paused_ids = select(DailyVideoTask.batch_id).join(DailyHold, or_(
+            DailyHold.scope_type == "global",
+            (DailyHold.scope_type == "batch") & (DailyHold.scope_key == cast(DailyVideoTask.batch_id, Text)),
+            (DailyHold.scope_type == "shop") & (DailyHold.scope_key == cast(DailyVideoTask.shop_pk, Text)),
+            (DailyHold.scope_type == "device") & (DailyHold.scope_key == DailyVideoTask.device_serial),
+        )).where(DailyHold.kind == "user_pause", DailyHold.status != "resolved")
+        query = query.where(DailyBatch.id.in_(paused_ids))
     elif status in {"planned", "publishing", "linking", "complete", "partial"}:
         query = query.where(DailyBatch.phase == status)
     elif status:

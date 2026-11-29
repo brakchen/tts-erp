@@ -35,7 +35,7 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path):
     def relay(request):
         response = browser.request(request.method, str(request.url), content=request.content, headers=dict(request.headers))
         return httpx.Response(response.status_code, content=response.content, headers=dict(response.headers))
-    sdk = ExecutionClient("http://testserver", "TEST_bearer", DurableJournal(tmp_path / "journal.json"), transport=httpx.MockTransport(relay))
+    sdk = ExecutionClient("https://testserver", "TEST_bearer", DurableJournal(tmp_path / "journal.json"), transport=httpx.MockTransport(relay))
     day = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
     source = tmp_path / day
     folder = source / "1234567890123456789"

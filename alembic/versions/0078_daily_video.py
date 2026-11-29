@@ -26,7 +26,7 @@ CREATE TABLE publishing.daily_batches (
 	created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
 	PRIMARY KEY (id),
 	CONSTRAINT uq_daily_batch_day UNIQUE (workflow_key, business_date),
-	CONSTRAINT daily_batch_phase_check CHECK (phase IN ('planned','publishing','linking','complete'))
+	CONSTRAINT daily_batch_phase_check CHECK (phase IN ('planned','publishing','linking','complete','partial'))
 );
 
 CREATE TABLE publishing.daily_store_plans (
