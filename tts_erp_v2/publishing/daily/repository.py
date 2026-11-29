@@ -1,0 +1,176 @@
+"""Short PostgreSQL transactions and resource fencing for daily work.
+
+The caller commits. Lock order is command advisory -> batch -> action -> sorted
+resource advisory/rows. Never hold a database transaction during phone I/O.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from tts_erp_v2.db.models.publishing import VideoPublishAttempt, VideoPublishTask
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction, DailyBatch, DailyCommand, DailyEvent, DailyExecutionSession,
+    DailyExecutorGrant, DailyHold, DailyResourceLease,
+)
+from tts_erp_v2.publishing.daily.domain import DailyError, canonical_hash, identifier, require_text
+from tts_erp_v2.publishing.repository import _lock_device_slot
+
+
+def database_now(session: Session) -> datetime:
+    result = session.scalar(select(func.clock_timestamp()))
+    if result is None:
+        raise DailyError("DATABASE_CLOCK_UNAVAILABLE", 503)
+    return result
+
+
+def advisory_lock(session: Session, key: str) -> None:
+    number = int.from_bytes(hashlib.sha256(("daily:" + key).encode()).digest()[:8], "big", signed=True)
+    session.execute(select(func.pg_advisory_xact_lock(number)))
+
+
+def idempotent(session: Session, actor: str, operation: str, params: dict, execute: Callable[[], dict]) -> dict:
+    request_id = require_text(params, "requestId", max_length=200)
+    digest = canonical_hash(params)
+    advisory_lock(session, f"command:{actor}:{operation}:{request_id}")
+    prior = session.scalar(select(DailyCommand).where(
+        DailyCommand.actor == actor, DailyCommand.operation == operation, DailyCommand.request_id == request_id,
+    ))
+    if prior:
+        if prior.payload_hash != digest:
+            raise DailyError("IDEMPOTENCY_CONFLICT")
+        return prior.response
+    response = execute()
+    session.add(DailyCommand(actor=actor, operation=operation, request_id=request_id, payload_hash=digest, response=response))
+    session.flush()
+    return response
+
+
+def batch_for_update(session: Session, value: Any) -> DailyBatch:
+    row = session.scalar(select(DailyBatch).where(DailyBatch.id == identifier(value, "batchId")).with_for_update().execution_options(populate_existing=True))
+    if row is None:
+        raise DailyError("BATCH_NOT_FOUND", 404)
+    return row
+
+
+def action_for_update(session: Session, value: Any) -> tuple[DailyAction, DailyBatch]:
+    action_id = identifier(value, "actionId")
+    batch_id = session.scalar(select(DailyAction.batch_id).where(DailyAction.id == action_id))
+    if batch_id is None:
+        raise DailyError("ACTION_NOT_FOUND", 404)
+    batch = batch_for_update(session, batch_id)
+    action = session.scalar(select(DailyAction).where(DailyAction.id == action_id).with_for_update().execution_options(populate_existing=True))
+    assert action is not None
+    return action, batch
+
+
+def execution_session(session: Session, actor: str, params: dict) -> DailyExecutionSession:
+    row = session.get(DailyExecutionSession, identifier(params.get("executionSessionId"), "executionSessionId"))
+    token = params.get("sessionToken")
+    if row is None or row.actor != actor or not isinstance(token, str) or not hmac.compare_digest(row.token_hash, hashlib.sha256(token.encode()).hexdigest()):
+        raise DailyError("EXECUTION_SESSION_FORBIDDEN", 403)
+    grant = session.get(DailyExecutorGrant, actor)
+    if grant is None or not grant.enabled or grant.version != row.grant_version:
+        raise DailyError("EXECUTOR_GRANT_REVOKED", 403)
+    if not set(row.resources).issubset(grant.resources) or not set(row.operations).issubset(grant.operations) or not set(row.shop_pks).issubset(grant.shop_pks):
+        raise DailyError("EXECUTOR_SCOPE_CHANGED", 403)
+    return row
+
+
+def lock_resources(session: Session, keys: list[str]) -> list[DailyResourceLease]:
+    rows = []
+    for key in sorted(set(keys)):
+        # Manual claim/cleanup uses this same transaction advisory lock.
+        if key.startswith("device:"):
+            _lock_device_slot(session, key.removeprefix("device:"))
+        else:
+            advisory_lock(session, "resource:" + key)
+        session.execute(insert(DailyResourceLease).values(resource_key=key, generation=0, state="idle").on_conflict_do_nothing())
+        row = session.scalar(select(DailyResourceLease).where(DailyResourceLease.resource_key == key).with_for_update().execution_options(populate_existing=True))
+        assert row is not None
+        rows.append(row)
+    return rows
+
+
+def manual_device_busy(session: Session, serial: str) -> bool:
+    """Expired manual leases do not prove a physical operation has stopped."""
+    query = select(VideoPublishTask.id).where(
+        VideoPublishTask.target_device_serial == serial,
+        (VideoPublishTask.status == "running")
+        | VideoPublishTask.device_cleanup_status.in_(["pending", "failed"])
+        | VideoPublishTask.cleanup_lease_owner.is_not(None)
+        | select(VideoPublishAttempt.id).where(
+            VideoPublishAttempt.task_id == VideoPublishTask.id,
+            VideoPublishAttempt.status.in_(["created", "submitting", "queued", "running", "unknown"]),
+        ).exists(),
+    ).limit(1)
+    return session.scalar(query) is not None
+
+
+def holds_for_action(session: Session, action: DailyAction) -> list[DailyHold]:
+    rows = list(session.scalars(select(DailyHold).where(DailyHold.status != "resolved")))
+    result = []
+    for hold in rows:
+        applies = (
+            hold.scope_type == "global"
+            or hold.scope_type == "batch" and hold.scope_key == str(action.batch_id)
+            or hold.scope_type == "shop" and hold.scope_key == str(action.shop_pk)
+            or hold.scope_type == "device" and hold.scope_key == action.device_serial
+        )
+        if not applies:
+            continue
+        # Human resolution is a narrowly scoped read-only exception to this
+        # exact captcha; user/global pauses remain in force for normal work.
+        if action.operation == "verify_human_resolution" and hold.kind == "captcha" and str(hold.id) == action.input.get("incidentId") and hold.version == action.input.get("incidentVersion"):
+            continue
+        # A user pause blocks publication, but must not deadlock observation of
+        # a manually resolved captcha. It is not cleared by that observation.
+        if action.operation == "verify_human_resolution" and hold.kind == "user_pause" and hold.scope_type == "batch" and hold.scope_key == str(action.batch_id):
+            continue
+        result.append(hold)
+    return result
+
+
+def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool = False) -> tuple[DailyAction, DailyBatch, DailyExecutionSession]:
+    owner = execution_session(session, actor, params)
+    action, batch = action_for_update(session, params.get("actionId"))
+    if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
+        raise DailyError("ACTION_OWNER_MISMATCH", 403)
+    if not allow_ended and (action.status not in {"leased", "inflight"} or action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):
+        raise DailyError("LEASE_LOST")
+    return action, batch, owner
+
+
+def add_event(session: Session, *, actor: str, kind: str, payload: dict, batch_id: UUID | None = None, action_id: UUID | None = None, incident_id: UUID | None = None, event_key: str | None = None, sequence: int | None = None, notify: bool = False) -> DailyEvent:
+    row = DailyEvent(
+        event_key=event_key or str(uuid4()), actor=actor, kind=kind, payload=payload,
+        batch_id=batch_id, action_id=action_id, incident_id=incident_id, sequence=sequence,
+        notification_state="pending" if notify else "none",
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def enqueue(session: Session, *, batch: DailyBatch, operation: str, logical_key: str, shop_pk: int, resources: list[str], inputs: dict, device_serial: str | None = None, video_task_id: UUID | None = None) -> DailyAction:
+    existing = session.scalar(select(DailyAction).where(DailyAction.logical_key == logical_key))
+    if existing is not None:
+        return existing
+    row = DailyAction(
+        batch_id=batch.id, operation=operation, logical_key=logical_key,
+        shop_pk=shop_pk, device_serial=device_serial, resources=sorted(set(resources)),
+        input=inputs, input_hash=canonical_hash(inputs), video_task_id=video_task_id,
+        status="queued", control_version=batch.control_version,
+    )
+    session.add(row)
+    session.flush()
+    return row
