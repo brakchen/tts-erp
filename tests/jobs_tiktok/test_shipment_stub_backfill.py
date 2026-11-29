@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 
-from sqlalchemy import select, update
-
 import pytest
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -18,6 +20,23 @@ from tts_erp_v2.db.models import (
 from tts_erp_v2.jobs.tiktok.shipment_stubs import extract_shipment_stub
 
 pytestmark = [pytest.mark.domain_logistics, pytest.mark.layer_integration]
+
+
+@contextmanager
+def _capture_shipment_writes(session: Session) -> Iterator[list[str]]:
+    statements: list[str] = []
+
+    def capture_write(_connection, _cursor, statement, _parameters, _context, _executemany):
+        normalized = " ".join(statement.lower().replace('"', "").split())
+        if normalized.startswith(("insert into fulfillment.shipments ", "update fulfillment.shipments ")):
+            statements.append(statement)
+
+    connection = session.connection()
+    event.listen(connection, "before_cursor_execute", capture_write)
+    try:
+        yield statements
+    finally:
+        event.remove(connection, "before_cursor_execute", capture_write)
 
 
 def _make_account(session, *, shop_id: str) -> ChannelAccount:
@@ -585,18 +604,15 @@ def test_backfill_skips_update_when_stub_fields_already_match(db_session) -> Non
     assert shipment.tracking_number == "TN_NOOP"
     first_id = shipment.id
 
-    frozen = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
-    db_session.execute(
-        update(Shipment).where(Shipment.id == first_id).values(updated_at=frozen)
+    # The production UPDATE trigger owns updated_at; retain its actual value.
+    updated_at_before = _aware(
+        db_session.execute(select(Shipment.updated_at).where(Shipment.id == first_id)).scalar_one()
     )
-    db_session.flush()
-    db_session.expire_all()
-    assert _aware(
-        db_session.execute(select(Shipment).where(Shipment.id == first_id)).scalar_one().updated_at
-    ) == frozen
 
-    second = run_backfill(db_session, apply=True)
-    db_session.flush()
+    with _capture_shipment_writes(db_session) as shipment_writes:
+        second = run_backfill(db_session, apply=True)
+        db_session.flush()
+    assert shipment_writes == []
     db_session.expire_all()
     again = db_session.execute(
         select(Shipment).where(Shipment.order_pk == so.id)
@@ -605,7 +621,7 @@ def test_backfill_skips_update_when_stub_fields_already_match(db_session) -> Non
     assert again.id == first_id
     assert again.tracking_number == "TN_NOOP"
     assert again.provider_name == "UPS Name"
-    assert _aware(again.updated_at) == frozen
+    assert _aware(again.updated_at) == updated_at_before
 
 
 def test_resume_cli_requires_both_cursor_parts() -> None:
@@ -660,18 +676,17 @@ def test_backfill_same_batch_keeps_db_latest_and_skips_stale_raw(db_session) -> 
         select(Shipment).where(Shipment.order_pk == so.id)
     ).scalar_one()
     first_id = shipment.id
-    frozen = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
-    db_session.execute(
-        update(Shipment).where(Shipment.id == first_id).values(updated_at=frozen)
+    updated_at_before = _aware(
+        db_session.execute(select(Shipment.updated_at).where(Shipment.id == first_id)).scalar_one()
     )
-    db_session.flush()
-    db_session.expire_all()
     sales_order_pk = db_session.execute(
         select(Shipment.order_pk).where(Shipment.id == first_id)
     ).scalar_one()
 
-    counts = run_backfill(db_session, apply=True, batch_size=10)
-    db_session.flush()
+    with _capture_shipment_writes(db_session) as shipment_writes:
+        counts = run_backfill(db_session, apply=True, batch_size=10)
+        db_session.flush()
+    assert shipment_writes == []
     db_session.expire_all()
     again = db_session.execute(
         select(Shipment).where(Shipment.order_pk == sales_order_pk)
@@ -681,7 +696,7 @@ def test_backfill_same_batch_keeps_db_latest_and_skips_stale_raw(db_session) -> 
     assert counts["raw_value_mismatches"] == 0
     assert again.id == first_id
     assert again.tracking_number == "TN_NEW"
-    assert _aware(again.updated_at) == frozen
+    assert _aware(again.updated_at) == updated_at_before
 
 
 def test_backfill_same_batch_writes_only_latest_when_db_is_stale(db_session) -> None:
