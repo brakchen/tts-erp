@@ -1,7 +1,8 @@
 """Durable human notifications, independent of executor/model lifetime.
 
-Delivery is at least once. Receivers deduplicate X-Event-Id; neither a delivered
-message nor a human acknowledgement releases the physical-device hold.
+Delivery is at least once. Generic receivers deduplicate X-Event-Id; Feishu
+does not promise this, so retries can duplicate messages. Neither delivery nor
+a human acknowledgement releases the physical-device hold.
 """
 from __future__ import annotations
 
@@ -23,10 +24,11 @@ from sqlalchemy.orm import aliased
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigSecret
 from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
 from tts_erp_v2.proxy.token_service import decrypt
-from tts_erp_v2.publishing.daily.repository import add_event, lock_event_stream
+from tts_erp_v2.publishing.daily.feishu_notification import send_feishu
 from tts_erp_v2.publishing.daily.notification_transport import (
     NotificationError, incident_link, public_base_url, send_https, valid_host,
 )
+from tts_erp_v2.publishing.daily.repository import add_event, advisory_lock, lock_event_stream
 from tts_erp_v2.runtime_config.repository import published_revision
 from tts_erp_v2.runtime_config.validation import is_secret_reference
 
@@ -61,7 +63,9 @@ def validate_config(payload):
             or type(channel.get("enabled")) is not bool
             or not is_secret_reference(channel.get("urlRef"))
             or (channel.get("authRef") is not None and not is_secret_reference(channel["authRef"]))
-            or channel.get("format", "generic") != "generic"
+            or channel.get("format", "generic") not in ("generic", "feishu")
+            or (channel.get("signingSecretRef") is not None and not is_secret_reference(channel["signingSecretRef"]))
+            or "signingSecret" in channel
             or not isinstance(hosts, list) or not hosts or not all(valid_host(h) for h in hosts)
             or not isinstance(channel.get("events", []), list)
             or not all(isinstance(event, str) for event in channel.get("events", []))
@@ -70,6 +74,11 @@ def validate_config(payload):
             or type(channel.get("reminderSeconds", 1800)) is not int or not 300 <= channel.get("reminderSeconds", 1800) <= 86400
             or not isinstance(channel.get("deviceSerials", []), list)
             or not all(isinstance(s, str) for s in channel.get("deviceSerials", []))):
+            raise NotificationError("NOTIFICATION_CONFIG_INVALID")
+        if channel.get("format", "generic") == "feishu":
+            if hosts != ["open.feishu.cn"] or channel.get("authRef") is not None:
+                raise NotificationError("NOTIFICATION_CONFIG_INVALID")
+        elif channel.get("signingSecretRef") is not None:
             raise NotificationError("NOTIFICATION_CONFIG_INVALID")
         ids.add(cid)
 
@@ -85,7 +94,7 @@ def _secret_row(session, reference):
 
 def _fingerprints(session, channel):
     return {key: _secret_row(session, channel[key]).fingerprint
-            for key in ("urlRef", "authRef") if channel.get(key)}
+            for key in ("urlRef", "authRef", "signingSecretRef") if channel.get(key)}
 
 
 def _payload(event, hold, channel, fingerprints, public_base):
@@ -183,7 +192,7 @@ def schedule_reminders(session, *, limit=50):
 
 
 
-def deliver_one(session_factory, *, sender=send_https, owner=None, counters=None):
+def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu, owner=None, counters=None):
     def counted(status):
         if counters is not None:
             counters[status] = counters.get(status, 0) + 1
@@ -214,6 +223,7 @@ def deliver_one(session_factory, *, sender=send_https, owner=None, counters=None
                 raise NotificationError("NOTIFICATION_SECRET_CHANGED")
             url = decrypt(_secret_row(session, channel["urlRef"]).encrypted_value)
             auth = decrypt(_secret_row(session, channel["authRef"]).encrypted_value) if channel.get("authRef") else None
+            signing_secret = decrypt(_secret_row(session, channel["signingSecretRef"]).encrypted_value) if channel.get("signingSecretRef") else None
         except Exception as error:
             row.status = "failed"
             row.last_error = str(error) if isinstance(error, NotificationError) else "NOTIFICATION_SECRET_UNAVAILABLE"
@@ -225,6 +235,23 @@ def deliver_one(session_factory, *, sender=send_https, owner=None, counters=None
             row.lease_owner, row.lease_expires_at = None, None
             row.updated_at = now
             return counted("failed")
+        if channel.get("format", "generic") == "feishu":
+            # Same destination (even through different secret references or
+            # channels) shares one database admission clock across workers.
+            # The transaction ends before any DNS/network I/O below.
+            fingerprint = row.payload["secretFingerprints"]["urlRef"]
+            advisory_lock(session, "notification-feishu:" + fingerprint)
+            now = session.scalar(select(func.clock_timestamp()))
+            latest = session.scalar(select(func.max(DailyNotification.last_attempt_at)).where(
+                DailyNotification.payload["channel"]["format"].astext == "feishu",
+                DailyNotification.payload["secretFingerprints"]["urlRef"].astext == fingerprint,
+            ))
+            if latest is not None and now < latest + timedelta(milliseconds=650):
+                row.status = "retrying" if row.attempt_count else "pending"
+                row.next_attempt_at = latest + timedelta(milliseconds=650)
+                row.lease_owner, row.lease_expires_at = None, None
+                row.updated_at = now
+                return True  # Deferred admission does not spend an attempt.
         row.status, row.lease_owner = "sending", owner
         row.lease_expires_at = now + timedelta(seconds=60)
         row.attempt_count += 1
@@ -235,7 +262,10 @@ def deliver_one(session_factory, *, sender=send_https, owner=None, counters=None
     try:
         if counters is not None:
             counters["attempted"] = counters.get("attempted", 0) + 1
-        status = sender(url, auth, event_payload, dedupe_key, channel["allowedHosts"])
+        if channel.get("format", "generic") == "feishu":
+            status = feishu_sender(url, signing_secret, event_payload, dedupe_key, channel["allowedHosts"])
+        else:
+            status = sender(url, auth, event_payload, dedupe_key, channel["allowedHosts"])
         if type(status) is not int or not 100 <= status <= 599:
             failure = "WEBHOOK_RESPONSE_INVALID"
         elif not 200 <= status < 300:
@@ -334,7 +364,7 @@ def write_health(path, state):
             os.unlink(temporary)
 
 
-def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_https):
+def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_https, feishu_sender=send_feishu):
     stop = stop or threading.Event()
     timestamp = lambda: datetime.now(UTC).isoformat()
     state = {"schemaVersion": 1, "status": "starting", "pid": os.getpid(),
@@ -353,7 +383,7 @@ def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_
             for _ in range(50):
                 if stop.is_set() or time.monotonic() >= deadline:
                     break
-                if not deliver_one(factory, sender=sender, counters=state["counters"]):
+                if not deliver_one(factory, sender=sender, feishu_sender=feishu_sender, counters=state["counters"]):
                     break
                 state["heartbeatAt"] = timestamp()
                 write_health(health_file, state)
