@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { platform, verifyStoreBinding } from './link_platform.mjs';
+import { cliCommand } from './link_command.mjs';
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]();
 const read = async () => JSON.parse((await lines.next()).value);
@@ -11,11 +12,12 @@ const { operation, input, config } = request;
 const accepted = new Set(['scan_link_candidates', 'link_one', 'verify_link', 'audit_batch']);
 if (!accepted.has(operation)) throw new Error('OPERATION_UNSUPPORTED');
 const binding = config.stores?.[String(input.shopPk)];
-if (!binding?.storeId || !binding?.expectedName || !config.ziniaoExecutable) throw new Error('STORE_NOT_CONFIGURED');
+if (!binding?.storeId || !binding?.expectedName) throw new Error('STORE_NOT_CONFIGURED');
+const command = cliCommand(config);
 const bundle = 'https://lf-gs-frontend-cn.fanchenstatic.com/obj/she-op-static/i18n/ecom/business/creation-atlas/ads/js/entry-esm.j28t9i1h.js';
 
 function cli(args) {
-  const result = spawnSync(config.ziniaoExecutable, args, {
+  const result = spawnSync(command.executable, [...command.prefix, ...args], {
     shell: false, encoding: 'utf8', timeout: 100000, maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
   });
