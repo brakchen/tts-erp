@@ -516,3 +516,94 @@ def test_later_global_pause_does_not_rewrite_terminal_history(db_session, comple
     assert after["holds"] == []
     with pytest.raises(DailyError, match="BATCH_TERMINAL"):
         S.pause_batch(db_session, "TEST_operator", {"requestId": str(uuid4()), "batchId": str(batch.id)})
+
+
+def _link_audit_and_closeout(db, actor, creds):
+    link = _claim(db, actor, creds)["action"]
+    assert link["operation"] == "link_one"
+    _permit(db, actor, creds, link, "read")
+    _finish(db, actor, creds, link, "linked_verified", {"accountId": "TEST_account_4", "platformVideoId": link["input"]["platformVideoId"], "linkedProductIds": ["TEST_product"], "scanComplete": True})
+    audit = _claim(db, actor, creds)["action"]
+    assert audit["operation"] == "audit_batch"
+    _permit(db, actor, creds, audit, "verify")
+    _finish(db, actor, creds, audit, "audit_passed", {"scanComplete": True, "verifiedVideoTaskIds": audit["input"]["videoTaskIds"]})
+    return _closeout(db, actor, creds)
+
+
+@pytest.mark.parametrize("failed_outcome", ["blocked", "unknown"])
+def test_second_human_recheck_can_complete_after_first_observation_failed(db_session, failed_outcome):
+    actor, batch, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    source = _claim(db_session, actor, creds)["action"]
+    incident = S.append_events(db_session, actor, _params(creds, source, eventId=str(uuid4()), sequence=1, kind="captcha.detected", facts={"noInFlight": True}))["incident"]
+    first_request = S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": incident["incidentId"], "rowVersion": incident["rowVersion"], "controlReturned": True})
+    first = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, first, "human_resolution")
+    _finish(db_session, actor, creds, first, failed_outcome, {"captchaAbsent": False, "noInFlight": True, "executorStopped": True, "incidentVersion": first_request["rowVersion"]})
+    failed = db_session.get(DailyAction, UUID(first["actionId"]))
+    assert failed.status == "settled" and failed.result["outcome"] == failed_outcome
+    hold = db_session.get(DailyHold, UUID(incident["incidentId"]))
+    assert hold.status == "awaiting_human"
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+    second_request = S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": str(hold.id), "rowVersion": hold.version, "controlReturned": True})
+    second = _claim(db_session, actor, creds)["action"]
+    assert second["actionId"] != first["actionId"]
+    _permit(db_session, actor, creds, second, "human_resolution")
+    _finish(db_session, actor, creds, second, "human_verified", {"captchaAbsent": True, "noInFlight": True, "executorStopped": True, "accountId": "TEST_account_4", "incidentVersion": second_request["rowVersion"]})
+    publish = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, publish, "submit")
+    _finish(db_session, actor, creds, publish, "published_verified", {"accountId": "TEST_account_4", "verdict": "published", "platformVideoId": f"TEST_post_{uuid4()}"})
+    assert _link_audit_and_closeout(db_session, actor, creds)["batch"]["phase"] == "complete"
+    assert db_session.scalar(select(func.count()).select_from(DailyRecoveryRound).where(DailyRecoveryRound.batch_id == batch.id)) == 0
+
+
+def test_uncertain_failed_human_check_needs_reconciliation_before_new_check(db_session):
+    actor, _, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    source = _claim(db_session, actor, creds)["action"]
+    incident = S.append_events(db_session, actor, _params(creds, source, eventId=str(uuid4()), sequence=1, kind="captcha.detected", facts={"noInFlight": True}))["incident"]
+    S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": incident["incidentId"], "controlReturned": True})
+    first = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, first, "human_resolution")
+    _finish(db_session, actor, creds, first, "unknown", {"noInFlight": False, "executorStopped": False})
+    assert db_session.get(DailyResourceLease, "device:TEST_phone").state == "quarantined"
+    assert db_session.get(DailyAction, UUID(first["actionId"])).status == "blocked"
+    S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": incident["incidentId"], "controlReturned": True})
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+    S.reconcile_action(db_session, "TEST_operator", {"requestId": str(uuid4()), "actionId": first["actionId"], "facts": {"executorStopped": True, "noInFlight": True, "controlReturned": True}, "evidenceRefs": ["TEST_operator_observed_stop"]})
+    assert db_session.get(DailyAction, UUID(first["actionId"])).status == "cancelled"
+    assert db_session.get(DailyHold, UUID(incident["incidentId"])).status != "resolved"
+    assert _claim(db_session, actor, creds)["action"]["operation"] == "verify_human_resolution"
+
+
+@pytest.mark.parametrize("stopped,no_in_flight", [(True, True), (False, True), (True, False)])
+def test_scan_supersedes_only_stopped_unoccupied_failed_phone_observation(db_session, stopped, no_in_flight):
+    actor, batch, creds = _setup(db_session)
+    batch.policy = {**batch.policy, "linkWaitSeconds": 600}
+    _precheck(db_session, actor, creds)
+    publish = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, publish, "submit")
+    _finish(db_session, actor, creds, publish, "submitted", {"accountId": "TEST_account_4", "noInFlight": True})
+    verify = _claim(db_session, actor, creds)["action"]
+    assert verify["operation"] == "verify_submission"
+    _permit(db_session, actor, creds, verify, "observe")
+    _finish(db_session, actor, creds, verify, "unknown", {"accountId": "TEST_account_4", "noInFlight": no_in_flight, "executorStopped": stopped})
+    batch.policy = {**batch.policy, "linkWaitSeconds": 0}
+    scan = _claim(db_session, actor, creds)["action"]
+    assert scan["operation"] == "scan_link_candidates"
+    _permit(db_session, actor, creds, scan, "read")
+    row = {"platformVideoId": f"TEST_post_{uuid4()}", "username": "TEST_account_4", "caption": publish["input"]["caption"], "createdAt": datetime.now(UTC).isoformat()}
+    _finish(db_session, actor, creds, scan, "candidates_observed", {"scanComplete": True, "rows": [row]})
+    observed = db_session.get(DailyAction, UUID(verify["actionId"]))
+    assert observed.result["outcome"] == "unknown"
+    if stopped and no_in_flight:
+        assert observed.status == "cancelled"
+        assert _link_audit_and_closeout(db_session, actor, creds)["batch"]["phase"] == "complete"
+    else:
+        assert observed.status == "blocked"
+        assert _claim(db_session, actor, creds)["status"] == "wait"
+        if not no_in_flight:
+            assert db_session.get(DailyResourceLease, "device:TEST_phone").state == "quarantined"
+        S.reconcile_action(db_session, "TEST_operator", {"requestId": str(uuid4()), "actionId": verify["actionId"], "facts": {"executorStopped": True, "noInFlight": True, "controlReturned": True}, "evidenceRefs": ["TEST_operator_observed_stop"]})
+        assert observed.status == "cancelled"
+        assert _link_audit_and_closeout(db_session, actor, creds)["batch"]["phase"] == "complete"

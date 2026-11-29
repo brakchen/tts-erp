@@ -705,9 +705,17 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                         if owned and not manual_device_busy(session, candidate_video.device_serial):
                             _release(session, source)
                             add_event(session, actor=actor, kind="resource.reconciled_from_platform", batch_id=batch.id, action_id=source.id, payload={"scanActionId": str(action.id), "platformVideoId": candidate_video.platform_video_id})
-                for observation in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "verify_submission", DailyAction.status == "queued")):
+                for observation in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "verify_submission", DailyAction.status.in_(["queued", "blocked"]))):
+                    prior = observation.result or {}
+                    stopped = prior.get("facts", {}).get("executorStopped") is True and prior.get("facts", {}).get("noInFlight") is True
+                    occupied = session.scalar(select(DailyResourceLease.resource_key).where(DailyResourceLease.action_id == observation.id, DailyResourceLease.state != "idle").limit(1))
+                    if observation.write_intent or occupied or (observation.status == "blocked" and not stopped):
+                        continue
+                    # Preserve the failed observation and its evidence; only
+                    # this video's stopped read is superseded by a unique,
+                    # authoritative platform identity. Never cancel a writer.
                     observation.status = "cancelled"
-                    observation.result = {"outcome": "superseded_by_platform_evidence", "scanActionId": str(action.id)}
+                    observation.result = {**prior, "supersededByScanActionId": str(action.id), "supersededByPlatformVideoId": candidate_video.platform_video_id}
             action.result = {**action.result, "matchedVideoTaskIds": matched, "unresolvedVideoTaskIds": ambiguous}
             action.status = "settled" if not ambiguous else "blocked"
         elif outcome == "linked_verified":
@@ -763,6 +771,11 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                 hold.status = "awaiting_human"
                 hold.version += 1
                 hold.recheck_action_id = None
+            if facts.get("noInFlight") is True and facts.get("executorStopped") is True:
+                # The observation finished without resolving the hold. A later
+                # successful recheck must not inherit this obsolete blocker.
+                # Uncertain physical work still retains its quarantine below.
+                action.status = "settled"
         action.finished_at = now
         batch.row_version += 1
         _release(session, action, quarantine=quarantine)
@@ -992,7 +1005,23 @@ def reconcile_action(session: Session, actor: str, params: dict) -> dict:
         if any(r.action_id not in {None, action.id} for r in resources):
             raise DailyError("RESOURCE_OWNED_BY_OTHER_ACTION")
         _release(session, action)
-        if action.write_intent and action.video_task_id:
+        if action.operation == "verify_human_resolution":
+            hold = session.get(DailyHold, identifier(action.input["incidentId"]))
+            if hold is None or hold.status != "resolution_check_requested" or hold.version != action.input["incidentVersion"]:
+                action.status = "cancelled"
+            elif not holds_for_action(session, action):
+                action.status = "queued"
+                action.execution_session_id = None
+                action.permits = {}
+            else:
+                action.status = "blocked"
+        elif action.operation == "verify_submission" and not action.write_intent and action.video_task_id and (video := session.get(DailyVideoTask, action.video_task_id)) is not None and video.publish_status == "published_verified" and video.platform_video_id:
+            # The operator has now proven the old observer stopped. Its video
+            # already has authoritative identity, so repeating a lost local
+            # run receipt would add no evidence and can never unblock it.
+            action.status = "cancelled"
+            action.result = {**(action.result or {}), "supersededByPlatformVideoId": video.platform_video_id, "reconciledEvidenceRefs": params["evidenceRefs"]}
+        elif action.write_intent and action.video_task_id:
             video = session.get(DailyVideoTask, action.video_task_id)
             assert video is not None
             verify = "verify_link" if action.operation == "link_one" else "verify_submission"
