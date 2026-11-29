@@ -57,6 +57,18 @@
 
 人工状态与投递状态分别显示。通知“接收端已接受”不表示用户已读；通知失败、未配置或已停用也不会取消人工待办或放行设备。页面显示最近发送尝试、下一次尝试和最近接收时间。保存配置不自动发测试消息；测试发送必须由相应明确操作触发。
 
+验证码渠道已选择飞书自定义机器人，代码提供 `format=feishu`；真实 webhook、签名安全设置、群接收与生产配置仍需受控验收。把群机器人 webhook 存入现有 secret，用 `urlRef` 引用；allowedHosts 固定为 `["open.feishu.cn"]`。开启飞书“签名校验”时，另建签名密钥 secret 并填 `signingSecretRef`；未开启时省略该字段。飞书渠道不使用 `authRef`。示例见 [notification-config.example.json](notification-config.example.json)，默认草稿仍 disabled，不包含真实地址或密钥。
+
+示例 schema 使用现有运行配置验证器支持的子集，禁止未声明渠道字段和明文签名密钥，并始终要求 publicBaseUrl（disabled 草稿也一样）。正式保存前把示例 ERP 地址替换为真实 HTTPS 根地址与部署前缀；不要把文件外层的 channelExample/genericChannelExample 当作配置 payload，选择一个示例渠道放入 draftPayload.channels 后走原有检查与发布流程。
+
+正文固定含“每日视频通知”、事件/待办编号、脱敏设备和带 `/tts` 前缀的 ERP 只读详情链接。若机器人启用关键词校验，可选择“每日视频通知”；若启用 IP 白名单，核对实际消费者出口公网 IP；签名校验需宿主时钟正确，签名使用秒级时间且每次实际重试重新生成。三种安全设置以飞书群配置为准，不通过代码自动关闭。
+
+飞书必须同时满足 HTTP 2xx 和 JSON 整数 `code=0` 才显示已接受，旧 `StatusCode` 不作为替代。`FEISHU_SIGNATURE_REJECTED` 核对签名 secret/时钟，`FEISHU_IP_REJECTED` 核对出口白名单，`FEISHU_KEYWORD_REJECTED` 核对正文关键词；`FEISHU_RATE_LIMITED` 等非零业务码按原预算退避，不能把 HTTP 200 当成成功。缺少 code、畸形或超大 JSON 报 `FEISHU_RESPONSE_INVALID`/`WEBHOOK_RESPONSE_TOO_LARGE`，原始响应和 webhook 不进入日志。每次发送正文不超过 20 KiB，响应最多读取 16 KiB；正文不包含截图、素材路径、会话凭据或签名密钥。
+
+消费者通过数据库共享目的地指纹节流：相同 webhook（即使使用不同 secret 引用/渠道）发送准入间隔至少 650 ms，等待不扣重试次数。官方上限为单机器人 5 次/秒、100 次/分钟；此限制不包含别的程序直接发消息。飞书没有承诺识别 `X-Event-Id` 去重，响应丢失或消费者崩溃后的重试可能重复；按正文事件编号识别同一通知，不再次处理已完成待办。只有服务端复查成功能解除匹配 hold。[官方协议](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)
+
+目标迁移需保留冻结语义：先停用旧 channel 并等待在途发送结束、待发送记录被抑制，再退役旧 URL/签名 secret；用新 secret 名称和新 channel ID 发布新目标。仅给同一 channel ID 换 urlRef 不会让旧 outbox 改投新群；直接改旧 secret 会使原 fingerprint 不匹配并失败。保留历史通知与失败，不重置预算或自动重放失败事件。通用接收端继续使用 `format=generic`（省略时也是 generic），要求它自行持久去重并以 2xx 接受；它不会自动变成飞书格式。
+
 ## 操作超时后的核对
 
 页面所有写操作均只发送一次，并携带新的 `requestId` 与原对象 `rowVersion` 作为 `expectedVersion`。快速重复点击被拦截。服务器409冲突、网络中断、等待超时、5xx或成功响应格式不合法时，页面阻止继续写入并显示“查询当前事实”。
