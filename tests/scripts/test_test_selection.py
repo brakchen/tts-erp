@@ -9,7 +9,6 @@ import pytest
 
 from scripts import _test_selection as selection_module
 from scripts._test_selection import (
-    DRAWER_BROWSER,
     MONITOR_TESTS,
     OAUTH_TESTS,
     PROFITABILITY_TESTS,
@@ -26,25 +25,22 @@ from scripts._test_selection import (
 )
 
 
-def test_page_ui_change_runs_its_browser_and_components():
+def test_page_ui_change_runs_components_without_a_browser_build():
     plan = select(["frontend/src/pages/dashboard/index.tsx", "README.md"])
     assert plan.frontend and plan.vitest == ["src/pages/dashboard/"]
-    assert plan.browser_mock == ["tests/browser/test_frontend_dashboard_layout.py"]
-    assert plan.build and not (plan.backend or plan.backend_all or plan.scenarios)
+    assert selection_module.SOURCE_CONTRACTS in plan.checks
+    assert not (plan.build or plan.backend or plan.backend_all or plan.scenarios)
 
-
-def test_dashboard_layout_adds_only_its_mock_browser_file():
+def test_dashboard_layout_selects_components_and_style_contracts():
     plan = select(["frontend/src/pages/dashboard/spacing with spaces.css"])
-    assert plan.browser_mock == ["tests/browser/test_frontend_dashboard_layout.py"]
-    assert plan.build and not plan.scenarios
+    assert plan.vitest == ["src/pages/dashboard/"]
+    assert selection_module.STYLE_TOKENS in plan.checks
+    assert not (plan.build or plan.scenarios)
 
-
-def test_runninghub_page_keeps_its_real_browser_boundaries():
+def test_runninghub_page_selects_its_components():
     plan = select(["frontend/src/pages/runninghub/index.tsx"])
-    assert plan.browser_mock == ["tests/browser/test_runninghub_page.py"]
     assert plan.vitest == ["src/pages/runninghub/"]
-    assert plan.build and not plan.scenarios
-
+    assert not (plan.build or plan.scenarios)
 
 def test_formula_uses_its_backend_tests_without_node():
     plan = select(["tts_erp_v2/analytics/spu_profitability/_formula_v10.py"])
@@ -57,20 +53,18 @@ def test_api_contract_pairs_both_sides_without_browser():
     assert plan.contracts == ["ad_daily"]
     assert plan.backend == ["tests/api/test_ad_daily.py"]
     assert plan.vitest == ["src/pages/ad-daily/"]
-    assert plan.frontend and not (plan.build or plan.browser_mock or plan.scenarios)
+    assert plan.frontend and not (plan.build or plan.scenarios)
 
 
 def test_unknown_uses_both_without_browser_and_cannot_lose_broad_frontend():
     plan = select(["!new-surface", "frontend/src/pages/dashboard/index.tsx"])
     assert plan.backend_all and plan.frontend and not plan.vitest
-    assert plan.browser_mock == ["tests/browser/test_frontend_dashboard_layout.py"]
-    assert plan.build and not plan.scenarios
-
+    assert not (plan.build or plan.scenarios)
 
 def test_scenario_adds_a_build_without_changing_selected_sides():
-    plan = select(["tts_erp_v2/api/v2/auth.py"], ["login-cookie"])
+    plan = select(["tts_erp_v2/api/v2/auth.py"], ["account-page"])
     assert plan.frontend and plan.backend
-    assert plan.scenarios == ["login-cookie"] and plan.build
+    assert plan.scenarios == ["account-page"] and plan.build
 
 
 def test_empty_and_docs_only_select_no_application_test():
@@ -91,11 +85,10 @@ def test_changed_test_runs_even_when_it_needs_the_frontend_build():
     assert account.scenarios == ["account-page"] and account.build
 
 
-def test_browser_test_edits_are_scoped_to_the_changed_test_file():
-    plan = select(["tests/browser/test_frontend_p2_live.py"])
-    assert plan.checks == ["tests/browser/test_frontend_p2_live.py"]
-    assert plan.build and not (plan.backend_all or plan.frontend or plan.scenarios)
-
+def test_live_e2e_changes_keep_the_explicit_smoke_entrypoint():
+    plan = select(["tests/e2e/test_spu_deterioration_alert_smoke.py"])
+    assert not (plan.frontend or plan.backend or plan.backend_all or plan.checks or plan.build)
+    assert "separately" in next(iter(plan.reasons.values()))
 
 def test_contract_fixture_selects_its_provider_and_consumer():
     assert select(["tests/fixtures/ad_daily_summary.json"]).contracts == ["ad_daily"]
@@ -135,14 +128,11 @@ def test_api_contract_selection_keeps_enum_and_roi_consumers():
     assert "tests/api/test_spu_roi_fee_rate.py" in analytics.backend
 
 
-def test_deleted_test_is_not_collected_and_browser_fixture_change_gets_a_browser_check():
-    deleted = "tests/browser/test_obsolete.py"
-    plan = select([deleted, "tests/browser/conftest.py"], deleted=frozenset({deleted}))
+def test_deleted_frontend_test_selects_remaining_frontend_coverage():
+    deleted = "tests/frontend/test_obsolete.py"
+    plan = select([deleted], deleted=frozenset({deleted}))
     assert deleted not in plan.checks
-    assert plan.browser_mock == ["tests/browser/test_frontend_dashboard_layout.py"]
-    assert plan.frontend and plan.build
-
-
+    assert plan.frontend and not plan.build
 
 def test_pinned_fast_requests_full_frontend_backend_and_build():
     plan = select([], scope="fast")
@@ -157,37 +147,31 @@ def test_zabbix_template_selects_validation_without_application_suites():
     assert select(["docs/unknown.yaml"]).backend_all
 
 
-def test_drawer_has_a_relevant_browser_check_and_keeps_named_scenarios():
+def test_drawer_has_component_style_checks_and_keeps_asset_scenarios():
     path = "frontend/src/app/navigation-drawer.css"
     drawer = select([path])
     assert drawer.vitest == ["src/app/AppShell.test.tsx", "src/app/SessionActions.test.tsx"]
-    assert drawer.browser_mock == [DRAWER_BROWSER]
-    assert drawer.build and not (drawer.backend_all or drawer.backend or drawer.scenarios)
-    assert select([path], ["login-cookie"]).scenarios == ["login-cookie"]
+    assert drawer.checks == [selection_module.STYLE_TOKENS]
+    assert not (drawer.build or drawer.backend_all or drawer.backend or drawer.scenarios)
+    assert select([path], ["account-page"]).scenarios == ["account-page"]
     shared = select(["frontend/src/app/workspace.css", path])
-    assert not shared.vitest
-    assert "tests/browser/test_frontend_dashboard_layout.py" in shared.browser_mock
-
+    assert shared.frontend and not (shared.vitest or shared.build)
 
 def test_component_test_only_does_not_trigger_browser_or_build():
     plan = select(["frontend/src/pages/dashboard/index.test.tsx"])
     assert plan.vitest == ["src/pages/dashboard/"]
-    assert not (plan.build or plan.browser_mock or plan.backend_all)
+    assert not (plan.build or plan.backend_all)
 
 
-def test_page_browser_keeps_all_viewports_and_shared_shell_is_broader():
+def test_page_components_are_narrow_and_shared_shell_is_broader():
     page = select(["frontend/src/pages/ad-daily/index.tsx"])
-    assert page.browser_mock == ["tests/browser/test_frontend_ad_daily_filters.py"]
+    assert page.vitest == ["src/pages/ad-daily/"]
     shared = select(["frontend/src/app/AppShell.tsx"])
-    assert "tests/browser/test_frontend_pilots.py" in shared.browser_mock
-    assert shared.frontend and shared.build and not shared.vitest
+    assert shared.frontend and not (shared.build or shared.vitest)
 
-
-def test_media_fixture_helper_and_ui_keep_only_known_consumers():
+def test_media_implementation_and_ui_keep_known_consumers():
     plan = select([
         "frontend/src/pages/media-assets/AssetPreview.tsx",
-        "tests/fixtures/media/TEST_preview.webm",
-        "tests/support/media_browser.py",
         "tts_erp_v2/media/repository.py",
         "tests/api/test_media_api.py",
         "docs/api/external-api.md",
@@ -195,9 +179,8 @@ def test_media_fixture_helper_and_ui_keep_only_known_consumers():
     assert not plan.backend_all
     assert plan.backend == ["tests/api/test_media_api.py"]
     assert plan.vitest == ["src/pages/media-assets/", "src/pages/media-assets/workflows.test.tsx"]
-    assert plan.checks == plan.browser_mock == ["tests/browser/test_media_workflows.py"]
-    assert plan.build and plan.docs
-
+    assert not (plan.checks or plan.build)
+    assert plan.docs
 
 def test_changed_backend_test_is_narrow_but_deleted_and_shared_tests_stay_broad():
     path = "tests/api/test_media_api.py"
@@ -208,20 +191,11 @@ def test_changed_backend_test_is_narrow_but_deleted_and_shared_tests_stay_broad(
     assert select(["tts_erp_v2/db/session.py"]).backend_all
 
 
-def test_spu_deterioration_page_selects_both_its_mock_and_e2e_files():
-    """SPU 对比页的 React 改动必须同时选中 mock browser 与 e2e 冒烟。
-
-    e2e 冒烟起真实 API 子进程、对着隔离库跑真实 React 产物，是 mock browser
-    文件替代不了的覆盖。它原先不在任何页面登记里，于是改这个页面时
-    ``--scope auto`` 选不到它，门禁是瞎的。
-    """
+def test_spu_deterioration_page_keeps_components_and_explicit_smoke_boundary():
     plan = select(["frontend/src/pages/spu-profit-deterioration/index.tsx"])
-    assert plan.browser_mock == [
-        "tests/browser/test_spu_deterioration_alert_page.py",
-        "tests/e2e/test_spu_deterioration_alert_smoke.py",
-    ]
-    assert plan.build
-
+    assert plan.vitest == ["src/pages/spu-profit-deterioration/"]
+    assert plan.checks == [selection_module.SOURCE_CONTRACTS]
+    assert not (plan.build or plan.backend or plan.scenarios)
 
 def test_prototype_acceptance_task_runs_only_real_static_asset_checks() -> None:
     # b28f840f's complete diff: prototype style acceptance must not build ERP.
@@ -240,7 +214,7 @@ def test_scheduler_interval_task_keeps_all_worker_and_api_consumers() -> None:
         "tests/api/test_sync_freshness_api.py", "tests/api/test_frontend_remaining_safety.py",
     } <= set(plan.backend)
     assert plan.vitest == ["src/pages/dashboard/", "src/pages/spu-profitability/", "src/pages/sync-jobs/"]
-    assert not (plan.backend_all or plan.build or plan.browser_mock or plan.scenarios)
+    assert not (plan.backend_all or plan.build or plan.scenarios)
 
 
 def test_shop_alias_task_preserves_page_coverage_without_full_component_suite() -> None:
@@ -256,10 +230,7 @@ def test_shop_alias_task_preserves_page_coverage_without_full_component_suite() 
     assert plan.vitest == sorted([
         "src/shared/shop-name.test.ts", *(f"src/pages/{page}/" for page in SHOP_NAME_PAGES),
     ])
-    assert plan.frontend and plan.build and not plan.backend_all
-    assert "tests/browser/test_frontend_dashboard_layout.py" in plan.browser_mock
-    assert "tests/browser/test_frontend_remaining_manual_native.py" in plan.browser_mock
-    assert "tests/e2e/test_spu_deterioration_alert_smoke.py" in plan.browser_mock
+    assert plan.frontend and not (plan.build or plan.backend_all)
 
 
 def test_monitor_oauth_and_profitability_selection_keep_known_providers_and_consumers() -> None:
@@ -362,7 +333,7 @@ def test_every_selected_test_path_still_exists_on_disk():
         references(value) for name, value in vars(selection_module).items() if not name.startswith("_")
     ))
     assert "tests/api/test_ad_daily.py" in referenced  # Nested provider/consumer table.
-    assert DRAWER_BROWSER in referenced  # Node targets must not escape the audit.
+    assert selection_module.SCENARIOS["account-page"] in referenced  # Audit node targets too.
     assert "tests/sync_worker" in referenced  # Whole domain targets are intentional.
     missing = sorted(target for target in referenced if not exists(target))
     assert not missing, f"选择器引用了不存在的测试路径: {missing}"

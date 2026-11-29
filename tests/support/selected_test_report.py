@@ -20,12 +20,12 @@ def _matches(node: str, target: str) -> bool:
 
 
 def _phase(item: pytest.Item) -> str:
-    if (item.nodeid.startswith(("tests/browser/", "tests/e2e/"))
+    if (item.nodeid.startswith("tests/frontend/")
             or item.get_closest_marker("requires_frontend_build")
             or item.get_closest_marker("requires_browser")
             or "frontend_build" in item.fixturenames):
-        return "browser"
-    return "frontend" if item.nodeid.startswith("tests/frontend/") else "backend"
+        return "frontend"
+    return "backend"
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
