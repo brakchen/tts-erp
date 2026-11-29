@@ -3,6 +3,8 @@ import { Button, Table, Tabs } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { parseIdentityJson } from '../../shared/api/identity-json';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
+import { decodeCampaignStatus } from '../../shared/campaign-status';
+import { CampaignStatusBadge, CampaignStatusTime, campaignStatusNote } from '../../shared/CampaignStatus';
 import { optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
 import { displayPercent, displayValue, Metrics } from './Summary';
 
@@ -24,7 +26,8 @@ export default function DrillDetails({ root, row, meta, enums, start, end, cache
     if (performance.now() < fence.current) { setBlocked(true); setState({ key, error: '服务端要求等待 Retry-After 后再明确重试' }); cancelDelay = scheduleReadDelay(() => setBlocked(false), fence.current - performance.now()); return () => cancelDelay?.(); }
     setBlocked(false); setState({ key, loading: true });
     void withinRequestLifetime(controller, (signal) => requestJson<unknown>(root, path, { signal }, parseIdentityJson)).then(({ data }) => {
-      const result = record(data); if (!Array.isArray(result[tab])) throw new Error('明细结构不完整');
+      const result = record(data); const items = result[tab]; if (!Array.isArray(items)) throw new Error('明细结构不完整');
+      if (tab === 'ads') result.ads = items.map((raw) => { const ad = record(raw); return { ...ad, campaignStatus: decodeCampaignStatus(ad.campaignStatus) }; });
       if (current) { cache.set(key, result); setState({ key, data: result }); }
     }).catch((error: unknown) => { if (current) { if (error instanceof ApiError && error.retryAfter) { fence.current = Math.max(fence.current, performance.now() + error.retryAfter * 1000); setBlocked(true); cancelDelay = scheduleReadDelay(() => setBlocked(false), fence.current - performance.now()); } setState({ key, error: error instanceof Error ? error.message : '明细读取失败' }); } });
     return () => { current = false; controller.abort(); cancelDelay?.(); };
@@ -47,15 +50,18 @@ export default function DrillDetails({ root, row, meta, enums, start, end, cache
       </> : <>
         {(state.key !== key || state.loading) && <p role="status">加载明细中…</p>}{state.key === key && state.error && <div role="alert"><p>{state.error}</p><Button variant="secondary" isDisabled={blocked} onPress={() => { if (performance.now() >= fence.current) setRevision((value) => value + 1); }}>重试明细</Button></div>}
         {tab === 'settlements' && <p>本 SPU 占单比：本 SPU 行金额 ÷ 整单金额，与给平台分摊多少钱无关。</p>}
+        {tab === 'ads' && <p role="note" className="text-sm">{campaignStatusNote}</p>}
         {data && <><p>证据时间：{text(detailMeta.computed_at)} · {text(detailMeta.rubric_version)} · {text(optionalRecord(detailMeta.currency).display ?? 'CNY')}</p>{detailMeta.orders_truncated === true && <p role="note">订单明细已截断，最多展示 500 条。</p>}{detailMeta.note != null && <p>{text(detailMeta.note)}</p>}
           {!rows.length ? <p>{tab === 'settlements' ? '暂无结算；未结算订单不展示，估算结果见利润构成。' : tab === 'ads' ? '无广告投放' : '暂无明细'}</p> : <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label={`${tabs.find(([id]) => id === tab)?.[1]}表格滚动区域`} tabIndex={0}>
-            <Table.Content key={tab} aria-label={`${tabs.find(([id]) => id === tab)?.[1]}表格`} className="erp-table-content erp-profit-evidence"><Table.Header>{(tab === 'orders' ? ['订单号', '状态', '件', '已结算', '已到海外', '严格全损'] : tab === 'settlements' ? ['订单号', '订单状态', '结算金额 CNY', '本 SPU 占单比', '对账单时间'] : tab === 'cases' ? ['售后单号', '订单号', '类型', '状态', '退款 CNY'] : ['计划 ID', '消耗 CNY', '订单', '日期范围']).map((label, index) => <Table.Column key={label} isRowHeader={index === 0} className="erp-table-column">{label}</Table.Column>)}</Table.Header>
+            <Table.Content key={tab} aria-label={`${tabs.find(([id]) => id === tab)?.[1]}表格`} className="erp-table-content erp-profit-evidence"><Table.Header>{(tab === 'orders' ? ['订单号', '状态', '件', '已结算', '已到海外', '严格全损'] : tab === 'settlements' ? ['订单号', '订单状态', '结算金额 CNY', '本 SPU 占单比', '对账单时间'] : tab === 'cases' ? ['售后单号', '订单号', '类型', '状态', '退款 CNY'] : ['计划 ID', '消耗 CNY', '订单', '日期范围', '当前计划状态', '状态最后同步']).map((label, index) => <Table.Column key={label} isRowHeader={index === 0} className="erp-table-column">{label}</Table.Column>)}</Table.Header>
               <Table.Body>{rows.map((raw, index) => { const item = record(raw); const components = Array.isArray(item.components) ? item.components.map(optionalRecord) : []; const settlement = components.find((entry) => entry.code === 'SETTLEMENT');
+                const campaignStatus = tab === 'ads' ? decodeCampaignStatus(item.campaignStatus) : null;
+                const rowKey = tab === 'ads' ? `${text(item.seller_id)}:${text(item.advertiser_id)}:${text(item.campaign_id)}` : String(index);
                 const cells = tab === 'orders' ? [text(item.order_id), tr('order_status', item.status), displayValue(item.qty), item.is_settled === true ? '是' : '否', item.arrived_overseas === true ? '是' : '否', item.strict_full_loss === true ? '是' : '否']
                   : tab === 'settlements' ? [text(item.order_id), tr('order_status', item.status), settlement ? displayValue(settlement.amount) + (String(settlement.amount) === '0' || /^0\.0+$/.test(String(settlement.amount)) ? item.status === 'CANCELLED' ? '（已取消 / 冲销）' : '（无入账）' : '') : '—', displayPercent(item.share_ratio), text(item.statement_time)]
                     : tab === 'cases' ? [text(item.case_id), text(item.order_id), tr('case_type', item.type), tr('case_status', item.status), displayValue(item.refund_amount)]
-                      : [text(item.campaign_id), displayValue(item.spend), displayValue(item.orders), `${text(item.first_day)} ~ ${text(item.last_day)}`];
-                return <Table.Row key={index} id={String(index)} className="erp-table-row">{cells.map((value, column) => <Table.Cell key={column} className="erp-table-cell">{value}</Table.Cell>)}</Table.Row>;
+                      : [text(item.campaign_id), displayValue(item.spend), displayValue(item.orders), `${text(item.first_day)} ~ ${text(item.last_day)}`, <CampaignStatusBadge key="status" status={campaignStatus} />, <CampaignStatusTime key="synced" status={campaignStatus} />];
+                return <Table.Row key={rowKey} id={rowKey} className="erp-table-row">{cells.map((value, column) => <Table.Cell key={column} className="erp-table-cell">{value}</Table.Cell>)}</Table.Row>;
               })}</Table.Body></Table.Content>
           </Table.ScrollContainer></Table>}
         </>}

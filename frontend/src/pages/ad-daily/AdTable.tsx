@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Table } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
+import { CampaignStatusBadge, CampaignStatusTime, campaignStatusNote } from '../../shared/CampaignStatus';
 import type { AdRow } from './contracts';
 import { displayDecimal, sorts, type Query, type Sort } from './query';
 export const columnLabels = ['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '归因 GMV USD', '源 ROI', '最近更新'];
@@ -38,11 +39,12 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
     setExpanded((previous) => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
   return <div className="space-y-3">
+    <p className="text-sm" role="note">{campaignStatusNote}</p>
     <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="广告明细表格滚动区域" tabIndex={0}>
       <Table.Content aria-label="广告日明细" className="w-full text-sm erp-table-content">
         <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} className="p-3 text-left whitespace-nowrap erp-table-column" aria-sort={query.sort === key ? query.order === 'asc' ? 'ascending' : 'descending' : 'none'}>
           <Button className="erp-table-action" size="sm" variant="ghost" isDisabled={disabled} aria-label={`排序：${columnLabels[index]}`} onPress={() => onSort(key)}>{columnLabels[index]}{query.sort === key ? query.order === 'asc' ? ' ↑' : ' ↓' : ''}</Button>
-        </Table.Column>)}<Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
+        </Table.Column>)}<Table.Column id="campaignStatus" className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
         <Table.Body className="erp-table-body">{items.map((item) => <Table.Row key={item.id} id={String(item.id)} className="border-b align-top erp-table-row">
           <Table.Cell className="p-3 whitespace-nowrap erp-table-cell">{item.day ?? '—'}</Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><strong>{item.shop_name ?? item.seller_id}</strong><div className="break-all">shop {item.seller_id}</div><div className="break-all">adv {item.advertiser_id}</div></Table.Cell>
@@ -53,6 +55,8 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_value)}</Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayRoi(item.onsite_mixed_real_roi2_shopping)}</Table.Cell>
           <Table.Cell className="p-3 erp-table-cell">{item.updated_at ?? '—'}</Table.Cell>
+          <Table.Cell className="p-3 erp-table-cell"><CampaignStatusBadge status={item.campaignStatus} /></Table.Cell>
+          <Table.Cell className="p-3 erp-table-cell"><CampaignStatusTime status={item.campaignStatus} /></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell" focusMode="child"><Button className="erp-table-action" ref={(element) => { if (element) triggers.current.set(String(item.id), element); else triggers.current.delete(String(item.id)); }} size="sm" variant="secondary" aria-expanded={expanded.has(String(item.id))} aria-controls={`ad-detail-${item.id}`} aria-label={`更多详情 ${item.campaign_id}`} onPress={() => expanded.has(String(item.id)) ? close(String(item.id)) : toggle(String(item.id))}>{expanded.has(String(item.id)) ? '收起' : '更多'}</Button></Table.Cell>
         </Table.Row>)}</Table.Body>
       </Table.Content>
