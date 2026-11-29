@@ -13,23 +13,25 @@ npm ci --include=dev --prefix frontend
 bash scripts/build_frontend.sh
 bash scripts/test_isolated.sh frontend
 bash scripts/test_isolated.sh api tests/api/test_frontend_pages.py
-bash scripts/test_isolated.sh browser tests/browser/test_frontend_pilots.py tests/browser/test_frontend_dev.py
 ```
 
 Do not run Vitest/npm test/pytest directly. The isolated wrapper creates a per-run DB clone even for
-mock-only frontend checks. `scripts/test.sh` performs the current build before its supported unit/fast/
-domain selections; `tests/frontend/test_components.py` invokes Vitest inside that isolated test run.
-The fast baseline includes the adapter and current-build browser tests. Missing dependencies/builds
-are failures, not skipped coverage. Production-mode shells omit dev dependencies by default, hence the
-explicit `--include=dev`; the component adapter explicitly uses `NODE_ENV=test`.
+mock-only frontend checks. Build-dependent selections prepare the current worktree artifact;
+`tests/frontend/test_components.py` invokes Vitest inside that isolated test run. The fast baseline
+includes the adapter, frontend source/build contracts and backend page/API tests. The local mock
+browser regression layer has been retired. Live `tests/e2e/` smoke remains explicit via
+`bash scripts/test_isolated.sh e2e` in its prepared environment and still uses Playwright/Chromium.
+Component and HTTP checks do not establish native layout, focus, cookie or CORS behavior. Missing
+dependencies/builds are failures, not skipped coverage. Production-mode shells omit dev dependencies
+by default, hence the explicit `--include=dev`; the component adapter explicitly uses `NODE_ENV=test`.
 
 ## Development
 
 `npm run dev --prefix frontend` binds Vite to loopback. For a deliberately prepared **local** FastAPI,
 set `TTS_ERP_FRONTEND_DEV_ORIGIN` to its loopback Vite origin (including port). Open the protected
 FastAPI page, not an independent frontend login/origin. Root path, menu and permission authority remain
-on FastAPI; the renderer injects the official React refresh preamble and Vite client. The browser test
-starts disposable local services and verifies a real module hot update; it never targets live :9877.
+on FastAPI; the renderer injects the official React refresh preamble and Vite client. Verify hot
+updates manually against those local services; the retired browser regression no longer exercises HMR.
 Do not edit production `.env`, open wildcard CORS, or expose keys through `VITE_*`.
 
 ## Artifacts and ownership

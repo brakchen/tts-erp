@@ -32,7 +32,8 @@
 - 测试基础设施改动（选择、baseline 驱动、隔离、报告、全局收集与夹具）：`bash scripts/test_baseline.sh --scope fast --base "$target_sha"`。
 - `tests/e2e/` 变更：在其获批环境中单独跑受影响的 smoke 命令，不进自动门禁。
 - 文档类变更：验证链接、引用路径与 Markdown 即可，通常不需要应用测试。
-- 浏览器测试：模块内复用 Chromium、每用例新 BrowserContext；罐头渲染等待 hydration 而不是 networkidle，通用布局/字体检查用 `tests/support/page_readiness.py`。
+- 前端自动回归保留 Vitest 组件测试、源码/构建契约和后端页面/API 测试；本地 mock 浏览器回归层已于 2026-11-29 退役。Playwright/Chromium 仍供显式 `e2e` smoke 使用；真实布局、焦点和原生浏览器行为按需手动验收，不把组件/HTTP 测试当成等价覆盖。
+- 命名场景保留 `page-assets`（页面资产契约）和 `account-page`（账户页面/API 契约）；已删除的登录浏览器场景不再可选。
 
 ### 2.4 测试数据规则
 
@@ -80,8 +81,7 @@ curl --fail --silent --show-error http://127.0.0.1:9877/healthz
 
 ## 5. 常见问题
 
-- **conftest 同名冲突**：`tests/` 无 `__init__.py`，pytest 按裸名导入所有 `conftest.py`；症状是单文件通过、宽选择失败，报 `AttributeError: module 'conftest' has no attribute '_mock_payload'`。按包路径导入：`from tests.browser import conftest as browser_conftest`。
-- **模块双实例导致 patch 静默失效**：同一文件被同时导入为 `conftest` 和 `tests.browser.conftest` 两个对象，patch 打在一个上、服务器读另一个；页面渲染的是未打 patch 的罐头数据，没有异常，看起来像渲染器回归。动选择器前先打印两个 `sys.modules` 身份；新增罐头端点保持 `_canned_payload()` 间接层。
-- **页面渲染者变更（Jinja → React）**：旧 DOM 断言只会 `wait_for_selector` 超时，不报错。切换前 `git grep -n "<old-element-id>" -- tests/` 找出依赖旧标记的测试；优先用 `tests/support/page_readiness.py` 的就绪契约，不要硬编码选择器。
+- **模块双实例导致 patch 静默失效**：同一文件经不同导入路径加载成两个对象，patch 可能打在消费者未使用的那个实例上。先核对 `sys.modules` 身份；共享支持逻辑放进明确模块，避免跨测试目录导入裸名 `conftest`。
+- **页面渲染者变更**：旧 DOM 断言可能只报等待超时。切换前用 `git grep -n "<old-element-id>" -- tests/ frontend/src/` 找出依赖旧标记的测试；按当前组件的可访问名称与就绪状态更新相关组件测试和显式 e2e smoke。
 - **删 import 后名字残留**：`grep` 仍找得到名字、模块仍能导入，只有真正调用时才炸。删 import/常量/类后跑 `python scripts/check_undefined_names.py tts_erp_v2`（生产树必须为零）；测试树的既有记录见 `docs/testing/undefined-names-baseline.txt`，名字移动或新增即红。
 - **`--scope auto` 空计划返回 0 但不跑测试**：文档类变更或 `head == base` 时会打印 `no application tests selected` 并退出 0。要看 master 真实状态用 `--scope fast`；信任 auto 结论前先看 `--plan`。

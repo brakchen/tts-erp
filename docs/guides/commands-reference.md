@@ -74,22 +74,25 @@ bash scripts/prod_sync_deploy.sh --rollback "$previous_worker_sha"
 
 两个入口都支持 `--dry-run`。依赖和数据库迁移安排见部署手册。
 
-## 5. 浏览器渲染回归与端到端测试
+## 5. 前端回归与端到端测试
 
 ```bash
-# 浏览器渲染回归（无需服务；fast 默认就跑，单独跑用这条）
-# isolated wrapper 内部选择 domain_browser and not slow
-#  断言：13 页 @1440 横向溢出、ad-daily 多视口、computed 字体栈 ⊆ tokens 三套栈
-bash scripts/test_isolated.sh browser
+# 前端组件、源码与构建契约（fast 默认包含）
+bash scripts/test_isolated.sh frontend
+# 页面 renderer、资产及权限契约
+bash scripts/test_isolated.sh api tests/api/test_frontend_pages.py
 
 # 本地端到端冒烟（默认回环 :9877；用例在 tests/e2e/，fast 默认排除）
 bash scripts/test_isolated.sh e2e
-# 只读：/healthz、/endpoints、/v2/fx/latest、/v2/reporting/*；
+# 外部 live smoke 只读：/healthz、/endpoints、/v2/fx/latest、/v2/reporting/*；
 # 基址/密钥可用 TTS_ERP_E2E_BASE、TTS_ERP_SERVICE_KEY 覆盖
+# 自带隔离 API 的用例仍使用本轮 clone；wrapper 不会自动改变外部 live 服务的数据库
 
 # 7 步生产冒烟（healthz/auth/v2 读端点/page/sync_jobs）
 bash prod-switch/postswitch-smoke.sh
 ```
+
+本地 mock 浏览器回归层已退役；Playwright/Chromium 仍供 `e2e` 使用。页面布局与原生交互按需使用现有[布局巡检](browser-ui-layout-audit.md)和手动验收。
 
 ## 6. 监控和日志
 
