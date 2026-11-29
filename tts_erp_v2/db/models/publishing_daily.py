@@ -25,7 +25,7 @@ class DailyBatch(Base):
     __tablename__ = "daily_batches"
     __table_args__ = (
         UniqueConstraint("workflow_key", "business_date", name="uq_daily_batch_day"),
-        CheckConstraint("phase IN ('planned','publishing','linking','complete')", name="daily_batch_phase_check"),
+        CheckConstraint("phase IN ('planned','publishing','linking','complete','partial')", name="daily_batch_phase_check"),
         {"schema": "publishing"},
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)

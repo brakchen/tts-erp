@@ -149,7 +149,7 @@ def test_automatic_recovery_is_three_persistent_rounds_after_initial(db_session)
         _finish(db_session, actor, creds, action, "failed_unsubmitted", {"noInFlight": True})
     assert seen == [0, 1, 2, 3]
     other = _register(db_session, actor)
-    assert _claim(db_session, actor, other)["status"] == "wait"
+    assert _claim(db_session, actor, other)["action"]["operation"] == "closeout_device"
     assert db_session.scalar(select(func.count()).select_from(DailyRecoveryRound).where(DailyRecoveryRound.batch_id == batch.id)) == 3
     assert S.get_summary(db_session, actor, {"batchId": str(batch.id)})["counts"]["failedUnsubmitted"] == 1
 
@@ -382,3 +382,94 @@ def test_manual_and_daily_claims_share_the_same_device_mutex(db_engine):
         assert sum(results) == 1
     finally:
         _cleanup_race(db_engine, actor, batch_id, resources, manual_id)
+
+
+@pytest.mark.parametrize("executor_stopped", [True, False])
+def test_platform_receipt_releases_only_a_proven_stopped_upload(db_session, executor_stopped):
+    actor, _, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    publish = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, publish, "submit")
+    _finish(db_session, actor, creds, publish, "submitted", {"accountId": "TEST_account_4", "noInFlight": False, "executorStopped": executor_stopped})
+    scan = _claim(db_session, actor, creds)["action"]
+    assert scan["operation"] == "scan_link_candidates"
+    _permit(db_session, actor, creds, scan, "read")
+    row = {"platformVideoId": f"TEST_post_{uuid4()}", "username": "TEST_account_4", "caption": publish["input"]["caption"], "createdAt": datetime.now(UTC).isoformat()}
+    _finish(db_session, actor, creds, scan, "candidates_observed", {"scanComplete": True, "rows": [row]})
+    lease = db_session.get(DailyResourceLease, "device:TEST_phone")
+    assert lease.state == ("idle" if executor_stopped else "quarantined")
+    assert _claim(db_session, actor, creds)["status"] == ("action" if executor_stopped else "wait")
+
+
+def _closeout(db, actor, creds):
+    action = _claim(db, actor, creds)["action"]
+    assert action["operation"] == "closeout_device"
+    _permit(db, actor, creds, action, "closeout")
+    return _finish(db, actor, creds, action, "closed_out", {"appClosed": True, "homeVisible": True, "screenRestored": True, "screenOff": True})
+
+
+def test_exhausted_gap_does_not_prevent_successful_subset_linking(db_session):
+    actor, batch, creds = _setup(db_session, count=2)
+    _precheck(db_session, actor, creds)
+    published = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, published, "submit")
+    _finish(db_session, actor, creds, published, "published_verified", {"accountId": "TEST_account_4", "verdict": "published", "platformVideoId": f"TEST_post_{uuid4()}"})
+    for _ in range(4):
+        failed = _claim(db_session, actor, creds)["action"]
+        assert failed["operation"] == "publish_one"
+        _finish(db_session, actor, creds, failed, "failed_unsubmitted", {"noInFlight": True})
+    link = _claim(db_session, actor, creds)["action"]
+    assert link["operation"] == "link_one"
+    _permit(db_session, actor, creds, link, "read")
+    _finish(db_session, actor, creds, link, "linked_verified", {"accountId": "TEST_account_4", "platformVideoId": link["input"]["platformVideoId"], "linkedProductIds": ["TEST_product"], "scanComplete": True})
+    audit = _claim(db_session, actor, creds)["action"]
+    assert len(audit["input"]["expectedLinks"]) == 1
+    _permit(db_session, actor, creds, audit, "verify")
+    _finish(db_session, actor, creds, audit, "audit_passed", {"scanComplete": True, "verifiedVideoTaskIds": audit["input"]["videoTaskIds"]})
+    result = _closeout(db_session, actor, creds)
+    assert result["batch"]["phase"] == "partial"
+    assert result["batch"]["counts"]["planned"] == 2
+    assert result["batch"]["counts"]["linkedVerified"] == 1
+    assert result["batch"]["counts"]["failedUnsubmitted"] == 1
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+
+
+def test_all_known_failures_close_out_as_partial_without_fake_audit(db_session):
+    actor, batch, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    for _ in range(4):
+        failed = _claim(db_session, actor, creds)["action"]
+        _finish(db_session, actor, creds, failed, "failed_unsubmitted", {"noInFlight": True})
+    assert _closeout(db_session, actor, creds)["batch"]["phase"] == "partial"
+    operations = set(db_session.scalars(select(DailyAction.operation).where(DailyAction.batch_id == batch.id)))
+    assert not operations.intersection({"link_one", "audit_batch"})
+
+
+def test_cutoff_cancels_only_unstarted_work_and_preserves_original_denominator(db_session):
+    actor, batch, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    batch.policy = {**batch.policy, "cutoff": "00:00"}
+    result = _closeout(db_session, actor, creds)
+    assert result["batch"]["phase"] == "partial"
+    assert result["batch"]["counts"]["planned"] == 1
+    assert result["batch"]["counts"]["failedUnsubmitted"] == 1
+
+
+def test_future_batch_is_not_cancelled_before_its_business_date(db_session):
+    actor, batch, creds = _setup(db_session)
+    batch.business_date += timedelta(days=1)
+    _precheck(db_session, actor, creds)
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+    assert db_session.scalar(select(DailyVideoTask.publish_status).where(DailyVideoTask.batch_id == batch.id)) == "planned"
+
+
+@pytest.mark.parametrize("scope,key", [("global", "all"), ("shop", "4"), ("device", "TEST_phone")])
+def test_scope_pause_survives_other_scope_resume(db_session, scope, key):
+    actor, batch, creds = _setup(db_session)
+    S.pause_scope(db_session, "TEST_operator", {"requestId": str(uuid4()), "scopeType": scope, "scopeKey": key})
+    batch_pause = S.pause_batch(db_session, "TEST_operator", {"requestId": str(uuid4()), "batchId": str(batch.id)})
+    resumed = S.resume_batch(db_session, "TEST_operator", {"requestId": str(uuid4()), "batchId": str(batch.id), "rowVersion": batch_pause["rowVersion"]})
+    assert resumed["counts"]["blocked"] == 1
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+    S.resume_scope(db_session, "TEST_operator", {"requestId": str(uuid4()), "scopeType": scope, "scopeKey": key})
+    assert _claim(db_session, actor, creds)["action"]["operation"] == "precheck_device"
