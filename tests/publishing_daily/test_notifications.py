@@ -190,6 +190,56 @@ def test_notification_status_exposes_backlog_without_secrets(setup):
         assert "secret-path" not in str(status) and "secret://" not in str(status)
 
 
+@pytest.mark.parametrize("hold_status,acknowledged_by", [
+    ("resolved", None), ("resolution_check_requested", None),
+    ("acknowledged", "TEST_human"), ("awaiting_human", "TEST_human"),
+])
+def test_handled_incident_retires_failure_alert_without_changing_history(setup, hold_status, acknowledged_by):
+    factory, hold_id, _ = setup
+    with factory() as s, s.begin():
+        notices.expand_pending(s)
+        row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
+        row.status = "failed"
+        s.flush()
+        before = notices.notification_status(s)
+        assert before["failedActiveCount"] >= 1
+        hold = s.get(DailyHold, hold_id)
+        hold.status, hold.acknowledged_by = hold_status, acknowledged_by
+        s.flush()
+        after = notices.notification_status(s)
+        assert after["failedActiveCount"] == before["failedActiveCount"] - 1
+        assert after["counts"]["failed"] == before["counts"]["failed"]
+        assert row.status == "failed"
+
+
+@pytest.mark.parametrize("new_status,other_channel,retires", [
+    ("delivered", False, True), ("suppressed", False, True),
+    ("retrying", False, False), ("delivered", True, False),
+])
+def test_failure_alert_requires_later_same_incident_channel_recovery(setup, new_status, other_channel, retires):
+    factory, hold_id, _ = setup
+    with factory() as s, s.begin():
+        notices.expand_pending(s)
+        failed = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
+        failed.status = "failed"
+        s.flush()
+        before = notices.notification_status(s)
+        event = DailyEvent(incident_id=hold_id, event_key="TEST_" + uuid4().hex,
+            kind="captcha.reminder", actor="TEST_actor", payload={}, notification_state="expanded")
+        s.add(event)
+        s.flush()
+        assert event.id > failed.event_id
+        s.add(DailyNotification(event_id=event.id, incident_id=hold_id,
+            channel_id="TEST_other" if other_channel else failed.channel_id,
+            config_version=failed.config_version, dedupe_key="TEST_" + uuid4().hex,
+            status=new_status, payload={}))
+        s.flush()
+        after = notices.notification_status(s)
+        assert after["failedActiveCount"] == before["failedActiveCount"] - int(retires)
+        assert after["counts"]["failed"] == before["counts"]["failed"]
+        assert failed.status == "failed"
+
+
 def test_enabled_configuration_requires_public_root_and_supported_format():
     with pytest.raises(notices.NotificationError, match="PUBLIC_BASE_URL_INVALID"):
         notices.validate_config({"enabled": True, "channels": []})

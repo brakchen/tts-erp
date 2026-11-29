@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigSecret
 from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
@@ -260,11 +261,30 @@ def deliver_one(session_factory, *, sender=send_https, owner=None, counters=None
 
 
 def notification_status(session):
-    """Read-only, secret-free operational facts for CLI/API monitoring."""
+    """Read-only, secret-free operational facts for CLI/API monitoring.
+
+    Historical failures remain in counts. failedActiveCount concerns unhandled
+    human incidents, not general channel health: acknowledgement, recheck or
+    resolution retires that alert, as does a newer delivered/suppressed event
+    for the same incident and channel. It never changes the delivery ledger.
+    """
     now = session.scalar(select(func.clock_timestamp()))
     counts = dict.fromkeys(("pending", "sending", "retrying", "delivered", "failed", "suppressed"), 0)
     for status, count in session.execute(select(DailyNotification.status, func.count()).group_by(DailyNotification.status)):
         counts[status] = count
+    newer = aliased(DailyNotification)
+    superseded = select(newer.id).where(
+        newer.incident_id == DailyNotification.incident_id,
+        newer.channel_id == DailyNotification.channel_id,
+        newer.event_id > DailyNotification.event_id,
+        newer.status.in_(["delivered", "suppressed"]),
+    ).correlate(DailyNotification).exists()
+    failed_active_count = session.scalar(select(func.count()).select_from(DailyNotification).join(
+        DailyHold, DailyHold.id == DailyNotification.incident_id,
+    ).where(
+        DailyNotification.status == "failed", DailyHold.status == "awaiting_human",
+        DailyHold.acknowledged_by.is_(None), ~superseded,
+    ))
     backlog = DailyNotification.status.in_(["pending", "sending", "retrying"])
     due_at = func.coalesce(DailyNotification.next_attempt_at, DailyNotification.created_at)
     expired = and_(DailyNotification.status == "sending", or_(DailyNotification.lease_expires_at.is_(None), DailyNotification.lease_expires_at <= now))
@@ -282,7 +302,7 @@ def notification_status(session):
     except NotificationError:
         state = "invalid"
     oldest_due = min((value for value in (oldest_due, oldest_expired) if value), default=None)
-    return {"serverTime": now.isoformat(), "counts": counts,
+    return {"serverTime": now.isoformat(), "counts": counts, "failedActiveCount": failed_active_count,
         "backlogCount": sum(counts[k] for k in ("pending", "sending", "retrying")),
         "oldestBacklogAt": oldest_backlog.isoformat() if oldest_backlog else None,
         "dueCount": due_count + expired_count, "oldestDueAt": oldest_due.isoformat() if oldest_due else None,
