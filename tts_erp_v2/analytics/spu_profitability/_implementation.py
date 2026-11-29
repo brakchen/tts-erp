@@ -1827,6 +1827,7 @@ def _query_spu_roi(
     offset: int,
     fee_rate: Decimal | None,
     calculated_at: datetime,
+    delisted_only: bool = False,
     only_spu_pk: int | None = None,
     w_start: date | None = None,
     w_end: date | None = None,
@@ -1881,6 +1882,7 @@ def _query_spu_roi(
         shop_pk=shop_pk,
         catalog_search=catalog_q,
         active_only=active_only,
+        delisted_only=delisted_only,
     )
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]

@@ -242,6 +242,8 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 - `q` 只过滤行集合的 `spu_id`/标题展示；目标不改变 totals。当前 `_implementation` 的 catalog search 同时参与 selected catalog，开发时必须以测试锁定该语义并将 q 从业务 selection 中分离。
 - `include_all=false` 只含有广告∨有效销售∨退款的 active SPU；`true` 包含所有 ACTIVE 目录 SPU，仍排除 DEACTIVATE/DELETED 等非 active 状态。
 - `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架），与 `include_all` 解耦：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不改变既有行范围。
+- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，明细、总数、汇总和预测样本使用同一范围，并与店铺、精确 SPU / 关注范围相交。此时 `include_all=true` 包含无活动的下架 SPU，覆盖其旧的仅 ACTIVATE 限制；false 仍按活动裁剪明细。两个状态参数默认 false，同时为 true 返回 422。
+- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选恢复原范围。选择按页面独立保存，刷新后恢复。
 - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
 - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
 - 预测范围跟随店铺和已应用 exact/focused SPU scope；搜索、排序、分页不改变 prediction totals。
@@ -270,6 +272,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
 | `include_all` | bool，默认 false | 活动目录范围 |
 | `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态，与 `include_all` 解耦 |
+| `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；可配合 `include_all` 包含无活动的下架商品 |
 | `shop_pk` | int≥1 | 内部店铺 PK |
 | `fee_rate` | string Decimal | 页面临时覆写；有限、非负 |
 | `w_start`/`w_end` | ISO date | 经营窗口；店铺当地日含结束日 |

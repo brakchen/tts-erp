@@ -624,12 +624,17 @@ def list_spu_roi(
     offset: int = Query(default=0, ge=0),
     include_all: bool = Query(default=False),
     listed_only: bool = Query(default=False),
+    delisted_only: bool = Query(default=False),
     shop_pk: int | None = Query(default=None, ge=1),
     fee_rate: str | None = Query(default=None, max_length=20),
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
 ) -> Any:
+    if listed_only and delisted_only:
+        raise HTTPException(
+            status_code=422, detail="listed_only and delisted_only cannot be combined"
+        )
     try:
         sort_field = SortField(sort)
     except ValueError as exc:
@@ -679,6 +684,7 @@ def list_spu_roi(
             view=view,
             fee_rate=fee_value,
             listed_only=listed_only,
+            delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
         )
     except FxRateUnavailable:
