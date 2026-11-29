@@ -277,17 +277,28 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
   await waitFor(() => expect(screen.queryByText('有未应用的 SPU 选择，点击查询生效')).toBeNull());
 });
 
-it('shows lagging sync details inline instead of tooltip only', async () => {
+it('shows only a short lag label for critical sync sources', async () => {
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  const sources = ['crit', 'warn', 'ok', 'unknown'].map((severity) => ({
+    key: `TEST_${severity}`, label: `TEST_${severity}`, synced_at: '2026-11-27T00:00:00Z',
+    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: 'shop',
+  }));
   fetcher.mockImplementation((input, init) => String(input).includes('/v2/sync/freshness')
-    ? Promise.resolve(response({ sources: [{ key: 'orders', label: '订单', synced_at: '2026-11-27T00:00:00Z', severity: 'crit', detail: 'TEST 滞后详情', job_name: 'tiktok.orders', scope: 'shop' }, { key: 'ads', label: '广告', synced_at: '2026-11-27T00:00:00Z', severity: 'ok', detail: 'TEST 正常详情', job_name: 'tiktok.ads', scope: 'shop' }] }))
+    ? Promise.resolve(response({ sources }))
     : original(input, init));
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const freshness = document.getElementById('data-freshness')!;
-  await waitFor(() => expect(freshness).toHaveTextContent('TEST 滞后详情'));
-  expect(freshness).not.toHaveTextContent('TEST 正常详情');
-  expect(freshness.querySelector('[data-severity="crit"] .erp-freshness-dot')).not.toBeNull();
+  await waitFor(() => expect(freshness).toHaveTextContent('TEST_crit'));
+  for (const { key, severity } of sources) {
+    const source = freshness.querySelector(`[data-source="${key}"]`)!;
+    expect(source).toHaveTextContent(`${key} 11/27 07:00${severity === 'crit' ? ' · 滞后' : ''}`);
+    expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
+    if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');
+    expect(source).toHaveAttribute('title', '2026-11-27T00:00:00Z');
+    expect(source).toHaveAttribute('data-severity', severity);
+    expect(source.querySelector('.erp-freshness-dot')).not.toBeNull();
+  }
 });
 
 it('hides calculation notes on the SPU ROI page', async () => {
