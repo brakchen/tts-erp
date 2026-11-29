@@ -379,6 +379,9 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         # Serializes two slots/requests for this execution session.
         advisory_lock(session, f"session:{owner.id}")
+        # A fresh, authenticated poll is activity even when no work is eligible.
+        # Replaying a cached request does not manufacture a new last-seen time.
+        owner.last_seen_at = database_now(session)
         own = session.scalar(select(DailyAction).where(DailyAction.execution_session_id == owner.id, DailyAction.status.in_(["leased", "inflight"])))
         if own is not None and own.lease_expires_at and own.lease_expires_at > database_now(session):
             batch = session.get(DailyBatch, own.batch_id)
