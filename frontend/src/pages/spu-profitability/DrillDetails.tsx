@@ -21,14 +21,15 @@ export default function DrillDetails({ root, row, meta, enums, start, end, cache
   const key = root + path;
   useEffect(() => {
     if (tab === 'pnl') return;
-    const hit = cache.get(key); if (hit) { setState({ key, data: hit }); return; }
+    // Campaign observations can change while historical costs retain the same date key.
+    const hit = tab === 'ads' ? undefined : cache.get(key); if (hit) { setState({ key, data: hit }); return; }
     const controller = new AbortController(); let current = true; let cancelDelay: (() => void) | undefined;
     if (performance.now() < fence.current) { setBlocked(true); setState({ key, error: '服务端要求等待 Retry-After 后再明确重试' }); cancelDelay = scheduleReadDelay(() => setBlocked(false), fence.current - performance.now()); return () => cancelDelay?.(); }
     setBlocked(false); setState({ key, loading: true });
     void withinRequestLifetime(controller, (signal) => requestJson<unknown>(root, path, { signal }, parseIdentityJson)).then(({ data }) => {
       const result = record(data); const items = result[tab]; if (!Array.isArray(items)) throw new Error('明细结构不完整');
       if (tab === 'ads') result.ads = items.map((raw) => { const ad = record(raw); return { ...ad, campaignStatus: decodeCampaignStatus(ad.campaignStatus) }; });
-      if (current) { cache.set(key, result); setState({ key, data: result }); }
+      if (current) { if (tab !== 'ads') cache.set(key, result); setState({ key, data: result }); }
     }).catch((error: unknown) => { if (current) { if (error instanceof ApiError && error.retryAfter) { fence.current = Math.max(fence.current, performance.now() + error.retryAfter * 1000); setBlocked(true); cancelDelay = scheduleReadDelay(() => setBlocked(false), fence.current - performance.now()); } setState({ key, error: error instanceof Error ? error.message : '明细读取失败' }); } });
     return () => { current = false; controller.abort(); cancelDelay?.(); };
   }, [root, path, key, tab, revision, cache, fence]);
@@ -50,7 +51,7 @@ export default function DrillDetails({ root, row, meta, enums, start, end, cache
       </> : <>
         {(state.key !== key || state.loading) && <p role="status">加载明细中…</p>}{state.key === key && state.error && <div role="alert"><p>{state.error}</p><Button variant="secondary" isDisabled={blocked} onPress={() => { if (performance.now() >= fence.current) setRevision((value) => value + 1); }}>重试明细</Button></div>}
         {tab === 'settlements' && <p>本 SPU 占单比：本 SPU 行金额 ÷ 整单金额，与给平台分摊多少钱无关。</p>}
-        {tab === 'ads' && <p role="note" className="text-sm">{campaignStatusNote}</p>}
+        {tab === 'ads' && <div className="flex flex-wrap items-center justify-between gap-2"><p role="note" className="text-sm">{campaignStatusNote}</p><Button size="sm" variant="secondary" isDisabled={blocked || state.loading} onPress={() => { if (performance.now() >= fence.current) setRevision((value) => value + 1); }}>刷新广告明细</Button></div>}
         {data && <><p>证据时间：{text(detailMeta.computed_at)} · {text(detailMeta.rubric_version)} · {text(optionalRecord(detailMeta.currency).display ?? 'CNY')}</p>{detailMeta.orders_truncated === true && <p role="note">订单明细已截断，最多展示 500 条。</p>}{detailMeta.note != null && <p>{text(detailMeta.note)}</p>}
           {!rows.length ? <p>{tab === 'settlements' ? '暂无结算；未结算订单不展示，估算结果见利润构成。' : tab === 'ads' ? '无广告投放' : '暂无明细'}</p> : <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label={`${tabs.find(([id]) => id === tab)?.[1]}表格滚动区域`} tabIndex={0}>
             <Table.Content key={tab} aria-label={`${tabs.find(([id]) => id === tab)?.[1]}表格`} className="erp-table-content erp-profit-evidence"><Table.Header>{(tab === 'orders' ? ['订单号', '状态', '件', '已结算', '已到海外', '严格全损'] : tab === 'settlements' ? ['订单号', '订单状态', '结算金额 CNY', '本 SPU 占单比', '对账单时间'] : tab === 'cases' ? ['售后单号', '订单号', '类型', '状态', '退款 CNY'] : ['计划 ID', '消耗 CNY', '订单', '日期范围', '当前计划状态', '状态最后同步']).map((label, index) => <Table.Column key={label} isRowHeader={index === 0} className="erp-table-column">{label}</Table.Column>)}</Table.Header>

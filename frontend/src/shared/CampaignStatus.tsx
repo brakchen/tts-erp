@@ -1,7 +1,7 @@
 import { Chip } from '@heroui/react';
 import type { CampaignStatus } from './campaign-status';
 
-export const campaignStatusNote = '计划状态每 10 分钟同步一次，显示最近采集的当前状态，与所选消耗日期无关。';
+export const campaignStatusNote = '计划状态每 10 分钟同步一次，与所选消耗日期无关。页面显示最近读取的状态，可刷新获取最新结果。';
 
 export function CampaignStatusBadge({ status }: { status: CampaignStatus | null }) {
   if (!status) return <span>尚未同步</span>;
