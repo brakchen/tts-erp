@@ -110,10 +110,6 @@ CREATE SCHEMA runninghub;
 CREATE SCHEMA security;
 
 
--- Name: pg_stat_statements; Type: EXTENSION; Schema: -; Owner: -
-
-
-
 -- Name: fn_touch_intercept_configs_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURNS trigger
@@ -1200,6 +1196,24 @@ ALTER TABLE miaoshou.sync_issues ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTIT
 );
 
 
+-- Name: ad_campaigns; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_campaigns (
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    campaign_id text NOT NULL,
+    campaign_name text,
+    raw_primary_status text,
+    raw_status text,
+    raw_opt_status text,
+    raw_data jsonb NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    received_at timestamp with time zone NOT NULL,
+    source_endpoint text NOT NULL,
+    snapshot_id text NOT NULL
+);
+
+
 -- Name: ad_daily; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.ad_daily (
@@ -1245,9 +1259,7 @@ CREATE TABLE IF NOT EXISTS plugin.ad_raw_log (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     request_id text,
-    source text DEFAULT 'tiktok-shop-data-sync'::text,
-    CONSTRAINT ad_raw_log_kind_check CHECK ((kind = ANY (ARRAY['daily'::text, 'today'::text, 'monthly'::text]))),
-    CONSTRAINT ck_ad_raw_log_kind CHECK ((kind = ANY (ARRAY['daily'::text, 'today'::text])))
+    source text DEFAULT 'tiktok-shop-data-sync'::text
 );
 
 
@@ -2801,6 +2813,12 @@ ALTER TABLE ONLY miaoshou.sync_cursors
     ADD CONSTRAINT uq_miaoshou_sync_cursors_credential_resource UNIQUE (credential_id, resource);
 
 
+-- Name: ad_campaigns ad_campaigns_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_campaigns
+    ADD CONSTRAINT ad_campaigns_pkey PRIMARY KEY (seller_id, advertiser_id, campaign_id);
+
+
 -- Name: ad_daily ad_daily_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.ad_daily
@@ -2841,6 +2859,12 @@ ALTER TABLE ONLY plugin.campaign_opt_logs
 
 ALTER TABLE ONLY plugin.campaign_opt_logs
     ADD CONSTRAINT campaign_opt_logs_pkey PRIMARY KEY (id);
+
+
+-- Name: ad_raw_log ck_ad_raw_log_kind; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.ad_raw_log
+    ADD CONSTRAINT ck_ad_raw_log_kind CHECK ((kind = ANY (ARRAY['daily'::text, 'today'::text, 'campaignSnapshot'::text]))) NOT VALID;
 
 
 -- Name: intercept_configs intercept_configs_domain_endpoint_unique; Type: CONSTRAINT; Schema: plugin; Owner: -

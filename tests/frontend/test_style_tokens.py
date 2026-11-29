@@ -228,7 +228,7 @@ def test_css_files_have_no_parse_errors():
 def test_font_declarations_only_reference_token_stacks():
     """全站字体声明只能引用 tokens 的三套栈（静态 lint，无浏览器也能拦）。
 
-    浏览器层（tests/browser/）与 live e2e 能抓「渲染态」字体旁路，但它们要
+    显式 live e2e 能抓「渲染态」字体旁路，但它们要
     chromium + 才能跑；这条是零成本兜底：自研 css/py 里出现
     ``font-family: arial`` / ``font: 12px SFMono…`` 这类字面量就直接红，
     逼新代码回到 ``var(--mono|sans|serif)``。``static/vendor/`` 不扫（上游原样）。

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2 import frontend_pages
+from tts_erp_v2.plugin.ads.campaign_status import campaign_status_view
 
 router = APIRouter(tags=["ad-daily"])
 
@@ -52,12 +53,17 @@ SELECT
   d.onsite_mixed_real_roi2_shopping,
   d.metrics_extra,
   d.created_at,
-  d.updated_at
+  d.updated_at,
+  to_jsonb(campaign) AS campaign_snapshot
 FROM plugin.ad_daily AS d
 LEFT JOIN commerce.shops AS s
   ON s.platform = 'tiktok' AND s.shop_id = d.seller_id
 LEFT JOIN commerce.products_spu AS p
   ON p.shop_pk = s.id AND p.spu_id = d.product_id
+LEFT JOIN plugin.ad_campaigns AS campaign
+  ON campaign.seller_id = d.seller_id
+  AND campaign.advertiser_id = d.advertiser_id
+  AND campaign.campaign_id = d.campaign_id
 """
 
 # 表头排序白名单：key -> 固定 SQL 表达式。用户输入只用来查这张表，
@@ -231,6 +237,7 @@ def _item(row: Any) -> dict[str, Any]:
         "shop_name": row.shop_name,
         "advertiser_id": row.advertiser_id,
         "campaign_id": row.campaign_id,
+        "campaignStatus": campaign_status_view(row.campaign_snapshot),
         "product_id": row.product_id,
         "product_title": row.product_title,
         "endpoint": row.endpoint,

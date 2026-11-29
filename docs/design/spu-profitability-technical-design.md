@@ -215,7 +215,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 2. 校验互斥条件：`q` 与 `spu_ids` 不同传；精确/重点 scope 必须有 `shop_pk`；日期成对且 start≤end；SPU 不超过 100 个且单项≤128 字符；费率是有限非负 Decimal；projection days 只能 30/90。
 3. 领域解析店铺 region 为 IANA 单时区；未知/多时区 region 失败，不猜时区。经营窗口转为 `[local_start, local_end+1day)` UTC 半开区间。
 4. 在快照内解析 selection catalog，得到 selected SPU PK、seller IDs、商品维度和活动过滤。空 focused set 继续返回空 overview，不回退整店。
-5. 读取同一 FX snapshot、当前有效人工成本（缺失使用 K1）、店铺 fee-v2 快照/页面 override/0.308 baseline、广告、订单行、结算、售后、物流和同期统计。
+5. 读取同一 FX snapshot、统一采购价（由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，再取已核实历史采购成交价；均缺失使用 K1）、店铺 fee-v2 快照/页面 override/0.308 baseline、广告、订单行、结算、售后、物流和同期统计。
 6. 订单行按 `spu_pk` 聚合金额/件数；订单事实用 `COUNT(DISTINCT order_pk)`。大盘先建立 selected scope 的完整订单关系，再做全局去重；绝不对分页行求和。
 7. 计算当前值和 projection 分开：独立 30/90 天成熟样本得到风险率；同一 `w_start/w_end` 约束当前事实和待预测风险池，预计最终值按“当前值 + 未来损益调整”计算。
 8. 领域返回 Decimal、date、datetime、Enum；adapter 产生 `{items,total,totals,meta}`，前端只渲染。
@@ -242,6 +242,8 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 - `q` 只过滤行集合的 `spu_id`/标题展示；目标不改变 totals。当前 `_implementation` 的 catalog search 同时参与 selected catalog，开发时必须以测试锁定该语义并将 q 从业务 selection 中分离。
 - `include_all=false` 只含有广告∨有效销售∨退款的 active SPU；`true` 包含所有 ACTIVE 目录 SPU，仍排除 DEACTIVATE/DELETED 等非 active 状态。
 - `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架），与 `include_all` 解耦：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不改变既有行范围。
+- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，明细、总数、汇总和预测样本使用同一范围，并与店铺、精确 SPU / 关注范围相交。此时 `include_all=true` 包含无活动的下架 SPU，覆盖其旧的仅 ACTIVATE 限制；false 仍按活动裁剪明细。两个状态参数默认 false，同时为 true 返回 422。
+- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选恢复原范围。选择按页面独立保存，刷新后恢复。
 - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
 - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
 - 预测范围跟随店铺和已应用 exact/focused SPU scope；搜索、排序、分页不改变 prediction totals。
@@ -270,6 +272,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
 | `include_all` | bool，默认 false | 活动目录范围 |
 | `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态，与 `include_all` 解耦 |
+| `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；可配合 `include_all` 包含无活动的下架商品 |
 | `shop_pk` | int≥1 | 内部店铺 PK |
 | `fee_rate` | string Decimal | 页面临时覆写；有限、非负 |
 | `w_start`/`w_end` | ISO date | 经营窗口；店铺当地日含结束日 |
@@ -677,7 +680,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | profit | `loss`,`profit`,`break_even` | 亏损、盈利、持平 | `_profit_status`；未知 raw code |
 | ROI | `negative`,`non_negative`,`unavailable` | 负、非负、无解 | `_roi_status`；null 为 unavailable |
 | fee source | `user_override`,`shop_estimate`,`baseline`,`mixed` | 页面覆写、店铺实测、全局基线、多店混合 | row 不出现 mixed；未知 raw code |
-| cost source | `MANUAL`,`DEFAULT_K1` | 当前有效人工采购价、40 CNY/件默认 | 当前源码稳定全集；未知 raw code并标数据异常 |
+| cost source | `PURCHASE_PRICE`,`DEFAULT_K1` | 当前有效统一采购价、40 CNY/件默认 | 当前 ROI producer 输出；内部价格统计仍兼容历史 `MANUAL` 输入，见 [价格统计契约 §1.1](spu-price-statistics.md#11-authority-与名词)；未知 raw code并标数据异常 |
 | case type | `REFUND_ONLY`,`RETURN_AND_REFUND`,`CANCELLATION`,`CANCEL` | 仅退款、退货退款、取消 | business/source DB；未知不纳入计算但 evidence 原值显示 |
 | case completed | `RETURN_OR_REFUND_REQUEST_COMPLETE`,`CANCELLATION_REQUEST_COMPLETE` | 退货/退款完成、取消完成 | `_CASE_COMPLETED_STATUSES`；其他 status 非完成 |
 | tracking | `38301`,`50101`,`80101` | 到达目的国、已送达、退回卖家终局 | implementation constants；未知 action 只保留 evidence |

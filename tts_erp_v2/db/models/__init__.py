@@ -77,6 +77,7 @@ from tts_erp_v2.db.models.miaoshou import (
 )
 from tts_erp_v2.db.models.monitor_health import MonitorHealth
 from tts_erp_v2.db.models.plugin import (
+    AdCampaign,
     AdDaily,
     AdRawLog,
     AdToday,
@@ -109,6 +110,7 @@ from tts_erp_v2.db.models.reporting import (
 from tts_erp_v2.db.models.security import ApiKey
 
 __all__ = [
+    "AdCampaign",
     "AdDaily",
     "AdRawLog",
     "AdToday",

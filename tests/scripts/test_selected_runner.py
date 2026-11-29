@@ -49,7 +49,6 @@ def _sources() -> dict[str, str]:
         ),
         COMPONENTS: "def test_components(): pass\n",
         "tests/frontend/test_contract.py": "def test_contract(): pass\n",
-        "tests/browser/test_mock.py": "def test_mock(): pass\n",
         "tests/e2e/test_safe.py": (
             "import pytest\n"
             "def test_safe_e2e(): pass\n"
@@ -66,7 +65,7 @@ def _sources() -> dict[str, str]:
 @pytest.mark.parametrize("frontend,filters", [(True, []), (False, []), (True, ["src/pages/dashboard/"])])
 def test_mixed_collection_preserves_requested_groups_once(tmp_path, monkeypatch, frontend, filters):
     plan = Selection(frontend=frontend, vitest=filters, backend_all=True, scenarios=["requested"],
-                     backend=["tests/api/test_backend.py"], browser_mock=["tests/browser/test_mock.py"])
+                     backend=["tests/api/test_backend.py"])
     runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
     real_run = subprocess.run
     seen: list[str] = []
@@ -93,7 +92,7 @@ def test_mixed_collection_preserves_requested_groups_once(tmp_path, monkeypatch,
         assert progress["stage"] == "complete"
         assert progress["timings"]["pytest_total"] >= 0
     assert len(seen) == len(set(seen))
-    assert seen.count("test_backend") == seen.count("test_requested") == seen.count("test_mock") == 1
+    assert seen.count("test_backend") == seen.count("test_requested") == 1
     assert seen.count("test_components") == int(frontend)
     assert seen.count("test_contract") == int(frontend and not filters)
     assert "test_unrequested" not in seen
@@ -116,24 +115,28 @@ def test_fast_phase_union_matches_safe_full_collection(tmp_path, monkeypatch):
     env = {**os.environ, "PYTEST_ADDOPTS": ""}
     junit = tmp_path / "full.xml"
     result = real_run(
-        [runner.sys.executable, "-m", "pytest", "-q", "-m", runner.SAFE_MARKS, "tests", f"--junitxml={junit}"],
+        [runner.sys.executable, "-m", "pytest", "-q", "-m", runner.SAFE_MARKS, "--ignore=tests/e2e", "tests", f"--junitxml={junit}"],
         cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     names = {node.split("::")[-1] for node in seen}
     assert names == {case.attrib["name"] for case in ET.parse(junit).findall(".//testcase")}
-    assert {"test_safe_e2e", "test_unrequested", "test_support_contract"} <= names
+    assert {"test_unrequested", "test_support_contract"} <= names
+    assert "test_safe_e2e" not in names
     assert not {"test_slow", "test_external_service", "test_migration"} & names
 
 
 def test_explicit_service_target_stays_missing_after_safe_mark_selection(tmp_path, monkeypatch):
-    plan = Selection(browser_mock=["tests/e2e/test_safe.py::test_external_service"])
-    runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
-    report = tmp_path / "browser.json"
-    assert runner.run("base", "head", str(report), [], "auto", "browser") == 5
+    plan = Selection(backend=["tests/unit/test_service.py::test_external_service"])
+    sources = {"tests/unit/test_service.py": (
+        "import pytest\n@pytest.mark.requires_service\ndef test_external_service(): pass\n"
+    )}
+    runner = _collector_project(tmp_path, monkeypatch, plan, sources)
+    report = tmp_path / "backend.json"
+    assert runner.run("base", "head", str(report), [], "auto", "backend") == 5
     value = json.loads(report.read_text())
     assert value["ran"] == 0
-    assert value["missing"] == plan.browser_mock
+    assert value["missing"] == plan.backend
 
 
 def test_unknown_or_empty_phase_fails_before_any_framework_launch(tmp_path, monkeypatch):

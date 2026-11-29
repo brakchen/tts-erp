@@ -561,12 +561,15 @@ calculation_version integer
 calculated_at timestamptz
 ```
 
-`cost_method`：
+`cost_method`（2026-11-27 统一采购价口径）：
 
 ```text
-MANUAL_ENTRY  -- 人工填写（本系统事实源，优先级最高）
-PURCHASE_PRICE -- 妙手已核实的采购成交价
+PURCHASE_PRICE -- 当前新快照统一使用的有效采购价
+MANUAL_ENTRY   -- 历史人工维护成本标签，保留读取兼容，不再生成
 ```
+
+`tts_erp_v2/reporting/purchase_cost.py` 优先读取当前有效维护值，缺失时使用已核实的
+历史采购成交价；两者均解析为一个有效采购价，历史存储来源不再决定新快照标签。
 
 2026-11-24 核验后，`procurement_products.source_unit_cost` 仅表示公共采集箱的
 1688 挂牌价。已匹配的在售 SPU 中，挂牌价与妙手采购成交价通常不同，故不再生成
@@ -596,9 +599,9 @@ estimated_gross_profit
 成本解析按单个 SPU 独立执行，并只输出一条当前成本快照：
 
 ```text
-MANUAL_ENTRY
-→ PURCHASE_PRICE
-→ reporting.product_cost_snapshots
+当前有效维护值（缺失时取已核实历史采购成交价）
+→ 统一采购价解析器
+→ reporting.product_cost_snapshots（PURCHASE_PRICE）
 → reporting.product_profit_daily
 ```
 
@@ -811,7 +814,7 @@ TikTok订单行
    人工填写的 SPU 成本——`id identity PK、spu_pk FK、unit_cost numeric(20,4)、
    currency、valid_from、valid_to NULL、note、created_by、created_at`；同一 SPU 同时只有
    一条有效记录（新提交自动关闭上一条的 `valid_to`），填写历史全保留。成本口径中
-   `MANUAL_ENTRY` 优先级最高。
+   维护值优先级最高；原 `MANUAL_ENTRY` 标签保留于历史快照，2026-11-27 起新快照统一为 `PURCHASE_PRICE`。
 2. **`procurement.spu_images`**（2026-08-31，`docs/archive/procurement-ui-redesign.md` §4）：
    SPU 参考图（MinIO 对象键 + 状态机 `awaiting_upload/ready/failed` + 软删 `deleted_at`），
    配合 `/v2/spu-images/*` 端点与人工成本填写页使用。

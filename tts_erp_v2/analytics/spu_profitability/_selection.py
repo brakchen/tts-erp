@@ -16,6 +16,7 @@ from tts_erp_v2.commerce.shop_access import (
     authorized_shop_clause,
     require_authorized_shop,
 )
+from tts_erp_v2.db.constants import DELISTED_PRODUCT_STATUSES
 
 _SQL_SELECTED_CATALOG = text(
     """
@@ -41,6 +42,8 @@ _SQL_SELECTED_CATALOG = text(
            ))
       AND (CAST(:active_only AS boolean) IS NOT TRUE
            OR cp.status ILIKE 'activate')
+      AND (CAST(:delisted_only AS boolean) IS NOT TRUE
+           OR UPPER(cp.status) = ANY(CAST(:delisted_statuses AS text[])))
     ORDER BY cp.id
     """
 )
@@ -53,6 +56,7 @@ def resolve_selected_spus(
     shop_pk: int | None,
     catalog_search: str | None,
     active_only: bool,
+    delisted_only: bool = False,
     only_spu_pk: int | None = None,
 ) -> list[Any]:
     """Resolve one selection into catalog rows inside the caller's snapshot."""
@@ -70,6 +74,8 @@ def resolve_selected_spus(
                 "spu_ids": list(spu_ids) if spu_ids is not None else None,
                 "focused_scope": isinstance(selection, FocusedSelection),
                 "active_only": active_only,
+                "delisted_only": delisted_only,
+                "delisted_statuses": sorted(DELISTED_PRODUCT_STATUSES),
             },
         )
         .mappings()

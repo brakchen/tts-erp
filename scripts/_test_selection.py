@@ -62,7 +62,6 @@ PROFITABILITY_TESTS = (
     "tests/sync_worker/test_spu_deterioration_alert_job.py",
     "tests/scripts/test_frontend_remaining_financial_reads_live_api.py",
 )
-DRAWER_BROWSER = "tests/browser/test_frontend_pilots.py::test_navigation_drawer_theme_and_focus"
 # The old per-page JavaScript implementations were retired with P6 (2026-11-08),
 # and their Node-VM behaviour tests went with them. The selection used to carry
 # them here so a frontend change would also run them; keeping the paths after
@@ -105,50 +104,9 @@ API_CONTRACTS = {
     "video_publish": (("video-publish",), ("tests/publishing/test_http_contracts.py",)),
 }
 
-MOCK_BROWSER = {
-    "ad-daily": ("tests/browser/test_frontend_ad_daily_filters.py",),
-    "dashboard": ("tests/browser/test_frontend_dashboard_layout.py",),
-    "shops": ("tests/browser/test_frontend_shops.py",),
-    "spu-profitability": ("tests/browser/test_spu_react_workspace.py",),
-    "spu-profit-deterioration": ("tests/browser/test_spu_deterioration_alert_page.py",),
-}
-PAGE_BROWSER = {
-    **MOCK_BROWSER,
-    "digital-humans": ("tests/browser/test_media_workflows.py",),
-    "media-assets": ("tests/browser/test_media_workflows.py",),
-    "enum-map": ("tests/browser/test_frontend_enum.py",),
-    "intercept-requests": ("tests/browser/test_frontend_pilots.py::test_request_query_detail_and_pagination",),
-    "intercept-stats": ("tests/browser/test_frontend_stats.py",),
-    "login": ("tests/browser/test_frontend_remaining_auth_native.py",),
-    "manual-costs": ("tests/browser/test_frontend_remaining_manual_native.py",),
-    "message": ("tests/browser/test_frontend_auxiliary_views.py",),
-    "runtime-configs": ("tests/browser/test_runtime_config_workflow.py",),
-    "runninghub": ("tests/browser/test_runninghub_page.py",),
-    "users": ("tests/browser/test_frontend_p2_live.py", "tests/browser/test_frontend_p2_errors.py"),
-    "spu-profitability": (
-        *MOCK_BROWSER["spu-profitability"],
-        "tests/browser/test_spu_comparison_drilldown_dates.py",
-        "tests/browser/test_spu_date_range.py",
-        "tests/browser/test_spu_numeric_sort.py",
-        "tests/browser/test_spu_price_columns.py",
-        "tests/browser/test_spu_projection.py",
-    ),
-    # The deterioration page owns one end-to-end smoke that the mocked-browser
-    # file cannot replace: it boots a real API child against the isolated DB
-    # and asserts the shipped React bundle end to end. It used to sit outside
-    # every page registration, so a React change to this page selected only
-    # the mocked renderer file and the smoke stayed invisible to the gate.
-    "spu-profit-deterioration": (
-        *MOCK_BROWSER["spu-profit-deterioration"],
-        "tests/e2e/test_spu_deterioration_alert_smoke.py",
-    ),
-}
-SHARED_SHELL_BROWSER = "tests/browser/test_frontend_pilots.py"
-
 SCENARIOS = {
     "page-assets": "tests/api/test_spu_roi_api.py::test_spu_roi_page_cache_busts_css_and_js_from_their_own_content",
     "account-page": "tests/scripts/test_frontend_p2_accounts.py::test_real_cookie_roles_page_access_scope_and_revocation_use_same_clone",
-    "login-cookie": "tests/browser/test_frontend_remaining_auth_native.py::test_native_enter_cookie_next_logout_and_blank_login_capture",
 }
 PAGE_ASSETS = {
     "scripts/build_frontend.sh",
@@ -165,7 +123,6 @@ class Selection:
     backend: list[str] = field(default_factory=list)
     checks: list[str] = field(default_factory=list)
     contracts: list[str] = field(default_factory=list)
-    browser_mock: list[str] = field(default_factory=list)
     scenarios: list[str] = field(default_factory=list)
     build: bool = False
     refresh_template: bool = False
@@ -173,9 +130,9 @@ class Selection:
     reasons: dict[str, str] = field(default_factory=dict)
 
     def finish(self) -> None:
-        for items in (self.vitest, self.backend, self.checks, self.contracts, self.browser_mock, self.scenarios):
+        for items in (self.vitest, self.backend, self.checks, self.contracts, self.scenarios):
             items[:] = sorted(set(items))
-        self.build = bool(self.browser_mock or self.scenarios or self.build)
+        self.build = bool(self.scenarios or self.build)
 
 
 def _frontend_filters(selection: Selection, *patterns: str) -> None:
@@ -211,7 +168,6 @@ def _classify(selection: Selection, path: str) -> str:
     if path == "frontend/src/app/navigation-drawer.css":
         _frontend_filters(selection, "src/app/AppShell.test.tsx", "src/app/SessionActions.test.tsx")
         selection.checks.append(STYLE_TOKENS)
-        selection.browser_mock.append(DRAWER_BROWSER)
         return "mobile navigation drawer theme and focus"
     if path in PAGE_ASSETS:
         _frontend_all(selection)
@@ -221,12 +177,6 @@ def _classify(selection: Selection, path: str) -> str:
     if path == "tests/fixtures/ad_daily_summary.json":
         _contract(selection, "ad_daily")
         return "ad-daily shared contract sample"
-    if path == "tests/support/media_browser.py" or (
-        path.startswith("tests/fixtures/media/") and not path.endswith(".md")
-    ):
-        selection.checks.extend(PAGE_BROWSER["media-assets"])
-        selection.build = True
-        return "media browser fixture and its consumers"
     if path.startswith("tts_erp_v2/media/"):
         _contract(selection, "media")
         return "media implementation and its API/UI consumers"
@@ -260,7 +210,7 @@ def _classify(selection: Selection, path: str) -> str:
             "tests/api/test_auth_login.py", "tests/api/test_cookie_csrf.py", "tests/api/test_middleware.py",
             "tests/api/test_oauth_api.py", "tests/api/test_user_auth.py", "tests/api/test_frontend_auxiliary.py",
         ))
-        return "auth contract; add a named browser scenario if browser behavior changes"
+        return "auth contract; validate live browser behavior with explicit E2E smoke"
     if path.startswith(("tts_erp_v2/api/", "frontend/src/shared/api/")) or path in {
         "frontend/src/bootstrap.ts", "frontend/src/shared/contracts.ts", "tts_erp_v2/app.py",
     }:
@@ -278,13 +228,8 @@ def _classify(selection: Selection, path: str) -> str:
         _page(selection, page)
         if page in {"dashboard", "shops", "spu-profitability", "spu-profit-deterioration", "sync-jobs"}:
             selection.checks.append(SOURCE_CONTRACTS)
-        is_test = path.endswith((".test.ts", ".test.tsx"))
-        if not is_test:
-            selection.browser_mock.extend(PAGE_BROWSER.get(page, ()))
         if path.endswith(".css"):
             selection.checks.append(STYLE_TOKENS)
-            if page not in PAGE_BROWSER:
-                return f"frontend page {page}; review the unregistered layout check"
         return f"frontend page {page}"
     if path.startswith("tests/frontend/") and Path(path).name.startswith("test_"):
         _frontend_all(selection)
@@ -300,12 +245,8 @@ def _classify(selection: Selection, path: str) -> str:
         return "legacy video-publish stylesheet and accessibility contract"
     if path.startswith(("frontend/", "tests/frontend/", "tts_erp_v2/static/css/", "tts_erp_v2/static/js/")):
         _frontend_all(selection)
-        if path.startswith("frontend/src/app/") and not path.endswith((".test.ts", ".test.tsx")):
-            selection.browser_mock.append(SHARED_SHELL_BROWSER)
         if path.endswith(".css"):
             selection.checks.extend((SOURCE_CONTRACTS, STYLE_TOKENS))
-            selection.browser_mock.extend(MOCK_BROWSER["dashboard"] + MOCK_BROWSER["spu-profitability"])
-            selection.browser_mock.append(SHARED_SHELL_BROWSER)
         if path in {"frontend/vite.config.ts", "frontend/package.json", "frontend/package-lock.json"}:
             selection.build = True
             selection.checks.append(PACKAGER)
@@ -328,16 +269,6 @@ def _classify(selection: Selection, path: str) -> str:
     if path.startswith("tts_erp_v2/"):
         selection.backend_all = True
         return "backend"
-    if path == "tests/browser/conftest.py":
-        selection.browser_mock.extend(MOCK_BROWSER["dashboard"])
-        return "changed browser fixtures; check representative mock browser"
-    if path.startswith("tests/browser/") and Path(path).name.startswith("test_"):
-        if any(path == target.split("::", 1)[0] for files in MOCK_BROWSER.values() for target in files):
-            selection.browser_mock.append(path)
-            return "changed mocked browser regression"
-        selection.checks.append(path)
-        selection.build = True
-        return "changed browser test; run that file only"
     if path in {"tests/api/test_spu_roi_api.py", "tests/scripts/test_frontend_p2_accounts.py"}:
         selection.backend.append(path)
         selection.scenarios.append("page-assets" if path.startswith("tests/api/") else "account-page")
@@ -376,7 +307,7 @@ def select(
     )
     if scope == "auto":
         for path in sorted(set(paths)):
-            if path in deleted and path.startswith(("tests/frontend/", "tests/browser/")):
+            if path in deleted and path.startswith("tests/frontend/"):
                 _frontend_all(selection)
                 selection.reasons[path] = "removed test; validate remaining frontend coverage"
             elif path in deleted and path.startswith("tests/") and path.endswith(".py"):

@@ -266,7 +266,7 @@ All list endpoints accept `limit` (1..500, default 100) + `offset` (≥0).
 | `GET /v2/commerce/channel-accounts/{shop_pk}` | — | one account; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | [`api/channel-accounts-by-external.md`](channel-accounts-by-external.md) | reverse-lookup by upstream shop_id; `?platform=tiktok` default; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/{shop_pk}/order-stats` | — | `{order_count, payment_amount_sum}` aggregate (0/0 when empty) |
-| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, purchase_unit_cost, source_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为人工值，`purchase_unit_cost` 为已核实妙手采购成交价，`source_unit_cost` 为公共采集箱挂牌参考价；`unit_cost` 排序按人工值优先、其次成交价，挂牌价不参与；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无当前人工行的 SPU；`X-Total-Count` 返回分页前总数 |
+| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, purchase_unit_cost, source_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`purchase_unit_cost` 保留已核实历史成交价，`source_unit_cost` 仅为挂牌参考价；`unit_cost` 排序使用生效采购价，挂牌价不参与；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
 | `GET /v2/commerce/channel-product-options` | required `shop_pk`; optional `q`, `spu_ids`, `limit` (1..100, default 50) | Bootstrap multi-select 的轻量 SPU 选项：`[{spu_id,title,status}]`。`q` 对 `spu_id/title` 做 ILIKE；`spu_ids` 按中英文逗号拆分后精确匹配，最多 100 个。 |
 | `GET /v2/commerce/channel-products/{spu_pk}` | — | one SPU; 404 if unknown |
 | `GET /v2/commerce/channel-products/{spu_pk}/variants` | — | SKU list: `{id, spu_pk, sku_id, seller_sku, variant_name}` |
@@ -292,23 +292,33 @@ require valid storage settings. Other query and processing errors remain failure
 | `GET /v2/reporting/coverage` | readonly | — → `{total_spus, active_spus, costed_spus, missing_cost_spus, calculation_version}` |
 | `GET /v2/reporting/missing-cost-products` | readonly | `shop_pk`, `limit` (default 200), `offset` → `{items: [{spu_pk, spu_id, title, shop_pk, missing_photo}], total_missing_photo}` |
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
-| `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_id": str, "unit_cost": decimal>0, "currency": "VND", "valid_from"?: datetime, "note"?: str}` → 201 `ManualCostOut`; auto-closes the previous effective row for the SPU |
+| `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
 | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly | `q`, `limit` (default 50), `offset` → `{shopPk, items:[{spuPk,spuId,title,status,createdAt,updatedAt}], total, matchedTotal, limit, offset}`；按 `updated_at DESC, spu_id ASC` 稳定排序 |
 | `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
 
 Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [`analytics/focused-spus.md`](../design/focused-spus.md)。
 
+采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：当前维护记录
+（`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
+使用同店同 SPU 已核实的历史成交价。历史成交价必须为 `matched_shop`、正数 CNY，
+且有成交时间；取最新成交时间，同一时间出现不同价格时不采用该历史来源。
+公共采集箱 / 1688 挂牌参考价不能参与采购价、成本快照或缺价判断。
+列表、详情、缺价筛选和盈利解析共用这一生效规则。
+
+新生成的成本快照和商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的
+历史表名返回 `MANUAL_ENTRY`；已有历史快照不重写，快照查询仍可读取旧标记。
+`/v2/reporting/manual-costs` 的 GET/POST 保留为 `/v2/reporting/purchase-prices`
+的兼容别名。妙手采购价**同步任务**已停用，但已保存的有效历史成交价仍参与上述解析；
+后续采购价由工作台维护，详见[部署手册](../ops/tts-erp.md)。
+
+成本快照与利润日报属于异步派生结果：Sync Worker 已注册
+`reporting.cost_snapshots`（每 6 小时）和 `reporting.profit_daily`（每 1 小时）。
+提交采购价后，商品列表 / 详情与维护历史立即读到新值；快照需等待任务刷新。
+空快照不能据此推断当前采购价缺失。
+
 ### Intercept statistics (`/v2/intercept/requests/stats`)
 
 `GET /v2/intercept/requests/stats` 返回 `total_requests`、白名单/今日/错误计数，以及 `by_host`、`by_method`、`by_status`、`daily`。每个分布项由后端返回 `{label, count, percentage, host|method|status}`；`percentage` 是一位小数字符串，分母始终为完整时间范围内的 `total_requests`，即使 `by_host`/`by_status` 仅返回 Top 10 也不能改用可见 bucket 之和。
-
-Cost semantics: `MANUAL_ENTRY` (this endpoint) > 妙手采购单 > (1688 采集标价
-**禁用**). See `docs/archive/refactor-tech-plan-v2.md` §6 decisions 10/12.
-
-> Caveat (2026-08-31): the rebuild jobs behind `cost_snapshots` /
-> `profit_daily` are not wired into the sync-worker scheduler yet, so
-> those two tables are empty and the GETs return `[]` — expected, not a
-> bug in your client.
 
 ### FX rates (`/v2/fx/*`)
 
@@ -784,91 +794,49 @@ Query parameters:
 
 #### `POST /v2/analytics/sync/dumps`
 
-单 dump 写入（dump architecture，2026-09-02 起；旧 `/batches` 批量协议
-已下线 404）。一次请求 = 一次完整 HTTP 交换的原始落库
-（`plugin.ad_raw_log`，原始请求日志）。plugin **严禁批量**：一页一
-dump、一页一发，永不把 N 页 buffer 成一批（见
-`analytics/dump-architecture.md` D2）。
+当前只支持 `protocolVersion: 4`，一次请求上传一页原始 HTTP 交换（总 body ≤ 2 MB）。
+身份沿用 `readwrite + seller/advertiser scope`，2xx 代表约定的处理与持久化已完成。
 
-Body（≤ 2 MB）：
-
-```json
-{
-  "protocolVersion": 3,
-  "requestId": "req-…",
-  "scope": {"sellerId": "seller-1", "advertiserId": "adv-1"},
-  "dump": {
-    "endpoint": "/oec_ads/shopping/v1/oec/stat/post_product_list",
-    "method": "POST",
-    "kind": "history",
-    "dayStart": "2026-07-01",
-    "dayEnd": "2026-09-05",
-    "campaignId": "campaign-1",
-    "request": {"url": "…", "headers": {}, "body": {}},
-    "response": {"status": 200, "headers": {}, "body": {"data": []}},
-    "capturedAt": "2026-09-05T12:00:00.000Z"
-  }
-}
-```
-
-- v3（`protocolVersion: 3`）：`kind` ∈ `history`/`today`，`dayStart`/`dayEnd`
-  必带；`day` 保留为兼容冗余（必须 == `dayEnd`）。每 `(scope, endpoint,
-  campaign, kind)` 至多一行 live（Design A 快照）。
-- v2（`protocolVersion: 2`，无 `kind`/区间）：legacy daily 单日写入兼容
-  （`day_start=day_end=day`），首个覆盖它们的 v3 history 写入时被同事务折叠。
-- `request` / `response` = plugin 抓的完整 HTTP 交换（JSONB 原样落 `ad_raw_log`）。
-- `capturedAt` 必须带时区（`Z` 或 `+00:00`）。
-- 不带 `page`（隐式 = 1）/ `expectedPageCount` / `storageKey` /
-  `sourceRecordId` —— 这些概念在 dump architecture 已删除；`storageKey`
-  由 server 从 `endpoint` 推导。
-
-幂等（server 自算 canonical key）：
-
-- v3：6 字段 SHA-256 `(sellerId, advertiserId, storageKey, campaignId, kind,
-  dayStart, dayEnd)` + capturedAt 单调守卫 —— 同一 live 行重放 → `updated`；
-  更旧 capturedAt 的迟到重试 → `stale_ignored`（视为成功，不覆盖新快照）。
-- v2：6 字段 SHA-256（含 day + page=1），daily 行重放 → `duplicate`。
-
-Success response (`code: 0`):
-
-```json
-{
-  "code": 0,
-  "requestId": "req-…",
-  "data": {
-    "idempotencyKey": "<64-char lowercase hex>",
-    "status": "inserted"
-  }
-}
-```
-
-`status ∈ {"inserted", "updated", "duplicate", "stale_ignored"}` — 全部视为成功。
-> **2026-09-11 变更**：原 `api_managed` 状态已移除。当时该状态会把已 OAuth 授权店铺的广告 dump
-> **全域静默忽略**，但广告数据没有 server-side 同步路径（JOBS 里无 ad job），等于把唯一数据来源
-> 挡掉。现插件数据统一落 `plugin.*` schema，与 API 同步数据（`commerce.*` 等）按 schema 物理隔离，
-> 不再需要「来源判定」来决定是否拦截。
-
-~~内容被取代事件（history 替换/推进/重建、daily 折叠、today 跨天 reset）写
-`analytics.ad_sync_audit` 一行元数据审计（与主写同事务；30s today 常规刷新不写）。~~
-**（2026-09-11 起失效：v3 遗留对象已由 migration 0020 删除）**：v4 逐日协议不做取代审计 ——
-`ad_daily` 每日一行按自然键 upsert，允许 TikTok 延迟归因后的指标校准；
-`ad_today` 用 `ON CONFLICT DO UPDATE` 原地刷新；2026-09-19 起跨天固化
-job (`plugin.ad_merge_today2daily`) 已停用——ad_today 当前无清理路径，作为未来
-merge job 重新启用后的回填目标保留（v8.1 起 ROI 看板只读 `ad_daily`）。
-
-Errors:
-
-| code | meaning | retry? |
+| `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
-| 400 `MALFORMED_JSON` / `SCHEMA_INVALID` / `UNSUPPORTED_PROTOCOL_VERSION` | body 解析 / 校验 / 协议版本 | no |
-| 400 `RESPONSE_TOO_LARGE` | 单 dump `response` > 256 KB | no (split) |
-| 401 | missing or invalid Bearer token | no |
-| 403 `SCOPE_DENIED` | scope mismatch | no |
-| 413 `PAYLOAD_TOO_LARGE` | body > 2 MB | no (split) |
-| 429 | rate limited | yes (after `Retry-After`) |
+| `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
+| `today` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_today`，同事务归档原始响应 |
+| `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
-`SCHEMA_INVALID` 响应带结构化 `errors[]`（`loc`/`msg`/`type` 安全三元组，
-无 input/ctx）；其余错误码不带 `errors` 字段。
+所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
+顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。旧 `capturedAt` 只作
+兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
+现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
+延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
+
+`campaignSnapshot` 是 v4 的新增兼容分支，完整请求、校验、状态映射和发布顺序见
+[广告计划状态契约](dumps-data-contract.md#广告计划当前状态快照protocol-v4-扩展2026-11-29)。
+源计划列表 `post_campaign_list` / `_v2` 每 10 分钟刷新；不因零消耗、停投或
+历史费用已覆盖而跳过。不存在按缺失计划推断结束/删除的逻辑。
+
+计划快照成功响应：
+
+```json
+{"code":0,"requestId":"req-…","data":{"kind":"campaignSnapshot"}}
+```
+
+无状态观察时，广告日明细和 SPU 广告明细的 `campaignStatus=null`；否则返回
+`code,label,detail,observedAt,receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。
+状态始终表示当前观察，不表示费用日期的历史状态；超过 20 分钟标记过期。
+旧广告金额、指标和时间筛选保持原语义。SPU 广告明细新增 `seller_id/advertiser_id`
+标明完整计划归属，避免不同店铺或广告账户的同号计划混合。
+
+| HTTP / code | 含义 | 重试 |
+| --- | --- | --- |
+| 400 `MALFORMED_JSON` / `SCHEMA_INVALID` / `UNSUPPORTED_PROTOCOL_VERSION` | JSON、结构或版本不合法 | 否 |
+| 401 / 403 `SCOPE_DENIED` | 无凭证、角色或 scope 不匹配 | 修复授权后 |
+| 413 `PAYLOAD_TOO_LARGE` | 整页 body 超过 2 MB | 减小源分页后 |
+| 422 `INVALID_CAMPAIGN_SNAPSHOT` | 源响应失败、结构缺失、分页/状态行/采集时间不合法 | 修复采集后 |
+| 429 | 限流 | 按 `Retry-After` |
+| 500 `INTERNAL_ERROR` | 持久化失败，整页回滚 | 是，保留原 `createdAt` |
+
+生产上线先由人工执行 `0078_ad_campaign_status` 迁移及 API 发布，再发布插件。
+旧插件 `daily/today` 无需同步升级；新插件遇旧服务端拒绝须保留失败，不得记录成功。
 
 ### Order Sync (`/v2/order-sync/*`)
 

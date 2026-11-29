@@ -37,7 +37,7 @@ def dispatch(monkeypatch, tmp_path):
     for name in ("TTS_ERP_TEST_RUN_PROOF", "TTS_ERP_TEST_RUN_ID", "TTS_ERP_TEST_DB_NAME"):
         monkeypatch.delenv(name, raising=False)
     selected = [Phase(name, [f"tests/{name}/test_example.py"], [f"tests/{name}/test_example.py"])
-                for name in ("backend", "frontend", "browser")]
+                for name in ("backend", "frontend")]
     plan = Selection(frontend=True)
     monkeypatch.setattr(phases, "committed_plan", lambda *_args: ("base", "head", plan))
     monkeypatch.setattr(phases, "phase_plan", lambda *_args: selected)
@@ -71,15 +71,15 @@ def test_dispatch_uses_new_wrapper_per_phase_and_refreshes_only_first(dispatch, 
 
     monkeypatch.setattr(phases, "_execute", execute)
     assert phases.run("base", "head", str(destination), ["page-assets"], "auto", refresh=True) == 1
-    assert len(calls) == 3  # Ordinary assertion failure does not suppress the remaining phases.
-    assert ["--refresh-template" in args for args, _ in calls] == [True, False, False]
+    assert len(calls) == 2  # Ordinary assertion failure does not suppress the remaining phases.
+    assert ["--refresh-template" in args for args, _ in calls] == [True, False]
     assert "TTS_ERP_TEST_REFRESHED_SELECTION_HEAD" not in calls[0][1]
     assert all(env["TTS_ERP_TEST_REFRESHED_SELECTION_HEAD"] == "head" for _, env in calls[1:])
     assert "TTS_ERP_TEST_EXPECTED_TEMPLATE_FINGERPRINT" not in calls[0][1]
     assert all(env["TTS_ERP_TEST_EXPECTED_TEMPLATE_FINGERPRINT"] == "a" * 64 for _, env in calls[1:])
     assert all(args[-2:] == ["--scenario", "page-assets"] for args, _ in calls)
     result = json.loads(destination.read_text())
-    assert result["ran"] == 3 and result["missing"] == []
+    assert result["ran"] == 2 and result["missing"] == []
     assert len(result["failed"]) == 1
     assert [phase["name"] for phase in result["phases"]] == [entry.name for entry in selected]
     assert all(phase["elapsedSeconds"] >= 0 for phase in result["phases"])
@@ -114,7 +114,7 @@ def test_infrastructure_failure_retains_never_started_phase_requirements(dispatc
         assert phases.run("base", "head", str(destination), [], "auto") == 2
     assert calls == ["backend"]
     result = json.loads(destination.read_text())
-    assert {"phase:frontend", "phase:browser", *selected[1].required, *selected[2].required} <= set(result["missing"])
+    assert {"phase:frontend", *selected[1].required} <= set(result["missing"])
 
 
 @pytest.mark.parametrize("component", [None, {}, {"schemaVersion": 1, "status": "incomplete", "complete": False}])
@@ -215,7 +215,7 @@ def test_failed_components_with_matching_pytest_failure_remain_complete():
 
 
 def test_duplicate_nodes_and_no_selection_fail_closed():
-    first, second = Phase("backend", ["tests/api"], []), Phase("browser", ["tests/api"], [])
+    first, second = Phase("backend", ["tests/api"], []), Phase("frontend", ["tests/api"], [])
     node = "tests/api/test_assets.py::test_shared"
     result = phases.aggregate([first, second], {
         phase.name: {"report": _report(phase, node=node), "exitCode": 0, "templateReceipt": TEMPLATE_RECEIPT}
@@ -250,7 +250,7 @@ def test_first_phase_without_valid_template_receipt_stops_dispatch(dispatch, mon
     assert phases.run("base", "head", str(destination), [], "auto") == 2
     assert calls == ["backend"]
     result = json.loads(destination.read_text())
-    assert {"phase:backend:template-receipt", "phase:frontend", "phase:browser"} <= set(result["missing"])
+    assert {"phase:backend:template-receipt", "phase:frontend"} <= set(result["missing"])
 
 
 def test_changed_template_receipt_stops_before_next_phase(dispatch, monkeypatch):
@@ -272,7 +272,7 @@ def test_changed_template_receipt_stops_before_next_phase(dispatch, monkeypatch)
     assert phases.run("base", "head", str(destination), [], "auto") == 2
     assert calls == ["backend", "frontend"]
     result = json.loads(destination.read_text())
-    assert {"phase:frontend:template-changed", "phase:browser"} <= set(result["missing"])
+    assert {"phase:frontend:template-changed"} <= set(result["missing"])
 
 
 def test_collected_node_without_terminal_report_is_incomplete():

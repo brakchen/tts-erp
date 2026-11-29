@@ -35,8 +35,8 @@ Every test file carries one or more module-level markers.
 | `domain_models` | ORM/model smoke tests |
 | `domain_token_refresh` | Token renewal jobs |
 | `domain_sdk` | SDK tests |
-| `domain_e2e` | Live `:9877` read-only smoke tests |
-| `domain_browser` | Local browser-render regressions; included by `fast` |
+| `domain_frontend` | Vitest components and frontend source/build contracts |
+| `domain_e2e` | Explicit live-service and isolated live-API smoke tests; excluded by `fast` |
 
 `domain_migration` refers only to historical migration coverage and is excluded from agent execution.
 
@@ -69,8 +69,10 @@ bash scripts/test_isolated.sh finance
 bash scripts/test_isolated.sh fast tests/api/test_auth_login.py
 bash scripts/test_isolated.sh fast tests/api/test_auth_login.py::test_login_sets_cookie
 
-# Browser and live read-only e2e domains
-bash scripts/test_isolated.sh browser
+# Frontend contracts/components
+bash scripts/test_isolated.sh frontend
+
+# Explicit e2e smoke, only in its prepared environment
 bash scripts/test_isolated.sh e2e
 
 # Refresh a stale template before the selected safe suite
@@ -79,15 +81,16 @@ bash scripts/test_isolated.sh --refresh-template fast
 
 There is no agent `all` or `coverage` path. Those selections include historical or service-dependent behavior outside the safe agent contract.
 
-## Browser gates
+## Frontend and e2e checks
 
 | Layer | Location | Isolated command | Protects |
 | --- | --- | --- | --- |
 | Static lint | `tests/frontend/test_style_tokens.py` | `bash scripts/test_isolated.sh fast` | Unapproved font-family literals |
-| Browser | `tests/browser/` | `bash scripts/test_isolated.sh browser` | Multi-viewport overflow and computed font stacks |
-| Live e2e | `tests/e2e/` | `bash scripts/test_isolated.sh e2e` | Read-only deployed contracts |
+| Components and build contracts | `tests/frontend/` | `bash scripts/test_isolated.sh frontend` | Component interactions, source and packaged-asset contracts |
+| Page/API contracts | `tests/api/test_frontend_pages.py` | `bash scripts/test_isolated.sh api tests/api/test_frontend_pages.py` | Renderer, asset and authorization boundaries |
+| Live e2e | `tests/e2e/` | `bash scripts/test_isolated.sh e2e` | Explicit service/API and native browser smoke |
 
-Browser tests render the current worktree's Jinja and static assets with local mocks. Missing Playwright/Chromium may produce documented skips; publishing's canonical gate requires zero publishing skips.
+The local mock browser regression layer was retired on 2026-11-29. The fast gate retains frontend component/build and backend contracts, while e2e is always explicit. Playwright/Chromium remain dependencies for e2e. Component or HTTP success does not establish native layout, focus, cookie or CORS behavior; use the relevant e2e smoke or manual validation for those boundaries. A wrapper-created clone does not retarget an existing live service to that clone.
 
 ## Mapping files to domains
 
@@ -103,8 +106,9 @@ Browser tests render the current worktree's Jinja and static assets with local m
 | `tts_erp_v2/reporting/*.py` | `bash scripts/test_isolated.sh reporting finance` |
 | `tts_erp_v2/proxy/*.py` | `bash scripts/test_isolated.sh proxy` |
 | `miaoshou/miaoshou_signing.py` | `bash scripts/test_isolated.sh miaoshou unit` |
-| `tests/browser/**` | `bash scripts/test_isolated.sh browser` |
-| CSS/templates | `bash scripts/test_isolated.sh fast` then optional isolated `e2e` |
+| `frontend/src/**` or `tests/frontend/**` | `bash scripts/test_isolated.sh frontend` |
+| `tests/e2e/**` | Explicit affected `bash scripts/test_isolated.sh e2e <file>` in its prepared environment |
+| CSS/page assets | `bash scripts/test_isolated.sh frontend` plus affected page/API contracts and manual layout checks |
 
 ## Adding tests
 
