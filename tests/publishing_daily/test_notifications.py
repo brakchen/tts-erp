@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigRevision
 from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
 from tts_erp_v2.publishing.daily import notifications as notices
+from tts_erp_v2.publishing.daily import notification_transport as transport
 from tts_erp_v2.runtime_config.repository import upsert_secret
 
 pytestmark = [pytest.mark.domain_api]
@@ -25,7 +26,7 @@ def setup(db_session, monkeypatch):
     db_session.add(RuntimeConfigItem(config_key=key, display_name="TEST daily", json_schema={}, published_version=1))
     db_session.flush()
     db_session.add(RuntimeConfigRevision(config_key=key, version=1,
-        payload={"enabled": True, "channels": [channel]}, created_by="TEST_actor"))
+        payload={"enabled": True, "publicBaseUrl": "https://erp.example.com/tts", "channels": [channel]}, created_by="TEST_actor"))
     hold = DailyHold(kind="captcha", scope_type="device", scope_key="TEST_phone_" + uuid4().hex,
                      created_by="TEST_actor", facts={})
     db_session.add(hold)
@@ -46,6 +47,8 @@ def test_expansion_is_deduplicated_and_contains_no_endpoint(setup):
         assert row.status == "pending"
         assert "secret-path" not in str(row.payload)
         assert row.payload["event"]["eventId"] == str(event_id)
+        assert row.payload["event"]["url"] == f"https://erp.example.com/tts/v2/pages/daily-video?incidentId={hold_id}"
+        assert row.payload["event"]["path"].startswith("/tts/v2/pages/")
 
 
 def test_failed_delivery_survives_restart_without_releasing_hold(setup):
@@ -113,7 +116,7 @@ def test_webhook_rejects_unapproved_destination_before_network(url):
 
 
 def test_private_dns_rejected(monkeypatch):
-    monkeypatch.setattr(notices.socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("127.0.0.1", 443))])
+    monkeypatch.setattr(transport.socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("127.0.0.1", 443))])
     with pytest.raises(notices.NotificationError, match="ADDRESS_REJECTED"):
         notices.send_https("https://example.com/hook", None, {}, "TEST_event", ["example.com"])
 
@@ -140,7 +143,7 @@ def test_channel_reminder_interval_and_ack_suppression(setup):
         revision = s.scalar(select(RuntimeConfigRevision).where(RuntimeConfigRevision.config_key == notices.CONFIG_KEY))
         first = {**revision.payload["channels"][0], "events": ["captcha.reminder"], "reminderSeconds": 300}
         second = {**first, "id": "TEST_daily", "reminderSeconds": 86400}
-        revision.payload = {"enabled": True, "channels": [first, second]}
+        revision.payload = {**revision.payload, "channels": [first, second]}
         s.get(DailyHold, hold_id).created_at = s.scalar(select(func.clock_timestamp())) - timedelta(seconds=650)
     with factory() as s, s.begin():
         notices.schedule_reminders(s)
@@ -152,3 +155,73 @@ def test_channel_reminder_interval_and_ack_suppression(setup):
     assert notices.deliver_one(factory, sender=lambda *a: pytest.fail("acknowledged reminder sent"))
     with factory() as s:
         assert s.scalar(select(DailyNotification.status).where(DailyNotification.incident_id == hold_id)) == "suppressed"
+
+
+def test_crashed_last_attempt_is_not_sent_beyond_retry_budget(setup):
+    factory, hold_id, _ = setup
+    with factory() as s, s.begin():
+        notices.expand_pending(s)
+        row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
+        row.status, row.attempt_count = "sending", 3
+        row.lease_expires_at = s.scalar(select(func.clock_timestamp())) - timedelta(seconds=1)
+    assert notices.deliver_one(factory, sender=lambda *a: pytest.fail("budget-exhausted delivery sent"))
+    with factory() as s:
+        row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
+        assert row.status == "failed" and row.attempt_count == 3
+        assert row.last_error == "NOTIFICATION_ATTEMPTS_EXHAUSTED"
+
+
+def test_notification_status_exposes_backlog_without_secrets(setup):
+    factory, hold_id, event_id = setup
+    with factory() as s, s.begin():
+        notices.expand_pending(s)
+        row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
+        row.status = "sending"
+        row.lease_expires_at = s.scalar(select(func.clock_timestamp())) - timedelta(seconds=1)
+        s.get(DailyEvent, event_id).notification_state = "unconfigured"
+        s.flush()
+        status = notices.notification_status(s)
+        assert status["counts"]["sending"] >= 1
+        assert status["backlogCount"] >= 1 and status["dueCount"] >= 1
+        assert status["expiredLeaseCount"] >= 1 and status["unconfiguredEventCount"] >= 1
+        assert status["oldestBacklogAt"] and status["oldestDueAt"] and status["oldestUnconfiguredAt"]
+        assert status["configState"] == "enabled" and status["configVersion"] == "1"
+        assert status["enabledChannelCount"] == 1
+        assert "secret-path" not in str(status) and "secret://" not in str(status)
+
+
+def test_enabled_configuration_requires_public_root_and_supported_format():
+    with pytest.raises(notices.NotificationError, match="PUBLIC_BASE_URL_INVALID"):
+        notices.validate_config({"enabled": True, "channels": []})
+    with pytest.raises(notices.NotificationError, match="NOTIFICATION_CONFIG_INVALID"):
+        notices.validate_config({"enabled": True, "publicBaseUrl": "https://erp.example.com/tts",
+            "channels": [{"id": "TEST", "enabled": True, "format": "unsupported-bot",
+                "urlRef": "secret://test", "allowedHosts": ["example.com"]}]})
+
+
+def test_worker_health_reports_delivery_separately_from_hold(setup, tmp_path):
+    import json
+    factory, hold_id, _ = setup
+    path = tmp_path / "health.json"
+    assert notices.run_worker(factory, once=True, health_file=path, sender=lambda *a: 204) == 0
+    health = json.loads(path.read_text())
+    assert health["schemaVersion"] == 1 and health["status"] == "ok"
+    assert health["lastSuccessAt"] and health["consecutiveFailures"] == 0
+    assert health["counters"]["attempted"] == health["counters"]["delivered"] == 1
+    assert health["notificationStatus"]["configState"] == "enabled"
+    with factory() as s:
+        assert s.get(DailyHold, hold_id).status == "awaiting_human"
+
+
+def test_worker_health_failure_is_safe_and_atomic(tmp_path, capsys):
+    import json
+    path = tmp_path / "health.json"
+    def unavailable():
+        raise RuntimeError("postgres://TEST_SECRET_PASSWORD@private-host/production")
+    assert notices.run_worker(unavailable, once=True, health_file=path) == 1
+    health = json.loads(path.read_text())
+    assert health["status"] == "error" and health["consecutiveFailures"] == 1
+    assert health["lastErrorCode"] == "WORKER_CYCLE_FAILED"
+    assert health["lastSuccessAt"] is None
+    assert "TEST_SECRET_PASSWORD" not in path.read_text() + capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == [path]

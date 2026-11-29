@@ -6,11 +6,13 @@
     "required": ["enabled", "channels"],
     "properties": {
       "enabled": {"type": "boolean"},
+      "publicBaseUrl": {"type": "string", "format": "uri", "description": "ERP HTTPS public root including deployment prefix, e.g. https://erp.example.com/tts; required when enabled; no query or fragment."},
       "channels": {"type": "array", "items": {
         "type": "object",
         "required": ["id", "enabled", "urlRef", "allowedHosts"],
         "properties": {
           "id": {"type": "string"}, "enabled": {"type": "boolean"},
+          "format": {"type": "string", "enum": ["generic"], "description": "Generic event JSON; HTTP 2xx means accepted, not a provider-specific bot receipt or human acknowledgement."},
           "urlRef": {"type": "string", "format": "secret-reference"},
           "authRef": {"type": "string", "format": "secret-reference"},
           "allowedHosts": {"type": "array", "items": {"type": "string"}},
@@ -19,11 +21,13 @@
           "maxAttempts": {"type": "integer"}, "reminderSeconds": {"type": "integer"}
         }
       }}
-    }
+    },
+    "if": {"properties": {"enabled": {"const": true}}},
+    "then": {"required": ["publicBaseUrl"]}
   },
-  "draftPayload": {"enabled": false, "channels": []},
+  "draftPayload": {"enabled": false, "publicBaseUrl": "https://erp.example.com/tts", "channels": []},
   "channelExample": {
-    "id": "operations", "enabled": true, "urlRef": "secret://daily-video-webhook",
+    "id": "operations", "enabled": true, "format": "generic", "urlRef": "secret://daily-video-webhook",
     "allowedHosts": ["hooks.example.com"],
     "events": ["captcha.required", "captcha.resolved", "captcha.reminder"],
     "deviceSerials": [], "maxAttempts": 6, "reminderSeconds": 1800
