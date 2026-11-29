@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from tts_erp_v2.publishing.daily.adapters import bridge
-from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, publication_observation, restore_editor, screen_settings
+from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, human_identity, publication_observation, restore_editor, screen_settings
 from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, UncertainEffect
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
@@ -145,6 +145,14 @@ def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evi
     assert observed["musicStatus"] == "passed" and observed["noInFlight"] is True
     wrong_account = publication_observation(state, "other", 0)
     assert wrong_account["verdict"] == "inconclusive" and wrong_account["noInFlight"] is False
+
+
+def test_human_identity_uses_one_observed_account_and_server_inflight_proof():
+    payload = {"accountsSnapshot": [{"accountId": "a", "accountName": "first"},
+                                     {"accountId": "b", "accountName": "second"}], "noInFlight": True}
+    assert human_identity(payload, {"@second"})["accountId"] == "b"
+    assert human_identity(payload, {"@first", "@second"})["noInFlight"] is False
+    assert human_identity({**payload, "noInFlight": False}, {"@second"})["noInFlight"] is False
 
 
 @pytest.mark.slow

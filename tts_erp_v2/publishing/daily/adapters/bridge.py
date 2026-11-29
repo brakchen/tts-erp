@@ -182,7 +182,12 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
             if step_id == "submit" and result.get("submissionAttempted"):
                 context.event("submission.observed", result, event_key="submission")
             if result.get("captchaDetected"):
-                result["noInFlight"] = not bool(seen & {"submit", "create_once"})
+                safe_before_write = not bool(seen & {"submit", "create_once"})
+                if operation == "verify_submission":
+                    safe_before_write = False  # Observation may follow an unknown write.
+                if operation in {"verify_human_resolution", "closeout_device"}:
+                    safe_before_write = safe_before_write and context.action["input"].get("noInFlight") is True
+                result["noInFlight"] = safe_before_write
                 context.event("captcha.detected", result, event_key="captcha")
                 send({"continue": False})
                 return {"outcome": "blocked" if result["noInFlight"] else "unknown",

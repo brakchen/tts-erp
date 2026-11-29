@@ -2,6 +2,8 @@
 
 客户端入口为 `python -m tts_erp_v2.publishing.daily.client_cli --help`。不启动常驻节点；每次 live action 的客户端在后台线程续租，外部动作通过每设备独立 Python 子进程或固定 Node worker 执行。
 
+宿主分两个模式：规划模式用已批准配置完成每日首次 manifest→preview→submit；ERP 不读取本机目录，未建批只会返回 wait。执行模式只注册/恢复 session→claim→execute→回传，不自行改变批次范围。定时唤醒可以触发已配置的规划模式，但普通执行者不能因为 wait 就临时规划新范围。每次新的 claim 使用新的 key；网络响应丢失时才以原 key 重试。已成功响应的 key 会返回原始缓存结果，不能用作下一次轮询。
+
 ## 配置与入口
 
 环境变量 `TTS_ERP_URL` 指向 ERP 根地址（可含 `/tts` 前缀），`TTS_ERP_EXECUTOR_TOKEN` 为限定资源/操作的服务端预授权凭据。除 localhost 开发实例外强制 HTTPS。凭据不放 CLI 参数、manifest 或 skill memory。

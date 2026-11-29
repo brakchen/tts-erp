@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..manifest import contained_file, file_hash
-from .phone_controls import CaptchaStop, closeout, publication_observation, restore_editor, screen_settings
+from .phone_controls import CaptchaStop, closeout, human_identity, publication_observation, restore_editor, screen_settings
 
 
 def main() -> int:
@@ -151,13 +151,8 @@ def main() -> int:
                             "reasonCode": None if ready else "ACCOUNT_SNAPSHOT_NOT_CONFIRMED"}
                 # A hold-resolution check must not navigate, switch, or close a
                 # scene. Only accept the expected username already in this tree.
-                expected_name = "@" + str(payload.get("accountName", "")).lstrip("@").casefold()
                 texts = {str(n.get("text", "")).strip().casefold() for n in tree.iter()}
-                identified = expected_name != "@" and expected_name in texts
-                safe = identified and payload.get("noInFlight") is True
-                return {**facts, "captchaAbsent": True, "noInFlight": safe,
-                        "incidentVersion": payload.get("incidentVersion"),
-                        "reasonCode": None if safe else "IDENTITY_AND_INFLIGHT_REVIEW_REQUIRED"}
+                return {**facts, "captchaAbsent": True, **human_identity(payload, texts)}
             observed = step("human_resolution" if operation == "verify_human_resolution" else "observe", inspect)
             passed = observed.get("deviceReady") if operation == "precheck_device" else observed.get("noInFlight")
             result = {"outcome": ("precheck_passed" if operation == "precheck_device" else "human_verified") if passed else "blocked",

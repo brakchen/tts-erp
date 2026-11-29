@@ -22,6 +22,19 @@ def publication_observation(state: dict[str, Any], expected_name: str, code: int
             "uiReceipt": receipt}
 
 
+def human_identity(payload: dict[str, Any], texts: set[str]) -> dict[str, Any]:
+    snapshots = payload.get("accountsSnapshot", [])
+    if payload.get("accountId") and payload.get("accountName"):
+        snapshots = [{"accountId": payload["accountId"], "accountName": payload["accountName"]}]
+    matches = [account for account in snapshots if account.get("accountName")
+               and "@" + account["accountName"].lstrip("@").casefold() in texts]
+    identified = len(matches) == 1
+    safe = identified and payload.get("noInFlight") is True
+    return {"accountId": matches[0]["accountId"] if identified else payload.get("accountId"),
+            "noInFlight": safe, "incidentVersion": payload.get("incidentVersion"),
+            "reasonCode": None if safe else "IDENTITY_AND_INFLIGHT_REVIEW_REQUIRED"}
+
+
 class CaptchaStop(BaseException):
     """Unwind legacy broad except Exception blocks without dismissing the scene."""
 
