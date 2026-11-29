@@ -128,6 +128,64 @@ def test_api_contract_selection_keeps_enum_and_roi_consumers():
     assert "tests/api/test_spu_roi_fee_rate.py" in analytics.backend
 
 
+def test_reporting_selection_keeps_writes_readers_permissions_and_page_consumers() -> None:
+    plan = select(["tts_erp_v2/api/v2/reporting.py"])
+    assert plan.contracts == ["reporting"]
+    assert {
+        "tests/reporting", "tests/api/test_manual_costs_single_tx.py",
+        "tests/api/test_manual_cost_import.py", "tests/api/test_missing_cost_photos.py",
+        "tests/api/test_reporting_cost_snapshots.py", "tests/api/test_reporting_profit_daily.py",
+        "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py",
+        "tests/api/test_middleware.py", "tests/api/test_user_auth.py",
+        "tests/scripts/test_frontend_remaining_catalogue_queries_live.py",
+    } <= set(plan.backend)
+    assert plan.vitest == ["src/pages/dashboard/", "src/pages/manual-costs/"]
+    assert not (plan.backend_all or plan.build)
+
+
+@pytest.mark.parametrize("path", sorted(selection_module.SHIPMENT_STUB_PATHS))
+def test_shipment_stub_selection_keeps_all_writers_and_financial_readers(path: str) -> None:
+    plan = select([path])
+    assert set(selection_module.SHIPMENT_STUB_TESTS) == set(plan.backend)
+    assert "tests/jobs_tiktok" in plan.backend
+    assert "tests/api/test_spu_roi_evidence.py" in plan.backend
+    assert "tests/api/test_spu_roi_query_efficiency.py" in plan.backend
+    assert {"tests/analytics", "tests/api/test_spu_roi_api.py",
+            "tests/sync_worker/test_transaction_boundaries.py"} <= set(plan.backend)
+    assert not (plan.backend_all or plan.frontend or plan.build)
+
+
+@pytest.mark.parametrize("path", [".gitmodules", *sorted(selection_module.PLUGIN_POINTERS)])
+def test_collector_pins_keep_intake_contracts_without_unrelated_application_suites(path: str) -> None:
+    plan = select([path])
+    assert set(plan.backend) == set(selection_module.PLUGIN_CONTRACT_TESTS)
+    assert plan.checks == [selection_module.PLUGIN_METADATA_TEST]
+    assert {
+        "tests/api/test_cross_repo_plugin_contract.py", "tests/api/test_analytics_v2_contract.py",
+        "tests/api/test_analytics_v2_errors.py", "tests/api/test_analytics_coverage.py",
+        "tests/api/test_cors.py", "tests/api/test_intercept_configs.py",
+        "tests/api/test_order_sync_contract.py", "tests/api/test_campaign_snapshot.py",
+        "tests/api/test_monitor_telemetry.py", "tests/plugin",
+    } <= set(plan.backend)
+    assert not (plan.backend_all or plan.frontend or plan.build)
+
+
+@pytest.mark.parametrize("path", [
+    "plugins/TEST_new", "plugins/ads-data-sync/TEST_nested.py",
+    "tts_erp_v2/jobs/tiktok/TEST_new.py", "tts_erp_v2/api/v2/TEST_reporting.py",
+])
+def test_unknown_neighbors_of_registered_paths_stay_broad(path: str) -> None:
+    assert select([path]).backend_all
+
+
+def test_registered_domain_cannot_narrow_a_shared_change_or_explicit_fast() -> None:
+    paths = ["plugins/ads-data-sync", "tts_erp_v2/api/v2/reporting.py"]
+    shared = select([*paths, "tts_erp_v2/api/deps.py"])
+    assert shared.backend_all and shared.frontend and not shared.vitest
+    full = select(paths, scope="fast")
+    assert full.backend_all and full.frontend and full.build and not full.vitest
+
+
 def test_deleted_frontend_test_selects_remaining_frontend_coverage():
     deleted = "tests/frontend/test_obsolete.py"
     plan = select([deleted], deleted=frozenset({deleted}))
