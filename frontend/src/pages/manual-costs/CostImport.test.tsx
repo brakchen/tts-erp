@@ -46,8 +46,8 @@ it('imports immediately after choosing a file and displays the backend result wi
     { row: 4, shopName: 'TEST 店铺', spuId: '1730000000000000001', spuIdKind: 's', amount: null, amountKind: 's' },
   ]);
   expect(callbacks.onImported).toHaveBeenCalledOnce();
+  expect(screen.getByText('已更新 1 个商品（共 2 行采购样本）')).toBeVisible();
   expect(screen.queryByText(/查看跳过原因/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/已更新 1 个商品采购价/)).not.toBeInTheDocument();
 });
 
 it('prevents duplicate uploads while parsing and writing', async () => {
@@ -56,6 +56,8 @@ it('prevents duplicate uploads while parsing and writing', async () => {
   render(<><CostImport {...props()} /><Toast.Provider /></>); const user = userEvent.setup();
   const input = screen.getByLabelText('采购价 Excel 文件'); await user.upload(input, file());
   expect(input).toBeDisabled(); expect(await screen.findByText('处理中')).toBeVisible();
+  expect(await screen.findByText('正在上传并写入…')).toBeVisible();
+  expect(screen.queryByText('正在解析文件…')).not.toBeInTheDocument();
   fireEvent.change(input, { target: { files: [file()] } });
   expect(fetcher).toHaveBeenCalledOnce(); finish(json(result));
   expect(await screen.findByText('处理成功')).toBeVisible();

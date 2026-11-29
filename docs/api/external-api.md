@@ -1170,8 +1170,10 @@ workbook in the browser with SheetJS Community Edition 0.20.3
 distribution channel; npm's 0.18.5 is unmaintained) and posts the extracted rows as
 JSON, so even a worst-case upload costs the server only a bounded JSON document.
 Header problems are reported locally without a request. A shared HeroUI Toast
-shows “处理中”, then updates in place to “处理成功” or “处理失败”. Zero-update results and
-errors include a short description. There is no preview table, confirmation step or inline
+shows “处理中”, describing the current stage (“正在解析文件…”, then “正在上传并写入…”),
+then updates in place to “处理成功” or “处理失败”. Successful imports describe how many
+products and purchase samples were written; zero-update results and errors include a
+short description. There is no preview table, confirmation step or inline
 results panel; detailed counts and skip reasons remain available in the API response.
 Imports may span multiple shops; the page's selected shop does not constrain the file.
 The catalogue, missing-price view and price history default to all shops; `shop_pk` is

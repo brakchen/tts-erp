@@ -53,7 +53,8 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
       activeToast.current = toast.danger('处理失败', { description: '请选择不超过 8 MB 的 .xlsx 文件', timeout: 6000 }); return;
     }
     flight.current = true; setBusy(true); onBusy(true);
-    const notification = toast('处理中', { isLoading: true, timeout: 0 }); activeToast.current = notification;
+    const notification = toast('处理中', { isLoading: true, timeout: 0, description: '正在解析文件…' });
+    activeToast.current = notification;
     let body: string;
     try {
       body = JSON.stringify(buildImportPayload(await file.arrayBuffer()));
@@ -65,6 +66,8 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
         description: error instanceof Error ? error.message : '无法读取文件，请上传有效的 .xlsx 工作簿' });
       return;
     }
+    if (!mounted.current) return;
+    activeToast.current = toast.update(notification, '处理中', { isLoading: true, timeout: 0, description: '正在上传并写入…' });
     const current = new AbortController(); controller.current = current;
     try {
       const { data, status } = await withinRequestLifetime(current, (signal) => requestJson<unknown>(rootPath, '/v2/reporting/purchase-prices/import', {
@@ -74,7 +77,8 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
       if (status !== 201) throw new Error('导入结果未确认');
       const result = decodeResult(data);
       activeToast.current = toast.update(notification, '处理成功', { variant: 'success', isLoading: false, timeout: 4000,
-        description: result.importedCount === 0 ? '没有可更新的商品' : undefined });
+        description: result.importedCount === 0 ? '没有可更新的商品'
+          : `已更新 ${result.importedCount} 个商品（共 ${result.importRows} 行采购样本）` });
       setUncertain(false); onFence(false); onImported();
     } catch (error: unknown) {
       if (!mounted.current) return;
