@@ -111,7 +111,7 @@ shop_cipher = cred.shop_cipher
 
 ### 7.1 改 app.py / middleware 后验证
 
-使用 [测试指南](../guides/agent-testing.md) 选择隔离的鉴权、API 契约和浏览器回归。生产只读检查由运维按 [部署手册](../ops/tts-erp.md#运行状态与日志) 执行。
+使用 [测试指南](../guides/agent-testing.md) 选择隔离的鉴权与 API 契约测试；涉及浏览器边界时按需显式运行 `tests/e2e` smoke 或进行手动验证。生产只读检查由运维按 [部署手册](../ops/tts-erp.md#运行状态与日志) 执行。
 
 ### 7.2 已拆除、不要再找
 

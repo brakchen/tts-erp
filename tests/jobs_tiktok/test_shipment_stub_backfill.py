@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import event, select
-from sqlalchemy.orm import Session
+from sqlalchemy import literal_column, select
 
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -20,23 +17,6 @@ from tts_erp_v2.db.models import (
 from tts_erp_v2.jobs.tiktok.shipment_stubs import extract_shipment_stub
 
 pytestmark = [pytest.mark.domain_logistics, pytest.mark.layer_integration]
-
-
-@contextmanager
-def _capture_shipment_writes(session: Session) -> Iterator[list[str]]:
-    statements: list[str] = []
-
-    def capture_write(_connection, _cursor, statement, _parameters, _context, _executemany):
-        normalized = " ".join(statement.lower().replace('"', "").split())
-        if normalized.startswith(("insert into fulfillment.shipments ", "update fulfillment.shipments ")):
-            statements.append(statement)
-
-    connection = session.connection()
-    event.listen(connection, "before_cursor_execute", capture_write)
-    try:
-        yield statements
-    finally:
-        event.remove(connection, "before_cursor_execute", capture_write)
 
 
 def _make_account(session, *, shop_id: str) -> ChannelAccount:
@@ -597,31 +577,29 @@ def test_backfill_skips_update_when_stub_fields_already_match(db_session) -> Non
 
     first = run_backfill(db_session, apply=True)
     db_session.flush()
-    shipment = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    shipment, first_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     assert first["upserted"] == 1
     assert shipment.tracking_number == "TN_NOOP"
     first_id = shipment.id
 
-    # The production UPDATE trigger owns updated_at; retain its actual value.
-    updated_at_before = _aware(
-        db_session.execute(select(Shipment.updated_at).where(Shipment.id == first_id)).scalar_one()
-    )
+    # Audit triggers own updated_at. ctid also detects a row rewrite within
+    # one transaction, without depending on clock precision or a frozen value.
+    first_updated_at = shipment.updated_at
 
-    with _capture_shipment_writes(db_session) as shipment_writes:
-        second = run_backfill(db_session, apply=True)
-        db_session.flush()
-    assert shipment_writes == []
+    second = run_backfill(db_session, apply=True)
+    db_session.flush()
     db_session.expire_all()
-    again = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    again, again_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     assert second["upserted"] == 1
     assert again.id == first_id
     assert again.tracking_number == "TN_NOOP"
     assert again.provider_name == "UPS Name"
-    assert _aware(again.updated_at) == updated_at_before
+    assert _aware(again.updated_at) == _aware(first_updated_at)
+    assert again_ctid == first_ctid
 
 
 def test_resume_cli_requires_both_cursor_parts() -> None:
@@ -672,31 +650,29 @@ def test_backfill_same_batch_keeps_db_latest_and_skips_stale_raw(db_session) -> 
         captured_at=base + timedelta(seconds=1),
     )
     db_session.flush()
-    shipment = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    shipment, first_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     first_id = shipment.id
-    updated_at_before = _aware(
-        db_session.execute(select(Shipment.updated_at).where(Shipment.id == first_id)).scalar_one()
-    )
-    sales_order_pk = db_session.execute(
-        select(Shipment.order_pk).where(Shipment.id == first_id)
-    ).scalar_one()
+    first_updated_at = shipment.updated_at
+    sales_order_pk = shipment.order_pk
 
-    with _capture_shipment_writes(db_session) as shipment_writes:
-        counts = run_backfill(db_session, apply=True, batch_size=10)
-        db_session.flush()
-    assert shipment_writes == []
+    counts = run_backfill(db_session, apply=True, batch_size=10)
+    db_session.flush()
     db_session.expire_all()
-    again = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == sales_order_pk)
-    ).scalar_one()
+    again, again_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(
+            Shipment.order_pk == sales_order_pk
+        )
+    ).one()
     assert counts["raw_scanned"] == 2
     assert counts["upserted"] == 2
     assert counts["raw_value_mismatches"] == 0
     assert again.id == first_id
     assert again.tracking_number == "TN_NEW"
-    assert _aware(again.updated_at) == updated_at_before
+    assert _aware(again.updated_at) == _aware(first_updated_at)
+    # Even writing the stale value and restoring TN_NEW would change ctid.
+    assert again_ctid == first_ctid
 
 
 def test_backfill_same_batch_writes_only_latest_when_db_is_stale(db_session) -> None:

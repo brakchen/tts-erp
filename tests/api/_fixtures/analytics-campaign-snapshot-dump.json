@@ -1,0 +1,95 @@
+{
+  "protocolVersion": 4,
+  "requestId": "TEST_cross-campaign-request",
+  "scope": {
+    "sellerId": "TEST_cross-seller",
+    "advertiserId": "TEST_cross-advertiser"
+  },
+  "dump": {
+    "kind": "campaignSnapshot",
+    "source": "ads-data-sync",
+    "endpoint": "/oec_ads/shopping/v1/oec/stat/post_campaign_list_v2",
+    "method": "POST",
+    "snapshotId": "TEST_cross-snapshot",
+    "page": 1,
+    "pageCount": 1,
+    "createdAt": "2026-11-29T08:00:00Z",
+    "rows": [
+      {
+        "campaign_id": "TEST_cross-campaign",
+        "campaign_name": "TEST cross campaign",
+        "campaign_primary_status": "delivery_ok",
+        "campaign_status": "campaign_delivery_ok",
+        "campaign_opt_status": "1",
+        "template_ad_start_time": "2026-11-01 10:00:00",
+        "template_ad_end_time": "2036-11-01 10:00:00"
+      }
+    ],
+    "request": {
+      "url": "https://seller.tiktokglobalshop.com/oec_ads/shopping/v1/oec/stat/post_campaign_list_v2?oec_seller_id=TEST_cross-seller&aadvid=TEST_cross-advertiser",
+      "body": {
+        "query_list": [
+          "campaign_id",
+          "campaign_name",
+          "campaign_primary_status",
+          "campaign_status",
+          "campaign_opt_status",
+          "template_ad_start_time",
+          "template_ad_end_time"
+        ],
+        "dims": [
+          "campaign_id"
+        ],
+        "start_time": "2026-07-01",
+        "end_time": "2026-11-29",
+        "page": 1,
+        "page_size": 10
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 0,
+        "data": {
+          "pagination": {
+            "page": 1,
+            "page_count": 1,
+            "total_count": 1
+          },
+          "table_v2": [
+            [
+              {
+                "name": "campaign_id",
+                "data": "TEST_cross-campaign"
+              },
+              {
+                "name": "campaign_name",
+                "data": "TEST cross campaign"
+              },
+              {
+                "name": "campaign_primary_status",
+                "data": "delivery_ok"
+              },
+              {
+                "name": "campaign_status",
+                "data": "campaign_delivery_ok"
+              },
+              {
+                "name": "campaign_opt_status",
+                "data": "1"
+              },
+              {
+                "name": "template_ad_start_time",
+                "data": "2026-11-01 10:00:00"
+              },
+              {
+                "name": "template_ad_end_time",
+                "data": "2036-11-01 10:00:00"
+              }
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

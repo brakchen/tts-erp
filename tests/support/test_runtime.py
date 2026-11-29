@@ -82,10 +82,10 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         item.get_closest_marker("requires_frontend_build")
         or "frontend_build" in item.fixturenames
         # tests/e2e/ drives the real React bundle through a live API child, so
-        # it needs the frontend build exactly like tests/browser/ does. Without
+        # it needs the frontend build even for explicit smoke selections. Without
         # it the page never boots, no API request is ever sent and the test
         # can only time out waiting for a response.
-        or item.nodeid.startswith(("tests/browser/", "tests/e2e/"))
+        or item.nodeid.startswith("tests/e2e/")
         for item in session.items
     )
     prepared = os.environ.get("TTS_ERP_TEST_PREPARED_RELEASE")

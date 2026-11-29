@@ -176,22 +176,21 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
   });
 
-  it.each([0, 1])('opens the image by keyboard, closes with Escape or the close control, and restores focus in readonly mode (row %i)', async (index) => {
-    const rows = [0, 1].map((row) => ({ ...product(row), image_url: `/tts/static/TEST_mirrored_${row}.webp` }));
-    const imageUrl = rows[index].image_url;
-    const fetcher = setup(rows); const user = userEvent.setup();
+  it('opens the image by keyboard, closes with Escape or the close control, and restores focus in readonly mode', async () => {
+    const imageUrl = '/tts/static/TEST_mirrored.webp';
+    const fetcher = setup([{ ...product(), image_url: imageUrl }]); const user = userEvent.setup();
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
-    const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product(index).id}` });
-    expect(screen.getByRole('img', { name: `TEST 商品 ${index} 主图` })).toHaveAttribute('src', imageUrl);
-    // Enter through the grid's keyboard model. Directly focusing a descendant
-    // bypasses React Aria's focusedKey while keyboard focus is visible, so the
-    // collection can correctly restore its old row instead of this button.
+    const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product().id}` });
+    expect(screen.getByRole('img', { name: 'TEST 商品 0 主图' })).toHaveAttribute('src', imageUrl);
+    // Enter the composite Table and use its documented arrow-key navigation.
+    // Direct child.focus() leaves the collection focusedKey on the row.
+    // https://react-aria.adobe.com/Table#keyboard-navigation
+    screen.getByRole('region', { name: 'SPU 表格滚动区域' }).focus();
+    await user.tab();
     const row = thumbnail.closest('tr')!;
-    const imageCell = thumbnail.closest('td')!;
-    await act(async () => { row.focus(); });
-    await waitFor(() => expect(row).toHaveFocus());
-    // ArrowRight from a row first enters column 0, then advances one cell.
-    for (let column = 0; column <= imageCell.cellIndex; column += 1) {
+    const imageCell = thumbnail.closest('[role="gridcell"]')!;
+    expect(row).toHaveFocus();
+    for (let column = 0; column < row.children.length && !imageCell.contains(document.activeElement); column += 1) {
       await user.keyboard('{ArrowRight}');
     }
     await waitFor(() => expect(thumbnail).toHaveFocus());

@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、102 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、103 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0078_daily_video`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0079_daily_ads_merge`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -61,12 +61,15 @@
 `cases`（售后单：`RETURN_AND_REFUND` / `REFUND_ONLY` / `CANCELLATION` + 状态机）、
 `case_lines`（退货件数 / 退款额；行级金额可能缺失，缺失不造数）。
 
-### plugin —— Chrome 扩展采集与探活（20 表）
+### plugin —— Chrome 扩展采集与探活（21 表）
 `raw_log` 理念已退役，业务表即事实：订单域 `orders / order_lines / order_details / order_timeline`，
 物流域 `shipments / tracking_events`，结算域 `settlements / settlement_details`，
-售后域 `after_sales / after_sale_items`，广告域 `ad_daily / ad_today / ad_raw_log / campaign_opt_logs`，
+售后域 `after_sales / after_sale_items`，广告域 `ad_daily / ad_today / ad_raw_log / campaign_opt_logs / ad_campaigns`，
 拦截管理 `intercept_configs / intercept_sessions / intercepted_requests / intercept_sync_cursors`，
 观测 `plugin_logs`。协议契约见 [`docs/api/dumps-data-contract.md`](../api/dumps-data-contract.md)。
+`ad_campaigns` 以 `(seller_id, advertiser_id, campaign_id)` 为主键保存计划的最新原始状态，
+`observed_at` 为源采集时间、`received_at` 为首次接受该观察的入库时间；只接受更新的观察。
+它与日级消耗表分开，不按本轮缺失推断删除，也不参与金额计算。
 `monitor_health` 以 Seller Center 店铺身份为主键，只保留探活当前状态及故障/恢复通知闩锁，
 不保存历史事件或增加实例表；四字段协议见 [`../plugins/monitor/04-health-reporting-requirements.md`](../plugins/monitor/04-health-reporting-requirements.md)。
 

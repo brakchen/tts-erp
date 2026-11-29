@@ -1,17 +1,6 @@
-"""渲染态断言的**单一来源**——browser 层（`tests/browser/`，无服务）与
-live e2e 层（`tests/e2e/`，需 :9877）共用这里的 JS 片段与 Renderer。
+"""Shared render assertions for explicitly invoked live E2E smoke.
 
-为什么抽出来（2026-10-04，lane `render-gates`）
-------------------------------------------------
-两类渲染回归（多视口横向溢出、computed 字体栈旁路）在 HTTP 形状冒烟下全绿，
-只能靠真实浏览器断言。断言逻辑写两份必然漂移——巡检 mock 的旧契约事故
-（finding f-6001d47e-db2）就是同一类病，所以：
-
-- ``OVERFLOW_JS`` / ``FONT_STACKS_JS`` 在这里定义一次；
-- 两层测试都 ``from render_support import ...``（``tests/conftest.py`` 存在，
-  pytest 会把 ``tests/`` 放进 ``sys.path``）；
-- 两层的差异只在**数据来源**：browser 层渲染本分支的 Jinja + 本地静态服务 +
-  mock（不需要服务，进 `fast`）；live 层打真服务 + 真数据。
+Keep viewport, font and overflow checks shared by the retained E2E consumers.
 """
 
 from __future__ import annotations

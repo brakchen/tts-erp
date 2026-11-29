@@ -579,15 +579,33 @@ class AdDaily(Base):
     )
 
 
-# ad_raw_log ──────────────────────────────────────────────────────────
-# 原始请求日志（kind CHECK: daily/today）。纯日志表，不参与业务查询。
-# 保留原始 request/response 用于调试、审计、数据恢复；建议 retention 90 天自动清理。
-# docs/design/daily-sync-with-coverage.md §1.4
+# Current campaign state, with the original observation timestamp.
+class AdCampaign(Base):
+    """Latest observed campaign state; independent from reporting day/cost facts."""
+
+    __tablename__ = "ad_campaigns"
+    __table_args__ = ({"schema": "plugin"},)
+
+    seller_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    advertiser_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    campaign_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    campaign_name: Mapped[str | None] = mapped_column(Text)
+    raw_primary_status: Mapped[str | None] = mapped_column(Text)
+    raw_status: Mapped[str | None] = mapped_column(Text)
+    raw_opt_status: Mapped[str | None] = mapped_column(Text)
+    raw_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot_id: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+# 原始请求日志保留 daily/today/campaignSnapshot 的 HTTP 交换。
 class AdRawLog(Base):
     __tablename__ = "ad_raw_log"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('daily', 'today')",
+            "kind IN ('daily', 'today', 'campaignSnapshot')",
             name="ck_ad_raw_log_kind",
         ),
         Index("idx_ad_raw_log_day", "day"),
@@ -716,6 +734,7 @@ __all__ = [
     "ChromeSettlement",
     "ChromeSettlementDetail",
     # 广告消耗 + 插件日志
+    "AdCampaign",
     "AdToday",
     "AdDaily",
     "AdRawLog",
