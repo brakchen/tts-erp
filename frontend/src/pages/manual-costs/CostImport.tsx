@@ -3,7 +3,6 @@ import { Button, toast } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { record } from './contracts';
-import { buildImportPayload } from './importPayload';
 
 // Browser parsing + file transfer + bounded import work gets its own budget; ordinary writes stay at 30s.
 export const IMPORT_DEADLINE_MS = 240_000;
@@ -57,7 +56,9 @@ export default function CostImport({ rootPath, blocked, onBusy, onFence, onFailu
     activeToast.current = notification;
     let body: string;
     try {
-      body = JSON.stringify(buildImportPayload(await file.arrayBuffer()));
+      // Lazy-load the parser (~1 MB ExcelJS bundle) only when a file is chosen.
+      const { buildImportPayload } = await import('./importPayload');
+      body = JSON.stringify(await buildImportPayload(await file.arrayBuffer()));
     } catch (error: unknown) {
       // Local extraction failed: nothing was sent, so the page stays unfenced.
       flight.current = false; setBusy(false); onBusy(false);

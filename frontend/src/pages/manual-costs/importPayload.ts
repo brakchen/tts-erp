@@ -1,11 +1,13 @@
-// Browser-side XLSX extraction for the purchase-cost import. SheetJS Community
-// Edition 0.20.3 (Apache-2.0), https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
-// (npm's 0.18.5 is unmaintained with known advisories; the CDN tarball is the
-// official channel) — parsing the workbook on the client keeps XML/ZIP memory
-// pressure off the small server; the backend still performs every validation,
-// match and average.
-import { read } from 'xlsx';
-import type { CellObject, WorkSheet } from 'xlsx';
+// Browser-side XLSX extraction for the purchase-cost import. ExcelJS 4.4.0 (MIT),
+// https://github.com/exceljs/exceljs — actively maintained and on the npm registry,
+// so restricted networks can install it (SheetJS's fixed releases are only on
+// cdn.sheetjs.com, which deployment hosts cannot reach; npm's xlsx@0.18.5 is
+// unmaintained with known advisories). ExcelJS's transitive uuid advisory
+// (GHSA-w5hq-g745-h8pq) only affects callers passing output buffers, which neither
+// ExcelJS's parse path nor this module does. Parsing on the client keeps XML/ZIP
+// memory pressure off the small server; the backend still performs every
+// validation, match and average.
+import ExcelJS from 'exceljs';
 
 export type CellKind = 's' | 'n' | 'f' | 'e' | 'b';
 export interface ImportRow {
@@ -19,58 +21,80 @@ const PRODUCT_HEADER = '产品ID';
 const SHOP_HEADER = '店铺名称';
 const MAX_ROWS = 50_000;
 
+function textOf(cell: ExcelJS.Cell): string {
+  const value = cell.value as unknown;
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) return String(value);
+  if (typeof value === 'object') {
+    if ('richText' in value) return (value as ExcelJS.CellRichTextValue).richText.map((part) => part.text).join('');
+    if ('result' in value) {
+      const result = (value as ExcelJS.CellFormulaValue).result as unknown;
+      return result === null || result === undefined ? String((value as ExcelJS.CellFormulaValue).formula) : String(result);
+    }
+    if ('text' in value) return String((value as ExcelJS.CellHyperlinkValue).text);
+    if ('error' in value) return String((value as ExcelJS.CellErrorValue).error);
+  }
+  return String(value);
+}
+
 function normalize(value: unknown): string {
   return (value === null || value === undefined ? '' : String(value)).normalize('NFKC').trim();
 }
 
-// Mirror the openpyxl cell kinds the server understands; formula cells are
-// rejected there, so flag them by the presence of a formula, not the cached type.
-function kindOf(cell: CellObject | undefined): CellKind {
+// Mirror the openpyxl cell kinds the server understands; dates arrive as
+// numeric-ish values and are rejected there just like openpyxl rejects them.
+function kindOf(cell: ExcelJS.Cell | undefined): CellKind {
   if (!cell) return 's';
-  if (cell.f !== undefined && cell.f !== null) return 'f';
-  if (cell.t === 'n' || cell.t === 'd') return 'n';
-  if (cell.t === 'b') return 'b';
-  if (cell.t === 'e') return 'e';
+  if (cell.type === ExcelJS.ValueType.Formula) return 'f';
+  if (cell.type === ExcelJS.ValueType.Boolean) return 'b';
+  if (cell.type === ExcelJS.ValueType.Error) return 'e';
+  if (cell.type === ExcelJS.ValueType.Number || cell.type === ExcelJS.ValueType.Date) return 'n';
   return 's';
 }
 
-export function buildImportPayload(buffer: ArrayBuffer): ImportPayload {
-  let sheet: WorkSheet | undefined;
+function isBlank(cell: ExcelJS.Cell | undefined): boolean {
+  return !cell || cell.type === ExcelJS.ValueType.Null || cell.type === ExcelJS.ValueType.Merge || textOf(cell) === '';
+}
+
+export async function buildImportPayload(buffer: ArrayBuffer): Promise<ImportPayload> {
+  const workbook = new ExcelJS.Workbook();
   try {
-    // SheetJS happily falls back to plain-text parsing; only ZIP containers are .xlsx.
-    const magic = new Uint8Array(buffer.slice(0, 2));
-    if (magic[0] !== 0x50 || magic[1] !== 0x4b) throw new Error('not a zip');
-    const workbook = read(buffer, { type: 'array', dense: true });
-    sheet = workbook.Sheets[workbook.SheetNames[0]];
+    await workbook.xlsx.load(buffer);
   } catch {
     throw new Error('无法读取文件，请上传有效的 .xlsx 工作簿');
   }
-  const data = (sheet?.['!data'] ?? []) as (CellObject | undefined)[][];
-  if (!data.length) throw new Error('工作表没有数据');
-  const headers = data[0].map((cell) => normalize(cell?.v).replace(/[,，]+$/, ''));
+  const sheet = workbook.worksheets[0];
+  if (!sheet || sheet.actualRowCount === 0) throw new Error('工作表没有数据');
+  const headerRow = sheet.getRow(1);
+  const headers: string[] = [];
+  for (let index = 1; index <= headerRow.cellCount; index += 1) {
+    headers.push(normalize(textOf(headerRow.getCell(index))).replace(/[,，]+$/, ''));
+  }
   for (const required of [AMOUNT_HEADER, PRODUCT_HEADER]) {
     if (headers.filter((header) => header === required).length !== 1) throw new Error(`表头必须包含且仅包含一列：${required}`);
   }
   if (headers.filter((header) => header === SHOP_HEADER).length > 1) throw new Error('店铺名称列重复');
-  const amountCol = headers.indexOf(AMOUNT_HEADER);
-  const productCol = headers.indexOf(PRODUCT_HEADER);
-  const shopCol = headers.indexOf(SHOP_HEADER);
+  const amountCol = headers.indexOf(AMOUNT_HEADER) + 1;
+  const productCol = headers.indexOf(PRODUCT_HEADER) + 1;
+  const shopCol = headers.indexOf(SHOP_HEADER) + 1;
   const rows: ImportRow[] = [];
-  for (let index = 1; index < data.length; index += 1) {
-    const cells = data[index] ?? [];
-    const amountCell = cells[amountCol]; const productCell = cells[productCol];
-    const shopCell = shopCol >= 0 ? cells[shopCol] : undefined;
-    if ([amountCell, productCell, shopCell].every((cell) => !cell || cell.v === null || cell.v === undefined)) continue;
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber === 1) return;
+    const amountCell = row.getCell(amountCol); const productCell = row.getCell(productCol);
+    const shopCell = shopCol > 0 ? row.getCell(shopCol) : undefined;
+    if (isBlank(amountCell) && isBlank(productCell) && (!shopCell || isBlank(shopCell))) return;
     if (rows.length >= MAX_ROWS) throw new Error('最多支持 50,000 行，请拆分文件');
     rows.push({
-      row: index + 1,
-      shopName: shopCol >= 0 ? normalize(shopCell?.v) : '',
-      spuId: productCell ? normalize(productCell.v) : '',
+      row: rowNumber,
+      // Merged slave cells expose the master value in ExcelJS, while the
+      // server's openpyxl path sees them as empty — keep the two paths aligned.
+      shopName: !shopCell || isBlank(shopCell) ? '' : normalize(textOf(shopCell)),
+      spuId: isBlank(productCell) ? '' : normalize(textOf(productCell)),
       spuIdKind: kindOf(productCell),
-      amount: !amountCell || amountCell.v === null || amountCell.v === undefined ? null : normalize(amountCell.v),
+      amount: isBlank(amountCell) ? null : normalize(textOf(amountCell)),
       amountKind: kindOf(amountCell),
     });
-  }
+  });
   if (!rows.length) throw new Error('工作表没有数据');
   return { rows };
 }
