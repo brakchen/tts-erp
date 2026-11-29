@@ -1118,16 +1118,28 @@ curl -sS -H "X-API-Key: $KEY" \
 
 ### Import purchase prices from an order-package export
 
-`POST /v2/reporting/purchase-prices/import` accepts the **raw XLSX file**
-as the HTTP body (not multipart or JSON), with content type
-`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`.
-It requires `readwrite`; cookie clients also send `X-Requested-With: tts-erp`.
+`POST /v2/reporting/purchase-prices/import` accepts two body shapes (not multipart),
+dispatched by content type. It requires `readwrite`; cookie clients also send
+`X-Requested-With: tts-erp`.
 
-- First worksheet only; maximum 8 MB, 50,000 data rows and 5,000 resolved products.
-  ZIP contents are bounded to 64 MB / 1,000 entries. XML is parsed with
-  `openpyxl==3.1.5` ([MIT](https://openpyxl.readthedocs.io/)) and
+1. `application/json` (what the purchase workbench sends): the browser has already
+   parsed the workbook and posts the extracted rows as
+   `{"rows": [{"row", "shopName", "spuId", "spuIdKind", "amount", "amountKind"}]}`.
+   `spuIdKind`/`amountKind` mirror the source cell types (`s` string, `n` numeric,
+   `f` formula, `e` error, `b` boolean); `amount` is the cell text or `null`.
+   The server applies exactly the same validation, matching and averaging rules as
+   the XLSX path — the JSON shape only moves XML/ZIP parsing off the server.
+2. `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`: the **raw XLSX
+   file** as the HTTP body, parsed on the server for existing API clients.
+
+- Maximum 8 MB body, 50,000 data rows and 5,000 resolved products for both shapes.
+  Only one import runs at a time; a concurrent import returns `429`.
+- XLSX shape: first worksheet only; ZIP contents are bounded to 64 MB / 1,000 entries.
+  XML is parsed with `openpyxl==3.1.5` ([MIT](https://openpyxl.readthedocs.io/)) and
   `defusedxml==0.7.1` ([PSF](https://github.com/tiran/defusedxml)); the only additional
   parser dependency is openpyxl's `et-xmlfile`. No macros, formulas or external links are executed.
+- JSON shape: malformed envelopes or non-string row fields return `422`; an unsupported
+  content type returns `415`.
 - Required headers: `采购金额(产品-RMB)` and `产品ID`; optional `店铺名称`.
   Surrounding whitespace, full-width parentheses and a trailing header comma are normalized.
   Keep long product IDs as **text**; unsafe numeric IDs are reported instead of rounded.
@@ -1152,9 +1164,16 @@ It requires `readwrite`; cookie clients also send `X-Requested-With: tts-erp`.
   `{row,spuId,shopName,count,reason}`. A valid all-skipped file returns a completed result
   with zero updates. Invalid workbooks/headers return `422`; oversized files return `413`.
 
-The purchase workbench uploads immediately when a file is selected. A shared HeroUI Toast
-shows “处理中”, then updates in place to “处理成功” or “处理失败”. Zero-update results and
-errors include a short description. There is no preview table, confirmation step or inline
+The purchase workbench uploads immediately when a file is selected. It parses the
+workbook in the browser with SheetJS Community Edition 0.20.3
+([Apache-2.0](https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz), the official
+distribution channel; npm's 0.18.5 is unmaintained) and posts the extracted rows as
+JSON, so even a worst-case upload costs the server only a bounded JSON document.
+Header problems are reported locally without a request. A shared HeroUI Toast
+shows “处理中”, describing the current stage (“正在解析文件…”, then “正在上传并写入…”),
+then updates in place to “处理成功” or “处理失败”. Successful imports describe how many
+products and purchase samples were written; zero-update results and errors include a
+short description. There is no preview table, confirmation step or inline
 results panel; detailed counts and skip reasons remain available in the API response.
 Imports may span multiple shops; the page's selected shop does not constrain the file.
 The catalogue, missing-price view and price history default to all shops; `shop_pk` is

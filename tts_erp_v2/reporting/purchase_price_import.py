@@ -1,15 +1,23 @@
-"""XLSX purchase-cost import: parsing, matching and Decimal averages.
+"""Purchase-cost import: parsing, matching and Decimal averages.
 
-openpyxl 3.1.5 (MIT), https://openpyxl.readthedocs.io/ — read-only parser.
-defusedxml (PSF) hardens its XML reader; ZIP/row limits bound uploaded work.
+Two upload shapes share one validation/aggregation core so the server-side
+rules have a single implementation:
+
+- ``parse_cost_file`` reads a raw .xlsx workbook (openpyxl 3.1.5, MIT,
+  https://openpyxl.readthedocs.io/ — read-only parser; defusedxml (PSF)
+  hardens its XML reader; ZIP/row limits bound uploaded work).
+- ``parse_cost_payload`` validates rows already extracted by the browser
+  (SheetJS on the client), keeping XML/ZIP memory pressure off the server.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
@@ -30,6 +38,10 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 50_000
 MAX_PRODUCTS = 5_000
 AMOUNT_HEADER = "采购金额(产品-RMB)"
+# Cell kinds shared by openpyxl `data_type` and the browser payload:
+# s=string, n=numeric, f=formula, e=error, b=boolean.
+CELL_KINDS = frozenset({"s", "n", "f", "e", "b"})
+ID_NUMERIC_TEXT = re.compile(r"-?\d+")
 
 
 class CostImportError(ValueError):
@@ -38,6 +50,18 @@ class CostImportError(ValueError):
 
 def normalized(value: Any) -> str:
     return unicodedata.normalize("NFKC", "" if value is None else str(value)).strip()
+
+
+@dataclass
+class CostRow:
+    """One extracted data row, independent of the upload container."""
+
+    row: int
+    shop: str
+    spu_id: Any
+    spu_id_kind: str
+    amount: Any
+    amount_kind: str
 
 
 @dataclass
@@ -57,8 +81,60 @@ class ParsedCosts:
     issues: list[dict[str, Any]]
 
 
+def reliable_id(value: Any, kind: str) -> bool:
+    """Excel numeric cells cannot reliably carry 19-digit TikTok IDs."""
+    if isinstance(value, str):
+        # JSON uploads render cells as text; a numeric cell only survives as
+        # a bounded integer, anything else already lost precision upstream.
+        if kind != "n":
+            return True
+        text = value.strip()
+        return ID_NUMERIC_TEXT.fullmatch(text) is not None and abs(int(text)) <= 999_999_999_999_999
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= 999_999_999_999_999
+
+
+def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
+    """Validate and group extracted rows. Blank costs never contribute to the mean."""
+    groups: dict[tuple[str, str], Samples] = {}
+    issues: list[dict[str, Any]] = []
+    total_rows = blank_rows = 0
+    for cost_row in rows:
+        total_rows += 1
+        if cost_row.amount is None or not normalized(cost_row.amount):
+            blank_rows += 1
+            continue
+        spu_id = normalized(cost_row.spu_id)
+        shop = cost_row.shop
+        bad_identity = (
+            cost_row.spu_id_kind in ("f", "e", "b")
+            or not spu_id or len(spu_id) > 128
+            or not reliable_id(cost_row.spu_id, cost_row.spu_id_kind)
+        )
+        if bad_identity:
+            issues.append({"row": cost_row.row, "spuId": spu_id, "shopName": shop,
+                           "count": 1, "reason": "产品ID缺失或精度不可靠，请将产品ID列保存为文本"})
+            continue
+        key = (shop, spu_id)
+        sample = groups.setdefault(key, Samples(shop, spu_id))
+        sample.count += 1
+        try:
+            if cost_row.amount_kind in ("f", "e", "b"):
+                raise InvalidOperation
+            amount = Decimal(normalized(cost_row.amount))
+            if not amount.is_finite() or amount <= 0 or amount >= Decimal("1e16"):
+                raise InvalidOperation
+            sample.total += amount
+        except (InvalidOperation, ValueError):
+            sample.invalid = True
+            issues.append({"row": cost_row.row, "spuId": spu_id, "shopName": shop,
+                           "count": 1, "reason": "采购金额必须为正数；该商品组暂不导入，请修正后重新上传"})
+    if not total_rows:
+        raise CostImportError("工作表没有数据")
+    return ParsedCosts(list(groups.values()), total_rows, blank_rows, issues)
+
+
 def parse_cost_file(content: bytes) -> ParsedCosts:
-    """Read the first worksheet. Blank costs never contribute to the mean."""
+    """Read the first worksheet of a raw .xlsx workbook."""
     if len(content) > MAX_FILE_BYTES:
         raise CostImportError("文件不能超过 8 MB")
     try:
@@ -71,9 +147,6 @@ def parse_cost_file(content: bytes) -> ParsedCosts:
         raise
     except (BadZipFile, OSError, ValueError, KeyError, SyntaxError, DefusedXmlException, InvalidFileException) as exc:
         raise CostImportError("无法读取文件，请上传有效的 .xlsx 工作簿") from exc
-    groups: dict[tuple[str, str], Samples] = {}
-    issues: list[dict[str, Any]] = []
-    total_rows = blank_rows = 0
     try:
         sheet = workbook.worksheets[0]
         if sheet.max_column and sheet.max_column > 256:
@@ -91,55 +164,58 @@ def parse_cost_file(content: bytes) -> ParsedCosts:
         amount_col = headers.index(AMOUNT_HEADER)
         product_col = headers.index("产品ID")
         shop_col = headers.index("店铺名称") if "店铺名称" in headers else None
-        for row_number, cells in enumerate(rows, 2):
-            if row_number > MAX_ROWS + 1:
-                raise CostImportError("最多支持 50,000 行，请拆分文件")
-            if all(cell.value is None for cell in cells):
-                continue
-            total_rows += 1
-            amount_cell = cells[amount_col]
-            if amount_cell.value is None or not normalized(amount_cell.value):
-                blank_rows += 1
-                continue
-            product_cell = cells[product_col]
-            spu_id = normalized(product_cell.value)
-            shop = normalized(cells[shop_col].value) if shop_col is not None else ""
-            # Excel numeric cells cannot reliably carry 19-digit TikTok IDs.
-            bad_identity = (
-                product_cell.data_type in ("f", "e", "b")
-                or not spu_id or len(spu_id) > 128
-                or (not isinstance(product_cell.value, str) and (
-                    not isinstance(product_cell.value, int)
-                    or abs(product_cell.value) > 999_999_999_999_999
-                ))
-            )
-            if bad_identity:
-                issues.append({"row": row_number, "spuId": spu_id, "shopName": shop,
-                               "count": 1, "reason": "产品ID缺失或精度不可靠，请将产品ID列保存为文本"})
-                continue
-            key = (shop, spu_id)
-            sample = groups.setdefault(key, Samples(shop, spu_id))
-            sample.count += 1
-            try:
-                if amount_cell.data_type in ("f", "e", "b"):
-                    raise InvalidOperation
-                amount = Decimal(normalized(amount_cell.value))
-                if not amount.is_finite() or amount <= 0 or amount >= Decimal("1e16"):
-                    raise InvalidOperation
-                sample.total += amount
-            except (InvalidOperation, ValueError):
-                sample.invalid = True
-                issues.append({"row": row_number, "spuId": spu_id, "shopName": shop,
-                               "count": 1, "reason": "采购金额必须为正数；该商品组暂不导入，请修正后重新上传"})
+
+        def cost_rows() -> Iterable[CostRow]:
+            for row_number, cells in enumerate(rows, 2):
+                if row_number > MAX_ROWS + 1:
+                    raise CostImportError("最多支持 50,000 行，请拆分文件")
+                if all(cell.value is None for cell in cells):
+                    continue
+                amount_cell = cells[amount_col]
+                product_cell = cells[product_col]
+                yield CostRow(
+                    row=row_number,
+                    shop=normalized(cells[shop_col].value) if shop_col is not None else "",
+                    spu_id=product_cell.value, spu_id_kind=product_cell.data_type,
+                    amount=amount_cell.value, amount_kind=amount_cell.data_type,
+                )
+
+        return aggregate_cost_rows(cost_rows())
     except CostImportError:
         raise
     except (ValueError, KeyError, IndexError, SyntaxError, BadZipFile, DefusedXmlException) as exc:
         raise CostImportError("工作表数据损坏，请重新导出 .xlsx 文件") from exc
     finally:
         workbook.close()
-    if not total_rows:
-        raise CostImportError("工作表没有数据")
-    return ParsedCosts(list(groups.values()), total_rows, blank_rows, issues)
+
+
+def _decode_payload_row(entry: Any) -> CostRow:
+    if not isinstance(entry, dict):
+        raise CostImportError("导入数据格式不正确")
+    row = entry.get("row")
+    shop = entry.get("shopName")
+    spu_id = entry.get("spuId")
+    spu_id_kind = entry.get("spuIdKind")
+    amount = entry.get("amount")
+    amount_kind = entry.get("amountKind")
+    if (not isinstance(row, int) or isinstance(row, bool) or row < 2
+            or not isinstance(shop, str)
+            or not isinstance(spu_id, str) or spu_id_kind not in CELL_KINDS
+            or amount_kind not in CELL_KINDS
+            or not (amount is None or isinstance(amount, str))):
+        raise CostImportError("导入数据格式不正确")
+    return CostRow(row=row, shop=normalized(shop), spu_id=spu_id, spu_id_kind=spu_id_kind,
+                   amount=amount, amount_kind=amount_kind)
+
+
+def parse_cost_payload(payload: Any) -> ParsedCosts:
+    """Validate browser-extracted rows under the same rules as the XLSX path."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        raise CostImportError("导入数据格式不正确")
+    entries = payload["rows"]
+    if len(entries) > MAX_ROWS:
+        raise CostImportError("最多支持 50,000 行，请拆分文件")
+    return aggregate_cost_rows(_decode_payload_row(entry) for entry in entries)
 
 
 def preview_cost_import(session: Session, content: bytes, parsed: ParsedCosts) -> dict[str, Any]:

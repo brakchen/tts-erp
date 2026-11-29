@@ -1,7 +1,8 @@
-"""XLSX import preserves identity, exact averages and transactional history."""
+"""XLSX/JSON import preserves identity, exact averages and transactional history."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from decimal import Decimal
 from io import BytesIO
@@ -17,7 +18,11 @@ from tests.api.test_frontend_remaining_manual_identity import _facts
 from tests.api.test_frontend_remaining_manual_identity import products as _products
 from tts_erp_v2.api.v2 import purchase_price_import as routes
 from tts_erp_v2.db.models import ChannelAccount, ChannelProduct
-from tts_erp_v2.reporting.purchase_price_import import CostImportError, parse_cost_file
+from tts_erp_v2.reporting.purchase_price_import import (
+    CostImportError,
+    parse_cost_file,
+    parse_cost_payload,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 products = _products
@@ -45,6 +50,21 @@ def post(client, key, content, action="preview"):
     return client.post(BASE + action if action else BASE.rstrip("/"), content=content, headers={
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })
+
+
+def json_rows(rows):
+    entries = [
+        {"row": index + 2, "shopName": shop or "", "spuId": spu or "", "spuIdKind": spu_kind,
+         "amount": amount, "amountKind": amount_kind}
+        for index, (amount, shop, spu, spu_kind, amount_kind) in enumerate(rows)
+    ]
+    return json.dumps({"rows": entries}).encode()
+
+
+def post_json(client, key, content, action="preview"):
+    return client.post(BASE + action if action else BASE.rstrip("/"), content=content, headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json",
     })
 
 
@@ -273,3 +293,100 @@ def test_shared_writer_keeps_single_entry_response_at_database_precision(api_cli
     assert response.json()["unit_cost"] == "12.1235"
     rows = [row for row in _facts(db_engine, products) if row.spu_pk == products[2]]
     assert len(rows) == 1 and str(rows[0].unit_cost) == response.json()["unit_cost"]
+
+
+@pytest.mark.layer_unit
+def test_payload_parser_applies_xlsx_rules_to_browser_rows():
+    parsed = parse_cost_payload({"rows": [
+        {"row": 2, "shopName": "TEST shop", "spuId": "1730000000000000001", "spuIdKind": "s", "amount": "0.1", "amountKind": "n"},
+        {"row": 3, "shopName": "TEST shop", "spuId": "1730000000000000001", "spuIdKind": "s", "amount": "0.2", "amountKind": "s"},
+        {"row": 4, "shopName": "TEST shop", "spuId": "1730000000000000001", "spuIdKind": "s", "amount": None, "amountKind": "s"},
+        {"row": 5, "shopName": "TEST shop", "spuId": "TEST_zero", "spuIdKind": "s", "amount": "0", "amountKind": "n"},
+        {"row": 6, "shopName": "TEST shop", "spuId": "TEST_formula", "spuIdKind": "s", "amount": "=1+2", "amountKind": "f"},
+    ]})
+    assert parsed.total_rows == 5 and parsed.blank_rows == 1
+    assert str(parsed.groups[0].total) == "0.3" and parsed.groups[0].count == 2
+    assert parsed.groups[1].invalid and parsed.groups[2].invalid
+
+
+@pytest.mark.layer_unit
+def test_payload_parser_rejects_rounded_numeric_ids_and_accepts_bounded_integers():
+    parsed = parse_cost_payload({"rows": [
+        {"row": 2, "shopName": "TEST", "spuId": "1.7300000000000001e+18", "spuIdKind": "n", "amount": "12", "amountKind": "n"},
+        {"row": 3, "shopName": "TEST", "spuId": "=A1", "spuIdKind": "f", "amount": "12", "amountKind": "s"},
+        {"row": 4, "shopName": "TEST", "spuId": "173000000000001", "spuIdKind": "n", "amount": "5", "amountKind": "s"},
+    ]})
+    group, = parsed.groups
+    assert group.spu_id == "173000000000001" and str(group.total) == "5"
+    assert len(parsed.issues) == 2 and "文本" in parsed.issues[0]["reason"]
+
+
+@pytest.mark.layer_unit
+@pytest.mark.parametrize("payload", [
+    {"rows": []},
+    {"rows": "TEST"},
+    {"totalRows": 3},
+    {"rows": [{"row": 1, "shopName": "", "spuId": "TEST_a", "spuIdKind": "s", "amount": "1", "amountKind": "s"}]},
+    {"rows": [{"row": 2, "shopName": "", "spuId": "TEST_a", "spuIdKind": "x", "amount": "1", "amountKind": "s"}]},
+    {"rows": [{"row": 2, "shopName": "", "spuId": "TEST_a", "spuIdKind": "s", "amount": 1.5, "amountKind": "n"}]},
+])
+def test_payload_parser_rejects_malformed_envelopes(payload):
+    with pytest.raises(CostImportError):
+        parse_cost_payload(payload)
+
+
+@pytest.mark.layer_unit
+def test_payload_parser_enforces_the_row_cap(monkeypatch):
+    monkeypatch.setattr("tts_erp_v2.reporting.purchase_price_import.MAX_ROWS", 2)
+    rows = [{"row": index + 2, "shopName": "", "spuId": "TEST_a", "spuIdKind": "s",
+             "amount": "1", "amountKind": "s"} for index in range(3)]
+    with pytest.raises(CostImportError, match="50,000"):
+        parse_cost_payload({"rows": rows})
+
+
+def test_json_upload_imports_averages_and_reports_skips(api_client, readwrite_key, db_engine, products):
+    content = json_rows([
+        ("10", SHOP_A, SHARED, "s", "s"), ("20", SHOP_A, SHARED, "s", "s"), (None, SHOP_A, SHARED, "s", "s"),
+        ("8", SHOP_B, SHARED, "s", "s"), ("9", "TEST wrong shop", SHARED, "s", "s"),
+    ])
+    response = post_json(api_client, readwrite_key, content, "")
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["importedCount"] == 2 and result["importRows"] == 3
+    assert result["totalRows"] == 5 and result["blankCostRows"] == 1 and result["skippedRows"] == 1
+    assert result["issues"][0]["reason"] == "店铺或商品未匹配"
+    facts = _facts(db_engine, products)
+    for pk, expected in ((products[0], "15.0000"), (products[1], "8.0000")):
+        history = [row for row in facts if row.spu_pk == pk]
+        assert len(history) == 2 and history[0].valid_to is not None
+        assert history[1].valid_to is None and str(history[1].unit_cost) == expected
+
+
+def test_json_preview_confirm_roundtrip_and_replay_protection(api_client, readwrite_key, db_engine, products):
+    content = json_rows([("10", SHOP_A, SHARED, "s", "s"), ("20", SHOP_A, SHARED, "s", "s"), ("5", SHOP_B, SHARED, "s", "s")])
+    preview = post_json(api_client, readwrite_key, content).json()
+    path = "confirm?fingerprint=" + preview["fingerprint"]
+    response = post_json(api_client, readwrite_key, content, path)
+    assert response.status_code == 201, response.text
+    assert response.json()["importedCount"] == 2
+    facts = _facts(db_engine, products)
+    assert post_json(api_client, readwrite_key, content, path).status_code == 409
+    assert _facts(db_engine, products) == facts
+
+
+def test_json_upload_rejects_invalid_json_and_wrong_content_type(api_client, readwrite_key, products):
+    assert post_json(api_client, readwrite_key, b"TEST not json", "").status_code == 422
+    response = api_client.post(BASE.rstrip("/"), content=b"TEST", headers={
+        "Authorization": f"Bearer {readwrite_key}", "Content-Type": "text/plain"})
+    assert response.status_code == 415
+
+
+@pytest.mark.asyncio
+@pytest.mark.layer_unit
+async def test_concurrent_import_returns_429(api_client, readwrite_key, products):
+    await routes.import_lock.acquire()
+    try:
+        response = post_json(api_client, readwrite_key, json_rows([("10", SHOP_A, SHARED, "s", "s")]), "")
+        assert response.status_code == 429
+    finally:
+        routes.import_lock.release()
