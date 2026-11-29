@@ -3,11 +3,39 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Callable
 
 SETTINGS = {"timeout": ("system", "screen_off_timeout"),
             "stayOn": ("global", "stay_on_while_plugged_in")}
 PACKAGE = "com.zhiliaoapp.musically"
+
+
+class CaptchaStop(BaseException):
+    """Unwind legacy broad except Exception blocks without dismissing the scene."""
+
+
+def restore_editor(ui: Any, challenge: Callable[..., Any], nodes: Callable[..., Any],
+                   pause: Callable[[float], None] = time.sleep) -> bool:
+    def read() -> Any:
+        tree = ui._root()
+        if challenge(tree):
+            raise CaptchaStop("CAPTCHA_REQUIRES_HUMAN")
+        return tree
+    for _ in range(3):
+        tree = read()
+        if not nodes(tree, "g1z"):
+            return True
+        ui.device.press("back")
+        pause(1.5)
+        tree = read()
+        if not nodes(tree, "g1z"):
+            return True
+        close = nodes(tree, "m0k", clickable=True)
+        if len(close) == 1:
+            ui._click(close[0])
+            pause(1.5)
+    return not nodes(read(), "g1z")
 
 
 def screen_settings(adb: Callable[..., Any], serial: str) -> dict[str, str]:

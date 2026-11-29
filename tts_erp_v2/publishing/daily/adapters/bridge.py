@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from ..execution_client import ActionContext, ExecutionError, UncertainEffect, input_hash
+from .process_tree import ProcessTree
 
 STEPS = {
     "precheck_device": {"observe"}, "publish_one": {"prepare", "submit", "observe"},
@@ -104,7 +105,16 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
     child = subprocess.Popen(_command(operation, config), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
         shell=False, cwd=Path(__file__).resolve().parents[4],
+        start_new_session=os.name != "nt",
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    try:
+        tree = ProcessTree(child)
+    except BaseException:
+        if child.stdin:
+            child.stdin.close()
+        if child.stdout:
+            child.stdout.close()
+        raise
     assert child.stdin is not None and child.stdout is not None
     messages: queue.Queue[str | None] = queue.Queue(maxsize=32)
     def drain() -> None:
@@ -179,8 +189,6 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
             else:
                 send({"continue": True})
     finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait(timeout=10)
+        tree.close()
         child.stdin.close()
         child.stdout.close()

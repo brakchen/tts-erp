@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from tts_erp_v2.publishing.daily.adapters import bridge
-from tts_erp_v2.publishing.daily.adapters.phone_controls import closeout, screen_settings
+from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, restore_editor, screen_settings
 from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, UncertainEffect
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
@@ -111,3 +111,40 @@ def test_closeout_proves_app_home_settings_and_sleep():
     keys = []
     result = closeout(adb, "d", {"timeout": "30000", "stayOn": "0"}, lambda *args: keys.append(args))
     assert all(result.values()) and keys == [("d", "KEYCODE_SLEEP")]
+
+
+def test_music_sheet_cleanup_preserves_captcha_scene():
+    clicks = []
+    ui = SimpleNamespace(_root=lambda: "captcha-and-music-sheet",
+                         device=SimpleNamespace(press=lambda key: clicks.append(key)),
+                         _click=lambda node: clicks.append(node))
+    with pytest.raises(CaptchaStop):
+        restore_editor(ui, lambda tree: True, lambda *args, **kwargs: ["sheet"], lambda _: None)
+    assert clicks == []
+
+
+@pytest.mark.slow
+def test_owned_process_tree_stops_grandchild(tmp_path):
+    import os
+    import subprocess
+    import sys
+    import time
+    from tts_erp_v2.publishing.daily.adapters.process_tree import ProcessTree
+
+    marker = tmp_path / "grandchild-finished"
+    grandchild_code = "import time,pathlib; time.sleep(1.5); pathlib.Path(" + repr(str(marker)) + ").write_text('bad')"
+    worker_code = "import sys,subprocess; sys.stdin.readline(); subprocess.Popen([sys.executable,'-c'," + repr(grandchild_code) + "]); print('started',flush=True); sys.stdin.readline()"
+    worker = subprocess.Popen([sys.executable, "-c", worker_code], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, start_new_session=os.name != "nt",
+                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    tree = ProcessTree(worker)
+    try:
+        worker.stdin.write("start\n")
+        worker.stdin.flush()
+        assert worker.stdout.readline().strip() == "started"
+    finally:
+        tree.close()
+        worker.stdin.close()
+        worker.stdout.close()
+    time.sleep(1.7)
+    assert not marker.exists()

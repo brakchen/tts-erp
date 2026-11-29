@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..manifest import contained_file, file_hash
-from .phone_controls import closeout, screen_settings
+from .phone_controls import CaptchaStop, closeout, restore_editor, screen_settings
 
 
 def main() -> int:
@@ -30,7 +30,10 @@ def main() -> int:
         permission = json.loads(sys.stdin.readline())
         if permission != {"allow": True, "stepId": name}:
             raise RuntimeError("STEP_PERMISSION_INVALID")
-        result = call()
+        try:
+            result = call()
+        except CaptchaStop:
+            result = {**facts, "captchaDetected": True}
         emit({"type": "step_result", "stepId": name, "result": result})
         ack = json.loads(sys.stdin.readline())
         if ack.get("continue") is not True:
@@ -49,6 +52,9 @@ def main() -> int:
         account = importlib.import_module("tk_account")
         controls = importlib.import_module("tk_daily_publish")
         adapter.install()
+        # Legacy music verification uses a finally that dismisses its sheet.
+        # Guard this actual cleanup exit in the isolated child, never its source.
+        adapter._restore_editor = lambda ui: restore_editor(ui, adapter._challenge_on_screen, adapter.nodes)
         serial = payload["deviceSerial"]
         name, profile = adapter.device_profiles.resolve_profile(serial=serial)
         adapter.set_active_profile(name, profile)
