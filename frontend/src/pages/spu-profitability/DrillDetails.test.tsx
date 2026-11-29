@@ -12,7 +12,7 @@ const ad = { seller_id: 'TEST_SELLER', advertiser_id: 'TEST_ADV', campaign_id: '
 async function showAds(ads: unknown[]) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ads, meta: {} }), { headers: { 'Content-Type': 'application/json' } })));
   render(<DrillDetails root="" row={{ spu_pk: '101', spu_id: 'TEST_SPU', title: 'TEST 商品', status: null, main_image_url: null }} meta={{}} enums={{}} start="2026-09-01" end="2026-09-30" cache={new Map()} fence={{ current: 0 }} onClose={() => {}} />);
-  await userEvent.click(screen.getByRole('tab', { name: '广告', exact: true }));
+  await userEvent.click(screen.getByRole('tab', { name: '广告' }));
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
