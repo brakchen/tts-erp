@@ -61,6 +61,11 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
         raise HTTPException(error.http_status, {"code": error.code}) from None
 
 
+def expected_version(body):
+    if type(body.get("expectedVersion")) is not int or body["expectedVersion"] < 1:
+        raise HTTPException(422, {"code": "EXPECTED_VERSION_REQUIRED"})
+
+
 @router.get("/me")
 def identity(request: Request):
     return {"actor": actor(request), "protocolVersion": "1"}
@@ -70,6 +75,8 @@ def identity(request: Request):
 def preview(body: Payload, request: Request, session: SessionDep):
     if body.get("workflowKey", "daily-video") != "daily-video":
         raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
+    if body.get("policyVersion", "v1") != "v1":
+        raise HTTPException(422, {"code": "UNSUPPORTED_POLICY_VERSION"})
     return call(session, request, "preview_plan", body)
 
 
@@ -77,6 +84,8 @@ def preview(body: Payload, request: Request, session: SessionDep):
 def create_batch(body: Payload, request: Request, session: SessionDep):
     if body.get("workflowKey", "daily-video") != "daily-video":
         raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
+    if body.get("policyVersion", "v1") != "v1":
+        raise HTTPException(422, {"code": "UNSUPPORTED_POLICY_VERSION"})
     return call(session, request, "create_batch", body, write=True)
 
 
@@ -99,12 +108,14 @@ def videos(batch_id: str, request: Request, session: SessionDep,
 
 @router.post("/batches/{batch_id}/pause")
 def pause(batch_id: str, body: Payload, request: Request, session: SessionDep):
+    expected_version(body)
     call(session, request, "pause_batch", {**body, "batchId": batch_id}, write=True)
     return read_model.batch(session, actor(request), batch_id)
 
 
 @router.post("/batches/{batch_id}/resume")
 def resume(batch_id: str, body: Payload, request: Request, session: SessionDep):
+    expected_version(body)
     call(session, request, "resume_batch", {**body, "batchId": batch_id}, write=True)
     return read_model.batch(session, actor(request), batch_id)
 
@@ -122,12 +133,14 @@ def hold(incident_id: str, request: Request, session: SessionDep):
 
 @router.post("/holds/{incident_id}/ack")
 def ack(incident_id: str, body: Payload, request: Request, session: SessionDep):
+    expected_version(body)
     call(session, request, "acknowledge_incident", {**body, "incidentId": incident_id}, write=True)
     return read_model.hold(session, actor(request), incident_id)
 
 
 @router.post("/holds/{incident_id}/request-recheck")
 def recheck(incident_id: str, body: Payload, request: Request, session: SessionDep):
+    expected_version(body)
     call(session, request, "request_recheck", {**body, "incidentId": incident_id}, write=True)
     return read_model.hold(session, actor(request), incident_id)
 

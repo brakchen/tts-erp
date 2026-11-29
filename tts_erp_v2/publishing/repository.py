@@ -1250,6 +1250,8 @@ def _lease_task(
     session: Session, instance_id: str, lease_seconds: int, device_serial: str | None = None
 ) -> VideoPublishTask | None:
     now = _db_now(session)
+    if device_serial is not None and not device_serial.strip():
+        return None
     if device_serial:
         _lock_device_slot(session, device_serial)
         from tts_erp_v2.publishing.daily.resources import device_blocked
