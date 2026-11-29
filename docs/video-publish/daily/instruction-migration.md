@@ -2,7 +2,22 @@
 
 此目录交付可版本化的新指令。开发不会直接覆盖 `C:/Users/Administrator/.minimax` 的运行文件；切换需和旧 cron 排空、执行授权、首个批次验收同时进行，避免两套指令都持有手机控制权。
 
-## Harness 定时唤醒 prompt
+## Harness 规划与执行 prompt
+
+两种入口分开配置。ERP 不扫描 Windows 素材目录；只有执行轮询、没有首次建批时，会一直返回 wait。规划入口使用已批准的店铺、账号和日期化素材源配置，权限与普通执行身份分开。
+
+每日规划 prompt：
+
+```text
+执行 tiktok-daily-executor 的规划模式，业务日期按 Asia/Shanghai 确定。
+只使用宿主已批准的规划配置，离线 manifest 后调用 preview，核对店铺/账号/逐视频清单与最终正文并保存规范响应，再 submit。
+日期化 sourceId 和本机素材映射保持稳定，不覆盖旧批次依赖的目录。
+同一天重入查询原批次；丢失响应以同一 journal 请求 key 恢复，不改变清单、分配或 publicationKey 来绕过冲突。
+空源、缺文案、配置冲突或结果未知时报告具体原因，不自行缩小计划或生成替代批次。
+规划完成仅汇报 batchId 与服务端统计；设备操作交给独立执行入口。
+```
+
+定时执行 prompt：
 
 ```text
 执行 tiktok-daily-executor skill 的一次有界工作循环。

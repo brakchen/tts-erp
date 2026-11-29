@@ -23,14 +23,22 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> export-evid
 
 preview/submit 使用建批权限，执行 session 凭据不自动拥有此权限。先保存并审阅 preview 返回的规范 manifest，再 submit；客户端移除 preview 的 serverTime/plannedCount。素材扫描的 sourceManifestHash 仅用于本地对账；权威 manifestHash 由服务端规范化后返回。两个命令的请求 ID 均在发送前持久保存，超时重用同一 key，不手写重建 HTTP 请求。
 
-注册配置包含 `clientInstance, resources, operations, shopPks`；这些只是能力声明，服务端按持久授权取交集。注册请求生成随机 sessionToken，后续 POST 通过请求体传递；GET recover 通过 `X-Daily-Session-Token` 头传递，token 不进入 URL 或输出。
+注册配置包含 `clientInstance, resources, operations, shopPks`；这些只是能力声明，必须全部属于管理员持久授权的子集，越界返回 `EXECUTOR_SCOPE_FORBIDDEN`。注册请求生成随机 sessionToken，后续 POST 通过请求体传递；GET recover 通过 `X-Daily-Session-Token` 头传递，token 不进入 URL 或输出。
+
+手机执行者需同时声明 `device:<硬件序列号>` 和计划内各账号的 `account:<accountId>`，只给 device 会在预检后无法领取发布。浏览器执行者需同时声明 `browser:shop:<shopPk>` 和 `link:global`。例如同一 Windows 节点处理店铺4的一个账号：
+
+```json
+{"clientInstance":"windows-daily-01","resources":["device:hardware-serial","account:account-stable-id","browser:shop:4","link:global"],"shopPks":[4],"operations":["precheck_device","publish_one","verify_submission","scan_link_candidates","link_one","verify_link","audit_batch","closeout_device","verify_human_resolution"]}
+```
+
+资源键和操作名必须与管理员 grant、冻结计划及本机 adapter 配置一致；此示例本身不会授予权限。
 
 ## 素材 manifest
 
 `manifest --config <file> --date YYYY-MM-DD` 只读取素材，不连接 ERP/设备。配置示例：
 
 ```json
-{"policyVersion":"v1","stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old","directory":"D:/materials/4店/老品/2026-11-29","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
+{"policyVersion":"v1","stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old-2026-11-29","directory":"D:/materials/4店/老品/2026-11-29","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
 ```
 
 复用旧 batch_plan 的日期/SPU/MP4层级、两类文案文件及整 SPU 连续均分规则，但不导入会探测设备的 store_routes。账号以稳定 identity 去重，临时离线份额保留。每视频包含 sourceId、相对路径、SHA256、大小、文案/文案来源与计划账号。禁止把多视频总文案静默当每条文案；不能确定对应时拒绝。重复导入保持 publicationKey；素材变化保留身份并由服务器检测计划冲突。符号链接逃出源目录、缺目录、空源、缺文案均失败。
@@ -41,7 +49,7 @@ preview/submit 使用建批权限，执行 session 凭据不自动拥有此权�
 
 本机可信 adapter 配置使用 `allowExecution:true`、`lockDirectory`、`actionTimeoutSeconds`（上限3600），并选择所需工具配置。API action 中的命令、脚本、工作目录或可执行路径从不被执行。
 
-- 手机：`legacyPhoneRoot` 指向经审核固定版本的现有手机动作树；`legacyPhoneHashes` 是该树根目录全部 `.py` 的哈希。`pin-phone --root <path>` 只生成审核候选哈希；运行时必须完全一致。`sources` 映射 sourceId 到素材日期目录。每次子进程固定导入已审核模块，不调用 tk_daily_publish 整店调度。
+- 手机：`legacyPhoneRoot` 指向经审核固定版本的现有手机动作树；`legacyPhoneHashes` 是该树根目录全部 `.py` 的哈希。`pin-phone --root <path>` 只生成审核候选哈希；运行时必须完全一致。子进程使用启动 CLI 的同一 Python，该环境必须同时安装 ERP 客户端与旧手机动作依赖；设置 legacyPhoneRoot 不会自动切换到旧虚拟环境。`sources` 映射 sourceId 到素材日期目录；建议使用含日期的 sourceId，旧批次完成前保留原映射和文件，不得把昨天的 sourceId 重新绑定今天的目录。每次子进程固定导入已审核模块，不调用 tk_daily_publish 整店调度。
 - Node：`nodeExecutable`、`ziniaoExecutable` 为本机管理员配置的完整路径；`stores` 将 shopPk 映射为 `{storeId,expectedName}`。每次 read/create/verify 前以只读 `store list --all` 实际回包 `data.items` 核对唯一 storeId、精确 storeName 和 TikTok 平台。只使用该店已打开且域名为 seller.tiktokshopglobalselling.com 的 ads-creation 页面；未打开或身份不符返回阻断，不自行打开别的店铺。平台模板固定在 worker 内部，数据以 JSON 传入；不接受任意 JS。固定前端 bundle 不兼容时停止，不能当空池。
 
 手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，整段占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出正确账号的 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，必须等精确标记扫描；该观察不表示可直接挂链。挂链分别 read、create_once、verify；未知写结果绝不重试 create。全池分页未证实完整时 scanComplete=false。
