@@ -401,6 +401,22 @@ def test_platform_receipt_releases_only_a_proven_stopped_upload(db_session, exec
     assert _claim(db_session, actor, creds)["status"] == ("action" if executor_stopped else "wait")
 
 
+def test_readonly_scan_unblocks_phone_when_later_publications_are_queued(db_session):
+    actor, _, creds = _setup(db_session, count=2)
+    _precheck(db_session, actor, creds)
+    first = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, first, "submit")
+    _finish(db_session, actor, creds, first, "submitted", {"accountId": "TEST_account_4", "noInFlight": False, "executorStopped": True})
+    scan = _claim(db_session, actor, creds)["action"]
+    assert scan["operation"] == "scan_link_candidates"
+    _permit(db_session, actor, creds, scan, "read")
+    row = {"platformVideoId": f"TEST_post_{uuid4()}", "username": "TEST_account_4", "caption": first["input"]["caption"], "createdAt": datetime.now(UTC).isoformat()}
+    _finish(db_session, actor, creds, scan, "candidates_observed", {"scanComplete": True, "rows": [row]})
+    next_action = _claim(db_session, actor, creds)["action"]
+    assert next_action["operation"] == "publish_one"
+    assert next_action["videoTaskId"] != first["videoTaskId"]
+
+
 def _closeout(db, actor, creds):
     action = _claim(db, actor, creds)["action"]
     assert action["operation"] == "closeout_device"

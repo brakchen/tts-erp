@@ -339,7 +339,10 @@ def _advance(session: Session, batch: DailyBatch) -> None:
 def _enqueue_candidate_scans(session: Session, batch: DailyBatch, videos: list[DailyVideoTask], actions: list[DailyAction]) -> None:
     if batch.phase not in {"planned", "publishing"}:
         return
-    if any(a.operation == "publish_one" and a.status in {"queued", *ACTIVE_ACTIONS} for a in actions):
+    # A stopped upload may quarantine its phone while later videos remain
+    # queued. Read-only platform reconciliation must be able to unblock that
+    # device; only actual/unknown active publishers postpone the scan.
+    if any(a.operation == "publish_one" and a.status in ACTIVE_ACTIONS for a in actions):
         return
     for shop in sorted({v.shop_pk for v in videos}):
         missing = [v for v in videos if v.shop_pk == shop and v.submitted_at and not v.platform_video_id]
