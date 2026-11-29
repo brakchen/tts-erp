@@ -55,6 +55,9 @@ def test_campaign_status_and_sync_time_fit_historical_ad_table(
     expect(table.get_by_text("尚未同步", exact=True)).to_be_visible()
     expect(table.locator("time")).to_have_count(2)
     expect(table.locator("time").first).to_have_attribute("datetime", "2026-11-29T06:10:00Z")
+    assert table.locator("time").first.evaluate(
+        "el => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1"
+    ), "The sync timestamp must remain one readable line inside the scrollable table"
     expect(page.get_by_text("计划状态每 10 分钟同步一次", exact=False)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
     page.screenshot(path=str(tmp_path / f"campaign-status-{width}.png"), full_page=True)
