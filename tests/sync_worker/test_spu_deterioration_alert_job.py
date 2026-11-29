@@ -928,11 +928,11 @@ def test_real_canonical_queries_batch_more_than_500_scope(
         family = _fact_family(statement, parameters, context)
         if family is None or current_batch_pks is None:
             return
-        parameter_name = (
-            "pks"
-            if family in {"cost", "refund_scope", "order_scope"}
-            else "selected_pks"
-        )
+        parameter_name = {
+            "cost": "spu_pks",
+            "refund_scope": "pks",
+            "order_scope": "pks",
+        }.get(family, "selected_pks")
         selected_pks = _numeric_parameter(parameters, parameter_name, context)
         assert selected_pks is not None, (
             f"missing numeric {parameter_name} for {family} fact statement"
