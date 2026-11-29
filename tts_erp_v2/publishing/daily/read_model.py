@@ -64,7 +64,7 @@ def batch(session, actor, batch_id):
     counts.update(submitted=sum(v.submitted_at is not None for v in videos),
                   musicExceptions=sum(v.music_status == "failed" for v in videos),
                   musicUnknown=sum(v.music_status == "unknown" for v in videos))
-    paused = any(h["kind"] == "user_pause" for h in result.get("holds", []))
+    paused = row.phase not in {"complete", "partial"} and any(h["kind"] == "user_pause" for h in result.get("holds", []))
     status = "paused" if paused else row.phase
     return {**result, "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
             "storeLabels": [str(p.snapshot.get("shopName") or p.snapshot.get("shopLabel") or f"店铺 {p.shop_pk}") for p in plans],
