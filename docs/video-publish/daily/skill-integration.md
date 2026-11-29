@@ -9,12 +9,17 @@
 所有控制命令加 `--journal <私有本地JSON路径>`；该文件含 execution session secret 和待回传事件，应使用当前用户私有目录。它是收据和 outbox，不是业务数据库。确认后也保留历史，至少覆盖数据库备份恢复窗口；当前客户端不自动删除 journal。
 
 ```text
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> preview --manifest <offline-manifest.json> --key <preview-key>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> submit --manifest <saved-preview-response.json> --key <submit-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> register --config <runner-config> --key <stable-registration-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --session <id> --key <stable-claim-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config> --live
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --session <id> --action-id <id>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> export-evidence --ref <evidence-ref>
 ```
+
+preview/submit 使用建批权限，执行 session 凭据不自动拥有此权限。先保存并审阅 preview 返回的规范 manifest，再 submit；客户端移除 preview 的 serverTime/plannedCount。素材扫描的 sourceManifestHash 仅用于本地对账；权威 manifestHash 由服务端规范化后返回。两个命令的请求 ID 均在发送前持久保存，超时重用同一 key，不手写重建 HTTP 请求。
 
 注册配置包含 `clientInstance, resources, operations, shopPks`；这些只是能力声明，服务端按持久授权取交集。注册请求生成随机 sessionToken，后续 POST 通过请求体传递；GET recover 通过 `X-Daily-Session-Token` 头传递，token 不进入 URL 或输出。
 
@@ -48,6 +53,8 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --s
 固定前缀 `/v2/daily-video/executor`：sessions、claim、actions/{id}/heartbeat、authorize-step、events、finish。POST 都有耐久 requestId；同请求 key 同 body 重放，冲突拒绝。inputHash 为 UTF-8、排序键、无额外空格的 JSON SHA256。长动作心跳失败即停止新步骤；已在途副作用保留未知，数据库租约不能撤销它。
 
 `ActionContext.step` 在授权后、调用工具前先 fsync started 标记；崩溃后相同步骤拒绝重做。身份包括 actionId、ownerGeneration、stepId；仅服务端明确重新排队的新 generation 可以获得新许可，历史 sequence 延续。工具返回后先保存结果再上报；网络重传复用 eventId/sequence。recover 只重传待确认 events/finish，再查询服务端；不执行工具或旧许可。
+
+events/finish 的 evidenceRefs 指向实际写入 journal 的观察 JSON（动作、代际、inputHash、事实与 SHA256），不是仅生成一个文件名。`export-evidence` 可离线导出并验证内容哈希，不需要 API 凭据。完整原始平台 rows、手机动作返回事实均在此保存；引用不等于已把原始截图上传到 ERP。旧手机截图仍由固定版 CLI 存于其 run 目录，跨机审阅需部署流程另行配置证据归档。
 
 子进程缺少合法结果、非零退出或超时都不是安全未执行证明。停止子进程不能证明其已启动的 ADB/平台调用停止，服务器必须保持未知资源隔离直至核验。手机/店铺资源还使用本机OS锁，但绕过本客户端的工具不受该锁自动约束；切流前须完成共同资源协议接入。
 

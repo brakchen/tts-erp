@@ -14,7 +14,7 @@ from typing import Any, Iterator
 from ..execution_client import ActionContext, ExecutionError, UncertainEffect, input_hash
 
 STEPS = {
-    "precheck_device": {"prepare"}, "publish_one": {"prepare", "submit", "observe"},
+    "precheck_device": {"observe"}, "publish_one": {"prepare", "submit", "observe"},
     "verify_submission": {"observe"}, "scan_link_candidates": {"read"},
     "link_one": {"read", "create_once", "verify"}, "verify_link": {"verify"},
     "audit_batch": {"read", "verify"}, "closeout_device": {"closeout"},

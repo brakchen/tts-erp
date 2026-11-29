@@ -55,6 +55,24 @@ class DurableJournal:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._thread_lock = threading.RLock()
 
+    def save_evidence(self, receipt: dict[str, Any]) -> str:
+        digest = input_hash(receipt)
+        with self.transaction() as data:
+            data.setdefault("evidence", {}).setdefault(digest, {
+                "sha256": digest, "receipt": receipt, "recordedAt": datetime.now(UTC).isoformat(),
+            })
+        return f"urn:tts-daily:evidence:sha256:{digest}"
+
+    def export_evidence(self, reference: str) -> dict[str, Any]:
+        prefix = "urn:tts-daily:evidence:sha256:"
+        if not reference.startswith(prefix):
+            raise ExecutionError("EVIDENCE_REFERENCE_INVALID")
+        with self.transaction() as data:
+            record = data.get("evidence", {}).get(reference[len(prefix):])
+        if not record or input_hash(record["receipt"]) != record["sha256"]:
+            raise ExecutionError("EVIDENCE_UNAVAILABLE_OR_CHANGED")
+        return {"reference": reference, **record}
+
     @contextmanager
     def transaction(self) -> Iterator[dict[str, Any]]:
         with self._thread_lock, self.path.with_suffix(".lock").open("a+b") as lock:
@@ -164,6 +182,17 @@ class ExecutionClient:
             raise ExecutionError("SESSION_TOKEN_UNAVAILABLE")
         return {"executionSessionId": session_id, "sessionToken": token}
 
+    @staticmethod
+    def _manifest_payload(manifest: dict[str, Any]) -> dict[str, Any]:
+        fields = {"schemaVersion", "workflowKey", "businessDate", "timezone", "policyVersion", "storePlans", "manifestHash"}
+        return {key: value for key, value in manifest.items() if key in fields}
+
+    def preview(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
+        return self._post("/batches/preview", self._manifest_payload(manifest), request_key)
+
+    def submit(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
+        return self._post("/batches", self._manifest_payload(manifest), request_key)
+
     def claim(self, session_id: str, *, request_key: str) -> dict[str, Any]:
         result = self._post("/executor/claim", self._session(session_id), request_key)
         if result.get("status") not in {"action", "wait", "hold", "done"}:
@@ -260,6 +289,7 @@ class ActionContext:
 
     def event(self, kind: str, facts: dict[str, Any], *, event_key: str,
               evidence_refs: list[str] | None = None) -> dict[str, Any]:
+        evidence_refs = evidence_refs or [self.evidence(kind, facts)]
         key = f"{self.scope}:{event_key}"
         fingerprint = input_hash({"kind": kind, "facts": facts, "evidenceRefs": evidence_refs or []})
         with self.client.journal.transaction() as data:
@@ -277,6 +307,11 @@ class ActionContext:
                 data["events"][key] = record
             body = record["body"]
         return self._post("events", body, f"event:{event_key}")
+
+    def evidence(self, kind: str, facts: dict[str, Any]) -> str:
+        return self.client.journal.save_evidence({"actionId": self.action_id,
+            "ownerGeneration": self.owner["ownerGeneration"], "inputHash": self.action["inputHash"],
+            "kind": kind, "facts": facts})
 
     def step(self, step_id: str, operation: Callable[[], Any], *, irreversible: bool = False) -> Any:
         self.check()
@@ -327,6 +362,7 @@ class ActionContext:
 
     def finish(self, outcome: str, *, reason_code: str | None = None,
                facts: dict[str, Any] | None = None, evidence_refs: list[str] | None = None) -> dict[str, Any]:
+        evidence_refs = evidence_refs or [self.evidence(f"finish:{outcome}", facts or {})]
         with self.client.journal.transaction() as data:
             sequence = max(int(self.action.get("lastSequence", 0)), max(
                 (r["body"]["sequence"] for r in data["events"].values()

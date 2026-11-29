@@ -187,3 +187,43 @@ def test_session_secret_generated_and_persisted_not_self_granted(tmp_path):
     assert len(requests) == 1 and len(requests[0]["sessionToken"]) >= 32
     assert api._session("new-session")["sessionToken"] == requests[0]["sessionToken"]
     api.close()
+
+
+def test_success_evidence_is_durable_hash_checked_and_exportable(tmp_path):
+    requests = []
+    def server(request):
+        requests.append(json.loads(request.content))
+        return grant(request)
+    api = client(tmp_path, server)
+    ctx = api.context("session", action())
+    observed = {"deviceReady": True, "observedAccountIds": ["a"]}
+    ctx.finish("precheck_passed", facts=observed)
+    reference = requests[-1]["evidenceRefs"][0]
+    exported = DurableJournal(tmp_path / "receipt.json").export_evidence(reference)
+    assert exported["receipt"]["facts"] == observed
+    assert input_hash(exported["receipt"]) == exported["sha256"]
+    with api.journal.transaction() as data:
+        data["evidence"][exported["sha256"]]["receipt"]["facts"]["deviceReady"] = False
+    with pytest.raises(ExecutionError, match="EVIDENCE_UNAVAILABLE_OR_CHANGED"):
+        api.journal.export_evidence(reference)
+    api.close()
+
+
+def test_manifest_submit_lost_response_uses_same_request_id_and_normalized_body(tmp_path):
+    calls = []
+    def server(request):
+        calls.append(json.loads(request.content))
+        assert request.url.path == "/tts/v2/daily-video/batches"
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("lost response", request=request)
+        return httpx.Response(200, json={"batchId": "batch"})
+    api = client(tmp_path, server)
+    preview = {"businessDate": "2026-11-29", "storePlans": [], "manifestHash": "server-hash",
+               "serverTime": "not part of manifest", "plannedCount": 20, "requestId": "old-preview-id"}
+    with pytest.raises(ExecutionError):
+        api.submit(preview, request_key="create-batch")
+    assert api.submit(preview, request_key="create-batch") == {"batchId": "batch"}
+    assert calls[0] == calls[1]
+    assert "serverTime" not in calls[0] and "plannedCount" not in calls[0]
+    assert calls[0]["requestId"] != "old-preview-id"
+    api.close()

@@ -11,6 +11,12 @@ from tts_erp_v2.publishing.daily.execution_client import DurableJournal, Executi
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
 
 
+def test_worker_steps_are_supported_by_actual_server_contract():
+    from tts_erp_v2.publishing.daily.domain import STEPS
+    for operation, steps in bridge.STEPS.items():
+        assert steps <= STEPS[operation], operation
+
+
 def context(tmp_path, operation="publish_one", generation=1):
     return SimpleNamespace(action={"operation": operation, "input": {"deviceSerial": "device", "command": "evil"}},
         scope=f"action:{generation}", client=SimpleNamespace(journal=DurableJournal(tmp_path / "journal.json")))

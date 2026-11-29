@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,8 @@ def _public(value: Any) -> Any:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="ERP daily-video skill client; external execution defaults to dry-run")
     parser.add_argument("--journal", type=Path, help="private durable receipt file; retain across skill sessions")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -39,6 +42,12 @@ def main(argv: list[str] | None = None) -> int:
     manifest.add_argument("--request-id")
     pins = commands.add_parser("pin-phone", help="print hashes for an operator-reviewed legacy phone tree")
     pins.add_argument("--root", type=Path, required=True)
+    evidence = commands.add_parser("export-evidence", help="export an actual hash-checked observation from the local journal")
+    evidence.add_argument("--ref", required=True)
+    for name in ("preview", "submit"):
+        command = commands.add_parser(name)
+        command.add_argument("--manifest", required=True, help="manifest JSON; submit the normalized preview response")
+        command.add_argument("--key", required=True, help="stable request key; reuse after response loss")
     register = commands.add_parser("register")
     register.add_argument("--config", required=True)
     register.add_argument("--key", required=True, help="stable request key; reuse after a lost response")
@@ -47,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--session", required=True)
         if name == "claim":
             command.add_argument("--key", required=True)
+        elif args.command == "export-evidence":
+            if args.journal is None:
+                raise ExecutionError("JOURNAL_REQUIRED")
+            result = DurableJournal(args.journal).export_evidence(args.ref)
         else:
             command.add_argument("--action-id", required=True)
         if name == "execute":
@@ -62,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
             plans = []
             for store in config["stores"]:
                 sources = [Source(s["sourceId"], Path(s["directory"]), Path(s["allowedRoot"])) for s in store["sources"]]
-                accounts = [Account(a["accountId"], a["accountName"], a["deviceSerial"], a.get("enabled", True)) for a in store["accounts"]]
+                accounts = [Account(a["accountId"], a["accountName"], a["deviceSerial"], a.get("enabled", True),
+                                    a.get("platformAccountId")) for a in store["accounts"]]
                 plans.append(build_store_plan(store["shopPk"], args.date, sources, accounts))
             result = build_manifest(args.date, plans, request_id=args.request_id,
                                     policy_version=config.get("policyVersion", "v1"))
@@ -71,7 +85,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise ExecutionError("JOURNAL_REQUIRED")
             journal = DurableJournal(args.journal)
             client = ExecutionClient(os.environ["TTS_ERP_URL"], os.environ["TTS_ERP_EXECUTOR_TOKEN"], journal)
-            if args.command == "register":
+            if args.command in {"preview", "submit"}:
+                result = getattr(client, args.command)(_read(args.manifest), request_key=args.key)
+            elif args.command == "register":
                 settings = _read(args.config)
                 result = client.register(request_key=args.key,
                     clientInstance=settings["clientInstance"], protocolVersion="1",

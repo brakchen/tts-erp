@@ -35,6 +35,7 @@ class Account:
     username: str
     device_serial: str
     enabled: bool = True
+    platform_account_id: str | None = None
 
 
 def contained_file(root: Path, relative: str) -> Path:
@@ -139,7 +140,7 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
                 caption_source = "single_video_body"
             if not caption:
                 raise ValueError("VIDEO_CAPTION_UNRESOLVED")
-            relative = video.relative_to(source.directory).as_posix()
+            relative = video.relative_to(source.directory.resolve()).as_posix()
             identity = f"daily-video/{day.isoformat()}/{shop_pk}/{source.source_id}/{relative}"
             publication_key = uuid5(NAMESPACE_URL, identity)
             marker = "#tkd" + publication_key.hex
@@ -159,7 +160,8 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
                 "deviceSerial": account.device_serial})
     return {"shopPk": shop_pk, "videos": rows, "accountsSnapshot": [
         {"accountId": a.account_id, "accountName": a.username.lstrip("@"),
-         "deviceSerial": a.device_serial, "enabled": a.enabled} for a in accounts]}
+         "deviceSerial": a.device_serial, "enabled": a.enabled,
+         **({"platformAccountId": a.platform_account_id} if a.platform_account_id else {})} for a in enabled]}
 
 
 def build_manifest(business_date: str, store_plans: list[dict[str, Any]], *,
@@ -170,4 +172,4 @@ def build_manifest(business_date: str, store_plans: list[dict[str, Any]], *,
     return {"schemaVersion": 1, "workflowKey": "daily-video", "businessDate": business_date,
             "timezone": "Asia/Shanghai", "policyVersion": policy_version,
             "requestId": request_id or str(uuid4()), "storePlans": store_plans,
-            "manifestHash": input_hash(store_plans)}
+            "sourceManifestHash": input_hash(store_plans)}

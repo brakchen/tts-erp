@@ -15,6 +15,9 @@ from .phone_controls import closeout, screen_settings
 
 
 def main() -> int:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     wire = sys.stdout
     request = json.loads(sys.stdin.readline())
     payload, config = request["input"], request["config"]
@@ -62,7 +65,7 @@ def main() -> int:
                     "verdict": "published" if receipt.get("posted") is True else "inconclusive",
                     "platformVideoId": receipt.get("platform_video_id") or receipt.get("item_id"),
                     "observedAt": state.get("verified_at") or state.get("updated_at"),
-                    "musicStatus": "verified" if code == 0 else "unknown"}
+                    "musicStatus": "passed" if code == 0 and receipt.get("verified_music") else "unknown"}
         if operation == "publish_one":
             source = Path(config["sources"][payload["sourceId"]])
             video = contained_file(source, payload["relativePath"])
@@ -150,7 +153,7 @@ def main() -> int:
                 return {**facts, "captchaAbsent": True, "noInFlight": safe,
                         "incidentVersion": payload.get("incidentVersion"),
                         "reasonCode": None if safe else "IDENTITY_AND_INFLIGHT_REVIEW_REQUIRED"}
-            observed = step("human_resolution" if operation == "verify_human_resolution" else "prepare", inspect)
+            observed = step("human_resolution" if operation == "verify_human_resolution" else "observe", inspect)
             passed = observed.get("deviceReady") if operation == "precheck_device" else observed.get("noInFlight")
             result = {"outcome": ("precheck_passed" if operation == "precheck_device" else "human_verified") if passed else "blocked",
                       "facts": observed, "reasonCode": observed.get("reasonCode")}
