@@ -315,7 +315,7 @@ def _seed_spu(
     spu_id: str,
     *,
     title: str | None = None,
-    status: str = "ACTIVATE",
+    status: str | None = "ACTIVATE",
 ) -> int:
     # pi-lens-ignore: python-sql-injection
     return sess.execute(
@@ -3283,6 +3283,79 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
         "TEST_ROI_SPU_ACTIVE_ON",
         "TEST_ROI_SPU_ACTIVE_IDLE",
     }
+
+
+@pytest.mark.parametrize("include_all", [False, True])
+@pytest.mark.parametrize("selection", ["activity", "exact", "focused"])
+def test_spu_roi_delisted_only_filters_catalog_and_totals(
+    api_client, readonly_key, db_engine, include_all, selection
+):
+    """下架白名单在分页前限定明细、汇总，并与无活动/精确/关注范围相交。"""
+    statuses = {
+        "DEACTIVATE": "DEACTIVATE", "DELETED": "DELETED",
+        "SUSPENDED": "SUSPENDED", "ARCHIVED": "ARCHIVED",
+        "LOWER": "deactivate", "ACTIVE": "ACTIVATE", "DRAFT": "DRAFT",
+        "UNKNOWN": "TEST_UNKNOWN", "NULL": None, "IDLE": "DEACTIVATE",
+    }
+    selected = set(statuses) - {"ARCHIVED"} if selection != "activity" else set(statuses)
+    with Session(db_engine) as sess:
+        shop_pk = _seed_shop(sess, "TEST_SELLER_DELISTED")
+        for suffix, status in statuses.items():
+            spu_id = f"TEST_ROI_DELISTED_{suffix}"
+            spu_pk = _seed_spu(sess, shop_pk, spu_id, status=status)
+            if suffix != "IDLE":
+                _seed_order_line(
+                    sess, shop_pk=shop_pk, spu_pk=spu_pk,
+                    order_id=f"TEST_ORDER_DELISTED_{suffix}",
+                    status=PAID_ORDER_STATUS, line_ext=f"TEST_LINE_DELISTED_{suffix}",
+                    qty="1", unit_price="263300", paid=True,
+                )
+            if selection == "focused" and suffix in selected:
+                sess.execute(
+                    text("INSERT INTO reporting.focused_spus (shop_pk, spu_id, active) "
+                         "VALUES (:shop_pk, :spu_id, true)"),
+                    {"shop_pk": shop_pk, "spu_id": spu_id},
+                )
+        sess.commit()
+
+    params = {
+        "shop_pk": shop_pk, "delisted_only": "true",
+        "include_all": str(include_all).lower(),
+    }
+    if selection == "exact":
+        params["spu_ids"] = ",".join(f"TEST_ROI_DELISTED_{suffix}" for suffix in sorted(selected))
+    elif selection == "focused":
+        params["scope"] = "focused"
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
+    expected_orders = len(expected)
+    if include_all:
+        expected.add("IDLE")
+    assert {item["spu_id"] for item in body["items"]} == {
+        f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
+    }
+    assert body["total"] == len(expected)
+    assert body["totals"]["total_orders"] == expected_orders
+    page = api_client.get(
+        "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}
+    )
+    assert page.status_code == 200, page.text
+    assert len(page.json()["items"]) == 1
+    assert page.json()["total"] == body["total"]
+    assert page.json()["totals"] == body["totals"]
+
+
+def test_spu_roi_rejects_conflicting_listing_filters(api_client, readonly_key):
+    response = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        params={"listed_only": "true", "delisted_only": "true"},
+    )
+    assert response.status_code == 422
+    assert "cannot be combined" in response.json()["detail"]
 
 
 def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
