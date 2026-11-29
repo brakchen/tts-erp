@@ -10,7 +10,7 @@ Isolation strategy:
   (transactional savepoint, rolled back at teardown).
 - All inserts use SQLAlchemy Core ``insert(Table).values(**kwargs)``,
   the canonical parameterized shape.
-- An ``autouse`` fixture runs after every test to wipe
+- An ``autouse`` fixture runs before and after every test to wipe
   ``TEST_``-prefixed rows from every table this lane may touch —
   including via direct ``db_engine`` so the cleanup is OUTSIDE the
   test session's savepoint and survives the rollback. The handler
@@ -33,7 +33,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -105,7 +105,8 @@ def _isolate_state(db_engine, monkeypatch):
     Order matters: clear the auth cache BEFORE the test body runs (so a
     key inserted in the test body is queried fresh) and AFTER it
     finishes (so subsequent tests don't see cached lookups). The DB
-    cleanup runs at teardown only.
+    cleanup runs in this fixture's setup and teardown; the next setup also
+    catches writes from fixtures whose teardown runs later.
 
     Env isolation: reset the env vars this lane cares about so a
     ``monkeypatch.setenv`` from one test can't leak into the next, and
@@ -148,128 +149,61 @@ def _isolate_state(db_engine, monkeypatch):
     _wipe_test_rows(db_engine)
 
 
-def _wipe_test_rows(db_engine) -> None:
-    """Delete every TEST_-prefixed row from the tables Lane E may touch.
+def _wipe_test_rows(db_engine: Engine) -> None:
+    """Keep both isolation boundaries, batching their ordered cleanup commands.
 
-    Uses a direct ``db_engine.begin()`` connection so the wipe survives
-    the test-session savepoint (handlers commit inside the request and
-    their rows outlive the test's transactional rollback). Delete order
-    is child → parent to respect FKs.
+    The statements and predicates match the former individual executes, including
+    the FX orphan-snapshot rule. A static PostgreSQL DO block runs them in order
+    with one client/server round trip; db_engine.begin() still owns the atomic
+    commit/rollback. Do not turn these into sibling data-modifying CTEs: the FX
+    snapshot delete must see the preceding rate deletes.
+    https://www.postgresql.org/docs/current/sql-do.html
     """
     from sqlalchemy import text as _text
 
-    from tts_erp_v2.db.base import Base
-
-    api_keys_tbl = Base.metadata.tables["security.api_keys"]
-    manual_costs_tbl = Base.metadata.tables["procurement.manual_product_costs"]
-    cost_snapshots_tbl = Base.metadata.tables["reporting.product_cost_snapshots"]
-    focused_spus_tbl = Base.metadata.tables["reporting.focused_spus"]
-    products_spu_tbl = Base.metadata.tables["commerce.products_spu"]
-    shops_tbl = Base.metadata.tables["commerce.shops"]
-    # 2026-08-31 procurement.spu_images — RESTRICT FK from products_spu
-    # requires this wipe first. See docs/archive/procurement-ui-redesign.md §9.
-    # Table is created by docs/schema/schema_storage.sql and not registered as an ORM
-    # model, so we wipe via raw text() with the same TEST_-prefixed scope.
-    spu_images_wipe = _text(
-        "DELETE FROM procurement.spu_images "
-        "WHERE spu_pk IN ("
-        "  SELECT id FROM commerce.products_spu "
-        "  WHERE spu_id LIKE 'TEST_%'"
-        ") OR shop_pk IN ("
-        "  SELECT id FROM commerce.shops "
-        "  WHERE shop_id LIKE 'TEST_%'"
-        ")"
-    )
-
     with db_engine.begin() as conn:
-        # pi-lens-ignore: python-sql-injection — static literal SQL（spu_images wipe，TEST_ 常量）
-        conn.execute(spu_images_wipe)
-        # fx.* exchange-rate cache (2026-09-06): TEST_-prefixed base codes
-        # only — the snapshot delete cascades to fx.exchange_rates rows.
-        # pi-lens-ignore opengrep.sqlalchemy.sql-injection: static DELETE, bound LIKE, no user input
-        # pi-lens-ignore: python-sql-injection — literal SQL, bound LIKE param only
-        conn.execute(
-            _text(
-                "DELETE FROM fx.exchange_rate_snapshots WHERE base_code LIKE 'TEST_%'"
-            )
-        )
-        # TEST_-marked *rate* rows can belong to non-TEST_-base snapshots
-        # (test_latest_defaults_to_usd_base seeds a real-USD snapshot
-        # whose every rate carries a TEST_ marker target, making it
-        # deterministically the newest USD row). Delete the marker rates
-        # first — the snapshot is then orphaned (zero rate rows left)
-        # and removed by the follow-up statement. Real fx.sync snapshots
-        # only ever carry real ISO target codes, so neither statement
-        # touches live rows. pi-lens-ignore: same static-DELETE
-        # reasoning as above.
-        conn.execute(
-            _text(
-                "DELETE FROM fx.exchange_rates "
-                "WHERE base_code LIKE 'TEST_%' OR target_code LIKE 'TEST_%'"
-            )
-        )
-        conn.execute(
-            _text(
-                "DELETE FROM fx.exchange_rate_snapshots "
-                "WHERE base_code LIKE 'TEST_%' "
-                "OR id NOT IN (SELECT DISTINCT snapshot_id FROM fx.exchange_rates)"
-            )
-        )
-        test_spu_ids = select_func(products_spu_tbl.c.id).where(
-            products_spu_tbl.c.spu_id.like("TEST_%")
-        )
-        conn.execute(
-            delete(cost_snapshots_tbl).where(
-                cost_snapshots_tbl.c.spu_pk.in_(test_spu_ids)
-            )
-        )
-        conn.execute(
-            delete(manual_costs_tbl).where(manual_costs_tbl.c.spu_pk.in_(test_spu_ids))
-        )
-        conn.execute(
-            delete(focused_spus_tbl).where(focused_spus_tbl.c.spu_id.like("TEST_%"))
-        )
-        conn.execute(
-            delete(products_spu_tbl).where(products_spu_tbl.c.spu_id.like("TEST_%"))
-        )
-        conn.execute(delete(shops_tbl).where(shops_tbl.c.shop_id.like("TEST_%")))
-        conn.execute(delete(api_keys_tbl).where(api_keys_tbl.c.name.like("TEST_%")))
-        # 2026-09-07: test_oauth_api.py::test_callback_happy_path_bootstraps_rows
-        # creates TEST_OAUTH_SHOP_API_1 credentials that were never cleaned
-        # up by the api/_isolate_state fixture (wipe only covered api_keys).
-        # Wipe TEST_ credentials to prevent leakage into prod.
-        creds_tbl = Base.metadata.tables["integration.credentials"]
-        conn.execute(
-            delete(creds_tbl).where(creds_tbl.c.external_account_id.like("TEST_%"))
-        )
-        # sync_issues can accumulate TEST_-prefixed rows (e.g.
-        # token.refresh TEST_ issues from test_scheduler_token_refresh).
-        conn.execute(
-            _text(
-                "DELETE FROM integration.sync_issues "
-                "WHERE job_name LIKE 'TEST_%' OR external_id LIKE 'TEST_%'"
-            )
-        )
-        # 2026-09-13 P0 (fix/recover-ad-daily-purge-guard): wipe plugin.*
-        # rows created by test bodies (test_purge_plugin_data_clears_ad_tables
-        # INSERTs TEST_SELLER into ad_daily/ad_raw_log outside the session
-        # savepoint, so the test session rollback doesn't catch them).
-        # Without this, the next test run hits duplicate-key on uq_ad_daily.
-        conn.execute(_text("DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%'"))
-        conn.execute(_text("DELETE FROM plugin.ad_today WHERE seller_id LIKE 'TEST_%'"))
-        conn.execute(
-            _text("DELETE FROM plugin.ad_raw_log WHERE seller_id LIKE 'TEST_%'")
-        )
-        conn.execute(
-            _text("DELETE FROM plugin.plugin_logs WHERE seller_id LIKE 'TEST_%'")
-        )
-
-
-def select_func(col):
-    """Tiny shim around ``select(...)`` for in_() subquery construction."""
-    from sqlalchemy import select
-
-    return select(col)
+        # All SQL and LIKE patterns are fixed test-fixture literals, not inputs.
+        # pi-lens-ignore: python-sql-injection
+        conn.execute(_text("""
+            DO $api_test_cleanup$
+            BEGIN
+                DELETE FROM procurement.spu_images
+                WHERE spu_pk IN (
+                    SELECT id FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%'
+                ) OR shop_pk IN (
+                    SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'
+                );
+                -- TEST-base snapshots cascade to their exchange-rate rows.
+                DELETE FROM fx.exchange_rate_snapshots WHERE base_code LIKE 'TEST_%';
+                -- Marker rates can belong to a real-base (e.g. USD) snapshot.
+                DELETE FROM fx.exchange_rates
+                WHERE base_code LIKE 'TEST_%' OR target_code LIKE 'TEST_%';
+                -- Preserve the existing orphan rule, including non-TEST bases.
+                DELETE FROM fx.exchange_rate_snapshots
+                WHERE base_code LIKE 'TEST_%'
+                   OR id NOT IN (SELECT DISTINCT snapshot_id FROM fx.exchange_rates);
+                DELETE FROM reporting.product_cost_snapshots
+                WHERE spu_pk IN (
+                    SELECT id FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%'
+                );
+                DELETE FROM procurement.manual_product_costs
+                WHERE spu_pk IN (
+                    SELECT id FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%'
+                );
+                DELETE FROM reporting.focused_spus WHERE spu_id LIKE 'TEST_%';
+                DELETE FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%';
+                DELETE FROM commerce.shops WHERE shop_id LIKE 'TEST_%';
+                DELETE FROM security.api_keys WHERE name LIKE 'TEST_%';
+                DELETE FROM integration.credentials WHERE external_account_id LIKE 'TEST_%';
+                DELETE FROM integration.sync_issues
+                WHERE job_name LIKE 'TEST_%' OR external_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_today WHERE seller_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_raw_log WHERE seller_id LIKE 'TEST_%';
+                DELETE FROM plugin.plugin_logs WHERE seller_id LIKE 'TEST_%';
+            END
+            $api_test_cleanup$;
+        """))
 
 
 def Base_metadata_api_keys():
