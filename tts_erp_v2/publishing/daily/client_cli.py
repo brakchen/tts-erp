@@ -56,10 +56,6 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--session", required=True)
         if name == "claim":
             command.add_argument("--key", required=True)
-        elif args.command == "export-evidence":
-            if args.journal is None:
-                raise ExecutionError("JOURNAL_REQUIRED")
-            result = DurableJournal(args.journal).export_evidence(args.ref)
         else:
             command.add_argument("--action-id", required=True)
         if name == "execute":
@@ -70,6 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "pin-phone":
             result = {p.name: file_hash(p) for p in sorted(args.root.resolve(strict=True).glob("*.py"))}
+        elif args.command == "export-evidence":
+            if args.journal is None:
+                raise ExecutionError("JOURNAL_REQUIRED")
+            result = DurableJournal(args.journal).export_evidence(args.ref)
         elif args.command == "manifest":
             config = _read(args.config)
             plans = []
