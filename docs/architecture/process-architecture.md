@@ -12,6 +12,10 @@
   旧 Sync Worker 保留代码、配置和单元，供回退时手动启动。
 - **RunningHub Worker** 由 `tts_erp_v2.runninghub.worker` 提供，按实际部署独立安装。
   它复用 PostgreSQL 和 MinIO，按凭据限制在途任务，优先恢复已受理的任务。见 [RunningHub](../api/runninghub.md)。
+- **每日发布通知消费者** 由 `tts_erp_v2.publishing.daily.notifications` 提供，交付独立
+  `tts-erp-daily-notifications.service` 模板和人工安装器。它处理持久通知队列，不执行手机任务，
+  不在 API lifespan 内启动。安装、健康检查和切换见[每日发布运维手册](../video-publish/daily/rollout.md)；
+  模板存在不表示生产服务已启用。
 
 日志、轮转、开机自启与服务检查见 [部署手册](../ops/tts-erp.md#运行状态与日志)。
 
@@ -45,7 +49,7 @@ tts_erp_v2/
 │                        #   （原 tts_erp_v2/analytics/{domain,repository}.py）
 ├── analytics/ reporting/ storage/
 │                        # analytics/ 只留读侧（spu_roi.py ROI 看板，读 plugin.ad_*）
-├── publishing/          # 视频发布状态机、owner-fenced repository、dispatcher、受控 adapters 与 Worker
+├── publishing/          # 手工视频发布状态机/Worker；daily/ 为独立的每日控制 API、拉取执行协议与通知 outbox
 └── static/
 
 miaoshou/                # 妙手 SDK 包（独立包：client + miaoshou_signing.py；无 HTTP 路由，进程内用）

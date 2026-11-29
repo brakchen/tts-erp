@@ -15,7 +15,8 @@
 .erp-nav-indicator { width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%; background: currentColor; opacity: .5; }
 .erp-sidebar-note { margin: auto 0 0; padding: 32px 12px 0; color: var(--navigation-muted); font-family: var(--mono); font-size: 10px; line-height: 1.5; letter-spacing: 1.4px; }
 .erp-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; flex-wrap: wrap; gap: 16px; min-height: 88px; padding: 20px 32px; border-bottom: 1px solid var(--rule); background: var(--paper); font-family: var(--sans); }
-.erp-header-titles { min-width: 0; flex: 1; }
+/* Size this item from its content before wrapping adjacent session actions. */
+.erp-header-titles { min-width: 0; flex: 1 1 auto; }
 .erp-header-title { margin: 0; color: var(--ink); font-size: 20px; font-weight: 600; line-height: 1.5; letter-spacing: -.5px; overflow-wrap: anywhere; }
 .erp-header-context { margin: 0 0 4px; color: var(--muted); font-size: 10px; line-height: 1.5; letter-spacing: 1.3px; }
 .erp-header-breadcrumb { font-size: 12px; }

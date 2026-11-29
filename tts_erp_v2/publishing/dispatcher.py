@@ -84,7 +84,7 @@ async def dispatch_one(deps: PublishDependencies) -> str:
     with deps.session_factory() as session:
         schedule_retention_cleanup(session)
         session.commit()
-        task = _lease_task(session, deps.instance_id, deps.lease_seconds)
+        task = _lease_task(session, deps.instance_id, deps.lease_seconds, deps.device_serial)
         if task is not None:
             task_id = task.public_id
             device_serial = task.target_device_serial
@@ -975,7 +975,7 @@ async def _cleanup_success(task_id: UUID, deps: PublishDependencies) -> None:
 
 async def recover_active(deps: PublishDependencies) -> str:
     with deps.session_factory() as session:
-        task = _lease_task(session, deps.instance_id, deps.lease_seconds)
+        task = _lease_task(session, deps.instance_id, deps.lease_seconds, deps.device_serial)
         if task is None:
             session.commit()
             return "no_active_task"

@@ -39,6 +39,7 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
     PageDef("video-publish", "发", "视频发布", "数据工具"),
+    PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
     PageDef("digital-humans", "人", "数字人", "内容资产"),
     PageDef("runninghub", "换", "换装视频", "内容资产"),
@@ -61,7 +62,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "video-publish"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "video-publish", "daily-video"}),
     ),
     "viewer": (
         "readonly",
@@ -86,6 +87,7 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "intercept-configs": "readwrite",
     "intercept-requests": "readwrite",
     "video-publish": "readwrite",
+    "daily-video": "readwrite",
     "media-assets": "readwrite",
     "digital-humans": "readwrite",
     "runninghub": "readwrite",
@@ -110,6 +112,8 @@ def required_page_permission(route_path: str) -> str | None:
         return "page:users"
     if path.startswith("/v2/video-publish"):
         return "page:video-publish"
+    if path.startswith("/v2/daily-video/"):
+        return "page:daily-video"
     if path.startswith("/v2/runninghub/"):
         return "page:runninghub"
     return None

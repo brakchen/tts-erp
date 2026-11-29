@@ -1,0 +1,93 @@
+# 每日发布控制系统
+
+本模块位于 `tts_erp_v2/publishing/daily/`。PostgreSQL 记录计划、逐视频身份、动作、资源占用、执行会话、恢复轮次、人工阻塞和通知。Windows 上的 skill 通过 API 领取工作；agent harness 负责定时唤醒。系统不需要一直保留原模型会话。
+
+## 领域与复用
+
+| 范围 | 实现 |
+|---|---|
+| 原有手动单条发布 | `publishing/` 原有 Artemis 工作流，人工确认、手动重试语义保留 |
+| 每日控制 | 独立 `publishing.daily_*` 表和 `/v2/daily-video` 路由 |
+| 身份、角色、CSRF | 复用 `access`、`accounts`、`api.deps` |
+| 设备互斥 | 两个发布域共同持有原有设备事务 advisory lock，检查每日租约/hold 与手动 running/清理占用 |
+| 页面 | 复用 AppShell、HeroUI、读请求生命周期；写请求结果不确定时先查询原对象 |
+| 配置、秘密 | 复用运行配置发布版本和 `secret://` 引用；只有通知消费者经 token_service 解密 |
+| 手机、挂链 | 固定动作适配器与已有单视频操作，执行前输入校验和步骤许可；不开放任意 shell/JS API |
+
+## 真相源与协议
+
+同一 `workflowKey + businessDate` 只有一个根批次。某店先提交、之后提交其他店时，在尚未领取动作之前并入同一根批次；开始执行后范围冻结。同一店的清单、视频身份、账号分配、商品、文案、文件 hash 不随补发改变。截止或跨日不创建新的“待发副本”。
+
+发布提交和平台核实分开；挂链创建和读回核实分开；音乐质量和收尾分开。异常/未完成项保持在分母。三轮补发预算写入原批次/设备的恢复记录，仅针对有明确未提交证据的缺项。租约到期不是手机空闲证明；未知提交只进入核验。
+
+首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、账号、提交窗口和唯一候选建立作品归属。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
+
+明确未提交且补发预算耗尽/已过截止的缺项不会阻止成功子集挂链。全批发布进入确定终态后，仅核实已发布子集的链接，再核实全部设备收尾；有缺口最终是 `partial`，没有缺口才是 `complete`。结果未知、仍在途或有 hold 时不能用“部分完成”跳过恢复。
+
+注册执行会话前，管理员必须授予 principal 的资源、店铺和操作范围。`GET /me` 返回该 principal 的稳定 actor 标识。客户端注册声明必须全部属于持久授权的子集；任一资源、店铺或操作越界都会被拒绝，不会静默取交集。会话 token 存 hash；executor 请求必须同时带执行会话身份、token 与当前 generation。服务端冻结输入 hash、controlVersion、步骤许可。客户端在不可逆动作前持久化 journal；重启后先同步事实。
+
+资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；手机界面可提交 published_verified 观察，但缺少平台作品 ID 时服务端仍保留身份未确认，等待精确标记扫描，不能直接挂链或计为全部完成。
+
+## 验证码交互
+
+1. 执行器上报验证码及证据，服务端在同一事务写持久 hold 和通知事件。
+2. 该手机不再领取发布、切账号、清理或强停动作。退出模型不解除 hold。
+3. 页面“已接手”只记录知晓；人工在手机处理。
+4. 页面确认已停止手工操作，提交 `controlReturned:true` 请求复查。
+5. harness 下次唤醒的新/旧模型均可领取 `verify_human_resolution`。
+6. 复查成功只解除匹配 incident；其他人工/批次/资源阻塞继续生效。复查失败重新等待人工。
+
+Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求没有写副作用。
+
+## API
+
+所有 cookie 写请求需 `X-Requested-With: tts-erp`。读操作 readonly，普通命令 readwrite；executor grant 和孤儿动作人工协调需 admin。页面另受 `page:daily-video` 控制，初始仅授予 admin。
+
+用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用 preview/建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
+
+| 路由（前缀 `/v2/daily-video`） | 用途 |
+|---|---|
+| POST `/plans/preview`、`/batches` | 校验清单、幂等创建冻结批次 |
+| GET `/batches`、`/batches/{id}`、`/batches/{id}/videos` | 分页查询批次与逐视频事实 |
+| POST `/batches/{id}/pause`、`/resume` | 带 expectedVersion 的范围控制 |
+| GET `/holds`、`/holds/{id}`、`/resources` | 人工待办、占用与通知状态 |
+| POST `/holds/{id}/ack`、`/request-recheck` | 知晓和交还后复查两个不同动作 |
+| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作 |
+| POST `/executor/actions/{id}/heartbeat`、`/authorize-step`、`/events`、`/finish` | 续租、步骤许可、证据与结果 |
+| GET `/executor/actions/{id}` | 查询原动作；token 放 `X-Daily-Session-Token` header，不能放 URL |
+| GET `/events` | 游标读取事件，不能以 memory 代替 |
+| GET/POST `/executor-grants` | 管理员维护执行授权和版本 |
+| POST `/actions/{id}/reconcile` | 人工确认旧执行者停止、无在途动作且交还设备后协调隔离；提交结果仍只核验 |
+| GET `/controls`、POST `/controls/pause`、`/controls/resume` | 管理员按 global/shop/device 暂停；解除指定暂停不解除验证码或其他阻塞 |
+
+命令携带稳定 `requestId`；重试同一个 HTTP 请求保留该 ID。设备动作不因 HTTP 重试而再次发生。429 按 Retry-After；断线、5xx 或响应丢失查询原对象。令牌、文件内容和 webhook 地址不写入错误响应。
+
+## 通知进程
+
+运行入口：`python -m tts_erp_v2.publishing.daily.notifications`；`--once` 执行一次有界扫描，适合服务计时器。它独立于模型启动，使用现有服务数据库/加密配置。该进程应由部署环境托管，而不是在 API 多进程 lifespan 中重复启动。
+
+运行配置键 `publishing.daily_notifications.v1`，结构示例见 [notification-config.example.json](notification-config.example.json)。在现有“运行配置”页面创建、校验并发布。Webhook URL 和 Authorization 值分别建 secret，只填引用。默认不建立实际渠道。
+
+每个事件/渠道生成唯一 outbox。失败采用有界退避，超过 maxAttempts 显示 failed；进程崩溃可重领发送记录。采用至少一次投递，接收端按 `X-Event-Id` 去重。渠道停用会停止排队通知，已送出的网络请求不能召回。未配置事件保留并每分钟重试展开；接手后停止 reminder，已解除后抑制过时 required。
+
+目标限定 HTTPS/443、精确 allowedHosts 和公网 IP。实际连接使用已检查的 IP，TLS 仍校验原 hostname，禁止跳转。秘密不出现在 outbox 或日志；排队后的 secret fingerprint 改变会失败，避免静默改投目标。更新渠道配置不会改变已排队通知的目标快照。
+
+通知为通用 HTTP 接收合同：`Content-Type: application/json`，稳定 `X-Event-Id=<event.id>:<channel.id>`，可选 Authorization 来自 secret。接收端持久去重并接受后返回 2xx；任意机器人 JSON 内的业务错误码不属于通用成功判断。`publicBaseUrl` 必须是 HTTPS，可含 `/tts`；最终绝对待办链接随 outbox 冻结。投递成功仅表示接收端接受，不表示用户已读，不能解除 hold。
+
+## 只读运维观察
+
+`operations.operations_status(session, thresholds, ...)` 只聚合台账、资源和当前授权会话，并复用 `notifications.notification_status(session)`。模块 CLI 在 PostgreSQL `REPEATABLE READ, READ ONLY` 事务内运行，不持有发布锁、不调用 `_advance`、`claim`、reconcile 或通知发送。它与业务推进服务分开；监控故障不会成为发布动作。
+
+通知和资源观察为全局；动作、批次及其 hold 可按显式 workflow/date 限定。未建批检查只在调用者同时提供 workflow/date 时启用。执行者活性要求最近接触的会话覆盖该动作的全部资源、店铺和操作，并且 grant 仍有效；新 claim 请求及心跳更新接触时间，缓存 requestId 重放不能充当新的轮询。缺少近期接触不等于进程死亡，近期接触也不等于设备可用或该动作已具备执行条件。
+
+四类年龄阈值由调用者明确配置；lease 是否过期仍使用数据库原始期限。进程健康另外依靠通知 worker 的原子 health file 和宿主管理器。检查输出不含账号、设备原序列号、正文、token、endpoint 或原始错误。命令、退出码及故障处置见 [operations.md](operations.md#只读健康检查与预检)。
+
+## 验收与切换
+
+代码、隔离验证、Windows 只读检查、受控真机发布、生产上线是不同状态。开发测试不发送实际 webhook、不操作真实手机，不迁移生产数据库。
+
+目标迁移 head 为 `0079_daily_ads_merge`，合并既有广告链与每日发布链；生产迁移及重启仍由人工执行。切换顺序、按天扩大范围、记录项与回退操作见 [rollout.md](rollout.md)。切流前的查询或 dry-run 不得携带 live 执行参数。旧 cron 禁用保留历史，不能与新 skill 同时直接操作手机。
+
+回退先停止新领取、核对在途与 hold，保留数据库证据和补发预算。禁止通过删表、重建当天批次或重开旧 cron 从头发布来回退。新迁移 downgrade 故意拒绝自动删除控制台账。
+
+每日入口 prompt 和 memory 迁移见 [instruction-migration.md](instruction-migration.md)；执行 skill 的安装与适配要求见 [skill-integration.md](skill-integration.md)。

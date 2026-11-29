@@ -1,0 +1,37 @@
+{
+  "erpUrl": "https://erp.example.invalid/tts",
+  "planner": {
+    "policyVersion": "v1",
+    "stores": [{
+      "shopPk": 9004,
+      "sources": [{
+        "sourceId": "TEST-store4-old-{businessDate}",
+        "directory": "D:/REPLACE_ME/materials/shop4/old/{businessDate}",
+        "allowedRoot": "D:/REPLACE_ME/materials/shop4"
+      }],
+      "accounts": [{
+        "accountId": "TEST-account-stable-id",
+        "accountName": "TEST_shop_username",
+        "deviceSerial": "TEST-hardware-serial",
+        "enabled": true
+      }]
+    }]
+  },
+  "runner": {
+    "clientInstance": "TEST-windows-daily-01",
+    "resources": ["device:TEST-hardware-serial", "account:TEST-account-stable-id", "browser:shop:9004", "link:global"],
+    "shopPks": [9004],
+    "operations": ["precheck_device", "publish_one", "verify_submission", "scan_link_candidates", "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution"]
+  },
+  "adapter": {
+    "allowExecution": false,
+    "lockDirectory": "D:/REPLACE_ME/private-node/locks",
+    "actionTimeoutSeconds": 900,
+    "legacyPhoneRoot": "D:/REPLACE_ME/reviewed-phone-tree",
+    "legacyPhoneHashes": {},
+    "sources": {"TEST-store4-old-{businessDate}": "D:/REPLACE_ME/materials/shop4/old/{businessDate}"},
+    "nodeExecutable": "C:/REPLACE_ME/node.exe",
+    "ziniaoExecutable": "C:/REPLACE_ME/ziniao-cli.exe",
+    "stores": {"9004": {"storeId": "TEST-ziniao-store-id", "expectedName": "TEST-shop-name"}}
+  }
+}

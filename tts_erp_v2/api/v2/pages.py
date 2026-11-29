@@ -410,6 +410,11 @@ def video_publish_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLRespons
   return frontend_pages.render_frontend_page(request, "video-publish")
 
 
+@router.get("/daily-video", response_class=HTMLResponse)
+def daily_video_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "daily-video")
+
+
 @router.get("/users", response_class=HTMLResponse)
 def users_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """用户管理（设计 §9）：用户 + 角色权限两页签。
