@@ -14,6 +14,7 @@
 > P6 退役执行记录见[并行执行方案](../handoff/p6-retirement-parallel-plan.md)与
 > [本期工作总结](../handoff/session-summary-2026-11-08.md)。
 > 开发标准唯一入口：[前端开发规范](../guides/frontend-development.md)。
+> **2026-11-29 测试策略更新：用户批准退役本地 mock 浏览器回归层及专属设施。当前自动门禁保留前端组件/构建契约和后端页面/API 测试；显式 `tests/e2e/`、Playwright 依赖与手动 UI 巡检保留。下述迁移阶段的 browser 证据仅为历史记录，不要求恢复已退役层或补建同等替代套件。**
 > **2026-10-24 用户更新交付口径：本次不做灰度、分批放量或流量观察等待。改造与必要验收完成后直接合并 `master` 启用；下述 P0–P6 是开发分解，不是放量流程。此口径覆盖旧版逐页放量/回退期等待要求。**
 
 ## 1. 目标、已确认决策与非目标
@@ -75,7 +76,7 @@
   React 侧改用 npm 依赖 `uplot`/`uplot-react`/`vanilla-jsoneditor`/`lossless-json` 与
   HeroUI `Select`。
 - [测试指南](../guides/agent-testing.md)、[测试域](../guides/test-domains.md)、
-  [浏览器布局巡检](../guides/browser-ui-layout-audit.md)、`tests/browser/conftest.py`。
+  [浏览器布局巡检](../guides/browser-ui-layout-audit.md)；迁移期的本地 mock 浏览器夹具现已退役。
 
 现状还没有根级前端 package.json、TypeScript/Vite 工程。新工程是新的展示/构建 owner，不是
 新增业务规则 owner。禁止把当前源码注释中的“no SPA framework”“旧皮肤”等历史选择当成
@@ -299,7 +300,7 @@ loopback Vite client/entry 获得 HMR。React 插件需要的 Fast Refresh pream
 | P0 工程地基 | 免费依赖/lock、TS/Vite、bootstrap/路径/client、manifest renderer、测试和构建入口 | 技术方案批准；协调共享热点写队列 | 不切生产页面；构建产物闭合，空/有前缀、会话/错误负例可验证 | **已完成。** `frontend/package.json`、`package-lock.json`、`tsconfig.json`、`vite.config.ts` 齐备；脚本 `dev`/`typecheck`/`build`/`test:unit` 齐备。依赖版本与 §6.1 快照一致（react/react-dom 19.3.1、@heroui/react 与 @heroui/styles 3.2.6、vite 8.3.5、@vitejs/plugin-react 6.1.2、tailwindcss 与 @tailwindcss/vite 4.3.3、typescript 7.0.2），另按 §7.1 复用 `uplot`/`uplot-react`，按 §4.2 复用 `vanilla-jsoneditor`/`lossless-json`/`diff`。manifest renderer：`tts_erp_v2/api/v2/frontend_pages.py`（`_production_assets` 校验 manifest 全图闭包、`_safe_json` 转义、`_development_origin` 只允许 loopback）。构建打包入口：`scripts/build_frontend.sh`（typecheck → build → `package-build.mjs`）。前端测试已接入隔离 wrapper：`tests/frontend/test_components.py` 调 `npm run test:unit`。 |
 | P1 完整试点与复用证明 | `intercept-requests` 完整只读查询/筛选/详情/分页，随后 `dashboard`，共享同一 AppShell | P0 通过，逐页行为清单齐全 | 两页在隔离环境通过；跨新旧导航正确；Header/导航修改一次两页生效，无重复骨架 | **已完成。** `frontend/src/pages/intercept-requests/`、`frontend/src/pages/dashboard/` 均有真实实现与组件测试；唯一骨架 `frontend/src/app/AppShell.tsx`。 |
 | P2 普通页面与首个写闭环 | `intercept-stats`、`shops`、`enum-map`；完成普通页面与隔离写闭环后直接交付 | P1 通过；统计图表原生/第三方缺口有结论 | 原有效查询/写能力、只读禁用、字段校验、CSRF、失败输入保留、无重复提交均验证 | **已完成。** `frontend/src/pages/intercept-stats/`、`shops/`、`enum-map/` 均有真实实现；写闭环经隔离 clone 实测（双前缀、三内置角色、真实提交后独立读回与恢复路径），记录见 [P2 实现计划](frontend-p2-implementation.md)。 |
-| P3 运维与高权限页 | `sync-jobs`、`users`、`intercept-configs`、`runtime-configs` | 对应 owner 可交接；权限和专业编辑器行为清单确认 | api_tier/页面权限不退化；配置编辑/脱敏/确认无损；专业控件归属明确 | **已完成。** `frontend/src/pages/sync-jobs/`、`users/`、`intercept-configs/`、`runtime-configs/` 均有真实实现与浏览器用例（`tests/browser/test_runtime_config_workflow.py`、`test_frontend_p2_live.py` 等）；`structured` 配置编辑归属 `vanilla-jsoneditor`。 |
+| P3 运维与高权限页 | `sync-jobs`、`users`、`intercept-configs`、`runtime-configs` | 对应 owner 可交接；权限和专业编辑器行为清单确认 | api_tier/页面权限不退化；配置编辑/脱敏/确认无损；专业控件归属明确 | **已完成。** `frontend/src/pages/sync-jobs/`、`users/`、`intercept-configs/`、`runtime-configs/` 均有真实实现；迁移时的浏览器用例已于 2026-11-29 随本地回归层退役；`structured` 配置编辑归属 `vanilla-jsoneditor`。 |
 | P4 复杂经营分析 | `ad-daily`、`manual-costs`，以及一起迁移的 `spu-roi`/`focused-spus` | 表格/选择器能力验证完成，盈利口径不变 | 列/排序/筛选/钻取/精度/图片/编辑与返回定位验证；不复制盈利页面内核 | **已完成。** `frontend/src/pages/ad-daily/`、`manual-costs/`；`spu-roi` 与 `focused-spus` 迁入**共享模块** `frontend/src/pages/spu-profitability/`（`page-loader.ts` 两个 pageId 指向同一模块，未复制盈利页面内核）。Tabulator 作为窄适配由该模块 `ProfitabilityTable.tsx` 复用，仍在 `tts_erp_v2/static/vendor/`。 |
 | P5 独立专题尾部 | `spu-profit-deterioration`、`video-publish`，以及视情况最后迁移的登录展示 | 需求与实现冲突已由 owner 解决；相应专题交接 | 仅迁移确认后的有效契约，权限/状态/确认/恢复不变；登录安全不变 | **已完成。** `frontend/src/pages/spu-profit-deterioration/`、`video-publish/`、`login/`；登录走 React renderer（`auth.py` 的 `MIGRATED_PAGE_IDS` 分支），`/v2/auth/me` 会话契约未变。 |
 | P6 退役与收口 | 删除已迁移页面的旧模板/脚本/样式与无消费者的 vendor、旧 renderer/迁移集合 | 所有目标页完成并通过必要验收；消费者清单为空，不等待回退期 | 新页面只有一套骨架/客户端；无旧资源引用，无永久兼容分支，文档和测试入口完成更新 | **实施完成，已合入 `master`（`cec49a02`）。** ①路由收敛：`api/v2/pages.py` 14 处 + `api/v2/ad_daily.py` 1 处双路分支收敛为单一 `render_frontend_page`，`_render_page` 零调用。②旧资产删除：12 个旧 Jinja 模板 + 12 个旧页面脚本、ad-daily 内联旧页面 HTML 全部删除。③测试侧退役：19 个测试文件里只对旧实现成立的断言已清除；新增 `tests/api/test_retired_frontend_assets.py`（7 条结构性断言，红→绿双向验证）与 `tests/support/retired_frontend_assets.py`（退役名单常量）。④旧 CSS 清理：4 个已无引用的页面样式表删除（`ad-daily` / `runtime-configs` / `sync-jobs` / `spu-profit-deterioration`），`video-publish.css` 因有活契约测试而保留。⑤vendor 清理：uPlot / JSONEditor / Tom Select 的 vendored 副本删除（9 个文件），React 侧改用 npm 依赖；**保留** `bootstrap.min.css`（`auth.py` 回落登录页）与 `tabulator.min.js` / `tabulator.min.css`（`ProfitabilityTable.tsx` 直接 import）。⑥`console.js` 保留——仍挂在 `app.py` 的 public static mount 上，且 `tests/api/test_manual_costs_page_v2.py` 有 20 余处源码级断言；**不是遗漏**。 |
@@ -345,7 +346,7 @@ P0/P1 建工程，P4 以前另做小范围、可丢弃的真实能力验证；�
 | 类型/构建 | DTO、props、模块依赖、manifest 与全部依赖资源闭合 | **2026-11-08 更正：`npm ci`、`npm run typecheck`、`npm run build` 已可用**（`frontend/package.json`），不再是「当前不可执行」；`scripts/build_frontend.sh` 串起 typecheck → build → `package-build.mjs` |
 | 前端单元/组件 | 路径幂等、错误解析、取消/迟到响应、骨架复用、弹层/表单交互 | **2026-11-08 更正：已锁定并接入** —— Vitest 5.0.5 + Testing Library（react 16.3.3 / user-event 14.6.8 / jest-dom 7.0.1 / jsdom 30.1.3），经 `tests/frontend/test_components.py` 在隔离 wrapper 内运行 `npm run test:unit` |
 | 后端页面/鉴权 | renderer 选择、原 handler gate、bootstrap 转义/no-store、302/403、缺产物失败 | 现有 API/鉴权测试域，使用测试会话与显式 rootPath |
-| browser | 当前分支构建产物、mock 业务响应、真实渲染/键盘/截图/布局 | 扩展现有 `tests/browser/`，保持进 fast，不能只继续打开旧 Jinja 而宣称新页被覆盖。**2026-11-08 更正：旧 Jinja renderer 退役后，浏览器用例改为按 slug 分派到各 React 页的就绪信号**（`wait_canned_page`），不再有旧模板可渲染 |
+| 显式 e2e / 手动 UI | 原生浏览器交互和实际布局 | `tests/e2e/` 按获批环境显式运行，不进入 fast；按需使用布局巡检和手动验收。本地 mock 浏览器回归层已退役，不把组件/API 通过说成 native 覆盖 |
 | 隔离全链路 | 会话登录/撤销、授权、真实 API 数据与读写闭环 | 临时 API 必须连接该轮 clone；只用 TEST_ 数据，服务基址与凭据显式注入 |
 
 **入口约束：** `bash scripts/test_isolated.sh ...` 仍为 agent 唯一测试入口。
@@ -354,9 +355,9 @@ P0/P1 建工程，P4 以前另做小范围、可丢弃的真实能力验证；�
 **仍不得绕过 wrapper 直接执行 npm test/Vitest**。
 `npm ci/typecheck/build` 是安装/静态构建，不是测试入口替代品。
 
-现有可用窄选择包括 `bash scripts/test_isolated.sh browser`、`api`；代码/测试变更最终执行
-`bash scripts/test_baseline.sh`，不要另跑整套 fast 去重建 baseline。只对新失败最小重跑一次。
-前端测试接入不能使新 React 页面从 baseline/browser 门禁消失；构建失败应使测试失败而非跳过。
+现有可用窄选择包括 `bash scripts/test_isolated.sh frontend`、`api`；代码/测试变更最终按
+[测试指南](../guides/agent-testing.md)执行 baseline，不另跑整套 fast 去重建 baseline。只对新失败最小重跑一次。
+前端组件、构建和页面/API 契约继续纳入对应自动门禁；构建失败应使测试失败而非跳过。
 
 `tests/e2e/` 当前部分用例默认连接 live `:9877`，wrapper 创建 DB clone **不等于那个 live 服务
 也切换到了 clone**。不得用默认 live 地址验证 mutation。**2026-11-08 更正：P0/P2 要求已在现有隔离
@@ -374,13 +375,13 @@ root 与 `/tts` 两个 prefix 各起独立应用 child 跑同一轮 clone。仍�
   不自动重试；纯读页网络记录无意外写请求。
 - 交互：菜单与当前页高亮、折叠偏好、键盘 Tab/Enter/Escape、弹窗焦点归还、主操作可见且反馈明确。
 - 布局：建议代表视口 375/768/1440/2560；宽表可局部滚动，全页不意外横溢，长标题不挡操作。
-  原视觉基线按已接受的 HeroUI 风格更新，不以“允许布局变化”删除所有截图/字体断言。
+  以当前产物人工核对已接受的 HeroUI 风格；自动截图/字体回归层已按 2026-11-29 决策退役。
 - 复用：至少两个不同页面共用骨架；代码与 DOM 证据确认没有第二份 nav/header/footer；改一处全生效。
 - 资源：新页不加载旧页面脚本/Bootstrap，旧页继续正常；生产网络无 Vite/CDN/字体外链；坏 manifest
   阻止切流，页面初始化/动态 chunk 失败有可见提示，不长期空白。
 
-每页维护简短行为清单、请求/响应固定样例和截图/交互证据。清单归该页功能测试/迁移提交，不新建
-第二份业务口径；删除旧选择器断言前，必须用新组件语义补上同等行为断言。
+每页维护简短行为清单、请求/响应固定样例和相关交互验证。清单归该页功能测试/迁移提交，不新建
+第二份业务口径；组件/API 契约随功能更新，原生浏览器检查按实际变更选取。本次整层退役不要求补建替代套件。
 
 ## 9. 切换、回退与旧代码退出
 
@@ -411,14 +412,13 @@ root 与 `/tts` 两个 prefix 各起独立应用 child 跑同一轮 clone。仍�
 ### 10.1 实施前需要协调的热点
 
 `tts_erp_v2/api/v2/pages.py`、`ad_daily.py`、`auth.py`、`app.py`、`accounts/pages.py`、`access/`、
-`tests/browser/conftest.py`、`scripts/test_isolated.sh` 及底层 runner/发布脚本等须按 canonical tower-do 的
+`tests/conftest.py`、`scripts/test_isolated.sh` 及底层 runner/发布脚本等须按 canonical tower-do 的
 lane-registry 全前驱记录重新核对当前 owner。本文描述未来修改面**不等于认领这些文件**；一个 writer 改共享 renderer，
 页面 lane 通过其公开接口接入，不能多 writer 同时改骨架。
 
 **2026-11-08 更正：本节的热点清单是设计期归属，所列迁移工作已完成。** `api/v2/pages.py`、
 `ad_daily.py` 的 renderer 分支已收敛为单一 `render_frontend_page`；`accounts/pages.py` 的页面目录
-已扩到 18 项；`tests/browser/conftest.py` 已改为按 slug 分派 React 页面就绪信号。后续若再有并行
-lane，仍按同一规则核对 owner。
+已扩到 18 项。迁移期的共享浏览器夹具现已退役；后续若再有并行 lane，仍按同一规则核对当前 owner。
 
 | 风险 | 设计防线 | 能否局部阻塞 |
 | --- | --- | --- |

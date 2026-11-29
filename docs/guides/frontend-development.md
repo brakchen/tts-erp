@@ -121,7 +121,9 @@ HeroUI 内容槽有自身布局默认值，例如 Card.Content 默认纵向排�
 
 测试入口遵守[测试指南](agent-testing.md)，包括新增前端测试的集成。不得以“纯前端”为由绕过
 仓库唯一隔离入口；新的前端测试选择器在 runner 接入并验证前不能当成现成命令使用。
-浏览器渲染回归优先复用现有 `tests/browser/` 和[布局巡检](browser-ui-layout-audit.md)的能力。
+自动回归优先复用现有 Vitest 组件测试、页面/API 与构建契约；本地 mock 浏览器回归层已退役。
+原生浏览器边界按需运行保留的显式 `tests/e2e/` smoke，布局使用[布局巡检](browser-ui-layout-audit.md)
+和手动验收；组件/HTTP 测试不替代真实布局、键盘焦点、cookie 或 CORS 检查。
 
 ### 5.1 店铺名称展示
 
