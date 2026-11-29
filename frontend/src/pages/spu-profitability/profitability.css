@@ -22,7 +22,6 @@
 .erp-profit-freshness [data-severity=ok] .erp-freshness-dot { background: var(--accent); }
 .erp-profit-freshness [data-severity=warn] .erp-freshness-dot { background: var(--warn); }
 .erp-profit-freshness [data-severity=crit] .erp-freshness-dot { background: var(--danger); }
-.erp-freshness-detail { display: block; margin-left: 14px; }
 .erp-profit-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 16px; padding-block: 16px; }
 .erp-profit-metrics > div { min-width: 0; border-left: 2px solid var(--rule); padding-left: 14px; }
 .erp-profit-metrics dt { color: var(--muted); font-size: 12px; }
