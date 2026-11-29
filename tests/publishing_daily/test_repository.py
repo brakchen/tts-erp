@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyEvent, DailyExecutorGrant, DailyHold,
-    DailyRecoveryRound, DailyResourceLease, DailyStorePlan, DailyVideoTask,
+    DailyAction, DailyBatch, DailyCommand, DailyEvent, DailyExecutionSession,
+    DailyExecutorGrant, DailyHold, DailyNotification, DailyRecoveryRound,
+    DailyResourceLease, DailyStorePlan, DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import service as S
 from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS
@@ -25,7 +29,7 @@ def _manifest(*, shop=4, serial="TEST_phone", count=1, workflow=None):
     account = f"TEST_account_{shop}"
     return {"requestId": str(uuid4()), "workflowKey": workflow or f"TEST_workflow_{uuid4()}", "businessDate": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(), "storePlans": [{"shopPk": shop,
         "accountsSnapshot": [{"accountId": account, "accountName": account, "deviceSerial": serial}],
-        "videos": [{"publicationKey": f"TEST_video_{i}", "sourceId": f"TEST_source_{i}", "relativePath": f"TEST/{i}.mp4", "sha256": "a" * 64, "sizeBytes": 20, "productId": "TEST_product", "videoIndex": i, "caption": "TEST_caption", "accountId": account, "deviceSerial": serial} for i in range(count)]}]}
+        "videos": [{"publicationKey": str(uuid4()), "sourceId": f"TEST_source_{i}", "relativePath": f"TEST/{i}.mp4", "sha256": "a" * 64, "sizeBytes": 20, "productId": "TEST_product", "videoIndex": i, "caption": "TEST_caption", "accountId": account, "deviceSerial": serial} for i in range(count)]}]}
 
 
 def _setup(db, *, count=1):
@@ -211,3 +215,170 @@ def test_verified_flow_requires_link_identity_audit_and_closeout(db_session):
     final = S.get_summary(db_session, actor, {"batchId": str(batch.id)})
     assert final["phase"] == "complete"
     assert final["counts"]["linkedVerified"] == 1
+
+
+def test_precheck_unknown_does_not_approve_the_store(db_session):
+    actor, _, creds = _setup(db_session)
+    action = _claim(db_session, actor, creds)["action"]
+    _finish(db_session, actor, creds, action, "unknown", {"noInFlight": True})
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+
+
+@pytest.mark.parametrize("stage", ["audit_batch", "closeout_device"])
+def test_unknown_audit_or_closeout_never_completes_batch(db_session, stage):
+    actor, batch, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    publish = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, publish, "submit")
+    _finish(db_session, actor, creds, publish, "published_verified", {"accountId": "TEST_account_4", "verdict": "published", "platformVideoId": f"TEST_post_{uuid4()}"})
+    link = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, link, "read")
+    _finish(db_session, actor, creds, link, "linked_verified", {"accountId": "TEST_account_4", "platformVideoId": link["input"]["platformVideoId"], "linkedProductIds": ["TEST_product"], "scanComplete": True})
+    action = _claim(db_session, actor, creds)["action"]
+    if stage == "closeout_device":
+        _permit(db_session, actor, creds, action, "verify")
+        _finish(db_session, actor, creds, action, "audit_passed", {"scanComplete": True, "verifiedVideoTaskIds": action["input"]["videoTaskIds"]})
+        action = _claim(db_session, actor, creds)["action"]
+    assert action["operation"] == stage
+    _finish(db_session, actor, creds, action, "unknown", {"noInFlight": True})
+    assert S.get_summary(db_session, actor, {"batchId": str(batch.id)})["phase"] != "complete"
+    assert _claim(db_session, actor, creds)["status"] == "wait"
+
+
+def test_submit_rechecks_window_after_claim_but_observation_remains_possible(db_session, monkeypatch):
+    actor, _, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    action = _claim(db_session, actor, creds)["action"]
+    monkeypatch.setattr(S, "_open_publish_window", lambda *_: False)
+    with pytest.raises(DailyError, match="PUBLISH_WINDOW_CLOSED"):
+        _permit(db_session, actor, creds, action, "submit")
+    assert _permit(db_session, actor, creds, action, "observe")["granted"] is True
+
+
+def test_phone_receipt_without_id_is_resolved_by_exact_marker_scan(db_session):
+    actor, _, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    publish = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, publish, "submit")
+    result = _finish(db_session, actor, creds, publish, "published_verified", {"accountId": "TEST_account_4", "verdict": "published"})
+    assert result["batch"]["counts"]["publishedVerified"] == 0
+    scan = _claim(db_session, actor, creds)["action"]
+    assert scan["operation"] == "scan_link_candidates"
+    _permit(db_session, actor, creds, scan, "read")
+    row = {"platformVideoId": f"TEST_post_{uuid4()}", "username": "TEST_account_4", "caption": publish["input"]["caption"], "createdAt": datetime.now(UTC).isoformat()}
+    response = _finish(db_session, actor, creds, scan, "candidates_observed", {"scanComplete": True, "rows": [row]})
+    assert response["batch"]["counts"]["publishedVerified"] == 1
+    assert _claim(db_session, actor, creds)["action"]["operation"] == "link_one"
+
+
+def test_stale_human_check_cannot_clear_new_incident_version(db_session):
+    actor, _, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    action = _claim(db_session, actor, creds)["action"]
+    event = S.append_events(db_session, actor, _params(creds, action, eventId=str(uuid4()), sequence=1, kind="captcha.detected", facts={"noInFlight": True}))
+    hold = event["incident"]
+    pending = S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": hold["incidentId"], "rowVersion": hold["rowVersion"], "controlReturned": True})
+    check = _claim(db_session, actor, creds)["action"]
+    _permit(db_session, actor, creds, check, "human_resolution")
+    stored = db_session.get(DailyHold, UUID(hold["incidentId"]))
+    stored.version += 1
+    db_session.flush()
+    with pytest.raises(DailyError, match="STALE_HUMAN_RESOLUTION"):
+        _finish(db_session, actor, creds, check, "human_verified", {"captchaAbsent": True, "noInFlight": True, "accountId": "TEST_account_4", "incidentVersion": pending["rowVersion"]})
+    assert stored.status != "resolved"
+
+
+def test_pause_does_not_change_frozen_plan_revision(db_session):
+    actor, batch, _ = _setup(db_session)
+    before = S.get_summary(db_session, actor, {"batchId": str(batch.id)})
+    after = S.pause_batch(db_session, "TEST_operator", {"batchId": str(batch.id), "requestId": str(uuid4()), "rowVersion": before["rowVersion"]})
+    assert after["planRevision"] == before["planRevision"]
+    assert after["rowVersion"] > before["rowVersion"]
+
+
+def _committed_race_fixture(engine):
+    suffix = uuid4().hex
+    actor = f"TEST_race_{suffix}"
+    serial = f"TEST_phone_{suffix}"
+    account = f"TEST_account_{suffix}"
+    manifest = _manifest(serial=serial)
+    store = manifest["storePlans"][0]
+    store["accountsSnapshot"][0].update(accountId=account, accountName=account)
+    store["videos"][0]["accountId"] = account
+    resources = [f"device:{serial}", f"account:{account}"]
+    with Session(engine, expire_on_commit=False) as db:
+        batch = S.create_batch(db, actor, manifest)
+        db.add(DailyExecutorGrant(actor=actor, resources=resources, operations=["precheck_device", "publish_one"], shop_pks=[4]))
+        db.flush()
+        owners = []
+        for _ in range(2):
+            token = uuid4().hex + uuid4().hex
+            registered = S.register_execution_session(db, actor, {"requestId": str(uuid4()), "sessionToken": token, "clientInstance": f"TEST_client_{uuid4()}", "resources": resources, "operations": ["precheck_device", "publish_one"], "shopPks": [4]})
+            owners.append({"executionSessionId": registered["executionSessionId"], "sessionToken": token})
+        db.commit()
+    return actor, UUID(batch["batchId"]), serial, resources, owners
+
+
+def _cleanup_race(engine, actor, batch_id, resources, manual_id=None):
+    with Session(engine) as db:
+        event_ids = select(DailyEvent.id).where(DailyEvent.batch_id == batch_id)
+        db.execute(delete(DailyNotification).where(DailyNotification.event_id.in_(event_ids)))
+        db.execute(delete(DailyEvent).where(DailyEvent.batch_id == batch_id))
+        db.execute(update(DailyHold).where(DailyHold.batch_id == batch_id).values(recheck_action_id=None))
+        db.execute(delete(DailyHold).where(DailyHold.batch_id == batch_id))
+        db.execute(delete(DailyResourceLease).where(DailyResourceLease.resource_key.in_(resources)))
+        db.execute(delete(DailyAction).where(DailyAction.batch_id == batch_id))
+        db.execute(delete(DailyRecoveryRound).where(DailyRecoveryRound.batch_id == batch_id))
+        db.execute(delete(DailyVideoTask).where(DailyVideoTask.batch_id == batch_id))
+        db.execute(delete(DailyStorePlan).where(DailyStorePlan.batch_id == batch_id))
+        db.execute(delete(DailyBatch).where(DailyBatch.id == batch_id))
+        db.execute(delete(DailyCommand).where(DailyCommand.actor == actor))
+        db.execute(delete(DailyExecutionSession).where(DailyExecutionSession.actor == actor))
+        db.execute(delete(DailyExecutorGrant).where(DailyExecutorGrant.actor == actor))
+        if manual_id:
+            db.execute(delete(VideoPublishTask).where(VideoPublishTask.public_id == manual_id))
+        db.commit()
+
+
+def test_two_real_postgres_sessions_race_for_one_device(db_engine):
+    actor, batch_id, _, resources, owners = _committed_race_fixture(db_engine)
+    barrier = Barrier(2)
+    def claim(owner):
+        with Session(db_engine) as db:
+            barrier.wait(timeout=10)
+            result = _claim(db, actor, owner)
+            db.commit()
+            return result["status"]
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(claim, owners))
+        assert sorted(results) == ["action", "wait"]
+    finally:
+        _cleanup_race(db_engine, actor, batch_id, resources)
+
+
+def test_manual_and_daily_claims_share_the_same_device_mutex(db_engine):
+    # This verifies the integration seam: the manual claim path must also check
+    # daily resources while holding publishing.repository._lock_device_slot.
+    from tts_erp_v2.publishing.repository import claim_one
+    actor, batch_id, serial, resources, owners = _committed_race_fixture(db_engine)
+    manual_id = uuid4()
+    with Session(db_engine) as db:
+        db.add(VideoPublishTask(public_id=manual_id, client_request_id=uuid4(), caption="TEST_manual_race", original_filename="TEST.mp4", content_type="video/mp4", size_bytes=1, object_bucket="TEST_bucket", object_key=f"TEST/{manual_id}", status="pending", stage="queued", queued_at=datetime.now(UTC), target_device_serial=serial, target_app_package="com.tiktok", cleanup_intent="none", device_cleanup_status="not_started", spool_cleanup_status="not_started", object_cleanup_status="not_started"))
+        db.commit()
+    barrier = Barrier(2)
+    def race(kind):
+        with Session(db_engine) as db:
+            barrier.wait(timeout=10)
+            if kind == "daily":
+                won = _claim(db, actor, owners[0])["status"] == "action"
+            else:
+                won = claim_one(db, "TEST_manual_worker", serial) is not None
+            db.commit()
+            return won
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(race, ["daily", "manual"]))
+        assert sum(results) == 1
+    finally:
+        _cleanup_race(db_engine, actor, batch_id, resources, manual_id)

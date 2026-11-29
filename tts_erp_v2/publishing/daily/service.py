@@ -21,7 +21,7 @@ from tts_erp_v2.db.models.publishing_daily import (
 )
 from tts_erp_v2.publishing.daily.domain import (
     ACTIVE_ACTIONS, LEASE_SECONDS, MAX_RECOVERY_ROUNDS, OPERATIONS, WRITE_STEPS,
-    DailyError, canonical_hash, identifier, iso, linked_evidence, published_evidence,
+    DailyError, canonical_hash, identifier, iso, linked_evidence, match_platform_candidates, published_evidence,
     require_evidence, require_identity, require_text, validate_step,
 )
 from tts_erp_v2.publishing.daily.planner import normalize_manifest
@@ -93,7 +93,7 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
         "batchId": str(batch.id), "workflowKey": batch.workflow_key,
         "businessDate": batch.business_date.isoformat(), "timezone": batch.timezone,
         "phase": batch.phase, "policyVersion": batch.policy_version,
-        "planRevision": batch.revision, "rowVersion": batch.revision,
+        "planRevision": batch.revision, "rowVersion": batch.row_version,
         "controlVersion": batch.control_version, "counts": counts,
         "holds": [_hold_wire(h) for h in relevant],
         "allowedActions": ["report", "reconcile"] + (["resume"] if any(h.kind == "user_pause" and h.batch_id == batch.id for h in relevant) else ["pause"]),
@@ -152,6 +152,7 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
                 session.flush()
                 _enqueue_video(session, batch, video, "publish_one", suffix="0")
             batch.revision += 1
+            batch.row_version += 1
         add_event(session, actor=actor, kind="batch.plan_frozen", batch_id=batch.id, payload={"manifestHash": manifest["manifestHash"], "planRevision": batch.revision})
         session.flush()
         return _summary(session, batch)
@@ -207,6 +208,8 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
         operations = params.get("operations", [])
         shops = params.get("shopPks", [])
         if not all(isinstance(v, list) for v in (resources, operations, shops)):
+            raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
+        if any(not isinstance(v, str) for v in resources + operations) or any(type(v) is not int for v in shops):
             raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
         if not set(resources).issubset(grant.resources) or not set(operations).issubset(grant.operations) or not set(shops).issubset(grant.shop_pks):
             raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
@@ -266,6 +269,7 @@ def _advance(session: Session, batch: DailyBatch) -> None:
                 video.recovery_round = round_no
                 video.publish_status = "planned"
                 _enqueue_video(session, batch, video, "publish_one", suffix=str(round_no))
+    _enqueue_candidate_scans(session, batch, videos, actions)
     if not videos or not all(v.publish_status == "published_verified" for v in videos):
         session.flush()
         return
@@ -274,7 +278,9 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     last_submission = max((v.submitted_at for v in videos if v.submitted_at), default=None)
     if last_submission is None or database_now(session) < last_submission + timedelta(seconds=batch.policy.get("linkWaitSeconds", 600)):
         return
-    batch.phase = "linking"
+    if batch.phase != "linking":
+        batch.phase = "linking"
+        batch.row_version += 1
     for video in videos:
         if video.link_status == "not_started":
             video.link_status = "pending"
@@ -295,7 +301,27 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     closeouts = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "closeout_device")))
     if closeouts and all(a.status == "settled" and a.result and a.result.get("outcome") == "closed_out" for a in closeouts):
         batch.phase = "complete"
+        batch.row_version += 1
     session.flush()
+
+
+def _enqueue_candidate_scans(session: Session, batch: DailyBatch, videos: list[DailyVideoTask], actions: list[DailyAction]) -> None:
+    if batch.phase not in {"planned", "publishing"}:
+        return
+    if any(a.operation == "publish_one" and a.status in {"queued", *ACTIVE_ACTIONS} for a in actions):
+        return
+    for shop in sorted({v.shop_pk for v in videos}):
+        missing = [v for v in videos if v.shop_pk == shop and v.submitted_at and not v.platform_video_id]
+        if not missing:
+            continue
+        latest = max(v.submitted_at for v in missing if v.submitted_at)
+        if database_now(session) < latest + timedelta(seconds=batch.policy.get("linkWaitSeconds", 600)):
+            continue
+        expected = [{**v.snapshot, "videoTaskId": str(v.id), "submittedAt": iso(v.submitted_at)} for v in missing]
+        key = canonical_hash([{ "id": str(v.id), "submitted": iso(v.submitted_at)} for v in missing])
+        enqueue(session, batch=batch, operation="scan_link_candidates", logical_key=f"scan:{batch.id}:{shop}:{key}", shop_pk=shop,
+            resources=[f"browser:shop:{shop}", "link:global"],
+            inputs={"shopPk": shop, "businessDate": batch.business_date.isoformat(), "expectedVideos": expected, "planRevision": batch.revision})
 
 
 def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
@@ -347,6 +373,13 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
                 action.control_version = batch.control_version
                 action.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
                 action.started_at = now
+                if action.operation == "verify_human_resolution":
+                    # The incident's prior executor released with positive
+                    # no-in-flight evidence (or an operator reconciled it), all
+                    # resource rows are idle, and manual work was checked above.
+                    # This permits observation only; it does not clear the hold.
+                    action.input = {**action.input, "noInFlight": True}
+                    action.input_hash = canonical_hash(action.input)
                 for resource in resources:
                     resource.state = "leased"
                     resource.action_id = action.id
@@ -356,6 +389,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
                 owner.last_seen_at = now
                 if batch.phase == "planned":
                     batch.phase = "publishing"
+                    batch.row_version += 1
                 add_event(session, actor=actor, kind="action.claimed", batch_id=batch.id, action_id=action.id, payload={"ownerGeneration": action.owner_generation})
                 session.flush()
                 return {"status": "action", "action": _action_wire(action, batch), **_time(session)}
@@ -379,9 +413,10 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
 
 
 def authorize_step(session: Session, actor: str, params: dict) -> dict:
-    action, batch, owner = own_action(session, actor, params)
+    execution_session(session, actor, params)
 
     def execute() -> dict:
+        action, batch, owner = own_action(session, actor, params)
         step = require_text(params, "stepId")
         validate_step(action.operation, step, params.get("inputHash", ""), action.input_hash)
         if params.get("controlVersion") != batch.control_version:
@@ -450,6 +485,7 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
     else:
         hold.last_seen_at = now
     batch.control_version += 1
+    batch.row_version += 1
     action.status = "blocked"
     # The executor must positively report returning to a non-running boundary.
     # A permit or absent report is never interpreted as proof of no submission.
@@ -575,22 +611,67 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                 raise DailyError("OUTCOME_NOT_ALLOWED")
             if video.submitted_at is None:
                 raise DailyError("SUBMISSION_INTENT_REQUIRED")
-            platform_id = published_evidence(facts, video.snapshot, params)
+            require_identity(facts, video.snapshot)
+            require_evidence(params)
+            if facts.get("verdict") != "published":
+                raise DailyError("PUBLICATION_NOT_VERIFIED")
+            # Phone UI can prove publication while exposing no item ID. Keep
+            # the identity unresolved until the strict marker scan supplies it.
+            platform_id = facts.get("platformVideoId") or video.platform_video_id
+            if platform_id is not None:
+                platform_id = published_evidence({**facts, "platformVideoId": platform_id}, video.snapshot, params)
             duplicate = session.scalar(select(DailyVideoTask.id).where(
                 DailyVideoTask.account_id == video.account_id,
                 DailyVideoTask.platform_video_id == platform_id,
                 DailyVideoTask.id != video.id,
-            ).limit(1))
+            ).limit(1)) if platform_id else None
             if duplicate:
                 raise DailyError("PLATFORM_VIDEO_ALREADY_ASSIGNED")
             video.platform_video_id = platform_id
-            video.publish_status = "published_verified"
+            video.publish_status = "published_verified" if platform_id else "submitted_unconfirmed"
             video.verified_at = now
             music = facts.get("musicStatus", "unknown")
             if music not in {"unknown", "passed", "original_retained", "failed"}:
                 raise DailyError("INVALID_MUSIC_STATUS", 422)
             video.music_status = music
             action.status = "settled"
+        elif outcome == "candidates_observed":
+            if action.operation != "scan_link_candidates" or facts.get("scanComplete") is not True or not isinstance(facts.get("rows"), list):
+                raise DailyError("CANDIDATE_SCAN_INCOMPLETE")
+            require_evidence(params)
+            expected = {identifier(v["videoTaskId"]) for v in action.input["expectedVideos"]}
+            matched = []
+            ambiguous = []
+            for candidate_video in _videos(session, batch):
+                if candidate_video.id not in expected or candidate_video.shop_pk != action.shop_pk or candidate_video.submitted_at is None:
+                    continue
+                candidates = match_platform_candidates(facts["rows"], candidate_video.snapshot, candidate_video.submitted_at, now)
+                available = []
+                for candidate in candidates:
+                    used = session.scalar(select(DailyVideoTask.id).where(DailyVideoTask.account_id == candidate_video.account_id, DailyVideoTask.platform_video_id == candidate["platformVideoId"], DailyVideoTask.id != candidate_video.id).limit(1))
+                    if used is None:
+                        available.append(candidate)
+                if len(available) != 1:
+                    ambiguous.append(str(candidate_video.id))
+                    continue
+                candidate_video.platform_video_id = available[0]["platformVideoId"]
+                candidate_video.publish_status = "published_verified"
+                candidate_video.verified_at = now
+                matched.append(str(candidate_video.id))
+                # A completed tool call plus platform receipt can close the
+                # upload uncertainty without assuming lease expiry stopped it.
+                # A still-running/missing executor remains quarantined.
+                for source in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "publish_one", DailyAction.status == "settled")):
+                    if source.result and source.result.get("facts", {}).get("executorStopped") is True:
+                        owned = list(session.scalars(select(DailyResourceLease).where(DailyResourceLease.action_id == source.id, DailyResourceLease.state == "quarantined")))
+                        if owned and not manual_device_busy(session, candidate_video.device_serial):
+                            _release(session, source)
+                            add_event(session, actor=actor, kind="resource.reconciled_from_platform", batch_id=batch.id, action_id=source.id, payload={"scanActionId": str(action.id), "platformVideoId": candidate_video.platform_video_id})
+                for observation in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "verify_submission", DailyAction.status == "queued")):
+                    observation.status = "cancelled"
+                    observation.result = {"outcome": "superseded_by_platform_evidence", "scanActionId": str(action.id)}
+            action.result = {**action.result, "matchedVideoTaskIds": matched, "unresolvedVideoTaskIds": ambiguous}
+            action.status = "settled" if not ambiguous else "blocked"
         elif outcome == "linked_verified":
             if action.operation not in {"link_one", "verify_link"} or video is None:
                 raise DailyError("OUTCOME_NOT_ALLOWED")
@@ -645,6 +726,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                 hold.version += 1
                 hold.recheck_action_id = None
         action.finished_at = now
+        batch.row_version += 1
         _release(session, action, quarantine=quarantine)
         add_event(session, actor=actor, kind="action.finished", batch_id=batch.id, action_id=action.id, payload={"outcome": outcome, "quarantined": quarantine})
         session.flush()
@@ -669,13 +751,13 @@ def get_action(session: Session, actor: str, params: dict) -> dict:
 def pause_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
-        _version(params, batch.revision)
+        _version(params, batch.row_version)
         hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved"))
         if hold is None:
             hold = DailyHold(batch_id=batch.id, kind="user_pause", scope_type="batch", scope_key=str(batch.id), created_by=actor, facts={"reason": str(params.get("reason", "USER_PAUSE"))[:500]})
             session.add(hold)
             batch.control_version += 1
-            batch.revision += 1
+            batch.row_version += 1
             session.flush()
             add_event(session, actor=actor, kind="batch.pause_requested", batch_id=batch.id, incident_id=hold.id, payload={"controlVersion": batch.control_version})
         return _summary(session, batch)
@@ -685,7 +767,7 @@ def pause_batch(session: Session, actor: str, params: dict) -> dict:
 def resume_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
-        _version(params, batch.revision)
+        _version(params, batch.row_version)
         holds = list(session.scalars(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved").with_for_update()))
         for hold in holds:
             hold.status = "resolved"
@@ -694,7 +776,7 @@ def resume_batch(session: Session, actor: str, params: dict) -> dict:
             hold.version += 1
         if holds:
             batch.control_version += 1
-            batch.revision += 1
+            batch.row_version += 1
             add_event(session, actor=actor, kind="batch.resumed", batch_id=batch.id, payload={"remainingHoldsArePreserved": True})
             for action in session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status == "blocked")):
                 if not action.write_intent and action.result and "user_pause" in action.result.get("blockedBy", []) and action.result.get("facts", {}).get("noInFlight") is True and not holds_for_action(session, action):
@@ -760,7 +842,7 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
         hold.status = "resolution_check_requested"
         hold.requested_by = actor
         hold.version += 1
-        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key, "accountId": hold.facts.get("accountId"), "accountIds": source.input.get("accountIds", []), "accountName": source.input.get("accountName")})
+        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key, "accountId": hold.facts.get("accountId"), "accountIds": source.input.get("accountIds", []), "accountName": source.input.get("accountName"), "accountsSnapshot": source.input.get("accountsSnapshot", [])})
         hold.recheck_action_id = action.id
         add_event(session, actor=actor, kind="human.recheck_requested", batch_id=batch.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "actionId": str(action.id), "rowVersion": hold.version})
         return {**_hold_wire(hold), **_time(session)}
@@ -768,6 +850,7 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
 
 
 def read_events(session: Session, actor: str, params: dict) -> dict:
+    advisory_lock(session, "event-stream")
     query = select(DailyEvent).order_by(DailyEvent.id)
     try:
         cursor = int(params.get("cursor", 0))
@@ -784,7 +867,7 @@ def read_events(session: Session, actor: str, params: dict) -> dict:
 def retry_eligible(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
-        _version(params, batch.revision)
+        _version(params, batch.row_version)
         _advance(session, batch)
         return _summary(session, batch)
     return idempotent(session, actor, "retry_eligible", params, execute)

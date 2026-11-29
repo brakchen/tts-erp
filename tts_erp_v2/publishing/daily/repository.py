@@ -1,7 +1,9 @@
 """Short PostgreSQL transactions and resource fencing for daily work.
 
-The caller commits. Lock order is command advisory -> batch -> action -> sorted
-resource advisory/rows. Never hold a database transaction during phone I/O.
+The caller commits. Lock order is event-stream -> command -> batch -> action ->
+sorted resources. The short event-stream lock makes sequence cursors commit-
+ordered; database sequences alone cannot provide that guarantee. Never hold a
+database transaction during phone I/O.
 """
 
 from __future__ import annotations
@@ -38,9 +40,15 @@ def advisory_lock(session: Session, key: str) -> None:
     session.execute(select(func.pg_advisory_xact_lock(number)))
 
 
+def lock_event_stream(session: Session) -> None:
+    """Acquire before any other daily write locks; held until caller commits."""
+    advisory_lock(session, "event-stream")
+
+
 def idempotent(session: Session, actor: str, operation: str, params: dict, execute: Callable[[], dict]) -> dict:
     request_id = require_text(params, "requestId", max_length=200)
     digest = canonical_hash(params)
+    lock_event_stream(session)
     advisory_lock(session, f"command:{actor}:{operation}:{request_id}")
     prior = session.scalar(select(DailyCommand).where(
         DailyCommand.actor == actor, DailyCommand.operation == operation, DailyCommand.request_id == request_id,
@@ -151,6 +159,7 @@ def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool 
 
 
 def add_event(session: Session, *, actor: str, kind: str, payload: dict, batch_id: UUID | None = None, action_id: UUID | None = None, incident_id: UUID | None = None, event_key: str | None = None, sequence: int | None = None, notify: bool = False) -> DailyEvent:
+    lock_event_stream(session)
     row = DailyEvent(
         event_key=event_key or str(uuid4()), actor=actor, kind=kind, payload=payload,
         batch_id=batch_id, action_id=action_id, incident_id=incident_id, sequence=sequence,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from pathlib import PurePosixPath, PureWindowsPath
+from uuid import UUID
 
 from tts_erp_v2.publishing.daily.domain import DailyError, canonical_hash, require_text
 
@@ -40,6 +41,8 @@ def normalize_manifest(params: dict) -> dict:
             if aid in by_account:
                 raise DailyError("DUPLICATE_ACCOUNT_IDENTITY", 422)
             by_account[aid] = {"accountId": aid, "deviceSerial": serial, "accountName": account.get("accountName", aid)}
+            if account.get("platformAccountId"):
+                by_account[aid]["platformAccountId"] = require_text(account, "platformAccountId")
         raw_videos = raw.get("videos")
         if not isinstance(raw_videos, list) or not raw_videos or len(raw_videos) > 10000:
             raise DailyError("VIDEOS_REQUIRED_NOT_UNKNOWN_ZERO", 422)
@@ -77,6 +80,20 @@ def normalize_manifest(params: dict) -> dict:
             if prior != out["accountId"]:
                 raise DailyError("PRODUCT_SPLIT_ACROSS_ACCOUNTS", 422)
             out.update(relativePath=path, sha256=out["sha256"].lower(), sizeBytes=size, videoIndex=index, accountName=account["accountName"])
+            try:
+                marker = "#tkd" + UUID(out["publicationKey"]).hex
+            except ValueError as exc:
+                raise DailyError("PUBLICATION_KEY_UUID_REQUIRED", 422) from exc
+            if video.get("publicationMarker") not in {None, marker}:
+                raise DailyError("PUBLICATION_MARKER_MISMATCH", 422)
+            if marker not in out["caption"].split():
+                out["caption"] = out["caption"].rstrip() + " " + marker
+            if out["caption"].split().count(marker) != 1:
+                raise DailyError("DUPLICATE_PUBLICATION_MARKER", 422)
+            out["publicationMarker"] = marker
+            out["sourceCaption"] = video.get("sourceCaption", out["caption"].replace(marker, "").strip())
+            if account.get("platformAccountId"):
+                out["platformAccountId"] = account["platformAccountId"]
             source_key = (out["sourceId"], path)
             media_key = (out["accountId"], out["sha256"], out["productId"], index)
             if source_key in sources or media_key in media:

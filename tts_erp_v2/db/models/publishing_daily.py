@@ -36,6 +36,7 @@ class DailyBatch(Base):
     policy: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     phase: Mapped[str] = mapped_column(Text, nullable=False, default="planned")
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     control_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

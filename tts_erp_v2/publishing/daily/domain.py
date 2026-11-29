@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -96,3 +97,43 @@ def validate_step(operation: str, step_id: str, input_hash: str, expected_hash: 
         raise DailyError("STEP_NOT_ALLOWED")
     if input_hash != expected_hash:
         raise DailyError("INPUT_SNAPSHOT_MISMATCH")
+
+
+def match_platform_candidates(rows: list[dict], snapshot: dict, submitted_at: datetime, now: datetime) -> list[dict]:
+    """Match a new-plan marker, frozen account mapping and bounded time window.
+
+    Advertising identity_info is deliberately not used as a source-video ID.
+    Legacy captions without a publication marker cannot be auto-associated.
+    """
+    marker = snapshot.get("publicationMarker")
+    if not isinstance(marker, str) or not re.fullmatch(r"#tkd[0-9a-f]{32}", marker):
+        return []
+    matcher = re.compile(r"(?<![\w#])" + re.escape(marker) + r"(?![\w])")
+    expected_username = str(snapshot.get("accountName", "")).removeprefix("@").casefold()
+    if not expected_username:
+        return []
+    candidates: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not matcher.search(str(row.get("caption", ""))):
+            continue
+        if str(row.get("username", "")).removeprefix("@").casefold() != expected_username:
+            continue
+        if snapshot.get("platformAccountId") and str(row.get("platformAccountId")) != snapshot["platformAccountId"]:
+            continue
+        raw = row.get("createdAt")
+        try:
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) or isinstance(raw, str) and raw.isdigit():
+                stamp = float(raw)
+                created = datetime.fromtimestamp(stamp / 1000 if stamp > 10**12 else stamp, UTC)
+            else:
+                created = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                continue
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
+        if not submitted_at - timedelta(minutes=2) <= created <= min(now + timedelta(minutes=2), submitted_at + timedelta(hours=2)):
+            continue
+        platform_id = row.get("platformVideoId")
+        if isinstance(platform_id, str) and platform_id:
+            candidates[platform_id] = row
+    return list(candidates.values())
