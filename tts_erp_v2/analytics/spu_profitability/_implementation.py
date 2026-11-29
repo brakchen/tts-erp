@@ -67,6 +67,7 @@ from tts_erp_v2.db.constants import (
     SHOP_FEE_RATE_CALCULATION_VERSION,
 )
 from tts_erp_v2.fx.rates import load_rate_map
+from tts_erp_v2.plugin.ads.campaign_status import campaign_status_view
 from tts_erp_v2.reporting.purchase_cost import load_effective_purchase_prices
 
 log = logging.getLogger(__name__)
@@ -1257,30 +1258,34 @@ _SQL_DETAIL_CASES = text(
     """
 )
 
-# /ads — campaign × SPU（v8：随日期切片 + 单源 ad_today）
+# /ads — scoped campaign × SPU; costs remain daily facts, state is current.
 # 主表 _SQL_ROI_AD 同语义；每日事实按本地日期边界裁剪。
 _SQL_DETAIL_ADS = text(
     """
-    SELECT campaign_id,
-           sum(mixed_real_cost)        AS spend,
-           sum(onsite_roi2_shopping_sku)::bigint AS ad_orders,
-           min(day)                     AS first_day,
-           max(day)                     AS last_day
-    FROM (
-        SELECT campaign_id, product_id, day,
-               mixed_real_cost, onsite_roi2_shopping_sku
-        FROM plugin.ad_daily
-        WHERE endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+    WITH costs AS (
+        SELECT d.seller_id, d.advertiser_id, d.campaign_id,
+               sum(d.mixed_real_cost) AS spend,
+               sum(d.onsite_roi2_shopping_sku)::bigint AS ad_orders,
+               min(d.day) AS first_day,
+               max(d.day) AS last_day
+        FROM plugin.ad_daily d
+        JOIN commerce.shops s ON s.platform = 'tiktok' AND s.shop_id = d.seller_id
+        JOIN commerce.products_spu cp ON cp.shop_pk = s.id AND cp.spu_id = d.product_id
+        WHERE cp.id = :spu_pk
+          AND d.endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
           AND (CAST(:ad_start AS date) IS NULL
-               OR day >= CAST(:ad_start AS date))
+               OR d.day >= CAST(:ad_start AS date))
           AND (CAST(:ad_end AS date) IS NULL
-               OR day < CAST(:ad_end AS date))
-    ) combined
-    WHERE product_id IN (
-        SELECT cp.spu_id FROM commerce.products_spu cp WHERE cp.id = :spu_pk
+               OR d.day < CAST(:ad_end AS date))
+        GROUP BY d.seller_id, d.advertiser_id, d.campaign_id
     )
-    GROUP BY campaign_id
-    ORDER BY max(day) DESC NULLS LAST, campaign_id
+    SELECT costs.*, to_jsonb(campaign) AS campaign_snapshot
+    FROM costs
+    LEFT JOIN plugin.ad_campaigns campaign
+      ON campaign.seller_id = costs.seller_id
+      AND campaign.advertiser_id = costs.advertiser_id
+      AND campaign.campaign_id = costs.campaign_id
+    ORDER BY costs.last_day DESC NULLS LAST, costs.campaign_id, costs.advertiser_id
     """
 )
 
@@ -3308,6 +3313,9 @@ def _detail_ads(
         ads.append(
             {
                 "campaign_id": r["campaign_id"],
+                "seller_id": r["seller_id"],
+                "advertiser_id": r["advertiser_id"],
+                "campaignStatus": campaign_status_view(r["campaign_snapshot"]),
                 "spend": Decimal(r["spend"]) * fx_usd_cny,
                 "orders": _row_int(r["ad_orders"]),
                 "first_day": r["first_day"],

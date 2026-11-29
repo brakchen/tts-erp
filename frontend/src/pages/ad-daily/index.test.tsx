@@ -29,6 +29,20 @@ it('renders the provider-verified summary contract', async () => {
   expect(summary).toHaveTextContent(summaryContract.attributed_gmv);
   expect(summary).toHaveTextContent(summaryContract.weighted_roi + '×');
 });
+it('shows campaign status and observation time independently of the selected historical date', async () => {
+  api({ ...payload, items: [{ ...row, campaignStatus: {
+    code: 'paused', label: '已暂停', detail: null, isStale: false,
+    observedAt: '2026-11-29T06:10:00Z', receivedAt: '2026-11-29T06:11:00Z',
+    rawPrimaryStatus: 'disable', rawStatus: 'campaign_disable', rawOptStatus: '1',
+  } }] });
+  await mount();
+  expect(await screen.findByText('已暂停')).toBeVisible();
+  const table = screen.getByRole('grid', { name: '广告日明细' });
+  expect(within(table).getByText(row.day)).toBeVisible();
+  expect(table.querySelector('time')).toHaveAttribute('datetime', '2026-11-29T06:10:00Z');
+  expect(within(table).getByRole('columnheader', { name: '状态最后同步' })).toBeVisible();
+  expect(screen.getByText(/与所选消耗日期无关/)).toBeVisible();
+});
 it('preserves every source decimal digit in React spend and server full-filter summary', async () => {
   api({ ...payload, summary: { ...payload.summary, row_count: 999, weighted_roi: '7.1234' } }); await mount();
   expect(await screen.findAllByText('9,999,999,999,999,999.9999')).toHaveLength(2);

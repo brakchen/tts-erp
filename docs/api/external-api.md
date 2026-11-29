@@ -794,91 +794,49 @@ Query parameters:
 
 #### `POST /v2/analytics/sync/dumps`
 
-单 dump 写入（dump architecture，2026-09-02 起；旧 `/batches` 批量协议
-已下线 404）。一次请求 = 一次完整 HTTP 交换的原始落库
-（`plugin.ad_raw_log`，原始请求日志）。plugin **严禁批量**：一页一
-dump、一页一发，永不把 N 页 buffer 成一批（见
-`analytics/dump-architecture.md` D2）。
+当前只支持 `protocolVersion: 4`，一次请求上传一页原始 HTTP 交换（总 body ≤ 2 MB）。
+身份沿用 `readwrite + seller/advertiser scope`，2xx 代表约定的处理与持久化已完成。
 
-Body（≤ 2 MB）：
-
-```json
-{
-  "protocolVersion": 3,
-  "requestId": "req-…",
-  "scope": {"sellerId": "seller-1", "advertiserId": "adv-1"},
-  "dump": {
-    "endpoint": "/oec_ads/shopping/v1/oec/stat/post_product_list",
-    "method": "POST",
-    "kind": "history",
-    "dayStart": "2026-07-01",
-    "dayEnd": "2026-09-05",
-    "campaignId": "campaign-1",
-    "request": {"url": "…", "headers": {}, "body": {}},
-    "response": {"status": 200, "headers": {}, "body": {"data": []}},
-    "capturedAt": "2026-09-05T12:00:00.000Z"
-  }
-}
-```
-
-- v3（`protocolVersion: 3`）：`kind` ∈ `history`/`today`，`dayStart`/`dayEnd`
-  必带；`day` 保留为兼容冗余（必须 == `dayEnd`）。每 `(scope, endpoint,
-  campaign, kind)` 至多一行 live（Design A 快照）。
-- v2（`protocolVersion: 2`，无 `kind`/区间）：legacy daily 单日写入兼容
-  （`day_start=day_end=day`），首个覆盖它们的 v3 history 写入时被同事务折叠。
-- `request` / `response` = plugin 抓的完整 HTTP 交换（JSONB 原样落 `ad_raw_log`）。
-- `capturedAt` 必须带时区（`Z` 或 `+00:00`）。
-- 不带 `page`（隐式 = 1）/ `expectedPageCount` / `storageKey` /
-  `sourceRecordId` —— 这些概念在 dump architecture 已删除；`storageKey`
-  由 server 从 `endpoint` 推导。
-
-幂等（server 自算 canonical key）：
-
-- v3：6 字段 SHA-256 `(sellerId, advertiserId, storageKey, campaignId, kind,
-  dayStart, dayEnd)` + capturedAt 单调守卫 —— 同一 live 行重放 → `updated`；
-  更旧 capturedAt 的迟到重试 → `stale_ignored`（视为成功，不覆盖新快照）。
-- v2：6 字段 SHA-256（含 day + page=1），daily 行重放 → `duplicate`。
-
-Success response (`code: 0`):
-
-```json
-{
-  "code": 0,
-  "requestId": "req-…",
-  "data": {
-    "idempotencyKey": "<64-char lowercase hex>",
-    "status": "inserted"
-  }
-}
-```
-
-`status ∈ {"inserted", "updated", "duplicate", "stale_ignored"}` — 全部视为成功。
-> **2026-09-11 变更**：原 `api_managed` 状态已移除。当时该状态会把已 OAuth 授权店铺的广告 dump
-> **全域静默忽略**，但广告数据没有 server-side 同步路径（JOBS 里无 ad job），等于把唯一数据来源
-> 挡掉。现插件数据统一落 `plugin.*` schema，与 API 同步数据（`commerce.*` 等）按 schema 物理隔离，
-> 不再需要「来源判定」来决定是否拦截。
-
-~~内容被取代事件（history 替换/推进/重建、daily 折叠、today 跨天 reset）写
-`analytics.ad_sync_audit` 一行元数据审计（与主写同事务；30s today 常规刷新不写）。~~
-**（2026-09-11 起失效：v3 遗留对象已由 migration 0020 删除）**：v4 逐日协议不做取代审计 ——
-`ad_daily` 每日一行按自然键 upsert，允许 TikTok 延迟归因后的指标校准；
-`ad_today` 用 `ON CONFLICT DO UPDATE` 原地刷新；2026-09-19 起跨天固化
-job (`plugin.ad_merge_today2daily`) 已停用——ad_today 当前无清理路径，作为未来
-merge job 重新启用后的回填目标保留（v8.1 起 ROI 看板只读 `ad_daily`）。
-
-Errors:
-
-| code | meaning | retry? |
+| `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
-| 400 `MALFORMED_JSON` / `SCHEMA_INVALID` / `UNSUPPORTED_PROTOCOL_VERSION` | body 解析 / 校验 / 协议版本 | no |
-| 400 `RESPONSE_TOO_LARGE` | 单 dump `response` > 256 KB | no (split) |
-| 401 | missing or invalid Bearer token | no |
-| 403 `SCOPE_DENIED` | scope mismatch | no |
-| 413 `PAYLOAD_TOO_LARGE` | body > 2 MB | no (split) |
-| 429 | rate limited | yes (after `Retry-After`) |
+| `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
+| `today` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_today`，同事务归档原始响应 |
+| `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
-`SCHEMA_INVALID` 响应带结构化 `errors[]`（`loc`/`msg`/`type` 安全三元组，
-无 input/ctx）；其余错误码不带 `errors` 字段。
+所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
+顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。旧 `capturedAt` 只作
+兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
+现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
+延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
+
+`campaignSnapshot` 是 v4 的新增兼容分支，完整请求、校验、状态映射和发布顺序见
+[广告计划状态契约](dumps-data-contract.md#广告计划当前状态快照protocol-v4-扩展2026-11-29)。
+源计划列表 `post_campaign_list` / `_v2` 每 10 分钟刷新；不因零消耗、停投或
+历史费用已覆盖而跳过。不存在按缺失计划推断结束/删除的逻辑。
+
+计划快照成功响应：
+
+```json
+{"code":0,"requestId":"req-…","data":{"kind":"campaignSnapshot"}}
+```
+
+无状态观察时，广告日明细和 SPU 广告明细的 `campaignStatus=null`；否则返回
+`code,label,detail,observedAt,receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。
+状态始终表示当前观察，不表示费用日期的历史状态；超过 20 分钟标记过期。
+旧广告金额、指标和时间筛选保持原语义。SPU 广告明细新增 `seller_id/advertiser_id`
+标明完整计划归属，避免不同店铺或广告账户的同号计划混合。
+
+| HTTP / code | 含义 | 重试 |
+| --- | --- | --- |
+| 400 `MALFORMED_JSON` / `SCHEMA_INVALID` / `UNSUPPORTED_PROTOCOL_VERSION` | JSON、结构或版本不合法 | 否 |
+| 401 / 403 `SCOPE_DENIED` | 无凭证、角色或 scope 不匹配 | 修复授权后 |
+| 413 `PAYLOAD_TOO_LARGE` | 整页 body 超过 2 MB | 减小源分页后 |
+| 422 `INVALID_CAMPAIGN_SNAPSHOT` | 源响应失败、结构缺失、分页/状态行/采集时间不合法 | 修复采集后 |
+| 429 | 限流 | 按 `Retry-After` |
+| 500 `INTERNAL_ERROR` | 持久化失败，整页回滚 | 是，保留原 `createdAt` |
+
+生产上线先由人工执行 `0078_ad_campaign_status` 迁移及 API 发布，再发布插件。
+旧插件 `daily/today` 无需同步升级；新插件遇旧服务端拒绝须保留失败，不得记录成功。
 
 ### Order Sync (`/v2/order-sync/*`)
 

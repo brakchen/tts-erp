@@ -1,8 +1,11 @@
+import { decodeCampaignStatus, type CampaignStatus } from '../../shared/campaign-status';
+
 export interface AdRow {
   id: number | string; seller_id: string; shop_pk: number | string | null; shop_name: string | null; advertiser_id: string; campaign_id: string; product_id: string;
   product_title: string | null; endpoint: string; day: string | null; mixed_real_cost: string | null; onsite_roi2_shopping_sku: number | null;
   onsite_roi2_shopping_value: string | null; onsite_mixed_real_roi2_shopping: string | null;
   metrics_extra: Record<string, unknown>; created_at: string | null; updated_at: string | null;
+  campaignStatus: CampaignStatus | null;
 }
 export interface AdList {
   items: AdRow[]; total: number; limit: number; offset: number;
@@ -35,6 +38,7 @@ function decodeRow(value: unknown): AdRow {
     endpoint: string(r.endpoint), day: nullableString(r.day), mixed_real_cost: decimal(r.mixed_real_cost), onsite_roi2_shopping_sku: r.onsite_roi2_shopping_sku === null ? null : signedInteger(r.onsite_roi2_shopping_sku),
     onsite_roi2_shopping_value: decimal(r.onsite_roi2_shopping_value), onsite_mixed_real_roi2_shopping: decimal(r.onsite_mixed_real_roi2_shopping),
     metrics_extra: object(r.metrics_extra), created_at: nullableString(r.created_at), updated_at: nullableString(r.updated_at),
+    campaignStatus: decodeCampaignStatus(r.campaignStatus),
   };
 }
 export function decodeList(value: unknown): AdList {
