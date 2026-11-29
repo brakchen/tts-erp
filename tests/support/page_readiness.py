@@ -77,6 +77,11 @@ def _css(selector: str) -> Anchor:
 #: Slug → the anchors that prove the page really rendered.
 CONTRACTS: dict[str, tuple[Anchor, ...]] = {
     "ad-daily": (_role("grid", "广告日明细"),),
+    "daily-video": (
+        _role("grid", "每日视频批次"),
+        _role("region", "需要人工处理"),
+        _role("region", "设备状态"),
+    ),
     "dashboard": (
         _role("region", "SPU 总数"),
         _text("1234", within=("region", "SPU 总数")),
@@ -96,7 +101,7 @@ CONTRACTS: dict[str, tuple[Anchor, ...]] = {
         _role("grid", "每日请求（UTC）"),
         _css(".uplot canvas"),
     ),
-    "manual-costs": (_role("grid", "SPU 成本工作台"),),
+    "manual-costs": (_role("grid", "SPU 采购价工作台"),),
     "media-assets": (_text("资产库还没有素材包。"),),
     "runtime-configs": (
         _role("grid", "运行配置"),
@@ -125,6 +130,7 @@ CONTRACTS: dict[str, tuple[Anchor, ...]] = {
 SUPPORTED_SLUGS: frozenset[str] = frozenset(
     {
         "ad-daily",
+        "daily-video",
         "dashboard",
         "digital-humans",
         "enum-map",
