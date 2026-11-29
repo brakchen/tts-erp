@@ -47,6 +47,7 @@
   | `plugins/miaoshou-order-capture` | `git@github.com:brakchen/miaoshou-order-capture.git` |
   | `plugins/monitor` | `git@github.com:brakchen/ads-monitor.git` |
   | `plugins/tts-request-intercept` | `git@github.com:brakchen/tts-request-intercept.git` |
+  | `plugins/supplier_tag` | `git@github.com:brakchen/supplier_tag.git` (private) |
 
   They are submodules of this repo directly — not of a `chrome-plugins` superproject.
 - `tts-request-intercept` was extracted from `chrome-plugins` (2026-10-10) with `git subtree split`, so its 13 prior commits are preserved as real history rather than one squashed initial commit. It is the only plugin that talks to `/v2/intercept`.
