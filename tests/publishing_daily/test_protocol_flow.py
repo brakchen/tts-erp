@@ -84,8 +84,12 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path, first_r
                 DailyAction.batch_id == UUID(batch_id), DailyAction.status == "queued",
                 DailyAction.operation.in_(["verify_submission", "scan_link_candidates"]))))
             assert {read.operation for read in reads} == {"verify_submission", "scan_link_candidates"}
+            # Later actions also use this transaction's PostgreSQL now(). A
+            # wall-clock offset can put these reads after link/audit/closeout
+            # when setup is slow, so order against their original DB epoch.
+            read_epoch = min(read.created_at for read in reads)
             for read in reads:
-                read.created_at = datetime.now(UTC) - timedelta(seconds=2 if read.operation == first_read else 1)
+                read.created_at = read_epoch - timedelta(seconds=2 if read.operation == first_read else 1)
             db_session.commit()
         elif operation == "verify_submission":
             facts.update(verdict="published", platformVideoId="TEST_protocol_post", musicStatus="original_retained")

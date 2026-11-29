@@ -27,7 +27,7 @@ PowerShell 可加 `-PrivateDataDirectory '<private-node>/private'`。Apply 仅�
 
 `nodeExecutable` 配完整 Node 路径。Windows `ziniaoExecutable` 应是原生 `.exe`，npm `.cmd/.ps1` 不适用。也可配置 `ziniaoNodeScript` 为管理员审核的绝对 `.js/.cjs/.mjs` 路径，让固定 Node 执行；二者选一。商家 `storeId/expectedName` 仍需与当前紫鸟店铺实际身份一致。
 
-原生进程树验收使用 ERP checkout 的 `scripts/probe_daily_video_process_tree.py`：按该工具 `--help` 运行 dummy 子孙进程测试，确认 Windows Job 关闭可终止整棵树。它不操作设备或平台，必须与本机依赖检查分开记录。真实动作另走受控验收。
+原生进程树验收运行 `& $python '<repo>/scripts/probe_daily_video_process_tree.py'`，通过 dummy 子孙进程确认 Windows Job 关闭可终止整棵树。它不操作设备或平台，必须与本机依赖检查分开记录。真实动作另走受控验收。
 
 安装 skill 到宿主明确指定的新目录：
 
