@@ -32,7 +32,7 @@ MinIO 和 Fernet。生产 API 与 Sync Worker 由系统级 systemd 单元运行�
 
 ## 3. 测试 DB 隔离
 
-测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) §2，本节不再重复。
+测试统一经 `bash scripts/test_isolated.sh` 入口。测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) §2，本节不再重复。
 
 ## 4. 数据库维护待办
 

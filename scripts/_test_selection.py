@@ -324,10 +324,13 @@ def _classify(selection: Selection, path: str) -> str:
     if path.startswith("tests/") and path.endswith(".py") and path != "tests/conftest.py":
         if path.startswith("tests/e2e/"):
             return "explicit smoke change; validate affected smoke separately in its approved environment"
-        if path.startswith("tests/support/") or path.endswith("/conftest.py"):
+        name = Path(path).name
+        if path.startswith("tests/support/") or not (name.startswith("test_") or name.endswith("_test.py")):
+            # Package markers and helpers can change imports across domains,
+            # but are not pytest modules and cannot be required collected IDs.
             selection.backend_all = True
             _frontend_all(selection)
-            return "shared test or explicit smoke surface"
+            return "shared test support; validate its consumers"
         selection.backend.append(path)
         return "changed backend test file"
     if path.startswith("scripts/test") or path in {"scripts/_test_selection.py", "scripts/_test_frontend.py", "AGENTS.md"}:

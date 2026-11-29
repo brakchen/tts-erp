@@ -45,6 +45,9 @@ dev = [
 include = ["tts_erp_v2*", "miaoshou*"]
 exclude = ["logs*", "setup*", "alembic*", "handoff*", "tests*"]
 
+[tool.setuptools.package-data]
+"tts_erp_v2.publishing.daily" = ["adapters/*.mjs"]
+
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

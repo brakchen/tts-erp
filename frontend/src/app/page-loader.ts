@@ -17,6 +17,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'spu-profit-deterioration': () => import('../pages/spu-profit-deterioration'),
   'manual-costs': () => import('../pages/manual-costs'),
   'video-publish': () => import('../pages/video-publish'),
+  'daily-video': () => import('../pages/daily-video'),
   'media-assets': () => import('../pages/media-assets'),
   'digital-humans': () => import('../pages/digital-humans'),
   runninghub: () => import('../pages/runninghub'),

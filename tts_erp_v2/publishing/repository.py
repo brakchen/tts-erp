@@ -916,6 +916,10 @@ def claim_cleanup_work(
             # running index is the arbiter, the advisory lock keeps the
             # "no running task on this device" check from racing a claim.
             _lock_device_slot(session, request.device_serial)
+            from tts_erp_v2.publishing.daily.resources import device_blocked
+            if device_blocked(session, request.device_serial):
+                session.rollback()
+                return None
             running_task = session.scalar(
                 select(VideoPublishTask.id)
                 .where(
@@ -1243,13 +1247,21 @@ def get_task(
 
 
 def _lease_task(
-    session: Session, instance_id: str, lease_seconds: int
+    session: Session, instance_id: str, lease_seconds: int, device_serial: str | None = None
 ) -> VideoPublishTask | None:
     now = _db_now(session)
+    if device_serial is not None and not device_serial.strip():
+        return None
+    if device_serial:
+        _lock_device_slot(session, device_serial)
+        from tts_erp_v2.publishing.daily.resources import device_blocked
+        if device_blocked(session, device_serial):
+            return None
     task = session.scalars(
         select(VideoPublishTask)
         .where(
             VideoPublishTask.status == TaskStatus.RUNNING.value,
+            *([VideoPublishTask.target_device_serial == device_serial] if device_serial else []),
             (VideoPublishTask.lease_owner == instance_id)
             | (VideoPublishTask.lease_expires_at.is_(None))
             | (VideoPublishTask.lease_expires_at < now),
@@ -1336,6 +1348,10 @@ def claim_one(
     only execution slot per device, so different devices publish in parallel.
     """
     now = _db_now(session)
+    _lock_device_slot(session, device_serial)
+    from tts_erp_v2.publishing.daily.resources import device_blocked
+    if device_blocked(session, device_serial):
+        return None
     if has_pending_device_cleanup(session, device_serial):
         return None
     query = (
@@ -1520,6 +1536,9 @@ def request_verification(session: Session, task_id: UUID) -> VideoPublishTask:
     if device_serial is None:
         raise LookupError("TASK_NOT_FOUND")
     _lock_device_slot(session, device_serial)
+    from tts_erp_v2.publishing.daily.resources import device_blocked
+    if device_blocked(session, device_serial):
+        raise ValueError("DEVICE_BUSY")
     task = get_task(session, task_id, lock=True)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")

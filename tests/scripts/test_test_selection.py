@@ -249,6 +249,24 @@ def test_changed_backend_test_is_narrow_but_deleted_and_shared_tests_stay_broad(
     assert select(["tts_erp_v2/db/session.py"]).backend_all
 
 
+@pytest.mark.parametrize("path", [
+    "tests/publishing_daily/__init__.py", "tests/__init__.py",
+    "tests/publishing_daily/helpers.py", "tests/api/conftest.py",
+    "tests/support/test_helpers.py",
+])
+def test_test_support_selects_consumers_without_requiring_collection_of_the_helper(path: str):
+    plan = select([path])
+    assert plan.backend_all and plan.frontend
+    assert not (plan.backend or plan.checks)
+
+
+@pytest.mark.parametrize("path", ["tests/api/test_example.py", "tests/api/example_test.py"])
+def test_collectable_backend_test_names_remain_exact_targets(path: str):
+    plan = select([path])
+    assert plan.backend == [path]
+    assert not (plan.backend_all or plan.frontend)
+
+
 def test_spu_deterioration_page_keeps_components_and_explicit_smoke_boundary():
     plan = select(["frontend/src/pages/spu-profit-deterioration/index.tsx"])
     assert plan.vitest == ["src/pages/spu-profit-deterioration/"]

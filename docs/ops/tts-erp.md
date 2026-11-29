@@ -107,6 +107,14 @@ Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上�
 转发 `Host: 127.0.0.1:9000`。生产机的 `MINIO_PRESIGN_ENDPOINT=127.0.0.1:9000`
 用于匹配该请求头。改动后在资产管理中核对上传、播放和拖动进度。
 
+## 每日视频控制系统的独立交付
+
+每日控制的生产迁移、API/UI 发布、Windows 执行端接入、独立通知服务及旧 cron 切换，
+按[专用切换手册](../video-publish/daily/rollout.md)串行执行。现有 API 发布脚本不会安装或启用
+`tts-erp-daily-notifications.service`，也不会替换 Windows skill 或创建 harness 定时任务。
+通知服务由人工安装及启用，运行版本需与共享 schema 兼容；检查其健康文件和只读队列指标，
+不能用 API `/healthz` 代替通知服务检查。
+
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
