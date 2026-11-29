@@ -72,3 +72,47 @@
 交互测试覆盖：独立统计维度、分页游标、服务端允许动作/只读访问、接手与交还控制权、通知与人工状态分离、请求超时后只查询、重复点击、错误脱敏以及只读通知链接。验证只通过仓库[隔离测试入口](../../guides/agent-testing.md)，不能直接执行底层测试框架。
 
 联调/浏览器验收还需确认：390/768/1440px无整页横向溢出，表格可独立滚动；真实长店名/文件名可读；键盘可进入/关闭弹窗且焦点返回；页面隐藏停止轮询；验证码待办在刷新和跨会话后仍保留；全部完成和部分完成由真实服务端投影驱动。前端源码、测试通过、部署完成与真实设备流程验证是不同交付阶段。
+
+## 只读健康检查与预检
+
+在已有 ERP 服务环境使用 `python -m tts_erp_v2.publishing.daily.operations`。它复用 `TTS_ERP_DB_URL` 和现有 Session 工厂，以 PostgreSQL 只读事务查询；不连接手机、紫鸟或 webhook，不推进批次，不解 hold，不回收租约、不重置通知预算。
+
+下面的秒数仅为调用格式示例，部署者应按实际 harness 周期、单动作耗时和通知目标延迟选择并记录。阈值不从业务日期、memory 或历史日志自动推断。
+
+```text
+python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 --live-action-age-seconds 900 --queued-action-age-seconds 300 --executor-activity-age-seconds 180 --expected-head 0079_daily_ads_merge --require-notifications
+```
+
+首次规划应完成的时间之后，增加 `--workflow-key daily-video --business-date YYYY-MM-DD`，检查这个明确业务日的根批次。两个选项必须同时给；不提供时检查全部台账但不猜今天是否应该建批。通知和资源始终是全局观察，JSON 的 check.scope 明确标识。`--query-timeout-seconds` 默认 10，只限制每条数据库语句，数据库故障不回退到假“空结果”。
+
+| 退出码 | 含义 | 监控动作 |
+|---|---|---|
+| 0 | 配置的观察项无告警 | 继续看业务页面；不代表发布完成、平台可达或全部设备可领取 |
+| 1 | 台账或预检项需要关注 | 按 `checks[].code` 分流给下表，不自动调用恢复写操作 |
+| 2 | 参数无效或检查不可用 | 检查调用参数、数据库连接/迁移/查询超时；不可当成没有任务 |
+
+输出仅包含计数、时间、固定诊断码、所选范围和版本。缺少账号、正文、原序列号、端点和原始异常；凭据继续留在服务环境，不能放命令行、截图或告警消息。
+
+| 诊断码 / 观察 | 解释与下一步 |
+|---|---|
+| `EXPECTED_BATCH_MISSING` | 指定 workflow/date 未建批。检查规划 harness、已批准的日期化配置、manifest/preview/submit 收据；先确认原请求事实再处理，不能让执行入口自动建替代批次 |
+| `QUEUED_WITHOUT_RECENT_COMPATIBLE_EXECUTOR` | 积压超过设定年龄，且没有近期接触、授权仍有效并覆盖完整资源/店铺/动作的会话。检查执行 harness、API 可达性、grant 与本地日志；不是进程死亡证明，也不代表队列项一定可执行 |
+| `LIVE_ACTION_AGE_EXCEEDED` | leased/inflight 动作运行时间超过显式阈值；先查原 action/journal 及实际在途状态，不因耗时长重新发布 |
+| `ACTION_LEASE_EXPIRED` / `RESOURCE_LEASE_EXPIRED` | 已记录租约过期或缺期限。期限到达不代表手机空闲；旧进程/平台请求未排除前继续保留证据和隔离 |
+| `ACTION_RECONCILIATION_REQUIRED` / `RESOURCE_QUARANTINED` | 原动作或资源需要协调。先停该设备新领取、保留现场，人工确认旧执行者已停、无在途操作并交还控制后，使用既有 admin reconcile 合同；未知提交仍只核验 |
+| `NOTIFICATION_FAILED` | 当前仍待人工、未接手且尚无后续有效投递覆盖的通知失败。看 ERP 的脱敏状态，核对接收端、secret 版本与配置；failed 不自动重放，不解除验证码待办。已解决、已接手或已被后续通知覆盖的历史失败保留在 counts.failed，不持续触发此告警 |
+| `NOTIFICATION_DUE_AGE_EXCEEDED` | 到期可处理的通知积压超阈值；未来退避中的旧通知不会仅因创建时间早就误报。检查独立 worker 与接收端，不把下一次尝试时间提前 |
+| `NOTIFICATION_SEND_LEASE_EXPIRED` | 通知消费者发送占用异常；按 worker 故障流程检查。已有消费者的恢复逻辑负责重领，探针不改状态 |
+| `NOTIFICATION_UNCONFIGURED_AGE_EXCEEDED` / `NOTIFICATION_CHANNEL_UNAVAILABLE` | 事件长期未能配置渠道，或显式要求通知但配置缺失/无启用渠道。通过运行配置发布有效渠道；未选真实渠道时保持待配置 |
+| `SCHEMA_HEAD_MISMATCH` | 实际迁移 head 与明确传入值不同；核对部署版本，由人工执行迁移流程，探针不升级数据库 |
+| `observations.openHolds` | 仍需人工或暂停的持久事实；不把接手当解决，也不因通知成功而解除 |
+
+`notifications.notification_status(session)` 提供 outbox 各状态计数、到期/未配置的最早时间、过期发送租约及配置状态。通知 worker 的 `--health-file <私有路径>` 另原子记录 `heartbeatAt`、`lastSuccessAt`、`consecutiveFailures`、固定 `lastErrorCode` 及计数；PID 仅是诊断信息，旧文件不证明存活。持续 worker 要结合宿主管理器与心跳年龄；`--once`/timer 则结合最近触发与退出结果。台账探针刻意不把本机文件或 PID 当作跨机健康真相。
+
+## 日常值守与故障交接
+
+每日先看明确业务日是否建批，再看计划分母、待确认/未知项、验证码待办、通知状态和设备收尾。规划、执行唤醒、通知 worker 是三个独立运行点；只启动执行入口会一直等待尚未建立的计划。任何一个进程退出都不能生成“全部完成”的结论。
+
+异常期间保留 batchId、actionId、incidentId、核对时间及私有 journal 位置。需要跨机审阅时按 [证据归档合同](skill-integration.md#协议和恢复) 导出选定回执与批准附件，验证归档后交接；不复制含 session secret 的整份 journal。旧提交未知优先走核验，验证码优先走人工，恢复写操作仍由明确的服务端允许动作决定。
+
+部署、旧 cron 退役、按天扩容与回退采用 [rollout.md](rollout.md)。本轮用户延期独立权限隔离，日常入口分工不是凭据不能越权建批的技术保证。
