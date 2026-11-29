@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters import execute
+from .evidence_archive import archive, export_receipt, verify
 from .execution_client import DurableJournal, ExecutionClient, ExecutionError
 from .manifest import Account, Source, build_manifest, build_store_plan, file_hash
 
@@ -44,6 +45,13 @@ def main(argv: list[str] | None = None) -> int:
     pins.add_argument("--root", type=Path, required=True)
     evidence = commands.add_parser("export-evidence", help="export an actual hash-checked observation from the local journal")
     evidence.add_argument("--ref", required=True)
+    bundle = commands.add_parser("archive-evidence", help="archive selected receipts and hash-checked images; never export the journal")
+    bundle.add_argument("--ref", action="append", required=True)
+    bundle.add_argument("--output", type=Path, required=True)
+    bundle.add_argument("--evidence-root", type=Path)
+    bundle.add_argument("--attachments", help="JSON object with attachments list; explicitly selected operator images")
+    verify_bundle = commands.add_parser("verify-evidence", help="verify a local evidence ZIP without API access or extraction")
+    verify_bundle.add_argument("--archive", type=Path, required=True)
     for name in ("preview", "submit"):
         command = commands.add_parser(name)
         command.add_argument("--manifest", required=True, help="manifest JSON; submit the normalized preview response")
@@ -66,10 +74,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "pin-phone":
             result = {p.name: file_hash(p) for p in sorted(args.root.resolve(strict=True).glob("*.py"))}
-        elif args.command == "export-evidence":
+        elif args.command == "verify-evidence":
+            result = verify(args.archive)
+        elif args.command in {"export-evidence", "archive-evidence"}:
             if args.journal is None:
                 raise ExecutionError("JOURNAL_REQUIRED")
-            result = DurableJournal(args.journal).export_evidence(args.ref)
+            if not args.journal.is_file():
+                raise ExecutionError("JOURNAL_NOT_FOUND")
+            journal = DurableJournal(args.journal)
+            if args.command == "export-evidence":
+                result = export_receipt(journal, args.ref)
+            else:
+                result = archive(journal, args.ref, args.output, evidence_root=args.evidence_root,
+                    attachments=_read(args.attachments)["attachments"] if args.attachments else None)
         elif args.command == "manifest":
             config = _read(args.config)
             plans = []
