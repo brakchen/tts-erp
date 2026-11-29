@@ -42,9 +42,11 @@ preview/submit 使用建批权限，执行 session 凭据不自动拥有此权�
 本机可信 adapter 配置使用 `allowExecution:true`、`lockDirectory`、`actionTimeoutSeconds`（上限3600），并选择所需工具配置。API action 中的命令、脚本、工作目录或可执行路径从不被执行。
 
 - 手机：`legacyPhoneRoot` 指向经审核固定版本的现有手机动作树；`legacyPhoneHashes` 是该树根目录全部 `.py` 的哈希。`pin-phone --root <path>` 只生成审核候选哈希；运行时必须完全一致。`sources` 映射 sourceId 到素材日期目录。每次子进程固定导入已审核模块，不调用 tk_daily_publish 整店调度。
-- Node：`nodeExecutable`、`ziniaoExecutable` 为本机管理员配置的完整路径；`stores` 将 shopPk 映射为 `{storeId,expectedName}`。使用已打开的店铺 ads-creation 页面；未打开返回阻断，不自行打开别的店铺。平台模板固定在 worker 内部，数据以 JSON 传入；不接受任意 JS。固定前端 bundle 不兼容时停止，不能当空池。
+- Node：`nodeExecutable`、`ziniaoExecutable` 为本机管理员配置的完整路径；`stores` 将 shopPk 映射为 `{storeId,expectedName}`。每次 read/create/verify 前以只读 `store list --all` 实际回包 `data.items` 核对唯一 storeId、精确 storeName 和 TikTok 平台。只使用该店已打开且域名为 seller.tiktokshopglobalselling.com 的 ads-creation 页面；未打开或身份不符返回阻断，不自行打开别的店铺。平台模板固定在 worker 内部，数据以 JSON 传入；不接受任意 JS。固定前端 bundle 不兼容时停止，不能当空池。
 
 手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，整段占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出正确账号的 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，必须等精确标记扫描；该观察不表示可直接挂链。挂链分别 read、create_once、verify；未知写结果绝不重试 create。全池分页未证实完整时 scanComplete=false。
+
+分页沿用旧 `fetch_all2.tpl.js` 已使用的 `pagination.total` 与 200 条页大小。完整性要求结束页不足 200，且去重后数量不少于各页所报 total 的最大值；兼容明确的非负整数字符串，缺元数据/截断/到达页数上限都返回未完整。测试以本地 fake module 验证，不访问浏览器。
 
 预检读取账号列表并保存屏幕原值（`screenOriginals:{timeout,stayOn}`，Android 的显式 `null` 保存成字符串，读取失败不当成 null）。收尾先检查验证码，再恢复设置并读回、关闭 App 并查进程、返回默认 launcher 并查前台 Activity、发送单向 SLEEP 并读取电源状态；任一证据缺失都不能报告 closed_out。人工复查还要求服务端冻结的 noInFlight 证明和当前界面的明确账号，单凭无验证码页面不解除 hold。
 

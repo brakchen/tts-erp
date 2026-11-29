@@ -1,6 +1,7 @@
 // Fixed, private stdio worker. No caller-provided JS, shell, URL, or CLI arguments.
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { platform, verifyStoreBinding } from './link_platform.mjs';
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]();
 const read = async () => JSON.parse((await lines.next()).value);
@@ -35,71 +36,17 @@ async function step(stepId, action) {
 }
 
 // This function's source is fixed in the installed worker. Only JSON data is embedded.
-async function platform(command, data, moduleUrl) {
-  try {
-    const mod = await import(moduleUrl);
-    if (typeof mod.hc !== 'function' || typeof mod.tl !== 'function' || typeof mod.h5 !== 'function') {
-      return JSON.stringify({ error: 'ADAPTER_INCOMPATIBLE' });
-    }
-    if (command === 'create_once') {
-      if (typeof mod.h9 !== 'function') return JSON.stringify({ error: 'ADAPTER_INCOMPATIBLE' });
-      // Deliberately no retry and no verification in this write invocation.
-      await mod.h9({ custom_anchor_list: [{ item_id: data.itemId, spu_id: data.productId, identity: data.identity }] });
-      return JSON.stringify({ createReturned: true, platformVideoId: data.itemId });
-    }
-    const identities = [];
-    const raw = await mod.tl({});
-    for (const values of Object.values(raw || {})) {
-      if (!Array.isArray(values)) continue;
-      for (const value of values) {
-        const identity = mod.h5(value);
-        if (identity && Object.keys(identity).length) identities.push(identity);
-      }
-    }
-    if (!identities.length) return JSON.stringify({ error: 'IDENTITIES_UNAVAILABLE' });
-    const query = {
-      spu_id_list: [], identity_list: identities, need_auth_code_video: false,
-      sort_field: 6, sort_order: 2, offset: 0, count: 200,
-      include_non_anchor_video: true, include_multi_anchor_video: true,
-      spu_id_blocklist: [], allow_other_shop_spu_video: true, skip_spu_valid_check: true,
-      flatten_multi_anchor: false, need_can_change_anchor: true, need_no_anchor_in_req_shop: false,
-      need_custom_anchor: true, need_product_info: true, need_block_custom_anchor_spu: false,
-      search_condition: { item_id_list: [], exclude_item_id_list: [] },
-    };
-    const rows = new Map();
-    let complete = false;
-    let pageCount = 0;
-    for (let page = 0; page < 50; page++) {
-      query.offset = page * 200;
-      const result = await mod.hc(query);
-      if (!result || !Array.isArray(result.item_list)) throw new Error('POOL_SHAPE_INVALID');
-      const values = result.item_list;
-      pageCount++;
-      for (const value of values) rows.set(String(value.item_id), {
-        platformVideoId: String(value.item_id), caption: String(value.text || ''),
-        linkedProductIds: (value.spu_infos || []).map(v => String(v.spu_id)),
-        username: value.identity_info?.username || '',
-        platformAccountId: String(value.identity_info?.tt_uid || ''),
-        createdAt: value.create_time, vid: value.video_info?.vid || '',
-        identity: mod.h5(value.identity_info),
-      });
-      const total = result.pagination?.total;
-      if (values.length < 200) {
-        complete = Number.isInteger(total) && rows.size >= total;
-        break;
-      }
-    }
-    return JSON.stringify({ rows: [...rows.values()], scanComplete: complete, pageCount,
-      observedAt: new Date().toISOString(), adapterVersion: 'creation-atlas-j28t9i1h' });
-  } catch (error) {
-    return JSON.stringify({ error: error?.message === 'POOL_SHAPE_INVALID' ? 'POOL_SHAPE_INVALID' : 'PLATFORM_RESULT_UNKNOWN' });
-  }
-}
 
 function page(command, payload = {}) {
+  const storeEvidence = verifyStoreBinding(cli(['store', 'list', '--all']), binding);
   const listing = cli(['page', 'list', '--store-id', String(binding.storeId)]);
   const pages = listing.data?.data?.pages || [];
-  const target = pages.find(p => /\/ads-creation\//.test(p.url || ''));
+  const target = pages.find(p => {
+    try {
+      const url = new URL(p.url);
+      return url.hostname === 'seller.tiktokshopglobalselling.com' && url.pathname.startsWith('/ads-creation/');
+    } catch { return false; }
+  });
   if (!target?.targetId) throw new Error('STORE_PAGE_NOT_READY');
   const src = `(${platform.toString()})(${JSON.stringify(command)},${JSON.stringify(payload)},${JSON.stringify(bundle)})`;
   const response = cli(['page', 'exec', '--store-id', String(binding.storeId),
@@ -108,7 +55,7 @@ function page(command, payload = {}) {
   if (typeof encoded !== 'string') throw new Error('PAGE_RESPONSE_INVALID');
   const result = JSON.parse(encoded);
   if (result.error) throw new Error(result.error);
-  return result;
+  return { ...result, storeEvidence };
 }
 
 function matched(scan) {

@@ -155,6 +155,45 @@ def test_human_identity_uses_one_observed_account_and_server_inflight_proof():
     assert human_identity({**payload, "noInFlight": False}, {"@second"})["noInFlight"] is False
 
 
+def test_node_platform_store_identity_and_pagination_without_browser():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the fixed platform function contract")
+    module = Path(bridge.__file__).with_name("link_platform.mjs").resolve().as_uri()
+    script = "import {platform,verifyStoreBinding} from " + json.dumps(module) + ";\n" + r"""
+const binding = {storeId:'42', expectedName:'Exact Shop'};
+const listing = {data:{items:[{storeId:'42',storeName:'Exact Shop',platformName:'TikTok Shop'}]}};
+if (verifyStoreBinding(listing,binding).storeId !== '42') throw new Error('identity not observed');
+let refused = false;
+try { verifyStoreBinding(listing,{...binding,expectedName:'Other Shop'}); } catch { refused = true; }
+if (!refused) throw new Error('wrong store accepted');
+function fakeBundle(total) {
+  return 'data:text/javascript,' + encodeURIComponent(`
+    export const h5 = x => ({identity_type:1,...x});
+    export const tl = async () => ({accounts:[{username:'actual'}]});
+    export const hc = async q => ({pagination:{total:${JSON.stringify(total)}},
+      item_list:Array.from({length:q.offset===0?200:1},(_,i)=>({item_id:String(q.offset+i),text:'caption',spu_infos:[],identity_info:{username:'actual'}}))});
+    export const h9 = async () => { globalThis.writes=(globalThis.writes||0)+1; throw new Error('lost reply'); };
+  `);
+}
+const complete = JSON.parse(await platform('read',{},fakeBundle('201')));
+if (!complete.scanComplete || complete.rows.length!==201) throw new Error('documented pagination rejected');
+const truncated = JSON.parse(await platform('read',{},fakeBundle(202)));
+if (truncated.scanComplete) throw new Error('truncated pool accepted');
+const missingTotal = JSON.parse(await platform('read',{},fakeBundle(null)));
+if (missingTotal.scanComplete) throw new Error('missing metadata accepted');
+const write = JSON.parse(await platform('create_once',{itemId:'1',productId:'p',identity:{}},fakeBundle('201')));
+if (write.error!=='PLATFORM_RESULT_UNKNOWN' || globalThis.writes!==1) throw new Error('write was retried');
+"""
+    result = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.slow
 def test_owned_process_tree_stops_grandchild(tmp_path):
     import os
