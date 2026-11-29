@@ -37,7 +37,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
   const [status, setStatus] = useState(''); const [hasOrders, setHasOrders] = useState(false); const [missingPrice, setMissingPrice] = useState(false);
   const [sort, setSort] = useState('status'); const [order, setOrder] = useState('asc'); const [onlyPhoto, setOnlyPhoto] = useState(false);
   const [refresh, setRefresh] = useState(0); const [list, setList] = useState<List>({ key: '', loading: false });
-  const [editor, setEditor] = useState<Editor>(); const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [editor, setEditor] = useState<Editor>(); const [image, setImage] = useState<string>(); const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [saveBusy, setSaveBusy] = useState(false); const [importBusy, setImportBusy] = useState(false); const pending = saveBusy || importBusy;
   const [writeFenced, setWriteFenced] = useState(false); const [cooldown, setCooldown] = useState(false); const [denied, setDenied] = useState(false);
   const singleFlight = useRef(false); const mounted = useRef(true); const notBefore = useRef(0);
@@ -198,13 +198,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell"><p>{product.unit_cost ?? '—'} {product.currency ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.source_created_at ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.source_updated_at ?? '—'}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Modal.Root>
-          <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 PK ${product.id}`}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button>
-          <Modal.Backdrop><Modal.Container size="lg"><Modal.Dialog>
-            <Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header>
-            <Modal.Body><img src={product.image_url} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" /></Modal.Body>
-          </Modal.Dialog></Modal.Container></Modal.Backdrop>
-        </Modal.Root> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
+        <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 PK ${product.id}`} onPress={() => setImage(product.image_url!)}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={commandBlocked} onPress={() => setEditor({ target: { ...product }, fields: initialFields(product), errors: {} })}>编辑详情</Button></Table.Cell>
       </Table.Row>
     )}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
@@ -225,5 +219,6 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
         </Modal.Footer>
       </Modal.Dialog></Modal.Container>
     </Modal.Backdrop>
+    <Modal.Backdrop isOpen={image !== undefined} onOpenChange={(open) => { if (!open) setImage(undefined); }}><Modal.Container size="lg"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header><Modal.Body>{image && <img src={image} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" />}</Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;
 }

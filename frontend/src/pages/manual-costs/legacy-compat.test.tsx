@@ -183,7 +183,19 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
     const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product(index).id}` });
     expect(screen.getByRole('img', { name: `TEST 商品 ${index} 主图` })).toHaveAttribute('src', imageUrl);
-    thumbnail.focus(); await user.keyboard('{Enter}');
+    // Enter through the grid's keyboard model. Directly focusing a descendant
+    // bypasses React Aria's focusedKey while keyboard focus is visible, so the
+    // collection can correctly restore its old row instead of this button.
+    const row = thumbnail.closest('tr')!;
+    const imageCell = thumbnail.closest('td')!;
+    await act(async () => { row.focus(); });
+    await waitFor(() => expect(row).toHaveFocus());
+    // ArrowRight from a row first enters column 0, then advances one cell.
+    for (let column = 0; column <= imageCell.cellIndex; column += 1) {
+      await user.keyboard('{ArrowRight}');
+    }
+    await waitFor(() => expect(thumbnail).toHaveFocus());
+    await user.keyboard('{Enter}');
     expect(within(await screen.findByRole('dialog')).getByRole('img', { name: '商品主图放大' })).toHaveAttribute('src', imageUrl);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
