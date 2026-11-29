@@ -187,8 +187,12 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     // https://react-aria.adobe.com/Table#keyboard-navigation
     screen.getByRole('region', { name: 'SPU 表格滚动区域' }).focus();
     await user.tab();
-    expect(thumbnail.closest('tr')).toHaveFocus();
-    await user.keyboard('{ArrowRight>7/}');
+    const row = thumbnail.closest('tr')!;
+    const imageCell = thumbnail.closest('[role="gridcell"]')!;
+    expect(row).toHaveFocus();
+    for (let column = 0; column < row.children.length && !imageCell.contains(document.activeElement); column += 1) {
+      await user.keyboard('{ArrowRight}');
+    }
     await waitFor(() => expect(thumbnail).toHaveFocus());
     await user.keyboard('{Enter}');
     expect(within(await screen.findByRole('dialog')).getByRole('img', { name: '商品主图放大' })).toHaveAttribute('src', imageUrl);

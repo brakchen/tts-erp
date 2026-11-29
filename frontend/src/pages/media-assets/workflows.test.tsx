@@ -69,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   toastQueue.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   Upload.last = undefined;
   history.replaceState(null, '', '/');
@@ -478,57 +479,95 @@ it('preserves A/B, query and type while C is uploaded and associated from the pi
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/upload-url'))).toHaveLength(1);
 });
 
-it('uses tag arrays, prevents Enter submitting, and retains the pending tag after failed save', async () => {
+// Keep independent tag-editing scenarios separate: the former combined path
+// took 4.76s even alone on the validation VM, against Vitest's 5s case budget.
+it('normalizes and reuses existing tags on Enter without submitting the editor', async () => {
   const user = userEvent.setup();
-  let patchCount = 0;
-  const savedTags = ['TEST_有,标点', 'TEST_待保存'];
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    expect(init.method).toBe('GET');
     if (url.endsWith('/assets/tags')) return json(['TEST_有,标点', 'TEST_复用', 'TEST_a b']);
-    if (init.method === 'PATCH') {
-      patchCount += 1;
-      expect(JSON.parse(String(init.body))).toEqual({ tags: savedTags });
-      return patchCount === 1 ? json({}, 422) : json({ ...asset, tags: savedTags });
-    }
     if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.click(await findButton('编辑 ' + asset.filename));
-  const input = screen.getByLabelText('新增标签');
+  const editor = within(await screen.findByRole('dialog', { name: '编辑素材' }));
+  const input = editor.getByLabelText('新增标签');
   expect(input).not.toHaveAttribute('maxlength');
-  await user.click(button('添加标签'));
-  expect(await screen.findByText('请输入标签名称。')).toBeVisible();
+  await user.click(editor.getByRole('button', { name: '添加标签' }));
+  expect(await editor.findByText('请输入标签名称。')).toBeVisible();
   fireEvent.change(input, { target: { value: '  TEST_a  \t b  ' } });
   await user.click(input);
   await user.keyboard('{Enter}');
-  expect(screen.getAllByRole('row', { name: 'TEST_a b' })).toHaveLength(1);
-  expect(screen.getByRole('row', { name: 'TEST_a b' })).toHaveAttribute('aria-selected', 'true');
-  expect(patchCount).toBe(0);
+  expect(editor.getAllByRole('row', { name: 'TEST_a b' })).toHaveLength(1);
+  expect(editor.getByRole('row', { name: 'TEST_a b' })).toHaveAttribute('aria-selected', 'true');
+  expect(input).toHaveValue('');
   await user.type(input, 'test_A B{Enter}');
-  expect(screen.getAllByRole('row', { name: 'TEST_a b' })).toHaveLength(1);
-  expect(screen.queryByRole('row', { name: 'test_A B' })).not.toBeInTheDocument();
+  expect(editor.getAllByRole('row', { name: 'TEST_a b' })).toHaveLength(1);
+  expect(editor.queryByRole('row', { name: 'test_A B' })).not.toBeInTheDocument();
   expect(screen.getAllByText('已选中现有标签「TEST_a b」。').length).toBeGreaterThan(0);
-  expect(screen.getByText('已选 1 个 · 可多选，再次点击取消')).toBeVisible();
-  await user.click(screen.getByRole('row', { name: 'TEST_a b' }));
+  expect(editor.getByText('已选 1 个 · 可多选，再次点击取消')).toBeVisible();
+  await user.click(editor.getByRole('row', { name: 'TEST_a b' }));
+  expect(editor.getByRole('row', { name: 'TEST_a b' })).not.toHaveAttribute('aria-selected', 'true');
+  expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
+});
+
+it('adds whole comma-containing tags and button-added tags without duplicates or submission', async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    expect(init.method).toBe('GET');
+    if (url.endsWith('/assets/tags')) return json(['TEST_有,标点']);
+    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    return json(page());
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
+  await user.click(await findButton('编辑 ' + asset.filename));
+  const editor = within(await screen.findByRole('dialog', { name: '编辑素材' }));
+  const input = editor.getByLabelText('新增标签');
   await user.type(input, ' TEST_有,标点 {Enter}');
-  expect(patchCount).toBe(0);
-  expect(screen.getByRole('row', { name: 'TEST_有,标点' })).toHaveAttribute('aria-selected', 'true');
+  expect(editor.getByRole('row', { name: 'TEST_有,标点' })).toHaveAttribute('aria-selected', 'true');
   expect(input).toHaveValue('');
   await user.type(input, 'TEST_按钮标签');
-  await user.click(button('添加标签'));
-  expect(screen.getByRole('row', { name: 'TEST_按钮标签' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByRole('row', { name: 'TEST_有,标点' })).toHaveAttribute('aria-selected', 'true');
+  await user.click(editor.getByRole('button', { name: '添加标签' }));
+  expect(editor.getByRole('row', { name: 'TEST_按钮标签' })).toHaveAttribute('aria-selected', 'true');
+  expect(editor.getByRole('row', { name: 'TEST_有,标点' })).toHaveAttribute('aria-selected', 'true');
   expect(input).toHaveValue('');
-  expect(patchCount).toBe(0);
-  await user.click(screen.getByRole('row', { name: 'TEST_按钮标签' }));
+  await user.click(editor.getByRole('row', { name: 'TEST_按钮标签' }));
+  expect(editor.queryByRole('row', { name: 'TEST_按钮标签' })).not.toBeInTheDocument();
   await user.type(input, 'TEST_有,标点{Enter}');
-  expect(screen.getAllByRole('row', { name: 'TEST_有,标点' })).toHaveLength(1);
+  expect(editor.getAllByRole('row', { name: 'TEST_有,标点' })).toHaveLength(1);
+  expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
+});
+
+it('uses tag arrays and retains a pending tag after failed save until an explicit retry', async () => {
+  const user = userEvent.setup();
+  let patchCount = 0;
+  const existingTags = ['TEST_有,标点'];
+  const savedTags = [...existingTags, 'TEST_待保存'];
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/assets/tags')) return json(existingTags);
+    if (init.method === 'PATCH') {
+      patchCount += 1;
+      expect(JSON.parse(String(init.body))).toEqual({ tags: savedTags });
+      return patchCount === 1 ? json({}, 422) : json({ ...asset, tags: savedTags });
+    }
+    if (url.endsWith(assetPath)) return json({ ...asset, tags: existingTags, used_by: [] });
+    return json(page([{ ...asset, tags: existingTags }]));
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
+  await user.click(await findButton('编辑 ' + asset.filename));
+  const editor = within(await screen.findByRole('dialog', { name: '编辑素材' }));
+  const input = editor.getByLabelText('新增标签');
   await user.type(input, ' TEST_待保存 ');
-  await user.click(button('保存资料'));
-  expect(await screen.findByText(/保存未完成/)).toBeVisible();
+  expect(patchCount).toBe(0);
+  await user.click(editor.getByRole('button', { name: '保存资料' }));
+  expect(await editor.findByText(/保存未完成/)).toBeVisible();
   expect(input).toHaveValue(' TEST_待保存 ');
-  await user.click(button('保存资料'));
+  expect(patchCount).toBe(1);
+  await user.click(editor.getByRole('button', { name: '保存资料' }));
   expect(await screen.findByText(/素材资料已保存/)).toBeVisible();
   expect(patchCount).toBe(2);
 });
@@ -677,15 +716,35 @@ it('waits for delayed tag candidates before saving a pending tag', async () => {
   await user.keyboard('{Enter}');
   expect(input).toHaveValue(raw);
   expect(screen.queryByRole('row', { name: canonical })).not.toBeInTheDocument();
-  await user.click(button('添加标签'));
-  await user.click(button(submit));
-  expect(writes).toBe(0);
+  // JSDOM does not apply HeroUI's disabled pointer-events rule. Complete the
+  // press fallback while controls are still disabled, before resolving the
+  // catalog; enabling a control must still require a new explicit click.
+  vi.useFakeTimers();
+  try {
+    const disabledUser = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await act(async () => {
+      for (const target of [button('添加标签'), button(submit)]) {
+        let completed = false;
+        const click = disabledUser.click(target).then(() => { completed = true; });
+        // As in video-publish's clickWithFakeTimers: RTL's trailing 0ms drain
+        // only auto-advances in Jest; Sinon moves nested 0ms timers to 1ms.
+        await vi.advanceTimersByTimeAsync(0);
+        if (!completed) await vi.advanceTimersByTimeAsync(1);
+        await click;
+      }
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(writes).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 
   await act(async () => releaseCatalog(json([canonical])));
   expect(await screen.findByRole('row', { name: canonical })).toBeVisible();
   expect(input).toHaveValue(raw);
   expect(button('添加标签')).toBeEnabled();
   await waitFor(() => expect(button(submit)).toBeEnabled());
+  expect(writes).toBe(0);
   await user.click(button(submit));
   expect(await screen.findByText(/素材资料已保存/)).toBeVisible();
   expect(writes).toBe(1);
