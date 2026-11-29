@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、90 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、102 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0077_shop_alias`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0078_daily_video`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0077）
+## 3. 数据结构索引（截至 migration 0078）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -104,11 +104,16 @@
 （见 [`docs/design/user-account-authz-design.md`](../design/user-account-authz-design.md)、
 [`docs/design/api-key-auth-design.md`](../design/api-key-auth-design.md)）。
 
-### publishing —— TikTok 视频发布（3 表）
+### publishing —— TikTok 视频发布（15 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
 `video_publish_attempts` 是 append-only Artemis publish/verify 审计记录，关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
 `worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。契约见
 [`docs/design/tiktok-video-publish.md`](../design/tiktok-video-publish.md)。
+
+每日工作流另有 12 张表，与上述手工任务合同分开：`daily_batches / daily_store_plans / daily_video_tasks` 保存每日根批次、冻结店铺计划与逐视频身份；
+`daily_executor_grants / daily_execution_sessions / daily_actions / daily_resource_leases` 保存执行授权、会话、动作及共享资源占用；
+`daily_holds / daily_events / daily_commands / daily_recovery_rounds / daily_notifications` 保存持久阻塞、证据事件、幂等命令、补发预算及通知 outbox。
+人工验证码复查、未知提交核验和跨日恢复都延续原台账。详见[每日控制合同](../video-publish/daily/architecture.md)。
 
 ### analytics —— 派生分析物化结果（1 表）
 `spu_deterioration_alerts`：SPU 利润劣化预警的物化决策快照，shop × SPU × anchor_date × window_days × layer 唯一，

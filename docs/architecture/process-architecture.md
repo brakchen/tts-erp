@@ -45,7 +45,7 @@ tts_erp_v2/
 │                        #   （原 tts_erp_v2/analytics/{domain,repository}.py）
 ├── analytics/ reporting/ storage/
 │                        # analytics/ 只留读侧（spu_roi.py ROI 看板，读 plugin.ad_*）
-├── publishing/          # 视频发布状态机、owner-fenced repository、dispatcher、受控 adapters 与 Worker
+├── publishing/          # 手工视频发布状态机/Worker；daily/ 为独立的每日控制 API、拉取执行协议与通知 outbox
 └── static/
 
 miaoshou/                # 妙手 SDK 包（独立包：client + miaoshou_signing.py；无 HTTP 路由，进程内用）
