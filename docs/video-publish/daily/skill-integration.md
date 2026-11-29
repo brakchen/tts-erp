@@ -28,6 +28,8 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --s
 
 复用旧 batch_plan 的日期/SPU/MP4层级、两类文案文件及整 SPU 连续均分规则，但不导入会探测设备的 store_routes。账号以稳定 identity 去重，临时离线份额保留。每视频包含 sourceId、相对路径、SHA256、大小、文案/文案来源与计划账号。禁止把多视频总文案静默当每条文案；不能确定对应时拒绝。重复导入保持 publicationKey；素材变化保留身份并由服务器检测计划冲突。符号链接逃出源目录、缺目录、空源、缺文案均失败。
 
+新批次冻结 `publicationMarker = #tkd<publicationKey去连字符32hex>`，追加到实际发布 caption，原文保存在 sourceCaption。预览显示含标记的完整正文；源文案包含其他视频的标记时拒绝。平台扫描只提交原始 caption、username、platformAccountId、createdAt 和完整分页证据；服务端按精确标记、冻结账号、提交时间窗与唯一候选裁定，不能用日期/SPU或单候选猜测归属。
+
 ## 受控 Adapter
 
 本机可信 adapter 配置使用 `allowExecution:true`、`lockDirectory`、`actionTimeoutSeconds`（上限3600），并选择所需工具配置。API action 中的命令、脚本、工作目录或可执行路径从不被执行。

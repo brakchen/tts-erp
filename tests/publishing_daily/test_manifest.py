@@ -36,7 +36,10 @@ def test_whole_product_assignment_keeps_offline_share_and_stable_identity(tmp_pa
     after = build_store_plan(4, DAY, sources, accounts)["videos"][0]
     assert before["publicationKey"] == after["publicationKey"]
     assert before["sha256"] != after["sha256"]
-    assert before["caption"] == "Áo đẹp 1\n#thoitrang"
+    assert before["sourceCaption"] == "Áo đẹp 1\n#thoitrang"
+    assert before["caption"] == before["sourceCaption"] + "\n" + before["publicationMarker"]
+    assert before["publicationMarker"] == "#tkd" + before["publicationKey"].replace("-", "")
+    assert before["publicationMarker"] == after["publicationMarker"]
     manifest = build_manifest(DAY, [first])
     assert manifest["businessDate"] == DAY and manifest["storePlans"][0] == first
 
@@ -84,3 +87,12 @@ def test_account_alias_duplicates_not_counted_as_extra_capacity(tmp_path):
     with pytest.raises(ValueError, match="DUPLICATE_ACCOUNT_USERNAME"):
         build_store_plan(4, DAY, [Source("old", root, tmp_path)],
                          [Account("a", "@Same", "d"), Account("b", "same", "e")])
+
+
+def test_foreign_publication_marker_in_source_is_rejected(tmp_path):
+    root = tmp_path / DAY
+    folder = material(root, "100")
+    with (folder / CAPTION_FILES[0]).open("a", encoding="utf-8") as stream:
+        stream.write("\n#tkd" + "a" * 32)
+    with pytest.raises(ValueError, match="CAPTION_PUBLICATION_MARKER_CONFLICT"):
+        build_store_plan(4, DAY, [Source("old", root, tmp_path)], [Account("a", "name", "d")])

@@ -141,10 +141,19 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
                 raise ValueError("VIDEO_CAPTION_UNRESOLVED")
             relative = video.relative_to(source.directory).as_posix()
             identity = f"daily-video/{day.isoformat()}/{shop_pk}/{source.source_id}/{relative}"
-            rows.append({"publicationKey": str(uuid5(NAMESPACE_URL, identity)),
+            publication_key = uuid5(NAMESPACE_URL, identity)
+            marker = "#tkd" + publication_key.hex
+            source_caption = caption
+            existing_markers = re.findall(r"#tkd[0-9a-fA-F]{32}\b", caption)
+            if any(existing != marker for existing in existing_markers):
+                raise ValueError("CAPTION_PUBLICATION_MARKER_CONFLICT")
+            if not existing_markers:
+                caption = caption.rstrip() + "\n" + marker
+            rows.append({"publicationKey": str(publication_key), "publicationMarker": marker,
                 "sourceId": source.source_id, "relativePath": relative,
                 "sha256": file_hash(video), "sizeBytes": video.stat().st_size,
                 "productId": folder.name, "videoIndex": index + 1, "caption": caption,
+                "sourceCaption": source_caption,
                 "captionSource": caption_source, "captionSha256": file_hash(captions),
                 "accountId": account.account_id, "accountName": account.username.lstrip("@"),
                 "deviceSerial": account.device_serial})
