@@ -489,3 +489,30 @@ def test_scope_pause_survives_other_scope_resume(db_session, scope, key):
     assert _claim(db_session, actor, creds)["status"] == "wait"
     S.resume_scope(db_session, "TEST_operator", {"requestId": str(uuid4()), "scopeType": scope, "scopeKey": key})
     assert _claim(db_session, actor, creds)["action"]["operation"] == "precheck_device"
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_later_global_pause_does_not_rewrite_terminal_history(db_session, completed):
+    actor, batch, creds = _setup(db_session)
+    _precheck(db_session, actor, creds)
+    if completed:
+        publish = _claim(db_session, actor, creds)["action"]
+        _permit(db_session, actor, creds, publish, "submit")
+        _finish(db_session, actor, creds, publish, "published_verified", {"accountId": "TEST_account_4", "verdict": "published", "platformVideoId": f"TEST_post_{uuid4()}"})
+        link = _claim(db_session, actor, creds)["action"]
+        _permit(db_session, actor, creds, link, "read")
+        _finish(db_session, actor, creds, link, "linked_verified", {"accountId": "TEST_account_4", "platformVideoId": link["input"]["platformVideoId"], "linkedProductIds": ["TEST_product"], "scanComplete": True})
+        audit = _claim(db_session, actor, creds)["action"]
+        _permit(db_session, actor, creds, audit, "verify")
+        _finish(db_session, actor, creds, audit, "audit_passed", {"scanComplete": True, "verifiedVideoTaskIds": audit["input"]["videoTaskIds"]})
+    else:
+        batch.policy = {**batch.policy, "cutoff": "00:00"}
+    before = _closeout(db_session, actor, creds)["batch"]
+    S.pause_scope(db_session, "TEST_operator", {"requestId": str(uuid4()), "scopeType": "global", "scopeKey": "all"})
+    after = S.get_summary(db_session, actor, {"batchId": str(batch.id)})
+    assert after["counts"] == before["counts"]
+    assert after["phase"] == ("complete" if completed else "partial")
+    assert after["allowedActions"] == ["report"]
+    assert after["holds"] == []
+    with pytest.raises(DailyError, match="BATCH_TERMINAL"):
+        S.pause_batch(db_session, "TEST_operator", {"requestId": str(uuid4()), "batchId": str(batch.id)})

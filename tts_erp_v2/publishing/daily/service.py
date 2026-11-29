@@ -81,13 +81,17 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
     videos = _videos(session, batch)
     holds = list(session.scalars(select(DailyHold).where(DailyHold.status != "resolved")))
     relevant = [h for h in holds if h.scope_type == "global" or h.batch_id == batch.id or h.scope_type == "device" and h.scope_key in {v.device_serial for v in videos} or h.scope_type == "shop" and h.scope_key in {str(v.shop_pk) for v in videos}]
+    terminal = batch.phase in {"complete", "partial"}
+    if terminal:
+        # A later control barrier affects future work, not yesterday's ledger.
+        relevant = [h for h in relevant if h.batch_id == batch.id]
     counts = {
         "planned": len(videos),
         "submittedUnconfirmed": sum(v.publish_status == "submitted_unconfirmed" for v in videos),
         "publishedVerified": sum(v.publish_status == "published_verified" for v in videos),
         "linkedVerified": sum(v.link_status == "linked_verified" for v in videos),
         "failedUnsubmitted": sum(v.publish_status == "failed_unsubmitted" for v in videos),
-        "blocked": sum(v.publish_status == "blocked" or any(h.scope_type in {"batch", "global"} or h.scope_type == "device" and h.scope_key == v.device_serial or h.scope_type == "shop" and h.scope_key == str(v.shop_pk) for h in relevant) for v in videos),
+        "blocked": sum(v.publish_status == "blocked" or not terminal and any(h.scope_type in {"batch", "global"} or h.scope_type == "device" and h.scope_key == v.device_serial or h.scope_type == "shop" and h.scope_key == str(v.shop_pk) for h in relevant) for v in videos),
         "unknown": sum(v.publish_status == "unknown" or v.link_status == "unknown" for v in videos),
     }
     return {
@@ -97,7 +101,7 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
         "planRevision": batch.revision, "rowVersion": batch.row_version,
         "controlVersion": batch.control_version, "counts": counts,
         "holds": [_hold_wire(h) for h in relevant],
-        "allowedActions": ["report", "reconcile"] + (["resume"] if any(h.kind == "user_pause" and h.batch_id == batch.id for h in relevant) else ["pause"]),
+        "allowedActions": ["report"] if terminal else ["report", "reconcile"] + (["resume"] if any(h.kind == "user_pause" and h.batch_id == batch.id for h in relevant) else ["pause"]),
         **_time(session),
     }
 
@@ -785,6 +789,8 @@ def get_action(session: Session, actor: str, params: dict) -> dict:
 def pause_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
+        if batch.phase in {"complete", "partial"}:
+            raise DailyError("BATCH_TERMINAL")
         _version(params, batch.row_version)
         hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved"))
         if hold is None:
