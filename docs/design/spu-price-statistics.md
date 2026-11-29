@@ -90,19 +90,21 @@
 
 | 概念 | 本专项定义 | 禁止替代 |
 | --- | --- | --- |
-| `purchase` | 当前 ROI 对每个选中 SPU 解析出的 CNY `unit_cost_used`；`cost_source=MANUAL` 为人工成本，`DEFAULT_K1` 为 40 CNY 估算 | `miaoshou.purchase_prices`、历史采购单分布、订单支付金额 |
+| `purchase` | 当前 ROI 对每个选中 SPU 解析出的 CNY `unit_cost_used`；当前 `cost_source=PURCHASE_PRICE` 为统一采购价，`DEFAULT_K1` 为 40 CNY 估算 | 绕过统一解析器直接使用 `miaoshou.purchase_prices` 或历史采购单分布、订单支付金额 |
 | `originalSale` | TikTok 同一 `line_items[]` 元素的 `original_price` 单价 observation | `plugin.order_details.origin_sale_price`、Miaoshou `originalPrice` |
 | `paid` | TikTok 同一 `line_items[]` 元素的 `sale_price` 单价 observation | `payment.total_amount`、订单级 GMV 分摊、Miaoshou `discountedPrice` |
 | unit / line / order | quantity 是 unit；一条 `sales_order_lines` 是 line；父 `sales_orders` 是 order | 用订单数替代件数、把行均值再平均 |
 | operating window | 已付款行按父订单的现有页面窗口归属规则过滤；窗口只由页面当前日期控制 | 预测窗口、结算日、售后完成日 |
 | price observation | 同一 `(shop_pk, order_pk, external_line_id)` 的 authority 字段、原始币种、数量、来源版本和 status 的可追溯快照 | 从其它供应商、缺字段猜测、回填实时推断 |
 
+统一采购价由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，缺失时取已核实历史采购成交价。价格统计消费 ROI 已解析的单价和来源，`_price_stats.py::_purchase_metric()` 仅以 `DEFAULT_K1` 作为估算标记，仍兼容旧 `MANUAL` 输入；不在价格统计层重新解析采购价或把历史成交价分布当作当前采购价。
+
 业务事实（付款状态、退款/全损不抹除历史 paid、店铺时区）引用 `docs/business/spu-profitability.md`；本文件只规定存储、解析、聚合、wire 和交互。
 
 ### 1.2 明确非目标
 
 - 不改变任何既有利润、ROI、退款、全损、费率、成本 fallback 或 projection 公式；价格模块是并列只读输出。
-- 不建立 Miaoshou 价格回退链，不把 Miaoshou 价格写成 TikTok authority，不按订单总支付额分摊价格，不把 shipping fee 纳入任何 observation。
+- 不为 `originalSale` / `paid` 建立 Miaoshou 价格回退链，不把 Miaoshou 价格写成 TikTok authority，不按订单总支付额分摊价格，不把 shipping fee 纳入任何 observation。`purchase` 只消费统一解析后的当前采购价。
 - 不把搜索、排序、分页、Tabulator visible columns、projection toggle 或 page profile 改成 totals 的过滤器；只有 shop、已应用 SPU selection、operating window 和 eligibility 进入 population。
 - 不承诺历史原价在 TikTok 原始记录不存在时可重建；回填只能使用匹配的原始 TikTok payload，缺失就记录缺失。
 - 不在 agent lane 执行 Alembic、backfill、service restart、scheduler、生产 dry-run 或生产数据导出；发布由人工执行并保留观测窗口。
