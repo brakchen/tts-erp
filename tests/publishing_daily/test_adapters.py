@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from tts_erp_v2.publishing.daily.adapters import bridge
+from tts_erp_v2.publishing.daily.adapters.phone_controls import closeout, screen_settings
+from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, UncertainEffect
+
+pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
+
+
+def context(tmp_path, operation="publish_one", generation=1):
+    return SimpleNamespace(action={"operation": operation, "input": {"deviceSerial": "device", "command": "evil"}},
+        scope=f"action:{generation}", client=SimpleNamespace(journal=DurableJournal(tmp_path / "journal.json")))
+
+
+def test_dry_run_never_launches_child_or_writes_execution_intent(tmp_path, monkeypatch):
+    monkeypatch.setattr(bridge, "_run_child", lambda *_: pytest.fail("must not execute"))
+    ctx = context(tmp_path)
+    assert bridge.execute(ctx, {})["reasonCode"] == "DRY_RUN_NO_EXTERNAL_ACTION"
+    assert not ctx.client.journal.path.exists()
+
+
+def test_unknown_child_is_not_relaunched_after_restart(tmp_path, monkeypatch):
+    launches = []
+    def lost(*_):
+        launches.append(1)
+        raise UncertainEffect("ADAPTER_RESULT_MISSING")
+    monkeypatch.setattr(bridge, "_run_child", lost)
+    config = {"allowExecution": True, "lockDirectory": str(tmp_path / "locks")}
+    with pytest.raises(UncertainEffect):
+        bridge.execute(context(tmp_path), config, dry_run=False)
+    with pytest.raises(UncertainEffect, match="EXECUTION_RECONCILIATION_REQUIRED"):
+        bridge.execute(context(tmp_path), config, dry_run=False)
+    assert launches == [1]
+
+
+def test_completed_child_replays_receipt_but_new_generation_can_run(tmp_path, monkeypatch):
+    launches = []
+    def observed(*_):
+        launches.append(1)
+        return {"outcome": "blocked", "facts": {"noInFlight": True}}
+    monkeypatch.setattr(bridge, "_run_child", observed)
+    config = {"allowExecution": True, "lockDirectory": str(tmp_path / "locks")}
+    for _ in range(2):
+        bridge.execute(context(tmp_path), config, dry_run=False)
+    bridge.execute(context(tmp_path, generation=2), config, dry_run=False)
+    assert launches == [1, 1]
+
+
+def test_resource_lock_rejects_other_live_holder(tmp_path):
+    with bridge.resource_lock(tmp_path, "device:d"):
+        with pytest.raises(ExecutionError, match="LOCAL_RESOURCE_BUSY"):
+            with bridge.resource_lock(tmp_path, "device:d"):
+                pytest.fail("second holder")
+
+
+def test_fixed_command_ignores_action_payload_and_rejects_unknown_operation():
+    command = bridge._command("publish_one", {"command": "evil", "module": "evil"})
+    assert command[1:] == ["-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"]
+    with pytest.raises(ExecutionError, match="OPERATION_UNSUPPORTED"):
+        bridge._command("arbitrary_shell", {})
+
+
+def test_screen_capture_does_not_treat_failed_read_as_null():
+    with pytest.raises(RuntimeError, match="SCREEN_ORIGINALS_UNREADABLE"):
+        screen_settings(lambda *_: (1, "null"), "d")
+    assert screen_settings(lambda *_: (0, "null\n"), "d") == {"timeout": "null", "stayOn": "null"}
+
+
+def test_closeout_requires_originals_before_any_operation():
+    calls = []
+    with pytest.raises(RuntimeError, match="SCREEN_ORIGINALS_UNAVAILABLE"):
+        closeout(lambda *args: calls.append(args), "d", None, lambda *_: None)
+    assert calls == []
+
+
+def test_closeout_uses_readback_instead_of_success_exit_codes():
+    calls = []
+    def adb(serial, args):
+        calls.append(args)
+        if args[:3] == ["shell", "settings", "get"]:
+            return 0, "2147483647" if args[-1] == "screen_off_timeout" else "0"
+        return 0, ""
+    result = closeout(adb, "d", {"timeout": "30000", "stayOn": "0"}, lambda *_: pytest.fail("must not sleep"))
+    assert result["screenRestored"] is False
+    assert not any("force-stop" in args for args in calls)
+
+
+def test_closeout_proves_app_home_settings_and_sleep():
+    def adb(serial, args):
+        if args[:3] == ["shell", "settings", "get"]:
+            return 0, "30000" if args[-1] == "screen_off_timeout" else "0"
+        if "pidof" in args:
+            return 1, ""
+        if "resolve-activity" in args:
+            return 0, "com.launcher/.Home"
+        if args[-2:] == ["activity", "activities"]:
+            return 0, "mResumedActivity: ActivityRecord{a com.launcher/.Home}"
+        if args[-1] == "power":
+            return 0, "mWakefulness=Asleep"
+        return 0, ""
+    keys = []
+    result = closeout(adb, "d", {"timeout": "30000", "stayOn": "0"}, lambda *args: keys.append(args))
+    assert all(result.values()) and keys == [("d", "KEYCODE_SLEEP")]

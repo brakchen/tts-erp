@@ -1,0 +1,54 @@
+# 每日执行 skill / CLI 接入
+
+客户端入口为 `python -m tts_erp_v2.publishing.daily.client_cli --help`。不启动常驻节点；每次 live action 的客户端在后台线程续租，外部动作通过每设备独立 Python 子进程或固定 Node worker 执行。
+
+## 配置与入口
+
+环境变量 `TTS_ERP_URL` 指向 ERP 根地址（可含 `/tts` 前缀），`TTS_ERP_EXECUTOR_TOKEN` 为限定资源/操作的服务端预授权凭据。除 localhost 开发实例外强制 HTTPS。凭据不放 CLI 参数、manifest 或 skill memory。
+
+所有控制命令加 `--journal <私有本地JSON路径>`；该文件含 execution session secret 和待回传事件，应使用当前用户私有目录。它是收据和 outbox，不是业务数据库。确认后也保留历史，至少覆盖数据库备份恢复窗口；当前客户端不自动删除 journal。
+
+```text
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> register --config <runner-config> --key <stable-registration-key>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --session <id> --key <stable-claim-key>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config> --live
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --session <id> --action-id <id>
+```
+
+注册配置包含 `clientInstance, resources, operations, shopPks`；这些只是能力声明，服务端按持久授权取交集。注册请求生成随机 sessionToken，后续 POST 通过请求体传递；GET recover 通过 `X-Daily-Session-Token` 头传递，token 不进入 URL 或输出。
+
+## 素材 manifest
+
+`manifest --config <file> --date YYYY-MM-DD` 只读取素材，不连接 ERP/设备。配置示例：
+
+```json
+{"policyVersion":"v1","stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old","directory":"D:/materials/4店/老品/2026-11-29","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
+```
+
+复用旧 batch_plan 的日期/SPU/MP4层级、两类文案文件及整 SPU 连续均分规则，但不导入会探测设备的 store_routes。账号以稳定 identity 去重，临时离线份额保留。每视频包含 sourceId、相对路径、SHA256、大小、文案/文案来源与计划账号。禁止把多视频总文案静默当每条文案；不能确定对应时拒绝。重复导入保持 publicationKey；素材变化保留身份并由服务器检测计划冲突。符号链接逃出源目录、缺目录、空源、缺文案均失败。
+
+## 受控 Adapter
+
+本机可信 adapter 配置使用 `allowExecution:true`、`lockDirectory`、`actionTimeoutSeconds`（上限3600），并选择所需工具配置。API action 中的命令、脚本、工作目录或可执行路径从不被执行。
+
+- 手机：`legacyPhoneRoot` 指向经审核固定版本的现有手机动作树；`legacyPhoneHashes` 是该树根目录全部 `.py` 的哈希。`pin-phone --root <path>` 只生成审核候选哈希；运行时必须完全一致。`sources` 映射 sourceId 到素材日期目录。每次子进程固定导入已审核模块，不调用 tk_daily_publish 整店调度。
+- Node：`nodeExecutable`、`ziniaoExecutable` 为本机管理员配置的完整路径；`stores` 将 shopPk 映射为 `{storeId,expectedName}`。使用已打开的店铺 ads-creation 页面；未打开返回阻断，不自行打开别的店铺。平台模板固定在 worker 内部，数据以 JSON 传入；不接受任意 JS。固定前端 bundle 不兼容时停止，不能当空池。
+
+手机 publish_one 分成 prepare 和点击前 submit 许可，整段占有设备。原 CLI 的提交标记保护保留。UI 回执没有 platformVideoId 时只报告 submitted，不能宣布精确平台身份已确认。挂链分别 read、create_once、verify；未知写结果绝不重试 create。全池分页未证实完整时 scanComplete=false。
+
+预检读取账号列表并保存屏幕原值（`screenOriginals:{timeout,stayOn}`，Android 的显式 `null` 保存成字符串，读取失败不当成 null）。收尾先检查验证码，再恢复设置并读回、关闭 App 并查进程、返回默认 launcher 并查前台 Activity、发送单向 SLEEP 并读取电源状态；任一证据缺失都不能报告 closed_out。人工复查还要求服务端冻结的 noInFlight 证明和当前界面的明确账号，单凭无验证码页面不解除 hold。
+
+服务端不能把 blocked/unknown 当完成。手机 UI 回执通常没有平台作品 ID，平台只读扫描仍需服务端裁定精确候选；不由本客户端选 canonical。部署前须通过真机受控验收；默认 dry-run 不触发外部进程，也不 finish 成功。
+
+## 协议和恢复
+
+固定前缀 `/v2/daily-video/executor`：sessions、claim、actions/{id}/heartbeat、authorize-step、events、finish。POST 都有耐久 requestId；同请求 key 同 body 重放，冲突拒绝。inputHash 为 UTF-8、排序键、无额外空格的 JSON SHA256。长动作心跳失败即停止新步骤；已在途副作用保留未知，数据库租约不能撤销它。
+
+`ActionContext.step` 在授权后、调用工具前先 fsync started 标记；崩溃后相同步骤拒绝重做。身份包括 actionId、ownerGeneration、stepId；仅服务端明确重新排队的新 generation 可以获得新许可，历史 sequence 延续。工具返回后先保存结果再上报；网络重传复用 eventId/sequence。recover 只重传待确认 events/finish，再查询服务端；不执行工具或旧许可。
+
+子进程缺少合法结果、非零退出或超时都不是安全未执行证明。停止子进程不能证明其已启动的 ADB/平台调用停止，服务器必须保持未知资源隔离直至核验。手机/店铺资源还使用本机OS锁，但绕过本客户端的工具不受该锁自动约束；切流前须完成共同资源协议接入。
+
+验证码事件耐久保存、即时回传；服务器登记 hold/人工待办/通知。客户端没有解除 hold 或调用通知 webhook 的权限。未知或验证码现场不执行清理；恢复后仍查询原 action。
+
+验收通过仓库 isolated runner 使用 MockTransport/Fake Adapter，覆盖领取回执丢失、授权拒绝、执行中续租、写后异常不重做、manifest身份/越界、固定命令与本机资源锁。真实 ADB/浏览器/投稿不是健康检查；本交付不修改线上skill或cron。
