@@ -1,12 +1,11 @@
 ---
 name: tiktok-daily-executor
-description: 通过 tts-erp 每日视频执行协议领取、执行和回传单个手机或挂链动作；适用于定时唤醒、继续已授权批次、验证码处理后复查和执行状态对账。
+description: 通过 tts-erp 规划每日视频批次，领取、执行和回传手机或挂链动作；用于已批准范围的定时唤醒、断线恢复、验证码处理后复查及证据归档。
 ---
 
-使用仓库内 `python -m tts_erp_v2.publishing.daily.client_cli`。先读
-[接入合同](../../docs/video-publish/daily/skill-integration.md)，按宿主已配置的执行凭据、资源和操作范围工作。
+使用宿主配置的私有 Python 运行 `-m tts_erp_v2.publishing.daily.client_cli`。安装后的全部参考文件在本 skill 内。首次接入 Windows 读 [本机准备](references/windows.md)；日常运行读 [规划与执行](references/execution.md)；导出审计资料读 [证据归档](references/evidence.md)。
 
-规划模式（仅宿主明确指定的规划身份）：ERP 不扫描本机素材目录。每日第一次需用已经批准的店铺/账号/源目录配置运行离线 `manifest`，再 `preview --manifest ... --key ...` 核对服务端规范正文和身份，保存返回 JSON，最后 `submit --manifest <preview结果> --key ...`。同 workflow/date 幂等；配置冲突必须报告，不自行缩小或扩大范围。规划身份与普通执行身份分开，未建批时定时领取只会 wait。
+规划模式（仅宿主明确指定的规划职责）：ERP 不扫描本机素材目录。每日第一次使用已经批准的店铺、账号和日期素材配置执行 manifest→preview→submit；保存并核对规范正文、publicationMarker 与身份。同 workflow/date 幂等；配置冲突报告宿主，不自行改范围。未建批时领取只会 wait。
 
 执行模式（普通定时唤醒与继续执行）：
 
@@ -19,8 +18,8 @@ description: 通过 tts-erp 每日视频执行协议领取、执行和回传单�
 
 断线、崩溃、未知结果：先 `recover` 原 action，并保留 journal；已开始的未知步骤不可重做。服务器决定后续只读核验、补发或人工处理。保持原视频身份、账号、批次日期和重试预算。
 
-每条事件与完成回执都引用 journal 内实际观察证据；用 `export-evidence --ref ...` 导出核对，不生成空引用来通过验收。
+每条事件与完成回执引用 journal 内实际观察证据。归档选定回执并执行哈希核验；私有 journal 保留在本机。哈希一致表示内容完整，业务成功仍由 ERP 裁定。
 
-执行凭据不授权修改 policy、清除用户暂停或提升预算。使用固定 Adapter 和本机经审核的配置，不运行旧整店循环、临时补发脚本或含 create 的通用重试。不同手机的 Python 全局变量由独立子进程隔离；所有执行入口共享资源控制。
+按宿主指定职责使用凭据；规划与执行的角色权限隔离尚未实现，现有 Bearer 角色可能同时允许建批。executor grant 约束执行协议中的资源/操作，不代表限制了该凭据所有 API 能力。policy、暂停与预算调整由宿主明确安排。使用固定 Adapter 和经审核的本机配置，不运行旧整店循环、临时补发脚本或含 create 的通用重试。不同手机的 Python 全局变量由独立子进程隔离；所有执行入口共享资源控制。
 
-本 skill 随仓库交付；安装、线上定时唤醒和真实设备授权由部署流程分别配置，读取本文件不会启动任务。
+安装工具仅复制本 skill 包到明确目标，不覆盖已有差异内容；宿主另行配置定时唤醒和真实设备授权。Check、配置 Prepare、安装 skill 都不启动手机任务。
