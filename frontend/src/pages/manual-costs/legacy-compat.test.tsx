@@ -182,7 +182,15 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
     const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product().id}` });
     expect(screen.getByRole('img', { name: 'TEST 商品 0 主图' })).toHaveAttribute('src', imageUrl);
-    thumbnail.focus(); await user.keyboard('{Enter}');
+    // Enter the composite Table and use its documented arrow-key navigation.
+    // Direct child.focus() leaves the collection focusedKey on the row.
+    // https://react-aria.adobe.com/Table#keyboard-navigation
+    screen.getByRole('region', { name: 'SPU 表格滚动区域' }).focus();
+    await user.tab();
+    expect(thumbnail.closest('tr')).toHaveFocus();
+    await user.keyboard('{ArrowRight>7/}');
+    await waitFor(() => expect(thumbnail).toHaveFocus());
+    await user.keyboard('{Enter}');
     expect(within(await screen.findByRole('dialog')).getByRole('img', { name: '商品主图放大' })).toHaveAttribute('src', imageUrl);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
