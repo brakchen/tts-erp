@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
-from sqlalchemy import select, update
-
 import pytest
+from sqlalchemy import literal_column, select
 
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -578,34 +577,29 @@ def test_backfill_skips_update_when_stub_fields_already_match(db_session) -> Non
 
     first = run_backfill(db_session, apply=True)
     db_session.flush()
-    shipment = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    shipment, first_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     assert first["upserted"] == 1
     assert shipment.tracking_number == "TN_NOOP"
     first_id = shipment.id
 
-    frozen = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
-    db_session.execute(
-        update(Shipment).where(Shipment.id == first_id).values(updated_at=frozen)
-    )
-    db_session.flush()
-    db_session.expire_all()
-    assert _aware(
-        db_session.execute(select(Shipment).where(Shipment.id == first_id)).scalar_one().updated_at
-    ) == frozen
+    # Audit triggers own updated_at. ctid also detects a row rewrite within
+    # one transaction, without depending on clock precision or a frozen value.
+    first_updated_at = shipment.updated_at
 
     second = run_backfill(db_session, apply=True)
     db_session.flush()
     db_session.expire_all()
-    again = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    again, again_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     assert second["upserted"] == 1
     assert again.id == first_id
     assert again.tracking_number == "TN_NOOP"
     assert again.provider_name == "UPS Name"
-    assert _aware(again.updated_at) == frozen
+    assert _aware(again.updated_at) == _aware(first_updated_at)
+    assert again_ctid == first_ctid
 
 
 def test_resume_cli_requires_both_cursor_parts() -> None:
@@ -656,32 +650,29 @@ def test_backfill_same_batch_keeps_db_latest_and_skips_stale_raw(db_session) -> 
         captured_at=base + timedelta(seconds=1),
     )
     db_session.flush()
-    shipment = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == so.id)
-    ).scalar_one()
+    shipment, first_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(Shipment.order_pk == so.id)
+    ).one()
     first_id = shipment.id
-    frozen = datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
-    db_session.execute(
-        update(Shipment).where(Shipment.id == first_id).values(updated_at=frozen)
-    )
-    db_session.flush()
-    db_session.expire_all()
-    sales_order_pk = db_session.execute(
-        select(Shipment.order_pk).where(Shipment.id == first_id)
-    ).scalar_one()
+    first_updated_at = shipment.updated_at
+    sales_order_pk = shipment.order_pk
 
     counts = run_backfill(db_session, apply=True, batch_size=10)
     db_session.flush()
     db_session.expire_all()
-    again = db_session.execute(
-        select(Shipment).where(Shipment.order_pk == sales_order_pk)
-    ).scalar_one()
+    again, again_ctid = db_session.execute(
+        select(Shipment, literal_column("ctid::text")).where(
+            Shipment.order_pk == sales_order_pk
+        )
+    ).one()
     assert counts["raw_scanned"] == 2
     assert counts["upserted"] == 2
     assert counts["raw_value_mismatches"] == 0
     assert again.id == first_id
     assert again.tracking_number == "TN_NEW"
-    assert _aware(again.updated_at) == frozen
+    assert _aware(again.updated_at) == _aware(first_updated_at)
+    # Even writing the stale value and restoring TN_NEW would change ctid.
+    assert again_ctid == first_ctid
 
 
 def test_backfill_same_batch_writes_only_latest_when_db_is_stale(db_session) -> None:

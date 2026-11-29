@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { datePresets, initialQuery, queryParams, preferenceKey, reportingDate, parseIds, percentToRatio } from './query';
+import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds, percentToRatio } from './query';
 
 describe('profitability page scope', () => {
   it('keeps explicit drill dates and exact business identities ahead of saved preferences', () => {
@@ -43,5 +43,15 @@ describe('profitability page scope', () => {
     const presets = datePresets('2026-11-08');
     expect(presets.some((preset) => preset.id === '7')).toBe(false);
     expect(presets.find((preset) => preset.id === 'month')).toMatchObject({ start: '2026-11-01', end: '2026-11-07' });
+  });
+  it.each(['spu-roi', 'focused-spus'] as const)('restores the delisted filter for %s without conflicting with listed-only', (profile) => {
+    const q = initialQuery(profile, '?shop_pk=7', { delistedOnly: true });
+    persistQuery(profile, q);
+    const restored = initialQuery(profile, '', readPreferences(profile));
+    expect(restored).toMatchObject({ delistedOnly: true, listedOnly: false });
+    expect(queryParams(restored, profile === 'focused-spus').get('delisted_only')).toBe('true');
+    expect(initialQuery(profile, '', { listedOnly: true, delistedOnly: true })).toMatchObject({ listedOnly: true, delistedOnly: false });
+    expect(queryParams(initialQuery(profile, ''), false).get('delisted_only')).toBe('false');
+    localStorage.removeItem(preferenceKey(profile));
   });
 });

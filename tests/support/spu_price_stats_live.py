@@ -1,34 +1,9 @@
-"""SPU 价格统计真实全栈 E2E 支撑：冷启 uvicorn + 隔离 PostgreSQL + 真实 Chromium。
+"""Shared live-API process and SPU fixtures retained for explicit E2E smoke.
 
-与相邻两层的分工（lane `spu-price-e2e`，2026-10-06）
-----------------------------------------------------
-| 层 | 命令 | 数据来源 | 拦什么 |
-| --- | --- | --- | --- |
-| `tests/browser/` mock 渲染 | `test_isolated.sh fast` | 本分支 Jinja + 本地静态服务 + mock JSON | 渲染契约、多视口溢出、字体栈 |
-| `tests/e2e/` live smoke | `test_isolated.sh e2e`（需 :9877） | 常驻服务 + 真数据 | HTTP 形状 |
-| **本层**自包含真实全栈 | `test_isolated.sh fast` | **uvicorn 冷启 + 隔离测试库 + 真实 Chromium** | 价格六指标在浏览器里的真实呈现 |
-
-设计约束（对应 `docs/design/spu-price-statistics.md` §8.1 gate 4）：
-
-- **自包含**：不依赖 :9877，不打 `requires_service`。uvicorn 子进程的
-  `TTS_ERP_DB_URL` 指向 `scripts/test_isolated.sh` 克隆出来的库；端口由内核分配，
-  启动完成后 `/healthz` 探活。API 不可用即失败（不是 skip）。
-- **私有模板**：调用方必须用
-  `TTS_ERP_TEST_NO_DOTENV=1` +
-  `TTS_ERP_TEST_TEMPLATE_DB=tts_erp_test_template_price_e2e` +
-  `--template-db tts_erp_test_template_price_e2e`，因为共享模板会被其它 lane
-  stamp 成本 worktree 尚未合并的 revision（克隆库 `alembic_version` 指向不存在的
-  脚本时 alembic 报 `Can't locate ...`）。
-- **鉴权两条 leg**（§8.1 gate 2）：cookie leg 先 seed 一个 TEST 用户
-  （`test_price_e2e_login`，viewer 角色），浏览器在 context 里真实
-  `POST /v2/auth/login` 拿会话 cookie；api-key leg 仍用 readonly key。
-- **env allowlist**：子进程只拿本模块显式列出的测试键（`api_env`），不继承本机
-  `.env` 的生产凭据（TIKTOK_*、外部前缀等）。
-- **真实行为**：断言页面 DOM 上的价格文本、状态文案、行序；期望值由本模块用
-  `Decimal` **独立算出**（件数加权均值/中位数、原生币种→CNY 换算），不读 API
-  响应，所以 API 与页面同时算错也会被抓到。
-- **只读**：页面加载只发 GET；`LiveBrowser.close()` 断言整场没有写请求。
-- 造数全部 `TEST_PRICE_E2E_` 前缀，module teardown 按子表→父表清干净。
+Also supplies the allowlisted API environment, test Fernet key and process
+lifecycle used by frontend_p2_live and its HTTP integration tests. Browser
+regression retirement must not remove these shared dependencies. Test writes
+remain bound to the isolated runner's clone and clean up only owned TEST rows.
 """
 
 from __future__ import annotations

@@ -464,6 +464,7 @@ def test_metrics_expose_page_scoped_cleanup_gauges_without_object(
 def test_v22_docs_and_layout_match_shipped_contracts() -> None:
     design = (ROOT / "docs/design/tiktok-video-publish.md").read_text()
     architecture = (ROOT / "docs/architecture/architecture-overview.md").read_text()
+    testing_guide = (ROOT / "docs/guides/agent-testing.md").read_text()
     runbook = (ROOT / "docs/ops/video-publish-runbook.md").read_text()
 
     assert "`CONFIRMED_ABSENT` | pending/queued" not in design
@@ -485,7 +486,8 @@ def test_v22_docs_and_layout_match_shipped_contracts() -> None:
     assert "tests/api/test_video_publish.py" not in design
     assert "tests/browser/test_video_publish_page.py" not in design
     assert "0053`–`0066" in runbook
-    assert "bash scripts/test_isolated.sh" in architecture
+    assert "[测试指南](../guides/agent-testing.md)" in architecture
+    assert "bash scripts/test_isolated.sh" in testing_guide
     assert "scripts/test.sh" not in architecture
     assert "tts_erp_v3_test" not in architecture
 

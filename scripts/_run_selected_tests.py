@@ -31,8 +31,8 @@ else:
         select_commits,
     )
 
-PHASES = ("backend", "frontend", "browser")
-BACKEND_EXCLUDED_DIRS = {"browser", "e2e", "fixtures", "frontend", "support", "integration", "__pycache__"}
+PHASES = ("backend", "frontend")
+BACKEND_EXCLUDED_DIRS = {"e2e", "fixtures", "frontend", "support", "integration", "__pycache__"}
 SAFE_MARKS = "not slow and not requires_service and not domain_migration"
 
 
@@ -60,7 +60,7 @@ def _minimal_targets(targets: list[str]) -> list[str]:
 def phase_plan(plan: Selection, scope: str) -> list[Phase]:
     """Partition execution, retaining explicit requirements even under broad roots."""
     live = [SCENARIOS[name] for name in plan.scenarios]
-    required = list(dict.fromkeys([*plan.backend, *plan.checks, *plan.browser_mock, *live]))
+    required = list(dict.fromkeys([*plan.backend, *plan.checks, *live]))
     if plan.frontend:
         required.append(COMPONENTS)
         if not plan.vitest:
@@ -68,19 +68,15 @@ def phase_plan(plan: Selection, scope: str) -> list[Phase]:
                             for path in sorted((ROOT / "tests/frontend").glob("test_*.py")))
     groups = {name: Phase(name, [], []) for name in PHASES}
     for target in dict.fromkeys(required):
-        phase = "browser" if target in live or target.startswith(("tests/browser/", "tests/e2e/")) else (
-            "frontend" if target.startswith("tests/frontend/") else "backend"
-        )
+        phase = "frontend" if target in live or target.startswith("tests/frontend/") else "backend"
         groups[phase].targets.append(target)
         groups[phase].required.append(target)
     if scope == "fast":
-        # Markers place real-API asset cases outside tests/browser/. The report
-        # plugin partitions retained items after SAFE_MARKS, exactly once.
+        # Asset-dependent API cases live outside tests/frontend/. Collect both
+        # roots broadly; the report hook partitions retained items exactly once.
         groups["backend"].targets = ["tests"]
         groups["backend"].backend_all = True
-        groups["frontend"].targets = ["tests/frontend"]
-        groups["browser"].targets = ["tests"]
-        groups["browser"].required = list(dict.fromkeys(["tests/browser", *live]))
+        groups["frontend"].targets = ["tests"]
     elif plan.backend_all:
         roots = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").iterdir()
                        if (path.is_dir() and path.name not in BACKEND_EXCLUDED_DIRS
@@ -89,9 +85,7 @@ def phase_plan(plan: Selection, scope: str) -> list[Phase]:
         groups["backend"].backend_all = True
     for phase in groups.values():
         phase.targets = _minimal_targets(phase.targets)
-        phase.build = phase.name == "browser" or (
-            phase.name == "frontend" and plan.build and not groups["browser"].targets
-        )
+        phase.build = phase.name == "frontend" and (plan.build or bool(live))
     return [phase for phase in groups.values() if phase.targets or phase.backend_all]
 
 
@@ -137,8 +131,10 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, pha
         sys.executable, "-m", "pytest", "-q", "-p", "tests.support.selected_test_report",
         "-p", "tests.support.test_runtime", "--durations=20", "-p", "no:cacheprovider", "-m", SAFE_MARKS,
     ]
+    # Live E2E smoke keeps its explicit isolated-runner entrypoint.
+    args.append("--ignore=tests/e2e")
     if scope == "fast" and phase == "backend":
-        args.extend(["--ignore=tests/frontend", "--ignore=tests/browser", "--ignore=tests/e2e"])
+        args.append("--ignore=tests/frontend")
     if phase == "frontend" and plan.frontend and not plan.build:
         subprocess.run(["npm", "--prefix", "frontend", "run", "typecheck"], cwd=ROOT, env=env, check=True, timeout=120)
     return subprocess.run([*args, *selected.targets], cwd=ROOT, env=env, check=False).returncode

@@ -36,7 +36,7 @@ dev = [
     "tinycss2>=1.3,<2",
     # playwright-python: 浏览器驱动，Apache-2.0，Microsoft
     #   https://github.com/microsoft/playwright-python
-    #   用于 tests/browser/（domain_browser）与 tests/e2e/ 的渲染态断言；
+    #   用于显式 tests/e2e/ smoke 的渲染态断言；
     #   浏览器二进制另需 `playwright install chromium`，缺失时用例 skip。
     "playwright>=1.63",
 ]
@@ -69,7 +69,6 @@ markers = [
     "domain_token_refresh: token 续期",
     "domain_sdk: SDK 自身测试 (miaoshou/endpoints/test_tools.py)",
     "domain_e2e: 需要 live :9877 服务的端到端 smoke",
-    "domain_browser: 浏览器渲染回归（多视口溢出 / 字体栈），本分支渲染 + 本地静态服务，不需要 :9877，随 fast 跑",
     "domain_publishing: 视频发布流水线 (publishing domain / repository / API 契约 / 前端脚本回归)",
     # Layer markers — orthogonal to domain.
     "layer_unit: pure helpers, no DB / no fixtures",

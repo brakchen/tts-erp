@@ -259,11 +259,11 @@ def test_run_cost_snapshots_no_active_spu_returns_zero(db_session, monkeypatch) 
     assert job_row.rows_inserted == 0
 
 
-def test_run_cost_snapshots_uses_purchase_order_lookup(db_session) -> None:
-    """The integration with ``_purchase_order_lookup`` wires through.
-    Without a purchase-order source the lookup returns ``(None, None)``
-    → manual cost is the only source. This is the negative path; the
-    positive path is covered by the seeded-procurement-row test above.
+def test_run_cost_snapshots_uses_maintained_purchase_price(db_session) -> None:
+    """A maintained entry is snapshotted without historical purchase facts.
+
+    PURCHASE_PRICE identifies the effective business price, including entries
+    retained in the legacy manual_product_costs table.
     """
 
     _acct, cp = _seed_account_and_product(
@@ -282,16 +282,12 @@ def test_run_cost_snapshots_uses_purchase_order_lookup(db_session) -> None:
     db_session.flush()
     out = invoke_seeded_job(run_cost_snapshots, db_session)
     assert out["snapshots_written"] >= 1
-    # The TEST row's snapshot is MANUAL_ENTRY (since the purchase-order
-    # lookup returns None for a TEST_ spu_pk with no link).
-    snap = (
-        db_session.execute(
-            select(ProductCostSnapshot).where(ProductCostSnapshot.spu_pk == cp.id)
+    snapshot = db_session.scalars(
+        select(ProductCostSnapshot).where(
+            ProductCostSnapshot.spu_pk == cp.id,
+            ProductCostSnapshot.calculation_version == out["calculation_version"],
         )
-        .scalars()
-        .all()
-    )
-    assert any(
-        s.cost_method == "MANUAL_ENTRY" and s.unit_cost == Decimal("9.9900")
-        for s in snap
+    ).one()
+    assert (snapshot.cost_method, snapshot.unit_cost, snapshot.currency) == (
+        "PURCHASE_PRICE", Decimal("9.9900"), "CNY",
     )

@@ -22,6 +22,8 @@ router is all GETs classified ``readonly`` by middleware so a single
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -579,7 +581,7 @@ def test_shops_anonymous_is_401(api_client):
 def test_list_products_spu_includes_cost_and_image_fields(
     api_client, readonly_key, db_engine
 ):
-    """channel-products rows expose the effective manual cost + mirror URL.
+    """List and detail expose the same effective purchase price + mirror URL.
 
     The 全部 SPU tab needs per-SPU status / current cost / currency and a
     renderable image. Back-compat: the legacy fields stay; the new ones
@@ -604,10 +606,18 @@ def test_list_products_spu_includes_cost_and_image_fields(
     assert r.status_code == 200, r.text
     row = next((x for x in r.json() if x["id"] == cp_id), None)
     assert row is not None, f"seeded SPU missing: {r.text[:300]}"
-    assert row["unit_cost"] is not None
+    assert Decimal(row["unit_cost"]) == Decimal("12.50")
     assert row["currency"] == "CNY"
-    assert row["cost_method"] == "MANUAL_ENTRY"
+    assert row["cost_method"] == "PURCHASE_PRICE"
     assert "image_url" in row and "main_image_url" in row
+
+    detail = api_client.get(
+        f"/v2/commerce/channel-products/{cp_id}",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert detail.status_code == 200, detail.text
+    for field in ("unit_cost", "currency", "cost_method"):
+        assert detail.json()[field] == row[field]
 
 
 def _seed_spu(db_engine, external_id: str) -> int:

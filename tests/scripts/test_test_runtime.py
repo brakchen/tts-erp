@@ -94,6 +94,20 @@ def test_collection_only_does_not_build(tmp_path: Path) -> None:
     assert not (tmp_path / "TEST_builds").exists()
 
 
+def test_explicit_e2e_smoke_still_builds_current_assets(tmp_path: Path) -> None:
+    _project(tmp_path)
+    target = tmp_path / "tests/e2e/test_smoke.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        "import os\ndef test_smoke():\n"
+        "    assert os.environ['TTS_ERP_TEST_PREPARED_RELEASE'] == 'TEST_current'\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "tests/e2e")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "TEST_builds").read_text().splitlines() == ["build"]
+
+
 def test_build_failure_stops_before_test_execution(tmp_path: Path) -> None:
     _project(tmp_path)
     result = _run(tmp_path, build_exit=7)

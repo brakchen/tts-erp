@@ -155,22 +155,43 @@ describe('manual-costs server-total pagination', () => {
       await user.click(workbenchViews().getByRole('button', { name: '最近提交' }));
     }
   }
-  it.each(['all', 'recent'] as const)('disables next on a full final %s page at zero and nonzero offsets', async (view) => {
+  // Resolve the live controls without scanning all 50 rows' actions.
+  const pagingControls = () => within(screen.getByRole('navigation', { name: '采购工作台分页' }));
+  it.each(['all', 'recent'] as const)('disables next on a full final %s page at a nonzero offset', async (view) => {
     const fetcher = setupPages(view, '100'); const user = userEvent.setup(); await openView(view, user);
-    // Resolve the live controls each time without scanning all 50 rows' actions.
-    const pagingControls = () => within(screen.getByRole('navigation', { name: '采购工作台分页' }));
     await screen.findByText('TEST page 0 row 0');
     expect(pagingControls().getByRole('button', { name: '上一页' })).toBeDisabled();
     expect(pagingControls().getByRole('button', { name: '下一页' })).toBeEnabled();
     await user.click(pagingControls().getByRole('button', { name: '下一页' }));
     await screen.findByText('TEST page 50 row 0');
+    expect(pagingControls().getByText('第 2 页 · 共 2 页')).toBeVisible();
+    expect(pagingControls().getByRole('button', { name: '上一页' })).toBeEnabled();
     expect(pagingControls().getByRole('button', { name: '下一页' })).toBeDisabled();
     const calls = fetcher.mock.calls.length;
     await user.click(pagingControls().getByRole('button', { name: '下一页' })); expect(fetcher.mock.calls).toHaveLength(calls);
-    fetcher.mockImplementationOnce(async () => view === 'all' ? json(pageRows(), 200, { 'X-Total-Count': '50' }) : json({ items: historyRows(pageRows()), total: 50 }));
-    await user.click(pagingControls().getByRole('button', { name: '上一页' })); await pagingControls().findByText('第 1 页 · 共 1 页');
-    expect(pagingControls().getByRole('button', { name: '下一页' })).toBeDisabled();
     expect(fetcher.mock.calls.some(([url]) => url.includes('offset=50') && url.includes(view === 'all' ? 'channel-products?' : '/reporting/purchase-prices?'))).toBe(true);
+    expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(false);
+  });
+  it.each(['all', 'recent'] as const)('updates a shrinking %s total when returning to a full final page at zero offset', async (view) => {
+    // Only the destination needs 50 rows for this boundary. Keep the complete
+    // 0 -> 50 -> 0 navigation and total 100 -> 50 update without rendering
+    // three full tables in one case, which exceeds the fixed VM's 5s budget.
+    const fetcher = setupPages(view, '100', false); const user = userEvent.setup(); await openView(view, user);
+    await screen.findByText('TEST partial page');
+    expect(pagingControls().getByRole('button', { name: '下一页' })).toBeEnabled();
+    await user.click(pagingControls().getByRole('button', { name: '下一页' }));
+    await waitFor(() => expect(pagingControls().getByRole('button', { name: '上一页' })).toBeEnabled());
+    expect(pagingControls().getByText('第 2 页 · 共 2 页')).toBeVisible();
+    fetcher.mockImplementationOnce(async () => view === 'all' ? json(pageRows(), 200, { 'X-Total-Count': '50' }) : json({ items: historyRows(pageRows()), total: 50 }));
+    await user.click(pagingControls().getByRole('button', { name: '上一页' }));
+    await screen.findByText('TEST page 0 row 0');
+    expect(pagingControls().getByText('第 1 页 · 共 1 页')).toBeVisible();
+    expect(pagingControls().getByRole('button', { name: '上一页' })).toBeDisabled();
+    expect(pagingControls().getByRole('button', { name: '下一页' })).toBeDisabled();
+    const calls = fetcher.mock.calls.length;
+    await user.click(pagingControls().getByRole('button', { name: '下一页' })); expect(fetcher.mock.calls).toHaveLength(calls);
+    const pageRequests = fetcher.mock.calls.filter(([url]) => url.includes(view === 'all' ? 'channel-products?' : '/reporting/purchase-prices?'));
+    expect(pageRequests.map(([url]) => new URL(url, 'https://test.invalid').searchParams.get('offset'))).toEqual(['0', '50', '0']);
     expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(false);
   });
   it.each(['all', 'recent'] as const)('uses an authoritative remaining %s total even when the returned page is short', async (view) => {

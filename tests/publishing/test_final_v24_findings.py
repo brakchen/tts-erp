@@ -139,8 +139,11 @@ async def test_execution_generation_is_persisted_before_download_side_effect(
 
 @pytest.mark.asyncio
 async def test_stale_spool_cleaner_cannot_address_new_execution_generation(
-    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    db_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Cleanup renewals run in worker threads. Each actor needs its own
+    # connection and committed fixture state, not one shared SAVEPOINT stack.
+    factory = sessionmaker(db_engine, expire_on_commit=False)
     old_generation = uuid4()
     task = _task(status="cancelled", stage="done")
     task.lease_owner = None
@@ -153,92 +156,101 @@ async def test_stale_spool_cleaner_cannot_address_new_execution_generation(
     task.cleanup_intent = "preserve_state"
     task.spool_cleanup_status = "pending"
     task.spool_cleanup_next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
-    db_session.add(task)
-    db_session.commit()
-    task_pk = task.id
     task_public_id = task.public_id
-
-    def factory() -> Session:
-        return Session(
-            bind=db_session.get_bind(), join_transaction_mode="create_savepoint"
-        )
-
-    stale = claim_cleanup_work(
-        factory,
-        CleanupClaimRequest(
-            "TEST-stale-spool", 1, "background", "TESTV24SERIAL", task_public_id
-        ),
-    )
-    assert stale is not None
-    assert getattr(stale, "execution_generation", None) == old_generation
-
     started = threading.Event()
     release = threading.Event()
-    removed_paths: list[Path] = []
-    original_remove = dispatcher._remove_spool
+    stale_run: asyncio.Task[None] | None = None
 
-    async def controlled_remove(path: Path) -> None:
-        removed_paths.append(path)
-        if len(removed_paths) == 1:
-            started.set()
-            await asyncio.to_thread(release.wait, 5)
-            return
-        await original_remove(path)
+    try:
+        with factory() as session:
+            session.add(task)
+            session.commit()
+        task_pk = task.id
 
-    monkeypatch.setattr(dispatcher, "_remove_spool", controlled_remove)
-    monkeypatch.setattr(
-        dispatcher, "require_destructive_script_guard", lambda **_kwargs: None
-    )
-    deps = cast(
-        PublishDependencies,
-        SimpleNamespace(
-            session_factory=factory,
-            instance_id="TEST-stale-spool",
-            device_serial="TESTV24SERIAL",
-            lease_seconds=1,
-            spool_dir=tmp_path,
-            store=SimpleNamespace(remove=lambda *_args: None),
-            adb=SimpleNamespace(),
-        ),
-    )
-    stale_run = asyncio.create_task(_execute_cleanup(stale, deps))
-    assert await asyncio.to_thread(started.wait, 2)
-    db_session.execute(
-        text(
-            "UPDATE publishing.video_publish_tasks "
-            "SET cleanup_lease_expires_at=clock_timestamp()-interval '1 second' "
-            "WHERE id=:id"
-        ),
-        {"id": task_pk},
-    )
-    db_session.commit()
-    await asyncio.sleep(0.4)
-    takeover = claim_cleanup_work(
-        factory,
-        CleanupClaimRequest(
-            "TEST-takeover-spool", 30, "background", "TESTV24SERIAL", task_public_id
-        ),
-    )
-    assert takeover is not None
-    deps.instance_id = "TEST-takeover-spool"
-    deps.lease_seconds = 30
-    await _execute_cleanup(takeover, deps)
+        stale = claim_cleanup_work(
+            factory,
+            CleanupClaimRequest(
+                "TEST-stale-spool", 1, "background", "TESTV24SERIAL", task_public_id
+            ),
+        )
+        assert stale is not None
+        assert getattr(stale, "execution_generation", None) == old_generation
 
-    new_generation = uuid4()
-    new_path = tmp_path / str(task.public_id) / str(new_generation) / "video.mp4"
-    new_path.parent.mkdir(parents=True)
-    new_path.write_bytes(b"TEST-new")
-    db_session.execute(
-        update(VideoPublishTask)
-        .where(VideoPublishTask.id == task_pk)
-        .values(execution_generation=new_generation, spool_path=str(new_path))
-    )
-    db_session.commit()
-    release.set()
-    await stale_run
+        removed_paths: list[Path] = []
+        original_remove = dispatcher._remove_spool
 
-    assert removed_paths == [old_path, old_path]
-    assert new_path.exists()
+        async def controlled_remove(path: Path) -> None:
+            removed_paths.append(path)
+            if len(removed_paths) == 1:
+                started.set()
+                await asyncio.to_thread(release.wait, 5)
+                return
+            await original_remove(path)
+
+        monkeypatch.setattr(dispatcher, "_remove_spool", controlled_remove)
+        monkeypatch.setattr(
+            dispatcher, "require_destructive_script_guard", lambda **_kwargs: None
+        )
+        deps = cast(
+            PublishDependencies,
+            SimpleNamespace(
+                session_factory=factory,
+                instance_id="TEST-stale-spool",
+                device_serial="TESTV24SERIAL",
+                lease_seconds=1,
+                spool_dir=tmp_path,
+                store=SimpleNamespace(remove=lambda *_args: None),
+                adb=SimpleNamespace(),
+            ),
+        )
+        stale_run = asyncio.create_task(_execute_cleanup(stale, deps))
+        assert await asyncio.to_thread(started.wait, 2)
+        with factory() as session:
+            session.execute(
+                text(
+                    "UPDATE publishing.video_publish_tasks "
+                    "SET cleanup_lease_expires_at=clock_timestamp()-interval '1 second' "
+                    "WHERE id=:id"
+                ),
+                {"id": task_pk},
+            )
+            session.commit()
+        await asyncio.sleep(0.4)
+        takeover = claim_cleanup_work(
+            factory,
+            CleanupClaimRequest(
+                "TEST-takeover-spool", 30, "background", "TESTV24SERIAL", task_public_id
+            ),
+        )
+        assert takeover is not None
+        deps.instance_id = "TEST-takeover-spool"
+        deps.lease_seconds = 30
+        await _execute_cleanup(takeover, deps)
+
+        new_generation = uuid4()
+        new_path = tmp_path / str(task_public_id) / str(new_generation) / "video.mp4"
+        new_path.parent.mkdir(parents=True)
+        new_path.write_bytes(b"TEST-new")
+        with factory() as session:
+            session.execute(
+                update(VideoPublishTask)
+                .where(VideoPublishTask.id == task_pk)
+                .values(execution_generation=new_generation, spool_path=str(new_path))
+            )
+            session.commit()
+        release.set()
+        await stale_run
+
+        assert removed_paths == [old_path, old_path]
+        assert new_path.exists()
+    finally:
+        # Drain the old runner before deleting only this test's committed task.
+        release.set()
+        try:
+            if stale_run is not None:
+                await asyncio.gather(stale_run, return_exceptions=True)
+        finally:
+            _delete_task(factory, task_public_id)
 
 
 @pytest.mark.asyncio

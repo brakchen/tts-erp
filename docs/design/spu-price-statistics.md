@@ -90,19 +90,21 @@
 
 | 概念 | 本专项定义 | 禁止替代 |
 | --- | --- | --- |
-| `purchase` | 当前 ROI 对每个选中 SPU 解析出的 CNY `unit_cost_used`；`cost_source=MANUAL` 为人工成本，`DEFAULT_K1` 为 40 CNY 估算 | `miaoshou.purchase_prices`、历史采购单分布、订单支付金额 |
+| `purchase` | 当前 ROI 对每个选中 SPU 解析出的 CNY `unit_cost_used`；当前 `cost_source=PURCHASE_PRICE` 为统一采购价，`DEFAULT_K1` 为 40 CNY 估算 | 绕过统一解析器直接使用 `miaoshou.purchase_prices` 或历史采购单分布、订单支付金额 |
 | `originalSale` | TikTok 同一 `line_items[]` 元素的 `original_price` 单价 observation | `plugin.order_details.origin_sale_price`、Miaoshou `originalPrice` |
 | `paid` | TikTok 同一 `line_items[]` 元素的 `sale_price` 单价 observation | `payment.total_amount`、订单级 GMV 分摊、Miaoshou `discountedPrice` |
 | unit / line / order | quantity 是 unit；一条 `sales_order_lines` 是 line；父 `sales_orders` 是 order | 用订单数替代件数、把行均值再平均 |
 | operating window | 已付款行按父订单的现有页面窗口归属规则过滤；窗口只由页面当前日期控制 | 预测窗口、结算日、售后完成日 |
 | price observation | 同一 `(shop_pk, order_pk, external_line_id)` 的 authority 字段、原始币种、数量、来源版本和 status 的可追溯快照 | 从其它供应商、缺字段猜测、回填实时推断 |
 
+统一采购价由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，缺失时取已核实历史采购成交价。价格统计消费 ROI 已解析的单价和来源，`_price_stats.py::_purchase_metric()` 仅以 `DEFAULT_K1` 作为估算标记，仍兼容旧 `MANUAL` 输入；不在价格统计层重新解析采购价或把历史成交价分布当作当前采购价。
+
 业务事实（付款状态、退款/全损不抹除历史 paid、店铺时区）引用 `docs/business/spu-profitability.md`；本文件只规定存储、解析、聚合、wire 和交互。
 
 ### 1.2 明确非目标
 
 - 不改变任何既有利润、ROI、退款、全损、费率、成本 fallback 或 projection 公式；价格模块是并列只读输出。
-- 不建立 Miaoshou 价格回退链，不把 Miaoshou 价格写成 TikTok authority，不按订单总支付额分摊价格，不把 shipping fee 纳入任何 observation。
+- 不为 `originalSale` / `paid` 建立 Miaoshou 价格回退链，不把 Miaoshou 价格写成 TikTok authority，不按订单总支付额分摊价格，不把 shipping fee 纳入任何 observation。`purchase` 只消费统一解析后的当前采购价。
 - 不把搜索、排序、分页、Tabulator visible columns、projection toggle 或 page profile 改成 totals 的过滤器；只有 shop、已应用 SPU selection、operating window 和 eligibility 进入 population。
 - 不承诺历史原价在 TikTok 原始记录不存在时可重建；回填只能使用匹配的原始 TikTok payload，缺失就记录缺失。
 - 不在 agent lane 执行 Alembic、backfill、service restart、scheduler、生产 dry-run 或生产数据导出；发布由人工执行并保留观测窗口。
@@ -782,6 +784,8 @@ Test odd/even ties, zero-vs-null, missing/invalid independent original vs paid c
 
 ### 7.2 Test layers and concrete matrix
 
+> 2026-11-29 更新：`tests/browser` 浏览器回归层已退役。下表的 browser static / live browser 行及 §7.3 保留为历史设计契约，其中的旧文件与命令不再是当前执行入口。当前价格统计验证保留 `tests/api/test_spu_price_stats.py`、前端组件测试及共享 `tests/support/spu_price_stats_live.py`；`tests/e2e` 仅通过显式 isolated 选择执行。当前测试分层与命令以 [agent-testing.md](../guides/agent-testing.md) 为准。
+
 | Layer | Required test | Evidence / command |
 | --- | --- | --- |
 | parser unit | orders and order_detail same raw fixture; original/sale source, plain/object shape, quantity/gift/status/currency and provenance parity | narrow parser tests through `bash scripts/test_isolated.sh unit ...` |
@@ -792,7 +796,7 @@ Test odd/even ties, zero-vs-null, missing/invalid independent original vs paid c
 | browser static | shared kernel/profile markup, aria, grouped columns contract | useful regression only, never E2E evidence |
 | live browser E2E | real Playwright browser → temporary uvicorn → actual API → same isolated DB; seed then authenticate; prices, sort, totals invariance, errors/retry, mobile | `TTS_ERP_TEST_NO_DOTENV=1 bash scripts/test_isolated.sh e2e tests/browser/test_spu_price_stats_live.py`; pre-collection bootstrap sentinel must prove no `.env` import, collection >0, unavailable browser/API is failure, not skip-green |
 
-### 7.3 Real E2E execution contract
+### 7.3 Real E2E execution contract（历史设计，浏览器回归层已退役）
 
 The live test files are `tests/browser/test_spu_price_stats_live.py` and `tests/support/spu_price_stats_live.py` after explicit release (projection owner released these paths; this doc lane still does not edit them). The test module must declare the verified registry markers exactly:
 

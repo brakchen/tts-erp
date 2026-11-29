@@ -315,7 +315,7 @@ def _seed_spu(
     spu_id: str,
     *,
     title: str | None = None,
-    status: str = "ACTIVATE",
+    status: str | None = "ACTIVATE",
 ) -> int:
     # pi-lens-ignore: python-sql-injection
     return sess.execute(
@@ -3285,6 +3285,79 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
     }
 
 
+@pytest.mark.parametrize("include_all", [False, True])
+@pytest.mark.parametrize("selection", ["activity", "exact", "focused"])
+def test_spu_roi_delisted_only_filters_catalog_and_totals(
+    api_client, readonly_key, db_engine, include_all, selection
+):
+    """下架白名单在分页前限定明细、汇总，并与无活动/精确/关注范围相交。"""
+    statuses = {
+        "DEACTIVATE": "DEACTIVATE", "DELETED": "DELETED",
+        "SUSPENDED": "SUSPENDED", "ARCHIVED": "ARCHIVED",
+        "LOWER": "deactivate", "ACTIVE": "ACTIVATE", "DRAFT": "DRAFT",
+        "UNKNOWN": "TEST_UNKNOWN", "NULL": None, "IDLE": "DEACTIVATE",
+    }
+    selected = set(statuses) - {"ARCHIVED"} if selection != "activity" else set(statuses)
+    with Session(db_engine) as sess:
+        shop_pk = _seed_shop(sess, "TEST_SELLER_DELISTED")
+        for suffix, status in statuses.items():
+            spu_id = f"TEST_ROI_DELISTED_{suffix}"
+            spu_pk = _seed_spu(sess, shop_pk, spu_id, status=status)
+            if suffix != "IDLE":
+                _seed_order_line(
+                    sess, shop_pk=shop_pk, spu_pk=spu_pk,
+                    order_id=f"TEST_ORDER_DELISTED_{suffix}",
+                    status=PAID_ORDER_STATUS, line_ext=f"TEST_LINE_DELISTED_{suffix}",
+                    qty="1", unit_price="263300", paid=True,
+                )
+            if selection == "focused" and suffix in selected:
+                sess.execute(
+                    text("INSERT INTO reporting.focused_spus (shop_pk, spu_id, active) "
+                         "VALUES (:shop_pk, :spu_id, true)"),
+                    {"shop_pk": shop_pk, "spu_id": spu_id},
+                )
+        sess.commit()
+
+    params = {
+        "shop_pk": shop_pk, "delisted_only": "true",
+        "include_all": str(include_all).lower(),
+    }
+    if selection == "exact":
+        params["spu_ids"] = ",".join(f"TEST_ROI_DELISTED_{suffix}" for suffix in sorted(selected))
+    elif selection == "focused":
+        params["scope"] = "focused"
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
+    expected_orders = len(expected)
+    if include_all:
+        expected.add("IDLE")
+    assert {item["spu_id"] for item in body["items"]} == {
+        f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
+    }
+    assert body["total"] == len(expected)
+    assert body["totals"]["total_orders"] == expected_orders
+    page = api_client.get(
+        "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}
+    )
+    assert page.status_code == 200, page.text
+    assert len(page.json()["items"]) == 1
+    assert page.json()["total"] == body["total"]
+    assert page.json()["totals"] == body["totals"]
+
+
+def test_spu_roi_rejects_conflicting_listing_filters(api_client, readonly_key):
+    response = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        params={"listed_only": "true", "delisted_only": "true"},
+    )
+    assert response.status_code == 422
+    assert "cannot be combined" in response.json()["detail"]
+
+
 def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     api_client, readonly_key, db_engine
 ):
@@ -4433,11 +4506,24 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 
 
 def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
+    """Keep the approved cost warning while retired risk badges stay absent."""
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    assert "row.uses_default_unit_cost === true, '缺成本'" in table
-    assert "row.refund_rate_alert === true, '高退款'" in table
-    assert "default_cost_alert_message" in table and "refund_rate_alert_message" in table
-    assert "span.textContent = textValue" in table
+    definitions = table.split("const flags:", 1)[1].split("const tags", 1)[0]
+    flags = {
+        key: (re.sub(r"\s+", " ", condition.strip()), label, tip.strip())
+        for condition, key, label, tip in re.findall(
+            r"\[\s*(row\.[^,]+),\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*([^\]]+)\]",
+            definitions,
+        )
+    }
+    # a99e8925 retired loss/refund/unsettled badges, not missing-cost evidence.
+    assert set(flags) == {"listed", "missing-cost"}
+    assert flags["listed"] == ("row.status === 'ACTIVATE'", "已上架", "undefined")
+    assert flags["missing-cost"] == (
+        "row.uses_default_unit_cost === true", "缺成本", "presentation.default_cost_alert_message",
+    )
+    assert "span.dataset.flag = key" in table and "span.textContent = textValue" in table
+    assert "if (tip) span.title = text(tip)" in table
     assert "'⚠'" not in table and '"⚠"' not in table
 
 
@@ -4464,14 +4550,18 @@ def test_spu_roi_js_targets_dashboard_hooks():
 
 
 def test_spu_roi_projection_render_tolerates_stale_html_shell():
-    """React creates projection nodes; absent values no longer depend on legacy hooks."""
+    """Projection values survive absent metadata without reviving retired status UI."""
     summary = _react_profitability_source("Summary.tsx")
     contracts = _react_profitability_source("contracts.ts")
     # Summary.test.tsx exercises null/empty/absent values in the rendered component.
-    # This boundary guards projection ownership, without pinning formatter internals.
+    # cba16971 retired the status badge; server amounts and missing values remain.
     assert "optionalRecord(data.meta.projection)" in summary
-    assert "status[String(data.totals.projection_status)] ?? text(data.totals.projection_status)" in summary
-    assert "values[field]" in summary and "id={prefix + id}" in summary
+    projected_fields = {field for _, field, _ in _react_profitability_metrics("projectedMetrics")}
+    assert {"projected_net_revenue", "projected_net_profit", "projected_future_full_loss_qty"} <= projected_fields
+    for field in ("projected_net_revenue", "projected_net_profit"):
+        assert re.search(rf"displayValue\(\s*totals\.{field}\s*\)", summary)
+    assert "displayValue(values[field])" in summary and "id={prefix + id}" in summary
+    assert 'id="sum-projection-status"' not in summary
     assert "document.querySelector" not in summary and "getElementById" not in summary
     assert "value === null || value === undefined || value === '' ? '—'" in contracts
 
@@ -4625,8 +4715,11 @@ def test_spu_roi_js_review_fixes_present():
     summary = _react_profitability_source("Summary.tsx")
     for foreign in ("loadMe", "ops-identity", "btn-logout", "ROI_HARD_LOSS", "PASS_LINE", "REFUND_RATE_ALERT"):
         assert foreign not in page + table + details + summary
-    assert "row.refund_rate_alert === true" in table
-    assert "row.has_unsettled_orders === true" in table and "row.profit_status === 'loss'" in table
+    # Badge retirement did not remove the server-owned loss state or cost warning.
+    assert "row.profit_status === 'loss'" in table
+    assert "row.uses_default_unit_cost === true" in table
+    for retired_flag in ("row.refund_rate_alert", "row.has_unsettled_orders"):
+        assert retired_flag not in table
     assert "instance.on('rowClick'" in table and "createPortal(<DrillDetails" in page
     assert "if (tab === 'pnl') return" in details
     assert "cache.get(key)" in details and "requestJson<unknown>(root, path" in details
@@ -5164,9 +5257,20 @@ def test_spu_roi_drill_orders_strict_full_loss_flag(api_client, readonly_key, db
 
 
 def test_spu_roi_all_date_preset_clears_both_bounds():
+    """A preset clears both inputs and flushes any pending typed-date update."""
     page = _react_profitability_source("index.tsx")
-    preset = page.split("function preset(", 1)[1].split("const closeDrill", 1)[0]
-    assert "setDateStart(start); setDateEnd(end); commitDates(start, end)" in preset
+    preset = re.search(r"function preset\([^)]*\)\s*\{([^}]+)\}", page)
+    flush = re.search(r"function flushDates\([^)]*\)\s*\{([^}]+)\}", page)
+    assert preset is not None and flush is not None
+    for call in ("setDateStart(start)", "setDateEnd(end)", "flushDates(start,end)"):
+        assert call in re.sub(r"\s+", "", preset[1])
+    assert "scheduleDates" not in preset[1] and "setTimeout" not in preset[1]
+    # 403199cc routes presets through the immediate flush so an old timer cannot
+    # restore a previously typed range after the user has selected "不限".
+    compact_flush = re.sub(r"\s+", "", flush[1])
+    assert compact_flush.index("clearTimeout(dateTimer.current)") < compact_flush.index("commitDates(start,end)")
+    assert "start!==query.wStart||end!==query.wEnd" in compact_flush
+    assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true\s*\}\)", page)
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '不限', start: '', end: ''" in query
     assert "onPress={() => preset(start, end)}" in page
@@ -5190,18 +5294,34 @@ def test_spu_roi_tabulator_fills_container_width():
 
 
 def test_spu_roi_table_wrap_content_insets_match_toolbar():
-    """Scope, selection, metrics and table share the same application content owner."""
+    """Filter and detail panels reuse shared insets regardless of extra classes."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     page = _react_profitability_source("index.tsx")
     css = _react_profitability_source("profitability.css")
     workspace = (root / "frontend/src/app/workspace.css").read_text(encoding="utf-8")
     assert 'className="erp-page"' in page
-    assert 'className="erp-profit-controls"' in page
-    assert 'className="erp-panel min-w-0 space-y-4"' in page
+    sections = re.findall(r"<section\b[^>]*>", page)
+    for label in ("店铺、日期与 SPU 筛选", "商品经营明细"):
+        section = next((tag for tag in sections if f'aria-label="{label}"' in tag), None)
+        assert section is not None, label
+        classes = re.search(r'\bclassName="([^"]+)"', section)
+        assert classes is not None and "erp-panel" in classes[1].split(), label
     assert "<Selection " in page and "<Summary " in page
-    assert ".erp-main" in workspace and ".erp-panel" in workspace
-    assert "padding: 24px" in workspace and "background: var(--surface)" in workspace
-    assert "margin-inline" not in css and "margin-left" not in css
-    assert ".erp-profit-grid" in css and "max-width: 100%" in css
+    panel = re.search(r"\.erp-panel\s*\{([^}]*)\}", workspace)
+    assert panel is not None and re.search(r"\bpadding\s*:", panel[1])
+    assert "min-width: 0" in panel[1] and "background: var(--surface)" in panel[1]
+    controls = re.search(r"\.erp-profit-controls\s*\{([^}]*)\}", css)
+    assert controls is not None and not re.search(r"\bpadding(?:-inline|-left|-right)?\s*:", controls[1])
+    grid = re.search(r"\.erp-profit-grid\s*\{([^}]*)\}", css)
+    assert grid is not None and "max-width: 100%" in grid[1]
+    # Local content may indent inside a panel (for example freshness details).
+    # Only container margins can shift the shared filter/detail content edges.
+    horizontal_margin = r"(?:^|;)\s*margin(?:-(?:inline(?:-start|-end)?|left|right))?\s*:"
+    for selector, declarations in (
+        (".erp-panel", panel[1]),
+        (".erp-profit-controls", controls[1]),
+        (".erp-profit-grid", grid[1]),
+    ):
+        assert not re.search(horizontal_margin, declarations), selector
     assert "max-width: 100%" in (root / "frontend/src/shared/tables.css").read_text(encoding="utf-8")
