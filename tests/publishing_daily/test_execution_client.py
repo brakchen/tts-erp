@@ -227,3 +227,15 @@ def test_manifest_submit_lost_response_uses_same_request_id_and_normalized_body(
     assert "serverTime" not in calls[0] and "plannedCount" not in calls[0]
     assert calls[0]["requestId"] != "old-preview-id"
     api.close()
+
+
+def test_preview_client_path_is_registered_in_actual_api_router(tmp_path):
+    from tts_erp_v2.api.v2.daily_video import router
+    preview_route = next(route for route in router.routes if route.name == "preview")
+    def server(request):
+        assert request.url.path.removeprefix("/tts") == preview_route.path
+        assert request.method in preview_route.methods
+        return httpx.Response(200, json={"manifestHash": "normalized"})
+    api = client(tmp_path, server)
+    assert api.preview({"businessDate": "2026-11-29", "storePlans": []}, request_key="preview") == {"manifestHash": "normalized"}
+    api.close()
