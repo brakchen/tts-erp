@@ -16,3 +16,6 @@
 [submodule "plugins/supplier_tag"]
 	path = plugins/supplier_tag
 	url = git@github.com:brakchen/supplier_tag.git
+[submodule "plugins/buy-assistant"]
+	path = plugins/buy-assistant
+	url = https://github.com/brakchen/buy-assistant.git
