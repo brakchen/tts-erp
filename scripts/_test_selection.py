@@ -16,6 +16,30 @@ PACKAGER = "tests/frontend/test_build_package.py"
 SOURCE_CONTRACTS = "tests/frontend/test_source_contracts.py"
 STYLE_TOKENS = "tests/frontend/test_style_tokens.py"
 SELECTOR_TESTS = "tests/scripts/test_test_selection.py"
+PLUGIN_METADATA_TEST = "tests/scripts/test_plugin_metadata.py"
+PLUGIN_CONTRACT_TESTS = (
+    "tests/api/test_cross_repo_plugin_contract.py", "tests/api/test_analytics_dumps_v4.py",
+    "tests/api/test_analytics_v2_contract.py", "tests/api/test_analytics_v2_errors.py",
+    "tests/api/test_analytics_coverage.py", "tests/api/test_cors.py",
+    "tests/api/test_campaign_snapshot.py", "tests/api/test_order_sync_contract.py",
+    "tests/api/test_monitor_telemetry.py", "tests/api/test_monitor_health_wiring.py",
+    "tests/api/test_intercept_sync.py", "tests/api/test_intercept_configs.py", "tests/plugin",
+)
+# Exact gitlinks only: an unknown collector or a tracked file inside plugins/
+# must still reach the broad fallback. Collector tests run in their own repos.
+PLUGIN_POINTERS = frozenset({
+    "plugins/ads-data-sync", "plugins/order-data-sync", "plugins/miaoshou-order-capture",
+    "plugins/monitor", "plugins/tts-request-intercept", "plugins/supplier_tag",
+    "plugins/buy-assistant",
+})
+SHIPMENT_STUB_PATHS = frozenset({
+    "tts_erp_v2/jobs/tiktok/shipment_stubs.py", "scripts/oneoff_backfill_shipment_stubs.py",
+})
+SHIPMENT_STUB_TESTS = (
+    "tests/jobs_tiktok", "tests/analytics", "tests/api/test_spu_roi_api.py",
+    "tests/api/test_spu_roi_evidence.py", "tests/api/test_spu_roi_query_efficiency.py",
+    "tests/sync_worker/test_transaction_boundaries.py",
+)
 ZABBIX_TEMPLATE = "docs/plugins/monitor/zabbix-monitor.yaml"
 ZABBIX_CHECK = "tests/scripts/test_zabbix_monitor_template.py"
 PROTOTYPE_CHECK = "tests/scripts/test_prototype_assets.py"
@@ -102,6 +126,23 @@ API_CONTRACTS = {
     ),
     "users": (("users",), ("tests/api/test_user_auth.py", "tests/api/test_frontend_remaining_cookie_writes.py")),
     "video_publish": (("video-publish",), ("tests/publishing/test_http_contracts.py",)),
+    "reporting": (
+        ("dashboard", "manual-costs"),
+        (
+            "tests/reporting", "tests/api/test_reporting_cost_snapshots.py",
+            "tests/api/test_reporting_profit_daily.py", "tests/api/test_manual_costs.py",
+            "tests/api/test_manual_costs_single_tx.py", "tests/api/test_manual_costs_page_v2.py",
+            "tests/api/test_manual_cost_import.py", "tests/api/test_missing_cost_photos.py",
+            "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py",
+            "tests/api/test_frontend_remaining_manual_identity.py", "tests/api/test_endpoints_index.py",
+            "tests/api/test_llm_context.py", "tests/api/test_middleware.py", "tests/api/test_user_auth.py",
+            "tests/api/test_pages.py",
+            "tests/scripts/test_frontend_remaining_catalogue_queries_live.py",
+            "tests/scripts/test_frontend_remaining_live_api.py",
+            "tests/scripts/test_frontend_remaining_roles_sessions_live_api.py",
+            "tests/scripts/test_frontend_remaining_runtime_users_live_api.py",
+        ),
+    ),
 }
 
 SCENARIOS = {
@@ -159,6 +200,13 @@ def _contract(selection: Selection, api: str) -> None:
 
 
 def _classify(selection: Selection, path: str) -> str:
+    if path == ".gitmodules" or path in PLUGIN_POINTERS:
+        selection.checks.append(PLUGIN_METADATA_TEST)
+        selection.backend.extend(PLUGIN_CONTRACT_TESTS)
+        return "collector metadata/pin; validate ERP intake contracts, collector tests stay in its repository"
+    if path in SHIPMENT_STUB_PATHS:
+        selection.backend.extend(SHIPMENT_STUB_TESTS)
+        return "shipment stubs; order/detail/logistics/backfill writers and profitability readers"
     if path.startswith(PROTOTYPE_PREFIX) and Path(path).suffix in {".html", ".css", ".js"}:
         selection.checks.append(PROTOTYPE_CHECK)
         return "prototype HTML references, CSS and JavaScript syntax; no application build"
