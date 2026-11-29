@@ -57,6 +57,57 @@ def test_navigation_drawer_theme_and_focus(frontend_browser_renderer, prefix):
     page.wait_for_function("el => document.activeElement === el", arg=trigger.element_handle())
 
 
+@pytest.mark.parametrize("width", [375, 1440])
+@pytest.mark.parametrize("slug", ["daily-video", "intercept-requests"])
+def test_shared_header_text_does_not_overlap_session_actions(frontend_browser_renderer, tmp_path, width, slug):
+    page = frontend_browser_renderer.open(f"/tts/v2/pages/{slug}", width=width)
+    wait_canned_page(page, slug)
+    header = page.locator(".erp-header")
+    identity = header.get_by_text("TEST 运营", exact=True)
+    identity.wait_for(state="visible")
+    page.evaluate("document.fonts.ready")
+    assert header.get_by_role("heading", level=1).is_visible()
+    logout = header.get_by_role("button", name="退出登录", exact=True)
+    toggle = header.locator(".erp-navigation-toggle")
+    # Trial clicks assert that both controls remain reachable without logging
+    # out or opening a drawer that would obscure the header under measurement.
+    logout.click(trial=True)
+    toggle.click(trial=True)
+    controls = {name: target.bounding_box() for name, target in (
+        ("session", identity), ("logout", logout), ("navigation", toggle),
+    )}
+    bounds = header.bounding_box()
+    assert bounds and all(controls.values())
+    # The old flex:1 title box shrank without viewport overflow while its
+    # breadcrumb text painted over the session name. Measure actual text runs,
+    # not just the non-overlapping flex item border boxes.
+    runs = header.locator(".erp-header-titles").evaluate("""element => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const result = [];
+        let node;
+        while ((node = walker.nextNode())) {
+            if (!node.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects()) {
+                if (rect.width && rect.height) result.push({
+                    text: node.textContent.trim(), x: rect.x, y: rect.y,
+                    width: rect.width, height: rect.height,
+                });
+            }
+        }
+        return result;
+    }""")
+    assert runs
+    for run in runs:
+        assert bounds["x"] - 1 <= run["x"] and run["x"] + run["width"] <= bounds["x"] + bounds["width"] + 1, run
+        for name, box in controls.items():
+            overlap_x = min(run["x"] + run["width"], box["x"] + box["width"]) - max(run["x"], box["x"])
+            overlap_y = min(run["y"] + run["height"], box["y"] + box["height"]) - max(run["y"], box["y"])
+            assert overlap_x <= 1 or overlap_y <= 1, {"text": run, "control": name, "bounds": box}
+    page.screenshot(path=str(tmp_path / f"TEST_header_{slug}_{width}.png"), animations="disabled", full_page=True)
+
+
 @pytest.mark.parametrize("prefix", ["", "/tts"])
 @pytest.mark.parametrize("width", [375, 1440, 2560])
 @pytest.mark.parametrize("slug,title", [
