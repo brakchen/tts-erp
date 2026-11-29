@@ -29,9 +29,12 @@ def upgrade() -> None:
         )
     """)
     op.execute("ALTER TABLE plugin.ad_raw_log DROP CONSTRAINT ck_ad_raw_log_kind")
+    # The new allowed set contains every value accepted by the validated old
+    # constraint. Avoid scanning the raw-log table while holding the DDL lock;
+    # PostgreSQL still checks every subsequent INSERT/UPDATE with NOT VALID.
     op.execute("""
         ALTER TABLE plugin.ad_raw_log ADD CONSTRAINT ck_ad_raw_log_kind
-        CHECK (kind IN ('daily', 'today', 'campaignSnapshot'))
+        CHECK (kind IN ('daily', 'today', 'campaignSnapshot')) NOT VALID
     """)
 
 
