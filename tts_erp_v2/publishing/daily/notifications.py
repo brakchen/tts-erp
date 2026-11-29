@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import insert
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigSecret
 from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
 from tts_erp_v2.proxy.token_service import decrypt
+from tts_erp_v2.publishing.daily.repository import add_event, lock_event_stream
 from tts_erp_v2.runtime_config.repository import published_revision
 from tts_erp_v2.runtime_config.validation import is_secret_reference
 
@@ -149,6 +150,7 @@ def expand_pending(session, *, limit=50):
 
 
 def schedule_reminders(session, *, limit=50):
+    lock_event_stream(session)
     try:
         revision = config(session)
     except NotificationError:
@@ -170,10 +172,11 @@ def schedule_reminders(session, *, limit=50):
             bucket = int((now - hold.created_at).total_seconds()) // interval
             if bucket < 1:
                 continue
-            session.execute(insert(DailyEvent).values(batch_id=hold.batch_id, incident_id=hold.id,
-                event_key=f"captcha-reminder:{hold.id}:{channel['id']}:{bucket}", kind="captcha.reminder",
-                actor="notification-worker", payload={"channelId": channel["id"]}, notification_state="pending"
-            ).on_conflict_do_nothing(index_elements=[DailyEvent.event_key]))
+            event_key = f"captcha-reminder:{hold.id}:{channel['id']}:{bucket}"
+            if session.scalar(select(DailyEvent.id).where(DailyEvent.event_key == event_key)) is None:
+                add_event(session, batch_id=hold.batch_id, incident_id=hold.id,
+                    event_key=event_key, kind="captcha.reminder", actor="notification-worker",
+                    payload={"channelId": channel["id"]}, notify=True)
 
 
 class PinnedHTTPSConnection(http.client.HTTPSConnection):

@@ -92,7 +92,7 @@ def required_role(method: str, route_path: str) -> Role | None:
     if path.startswith("/miaoshou/callback"):
         return None
     if path.startswith("/v2/daily-video/"):
-        if path.startswith("/v2/daily-video/executor-grants"):
+        if path.startswith(("/v2/daily-video/executor-grants", "/v2/daily-video/controls")):
             return Role.ADMIN
         return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
     if normalized_method == "POST" and path.startswith("/v2/video-publish/tasks"):

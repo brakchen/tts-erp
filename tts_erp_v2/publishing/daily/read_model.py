@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import PurePosixPath
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction, DailyBatch, DailyEvent, DailyExecutionSession, DailyHold,
@@ -18,6 +18,7 @@ LABELS = {
     "paused": "已暂停", "awaiting_human": "等待人工处理", "acknowledged": "人工已知晓",
     "recheck_requested": "等待模型复查", "rechecking": "正在复查", "resolved": "已解除",
     "resolution_check_requested": "等待模型复查",
+    "partial": "部分完成（有缺口）", "user_pause": "人工暂停",
     "submitted_unconfirmed": "已提交，待确认", "published_verified": "已核实发布",
     "failed_unsubmitted": "未提交失败", "unknown": "结果待核对", "blocked": "已阻塞",
     "not_started": "未开始", "pending": "等待处理", "linked_verified": "已核实挂链",
@@ -63,8 +64,7 @@ def batch(session, actor, batch_id):
     counts.update(submitted=sum(v.submitted_at is not None for v in videos),
                   musicExceptions=sum(v.music_status == "failed" for v in videos),
                   musicUnknown=sum(v.music_status == "unknown" for v in videos))
-    paused = session.scalar(select(DailyHold.id).where(DailyHold.batch_id == row.id,
-        DailyHold.kind == "user_pause", DailyHold.status != "resolved").limit(1))
+    paused = any(h["kind"] == "user_pause" for h in result.get("holds", []))
     status = "paused" if paused else row.phase
     return {**result, "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
             "storeLabels": [str(p.snapshot.get("shopName") or p.snapshot.get("shopLabel") or f"店铺 {p.shop_pk}") for p in plans],
@@ -76,11 +76,11 @@ def batch(session, actor, batch_id):
 def batches(session, actor, *, status=None, cursor=None, limit=50):
     query = select(DailyBatch)
     if status == "active":
-        query = query.where(DailyBatch.phase != "complete")
+        query = query.where(DailyBatch.phase.not_in(["complete", "partial"]))
     elif status == "paused":
         query = query.where(DailyBatch.id.in_(select(DailyHold.batch_id).where(
             DailyHold.kind == "user_pause", DailyHold.status != "resolved")))
-    elif status in {"planned", "publishing", "linking", "complete"}:
+    elif status in {"planned", "publishing", "linking", "complete", "partial"}:
         query = query.where(DailyBatch.phase == status)
     elif status:
         raise DailyError("INVALID_BATCH_FILTER", 422)
@@ -158,7 +158,7 @@ def resources(session, actor):
         serial = row.resource_key.removeprefix("device:")
         action = session.get(DailyAction, row.action_id) if row.action_id else None
         executor = session.get(DailyExecutionSession, row.execution_session_id) if row.execution_session_id else None
-        blocking = session.scalar(select(DailyHold).where(DailyHold.scope_key.in_([serial, row.resource_key]),
+        blocking = session.scalar(select(DailyHold).where(or_(DailyHold.scope_type == "global", DailyHold.scope_key.in_([serial, row.resource_key])),
             DailyHold.status != "resolved").limit(1))
         items.append({"resourceId": hashlib.sha256(row.resource_key.encode()).hexdigest()[:24],
             "label": mask(serial), "deviceSerialMasked": mask(serial), "statusLabel": label(row.state),
@@ -166,3 +166,11 @@ def resources(session, actor):
             "activeTaskLabel": action.operation if action else None, "closeoutStatusLabel": "以批次收尾核验为准",
             "lastExecutorSeenAt": iso(executor.last_seen_at) if executor else None})
     return page(session, items)
+
+
+def controls(session):
+    return page(session, [{"holdId": str(h.id), "scopeType": h.scope_type, "scopeKey": h.scope_key,
+        "rowVersion": h.version, "status": h.status, "createdAt": iso(h.created_at),
+        "allowedActions": ["resume"] if h.status != "resolved" else []}
+        for h in session.scalars(select(DailyHold).where(DailyHold.kind == "user_pause",
+            DailyHold.status != "resolved").order_by(DailyHold.created_at))])

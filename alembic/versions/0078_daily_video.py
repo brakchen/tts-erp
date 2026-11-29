@@ -20,6 +20,7 @@ CREATE TABLE publishing.daily_batches (
 	policy JSONB NOT NULL,
 	phase TEXT NOT NULL,
 	revision INTEGER NOT NULL,
+	row_version INTEGER NOT NULL,
 	control_version INTEGER NOT NULL,
 	created_by TEXT NOT NULL,
 	created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,

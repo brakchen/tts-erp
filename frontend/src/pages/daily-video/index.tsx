@@ -12,7 +12,7 @@ import { useDailyPage } from './useDailyPage';
 
 const api = '/v2/daily-video';
 const refreshKey = 'tts-erp.daily-video.refresh';
-const filters = [['', '全部'], ['active', '尚未结束'], ['planned', '待发布'], ['publishing', '发布中'], ['linking', '挂链中'], ['paused', '已暂停'], ['complete', '已结束']] as const;
+const filters = [['', '全部'], ['active', '尚未结束'], ['planned', '待发布'], ['publishing', '发布中'], ['linking', '挂链中'], ['paused', '已暂停'], ['partial', '部分完成'], ['complete', '全部完成']] as const;
 const batchPath = (id: string) => `${api}/batches/${encodeURIComponent(id)}`;
 const holdPath = (id: string) => `${api}/holds/${encodeURIComponent(id)}`;
 function exactBatch(value: unknown, id: string): Batch { const row = decodeBatch(value); if (row.batchId !== id) throw new Error('批次身份不匹配'); return row; }

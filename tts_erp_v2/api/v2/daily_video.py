@@ -13,6 +13,7 @@ from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
 from tts_erp_v2.publishing.daily import service, read_model
 from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS, canonical_hash
+from tts_erp_v2.publishing.daily.repository import add_event, lock_event_stream
 
 
 class PrivateInputRoute(APIRoute):
@@ -150,6 +151,25 @@ def resources(request: Request, session: SessionDep):
     return read_model.resources(session, actor(request))
 
 
+@router.get("/controls")
+def controls(request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    return read_model.controls(session)
+
+
+@router.post("/controls/pause")
+def pause_scope(body: Payload, request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    return call(session, request, "pause_scope", body, write=True)
+
+
+@router.post("/controls/resume")
+def resume_scope(body: Payload, request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    expected_version(body)
+    return call(session, request, "resume_scope", body, write=True)
+
+
 @router.get("/events")
 def events(request: Request, session: SessionDep, cursor: str | None = None,
            batchId: str | None = None, limit: int = Query(50, ge=1, le=100)):
@@ -214,6 +234,7 @@ def grant(body: Payload, request: Request, session: SessionDep):
         or type(body.get("enabled", True)) is not bool or type(body.get("expectedVersion")) is not int):
         raise HTTPException(422, {"code": "INVALID_GRANT"})
     digest = canonical_hash(body)
+    lock_event_stream(session)
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                     {"key": "daily-grant:" + target})
     replay = session.scalar(select(DailyCommand).where(DailyCommand.actor == principal,
@@ -235,6 +256,8 @@ def grant(body: Payload, request: Request, session: SessionDep):
               "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
     session.add(DailyCommand(actor=principal, operation="executor_grant", request_id=request_id,
                              payload_hash=digest, response=result))
+    add_event(session, actor=principal, kind="executor.grant_changed",
+              payload={"actor": target, "version": row.version, "enabled": row.enabled})
     session.commit()
     return result
 
