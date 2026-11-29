@@ -553,19 +553,21 @@ it('uses tag arrays and retains a pending tag after failed save until an explici
       expect(JSON.parse(String(init.body))).toEqual({ tags: savedTags });
       return patchCount === 1 ? json({}, 422) : json({ ...asset, tags: savedTags });
     }
-    if (url.endsWith(assetPath)) return json({ ...asset, tags: existingTags, used_by: [] });
-    return json(page([{ ...asset, tags: existingTags }]));
+    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.click(await findButton('编辑 ' + asset.filename));
   const editor = within(await screen.findByRole('dialog', { name: '编辑素材' }));
+  await user.click(await editor.findByRole('row', { name: existingTags[0] }));
   const input = editor.getByLabelText('新增标签');
   await user.type(input, ' TEST_待保存 ');
   expect(patchCount).toBe(0);
   await user.click(editor.getByRole('button', { name: '保存资料' }));
   expect(await editor.findByText(/保存未完成/)).toBeVisible();
   expect(input).toHaveValue(' TEST_待保存 ');
+  expect(editor.getByRole('row', { name: existingTags[0] })).toHaveAttribute('aria-selected', 'true');
   expect(patchCount).toBe(1);
   await user.click(editor.getByRole('button', { name: '保存资料' }));
   expect(await screen.findByText(/素材资料已保存/)).toBeVisible();
