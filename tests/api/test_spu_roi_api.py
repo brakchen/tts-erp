@@ -5240,6 +5240,15 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     assert "min-width: 0" in panel[1] and "background: var(--surface)" in panel[1]
     controls = re.search(r"\.erp-profit-controls\s*\{([^}]*)\}", css)
     assert controls is not None and not re.search(r"\bpadding(?:-inline|-left|-right)?\s*:", controls[1])
-    assert "margin-inline" not in css and "margin-left" not in css
-    assert ".erp-profit-grid" in css and "max-width: 100%" in css
+    grid = re.search(r"\.erp-profit-grid\s*\{([^}]*)\}", css)
+    assert grid is not None and "max-width: 100%" in grid[1]
+    # Local content may indent inside a panel (for example freshness details).
+    # Only container margins can shift the shared filter/detail content edges.
+    horizontal_margin = r"(?:^|;)\s*margin(?:-(?:inline(?:-start|-end)?|left|right))?\s*:"
+    for selector, declarations in (
+        (".erp-panel", panel[1]),
+        (".erp-profit-controls", controls[1]),
+        (".erp-profit-grid", grid[1]),
+    ):
+        assert not re.search(horizontal_margin, declarations), selector
     assert "max-width: 100%" in (root / "frontend/src/shared/tables.css").read_text(encoding="utf-8")
