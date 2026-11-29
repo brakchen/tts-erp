@@ -1,0 +1,168 @@
+"""Read-only UI projections; workflow permissions and totals stay server-owned."""
+from __future__ import annotations
+
+import hashlib
+from pathlib import PurePosixPath
+
+from sqlalchemy import func, select
+
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction, DailyBatch, DailyEvent, DailyExecutionSession, DailyHold,
+    DailyNotification, DailyResourceLease, DailyStorePlan, DailyVideoTask,
+)
+from tts_erp_v2.publishing.daily import service
+from tts_erp_v2.publishing.daily.domain import DailyError, identifier, iso
+
+LABELS = {
+    "planned": "待发布", "publishing": "发布中", "linking": "挂链中", "complete": "已完成",
+    "paused": "已暂停", "awaiting_human": "等待人工处理", "acknowledged": "人工已知晓",
+    "recheck_requested": "等待模型复查", "rechecking": "正在复查", "resolved": "已解除",
+    "resolution_check_requested": "等待模型复查",
+    "submitted_unconfirmed": "已提交，待确认", "published_verified": "已核实发布",
+    "failed_unsubmitted": "未提交失败", "unknown": "结果待核对", "blocked": "已阻塞",
+    "not_started": "未开始", "pending": "等待处理", "linked_verified": "已核实挂链",
+    "passed": "音乐检查通过", "original_retained": "保留原声", "failed": "失败",
+    "idle": "空闲", "leased": "执行中", "quarantined": "隔离待核对",
+    "unconfigured": "尚未配置通知", "delivered": "已送达", "sending": "发送中",
+    "suppressed": "已停止发送", "retrying": "待重试", "captcha": "手机出现验证码",
+}
+
+
+def label(value):
+    return LABELS.get(value, value)
+
+
+def now(session):
+    return iso(session.scalar(select(func.clock_timestamp())))
+
+
+def page(session, items, cursor=None):
+    return {"items": items, "nextCursor": cursor, "serverTime": now(session)}
+
+
+def rows_page(session, query, model, cursor, limit):
+    if cursor:
+        query = query.where(model.id > identifier(cursor, "cursor"))
+    rows = list(session.scalars(query.order_by(model.id).limit(limit + 1)))
+    return rows[:limit], str(rows[limit - 1].id) if len(rows) > limit else None
+
+
+def batch(session, actor, batch_id):
+    result = service.get_batch(session, actor, {"batchId": batch_id})
+    row = session.get(DailyBatch, identifier(batch_id))
+    videos = list(session.scalars(select(DailyVideoTask).where(DailyVideoTask.batch_id == row.id)))
+    plans = list(session.scalars(select(DailyStorePlan).where(DailyStorePlan.batch_id == row.id)))
+    closeouts = list(session.scalars(select(DailyAction).where(
+        DailyAction.batch_id == row.id, DailyAction.operation == "closeout_device")))
+    # Only evidence-backed completion of every physical device is closeout success.
+    devices = {v.device_serial for v in videos}
+    closed = {a.device_serial for a in closeouts if a.status == "settled" and
+              a.result and a.result.get("outcome") == "closed_out"}
+    closeout = "complete" if devices and devices <= closed else "pending"
+    counts = dict(result["counts"])
+    counts.update(submitted=sum(v.submitted_at is not None for v in videos),
+                  musicExceptions=sum(v.music_status == "failed" for v in videos),
+                  musicUnknown=sum(v.music_status == "unknown" for v in videos))
+    paused = session.scalar(select(DailyHold.id).where(DailyHold.batch_id == row.id,
+        DailyHold.kind == "user_pause", DailyHold.status != "resolved").limit(1))
+    status = "paused" if paused else row.phase
+    return {**result, "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
+            "storeLabels": [str(p.snapshot.get("shopName") or p.snapshot.get("shopLabel") or f"店铺 {p.shop_pk}") for p in plans],
+            "timezone": row.timezone, "counts": counts,
+            "closeout": {"status": closeout, "label": "收尾已核实" if closeout == "complete" else "收尾待核实"},
+            "updatedAt": now(session), "nextActionAt": None}
+
+
+def batches(session, actor, *, status=None, cursor=None, limit=50):
+    query = select(DailyBatch)
+    if status == "active":
+        query = query.where(DailyBatch.phase != "complete")
+    elif status == "paused":
+        query = query.where(DailyBatch.id.in_(select(DailyHold.batch_id).where(
+            DailyHold.kind == "user_pause", DailyHold.status != "resolved")))
+    elif status in {"planned", "publishing", "linking", "complete"}:
+        query = query.where(DailyBatch.phase == status)
+    elif status:
+        raise DailyError("INVALID_BATCH_FILTER", 422)
+    rows, next_cursor = rows_page(session, query, DailyBatch, cursor, limit)
+    return page(session, [batch(session, actor, str(row.id)) for row in rows], next_cursor)
+
+
+def videos(session, actor, batch_id, *, cursor=None, limit=50):
+    service.get_batch(session, actor, {"batchId": batch_id})
+    rows, next_cursor = rows_page(session, select(DailyVideoTask).where(
+        DailyVideoTask.batch_id == identifier(batch_id)), DailyVideoTask, cursor, limit)
+    return page(session, [{"videoId": str(v.id), "productId": v.product_id,
+        "filename": PurePosixPath(v.snapshot.get("relativePath", "").replace("\\", "/")).name,
+        "accountLabel": v.snapshot.get("accountName") or v.account_id,
+        "deviceLabel": mask(v.device_serial), "stageLabel": label(v.publish_status),
+        "submissionStatusLabel": "已提交" if v.submitted_at else "尚未确认提交",
+        "platformStatusLabel": label(v.publish_status), "linkStatusLabel": label(v.link_status),
+        "musicStatusLabel": label(v.music_status), "reasonLabel": v.last_error,
+        "lastEvidenceAt": iso(v.verified_at)} for v in rows], next_cursor)
+
+
+def mask(serial):
+    return "设备 …" + serial[-4:] if serial else "批次"
+
+
+def hold(session, actor, incident_id):
+    row = session.get(DailyHold, identifier(incident_id, "incidentId"))
+    if row is None:
+        raise DailyError("INCIDENT_NOT_FOUND", 404)
+    notices = list(session.scalars(select(DailyNotification).where(
+        DailyNotification.incident_id == row.id).order_by(DailyNotification.created_at.desc())))
+    priority = {"failed": 0, "retrying": 1, "sending": 2, "pending": 3, "delivered": 4, "suppressed": 5}
+    notice = min(notices, key=lambda n: priority.get(n.status, 0)) if notices else None
+    status = notice.status if notice else "unconfigured"
+    events = list(session.scalars(select(DailyEvent).where(DailyEvent.incident_id == row.id).order_by(DailyEvent.id)))
+    def event_time(kind):
+        return next((iso(e.created_at) for e in reversed(events) if e.kind == kind), None)
+    allowed = []
+    if row.kind == "captcha" and row.status != "resolved":
+        if not row.acknowledged_by:
+            allowed.append("ack")
+        if row.status in {"awaiting_human", "acknowledged"}:
+            allowed.append("request_recheck")
+    action = session.get(DailyAction, row.source_action_id) if row.source_action_id else None
+    executor = session.get(DailyExecutionSession, action.execution_session_id) if action and action.execution_session_id else None
+    serial = row.scope_key.removeprefix("device:") if row.scope_type == "device" else ""
+    return {"incidentId": str(row.id), "batchId": str(row.batch_id) if row.batch_id else "global",
+            "rowVersion": row.version, "deviceLabel": mask(serial), "deviceSerialMasked": mask(serial),
+            "accountLabel": row.facts.get("accountName") or row.facts.get("accountId"),
+            "reasonLabel": label(row.kind), "status": row.status, "statusLabel": label(row.status),
+            "detectedAt": iso(row.created_at), "acknowledgedAt": event_time("human.acknowledged"),
+            "recheckRequestedAt": event_time("human.recheck_requested"),
+            "lastExecutorSeenAt": iso(executor.last_seen_at) if executor else None,
+            "notification": {"status": status, "statusLabel": label(status),
+                "lastAttemptAt": iso(notice.last_attempt_at) if notice else None,
+                "nextAttemptAt": iso(notice.next_attempt_at) if notice else None,
+                "lastSuccessAt": next((iso(n.delivered_at) for n in notices if n.delivered_at), None)},
+            "allowedActions": allowed}
+
+
+def holds(session, actor, *, status=None, cursor=None, limit=50):
+    query = select(DailyHold).where(DailyHold.kind == "captcha")
+    if status == "active":
+        query = query.where(DailyHold.status != "resolved")
+    elif status:
+        query = query.where(DailyHold.status == status)
+    rows, next_cursor = rows_page(session, query, DailyHold, cursor, limit)
+    return page(session, [hold(session, actor, str(row.id)) for row in rows], next_cursor)
+
+
+def resources(session, actor):
+    items = []
+    for row in session.scalars(select(DailyResourceLease).where(
+            DailyResourceLease.resource_key.like("device:%")).order_by(DailyResourceLease.resource_key)):
+        serial = row.resource_key.removeprefix("device:")
+        action = session.get(DailyAction, row.action_id) if row.action_id else None
+        executor = session.get(DailyExecutionSession, row.execution_session_id) if row.execution_session_id else None
+        blocking = session.scalar(select(DailyHold).where(DailyHold.scope_key.in_([serial, row.resource_key]),
+            DailyHold.status != "resolved").limit(1))
+        items.append({"resourceId": hashlib.sha256(row.resource_key.encode()).hexdigest()[:24],
+            "label": mask(serial), "deviceSerialMasked": mask(serial), "statusLabel": label(row.state),
+            "pauseReason": label(blocking.kind) if blocking else None,
+            "activeTaskLabel": action.operation if action else None, "closeoutStatusLabel": "以批次收尾核验为准",
+            "lastExecutorSeenAt": iso(executor.last_seen_at) if executor else None})
+    return page(session, items)

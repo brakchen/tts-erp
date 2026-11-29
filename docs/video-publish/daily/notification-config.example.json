@@ -1,0 +1,31 @@
+{
+  "configKey": "publishing.daily_notifications.v1",
+  "displayName": "每日视频人工通知",
+  "jsonSchema": {
+    "type": "object",
+    "required": ["enabled", "channels"],
+    "properties": {
+      "enabled": {"type": "boolean"},
+      "channels": {"type": "array", "items": {
+        "type": "object",
+        "required": ["id", "enabled", "urlRef", "allowedHosts"],
+        "properties": {
+          "id": {"type": "string"}, "enabled": {"type": "boolean"},
+          "urlRef": {"type": "string", "format": "secret-reference"},
+          "authRef": {"type": "string", "format": "secret-reference"},
+          "allowedHosts": {"type": "array", "items": {"type": "string"}},
+          "events": {"type": "array", "items": {"type": "string"}},
+          "deviceSerials": {"type": "array", "items": {"type": "string"}},
+          "maxAttempts": {"type": "integer"}, "reminderSeconds": {"type": "integer"}
+        }
+      }}
+    }
+  },
+  "draftPayload": {"enabled": false, "channels": []},
+  "channelExample": {
+    "id": "operations", "enabled": true, "urlRef": "secret://daily-video-webhook",
+    "allowedHosts": ["hooks.example.com"],
+    "events": ["captcha.required", "captcha.resolved", "captcha.reminder"],
+    "deviceSerials": [], "maxAttempts": 6, "reminderSeconds": 1800
+  }
+}

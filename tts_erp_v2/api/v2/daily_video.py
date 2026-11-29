@@ -1,0 +1,234 @@
+"""Daily task commands. Phone/browser effects remain in scoped pull executors."""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from sqlalchemy import select, text
+
+from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
+from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
+from tts_erp_v2.publishing.daily import service, read_model
+from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS, canonical_hash
+
+
+class PrivateInputRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe(request: Request):
+            # Never reflect session tokens, manifest contents or webhook material.
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                return JSONResponse(status_code=422, content={"detail": {"code": "INVALID_REQUEST"}})
+            except DailyError as error:
+                return JSONResponse(status_code=error.http_status, content={"detail": {"code": error.code}})
+        return safe
+
+
+def gate(request: Request) -> None:
+    require_role_at_least(request, "readonly" if request.method == "GET" else "readwrite")
+    if request.method != "GET":
+        require_cookie_csrf(request)
+
+
+router = APIRouter(prefix="/v2/daily-video", tags=["daily-video"],
+                   dependencies=[Depends(gate)], route_class=PrivateInputRoute)
+Payload = Annotated[dict, Body()]
+
+
+def actor(request: Request) -> str:
+    if request.scope.get("user_id"):
+        return "user:" + str(request.scope["user_id"])
+    key_hash = request.scope.get("api_key_hash")
+    if not key_hash:
+        raise HTTPException(403, {"code": "IDENTIFIED_PRINCIPAL_REQUIRED"})
+    return "key:" + str(key_hash)
+
+
+def call(session, request, operation: str, params: dict, *, write: bool = False):
+    try:
+        result = getattr(service, operation)(session, actor(request), params)
+        if write:
+            session.commit()
+        return result
+    except DailyError as error:
+        session.rollback()
+        raise HTTPException(error.http_status, {"code": error.code}) from None
+
+
+@router.get("/me")
+def identity(request: Request):
+    return {"actor": actor(request), "protocolVersion": "1"}
+
+
+@router.post("/plans/preview")
+def preview(body: Payload, request: Request, session: SessionDep):
+    if body.get("workflowKey", "daily-video") != "daily-video":
+        raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
+    return call(session, request, "preview_plan", body)
+
+
+@router.post("/batches")
+def create_batch(body: Payload, request: Request, session: SessionDep):
+    if body.get("workflowKey", "daily-video") != "daily-video":
+        raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
+    return call(session, request, "create_batch", body, write=True)
+
+
+@router.get("/batches")
+def batches(request: Request, session: SessionDep, status: str | None = None,
+            cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
+    return read_model.batches(session, actor(request), status=status, cursor=cursor, limit=limit)
+
+
+@router.get("/batches/{batch_id}")
+def batch(batch_id: str, request: Request, session: SessionDep):
+    return read_model.batch(session, actor(request), batch_id)
+
+
+@router.get("/batches/{batch_id}/videos")
+def videos(batch_id: str, request: Request, session: SessionDep,
+           cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
+    return read_model.videos(session, actor(request), batch_id, cursor=cursor, limit=limit)
+
+
+@router.post("/batches/{batch_id}/pause")
+def pause(batch_id: str, body: Payload, request: Request, session: SessionDep):
+    call(session, request, "pause_batch", {**body, "batchId": batch_id}, write=True)
+    return read_model.batch(session, actor(request), batch_id)
+
+
+@router.post("/batches/{batch_id}/resume")
+def resume(batch_id: str, body: Payload, request: Request, session: SessionDep):
+    call(session, request, "resume_batch", {**body, "batchId": batch_id}, write=True)
+    return read_model.batch(session, actor(request), batch_id)
+
+
+@router.get("/holds")
+def holds(request: Request, session: SessionDep, status: str | None = None,
+          cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
+    return read_model.holds(session, actor(request), status=status, cursor=cursor, limit=limit)
+
+
+@router.get("/holds/{incident_id}")
+def hold(incident_id: str, request: Request, session: SessionDep):
+    return read_model.hold(session, actor(request), incident_id)
+
+
+@router.post("/holds/{incident_id}/ack")
+def ack(incident_id: str, body: Payload, request: Request, session: SessionDep):
+    call(session, request, "acknowledge_incident", {**body, "incidentId": incident_id}, write=True)
+    return read_model.hold(session, actor(request), incident_id)
+
+
+@router.post("/holds/{incident_id}/request-recheck")
+def recheck(incident_id: str, body: Payload, request: Request, session: SessionDep):
+    call(session, request, "request_recheck", {**body, "incidentId": incident_id}, write=True)
+    return read_model.hold(session, actor(request), incident_id)
+
+
+@router.get("/resources")
+def resources(request: Request, session: SessionDep):
+    return read_model.resources(session, actor(request))
+
+
+@router.get("/events")
+def events(request: Request, session: SessionDep, cursor: str | None = None,
+           batchId: str | None = None, limit: int = Query(50, ge=1, le=100)):
+    return call(session, request, "read_events", {"cursor": cursor, "batchId": batchId, "limit": limit})
+
+
+@router.post("/executor/sessions")
+def register(body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "register_execution_session", body, write=True)
+
+
+@router.post("/executor/claim")
+def claim(body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "claim_work", body, write=True)
+
+
+@router.get("/executor/actions/{action_id}")
+def action(action_id: str, executionSessionId: str, request: Request, session: SessionDep):
+    return call(session, request, "get_action", {"actionId": action_id,
+        "executionSessionId": executionSessionId,
+        "sessionToken": request.headers.get("x-daily-session-token")})
+
+
+@router.post("/executor/actions/{action_id}/heartbeat")
+def heartbeat(action_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "heartbeat", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/executor/actions/{action_id}/authorize-step")
+def authorize(action_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "authorize_step", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/executor/actions/{action_id}/events")
+def append_events(action_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "append_events", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/executor/actions/{action_id}/finish")
+def finish(action_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "finish_action", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/actions/{action_id}/reconcile")
+def reconcile(action_id: str, body: Payload, request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    return call(session, request, "reconcile_action", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/executor-grants")
+def grant(body: Payload, request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    principal = actor(request)
+    target = body.get("actor", "")
+    request_id = body.get("requestId", "")
+    resources, operations, shops = body.get("resources"), body.get("operations"), body.get("shopPks")
+    if (not isinstance(target, str) or not target.startswith(("user:", "key:")) or len(target) > 128
+        or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+        or not isinstance(resources, list) or not all(isinstance(x, str) and 1 < len(x) <= 200 for x in resources)
+        or not isinstance(operations, list) or not all(isinstance(x, str) for x in operations) or not set(operations) <= OPERATIONS
+        or not isinstance(shops, list) or not all(type(x) is int and x > 0 for x in shops)
+        or type(body.get("enabled", True)) is not bool or type(body.get("expectedVersion")) is not int):
+        raise HTTPException(422, {"code": "INVALID_GRANT"})
+    digest = canonical_hash(body)
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                    {"key": "daily-grant:" + target})
+    replay = session.scalar(select(DailyCommand).where(DailyCommand.actor == principal,
+        DailyCommand.operation == "executor_grant", DailyCommand.request_id == request_id))
+    if replay:
+        if replay.payload_hash != digest:
+            raise HTTPException(409, {"code": "REQUEST_ID_REUSED"})
+        return replay.response
+    row = session.get(DailyExecutorGrant, target)
+    if body["expectedVersion"] != (row.version if row else 0):
+        raise HTTPException(409, {"code": "VERSION_CONFLICT"})
+    if row is None:
+        row = DailyExecutorGrant(actor=target, version=0)
+        session.add(row)
+    row.resources, row.operations, row.shop_pks = sorted(set(resources)), sorted(set(operations)), sorted(set(shops))
+    row.enabled = body.get("enabled", True)
+    row.version += 1
+    result = {"actor": target, "resources": row.resources, "operations": row.operations,
+              "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
+    session.add(DailyCommand(actor=principal, operation="executor_grant", request_id=request_id,
+                             payload_hash=digest, response=result))
+    session.commit()
+    return result
+
+
+@router.get("/executor-grants")
+def grants(request: Request, session: SessionDep):
+    require_role_at_least(request, "admin")
+    return {"items": [{"actor": row.actor, "resources": row.resources, "operations": row.operations,
+                       "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
+                      for row in session.scalars(select(DailyExecutorGrant).order_by(DailyExecutorGrant.actor))]}
