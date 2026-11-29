@@ -43,6 +43,8 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 所有 cookie 写请求需 `X-Requested-With: tts-erp`。读操作 readonly，普通命令 readwrite；executor grant 和孤儿动作人工协调需 admin。页面另受 `page:daily-video` 控制，初始仅授予 admin。
 
+用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用 preview/建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
+
 | 路由（前缀 `/v2/daily-video`） | 用途 |
 |---|---|
 | POST `/plans/preview`、`/batches` | 校验清单、幂等创建冻结批次 |
@@ -70,11 +72,21 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 目标限定 HTTPS/443、精确 allowedHosts 和公网 IP。实际连接使用已检查的 IP，TLS 仍校验原 hostname，禁止跳转。秘密不出现在 outbox 或日志；排队后的 secret fingerprint 改变会失败，避免静默改投目标。更新渠道配置不会改变已排队通知的目标快照。
 
+通知为通用 HTTP 接收合同：`Content-Type: application/json`，稳定 `X-Event-Id=<event.id>:<channel.id>`，可选 Authorization 来自 secret。接收端持久去重并接受后返回 2xx；任意机器人 JSON 内的业务错误码不属于通用成功判断。`publicBaseUrl` 必须是 HTTPS，可含 `/tts`；最终绝对待办链接随 outbox 冻结。投递成功仅表示接收端接受，不表示用户已读，不能解除 hold。
+
+## 只读运维观察
+
+`operations.operations_status(session, thresholds, ...)` 只聚合台账、资源和当前授权会话，并复用 `notifications.notification_status(session)`。模块 CLI 在 PostgreSQL `REPEATABLE READ, READ ONLY` 事务内运行，不持有发布锁、不调用 `_advance`、`claim`、reconcile 或通知发送。它与业务推进服务分开；监控故障不会成为发布动作。
+
+通知和资源观察为全局；动作、批次及其 hold 可按显式 workflow/date 限定。未建批检查只在调用者同时提供 workflow/date 时启用。执行者活性要求最近接触的会话覆盖该动作的全部资源、店铺和操作，并且 grant 仍有效；新 claim 请求及心跳更新接触时间，缓存 requestId 重放不能充当新的轮询。缺少近期接触不等于进程死亡，近期接触也不等于设备可用或该动作已具备执行条件。
+
+四类年龄阈值由调用者明确配置；lease 是否过期仍使用数据库原始期限。进程健康另外依靠通知 worker 的原子 health file 和宿主管理器。检查输出不含账号、设备原序列号、正文、token、endpoint 或原始错误。命令、退出码及故障处置见 [operations.md](operations.md#只读健康检查与预检)。
+
 ## 验收与切换
 
 代码、隔离验证、Windows 只读检查、受控真机发布、生产上线是不同状态。开发测试不发送实际 webhook、不操作真实手机，不迁移生产数据库。
 
-切换顺序：人工部署 additive migration/API/UI → 配置 executor grant、受信来源与通知 → 安装仓库交付的 skill → 排空并停用旧发布/挂链 cron、核对所有未知尝试 → 启用规划入口与 harness 执行唤醒 → 小范围验收 → 扩大店铺范围。切流前的查询或 dry-run 不得携带 live 执行参数。旧 cron 禁用保留历史，不能与新 skill 同时直接操作手机。
+目标迁移 head 为 `0079_daily_ads_merge`，合并既有广告链与每日发布链；生产迁移及重启仍由人工执行。切换顺序、按天扩大范围、记录项与回退操作见 [rollout.md](rollout.md)。切流前的查询或 dry-run 不得携带 live 执行参数。旧 cron 禁用保留历史，不能与新 skill 同时直接操作手机。
 
 回退先停止新领取、核对在途与 hold，保留数据库证据和补发预算。禁止通过删表、重建当天批次或重开旧 cron 从头发布来回退。新迁移 downgrade 故意拒绝自动删除控制台账。
 
