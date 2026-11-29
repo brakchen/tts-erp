@@ -1,4 +1,4 @@
-"""Generic webhook transport; HTTP acceptance is not a chat-bot business receipt.
+"""Pinned webhook transport with separately interpreted provider receipts.
 
 No redirects or proxy discovery. DNS is checked once and the checked public IP
 is pinned while TLS still authenticates the configured hostname.
@@ -71,7 +71,9 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(self.sock, server_hostname=self.host)
 
 
-def send_https(url, auth, payload, event_id, allowed_hosts):
+def post_json_https(url, auth, payload, event_id, allowed_hosts, *, max_payload_bytes=65536,
+                    read_response=False):
+    """Share DNS/TLS safeguards; capture a bounded receipt only when requested."""
     try:
         parts = _https_parts(url, "WEBHOOK_DESTINATION_REJECTED")
         host = parts.hostname.lower()
@@ -91,7 +93,7 @@ def send_https(url, auth, payload, event_id, allowed_hosts):
             data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
         except (ValueError, TypeError):
             raise NotificationError("WEBHOOK_PAYLOAD_INVALID") from None
-        if len(data) > 65536:
+        if len(data) > max_payload_bytes:
             raise NotificationError("WEBHOOK_PAYLOAD_TOO_LARGE")
         addresses = {r[4][0] for r in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
         if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses):
@@ -107,13 +109,19 @@ def send_https(url, auth, payload, event_id, allowed_hosts):
             status = response.status
             if type(status) is not int or not 100 <= status <= 599:
                 raise NotificationError("WEBHOOK_RESPONSE_INVALID")
-            # Generic contract: only HTTP status; never interpret a provider's
-            # bot JSON as success. Provider-specific receipts need an adapter.
-            response.read(1024)
+            body = response.read(16385 if read_response else 1024)
+            if read_response and len(body) > 16384:
+                raise NotificationError("WEBHOOK_RESPONSE_TOO_LARGE")
         finally:
             connection.close()
-        return status
+        return status, body if read_response else b""
     except NotificationError:
         raise
     except Exception:
         raise NotificationError("WEBHOOK_TRANSPORT_FAILED") from None
+
+
+def send_https(url, auth, payload, event_id, allowed_hosts):
+    """Generic receivers acknowledge durable acceptance through HTTP alone."""
+    status, _ = post_json_https(url, auth, payload, event_id, allowed_hosts)
+    return status

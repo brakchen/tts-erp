@@ -3,30 +3,38 @@
   "displayName": "每日视频人工通知",
   "jsonSchema": {
     "type": "object",
-    "required": ["enabled", "channels"],
+    "required": ["enabled", "channels", "publicBaseUrl"],
+    "additionalProperties": false,
     "properties": {
       "enabled": {"type": "boolean"},
-      "publicBaseUrl": {"type": "string", "format": "uri", "description": "ERP HTTPS public root including deployment prefix, e.g. https://erp.example.com/tts; required when enabled; no query or fragment."},
+      "publicBaseUrl": {"type": "string", "description": "ERP HTTPS public root including deployment prefix, e.g. https://erp.example.com/tts; no query or fragment. This example requires a value even while disabled."},
       "channels": {"type": "array", "items": {
         "type": "object",
         "required": ["id", "enabled", "urlRef", "allowedHosts"],
+        "additionalProperties": false,
         "properties": {
           "id": {"type": "string"}, "enabled": {"type": "boolean"},
-          "format": {"type": "string", "enum": ["generic"], "description": "Generic event JSON; HTTP 2xx means accepted, not a provider-specific bot receipt or human acknowledgement."},
+          "format": {"type": "string", "enum": ["generic", "feishu"], "description": "Defaults to generic (HTTP 2xx acceptance). feishu uses custom-bot text and requires HTTP 2xx plus integer JSON code=0. Neither means human acknowledgement."},
           "urlRef": {"type": "string", "format": "secret-reference"},
           "authRef": {"type": "string", "format": "secret-reference"},
+          "signingSecretRef": {"type": "string", "format": "secret-reference", "description": "Optional Feishu signing key; omit if bot signature verification is disabled. Never store the plaintext key here."},
           "allowedHosts": {"type": "array", "items": {"type": "string"}},
           "events": {"type": "array", "items": {"type": "string"}},
           "deviceSerials": {"type": "array", "items": {"type": "string"}},
           "maxAttempts": {"type": "integer"}, "reminderSeconds": {"type": "integer"}
         }
       }}
-    },
-    "if": {"properties": {"enabled": {"const": true}}},
-    "then": {"required": ["publicBaseUrl"]}
+    }
   },
   "draftPayload": {"enabled": false, "publicBaseUrl": "https://erp.example.com/tts", "channels": []},
   "channelExample": {
+    "id": "feishu-operations", "enabled": true, "format": "feishu", "urlRef": "secret://daily-video-feishu-webhook",
+    "signingSecretRef": "secret://daily-video-feishu-signing-key",
+    "allowedHosts": ["open.feishu.cn"],
+    "events": ["captcha.required", "captcha.resolved", "captcha.reminder"],
+    "deviceSerials": [], "maxAttempts": 6, "reminderSeconds": 1800
+  },
+  "genericChannelExample": {
     "id": "operations", "enabled": true, "format": "generic", "urlRef": "secret://daily-video-webhook",
     "allowedHosts": ["hooks.example.com"],
     "events": ["captcha.required", "captcha.resolved", "captcha.reminder"],

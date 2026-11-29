@@ -66,13 +66,21 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 运行入口：`python -m tts_erp_v2.publishing.daily.notifications`；`--once` 执行一次有界扫描，适合服务计时器。它独立于模型启动，使用现有服务数据库/加密配置。该进程应由部署环境托管，而不是在 API 多进程 lifespan 中重复启动。
 
-运行配置键 `publishing.daily_notifications.v1`，结构示例见 [notification-config.example.json](notification-config.example.json)。在现有“运行配置”页面创建、校验并发布。Webhook URL 和 Authorization 值分别建 secret，只填引用。默认不建立实际渠道。
+运行配置键 `publishing.daily_notifications.v1`，结构示例见 [notification-config.example.json](notification-config.example.json)。在现有“运行配置”页面创建、校验并发布。Webhook URL、通用渠道的 Authorization、飞书可选签名密钥分别建 secret，只填引用。默认不建立实际渠道。
 
-每个事件/渠道生成唯一 outbox。失败采用有界退避，超过 maxAttempts 显示 failed；进程崩溃可重领发送记录。采用至少一次投递，接收端按 `X-Event-Id` 去重。渠道停用会停止排队通知，已送出的网络请求不能召回。未配置事件保留并每分钟重试展开；接手后停止 reminder，已解除后抑制过时 required。
+每个事件/渠道生成唯一 outbox。失败采用有界退避，超过 maxAttempts 显示 failed；进程崩溃可重领发送记录。采用至少一次投递：generic 接收端按 `X-Event-Id` 去重；飞书没有此去重承诺，超时或崩溃后重试可能重复，正文保留事件/待办 ID。渠道停用会停止排队通知，已送出的网络请求不能召回。未配置事件保留并每分钟重试展开；接手后停止 reminder，已解除后抑制过时 required。
 
 目标限定 HTTPS/443、精确 allowedHosts 和公网 IP。实际连接使用已检查的 IP，TLS 仍校验原 hostname，禁止跳转。秘密不出现在 outbox 或日志；排队后的 secret fingerprint 改变会失败，避免静默改投目标。更新渠道配置不会改变已排队通知的目标快照。
 
-通知为通用 HTTP 接收合同：`Content-Type: application/json`，稳定 `X-Event-Id=<event.id>:<channel.id>`，可选 Authorization 来自 secret。接收端持久去重并接受后返回 2xx；任意机器人 JSON 内的业务错误码不属于通用成功判断。`publicBaseUrl` 必须是 HTTPS，可含 `/tts`；最终绝对待办链接随 outbox 冻结。投递成功仅表示接收端接受，不表示用户已读，不能解除 hold。
+`format=generic`（省略 format 时默认）保持通用合同：`Content-Type: application/json`，稳定 `X-Event-Id=<event.id>:<channel.id>`，可选 Authorization 来自 secret。接收端持久去重并接受后返回 2xx，不解释供应商业务码。
+
+`format=feishu` 使用自定义机器人的 `msg_type=text/content.text`。目标必须是 `https://open.feishu.cn/open-apis/bot/v2/hook/<key>`，allowedHosts 只能是 `open.feishu.cn`；不允许附加 query、其他 API 路径或 Authorization。可选 `signingSecretRef` 加入冻结 fingerprint；每次实际发送按秒生成 timestamp，使用 `timestamp + 换行 + secret` 作 HMAC-SHA256 key、空消息作输入，再 Base64 编码到 sign。HTTP 2xx 且 JSON code 为整数 0 才确认接受；StatusCode 不参与判断，缺字段、畸形/过大回执、非零业务码和重定向都失败，错误不带原始响应。
+
+飞书正文限制 20 KiB、读取回执限制 16 KiB。复用 PostgreSQL 事务 advisory lock 按冻结 URL 指纹串行准入，距同指纹最近 last_attempt_at 至少 650 ms；同 URL 的不同 secret 引用/渠道共享间隔。等待只更新 next_attempt_at，不消耗 attempt；提交发送租约后才连接网络，不持锁跨网络。该准入控制覆盖本模块消费者，不能限制其他程序直接调用同一机器人；飞书限频业务码仍进入既有有界重试。
+
+`publicBaseUrl` 必须是 HTTPS，可含 `/tts`；最终绝对只读待办链接随 outbox 冻结。两种渠道的投递成功都不表示用户已读/已处理，不能解除 hold。更换群目标不会重写旧 outbox；安全迁移流程见 [operations.md](operations.md#通知与运行配置)。
+
+协议依据为[飞书自定义机器人官方指南](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)。已检索仓库、[官方 Python SDK](https://github.com/larksuite/oapi-sdk-python)及 [lark-oapi PyPI](https://pypi.org/project/lark-oapi/)；本功能只有小型 JSON/HMAC 协议，复用现有 pinned HTTPS 与 Python 标准库（PSF），不增加 SDK/第三方依赖或第二套凭据体系。
 
 ## 只读运维观察
 
