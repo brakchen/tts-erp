@@ -96,6 +96,7 @@ describe('daily video workflow', () => {
     expect(await screen.findByRole('heading', { name: /等待执行者检查/ })).toBeVisible();
     const posted = fetcher.mock.calls.filter(([, init]) => init.method === 'POST');
     expect(posted).toHaveLength(1); expect(posted[0][0].endsWith(`/holds/${hold.incidentId}/request-recheck`)).toBe(true);
+    expect(JSON.parse(String(posted[0][1].body))).toEqual({ requestId: expect.any(String), expectedVersion: 3, controlReturned: true });
     expect(screen.getByText('人工处理期间不收尾')).toBeVisible();
   });
 
@@ -138,8 +139,8 @@ describe('daily video workflow', () => {
     expect(await screen.findByText('2026-11-28')).toBeVisible();
     expect(fetcher.mock.calls.some(([url]) => url.endsWith(`/batches?${new URLSearchParams({ cursor })}`))).toBe(true);
     await user.click(screen.getByRole('button', { name: /批次状态/ }));
-    await user.click(screen.getByRole('option', { name: '部分完成' }));
-    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/batches?status=partial'))).toBe(true));
+    await user.click(screen.getByRole('option', { name: '挂链中' }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/batches?status=linking'))).toBe(true));
     expect(within(screen.getByRole('navigation', { name: '每日批次分页' })).getByRole('button', { name: '上一页' })).toBeDisabled();
   });
 

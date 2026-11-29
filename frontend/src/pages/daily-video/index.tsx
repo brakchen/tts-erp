@@ -12,7 +12,7 @@ import { useDailyPage } from './useDailyPage';
 
 const api = '/v2/daily-video';
 const refreshKey = 'tts-erp.daily-video.refresh';
-const filters = [['', '全部'], ['running', '进行中'], ['waiting_executor', '等待执行者'], ['awaiting_human', '待人工'], ['paused', '已暂停'], ['partial', '部分完成'], ['completed', '全部完成']] as const;
+const filters = [['', '全部'], ['active', '尚未结束'], ['planned', '待发布'], ['publishing', '发布中'], ['linking', '挂链中'], ['paused', '已暂停'], ['complete', '已结束']] as const;
 const batchPath = (id: string) => `${api}/batches/${encodeURIComponent(id)}`;
 const holdPath = (id: string) => `${api}/holds/${encodeURIComponent(id)}`;
 function exactBatch(value: unknown, id: string): Batch { const row = decodeBatch(value); if (row.batchId !== id) throw new Error('批次身份不匹配'); return row; }
@@ -57,7 +57,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
   async function actHold(hold: Hold, action: 'ack' | 'request_recheck') {
     if (!canWrite || command.blocked || !hold.allowedActions.includes(action)) return;
     const result = await command.send(`${holdPath(hold.incidentId)}/${action === 'request_recheck' ? 'request-recheck' : 'ack'}`,
-      { requestId: crypto.randomUUID(), expectedVersion: hold.rowVersion }, (value) => exactHold(value, hold.incidentId),
+      { requestId: crypto.randomUUID(), expectedVersion: hold.rowVersion, ...(action === 'request_recheck' ? { controlReturned: true } : {}) }, (value) => exactHold(value, hold.incidentId),
       { kind: 'hold', id: hold.incidentId, path: holdPath(hold.incidentId), label: `${hold.deviceLabel}人工待办` });
     if (result) {
       notify.success(action === 'ack' ? '已登记接手' : '检查请求已受理', action === 'ack' ? '设备继续等待人工处理。' : '等待执行者检查，尚未解除等待或恢复发布。');
