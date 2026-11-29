@@ -248,6 +248,20 @@ def _alert_payload() -> dict[str, Any]:
 
 def _mock_payload(path: str, query: str = "") -> dict[str, Any] | list[Any]:
     """/v2/** 的 canned 只读载荷；没列到的接口给空集合，页面照常渲染外壳。"""
+    if path.startswith("/v2/daily-video/"):
+        example = json.loads((REPO_ROOT / "frontend/src/pages/daily-video/contract.example.json").read_text(encoding="utf-8"))
+        batch_path = "/v2/daily-video/batches/" + example["batch"]["batchId"]
+        hold_path = "/v2/daily-video/holds/" + example["hold"]["incidentId"]
+        daily = {
+            "/v2/daily-video/batches": {**example["page"], "items": [example["batch"]]},
+            batch_path: example["batch"],
+            batch_path + "/videos": {**example["page"], "items": [example["video"]]},
+            "/v2/daily-video/holds": {**example["page"], "items": [example["hold"]]},
+            hold_path: example["hold"],
+            "/v2/daily-video/resources": {**example["page"], "items": [example["resource"]]},
+        }
+        if path in daily:
+            return daily[path]
     if path.endswith("/v2/auth/me"):
         return {"authenticated": True, "role": "admin", "displayName": "TEST 运营"}
     if path == "/healthz":
