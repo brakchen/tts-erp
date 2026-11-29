@@ -42,7 +42,10 @@ function DailyVideoContent({ bootstrap }: PageProps) {
   const readBlocked = batches.blocked || holds.blocked || resources.blocked || detail.blocked || holdDetail.blocked || videos.blocked;
 
   useEffect(() => {
-    if (command.failure) notify.failure('操作未完成', command.failure.message, { uncertain: command.failure.needsCheck });
+    if (command.failure) {
+      notify.dismiss();
+      notify.failure('操作未完成', command.failure.message, { uncertain: command.failure.needsCheck });
+    }
   }, [command.failure, notify]);
   function toggleRefresh(value: string) {
     const enabled = value === 'on'; setAuto(enabled);
@@ -74,6 +77,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     if (!target) return;
     const result = await command.check((value) => target.kind === 'batch' ? exactBatch(value, target.id) : exactHold(value, target.id));
     if (result) {
+      notify.dismiss();
       notify.success('已读取当前状态', '请根据当前状态和可用操作继续；原操作不会自动重试。');
       if (target.kind === 'batch') setSelectedBatch(target.id); else setSelectedHold(target.id);
       setHandoff(undefined); refresh();
