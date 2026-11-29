@@ -4432,12 +4432,22 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
     assert rows[0]["is_settled"] is True
 
 
-def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
+def test_spu_roi_product_badges_keep_listing_and_missing_cost_facts_distinct():
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    assert "row.uses_default_unit_cost === true, '缺成本'" in table
-    assert "row.refund_rate_alert === true, '高退款'" in table
-    assert "default_cost_alert_message" in table and "refund_rate_alert_message" in table
+    # Upstream a99e8925 deliberately removed the loss/refund/unsettled badges.
+    # The API scenario tests above still cover those server-owned facts; the
+    # product cell keeps independent listing and missing-cost labels, not a
+    # generic warning that conflates them.
+    flags = table.split("const flags:", 1)[1].split("const tags =", 1)[0]
+    assert "row.status === 'ACTIVATE', 'listed', '已上架'" in flags
+    assert "row.uses_default_unit_cost === true, 'missing-cost', '缺成本'" in flags
+    assert "presentation.default_cost_alert_message" in flags
+    for removed in ("refund_rate_alert", "has_unsettled_orders", "profit_status"):
+        assert removed not in flags
+    assert "span.dataset.flag = key" in table
     assert "span.textContent = textValue" in table
+    assert "span.title = text(tip)" in table
+    assert ".innerHTML" not in table
     assert "'⚠'" not in table and '"⚠"' not in table
 
 
@@ -4467,10 +4477,16 @@ def test_spu_roi_projection_render_tolerates_stale_html_shell():
     """React creates projection nodes; absent values no longer depend on legacy hooks."""
     summary = _react_profitability_source("Summary.tsx")
     contracts = _react_profitability_source("contracts.ts")
-    # Summary.test.tsx exercises null/empty/absent values in the rendered component.
-    # This boundary guards projection ownership, without pinning formatter internals.
+    # Summary.test.tsx exercises null/empty/absent values and the independent
+    # reporting/sample windows. tests/browser/test_spu_projection.py also checks
+    # that the obsolete status shell is absent after changing sample scope.
     assert "optionalRecord(data.meta.projection)" in summary
-    assert "status[String(data.totals.projection_status)] ?? text(data.totals.projection_status)" in summary
+    assert 'id="projection-basis-card"' in summary
+    assert 'id="projection-sample-window"' in summary
+    assert "text(projection.sample_start)" in summary and "text(projection.sample_end)" in summary
+    assert "<Metrics values={data.totals}" in summary
+    assert "displayValue(totals.projected_net_profit)" in summary
+    assert "displayValue(totals.projected_net_revenue)" in summary
     assert "values[field]" in summary and "id={prefix + id}" in summary
     assert "document.querySelector" not in summary and "getElementById" not in summary
     assert "value === null || value === undefined || value === '' ? '—'" in contracts
@@ -4625,8 +4641,11 @@ def test_spu_roi_js_review_fixes_present():
     summary = _react_profitability_source("Summary.tsx")
     for foreign in ("loadMe", "ops-identity", "btn-logout", "ROI_HARD_LOSS", "PASS_LINE", "REFUND_RATE_ALERT"):
         assert foreign not in page + table + details + summary
-    assert "row.refund_rate_alert === true" in table
-    assert "row.has_unsettled_orders === true" in table and "row.profit_status === 'loss'" in table
+    # Table badges were simplified upstream; estimated P&L still explains the
+    # backend unsettled flag in the drill, and losses retain semantic styling.
+    assert "row.has_unsettled_orders === true" in details
+    assert "presentation.unsettled_alert_message" in details
+    assert "row.profit_status === 'loss'" in table
     assert "instance.on('rowClick'" in table and "createPortal(<DrillDetails" in page
     assert "if (tab === 'pnl') return" in details
     assert "cache.get(key)" in details and "requestJson<unknown>(root, path" in details
@@ -5166,7 +5185,14 @@ def test_spu_roi_drill_orders_strict_full_loss_flag(api_client, readonly_key, db
 def test_spu_roi_all_date_preset_clears_both_bounds():
     page = _react_profitability_source("index.tsx")
     preset = page.split("function preset(", 1)[1].split("const closeDrill", 1)[0]
-    assert "setDateStart(start); setDateEnd(end); commitDates(start, end)" in preset
+    assert "setDateStart(start); setDateEnd(end); flushDates(start, end)" in preset
+    # Presets must cancel a pending typed range before committing both bounds;
+    # otherwise the debounce can restore the previous range after choosing all.
+    flush = page.split("function flushDates(", 1)[1].split("function preset(", 1)[0]
+    assert "clearTimeout(dateTimer.current)" in flush
+    assert "if (start !== query.wStart || end !== query.wEnd) commitDates(start, end)" in flush
+    assert flush.index("clearTimeout(dateTimer.current)") < flush.index("commitDates(start, end)")
+    assert "update({ wStart: start, wEnd: end, datesTouched: true })" in page
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '不限', start: '', end: ''" in query
     assert "onPress={() => preset(start, end)}" in page
@@ -5197,7 +5223,10 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     css = _react_profitability_source("profitability.css")
     workspace = (root / "frontend/src/app/workspace.css").read_text(encoding="utf-8")
     assert 'className="erp-page"' in page
-    assert 'className="erp-profit-controls"' in page
+    # index.test.tsx renders both profiles and checks that the filter/selection
+    # panel follows the overview and precedes the detail table. Both panels use
+    # the shared workspace padding rather than compensating margins.
+    assert 'className="erp-panel erp-profit-controls"' in page
     assert 'className="erp-panel min-w-0 space-y-4"' in page
     assert "<Selection " in page and "<Summary " in page
     assert ".erp-main" in workspace and ".erp-panel" in workspace
