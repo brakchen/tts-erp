@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from tts_erp_v2.publishing.daily.adapters import bridge
-from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, restore_editor, screen_settings
+from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, publication_observation, restore_editor, screen_settings
 from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, UncertainEffect
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
@@ -121,6 +121,16 @@ def test_music_sheet_cleanup_preserves_captcha_scene():
     with pytest.raises(CaptchaStop):
         restore_editor(ui, lambda tree: True, lambda *args, **kwargs: ["sheet"], lambda _: None)
     assert clicks == []
+
+
+def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evidence():
+    state = {"verify_receipt": {"posted": True, "account": "name", "verified_music": "Selected track"},
+             "verified_at": "2026-11-29T00:01:00+00:00"}
+    observed = publication_observation(state, "@name", 0)
+    assert observed["verdict"] == "published" and observed["platformVideoId"] is None
+    assert observed["musicStatus"] == "passed" and observed["noInFlight"] is True
+    wrong_account = publication_observation(state, "other", 0)
+    assert wrong_account["verdict"] == "inconclusive" and wrong_account["noInFlight"] is False
 
 
 @pytest.mark.slow

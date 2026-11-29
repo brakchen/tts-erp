@@ -11,6 +11,17 @@ SETTINGS = {"timeout": ("system", "screen_off_timeout"),
 PACKAGE = "com.zhiliaoapp.musically"
 
 
+def publication_observation(state: dict[str, Any], expected_name: str, code: int) -> dict[str, Any]:
+    receipt = state.get("verify_receipt") or {}
+    account_matches = bool(expected_name) and str(receipt.get("account", "")).lstrip("@").casefold() == expected_name.lstrip("@").casefold()
+    posted = receipt.get("posted") is True and account_matches
+    return {"verdict": "published" if posted else "inconclusive", "noInFlight": posted,
+            "platformVideoId": receipt.get("platform_video_id") or receipt.get("item_id"),
+            "observedAt": state.get("verified_at") or state.get("updated_at"),
+            "musicStatus": "passed" if posted and code == 0 and receipt.get("verified_music") else "unknown",
+            "uiReceipt": receipt}
+
+
 class CaptchaStop(BaseException):
     """Unwind legacy broad except Exception blocks without dismissing the scene."""
 

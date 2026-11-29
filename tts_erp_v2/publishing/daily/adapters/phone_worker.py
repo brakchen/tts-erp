@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..manifest import contained_file, file_hash
-from .phone_controls import CaptchaStop, closeout, restore_editor, screen_settings
+from .phone_controls import CaptchaStop, closeout, publication_observation, restore_editor, screen_settings
 
 
 def main() -> int:
@@ -66,12 +66,8 @@ def main() -> int:
                 return {**facts, "verdict": "inconclusive", "reasonCode": "RUN_ID_REQUIRED"}
             code, report = pipeline._run(["verify", "--run-id", run_id, "--serial", serial])
             state = report.get("run", {})
-            receipt = state.get("verify_receipt") or {}
             return {**facts, "runId": run_id, "legacyCode": code,
-                    "verdict": "published" if receipt.get("posted") is True else "inconclusive",
-                    "platformVideoId": receipt.get("platform_video_id") or receipt.get("item_id"),
-                    "observedAt": state.get("verified_at") or state.get("updated_at"),
-                    "musicStatus": "passed" if code == 0 and receipt.get("verified_music") else "unknown"}
+                    **publication_observation(state, payload["accountName"], code)}
         if operation == "publish_one":
             source = Path(config["sources"][payload["sourceId"]])
             video = contained_file(source, payload["relativePath"])
@@ -126,11 +122,14 @@ def main() -> int:
             code, report = pipeline._run(["publish", "--run-id", facts["runId"], "--serial", serial])
             state = report.get("run", {})
             facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
+            facts.update(publication_observation(state, payload["accountName"], code))
             # A UI receipt without a platform ID cannot establish exact platform identity.
             result = {"outcome": "submitted" if facts["submissionAttempted"] else "unknown", "facts": facts}
         elif operation == "verify_submission":
             observed = step("observe", observe)
-            result = {"outcome": "published_verified" if observed.get("platformVideoId") and observed["verdict"] == "published" else "unknown", "facts": observed}
+            # This outcome reports UI evidence only. The server keeps identity
+            # unresolved until a strict marker scan supplies platformVideoId.
+            result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
         elif operation in {"precheck_device", "verify_human_resolution"}:
             def inspect() -> dict[str, Any]:
                 ui = adapter._ui_factory(serial=serial)
