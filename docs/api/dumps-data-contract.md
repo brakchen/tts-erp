@@ -780,6 +780,8 @@ receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。这是**当前状�
 生产迁移 `0078_ad_campaign_status` 及 API 发布仍由人工执行。
 该迁移用 `NOT VALID` 将原已验证约束的 `daily/today` 允许集合扩大，避免在
 发布事务持有 DDL 排他锁时扫描历史 raw 日志；后续新增或修改行仍立即校验。
+迁移同时移除 0018 遗留的 `ad_raw_log_kind_check`，仅保留新的
+`ck_ad_raw_log_kind`，避免两条并存约束中旧允许集合继续拒绝计划快照。
 若需要将数据库约束标记为已验证，人工可在**独立维护事务**执行
 `ALTER TABLE plugin.ad_raw_log VALIDATE CONSTRAINT ck_ad_raw_log_kind`；
 不要与原 DROP/ADD 共用事务，以免沿用尚未释放的排他锁。

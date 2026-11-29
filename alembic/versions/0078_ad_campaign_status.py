@@ -28,6 +28,11 @@ def upgrade() -> None:
             PRIMARY KEY (seller_id, advertiser_id, campaign_id)
         )
     """)
+    # 0018's inline CHECK retained its generated name after the schema move;
+    # 0048 added a second named CHECK without removing that original constraint.
+    op.execute(
+        "ALTER TABLE plugin.ad_raw_log DROP CONSTRAINT IF EXISTS ad_raw_log_kind_check"
+    )
     op.execute("ALTER TABLE plugin.ad_raw_log DROP CONSTRAINT ck_ad_raw_log_kind")
     # The new allowed set contains every value accepted by the validated old
     # constraint. Avoid scanning the raw-log table while holding the DDL lock;
