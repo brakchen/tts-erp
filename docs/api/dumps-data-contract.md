@@ -699,3 +699,92 @@ WHERE o.shop_id = ?
 | 9 | 物流空 body 修复（插件端 + 服务端 422 落地）| ✅ 已完成 | 插件记录诊断；服务端写 `plugin_logs` 并返 422 |
 | 10 | 结算 0 行根因定位（Lane C 诊断 + parser fallback） | ❌ TODO | `dumps-tts-erp-refactor-proposal.md` Lane C（**不做回填**，见 review §G7 A13） |
 | 11 | 严格 HTTP 语义落地（empty_response 改 422 + rowsWritten/data.status 删）| ✅ 已完成 | `/v2/order-sync/dumps` 当前以 HTTP 状态和 `code` 为准 |
+# 广告计划当前状态快照（protocol v4 扩展，2026-11-29）
+
+`POST /v2/analytics/sync/dumps` 新增 `dump.kind=campaignSnapshot`，与原有
+`daily` / `today` 费用同步独立。广告插件每 10 分钟获取所有状态的计划列表，
+每个原始响应页上传一次，不依据费用 coverage、是否有消耗或当前是否投放来跳过。
+服务端先发布迁移/API，再发布插件；旧服务端会拒绝新 kind，插件不得将这种拒绝
+当成成功，也不得为兼容而伪造费用 rows。旧费用 dump 协议继续有效。
+
+```json
+{
+  "protocolVersion": 4,
+  "requestId": "request-uuid",
+  "scope": {"sellerId": "seller-1", "advertiserId": "advertiser-1"},
+  "dump": {
+    "kind": "campaignSnapshot",
+    "endpoint": "/oec_ads/shopping/v1/oec/stat/post_campaign_list_v2",
+    "method": "POST",
+    "snapshotId": "collection-round-uuid",
+    "page": 1,
+    "pageCount": 1,
+    "createdAt": "2026-11-29T08:00:00Z",
+    "rows": [{"campaign_id": "campaign-1", "campaign_name": "计划一",
+      "campaign_primary_status": "disable", "campaign_status": "campaign_disable",
+      "campaign_opt_status": "1"}],
+    "request": {"url": "https://ads.tiktok.com/oec_ads/shopping/v1/oec/stat/post_campaign_list_v2",
+      "body": {"page": 1}},
+    "response": {"status": 200, "body": {"code": 0, "data": {"table_v2": [[
+      {"name": "campaign_id", "data": "campaign-1"},
+      {"name": "campaign_name", "data": "计划一"},
+      {"name": "campaign_primary_status", "data": "disable"},
+      {"name": "campaign_status", "data": "campaign_disable"},
+      {"name": "campaign_opt_status", "data": "1"}
+    ]]}}}
+  }
+}
+```
+
+- `endpoint` 只接受 `post_campaign_list` 和 `post_campaign_list_v2` 两条现有路径。
+  `rows` 为该页完整计划数组：保留源字段名，将 `table_v2` / `stat_data` 的
+  `{name,data}` 单元格展开。`response` 保留原始 HTTP 响应，不能省略列表结构。
+- `snapshotId`、`page`、`pageCount` 必填；`page >= 1`，`pageCount >= 0`。
+  空列表允许 `page=1,pageCount=0` 或 `1`。该分支不带 `campaignId`、`day`。
+  `method` 只接受源模板实际使用的 `GET` 或 `POST`，原方法随 raw 一起归档。
+- `createdAt` 是该页实际采集时间，必须带时区，插件发送 UTC。重试必须复用
+  原采集时间，不改成重试时间。超出服务器当前时间 5 分钟的时间戳拒绝。
+- 源 HTTP 必须 2xx，源 `body.code` 必须 `0` 或 `"0"`，`data.table` /
+  `data.table_v2` 必须数组；上传 rows 与源页条数、计划 ID 和三类状态必须一致。
+  每行须有唯一非空计划 ID，以及至少一个非空状态字段。合法空数组成功，
+  缺结构、源失败、坏行、部分提取均 422 `INVALID_CAMPAIGN_SNAPSHOT`，整页不入库。
+- 状态表 `plugin.ad_campaigns` 自然键为 `(seller_id,advertiser_id,campaign_id)`；
+  保存三个原始状态、名称、原字段 JSON、`observed_at`、`received_at`、源 endpoint、
+  snapshot ID。只有更大的 `observed_at` 才能更新，同时间重放和旧结果晚到均不覆盖。
+- 同事务写状态和 `plugin.ad_raw_log`，raw 的 `kind=campaignSnapshot`、
+  `campaign_id/day/product_id=NULL`。原请求字段不变，`request_body.snapshot`
+  额外记录 snapshot ID、page、pageCount。数据库失败返回 500 并回滚整页。
+- HTTP 2xx 表示该页已完成处理，包括安全忽略重放/旧观察；响应为
+  `{"code":0,"requestId":"…","data":{"kind":"campaignSnapshot"}}`。
+  没有另一套状态成功信号。`snapshotId` 只用于诊断，不用于推断缺失计划。
+- 本轮未见计划不删除、不标记暂停或结束。状态不参与 daily coverage，
+  不写 `ad_daily/ad_today`，不改变 ROI 或消耗计算。
+
+读取 `GET /v2/reporting/ad-daily` 和 SPU 盈利广告明细时，费用行附带
+`campaignStatus`：无观察为 `null`；有观察返回 `code,label,detail,observedAt,
+receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。这是**当前状态**，不是
+费用所属日期的历史状态。按店铺、广告账户、计划三键关联；SPU 广告明细也返回
+`seller_id/advertiser_id` 以区别同号计划。
+
+状态映射以已保存采集样例为证：`delivery_ok/campaign_delivery_ok` →
+`active/投放中`；`campaign_disable` → `paused/已暂停`；
+`delete/campaign_delete` → `deleted/已删除`；其他 `disable` →
+`not_delivering/未投放` 并保留原因；其他值 → `unknown/未知状态`。尚未验证的
+“结束”码不猜测。样例见插件 `docs/demos/post-campaign-list-baseline-no-delete-response.json`
+及本仓 `docs/plugins/monitor/01-api-captures.md`（商品互斥也会 primary=disable）。
+`isStale` 由后端按 `min(observed_at,received_at)` 超过 20 分钟判断；浏览器离线或
+登录过期时保留最后观察并展示过期，不伪装实时。没有当前状态的费用记录仍正常展示。
+
+实现复用本项目 SQLAlchemy 2 / PostgreSQL 条件 upsert，没有新增依赖；机制参考
+[SQLAlchemy 官方 ON CONFLICT 文档](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#insert-on-conflict-upsert)。
+生产迁移 `0078_ad_campaign_status` 及 API 发布仍由人工执行。
+该迁移用 `NOT VALID` 将原已验证约束的 `daily/today` 允许集合扩大，避免在
+发布事务持有 DDL 排他锁时扫描历史 raw 日志；后续新增或修改行仍立即校验。
+迁移同时移除 0018 遗留的 `ad_raw_log_kind_check`，仅保留新的
+`ck_ad_raw_log_kind`，避免两条并存约束中旧允许集合继续拒绝计划快照。
+若需要将数据库约束标记为已验证，人工可在**独立维护事务**执行
+`ALTER TABLE plugin.ad_raw_log VALIDATE CONSTRAINT ck_ad_raw_log_kind`；
+不要与原 DROP/ADD 共用事务，以免沿用尚未释放的排他锁。
+参见 [PostgreSQL ALTER TABLE 文档](https://www.postgresql.org/docs/current/sql-altertable.html)。
+
+---

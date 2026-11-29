@@ -148,7 +148,10 @@ class DumpBodyIn(BaseModel):
     method: str = Field(min_length=1, max_length=16)
     day: date | None = None
     kind: str | None = Field(default=None, max_length=16)
-    campaignId: str = Field(min_length=1, max_length=128)
+    campaignId: str | None = Field(default=None, min_length=1, max_length=128)
+    snapshotId: str | None = Field(default=None, min_length=1, max_length=128)
+    page: int | None = Field(default=None, ge=1, strict=True)
+    pageCount: int | None = Field(default=None, ge=0, strict=True)
     rows: list[dict[str, Any]] | None = None
     request: dict[str, Any]
     response: dict[str, Any]
@@ -564,12 +567,12 @@ def post_dumps(
             method=method,
             path=_PATH_DUMPS,
         )
-    if dump_kind not in ("daily", "today"):
+    if dump_kind not in ("daily", "today", "campaignSnapshot"):
         return _audit_and_error(
             request_id=request_id,
             status=400,
             code="SCHEMA_INVALID",
-            message=f"dump.kind must be daily/today for v4, got {dump_kind!r}",
+            message=f"unsupported dump.kind for v4: {dump_kind!r}",
             retryable=False,
             key_prefix=key_prefix,
             error_code="SCHEMA_INVALID",
@@ -591,12 +594,15 @@ def post_dumps(
             path=_PATH_DUMPS,
         )
 
-    if payload.dump.day is None:
+    if dump_kind == "campaignSnapshot":
+        return _post_campaign_snapshot(payload, sess, request_id, key_prefix)
+
+    if payload.dump.day is None or payload.dump.campaignId is None:
         return _audit_and_error(
             request_id=request_id,
             status=400,
             code="SCHEMA_INVALID",
-            message=f"dump.day is required for kind={dump_kind}",
+            message=f"dump.day and dump.campaignId are required for kind={dump_kind}",
             retryable=False,
             key_prefix=key_prefix,
             error_code="SCHEMA_INVALID",
@@ -775,6 +781,90 @@ def post_dumps(
     return JSONResponse(
         status_code=200,
         content={"code": 0, "requestId": request_id, "data": resp_data},
+    )
+
+
+def _post_campaign_snapshot(
+    payload: DumpRequest,
+    sess: Session,
+    request_id: str | None,
+    key_prefix: str | None,
+) -> JSONResponse:
+    from tts_erp_v2.plugin.ads.campaign_status import (
+        InvalidCampaignSnapshot,
+        upsert_campaign_snapshot,
+    )
+
+    dump = payload.dump
+    try:
+        if (
+            dump.day is not None
+            or dump.campaignId is not None
+            or dump.method not in {"GET", "POST"}
+        ):
+            raise InvalidCampaignSnapshot(
+                "campaignSnapshot requires GET/POST without day or campaignId"
+            )
+        upsert_campaign_snapshot(
+            sess,
+            seller_id=payload.scope.sellerId,
+            advertiser_id=payload.scope.advertiserId,
+            endpoint=dump.endpoint,
+            method=dump.method,
+            rows=dump.rows or [],
+            request=dump.request,
+            response=dump.response,
+            created_at=dump.createdAt,
+            snapshot_id=dump.snapshotId,
+            page=dump.page,
+            page_count=dump.pageCount,
+            request_id=payload.requestId or request_id,
+            source=dump.source,
+        )
+    except InvalidCampaignSnapshot as exc:
+        sess.rollback()
+        return _audit_and_error(
+            request_id=request_id,
+            status=422,
+            code="INVALID_CAMPAIGN_SNAPSHOT",
+            message=str(exc),
+            retryable=False,
+            key_prefix=key_prefix,
+            error_code="INVALID_CAMPAIGN_SNAPSHOT",
+            method="POST",
+            path=_PATH_DUMPS,
+        )
+    except Exception as exc:  # noqa: BLE001 — persist errors must fail the complete page
+        sess.rollback()
+        # Database exceptions can include bound raw HTTP data; log only the type.
+        log.error("campaign snapshot persistence failure: %s", type(exc).__name__)
+        return _audit_and_error(
+            request_id=request_id,
+            status=500,
+            code="INTERNAL_ERROR",
+            message="persistence failure (see server logs)",
+            retryable=True,
+            key_prefix=key_prefix,
+            error_code="INTERNAL_ERROR",
+            method="POST",
+            path=_PATH_DUMPS,
+        )
+    _log_ingest_event(
+        level=logging.INFO,
+        request_id=payload.requestId or request_id,
+        key_prefix=key_prefix,
+        method="POST",
+        path=_PATH_DUMPS,
+        status=200,
+        records_in=len(dump.rows or []),
+    )
+    return JSONResponse(
+        status_code=200,
+        content={
+            "code": 0,
+            "requestId": request_id,
+            "data": {"kind": "campaignSnapshot"},
+        },
     )
 
 

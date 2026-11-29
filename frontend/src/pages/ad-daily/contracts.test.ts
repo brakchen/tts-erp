@@ -18,7 +18,7 @@ const identityRow = {
   id: 7, shop_pk: null, seller_id: 'TEST_SELLER', shop_name: null, advertiser_id: 'TEST_ADV', campaign_id: 'TEST_CAMPAIGN',
   product_id: 'TEST_PRODUCT', product_title: null, endpoint: '/TEST/ad', day: null, mixed_real_cost: '0.0000',
   onsite_roi2_shopping_sku: -2, onsite_roi2_shopping_value: '0.0000', onsite_mixed_real_roi2_shopping: null,
-  metrics_extra: {}, created_at: null, updated_at: null,
+  metrics_extra: {}, created_at: null, updated_at: null, campaignStatus: null,
 };
 function decodeIdentityRow(overrides: Record<string, unknown>) {
   return decodeList({ items: [{ ...identityRow, ...overrides }], total: 1, limit: 50, offset: 0, summary }).items[0];
