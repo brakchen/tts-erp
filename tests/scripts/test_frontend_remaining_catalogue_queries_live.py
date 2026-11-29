@@ -50,8 +50,8 @@ pytestmark = [pytest.mark.domain_frontend, pytest.mark.layer_integration]
 CATALOGUE = "/v2/commerce/channel-products"
 HISTORY = "/v2/reporting/manual-costs"
 
-# The catalogue row is the shop-scoped product plus the cost the server joins:
-# one open manual row per SPU and the newest procurement source price as the
+# These owned fixtures have maintained entries but no historical purchase facts.
+# Read their effective price independently; public listing prices are never a
 # fallback. NULL costs sort to the tail in both directions.
 _HAS_ORDERS = text(
     "EXISTS (SELECT 1 FROM commerce.sales_order_lines sol "
@@ -61,10 +61,7 @@ _SEED_SNAPSHOT = text(
     "SELECT cp.id, cp.shop_pk, cp.spu_id, cp.status, cp.source_created_at, "
     "cp.source_updated_at, "
     "(SELECT m.unit_cost FROM procurement.manual_product_costs m "
-    "WHERE m.spu_pk = cp.id AND m.valid_to IS NULL LIMIT 1) AS unit_cost, "
-    "(SELECT pp.source_unit_cost FROM procurement.procurement_products pp "
-    "WHERE pp.external_product_id = cp.spu_id AND pp.source_unit_cost IS NOT NULL "
-    "ORDER BY pp.synced_at DESC NULLS LAST, pp.id DESC LIMIT 1) AS source_unit_cost "
+    "WHERE m.spu_pk = cp.id AND m.valid_to IS NULL LIMIT 1) AS unit_cost "
     "FROM commerce.products_spu cp WHERE cp.shop_pk = :shop_pk ORDER BY cp.id"
 )
 _STATUS_WEIGHT = {"ACTIVATE": 0, "DELETED": 1, "SELLER_DEACTIVATED": 2}
@@ -202,9 +199,7 @@ def sort_value(row: dict[str, Any], key: str) -> Any:
         "status": _STATUS_WEIGHT.get(str(row["status"]), 3),
         "created_at": row["source_created_at"],
         "updated_at": row["source_updated_at"],
-        "unit_cost": row["unit_cost"]
-        if row["unit_cost"] is not None
-        else row["source_unit_cost"],
+        "unit_cost": row["unit_cost"],
     }
     if key not in values:
         raise ValueError(f"unsupported sort key {key!r}")
@@ -500,7 +495,8 @@ def test_one_canonical_write_is_read_back_with_exact_decimals(
         scoped = catalogue(clone, client, shop_pk=shop_pk)
         rows = {int(row["id"]): row for row in body(scoped)}
         assert money(rows[alt_pk]["unit_cost"]) == Decimal(amount)
-        assert rows[alt_pk]["cost_method"] == "MANUAL_ENTRY"
+        assert rows[alt_pk]["cost_method"] == "PURCHASE_PRICE"
+        assert rows[alt_pk]["currency"] == "USD"
         for pk, row in rows.items():
             if pk != alt_pk:
                 assert row["unit_cost"] is None
@@ -508,10 +504,15 @@ def test_one_canonical_write_is_read_back_with_exact_decimals(
 
         # A filed cost removes that SPU from the missing-cost filter.
         without_cost = catalogue(
-            clone, client, shop_pk=shop_pk, missing_manual_cost=True
+            clone, client, shop_pk=shop_pk, missing_purchase_cost=True
         )
         assert alt_pk not in row_ids(body(without_cost))
         assert without_cost.headers.get("X-Total-Count") == "2"
+        legacy_filter = catalogue(
+            clone, client, shop_pk=shop_pk, missing_manual_cost=True
+        )
+        assert row_ids(body(legacy_filter)) == row_ids(body(without_cost))
+        assert legacy_filter.headers.get("X-Total-Count") == "2"
 
         # The cost sort now has one priced row and the unpriced tail.
         seed = seed_rows(clone, shop_pk)

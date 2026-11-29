@@ -266,7 +266,7 @@ All list endpoints accept `limit` (1..500, default 100) + `offset` (≥0).
 | `GET /v2/commerce/channel-accounts/{shop_pk}` | — | one account; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | [`api/channel-accounts-by-external.md`](channel-accounts-by-external.md) | reverse-lookup by upstream shop_id; `?platform=tiktok` default; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/{shop_pk}/order-stats` | — | `{order_count, payment_amount_sum}` aggregate (0/0 when empty) |
-| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, purchase_unit_cost, source_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为人工值，`purchase_unit_cost` 为已核实妙手采购成交价，`source_unit_cost` 为公共采集箱挂牌参考价；`unit_cost` 排序按人工值优先、其次成交价，挂牌价不参与；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无当前人工行的 SPU；`X-Total-Count` 返回分页前总数 |
+| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, purchase_unit_cost, source_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`purchase_unit_cost` 保留已核实历史成交价，`source_unit_cost` 仅为挂牌参考价；`unit_cost` 排序使用生效采购价，挂牌价不参与；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
 | `GET /v2/commerce/channel-product-options` | required `shop_pk`; optional `q`, `spu_ids`, `limit` (1..100, default 50) | Bootstrap multi-select 的轻量 SPU 选项：`[{spu_id,title,status}]`。`q` 对 `spu_id/title` 做 ILIKE；`spu_ids` 按中英文逗号拆分后精确匹配，最多 100 个。 |
 | `GET /v2/commerce/channel-products/{spu_pk}` | — | one SPU; 404 if unknown |
 | `GET /v2/commerce/channel-products/{spu_pk}/variants` | — | SKU list: `{id, spu_pk, sku_id, seller_sku, variant_name}` |
@@ -292,23 +292,33 @@ require valid storage settings. Other query and processing errors remain failure
 | `GET /v2/reporting/coverage` | readonly | — → `{total_spus, active_spus, costed_spus, missing_cost_spus, calculation_version}` |
 | `GET /v2/reporting/missing-cost-products` | readonly | `shop_pk`, `limit` (default 200), `offset` → `{items: [{spu_pk, spu_id, title, shop_pk, missing_photo}], total_missing_photo}` |
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
-| `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_id": str, "unit_cost": decimal>0, "currency": "VND", "valid_from"?: datetime, "note"?: str}` → 201 `ManualCostOut`; auto-closes the previous effective row for the SPU |
+| `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
 | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly | `q`, `limit` (default 50), `offset` → `{shopPk, items:[{spuPk,spuId,title,status,createdAt,updatedAt}], total, matchedTotal, limit, offset}`；按 `updated_at DESC, spu_id ASC` 稳定排序 |
 | `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
 
 Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [`analytics/focused-spus.md`](../design/focused-spus.md)。
 
+采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：当前维护记录
+（`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
+使用同店同 SPU 已核实的历史成交价。历史成交价必须为 `matched_shop`、正数 CNY，
+且有成交时间；取最新成交时间，同一时间出现不同价格时不采用该历史来源。
+公共采集箱 / 1688 挂牌参考价不能参与采购价、成本快照或缺价判断。
+列表、详情、缺价筛选和盈利解析共用这一生效规则。
+
+新生成的成本快照和商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的
+历史表名返回 `MANUAL_ENTRY`；已有历史快照不重写，快照查询仍可读取旧标记。
+`/v2/reporting/manual-costs` 的 GET/POST 保留为 `/v2/reporting/purchase-prices`
+的兼容别名。妙手采购价**同步任务**已停用，但已保存的有效历史成交价仍参与上述解析；
+后续采购价由工作台维护，详见[部署手册](../ops/tts-erp.md)。
+
+成本快照与利润日报属于异步派生结果：Sync Worker 已注册
+`reporting.cost_snapshots`（每 6 小时）和 `reporting.profit_daily`（每 1 小时）。
+提交采购价后，商品列表 / 详情与维护历史立即读到新值；快照需等待任务刷新。
+空快照不能据此推断当前采购价缺失。
+
 ### Intercept statistics (`/v2/intercept/requests/stats`)
 
 `GET /v2/intercept/requests/stats` 返回 `total_requests`、白名单/今日/错误计数，以及 `by_host`、`by_method`、`by_status`、`daily`。每个分布项由后端返回 `{label, count, percentage, host|method|status}`；`percentage` 是一位小数字符串，分母始终为完整时间范围内的 `total_requests`，即使 `by_host`/`by_status` 仅返回 Top 10 也不能改用可见 bucket 之和。
-
-Cost semantics: `MANUAL_ENTRY` (this endpoint) > 妙手采购单 > (1688 采集标价
-**禁用**). See `docs/archive/refactor-tech-plan-v2.md` §6 decisions 10/12.
-
-> Caveat (2026-08-31): the rebuild jobs behind `cost_snapshots` /
-> `profit_daily` are not wired into the sync-worker scheduler yet, so
-> those two tables are empty and the GETs return `[]` — expected, not a
-> bug in your client.
 
 ### FX rates (`/v2/fx/*`)
 

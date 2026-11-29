@@ -37,7 +37,11 @@ REQUIRED_PHRASES = [
     "security",
     "fx",
     # Cost rules — the core business invariant
-    "MANUAL_ENTRY",
+    "one effective **purchase price** per SPU",
+    "tts_erp_v2.reporting.purchase_cost",
+    "verified historical purchase",
+    "references and never purchase prices",
+    "/v2/reporting/purchase-prices",
     "1688",
     "missing-cost-products",
     "manual-costs",

@@ -223,8 +223,9 @@ def test_run_cost_snapshots_writes_seeded_spu(db_session):
     row = db_session.execute(
         select(ProductCostSnapshot).where(ProductCostSnapshot.spu_pk == cp.id)
     ).scalar_one()
-    assert row.cost_method == "MANUAL_ENTRY"
+    assert row.cost_method == "PURCHASE_PRICE"
     assert row.unit_cost == Decimal("3.5000")
+    assert row.currency == "CNY"
     assert row.calculation_version == out["calculation_version"]
 
 
