@@ -94,16 +94,21 @@ def test_daily_page_layout_navigation_and_independent_facts(frontend_browser_ren
     assert_layout(page)
 
     if width < 1024:
-        page.get_by_role("button", name="打开主导航").click()
+        navigation_trigger = page.get_by_role("button", name="打开主导航")
+        navigation_trigger.click()
     navigation = page.get_by_role("navigation", name="主导航", exact=True)
     expect(navigation.get_by_role("link", name="每日发布", exact=True)).to_have_attribute("href", f"{prefix}/v2/pages/daily-video")
     expect(navigation.locator('[aria-current="page"]')).to_have_attribute("href", f"{prefix}/v2/pages/daily-video")
     if width < 1024:
         page.keyboard.press("Escape")
         page.get_by_role("dialog").wait_for(state="hidden")
+        # Same restoration contract as test_navigation_drawer_theme_and_focus:
+        # hidden can precede FocusScope's deferred focus restoration.
+        expect(navigation_trigger).to_be_focused()
 
     trigger = page.get_by_role("button", name="查看批次 " + example["batch"]["batchId"], exact=True)
     trigger.focus()
+    expect(trigger).to_be_focused()
     page.keyboard.press("Enter")
     dialog = page.get_by_role("dialog", name="批次详情", exact=True)
     expect(dialog).to_be_visible()
@@ -118,10 +123,13 @@ def test_daily_page_layout_navigation_and_independent_facts(frontend_browser_ren
     assert scroll.evaluate("el => el.scrollWidth > el.clientWidth")
     scroll.evaluate("el => { el.scrollLeft = 120; }")
     assert scroll.evaluate("el => el.scrollLeft > 0")
+    # HeroUI's finite entering animation scales the positioning container to
+    # 105%. Capture with Playwright's existing disabled-animation mode first,
+    # which completes finite animations before measuring the final layout.
+    page.screenshot(path=str(tmp_path / f"TEST_daily_detail_{width}.png"), animations="disabled", full_page=True)
     box = dialog.bounding_box()
     assert box and box["x"] >= -2 and box["x"] + box["width"] <= width + 2
     assert_layout(page)
-    page.screenshot(path=str(tmp_path / f"TEST_daily_detail_{width}.png"), animations="disabled", full_page=True)
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     assert not frontend_browser_renderer.write_requests
