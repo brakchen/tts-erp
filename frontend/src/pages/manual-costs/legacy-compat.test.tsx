@@ -176,12 +176,13 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
   });
 
-  it('opens the image by keyboard, closes with Escape or the close control, and restores focus in readonly mode', async () => {
-    const imageUrl = '/tts/static/TEST_mirrored.webp';
-    const fetcher = setup([{ ...product(), image_url: imageUrl }]); const user = userEvent.setup();
+  it.each([0, 1])('opens the image by keyboard, closes with Escape or the close control, and restores focus in readonly mode (row %i)', async (index) => {
+    const rows = [0, 1].map((row) => ({ ...product(row), image_url: `/tts/static/TEST_mirrored_${row}.webp` }));
+    const imageUrl = rows[index].image_url;
+    const fetcher = setup(rows); const user = userEvent.setup();
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
-    const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product().id}` });
-    expect(screen.getByRole('img', { name: 'TEST 商品 0 主图' })).toHaveAttribute('src', imageUrl);
+    const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product(index).id}` });
+    expect(screen.getByRole('img', { name: `TEST 商品 ${index} 主图` })).toHaveAttribute('src', imageUrl);
     thumbnail.focus(); await user.keyboard('{Enter}');
     expect(within(await screen.findByRole('dialog')).getByRole('img', { name: '商品主图放大' })).toHaveAttribute('src', imageUrl);
     await user.keyboard('{Escape}');
