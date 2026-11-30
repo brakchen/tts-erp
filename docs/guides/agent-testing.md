@@ -81,8 +81,25 @@ bash scripts/test_isolated.sh fast tests/scripts/test_test_runtime.py --duration
   编码输出、失败恢复和导出仍在真实处理链上验证，不共享可变工作目录。
 - 在事实查询前拒绝的参数用例只准备真实授权店铺；需要检查来源完整性或查询结果的
   用例仍准备完整事实。夹具提交前保存后续所需标量 ID，避免为读取 ID 再刷新 ORM 对象。
-- 不缓存跨例可变应用、Session 或数据库事实，不关闭垃圾回收或 pytest 异常检查。
-  测试库命令仍调用同一个破坏性操作 guard；HTTP 权限模型只在实际角色检查时加载。
+- 除 §2.6 限定的真实服务 provider 外，不缓存跨例可变应用；不共享跨例数据库 Session
+  或可变事实，不关闭垃圾回收或 pytest 异常检查。
+  普通库名检查复用 `db_safety` 的纯分类函数，不加载 HTTP 依赖；实际重建仍调用
+  `api.deps` 的同一个破坏性操作 guard。HTTP 权限模型只在实际角色检查时加载。
+
+### 2.6 复用测试环境的边界
+
+- Remaining-console 的六个真实 API 模块通过同一 pytest Session 内的 provider，按
+  根路径和 `/tts` 各复用一个真实子进程。每次取用重新核对运行证明、进程及 HTTP nonce；
+  启动或身份校验失败就关闭 provider，不能自动重启掩盖失败，也不跨隔离运行复用。
+  模块仍独立创建账号、canary 和数据库工厂；每例的可变事实、提交和精确清理不变。
+- 每个模块/前缀使用独立真实回环源地址，保持原来相互独立的登录限流预算；所有 ERP
+  客户端由 `OwnedClone.client()` 新建 cookie jar 和连接池。不得伪造转发 IP、关闭限流，
+  或跨模块/前缀共享客户端与数据库 Session。provider 在 Session 结束时关闭全部子进程；直接测试进程生命周期
+  和隔离拒绝的用例继续使用原始启动接口。
+- Vitest 使用原生 `projects`：只有 `vite.config.ts` 显式列出的、已审计为无 DOM 依赖的
+  文件进入 Node 项目；其他文件默认进入 jsdom 并加载现有 DOM setup。两个文件清单互斥，
+  路径/用例名筛选与 JSON 报告保持一致，共用原来的 3/2 worker 预算和逐文件隔离。
+  不能按 `.ts` 后缀自动迁移；存储、bootstrap、hook 或间接导入组件的测试仍需浏览器环境。
 
 ### 本地启动与手动验证
 

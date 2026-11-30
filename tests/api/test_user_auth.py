@@ -402,14 +402,60 @@ def test_admin_session_can_use_user_and_role_apis(api_client, ua_user_factory):
 # ---------------------------------------------------------- API key regression
 
 
-def test_api_key_user_apis_stay_key_role_gated(api_client, admin_key, readwrite_key):
-    """API key 不受 page:users 权限点约束，路由角色矩阵（admin）保持不变。"""
-    ok = api_client.get("/v2/users", headers={"X-API-Key": admin_key})
-    assert ok.status_code == 200
+def test_api_key_user_apis_require_readwrite(api_client, admin_key, readwrite_key, readonly_key):
+    """API key 不带 page:users；readwrite 可进入，readonly 仍拒绝。"""
+    for path in ("/v2/users", "/v2/roles"):
+        for key in (admin_key, readwrite_key):
+            ok = api_client.get(path, headers={"X-API-Key": key})
+            assert ok.status_code == 200
+        denied = api_client.get(path, headers={"X-API-Key": readonly_key})
+        assert denied.status_code == 403
+        assert denied.json()["detail"] == "requires readwrite"
 
-    denied = api_client.get("/v2/users", headers={"X-API-Key": readwrite_key})
+
+def test_readwrite_session_with_users_page_can_manage_users_but_keeps_guards(
+    api_client, ua_user_factory, ua_role_factory,
+):
+    role = ua_role_factory(
+        "test_ua_user_manager", api_tier="readwrite", permissions=("page:users",),
+    )
+    user = ua_user_factory("test_ua_user_manager", roles=(role,))
+    _login(api_client, user.username, user.password)
+    assert api_client.get("/v2/users").status_code == 200
+    before = api_client.get("/v2/roles")
+    assert before.status_code == 200
+    admin_before = next(item for item in before.json()["roles"] if item["code"] == "admin")
+    payload = {
+        "username": "test_ua_delegated_created", "displayName": "TEST delegated",
+        "password": CRED_FRESH, "roles": ["viewer"],
+    }
+    denied = api_client.post("/v2/users", json=payload)
     assert denied.status_code == 403
-    assert denied.json()["detail"] == "requires admin"
+    assert "X-Requested-With" in denied.json()["detail"]
+    assert not any(
+        item["username"] == payload["username"]
+        for item in api_client.get("/v2/users").json()["users"]
+    )
+    headers = {"X-Requested-With": "tts-erp"}
+    created = api_client.post("/v2/users", headers=headers, json=payload)
+    assert created.status_code == 201
+    assert created.json()["username"] == payload["username"]
+    persisted = api_client.get(f"/v2/users/{created.json()['id']}")
+    assert persisted.status_code == 200
+    assert persisted.json()["username"] == payload["username"]
+    # Lower API gates do not grant permission to alter protected builtin roles.
+    edited = api_client.patch(
+        "/v2/roles/admin", headers=headers, json={"apiTier": "readonly"},
+    )
+    assert edited.status_code == 400
+    assert edited.json()["detail"] == "内置 admin 角色不可编辑"
+    deleted = api_client.delete("/v2/roles/admin", headers=headers)
+    assert deleted.status_code == 400
+    assert deleted.json()["detail"] == "内置角色不可删除"
+    admin_after = next(
+        item for item in api_client.get("/v2/roles").json()["roles"] if item["code"] == "admin"
+    )
+    assert admin_after == admin_before
 
 
 def test_api_key_data_routes_role_matrix_unchanged(api_client, readonly_key):

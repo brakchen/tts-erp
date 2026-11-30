@@ -468,6 +468,7 @@ def test_recreation_guard_is_bound_to_target_and_refusal_propagates(monkeypatch)
     from scripts._test_db_connections import recreation
     from tts_erp_v2.api import deps
 
+    original = os.environ.get("TTS_ERP_DB_URL")
     seen = {}
     def refuse(**kwargs):
         seen.update(kwargs)
@@ -477,6 +478,7 @@ def test_recreation_guard_is_bound_to_target_and_refusal_propagates(monkeypatch)
     with pytest.raises(SystemExit):
         recreation(SOURCE_URL, TARGET_URL, "")
     assert seen == {"script_name": "recreate-test-db", "confirmation": True, "dangerous": True, "database": "/tts_erp_test_template"}
+    assert os.environ.get("TTS_ERP_DB_URL") == original
 
 
 def test_recreation_parser_error_does_not_echo_secret(tmp_path: Path) -> None:

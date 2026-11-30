@@ -6,7 +6,8 @@ import { setUnauthorizedHandler } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 import Page from './index';
 
-const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'sync-jobs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: true } } };
+// The server has admitted this readwrite session to page:sync-jobs.
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'sync-jobs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const stamp = '2026-10-24T13:00:00Z';
 function job(job_name = 'tiktok.orders', is_tiktok = true) {
   return { job_name, module_path: 'TEST_jobs.orders', entrypoint: 'run', interval_seconds: 3600, is_tiktok, enabled: false, scope_type: is_tiktok ? 'tiktok_shop' : 'system', last_status: { job_name, interval_seconds: 3600, last_run_at: stamp, last_finished_at: null, last_status: 'running', last_error: null, next_expected_at: stamp, lag_seconds: 0, cycles_late: 0, severity: 'crit' } };
@@ -38,9 +39,10 @@ describe('sync-jobs content', () => {
     const fetcher = mockApi(); await mount({ ...props.bootstrap, roleCapabilities });
     expect(screen.getByText(/需要 readwrite 或 admin/)).toBeVisible(); expect(screen.getByRole('button', { name: '刷新任务' })).toBeDisabled(); expect(fetcher).not.toHaveBeenCalled();
   });
-  it('separates readwrite trigger rights from admin enable rights, including disabled scheduled jobs', async () => {
-    mockApi(); await mount({ ...props.bootstrap, roleCapabilities: { readwrite: true, admin: false } }); const first = await row();
-    expect(within(first).getByRole('button', { name: '启用 tiktok.orders 周期调度' })).toBeDisabled(); expect(within(first).getByRole('button', { name: '执行 tiktok.orders' })).toBeEnabled();
+  it('allows readwrite to enable and trigger disabled scheduled jobs without admin capability', async () => {
+    mockApi(); await mount(); const first = await row();
+    expect(screen.getByText(/立即执行和启停周期调度均需要 readwrite 权限/)).toBeVisible();
+    expect(within(first).getByRole('button', { name: '启用 tiktok.orders 周期调度' })).toBeEnabled(); expect(within(first).getByRole('button', { name: '执行 tiktok.orders' })).toBeEnabled();
   });
   it('enables exactly once using shared CSRF and accepts only matching server acknowledgement', async () => {
     let release!: (value: Response) => void; const fetcher = mockApi(async () => new Promise<Response>((resolve) => { release = resolve; })); await mount(); const first = await row();

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import RunningHub from './index';
 
-const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'runninghub', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: true } } };
+// The server has admitted this readwrite session to page:runninghub.
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'runninghub', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 const assetId = '9007199254740993';
 const asset = { asset_id: assetId, kind: 'image', filename: 'TEST_服装.png', content_type: 'image/png', size_bytes: 16, status: 'ready', created_at: '2026-11-07T00:00:00Z', tags: [] };
