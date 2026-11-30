@@ -16,6 +16,20 @@ dl_log()  { printf '[deploy] %s\n' "$*" >&2; }
 dl_warn() { printf '[deploy][警告] %s\n' "$*" >&2; }
 dl_die()  { printf '[deploy][错误] %s\n' "$*" >&2; exit 1; }
 
+# 选一个确实可用的本地 Python 解释器。Windows 上裸 python3 可能解析到
+# Microsoft Store 占位（exit 49 且无输出），会让 release.json 读取静默为空。
+dl_python() {
+  local cand
+  for cand in python3 python py; do
+    if command -v "$cand" >/dev/null 2>&1 \
+      && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # 等待 healthz 就绪（服务重启后持续探活，默认 60 秒窗口、每 10 秒一次）。
 # 用法: dl_wait_healthz <origin> [超时秒数，默认 60]
 dl_wait_healthz() {
@@ -70,7 +84,9 @@ dl_build_frontend() {
   fi
   dl_log "构建前端（typecheck + vite build + package-build）…"
   bash "$dir/scripts/build_frontend.sh" >&2 || dl_die "前端构建失败"
-  release="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["releaseId"])' \
+  local pybin
+  pybin="$(dl_python)" || dl_die "找不到可用的本地 Python 解释器"
+  release="$("$pybin" -c 'import json,sys; print(json.load(open(sys.argv[1]))["releaseId"])' \
     "$dir/tts_erp_v2/static/frontend/release.json" 2>/dev/null || true)"
   [ -n "$release" ] || dl_die "构建产物缺少 release.json（tts_erp_v2/static/frontend/release.json）"
   dl_log "前端构建完成：$release"
@@ -117,7 +133,9 @@ dl_verify() {
   fi
 
   if rel="$(curl -fsS --max-time 15 "$origin/tts/static/frontend/release.json" 2>/dev/null)"; then
-    rel="$(printf '%s' "$rel" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("releaseId",""))' 2>/dev/null || true)"
+    local pybin
+    pybin="$(dl_python)" || dl_die "找不到可用的本地 Python 解释器"
+    rel="$(printf '%s' "$rel" | "$pybin" -c 'import json,sys; print(json.load(sys.stdin).get("releaseId",""))' 2>/dev/null || true)"
     if [ -n "$expect" ]; then
       if [ "$rel" = "$expect" ]; then
         dl_log "$name 前端版本一致：$rel"
