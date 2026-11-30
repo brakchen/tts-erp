@@ -10,6 +10,9 @@
 广告消耗 + 插件日志（2026-09-11 由 analytics schema 并入）：
   ad_today + ad_daily + ad_raw_log + plugin_logs
 
+buy-assistant 退款管理台账（1 张，2026-11-30 feat/buy-assistant-refunds 建）：
+  buy_assistant_refunds
+
 数据来源：Chrome 扩展从 TikTok Seller Center 抓取的 HTTP 响应，
 通过 /v2/order-sync/dumps 端点写入并直接解析为结构化数据落库
 （不再写原始 dump body，2026-09-17 chore/deprecate-plugin-raw-log
@@ -684,6 +687,52 @@ class PluginLog(Base):
     )
 
 
+# ── buy_assistant_refunds ───────────────────────────────────────────
+# buy-assistant 插件「退款管理」台账：运营手工维护的退款订单记录，
+# 按调用方 API key（owner_key_hash）隔离；非 TikTok 抓取的售后事实。
+class BuyAssistantRefund(Base):
+    __tablename__ = "buy_assistant_refunds"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_key_hash", "order_no", name="uq_buy_assistant_refunds_owner_order"
+        ),
+        CheckConstraint(
+            "source IN ('hook', 'manual')",
+            name="ck_buy_assistant_refunds_source",
+        ),
+        CheckConstraint(
+            "length(order_no) BETWEEN 1 AND 64",
+            name="ck_buy_assistant_refunds_order_no_length",
+        ),
+        Index(
+            "ix_buy_assistant_refunds_owner_created",
+            "owner_key_hash",
+            text("created_at DESC"),
+        ),
+        {"schema": "plugin"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    owner_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    order_no: Mapped[str] = mapped_column(Text, nullable=False)
+    returned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    source: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'manual'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 class CampaignOptLog(Base):
     """广告操作日志表（campaign_opt_log_list）。
 
@@ -741,4 +790,6 @@ __all__ = [
     "PluginLog",
     # 广告操作日志
     "CampaignOptLog",
+    # buy-assistant 退款管理台账
+    "BuyAssistantRefund",
 ]
