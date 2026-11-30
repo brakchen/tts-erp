@@ -1368,6 +1368,88 @@ ALTER TABLE plugin.after_sales ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 );
 
 
+-- Name: alibaba_order_details; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.alibaba_order_details (
+    id bigint NOT NULL,
+    account_id text NOT NULL,
+    order_id text NOT NULL,
+    gmt_create timestamp with time zone,
+    gmt_payment timestamp with time zone,
+    gmt_goods_send timestamp with time zone,
+    carriage_cents bigint,
+    to_area text,
+    logistics_bill_no text,
+    logistics_company text,
+    out_trade_value text,
+    buyer_login_id text,
+    seller_info jsonb,
+    raw_payload jsonb,
+    captured_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+
+ALTER TABLE plugin.alibaba_order_details ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.alibaba_order_details_id_seq
+);
+
+
+-- Name: alibaba_orders; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.alibaba_orders (
+    id bigint NOT NULL,
+    account_id text NOT NULL,
+    order_id text NOT NULL,
+    status text,
+    status_label text,
+    trade_status text,
+    gmt_create timestamp with time zone,
+    gmt_payment timestamp with time zone,
+    sum_payment_cents bigint,
+    sum_product_payment_cents bigint,
+    carriage_cents bigint,
+    seller_info jsonb,
+    buyer_info jsonb,
+    order_entries jsonb,
+    raw_payload jsonb,
+    captured_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+
+ALTER TABLE plugin.alibaba_orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.alibaba_orders_id_seq
+);
+
+
+-- Name: alibaba_refunds; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.alibaba_refunds (
+    id bigint NOT NULL,
+    account_id text NOT NULL,
+    refund_id text NOT NULL,
+    order_id text,
+    dispute_type text,
+    title_type text,
+    detail_url text,
+    raw_payload jsonb,
+    captured_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+
+ALTER TABLE plugin.alibaba_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.alibaba_refunds_id_seq
+);
+
+
 -- Name: buy_assistant_refunds; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
@@ -3120,6 +3202,42 @@ ALTER TABLE ONLY plugin.after_sales
     ADD CONSTRAINT after_sales_pkey PRIMARY KEY (id);
 
 
+-- Name: alibaba_order_details alibaba_order_details_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_order_details
+    ADD CONSTRAINT alibaba_order_details_pkey PRIMARY KEY (id);
+
+
+-- Name: alibaba_order_details uq_alibaba_order_details_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_order_details
+    ADD CONSTRAINT uq_alibaba_order_details_account_order UNIQUE (account_id, order_id);
+
+
+-- Name: alibaba_orders alibaba_orders_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_orders
+    ADD CONSTRAINT alibaba_orders_pkey PRIMARY KEY (id);
+
+
+-- Name: alibaba_orders uq_alibaba_orders_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_orders
+    ADD CONSTRAINT uq_alibaba_orders_account_order UNIQUE (account_id, order_id);
+
+
+-- Name: alibaba_refunds alibaba_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_refunds
+    ADD CONSTRAINT alibaba_refunds_pkey PRIMARY KEY (id);
+
+
+-- Name: alibaba_refunds uq_alibaba_refunds_account_refund; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_refunds
+    ADD CONSTRAINT uq_alibaba_refunds_account_refund UNIQUE (account_id, refund_id);
+
+
 -- Name: buy_assistant_refunds buy_assistant_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_refunds
@@ -4232,6 +4350,36 @@ CREATE INDEX IF NOT EXISTS ix_after_sale_items_shop_order_line ON plugin.after_s
 CREATE INDEX IF NOT EXISTS ix_after_sales_shop_order ON plugin.after_sales USING btree (shop_id, main_order_id);
 
 
+-- Name: ix_alibaba_order_details_account; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_order_details_account ON plugin.alibaba_order_details USING btree (account_id);
+
+
+-- Name: ix_alibaba_orders_account; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_orders_account ON plugin.alibaba_orders USING btree (account_id);
+
+
+-- Name: ix_alibaba_orders_created; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_orders_created ON plugin.alibaba_orders USING btree (gmt_create);
+
+
+-- Name: ix_alibaba_orders_status; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_orders_status ON plugin.alibaba_orders USING btree (status);
+
+
+-- Name: ix_alibaba_refunds_account; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_account ON plugin.alibaba_refunds USING btree (account_id);
+
+
+-- Name: ix_alibaba_refunds_order; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_order ON plugin.alibaba_refunds USING btree (account_id, order_id);
+
+
 -- Name: ix_buy_assistant_refunds_created; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
@@ -4615,6 +4763,21 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_cursors_touch BEFORE UPDATE ON miaos
 -- Name: sync_issues trg_miaoshou_sync_issues_touch; Type: TRIGGER; Schema: miaoshou; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaoshou.sync_issues FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_order_details trg_plugin_alibaba_order_details_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_order_details_touch BEFORE UPDATE ON plugin.alibaba_order_details FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_orders trg_plugin_alibaba_orders_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_orders_touch BEFORE UPDATE ON plugin.alibaba_orders FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_refunds trg_plugin_alibaba_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plugin.alibaba_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
