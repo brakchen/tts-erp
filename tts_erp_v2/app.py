@@ -112,10 +112,10 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(users.router)  # 用户/角色管理 API（需 page:users）
     app.include_router(video_publish.router)
     app.include_router(daily_video.router)
-    # Admin-only operational endpoints (rate-limit hot-reload, etc.).
-    # All paths under /v2/admin are gated to admin role both by the
+    # Operational endpoints (rate-limit hot-reload, etc.).
+    # All paths under /v2/admin are gated to readwrite role both by the
     # auth middleware (default deny for unknown paths) and by an
-    # explicit ``require_role_at_least(request, "admin")`` in the
+    # explicit ``require_role_at_least(request, "readwrite")`` in the
     # handler for defense-in-depth. See tts_erp_v2/api/v2/admin.py.
     app.include_router(admin.router, prefix="/v2/admin")
     # analytics (Chrome extension ad-data upload + coverage + cursor)。
@@ -134,7 +134,7 @@ def _build_routes(app: FastAPI) -> None:
     # 详见 docs/archive/chrome-ext-order-sync-design.md。
     app.include_router(order_sync.router)
     app.include_router(plugin_shops.router)
-    # config schema 枚举映射 CRUD（GET readonly；PUT/DELETE admin）。
+    # config schema 枚举映射 CRUD（GET readonly；PUT/DELETE readwrite）。
     # 详见 docs/design/spu-roi-enum-translation-plan.md。
     app.include_router(config_router.router)
     # SPU 实际 ROI 看板主表(GET /v2/analytics/spu-roi, readonly)——

@@ -2782,6 +2782,6 @@ Luna 每个 Phase 的输出必须包含：
 - 排队 snapshot 返回 `queuedAt/queuePosition/statusLabel/stageLabel`，列表批量计算队列位置；
 - needs_review 摘要同时返回 `relatedPublishAttempt`，核验 dialog 不能把最新 verify session 冒充待核验 publish session；
 - 结构化日志覆盖 claim、download/stage、attempt、verification、terminal、cleanup/recovery commit boundary，设备身份仅掩码；`/v2/video-publish/metrics` 返回页面级全局的 status/attempt/stage/cleanup 聚合与 heartbeat age（无 owner 过滤、无 admin-only 聚合）；两者都不含 caption/Prompt/output/secret；
-- migration/seed 仅自动授权 admin；operator session 权限必须在最终人工验证后显式授予；API key 默认也只有 admin tier 可访问 `/v2/video-publish/*`，未来 readwrite key 放行只能通过文档化的 `TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS=1` feature gate。
+- migration/seed 仅自动授权 admin；operator session 权限必须在最终人工验证后显式授予；`/v2/video-publish/*` 与其他路由一致，readwrite tier 的 API key 即可访问（原 admin-first 收紧与 `TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS` feature gate 已随权限降级移除）。
 
 390/768/1440 像素视觉检查、模拟器全流程、SIGTERM 恢复以及 staging-only 真机检查仍按 §26 保留为人工发布门禁；本文不声称已执行这些检查。

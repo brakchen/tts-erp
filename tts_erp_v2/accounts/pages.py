@@ -83,7 +83,7 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "enum-map": "readwrite",
     "runtime-configs": "readwrite",
     "sync-jobs": "readwrite",
-    "users": "admin",
+    "users": "readwrite",
     "intercept-configs": "readwrite",
     "intercept-requests": "readwrite",
     "video-publish": "readwrite",

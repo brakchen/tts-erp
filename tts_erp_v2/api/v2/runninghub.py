@@ -217,7 +217,7 @@ def config(session: SessionDep) -> dict:
 
 @router.put("/config")
 def set_config(body: ProfileIn, request: Request, session: SessionDep) -> dict:
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     if not re.fullmatch(
         r"env:RUNNINGHUB_[A-Z0-9_]*API_KEY|integration:[A-Za-z0-9_-]+",
         body.credentialRef,
@@ -239,7 +239,7 @@ def set_config(body: ProfileIn, request: Request, session: SessionDep) -> dict:
             .with_for_update()
         )
         if quota:
-            # Only an explicit admin configuration can raise a previously lowered cap.
+            # Only an explicit operator configuration can raise a previously lowered cap.
             quota.limit_count = body.concurrency
     session.commit()
     return config(session)
@@ -247,7 +247,7 @@ def set_config(body: ProfileIn, request: Request, session: SessionDep) -> dict:
 
 @router.post("/account")
 def account(request: Request, session: SessionDep) -> dict:
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     client = _client(session, _profile(session))
     try:
         return client.account()
@@ -259,7 +259,7 @@ def account(request: Request, session: SessionDep) -> dict:
 
 @router.post("/dispatch/resume")
 def resume_dispatch(body: StartIn, request: Request, session: SessionDep) -> dict:
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     if not body.confirmPaid:
         raise HTTPException(409, "EXPLICIT_PAID_CONFIRMATION_REQUIRED")
     try:
@@ -279,7 +279,7 @@ def resume_dispatch(body: StartIn, request: Request, session: SessionDep) -> dic
 
 @router.post("/workflow/check")
 def check_workflow(body: CheckIn, request: Request, session: SessionDep) -> dict:
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     profile = _profile(session)
     try:
         graph: Any = body.graph
@@ -640,7 +640,7 @@ def job_detail(job_id: str, session: SessionDep) -> dict:
 def resolve(
     job_id: str, body: ResolutionIn, request: Request, session: SessionDep
 ) -> dict:
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     batch, job = _lock_batch_job(session, job_id)
     if (
         job.status != "SUBMISSION_UNKNOWN"

@@ -91,9 +91,9 @@ shop_cipher = cred.shop_cipher
   菜单（API key / auth off 时全量显示）；页面内 API 通常复用角色矩阵，视频发布数据/API 还要求 `page:video-publish`
 - **api_tier 复用既有角色矩阵**：会话用户取其角色的 `api_tier`
   （`readonly|readwrite|admin`，取最高档）代入同一张 `required_role()` 比较；
-  `/v2/users` `/v2/roles` 等未列路径默认 admin 档（fail-closed）
+  `/v2/users` `/v2/roles` 等未列路径默认 readwrite 档
 - 三级角色 `readonly` < `readwrite` < `admin`；handler gate 读取同一 typed `AccessGrant`；
-  例如 admin/reset-rate-limit=admin
+  所有写/运维端点（含 admin/reset-rate-limit）现统一 readwrite 档，admin 暂无额外 API 权限
 - key 入库只存 SHA-256 哈希（`security.api_keys`）；模式开关 `.env TTS_ERP_AUTH_MODE=off|shadow|enforce`
   （生产 = enforce；非法值记录错误并 fail closed）；cron/脚本用 `.env TTS_ERP_SERVICE_KEY`
 - 浏览器会话的 mutation 仍带 `X-Requested-With: tts-erp`（CSRF 闸，叠加
