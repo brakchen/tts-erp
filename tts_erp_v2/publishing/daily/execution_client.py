@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,10 +149,18 @@ class ExecutionClient:
                        "body": {**payload, "requestId": str(uuid4())}}
                 data["requests"][request_key] = old
             body = dict(old["body"])
-        try:
-            response = self.http.post(PREFIX.lstrip("/") + suffix, json=body)
-        except httpx.TransportError as exc:
-            raise ExecutionError("CONTROL_TRANSPORT_UNKNOWN") from exc
+        error: httpx.TransportError | None = None
+        for attempt in range(3):
+            try:
+                # Same body and requestId on every retry: the server replays keys.
+                response = self.http.post(PREFIX.lstrip("/") + suffix, json=body)
+                break
+            except httpx.TransportError as exc:
+                error = exc
+                if attempt < 2:
+                    time.sleep(1 + attempt * 2)
+        else:
+            raise ExecutionError("CONTROL_TRANSPORT_UNKNOWN") from error
         try:
             result = response.json()
         except ValueError as exc:
