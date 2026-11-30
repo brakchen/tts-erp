@@ -21,8 +21,6 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.access import AccessGrant, Role
-
 
 def get_session() -> Session:
     """Yield a request-scoped ORM session; rollback at end of request."""
@@ -57,6 +55,9 @@ def caller_role(request: Request) -> str | None:
 
 def require_role_at_least(request: Request, min_role: str) -> None:
     """Require one role through the access module's shared grant semantics."""
+    # Test-DB lifecycle CLIs also import this module for the destructive guard.
+    # Load account/access models only for an actual HTTP role check.
+    from tts_erp_v2.access import AccessGrant, Role
 
     needed = Role(min_role)
     grant = request.scope.get("access_grant")
