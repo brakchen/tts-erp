@@ -35,6 +35,7 @@ def _cleanup(db_engine):
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_today WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
         "DELETE FROM plugin.campaign_opt_logs WHERE seller_id = :s",
     )
@@ -418,6 +419,12 @@ def test_dumps_v4_campaign_change_log_only_archives(
     assert _ad_daily_count(db_engine) == 0
     assert _ad_today_count(db_engine) == 0
     assert _ad_raw_log_count(db_engine) == 1
+    with db_engine.connect() as conn:
+        cov_count = conn.execute(
+            text("SELECT count(*) FROM plugin.ad_coverage_daily WHERE seller_id = :s"),
+            {"s": SELLER},
+        ).scalar()
+    assert cov_count == 1
 
     # ad_raw_log 里 product_id 是 NULL（不是 ''、不是 ''campaign'' 这种 sentinel）
     with db_engine.connect() as conn:

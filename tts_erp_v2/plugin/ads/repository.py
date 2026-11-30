@@ -13,6 +13,12 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.plugin.ads.coverage import (
+    SQL_COVERAGE_DAILY_TABLE,
+    SQL_COVERAGE_DAILY_TABLE_COUNT,
+    coverage_read_uses_table,
+    upsert_ad_coverage_from_archive,
+)
 from tts_erp_v2.plugin.ads.metrics import normalize_ad_metrics
 
 log = logging.getLogger("tts_erp_v2.plugin.ads.repository")
@@ -232,6 +238,18 @@ def _archive_raw_log_only(
             "source": source,
         },
     )
+    # 与 ad_raw_log / campaign_opt_logs 同一事务：只在入库边界解析一次 JSON。
+    if day is not None and kind:
+        upsert_ad_coverage_from_archive(
+            sess,
+            seller_id=seller_id,
+            advertiser_id=advertiser_id,
+            endpoint=endpoint,
+            campaign_id=campaign_id,
+            kind=kind,
+            day=day,
+            response_body=response_body,
+        )
     sess.commit()
     return 0
 
@@ -260,10 +278,17 @@ def get_coverage_daily(
     offset = (page - 1) * page_size
     # pi-lens-ignore: python-sql-injection — LIMIT/OFFSET 走 :page_size/:offset 参数化
     product_level = is_product_level_endpoint(endpoint)
-    coverage_sql = SQL_COVERAGE_DAILY if product_level else SQL_COVERAGE_DAILY_RAW
-    count_sql = (
-        SQL_COVERAGE_DAILY_COUNT if product_level else SQL_COVERAGE_DAILY_RAW_COUNT
-    )
+    if product_level:
+        coverage_sql = SQL_COVERAGE_DAILY
+        count_sql = SQL_COVERAGE_DAILY_COUNT
+    elif coverage_read_uses_table():
+        # 回填完成并把 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 后，
+        # RAW 路径只查瘦表，不再 LATERAL/解析 response_body。
+        coverage_sql = SQL_COVERAGE_DAILY_TABLE
+        count_sql = SQL_COVERAGE_DAILY_TABLE_COUNT
+    else:
+        coverage_sql = SQL_COVERAGE_DAILY_RAW
+        count_sql = SQL_COVERAGE_DAILY_RAW_COUNT
     params = {
         "seller_id": seller_id,
         "advertiser_id": advertiser_id,

@@ -33,6 +33,9 @@ def _wipe(db_engine) -> None:
         conn.execute(text("DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%'"))
         conn.execute(text("DELETE FROM plugin.ad_today WHERE seller_id LIKE 'TEST_%'"))
         conn.execute(
+            text("DELETE FROM plugin.ad_coverage_daily WHERE seller_id LIKE 'TEST_%'")
+        )
+        conn.execute(
             text("DELETE FROM plugin.ad_raw_log WHERE seller_id LIKE 'TEST_%'")
         )
         conn.execute(
@@ -335,6 +338,20 @@ def test_upsert_daily_rows_campaign_level_only_archives(db_session):
     assert raw_row[1] == "daily"
     assert raw_row[2] == _CAMPAIGN_LEVEL_ENDPOINT
     assert raw_row[3] == _CAMPAIGN
+    cov = db_session.execute(
+        text(
+            "SELECT campaign_id, payload_has_logs_key, payload_has_table, "
+            "payload_logs_is_array, expected_log_ids "
+            "FROM plugin.ad_coverage_daily WHERE seller_id = :s"
+        ),
+        {"s": _SELLER},
+    ).first()
+    assert cov is not None
+    assert cov[0] == _CAMPAIGN
+    assert cov[1] is False
+    assert cov[2] is True
+    assert cov[3] is False
+    assert list(cov[4] or []) == []
     # response_body 完整保留原始 rows
     import json
 
