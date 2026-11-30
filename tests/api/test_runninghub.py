@@ -357,15 +357,17 @@ class MemoryStore:
         return "https://example.com/TEST.mp4"
 
 
-@pytest.fixture()
-def media_tools(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def generated_media_sources(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str]:
+    """Generate immutable inputs once; every media test receives private copies."""
+    source_root = tmp_path_factory.mktemp("TEST_runninghub_media_sources")
     ffmpeg = shutil.which("ffmpeg") or str(Path.home() / ".local/bin/ffmpeg")
-    monkeypatch.setenv("RUNNINGHUB_FFMPEG", ffmpeg)
-    monkeypatch.setenv(
-        "RUNNINGHUB_FFPROBE",
-        shutil.which("ffprobe") or str(Path.home() / ".local/bin/ffprobe"),
-    )
-    dry_run_video(tmp_path / "TEST_reference.mp4")
+    ffprobe = shutil.which("ffprobe") or str(Path.home() / ".local/bin/ffprobe")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("RUNNINGHUB_FFMPEG", ffmpeg)
+        dry_run_video(source_root / "TEST_reference.mp4")
     _run(
         [
             ffmpeg,
@@ -379,10 +381,29 @@ def media_tools(tmp_path, monkeypatch):
             "1",
             "-threads",
             "1",
-            str(tmp_path / "TEST_image.png"),
+            str(source_root / "TEST_image.png"),
         ]
     )
+    return source_root, ffmpeg, ffprobe
+
+
+@pytest.fixture()
+def memory_store(tmp_path: Path) -> MemoryStore:
     return MemoryStore(tmp_path)
+
+
+@pytest.fixture()
+def media_tools(
+    generated_media_sources: tuple[Path, str, str],
+    memory_store: MemoryStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> MemoryStore:
+    source_root, ffmpeg, ffprobe = generated_media_sources
+    monkeypatch.setenv("RUNNINGHUB_FFMPEG", ffmpeg)
+    monkeypatch.setenv("RUNNINGHUB_FFPROBE", ffprobe)
+    for name in ("TEST_reference.mp4", "TEST_image.png"):
+        shutil.copyfile(source_root / name, memory_store.root / name)
+    return memory_store
 
 
 def tick(worker, setup, count=1):
@@ -481,7 +502,7 @@ def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
 
 
 def test_api_roles_idempotency_resolve_retry_and_export(
-    setup, media_tools, monkeypatch
+    setup, memory_store, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
@@ -489,7 +510,7 @@ def test_api_roles_idempotency_resolve_retry_and_export(
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
     monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
-    monkeypatch.setattr(api, "get_store", lambda: media_tools)
+    monkeypatch.setattr(api, "get_store", lambda: memory_store)
     client = TestClient(app)
     rejected = client.put(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}
@@ -766,7 +787,7 @@ def test_node_errors_keep_returned_task_id_and_unknown_status_holds_quota(
 
 
 def test_resolve_known_id_recover_and_new_attempt_only_after_terminal_failure(
-    setup, media_tools, monkeypatch
+    setup, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 

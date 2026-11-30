@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import delete, event, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from tests._job_invocation import authorize_test_shop
@@ -138,7 +139,7 @@ def comparison_scope(db_engine):
                 ),
                 {"sid": sid, "code": code, "rate": rate},
             )
-        session.commit()
+        # Capture flushed identifiers before commit expires the ORM instances.
         scope = {
             "shop": shop.id,
             "products": [p.id for p in products],
@@ -146,6 +147,7 @@ def comparison_scope(db_engine):
             "started": started,
             "fx": sid,
         }
+        session.commit()
     yield scope
     with Session(db_engine) as session:
         order_ids = select(SalesOrder.id).where(SalesOrder.shop_pk == scope["shop"])
@@ -191,6 +193,21 @@ def comparison_scope(db_engine):
             delete(ChannelAccount).where(ChannelAccount.id == scope["shop"])
         )
         session.commit()
+
+
+@pytest.fixture()
+def authorized_comparison_shop(db_engine: Engine) -> dict[str, int]:
+    """Keep real authorization for input rejection; API autouse cleans TEST_ rows."""
+    with Session(db_engine) as session:
+        shop = ChannelAccount(
+            platform="tiktok", shop_id="TEST_COMPARE_INVALID", region="VN"
+        )
+        session.add(shop)
+        session.flush()
+        authorize_test_shop(session, shop.id, shop.shop_id)
+        scope = {"shop": shop.id}
+        session.commit()
+    return scope
 
 
 def get(api_client, readonly_key, scope, **params):
@@ -412,9 +429,9 @@ def test_exact_ids_bypass_small_sample_without_widening(
     ],
 )
 def test_deprecated_and_invalid_inputs_rejected(
-    api_client, readonly_key, comparison_scope, query
+    api_client, readonly_key, authorized_comparison_shop, query
 ):
-    response = get(api_client, readonly_key, comparison_scope, **query)
+    response = get(api_client, readonly_key, authorized_comparison_shop, **query)
     assert response.status_code == 422, response.text
 
 
