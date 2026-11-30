@@ -142,3 +142,15 @@ def test_get_action_secret_is_header_only(db_session, monkeypatch):
                                   headers={"X-Daily-Session-Token": "TEST_secret"})
     assert result.status_code == 200
     assert seen[0]["sessionToken"] == "TEST_secret"
+
+
+def test_read_events_defaults_missing_cursor(db_session):
+    result = api.service.read_events(db_session, "key:TEST_hash", {"cursor": None, "batchId": None, "limit": None})
+    assert result["items"] == []
+    assert result["nextCursor"] == "0"
+
+
+def test_read_events_rejects_non_numeric_cursor(db_session):
+    with pytest.raises(api.service.DailyError) as excinfo:
+        api.service.read_events(db_session, "key:TEST_hash", {"cursor": "TEST_bad"})
+    assert excinfo.value.code == "INVALID_CURSOR"

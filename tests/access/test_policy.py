@@ -52,7 +52,7 @@ def test_focused_spus_roles_are_method_specific() -> None:
     assert required_role("PATCH", "/v2/reporting/other/42") is Role.READONLY
 
 
-def test_sync_job_trigger_and_enable_require_readwrite() -> None:
+def test_sync_job_trigger_and_enable_are_readwrite() -> None:
     assert required_role("POST", "/v2/admin/sync-jobs/tiktok.orders/trigger") is Role.READWRITE
     assert required_role("PATCH", "/v2/admin/sync-jobs/tiktok.orders/enabled") is Role.READWRITE
 

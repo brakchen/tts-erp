@@ -972,8 +972,10 @@ def read_events(session: Session, actor: str, params: dict) -> dict:
     advisory_lock(session, "event-stream")
     query = select(DailyEvent).order_by(DailyEvent.id)
     try:
-        cursor = int(params.get("cursor", 0))
-        limit = min(100, max(1, int(params.get("limit", 50))))
+        raw_cursor = params.get("cursor")
+        cursor = 0 if raw_cursor is None else int(raw_cursor)
+        raw_limit = params.get("limit")
+        limit = min(100, max(1, 50 if raw_limit is None else int(raw_limit)))
     except (ValueError, TypeError) as exc:
         raise DailyError("INVALID_CURSOR", 422) from exc
     query = query.where(DailyEvent.id > cursor)

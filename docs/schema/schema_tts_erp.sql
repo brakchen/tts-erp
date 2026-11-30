@@ -1344,6 +1344,24 @@ ALTER TABLE plugin.after_sales ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 );
 
 
+-- Name: buy_assistant_refunds; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
+    id bigint NOT NULL,
+    order_no text NOT NULL,
+    returned boolean DEFAULT false NOT NULL,
+    source text DEFAULT 'manual'::text NOT NULL,
+    created_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE plugin.buy_assistant_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.buy_assistant_refunds_id_seq
+);
+
+
 -- Name: campaign_opt_logs; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.campaign_opt_logs (
@@ -3072,6 +3090,30 @@ ALTER TABLE ONLY plugin.after_sales
     ADD CONSTRAINT after_sales_pkey PRIMARY KEY (id);
 
 
+-- Name: buy_assistant_refunds buy_assistant_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_refunds
+    ADD CONSTRAINT buy_assistant_refunds_pkey PRIMARY KEY (id);
+
+
+-- Name: buy_assistant_refunds ck_buy_assistant_refunds_source; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.buy_assistant_refunds
+    ADD CONSTRAINT ck_buy_assistant_refunds_source CHECK ((source = ANY (ARRAY['hook'::text, 'manual'::text]))) NOT VALID;
+
+
+-- Name: buy_assistant_refunds ck_buy_assistant_refunds_order_no_length; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.buy_assistant_refunds
+    ADD CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK ((length(order_no) BETWEEN 1 AND 64)) NOT VALID;
+
+
+-- Name: buy_assistant_refunds uq_buy_assistant_refunds_order_no; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_refunds
+    ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
+
+
 -- Name: campaign_opt_logs campaign_opt_logs_log_id_key; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.campaign_opt_logs
@@ -4149,6 +4191,11 @@ CREATE INDEX IF NOT EXISTS ix_after_sale_items_shop_order_line ON plugin.after_s
 CREATE INDEX IF NOT EXISTS ix_after_sales_shop_order ON plugin.after_sales USING btree (shop_id, main_order_id);
 
 
+-- Name: ix_buy_assistant_refunds_created; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
+
+
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_order_details_shop ON plugin.order_details USING btree (shop_id);
@@ -4527,6 +4574,11 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_cursors_touch BEFORE UPDATE ON miaos
 -- Name: sync_issues trg_miaoshou_sync_issues_touch; Type: TRIGGER; Schema: miaoshou; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaoshou.sync_issues FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: ad_daily trg_analytics_ad_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -

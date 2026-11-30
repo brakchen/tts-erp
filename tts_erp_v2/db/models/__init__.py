@@ -82,6 +82,7 @@ from tts_erp_v2.db.models.plugin import (
     AdDaily,
     AdRawLog,
     AdToday,
+    BuyAssistantRefund,
     ChromeAfterSale,
     ChromeAfterSaleItem,
     ChromeOrder,
