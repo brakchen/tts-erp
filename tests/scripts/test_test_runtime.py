@@ -18,6 +18,27 @@ from tests.support.owned_process import owned_process
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(autouse=True)
+def _runtime_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Probe controlled tool versions without loading real Node/npm per cache key."""
+    tools = tmp_path / "TEST_runtime_tools"
+    tools.mkdir()
+    for name, variable, version in (
+        ("node", "TEST_NODE_VERSION", "v22.23.2"),
+        ("npm", "TEST_NPM_VERSION", "10.9.4"),
+    ):
+        executable = tools / name
+        executable.write_text(
+            "#!/bin/sh\nset -eu\n"
+            '[ "$#" -eq 1 ] && [ "$1" = --version ] || exit 64\n'
+            f"printf '%s\\n' \"${{{variable}:?}}\"\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o755)
+        monkeypatch.setenv(variable, version)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+
+
 def _project(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "pytest.ini").write_text(
@@ -162,6 +183,27 @@ def test_cache_revalidates_content_environment_installation_and_artifacts(tmp_pa
     before = input_key(tmp_path)
     os.utime(installed, ns=(1, 1))
     assert input_key(tmp_path) != before
+
+
+@pytest.mark.parametrize("variable,version", [
+    ("TEST_NODE_VERSION", "v22.23.3"),
+    ("TEST_NPM_VERSION", "10.9.5"),
+])
+def test_runtime_version_change_rebuilds_cached_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, version: str,
+) -> None:
+    _project(tmp_path)
+    with prepare_frontend(tmp_path) as cold:
+        assert not cold.cached
+    with prepare_frontend(tmp_path) as warm:
+        assert warm.cached and warm.build_seconds == 0
+    # TEST_* is outside input_key's environment hash: only the probe output changes.
+    monkeypatch.setenv(variable, version)
+    with prepare_frontend(tmp_path) as rebuilt:
+        assert not rebuilt.cached
+    with prepare_frontend(tmp_path) as checked:
+        assert checked.cached and checked.build_seconds == 0
+    assert (tmp_path / "TEST_builds").read_text().splitlines() == ["build", "build"]
 
 
 def test_failed_rebuild_does_not_accept_previous_release(tmp_path, monkeypatch):
