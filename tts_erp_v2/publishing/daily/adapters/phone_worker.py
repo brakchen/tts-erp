@@ -11,7 +11,31 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..manifest import contained_file, file_hash
-from .phone_controls import CaptchaStop, closeout, human_identity, publication_observation, restore_editor, screen_settings
+from .phone_controls import (
+    CaptchaStop,
+    closeout,
+    human_identity,
+    is_auth_challenge_error,
+    publication_observation,
+    restore_editor,
+    screen_settings,
+    tree_has_auth_challenge,
+)
+
+
+def read_tree(ui: Any) -> tuple[Any, bool]:
+    """Read the UI tree and report an authentication challenge.
+
+    Pinned legacy builds raise ``requires_auth`` from ``_root``; older builds
+    return the tree, so the returned tree is scanned with the same words.
+    """
+    try:
+        tree = ui._root()
+    except Exception as error:
+        if is_auth_challenge_error(error):
+            return None, True
+        raise
+    return tree, tree_has_auth_challenge(tree)
 
 
 def main() -> int:
@@ -54,7 +78,7 @@ def main() -> int:
         adapter.install()
         # Legacy music verification uses a finally that dismisses its sheet.
         # Guard this actual cleanup exit in the isolated child, never its source.
-        adapter._restore_editor = lambda ui: restore_editor(ui, adapter._challenge_on_screen, adapter.nodes)
+        adapter._restore_editor = lambda ui: restore_editor(ui, tree_has_auth_challenge, adapter.nodes)
         serial = payload["deviceSerial"]
         name, profile = adapter.device_profiles.resolve_profile(serial=serial)
         adapter.set_active_profile(name, profile)
@@ -76,12 +100,14 @@ def main() -> int:
             remote = "erp_" + hashlib.sha256(payload["publicationKey"].encode()).hexdigest()[:32] + ".mp4"
             def prepare() -> dict[str, Any]:
                 ui = adapter._ui_factory(serial=serial)
-                if adapter._challenge_on_screen(ui._root()):
+                _, captcha = read_tree(ui)
+                if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
                 try:
                     switched = account.switch_account(serial, payload["accountName"])
                 except Exception:
-                    if adapter._challenge_on_screen(ui._root()):
+                    _, captcha = read_tree(ui)
+                    if captcha:
                         return {**facts, "captchaDetected": True, "noInFlight": True}
                     raise
                 if switched.get("account", "").lstrip("@") != payload["accountName"].lstrip("@"):
@@ -94,7 +120,8 @@ def main() -> int:
                                              "--caption", payload["caption"]])
                 state = report.get("run", {})
                 if code != 0 or not state.get("run_id"):
-                    if adapter._challenge_on_screen(ui._root()):
+                    _, captcha = read_tree(ui)
+                    if captcha:
                         return {**facts, "captchaDetected": True, "noInFlight": True}
                     raise RuntimeError("PREPARE_NOT_CONFIRMED")
                 return {**facts, "runId": state["run_id"], "prepared": True}
@@ -114,7 +141,8 @@ def main() -> int:
                     try:
                         return original_verify(ui, state, folder)
                     except Exception:
-                        if adapter._challenge_on_screen(ui._root()):
+                        _, captcha = read_tree(ui)
+                        if captcha:
                             return {**facts, "captchaDetected": True, "noInFlight": False}
                         raise
                 return step("observe", inspect_published)
@@ -133,8 +161,7 @@ def main() -> int:
         elif operation in {"precheck_device", "verify_human_resolution"}:
             def inspect() -> dict[str, Any]:
                 ui = adapter._ui_factory(serial=serial)
-                tree = ui._root()
-                captcha = bool(adapter._challenge_on_screen(tree))
+                tree, captcha = read_tree(ui)
                 if captcha:
                     return {**facts, "captchaDetected": True, "deviceReady": False,
                             "noInFlight": True,
@@ -159,8 +186,8 @@ def main() -> int:
                       "facts": observed, "reasonCode": observed.get("reasonCode")}
         elif operation == "closeout_device":
             def finish_phone() -> dict[str, Any]:
-                tree = adapter._ui_factory(serial=serial)._root()
-                if adapter._challenge_on_screen(tree):
+                _, captcha = read_tree(adapter._ui_factory(serial=serial))
+                if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
                 return {**facts, **closeout(controls.adb, serial, payload.get("screenOriginals"), controls.inject_keyevent)}
             observed = step("closeout", finish_phone)

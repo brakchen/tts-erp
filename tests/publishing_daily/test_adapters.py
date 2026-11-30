@@ -137,6 +137,50 @@ def test_music_sheet_cleanup_preserves_captcha_scene():
     assert clicks == []
 
 
+def test_restore_editor_treats_requires_auth_read_as_captcha():
+    def boom():
+        raise Exception("auth")
+    def failing_root():
+        error = Exception("TikTok requires account authentication")
+        error.requires_auth = True
+        raise error
+    clicks = []
+    ui = SimpleNamespace(_root=failing_root,
+                         device=SimpleNamespace(press=lambda key: clicks.append(key)),
+                         _click=lambda node: clicks.append(node))
+    with pytest.raises(CaptchaStop):
+        restore_editor(ui, lambda tree: False, lambda *args, **kwargs: ["sheet"], lambda _: None)
+    assert clicks == []
+    plain = SimpleNamespace(_root=boom, device=SimpleNamespace(press=lambda key: None))
+    with pytest.raises(Exception, match="auth"):
+        restore_editor(plain, lambda tree: False, lambda *args, **kwargs: [], lambda _: None)
+
+
+def test_auth_challenge_detection_matches_legacy_words():
+    import xml.etree.ElementTree as ET
+    from tts_erp_v2.publishing.daily.adapters.phone_controls import tree_has_auth_challenge
+    challenged = ET.fromstring('<node text=""><node content-desc="身份验证"/></node>')
+    normal = ET.fromstring('<node text="For You"><node content-desc="Profile"/></node>')
+    assert tree_has_auth_challenge(challenged) is True
+    assert tree_has_auth_challenge(normal) is False
+
+
+def test_read_tree_maps_requires_auth_to_captcha_flag():
+    from tts_erp_v2.publishing.daily.adapters.phone_worker import read_tree
+    def failing_root():
+        error = Exception("TikTok requires account authentication")
+        error.requires_auth = True
+        raise error
+    tree, captcha = read_tree(SimpleNamespace(_root=failing_root))
+    assert tree is None and captcha is True
+    import xml.etree.ElementTree as ET
+    ok = ET.fromstring('<node text="For You"/>')
+    again, captcha = read_tree(SimpleNamespace(_root=lambda: ok))
+    assert again is ok and captcha is False
+    with pytest.raises(Exception, match="boom"):
+        read_tree(SimpleNamespace(_root=lambda: (_ for _ in ()).throw(Exception("boom"))))
+
+
 def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evidence():
     state = {"verify_receipt": {"posted": True, "account": "name", "verified_music": "Selected track"},
              "verified_at": "2026-11-29T00:01:00+00:00"}
