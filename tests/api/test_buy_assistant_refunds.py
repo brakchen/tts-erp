@@ -88,7 +88,10 @@ def test_patch_and_delete(api_client, readwrite_key) -> None:
         json={"returned": True},
     )
     assert patched.status_code == 200
-    assert patched.json()["data"]["record"]["returned"] is True
+    patched_record = patched.json()["data"]["record"]
+    assert patched_record["returned"] is True
+    # 响应中的 updatedAt 是触发器刷新后的新值，不再是创建时的旧值
+    assert patched_record["updatedAt"] > patched_record["createdAt"]
 
     missing = api_client.patch(
         f"{BASE}/TEST_BA_MISSING",
