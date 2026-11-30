@@ -153,19 +153,19 @@ def resources(request: Request, session: SessionDep):
 
 @router.get("/controls")
 def controls(request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     return read_model.controls(session)
 
 
 @router.post("/controls/pause")
 def pause_scope(body: Payload, request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     return call(session, request, "pause_scope", body, write=True)
 
 
 @router.post("/controls/resume")
 def resume_scope(body: Payload, request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     expected_version(body)
     return call(session, request, "resume_scope", body, write=True)
 
@@ -215,13 +215,13 @@ def finish(action_id: str, body: Payload, request: Request, session: SessionDep)
 
 @router.post("/actions/{action_id}/reconcile")
 def reconcile(action_id: str, body: Payload, request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     return call(session, request, "reconcile_action", {**body, "actionId": action_id}, write=True)
 
 
 @router.post("/executor-grants")
 def grant(body: Payload, request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     principal = actor(request)
     target = body.get("actor", "")
     request_id = body.get("requestId", "")
@@ -264,7 +264,7 @@ def grant(body: Payload, request: Request, session: SessionDep):
 
 @router.get("/executor-grants")
 def grants(request: Request, session: SessionDep):
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     return {"items": [{"actor": row.actor, "resources": row.resources, "operations": row.operations,
                        "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
                       for row in session.scalars(select(DailyExecutorGrant).order_by(DailyExecutorGrant.actor))]}

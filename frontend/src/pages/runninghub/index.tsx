@@ -103,7 +103,7 @@ type Plan = { total: number; fullTotal: number; groups: number; paths: string[] 
 export default function RunningHub({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
-  const admin = bootstrap.roleCapabilities?.admin === true;
+  const admin = bootstrap.roleCapabilities?.readwrite === true;
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);

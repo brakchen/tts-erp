@@ -1,8 +1,8 @@
 """config API — 枚举映射 CRUD。
 
 GET    /v2/config/enum-map     — 一次性返回全量映射（readonly）
-PUT    /v2/config/enum-map     — 新增/更新单条映射（admin）
-DELETE /v2/config/enum-map/{id} — 删除单条映射（admin）
+PUT    /v2/config/enum-map     — 新增/更新单条映射（readwrite）
+DELETE /v2/config/enum-map/{id} — 删除单条映射（readwrite）
 
 详见 docs/design/spu-roi-enum-translation-plan.md。
 """
@@ -146,8 +146,8 @@ def upsert_enum_map(
     request: Request,
     sess: Session = Depends(get_session),
 ) -> dict:
-    """新增或更新一条枚举映射。admin 角色。"""
-    require_role_at_least(request, "admin")
+    """新增或更新一条枚举映射。readwrite 角色。"""
+    require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
 
     existing = sess.execute(
@@ -185,8 +185,8 @@ def delete_enum_map(
     request: Request,
     sess: Session = Depends(get_session),
 ) -> dict:
-    """删除一条枚举映射。admin 角色。"""
-    require_role_at_least(request, "admin")
+    """删除一条枚举映射。readwrite 角色。"""
+    require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     require_destructive_guard(request, op_name="enum_map.delete")
 

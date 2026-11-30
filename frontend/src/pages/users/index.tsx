@@ -11,7 +11,7 @@ type Dialog = { kind: CommandKind | 'detail' | 'sessions'; user?: User; role?: R
 interface ReadState<T> { loading: boolean; data?: T; error?: string }
 const emptyCatalog: Catalog = { roles: [], allPermissions: [] };
 export default function Users({ bootstrap }: PageProps) {
-  const canManage = bootstrap.roleCapabilities?.admin === true;
+  const canManage = bootstrap.roleCapabilities?.readwrite === true;
   const command = useCommands(bootstrap.rootPath, canManage);
   const [people, setPeople] = useState<ReadState<User[]>>({ loading: true });
   const [catalog, setCatalog] = useState<ReadState<Catalog>>({ loading: true });

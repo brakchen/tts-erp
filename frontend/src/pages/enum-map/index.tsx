@@ -16,7 +16,7 @@ interface Attempt { kind: Dialog['kind']; enum_type: string; enum_value: string;
 interface Recovery { attempt: Attempt; phase: 'unverified' | 'checking' | 'checked' | 'failed'; message?: string; snapshot?: EnumRow }
 
 export default function EnumMap({ bootstrap }: PageProps) {
-  const canManage = bootstrap.roleCapabilities?.admin === true;
+  const canManage = bootstrap.roleCapabilities?.readwrite === true;
   const [list, setList] = useState<{ loading: boolean; rows?: EnumRow[]; error?: string }>({ loading: true });
   const [category, setCategory] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);

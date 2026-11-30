@@ -1,7 +1,7 @@
 """/v2/users, /v2/roles — 用户与角色管理 API（设计 §9.1）。
 
-均需 `page:users` 权限（access 模块按路由判定）+ api_tier=admin（路由矩阵
-默认拒绝）。管理页两个页签（用户 / 角色权限）的配套接口。
+均需 `page:users` 权限（access 模块按路由判定）+ api_tier=readwrite（路由矩阵
+默认档）。管理页两个页签（用户 / 角色权限）的配套接口。
 """
 
 from __future__ import annotations
