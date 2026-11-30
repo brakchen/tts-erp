@@ -62,12 +62,12 @@ credential kinds:
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
-| RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, normal commands readwrite, config/account/workflow/reconciliation admin; [protocol and recovery](runninghub.md) |
+| RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
-| TikTok video publish workflow | `GET /v2/pages/video-publish`, `GET /v2/video-publish/config`, `GET /v2/video-publish/tasks[/{id}]`, `POST /v2/video-publish/tasks`, upload-url, confirm, cancel, retry, replace-upload, verify, `/cleanup/retry`, `POST /v2/video-publish/tasks/{id}/confirm-published`, `PATCH /v2/video-publish/tasks/{id}/settings` | session: page:video-publish + readonly/readwrite action tier; API key: admin by default; page-level scope (every task in the workspace) |
+| TikTok video publish workflow | `GET /v2/pages/video-publish`, `GET /v2/video-publish/config`, `GET /v2/video-publish/tasks[/{id}]`, `POST /v2/video-publish/tasks`, upload-url, confirm, cancel, retry, replace-upload, verify, `/cleanup/retry`, `POST /v2/video-publish/tasks/{id}/confirm-published`, `PATCH /v2/video-publish/tasks/{id}/settings` | session: page:video-publish + readonly/readwrite action tier; API key: readwrite 即可; page-level scope (every task in the workspace) |
 | Browser login / logout / whoami | `GET\|POST /v2/auth/login`, `POST /v2/auth/logout`, `GET /v2/auth/me` | public |
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
-| User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **admin** + `page:users` 权限点 |
+| User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
 | Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
@@ -132,7 +132,7 @@ X-API-Key: <your-api-key>
 role (`ttserp_ro_…` readonly, `ttserp_rw_…` readwrite, `ttserp_admin_…`
 admin). Roles are linearly ordered `readonly < readwrite < admin`; the
 path classification lives in `tts_erp_v2.access` — unmatched paths default
-to **admin** (fail-closed). Handler-level mutation gates consume the same typed
+to **readwrite**. Handler-level mutation gates consume the same typed
 `AccessGrant`, so `off` and `shadow` semantics remain consistent through the
 handler.
 
@@ -356,8 +356,8 @@ sync-worker 周期作业健康展示（dashboard「数据同步状态」卡片�
 | `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.scheduler.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= 2 × interval_seconds` → `severity="crit"`；≥1 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。只读、零上游外呼。 |
 | `GET /v2/sync/freshness?shop_pk=` | readonly | SPU ROI 页头四类同步时间。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：`max(plugin.ad_daily.updated_at, plugin.ad_today.updated_at)`，`seller_id = shop_id`，判灯间隔 15 分钟（插件今日刷新是 30 秒，页头不按 30 秒报红）。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`，周期取自 `JOBS`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，按该作业自己的周期判灯，`scope="system"`。最近一次运行失败且新于上次成功时，`severity` 至少为 `warn`。未知 `shop_pk` 为 404。只读、零上游外呼。 |
 | `GET /v2/sync/jobs` | readwrite | 周期任务管理页的数据源：返回 `JOBS` 定义、`enabled` 启停状态、最近运行状态，以及可手动选择的 TikTok 店铺列表（保留 `account_name`，附带可空 `shop_alias` 供页面优先展示）。启停状态持久化在 `integration.sync_cursors` 的保留命名空间 `scheduler.job_controls`。 |
-| `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务；admin 会话还可切换周期启停。 |
-| `PATCH /v2/admin/sync-jobs/{job_name}/enabled` | admin | body `{"enabled": false}`：启用/停用周期 tick。只影响 APScheduler 自动触发；手动触发仍可执行。Cookie mutation 必须带 `X-Requested-With: tts-erp`。 |
+| `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务、切换周期启停。 |
+| `PATCH /v2/admin/sync-jobs/{job_name}/enabled` | readwrite | body `{"enabled": false}`：启用/停用周期 tick。只影响 APScheduler 自动触发；手动触发仍可执行。Cookie mutation 必须带 `X-Requested-With: tts-erp`。 |
 | `POST /v2/admin/sync-jobs/{job_name}/trigger` | readwrite | body 可选 `{"shop_id": "..."}`。TikTok 店铺级任务传 `shop_id` 时只跑该店，省略则按当前授权店铺 fan-out；系统级任务不接受 `shop_id`。返回 200 accepted，表示已提交 API 后台任务；最终运行结果异步写 `integration.sync_jobs`，调用方需稍后刷新状态查看。 |
 
 ```bash
@@ -400,16 +400,16 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | `GET /v2/pages/spu-profit-deterioration` | readonly + `page:spu-profit-deterioration` | 保留既有入口的 SPU 盈利表现对比。只读消费同名 analytics API；默认 7 天、辅助 3 天，店铺/精确内部 SPU/活动范围/日期/分页可恢复。显示两期盈利原值、展示变化、订单/广告消耗、无单投放事实和来源限制；旧结果可读，日期不得超过后台上限；详情进入同店业务 SPU 与明确经营日期。没有阈值、severity/state/sample/layer、告警数量或配置写操作。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
-| `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行；admin 会话还可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
+| `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
 | `GET /v2/pages/runtime-configs` | readwrite | 运行配置台：创建草稿、发布/恢复版本及加密 secret 引用。 |
-| `GET /v2/pages/users` | admin + `page:users` | 用户管理页（用户 / 角色权限两页签），仅 `page:users` 权限点持有者可见可用；侧边栏入口同样按权限过滤。无权限 → 403 页面。 |
+| `GET /v2/pages/users` | readwrite + `page:users` | 用户管理页（用户 / 角色权限两页签），仅 `page:users` 权限点持有者可见可用；侧边栏入口同样按权限过滤。无权限 → 403 页面。 |
 
 ### User & role management (`/v2/users/*`, `/v2/roles/*`)
 
 用户与角色管理 API（设计 `user-account-authz-design.md` §9.1）。**访问要求：**
-路由矩阵未列路径默认 **admin** 档（fail-closed）；会话用户还必须持有
+路由矩阵未列路径默认 **readwrite** 档；会话用户还必须持有
 `page:users` 权限点（预置角色中仅 `admin` 拥有），否则 `403 {"detail":"requires
-page:users"}`。API key 凭证（admin 档）也可调用，不受页面权限点约束。护栏：
+page:users"}`。API key 凭证（readwrite 档）也可调用，不受页面权限点约束。护栏：
 禁止禁用自己、禁止禁用/降权最后一个 admin、内置 `admin` 角色不可编辑/删除、
 内置角色不可删除、写操作仅接受 `Content-Type: application/json`。
 
@@ -427,7 +427,7 @@ page:users"}`。API key 凭证（admin 档）也可调用，不受页面权限�
 | `DELETE` | `/v2/users/{id}/sessions/{sessionId}` | 吊销单个会话 | `{ok: true, revoked: 1}`；404 `{detail}` |
 | `DELETE` | `/v2/users/{id}/sessions` | 吊销该用户**全部**会话 | `{ok: true, revoked: N}`；404 `{detail}` |
 | `GET` | `/v2/roles` | — | `{roles: [{code, name, description, apiTier, isBuiltin, permissions, userCount}], allPermissions: [{code, label, group}]}`（`allPermissions` = 页面权限点目录，创建/编辑表单勾选清单） |
-| `POST` | `/v2/roles` | `{code, name, apiTier, permissions?}`；`code` 规则 `^[a-z0-9][a-z0-9_-]{1,31}$`，`permissions` 为 `page:<id>` 数组；勾选写类页面时按 `PAGE_MIN_WRITE_TIER` 校验 `api_tier`（配置类页面至少 readwrite，`page:users` 要求 admin 档） | 201 `{code}`；400 `{detail}`（重名/未知权限点/tier 不足） |
+| `POST` | `/v2/roles` | `{code, name, apiTier, permissions?}`；`code` 规则 `^[a-z0-9][a-z0-9_-]{1,31}$`，`permissions` 为 `page:<id>` 数组；勾选写类页面时按 `PAGE_MIN_WRITE_TIER` 校验 `api_tier`（配置类页面至少 readwrite） | 201 `{code}`；400 `{detail}`（重名/未知权限点/tier 不足） |
 | `PATCH` | `/v2/roles/{code}` | `{name?, apiTier?, permissions?}` 任一 | `{ok: true}`；400/404 `{detail}`（内置 admin 不可编辑） |
 | `DELETE` | `/v2/roles/{code}` | 删除自定义角色 | `{ok: true}`；被用户引用/内置角色 → 400 `{detail}`；404 `{detail}` |
 
@@ -436,7 +436,7 @@ page:users"}`。API key 凭证（admin 档）也可调用，不受页面权限�
 账号创建/密码重置的无 UI 入口见 CLI：`python -m tts_erp_v2.accounts.cli --help`
 （`create-user` / `reset-password` / `create-role` 等，首次部署建首个 admin 用）。
 
-### Admin (`/v2/admin/*`, handler-enforced roles)
+### Operational (`/v2/admin/*`, handler-enforced roles)
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
@@ -450,7 +450,7 @@ page:users"}`。API key 凭证（admin 档）也可调用，不受页面权限�
 The browser workbench and API-key publishing clients store tasks through the same API in the `publishing` schema; both keep Artemis/ADB server-side. Authorization is **page-level**: `page:video-publish` plus the route's role tier grants read of every task and every legal action, and nothing is filtered by creator (`createdBy*` stays audit-only). This follows the confirmed design in [`../video-publish/02-technical-design.md`](../video-publish/02-technical-design.md) §9/§20. `POST /tasks` returns `201` for a new upload
 票据 and `200` for an owned idempotent replay with the same payload; idempotency keys stay owned by their creator (a replay under another principal's key is `404 TASK_NOT_FOUND` without
 metadata), while list/detail/state-changing operations are page-scoped. Cookie-authored
-mutations must send `X-Requested-With: tts-erp`; API-key clients are exempt from CSRF/page-permission checks but `/v2/video-publish/*` requires an **admin-tier API key by default**, including reads. `TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS=1` is an explicit future rollout feature gate and must remain unset until a separate documented approval; session role/page-permission behavior is unchanged.
+mutations must send `X-Requested-With: tts-erp`; API-key clients are exempt from CSRF/page-permission checks and `/v2/video-publish/*` accepts **readwrite-tier API keys** like any other route. Session role/page-permission behavior is unchanged.
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
@@ -460,11 +460,11 @@ mutations must send `X-Requested-With: tts-erp`; API-key clients are exempt from
 | `GET /v2/video-publish/tasks` | readonly + page:video-publish | Page-scoped history (not filtered by creator); `status`, `limit`, and opaque `(created_at,id)` keyset `cursor` filters. Queued snapshots include `queuedAt`, device-ordered `queuePosition`, and status/stage labels. API keys are exempt from page permission points. |
 | `GET /v2/video-publish/tasks/{task_id}` | readonly + page:video-publish | Page-scoped detail; `paramsLockedAt` reports the permanent parameter freeze, `confirmation` reports the manual-confirmation audit (`null` for legacy auto-success rows, never fabricated). `includeDiagnostics=true` adds the redacted attempt dump for any page holder — there is no admin-only diagnostics gate. API keys are exempt from page permission points. |
 | `GET /v2/video-publish/metrics` | readonly + page:video-publish | Content-free **page-level global** gauges: tasks-by-status, attempts-by-kind/status, queue/running/review, cleanup `devicePending/deviceFailed/spoolPending/spoolFailed` (MinIO objects are retained and have no cleanup gauge), `currentStageAgeSeconds`, and Worker-heartbeat age; these snapshots are not monotonic counters or completed-stage histograms. Completed-stage duration is emitted as controlled `duration_ms` on `publish_transition`. No owner scoping and no admin-only aggregate. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks` | readwrite + page:video-publish | A genuinely new task requires a fresh ready Worker heartbeat or returns retryable `503 PUBLISH_WORKER_UNAVAILABLE`; owned idempotent retrieval/replay remains available without Worker readiness. Creation allocates a unique upload generation/key, persists expiry, and returns a short-lived PUT ticket. Presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points but remain admin-tier by default. |
-| `POST /v2/video-publish/tasks/{task_id}/upload-url` | readwrite + page:video-publish | Under a task-row lock, revalidates awaiting-upload/generation, signs, persists the monotonic maximum expiry and advances `rowVersion` before exposing the URL. A stage race returns structured 409 and discards the unreturned URL; presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points but remain admin-tier by default. |
+| `POST /v2/video-publish/tasks` | readwrite + page:video-publish | A genuinely new task requires a fresh ready Worker heartbeat or returns retryable `503 PUBLISH_WORKER_UNAVAILABLE`; owned idempotent retrieval/replay remains available without Worker readiness. Creation allocates a unique upload generation/key, persists expiry, and returns a short-lived PUT ticket. Presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points; readwrite-tier keys suffice. |
+| `POST /v2/video-publish/tasks/{task_id}/upload-url` | readwrite + page:video-publish | Under a task-row lock, revalidates awaiting-upload/generation, signs, persists the monotonic maximum expiry and advances `rowVersion` before exposing the URL. A stage race returns structured 409 and discards the unreturned URL; presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points; readwrite-tier keys suffice. |
 | `POST /v2/video-publish/tasks/{task_id}/replace-upload` | readwrite + page:video-publish | Reopens a `failed` task whose object was deleted so the operator can upload a replacement under a never-reused generation/key. MinIO objects are now retained forever, so no task can newly satisfy that precondition and the endpoint is factually dormant until a migration changes it (see [`../video-publish/03-implementation-plan.md`](../video-publish/03-implementation-plan.md) §遗留现状). API keys are exempt from page permission points. |
 | `POST /v2/video-publish/tasks/{task_id}/confirm-upload` | readwrite + page:video-publish | HEAD-verifies existence, exact size, explicit `video/mp4`, and stores the confirmed ETag. Worker download uses conditional `If-Match` against that exact single-part or multipart ETag, so replacement/missing objects fail before device staging or attempt creation. Storage transport failures are retryable 503, while missing/size/MIME/blank-ETag validation errors have distinct stable retryable codes and leave the task awaiting upload. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/cancel` | readwrite + page:video-publish | Allowed only while `paramsLockedAt` is null: a pending task goes straight to `cancelled/done`, a running pre-admission round sets the server-side `cancel_requested` flag (not part of the snapshot payload) and the Worker stops at the next stage boundary, and an in-flight admission returns `409 TASK_SUBMITTING`. An already-admitted task is refused with `409 TASK_ALREADY_SUBMITTED` and no Artemis stop is sent. Cancelling never deletes the MinIO object. API keys are exempt from page permission points but remain admin-tier by default. |
+| `POST /v2/video-publish/tasks/{task_id}/cancel` | readwrite + page:video-publish | Allowed only while `paramsLockedAt` is null: a pending task goes straight to `cancelled/done`, a running pre-admission round sets the server-side `cancel_requested` flag (not part of the snapshot payload) and the Worker stops at the next stage boundary, and an in-flight admission returns `409 TASK_SUBMITTING`. An already-admitted task is refused with `409 TASK_ALREADY_SUBMITTED` and no Artemis stop is sent. Cancelling never deletes the MinIO object. API keys are exempt from page permission points; readwrite-tier keys suffice. |
 | `POST /v2/video-publish/tasks/{task_id}/retry` | readwrite + page:video-publish | Re-queues a `failed/done` task with no active attempt. There is **no attempt ceiling and no publish budget**; history attempts stay for display only. Returns the new `queuedAt`/`queuePosition`. API keys are exempt from page permission points. |
 | `POST /v2/video-publish/tasks/{task_id}/verify` | readwrite + page:video-publish | Requests verification for an ambiguous result. API keys are exempt from page permission points. |
 | `POST /v2/video-publish/tasks/{task_id}/cleanup/retry` | readwrite + page:video-publish | Retries eligible **device** and **spool** cleanup without changing business status. `object` is not a retryable resource any more: MinIO objects are retained forever. API keys are exempt from page permission points. |
@@ -1212,7 +1212,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/spu-images`, upload/confirm/delete | readonly / readwrite | v2 |
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
-| `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | admin + `page:users` | v2 |
+| `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
 | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
 
 Retired endpoints (404; do NOT build on these):

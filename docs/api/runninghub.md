@@ -7,7 +7,7 @@
 1. 人工按现行迁移流程应用 `0074_runninghub`，新增 `runninghub` schema 的 9 张表及 `page:runninghub` 权限（admin、operator）。迁移只新增对象；审计事实不提供破坏性 downgrade。开发验证仅由隔离 runner 升级测试模板。 在 HP desk 上运行 [`bash scripts/oneoff_migrate_0074_runninghub.sh`](../../scripts/oneoff_migrate_0074_runninghub.sh)，核对版本后输入 `tts_erp` 确认。
 2. 在服务端私有环境中配置 [.env.example](../../.env.example) 的 RunningHub 项、已有 PostgreSQL 和 MinIO 配置。Key 不经过前端。`credentialRef` 默认 `env:RUNNINGHUB_API_KEY`，也支持 `env:RUNNINGHUB_<NAME>_API_KEY` 或 `integration:<external_account_id>`；后者通过既有 token_service 加载 provider=runninghub 的 access_token。不要修改或查询旧 oauth_tokens。
 3. 安装 FFmpeg/FFprobe（须支持 libx264、AAC），确认 Worker 可执行二者；必要时填写绝对路径。准备私有临时目录和磁盘空间。原素材快照、raw、final 存入独立 MinIO bucket `tts-erp-runninghub`。
-4. admin 检查账户、读取并校验官方完整工作流，或离线导入完整 API 图。启用的是不可变版本，旧批次保持原版本。当前只接受已映射的 `2111762608670990337`，plus=48GB 显存；不推断 GPU 型号，不开放任意帧率。
+4. readwrite 操作者检查账户、读取并校验官方完整工作流，或离线导入完整 API 图。启用的是不可变版本，旧批次保持原版本。当前只接受已映射的 `2111762608670990337`，plus=48GB 显存；不推断 GPU 型号，不开放任意帧率。
 5. 人工安装/启动 [Worker unit](../../scripts/systemd/tts-erp-runninghub.service)，按实际部署覆盖 WorkingDirectory、EnvironmentFile、ExecStart；生产代码在 `/opt/tts-erp`，不能原样套用 HP desk 的用户目录。Worker 入口 `python -m tts_erp_v2.runninghub.worker`，`--once` 处理一个阶段后退出。API 不在 lifespan 启动队列，也不改变中间件顺序。
 
 本次开发不执行生产迁移、生产服务重启或付费联调。真实模式只能由操作者创建 live 批次，再提交 `confirmPaid=true` 主动启动。
@@ -18,13 +18,13 @@
 
 参考视频来自人物关联的素材包及其原有单条关联，同一资产只显示一次。已保存模板引用自己的视频快照。
 
-浏览器写操作需要现有 cookie + `X-Requested-With: tts-erp`；API Key 仍用既有 Bearer/X-API-Key。会话还需 `page:runninghub`。读取 readonly，计划/批次/模板/恢复/重生成 readwrite，配置更新/账户/工作流检查/提交核对 admin。没有匿名入口。
+浏览器写操作需要现有 cookie + `X-Requested-With: tts-erp`；API Key 仍用既有 Bearer/X-API-Key。会话还需 `page:runninghub`。读取 readonly，计划/批次/模板/恢复/重生成/配置更新/账户/工作流检查/提交核对均 readwrite。没有匿名入口。
 
 | 方法与后缀 | 行为 |
 | --- | --- |
 | `GET /config`、`PUT /config` | 无密钥配置；workflowId/实例/concurrency 1..5/凭据引用 |
 | `POST /account` | 只检查账户，不生成任务 |
-| `POST /dispatch/resume` | admin 在修复凭据/余额/工作流后以 `{confirmPaid:true}` 恢复当前凭据的新派发；保留全部在途与不确定任务的配额 |
+| `POST /dispatch/resume` | readwrite 操作者在修复凭据/余额/工作流后以 `{confirmPaid:true}` 恢复当前凭据的新派发；保留全部在途与不确定任务的配额 |
 | `POST /workflow/check` | `{graph:null}` 从官方读取；`{graph:{...}}` 离线检查并启用新版本，响应只含版本/hash/规格 |
 | `GET /templates`、`POST /templates` | 人物 A/B/C 模板，按 `assetIds` 保存一段或多段不同的已挂载就绪视频；每次保存生成独立版本，列表优先展示新版 |
 | `POST /plan` | 校验 `images`、`templateIds`、`single`，返回本次生成数量 `total`、完整数量 `fullTotal`、分组数及本次的归档路径；不复制素材、不生成 |
@@ -34,7 +34,7 @@
 | `POST /batches/{id}/continue` | 从 `FIRST_CLIP_READY` 继续生成同批次的所有待续跑片段；live 必须提交 `{"confirmPaid":true}`，并发或重复请求至多放行一次 |
 | `POST /batches/{id}/terminate` | readwrite，以 `{"confirmTerminate":true}` 终止派发并交给 Worker 处理云端任务；返回当前批次状态，重复请求返回现状 |
 | `GET /batches/{id}/jobs`、`GET /jobs/{id}` | 单任务与所有 Attempt；状态、hash、脱敏回执和费用 |
-| `POST /jobs/{id}/resolve` | admin 提供 `taskId`，或 `confirmedNotCreated:true`，二选一；必须有核对说明 `note` |
+| `POST /jobs/{id}/resolve` | readwrite 操作者提供 `taskId`，或 `confirmedNotCreated:true`，二选一；必须有核对说明 `note` |
 | `POST /jobs/{id}/recover` | 已知 ID 的查询/下载/后处理恢复，不创建新生成任务 |
 | `POST /jobs/{id}/retry` | 仅明确失败/素材准备失败可重新安排，生成新 Attempt，保留旧 ID/费用；没有“重试所有” |
 | `GET /jobs/{id}/artifacts` | raw/final 规格、hash 与短期预签名预览/下载 URL；签名 URL 不写普通日志 |
@@ -72,7 +72,7 @@ create 前提交 SUBMITTING 意图，HTTP 发送一次，不透明重试。收�
 
 费用按唯一云 taskId（含历史 Attempt）用 Decimal 汇总顶层 usage；轮询和下载链接刷新共用回执记录出口，合并实际出现的字段，避免后一次部分响应丢掉已观测值。RH币与钱包币种分开，显式null保持未知，不与taskUsageList重复相加；完整可选列表保留在脱敏诊断中，不猜测未定义结构的金额。并发限制只覆盖本功能；accountStatus 的其他活动是观察值，不是远端配额预留。
 
-官方错误码804/813表示已运行/已排队：有taskId则继续跟踪，没有ID保留额度待核对，禁止当作失败重生成。416/812余额、802/811凭据、380/803/810工作流等配置错误会暂停该凭据所有批次的新派发，仍跟踪已受理任务；修复后由admin主动恢复。普通云终态失败只暂停所属批次。较低并发配置优先；要提高曾降低的账户配额，需要admin明确保存新配置（仍不能超过5）。
+官方错误码804/813表示已运行/已排队：有taskId则继续跟踪，没有ID保留额度待核对，禁止当作失败重生成。416/812余额、802/811凭据、380/803/810工作流等配置错误会暂停该凭据所有批次的新派发，仍跟踪已受理任务；修复后由readwrite操作者主动恢复。普通云终态失败只暂停所属批次。较低并发配置优先；要提高曾降低的账户配额，需要操作者明确保存新配置（仍不能超过5）。
 
 ## 上游与依赖依据
 

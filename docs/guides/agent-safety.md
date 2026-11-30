@@ -68,7 +68,7 @@ Existing guarded paths include:
 
 `/v2/admin/purge-plugin-data` also requires:
 
-1. `admin` role;
+1. `readwrite` role;
 2. `?confirm=true` for execution (otherwise dry run);
 3. production override via `ALLOW_PROD_PURGE=1`, or `?allow_prod=true` only when `TTS_ERP_ENVIRONMENT=dev`.
 

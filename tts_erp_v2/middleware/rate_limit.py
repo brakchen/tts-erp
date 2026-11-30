@@ -13,7 +13,7 @@ Contract:
 Hot reload (2026-08-31):
   The middleware reads ``TTS_ERP_RATE_LIMIT_PER_MIN`` only on first
   request, so an env-var edit alone won't take effect. Operators can
-  hot-reload via ``POST /v2/admin/reset-rate-limit`` (admin-only) which
+  hot-reload via ``POST /v2/admin/reset-rate-limit`` (readwrite) which
   calls ``reset_shared()`` internally.
 """
 

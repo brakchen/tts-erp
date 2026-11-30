@@ -34,7 +34,7 @@ tts_erp_v2/
 │                        #   reporting（cost_snapshots 6h / profit_daily 1h）、token_refresh（6h）、runner
 ├── sync_worker/         # APScheduler；JOBS 注册表 + 调度状态（顶部 NOTE，以它为准）；
 │                        #   operator controls use readwrite-gated /v2/pages/sync-jobs;
-│                        #   manual trigger is readwrite+, enable/disable is admin
+│                        #   manual trigger and enable/disable are readwrite+
 ├── db/models/           # 16 schema SQLAlchemy 模型 — publishing.py 为视频发布任务/attempt/Worker 心跳；
 │                        #   runninghub.py 为换装批次/Attempt、工作流/素材快照、配额、上传缓存与成片；
 │                        #   media.py 为全局媒体资产库、素材包和数字人模型；

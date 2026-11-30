@@ -993,7 +993,7 @@ def retry_eligible(session: Session, actor: str, params: dict) -> dict:
 
 
 def reconcile_action(session: Session, actor: str, params: dict) -> dict:
-    """Operator evidence gate; API exposes this only to the recovery role/admin."""
+    """Operator evidence gate; API exposes this only to the recovery role/readwrite."""
     def execute() -> dict:
         action, batch = action_for_update(session, params.get("actionId"))
         if action.status not in {"orphaned", "blocked", "settled"}:

@@ -265,7 +265,7 @@ CREATE INDEX ix_user_sessions_active ON security.user_sessions(expires_at)
 只读分析页）。
 
 - 自定义角色若勾选了配置类页面，管理页/CLI 会校验并提示 `api_tier` 至少要 `readwrite`。
-- `/v2/admin/*` 等 admin 级路由：会话用户需要 `api_tier = admin`（即 `admin` 角色）。
+- `/v2/admin/*` 等运维级路由：会话用户需要 `api_tier = readwrite`（2026-12 起全部 admin 门控降级为 readwrite，admin 档暂无额外 API 权限）。
 
 ### 7.3 权限点清单（代码常量，一次性）
 
@@ -311,7 +311,7 @@ page:intercept-stats  page:users(用户管理, 见 §9.1)
   - **角色权限配置**（第二个页签“角色权限”）：角色列表（名称、`api_tier`、
     可进页面数、引用用户数）；新建/编辑角色（勾选可进页面 + 选 `api_tier`）；
     删除自定义角色（仍被用户引用则拒绝）。
-- 配套 API（均需 `page:users`，默认拒绝走 admin 档）：
+- 配套 API（均需 `page:users`，路由矩阵默认档为 readwrite）：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |

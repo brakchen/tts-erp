@@ -1,4 +1,4 @@
-"""Admin-only operational endpoints.
+"""Operational endpoints (readwrite-gated).
 
 These are operator-facing endpoints that mutate cross-cutting runtime
 state (rate-limit singleton, etc.) and are not part of any business
@@ -6,10 +6,10 @@ domain. The rate-limit endpoint is the only one today; future admin
 ops (e.g., feature-flag toggles, runtime config reload) can be added
 here.
 
-All endpoints in this module are gated to ``admin`` role both at the
-middleware (see ``tts_erp_v2/middleware/auth.py::required_role()`` —
-unknown ``/v2/admin/...`` paths default to admin-required) and via
-``require_role_at_least(request, "admin")`` for defense-in-depth.
+All endpoints in this module are gated to ``readwrite`` role both at
+the middleware (see ``tts_erp_v2/middleware/auth.py::required_role()`` —
+unknown paths default to readwrite-required) and via
+``require_role_at_least(request, "readwrite")`` for defense-in-depth.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ class RateLimitConfigResponse(BaseModel):
 @router.get(
     "/rate-limit",
     response_model=RateLimitConfigResponse,
-    summary="Read current per-key rate-limit configuration (admin only).",
+    summary="Read current per-key rate-limit configuration (readwrite).",
 )
 def get_rate_limit(request: Request) -> RateLimitConfigResponse:
     """Return the in-process rate-limit singleton's current state and
@@ -144,7 +144,7 @@ def get_rate_limit(request: Request) -> RateLimitConfigResponse:
 
     No side effects. Safe to poll.
     """
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     config = shared_config()
     env_raw = os.environ.get(ENV_VAR_NAME)
     env_effective: int | None = None
@@ -167,7 +167,7 @@ def get_rate_limit(request: Request) -> RateLimitConfigResponse:
 @router.post(
     "/reset-rate-limit",
     response_model=ResetRateLimitResponse,
-    summary="Reset the rate-limit singleton (admin only).",
+    summary="Reset the rate-limit singleton (readwrite).",
 )
 def reset_rate_limit(
     request: Request, body: ResetRateLimitBody
@@ -185,7 +185,7 @@ def reset_rate_limit(
     No persistence — the change lives in the worker process. After
     restart the env var wins again.
     """
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     info: dict[str, Any] = reset_shared(
         limit=body.new_limit, reset_buckets=body.reset_buckets
     )
@@ -291,7 +291,7 @@ def _validate_manual_shop_scope(job_name: str, shop_id: str | None) -> None:
 @router.patch(
     "/sync-jobs/{job_name}/enabled",
     response_model=SyncJobEnabledResponse,
-    summary="启用或停用周期任务调度（admin only）",
+    summary="启用或停用周期任务调度（readwrite）",
 )
 def set_sync_job_enabled(
     request: Request, job_name: str, body: SyncJobEnabledBody
@@ -301,7 +301,7 @@ def set_sync_job_enabled(
     Manual triggers are still allowed while disabled; the flag only affects
     APScheduler's periodic tick path in the sync-worker process.
     """
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _require_registered_job(job_name)
 
@@ -366,7 +366,7 @@ _PLUGIN_ORDER_CHILD_TABLES = [
 
 @router.post(
     "/purge-plugin-data",
-    summary="一键清除所有插件同步数据（admin only）",
+    summary="一键清除所有插件同步数据（readwrite）",
 )
 def purge_plugin_data(
     request: Request,
@@ -395,7 +395,7 @@ def purge_plugin_data(
 
     Returns per-table row counts, plus ``dry_run`` and ``executed`` flags.
     """
-    require_role_at_least(request, "admin")
+    require_role_at_least(request, "readwrite")
 
     # Gate 1: prod-shape dbname guard.
     is_prod = _is_prod_shaped_db()

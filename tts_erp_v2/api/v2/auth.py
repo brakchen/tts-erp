@@ -122,7 +122,7 @@ def login_page(request: Request) -> Response:
   # deployments may already include root_path (for example /tts/v2/pages/...).
   # Prefix idempotently so either caller lands on exactly one external prefix;
   # a duplicated /tts/tts/... path is unknown to the policy and falls back to
-  # admin, producing a misleading readwrite 403.
+  # readwrite, producing a misleading readonly 403.
   already_prefixed = bool(prefix) and (
     raw_next == prefix or raw_next.startswith(f"{prefix}/")
   )

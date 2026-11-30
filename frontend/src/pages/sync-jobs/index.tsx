@@ -14,7 +14,7 @@ const displayTime = (value: string | null) => value === null ? '—' : new Date(
 
 export default function SyncJobs({ bootstrap }: PageProps) {
   const canRead = bootstrap.roleCapabilities?.readwrite === true || bootstrap.roleCapabilities?.admin === true;
-  const canAdmin = bootstrap.roleCapabilities?.admin === true;
+  const canAdmin = bootstrap.roleCapabilities?.readwrite === true;
   const [data, setData] = useState<JobsData>();
   const [loading, setLoading] = useState(false);
   const [readError, setReadError] = useState('');

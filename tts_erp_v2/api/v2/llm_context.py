@@ -89,13 +89,15 @@ to know the upstream contracts.**
 
 ## 3. Roles and auth
 
-Three roles, hierarchical (readonly < readwrite < admin):
+Three roles, hierarchical (readonly < readwrite < admin). write and
+operational endpoints require only ``readwrite``; ``admin`` currently
+grants no additional API access beyond ``readwrite``:
 
 | role       | can call                                                 |
 | ---------- | -------------------------------------------------------- |
 | readonly   | all ``GET /v2/*`` endpoints                              |
-| readwrite  | readonly + ``POST /v2/reporting/manual-costs``           |
-| admin      | readwrite + operational admin endpoints                   |
+| readwrite  | readonly + all write / operational endpoints             |
+| admin      | same as readwrite                                        |
 
 All endpoints (except ``/healthz``, ``/endpoints``, ``/openapi.json``)
 require ``Authorization: Bearer <key>`` (or ``X-API-Key: <key>``). The
@@ -333,13 +335,13 @@ opaque `next_cursor` where applicable.
 | GET | `/v2/pages/manual-costs?shop_id=X` | readonly | HTML form for manual cost entry |
 | POST | `/v2/reporting/manual-costs` | **readwrite** | submit a manual cost entry (replaces active one for that SPU) |
 
-### 10.4 Sync (ad-hoc) — admin / readwrite
+### 10.4 Sync (ad-hoc) — readwrite
 
 | method | path | role | purpose |
 | --- | --- | --- | --- |
-| POST | `/v2/sync/orders` body `{shop_id, order_status?, create_time_ge?, create_time_lt?}` | admin | ad-hoc order pull |
-| POST | `/v2/sync/order/{order_id}` | admin | ad-hoc single-order pull |
-| POST | `/v2/sync/statements` / `/payments` / `/returns` / `/cancellations` / `/logistics_tracking` / `/statement_transactions` | admin | ad-hoc financial / after-sales / logistics pulls |
+| POST | `/v2/sync/orders` body `{shop_id, order_status?, create_time_ge?, create_time_lt?}` | readwrite | ad-hoc order pull |
+| POST | `/v2/sync/order/{order_id}` | readwrite | ad-hoc single-order pull |
+| POST | `/v2/sync/statements` / `/payments` / `/returns` / `/cancellations` / `/logistics_tracking` / `/statement_transactions` | readwrite | ad-hoc financial / after-sales / logistics pulls |
 
 ### 10.5 Operational
 
