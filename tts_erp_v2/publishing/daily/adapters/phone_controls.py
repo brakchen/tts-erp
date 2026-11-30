@@ -9,6 +9,22 @@ from typing import Any, Callable
 SETTINGS = {"timeout": ("system", "screen_off_timeout"),
             "stayOn": ("global", "stay_on_while_plugged_in")}
 PACKAGE = "com.zhiliaoapp.musically"
+# Same words the pinned legacy ``TikTokUI._root`` treats as an authentication
+# challenge. Some legacy builds return that tree instead of raising, so the
+# detector also scans a returned tree defensively.
+AUTH_CHALLENGE = re.compile(
+    r"身份验证|核实确实是你本人|验证码|验证你的身份|verification code|"
+    r"verify (?:your|it.s)|log in to TikTok|登录 TikTok", re.I)
+
+
+def is_auth_challenge_error(error: BaseException) -> bool:
+    return bool(getattr(error, "requires_auth", False))
+
+
+def tree_has_auth_challenge(tree: Any) -> bool:
+    words = "\n".join(str(node.get("text", "")) + " " + str(node.get("content-desc", ""))
+                      for node in tree.iter("node"))
+    return bool(AUTH_CHALLENGE.search(words))
 
 
 def publication_observation(state: dict[str, Any], expected_name: str, code: int) -> dict[str, Any]:
@@ -42,7 +58,12 @@ class CaptchaStop(BaseException):
 def restore_editor(ui: Any, challenge: Callable[..., Any], nodes: Callable[..., Any],
                    pause: Callable[[float], None] = time.sleep) -> bool:
     def read() -> Any:
-        tree = ui._root()
+        try:
+            tree = ui._root()
+        except Exception as error:
+            if is_auth_challenge_error(error):
+                raise CaptchaStop("CAPTCHA_REQUIRES_HUMAN") from error
+            raise
         if challenge(tree):
             raise CaptchaStop("CAPTCHA_REQUIRES_HUMAN")
         return tree
