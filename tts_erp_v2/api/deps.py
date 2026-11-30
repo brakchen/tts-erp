@@ -21,6 +21,8 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db_safety import is_prod_shaped_db
+
 
 def get_session() -> Session:
     """Yield a request-scoped ORM session; rollback at end of request."""
@@ -114,50 +116,6 @@ def require_cookie_csrf(request: Request) -> None:
 # alembic upgrades, scheduled jobs) MUST call one of the helpers below
 # before issuing a DELETE / TRUNCATE / DROP statement. New destructive
 # paths added without this guard are a P1 review finding.
-
-
-_PROD_SHAPED_DBNAMES: frozenset[str] = frozenset({"tts_erp", "tts_erp_prod"})
-
-
-def is_prod_shaped_db() -> bool:
-    """True if the current ``TTS_ERP_DB_URL`` points at a prod-shape dbname.
-
-    Fail-closed: if the env var is missing or unparseable, returns True
-    so callers refuse to operate. The caller may opt back in via
-    ``ALLOW_PROD_DESTRUCTIVE=1`` (or a custom env name passed to
-    :func:`require_destructive_guard`).
-
-    Examples:
-        >>> os.environ["TTS_ERP_DB_URL"] = "postgresql://u:p@h/tts_erp"
-        >>> is_prod_shaped_db()
-        True
-        >>> os.environ["TTS_ERP_DB_URL"] = "postgresql://u:p@h/tts_erp_v3_test"
-        >>> is_prod_shaped_db()
-        False
-    """
-    import os as _os
-    from urllib.parse import urlparse as _urlparse
-
-    db_url = _os.environ.get("TTS_ERP_DB_URL", "").strip()
-    if not db_url:
-        # Unset env var → refuse. Fail-closed is intentional: a missing
-        # var usually means the operator forgot to source .env.
-        return True
-    try:
-        # postgresql+psycopg://u:p@h:port/dbname → urlparse needs plain
-        # postgresql:// scheme. Strip the driver suffix.
-        path = _urlparse(
-            db_url.replace("postgresql+psycopg://", "postgresql://")
-        ).path
-        dbname = path.lstrip("/").split("?")[0]
-    except Exception:  # noqa: BLE001 — defensive: bad URL = refuse.
-        return True
-    if not dbname:
-        return True
-    return (
-        dbname in _PROD_SHAPED_DBNAMES
-        or dbname.startswith("tts_erp_prod_")
-    )
 
 
 def require_destructive_guard(

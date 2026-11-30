@@ -857,14 +857,25 @@ def test_readonly_and_readwrite_http_gates(
         ).status_code
         == 403
     )
-    assert (
-        client.put(
+    # The write tier now reaches the handler's business validation. Use an
+    # invalid reference so this auth check cannot change the shared profile.
+    for key, status in ((readonly_key, 403), (readwrite_key, 422)):
+        response = client.put(
             "/v2/runninghub/config",
-            headers={"Authorization": "Bearer " + readwrite_key},
-            json={},
-        ).status_code
-        == 403
+            headers={"Authorization": "Bearer " + key},
+            json={"credentialRef": "TEST_not_a_credential_reference"},
+        )
+        assert response.status_code == status
+        assert response.json()["detail"] == (
+            "requires readwrite" if status == 403 else "INVALID_CREDENTIAL_REFERENCE"
+        )
+    resume = client.post(
+        "/v2/runninghub/dispatch/resume",
+        headers={"Authorization": "Bearer " + readwrite_key},
+        json={"confirmPaid": False},
     )
+    assert resume.status_code == 409
+    assert resume.json()["detail"] == "EXPLICIT_PAID_CONFIRMATION_REQUIRED"
     assert (
         client.post(
             f"/v2/runninghub/batches/{setup['batch']}/terminate",

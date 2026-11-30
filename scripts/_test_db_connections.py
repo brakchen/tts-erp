@@ -96,14 +96,14 @@ def _test_name(name: str, *, confirmation: bool = False) -> None:
     # effective parsed name; this synthetic URI is NEVER used for a connection.
     os.environ["TTS_ERP_DB_URL"] = URL.create("postgresql", host="guard", database=name).render_as_string()
     try:
-        from tts_erp_v2.api.deps import (
-            is_prod_shaped_db,
-            require_destructive_script_guard,
-        )
+        from tts_erp_v2.db_safety import is_prod_shaped_db
 
         if is_prod_shaped_db():
             raise ValueError("production-shaped database is forbidden")
         if confirmation:
+            # Actual recreation retains the public destructive-operation guard.
+            from tts_erp_v2.api.deps import require_destructive_script_guard
+
             require_destructive_script_guard(
                 script_name="recreate-test-db", confirmation=True, dangerous=True,
             )

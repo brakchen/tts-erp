@@ -143,7 +143,7 @@ export default function Users({ bootstrap }: PageProps) {
   return <div className="erp-page">
     <PageIntro eyebrow="ACCESS MANAGEMENT" title="为团队配置合适的访问权限" description="管理账号、角色与会话，按实际工作职责分配能力。" />
     <p>用户与角色权限管理。显示名、角色和启停分别提交；所有授权及自身 / 最后管理员保护由服务端判定。</p>
-    {!canManage && <p>当前仅浏览；维护需要 admin 权限，以服务端判定为准。</p>}
+    {!canManage && <p>当前仅浏览；维护需要 readwrite 权限，以服务端判定为准。</p>}
     {command.pending && <p role="status">提交中，请勿重复操作…</p>}{command.cooldown && <p role="status">服务端冷却中，请等待指定时间后手动重试，不会自动请求。</p>}
     {!isOpen && recovery}{!isOpen && unresolved && <Button onPress={() => setOpen(true)}>返回未确认的操作</Button>}
     <Tabs defaultSelectedKey="users"><Tabs.ListContainer className="w-fit max-w-full"><Tabs.List aria-label="管理页签"><Tabs.Tab id="users" className="w-auto shrink-0 whitespace-nowrap">用户<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="roles" className="w-auto shrink-0 whitespace-nowrap">角色权限<Tabs.Indicator /></Tabs.Tab></Tabs.List></Tabs.ListContainer>

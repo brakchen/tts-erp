@@ -9,7 +9,7 @@ This document contains detailed safety procedures referenced by the root `AGENTS
 | Production | `tts_erp`, `tts_erp_prod`, `tts_erp_prod_*` | Read-only unless a documented guarded operation is explicitly authorized by the user |
 | Tests | `tts_erp_test_template`, ephemeral `tts_erp_test_*` | Agents use only the isolated runner; every execution uses an ephemeral clone |
 
-- `is_prod_shaped_db()` in `tts_erp_v2.api.deps` is the single source of truth for production-shaped database detection.
+- `is_prod_shaped_db()` is implemented once in the standard-library-only `tts_erp_v2.db_safety` and re-exported by `tts_erp_v2.api.deps`. Passive test-run identity checks use the lightweight classifier; HTTP and destructive script operations still use the guards in `api.deps`.
 - An unset `TTS_ERP_DB_URL` is treated as production-shaped (fail closed).
 - Tests enter only through `scripts/test_isolated.sh`, which clones a per-run test DB and sets `TTS_ERP_DB_URL_TEST`; agents have no shared-database fallback.
 - `tests/conftest.py` hard-exits with status 2 if the underlying framework would target a production-shaped database. This is not a warning-only check.

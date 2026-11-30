@@ -32,7 +32,8 @@ from tests.support.frontend_p2_canary import (
     require_data_probe,
     seed_and_check_canary,
 )
-from tests.support.frontend_p2_live import VerifiedChild, live_api_server
+from tests.support.frontend_p2_live import VerifiedChild
+from tests.support.frontend_remaining_provider import remaining_api_provider
 from tts_erp_v2.db.models.commerce import ChannelAccount, ChannelProduct
 from tts_erp_v2.db.models.integration import Credentials, TikTokAppCredential
 from tts_erp_v2.db.models.intercept import InterceptConfig
@@ -50,24 +51,49 @@ class OwnedClone:
     engine: Engine = field(repr=False)
     factory: sessionmaker[Session] = field(repr=False)
     prefix: str
+    peer: str
+
+    def client(self) -> httpx.Client:
+        """Fresh cookies/pool, with this module's real peer and login budget.
+
+        HTTPX's public socket binding keeps the real network/auth/CSRF path:
+        https://www.python-httpx.org/advanced/transports/#http-transport
+        """
+        self.child.require_live()
+        return httpx.Client(
+            base_url=self.child.base, trust_env=False, timeout=5,
+            transport=httpx.HTTPTransport(local_address=self.peer, trust_env=False),
+        )
 
 
 @pytest.fixture(scope="module", params=["", "/tts"], ids=["root", "tts"])
 def clone(request: pytest.FixtureRequest) -> Iterator[OwnedClone]:
     value, binding = current_binding()
-    with live_api_server(value, collaborators=True) as child:
+    provider = remaining_api_provider(request)
+    child, peer = provider.acquire(request.param, request.node.nodeid)
+    engine: Engine | None = None
+    try:
+        # These remain module-owned: no shared accounts, cookies, Session or
+        # mutable facts. Each module rechecks the live child's HTTP canary.
         probe = seed_and_check_canary(child, prefix=request.param)
         accounts = {account.role_code: account for account in seed_accounts(probe)}
         require_data_probe(probe)
         engine = create_engine(value)
+        factory = sessionmaker(bind=engine, expire_on_commit=False)
+        assert validate_application(binding, engine, factory) == binding.run_db
+        child.require_live()
+    except BaseException:
         try:
-            factory = sessionmaker(bind=engine, expire_on_commit=False)
-            assert validate_application(binding, engine, factory) == binding.run_db
-            child.require_live()
-            yield OwnedClone(child, probe, accounts, engine, factory, request.param)
-            child.require_live()
+            if engine is not None:
+                engine.dispose()
         finally:
-            engine.dispose()
+            provider.close()
+        raise
+    try:
+        yield OwnedClone(child, probe, accounts, engine, factory, request.param, peer)
+        child.require_live()
+    finally:
+        engine.dispose()
 
 
 def owned(clone: OwnedClone, response: httpx.Response, status: int) -> httpx.Response:
@@ -107,7 +133,7 @@ def login(clone: OwnedClone, client: httpx.Client, role: str) -> None:
 
 def test_cookie_login_me_role_rejection_and_logout(clone: OwnedClone) -> None:
     require_data_probe(clone.probe)
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         me = owned(clone, client.get(clone.prefix + "/v2/auth/me"), 200).json()
         assert me["authenticated"] is False
         owned(clone, client.get(clone.prefix + "/v2/reporting/manual-costs"), 401)
@@ -348,7 +374,7 @@ def test_manual_cost_exact_identity_decimal_history_and_rejections(
         "currency": "USD",
         "note": marker,
     }
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         login(clone, client, "viewer")
         readonly_before = cost_history(clone, spu_pks)
         owned(
@@ -475,8 +501,8 @@ def test_intercept_test_config_create_read_update_and_permission_rejection(
     }
     assert intercept_snapshot(clone, marker) == []
     with (
-        httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as writer,
-        httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as reader,
+        clone.client() as writer,
+        clone.client() as reader,
     ):
         login(clone, reader, "viewer")
         owned(
@@ -567,7 +593,7 @@ def test_sync_trigger_only_accepts_via_fixed_noop_collaborator(
     require_data_probe(clone.probe)
     job = next(name for name, spec in JOBS.items() if not spec.is_tiktok)
     path = clone.prefix + f"/v2/admin/sync-jobs/{job}/trigger"
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         login(clone, client, "viewer")
         owned(clone, client.post(path, json={}, headers=CSRF), 403)
         owned(clone, client.post(clone.prefix + "/v2/auth/logout", headers=CSRF), 204)

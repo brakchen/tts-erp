@@ -17,7 +17,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe('buy-assistant refunds page', () => {
   it('renders the shared refund ledger with a single GET and escapes record content', async () => {
     const fetcher = vi.fn().mockResolvedValue(json(envelope)); vi.stubGlobal('fetch', fetcher);
-    mount();
+    await mount();
     const table = await screen.findByRole('grid', { name: '退款记录' });
     expect(within(table).getByText('TEST_<script>.5789001')).toBeVisible();
     expect(document.querySelector('script')).toBeNull();
@@ -34,13 +34,13 @@ describe('buy-assistant refunds page', () => {
   });
   it.each([null, {}, { code: 0, data: {} }, { ...envelope, data: { records: [{ ...rows[0], returned: 'yes' }] } }, { ...envelope, data: { records: [{ ...rows[0], createdAt: 'not-a-date' }] } }])('rejects malformed payloads rather than rendering partial state %#', async (payload) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(payload)));
-    mount();
+    await mount();
     expect(await screen.findByText('退款记录响应格式错误')).toBeVisible();
     expect(screen.queryByRole('grid', { name: '退款记录' })).toBeNull();
   });
   it('distinguishes an empty ledger from an error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...envelope, data: { records: [] } })));
-    mount();
+    await mount();
     expect(await screen.findByText('暂无退款记录')).toBeVisible();
     expect(screen.getByText('退款记录（0 条）')).toBeVisible();
   });
@@ -48,7 +48,7 @@ describe('buy-assistant refunds page', () => {
     const fetcher = vi.fn()
       .mockImplementationOnce(async () => json({}, 403))
       .mockImplementation(async () => json(envelope)); vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup(); mount();
+    const user = userEvent.setup(); await mount();
     expect(await screen.findByText(/HTTP 403/)).toBeVisible();
     expect(screen.queryByText('TEST_5789002')).toBeNull();
     await user.click(screen.getByRole('button', { name: '重试加载' }));

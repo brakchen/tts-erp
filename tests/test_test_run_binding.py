@@ -17,6 +17,37 @@ ISOLATED = REPO_ROOT / "scripts/test_isolated.sh"
 BASE_URL = "postgresql://tester@127.0.0.1:5432/tts_erp_test_binding_base"
 
 
+@pytest.mark.parametrize("database,refused", [
+    ("tts_erp_test_import_contract", False),
+    ("tts_erp_prod_test", True),
+])
+def test_name_validation_stays_fail_closed_without_loading_http(
+    database: str, refused: bool,
+) -> None:
+    """Passive run identity checks must not pay for an HTTP application import."""
+    program = f"""
+import os
+import sys
+from scripts._test_db_connections import _test_name
+
+original = os.environ.get("TTS_ERP_DB_URL")
+refused = False
+try:
+    _test_name({database!r})
+except ValueError:
+    refused = True
+assert refused == {refused!r}
+assert os.environ.get("TTS_ERP_DB_URL") == original
+assert "tts_erp_v2.api.deps" not in sys.modules
+assert "fastapi" not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=REPO_ROOT,
+        text=True, capture_output=True, check=False, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.fixture
 def script_doubles() -> ModuleType:
     """Reuse maintained CLI doubles; these never contact PostgreSQL/Docker."""

@@ -146,10 +146,12 @@ def test_redaction_nested_diagnostics():
     "path,method,role",
     [
         ("/v2/runninghub/config", "GET", "readonly"),
-        ("/v2/runninghub/config", "PUT", "admin"),
-        ("/v2/runninghub/workflow/check", "POST", "admin"),
+        ("/v2/runninghub/config", "PUT", "readwrite"),
+        ("/v2/runninghub/workflow/check", "POST", "readwrite"),
         ("/v2/runninghub/batches", "POST", "readwrite"),
-        ("/v2/runninghub/jobs/TEST/resolve", "POST", "admin"),
+        ("/v2/runninghub/jobs/TEST/resolve", "POST", "readwrite"),
+        ("/v2/runninghub/account", "POST", "readwrite"),
+        ("/v2/runninghub/dispatch/resume", "POST", "readwrite"),
         ("/v2/runninghub/jobs/TEST/recover", "POST", "readwrite"),
     ],
 )

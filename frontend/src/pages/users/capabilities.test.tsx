@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import Users from './index';
 import type { PageProps } from '../../shared/contracts';
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
-const bootstrap: PageProps['bootstrap'] = { rootPath: '/tts', pageId: 'users', releaseId: 'TEST', navigation: [], roleCapabilities: { admin: true, readwrite: true } };
+// Page admission is server-owned; this session explicitly has page:users.
+const bootstrap: PageProps['bootstrap'] = { rootPath: '/tts', pageId: 'users', releaseId: 'TEST', navigation: [], roleCapabilities: { admin: false, readwrite: true } };
 const person = { id: '12', username: 'test_user', displayName: 'TEST User', status: 'disabled', roles: [], lastLoginAt: null, activeSessions: 0 };
 const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers });
 it('losing capability while a form is open preserves the draft and cannot submit', async () => {
@@ -14,7 +15,7 @@ it('losing capability while a form is open preserves the draft and cannot submit
   const row = (await screen.findByText('test_user')).closest('tr')!;
   await user.click(within(row).getByRole('button', { name: '编辑显示名' })); const dialog = screen.getByRole('dialog');
   const field = within(dialog).getByRole('textbox', { name: '显示名' }); await user.clear(field); await user.type(field, 'TEST Preserved');
-  view.rerender(<Users bootstrap={{ ...bootstrap, roleCapabilities: { admin: false, readwrite: true } }} />);
+  view.rerender(<Users bootstrap={{ ...bootstrap, roleCapabilities: { admin: false, readwrite: false } }} />);
   expect(field).toHaveValue('TEST Preserved'); expect(within(dialog).getByRole('button', { name: '保存' })).toBeDisabled();
   fireEvent.submit(within(dialog).getByRole('form')); expect(fetcher.mock.calls).toHaveLength(2);
 }, 15000);

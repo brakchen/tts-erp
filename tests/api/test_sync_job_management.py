@@ -109,13 +109,32 @@ def test_admin_can_toggle_job(api_client, admin_key, db_engine, clean_job_contro
     assert value == CONTROL_DISABLED
 
 
-def test_readwrite_cannot_toggle_job(api_client, readwrite_key) -> None:
+def test_readwrite_can_toggle_job(api_client, readwrite_key, db_engine, clean_job_control) -> None:
     r = api_client.patch(
         f"/v2/admin/sync-jobs/{TEST_JOB}/enabled",
         headers={"Authorization": f"Bearer {readwrite_key}", "X-Requested-With": "tts-erp"},
         json={"enabled": False},
     )
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["enabled"] is False
+    with Session(db_engine) as sess:
+        value = sess.query(SyncCursor.cursor_value).filter_by(
+            job_name=SCHEDULER_CONTROL_JOB, scope=TEST_JOB,
+        ).scalar()
+    assert value == CONTROL_DISABLED
+
+
+def test_readonly_cannot_toggle_job(api_client, readonly_key, db_engine, clean_job_control) -> None:
+    r = api_client.patch(
+        f"/v2/admin/sync-jobs/{TEST_JOB}/enabled",
+        headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
+        json={"enabled": False},
+    )
+    assert r.status_code == 403 and r.json()["detail"] == "requires readwrite"
+    with Session(db_engine) as sess:
+        assert sess.query(SyncCursor).filter_by(
+            job_name=SCHEDULER_CONTROL_JOB, scope=TEST_JOB,
+        ).count() == 0
 
 
 def test_readonly_cannot_trigger_job(api_client, readonly_key) -> None:
