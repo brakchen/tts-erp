@@ -143,7 +143,7 @@ export default function EnumMap({ bootstrap }: PageProps) {
         </div>
       </div>
     </section>
-    {!canManage && <p>当前仅浏览；维护需要 admin 权限，以服务端判定为准。</p>}
+    {!canManage && <p>当前仅浏览；维护需要 readwrite 权限，以服务端判定为准。</p>}
     {pending && <p role="status">提交中，请等待确认…</p>}{cooldown && <p role="status">请等待服务端指定时间后再提交；仍可修改或取消草稿，不会自动重试。</p>}
     {!dialog && <>{alert}{check}</>}
     {list.loading && <p role="status">加载映射中…</p>}{list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button isDisabled={readBlocked} onPress={() => setRefresh((value) => value + 1)}>重试映射</Button></Alert.Content></Alert>}
