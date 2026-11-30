@@ -464,14 +464,20 @@ async def test_attempt_profile_and_verification_level_are_immutable_submit_snaps
 @pytest.mark.parametrize(
     ("role", "expected_effect"),
     [
-        (Role.READWRITE, AccessEffect.DENY),
+        (Role.READONLY, AccessEffect.DENY),
+        (Role.READWRITE, AccessEffect.ALLOW),
         (Role.ADMIN, AccessEffect.ALLOW),
     ],
 )
-def test_video_publish_api_keys_are_admin_only_by_default(
-    monkeypatch: pytest.MonkeyPatch, role: Role, expected_effect: AccessEffect
+@pytest.mark.parametrize("retired_flag", [None, "0", "1"])
+def test_video_publish_api_keys_require_readwrite_without_feature_gate(
+    monkeypatch: pytest.MonkeyPatch, role: Role, expected_effect: AccessEffect,
+    retired_flag: str | None,
 ) -> None:
-    monkeypatch.delenv("TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS", raising=False)
+    if retired_flag is None:
+        monkeypatch.delenv("TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS", raising=False)
+    else:
+        monkeypatch.setenv("TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS", retired_flag)
     monkeypatch.setattr(
         _access,
         "authenticate_key",
@@ -492,9 +498,13 @@ def test_video_publish_api_keys_are_admin_only_by_default(
     )
 
     assert decision.effect is expected_effect
-    if role is Role.READWRITE:
+    assert decision.required_role is Role.READWRITE
+    if role is Role.READONLY:
         assert decision.status == 403
-        assert decision.detail == "requires admin"
+        assert decision.detail == "requires readwrite"
+    else:
+        assert decision.grant.role is role
+        assert decision.grant.key_hash == "TEST-v24-key-hash"
 
 
 @pytest.mark.asyncio
@@ -713,13 +723,16 @@ def test_v24_design_runbook_and_registry_describe_all_new_fences() -> None:
     assert "0053`–`0066" in runbook
     assert "7 天 + 15 分钟 hold" in runbook
     assert "PUBLISH_BACKGROUND_CLEANUP_BATCH_SIZE" in runbook
-    assert "TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS=1" in runbook
+    assert "readwrite tier 的 API key 即可调用" in runbook
+    assert "TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS=1" not in runbook
+    assert "首次真实发布必须由用户显式确认" in runbook
     assert "Static relocation notice" in notice
     assert "../guides/agent-git-workflow.md" in notice
     assert "`lane-registry`" in workflow
     assert "There is no ACTIVE cleanup commit." in workflow
     assert "PUBLISH_WORKER_UNAVAILABLE" in external_api
-    assert "admin-tier API key by default" in external_api
+    assert "readwrite-tier keys suffice" in external_api
+    assert "admin-tier API key by default" not in external_api
 
 
 def test_losing_create_ticket_signer_returns_structured_conflict(

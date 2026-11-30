@@ -1,20 +1,27 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from tts_erp_v2.access._policy import required_role
 from tts_erp_v2.access import Role
+from tts_erp_v2.access._policy import required_role
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2 import daily_video as api
+from tts_erp_v2.db.models.publishing_daily import DailyExecutionSession
 
 pytestmark = [pytest.mark.domain_api]
 
 
-def client(db_session, *, role="readwrite", method="bearer"):
+def client(db_session, *, role="readwrite", method="bearer", key_hash="TEST_key_hash"):
     app = FastAPI()
     @app.middleware("http")
     async def authenticated(request, call_next):
-        request.scope.update(api_key_role=role, api_key_hash="TEST_key_hash", auth_method=method)
+        request.scope.update(api_key_role=role, api_key_hash=key_hash, auth_method=method)
         return await call_next(request)
     app.include_router(api.router)
     app.dependency_overrides[get_session] = lambda: db_session
@@ -24,7 +31,11 @@ def client(db_session, *, role="readwrite", method="bearer"):
 def test_role_matrix():
     assert required_role("GET", "/v2/daily-video/batches") == Role.READONLY
     assert required_role("POST", "/v2/daily-video/executor/claim") == Role.READWRITE
-    assert required_role("POST", "/v2/daily-video/executor-grants") == Role.ADMIN
+    assert required_role("POST", "/v2/daily-video/executor-grants") == Role.READWRITE
+    assert required_role("GET", "/v2/daily-video/executor-grants") == Role.READWRITE
+    assert required_role("GET", "/v2/daily-video/controls") == Role.READWRITE
+    assert required_role("POST", "/v2/daily-video/controls/pause") == Role.READWRITE
+    assert required_role("POST", "/v2/daily-video/controls/resume") == Role.READWRITE
 
 
 def test_cookie_commands_require_csrf_before_service(db_session, monkeypatch):
@@ -37,8 +48,85 @@ def test_readonly_cannot_claim(db_session):
     assert client(db_session, role="readonly").post("/v2/daily-video/executor/claim", json={}).status_code == 403
 
 
-def test_executor_grant_requires_admin(db_session):
-    assert client(db_session).post("/v2/daily-video/executor-grants", json={}).status_code == 403
+@pytest.mark.parametrize("role", ["readonly", "readwrite", "admin"])
+def test_executor_grant_requires_readwrite_before_payload_validation(
+    db_session: Session, role: str,
+) -> None:
+    with client(db_session, role=role) as browser:
+        result = browser.post("/v2/daily-video/executor-grants", json={})
+    if role == "readonly":
+        assert result.status_code == 403
+        assert result.json()["detail"] == "requires readwrite"
+    else:
+        assert result.status_code == 422
+        assert result.json()["detail"]["code"] == "INVALID_GRANT"
+
+
+@pytest.mark.parametrize("role", ["readonly", "readwrite", "admin"])
+@pytest.mark.parametrize("method,path,body,error", [
+    ("GET", "/executor-grants", None, None),
+    ("GET", "/controls", None, None),
+    ("POST", "/controls/pause", {"scopeType": "TEST_invalid", "scopeKey": "TEST_scope"}, "INVALID_CONTROL_SCOPE"),
+    ("POST", "/controls/resume", {}, "EXPECTED_VERSION_REQUIRED"),
+])
+def test_executor_grant_reads_and_controls_keep_role_and_payload_guards(
+    db_session: Session, role: str, method: str, path: str,
+    body: dict[str, str] | None, error: str | None,
+) -> None:
+    with client(db_session, role=role) as browser:
+        result = browser.request(method, "/v2/daily-video" + path, json=body)
+    if role == "readonly":
+        assert result.status_code == 403
+        assert result.json()["detail"] == "requires readwrite"
+    elif error is None:
+        assert result.status_code == 200
+    else:
+        assert result.status_code == 422
+        assert result.json()["detail"]["code"] == error
+
+
+@pytest.mark.parametrize("field,extra", [
+    ("resources", "device:TEST_other"),
+    ("operations", "publish_one"),
+    ("shopPks", 5),
+])
+def test_readwrite_executor_grant_keeps_requested_scope_boundaries(
+    db_session: Session, field: str, extra: str | int,
+) -> None:
+    key_hash = "TEST_grant_" + uuid4().hex
+    actor = "key:" + key_hash
+    scope = {"resources": ["device:TEST_granted"], "operations": ["precheck_device"], "shopPks": [4]}
+    registration = {
+        **scope, "sessionToken": "TEST_token_" + uuid4().hex,
+        "clientInstance": "TEST_client_" + uuid4().hex, "protocolVersion": "1",
+    }
+    with client(db_session, key_hash=key_hash) as browser:
+        missing = browser.post("/v2/daily-video/executor/sessions", json={
+            **registration, "requestId": str(uuid4()),
+        })
+        assert missing.status_code == 403
+        assert missing.json()["detail"]["code"] == "EXECUTOR_GRANT_REQUIRED"
+        granted = browser.post("/v2/daily-video/executor-grants", json={
+            **scope, "requestId": str(uuid4()), "expectedVersion": 0, "actor": actor,
+        })
+        assert granted.status_code == 200
+        assert granted.json() == {"actor": actor, **scope, "enabled": True, "rowVersion": 1}
+
+        denied = browser.post("/v2/daily-video/executor/sessions", json={
+            **registration, field: [*scope[field], extra], "requestId": str(uuid4()),
+        })
+        assert denied.status_code == 403
+        assert denied.json()["detail"]["code"] == "EXECUTOR_SCOPE_FORBIDDEN"
+        assert list(db_session.scalars(select(DailyExecutionSession).where(
+            DailyExecutionSession.actor == actor,
+        ))) == []
+
+        allowed = browser.post("/v2/daily-video/executor/sessions", json={
+            **registration, "requestId": str(uuid4()),
+        })
+        assert allowed.status_code == 200
+        assert {name: allowed.json()[name] for name in scope} == scope
+        assert allowed.json()["executionSessionId"]
 
 
 def test_invalid_body_never_reflects_session_secret(db_session):
