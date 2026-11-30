@@ -226,7 +226,7 @@ def remove_owned_accounts(clone: OwnedClone, role: OwnedRole, user: OwnedUser) -
 @pytest.fixture(scope="module")
 def admin_client(clone: OwnedClone) -> Iterator[httpx.Client]:
     """One admin session per prefix, reused by both composites."""
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         login(clone, client, "admin")
         yield client
         owned(clone, client.post(clone.prefix + "/v2/auth/logout", headers=CSRF), 204)
@@ -352,7 +352,7 @@ def test_own_test_role_and_user_binding_lifecycle(
 
     # A readonly cookie may not create a role: refused, and no own TEST row.
     denied_code = "test_rolesdenied_" + suffix
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as viewer:
+    with clone.client() as viewer:
         login(clone, viewer, "viewer")
         before_facts = (role_facts(clone, role.code), user_facts(clone, user_pk))
         owned(
@@ -531,12 +531,8 @@ def test_own_user_session_explicit_revoke_and_guard_facts(
     sessions_path = clone.prefix + f"/v2/users/{user_pk}/sessions"
 
     with (
-        httpx.Client(
-            base_url=clone.child.base, trust_env=False, timeout=5
-        ) as subject_one,
-        httpx.Client(
-            base_url=clone.child.base, trust_env=False, timeout=5
-        ) as subject_two,
+        clone.client() as subject_one,
+        clone.client() as subject_two,
     ):
         for subject in (subject_one, subject_two):
             owned(
@@ -563,9 +559,7 @@ def test_own_user_session_explicit_revoke_and_guard_facts(
         assert live_user_facts[2] == {session_one: False, session_two: False}
 
         # A readonly cookie may not revoke sessions: refused, nothing revoked.
-        with httpx.Client(
-            base_url=clone.child.base, trust_env=False, timeout=5
-        ) as viewer:
+        with clone.client() as viewer:
             login(clone, viewer, "viewer")
             owned(clone, viewer.delete(sessions_path, headers=CSRF), 403)
             assert user_facts(clone, user_pk) == live_user_facts

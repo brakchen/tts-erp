@@ -446,7 +446,7 @@ def test_ad_daily_rejects_invalid_filters_and_anonymous(
     with session_client(clone, "viewer") as client:
         for params in invalid:
             _status(clone, client, AD_DAILY, params, 422)
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as anon:
+    with clone.client() as anon:
         owned(clone, anon.get(clone.prefix + AD_DAILY), 401)
 
 
@@ -602,7 +602,7 @@ def test_profit_scope_selection_and_rejections(
         _set_region(clone, facts.noreg_shop_pk, facts.owned.marker, "VN")
         readable = _profit(clone, client, shop_pk=facts.noreg_shop_pk)
         assert readable["total"] == 4
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as anon:
+    with clone.client() as anon:
         owned(
             clone,
             anon.get(clone.prefix + PROFIT, params={"shop_pk": facts.own_shop_pk}),
