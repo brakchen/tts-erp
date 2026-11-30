@@ -7,10 +7,31 @@ import hmac
 import time
 from datetime import UTC, datetime
 
+from sqlalchemy import select, text
+
 from tts_erp_v2.access._types import Credential, Role
 
 CACHE_TTL = 60.0
 NEG_CACHE_TTL = 20.0
+
+# Only stamp last_used_at when it is missing or at least an hour old. The
+# subquery takes FOR UPDATE SKIP LOCKED because PostgreSQL does not accept
+# SKIP LOCKED on UPDATE itself; a locked row is skipped and auth still
+# returns the credential.
+_LAST_USED_THROTTLE_UPDATE = text(
+    """
+    UPDATE security.api_keys AS k
+    SET last_used_at = now(), updated_at = now()
+    FROM (
+        SELECT id
+        FROM security.api_keys
+        WHERE key_hash = :key_hash
+          AND (last_used_at IS NULL OR last_used_at < now() - interval '1 hour')
+        FOR UPDATE SKIP LOCKED
+    ) AS locked
+    WHERE k.id = locked.id
+    """
+)
 
 _cache: dict[str, tuple[Credential | None, float]] = {}
 
@@ -24,8 +45,6 @@ def hash_key(plaintext: str) -> str:
 
 
 def _db_lookup(key_hash: str) -> Credential | None:
-    from sqlalchemy import select
-
     from tts_erp_v2.db.base import get_session_factory
     from tts_erp_v2.db.models.security import ApiKey
 
@@ -47,7 +66,7 @@ def _db_lookup(key_hash: str) -> Credential | None:
         except ValueError:
             return None
         try:
-            row.last_used_at = datetime.now(UTC)
+            session.execute(_LAST_USED_THROTTLE_UPDATE, {"key_hash": key_hash})
             session.commit()
         except Exception:  # noqa: BLE001 — last-used update is best-effort
             session.rollback()
