@@ -21,7 +21,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db_safety import is_prod_shaped_db as is_prod_shaped_db
+from tts_erp_v2.db_safety import is_prod_shaped_db
 
 
 def get_session() -> Session:
