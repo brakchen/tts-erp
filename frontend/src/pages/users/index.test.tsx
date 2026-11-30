@@ -10,7 +10,8 @@ const originalAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'g
 beforeAll(() => Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, value: () => [] }));
 afterAll(() => { if (originalAnimations) Object.defineProperty(Element.prototype, 'getAnimations', originalAnimations); else Reflect.deleteProperty(Element.prototype, 'getAnimations'); });
 
-const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'users', navigation: [], releaseId: 'TEST', roleCapabilities: { admin: true, readwrite: true } } };
+// A custom readwrite session with page:users, not the builtin operator role.
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'users', navigation: [], releaseId: 'TEST', roleCapabilities: { admin: false, readwrite: true } } };
 const person = { id: '9007199254740993', username: 'test_user', displayName: 'TEST User', status: 'active', roles: ['operator'], lastLoginAt: null, activeSessions: 0 };
 const operator = { code: 'operator', name: 'TEST Operator', description: null, apiTier: 'readwrite', isBuiltin: true, permissions: ['page:dashboard'], userCount: 1 };
 const custom = { ...operator, code: 'test_custom', name: 'TEST Custom', isBuiltin: false, userCount: 0 };
@@ -105,8 +106,9 @@ it('creates updates and deletes custom roles using canonical aliases and explici
   await user.click(within(screen.getByText('TEST Custom').closest('tr')!).getByRole('button', { name: '删除角色' })); dialog = screen.getByRole('dialog'); expect(within(dialog).getByText(/仍被用户引用时/)).toBeVisible(); await user.click(within(dialog).getByRole('button', { name: '确认操作' }));
   expect(fetcher.mock.calls.some(([url, init]) => url === '/tts/v2/roles/test_custom' && init.method === 'DELETE')).toBe(true);
 }, 15000);
-it.each([undefined, { admin: false, readwrite: true }])('fails closed on capability hints without creating a second permission catalog', async (roleCapabilities) => {
+it.each([undefined, { admin: false, readwrite: false }])('fails closed on capability hints without creating a second permission catalog', async (roleCapabilities) => {
   const fetcher = api(); await mount({ ...props.bootstrap, roleCapabilities }); await screen.findByText('test_user'); expect(screen.getByRole('button', { name: '新建用户' })).toBeDisabled(); expect(screen.queryByRole('button', { name: '停用' })).toBeNull(); expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
+  expect(screen.getByText(/维护需要 readwrite 权限/)).toBeVisible();
 });
 it('distinguishes forbidden list from empty list and never renders raw server errors', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'TEST_RAW_SECRET' }, 403))); await mount(); expect(await within(screen.getByRole('tabpanel', { name: '用户' })).findByText(/读取失败（HTTP 403）/)).toBeVisible(); expect(screen.queryByText('暂无用户')).toBeNull(); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET');

@@ -4,7 +4,8 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 const modulePath = './index';
-const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'enum-map', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: true } } };
+// The server has admitted this readwrite session to page:enum-map.
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'enum-map', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const row = { id: 41, enum_type: 'order_status', enum_value: 'TEST_A', label_zh: 'TEST_旧标签', sort_order: 9 };
 const rows = [row, { ...row, id: 42, enum_value: 'TEST_B', sort_order: 1 }, { ...row, id: 43, enum_type: '__proto__', enum_value: 'TEST_UNKNOWN' }];
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
@@ -19,8 +20,9 @@ async function edit(user: ReturnType<typeof userEvent.setup>) {
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('enum content', () => {
-  it.each([undefined, { readwrite: true, admin: false }, { readwrite: false, admin: false }])('fails closed without exact admin capability %#', async (roleCapabilities) => {
+  it.each([undefined, { readwrite: false, admin: true }, { readwrite: false, admin: false }])('fails closed without exact readwrite capability %#', async (roleCapabilities) => {
     const fetcher = api(async () => { throw new Error('TEST command forbidden'); }); await mount({ ...props.bootstrap, roleCapabilities }); await screen.findByText('TEST_A');
+    expect(screen.getByText(/维护需要 readwrite 权限/)).toBeVisible();
     expect(screen.getByRole('button', { name: '新增映射' })).toBeDisabled(); expect(screen.queryByRole('button', { name: '编辑映射' })).toBeNull(); expect(screen.queryByRole('button', { name: '删除映射' })).toBeNull(); expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('preserves backend order and seven known/unknown/empty categories without client sorting', async () => {
@@ -77,7 +79,7 @@ describe('enum content', () => {
   it('retains safe field errors and cancels after capability downgrade without another write', async () => {
     let writes = 0; api(async () => { writes++; return json({ detail: [{ loc: ['body', 'label_zh'], type: 'string_too_long', msg: 'TEST_raw', input: 'TEST_secret' }] }, 422); }); const user = userEvent.setup(); const view = await mount(); const dialog = await edit(user);
     await user.click(within(dialog).getByRole('button', { name: '保存映射' })); expect(await within(dialog).findByText(/中文标签：内容过长/)).toBeVisible(); expect(document.body.textContent).not.toContain('TEST_secret');
-    const { default: EnumMap } = await import(modulePath); view.rerender(<><EnumMap bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: true, admin: false } }} /><Toast.Provider /></>);
+    const { default: EnumMap } = await import(modulePath); view.rerender(<><EnumMap bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} /><Toast.Provider /></>);
     expect(within(dialog).getByRole('button', { name: '保存映射' })).toBeDisabled(); fireEvent.submit(within(dialog).getByRole('form', { name: '枚举表单' })); expect(writes).toBe(1); await user.click(within(dialog).getByRole('button', { name: '取消' })); expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('keeps the selected unknown category empty after its last mapping is deleted instead of silently switching', async () => {
