@@ -7,14 +7,16 @@
 
 本脚本只负责回填。不要在生产未授权时执行。
 
-读路径切换（必须遵守，否则未回填就切读会漏算覆盖、插件会重复拉数）：
+上线顺序（必须遵守：写路径没有开关，先部署新 API 再跑 0081 会使 dumps
+因瘦表不存在而失败；未回填就切读会漏算覆盖、插件会重复拉数）：
 
-1) 先合并并部署「写路径 + 本迁移 + 本脚本」（此时 API 默认仍读 ad_raw_log，
-   环境变量 TTS_ERP_AD_COVERAGE_READ_SOURCE 不要设成 ad_coverage_daily）。
-2) 对目标库 ``alembic upgrade 0081_ad_coverage_daily``（生产需单独授权，
+1) 合并到目标分支。
+2) 先对目标库 ``alembic upgrade 0081_ad_coverage_daily``（生产需单独授权，
    且受 alembic ALLOW_PROD_DESTRUCTIVE guard 约束）。
-3) 在目标库跑完本回填（下面 --confirm），确认扫到 raw 表末尾。
-4) 再把 API 的 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 并重启，
+3) 再部署 API 与本脚本（此时 API 默认仍读 ad_raw_log，
+   环境变量 TTS_ERP_AD_COVERAGE_READ_SOURCE 不要设成 ad_coverage_daily）。
+4) 在目标库跑完本回填（下面 --confirm），确认扫到 raw 表末尾并核对。
+5) 再把 API 的 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 并重启，
    此后 get_coverage_daily 的 RAW 路径只查瘦表，不再解析 JSON。
 
 Usage（先在测试库；生产需单独授权。建议 python -u）：

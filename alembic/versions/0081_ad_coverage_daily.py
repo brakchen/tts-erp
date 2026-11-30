@@ -16,8 +16,11 @@
   唯一键 (seller_id, advertiser_id, endpoint, campaign_id, kind, day)
   用空字符串代替 NULL，避免 PostgreSQL UNIQUE 允许多个 NULL
 - day、kind 非空（覆盖按天；无 day/kind 的归档不入本表）
-- 读路径默认仍走 ad_raw_log；必须先回填再把
-  TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily，以免漏算覆盖
+- 写路径没有开关：合并后必须先 alembic upgrade 0081_ad_coverage_daily，
+  再部署带写路径的 API。若先部署后迁移，dumps 会因瘦表不存在而失败。
+  部署 API 时不要设 TTS_ERP_AD_COVERAGE_READ_SOURCE。
+- 读路径默认仍走 ad_raw_log；回填完成并核对后再把
+  TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 并重启 API，以免漏算覆盖
 - 回填脚本：scripts/oneoff_backfill_ad_coverage_daily.py（不要在本迁移里跑回填）
 
 变更（prod-shape dbname 需 ``ALLOW_PROD_DESTRUCTIVE=1``；
