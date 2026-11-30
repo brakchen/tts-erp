@@ -94,6 +94,8 @@ def set_returned(
         return None
     row.returned = returned
     session.flush()
+    # updated_at 由 fn_touch_updated_at 触发器在库内刷新，回读让响应拿到新值
+    session.refresh(row, attribute_names=["updated_at"])
     return row
 
 
