@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
+
 BASE = "/v2/buy-assistant/refunds"
 
 
