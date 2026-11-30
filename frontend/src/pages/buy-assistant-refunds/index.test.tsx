@@ -45,7 +45,9 @@ describe('buy-assistant refunds page', () => {
     expect(screen.getByText('退款记录（0 条）')).toBeVisible();
   });
   it('reloads on explicit refresh and recovers from failures via retry', async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 403)).mockResolvedValue(json(envelope)); vi.stubGlobal('fetch', fetcher);
+    const fetcher = vi.fn()
+      .mockImplementationOnce(async () => json({}, 403))
+      .mockImplementation(async () => json(envelope)); vi.stubGlobal('fetch', fetcher);
     const user = userEvent.setup(); mount();
     expect(await screen.findByText(/HTTP 403/)).toBeVisible();
     expect(screen.queryByText('TEST_5789002')).toBeNull();
