@@ -11,9 +11,9 @@ const savedApp = 'App 配置已保存';
 const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers });
 type Command = { url: string; init: RequestInit };
 
-function api(command: (url: string, init: RequestInit) => Promise<Response>) {
+function api(command: (url: string, init: RequestInit) => Promise<Response>, total = 502) {
   const fetcher = vi.fn((url: string, init: RequestInit) => url.includes('/v2/commerce/channel-accounts?')
-    ? Promise.resolve(json([shop], 200, { 'X-Total-Count': '502' })) : command(url, init));
+    ? Promise.resolve(json([shop], 200, { 'X-Total-Count': String(total) })) : command(url, init));
   vi.stubGlobal('fetch', fetcher);
   return fetcher;
 }
@@ -68,25 +68,31 @@ describe('shops content', () => {
   });
 
   it('sends the selected source, App and OAuth filters and clears them with the search on reset', async () => {
-    const fetcher = api(async () => { throw new Error('TEST no commands'); });
+    // The management-view test keeps the 502-total pagination fixture.
+    const fetcher = api(async () => { throw new Error('TEST no commands'); }, 1);
     const user = userEvent.setup(); await mount(); await screen.findByText(shop.shop_id);
-    const filters = () => within(screen.getByLabelText('店铺筛选'));
-    await user.click(filters().getByRole('button', { name: '全部来源 发现来源' }));
+    const filters = within(screen.getByLabelText('店铺筛选'));
+    const source = filters.getByRole('button', { name: '全部来源 发现来源' });
+    const app = filters.getByRole('button', { name: '全部配置 App 配置' });
+    const oauth = filters.getByRole('button', { name: '全部授权状态 OAuth 授权' });
+    const search = filters.getByRole('searchbox', { name: '店铺搜索' });
+    const reset = filters.getByRole('button', { name: '重置' });
+    await user.click(source);
     await user.click(await screen.findByRole('option', { name: 'Ads 插件' }));
-    await user.click(filters().getByRole('button', { name: '全部配置 App 配置' }));
+    await user.click(app);
     await user.keyboard('{ArrowDown}{Enter}');
-    await user.click(filters().getByRole('button', { name: '全部授权状态 OAuth 授权' }));
+    await user.click(oauth);
     await user.click(await screen.findByRole('option', { name: '需重新授权' }));
-    await user.click(filters().getByRole('searchbox', { name: '店铺搜索' }));
+    await user.click(search);
     await user.paste('TEST_query');
     await user.keyboard('{Enter}');
     await waitFor(() => {
       const query = new URL(fetcher.mock.calls.at(-1)![0], 'https://test.invalid').searchParams;
       expect(Object.fromEntries(query)).toMatchObject({ platform: 'tiktok', view: 'management', offset: '0', q: 'TEST_query', source: 'ads-data-sync', app_state: 'configured', auth_state: 'reauthorize' });
     });
-    await user.click(filters().getByRole('button', { name: '重置' }));
+    await user.click(reset);
     await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toBe('/tts/v2/commerce/channel-accounts?platform=tiktok&view=management&limit=50&offset=0'));
-    expect(filters().getByRole('searchbox', { name: '店铺搜索' })).toHaveValue('');
+    expect(search).toBeInTheDocument(); expect(search).toHaveValue('');
   });
 
   it('registers metadata once under repeated submit without sending App credentials', async () => {
@@ -135,17 +141,26 @@ describe('shops content', () => {
   });
 
   it('invalidates a registration field-error snapshot so successive corrections can submit again', async () => {
-    let writes = 0; api(async () => ++writes < 3 ? json({ detail: [{ loc: ['body', 'region'], type: 'string_too_long' }] }, 422) : json({ created: false, shop }));
+    let writes = 0; const regions: string[] = [];
+    api(async (_url, init) => {
+      regions.push(JSON.parse(init.body as string).region);
+      return ++writes < 3 ? json({ detail: [{ loc: ['body', 'region'], type: 'string_too_long' }] }, 422) : json({ created: false, shop });
+    }, 1);
     const user = userEvent.setup(); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
-    const field = within(dialog).getByRole('textbox', { name: '区域' }); await user.type(field, 'VN');
-    await user.click(save(dialog)); await within(dialog).findByText('请检查标红的字段'); expect(field).toBeInvalid();
+    const content = within(dialog);
+    const field = content.getByRole('textbox', { name: '区域' });
+    const shopId = content.getByRole('textbox', { name: '店铺 ID' });
+    const submit = save(dialog);
+    await user.click(field); await user.paste('VN');
+    await user.click(submit); await content.findByText('请检查标红的字段'); expect(field).toBeInvalid();
     for (const value of ['TH', 'VN']) {
-      await user.clear(field); await user.type(field, value); expect(field).toBeValid();
-      expect(within(dialog).getByRole('textbox', { name: '店铺 ID' })).toHaveValue(shop.shop_id);
-      await user.click(save(dialog));
-      if (writes < 3) { await within(dialog).findByText('请检查标红的字段'); expect(field).toBeInvalid(); }
+      await user.clear(field); await user.paste(value); expect(field).toBeValid();
+      expect(shopId).toBeInTheDocument(); expect(shopId).toHaveValue(shop.shop_id);
+      await user.click(submit);
+      if (writes < 3) { await content.findByText('请检查标红的字段'); expect(field).toBeInvalid(); }
     }
     await screen.findByText('店铺信息已保存'); expect(writes).toBe(3);
+    expect(regions).toEqual(['VN', 'TH', 'VN']);
   });
 
   it.each(['2026-10-24', ''])('edits alias and opening date by internal PK, including explicit clear-to-null %s', async (openedDate) => {
