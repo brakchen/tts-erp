@@ -86,19 +86,6 @@ it.each(['spu-roi', 'focused-spus'] as const)('keeps %s dates with results and t
   expect(within(overview).getByLabelText('利润')).toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
 });
-it('checking 仅展示已上架 sends listed_only=true on the next overview read', async () => {
-  componentScope.renderSummary = false;
-  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
-  await screen.findByText('TEST_RESULT');
-  const readsBefore = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
-  expect(readsBefore.length).toBeGreaterThan(0);
-  expect(new URL(readsBefore.at(-1)!.url, location.origin).searchParams.get('listed_only')).toBe('false');
-  fireEvent.click(screen.getByRole('checkbox', { name: '仅展示已上架' }));
-  await waitFor(() => {
-    const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
-    expect(new URL(reads.at(-1)!.url, location.origin).searchParams.get('listed_only')).toBe('true');
-  });
-});
 it('both page profiles render through the same React owner and keep the server scope', async () => {
   // This case owns request scope; Summary.test.tsx owns metric rendering.
   // Layout cases above continue rendering the real Summary.
@@ -116,6 +103,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing filters exclu
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   const latestParams = () => new URL(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
+  expect(latestParams().get('listed_only')).toBe('false');
   const listed = screen.getByRole('checkbox', { name: '仅展示已上架' });
   const delisted = screen.getByRole('checkbox', { name: '只看下架' });
   fireEvent.click(listed);

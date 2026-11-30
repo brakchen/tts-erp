@@ -25,11 +25,17 @@
 | `bash scripts/test_isolated.sh publishing` | **PASS** | 402 collected；401 passed，1 xfailed，0 failed（`EXIT=0`）。 |
 | `bash scripts/test_isolated.sh fast` | **PASS（本特性零新增失败）** | 1 xfailed（见下），14 skipped（`tests/miaoshou/test_sync_routes.py` 7 + `tests/miaoshou/test_sync_shops.py` 7，已标注的 v1 退役），**22 failed**，全部为既有基线。 |
 
-### XFAIL（唯一一条）
+### 历史 XFAIL（2026-12-01 已清理）
 
 | 用例 | 含义 |
 | --- | --- |
-| `tests/publishing/test_publish_action_gates.py::test_p1_1_repro_pre_fix_retry_500` | 保留 2026-10-06 回测 P1-1 的**修复前**复现用例。修复前该状态（设备清理 `failed` + `publish_budget_used < max`）点「重试」必然 500；修复后应为 409。标成 `xfail`（非 strict）意味着：当前实现返回 409，**XPASS**——即原缺陷已不存在，XFAIL 只是留作回归证据，不是已知缺口。 |
+| `tests/publishing/test_publish_action_gates.py::test_p1_1_repro_pre_fix_retry_500`（已删除） | 旧用例断言修复前的 HTTP 500，并标记非 strict `xfail`；当前成功返回 200 会使旧断言失败，记为 XFAIL，而非 XPASS。上表保留当时实际执行结果，不代表当前仍需保留该用例。 |
+
+2026-12-01 去重时一并删除同状态下只检查 `<500` 的异常复现用例。
+现由同文件 `test_p1_1_retry_contract_requeues_when_device_cleanup_unresolved`
+覆盖相同请求，并严格断言 HTTP 200、`pending/queued`、数据库中的
+`cleanup_intent=requeue_publish` 与 `device_cleanup_status=failed`。
+独立的清理重试及 IntegrityError→409 契约用例继续保留。
 
 ### fast 的 22 条失败（逐文件，均与本特性无关）
 

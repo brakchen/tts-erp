@@ -254,17 +254,10 @@ describe('shops content', () => {
     const key = within(dialog).getByLabelText('App Key', { exact: true }); const secret = within(dialog).getByLabelText('App Secret', { exact: true });
     await user.type(key, 'TEST_half'); await user.click(save(dialog));
     await within(dialog).findByText('请成对填写 App Key 和 App Secret'); expect(secret).toBeInvalid(); expect(commands).toHaveLength(0);
+    expect(key).toHaveValue('TEST_half');
     await user.clear(key); expect(secret).toBeValid();
     await user.click(save(dialog)); await screen.findByText(savedApp);
     expect(commands).toHaveLength(1); expect(JSON.parse(commands[0].init.body as string)).toEqual({ service_id: 'TEST_svc' });
-  });
-
-  it('keeps an incomplete App pair local without submitting or losing its draft', async () => {
-    let commands = 0; api(async () => { commands++; return json({ shop }); });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user);
-    await user.type(within(dialog).getByLabelText('App Key', { exact: true }), 'TEST_half'); await user.click(save(dialog));
-    await within(dialog).findByText('请成对填写 App Key 和 App Secret');
-    expect(within(dialog).getByLabelText('App Key', { exact: true })).toHaveValue('TEST_half'); expect(commands).toBe(0);
   });
 
   it.each(['network', 'malformed-success'])('retains App input and never replays an unknown %s result', async (mode) => {
@@ -285,30 +278,17 @@ describe('shops content', () => {
     return;
 });
 
-  it.each(['wrong-identity', 'wrong-shop', 'malformed', 'denied'])('keeps uncertain App resubmission blocked after a %s verification GET', async (mode) => {
+  it('shows an App write error without offering a verification GET or replaying the command', async () => {
     let writes = 0; let checks = 0; api(async (_url, init) => {
-      if (init.method === 'GET') {
-        checks++;
-        return mode === 'denied' ? json({}, 403) : json(mode === 'malformed' ? null : mode === 'wrong-shop' ? { ...shop, shop_id: 'TEST_other_shop' } : { ...shop, id: 42 });
-      }
+      if (init.method === 'GET') { checks++; return json(shop); }
       writes++; return json({}, 500);
     });
     const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_preserve');
     await user.click(save(dialog)); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
-    return;
-});
-
-  it('preserves entered App secrets through a successful public check without automatic resubmission', async () => {
-    let writes = 0; let checks = 0; api(async (_url, init) => {
-      if (init.method === 'GET') { checks++; return json(shop); }
-      writes++; return json({}, 500);
-    });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
-    await user.click(save(dialog)); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
-    expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
-    return;
-});
+    expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_preserve');
+    expect(writes).toBe(1); expect(checks).toBe(0);
+  });
 
   it('does not let a confirmed registration bypass a list Retry-After and keeps one mutation', async () => {
     let reads = 0; let writes = 0; let releaseList!: (response: Response) => void;
