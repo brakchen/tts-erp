@@ -596,7 +596,10 @@ it('filters and explicitly adds upload tags without writing discarded or unselec
   await user.click(button('选择标签'));
   await screen.findByRole('checkbox', { name: canonical });
   const search = () => screen.getByRole('searchbox', { name: '搜索标签' });
-  await user.type(search(), 'TEST_取消候选{Enter}');
+  // Paste completed search queries; selection still requires explicit actions.
+  await user.click(search());
+  await user.paste('TEST_取消候选');
+  await user.keyboard('{Enter}');
   await user.click(button('取消'));
   await user.click(await findButton('确认放弃'));
   expect(fetcher.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false);
@@ -606,18 +609,21 @@ it('filters and explicitly adds upload tags without writing discarded or unselec
   await user.click(button('选择标签'));
   await screen.findByRole('checkbox', { name: canonical });
   expect(screen.queryByRole('checkbox', { name: 'TEST_取消候选' })).not.toBeInTheDocument();
-  await user.type(search(), '  test_existing   TAG  ');
+  await user.click(search());
+  await user.paste('  test_existing   TAG  ');
   expect(screen.queryByRole('checkbox', { name: 'TEST_无关' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^新建/ })).not.toBeInTheDocument();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('checkbox', { name: canonical })).toBeChecked();
-  await user.type(search(), custom);
+  await user.click(search());
+  await user.paste(custom);
   await user.click(button('新建「' + custom + '」'));
   expect(button('移除标签 ' + custom)).toBeVisible();
   await user.click(screen.getByRole('checkbox', { name: 'TEST_无关' }));
   await user.click(button('移除标签 TEST_无关'));
   expect(screen.getByRole('checkbox', { name: 'TEST_无关' })).not.toBeChecked();
-  await user.type(search(), 'TEST_只是搜索');
+  await user.click(search());
+  await user.paste('TEST_只是搜索');
   await user.click(button('开始上传'));
   await finishTransfer();
   expect(await screen.findByText(/已入库「/)).toBeVisible();
