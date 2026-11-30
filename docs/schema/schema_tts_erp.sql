@@ -1214,6 +1214,30 @@ CREATE TABLE IF NOT EXISTS plugin.ad_campaigns (
 );
 
 
+-- Name: ad_coverage_daily; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_coverage_daily (
+    id bigint NOT NULL,
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    endpoint text NOT NULL,
+    campaign_id text DEFAULT ''::text NOT NULL,
+    kind text NOT NULL,
+    day date NOT NULL,
+    payload_has_logs_key boolean NOT NULL,
+    payload_has_table boolean NOT NULL,
+    payload_logs_is_array boolean NOT NULL,
+    expected_log_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE plugin.ad_coverage_daily ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.ad_coverage_daily_id_seq
+);
+
+
 -- Name: ad_daily; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.ad_daily (
@@ -3060,6 +3084,12 @@ ALTER TABLE ONLY plugin.ad_campaigns
     ADD CONSTRAINT ad_campaigns_pkey PRIMARY KEY (seller_id, advertiser_id, campaign_id);
 
 
+-- Name: ad_coverage_daily ad_coverage_daily_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_coverage_daily
+    ADD CONSTRAINT ad_coverage_daily_pkey PRIMARY KEY (id);
+
+
 -- Name: ad_daily ad_daily_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.ad_daily
@@ -3238,6 +3268,12 @@ ALTER TABLE ONLY plugin.shipments
 
 ALTER TABLE ONLY plugin.tracking_events
     ADD CONSTRAINT tracking_events_pkey PRIMARY KEY (id);
+
+
+-- Name: ad_coverage_daily uq_ad_coverage_daily; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_coverage_daily
+    ADD CONSTRAINT uq_ad_coverage_daily UNIQUE (seller_id, advertiser_id, endpoint, campaign_id, kind, day);
 
 
 -- Name: ad_daily uq_ad_daily; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -4071,6 +4107,11 @@ CREATE INDEX IF NOT EXISTS ix_miaoshou_purchase_raw_order ON miaoshou.purchase_o
 CREATE INDEX IF NOT EXISTS ix_miaoshou_sync_issues_resource_resolved ON miaoshou.sync_issues USING btree (resource, resolved_at);
 
 
+-- Name: idx_ad_coverage_daily_coverage; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS idx_ad_coverage_daily_coverage ON plugin.ad_coverage_daily USING btree (seller_id, advertiser_id, endpoint, kind, day);
+
+
 -- Name: idx_ad_daily_coverage; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS idx_ad_daily_coverage ON plugin.ad_daily USING btree (seller_id, advertiser_id, endpoint, campaign_id, day);
@@ -4579,6 +4620,11 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaosh
 -- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: ad_coverage_daily trg_plugin_ad_coverage_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_ad_coverage_daily_touch BEFORE UPDATE ON plugin.ad_coverage_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: ad_daily trg_analytics_ad_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -

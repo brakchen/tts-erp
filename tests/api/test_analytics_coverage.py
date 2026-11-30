@@ -31,6 +31,7 @@ def _cleanup(db_engine):
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_today WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
     )
     with db_engine.begin() as conn:
@@ -302,6 +303,7 @@ def _cleanup_pager(db_engine):
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_today WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
     )
     with db_engine.begin() as conn:

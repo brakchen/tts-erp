@@ -40,7 +40,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tts_erp_v2.db.base import Base
@@ -643,6 +643,59 @@ class AdRawLog(Base):
     source: Mapped[str | None] = mapped_column(Text)
 
 
+
+# 广告覆盖查询瘦表：入库时固化 logs/table/log id，读覆盖不再解析 ad_raw_log JSON。
+# campaign_id 在 ad_raw_log 可空；本表用空字符串代替 NULL，保证唯一键安全。
+class AdCoverageDaily(Base):
+    __tablename__ = "ad_coverage_daily"
+    __table_args__ = (
+        UniqueConstraint(
+            "seller_id",
+            "advertiser_id",
+            "endpoint",
+            "campaign_id",
+            "kind",
+            "day",
+            name="uq_ad_coverage_daily",
+        ),
+        Index(
+            "idx_ad_coverage_daily_coverage",
+            "seller_id",
+            "advertiser_id",
+            "endpoint",
+            "kind",
+            "day",
+        ),
+        {"schema": "plugin"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    seller_id: Mapped[str] = mapped_column(Text, nullable=False)
+    advertiser_id: Mapped[str] = mapped_column(Text, nullable=False)
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
+    campaign_id: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("''")
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    payload_has_logs_key: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    payload_has_table: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    payload_logs_is_array: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    expected_log_ids: Mapped[list[str | None]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 # plugin_logs ────────────────────────────────────────────────────────
 # 插件端日志上传表（Chrome 扩展运行时日志）。
 # migration 0019；所有读写走 tts_erp_v2/plugin/ads/repository.py（raw SQL）。
@@ -786,6 +839,7 @@ __all__ = [
     "AdToday",
     "AdDaily",
     "AdRawLog",
+    "AdCoverageDaily",
     "PluginLog",
     # 广告操作日志
     "CampaignOptLog",
