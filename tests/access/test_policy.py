@@ -52,9 +52,9 @@ def test_focused_spus_roles_are_method_specific() -> None:
     assert required_role("PATCH", "/v2/reporting/other/42") is Role.READONLY
 
 
-def test_sync_job_trigger_is_readwrite_but_enable_remains_admin() -> None:
+def test_sync_job_trigger_and_enable_require_readwrite() -> None:
     assert required_role("POST", "/v2/admin/sync-jobs/tiktok.orders/trigger") is Role.READWRITE
-    assert required_role("PATCH", "/v2/admin/sync-jobs/tiktok.orders/enabled") is Role.ADMIN
+    assert required_role("PATCH", "/v2/admin/sync-jobs/tiktok.orders/enabled") is Role.READWRITE
 
 
 def test_unknown_route_fails_closed_for_anonymous_request() -> None:
@@ -75,7 +75,7 @@ def test_unknown_route_fails_closed_for_anonymous_request() -> None:
         reset_shared()
 
     assert decision.effect is AccessEffect.DENY
-    assert decision.required_role is Role.ADMIN
+    assert decision.required_role is Role.READWRITE
     assert decision.status == 401
     assert decision.detail is not None
     assert decision.detail.startswith("missing bearer token")

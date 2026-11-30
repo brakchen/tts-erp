@@ -1,10 +1,10 @@
-"""Tests for the admin-only operational endpoints.
+"""Tests for the readwrite-gated operational endpoints.
 
 Pins the contract for ``GET /v2/admin/rate-limit`` and
 ``POST /v2/admin/reset-rate-limit``:
 
-  - admin role can read + reset
-  - readwrite / readonly are rejected with 403
+  - readwrite and admin roles can read + reset
+  - readonly is rejected with 403
   - anonymous is rejected with 401
   - ``new_limit`` is validated (1..1_000_000)
   - omitting ``new_limit`` re-reads the env var
@@ -55,22 +55,26 @@ def test_get_rate_limit_admin_returns_current_state(
     assert body["active_buckets"] >= 1
 
 
-def test_get_rate_limit_rejects_non_admin(
+def test_get_rate_limit_role_matrix(
     api_client, readwrite_key, readonly_key
 ):
-    """readwrite and readonly get 403 — only admin can read the
-    rate-limit config (it exposes cross-tenant state)."""
-    for key, role in (
-        (readwrite_key, "readwrite"),
-        (readonly_key, "readonly"),
+    """Operational access requires readwrite; readonly remains denied."""
+    for key, role, status in (
+        (readwrite_key, "readwrite", 200),
+        (readonly_key, "readonly", 403),
     ):
         r = api_client.get(
             "/v2/admin/rate-limit",
             headers={"Authorization": f"Bearer {key}"},
         )
-        assert r.status_code == 403, (
-            f"{role} should be 403, got {r.status_code}: {r.text}"
+        assert r.status_code == status, (
+            f"{role} should be {status}, got {r.status_code}: {r.text}"
         )
+        if status == 200:
+            assert r.json()["window_s"] == 60
+            assert r.json()["env_var_name"] == "TTS_ERP_RATE_LIMIT_PER_MIN"
+        else:
+            assert r.json()["detail"] == "requires readwrite"
 
 
 def test_get_rate_limit_anonymous_is_401(api_client):
@@ -214,21 +218,29 @@ def test_post_reset_validates_new_limit(api_client, admin_key):
         )
 
 
-def test_post_reset_rejects_non_admin(api_client, readwrite_key, readonly_key):
-    """readwrite and readonly get 403 — only admin can mutate the
-    rate-limit singleton."""
-    for key, role in (
-        (readwrite_key, "readwrite"),
-        (readonly_key, "readonly"),
+def test_post_reset_role_matrix(api_client, readwrite_key, readonly_key):
+    """Readwrite can change the limit; a denied readonly write cannot."""
+    from tts_erp_v2.middleware.rate_limit import shared_config
+
+    for key, role, status, limit in (
+        (readwrite_key, "readwrite", 200, 500),
+        (readonly_key, "readonly", 403, 600),
     ):
         r = api_client.post(
             "/v2/admin/reset-rate-limit",
             headers={"Authorization": f"Bearer {key}"},
-            json={"new_limit": 500},
+            json={"new_limit": limit},
         )
-        assert r.status_code == 403, (
-            f"{role} should be 403, got {r.status_code}: {r.text}"
+        assert r.status_code == status, (
+            f"{role} should be {status}, got {r.status_code}: {r.text}"
         )
+        if status == 200:
+            assert r.json()["new_limit"] == 500
+            assert r.json()["reset_by_role"] == "readwrite"
+            assert readwrite_key not in r.text
+        else:
+            assert r.json()["detail"] == "requires readwrite"
+        assert shared_config()["limit"] == 500
 
 
 def test_post_reset_anonymous_is_401(api_client):
