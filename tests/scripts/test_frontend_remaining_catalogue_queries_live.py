@@ -91,7 +91,7 @@ def session_client(clone: OwnedClone, role: str) -> Iterator[httpx.Client]:
 
     A failing body keeps its own error; the logout is then best effort.
     """
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         login(clone, client, role)
         failed = False
         try:

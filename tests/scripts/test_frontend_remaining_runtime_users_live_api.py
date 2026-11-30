@@ -213,7 +213,7 @@ def test_runtime_owned_key_draft_publish_history_and_write_guards(
                  '"fraction":0.625,"label":"' + target.marker + '"}}')
     updated = {**initial, "counter": 900719925474099312346, "fraction": 0.625}
     create = {"configKey": target.key, "displayName": target.marker, "draftPayload": initial}
-    with httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as client:
+    with clone.client() as client:
         login(clone, client, "viewer")
         before = runtime_state(clone, target.key)
         owned(clone, client.post(path, json=create, headers=CSRF), 403)
@@ -311,9 +311,9 @@ def test_users_owned_target_password_revocation_disable_and_denied_writes(
     new_password = "TEST_New8_" + uuid4().hex
     payload = {"username": target.username, "displayName": target.marker,
                "password": old_password, "roles": ["viewer"]}
-    with (httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as admin,
-          httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as viewer,
-          httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5) as subject):
+    with (clone.client() as admin,
+          clone.client() as viewer,
+          clone.client() as subject):
         login(clone, viewer, "viewer")
         before = user_state(clone, target)
         owned(clone, viewer.post(users_path, json=payload, headers=CSRF), 403)

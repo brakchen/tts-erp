@@ -222,7 +222,7 @@ def sessions(clone: OwnedClone) -> Iterator[dict[str, httpx.Client]]:
         clients: dict[str, httpx.Client] = {}
         for role in ("admin", "viewer", "operator"):
             client = stack.enter_context(
-                httpx.Client(base_url=clone.child.base, trust_env=False, timeout=5)
+                clone.client()
             )
             login(clone, client, role)
             clients[role] = client
