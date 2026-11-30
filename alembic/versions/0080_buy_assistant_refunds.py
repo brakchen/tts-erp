@@ -10,16 +10,17 @@
 
 设计：
 
-- 归属维度为调用方 API key 的 sha256（owner_key_hash）：同一团队共用一把
-  key 即共享同一份列表，天然多 key 隔离，插件端无需配置 shop 上下文
-- (owner_key_hash, order_no) 唯一；重复上报走幂等 upsert
+- 全站共享一份列表：ERP 数据查看页（cookie 会话，无 API key 上下文）
+  与插件读写的是同一份台账，故不做按 key 隔离
+- order_no 单独唯一；重复上报走幂等 upsert
+- created_by 为信息性字段（会话用户名或 API key 哈希前缀），仅用于展示溯源
 - source 区分来源：hook = 「取消出货信息」点击自动记录；manual = 手工添加
 
 变更（prod-shape dbname 需 ``ALLOW_PROD_DESTRUCTIVE=1``；
 由 ``alembic/env.py`` 中央 guard 拦截；agent 不自动跑 alembic upgrade）：
 
 - CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds
-- CREATE INDEX ix_buy_assistant_refunds_owner_created
+- CREATE INDEX ix_buy_assistant_refunds_created
 - updated_at 触发器挂 public.fn_touch_updated_at()
 
 对应代码侧 commit（同一 lane 同时改）：
@@ -50,14 +51,13 @@ def upgrade() -> None:
         """
         CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
             id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            owner_key_hash  TEXT NOT NULL,
             order_no        TEXT NOT NULL,
             returned        BOOLEAN NOT NULL DEFAULT false,
             source          TEXT NOT NULL DEFAULT 'manual',
+            created_by      TEXT NOT NULL DEFAULT '',
             created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
             updated_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-            CONSTRAINT uq_buy_assistant_refunds_owner_order
-                UNIQUE (owner_key_hash, order_no),
+            CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no),
             CONSTRAINT ck_buy_assistant_refunds_source
                 CHECK (source IN ('hook', 'manual')),
             CONSTRAINT ck_buy_assistant_refunds_order_no_length
@@ -66,8 +66,8 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        "CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_owner_created "
-        "ON plugin.buy_assistant_refunds (owner_key_hash, created_at DESC);"
+        "CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created "
+        "ON plugin.buy_assistant_refunds (created_at DESC);"
     )
     op.execute(
         "CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch "
@@ -76,7 +76,7 @@ def upgrade() -> None:
     )
     op.execute(
         "COMMENT ON TABLE plugin.buy_assistant_refunds IS "
-        "'buy-assistant 插件退款管理台账（运营手工维护，按 API key 归属隔离）'"
+        "'buy-assistant 插件退款管理台账（运营手工维护，全站共享一份列表）'"
     )
 
 

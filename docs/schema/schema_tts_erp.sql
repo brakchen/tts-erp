@@ -1348,10 +1348,10 @@ ALTER TABLE plugin.after_sales ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 
 CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
     id bigint NOT NULL,
-    owner_key_hash text NOT NULL,
     order_no text NOT NULL,
     returned boolean DEFAULT false NOT NULL,
     source text DEFAULT 'manual'::text NOT NULL,
+    created_by text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -3108,10 +3108,10 @@ ALTER TABLE plugin.buy_assistant_refunds
     ADD CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK ((length(order_no) BETWEEN 1 AND 64)) NOT VALID;
 
 
--- Name: buy_assistant_refunds uq_buy_assistant_refunds_owner_order; Type: CONSTRAINT; Schema: plugin; Owner: -
+-- Name: buy_assistant_refunds uq_buy_assistant_refunds_order_no; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_refunds
-    ADD CONSTRAINT uq_buy_assistant_refunds_owner_order UNIQUE (owner_key_hash, order_no);
+    ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
 
 
 -- Name: campaign_opt_logs campaign_opt_logs_log_id_key; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -4191,9 +4191,9 @@ CREATE INDEX IF NOT EXISTS ix_after_sale_items_shop_order_line ON plugin.after_s
 CREATE INDEX IF NOT EXISTS ix_after_sales_shop_order ON plugin.after_sales USING btree (shop_id, main_order_id);
 
 
--- Name: ix_buy_assistant_refunds_owner_created; Type: INDEX; Schema: plugin; Owner: -
+-- Name: ix_buy_assistant_refunds_created; Type: INDEX; Schema: plugin; Owner: -
 
-CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_owner_created ON plugin.buy_assistant_refunds USING btree (owner_key_hash, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
 
 
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -

@@ -689,13 +689,11 @@ class PluginLog(Base):
 
 # ── buy_assistant_refunds ───────────────────────────────────────────
 # buy-assistant 插件「退款管理」台账：运营手工维护的退款订单记录，
-# 按调用方 API key（owner_key_hash）隔离；非 TikTok 抓取的售后事实。
+# 全站共享一份列表（ERP 查看页与插件读写同一份），非 TikTok 抓取的售后事实。
 class BuyAssistantRefund(Base):
     __tablename__ = "buy_assistant_refunds"
     __table_args__ = (
-        UniqueConstraint(
-            "owner_key_hash", "order_no", name="uq_buy_assistant_refunds_owner_order"
-        ),
+        UniqueConstraint("order_no", name="uq_buy_assistant_refunds_order_no"),
         CheckConstraint(
             "source IN ('hook', 'manual')",
             name="ck_buy_assistant_refunds_source",
@@ -705,8 +703,7 @@ class BuyAssistantRefund(Base):
             name="ck_buy_assistant_refunds_order_no_length",
         ),
         Index(
-            "ix_buy_assistant_refunds_owner_created",
-            "owner_key_hash",
+            "ix_buy_assistant_refunds_created",
             text("created_at DESC"),
         ),
         {"schema": "plugin"},
@@ -717,13 +714,15 @@ class BuyAssistantRefund(Base):
         primary_key=True,
         server_default=text("generate_always_as_identity()"),
     )
-    owner_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     order_no: Mapped[str] = mapped_column(Text, nullable=False)
     returned: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
     source: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'manual'")
+    )
+    created_by: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("''")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")

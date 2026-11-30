@@ -6,8 +6,8 @@
 - PATCH  /refunds/{order_no}     勾选/取消「已退货」
 - DELETE /refunds/{order_no}     删除一条记录
 
-记录按调用方 API key（owner_key_hash）隔离：同一团队共用一把 key
-即共享同一份列表，插件端无需配置 shop 上下文。
+全站共享一份列表：ERP 数据查看页（cookie 会话）与插件（API key）读写
+同一份台账，created_by 记录创建者（会话用户名或 key 哈希前缀）用于展示溯源。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.api.deps import caller_key_hash, get_session
+from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2._common import audit_and_error as _audit_and_error
 from tts_erp_v2.api.v2._common import key_prefix as _key_prefix
 from tts_erp_v2.api.v2._common import log_event as _log_event
@@ -83,9 +83,13 @@ class RefundPatchRequest(BaseModel):
 # ─── Helpers ─────────────────────────────────────────────────────────
 
 
-def _owner(request: Request) -> str:
-    """归属维度：调用方 API key 的 sha256。auth off（本地开发）时为空串。"""
-    return caller_key_hash(request) or ""
+def _created_by(request: Request) -> str:
+    """创建者标识：cookie 会话取用户名，API key 取哈希前缀（信息性字段）。"""
+    username = request.scope.get("username")
+    if isinstance(username, str) and username:
+        return f"user:{username}"
+    prefix = _key_prefix(request)
+    return f"key:{prefix}" if prefix else ""
 
 
 def _record_out(row: BuyAssistantRefund) -> dict[str, Any]:
@@ -93,6 +97,7 @@ def _record_out(row: BuyAssistantRefund) -> dict[str, Any]:
         "orderNo": row.order_no,
         "returned": row.returned,
         "source": row.source,
+        "createdBy": row.created_by,
         "createdAt": row.created_at.isoformat(),
         "updatedAt": row.updated_at.isoformat(),
     }
@@ -128,7 +133,7 @@ def get_refunds(
     sess: Session = Depends(get_session),  # noqa: B008
 ) -> JSONResponse:
     request_id = _request_id(request)
-    rows = list_refunds(sess, owner_key_hash=_owner(request), limit=limit)
+    rows = list_refunds(sess, limit=limit)
     return _ok_response(
         request_id=request_id,
         data={"records": [_record_out(r) for r in rows]},
@@ -148,7 +153,7 @@ def post_refunds(
 
     result = add_refunds(
         sess,
-        owner_key_hash=_owner(request),
+        created_by=_created_by(request),
         records=[
             RefundRecordIn(
                 order_no=r.order_no,
@@ -192,9 +197,7 @@ def patch_refund(
     key_prefix = _key_prefix(request)
     path = f"/v2/buy-assistant/refunds/{order_no}"
 
-    row = set_returned(
-        sess, owner_key_hash=_owner(request), order_no=order_no, returned=body.returned
-    )
+    row = set_returned(sess, order_no=order_no, returned=body.returned)
     if row is None:
         return _audit_and_error(
             request_id=request_id,
@@ -222,7 +225,7 @@ def delete_refund_endpoint(
     key_prefix = _key_prefix(request)
     path = f"/v2/buy-assistant/refunds/{order_no}"
 
-    deleted = delete_refund(sess, owner_key_hash=_owner(request), order_no=order_no)
+    deleted = delete_refund(sess, order_no=order_no)
     if not deleted:
         return _audit_and_error(
             request_id=request_id,

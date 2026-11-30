@@ -371,6 +371,16 @@ def intercept_stats_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLRespo
   return frontend_pages.render_frontend_page(request, "intercept-stats")
 
 
+@router.get("/buy-assistant-refunds", response_class=HTMLResponse)
+def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
+  """buy-assistant 退款记录查看页。
+
+  功能：插件「退款管理」上报的退款订单台账（订单号/已退货/来源/创建者/时间）。
+  已迁移内容在 frontend/src/pages/buy-assistant-refunds/。
+  """
+  return frontend_pages.render_frontend_page(request, "buy-assistant-refunds")
+
+
 
 
 

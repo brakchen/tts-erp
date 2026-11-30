@@ -71,7 +71,7 @@ credential kinds:
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
 | Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
-| buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；按调用方 API key 隔离 |
+| buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
 
@@ -843,8 +843,9 @@ Query parameters:
 
 buy-assistant（妙手 ERP 采购助手）插件「退款管理」tab 的后台留存。
 记录是**运营手工维护的台账**（点「取消出货信息」自动记录或手工录入订单号），
-与 TikTok 抓取的售后事实（plugin.after_sales）无关。归属维度为调用方
-API key 的 sha256：同一团队共用一把 key 即共享同一份列表。
+与 TikTok 抓取的售后事实（plugin.after_sales）无关。全站共享一份列表：
+ERP 数据查看页（cookie 会话）与插件（API key）读写同一份台账；
+`createdBy` 记录创建者（`user:<用户名>` 或 `key:<哈希前缀>`），仅用于展示溯源。
 GET 需 **readonly**，写需 **readwrite**。
 
 #### `GET /v2/buy-assistant/refunds?limit=1000`
@@ -853,6 +854,7 @@ GET 需 **readonly**，写需 **readwrite**。
 
 ```json
 {"orderNo": "5789...", "returned": false, "source": "hook",
+ "createdBy": "key:1a2b3c4d5e6f7a8b",
  "createdAt": "2026-11-30T08:00:00+00:00", "updatedAt": "..."}
 ```
 
@@ -860,7 +862,7 @@ GET 需 **readonly**，写需 **readwrite**。
 
 #### `POST /v2/buy-assistant/refunds`
 
-批量添加，按 `(owner_key_hash, order_no)` 幂等去重；已存在的订单号跳过，
+批量添加，按 `order_no` 幂等去重；已存在的订单号跳过，
 不覆盖其 `returned` 状态。Body：
 
 ```json
