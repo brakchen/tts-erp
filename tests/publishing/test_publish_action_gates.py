@@ -1,12 +1,4 @@
-"""Agent 3 verification probes for Wave 1 (P1-1 + retry regression net).
-
-These are *verification artifacts*, not product tests: every probe asserts the
-contract that MUST hold after the Wave 1 fix. A failure here is evidence of a
-defect; it never documents the buggy behaviour as correct.
-
-Scope: read-only with respect to product code. Probes only build rows and call
-``GET/POST /v2/video-publish/tasks/{id}`` through the real router.
-"""
+"""Regression coverage for publishing action gates and retry state transitions."""
 
 from __future__ import annotations
 
@@ -92,16 +84,6 @@ def client(db_session: Session):
     _heartbeat(db_session)
     with TestClient(
         _app(db_session, _PresentStore()), raise_server_exceptions=False
-    ) as c:
-        yield c
-
-
-@pytest.fixture()
-def strict_client(db_session: Session):
-    """Client that re-raises server-side exceptions (to name the exception type)."""
-    _heartbeat(db_session)
-    with TestClient(
-        _app(db_session, _PresentStore()), raise_server_exceptions=True
     ) as c:
         yield c
 
@@ -206,25 +188,6 @@ def _explain(label: str, response) -> str:
     )
 
 
-def _row_state(db_session: Session, task_id) -> str:
-    """Read the persisted row back; rollback first because a 500 leaves the
-    session in PendingRollbackError state."""
-    db_session.rollback()
-    fresh = db_session.scalar(
-        select(VideoPublishTask).where(VideoPublishTask.public_id == task_id)
-    )
-    assert fresh is not None
-    if fresh is None:
-        return "row missing"
-    return (
-        f"status={fresh.status} stage={fresh.stage} "
-        f"cleanup_intent={fresh.cleanup_intent} "
-        f"device_cleanup_status={fresh.device_cleanup_status} "
-        f"object_cleanup_status={fresh.object_cleanup_status} "
-        f"row_version={fresh.row_version}"
-    )
-
-
 def _row_snapshot(db_session: Session, task_id) -> dict:
     """Full before/after comparable snapshot of the task row."""
     db_session.rollback()
@@ -262,50 +225,7 @@ def _p1_1_task(db_session: Session) -> VideoPublishTask:
     )
 
 
-# ── P1-1 (a) ORIGINAL BUG REPRODUCTION ───────────────────────────────────────
-# This test documents the PRE-FIX symptom. It asserts the old HTTP 500, which
-# no longer happens after the Wave 1 fix, so it is a non-strict xfail: post-fix
-# it reports XPASS instead of failing. It exists purely as the "原问题" evidence
-# and is deliberately kept separate from the contract assertion below.
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "P1-1 原问题复现：修复前该状态 retry 必然 500"
-        "（IntegrityError/CheckViolation on video_publish_task_cleanup_owner_check）。"
-        "修复后应为 409，故此处 XPASS。"
-    ),
-)
-def test_p1_1_repro_pre_fix_retry_500(client, db_session: Session) -> None:
-    task = _p1_1_task(db_session)
-    response = _post(client, task, row_version=task.row_version)
-    print(
-        f"\n[probe:P1-1-repro] status={response.status_code} body={response.text[:200]}"
-    )
-    assert response.status_code == 500, _explain("P1-1-repro", response)
-
-
-def test_p1_1_repro_pre_fix_unhandled_exception(
-    strict_client, db_session: Session
-) -> None:
-    """Names the exception that escaped the retry handler pre-fix.
-
-    Post-fix nothing escapes, so this asserts the *absence* of an unhandled
-    server-side exception — the same probe is the pre-fix evidence because it
-    reports the escaped exception type in its failure message.
-    """
-    task = _p1_1_task(db_session)
-    try:
-        response = _post(strict_client, task, row_version=task.row_version)
-    except Exception as exc:  # the evidence we want to record
-        raise AssertionError(
-            f"\n[probe:P1-1-exception] unhandled {type(exc).__module__}.{type(exc).__name__}: "
-            f"{str(exc)[:400]}\n  row: {_row_state(db_session, task.public_id)}"
-        ) from exc
-    print(f"\n[probe:P1-1-exception] no exception; status={response.status_code}")
-    assert response.status_code < 500, _explain("P1-1-exception", response)
-
-
-# ── P1-1 (b) POST-FIX CONTRACT (must pass) ──────────────────────────────────
+# ── P1-1 CURRENT RETRY CONTRACT ──────────────────────────────────────────
 def test_p1_1_retry_contract_requeues_when_device_cleanup_unresolved(
     client, db_session: Session
 ) -> None:
