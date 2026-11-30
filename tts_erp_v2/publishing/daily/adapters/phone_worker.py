@@ -169,6 +169,11 @@ def main() -> int:
                 if operation == "precheck_device":
                     originals = screen_settings(controls.adb, serial)
                     names = {str(n).lstrip("@").casefold() for n in account.list_accounts(serial)}
+                    if not names:
+                        # Single-account phones expose no switcher rows; the
+                        # profile's current account is the roster evidence.
+                        current = account.current_account(serial)
+                        names = {str(current).lstrip("@").casefold()} if current else set()
                     snapshot = payload.get("accountsSnapshot", [])
                     expected = [a for a in snapshot if a.get("deviceSerial") == serial and a.get("enabled", True)]
                     observed = [a["accountId"] for a in expected
