@@ -84,20 +84,21 @@ def effects(monkeypatch):
 
 @pytest.mark.parametrize("marker", [None, "TEST_wrong_marker"])
 @pytest.mark.parametrize("operation", ["enabled", "trigger"])
+@pytest.mark.parametrize("role", ["readwrite", "admin"])
 def test_cookie_mutation_is_refused_before_validation_storage_or_enqueue(
-    effects, marker, operation
+    effects, marker, operation, role
 ):
     background = BackgroundTasks()
     with pytest.raises(HTTPException) as raised:
         if operation == "enabled":
             admin.set_sync_job_enabled(
-                _request(marker=marker),
+                _request(marker=marker, role=role),
                 "TEST_job",
                 admin.SyncJobEnabledBody(enabled=False),
             )
         else:
             admin.trigger_sync_job(
-                _request(marker=marker),
+                _request(marker=marker, role=role),
                 "TEST_job",
                 admin.SyncJobTriggerBody(),
                 background,
@@ -111,10 +112,11 @@ def test_cookie_mutation_is_refused_before_validation_storage_or_enqueue(
     "auth_method,marker", [("cookie", "tts-erp"), ("api_key", None)]
 )
 @pytest.mark.parametrize("operation", ["enabled", "trigger"])
+@pytest.mark.parametrize("role", ["readwrite", "admin"])
 def test_existing_cookie_marker_and_key_paths_reach_only_owned_fakes(
-    effects, auth_method, marker, operation
+    effects, auth_method, marker, operation, role
 ):
-    request = _request(auth_method, marker)
+    request = _request(auth_method, marker, role=role)
     background = BackgroundTasks()
     if operation == "enabled":
         response = admin.set_sync_job_enabled(
@@ -134,7 +136,7 @@ def test_existing_cookie_marker_and_key_paths_reach_only_owned_fakes(
 
 @pytest.mark.parametrize(
     "operation,role",
-    [("enabled", "readwrite"), ("enabled", "readonly"), ("trigger", "readonly")],
+    [("enabled", "readonly"), ("trigger", "readonly")],
 )
 def test_server_roles_still_deny_before_effects(effects, operation, role):
     background = BackgroundTasks()

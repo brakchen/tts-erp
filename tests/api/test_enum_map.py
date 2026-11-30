@@ -43,11 +43,12 @@ def _login(api_client, ua_user_factory, role: str = "admin") -> None:
 
 @pytest.mark.parametrize("method", ["PUT", "DELETE"])
 @pytest.mark.parametrize("header", [None, "wrong"])
+@pytest.mark.parametrize("role", ["operator", "admin"])
 def test_cookie_enum_write_refuses_missing_or_wrong_header(
-    api_client, admin_key, ua_user_factory, method: str, header: str | None,
+    api_client, admin_key, ua_user_factory, method: str, header: str | None, role: str,
 ) -> None:
     row_id = _create(api_client, admin_key)
-    _login(api_client, ua_user_factory)
+    _login(api_client, ua_user_factory, role=role)
     headers = {} if header is None else {"X-Requested-With": header}
     if method == "PUT":
         response = api_client.put("/v2/config/enum-map", headers=headers, json={**BODY, "label_zh": "TEST_changed"})
@@ -60,10 +61,11 @@ def test_cookie_enum_write_refuses_missing_or_wrong_header(
     assert row["label_zh"] == BODY["label_zh"]
 
 
+@pytest.mark.parametrize("role", ["operator", "admin"])
 def test_cookie_enum_crud_with_header_persists_and_repeated_delete_is_404(
-    api_client, ua_user_factory,
+    api_client, ua_user_factory, role: str,
 ) -> None:
-    _login(api_client, ua_user_factory)
+    _login(api_client, ua_user_factory, role=role)
     headers = {"x-requested-with": "tts-erp"}
     first = api_client.put("/v2/config/enum-map", headers=headers, json=BODY)
     assert first.status_code == 200 and first.json()["action"] == "created"
@@ -78,18 +80,28 @@ def test_cookie_enum_crud_with_header_persists_and_repeated_delete_is_404(
     assert api_client.delete(f"/v2/config/enum-map/{row_id}", headers=headers).status_code == 404
 
 
-@pytest.mark.parametrize("key_fixture", ["readonly_key", "readwrite_key"])
-def test_enum_write_remains_admin_only(api_client, request, key_fixture: str) -> None:
-    key = request.getfixturevalue(key_fixture)
+def test_enum_write_refuses_readonly(api_client, readonly_key) -> None:
     response = api_client.put(
-        "/v2/config/enum-map", headers={"Authorization": f"Bearer {key}", "X-Requested-With": "tts-erp"}, json=BODY,
+        "/v2/config/enum-map", headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"}, json=BODY,
     )
-    assert response.status_code == 403 and response.json()["detail"] == "requires admin"
+    assert response.status_code == 403 and response.json()["detail"] == "requires readwrite"
     deleted = api_client.delete(
         "/v2/config/enum-map/999999999",
-        headers={"Authorization": f"Bearer {key}", "X-Requested-With": "tts-erp"},
+        headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
     )
-    assert deleted.status_code == 403 and deleted.json()["detail"] == "requires admin"
+    assert deleted.status_code == 403 and deleted.json()["detail"] == "requires readwrite"
+
+
+def test_readwrite_key_can_create_and_delete_enum(api_client, readwrite_key) -> None:
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    created = api_client.put("/v2/config/enum-map", headers=headers, json=BODY)
+    assert created.status_code == 200 and created.json()["action"] == "created"
+    row_id = created.json()["id"]
+    rows = api_client.get("/v2/config/enum-map/list", headers=headers).json()
+    assert next(row for row in rows if row["id"] == row_id)["label_zh"] == BODY["label_zh"]
+    deleted = api_client.delete(f"/v2/config/enum-map/{row_id}", headers=headers)
+    assert deleted.status_code == 200 and deleted.json() == {"deleted": row_id}
+    assert api_client.delete(f"/v2/config/enum-map/{row_id}", headers=headers).status_code == 404
 
 
 def test_enum_delete_real_shared_guard_refuses_before_row_access(monkeypatch) -> None:
@@ -106,7 +118,7 @@ def test_enum_delete_real_shared_guard_refuses_before_row_access(monkeypatch) ->
     request = Request({
         "type": "http", "method": "DELETE", "path": "/TEST_enum",
         "headers": [(b"x-requested-with", b"tts-erp")],
-        "auth_method": "cookie", "api_key_role": "admin",
+        "auth_method": "cookie", "api_key_role": "readwrite",
     })
     with pytest.raises(HTTPException) as caught:
         config.delete_enum_map(1, request, cast(Session, NoDatabase()))

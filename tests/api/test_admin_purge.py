@@ -3,15 +3,14 @@
 Verifies (2026-09-13 hardening, see
 ``docs/ops/incident-reports/2026-09-13-ad-daily-purge.md``):
 - 401 without auth
-- 403 with readonly key (admin role required)
+- 403 with readonly key (readwrite role required)
 - 403 against prod-shape dbnames unless ALLOW_PROD_PURGE=1
 - dry-run mode (no ``?confirm=true``) counts but does not delete
 - ``?confirm=true`` actually clears the listed tables
 - empty-table calls are idempotent no-ops
 
-Note: tests run against the dedicated ``tts_erp_v3_test`` DB (see
-``tests/conftest.py`` — prod-shape dbnames cause ``pytest.exit(2)``
-before any test starts).
+Tests run only against the isolated runner's ephemeral clone; the shared
+production-shaped database guard remains in force.
 """
 
 from __future__ import annotations
@@ -29,8 +28,8 @@ def test_purge_plugin_data_requires_auth(api_client):
     assert r.status_code == 401
 
 
-def test_purge_plugin_data_requires_admin(api_client, readonly_key):
-    """readonly key → 403 (admin role required post-2026-09-13)."""
+def test_purge_plugin_data_requires_readwrite(api_client, readonly_key):
+    """readonly key → 403 before any destructive operation."""
     r = api_client.post(
         "/v2/admin/purge-plugin-data?confirm=true",
         headers={"Authorization": f"Bearer {readonly_key}"},
@@ -38,7 +37,7 @@ def test_purge_plugin_data_requires_admin(api_client, readonly_key):
     assert r.status_code == 403
 
 
-def test_purge_plugin_data_dry_run_does_not_delete(api_client, admin_key, db_engine):
+def test_purge_plugin_data_dry_run_does_not_delete(api_client, readwrite_key, db_engine):
     """无 ``?confirm=true`` → dry-run 返回行数但不删."""
     # 先插一行测试数据
     with db_engine.begin() as conn:
@@ -58,7 +57,7 @@ def test_purge_plugin_data_dry_run_does_not_delete(api_client, admin_key, db_eng
     # 调用无 confirm — dry-run
     r = api_client.post(
         "/v2/admin/purge-plugin-data",
-        headers={"Authorization": f"Bearer {admin_key}"},
+        headers={"Authorization": f"Bearer {readwrite_key}"},
     )
     assert r.status_code == 200
     body = r.json()
