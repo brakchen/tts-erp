@@ -82,7 +82,8 @@ bash scripts/test_isolated.sh fast tests/scripts/test_test_runtime.py --duration
 - 在事实查询前拒绝的参数用例只准备真实授权店铺；需要检查来源完整性或查询结果的
   用例仍准备完整事实。夹具提交前保存后续所需标量 ID，避免为读取 ID 再刷新 ORM 对象。
 - 不缓存跨例可变应用、Session 或数据库事实，不关闭垃圾回收或 pytest 异常检查。
-  测试库命令仍调用同一个破坏性操作 guard；HTTP 权限模型只在实际角色检查时加载。
+  普通库名检查复用 `db_safety` 的纯分类函数，不加载 HTTP 依赖；实际重建仍调用
+  `api.deps` 的同一个破坏性操作 guard。HTTP 权限模型只在实际角色检查时加载。
 
 ### 本地启动与手动验证
 
