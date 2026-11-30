@@ -15,9 +15,9 @@
 - ``GET /tasks/current`` 的 tasks/pollState/serverTime 契约（多设备轨道数组；
   ``suggestedPollSeconds`` 仍会返回，但页面按固定 5 秒刷新，不再采用它）。
 
-鉴权说明：``access/_access.py`` 对 ``/v2/video-publish*`` 的 API key 默认
-强制 ADMIN（``TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS`` 未开时）。
-因此当 key 权限不足时本文件**整体跳过**并给出原因，而不是伪装成通过。
+鉴权说明：API key 使用通用路由角色矩阵；本文件的 GET 接口允许 readonly
+及以上角色，创建/操作任务仍要求 readwrite。原 admin-first 限制及其开关已移除。
+当服务拒绝当前 key 时，本文件**整体跳过**并给出原因，而不是伪装成通过。
 """
 
 from __future__ import annotations
@@ -37,10 +37,9 @@ def _reachable_or_skip() -> None:
         import pytest
 
         pytest.skip(
-            "视频发布 API 对 API key 要求 ADMIN 角色"
-            f"（access/_access.py 策略），当前 key 返回 {status}：{body!r}。"
-            "要看真实契约请用 admin key，或设 "
-            "TTS_ERP_VIDEO_PUBLISH_ALLOW_READWRITE_API_KEYS=1 后重跑。"
+            f"视频发布只读 API 拒绝当前 key，返回 {status}：{body!r}。"
+            "请核对有效的 readonly 或更高角色 API key 与服务运行版本；"
+            "当前契约不需要 admin key 或额外特性开关。"
         )
 
 
