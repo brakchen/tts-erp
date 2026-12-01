@@ -1546,7 +1546,7 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
         Decimal(1) / Decimal(3)
     )
     assert Decimal(item["projected_future_full_loss_qty"]) == (
-        Decimal(2) / Decimal(3)
+        Decimal(2) * delivered_full_loss_rate
     )
     assert Decimal(item["projected_future_refund_amount"]) == (
         expected_future_refund.quantize(_Q4, rounding=ROUND_HALF_UP)
@@ -4630,8 +4630,8 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
         "sum-roi-breakeven", "sum-roi-ad-actual", "sum-roi-ad",
     ]
     assert [hook for _, _, hook in projected] == [
-        "sum-projection-completed-basis-orders", "sum-projection-completed-loss-orders",
-        "sum-projection-full-loss-rate", "sum-unresolved-orders",
+        "sum-projection-delivered-basis-orders", "sum-projection-delivered-loss-orders",
+        "sum-projection-delivered-full-loss-rate", "sum-unresolved-orders",
         "sum-delivered-unsettled-orders", "sum-full-loss-exposure-unsettled-orders",
         "sum-projected-future-loss-qty", "sum-projected-net-revenue",
         "sum-projected-net-profit", "sum-projected-roi", "sum-projected-breakeven-roi",
@@ -5241,12 +5241,13 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
     assert item["strict_full_loss_rate"] == "0.00"
     assert item["strict_full_loss_qty_rate"] == "0.00"
     assert item["strict_full_loss_cost"] == "0.0000"
+    # delivered_full_loss_rate 是已送达样本口径的当前预测字段，不属于 legacy。
     legacy_fields = {
         "full_loss_order_count", "full_loss_rate", "full_loss_qty",
         "full_loss_cancelled_qty", "full_loss_qty_rate", "return_loss",
         "cogs_full_loss_cancelled", "projection_full_loss_basis_order_count",
         "projection_basis_full_loss_order_count", "projection_basis_full_loss_qty",
-        "pre_delivery_full_loss_rate", "delivered_full_loss_rate",
+        "pre_delivery_full_loss_rate",
         "settled_full_loss_rate", "projection_full_loss_qty_rate",
     }
     assert legacy_fields.isdisjoint(item)
