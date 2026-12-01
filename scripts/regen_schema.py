@@ -113,6 +113,10 @@ def _clean(dump: str) -> str:
         # config, not app schema — keep the snapshot about data structures.
         if line.startswith("CREATE EXTENSION "):
             continue
+        # The comment header for a stripped extension would otherwise be an
+        # orphan line in the snapshot.
+        if line.startswith("-- Name: ") and "; Type: EXTENSION;" in line:
+            continue
         # Security token — NEVER commit (pg_dump ≥17 pairs \restrict with a
         # matching \unrestrict carrying a fresh random token on EVERY run; both
         # must be dropped or every regen emits a spurious one-line diff).
@@ -159,9 +163,15 @@ def _clean(dump: str) -> str:
         # version as of 18). Use CREATE OR REPLACE FUNCTION for idempotency.
         if line.startswith("CREATE FUNCTION "):
             line = line.replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION ", 1)
-        # CREATE INDEX supports IF NOT EXISTS (Postgres 9.5+).
+        # CREATE INDEX supports IF NOT EXISTS (Postgres 9.5+); the UNIQUE
+        # variant needs the same treatment (partial unique indexes like
+        # uq_daily_batch_day are emitted this way).
         if line.startswith("CREATE INDEX "):
             line = line.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
+        if line.startswith("CREATE UNIQUE INDEX "):
+            line = line.replace(
+                "CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1
+            )
         # CREATE TRIGGER: IF NOT EXISTS is not supported in any PG version (even
         # though docs claim PG 14+ — actual error). Use OR REPLACE for idempotency.
         if line.startswith("CREATE TRIGGER "):
