@@ -89,7 +89,7 @@ jobs:
 
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
   # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。
-  backend-plan:
+  backend_plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -124,15 +124,15 @@ jobs:
           echo "count=$(echo "$SHARDS" | python -c 'import json,sys; print(len(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
 
   backend:
-    needs: backend-plan
+    needs: backend_plan
     strategy:
       fail-fast: false # 一个分片失败不取消其它分片,保留完整失败清单
       matrix:
-        shard: fromJSON(needs.backend-plan.outputs.shards)
+        shard: fromJSON(needs.backend_plan.outputs.shards)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend-plan.outputs.count }}"
+      TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
     services:
       postgres:
         image: postgres:18 # 与生产主版本一致
