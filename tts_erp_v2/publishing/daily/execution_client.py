@@ -292,7 +292,10 @@ class ActionContext:
                 try:
                     self.heartbeat()
                 except Exception as exc:
-                    self.last_heartbeat_error = f"{type(exc).__name__}: {exc}"[:200]
+                    detail = f"{type(exc).__name__}: {exc}"
+                    if exc.__cause__ is not None:
+                        detail += f" <- {type(exc.__cause__).__name__}: {exc.__cause__}"
+                    self.last_heartbeat_error = detail[:200]
                     if time.monotonic() - last_ok >= tolerance:
                         self.lost.set()
                         return
