@@ -173,9 +173,11 @@ def main() -> int:
                     # entirely; report it for human re-login instead of crashing.
                     shot_dir = config.get("screenshotDirectory") or Path(config["lockDirectory"]).parent / "screenshots"
                     screenshot = capture_screenshot(controls.adb, serial, shot_dir)
+                    account_ids = payload.get("accountIds") or []
                     return {**facts, "captchaDetected": True, "accountLoggedOut": True,
                             "deviceReady": False, "noInFlight": True,
                             "reasonCode": "ACCOUNT_LOGGED_OUT",
+                            **({"accountId": account_ids[0]} if len(account_ids) == 1 else {}),
                             **({"screenshotPath": screenshot} if screenshot else {})}
                 if operation == "precheck_device":
                     originals = screen_settings(controls.adb, serial)
