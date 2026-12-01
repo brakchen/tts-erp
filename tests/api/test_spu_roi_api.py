@@ -1447,9 +1447,10 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["projection_completed_full_loss_order_count"] == 0
     assert item["completed_full_loss_rate"] == "0.0000"
     # 送达样本只含已送达的 o1；已付款国内取消的 o2 无送达证据，不进入送达样本。
+    # o1 有完结退货退款（RETURN_AND_REFUND），按全损=已送达全损+退货退款计入分子。
     assert item["projection_delivered_basis_order_count"] == 1
-    assert item["projection_delivered_full_loss_order_count"] == 0
-    assert item["delivered_full_loss_rate"] == "0.0000"
+    assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["delivered_full_loss_rate"] == "1.0000"
     assert item["projection_refund_amount_rate"] == "0.0000"
     assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
     assert item["projected_net_profit"] == item["net_profit"]
@@ -1577,18 +1578,22 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
 
     vnd_cny = USD_CNY / USD_VND
     one_minus_fee = Decimal(1) - FEE_BASELINE
-    projected_terminal_refund = Decimal(100_000) * one_minus_fee * vnd_cny
+    # 已结算 DELIVERED 单带完结退货退款（RETURN_AND_REFUND），全损率 = 1/1 = 1。
+    # 风险池 600,000 VND 全额折损：终局退款 = 风险池费后收入，未来新增
+    # 退款 = 600k − 已确认 100k = 500k。
+    projected_terminal_refund = Decimal(600_000) * one_minus_fee * vnd_cny
     confirmed_unsettled_refund = Decimal(100_000) * one_minus_fee * vnd_cny
-    projected_unsettled_net = Decimal(500_000) * one_minus_fee * vnd_cny
+    projected_unsettled_net = Decimal(0)
     projected_net_revenue = Decimal(600_000) * vnd_cny + projected_unsettled_net
     projected_net_profit = (
         projected_net_revenue - Decimal(640) - Decimal(10) * USD_CNY
     )
-    projected_future_full_loss_qty = Decimal(0)
-    projected_terminal_full_loss_qty = Decimal(0)
-    projected_full_loss_cost = Decimal(0)
+    # 两单在途 6 件全计入预测全损：6 件 × 默认成本 40 CNY = 240 CNY。
+    projected_future_full_loss_qty = Decimal(6)
+    projected_terminal_full_loss_qty = Decimal(6)
+    projected_full_loss_cost = Decimal(240)
     projected_nc_prime = projected_net_revenue - projected_full_loss_cost
-    projected_cogs_kept = Decimal(640)
+    projected_cogs_kept = Decimal(400)
     projected_roi = projected_nc_prime / (Decimal(10) * USD_CNY)
     projected_ad_gmv = Decimal(100) * USD_CNY
 
@@ -1610,9 +1615,10 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     assert item["projection_completed_full_loss_order_count"] == 0
     assert item["completed_full_loss_rate"] == "0.0000"
     # 送达样本与已完结样本一致：已结算订单状态为 DELIVERED，两单在途无送达证据。
+    # 已结算单带完结退货退款，按全损=已送达全损+退货退款计入分子，全损率=1/1。
     assert item["projection_delivered_basis_order_count"] == 1
-    assert item["projection_delivered_full_loss_order_count"] == 0
-    assert item["delivered_full_loss_rate"] == "0.0000"
+    assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["delivered_full_loss_rate"] == "1.0000"
     assert item["projection_refund_amount_rate"] == "0.0000"
     assert item["full_loss_exposure_unsettled_order_count"] == 2
     # The in-transit partial refund is known revenue loss, not confirmed full loss.
@@ -1639,7 +1645,7 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     assert item["projected_terminal_refund_amount"] == m4(
         projected_terminal_refund
     )
-    assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal(0)
+    assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal(2)
     assert Decimal(item["projected_future_full_loss_qty"]) == (
         projected_future_full_loss_qty
     )
@@ -1665,18 +1671,18 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
         "full_loss_sample"
     ]
     assert body["meta"]["projection"]["full_loss_rate_source"] == (
-        "已送达全损订单数 ÷ 已送达样本订单数"
+        "全损订单数（已送达全损+退货退款） ÷ 已送达样本订单数"
     )
-    assert body["meta"]["projection"]["delivered_full_loss_rate"] == "0.0000"
+    assert body["meta"]["projection"]["delivered_full_loss_rate"] == "1.0000"
     assert "不参与当前预测" in body["meta"]["projection"][
         "refund_amount_rate_source"
     ]
-    # 已送达样本没有全损，因此不新增预测退款；风险池内已经确认的
-    # 100,000 VND 退款只扣一次。
-    assert item["projected_future_refund_amount"] == "0.0000"
-    assert item["projected_unsettled_net"] == m4(
-        (Decimal(600_000) - Decimal(100_000)) * one_minus_fee * vnd_cny
+    # 已送达样本的完结退货退款使全损率=1，风险池 600,000 VND 费后收入
+    # 全额折损；已确认的 100,000 VND 退款只扣一次，未来新增退款为差额。
+    assert item["projected_future_refund_amount"] == m4(
+        Decimal(500_000) * one_minus_fee * vnd_cny
     )
+    assert item["projected_unsettled_net"] == "0.0000"
     # 预计净利润 = 当前净利润 + 未结算净收入调整。
     assert Decimal(item["projected_net_profit"]) == (
         Decimal(item["net_profit"])
@@ -1763,16 +1769,19 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     assert item["delivered_unsettled_order_count"] == 2
     assert item["full_loss_exposure_unsettled_order_count"] == 1
     assert item["unresolved_unsettled_order_count"] == 3
-    assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal(0)
-    # Delivered sample: one two-piece refund among three delivered orders.
-    # The exposed order already has one confirmed lost piece, so no future
-    # quantity remains after subtracting the confirmed result.
-    assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
-    # 送达样本：已结算 DELIVERED 单、未结算但物流 DELIVERED 单、状态 DELIVERED
-    # 未结算单均计入；无一单全损。
+    # 送达样本：已结算 DELIVERED 单（带完结退货退款，计入全损分子）、
+    # 未结算但物流 DELIVERED 单、状态 DELIVERED 未结算单，共 3 单；全损率 = 1/3。
     assert item["projection_delivered_basis_order_count"] == 3
-    assert item["projection_delivered_full_loss_order_count"] == 0
-    assert item["delivered_full_loss_rate"] == "0.0000"
+    assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["delivered_full_loss_rate"] == "0.3333"
+    # 唯一暴露单按 1/3 全损率预测：1 单 × 1/3 的未来全损单、
+    # 在途 2 件 × 1/3 的未来全损件。
+    assert Decimal(item["projected_future_full_loss_order_count"]) == (
+        Decimal(1) / Decimal(3)
+    )
+    assert Decimal(item["projected_future_full_loss_qty"]) == (
+        Decimal(2) / Decimal(3)
+    )
     assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
 
 
@@ -5241,6 +5250,11 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
     assert item["strict_full_loss_rate"] == "0.00"
     assert item["strict_full_loss_qty_rate"] == "0.00"
     assert item["strict_full_loss_cost"] == "0.0000"
+    # 预测全损口径（全损=已送达全损+退货退款）：DELIVERED 的 o1 带完结
+    # RETURN_AND_REFUND，虽非严格全损仍计入分子；o2/o3 无送达证据不进分母。
+    assert item["projection_delivered_basis_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["delivered_full_loss_rate"] == "1.0000"
     # delivered_full_loss_rate 是已送达样本口径的当前预测字段，不属于 legacy。
     legacy_fields = {
         "full_loss_order_count", "full_loss_rate", "full_loss_qty",
