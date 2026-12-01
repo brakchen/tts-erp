@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 SETTINGS = {"timeout": ("system", "screen_off_timeout"),
@@ -15,16 +16,27 @@ PACKAGE = "com.zhiliaoapp.musically"
 AUTH_CHALLENGE = re.compile(
     r"身份验证|核实确实是你本人|验证码|验证你的身份|verification code|"
     r"verify (?:your|it.s)|log in to TikTok|登录 TikTok", re.I)
+# Logged-out account dialogs ("账号状态 / 你的账号已退出登录，请尝试重新登录").
+# Deliberately narrower than "退出登录", which also labels the settings button.
+LOGGED_OUT = re.compile(
+    r"已退出登录|请尝试重新登录|logged out|log back in|session expired", re.I)
 
 
 def is_auth_challenge_error(error: BaseException) -> bool:
     return bool(getattr(error, "requires_auth", False))
 
 
+def _tree_words(tree: Any) -> str:
+    return "\n".join(str(node.get("text", "")) + " " + str(node.get("content-desc", ""))
+                     for node in tree.iter("node"))
+
+
 def tree_has_auth_challenge(tree: Any) -> bool:
-    words = "\n".join(str(node.get("text", "")) + " " + str(node.get("content-desc", ""))
-                      for node in tree.iter("node"))
-    return bool(AUTH_CHALLENGE.search(words))
+    return bool(AUTH_CHALLENGE.search(_tree_words(tree)))
+
+
+def tree_has_logged_out(tree: Any) -> bool:
+    return bool(LOGGED_OUT.search(_tree_words(tree)))
 
 
 def publication_observation(state: dict[str, Any], expected_name: str, code: int) -> dict[str, Any]:
@@ -92,6 +104,29 @@ def screen_settings(adb: Callable[..., Any], serial: str) -> dict[str, str]:
             raise RuntimeError("SCREEN_ORIGINALS_UNREADABLE")
         result[name] = value
     return result
+
+
+def capture_screenshot(adb: Callable[..., Any], serial: str, directory: Any) -> str | None:
+    """Best-effort device screenshot for human-review evidence.
+
+    Detection must never fail because a screenshot could not be captured.
+    """
+    try:
+        folder = Path(directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        remote = f"/sdcard/tts_daily_{stamp}.png"
+        code, _ = adb(serial, ["shell", "screencap", "-p", remote])
+        if code != 0:
+            return None
+        local = folder / f"{serial}-{stamp}.png"
+        code, _ = adb(serial, ["pull", remote, str(local)])
+        adb(serial, ["shell", "rm", "-f", remote])
+        if code != 0 or not local.is_file():
+            return None
+        return str(local)
+    except Exception:
+        return None
 
 
 def closeout(adb: Callable[..., Any], serial: str, originals: Any,

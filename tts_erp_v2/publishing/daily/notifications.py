@@ -99,11 +99,17 @@ def _fingerprints(session, channel):
 
 def _payload(event, hold, channel, fingerprints, public_base):
     # No screenshots, captions, filesystem paths, endpoint URLs or session tokens.
+    reason = (event.payload or {}).get("reasonCode")
+    if event.kind == "captcha.resolved":
+        message = "验证码复查通过。"
+    elif reason == "ACCOUNT_LOGGED_OUT":
+        message = "手机上的账号已退出登录，请人工重新登录；处理后在每日发布页面点击‘已处理，请检查’。"
+    else:
+        message = "请人工处理手机验证码；处理后在每日发布页面点击‘已处理，请检查’。"
     return {"event": {"eventId": str(event.id), "incidentId": str(hold.id),
         "batchId": str(hold.batch_id) if hold.batch_id else None, "kind": event.kind,
         "device": "…" + hold.scope_key[-4:], "status": hold.status,
-        "message": "请人工处理手机验证码；处理后在每日发布页面点击‘已处理，请检查’。"
-                   if event.kind != "captcha.resolved" else "验证码复查通过。",
+        "message": message,
         **incident_link(public_base, hold.id)},
         "channel": channel, "secretFingerprints": fingerprints}
 
