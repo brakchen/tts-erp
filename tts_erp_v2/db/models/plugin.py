@@ -641,6 +641,12 @@ class AdRawLog(Base):
     request_id: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(Text)
     empty_table_success: Mapped[bool | None] = mapped_column(Boolean)
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 
@@ -943,21 +949,16 @@ class CampaignOptLog(Base):
 
 
 __all__ = [
-    # 广告消耗 + 插件日志
     "AdCampaign",
     "AdCoverageDaily",
     "AdDaily",
     "AdRawLog",
     "AdToday",
-    # alibaba-collector 1688 买家订单
     "AlibabaOrder",
     "AlibabaOrderDetail",
     "AlibabaRefund",
-    # buy-assistant 退款管理台账
     "BuyAssistantRefund",
-    # 广告操作日志
     "CampaignOptLog",
-    # 订单/物流/结算
     "ChromeOrder",
     "ChromeOrderLine",
     "ChromeSettlement",

@@ -52,13 +52,19 @@ class MiaoshouPackageRawRecord(Base):
     )
     external_package_id: Mapped[str | None] = mapped_column(Text)
     endpoint: Mapped[str] = mapped_column(Text, nullable=False)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict | None] = mapped_column(JSONB)
     payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
     captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
     )
 
 
@@ -276,13 +282,19 @@ class MiaoshouPurchaseOrderRawRecord(Base):
     )
     external_purchase_order_id: Mapped[str] = mapped_column(Text, nullable=False)
     endpoint: Mapped[str] = mapped_column(Text, nullable=False)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict | None] = mapped_column(JSONB)
     payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
     captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
     )
 
 

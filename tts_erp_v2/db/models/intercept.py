@@ -26,9 +26,9 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-# pi-lens-ignore: no-enum-column — mode 使用 Text + CHECK 约束，避免 SQLAlchemy Enum 类型漂移
 from sqlalchemy.orm import Mapped, mapped_column
 
+# pi-lens-ignore: no-enum-column — mode 使用 Text + CHECK 约束，避免 SQLAlchemy Enum 类型漂移
 from tts_erp_v2.db.base import Base
 
 
@@ -144,6 +144,12 @@ class InterceptedRequest(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 # ── intercept_sessions ───────────────────────────────────────────────
@@ -211,7 +217,7 @@ class InterceptSyncCursor(Base):
 
 __all__ = [
     "InterceptConfig",
-    "InterceptedRequest",
     "InterceptSession",
     "InterceptSyncCursor",
+    "InterceptedRequest",
 ]
