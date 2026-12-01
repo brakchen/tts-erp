@@ -29,7 +29,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 # pi-lens-ignore: no-enum-column — mode 使用 Text + CHECK 约束，避免 SQLAlchemy Enum 类型漂移
-
 from tts_erp_v2.db.base import Base
 
 
