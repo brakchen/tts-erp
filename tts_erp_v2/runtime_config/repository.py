@@ -31,8 +31,8 @@ def get_item(session: Session, config_key: str) -> RuntimeConfigItem | None:
 
     Concurrent publishes to the same key are serialized by the
     ``uq_runtime_config_revision`` unique constraint instead of a row lock;
-    the loser retries the whole attempt via ``optimistic_retry`` in the API
-    layer (re-read, re-validate, re-publish).
+    the loser surfaces the conflict as 409 and its caller decides whether to
+    retry with a fresh read (re-read, re-validate, re-publish).
     """
     return session.execute(
         select(RuntimeConfigItem)

@@ -33,7 +33,6 @@ from tts_erp_v2.db.models.config import (
     RuntimeConfigRevision,
     RuntimeConfigSecret,
 )
-from tts_erp_v2.db.optimistic import optimistic_retry
 from tts_erp_v2.runtime_config.repository import (
     RetiredSecretError,
     get_item,
@@ -549,7 +548,7 @@ def publish_runtime_config_item(
         except (ConfigValidationError, KeyError) as exc:
             if candidate_mode:
                 # repository.publish repeats business/reference checks inside
-                # the retry attempt; keep its defensive failures controlled.
+                # the publish attempt; keep its defensive failures controlled.
                 code = (
                     "runtime_secret_unavailable"
                     if isinstance(exc, KeyError)
@@ -562,10 +561,10 @@ def publish_runtime_config_item(
 
     try:
         # Optimistic publish: two concurrent publishers compute the same next
-        # version and the uq_runtime_config_revision constraint picks a winner;
-        # the loser retries (rollback + re-read) instead of blocking on the
-        # config row's former FOR UPDATE lock.
-        revision = optimistic_retry(attempt, on_conflict=sess.rollback)
+        # version and the uq_runtime_config_revision constraint picks a winner
+        # (replaces the former FOR UPDATE lock on the config row). The loser
+        # surfaces a clear 409 so its caller retries with a fresh read.
+        revision = attempt()
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
@@ -646,7 +645,9 @@ def rollback_runtime_config_item(
         return revision, target.version
 
     try:
-        revision, rolled_back_from = optimistic_retry(attempt, on_conflict=sess.rollback)
+        # Same optimistic-publish contract as above: the uq picks a winner and
+        # the loser's caller retries with a fresh read on the 409.
+        revision, rolled_back_from = attempt()
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,

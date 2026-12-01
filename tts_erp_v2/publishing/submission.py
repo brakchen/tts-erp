@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishTask
-from tts_erp_v2.db.optimistic import OptimisticConflictError, optimistic_retry
+from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.publishing.domain import (
     CANCELLABLE_RUNNING_STAGES,
     CleanupIntent,
@@ -114,22 +114,18 @@ def _issue_upload_ticket(
 def refresh_upload_ticket(
     session: Session, task_id: UUID, store: VideoObjectStore
 ) -> tuple[VideoPublishTask, str, datetime]:
-    def attempt() -> tuple[VideoPublishTask, str, datetime]:
-        task = get_task(session, task_id)
-        if task is None:
-            raise LookupError("TASK_NOT_FOUND")
-        if task.stage != TaskStage.AWAITING_UPLOAD.value:
-            raise TaskConflict("TASK_ACTION_NOT_ALLOWED", task)
-        url, expires_at = _issue_upload_ticket(session, task, store)
-        return task, url, expires_at
-
+    task = get_task(session, task_id)
+    if task is None:
+        raise LookupError("TASK_NOT_FOUND")
+    if task.stage != TaskStage.AWAITING_UPLOAD.value:
+        raise TaskConflict("TASK_ACTION_NOT_ALLOWED", task)
     try:
-        return optimistic_retry(attempt, on_conflict=session.rollback)
+        url, expires_at = _issue_upload_ticket(session, task, store)
     except OptimisticConflictError as exc:
-        task = get_task(session, task_id)
-        if task is None:
-            raise LookupError("TASK_NOT_FOUND") from exc
+        # A concurrent writer moved first; the caller decides whether to retry
+        # with a fresh read.
         raise TaskConflict("TASK_VERSION_CONFLICT", task) from exc
+    return task, url, expires_at
 
 
 class TaskConflict(ValueError):
@@ -188,51 +184,46 @@ def _replay_existing_ticket(
     caption: str,
     browser_filename: str,
 ) -> tuple[VideoPublishTask, str, bool]:
-    """Replay path for an existing ``client_request_id`` row, with retry.
+    """Replay path for an existing ``client_request_id`` row.
 
-    Each attempt re-reads the task: after an optimistic conflict the previous
-    snapshot is stale, and the retried read may reveal a state change (e.g. a
-    concurrent cancel) that turns the replay into a plain idempotent return
-    instead of a new ticket.
+    The guarded ticket issue may lose to a concurrent writer (e.g. a cancel)
+    and raise ``OptimisticConflictError``; the conflict is surfaced to the
+    caller, which decides whether to re-read and retry.
     """
 
-    def attempt() -> tuple[VideoPublishTask, str, bool]:
-        existing = get_task(session, task_id)
-        if existing is None:
-            raise LookupError("TASK_NOT_FOUND")
-        owner_matches = (
-            existing.created_by_user_id == command.actor_user_id
-            and existing.created_by_key_hash == command.actor_key_hash
-            if command.actor_user_id is not None or command.actor_key_hash is not None
-            else existing.created_by_user_id is None
-            and existing.created_by_key_hash is None
-        )
-        if not owner_matches:
-            raise PermissionError("TASK_NOT_FOUND")
-        if (
-            existing.original_filename,
-            existing.content_type,
-            existing.size_bytes,
-            existing.caption,
-        ) != (
-            browser_filename,
-            command.content_type,
-            command.size_bytes,
-            caption,
-        ):
-            raise ValueError("IDEMPOTENCY_PAYLOAD_MISMATCH")
-        if existing.stage != TaskStage.AWAITING_UPLOAD.value:
-            return existing, "", True
-        upload_url, _expires_at = _issue_upload_ticket(session, existing, store)
-        return existing, upload_url, True
-
+    existing = get_task(session, task_id)
+    if existing is None:
+        raise LookupError("TASK_NOT_FOUND")
+    owner_matches = (
+        existing.created_by_user_id == command.actor_user_id
+        and existing.created_by_key_hash == command.actor_key_hash
+        if command.actor_user_id is not None or command.actor_key_hash is not None
+        else existing.created_by_user_id is None
+        and existing.created_by_key_hash is None
+    )
+    if not owner_matches:
+        raise PermissionError("TASK_NOT_FOUND")
+    if (
+        existing.original_filename,
+        existing.content_type,
+        existing.size_bytes,
+        existing.caption,
+    ) != (
+        browser_filename,
+        command.content_type,
+        command.size_bytes,
+        caption,
+    ):
+        raise ValueError("IDEMPOTENCY_PAYLOAD_MISMATCH")
+    if existing.stage != TaskStage.AWAITING_UPLOAD.value:
+        return existing, "", True
     try:
-        return optimistic_retry(attempt, on_conflict=session.rollback)
+        upload_url, _expires_at = _issue_upload_ticket(session, existing, store)
     except OptimisticConflictError as exc:
-        task = get_task(session, task_id)
-        if task is None:
-            raise LookupError("TASK_NOT_FOUND") from exc
-        raise TaskConflict("TASK_VERSION_CONFLICT", task) from exc
+        # A concurrent writer moved first; the caller decides whether to retry
+        # with a fresh read.
+        raise TaskConflict("TASK_VERSION_CONFLICT", existing) from exc
+    return existing, upload_url, True
 
 
 def create_upload_ticket(
