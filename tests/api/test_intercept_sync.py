@@ -456,6 +456,47 @@ def test_list_requests_filter_by_method(api_client, readwrite_key):
     assert all(r["method"] == "GET" for r in data["requests"])
 
 
+def test_list_requests_omits_large_json_bodies(api_client, readwrite_key):
+    """列表不返回 headers/body 等大 JSON；详情仍从 PG 读正文。"""
+    request_id = f"TEST_req-list-{uuid.uuid4().hex[:8]}"
+    api_client.post(
+        "/v2/intercept/sync",
+        json=_sync_body(request_id=request_id),
+        headers=_auth_header(readwrite_key),
+    )
+
+    listed = api_client.get(
+        "/v2/intercept/requests",
+        headers=_auth_header(readwrite_key),
+    )
+    assert listed.status_code == 200
+    row = next(r for r in listed.json()["requests"] if r["request_id"] == request_id)
+    assert row["method"] == "GET"
+    assert row["seller_id"] == SELLER
+    assert row["endpoint_path"] == "/api/v1/orders"
+    assert row["response_status"] == 200
+    for field in (
+        "request_headers",
+        "request_body",
+        "response_headers",
+        "response_body",
+        "business_context",
+        "pagination",
+    ):
+        assert row[field] is None, field
+
+    detail = api_client.get(
+        f"/v2/intercept/requests/{request_id}",
+        headers=_auth_header(readwrite_key),
+    )
+    assert detail.status_code == 200
+    stored = detail.json()["request"]
+    assert stored["request_headers"] == {"content-type": "application/json"}
+    assert stored["response_headers"] == {"content-type": "application/json"}
+    assert stored["response_body"] == {"code": 0, "data": []}
+    assert stored["pagination"] == {"has_more": False, "total": 0}
+
+
 def test_get_request_detail(api_client, readwrite_key):
     """查询单条记录详情"""
     request_id = f"TEST_req-{uuid.uuid4().hex[:8]}"

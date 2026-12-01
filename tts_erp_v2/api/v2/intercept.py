@@ -971,6 +971,40 @@ def get_requests_stats(
     )
 
 
+# List metadata only — never pull request/response headers/body or other
+# large JSON columns. Detail (get_request) still reads the full row from PG.
+_LIST_REQUEST_METADATA_COLUMNS = (
+    "id",
+    "request_id",
+    "trace_id",
+    "session_id",
+    "method",
+    "url",
+    "url_hash",
+    "endpoint_path",
+    "endpoint_host",
+    "is_whitelisted",
+    "matched_config_id",
+    "response_status",
+    "response_status_text",
+    "duration_ms",
+    "error_type",
+    "error_message",
+    "seller_id",
+    "advertiser_id",
+    "captured_at",
+    "received_at",
+)
+_LIST_REQUEST_BODY_FIELDS = (
+    "request_headers",
+    "request_body",
+    "response_headers",
+    "response_body",
+    "business_context",
+    "pagination",
+)
+
+
 @router.get("/requests")
 def list_requests(
     request: Request,
@@ -986,59 +1020,60 @@ def list_requests(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_session),
 ) -> Response:
-    """查询拦截记录"""
-    query = "SELECT * FROM plugin.intercepted_requests WHERE 1=1"
+    """查询拦截记录（列表只读元数据，不拉取 headers/body 等大 JSON）。"""
     params: dict[str, Any] = {"limit": limit, "offset": offset}
+    filters = ""
 
     if seller_id:
-        query += " AND seller_id = :seller_id"
+        filters += " AND seller_id = :seller_id"
         params["seller_id"] = seller_id
 
     if endpoint_host:
-        query += " AND endpoint_host = :endpoint_host"
+        filters += " AND endpoint_host = :endpoint_host"
         params["endpoint_host"] = endpoint_host
 
     if endpoint_path:
-        query += " AND endpoint_path LIKE :endpoint_path"
+        filters += " AND endpoint_path LIKE :endpoint_path"
         params["endpoint_path"] = f"%{endpoint_path}%"
 
     if is_whitelisted is not None:
-        query += " AND is_whitelisted = :is_whitelisted"
+        filters += " AND is_whitelisted = :is_whitelisted"
         params["is_whitelisted"] = is_whitelisted
 
     if method:
-        query += " AND method = :method"
+        filters += " AND method = :method"
         params["method"] = method
 
     if status_code is not None:
-        query += " AND response_status = :status_code"
+        filters += " AND response_status = :status_code"
         params["status_code"] = status_code
 
     if from_date:
-        query += " AND captured_at >= :from_date"
+        filters += " AND captured_at >= :from_date"
         params["from_date"] = from_date
 
     if to_date:
-        query += " AND captured_at <= :to_date"
+        filters += " AND captured_at <= :to_date"
         params["to_date"] = to_date
 
-    query += " ORDER BY captured_at DESC LIMIT :limit OFFSET :offset"
+    select_list = ", ".join(_LIST_REQUEST_METADATA_COLUMNS)
+    query = (
+        f"SELECT {select_list} FROM plugin.intercepted_requests WHERE 1=1"
+        f"{filters} ORDER BY captured_at DESC LIMIT :limit OFFSET :offset"
+    )
+    count_query = (
+        "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE 1=1" + filters
+    )
 
     result = db.execute(_capture_query(query), params)
     requests = [dict(row._mapping) for row in result]
-
-    # 获取总数
-    count_query = query.replace("SELECT *", "SELECT COUNT(*)").split("ORDER BY")[0]
     total = db.execute(_capture_query(count_query), params).scalar()
 
-    # 转换 JSON 字段
+    # Response model still exposes these fields; list returns null and
+    # does not fetch them from PG.
     for req in requests:
-        for field in ["request_headers", "request_body", "response_headers", "response_body", "business_context", "pagination"]:
-            if req.get(field) and isinstance(req[field], str):
-                try:
-                    req[field] = json.loads(req[field])
-                except json.JSONDecodeError:
-                    pass
+        for field in _LIST_REQUEST_BODY_FIELDS:
+            req[field] = None
 
     return JSONResponse(
         content={
