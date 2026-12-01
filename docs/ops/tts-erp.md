@@ -5,8 +5,13 @@
 | 位置 | 生产职责 |
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
-| HP desk（`schan@192.168.1.2`，SSH 别名 `hp-desk`） | 运行 PostgreSQL、MinIO、frpc 和 PostgreSQL 备份。生产机经 frp 的 `127.0.0.1:6009` 和 `127.0.0.1:6005` 访问存储；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
+| 云 PostgreSQL（`47.104.129.50:5432`，凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
+| HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
+
+> 2026-12-01 核实：生产 PostgreSQL 已迁移到云实例，HP desk 的 `postgres` 容器只剩
+> `tts_erp`(旧本地库,rev 0076)与 `tts_erp_test_template` 等测试库，不再承载生产数据。
+> 本文早期版本"HP desk 承载生产 PostgreSQL"的描述已过期。
 
 发布前请确认本机和 HP desk 的 SSH 配置里，别名 	ts-erp-prod 的 HostName 已指向当前生产 IP 85.189.59.112。
 
@@ -19,7 +24,18 @@ HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机
 
 ## 发布与回退
 
-生产发布、服务重启和迁移由人工执行。执行前核对目标主机、当前运行版本、数据库 schema
+**主路径是 GitHub Actions**(`.github/workflows/deploy.yml`,2026-12-01 起):
+
+- master 的 `ci` 工作流绿灯后 `deploy` 自动发布 API 与 Sync Worker(同一 SHA,串行),无审批门。
+- 发布脚本自带健康校验;任一失败时流水线自动把两个服务回滚到发布前记录的版本。
+- 手动发布或回滚:Actions 页面触发 `deploy` 工作流,填入目标 SHA(回滚填旧的已验证 SHA)
+  并选择范围(api / sync / both);也可以 re-run 历史成功的部署 run。部署历史见
+  GitHub Environment `production`。
+- 需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;
+  可选 vars:`PROD_HOST`。
+- **数据库迁移永远是人工操作**,不在任何流水线内;发布脚本检测到新 alembic 迁移只警告。
+
+人工应急路径(流水线不可用时)仍保留,执行前核对目标主机、当前运行版本、数据库 schema
 及依赖兼容性。API 和 Worker 使用独立发布目录及 systemd 单元，共用生产机的
 `/opt/tts-erp/.env` 和 Python 虚拟环境。
 
