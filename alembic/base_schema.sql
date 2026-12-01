@@ -8,22 +8,20 @@
 --         alembic upgrade head        # 应用本文件之后的增量迁移
 --         python -m tts_erp_v2.accounts.cli sync-permissions
 --
--- 来源:生产库 pg_dump --schema-only --no-owner --no-privileges --no-comments
+-- 来源:生产库 pg_dump --schema-only --no-owner --no-privileges(含 COMMENT ON)
 --       (PostgreSQL 18.6),已剔除 \restrict / \unrestrict(兼容旧版 psql)。
 -- 基线 alembic 版本:0085_device_devices_operator(见文件末尾 INSERT)
 -- 生成日期:2026-12-01
 --
--- 只含结构,不含任何业务数据与密钥。需要刷新基线时由运维重新生成:
---   pg_dump --schema-only --no-owner --no-privileges --no-comments \
---     -f alembic/base_schema.sql "$TTS_ERP_DB_URL_PLAIN"
---   并在文件末尾重写 alembic_version 的 INSERT 为当时生产 revision。
+-- 只含结构,不含任何业务数据与密钥。需要刷新基线时由运维重跑:
+--   bash scripts/envsetup/dump-base-schema.sh
 -- ============================================================================
 
 --
 -- PostgreSQL database dump
 --
 
-\restrict Nx0Hg9WtaCMFgFYKBGhRVTHeCJjre7eEJJYfC5KjFQJdUK5sm4nTn7WPVbDgqG7
+\restrict MJMYaogKnqBh6GS0eb0TLLOemU0VSGeRaXQh4HiVtNn4kPp0wcyI2uBoQ4LqAsF
 
 -- Dumped from database version 18.6 (Debian 18.6-1.pgdg13+2)
 -- Dumped by pg_dump version 18.6 (Debian 18.6-1.pgdg13+2)
@@ -160,6 +158,13 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public;
 
 
 --
+-- Name: EXTENSION pg_stat_statements; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION pg_stat_statements IS 'track planning and execution statistics of all SQL statements executed';
+
+
+--
 -- Name: fn_touch_intercept_configs_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -199,6 +204,13 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+
+--
+-- Name: FUNCTION fn_touch_updated_at(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.fn_touch_updated_at() IS 'BEFORE UPDATE trigger: 自动把 NEW.updated_at 设为 clock_timestamp()(真实当前时间,不是事务开始时间,所有 v2 表统一通过此函数维护最近一次修改时间,per ADR-0001)。';
 
 
 --
@@ -280,6 +292,76 @@ CREATE TABLE after_sales.case_lines (
 
 
 --
+-- Name: COLUMN case_lines.id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.id IS '主键。';
+
+
+--
+-- Name: COLUMN case_lines.case_id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.case_id IS '所属售后单;FK。';
+
+
+--
+-- Name: COLUMN case_lines.sales_order_line_id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.sales_order_line_id IS '关联原始订单行;FK。';
+
+
+--
+-- Name: COLUMN case_lines.external_case_line_id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.external_case_line_id IS '文本字段。';
+
+
+--
+-- Name: COLUMN case_lines.quantity; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.quantity IS '售后件数。';
+
+
+--
+-- Name: COLUMN case_lines.refund_amount; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.refund_amount IS '金额字段(numeric(20,4) 避免浮点,币种见 currency 列)。';
+
+
+--
+-- Name: COLUMN case_lines.currency; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.currency IS 'ISO 4217 货币代码(VND/USD/THB 等)。';
+
+
+--
+-- Name: COLUMN case_lines.should_replenish_stock; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.should_replenish_stock IS '布尔字段。';
+
+
+--
+-- Name: COLUMN case_lines.created_at; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.created_at IS '创建时间。';
+
+
+--
+-- Name: COLUMN case_lines.updated_at; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.case_lines.updated_at IS '最近修改。';
+
+
+--
 -- Name: case_lines_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
 --
 
@@ -314,6 +396,111 @@ CREATE TABLE after_sales.cases (
     currency text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN cases.id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.id IS '主键 bigint identity。';
+
+
+--
+-- Name: COLUMN cases.shop_pk; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.shop_pk IS '所属 TikTok shop;FK。';
+
+
+--
+-- Name: COLUMN cases.order_pk; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.order_pk IS '关联原始订单;FK(可空,可能售后单没关联订单)。';
+
+
+--
+-- Name: COLUMN cases.external_case_id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.external_case_id IS 'TikTok 售后单 ID;联合 channel_account_id 唯一。';
+
+
+--
+-- Name: COLUMN cases.case_type; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.case_type IS '售后类型:REFUND / RETURN / EXCHANGE / COMPLAINT。';
+
+
+--
+-- Name: COLUMN cases.status; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.status IS '状态:OPEN / PROCESSING / CLOSED_APPROVED / CLOSED_REJECTED / CANCELLED。';
+
+
+--
+-- Name: COLUMN cases.reason_code; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.reason_code IS '文本字段。';
+
+
+--
+-- Name: COLUMN cases.reason_text; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.reason_text IS '文本描述/详情字段(free-form,长文本)。';
+
+
+--
+-- Name: COLUMN cases.created_at_source; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.created_at_source IS '时间戳字段。';
+
+
+--
+-- Name: COLUMN cases.updated_at_source; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.updated_at_source IS '时间戳字段。';
+
+
+--
+-- Name: COLUMN cases.raw_record_id; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN cases.synced_at; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN cases.refund_amount; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.refund_amount IS '退款金额。';
+
+
+--
+-- Name: COLUMN cases.currency; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.currency IS '退款币种。';
+
+
+--
+-- Name: COLUMN cases.updated_at; Type: COMMENT; Schema: after_sales; Owner: -
+--
+
+COMMENT ON COLUMN after_sales.cases.updated_at IS '最近修改。';
 
 
 --
@@ -410,6 +597,83 @@ CREATE TABLE commerce.shops (
 
 
 --
+-- Name: COLUMN shops.id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.id IS '主键,系统内部 bigint identity。';
+
+
+--
+-- Name: COLUMN shops.platform; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.platform IS '渠道平台标识:''tiktok'' | ''miaoshou''(单表存所有平台,多未来)。';
+
+
+--
+-- Name: COLUMN shops.shop_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.shop_id IS 'TikTok shop_id(数字字符串)或 miaoshou licenseId;对外唯一。';
+
+
+--
+-- Name: COLUMN shops.account_name; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.account_name IS '店铺展示名(便于人工识别,不会用作程序逻辑)。';
+
+
+--
+-- Name: COLUMN shops.region; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.region IS '店铺地区代码:TikTok 是 ISO 国家码(VN/TH/PH 等),miaoshou 是空。';
+
+
+--
+-- Name: COLUMN shops.seller_type; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.seller_type IS 'TikTok 卖家类型:local / cross_border / mall / brand 等。';
+
+
+--
+-- Name: COLUMN shops.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.status IS '店铺授权/激活状态:active | suspended | closed;OAuth callback 时写入。';
+
+
+--
+-- Name: COLUMN shops.credential_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.credential_id IS '关联 integration.credentials;NULL 表示已解绑但历史订单保留。';
+
+
+--
+-- Name: COLUMN shops.source_updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.source_updated_at IS 'TikTok/miaoshou 上游 API 返回的最近一次店铺元信息更新时间。';
+
+
+--
+-- Name: COLUMN shops.synced_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.synced_at IS '本地 tts-erp 首次落地此账号记录的时间(INSERT 时赋值,不再变)。';
+
+
+--
+-- Name: COLUMN shops.updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shops.updated_at IS '此行最近一次修改时间(BEFORE UPDATE trigger 自动维护,per ADR-0001)。';
+
+
+--
 -- Name: channel_accounts_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 --
 
@@ -441,6 +705,90 @@ CREATE TABLE commerce.products_sku (
     synced_at timestamp with time zone DEFAULT now() CONSTRAINT channel_product_variants_synced_at_not_null NOT NULL,
     updated_at timestamp with time zone DEFAULT now() CONSTRAINT channel_product_variants_updated_at_not_null NOT NULL
 );
+
+
+--
+-- Name: COLUMN products_sku.id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.id IS '主键,系统 bigint identity。';
+
+
+--
+-- Name: COLUMN products_sku.spu_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.spu_pk IS '所属 SPU;FK 到 channel_products。';
+
+
+--
+-- Name: COLUMN products_sku.sku_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.sku_id IS 'TikTok SKU ID;联合 channel_product_id 唯一。';
+
+
+--
+-- Name: COLUMN products_sku.seller_sku; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.seller_sku IS '卖家自定义 SKU 编码(可空,平台可不填)。';
+
+
+--
+-- Name: COLUMN products_sku.variant_name; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.variant_name IS '变体名称(如 ''红色/M'');可空。';
+
+
+--
+-- Name: COLUMN products_sku.attributes; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.attributes IS '变体属性 JSON:颜色/尺码/材质等键值对;NULL 表示无属性。';
+
+
+--
+-- Name: COLUMN products_sku.image_url; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.image_url IS '变体图 URL;空字符串或 NULL 时回退到 SPU 主图。';
+
+
+--
+-- Name: COLUMN products_sku.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.status IS '变体上下架状态(同 SPU 状态)。';
+
+
+--
+-- Name: COLUMN products_sku.source_updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.source_updated_at IS 'TikTok 上游的 SKU 最近更新时间。';
+
+
+--
+-- Name: COLUMN products_sku.raw_record_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.raw_record_id IS '关联 raw_records,FK。';
+
+
+--
+-- Name: COLUMN products_sku.synced_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.synced_at IS '本地首次落地时间(INSERT 时赋值)。';
+
+
+--
+-- Name: COLUMN products_sku.updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_sku.updated_at IS '最近修改时间(trigger 自动维护)。';
 
 
 --
@@ -476,6 +824,90 @@ CREATE TABLE commerce.products_spu (
     updated_at timestamp with time zone DEFAULT now() CONSTRAINT channel_products_updated_at_not_null NOT NULL,
     mirror_object_key text
 );
+
+
+--
+-- Name: COLUMN products_spu.id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.id IS '系统内部 bigint identity;外部用 external_product_id。';
+
+
+--
+-- Name: COLUMN products_spu.shop_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.shop_pk IS '所属 TikTok shop;FK 到 channel_accounts。';
+
+
+--
+-- Name: COLUMN products_spu.spu_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.spu_id IS 'TikTok SPU ID(数字字符串),跟 channel_account_id 联合唯一。';
+
+
+--
+-- Name: COLUMN products_spu.title; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.title IS '商品标题(可能含 unicode / 多语言 / emoji;长度不限制)。';
+
+
+--
+-- Name: COLUMN products_spu.category_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.category_id IS 'TikTok 商品类目 ID(数字字符串);用于类目过滤 / 类目属性补全。';
+
+
+--
+-- Name: COLUMN products_spu.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.status IS '商品上下架状态:available / unavailable / draft / deleted;由 TikTok 决定。';
+
+
+--
+-- Name: COLUMN products_spu.main_image_url; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.main_image_url IS '商品主图 URL(TikTok CDN,带签名 token,会过期)。';
+
+
+--
+-- Name: COLUMN products_spu.source_created_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.source_created_at IS 'TikTok 上游的 SPU 创建时间(店铺侧首次上架时间)。';
+
+
+--
+-- Name: COLUMN products_spu.source_updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.source_updated_at IS 'TikTok 上游的 SPU 最近一次更新时间(标题/价格/状态变化等)。';
+
+
+--
+-- Name: COLUMN products_spu.raw_record_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.raw_record_id IS '关联 integration.raw_records(此行由哪条上游 API 响应解析得到);FK 关联。';
+
+
+--
+-- Name: COLUMN products_spu.synced_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.synced_at IS '本地 tts-erp 首次落地此 SPU 的时间(INSERT 时赋值)。';
+
+
+--
+-- Name: COLUMN products_spu.updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.products_spu.updated_at IS '此行最近一次修改时间(trigger 自动维护,per ADR-0001)。';
 
 
 --
@@ -568,6 +1000,125 @@ CREATE TABLE commerce.sales_order_lines (
 
 
 --
+-- Name: COLUMN sales_order_lines.id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.id IS '主键,系统 bigint identity。';
+
+
+--
+-- Name: COLUMN sales_order_lines.order_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.order_pk IS '所属订单头;FK 到 sales_orders。';
+
+
+--
+-- Name: COLUMN sales_order_lines.external_line_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.external_line_id IS 'TikTok 订单行 ID;联合 sales_order_id 唯一。';
+
+
+--
+-- Name: COLUMN sales_order_lines.spu_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.spu_pk IS '关联的 SPU;FK,**nullable** — 产品未同步时行先到,后补。';
+
+
+--
+-- Name: COLUMN sales_order_lines.sku_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.sku_pk IS '关联的 SKU;FK,可空(同上)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.external_product_id_snapshot; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.external_product_id_snapshot IS '下单时 TikTok SPU ID 的快照(产品被删除后仍可溯源)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.external_variant_id_snapshot; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.external_variant_id_snapshot IS '下单时 TikTok SKU ID 的快照。';
+
+
+--
+-- Name: COLUMN sales_order_lines.product_name_snapshot; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.product_name_snapshot IS '下单时商品名称快照(防止后改商品标题后历史失真)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.variant_name_snapshot; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.variant_name_snapshot IS '下单时变体名称快照。';
+
+
+--
+-- Name: COLUMN sales_order_lines.image_url_snapshot; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.image_url_snapshot IS '下单时商品图快照。';
+
+
+--
+-- Name: COLUMN sales_order_lines.quantity; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.quantity IS '购买件数,numeric(20,4) 兼容小数(如 0.5 公斤)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.unit_price; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.unit_price IS '下单单价(原始货币,未含优惠/税)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.currency; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.currency IS 'ISO 4217 货币代码(可能与订单头不同,如跨境多币种)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.line_status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.line_status IS '订单行状态:NORMAL / CANCELLED / RETURNED。';
+
+
+--
+-- Name: COLUMN sales_order_lines.raw_record_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.raw_record_id IS '关联 raw_records,FK。';
+
+
+--
+-- Name: COLUMN sales_order_lines.synced_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.synced_at IS '本地首次入库时间(INSERT 时赋值)。';
+
+
+--
+-- Name: COLUMN sales_order_lines.updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_order_lines.updated_at IS '最近一次修改时间(trigger 自动维护)。';
+
+
+--
 -- Name: sales_order_lines_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 --
 
@@ -607,6 +1158,125 @@ CREATE TABLE commerce.sales_orders (
 
 
 --
+-- Name: COLUMN sales_orders.id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.id IS '系统内部主键 bigint identity。';
+
+
+--
+-- Name: COLUMN sales_orders.shop_pk; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.shop_pk IS '所属 TikTok shop;FK。';
+
+
+--
+-- Name: COLUMN sales_orders.order_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.order_id IS 'TikTok 订单 ID;联合 channel_account_id 唯一。';
+
+
+--
+-- Name: COLUMN sales_orders.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.status IS '订单状态(枚举):AWAITING_SHIPMENT / AWAITING_COLLECTION / IN_TRANSIT / DELIVERED / COMPLETED / CANCELLED。';
+
+
+--
+-- Name: COLUMN sales_orders.currency; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.currency IS 'ISO 4217 货币代码:VND / THB / PHP / USD 等。';
+
+
+--
+-- Name: COLUMN sales_orders.payment_amount; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.payment_amount IS '买家实付金额(含运费,不含优惠);numeric(20,4) 避免浮点。';
+
+
+--
+-- Name: COLUMN sales_orders.total_amount; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.total_amount IS '订单总金额(payment + 平台优惠 + 折扣);通常 = payment_amount 但可能有差异。';
+
+
+--
+-- Name: COLUMN sales_orders.fulfillment_type; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.fulfillment_type IS '履约方式:TikTok shipping / seller shipping / cross_border。';
+
+
+--
+-- Name: COLUMN sales_orders.order_time; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.order_time IS 'TikTok 上游订单创建时间(买家下单时刻)。';
+
+
+--
+-- Name: COLUMN sales_orders.order_modify_time; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.order_modify_time IS 'TikTok 上游订单最近一次状态/字段变化时间。';
+
+
+--
+-- Name: COLUMN sales_orders.paid_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.paid_at IS '买家付款完成时间(关键 SLA 指标)。';
+
+
+--
+-- Name: COLUMN sales_orders.shipped_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.shipped_at IS '包裹出库时间(用于计算物流时效)。';
+
+
+--
+-- Name: COLUMN sales_orders.delivered_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.delivered_at IS '签收完成时间。';
+
+
+--
+-- Name: COLUMN sales_orders.cancelled_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.cancelled_at IS '取消时间(可与 status=CANCELLED 一起用作 SLA 分析)。';
+
+
+--
+-- Name: COLUMN sales_orders.raw_record_id; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.raw_record_id IS '关联 raw_records,FK。';
+
+
+--
+-- Name: COLUMN sales_orders.synced_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.synced_at IS '本地首次入库时间(INSERT 时赋值,UPDATE 不再变 — per ADR-0001 §2.1)。';
+
+
+--
+-- Name: COLUMN sales_orders.updated_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.sales_orders.updated_at IS '此订单最近一次修改时间(trigger 自动维护,反映 sync 实际活跃度)。';
+
+
+--
 -- Name: sales_orders_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 --
 
@@ -633,6 +1303,34 @@ CREATE TABLE config.enum_map (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: TABLE enum_map; Type: COMMENT; Schema: config; Owner: -
+--
+
+COMMENT ON TABLE config.enum_map IS 'SPU ROI 钻取面板枚举值中文化映射表';
+
+
+--
+-- Name: COLUMN enum_map.enum_type; Type: COMMENT; Schema: config; Owner: -
+--
+
+COMMENT ON COLUMN config.enum_map.enum_type IS '枚举分类：order_status/case_type/case_status/settle_component/cost_source/shipment_status/column_header';
+
+
+--
+-- Name: COLUMN enum_map.enum_value; Type: COMMENT; Schema: config; Owner: -
+--
+
+COMMENT ON COLUMN config.enum_map.enum_value IS '原始英文枚举值';
+
+
+--
+-- Name: COLUMN enum_map.label_zh; Type: COMMENT; Schema: config; Owner: -
+--
+
+COMMENT ON COLUMN config.enum_map.label_zh IS '中文显示标签';
 
 
 --
@@ -747,6 +1445,83 @@ CREATE TABLE finance.payouts (
 
 
 --
+-- Name: COLUMN payouts.id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.id IS '主键。';
+
+
+--
+-- Name: COLUMN payouts.shop_pk; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.shop_pk IS '所属 TikTok shop;FK。';
+
+
+--
+-- Name: COLUMN payouts.external_payout_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.external_payout_id IS 'TikTok 打款单号;联合 channel_account_id 唯一。';
+
+
+--
+-- Name: COLUMN payouts.status; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.status IS '状态:PENDING / PAID / FAILED。';
+
+
+--
+-- Name: COLUMN payouts.currency; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.currency IS '币种。';
+
+
+--
+-- Name: COLUMN payouts.amount; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.amount IS '打款总金额。';
+
+
+--
+-- Name: COLUMN payouts.source_created_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.source_created_at IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN payouts.source_updated_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.source_updated_at IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN payouts.raw_record_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN payouts.synced_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN payouts.updated_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.payouts.updated_at IS '最近修改。';
+
+
+--
 -- Name: payouts_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 --
 
@@ -774,6 +1549,62 @@ CREATE TABLE finance.settlement_components (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN settlement_components.id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.id IS '主键。';
+
+
+--
+-- Name: COLUMN settlement_components.transaction_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.transaction_id IS '外键,引用 transaction.id(级联策略见 ALTER TABLE) NOT NULL。';
+
+
+--
+-- Name: COLUMN settlement_components.component_code; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.component_code IS '文本字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN settlement_components.amount; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.amount IS '金额(可正可负)。';
+
+
+--
+-- Name: COLUMN settlement_components.currency; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.currency IS '币种。';
+
+
+--
+-- Name: COLUMN settlement_components.source_order; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.source_order IS '整数字段。';
+
+
+--
+-- Name: COLUMN settlement_components.created_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.created_at IS '创建时间。';
+
+
+--
+-- Name: COLUMN settlement_components.updated_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_components.updated_at IS '最近修改。';
 
 
 --
@@ -809,6 +1640,76 @@ CREATE TABLE finance.settlement_statements (
 
 
 --
+-- Name: COLUMN settlement_statements.id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.id IS '主键。';
+
+
+--
+-- Name: COLUMN settlement_statements.payout_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.payout_id IS '外键,引用 payout.id(级联策略见 ALTER TABLE) NOT NULL。';
+
+
+--
+-- Name: COLUMN settlement_statements.external_statement_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.external_statement_id IS 'TikTok 结算单号。';
+
+
+--
+-- Name: COLUMN settlement_statements.statement_time; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.statement_time IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN settlement_statements.period_start; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.period_start IS '结算周期开始(包含)。';
+
+
+--
+-- Name: COLUMN settlement_statements.period_end; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.period_end IS '结算周期结束(包含)。';
+
+
+--
+-- Name: COLUMN settlement_statements.currency; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.currency IS '币种。';
+
+
+--
+-- Name: COLUMN settlement_statements.raw_record_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN settlement_statements.synced_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN settlement_statements.updated_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_statements.updated_at IS '最近修改。';
+
+
+--
 -- Name: settlement_statements_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 --
 
@@ -838,6 +1739,76 @@ CREATE TABLE finance.settlement_transactions (
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN settlement_transactions.id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.id IS '主键。';
+
+
+--
+-- Name: COLUMN settlement_transactions.settlement_statement_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.settlement_statement_id IS '所属结算单;FK。';
+
+
+--
+-- Name: COLUMN settlement_transactions.external_transaction_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.external_transaction_id IS 'TikTok 结算明细号。';
+
+
+--
+-- Name: COLUMN settlement_transactions.order_pk; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.order_pk IS '关联订单;FK,SET NULL(订单删除保留结算)。';
+
+
+--
+-- Name: COLUMN settlement_transactions.sales_order_line_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.sales_order_line_id IS '外键,引用 sales_order_line.id(级联策略见 ALTER TABLE)。';
+
+
+--
+-- Name: COLUMN settlement_transactions.after_sales_case_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.after_sales_case_id IS '外键,引用 after_sales_case.id(级联策略见 ALTER TABLE)。';
+
+
+--
+-- Name: COLUMN settlement_transactions.transaction_time; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.transaction_time IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN settlement_transactions.raw_record_id; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN settlement_transactions.synced_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN settlement_transactions.updated_at; Type: COMMENT; Schema: finance; Owner: -
+--
+
+COMMENT ON COLUMN finance.settlement_transactions.updated_at IS '最近修改。';
 
 
 --
@@ -875,6 +1846,90 @@ CREATE TABLE fulfillment.shipments (
 
 
 --
+-- Name: COLUMN shipments.id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.id IS '主键。';
+
+
+--
+-- Name: COLUMN shipments.order_pk; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.order_pk IS '关联订单;FK。';
+
+
+--
+-- Name: COLUMN shipments.external_package_id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.external_package_id IS '文本字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN shipments.tracking_number; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.tracking_number IS '物流单号(由 carrier 分配,可能 NULL = 还没发货)。';
+
+
+--
+-- Name: COLUMN shipments.provider_id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.provider_id IS '外键,引用 provider.id(级联策略见 ALTER TABLE)。';
+
+
+--
+-- Name: COLUMN shipments.provider_name; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.provider_name IS '文本字段。';
+
+
+--
+-- Name: COLUMN shipments.status; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.status IS '运单状态:CREATED / PICKED_UP / IN_TRANSIT / DELIVERED / EXCEPTION / RETURNED。';
+
+
+--
+-- Name: COLUMN shipments.shipped_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.shipped_at IS '出库时间。';
+
+
+--
+-- Name: COLUMN shipments.delivered_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.delivered_at IS '签收时间(可能 NULL)。';
+
+
+--
+-- Name: COLUMN shipments.raw_record_id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN shipments.synced_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN shipments.updated_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.shipments.updated_at IS '最近修改。';
+
+
+--
 -- Name: shipments_id_seq; Type: SEQUENCE; Schema: fulfillment; Owner: -
 --
 
@@ -903,6 +1958,69 @@ CREATE TABLE fulfillment.tracking_events (
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN tracking_events.id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.id IS '主键。';
+
+
+--
+-- Name: COLUMN tracking_events.shipment_id; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.shipment_id IS '所属运单;FK。';
+
+
+--
+-- Name: COLUMN tracking_events.external_event_key; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.external_event_key IS '文本字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN tracking_events.action_code; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.action_code IS '整数字段。';
+
+
+--
+-- Name: COLUMN tracking_events.event_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.event_at IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN tracking_events.description; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.description IS '事件描述(自由文本)。';
+
+
+--
+-- Name: COLUMN tracking_events.location; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.location IS '事件发生地点(自由文本,如 ''深圳宝安转运中心'')。';
+
+
+--
+-- Name: COLUMN tracking_events.synced_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN tracking_events.updated_at; Type: COMMENT; Schema: fulfillment; Owner: -
+--
+
+COMMENT ON COLUMN fulfillment.tracking_events.updated_at IS '最近修改。';
 
 
 --
@@ -999,6 +2117,83 @@ CREATE TABLE integration.credentials (
 
 
 --
+-- Name: COLUMN credentials.id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.id IS '主键 bigint identity。';
+
+
+--
+-- Name: COLUMN credentials.provider; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.provider IS 'OAuth 提供方:''tiktok'' | ''miaoshou''。';
+
+
+--
+-- Name: COLUMN credentials.external_account_id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.external_account_id IS 'TikTok shop_id 或 miaoshou licenseId;联合 provider 唯一。';
+
+
+--
+-- Name: COLUMN credentials.account_label; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.account_label IS '人工可读标签(如 ''VN 旗舰店'');仅展示用,不影响逻辑。';
+
+
+--
+-- Name: COLUMN credentials.ciphertext; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.ciphertext IS 'Fernet 加密的 access_token;密文,plaintext 只在 process memory(per AGENTS.md §4.1)。';
+
+
+--
+-- Name: COLUMN credentials.expires_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.expires_at IS 'access_token 过期时间(ISO 8601);null 表示永不过期或未指定。';
+
+
+--
+-- Name: COLUMN credentials.granted_scopes; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.granted_scopes IS '授权 scope 列表(仅 TikTok):[''product.write'' 等]。';
+
+
+--
+-- Name: COLUMN credentials.company_secret_ciphertext; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.company_secret_ciphertext IS 'Miaoshou companySecret 的 Fernet 密文(仅 miaoshou 用)。';
+
+
+--
+-- Name: COLUMN credentials.extra; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.extra IS '平台特定扩展字段(Miaoshou license meta、TikTok 店铺元信息等),JSON 灵活存。';
+
+
+--
+-- Name: COLUMN credentials.created_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.created_at IS '凭证首次入库时间(insert 时赋值,等同首次 OAuth callback 成功时间)。';
+
+
+--
+-- Name: COLUMN credentials.updated_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.credentials.updated_at IS '凭证最近一次更新(token 刷新 / scope 重授权);trigger 自动维护。';
+
+
+--
 -- Name: credentials_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 --
 
@@ -1060,6 +2255,69 @@ CREATE TABLE integration.raw_records (
 
 
 --
+-- Name: COLUMN raw_records.id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.id IS '主键 bigint identity,所有规范化表的外键指向此 id。';
+
+
+--
+-- Name: COLUMN raw_records.credential_id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.credential_id IS '关联 credentials.id;FK;**use_alter=True** 因为凭证可能延迟插入。';
+
+
+--
+-- Name: COLUMN raw_records.endpoint; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.endpoint IS '上游 API 端点路径(如 ''tiktok.order.search'');用于查询和路由。';
+
+
+--
+-- Name: COLUMN raw_records.external_id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.external_id IS '上游资源 ID(订单 ID / 商品 ID);用 payload_hash 兜底(上游可能不返回 ID)。';
+
+
+--
+-- Name: COLUMN raw_records.captured_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.captured_at IS 'Chrome 扩展 / sync worker 抓取上游 response 的时刻(应用本地时钟)。';
+
+
+--
+-- Name: COLUMN raw_records.payload; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.payload IS '上游 API 完整 JSON 响应(jsonb 原样存,server 不做字段过滤 — per dump-architecture)。';
+
+
+--
+-- Name: COLUMN raw_records.payload_hash; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.payload_hash IS 'payload 的 sha256 哈希(64 字符 hex),用于幂等去重。';
+
+
+--
+-- Name: COLUMN raw_records.synced_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.synced_at IS '本地入库时刻(由 trigger/maintain 维护,主要供 ORM 使用)。';
+
+
+--
+-- Name: COLUMN raw_records.updated_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.raw_records.updated_at IS '最近一次访问/重写时间(trigger 自动维护)。';
+
+
+--
 -- Name: raw_records_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 --
 
@@ -1086,6 +2344,55 @@ CREATE TABLE integration.sync_cursors (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN sync_cursors.id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.id IS '主键 bigint identity。';
+
+
+--
+-- Name: COLUMN sync_cursors.job_name; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.job_name IS '作业名(同 sync_jobs.job_name 命名)。';
+
+
+--
+-- Name: COLUMN sync_cursors.scope; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.scope IS '游标作用域:通常是 shop_id,某些作业用 ''all'' / ''daily'' 等聚合 key。';
+
+
+--
+-- Name: COLUMN sync_cursors.cursor_value; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.cursor_value IS '字符串类型游标(API 文档指明的 opaque token / next_page_url);空表示首次。';
+
+
+--
+-- Name: COLUMN sync_cursors.cursor_epoch_ms; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.cursor_epoch_ms IS '数值类型游标(通常 = 上次 max(source_updated_at) epoch ms);用于增量同步。';
+
+
+--
+-- Name: COLUMN sync_cursors.updated_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.updated_at IS '游标最近一次推进时间(注意:per ADR-0001 §3.2 现状,旧 schema 此字段只在 INSERT 写;本次加 trigger 后会变正确)。';
+
+
+--
+-- Name: COLUMN sync_cursors.created_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_cursors.created_at IS '游标行创建时间(通常是该 (job, scope) 首次 sync 的时刻)。';
 
 
 --
@@ -1117,6 +2424,69 @@ CREATE TABLE integration.sync_issues (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN sync_issues.id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.id IS '主键 bigint identity。';
+
+
+--
+-- Name: COLUMN sync_issues.job_name; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.job_name IS '出 issue 的作业名(同 sync_jobs.job_name)。';
+
+
+--
+-- Name: COLUMN sync_issues.issue_type; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.issue_type IS 'issue 类型枚举:TOKEN_REFRESH_FAILED / STATEMENT_PAYMENT_ID_MISSING / UNKNOWN_ORDER / SCHEMA_INVALID 等。';
+
+
+--
+-- Name: COLUMN sync_issues.external_id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.external_id IS '上游资源 ID(如缺失 payment_id 的 statement_id);null 表示作业级 issue。';
+
+
+--
+-- Name: COLUMN sync_issues.details; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.details IS 'issue 详情 JSON(payload 截断、错误码、上游响应等,便于排障)。';
+
+
+--
+-- Name: COLUMN sync_issues.detected_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.detected_at IS '检测到 issue 的时间(第一次出现时刻)。';
+
+
+--
+-- Name: COLUMN sync_issues.resolved_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.resolved_at IS '解决时间(同 issue_type 重新跑且不再出现的时刻);null = 未解决。';
+
+
+--
+-- Name: COLUMN sync_issues.created_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.created_at IS '行创建时间(通常 = detected_at 第一次)。';
+
+
+--
+-- Name: COLUMN sync_issues.updated_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_issues.updated_at IS '最近一次状态变化时间(新建或解决时刷新,trigger 自动维护)。';
 
 
 --
@@ -1153,6 +2523,104 @@ CREATE TABLE integration.sync_jobs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN sync_jobs.id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.id IS '主键 bigint identity。';
+
+
+--
+-- Name: COLUMN sync_jobs.job_name; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.job_name IS '作业名:''tiktok.orders'' / ''tiktok.finance.statements'' / ''miaoshou.collect_box'' 等(per sync_worker/scheduler.py)。';
+
+
+--
+-- Name: COLUMN sync_jobs.credential_id; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.credential_id IS '本次作业用的凭证;FK,SET NULL(凭证解绑不丢历史)。';
+
+
+--
+-- Name: COLUMN sync_jobs.started_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.started_at IS '作业开始执行时间(本地时钟)。';
+
+
+--
+-- Name: COLUMN sync_jobs.finished_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.finished_at IS '作业结束时间(succeeded/failed 时由代码显式写,无默认值 — per ADR-0001 §2.1)。';
+
+
+--
+-- Name: COLUMN sync_jobs.status; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.status IS '作业状态:''running'' | ''succeeded'' | ''failed'';运行时 → 终态。';
+
+
+--
+-- Name: COLUMN sync_jobs.rows_total; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.rows_total IS '本次作业扫描到的上游记录总数(含已存在的,新+旧+失败)。';
+
+
+--
+-- Name: COLUMN sync_jobs.rows_inserted; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.rows_inserted IS '本次新插入到目标表(sales_orders 等)的行数。';
+
+
+--
+-- Name: COLUMN sync_jobs.rows_updated; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.rows_updated IS '本次 UPDATE 已存在行的次数(ON CONFLICT DO UPDATE 触发)。';
+
+
+--
+-- Name: COLUMN sync_jobs.rows_failed; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.rows_failed IS '本次失败的行数(写入 sync_issues 但不阻断作业)。';
+
+
+--
+-- Name: COLUMN sync_jobs.error_message; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.error_message IS '失败时作业级错误(不是行级,行级错在 sync_issues);前 1024 字符。';
+
+
+--
+-- Name: COLUMN sync_jobs.extra; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.extra IS '作业特定扩展(API 配额、限流重试次数、店铺 ID 列表等)JSON 存。';
+
+
+--
+-- Name: COLUMN sync_jobs.created_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.created_at IS '行创建时间(通常 = started_at)。';
+
+
+--
+-- Name: COLUMN sync_jobs.updated_at; Type: COMMENT; Schema: integration; Owner: -
+--
+
+COMMENT ON COLUMN integration.sync_jobs.updated_at IS '最近一次状态变化时间(由 trigger 自动维护 — 反映作业真正结束时刻)。';
 
 
 --
@@ -1698,6 +3166,13 @@ CREATE TABLE plugin.ad_coverage_daily (
 
 
 --
+-- Name: TABLE ad_coverage_daily; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.ad_coverage_daily IS '广告覆盖查询瘦表：入库时固化 response_body 中的 logs/table/log id，读覆盖不再解析 ad_raw_log JSON。campaign_id 空值存空字符串。';
+
+
+--
 -- Name: ad_coverage_daily_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -1917,6 +3392,13 @@ CREATE TABLE plugin.alibaba_order_details (
 
 
 --
+-- Name: TABLE alibaba_order_details; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.alibaba_order_details IS 'alibaba-collector 插件采集的 1688 买家订单详情（queryorder 响应）';
+
+
+--
 -- Name: alibaba_order_details_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -1957,6 +3439,13 @@ CREATE TABLE plugin.alibaba_orders (
 
 
 --
+-- Name: TABLE alibaba_orders; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.alibaba_orders IS 'alibaba-collector 插件采集的 1688 买家订单头（金额单位为分）';
+
+
+--
 -- Name: alibaba_orders_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -1990,6 +3479,13 @@ CREATE TABLE plugin.alibaba_refunds (
 
 
 --
+-- Name: TABLE alibaba_refunds; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.alibaba_refunds IS 'alibaba-collector 插件采集的 1688 退款单（refundList cardBlocks）';
+
+
+--
 -- Name: alibaba_refunds_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -2018,6 +3514,13 @@ CREATE TABLE plugin.buy_assistant_refunds (
     CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK (((length(order_no) >= 1) AND (length(order_no) <= 64))),
     CONSTRAINT ck_buy_assistant_refunds_source CHECK ((source = ANY (ARRAY['hook'::text, 'manual'::text])))
 );
+
+
+--
+-- Name: TABLE buy_assistant_refunds; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.buy_assistant_refunds IS 'buy-assistant 插件退款管理台账（运营手工维护，全站共享一份列表）';
 
 
 --
@@ -2086,6 +3589,13 @@ CREATE TABLE plugin.intercept_configs (
     mode text DEFAULT 'whitelist'::text NOT NULL,
     CONSTRAINT intercept_configs_mode_check CHECK ((mode = ANY (ARRAY['whitelist'::text, 'blacklist'::text])))
 );
+
+
+--
+-- Name: COLUMN intercept_configs.mode; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.intercept_configs.mode IS 'whitelist = 仅记录匹配请求; blacklist = 完全跳过不上传';
 
 
 --
@@ -2322,6 +3832,104 @@ CREATE TABLE plugin.order_lines (
 
 
 --
+-- Name: TABLE order_lines; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.order_lines IS 'Chrome 扩展同步的 TikTok 订单行（SKU 级），来自 order/list 的 sku_module/fulfill_line_module';
+
+
+--
+-- Name: COLUMN order_lines.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.id IS '自增主键';
+
+
+--
+-- Name: COLUMN order_lines.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN order_lines.order_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.order_id IS '关联 chrome_sync.orders.order_id';
+
+
+--
+-- Name: COLUMN order_lines.sku_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.sku_id IS 'TikTok sku_id，同订单内唯一';
+
+
+--
+-- Name: COLUMN order_lines.product_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.product_id IS 'TikTok product_id';
+
+
+--
+-- Name: COLUMN order_lines.product_name; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.product_name IS '商品名称快照';
+
+
+--
+-- Name: COLUMN order_lines.variant_name; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.variant_name IS 'SKU 名称快照';
+
+
+--
+-- Name: COLUMN order_lines.image_url; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.image_url IS 'SKU 图片 URL 快照';
+
+
+--
+-- Name: COLUMN order_lines.quantity; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.quantity IS '购买数量';
+
+
+--
+-- Name: COLUMN order_lines.unit_price; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.unit_price IS 'SKU 单价（sale_price.amount）';
+
+
+--
+-- Name: COLUMN order_lines.currency; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.currency IS 'SKU 币种，ISO 4217';
+
+
+--
+-- Name: COLUMN order_lines.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN order_lines.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.order_lines.updated_at IS '最后更新时间';
+
+
+--
 -- Name: order_lines_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -2391,6 +3999,76 @@ CREATE TABLE plugin.orders (
     latest_tts_time timestamp with time zone,
     buyer_nickname text
 );
+
+
+--
+-- Name: TABLE orders; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.orders IS 'Chrome 扩展同步的 TikTok 订单头，来自 order/list 响应';
+
+
+--
+-- Name: COLUMN orders.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.id IS '自增主键';
+
+
+--
+-- Name: COLUMN orders.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN orders.order_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.order_id IS 'TikTok main_order_id';
+
+
+--
+-- Name: COLUMN orders.currency; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.currency IS '订单币种，ISO 4217（待实测确认字段路径）';
+
+
+--
+-- Name: COLUMN orders.payment_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.payment_amount IS '买家实付金额（待实测确认字段路径）';
+
+
+--
+-- Name: COLUMN orders.total_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.total_amount IS '订单总金额（待实测确认字段路径）';
+
+
+--
+-- Name: COLUMN orders.order_time; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.order_time IS '下单时间（待实测确认字段路径）';
+
+
+--
+-- Name: COLUMN orders.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN orders.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.orders.updated_at IS '最后更新时间';
 
 
 --
@@ -2471,6 +4149,160 @@ CREATE TABLE plugin.settlement_details (
 
 
 --
+-- Name: TABLE settlement_details; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.settlement_details IS 'Chrome 扩展同步的 SKU 级结算明细 + 费用拆分，来自 statement/transaction/detail';
+
+
+--
+-- Name: COLUMN settlement_details.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.id IS '自增主键';
+
+
+--
+-- Name: COLUMN settlement_details.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN settlement_details.statement_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.statement_id IS '关联 chrome_sync.settlements.statement_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.statement_version; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.statement_version IS '关联 chrome_sync.settlements.statement_version（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.sku_detail_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.sku_detail_id IS 'TikTok statement_sku_detail_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.trade_order_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.trade_order_id IS 'TikTok trade_order_id（✅ 实测确认，与 main_order_id 映射关系待验证）';
+
+
+--
+-- Name: COLUMN settlement_details.sku_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.sku_id IS 'TikTok sku_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.product_name; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.product_name IS '商品名称（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.sku_name; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.sku_name IS 'SKU 名称（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.quantity; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.quantity IS '购买数量（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.settlement_status; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.settlement_status IS '结算状态（✅ 实测确认，int → TEXT）';
+
+
+--
+-- Name: COLUMN settlement_details.placed_time; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.placed_time IS '下单时间（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.settlement_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.settlement_amount IS '结算金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.earning_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.earning_amount IS '收入金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.fees_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.fees_amount IS '费用总金额（✅ 实测确认: fees.amount）';
+
+
+--
+-- Name: COLUMN settlement_details.currency; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.currency IS '币种，ISO 4217（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlement_details.fee_components; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.fee_components IS '递归展开后的扁平费用列表 [{code, amount, currency}]（✅ 实测确认: in_come.fee_list + out_come.fee_list）';
+
+
+--
+-- Name: COLUMN settlement_details.seller_web_cut_flow; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.seller_web_cut_flow IS '卖家网页端扣款流程标记（✅ 实测确认，顶层字段）';
+
+
+--
+-- Name: COLUMN settlement_details.seller_app_cut_flow; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.seller_app_cut_flow IS '卖家 APP 端扣款流程标记（✅ 实测确认，顶层字段）';
+
+
+--
+-- Name: COLUMN settlement_details.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN settlement_details.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlement_details.updated_at IS '最后更新时间';
+
+
+--
 -- Name: settlement_details_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -2516,6 +4348,174 @@ CREATE TABLE plugin.settlements (
 
 
 --
+-- Name: TABLE settlements; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.settlements IS 'Chrome 扩展同步的 TikTok 结算单头，来自 statement/list/detail';
+
+
+--
+-- Name: COLUMN settlements.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.id IS '自增主键';
+
+
+--
+-- Name: COLUMN settlements.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN settlements.statement_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.statement_id IS 'TikTok statement_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.statement_version; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.statement_version IS '结算版本号（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.bill_period; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.bill_period IS '账期原始文本（✅ 实测确认），如 2026-09-01~2026-09-07';
+
+
+--
+-- Name: COLUMN settlements.period_start; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.period_start IS '账期起始日（从 bill_period 解析派生）';
+
+
+--
+-- Name: COLUMN settlements.period_end; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.period_end IS '账期结束日（从 bill_period 解析派生）';
+
+
+--
+-- Name: COLUMN settlements.settlement_time; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.settlement_time IS '结算时间（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.settlement_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.settlement_id IS 'TikTok settlement_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.payment_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.payment_id IS 'TikTok payment_id（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.payment_status; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.payment_status IS '打款状态（✅ 实测确认，int → TEXT）：PENDING / PAID / FAILED';
+
+
+--
+-- Name: COLUMN settlements.statement_type; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.statement_type IS '结算单类型（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.payment_pending_reason; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.payment_pending_reason IS '打款待处理原因（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.settle_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.settle_amount IS '结算金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.earning_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.earning_amount IS '收入金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.fee_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.fee_amount IS '费用金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.adjust_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.adjust_amount IS '调整金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.payable_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.payable_amount IS '应付金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.shipping_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.shipping_amount IS '运费金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.total_reserve_amount; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.total_reserve_amount IS '预留金额（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.currency; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.currency IS '币种，ISO 4217（✅ 实测确认）';
+
+
+--
+-- Name: COLUMN settlements.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN settlements.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.settlements.updated_at IS '最后更新时间';
+
+
+--
 -- Name: settlements_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -2546,6 +4546,90 @@ CREATE TABLE plugin.shipments (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: TABLE shipments; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.shipments IS 'Chrome 扩展同步的 TikTok 物流包裹，来自 logistic_detail/list 的 package_list[]';
+
+
+--
+-- Name: COLUMN shipments.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.id IS '自增主键';
+
+
+--
+-- Name: COLUMN shipments.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN shipments.order_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.order_id IS '关联 chrome_sync.orders.order_id';
+
+
+--
+-- Name: COLUMN shipments.package_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.package_id IS 'TikTok package_id';
+
+
+--
+-- Name: COLUMN shipments.tracking_number; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.tracking_number IS '运单号（tracking_no）';
+
+
+--
+-- Name: COLUMN shipments.carrier_name; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.carrier_name IS '物流服务商（logistic_supplier）';
+
+
+--
+-- Name: COLUMN shipments.status; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.status IS '最新轨迹状态（track_list 最后一条）';
+
+
+--
+-- Name: COLUMN shipments.shipped_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.shipped_at IS '发货时间（首条轨迹时间）';
+
+
+--
+-- Name: COLUMN shipments.delivered_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.delivered_at IS '签收时间（仅 status 含 delivered 时填入）';
+
+
+--
+-- Name: COLUMN shipments.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN shipments.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.shipments.updated_at IS '最后更新时间';
 
 
 --
@@ -2581,6 +4665,76 @@ CREATE TABLE plugin.tracking_events (
 
 
 --
+-- Name: TABLE tracking_events; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON TABLE plugin.tracking_events IS 'Chrome 扩展同步的物流轨迹事件，来自 logistic_detail/list 的 track_list[]';
+
+
+--
+-- Name: COLUMN tracking_events.id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.id IS '自增主键';
+
+
+--
+-- Name: COLUMN tracking_events.shop_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.shop_id IS 'TikTok 外部店铺 ID';
+
+
+--
+-- Name: COLUMN tracking_events.package_id; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.package_id IS '关联 chrome_sync.shipments.package_id';
+
+
+--
+-- Name: COLUMN tracking_events.event_key; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.event_key IS '合成唯一键，如 {package_id}_{index}';
+
+
+--
+-- Name: COLUMN tracking_events.event_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.event_at IS '轨迹发生时间';
+
+
+--
+-- Name: COLUMN tracking_events.description; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.description IS '轨迹描述原文（track_status）';
+
+
+--
+-- Name: COLUMN tracking_events.location; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.location IS '轨迹地点';
+
+
+--
+-- Name: COLUMN tracking_events.created_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.created_at IS '数据入库时间';
+
+
+--
+-- Name: COLUMN tracking_events.updated_at; Type: COMMENT; Schema: plugin; Owner: -
+--
+
+COMMENT ON COLUMN plugin.tracking_events.updated_at IS '最后更新时间';
+
+
+--
 -- Name: tracking_events_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 --
 
@@ -2613,6 +4767,76 @@ CREATE TABLE procurement.manual_product_costs (
 
 
 --
+-- Name: COLUMN manual_product_costs.id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.id IS '主键。';
+
+
+--
+-- Name: COLUMN manual_product_costs.spu_pk; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.spu_pk IS '外键,引用 channel_product.id(级联策略见 ALTER TABLE) NOT NULL。';
+
+
+--
+-- Name: COLUMN manual_product_costs.unit_cost; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.unit_cost IS '手工覆盖的进货单价(优先级高于妙手拉取的实时值)。';
+
+
+--
+-- Name: COLUMN manual_product_costs.currency; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.currency IS '币种。';
+
+
+--
+-- Name: COLUMN manual_product_costs.valid_from; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.valid_from IS '时间戳字段 NOT NULL(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN manual_product_costs.valid_to; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.valid_to IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN manual_product_costs.note; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.note IS '文本描述/详情字段(free-form,长文本)。';
+
+
+--
+-- Name: COLUMN manual_product_costs.created_by; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.created_by IS '创建人 username。';
+
+
+--
+-- Name: COLUMN manual_product_costs.created_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.created_at IS '创建时间。';
+
+
+--
+-- Name: COLUMN manual_product_costs.updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.manual_product_costs.updated_at IS '最近修改。';
+
+
+--
 -- Name: manual_product_costs_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 --
 
@@ -2641,6 +4865,69 @@ CREATE TABLE procurement.procurement_accounts (
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN procurement_accounts.id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.id IS '主键。';
+
+
+--
+-- Name: COLUMN procurement_accounts.provider; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.provider IS '数据来源标识(自由文本,用于追溯 NOT NULL)。';
+
+
+--
+-- Name: COLUMN procurement_accounts.external_account_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.external_account_id IS '内部采购账号 ID;unique(用于登录/鉴权)。';
+
+
+--
+-- Name: COLUMN procurement_accounts.account_name; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.account_name IS '账号展示名。';
+
+
+--
+-- Name: COLUMN procurement_accounts.status; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.status IS '账号状态:active / suspended / closed。';
+
+
+--
+-- Name: COLUMN procurement_accounts.credential_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.credential_id IS '关联 integration.credentials。';
+
+
+--
+-- Name: COLUMN procurement_accounts.source_updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.source_updated_at IS '上游(妙手等)账号信息最近更新时间。';
+
+
+--
+-- Name: COLUMN procurement_accounts.synced_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN procurement_accounts.updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_accounts.updated_at IS '最近修改。';
 
 
 --
@@ -2682,6 +4969,97 @@ CREATE TABLE procurement.procurement_products (
 
 
 --
+-- Name: COLUMN procurement_products.id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.id IS '主键。';
+
+
+--
+-- Name: COLUMN procurement_products.procurement_account_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.procurement_account_id IS '所属采购账号;FK。';
+
+
+--
+-- Name: COLUMN procurement_products.external_product_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.external_product_id IS '妙手/平台商品 ID;联合 procurement_account_id 唯一。';
+
+
+--
+-- Name: COLUMN procurement_products.product_type; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.product_type IS '文本字段。';
+
+
+--
+-- Name: COLUMN procurement_products.title; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.title IS '商品名(中文为主,可能含 emoji)。';
+
+
+--
+-- Name: COLUMN procurement_products.source_platform; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.source_platform IS '文本字段。';
+
+
+--
+-- Name: COLUMN procurement_products.source_item_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.source_item_id IS '外键,引用 source_item.id(级联策略见 ALTER TABLE)。';
+
+
+--
+-- Name: COLUMN procurement_products.source_item_url; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.source_item_url IS 'URL 字段(可能含 CDN 签名 token,会过期)。';
+
+
+--
+-- Name: COLUMN procurement_products.status; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.status IS '商品状态:active / inactive / delisted。';
+
+
+--
+-- Name: COLUMN procurement_products.raw_record_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.raw_record_id IS '关联 raw_records。';
+
+
+--
+-- Name: COLUMN procurement_products.source_updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.source_updated_at IS '上游商品最近更新时间。';
+
+
+--
+-- Name: COLUMN procurement_products.synced_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.synced_at IS '本地首次入库时间。';
+
+
+--
+-- Name: COLUMN procurement_products.updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.procurement_products.updated_at IS '最近修改。';
+
+
+--
 -- Name: procurement_products_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 --
 
@@ -2719,6 +5097,118 @@ CREATE TABLE procurement.spu_images (
     CONSTRAINT spu_images_size_bytes_check CHECK (((size_bytes > 0) AND (size_bytes <= 8388608))),
     CONSTRAINT spu_images_status_check CHECK ((status = ANY (ARRAY['awaiting_upload'::text, 'ready'::text, 'failed'::text])))
 );
+
+
+--
+-- Name: COLUMN spu_images.id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.id IS '主键。';
+
+
+--
+-- Name: COLUMN spu_images.shop_pk; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.shop_pk IS '外键,引用 channel_account.id(级联策略见 ALTER TABLE) NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.spu_pk; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.spu_pk IS '外键,引用 channel_product.id(级联策略见 ALTER TABLE) NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.object_key; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.object_key IS 'URL/资源标识 NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.filename; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.filename IS 'URL/资源标识 NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.content_type; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.content_type IS 'URL/资源标识 NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.size_bytes; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.size_bytes IS '整数字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.status; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.status IS '状态字段(枚举值见业务文档,默认/约束见 CHECK) NOT NULL。';
+
+
+--
+-- Name: COLUMN spu_images.uploaded_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.uploaded_at IS '时间戳字段 NOT NULL(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN spu_images.uploaded_by_key_id; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.uploaded_by_key_id IS '外键,引用 uploaded_by_key.id(级联策略见 ALTER TABLE)。';
+
+
+--
+-- Name: COLUMN spu_images.uploaded_by_prefix; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.uploaded_by_prefix IS '文本字段。';
+
+
+--
+-- Name: COLUMN spu_images.deleted_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.deleted_at IS '时间戳字段。';
+
+
+--
+-- Name: COLUMN spu_images.failure_reason; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.failure_reason IS '文本字段。';
+
+
+--
+-- Name: COLUMN spu_images.raw_metadata; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.raw_metadata IS 'JSON 结构化字段(jsonb 原样存,不做规范化)。';
+
+
+--
+-- Name: COLUMN spu_images.created_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.created_at IS '创建时间。';
+
+
+--
+-- Name: COLUMN spu_images.updated_at; Type: COMMENT; Schema: procurement; Owner: -
+--
+
+COMMENT ON COLUMN procurement.spu_images.updated_at IS '最近修改。';
 
 
 --
@@ -2792,6 +5282,7 @@ CREATE TABLE publishing.daily_batches (
     control_version integer NOT NULL,
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
     CONSTRAINT daily_batch_phase_check CHECK ((phase = ANY (ARRAY['planned'::text, 'publishing'::text, 'linking'::text, 'complete'::text, 'partial'::text])))
 );
 
@@ -2828,6 +5319,13 @@ CREATE TABLE publishing.daily_device_bindings (
     CONSTRAINT daily_device_binding_index_check CHECK ((machine_index >= 1)),
     CONSTRAINT daily_device_binding_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text))
 );
+
+
+--
+-- Name: TABLE daily_device_bindings; Type: COMMENT; Schema: publishing; Owner: -
+--
+
+COMMENT ON TABLE publishing.daily_device_bindings IS '店铺与店机设备的权威绑定：device_serial 为硬件 ro.serialno（非网络地址），一店多机；建批与执行授权按本表校验，换绑/退役不删行。';
 
 
 --
@@ -3233,6 +5731,13 @@ CREATE TABLE reporting.focused_spus (
 
 
 --
+-- Name: TABLE focused_spus; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON TABLE reporting.focused_spus IS '店铺级重点关注 SPU 当前状态；active=false 为软移除，非完整事件历史';
+
+
+--
 -- Name: product_cost_snapshots; Type: TABLE; Schema: reporting; Owner: -
 --
 
@@ -3249,6 +5754,83 @@ CREATE TABLE reporting.product_cost_snapshots (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN product_cost_snapshots.id; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.id IS '主键。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.spu_pk; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.spu_pk IS 'TikTok SPU;FK;unique(snapshop 时段+SPU 唯一)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.cost_method; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.cost_method IS '文本字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.unit_cost; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.unit_cost IS '生效的单位进货价(从 purchase_order_lines 取最新)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.currency; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.currency IS '币种(与 purchase_order_lines.unit_cost 一致)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.valid_from; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.valid_from IS '时间戳字段 NOT NULL(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.valid_to; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.valid_to IS '时间戳字段(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.calculation_version; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.calculation_version IS '整数字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.calculated_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.calculated_at IS '时间戳字段 NOT NULL(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.created_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.created_at IS '首次快照时间。';
+
+
+--
+-- Name: COLUMN product_cost_snapshots.updated_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_cost_snapshots.updated_at IS '最近重算时间(每 6h 刷一次)。';
 
 
 --
@@ -3290,6 +5872,118 @@ CREATE TABLE reporting.product_profit_daily (
 
 
 --
+-- Name: COLUMN product_profit_daily.id; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.id IS '主键。';
+
+
+--
+-- Name: COLUMN product_profit_daily.spu_pk; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.spu_pk IS 'TikTok SPU;FK;unique(SPU+day)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.profit_date; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.profit_date IS '字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN product_profit_daily.units_sold; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.units_sold IS '当日销售件数(distinct 订单行 quantity 求和)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.gross_revenue; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.gross_revenue IS '总 GMV(未扣平台费)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.estimated_cogs; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.estimated_cogs IS '数值字段(numeric/decimal)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.platform_fees; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.platform_fees IS '平台抽佣 + 支付费。';
+
+
+--
+-- Name: COLUMN product_profit_daily.shipping_cost; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.shipping_cost IS '数值字段(numeric/decimal)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.refunds; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.refunds IS '退款金额(负数)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.estimated_gross_profit; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.estimated_gross_profit IS '数值字段(numeric/decimal)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.currency; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.currency IS '币种。';
+
+
+--
+-- Name: COLUMN product_profit_daily.cost_method; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.cost_method IS '文本字段。';
+
+
+--
+-- Name: COLUMN product_profit_daily.calculation_version; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.calculation_version IS '整数字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN product_profit_daily.calculated_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.calculated_at IS '时间戳字段 NOT NULL(per ADR-0001 双时间字段约定)。';
+
+
+--
+-- Name: COLUMN product_profit_daily.created_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.created_at IS '首次写入。';
+
+
+--
+-- Name: COLUMN product_profit_daily.updated_at; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.product_profit_daily.updated_at IS '最近重算(每 1h 跑一次)。';
+
+
+--
 -- Name: product_profit_daily_id_seq; Type: SEQUENCE; Schema: reporting; Owner: -
 --
 
@@ -3326,6 +6020,55 @@ CREATE TABLE reporting.shop_fee_rate_estimates (
     CONSTRAINT ck_shop_fee_rate_est_kept_share CHECK (((kept_share >= (0)::numeric) AND (kept_share <= (1)::numeric))),
     CONSTRAINT ck_shop_fee_rate_est_rate CHECK (((fee_rate >= (0)::numeric) AND (fee_rate <= (1)::numeric)))
 );
+
+
+--
+-- Name: TABLE shop_fee_rate_estimates; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON TABLE reporting.shop_fee_rate_estimates IS '店铺级平台抽成费率日快照（analytics.shop_fee_rate 任务每 24h 按近 N 天已结算订单 Σ|FEE|/Σline_gmv 重算）；无快照或快照过期 = 回退全局基线 0.308';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.fee_rate; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.fee_rate IS '未退款(kept)订单的 GMV 加权平台抽成率 = sum(|FEE|) / sum(line_gmv)；line_gmv = 订单行 quantity*unit_price = 客户实付。只统计无客户退款的订单 —— 退款效应由页面公式的 (1-退款率) 单独扣，此处重复计入会高估未结算净收入';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.kept_order_count; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.kept_order_count IS '参与费率计算的订单数（有 FEE 分项且无客户退款）';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.kept_line_gmv; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.kept_line_gmv IS '费率分母：未退款且可观测(有 FEE)订单的 line_gmv 合计';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.window_line_gmv; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.window_line_gmv IS '窗口内全部已结算订单的 line_gmv 合计（仅作上下文对比，不参与费率）';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.kept_share; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.kept_share IS 'kept_line_gmv / window_line_gmv。余量 = 退款订单 + 缺 FEE 分项的订单；仅供观测，不作门槛';
+
+
+--
+-- Name: COLUMN shop_fee_rate_estimates.calculation_version; Type: COMMENT; Schema: reporting; Owner: -
+--
+
+COMMENT ON COLUMN reporting.shop_fee_rate_estimates.calculation_version IS 'fee-v2 = kept-only rate; fee-v1-legacy = ambiguous pre-v2 snapshot, retained for forensics but ignored by readers';
 
 
 --
@@ -3508,6 +6251,76 @@ CREATE TABLE security.api_keys (
     rotated_to_key_hash text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
+
+
+--
+-- Name: COLUMN api_keys.id; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.id IS '主键。';
+
+
+--
+-- Name: COLUMN api_keys.key_hash; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.key_hash IS '文本字段 NOT NULL。';
+
+
+--
+-- Name: COLUMN api_keys.key_prefix; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.key_prefix IS 'API key 字符串前缀(明文),用于人工识别(整 key 哈希存储)。';
+
+
+--
+-- Name: COLUMN api_keys.name; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.name IS '人工可读名称(例如 ''BI dashboard'')。';
+
+
+--
+-- Name: COLUMN api_keys.role; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.role IS '角色:readonly < readwrite < admin,per middleware/auth.py::required_role()。';
+
+
+--
+-- Name: COLUMN api_keys.status; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.status IS '状态字段(枚举值见业务文档,默认/约束见 CHECK) NOT NULL。';
+
+
+--
+-- Name: COLUMN api_keys.created_at; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.created_at IS '创建时间。';
+
+
+--
+-- Name: COLUMN api_keys.last_used_at; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.last_used_at IS '最近一次使用时间(每次 auth 中间件更新)。';
+
+
+--
+-- Name: COLUMN api_keys.rotated_to_key_hash; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.rotated_to_key_hash IS '文本字段。';
+
+
+--
+-- Name: COLUMN api_keys.updated_at; Type: COMMENT; Schema: security; Owner: -
+--
+
+COMMENT ON COLUMN security.api_keys.updated_at IS '最近修改(例如修改 scopes / role 时刷新)。';
 
 
 --
@@ -4801,14 +7614,6 @@ ALTER TABLE ONLY publishing.daily_actions
 
 
 --
--- Name: daily_batches uq_daily_batch_day; Type: CONSTRAINT; Schema: publishing; Owner: -
---
-
-ALTER TABLE ONLY publishing.daily_batches
-    ADD CONSTRAINT uq_daily_batch_day UNIQUE (workflow_key, business_date);
-
-
---
 -- Name: daily_commands uq_daily_command_request; Type: CONSTRAINT; Schema: publishing; Owner: -
 --
 
@@ -6049,6 +8854,13 @@ CREATE INDEX ix_video_publish_queue ON publishing.video_publish_tasks USING btre
 --
 
 CREATE UNIQUE INDEX uq_daily_active_hold ON publishing.daily_holds USING btree (kind, scope_type, scope_key) WHERE (status <> 'resolved'::text);
+
+
+--
+-- Name: uq_daily_batch_day; Type: INDEX; Schema: publishing; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_daily_batch_day ON publishing.daily_batches USING btree (workflow_key, business_date) WHERE (deleted_at IS NULL);
 
 
 --
@@ -7473,7 +10285,7 @@ ALTER TABLE ONLY security.user_sessions
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Nx0Hg9WtaCMFgFYKBGhRVTHeCJjre7eEJJYfC5KjFQJdUK5sm4nTn7WPVbDgqG7
+\unrestrict MJMYaogKnqBh6GS0eb0TLLOemU0VSGeRaXQh4HiVtNn4kPp0wcyI2uBoQ4LqAsF
 
 
 -- ── 基线 alembic 版本戳(由生成脚本写入;upgrade head 从此之后应用增量)──

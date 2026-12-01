@@ -48,7 +48,8 @@ REVISION="$(psql --no-psqlrc --tuples-only --no-align "$PLAIN_URL" \
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 # \restrict/\unrestrict 是 PG18 psql 的元命令,剔除以兼容旧版 psql 客户端。
-pg_dump --schema-only --no-owner --no-privileges --no-comments "$PLAIN_URL" \
+# 注意:必须保留 COMMENT ON(测试会校验关键列注释),不能用 --no-comments。
+pg_dump --schema-only --no-owner --no-privileges "$PLAIN_URL" \
   | grep -v '^\\restrict \|^\\unrestrict ' > "$TMP"
 
 if [[ "$CHECK" == "1" ]]; then
@@ -75,7 +76,7 @@ fi
 --         alembic upgrade head        # 应用本文件之后的增量迁移
 --         python -m tts_erp_v2.accounts.cli sync-permissions
 --
--- 来源:生产库 pg_dump --schema-only --no-owner --no-privileges --no-comments
+-- 来源:生产库 pg_dump --schema-only --no-owner --no-privileges(含 COMMENT ON)
 --       (PostgreSQL $(psql --no-psqlrc --tuples-only --no-align "$PLAIN_URL" --command 'SHOW server_version_num'),已剔除 \restrict / \unrestrict(兼容旧版 psql)。
 -- 基线 alembic 版本:${REVISION}(见文件末尾 INSERT)
 -- 生成日期:$(date -u +%F)(scripts/envsetup/dump-base-schema.sh)
