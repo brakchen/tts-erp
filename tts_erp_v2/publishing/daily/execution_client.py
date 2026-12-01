@@ -260,6 +260,7 @@ class ActionContext:
         self._stop = threading.Event()
         self._heartbeat_thread: threading.Thread | None = None
         self._interval = max(0.05, min(float(action.get("heartbeatSeconds", 5)), 10))
+        self.last_heartbeat_error: str | None = None
 
     def _post(self, operation: str, fields: dict[str, Any], key: str) -> dict[str, Any]:
         return self.client._post(f"/executor/actions/{self.action_id}/{operation}",
@@ -280,13 +281,24 @@ class ActionContext:
 
     def __enter__(self) -> ActionContext:
         self.heartbeat()
+        last_ok = time.monotonic()
+        # Tolerate short transport outages: the server lease outlives several
+        # missed pulses, so only a sustained outage endangers ownership.
+        tolerance = 3 * self._interval
+
         def pulse() -> None:
+            nonlocal last_ok
             while not self._stop.wait(self._interval):
                 try:
                     self.heartbeat()
-                except Exception:
-                    self.lost.set()
-                    return
+                except Exception as exc:
+                    self.last_heartbeat_error = f"{type(exc).__name__}: {exc}"[:200]
+                    if time.monotonic() - last_ok >= tolerance:
+                        self.lost.set()
+                        return
+                else:
+                    last_ok = time.monotonic()
+
         self._heartbeat_thread = threading.Thread(target=pulse, name="daily-execution-heartbeat", daemon=True)
         self._heartbeat_thread.start()
         return self

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -117,6 +118,53 @@ def test_heartbeat_continues_during_long_tool_call_and_stops_next_step(tmp_path)
         with pytest.raises(ExecutionError, match="EXECUTION_CONTROL_LOST"):
             ctx.step("submit", lambda: effects.append("write"))
     assert len(pulses) >= 2 and effects == []
+    api.close()
+
+
+def test_heartbeat_tolerates_isolated_transport_blip(tmp_path):
+    calls = [0]
+    blipped = threading.Event()
+    def server(request):
+        if request.url.path.endswith("heartbeat"):
+            calls[0] += 1
+            if calls[0] == 2:  # the first background pulse only
+                blipped.set()
+                return httpx.Response(500, json={"detail": {"code": "TEST_BLIP"}})
+            return httpx.Response(200, json={"controlVersion": 3})
+        return grant(request)
+    api = client(tmp_path, server)
+    with api.context("session", action()) as ctx:
+        def slow_read():
+            assert blipped.wait(timeout=2)
+            time.sleep(0.3)  # outlast the blip so later pulses succeed again
+            return {"observed": True}
+        assert ctx.step("prepare", slow_read) == {"observed": True}
+        assert not ctx.lost.is_set()
+        assert ctx.last_heartbeat_error and "TEST_BLIP" in ctx.last_heartbeat_error
+    api.close()
+
+
+def test_heartbeat_sustained_outage_eventually_loses_control(tmp_path):
+    calls = [0]
+    def server(request):
+        if request.url.path.endswith("heartbeat"):
+            calls[0] += 1
+            if calls[0] > 1:  # initial heartbeat succeeds, every pulse fails
+                return httpx.Response(500, json={"detail": {"code": "TEST_BLIP"}})
+            return httpx.Response(200, json={"controlVersion": 3})
+        return grant(request)
+    api = client(tmp_path, server)
+    effects = []
+    with api.context("session", action()) as ctx:
+        def slow_read():
+            time.sleep(1)  # exceeds the 3-interval outage tolerance
+            return {"observed": True}
+        with pytest.raises(ExecutionError, match="EXECUTION_CONTROL_LOST"):
+            ctx.step("prepare", slow_read)
+        with pytest.raises(ExecutionError, match="EXECUTION_CONTROL_LOST"):
+            ctx.step("submit", lambda: effects.append("write"))
+    assert effects == []
+    assert ctx.last_heartbeat_error and "TEST_BLIP" in ctx.last_heartbeat_error
     api.close()
 
 

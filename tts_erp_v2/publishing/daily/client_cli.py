@@ -130,7 +130,11 @@ def main(argv: list[str] | None = None) -> int:
                             code = error.code if isinstance(error, ExecutionError) else "ADAPTER_EXECUTION_UNKNOWN"
                             # The journal retains all preceding intents. Reporting
                             # unknown cannot authorize another publish/create.
-                            context.event("progress", {"reasonCode": code}, event_key="execution_error")
+                            facts = {"reasonCode": code}
+                            cause = context.last_heartbeat_error
+                            if code == "EXECUTION_CONTROL_LOST" and cause:
+                                facts["controlLostCause"] = cause
+                            context.event("progress", facts, event_key="execution_error")
                             result = context.finish("unknown", reason_code=code)
                         else:
                             result = context.finish(observed["outcome"], reason_code=observed.get("reasonCode"),
