@@ -5,8 +5,28 @@ response_body using the SAME predicate as the write path
 (``tts_erp_v2.plugin.ads.empty_table_success.compute_empty_table_success``).
 Does not add a JSONB index. Does not run inside the Alembic migration.
 
-Usage (test DB first; production needs a later authorization). Prefer
-``python -u``:
+Landing order (must not be reversed)
+-----------------------------------
+1. Run Alembic ``0087_ad_raw_empty_success`` on production first
+   (nullable column only; no backfill inside the migration).
+2. Run this backfill from a checkout **without restarting the API**,
+   so the currently deployed process still writes the old way.
+3. Deploy the new code that reads ``empty_table_success`` (and writes
+   the column on insert).
+4. Run this backfill once more after deploy to fill rows written in
+   the window between step 2 and the new writers.
+
+Deploying the read path before the first backfill would make the
+deterioration page miss historical empty-table success days.
+
+USAGE
+-----
+Prefer ``python -u``. Default ``--batch-size`` is 500 (keep production
+batches in 200–500: each row carries ``response_body`` and the API
+host has tight memory). ``--confirm`` commits after each batch so a
+long run is not one transaction and can resume with ``--after-id``.
+``--dry-run`` uses a short read-only transaction per batch and rolls
+it back; it must not hold a write transaction across the whole table.
 
     # preview: print dbname and how many rows would change; no writes
     TTS_ERP_DB_URL_TEST=postgresql://user@host:5432/tts_erp_test \\
@@ -20,6 +40,9 @@ Usage (test DB first; production needs a later authorization). Prefer
 
     # resume after a raw id (exclusive)
     ... --confirm --after-id 12345
+
+This change must not itself be run against production until a later
+production authorization is given.
 """
 
 from __future__ import annotations
@@ -33,7 +56,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-DEFAULT_BATCH_SIZE = 2000
+DEFAULT_BATCH_SIZE = 500
 
 
 def _normalize_sqlalchemy_url(url: str) -> str:
@@ -62,14 +85,31 @@ def dbname_from_url(url: str) -> str:
     return (urlparse(_plain_url(url)).path or "").lstrip("/").split("?")[0]
 
 
-def run_backfill(session, *, apply: bool, after_id: int = 0, batch_size: int = DEFAULT_BATCH_SIZE) -> dict[str, int]:
-    """Compute empty_table_success for existing ad_raw_log rows."""
+def run_backfill(
+    session,
+    *,
+    apply: bool,
+    after_id: int = 0,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    commit_batches: bool = False,
+    rollback_batches: bool = False,
+) -> dict[str, int]:
+    """Compute empty_table_success for existing ad_raw_log rows.
+
+    ``apply=True`` with ``commit_batches=True`` commits after each
+    batch so a long production run is not one transaction and can
+    resume with ``--after-id``. ``apply=False`` with
+    ``rollback_batches=True`` uses a short read-only transaction per
+    batch and must not hold a write transaction across the table.
+    """
     from sqlalchemy import text
 
     from tts_erp_v2.plugin.ads.empty_table_success import compute_empty_table_success
 
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
+    if commit_batches and rollback_batches:
+        raise ValueError("commit_batches and rollback_batches are mutually exclusive")
     cursor = after_id
     scanned = 0
     would_change = 0
@@ -85,6 +125,8 @@ def run_backfill(session, *, apply: bool, after_id: int = 0, batch_size: int = D
             {"after_id": cursor, "lim": batch_size},
         ).all()
         if not rows:
+            if rollback_batches:
+                session.rollback()
             break
         scanned += len(rows)
         cursor = int(rows[-1][0])
@@ -114,6 +156,10 @@ def run_backfill(session, *, apply: bool, after_id: int = 0, batch_size: int = D
                 {"ids": ids, "flags": flags},
             )
             updated += int(result.rowcount or 0)
+        if commit_batches:
+            session.commit()
+        elif rollback_batches:
+            session.rollback()
     return {
         "scanned": scanned,
         "would_change": would_change,
@@ -153,24 +199,32 @@ def main(argv: list[str] | None = None) -> int:
         dangerous=args.confirm,
     )
 
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, event, text
     from sqlalchemy.orm import Session
 
     engine = create_engine(_normalize_sqlalchemy_url(db_url))
     try:
         with Session(engine) as session:
+            if not args.confirm:
+                # Each dry-run batch is a short read-only transaction.
+                # after_begin re-applies this after every per-batch rollback.
+                @event.listens_for(session, "after_begin")
+                def _dry_run_read_only(sess, trans, connection):
+                    connection.execute(text("SET TRANSACTION READ ONLY"))
+
             counts = run_backfill(
                 session,
                 apply=args.confirm,
                 after_id=args.after_id,
                 batch_size=args.batch_size,
+                commit_batches=args.confirm,
+                rollback_batches=not args.confirm,
             )
             print(
                 "scanned={scanned} would_change={would_change} updated={updated} "
                 "true={true_count} false={false_count} null={null_count}".format(**counts)
             )
             if args.confirm:
-                session.commit()
                 print("backfill complete")
             else:
                 session.rollback()

@@ -31,8 +31,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op  # pyright: ignore[reportAttributeAccessIssue]
 from sqlalchemy import text
+
+from alembic import op  # pyright: ignore[reportAttributeAccessIssue]
 
 revision: str = "0087_ad_raw_empty_success"
 down_revision: str | None = "0086_daily_batch_void"

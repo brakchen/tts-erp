@@ -12,19 +12,19 @@ pytestmark = [pytest.mark.layer_integration]
 
 
 def _log(**kwargs) -> AdRawLog:
-    values = dict(
-        seller_id="TEST_ETS_SELLER",
-        advertiser_id="TEST_ETS_ADV",
-        campaign_id="TEST_ETS_CAMP",
-        endpoint="/oec_ads/shopping/v1/oec/stat/post_product_list",
-        kind="daily",
-        day=date(2026, 9, 1),
-        request_url="https://example.invalid",
-        request_method="POST",
-        response_status=200,
-        response_body={"status": 200, "body": {"code": 0, "data": {"table": []}}},
-        empty_table_success=None,
-    )
+    values = {
+        "seller_id": "TEST_ETS_SELLER",
+        "advertiser_id": "TEST_ETS_ADV",
+        "campaign_id": "TEST_ETS_CAMP",
+        "endpoint": "/oec_ads/shopping/v1/oec/stat/post_product_list",
+        "kind": "daily",
+        "day": date(2026, 9, 1),
+        "request_url": "https://example.invalid",
+        "request_method": "POST",
+        "response_status": 200,
+        "response_body": {"status": 200, "body": {"code": 0, "data": {"table": []}}},
+        "empty_table_success": None,
+    }
     values.update(kwargs)
     return AdRawLog(**values)
 
@@ -97,3 +97,65 @@ def test_backfill_confirm_refuses_when_resolved_url_is_prod_shaped(monkeypatch) 
         main(["--confirm"])
     assert excinfo.value.code == 2
     assert connected["n"] == 0
+
+
+def test_backfill_confirm_commits_each_batch(db_session, monkeypatch) -> None:
+    from sqlalchemy import text
+
+    from scripts.oneoff_backfill_ad_raw_log_empty_table_success import run_backfill
+
+    rows = [_log(campaign_id=f"TEST_ETS_COMMIT_{i}") for i in range(5)]
+    db_session.add_all(rows)
+    db_session.flush()
+    scanned = int(
+        db_session.execute(text("SELECT count(*) FROM plugin.ad_raw_log")).scalar_one()
+    )
+
+    commits = {"n": 0}
+    original_commit = db_session.commit
+
+    def _counting_commit():
+        commits["n"] += 1
+        original_commit()
+
+    monkeypatch.setattr(db_session, "commit", _counting_commit)
+    counts = run_backfill(
+        db_session, apply=True, batch_size=2, commit_batches=True
+    )
+    expected_batches = (scanned + 1) // 2
+    assert commits["n"] == expected_batches
+    assert counts["scanned"] == scanned
+    db_session.refresh(rows[0])
+    assert rows[0].empty_table_success is True
+
+
+def test_backfill_dry_run_rolls_back_each_batch(db_session, monkeypatch) -> None:
+    from sqlalchemy import text
+
+    from scripts.oneoff_backfill_ad_raw_log_empty_table_success import run_backfill
+
+    row = _log(campaign_id="TEST_ETS_DRY_BATCH")
+    db_session.add(row)
+    db_session.flush()
+    scanned = int(
+        db_session.execute(text("SELECT count(*) FROM plugin.ad_raw_log")).scalar_one()
+    )
+
+    rollbacks = {"n": 0}
+
+    def _counting_rollback():
+        # Do not call the real rollback: that would abort the pytest
+        # transaction and drop this test's unsaved rows.
+        rollbacks["n"] += 1
+
+    monkeypatch.setattr(db_session, "rollback", _counting_rollback)
+    counts = run_backfill(
+        db_session, apply=False, batch_size=2, rollback_batches=True
+    )
+    # One rollback per filled page, plus one for the terminating empty fetch.
+    expected_batches = (scanned + 1) // 2
+    assert rollbacks["n"] == expected_batches + 1
+    assert counts["updated"] == 0
+    assert counts["would_change"] >= 1
+    db_session.refresh(row)
+    assert row.empty_table_success is None

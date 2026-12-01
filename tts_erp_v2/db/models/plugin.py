@@ -32,7 +32,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -944,26 +943,26 @@ class CampaignOptLog(Base):
 
 
 __all__ = [
-    # 订单/物流/结算
-    "ChromeOrder",
-    "ChromeOrderLine",
-    "ChromeShipment",
-    "ChromeTrackingEvent",
-    "ChromeSettlement",
-    "ChromeSettlementDetail",
     # 广告消耗 + 插件日志
     "AdCampaign",
-    "AdToday",
+    "AdCoverageDaily",
     "AdDaily",
     "AdRawLog",
-    "AdCoverageDaily",
-    "PluginLog",
-    # 广告操作日志
-    "CampaignOptLog",
-    # buy-assistant 退款管理台账
-    "BuyAssistantRefund",
+    "AdToday",
     # alibaba-collector 1688 买家订单
     "AlibabaOrder",
     "AlibabaOrderDetail",
     "AlibabaRefund",
+    # buy-assistant 退款管理台账
+    "BuyAssistantRefund",
+    # 广告操作日志
+    "CampaignOptLog",
+    # 订单/物流/结算
+    "ChromeOrder",
+    "ChromeOrderLine",
+    "ChromeSettlement",
+    "ChromeSettlementDetail",
+    "ChromeShipment",
+    "ChromeTrackingEvent",
+    "PluginLog",
 ]

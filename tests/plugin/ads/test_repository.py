@@ -478,4 +478,3 @@ def test_upsert_daily_rows_sets_empty_table_success(db_session):
         {"rid": "TEST_req_today_flag"},
     ).scalar()
     assert today_flag is None
-
