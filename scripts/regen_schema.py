@@ -18,10 +18,10 @@ What it does:
      --no-tablespaces --no-comments` against the `tts_erp` database.
   2. Cleans the dump:
        - Strips `\\restrict ...` security token (NOT for source control)
-       - Drops CREATE SEQUENCE / ALTER SEQUENCE / sequence SETVAL
-         (SERIAL/BIGSERIAL columns own these implicitly — keeping the
-         SEQUENCE creates a race when re-running docs/schema/schema_tts_erp.sql
-         against a fresh DB)
+       - Keeps CREATE SEQUENCE / ALTER SEQUENCE (pg_dump decomposes
+         SERIAL/BIGSERIAL into column + sequence + SET DEFAULT; dropping any
+         piece breaks inserts on a fresh replay), rewriting CREATE SEQUENCE
+         to IF NOT EXISTS for idempotency
        - Adds IF NOT EXISTS to CREATE TABLE / CREATE FUNCTION for
          idempotency (docs/schema/schema_tts_erp.sql is meant to be re-runnable)
        - Strips `pg_catalog.set_config` lines (session-only noise)
@@ -113,6 +113,10 @@ def _clean(dump: str) -> str:
         # config, not app schema — keep the snapshot about data structures.
         if line.startswith("CREATE EXTENSION "):
             continue
+        # The comment header for a stripped extension would otherwise be an
+        # orphan line in the snapshot.
+        if line.startswith("-- Name: ") and "; Type: EXTENSION;" in line:
+            continue
         # Security token — NEVER commit (pg_dump ≥17 pairs \restrict with a
         # matching \unrestrict carrying a fresh random token on EVERY run; both
         # must be dropped or every regen emits a spurious one-line diff).
@@ -135,37 +139,20 @@ def _clean(dump: str) -> str:
             or "default_table_access_method" in line
         ):
             continue
-        # Drop SEQUENCE statements — SERIAL/BIGSERIAL columns own their
-        # own implicit sequences; re-creating them on a fresh DB breaks.
-        if line.startswith("CREATE SEQUENCE "):
-            continue
-        if line.startswith("ALTER SEQUENCE "):
-            continue
-        if line.startswith("-- Name: ") and "Type: SEQUENCE" in line:
-            # Drops both "-- Name: foo; Type: SEQUENCE; ..." and
-            # "-- Name: foo; Type: SEQUENCE OWNED BY; ..." headers.
-            continue
-        # Drop orphan sequence parameters (left behind by SEQUENCE removal):
-        #     START WITH 1
-        #     INCREMENT BY 1
-        #     NO MINVALUE
-        #     NO MAXVALUE
-        #     CACHE 1
-        if line.startswith(
-            (
-                "    START WITH ",
-                "    INCREMENT BY ",
-                "    NO MINVALUE",
-                "    NO MAXVALUE",
-                "    CACHE ",
-            )
-        ):
-            continue
         # Drop the dump-version preamble
         if line.startswith(
             ("-- Dumped from database version", "-- Dumped by pg_dump version")
         ):
             continue
+        # Keep sequences, but make CREATE idempotent (Postgres 9.5+).
+        # pg_dump decomposes SERIAL/BIGSERIAL into a plain column plus a
+        # sequence plus ``ALTER COLUMN ... SET DEFAULT nextval(...)``; dropping
+        # the sequence (or its default) silently breaks app inserts on a fresh
+        # replay, and orphaning the ``AS <type>`` clause breaks the dump
+        # syntactically. Re-running SET DEFAULT / ALTER SEQUENCE ... OWNED BY
+        # is a harmless no-op.
+        if line.startswith("CREATE SEQUENCE "):
+            line = line.replace("CREATE SEQUENCE ", "CREATE SEQUENCE IF NOT EXISTS ", 1)
         if line == "CREATE FUNCTION" or line.startswith("CREATE FUNCTION "):
             # pass through
             pass
@@ -176,20 +163,23 @@ def _clean(dump: str) -> str:
         # version as of 18). Use CREATE OR REPLACE FUNCTION for idempotency.
         if line.startswith("CREATE FUNCTION "):
             line = line.replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION ", 1)
-        # CREATE INDEX supports IF NOT EXISTS (Postgres 9.5+).
+        # CREATE INDEX supports IF NOT EXISTS (Postgres 9.5+); the UNIQUE
+        # variant needs the same treatment (partial unique indexes like
+        # uq_daily_batch_day are emitted this way).
         if line.startswith("CREATE INDEX "):
             line = line.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
+        if line.startswith("CREATE UNIQUE INDEX "):
+            line = line.replace(
+                "CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1
+            )
         # CREATE TRIGGER: IF NOT EXISTS is not supported in any PG version (even
         # though docs claim PG 14+ — actual error). Use OR REPLACE for idempotency.
         if line.startswith("CREATE TRIGGER "):
             line = line.replace("CREATE TRIGGER ", "CREATE OR REPLACE TRIGGER ", 1)
-        # Strip "ALTER TABLE ONLY ... ALTER COLUMN id SET DEFAULT nextval(...)".
-        # pg_dump emits these for SERIAL columns, but we already dropped the
-        # matching CREATE SEQUENCE statements — so the sequence doesn't exist
-        # on a fresh DB and the ALTER fails. SERIAL columns own their own
-        # sequences implicitly, so the SET DEFAULT is redundant.
-        if "SET DEFAULT nextval(" in line:
-            continue
+        # Keep "ALTER TABLE ONLY ... ALTER COLUMN id SET DEFAULT nextval(...)":
+        # pg_dump decomposes SERIAL/BIGSERIAL into column + sequence + default,
+        # and the default is the piece app inserts rely on. Re-running the
+        # ALTER is a harmless no-op.
         if line.strip() == "-- Name: " and False:  # placeholder
             continue
         # Skip the "Type: TABLE / Schema: public / Owner: -" comment blocks
@@ -220,10 +210,13 @@ TTS_HEADER = """-- =============================================================
 -- with that dead table.
 --
 -- Idempotency:
---   - CREATE TABLE / CREATE INDEX / CREATE TRIGGER use IF NOT EXISTS /
---     OR REPLACE — re-applying is safe.
+--   - CREATE TABLE / CREATE SEQUENCE / CREATE INDEX / CREATE TRIGGER use
+--     IF NOT EXISTS / OR REPLACE — re-applying is safe.
 --   - ALTER TABLE ... ADD CONSTRAINT is NOT idempotent in PG 18; on a
 --     populated DB a re-apply emits "already exists" notices (harmless).
+--   - ALTER SEQUENCE ... OWNED BY and ALTER COLUMN ... SET DEFAULT nextval
+--     re-apply as harmless no-ops; the SET DEFAULT lines are required —
+--     pg_dump decomposes SERIAL/BIGSERIAL and app inserts rely on the default.
 --
 -- Designed target is "fresh DB clean apply". Do not re-run against a
 -- populated production DB without reading the diff carefully.

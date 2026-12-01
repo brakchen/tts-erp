@@ -15,10 +15,13 @@
 -- with that dead table.
 --
 -- Idempotency:
---   - CREATE TABLE / CREATE INDEX / CREATE TRIGGER use IF NOT EXISTS /
---     OR REPLACE — re-applying is safe.
+--   - CREATE TABLE / CREATE SEQUENCE / CREATE INDEX / CREATE TRIGGER use
+--     IF NOT EXISTS / OR REPLACE — re-applying is safe.
 --   - ALTER TABLE ... ADD CONSTRAINT is NOT idempotent in PG 18; on a
 --     populated DB a re-apply emits "already exists" notices (harmless).
+--   - ALTER SEQUENCE ... OWNED BY and ALTER COLUMN ... SET DEFAULT nextval
+--     re-apply as harmless no-ops; the SET DEFAULT lines are required —
+--     pg_dump decomposes SERIAL/BIGSERIAL and app inserts rely on the default.
 --
 -- Designed target is "fresh DB clean apply". Do not re-run against a
 -- populated production DB without reading the diff carefully.
@@ -110,15 +113,23 @@ CREATE SCHEMA runninghub;
 CREATE SCHEMA security;
 
 
+
+
+
 -- Name: fn_touch_intercept_configs_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             NEW.updated_at = now();
+
             RETURN NEW;
+
         END;
+
         $$;
 
 
@@ -127,10 +138,15 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURN
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             NEW.updated_at = now();
+
             RETURN NEW;
+
         END;
+
         $$;
 
 
@@ -139,10 +155,15 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() R
 CREATE OR REPLACE FUNCTION public.fn_touch_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
 BEGIN
+
   NEW.updated_at := clock_timestamp();
+
   RETURN NEW;
+
 END;
+
 $$;
 
 
@@ -151,25 +172,45 @@ $$;
 CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identity() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             IF NEW.task_id IS DISTINCT FROM OLD.task_id
+
                OR NEW.sequence_no IS DISTINCT FROM OLD.sequence_no
+
                OR NEW.kind IS DISTINCT FROM OLD.kind
+
                OR NEW.related_attempt_id IS DISTINCT FROM OLD.related_attempt_id
+
                OR NEW.artemis_session_id IS DISTINCT FROM OLD.artemis_session_id
+
                OR NEW.prompt_version IS DISTINCT FROM OLD.prompt_version
+
                OR NEW.prompt_snapshot IS DISTINCT FROM OLD.prompt_snapshot
+
                OR NEW.device_serial IS DISTINCT FROM OLD.device_serial
+
                OR NEW.device_path IS DISTINCT FROM OLD.device_path
+
                OR NEW.target_app_package IS DISTINCT FROM OLD.target_app_package
+
                OR NEW.artemis_profile IS DISTINCT FROM OLD.artemis_profile
+
                OR NEW.artemis_verification_level IS DISTINCT FROM OLD.artemis_verification_level THEN
+
                 RAISE EXCEPTION
+
                     'video publish attempt identity fields are immutable'
+
                     USING ERRCODE = '23514';
+
             END IF;
+
             RETURN NEW;
+
         END
+
         $$;
 
 
@@ -178,23 +219,41 @@ CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identit
 CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         DECLARE related_task_id bigint;
+
         DECLARE related_kind text;
+
         BEGIN
+
             IF NEW.kind = 'verify' THEN
+
                 SELECT task_id, kind INTO related_task_id, related_kind
+
                 FROM publishing.video_publish_attempts
+
                 WHERE id = NEW.related_attempt_id;
+
                 IF related_task_id IS NULL
+
                    OR related_task_id <> NEW.task_id
+
                    OR related_kind <> 'publish' THEN
+
                     RAISE EXCEPTION
+
                         'verify related attempt must reference a publish attempt in the same task'
+
                         USING ERRCODE = '23514';
+
                 END IF;
+
             END IF;
+
             RETURN NEW;
+
         END
+
         $$;
 
 
@@ -215,9 +274,15 @@ CREATE TABLE IF NOT EXISTS after_sales.case_lines (
 );
 
 
+-- Name: case_lines_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
 
 ALTER TABLE after_sales.case_lines ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME after_sales.case_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -242,9 +307,15 @@ CREATE TABLE IF NOT EXISTS after_sales.cases (
 );
 
 
+-- Name: cases_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
 
 ALTER TABLE after_sales.cases ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME after_sales.cases_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -286,9 +357,15 @@ CREATE TABLE IF NOT EXISTS analytics.spu_deterioration_alerts (
 );
 
 
+-- Name: spu_deterioration_alerts_id_seq; Type: SEQUENCE; Schema: analytics; Owner: -
 
 ALTER TABLE analytics.spu_deterioration_alerts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME analytics.spu_deterioration_alerts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -315,9 +392,15 @@ CREATE TABLE IF NOT EXISTS commerce.shops (
 );
 
 
+-- Name: channel_accounts_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.shops ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.channel_accounts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -339,9 +422,15 @@ CREATE TABLE IF NOT EXISTS commerce.products_sku (
 );
 
 
+-- Name: channel_product_variants_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.products_sku ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.channel_product_variants_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -364,9 +453,15 @@ CREATE TABLE IF NOT EXISTS commerce.products_spu (
 );
 
 
+-- Name: channel_products_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.products_spu ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.channel_products_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -404,9 +499,15 @@ CREATE TABLE IF NOT EXISTS commerce.sales_order_line_price_observations (
 );
 
 
+-- Name: sales_order_line_price_observations_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.sales_order_line_price_observations ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.sales_order_line_price_observations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -433,9 +534,15 @@ CREATE TABLE IF NOT EXISTS commerce.sales_order_lines (
 );
 
 
+-- Name: sales_order_lines_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.sales_order_lines ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.sales_order_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -462,9 +569,15 @@ CREATE TABLE IF NOT EXISTS commerce.sales_orders (
 );
 
 
+-- Name: sales_orders_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
 
 ALTER TABLE commerce.sales_orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME commerce.sales_orders_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -481,11 +594,20 @@ CREATE TABLE IF NOT EXISTS config.enum_map (
 );
 
 
+-- Name: enum_map_id_seq; Type: SEQUENCE; Schema: config; Owner: -
 
+CREATE SEQUENCE IF NOT EXISTS config.enum_map_id_seq
     AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
+-- Name: enum_map_id_seq; Type: SEQUENCE OWNED BY; Schema: config; Owner: -
 
+ALTER SEQUENCE config.enum_map_id_seq OWNED BY config.enum_map.id;
 
 
 -- Name: runtime_config_items; Type: TABLE; Schema: config; Owner: -
@@ -522,10 +644,19 @@ CREATE TABLE IF NOT EXISTS config.runtime_config_revisions (
 );
 
 
+-- Name: runtime_config_revisions_id_seq; Type: SEQUENCE; Schema: config; Owner: -
+
+CREATE SEQUENCE IF NOT EXISTS config.runtime_config_revisions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
+-- Name: runtime_config_revisions_id_seq; Type: SEQUENCE OWNED BY; Schema: config; Owner: -
 
-
+ALTER SEQUENCE config.runtime_config_revisions_id_seq OWNED BY config.runtime_config_revisions.id;
 
 
 -- Name: runtime_config_secrets; Type: TABLE; Schema: config; Owner: -
@@ -558,9 +689,15 @@ CREATE TABLE IF NOT EXISTS finance.payouts (
 );
 
 
+-- Name: payouts_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 
 ALTER TABLE finance.payouts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME finance.payouts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -578,9 +715,15 @@ CREATE TABLE IF NOT EXISTS finance.settlement_components (
 );
 
 
+-- Name: settlement_components_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 
 ALTER TABLE finance.settlement_components ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME finance.settlement_components_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -600,9 +743,15 @@ CREATE TABLE IF NOT EXISTS finance.settlement_statements (
 );
 
 
+-- Name: settlement_statements_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 
 ALTER TABLE finance.settlement_statements ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME finance.settlement_statements_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -622,9 +771,15 @@ CREATE TABLE IF NOT EXISTS finance.settlement_transactions (
 );
 
 
+-- Name: settlement_transactions_id_seq; Type: SEQUENCE; Schema: finance; Owner: -
 
 ALTER TABLE finance.settlement_transactions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME finance.settlement_transactions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -646,9 +801,15 @@ CREATE TABLE IF NOT EXISTS fulfillment.shipments (
 );
 
 
+-- Name: shipments_id_seq; Type: SEQUENCE; Schema: fulfillment; Owner: -
 
 ALTER TABLE fulfillment.shipments ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME fulfillment.shipments_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -667,9 +828,15 @@ CREATE TABLE IF NOT EXISTS fulfillment.tracking_events (
 );
 
 
+-- Name: tracking_events_id_seq; Type: SEQUENCE; Schema: fulfillment; Owner: -
 
 ALTER TABLE fulfillment.tracking_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME fulfillment.tracking_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -687,9 +854,15 @@ CREATE TABLE IF NOT EXISTS fx.exchange_rate_snapshots (
 );
 
 
+-- Name: exchange_rate_snapshots_id_seq; Type: SEQUENCE; Schema: fx; Owner: -
 
 ALTER TABLE fx.exchange_rate_snapshots ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME fx.exchange_rate_snapshots_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -706,9 +879,15 @@ CREATE TABLE IF NOT EXISTS fx.exchange_rates (
 );
 
 
+-- Name: exchange_rates_id_seq; Type: SEQUENCE; Schema: fx; Owner: -
 
 ALTER TABLE fx.exchange_rates ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME fx.exchange_rates_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -730,9 +909,15 @@ CREATE TABLE IF NOT EXISTS integration.credentials (
 );
 
 
+-- Name: credentials_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.credentials ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.credentials_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -750,9 +935,15 @@ CREATE TABLE IF NOT EXISTS integration.oauth_states (
 );
 
 
+-- Name: oauth_states_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.oauth_states ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.oauth_states_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -771,9 +962,15 @@ CREATE TABLE IF NOT EXISTS integration.raw_records (
 );
 
 
+-- Name: raw_records_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.raw_records ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.raw_records_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -790,9 +987,15 @@ CREATE TABLE IF NOT EXISTS integration.sync_cursors (
 );
 
 
+-- Name: sync_cursors_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.sync_cursors ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.sync_cursors_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -811,9 +1014,15 @@ CREATE TABLE IF NOT EXISTS integration.sync_issues (
 );
 
 
+-- Name: sync_issues_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.sync_issues ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.sync_issues_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -837,9 +1046,15 @@ CREATE TABLE IF NOT EXISTS integration.sync_jobs (
 );
 
 
+-- Name: sync_jobs_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.sync_jobs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.sync_jobs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -857,9 +1072,15 @@ CREATE TABLE IF NOT EXISTS integration.tiktok_app_credentials (
 );
 
 
+-- Name: tiktok_app_credentials_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
 
 ALTER TABLE integration.tiktok_app_credentials ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
     SEQUENCE NAME integration.tiktok_app_credentials_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -874,9 +1095,15 @@ CREATE TABLE IF NOT EXISTS media.digital_human_assets (
 );
 
 
+-- Name: digital_human_assets_id_seq; Type: SEQUENCE; Schema: media; Owner: -
 
 ALTER TABLE media.digital_human_assets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME media.digital_human_assets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -906,9 +1133,15 @@ CREATE TABLE IF NOT EXISTS media.digital_humans (
 );
 
 
+-- Name: digital_humans_id_seq; Type: SEQUENCE; Schema: media; Owner: -
 
 ALTER TABLE media.digital_humans ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME media.digital_humans_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -939,9 +1172,15 @@ CREATE TABLE IF NOT EXISTS media.media_assets (
 );
 
 
+-- Name: media_assets_id_seq; Type: SEQUENCE; Schema: media; Owner: -
 
 ALTER TABLE media.media_assets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME media.media_assets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -966,9 +1205,15 @@ CREATE TABLE IF NOT EXISTS media.media_packs (
 );
 
 
+-- Name: media_packs_id_seq; Type: SEQUENCE; Schema: media; Owner: -
 
 ALTER TABLE media.media_packs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME media.media_packs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -997,9 +1242,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.package_gift_items (
 );
 
 
+-- Name: package_gift_items_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.package_gift_items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.package_gift_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1031,9 +1282,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.package_items (
 );
 
 
+-- Name: package_items_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.package_items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.package_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1051,9 +1308,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.package_raw_records (
 );
 
 
+-- Name: package_raw_records_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.package_raw_records ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.package_raw_records_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1096,9 +1359,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.packages (
 );
 
 
+-- Name: packages_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.packages ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.packages_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1116,9 +1385,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.purchase_order_raw_records (
 );
 
 
+-- Name: purchase_order_raw_records_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.purchase_order_raw_records ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.purchase_order_raw_records_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1149,9 +1424,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.purchase_prices (
 );
 
 
+-- Name: purchase_prices_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.purchase_prices ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.purchase_prices_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1168,9 +1449,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.sync_cursors (
 );
 
 
+-- Name: sync_cursors_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.sync_cursors ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.sync_cursors_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1190,9 +1477,15 @@ CREATE TABLE IF NOT EXISTS miaoshou.sync_issues (
 );
 
 
+-- Name: sync_issues_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
 
 ALTER TABLE miaoshou.sync_issues ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.sync_issues_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1233,8 +1526,15 @@ CREATE TABLE IF NOT EXISTS plugin.ad_coverage_daily (
 );
 
 
+-- Name: ad_coverage_daily_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
+
 ALTER TABLE plugin.ad_coverage_daily ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.ad_coverage_daily_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1258,9 +1558,15 @@ CREATE TABLE IF NOT EXISTS plugin.ad_daily (
 );
 
 
+-- Name: ad_daily_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.ad_daily ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.ad_daily_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1287,9 +1593,15 @@ CREATE TABLE IF NOT EXISTS plugin.ad_raw_log (
 );
 
 
+-- Name: ad_raw_log_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.ad_raw_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.ad_raw_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1313,9 +1625,15 @@ CREATE TABLE IF NOT EXISTS plugin.ad_today (
 );
 
 
+-- Name: ad_today_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.ad_today ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.ad_today_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1338,9 +1656,15 @@ CREATE TABLE IF NOT EXISTS plugin.after_sale_items (
 );
 
 
+-- Name: after_sale_items_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.after_sale_items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.after_sale_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1362,9 +1686,15 @@ CREATE TABLE IF NOT EXISTS plugin.after_sales (
 );
 
 
+-- Name: after_sales_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.after_sales ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.after_sales_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1391,9 +1721,15 @@ CREATE TABLE IF NOT EXISTS plugin.alibaba_order_details (
 );
 
 
+-- Name: alibaba_order_details_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.alibaba_order_details ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.alibaba_order_details_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1421,9 +1757,15 @@ CREATE TABLE IF NOT EXISTS plugin.alibaba_orders (
 );
 
 
+-- Name: alibaba_orders_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.alibaba_orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.alibaba_orders_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1444,9 +1786,15 @@ CREATE TABLE IF NOT EXISTS plugin.alibaba_refunds (
 );
 
 
+-- Name: alibaba_refunds_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.alibaba_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.alibaba_refunds_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1459,12 +1807,21 @@ CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
     source text DEFAULT 'manual'::text NOT NULL,
     created_by text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK (((length(order_no) >= 1) AND (length(order_no) <= 64))),
+    CONSTRAINT ck_buy_assistant_refunds_source CHECK ((source = ANY (ARRAY['hook'::text, 'manual'::text])))
 );
 
 
+-- Name: buy_assistant_refunds_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
+
 ALTER TABLE plugin.buy_assistant_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.buy_assistant_refunds_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1486,9 +1843,15 @@ CREATE TABLE IF NOT EXISTS plugin.campaign_opt_logs (
 );
 
 
+-- Name: campaign_opt_logs_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.campaign_opt_logs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.campaign_opt_logs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1510,9 +1873,15 @@ CREATE TABLE IF NOT EXISTS plugin.intercept_configs (
 );
 
 
+-- Name: intercept_configs_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.intercept_configs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.intercept_configs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1534,9 +1903,15 @@ CREATE TABLE IF NOT EXISTS plugin.intercept_sessions (
 );
 
 
+-- Name: intercept_sessions_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.intercept_sessions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.intercept_sessions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1554,9 +1929,15 @@ CREATE TABLE IF NOT EXISTS plugin.intercept_sync_cursors (
 );
 
 
+-- Name: intercept_sync_cursors_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.intercept_sync_cursors ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.intercept_sync_cursors_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1592,9 +1973,15 @@ CREATE TABLE IF NOT EXISTS plugin.intercepted_requests (
 );
 
 
+-- Name: intercepted_requests_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.intercepted_requests ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.intercepted_requests_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1663,9 +2050,15 @@ CREATE TABLE IF NOT EXISTS plugin.order_details (
 );
 
 
+-- Name: order_details_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.order_details ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.order_details_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1691,9 +2084,15 @@ CREATE TABLE IF NOT EXISTS plugin.order_lines (
 );
 
 
+-- Name: order_lines_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.order_lines ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.order_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1713,9 +2112,15 @@ CREATE TABLE IF NOT EXISTS plugin.order_timeline (
 );
 
 
+-- Name: order_timeline_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.order_timeline ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.order_timeline_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1743,9 +2148,15 @@ CREATE TABLE IF NOT EXISTS plugin.orders (
 );
 
 
+-- Name: orders_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.orders_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1767,9 +2178,15 @@ CREATE TABLE IF NOT EXISTS plugin.plugin_logs (
 );
 
 
+-- Name: plugin_logs_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.plugin_logs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.plugin_logs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1800,9 +2217,15 @@ CREATE TABLE IF NOT EXISTS plugin.settlement_details (
 );
 
 
+-- Name: settlement_details_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.settlement_details ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.settlement_details_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1835,9 +2258,15 @@ CREATE TABLE IF NOT EXISTS plugin.settlements (
 );
 
 
+-- Name: settlements_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.settlements ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.settlements_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1858,9 +2287,15 @@ CREATE TABLE IF NOT EXISTS plugin.shipments (
 );
 
 
+-- Name: shipments_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.shipments ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.shipments_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1880,9 +2315,15 @@ CREATE TABLE IF NOT EXISTS plugin.tracking_events (
 );
 
 
+-- Name: tracking_events_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
 
 ALTER TABLE plugin.tracking_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.tracking_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1902,9 +2343,15 @@ CREATE TABLE IF NOT EXISTS procurement.manual_product_costs (
 );
 
 
+-- Name: manual_product_costs_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 
 ALTER TABLE procurement.manual_product_costs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME procurement.manual_product_costs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1923,9 +2370,15 @@ CREATE TABLE IF NOT EXISTS procurement.procurement_accounts (
 );
 
 
+-- Name: procurement_accounts_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 
 ALTER TABLE procurement.procurement_accounts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME procurement.procurement_accounts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1951,9 +2404,15 @@ CREATE TABLE IF NOT EXISTS procurement.procurement_products (
 );
 
 
+-- Name: procurement_products_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 
 ALTER TABLE procurement.procurement_products ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME procurement.procurement_products_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1981,9 +2440,15 @@ CREATE TABLE IF NOT EXISTS procurement.spu_images (
 );
 
 
+-- Name: spu_images_id_seq; Type: SEQUENCE; Schema: procurement; Owner: -
 
 ALTER TABLE procurement.spu_images ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME procurement.spu_images_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2038,6 +2503,7 @@ CREATE TABLE IF NOT EXISTS publishing.daily_batches (
     control_version integer NOT NULL,
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
     CONSTRAINT daily_batch_phase_check CHECK ((phase = ANY (ARRAY['planned'::text, 'publishing'::text, 'linking'::text, 'complete'::text, 'partial'::text])))
 );
 
@@ -2051,6 +2517,24 @@ CREATE TABLE IF NOT EXISTS publishing.daily_commands (
     request_id text NOT NULL,
     payload_hash text NOT NULL,
     response jsonb NOT NULL
+);
+
+
+-- Name: daily_device_bindings; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_device_bindings (
+    device_serial text NOT NULL,
+    shop_pk bigint NOT NULL,
+    machine_label text NOT NULL,
+    machine_index integer NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    created_by text NOT NULL,
+    updated_by text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT daily_device_binding_index_check CHECK ((machine_index >= 1)),
+    CONSTRAINT daily_device_binding_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text))
 );
 
 
@@ -2072,9 +2556,15 @@ CREATE TABLE IF NOT EXISTS publishing.daily_events (
 );
 
 
+-- Name: daily_events_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
 
 ALTER TABLE publishing.daily_events ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
     SEQUENCE NAME publishing.daily_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2253,9 +2743,15 @@ CREATE TABLE IF NOT EXISTS publishing.video_publish_attempts (
 );
 
 
+-- Name: video_publish_attempts_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
 
 ALTER TABLE publishing.video_publish_attempts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME publishing.video_publish_attempts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2274,9 +2770,15 @@ CREATE TABLE IF NOT EXISTS publishing.video_publish_confirmations (
 );
 
 
+-- Name: video_publish_confirmations_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
 
 ALTER TABLE publishing.video_publish_confirmations ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME publishing.video_publish_confirmations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2357,9 +2859,15 @@ CREATE TABLE IF NOT EXISTS publishing.video_publish_tasks (
 );
 
 
+-- Name: video_publish_tasks_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
 
 ALTER TABLE publishing.video_publish_tasks ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME publishing.video_publish_tasks_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2413,9 +2921,15 @@ CREATE TABLE IF NOT EXISTS reporting.product_cost_snapshots (
 );
 
 
+-- Name: product_cost_snapshots_id_seq; Type: SEQUENCE; Schema: reporting; Owner: -
 
 ALTER TABLE reporting.product_cost_snapshots ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME reporting.product_cost_snapshots_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2441,9 +2955,15 @@ CREATE TABLE IF NOT EXISTS reporting.product_profit_daily (
 );
 
 
+-- Name: product_profit_daily_id_seq; Type: SEQUENCE; Schema: reporting; Owner: -
 
 ALTER TABLE reporting.product_profit_daily ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME reporting.product_profit_daily_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2470,9 +2990,15 @@ CREATE TABLE IF NOT EXISTS reporting.shop_fee_rate_estimates (
 );
 
 
+-- Name: shop_fee_rate_estimates_id_seq; Type: SEQUENCE; Schema: reporting; Owner: -
 
 ALTER TABLE reporting.shop_fee_rate_estimates ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME reporting.shop_fee_rate_estimates_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2624,9 +3150,15 @@ CREATE TABLE IF NOT EXISTS security.api_keys (
 );
 
 
+-- Name: api_keys_id_seq; Type: SEQUENCE; Schema: security; Owner: -
 
 ALTER TABLE security.api_keys ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME security.api_keys_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2692,9 +3224,15 @@ CREATE TABLE IF NOT EXISTS security.user_sessions (
 );
 
 
+-- Name: user_sessions_id_seq; Type: SEQUENCE; Schema: security; Owner: -
 
 ALTER TABLE security.user_sessions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME security.user_sessions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -2714,18 +3252,26 @@ CREATE TABLE IF NOT EXISTS security.users (
 );
 
 
+-- Name: users_id_seq; Type: SEQUENCE; Schema: security; Owner: -
 
 ALTER TABLE security.users ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME security.users_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
 -- Name: enum_map id; Type: DEFAULT; Schema: config; Owner: -
 
+ALTER TABLE ONLY config.enum_map ALTER COLUMN id SET DEFAULT nextval('config.enum_map_id_seq'::regclass);
 
 
 -- Name: runtime_config_revisions id; Type: DEFAULT; Schema: config; Owner: -
 
+ALTER TABLE ONLY config.runtime_config_revisions ALTER COLUMN id SET DEFAULT nextval('config.runtime_config_revisions_id_seq'::regclass);
 
 
 -- Name: case_lines case_lines_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
@@ -3208,22 +3754,10 @@ ALTER TABLE ONLY plugin.alibaba_order_details
     ADD CONSTRAINT alibaba_order_details_pkey PRIMARY KEY (id);
 
 
--- Name: alibaba_order_details uq_alibaba_order_details_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.alibaba_order_details
-    ADD CONSTRAINT uq_alibaba_order_details_account_order UNIQUE (account_id, order_id);
-
-
 -- Name: alibaba_orders alibaba_orders_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.alibaba_orders
     ADD CONSTRAINT alibaba_orders_pkey PRIMARY KEY (id);
-
-
--- Name: alibaba_orders uq_alibaba_orders_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.alibaba_orders
-    ADD CONSTRAINT uq_alibaba_orders_account_order UNIQUE (account_id, order_id);
 
 
 -- Name: alibaba_refunds alibaba_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -3232,34 +3766,10 @@ ALTER TABLE ONLY plugin.alibaba_refunds
     ADD CONSTRAINT alibaba_refunds_pkey PRIMARY KEY (id);
 
 
--- Name: alibaba_refunds uq_alibaba_refunds_account_refund; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.alibaba_refunds
-    ADD CONSTRAINT uq_alibaba_refunds_account_refund UNIQUE (account_id, refund_id);
-
-
 -- Name: buy_assistant_refunds buy_assistant_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT buy_assistant_refunds_pkey PRIMARY KEY (id);
-
-
--- Name: buy_assistant_refunds ck_buy_assistant_refunds_source; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE plugin.buy_assistant_refunds
-    ADD CONSTRAINT ck_buy_assistant_refunds_source CHECK ((source = ANY (ARRAY['hook'::text, 'manual'::text]))) NOT VALID;
-
-
--- Name: buy_assistant_refunds ck_buy_assistant_refunds_order_no_length; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE plugin.buy_assistant_refunds
-    ADD CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK ((length(order_no) BETWEEN 1 AND 64)) NOT VALID;
-
-
--- Name: buy_assistant_refunds uq_buy_assistant_refunds_order_no; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.buy_assistant_refunds
-    ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
 
 
 -- Name: campaign_opt_logs campaign_opt_logs_log_id_key; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -3418,6 +3928,30 @@ ALTER TABLE ONLY plugin.after_sales
     ADD CONSTRAINT uq_after_sales_shop_cancel UNIQUE (shop_id, cancel_id);
 
 
+-- Name: alibaba_order_details uq_alibaba_order_details_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_order_details
+    ADD CONSTRAINT uq_alibaba_order_details_account_order UNIQUE (account_id, order_id);
+
+
+-- Name: alibaba_orders uq_alibaba_orders_account_order; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_orders
+    ADD CONSTRAINT uq_alibaba_orders_account_order UNIQUE (account_id, order_id);
+
+
+-- Name: alibaba_refunds uq_alibaba_refunds_account_refund; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.alibaba_refunds
+    ADD CONSTRAINT uq_alibaba_refunds_account_refund UNIQUE (account_id, refund_id);
+
+
+-- Name: buy_assistant_refunds uq_buy_assistant_refunds_order_no; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_refunds
+    ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
+
+
 -- Name: order_details uq_order_details_shop_order; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.order_details
@@ -3532,6 +4066,12 @@ ALTER TABLE ONLY publishing.daily_commands
     ADD CONSTRAINT daily_commands_pkey PRIMARY KEY (id);
 
 
+-- Name: daily_device_bindings daily_device_bindings_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_bindings
+    ADD CONSTRAINT daily_device_bindings_pkey PRIMARY KEY (device_serial);
+
+
 -- Name: daily_events daily_events_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_events
@@ -3592,16 +4132,16 @@ ALTER TABLE ONLY publishing.daily_actions
     ADD CONSTRAINT uq_daily_action_logical UNIQUE (logical_key);
 
 
--- Name: daily_batches uq_daily_batch_day; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_batches
-    ADD CONSTRAINT uq_daily_batch_day UNIQUE (workflow_key, business_date);
-
-
 -- Name: daily_commands uq_daily_command_request; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_commands
     ADD CONSTRAINT uq_daily_command_request UNIQUE (actor, operation, request_id);
+
+
+-- Name: daily_device_bindings uq_daily_device_binding_machine; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_bindings
+    ADD CONSTRAINT uq_daily_device_binding_machine UNIQUE (shop_pk, machine_index);
 
 
 -- Name: daily_events uq_daily_event_key; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -4042,7 +4582,7 @@ CREATE INDEX IF NOT EXISTS ix_settlement_txn_sales_order ON finance.settlement_t
 
 -- Name: uq_settlement_statements_ext; Type: INDEX; Schema: finance; Owner: -
 
-CREATE UNIQUE INDEX uq_settlement_statements_ext ON finance.settlement_statements USING btree (external_statement_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_settlement_statements_ext ON finance.settlement_statements USING btree (external_statement_id);
 
 
 -- Name: ix_shipments_status; Type: INDEX; Schema: fulfillment; Owner: -
@@ -4272,7 +4812,7 @@ CREATE INDEX IF NOT EXISTS idx_intercept_configs_domain ON plugin.intercept_conf
 
 -- Name: idx_intercept_configs_domain_endpoint; Type: INDEX; Schema: plugin; Owner: -
 
-CREATE UNIQUE INDEX idx_intercept_configs_domain_endpoint ON plugin.intercept_configs USING btree (domain, endpoint);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_intercept_configs_domain_endpoint ON plugin.intercept_configs USING btree (domain, endpoint);
 
 
 -- Name: idx_intercept_configs_mode; Type: INDEX; Schema: plugin; Owner: -
@@ -4452,7 +4992,7 @@ CREATE INDEX IF NOT EXISTS ix_spu_images_product_status ON procurement.spu_image
 
 -- Name: uq_manual_costs_one_open; Type: INDEX; Schema: procurement; Owner: -
 
-CREATE UNIQUE INDEX uq_manual_costs_one_open ON procurement.manual_product_costs USING btree (spu_pk) WHERE (valid_to IS NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_manual_costs_one_open ON procurement.manual_product_costs USING btree (spu_pk) WHERE (valid_to IS NULL);
 
 
 -- Name: ix_publishing_daily_actions_batch_id; Type: INDEX; Schema: publishing; Owner: -
@@ -4492,32 +5032,37 @@ CREATE INDEX IF NOT EXISTS ix_video_publish_queue ON publishing.video_publish_ta
 
 -- Name: uq_daily_active_hold; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_daily_active_hold ON publishing.daily_holds USING btree (kind, scope_type, scope_key) WHERE (status <> 'resolved'::text);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_active_hold ON publishing.daily_holds USING btree (kind, scope_type, scope_key) WHERE (status <> 'resolved'::text);
+
+
+-- Name: uq_daily_batch_day; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_batch_day ON publishing.daily_batches USING btree (workflow_key, business_date) WHERE (deleted_at IS NULL);
 
 
 -- Name: uq_daily_platform_publication; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_daily_platform_publication ON publishing.daily_video_tasks USING btree (account_id, platform_video_id) WHERE (platform_video_id IS NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_platform_publication ON publishing.daily_video_tasks USING btree (account_id, platform_video_id) WHERE (platform_video_id IS NOT NULL);
 
 
 -- Name: uq_daily_session_active_slot; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_daily_session_active_slot ON publishing.daily_actions USING btree (execution_session_id) WHERE (status = ANY (ARRAY['leased'::text, 'inflight'::text]));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_session_active_slot ON publishing.daily_actions USING btree (execution_session_id) WHERE (status = ANY (ARRAY['leased'::text, 'inflight'::text]));
 
 
 -- Name: uq_video_publish_confirm_once; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_video_publish_confirm_once ON publishing.video_publish_confirmations USING btree (task_id) WHERE ((action = 'confirm_published'::text) AND (to_status = 'succeeded'::text));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_video_publish_confirm_once ON publishing.video_publish_confirmations USING btree (task_id) WHERE ((action = 'confirm_published'::text) AND (to_status = 'succeeded'::text));
 
 
 -- Name: uq_video_publish_one_running_per_device; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_video_publish_one_running_per_device ON publishing.video_publish_tasks USING btree (target_device_serial) WHERE (status = 'running'::text);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_video_publish_one_running_per_device ON publishing.video_publish_tasks USING btree (target_device_serial) WHERE (status = 'running'::text);
 
 
 -- Name: uq_video_publish_task_active_attempt; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX uq_video_publish_task_active_attempt ON publishing.video_publish_attempts USING btree (task_id) WHERE (status = ANY (ARRAY['created'::text, 'submitting'::text, 'queued'::text, 'running'::text, 'unknown'::text]));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_video_publish_task_active_attempt ON publishing.video_publish_attempts USING btree (task_id) WHERE (status = ANY (ARRAY['created'::text, 'submitting'::text, 'queued'::text, 'running'::text, 'unknown'::text]));
 
 
 -- Name: ix_cost_snapshots_method; Type: INDEX; Schema: reporting; Owner: -
@@ -4765,31 +5310,6 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_cursors_touch BEFORE UPDATE ON miaos
 CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaoshou.sync_issues FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
--- Name: alibaba_order_details trg_plugin_alibaba_order_details_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_alibaba_order_details_touch BEFORE UPDATE ON plugin.alibaba_order_details FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: alibaba_orders trg_plugin_alibaba_orders_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_alibaba_orders_touch BEFORE UPDATE ON plugin.alibaba_orders FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: alibaba_refunds trg_plugin_alibaba_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plugin.alibaba_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: ad_coverage_daily trg_plugin_ad_coverage_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_ad_coverage_daily_touch BEFORE UPDATE ON plugin.ad_coverage_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
 -- Name: ad_daily trg_analytics_ad_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_analytics_ad_daily_touch BEFORE UPDATE ON plugin.ad_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -4820,6 +5340,31 @@ CREATE OR REPLACE TRIGGER trg_intercept_configs_updated_at BEFORE UPDATE ON plug
 CREATE OR REPLACE TRIGGER trg_intercept_sync_cursors_updated_at BEFORE UPDATE ON plugin.intercept_sync_cursors FOR EACH ROW EXECUTE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at();
 
 
+-- Name: ad_coverage_daily trg_plugin_ad_coverage_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_ad_coverage_daily_touch BEFORE UPDATE ON plugin.ad_coverage_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_order_details trg_plugin_alibaba_order_details_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_order_details_touch BEFORE UPDATE ON plugin.alibaba_order_details FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_orders trg_plugin_alibaba_orders_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_orders_touch BEFORE UPDATE ON plugin.alibaba_orders FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: alibaba_refunds trg_plugin_alibaba_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plugin.alibaba_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: manual_product_costs trg_procurement_manual_product_costs_touch; Type: TRIGGER; Schema: procurement; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_procurement_manual_product_costs_touch BEFORE UPDATE ON procurement.manual_product_costs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -4838,6 +5383,11 @@ CREATE OR REPLACE TRIGGER trg_procurement_procurement_products_touch BEFORE UPDA
 -- Name: spu_images trg_procurement_spu_images_touch; Type: TRIGGER; Schema: procurement; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_procurement_spu_images_touch BEFORE UPDATE ON procurement.spu_images FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: daily_device_bindings trg_publishing_daily_device_bindings_touch; Type: TRIGGER; Schema: publishing; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_publishing_daily_device_bindings_touch BEFORE UPDATE ON publishing.daily_device_bindings FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: video_publish_attempts trg_video_publish_attempt_identity; Type: TRIGGER; Schema: publishing; Owner: -
@@ -5320,6 +5870,12 @@ ALTER TABLE ONLY publishing.daily_actions
 
 ALTER TABLE ONLY publishing.daily_actions
     ADD CONSTRAINT daily_actions_video_task_id_fkey FOREIGN KEY (video_task_id) REFERENCES publishing.daily_video_tasks(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_device_bindings daily_device_bindings_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_bindings
+    ADD CONSTRAINT daily_device_bindings_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
 
 
 -- Name: daily_events daily_events_action_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -

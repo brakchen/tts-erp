@@ -20,14 +20,14 @@ because by then the live DB has no legacy public.* tables to confuse it
 """
 from __future__ import annotations
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
 
 revision: str = "0001_init_nine_schemas"
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -44,6 +44,26 @@ def upgrade() -> None:
         "security",
     ):
         op.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+
+    # ── shared updated_at trigger function ────────────────────────────
+    # BEFORE UPDATE 触发器统一调用它维护 updated_at（真实当前时间，per
+    # ADR-0001）。第一个触发器在 0010 创建，本函数必须先在库内存在；
+    # 此前只有 base_schema.sql / schema dump 携带它，纯 alembic 空库链
+    # 会在 0010 失败。
+    op.execute("""CREATE FUNCTION public.fn_touch_updated_at() RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+    BEGIN
+      NEW.updated_at := clock_timestamp();
+      RETURN NEW;
+    END;
+    $$""")
+    op.execute(
+        "COMMENT ON FUNCTION public.fn_touch_updated_at() IS 'BEFORE UPDATE "
+        "trigger: 自动把 NEW.updated_at 设为 clock_timestamp()(真实当前时间,"
+        "不是事务开始时间,所有 v2 表统一通过此函数维护最近一次修改时间,"
+        "per ADR-0001)。'"
+    )
 
     # ── integration.* (5) ──────────────────────────────────────────────
     op.execute("""CREATE TABLE integration.credentials (
@@ -104,6 +124,7 @@ def upgrade() -> None:
         cursor_value TEXT,
         cursor_epoch_ms BIGINT,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         PRIMARY KEY (id),
         CONSTRAINT uq_sync_cursors_job_scope UNIQUE (job_name, scope)
     )""")
@@ -116,6 +137,8 @@ def upgrade() -> None:
         details JSONB,
         detected_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         resolved_at TIMESTAMP WITH TIME ZONE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         PRIMARY KEY (id)
     )""")
     op.execute("CREATE INDEX ix_sync_issues_job_resolved ON integration.sync_issues (job_name, resolved_at)")
@@ -124,7 +147,7 @@ def upgrade() -> None:
     op.execute("""CREATE TABLE commerce.shops (
         id BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL,
         platform TEXT NOT NULL,
-        external_account_id TEXT NOT NULL,
+        shop_id TEXT NOT NULL,
         account_name TEXT,
         region TEXT,
         seller_type TEXT,
@@ -133,7 +156,7 @@ def upgrade() -> None:
         source_updated_at TIMESTAMP WITH TIME ZONE,
         synced_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         PRIMARY KEY (id),
-        CONSTRAINT uq_shops_platform_ext UNIQUE (platform, external_account_id),
+        CONSTRAINT uq_shops_platform_ext UNIQUE (platform, shop_id),
         FOREIGN KEY(credential_id) REFERENCES integration.credentials(id) ON DELETE SET NULL
     )""")
     op.execute("CREATE INDEX ix_shops_status ON commerce.shops (status)")
@@ -141,7 +164,7 @@ def upgrade() -> None:
     op.execute("""CREATE TABLE commerce.products_spu (
         id BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL,
         shop_pk BIGINT NOT NULL,
-        external_product_id TEXT NOT NULL,
+        spu_id TEXT NOT NULL,
         title TEXT,
         category_id TEXT,
         status TEXT,
@@ -151,7 +174,7 @@ def upgrade() -> None:
         raw_record_id BIGINT,
         synced_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         PRIMARY KEY (id),
-        CONSTRAINT uq_products_spu_account_ext UNIQUE (shop_pk, external_product_id),
+        CONSTRAINT uq_products_spu_account_ext UNIQUE (shop_pk, spu_id),
         FOREIGN KEY(shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT,
         FOREIGN KEY(raw_record_id) REFERENCES integration.raw_records(id) ON DELETE SET NULL
     )""")
@@ -160,7 +183,7 @@ def upgrade() -> None:
     op.execute("""CREATE TABLE commerce.products_sku (
         id BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL,
         spu_pk BIGINT NOT NULL,
-        external_variant_id TEXT NOT NULL,
+        sku_id TEXT NOT NULL,
         seller_sku TEXT,
         variant_name TEXT,
         attributes JSONB,
@@ -170,7 +193,7 @@ def upgrade() -> None:
         raw_record_id BIGINT,
         synced_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
         PRIMARY KEY (id),
-        CONSTRAINT uq_channel_variants_product_ext UNIQUE (spu_pk, external_variant_id),
+        CONSTRAINT uq_channel_variants_product_ext UNIQUE (spu_pk, sku_id),
         FOREIGN KEY(spu_pk) REFERENCES commerce.products_spu(id) ON DELETE RESTRICT,
         FOREIGN KEY(raw_record_id) REFERENCES integration.raw_records(id) ON DELETE SET NULL
     )""")
@@ -185,8 +208,8 @@ def upgrade() -> None:
         payment_amount NUMERIC(20, 4),
         total_amount NUMERIC(20, 4),
         fulfillment_type TEXT,
-        source_created_at TIMESTAMP WITH TIME ZONE,
-        source_updated_at TIMESTAMP WITH TIME ZONE,
+        order_time TIMESTAMP WITH TIME ZONE,
+        order_modify_time TIMESTAMP WITH TIME ZONE,
         paid_at TIMESTAMP WITH TIME ZONE,
         shipped_at TIMESTAMP WITH TIME ZONE,
         delivered_at TIMESTAMP WITH TIME ZONE,
@@ -257,6 +280,10 @@ def upgrade() -> None:
         raw_record_id BIGINT,
         source_updated_at TIMESTAMP WITH TIME ZONE,
         synced_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        source_unit_cost NUMERIC(20,4),
+        source_min_unit_cost NUMERIC(20,4),
+        source_max_unit_cost NUMERIC(20,4),
         PRIMARY KEY (id),
         CONSTRAINT uq_procurement_products_account_ext UNIQUE (procurement_account_id, external_product_id),
         FOREIGN KEY(procurement_account_id) REFERENCES procurement.procurement_accounts(id) ON DELETE RESTRICT,
@@ -697,6 +724,104 @@ def upgrade() -> None:
         PRIMARY KEY (id),
         CONSTRAINT ix_api_keys_key_hash UNIQUE (key_hash)
     )""")
+
+    # ── 带外补齐（historical drift backfill）──────────────────────────
+    # 历史上 naming-refactor / v1→v2 演进有一部分是手工带外执行的，
+    # 生产库因此多出这些 updated_at/created_at 列和 fn_touch 触发器，而
+    # 迁移链从未创建它们 —— 纯 alembic 空库链到 0045 等处就会缺列失败。
+    # 现在统一回填进初始迁移，使空库链与生产结构一致。
+    for stmt in (
+        "ALTER TABLE after_sales.case_lines ADD COLUMN created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE after_sales.case_lines ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE after_sales.cases ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE commerce.shops ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE commerce.products_spu ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE commerce.products_sku ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE commerce.sales_orders ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE commerce.sales_order_lines ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE finance.payouts ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE finance.settlement_components ADD COLUMN created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE finance.settlement_components ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE finance.settlement_statements ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE finance.settlement_transactions ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE fulfillment.shipments ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE fulfillment.tracking_events ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE integration.raw_records ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE integration.sync_jobs ADD COLUMN created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE integration.sync_jobs ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE procurement.manual_product_costs ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE procurement.procurement_accounts ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE reporting.product_cost_snapshots ADD COLUMN created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE reporting.product_cost_snapshots ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE reporting.product_profit_daily ADD COLUMN created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE reporting.product_profit_daily ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+        "ALTER TABLE security.api_keys ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL",
+    ):
+        op.execute(stmt)
+
+    # procurement.spu_images 同样从未出现在迁移链里（带外创建，app 在用）。
+    # 依赖 security.api_keys，所以只能放在本区块。
+    op.execute("""CREATE TABLE procurement.spu_images (
+        id BIGINT GENERATED ALWAYS AS IDENTITY NOT NULL,
+        shop_pk BIGINT NOT NULL,
+        spu_pk BIGINT NOT NULL,
+        object_key TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size_bytes BIGINT NOT NULL,
+        status TEXT DEFAULT 'awaiting_upload' NOT NULL,
+        uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        uploaded_by_key_id BIGINT,
+        uploaded_by_prefix TEXT,
+        deleted_at TIMESTAMP WITH TIME ZONE,
+        failure_reason TEXT,
+        raw_metadata JSONB,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+        PRIMARY KEY (id),
+        CONSTRAINT spu_images_object_key_key UNIQUE (object_key),
+        CONSTRAINT spu_images_size_bytes_check CHECK (size_bytes > 0 AND size_bytes <= 8388608),
+        CONSTRAINT spu_images_status_check CHECK (status IN ('awaiting_upload', 'ready', 'failed')),
+        FOREIGN KEY(shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT,
+        FOREIGN KEY(spu_pk) REFERENCES commerce.products_spu(id) ON DELETE RESTRICT,
+        FOREIGN KEY(uploaded_by_key_id) REFERENCES security.api_keys(id) ON DELETE SET NULL
+    )""")
+    op.execute("CREATE INDEX ix_spu_images_account_uploaded ON procurement.spu_images (shop_pk, uploaded_at DESC) WHERE deleted_at IS NULL")
+    op.execute("CREATE INDEX ix_spu_images_product_status ON procurement.spu_images (spu_pk, status) WHERE deleted_at IS NULL")
+
+    # 与生产库同名的 fn_touch 触发器（触发器名保留历史 channel_* 命名，
+    # 与 docs/schema/schema_tts_erp.sql 一致）。
+    for trigger_name, table in (
+        ("trg_after_sales_case_lines_touch", "after_sales.case_lines"),
+        ("trg_after_sales_cases_touch", "after_sales.cases"),
+        ("trg_commerce_channel_accounts_touch", "commerce.shops"),
+        ("trg_commerce_channel_products_touch", "commerce.products_spu"),
+        ("trg_commerce_channel_product_variants_touch", "commerce.products_sku"),
+        ("trg_commerce_sales_order_lines_touch", "commerce.sales_order_lines"),
+        ("trg_commerce_sales_orders_touch", "commerce.sales_orders"),
+        ("trg_finance_payouts_touch", "finance.payouts"),
+        ("trg_finance_settlement_components_touch", "finance.settlement_components"),
+        ("trg_finance_settlement_statements_touch", "finance.settlement_statements"),
+        ("trg_finance_settlement_transactions_touch", "finance.settlement_transactions"),
+        ("trg_fulfillment_shipments_touch", "fulfillment.shipments"),
+        ("trg_fulfillment_tracking_events_touch", "fulfillment.tracking_events"),
+        ("trg_integration_credentials_touch", "integration.credentials"),
+        ("trg_integration_raw_records_touch", "integration.raw_records"),
+        ("trg_integration_sync_cursors_touch", "integration.sync_cursors"),
+        ("trg_integration_sync_issues_touch", "integration.sync_issues"),
+        ("trg_integration_sync_jobs_touch", "integration.sync_jobs"),
+        ("trg_procurement_manual_product_costs_touch", "procurement.manual_product_costs"),
+        ("trg_procurement_procurement_accounts_touch", "procurement.procurement_accounts"),
+        ("trg_procurement_procurement_products_touch", "procurement.procurement_products"),
+        ("trg_procurement_spu_images_touch", "procurement.spu_images"),
+        ("trg_reporting_product_cost_snapshots_touch", "reporting.product_cost_snapshots"),
+        ("trg_reporting_product_profit_daily_touch", "reporting.product_profit_daily"),
+        ("trg_security_api_keys_touch", "security.api_keys"),
+    ):
+        op.execute(
+            f"CREATE TRIGGER {trigger_name} BEFORE UPDATE ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at()"
+        )
     op.execute("CREATE INDEX ix_api_keys_role ON security.api_keys (role)")
 
 
@@ -704,6 +829,7 @@ def downgrade() -> None:
     # Reverse in dependency order. We do not drop public.* — that's
     # the legacy mirror, never our concern.
     op.execute("DROP VIEW IF EXISTS linkage.effective_product_links")
+    op.execute("DROP FUNCTION IF EXISTS public.fn_touch_updated_at()")
     for schema, tables in (
         ("security", ["api_keys"]),
         ("reporting", ["shipment_tracking_summary", "product_profit_daily", "product_cost_snapshots"]),
@@ -711,7 +837,7 @@ def downgrade() -> None:
         ("finance", ["settlement_components", "settlement_transactions", "settlement_statements", "payouts"]),
         ("after_sales", ["case_lines", "cases"]),
         ("fulfillment", ["tracking_events", "shipment_lines", "shipments"]),
-        ("procurement", ["manual_product_costs", "purchase_order_lines", "purchase_orders", "procurement_product_variants", "procurement_products", "procurement_accounts"]),
+        ("procurement", ["spu_images", "manual_product_costs", "purchase_order_lines", "purchase_orders", "procurement_product_variants", "procurement_products", "procurement_accounts"]),
         ("commerce", ["sales_order_lines", "sales_orders", "products_sku", "products_spu", "shops"]),
         ("integration", ["sync_issues", "sync_cursors", "sync_jobs", "raw_records", "credentials"]),
     ):

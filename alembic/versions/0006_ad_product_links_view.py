@@ -22,7 +22,7 @@ Create Date: 2026-09-05
 - 窗口元数据: observed_days / first_day / last_day —— 让"累计"口径可解释
   （ad_raw 不 purge，随插件持续 dump 而增长）
 - ERP 富化: LEFT JOIN commerce.shops / products_spu
-  （seller_id = shops.external_account_id,SPU = external_product_id），
+  （seller_id = shops.shop_id,SPU = products_spu.spu_id），
   命中则带出内部 shop_pk / spu_pk，否则 NULL
 - 健壮性: 数值字段来自 JSON 字符串,先正则校验再 ::numeric / ::bigint；
   缺失/脏值按 NULL 处理（SUM 忽略），修复前 schema（仅 product_id）的旧行
@@ -112,10 +112,10 @@ def upgrade() -> None:
             JOIN latest l USING (seller_id, advertiser_id, campaign_id, product_id)
             LEFT JOIN commerce.shops ca
                    ON ca.platform = 'tiktok'
-                  AND ca.external_account_id = d.seller_id
+                  AND ca.shop_id = d.seller_id
             LEFT JOIN commerce.products_spu cp
                    ON cp.shop_pk = ca.id
-                  AND cp.external_product_id = d.product_id
+                  AND cp.spu_id = d.product_id
             GROUP BY d.seller_id, d.advertiser_id, d.campaign_id, d.product_id,
                      l.product_name, l.product_status, l.gmv_max_bid_type,
                      ca.id, cp.id
