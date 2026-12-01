@@ -277,6 +277,8 @@ def _projection_inputs(**overrides) -> ProjectionInput:
         "projection_terminal_full_loss_qty": Decimal(2),
         "projection_completed_basis_order_count": 10,
         "projection_completed_full_loss_order_count": 1,
+        "projection_delivered_basis_order_count": 10,
+        "projection_delivered_full_loss_order_count": 1,
         "unsettled_order_count": 5,
         "confirmed_unsettled_full_loss_order_count": 0,
         "confirmed_unsettled_full_loss_qty": Decimal(0),
@@ -327,6 +329,7 @@ def test_projection_uses_completed_order_full_loss_rate_and_current_profit_delta
 
     assert result.status is ProjectionStatus.AVAILABLE
     assert result.completed_full_loss_rate == Decimal("0.10")
+    assert result.delivered_full_loss_rate == Decimal("0.10")
     assert result.refund_amount_rate == Decimal("0.10")
     assert result.projected_future_full_loss_order_count == Decimal("0.5")
     assert result.projected_future_full_loss_qty == Decimal(2)
@@ -472,11 +475,11 @@ def test_projection_completed_rate_is_independent_of_legacy_samples() -> None:
     assert result.projected_net_profit_cny is not None
 
 
-def test_projection_uses_current_cross_border_completed_order_ratio() -> None:
+def test_projection_uses_current_cross_border_delivered_order_ratio() -> None:
     result = calculate_projection(
         _projection_inputs(
-            projection_completed_basis_order_count=759,
-            projection_completed_full_loss_order_count=80,
+            projection_delivered_basis_order_count=759,
+            projection_delivered_full_loss_order_count=80,
             full_loss_exposure_unsettled_order_count=115,
             confirmed_full_loss_exposure_order_count=0,
             unresolved_full_loss_exposure_order_count=115,
@@ -489,13 +492,31 @@ def test_projection_uses_current_cross_border_completed_order_ratio() -> None:
     )
 
     rate = Decimal(80) / Decimal(759)
-    assert result.completed_full_loss_rate == rate
+    assert result.delivered_full_loss_rate == rate
+    # The legacy completed cohort stays on its own defaults and does not drive
+    # the projection anymore.
+    assert result.completed_full_loss_rate == Decimal("0.10")
     assert result.projected_future_full_loss_order_count == Decimal(115) * rate
     assert result.projected_future_full_loss_qty == Decimal(117) * rate
     assert result.projected_future_refund_amount_cny == Decimal("13568.22") * rate
 
 
-def test_projection_requires_a_completed_order_sample() -> None:
+def test_projection_requires_a_delivered_order_sample() -> None:
+    result = calculate_projection(
+        _projection_inputs(
+            projection_delivered_basis_order_count=0,
+            projection_delivered_full_loss_order_count=0,
+        )
+    )
+
+    assert result.status is ProjectionStatus.INSUFFICIENT_SAMPLE
+    assert result.delivered_full_loss_rate is None
+    # The legacy completed rate is still reported for compatibility.
+    assert result.completed_full_loss_rate == Decimal("0.10")
+    assert result.projected_net_profit_cny is None
+
+
+def test_projection_uses_delivered_sample_when_completed_sample_empty() -> None:
     result = calculate_projection(
         _projection_inputs(
             projection_completed_basis_order_count=0,
@@ -503,9 +524,11 @@ def test_projection_requires_a_completed_order_sample() -> None:
         )
     )
 
-    assert result.status is ProjectionStatus.INSUFFICIENT_SAMPLE
+    assert result.status is ProjectionStatus.AVAILABLE
+    assert result.delivered_full_loss_rate == Decimal("0.10")
     assert result.completed_full_loss_rate is None
-    assert result.projected_net_profit_cny is None
+    assert result.projected_future_full_loss_order_count == Decimal("0.5")
+    assert result.projected_net_profit_cny is not None
 
 
 def test_projection_without_unsettled_orders_matches_current_actual_result() -> None:

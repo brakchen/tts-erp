@@ -221,3 +221,16 @@ it('omits price-basis tip buttons and drops the coverage column', () => {
   expect(document.getElementById('price-status-purchase')).toBeNull();
 });
 
+
+it('renders the delivered-sample basis metrics in the projection card', () => {
+  const totals = { projection_delivered_basis_order_count: 353, projection_delivered_full_loss_order_count: 72, delivered_full_loss_rate: '0.2040' };
+  render(<Summary data={{ items: [], total: 0, totals, meta: { projection: null } }} />);
+  const sample = screen.getByRole('region', { name: '历史预测依据' });
+  expect(within(sample).getByText('已送达样本单')).toBeInTheDocument();
+  expect(within(sample).getByText('已送达全损单')).toBeInTheDocument();
+  expect(within(sample).getByText('已送达订单全损率')).toBeInTheDocument();
+  expect(within(sample).queryByText(/已完结/)).toBeNull();
+  expect(sample.querySelector('#sum-projection-delivered-basis-orders')).toHaveTextContent('353');
+  expect(sample.querySelector('#sum-projection-delivered-loss-orders')).toHaveTextContent('72');
+  expect(sample.querySelector('#sum-projection-delivered-full-loss-rate')).toHaveTextContent('20.40%');
+});

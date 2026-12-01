@@ -498,6 +498,15 @@ _SQL_ROI_PROJECTION = text(
                WHERE is_projection_sample AND is_completed_full_loss)
                AS projection_completed_full_loss_order_count,
            count(DISTINCT order_pk) FILTER (
+               WHERE is_projection_sample
+                 AND is_paid AND is_delivery_terminal)
+               AS projection_delivered_basis_order_count,
+           count(DISTINCT order_pk) FILTER (
+               WHERE is_projection_sample
+                 AND is_paid AND is_delivery_terminal
+                 AND is_completed_full_loss)
+               AS projection_delivered_full_loss_order_count,
+           count(DISTINCT order_pk) FILTER (
                WHERE is_current_window AND is_completed_full_loss)
                AS current_strict_full_loss_order_count,
            coalesce(sum(confirmed_full_loss_qty) FILTER (
@@ -815,6 +824,15 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
            count(DISTINCT order_pk) FILTER (
                WHERE is_projection_sample AND is_completed_full_loss)
                AS projection_completed_full_loss_order_count,
+           count(DISTINCT order_pk) FILTER (
+               WHERE is_projection_sample
+                 AND is_paid AND is_delivery_terminal)
+               AS projection_delivered_basis_order_count,
+           count(DISTINCT order_pk) FILTER (
+               WHERE is_projection_sample
+                 AND is_paid AND is_delivery_terminal
+                 AND is_completed_full_loss)
+               AS projection_delivered_full_loss_order_count,
            count(DISTINCT order_pk) FILTER (
                WHERE is_current_window AND is_completed_full_loss)
                AS current_strict_full_loss_order_count,
@@ -1558,6 +1576,8 @@ def _projection_scope_aggregate(
         "projection_terminal_full_loss_qty",
         "projection_completed_basis_order_count",
         "projection_completed_full_loss_order_count",
+        "projection_delivered_basis_order_count",
+        "projection_delivered_full_loss_order_count",
         "unsettled_order_count",
         "confirmed_unsettled_full_loss_order_count",
         "unresolved_unsettled_order_count",
@@ -1634,6 +1654,12 @@ def _projection_scope_aggregate(
             ),
             "projection_completed_full_loss_order_count": row_int(
                 p, "projection_completed_full_loss_order_count"
+            ),
+            "projection_delivered_basis_order_count": row_int(
+                p, "projection_delivered_basis_order_count"
+            ),
+            "projection_delivered_full_loss_order_count": row_int(
+                p, "projection_delivered_full_loss_order_count"
             ),
             "unsettled_order_count": row_int(p, "unsettled_order_count"),
             "confirmed_unsettled_full_loss_order_count": row_int(
@@ -1754,6 +1780,12 @@ def _projection_scope_aggregate(
         "projection_completed_full_loss_order_count": sum_fields[
             "projection_completed_full_loss_order_count"
         ],
+        "projection_delivered_basis_order_count": sum_fields[
+            "projection_delivered_basis_order_count"
+        ],
+        "projection_delivered_full_loss_order_count": sum_fields[
+            "projection_delivered_full_loss_order_count"
+        ],
         "unsettled_order_count": sum_fields["unsettled_order_count"],
         "delivered_unsettled_order_count": max(
             0,
@@ -1797,6 +1829,7 @@ def _projection_scope_aggregate(
         ),
         "projection_refund_amount_rate": projection.refund_amount_rate,
         "completed_full_loss_rate": projection.completed_full_loss_rate,
+        "delivered_full_loss_rate": projection.delivered_full_loss_rate,
         "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
         "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
         "projected_future_full_loss_order_count": projection.projected_future_full_loss_order_count,
@@ -2252,6 +2285,18 @@ def _query_spu_roi(
             if projection_facts
             else 0
         )
+        projection_delivered_basis_order_count = (
+            _row_int(projection_facts["projection_delivered_basis_order_count"])
+            if projection_facts
+            else 0
+        )
+        projection_delivered_full_loss_order_count = (
+            _row_int(
+                projection_facts["projection_delivered_full_loss_order_count"]
+            )
+            if projection_facts
+            else 0
+        )
         unsettled_order_count = (
             _row_int(projection_facts["unsettled_order_count"])
             if projection_facts
@@ -2404,6 +2449,12 @@ def _query_spu_roi(
                 ),
                 projection_completed_full_loss_order_count=(
                     projection_completed_full_loss_order_count
+                ),
+                projection_delivered_basis_order_count=(
+                    projection_delivered_basis_order_count
+                ),
+                projection_delivered_full_loss_order_count=(
+                    projection_delivered_full_loss_order_count
                 ),
                 unsettled_order_count=unsettled_order_count,
                 confirmed_unsettled_full_loss_order_count=(
@@ -2566,8 +2617,15 @@ def _query_spu_roi(
                 "projection_completed_full_loss_order_count": (
                     projection_completed_full_loss_order_count
                 ),
+                "projection_delivered_basis_order_count": (
+                    projection_delivered_basis_order_count
+                ),
+                "projection_delivered_full_loss_order_count": (
+                    projection_delivered_full_loss_order_count
+                ),
                 "projection_refund_amount_rate": projection.refund_amount_rate,
                 "completed_full_loss_rate": projection.completed_full_loss_rate,
+                "delivered_full_loss_rate": projection.delivered_full_loss_rate,
                 "unsettled_order_count": unsettled_order_count,
                 "delivered_unsettled_order_count": max(
                     0,
@@ -2932,7 +2990,7 @@ def _query_spu_roi(
     projection_warnings = list(
         projection_warning_codes(
             projection_totals["projection_status"],
-            projection_totals["projection_completed_basis_order_count"],
+            projection_totals["projection_delivered_basis_order_count"],
         )
     )
     if shop_pk is None:
@@ -2949,9 +3007,10 @@ def _query_spu_roi(
         maturity_lag_days=projection_policy.maturity_lag_days,
         sample_start=projection_window.sample_start,
         sample_end=projection_window.sample_end,
-        basis_order_count=projection_totals["projection_completed_basis_order_count"],
-        basis_full_loss_order_count=projection_totals["projection_completed_full_loss_order_count"],
+        basis_order_count=projection_totals["projection_delivered_basis_order_count"],
+        basis_full_loss_order_count=projection_totals["projection_delivered_full_loss_order_count"],
         completed_full_loss_rate=projection_totals["completed_full_loss_rate"],
+        delivered_full_loss_rate=projection_totals["delivered_full_loss_rate"],
         scope_description=projection_scope,
         calculated_at=calculated_at,
     )

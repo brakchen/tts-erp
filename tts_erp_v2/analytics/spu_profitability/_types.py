@@ -279,6 +279,7 @@ class ProjectionBasis:
     basis_order_count: int
     basis_full_loss_order_count: int
     completed_full_loss_rate: Decimal | None
+    delivered_full_loss_rate: Decimal | None
     scope_description: str
     calculated_at: datetime
 
@@ -382,8 +383,11 @@ class SpuProfitability:
     projection_terminal_full_loss_qty: int
     projection_completed_basis_order_count: int
     projection_completed_full_loss_order_count: int
+    projection_delivered_basis_order_count: int
+    projection_delivered_full_loss_order_count: int
     projection_refund_amount_rate: Decimal | None
     completed_full_loss_rate: Decimal | None
+    delivered_full_loss_rate: Decimal | None
     unsettled_order_count: int
     delivered_unsettled_order_count: int
     full_loss_exposure_unsettled_order_count: int
@@ -485,8 +489,11 @@ class ProfitabilityTotals:
     projection_terminal_full_loss_qty: int
     projection_completed_basis_order_count: int
     projection_completed_full_loss_order_count: int
+    projection_delivered_basis_order_count: int
+    projection_delivered_full_loss_order_count: int
     projection_refund_amount_rate: Decimal | None
     completed_full_loss_rate: Decimal | None
+    delivered_full_loss_rate: Decimal | None
     unsettled_order_count: int
     delivered_unsettled_order_count: int
     full_loss_exposure_unsettled_order_count: int

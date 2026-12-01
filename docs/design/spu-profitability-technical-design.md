@@ -122,7 +122,7 @@ Bootstrap `container-fluid`、`row-cols-*` 和 `table-responsive` 负责断点�
 | 国内取消 | 国内取消量、国内取消率 | `domestic_cancelled_order_count`, `cancel_rate` | 海外取消不重复进入取消率 |
 | 利润 | 净利润、实际 ROI | `net_profit`, `roi_real` | `profit_status=loss` 红色；ROI null 显示 `—` |
 | ROI | 实际保本 ROI、广告系统实际 ROI、广告系统保本 ROI | `roi_breakeven`, `ad_system_actual_roi`, `ad_system_breakeven_roi` | `estimated_known_costs` 前缀 `≈`；无解显示 `—` |
-| 预测依据 | 顶部只显示“预测样本窗口：`sample_start ~ sample_end`”；下方保留预测状态、已完结样本单、已完结严格全损单、已完结订单严格全损率 | `meta.projection.sample_start/end`；`projection_status`, `projection_completed_basis_order_count`, `projection_completed_full_loss_order_count`, `completed_full_loss_rate` | 删除顶部成熟滞后/截止、样本统计和状态重复文案；下方指标仍只来自 totals |
+| 预测依据 | 顶部只显示“预测样本窗口：`sample_start ~ sample_end`”；下方保留预测状态、已送达样本单、已送达全损单、已送达订单全损率 | `meta.projection.sample_start/end`；`projection_status`, `projection_delivered_basis_order_count`, `projection_delivered_full_loss_order_count`, `delivered_full_loss_rate` | 删除顶部成熟滞后/截止、样本统计和状态重复文案；下方指标仍只来自 totals |
 | 未结算预测对象 | 未结算订单、未结算已送达订单、待完结风险订单、预计未来新增严格全损件 | `unsettled_order_count`, `delivered_unsettled_order_count`, `full_loss_exposure_unsettled_order_count`, `projected_future_full_loss_qty` | 当前契约；样本不足时依赖投影的值为 `—`，不是 0 |
 | 预计 | 预计净收入、预计净利润、预计 ROI、预计保本 ROI、预计广告系统 ROI、预计广告系统保本 ROI | `projected_*` | `projection_status=insufficient_sample` 时显示 `—`；无风险池时显示无未结算状态 |
 
@@ -313,13 +313,13 @@ X-API-Key: ttserp_ro_...
     "row_count": 1, "total_orders": 12, "sales": "1200.0000",
     "net_revenue": "1110.0000", "cogs_total": "930.0000", "spend": "100.0000",
     "net_profit": "80.0000", "projection_status": "available",
-    "completed_full_loss_rate": "0.1000"
+    "completed_full_loss_rate": "0.1000", "delivered_full_loss_rate": "0.1000"
   },
   "meta": {
     "computed_at": "2026-10-08T10:00:00+00:00", "rubric_version": "v10",
     "currency": {"display": "CNY", "native": {"ad": "USD", "sales_refund": "VND", "cost": "CNY"}},
     "fx": {"snapshot_id": 7, "usd_cny": "6.7686473", "as_of_at": "2026-10-08T00:00:00+00:00"},
-    "projection": {"date_attribution": "COALESCE(order_time, paid_at)", "full_loss_rate_source": "已完结全损订单数 ÷ 全部已完结订单数"}
+    "projection": {"date_attribution": "COALESCE(order_time, paid_at)", "full_loss_rate_source": "已送达全损订单数 ÷ 已送达样本订单数"}
   }
 }
 ```
@@ -347,7 +347,7 @@ X-API-Key: ttserp_ro_...
     "net_revenue": "1110.0000", "cogs_total": "930.0000", "spend": "100.0000",
     "net_profit": "80.0000", "projection_status": "available",
     "projected_net_revenue": "1100.0000", "projected_net_profit": "70.0000",
-    "completed_full_loss_rate": "0.1000"
+    "completed_full_loss_rate": "0.1000", "delivered_full_loss_rate": "0.1000"
   },
   "meta": {
     "computed_at": "2026-10-08T10:00:00+00:00", "rubric_version": "v10",
@@ -607,10 +607,13 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | `projection_terminal_full_loss_sales` | `items[] + totals` | JSON string（money，4 位） | 预测诊断：物流终态严格全损销售额；独立于当前严格全损指标 | 非 null |
 | `projection_terminal_full_loss_order_count` | `items[] + totals` | JSON int | 预测诊断：物流终态严格全损订单数；独立于当前经营窗口计数 | 非 null |
 | `projection_terminal_full_loss_qty` | `items[] + totals` | JSON int | 预测诊断：物流终态严格全损件数；独立于当前经营窗口件数 | 非 null |
-| `projection_completed_basis_order_count` | `items[] + totals` | JSON int | 已完结预测分母订单数 | 非 null |
-| `projection_completed_full_loss_order_count` | `items[] + totals` | JSON int | **当前预测字段**：已完结严格全损分子订单数；按成熟样本窗口统计 | 非 null |
+| `projection_completed_basis_order_count` | `items[] + totals` | JSON int | 旧已完结口径预测分母订单数（兼容字段，不参与预测） | 非 null |
+| `projection_completed_full_loss_order_count` | `items[] + totals` | JSON int | 旧已完结口径严格全损分子订单数（兼容字段，不参与预测）；按成熟样本窗口统计 | 非 null |
+| `projection_delivered_basis_order_count` | `items[] + totals` | JSON int | **当前预测字段**：已送达样本分母订单数；样本窗口内有送达/签收证据的已付款订单（含已结算和已送达未结算） | 非 null |
+| `projection_delivered_full_loss_order_count` | `items[] + totals` | JSON int | **当前预测字段**：已送达样本严格全损分子订单数；与分母同一送达样本 | 非 null |
 | `projection_refund_amount_rate` | `items[] + totals` | JSON string（ratio，4 位） | 预测退款金额率 | 可 null |
-| `completed_full_loss_rate` | `items[] + totals` | JSON string（ratio，4 位） | **当前预测字段**：已完结订单严格全损率；按成熟样本窗口统计 | 可 null |
+| `completed_full_loss_rate` | `items[] + totals` | JSON string（ratio，4 位） | 旧已完结订单严格全损率（兼容字段，不参与预测）；按成熟样本窗口统计 | 可 null |
+| `delivered_full_loss_rate` | `items[] + totals` | JSON string（ratio，4 位） | **当前预测字段**：已送达订单严格全损率；驱动预计全损订单、件数与退款折损 | 可 null |
 | `unsettled_order_count` | `items[] + totals` | JSON int | 未结算订单数 | 非 null |
 | `delivered_unsettled_order_count` | `items[] + totals` | JSON int | 未结算但已送达订单数 | 非 null |
 | `full_loss_exposure_unsettled_order_count` | `items[] + totals` | JSON int | 未结算未送达风险订单数 | 非 null |

@@ -1450,6 +1450,10 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["projection_completed_basis_order_count"] == 2
     assert item["projection_completed_full_loss_order_count"] == 0
     assert item["completed_full_loss_rate"] == "0.0000"
+    # 送达样本只含已送达的 o1；已付款国内取消的 o2 无送达证据，不进入送达样本。
+    assert item["projection_delivered_basis_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] == 0
+    assert item["delivered_full_loss_rate"] == "0.0000"
     assert item["projection_refund_amount_rate"] == "0.0000"
     assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
     assert item["projected_net_profit"] == item["net_profit"]
@@ -1518,9 +1522,11 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
 
     vnd_cny = USD_CNY / USD_VND
     one_minus_fee = Decimal(1) - FEE_BASELINE
-    completed_full_loss_rate = Decimal(3) / Decimal(6)
+    # 送达样本：DELIVERED 已结算、取消但有送达证据、DELIVERED 全额退款三单；
+    # 分子只含送达后全额退款一单。终局退回与海外取消全损不进入送达样本。
+    delivered_full_loss_rate = Decimal(1) / Decimal(3)
     risk_sales_after_fee = Decimal(200_000) * one_minus_fee * vnd_cny
-    expected_future_refund = risk_sales_after_fee * completed_full_loss_rate
+    expected_future_refund = risk_sales_after_fee * delivered_full_loss_rate
     expected_unsettled_net = risk_sales_after_fee - expected_future_refund
 
     assert item["projection_basis_order_count"] == 3
@@ -1536,9 +1542,16 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     assert item["projection_completed_basis_order_count"] == 6
     assert item["projection_completed_full_loss_order_count"] == 3
     assert item["completed_full_loss_rate"] == "0.5000"
+    assert item["projection_delivered_basis_order_count"] == 3
+    assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["delivered_full_loss_rate"] == "0.3333"
     assert item["projection_refund_amount_rate"] == "0.2500"
-    assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal("0.5")
-    assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(1)
+    assert Decimal(item["projected_future_full_loss_order_count"]) == (
+        Decimal(1) / Decimal(3)
+    )
+    assert Decimal(item["projected_future_full_loss_qty"]) == (
+        Decimal(2) / Decimal(3)
+    )
     assert Decimal(item["projected_future_refund_amount"]) == (
         expected_future_refund.quantize(_Q4, rounding=ROUND_HALF_UP)
     )
@@ -1600,6 +1613,10 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     assert item["projection_completed_basis_order_count"] == 1
     assert item["projection_completed_full_loss_order_count"] == 0
     assert item["completed_full_loss_rate"] == "0.0000"
+    # 送达样本与已完结样本一致：已结算订单状态为 DELIVERED，两单在途无送达证据。
+    assert item["projection_delivered_basis_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] == 0
+    assert item["delivered_full_loss_rate"] == "0.0000"
     assert item["projection_refund_amount_rate"] == "0.0000"
     assert item["full_loss_exposure_unsettled_order_count"] == 2
     # The in-transit partial refund is known revenue loss, not confirmed full loss.
@@ -1652,12 +1669,13 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
         "full_loss_sample"
     ]
     assert body["meta"]["projection"]["full_loss_rate_source"] == (
-        "已完结全损订单数 ÷ 全部已完结订单数"
+        "已送达全损订单数 ÷ 已送达样本订单数"
     )
+    assert body["meta"]["projection"]["delivered_full_loss_rate"] == "0.0000"
     assert "不参与当前预测" in body["meta"]["projection"][
         "refund_amount_rate_source"
     ]
-    # 已完结样本没有全损，因此不新增预测退款；风险池内已经确认的
+    # 已送达样本没有全损，因此不新增预测退款；风险池内已经确认的
     # 100,000 VND 退款只扣一次。
     assert item["projected_future_refund_amount"] == "0.0000"
     assert item["projected_unsettled_net"] == m4(
@@ -1690,8 +1708,11 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
         "projection_terminal_full_loss_qty",
         "projection_completed_basis_order_count",
         "projection_completed_full_loss_order_count",
+        "projection_delivered_basis_order_count",
+        "projection_delivered_full_loss_order_count",
         "projection_refund_amount_rate",
         "completed_full_loss_rate",
+        "delivered_full_loss_rate",
         "delivered_unsettled_order_count",
         "full_loss_exposure_unsettled_order_count",
         "full_loss_exposure_unsettled_sales",
@@ -1751,6 +1772,11 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     # The exposed order already has one confirmed lost piece, so no future
     # quantity remains after subtracting the confirmed result.
     assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
+    # 送达样本：已结算 DELIVERED 单、未结算但物流 DELIVERED 单、状态 DELIVERED
+    # 未结算单均计入；无一单全损。
+    assert item["projection_delivered_basis_order_count"] == 3
+    assert item["projection_delivered_full_loss_order_count"] == 0
+    assert item["delivered_full_loss_rate"] == "0.0000"
     assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
 
 
@@ -1871,6 +1897,7 @@ def test_projection_sample_is_independent_but_target_follows_reporting_window(
         "basis_order_count",
         "basis_full_loss_order_count",
         "completed_full_loss_rate",
+        "delivered_full_loss_rate",
     ):
         assert all_time["meta"]["projection"][key] == september["meta"][
             "projection"
@@ -1934,6 +1961,7 @@ def test_projection_target_is_empty_when_reporting_window_has_no_activity(
         "basis_order_count",
         "basis_full_loss_order_count",
         "completed_full_loss_rate",
+        "delivered_full_loss_rate",
     ):
         assert unrestricted["meta"]["projection"][key] == excluded["meta"][
             "projection"
@@ -2320,6 +2348,7 @@ def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
         "basis_order_count",
         "basis_full_loss_order_count",
         "completed_full_loss_rate",
+        "delivered_full_loss_rate",
     ):
         assert all_dates["meta"]["projection"][key] == narrowed["meta"][
             "projection"
@@ -4135,8 +4164,11 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "projection_terminal_full_loss_qty": 0,
         "projection_completed_basis_order_count": 0,
         "projection_completed_full_loss_order_count": 0,
+        "projection_delivered_basis_order_count": 0,
+        "projection_delivered_full_loss_order_count": 0,
         "projection_refund_amount_rate": None,
         "completed_full_loss_rate": None,
+        "delivered_full_loss_rate": None,
         "unsettled_order_count": 0,
         "delivered_unsettled_order_count": 0,
         "full_loss_exposure_unsettled_order_count": 0,

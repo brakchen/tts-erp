@@ -116,7 +116,10 @@ def _assert_scope(data: dict[str, Any], selected_pks: tuple[int, ...]) -> None:
     assert totals["sales"] == seeds.cny4_from_usd("20")
     assert totals["gmv"] == seeds.cny4_from_usd("30")
     assert totals["projection_completed_basis_order_count"] == 3
-    assert data["meta"]["projection"]["basis_order_count"] == 3
+    # 送达样本只含有送达证据的两单（DELIVERED 有效单与历史 DELIVERED 单）；
+    # 已付款国内取消单无送达证据，保留在旧 completed 口径中。
+    assert totals["projection_delivered_basis_order_count"] == 2
+    assert data["meta"]["projection"]["basis_order_count"] == 2
 
 
 def test_overview_reads_each_fact_once_without_losing_historical_sample(
