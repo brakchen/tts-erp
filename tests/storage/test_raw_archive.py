@@ -39,7 +39,6 @@ from tts_erp_v2.storage.raw_archive import (
     upload_row,
 )
 
-
 pytestmark = [pytest.mark.layer_unit]
 
 
