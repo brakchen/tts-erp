@@ -1,0 +1,99 @@
+"""Tests for scripts/oneoff_backfill_raw_payload_hashes.py."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+from sqlalchemy import select
+
+from tts_erp_v2.db.models import RawRecord
+
+pytestmark = [pytest.mark.domain_finance, pytest.mark.layer_integration]
+
+
+def _hash(payload: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def test_backfill_fills_null_hashes_and_is_idempotent(db_session) -> None:
+    from scripts.oneoff_backfill_raw_payload_hashes import run_backfill
+
+    payload = {"payment_id": "PAY_HASH_BF", "n": 1}
+    row = RawRecord(
+        endpoint="/finance/202309/payments",
+        external_id="PAY_HASH_BF",
+        payload=payload,
+        payload_hash=None,
+    )
+    already = RawRecord(
+        endpoint="/finance/202309/payments",
+        external_id="PAY_HASH_DONE",
+        payload={"payment_id": "PAY_HASH_DONE"},
+        payload_hash=_hash({"payment_id": "PAY_HASH_DONE"}),
+    )
+    db_session.add_all([row, already])
+    db_session.flush()
+    first = run_backfill(db_session, apply=True, batch_size=10)
+    db_session.flush()
+    db_session.refresh(row)
+    db_session.refresh(already)
+    assert first["null_hash_rows"] == 1
+    assert first["updated"] == 1
+    assert row.payload_hash == _hash(payload)
+    original = already.payload_hash
+    second = run_backfill(db_session, apply=True, batch_size=10)
+    db_session.flush()
+    db_session.refresh(already)
+    assert second["null_hash_rows"] == 0
+    assert second["updated"] == 0
+    assert already.payload_hash == original
+
+
+def test_backfill_dry_run_does_not_write(db_session) -> None:
+    from scripts.oneoff_backfill_raw_payload_hashes import run_backfill
+
+    row = RawRecord(
+        endpoint="/finance/202309/payments",
+        external_id="PAY_HASH_DRY",
+        payload={"payment_id": "PAY_HASH_DRY"},
+        payload_hash=None,
+    )
+    db_session.add(row)
+    db_session.flush()
+    counts = run_backfill(db_session, apply=False, batch_size=10)
+    db_session.flush()
+    db_session.refresh(row)
+    assert counts["null_hash_rows"] == 1
+    assert counts["updated"] == 0
+    assert row.payload_hash is None
+
+
+def test_backfill_confirm_refuses_when_resolved_url_is_prod_shaped(monkeypatch) -> None:
+    from scripts.oneoff_backfill_raw_payload_hashes import main
+
+    monkeypatch.setenv(
+        "TTS_ERP_DB_URL",
+        "postgresql://user:pass@127.0.0.1:5432/tts_erp_test",
+    )
+    monkeypatch.setenv(
+        "TTS_ERP_DB_URL_TEST",
+        "postgresql://user:pass@127.0.0.1:5432/tts_erp",
+    )
+    monkeypatch.delenv("ALLOW_PROD_DESTRUCTIVE", raising=False)
+
+    connected = {"n": 0}
+
+    def fake_create_engine(url, *args, **kwargs):
+        connected["n"] += 1
+        raise AssertionError("must not connect after a prod-shaped refuse")
+
+    monkeypatch.setattr("sqlalchemy.create_engine", fake_create_engine)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--confirm"])
+    assert excinfo.value.code == 2
+    assert connected["n"] == 0
