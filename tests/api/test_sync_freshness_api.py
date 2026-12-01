@@ -83,6 +83,38 @@ def test_freshness_severity_follows_cycle_rule() -> None:
     assert _freshness_severity(naive, 600, now) == "ok"
 
 
+def test_freshness_marks_stale_after_48_hours(
+    api_client, readonly_key, db_engine, freshness_shop: int
+) -> None:
+    now = datetime.now(UTC)
+    with Session(db_engine) as sess:
+        sess.add_all(
+            [
+                _job(
+                    job_name="tiktok.orders",
+                    status="succeeded",
+                    started_at=now - timedelta(hours=49),
+                ),
+                _job(
+                    job_name="tiktok.logistics",
+                    status="succeeded",
+                    started_at=now - timedelta(hours=2),
+                ),
+            ]
+        )
+        sess.commit()
+
+    response = api_client.get(
+        "/v2/sync/freshness",
+        params={"shop_pk": freshness_shop},
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert response.status_code == 200, response.text
+    by_key = {item["key"]: item for item in response.json()["sources"]}
+    assert by_key["orders"]["stale_48h"] is True
+    assert by_key["logistics"]["stale_48h"] is False
+
+
 def test_freshness_requires_auth(api_client) -> None:
     response = api_client.get("/v2/sync/freshness?shop_pk=1")
     assert response.status_code == 401, response.text

@@ -329,7 +329,7 @@ it('shows only a short lag label for critical sync sources', async () => {
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   const sources = ['crit', 'warn', 'ok', 'unknown'].map((severity) => ({
     key: `TEST_${severity}`, label: `TEST_${severity}`, synced_at: '2026-11-27T00:00:00Z',
-    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: 'shop',
+    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: 'shop', stale_48h: false,
   }));
   fetcher.mockImplementation((input, init) => String(input).includes('/v2/sync/freshness')
     ? Promise.resolve(response({ sources }))
@@ -338,8 +338,19 @@ it('shows only a short lag label for critical sync sources', async () => {
   await screen.findByText('TEST_RESULT');
   const freshness = document.getElementById('data-freshness')!;
   await waitFor(() => expect(freshness).toHaveTextContent('TEST_crit'));
+  const title = freshness.querySelector('.erp-profit-freshness-title');
+  const content = freshness.querySelector('.erp-profit-freshness-content');
+  const sourceRow = content?.querySelector('.erp-profit-freshness-sources');
+  const fxRow = content?.querySelector('.erp-profit-freshness-fx');
+  expect(title).toHaveTextContent('数据更新');
+  expect(content?.firstElementChild).toBe(sourceRow);
+  expect(content?.lastElementChild).toBe(fxRow);
+  expect(sourceRow?.querySelector('[data-source=fx]')).toBeNull();
+  expect(fxRow?.querySelector('[data-source=fx]')).not.toBeNull();
+  expect(fxRow).toHaveTextContent('汇率快照');
+  expect(screen.queryByText('数据同步严重滞后')).toBeNull();
   for (const { key, severity } of sources) {
-    const source = freshness.querySelector(`[data-source="${key}"]`)!;
+    const source = sourceRow?.querySelector(`[data-source="${key}"]`)!;
     expect(source).toHaveTextContent(`${key} 11/27 07:00${severity === 'crit' ? ' · 滞后' : ''}`);
     expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
     if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');
@@ -347,6 +358,24 @@ it('shows only a short lag label for critical sync sources', async () => {
     expect(source).toHaveAttribute('data-severity', severity);
     expect(source.querySelector('.erp-freshness-dot')).not.toBeNull();
   }
+});
+
+it('shows one persistent danger toast for sources stale over 48 hours', async () => {
+  componentScope.renderSummary = false;
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  const sources = [
+    { key: 'orders', label: '订单', synced_at: '2026-11-27T00:00:00Z', severity: 'crit', detail: '最近一次成功同步', job_name: 'TEST_orders', scope: 'shop', stale_48h: true },
+    { key: 'logistics', label: '物流', synced_at: '2026-11-28T00:00:00Z', severity: 'crit', detail: '最近一次成功同步', job_name: 'TEST_logistics', scope: 'shop', stale_48h: true },
+    { key: 'ads', label: '广告', synced_at: '2026-11-30T00:00:00Z', severity: 'ok', detail: '最近一次成功同步', job_name: null, scope: 'shop', stale_48h: false },
+  ];
+  fetcher.mockImplementation((input, init) => String(input).includes('/v2/sync/freshness')
+    ? Promise.resolve(response({ sources }))
+    : original(input, init));
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  expect(await screen.findByText('数据同步严重滞后')).toBeVisible();
+  expect(screen.getAllByText('数据同步严重滞后')).toHaveLength(1);
+  expect(screen.getByText('订单、物流 已超过 48 小时未同步，页面数据可能不是最新。请立即检查同步任务。')).toBeVisible();
 });
 
 it('hides calculation notes on the SPU ROI page', async () => {

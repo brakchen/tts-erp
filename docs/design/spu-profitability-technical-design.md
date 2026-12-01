@@ -485,10 +485,10 @@ X-API-Key: ttserp_ro_...
 ```
 
 ```json
-{"server_time":"2026-10-08T10:00:00Z","shop_pk":314,"shop_id":"7494763368967603447","sources":[{"key":"orders","label":"订单","synced_at":"2026-10-08T09:55:00Z","scope":"shop","basis":"finished_at","job_name":"tiktok.orders","last_status":"success","severity":"ok","detail":null}]}
+{"server_time":"2026-10-08T10:00:00Z","shop_pk":314,"shop_id":"7494763368967603447","sources":[{"key":"orders","label":"订单","synced_at":"2026-10-08T09:55:00Z","scope":"shop","basis":"finished_at","job_name":"tiktok.orders","last_status":"success","severity":"ok","detail":null,"stale_48h":false}]}
 ```
 
-实际 `sources` 固定包含 `ads`、`orders`、`logistics`、`miaoshou`；页面另以主响应 `meta.fx.as_of_at` 渲染汇率灯。此 endpoint 零上游外呼，unknown/stale 只改变灯和 tooltip，不改变盈利结果。
+实际 `sources` 固定包含 `ads`、`orders`、`logistics`、`miaoshou`；页面另以主响应 `meta.fx.as_of_at` 渲染汇率灯。此 endpoint 零上游外呼，unknown/stale 只改变灯和 tooltip，不改变盈利结果。任一来源 `stale_48h=true`（服务端按 `server_time - synced_at >= 48h` 判定，`synced_at=null` 为 `false`）时，页面弹出一个持久 danger toast 提醒数据同步严重滞后，并列出来源 label；前端不自行计算 48 小时阈值。
 
 ```http
 GET /v2/config/enum-map
@@ -780,7 +780,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 4. **HTTP adapter（已交付）**：`projection_lookback_days`、meta projection、warnings/status 和 422 校验已生效。
 5. **前端（已交付）**：30/90 toggle、状态/错误/stale 呈现、请求竞态和可见 basis card 已覆盖。
 6. **文档和导航（当前任务）**：业务文档记录当前行为与兼容差异；本方案作为技术入口，external-api 只保留索引。
-7. **维护验证**：每次修改运行 isolated domain/API/browser tests、fast suite、diagnostics 和页面竞态检查；不得自动生产迁移。
+7. **维护验证**：修改的正式验证门禁是 PR 的 GitHub Actions CI（lint、frontend、backend 三个 job 全绿），覆盖相关 API、domain 与前端测试；不得自动生产迁移。
 
 ## 11. 测试、验收和可观测性矩阵
 
@@ -798,16 +798,9 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 前端 | loading/empty/error/stale/partial/success；AbortController；旧响应不能覆盖新状态；scope 变化清 cache；键盘/ARIA；移动横滚 |
 | 部署 | `/healthz`、`/endpoints`、`/v2/pages/*` 登录跳转、`/tts` 前缀、静态资源、systemd 日志和 rollback 检查 |
 
-测试命令必须使用项目安全入口：
+测试的正式入口是 PR CI：GitHub Actions 的 `lint`、`frontend`、`backend` 三个 job 全绿才算验证通过，由 CI 在受控环境执行相关测试；不要在会话内运行本机测试套件。
 
-```bash
-bash scripts/test_isolated.sh unit
-bash scripts/test_isolated.sh api
-bash scripts/test_isolated.sh e2e
-bash scripts/test_isolated.sh fast
-```
-
-最小新增/更新测试文件是 `tests/api/test_spu_roi_api.py`（projection 参数和 meta）、`tests/analytics/test_spu_profitability_formula.py`（窗口隔离和样本）、`tests/analytics/test_spu_profitability_sorting.py`（scope/totals）、`tests/e2e/test_spu_roi_smoke.py`（仅文档注释路径）。不要直接运行 pytest，不要连接 `tts_erp`/`tts_erp_prod`。
+最小新增/更新测试文件是 `tests/api/test_spu_roi_api.py`（projection 参数和 meta）、`tests/analytics/test_spu_profitability_formula.py`（窗口隔离和样本）、`tests/analytics/test_spu_profitability_sorting.py`（scope/totals）、`tests/e2e/test_spu_roi_smoke.py`（仅文档注释路径）。任何测试路径不得连接 `tts_erp`/`tts_erp_prod`。
 
 可观测性必须记录：request id、shop_pk（内部值可记录）、scope 类型、lookback days、calculated_at、FX snapshot id、fee source、projection status、warning、返回 HTTP status、耗时和行/证据计数；禁止记录密钥、cookie、订单完整 payload。系统同步新鲜度由 `/v2/sync/freshness` 提供，API 不主动向上游补数。
 

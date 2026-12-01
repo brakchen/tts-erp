@@ -20,7 +20,8 @@
 ``GET /v2/sync/freshness`` 给 SPU ROI 页头用：当前店铺的广告 / 订单 / 物流
 最近同步时间，以及妙手流水线最近一次成功同步。红灯规则与本模块一致
 （落后 ≥1 个周期 warn，≥2 个周期 crit）。广告没有周期作业，按插件
-今日刷新的可观察间隔（15 分钟）判灯。
+今日刷新的可观察间隔（15 分钟）判灯。每个来源额外返回服务端判定的
+``stale_48h``：最近同步时间距 ``server_time`` 达到 48 小时。
 """
 
 from __future__ import annotations
@@ -34,7 +35,10 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import SessionDep, require_role_at_least
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause, require_authorized_shop
+from tts_erp_v2.commerce.shop_access import (
+    authorized_shop_clause,
+    require_authorized_shop,
+)
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
 from tts_erp_v2.db.models.plugin import AdDaily, AdToday
@@ -263,6 +267,7 @@ _ADS_INTERVAL_SECONDS = 15 * 60
 # 避免历史无 shop_id 的行把「没有归因记录」扫成全表。
 _JOB_LOOKBACK = timedelta(days=14)
 _SEV_RANK = {"unknown": 0, "ok": 1, "warn": 2, "crit": 3}
+_STALE_THRESHOLD = timedelta(hours=48)
 
 
 class FreshnessSourceOut(BaseModel):
@@ -280,6 +285,7 @@ class FreshnessSourceOut(BaseModel):
     last_status: str | None = None
     severity: str
     detail: str | None = None
+    stale_48h: bool
 
 
 class SyncFreshnessOut(BaseModel):
@@ -303,6 +309,12 @@ def _freshness_severity(
     if lag >= interval_seconds:
         return "warn"
     return "ok"
+
+
+def _is_stale_48h(synced_at: datetime | None, now: datetime) -> bool:
+    if synced_at is None:
+        return False
+    return now - _as_utc(synced_at) >= _STALE_THRESHOLD
 
 
 def _raise_severity(current: str, floor: str) -> str:
@@ -386,6 +398,7 @@ def _source(
         last_status=last_status,
         severity=severity,
         detail=detail,
+        stale_48h=_is_stale_48h(synced_at, now),
     )
 
 
