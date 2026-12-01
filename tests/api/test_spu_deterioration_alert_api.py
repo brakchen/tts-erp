@@ -540,8 +540,8 @@ def test_availability_history_reads_are_bounded_and_do_not_load_raw_payloads(
     ]
     assert len(raw_reads) == 1
     sql, options = raw_reads[0]
-    assert "response_body" not in sql.split("FROM", 1)[0]
-    assert "response_status" in sql.split("WHERE", 1)[1]
+    assert "response_body" not in sql
+    assert "empty_table_success" in sql.split("WHERE", 1)[1]
     assert options.get("yield_per") == 500
 
 
@@ -658,6 +658,7 @@ def test_successful_empty_ads_and_local_start_cutoff(
                         "status": 200,
                         "body": {"code": 0, "data": {"table": []}},
                     },
+                    empty_table_success=True,
                 )
             )
         session.commit()
@@ -676,7 +677,38 @@ def test_successful_empty_ads_and_local_start_cutoff(
     )
 
 
+
+def test_empty_ads_without_column_are_not_availability_evidence(
+    api_client, readonly_key, comparison_scope, db_engine
+):
+    """Read path must use empty_table_success, not response_body JSON."""
+    scope = comparison_scope
+    with Session(db_engine) as session:
+        session.execute(delete(AdDaily).where(AdDaily.seller_id == "TEST_COMPARE_SHOP"))
+        session.add(
+            AdRawLog(
+                seller_id="TEST_COMPARE_SHOP",
+                advertiser_id="TEST_ADV",
+                campaign_id="TEST_CAMPAIGN",
+                endpoint=ENDPOINT,
+                kind="daily",
+                day=scope["anchor"],
+                request_url="https://example.invalid",
+                request_method="POST",
+                response_status=200,
+                response_body={
+                    "status": 200,
+                    "body": {"code": 0, "data": {"table": []}},
+                },
+                empty_table_success=None,
+            )
+        )
+        session.commit()
+    assert get(api_client, readonly_key, scope, activity="all").status_code == 503
+
+
 def test_negative_canonical_roi_is_not_hidden(
+
     api_client, readonly_key, comparison_scope, db_engine
 ):
     scope = comparison_scope

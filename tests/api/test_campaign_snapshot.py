@@ -131,6 +131,8 @@ def test_campaign_page_persists_raw_and_state_without_cost_rows(
         assert raw["response_body"] == body["dump"]["response"]
         assert raw["request_method"] == method
         assert raw["campaign_id"] is None and raw["day"] is None
+        assert raw["kind"] == "campaignSnapshot"
+        assert raw["empty_table_success"] is None
         for table in ("ad_daily", "ad_today"):
             assert (
                 conn.execute(

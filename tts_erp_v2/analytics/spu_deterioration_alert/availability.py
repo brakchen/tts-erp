@@ -13,8 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from sqlalchemy import cast, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.constants import (
@@ -164,11 +163,10 @@ def resolve_availability(
     )
     for advertiser, campaign, day in daily:
         observations[(advertiser, campaign)].add(day)
-    # The archive stores dump.response (status/body). Validate empty success in
-    # SQL and stream only distinct scope/day keys, never whole response blobs.
+    # Empty successful daily dumps are marked at insert/backfill time on
+    # empty_table_success. Read that column only — do not scan response_body.
     # Keep all historical days: truncating to a guessed horizon would lose old
     # readable results and campaign-lifespan evidence.
-    body = AdRawLog.response_body["body"]
     raw_rows = session.execute(
         select(AdRawLog.advertiser_id, AdRawLog.campaign_id, AdRawLog.day)
         .where(
@@ -177,12 +175,7 @@ def resolve_availability(
             AdRawLog.kind == "daily",
             AdRawLog.day <= cutoff,
             AdRawLog.campaign_id.is_not(None),
-            AdRawLog.response_status >= 200,
-            AdRawLog.response_status < 300,
-            func.jsonb_typeof(body) == "object",
-            func.jsonb_typeof(body["data"]) == "object",
-            body["code"] == cast(literal("0"), JSONB),
-            body["data"]["table"] == cast(literal("[]"), JSONB),
+            AdRawLog.empty_table_success.is_(True),
         )
         .distinct()
         .execution_options(yield_per=500)
