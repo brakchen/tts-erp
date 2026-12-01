@@ -71,6 +71,7 @@ credential kinds:
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
 | Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
+| alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
@@ -881,6 +882,52 @@ Body `{"returned": true}`；记录不存在返回 404 `NOT_FOUND`。
 #### `DELETE /v2/buy-assistant/refunds/{orderNo}`
 
 删除一条记录；不存在返回 404 `NOT_FOUND`。
+
+### Alibaba Sync (`/v2/alibaba-sync/*`)
+
+alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集的 1688
+买家订单数据接入端点。扩展从 1688 mtop 网关抓取的 HTTP 响应经此端点写入
+`plugin.alibaba_*` 三张表。Auth requires **readwrite** role。
+接口逆向分析见 miaoshou 仓库 `docs/1688-order-api.md`。
+
+#### `POST /v2/alibaba-sync/has-data`
+
+批量查业务表存在性。Body：
+
+```json
+{
+  "scope": {"accountId": "2221527862132"},
+  "domain": "orders",
+  "ids": ["订单号", "..."]
+}
+```
+
+- `domain` ∈ `{orders, order_details, refunds}`；`ids` 1–500 个非空字符串
+- 响应 `data`：`{"domain": "...", "covered": {"id": true|false}}`
+- `covered=true` 只代表存在，不代表数据新鲜；扩展只对缺口补抓详情
+
+#### `POST /v2/alibaba-sync/dumps`
+
+接收 dump → inline 解析 → 幂等 upsert，并记录 `plugin_logs` 健康指标
+（`plugin_name=alibaba-sync`）。Body 沿用 dumps 通用契约
+（`protocolVersion: 1`、`scope.accountId`、`dump.*`）：
+
+- `dump.domain` ∈ `{order_list, order_detail, refund_list}`
+- `order_list`：`response.body` 为 buyerOrderList 响应（`data.data.result`
+  二次序列化 JSON 字符串，内层 `data.data` 为订单数组）；`tradeStatus`
+  从 `dump.request.params.tradeStatus` 透传到 `alibaba_orders.trade_status`
+- `order_detail`：`response.body` 为 queryorder 响应（`data.model` 为订单
+  对象）；`dump.mainOrderId` 必填且必须与 `model.id` 一致，否则 422
+  `PARSE_ERROR`（防止详情错挂订单）
+- `refund_list`：`response.body` 为 refundList 响应
+  （`data.data.cardBlocks` 为退款卡片数组）
+- 金额一律为「分」（`BIGINT`，列名带 `_cents` 后缀）；`gmtCreate`
+  北京时间字符串与 `gmtPayment` 毫秒 epoch 统一归一化为 UTC
+- `response.body=null` → 422 `EMPTY_RESPONSE_BODY`；解析失败 → 422
+  `PARSE_ERROR`（业务写入回滚，只提交一条 warn 健康日志）；数据库异常 →
+  500 `INTERNAL_ERROR`（可重试）
+- 幂等：同一 `(account_id, order_id)/(account_id, refund_id)` 重复上报
+  刷新可变字段
 
 ### Order Sync (`/v2/order-sync/*`)
 
