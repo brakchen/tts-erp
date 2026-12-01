@@ -24,7 +24,8 @@ from tts_erp_v2.db.base import Base
 class DailyBatch(Base):
     __tablename__ = "daily_batches"
     __table_args__ = (
-        UniqueConstraint("workflow_key", "business_date", name="uq_daily_batch_day"),
+        Index("uq_daily_batch_day", "workflow_key", "business_date", unique=True,
+              postgresql_where=text("deleted_at IS NULL")),
         CheckConstraint("phase IN ('planned','publishing','linking','complete','partial')", name="daily_batch_phase_check"),
         {"schema": "publishing"},
     )
@@ -40,6 +41,8 @@ class DailyBatch(Base):
     control_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    # Soft delete: voided batches keep their ledger rows but leave the day's scope.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DailyStorePlan(Base):

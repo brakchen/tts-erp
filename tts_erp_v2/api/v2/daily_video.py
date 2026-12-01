@@ -121,6 +121,13 @@ def resume(batch_id: str, body: Payload, request: Request, session: SessionDep):
     return read_model.batch(session, actor(request), batch_id)
 
 
+@router.post("/batches/{batch_id}/void")
+def void(batch_id: str, body: Payload, request: Request, session: SessionDep):
+    expected_version(body)
+    call(session, request, "void_batch", {**body, "batchId": batch_id}, write=True)
+    return read_model.batch(session, actor(request), batch_id)
+
+
 @router.get("/holds")
 def holds(request: Request, session: SessionDep, status: str | None = None,
           cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
