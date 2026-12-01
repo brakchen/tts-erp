@@ -64,7 +64,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "video-publish", "daily-video", "daily-video-devices"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "video-publish", "daily-video"}),
     ),
     "viewer": (
         "readonly",
