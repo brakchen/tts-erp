@@ -72,7 +72,7 @@ export const currentMetrics: [string, string, string, boolean?][] = [
   ['实际保本ROI', 'roi_breakeven', 'sum-roi-breakeven'], ['广告实际ROI', 'ad_system_actual_roi', 'sum-roi-ad-actual'], ['广告保本ROI', 'ad_system_breakeven_roi', 'sum-roi-ad'],
 ];
 const projectedMetrics: [string, string, string, boolean?][] = [
-  ['已完结样本单', 'projection_completed_basis_order_count', 'sum-projection-completed-basis-orders'], ['已完结全损单', 'projection_completed_full_loss_order_count', 'sum-projection-completed-loss-orders'], ['已完结订单全损率', 'completed_full_loss_rate', 'sum-projection-full-loss-rate', true],
+  ['已送达样本单', 'projection_delivered_basis_order_count', 'sum-projection-delivered-basis-orders'], ['已送达全损单', 'projection_delivered_full_loss_order_count', 'sum-projection-delivered-loss-orders'], ['已送达订单全损率', 'delivered_full_loss_rate', 'sum-projection-delivered-full-loss-rate', true],
   ['未结算订单', 'unsettled_order_count', 'sum-unresolved-orders'], ['未结算已送达订单', 'delivered_unsettled_order_count', 'sum-delivered-unsettled-orders'], ['待完结风险订单', 'full_loss_exposure_unsettled_order_count', 'sum-full-loss-exposure-unsettled-orders'], ['预计未来新增全损件', 'projected_future_full_loss_qty', 'sum-projected-future-loss-qty'],
   ['预计净收入', 'projected_net_revenue', 'sum-projected-net-revenue'], ['预计净利润', 'projected_net_profit', 'sum-projected-net-profit'], ['预计ROI', 'projected_roi_real', 'sum-projected-roi'], ['预计保本ROI', 'projected_roi_breakeven', 'sum-projected-breakeven-roi'], ['预计广告ROI', 'projected_ad_system_actual_roi', 'sum-projected-ad-roi'], ['预计广告保本ROI', 'projected_ad_system_breakeven_roi', 'sum-projected-ad-breakeven-roi'],
 ];
@@ -84,7 +84,7 @@ export const metricHints: Record<string, string> = {
   refund_order_count: '已完结退款关联的有效订单数，按订单去重。', refund_rate: '退款订单数占当前范围全部订单的比例；无有效分母显示 —。', strict_full_loss_order_count: '当前经营范围内符合终局物流全损，或海外暴露且最终全额退款的订单数。', strict_full_loss_rate: '严格全损订单数占当前范围全部订单的比例。',
   domestic_cancelled_order_count: '国内取消订单数，排除已归入海外全损的取消订单。', cancel_rate: '国内取消订单数占全部订单的比例，海外取消不重复进入分子。', net_profit: '当前净收入减去货本与广告消耗；已结算使用实际到账，未结算估算由服务端标记。', roi_real: '实际 ROI 使用服务端净收入、全损成本与广告消耗计算，无广告消耗显示 —。', roi_breakeven: '服务端计算的净利润为零时 ROI 临界值；无可解分母时显示 —。',
   ad_system_actual_roi: '广告实际ROI = 广告归因GMV ÷ 广告实际消耗；无广告消耗显示 —。', ad_system_breakeven_roi: '广告保本ROI = 广告归因GMV ÷ 最大可承受广告费。≈ 表示已知成本下限估算，结算外必要成本尚未完整纳入；无解显示 —。',
-  projection_status: '预测可用性由服务端决定，不因切换样本天数自动视为可用。', projection_completed_basis_order_count: '独立成熟样本窗口内的已完结订单数，与当前经营日期窗口分开。', projection_completed_full_loss_order_count: '独立成熟样本中已确认严格全损的订单数。', completed_full_loss_rate: '成熟样本的严格全损订单数占已完结样本订单数的比例。', unsettled_order_count: '当前经营范围内尚未结算的订单数。', delivered_unsettled_order_count: '未结算但已送达或已完成的订单，不再预测未来拒收或配送失败。', full_loss_exposure_unsettled_order_count: '当前经营范围内尚未送达、尚未确认终局全损的未结算风险订单。', projected_future_full_loss_qty: '服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。',
+  projection_status: '预测可用性由服务端决定，不因切换样本天数自动视为可用。', projection_delivered_basis_order_count: '独立成熟样本窗口内有送达/签收证据的已付款订单数，包含已结算和已送达未结算，与当前经营日期窗口分开。', projection_delivered_full_loss_order_count: '同一已送达样本中已确认严格全损的订单数。', delivered_full_loss_rate: '已送达样本的严格全损订单数占已送达样本订单数的比例。', unsettled_order_count: '当前经营范围内尚未结算的订单数。', delivered_unsettled_order_count: '未结算但已送达或已完成的订单，不再预测未来拒收或配送失败。', full_loss_exposure_unsettled_order_count: '当前经营范围内尚未送达、尚未确认终局全损的未结算风险订单。', projected_future_full_loss_qty: '服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。',
   projected_net_revenue: '服务端提供的预计最终净收入，已结算实际、已送达未结算估算与待完结风险池分开处理。', projected_net_profit: '当前经营范围的预计最终净利润；货本与广告不重复扣除。', projected_roi_real: '预计最终 ROI，仅在大盘展示，不作为单个 SPU 的预测。', projected_roi_breakeven: '服务端按预计净收入与保留货本给出的保本 ROI；样本不足或无解显示 —。', projected_ad_system_actual_roi: '预计广告 ROI 使用服务端归因 GMV 与广告消耗；不由浏览器调整归因金额。', projected_ad_system_breakeven_roi: '服务端给出的预计广告保本 ROI；分母不可用时显示 —。',
 };
 export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = {}, labels = {}, missingNotes = {}, showHints = true }: { values: RecordValue; metrics?: typeof currentMetrics; prefix?: string; meta?: RecordValue; labels?: Record<string, string>; missingNotes?: Record<string, string>; showHints?: boolean }) {
@@ -198,7 +198,7 @@ export function Summary({ data, scope, stateMessage, salesPrices, costPrices, fe
         <section id="projection-basis-card" className="erp-projection-basis" aria-label="历史预测依据">
           <header className="erp-overview-heading"><div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">历史预测依据</h3></div><span className="erp-report-range">计算日 {calculatedDay ?? '—'}</span></header>
           <div className="erp-projection-window"><p className="op-projection-window erp-table-meta">样本：<span id="projection-sample-window">{text(projection.sample_start)} ~ {text(projection.sample_end)}</span></p><span className="erp-table-meta">跳过最近 {displayValue(projection.maturity_lag_days)} 天</span></div>
-          <Metrics values={data.totals} meta={data.meta} metrics={projectedMetrics.filter((item) => ['projection_completed_basis_order_count', 'projection_completed_full_loss_order_count', 'completed_full_loss_rate'].includes(item[1]))} />
+          <Metrics values={data.totals} meta={data.meta} metrics={projectedMetrics.filter((item) => ['projection_delivered_basis_order_count', 'projection_delivered_full_loss_order_count', 'delivered_full_loss_rate'].includes(item[1]))} />
         </section>
       </Card.Content></Card>
     </div>

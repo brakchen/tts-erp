@@ -47,9 +47,9 @@
 本文统一使用以下术语：
 
 - **当前指标**：所选经营日期内，截至计算时点已经确认的业务事实，加上明确标识的未结算平台费估算。近期退款和全损尚未成熟时，它不是最终结果。
-- **预测样本**：避开最近 7 个完整自然日后，向前 30 天或 90 天的已完结订单。
+- **预测样本**：避开最近 7 个完整自然日后，向前 30 天或 90 天内有送达/签收证据的已付款订单（含已结算和已送达未结算）。
 - **预测对象**：所选经营日期内，截至最新完整数据日仍未结算、未送达且尚未确认终局全损的订单。
-- **已完结订单全损率 `p`**：预测样本内严格全损订单数除以全部已完结订单数。
+- **已送达订单全损率 `p`**：预测样本内严格全损订单数除以已送达样本订单数。
 - **严格全损**：已付款订单的终局物流全损或海外/送达后全额退款；另计已到海外且终局退回的货到付款取消单所损失的货本。国内取消和部分退款不是整单全损。
 
 “成熟”只描述预测样本已经跨过观察等待期，不应把近期开单的当前指标称为“已经成熟”。
@@ -73,7 +73,7 @@
 ### 2.2 行级金额与大盘订单去重
 
 - 商品金额、商品件数、货本：按入选 `sales_order_lines` 聚合。
-- 订单数、退款订单数、全损订单数、取消订单数、已完结样本数、预测对象订单数：在完整入选关系内 `COUNT(DISTINCT order_pk)`。
+- 订单数、退款订单数、全损订单数、取消订单数、已送达样本数、预测对象订单数：在完整入选关系内 `COUNT(DISTINCT order_pk)`。
 - `totals` 不受分页、排序和 `limit/offset` 影响。
 - 比率必须使用全局去重后的分子和分母重新计算，不得平均 SPU 行比率。
 
@@ -207,6 +207,8 @@ COMPLETED
 - `shipments.delivered_at IS NOT NULL`；
 - tracking event `action_code = 50101`。
 
+已完结集合只保留为旧 wire 字段（`projection_completed_*` / `completed_full_loss_rate`）的兼容口径，不再驱动预测。预测样本（§6.2）只取其中有送达证据的已付款子集：分母包含已结算和已送达未结算订单，不再包含已结算但未送达、国内取消但未送达的订单。
+
 ### 4.3 严格全损订单
 
 已付款订单满足任一条件即为严格全损：
@@ -243,7 +245,7 @@ OR (
 
 - 退款订单：存在已完成退款事实，按订单去重；部分退款也可成为退款订单。
 - 严格全损订单：满足 §4.3；部分退款不是整单全损。
-- 当前退款率和当前全损率是两个不同指标；预测输入只使用已完结订单全损率 `p`。
+- 当前退款率和当前全损率是两个不同指标；预测输入只使用已送达订单全损率 `p`。
 
 ---
 
@@ -428,20 +430,23 @@ projection_lookback_days = 30 | 90
 样本必须同时满足：
 
 - 订单归属日在 §3.3 样本窗口内；
-- 截至 `calculated_at` 已满足 §4.2 已完结条件；
+- 已付款（含已付款后取消）；
+- 截至 `calculated_at` 具备 §4.2 列出的任一送达/签收证据；
 - 命中当前店铺和 SPU 业务范围。
 
+分子是与分母同一送达样本中的严格全损订单（§4.3）。
+
 ```text
-completed_full_loss_rate p
-= strict_completed_full_loss_order_count
-  / completed_order_count
+delivered_full_loss_rate p
+= strict_delivered_full_loss_order_count
+  / delivered_order_count
 ```
 
 状态：
 
-- `completed_order_count = 0`：`insufficient_sample`，`p` 和预测结果为 `null`；
-- `1 <= completed_order_count < 10`：允许计算，但增加 `projection_low_sample` warning；
-- `completed_order_count >= 10`：正常计算；
+- `delivered_order_count = 0`：`insufficient_sample`，`p` 和预测结果为 `null`；
+- `1 <= delivered_order_count < 10`：允许计算，但增加 `projection_low_sample` warning；
+- `delivered_order_count >= 10`：正常计算；
 - 不得把无样本解释成 `0%`；
 - 30 天样本不足时不得自动使用 90 天，必须由用户切换。
 
@@ -657,9 +662,10 @@ ProjectionPolicy(
   - `lookback_days`；
   - `maturity_lag_days`；
   - `sample_start` / `sample_end`；
-  - `basis_order_count`；
-  - `basis_full_loss_order_count`；
-  - `completed_full_loss_rate`；
+  - `basis_order_count`（已送达样本订单数）；
+  - `basis_full_loss_order_count`（送达样本中严格全损订单数）；
+  - `delivered_full_loss_rate`；
+  - `completed_full_loss_rate`（旧已完结口径兼容字段，不参与预测）；
   - `scope` 说明；
   - 状态和 warning；
 - `meta.fx` 返回汇率值、snapshot id 与 `as_of`；
@@ -709,7 +715,7 @@ warning：
 4. 默认 30 天，切换 90 天后只改变预测；非法值和自定义日期返回 422；
 5. 30 天样本为空不自动读取 90 天，状态为 `insufficient_sample`；
 6. 样本 1–9 单仍计算，但返回 `projection_low_sample`；
-7. 国内取消进入已完结分母、不进入严格全损分子；
+7. 国内取消无送达证据时不进入已送达样本分母，也不进入严格全损分子；取消但已有送达证据的订单进入送达样本分母；
 8. 部分退款进入退款指标、不进入整单全损分子；
 9. 已到海外/已送达后的最终全额退款进入严格全损分子；
 10. 已送达未结算订单不进入预测风险池；

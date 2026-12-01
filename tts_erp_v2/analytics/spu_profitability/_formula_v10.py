@@ -104,6 +104,8 @@ class ProjectionInput:
     projection_terminal_full_loss_qty: Decimal
     projection_completed_basis_order_count: int
     projection_completed_full_loss_order_count: int
+    projection_delivered_basis_order_count: int
+    projection_delivered_full_loss_order_count: int
     unsettled_order_count: int
     confirmed_unsettled_full_loss_order_count: int
     confirmed_unsettled_full_loss_qty: Decimal
@@ -138,6 +140,7 @@ class ProjectionOutput:
     status: ProjectionStatus
     refund_amount_rate: Decimal | None
     completed_full_loss_rate: Decimal | None
+    delivered_full_loss_rate: Decimal | None
     projected_future_refund_amount_cny: Decimal | None
     projected_terminal_refund_amount_cny: Decimal | None
     projected_future_full_loss_order_count: Decimal | None
@@ -200,20 +203,24 @@ def calculate_order_metrics(
 
 
 def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
-    """Project the unsettled, undelivered cohort from completed-order outcomes.
+    """Project the unsettled, undelivered cohort from delivered-sample outcomes.
 
-    A completed order is settled, delivered, or a final domestic cancellation.
-    Full loss means a terminal logistics loss or a full refund after the goods
-    reached overseas/delivery. Domestic cancellations remain in the denominator
-    but outside the numerator. The resulting order rate drives both the expected
-    lost orders and risk-cohort revenue; confirmed outcomes are subtracted so
-    only the future increment remains. Existing COGS and ad spend stay in current
-    profit and are never deducted a second time.
+    The driving sample cohort is paid orders with delivery evidence (order
+    status DELIVERED/COMPLETED, shipment DELIVERED, delivered_at, or tracking
+    50101), whether already settled or still awaiting settlement. Full loss
+    means a terminal logistics loss or a full refund after the goods reached
+    overseas/delivery, restricted to the same delivered cohort. The resulting
+    order rate drives both the expected lost orders and risk-cohort revenue;
+    confirmed outcomes are subtracted so only the future increment remains.
+    Existing COGS and ad spend stay in current profit and are never deducted a
+    second time. The completed-cohort rate is still computed as a legacy wire
+    compatibility field.
     """
 
-    has_reliable_sample = inputs.projection_completed_basis_order_count > 0
+    has_reliable_sample = inputs.projection_delivered_basis_order_count > 0
     refund_amount_rate: Decimal | None = None
     completed_full_loss_rate: Decimal | None = None
+    delivered_full_loss_rate: Decimal | None = None
     if inputs.projection_terminal_basis_sales_cny > 0:
         refund_amount_rate = min(
             Decimal(1),
@@ -223,13 +230,22 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
                 / inputs.projection_terminal_basis_sales_cny,
             ),
         )
-    if has_reliable_sample:
+    if inputs.projection_completed_basis_order_count > 0:
         completed_full_loss_rate = min(
             Decimal(1),
             max(
                 Decimal(0),
                 Decimal(inputs.projection_completed_full_loss_order_count)
                 / Decimal(inputs.projection_completed_basis_order_count),
+            ),
+        )
+    if has_reliable_sample:
+        delivered_full_loss_rate = min(
+            Decimal(1),
+            max(
+                Decimal(0),
+                Decimal(inputs.projection_delivered_full_loss_order_count)
+                / Decimal(inputs.projection_delivered_basis_order_count),
             ),
         )
     current_nc_prime = (
@@ -259,6 +275,7 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
             status=ProjectionStatus.NO_UNSETTLED_ORDERS,
             refund_amount_rate=refund_amount_rate,
             completed_full_loss_rate=completed_full_loss_rate,
+            delivered_full_loss_rate=delivered_full_loss_rate,
             projected_future_refund_amount_cny=Decimal(0),
             projected_terminal_refund_amount_cny=Decimal(0),
             projected_future_full_loss_order_count=Decimal(0),
@@ -285,6 +302,7 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
             status=ProjectionStatus.INSUFFICIENT_SAMPLE,
             refund_amount_rate=refund_amount_rate,
             completed_full_loss_rate=completed_full_loss_rate,
+            delivered_full_loss_rate=delivered_full_loss_rate,
             projected_future_refund_amount_cny=None,
             projected_terminal_refund_amount_cny=None,
             projected_future_full_loss_order_count=None,
@@ -304,10 +322,10 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
             projected_ad_system_breakeven_roi=None,
         )
 
-    assert completed_full_loss_rate is not None
+    assert delivered_full_loss_rate is not None
     expected_exposure_refund = (
         inputs.full_loss_exposure_unsettled_sales_after_fee_cny
-        * completed_full_loss_rate
+        * delivered_full_loss_rate
     )
     projected_exposure_refund = min(
         inputs.full_loss_exposure_unsettled_sales_after_fee_cny,
@@ -332,7 +350,7 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
 
     expected_terminal_full_loss_orders = (
         Decimal(inputs.full_loss_exposure_unsettled_order_count)
-        * completed_full_loss_rate
+        * delivered_full_loss_rate
     )
     projected_future_full_loss_orders = min(
         Decimal(inputs.unresolved_full_loss_exposure_order_count),
@@ -345,7 +363,7 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
     expected_terminal_full_loss_qty = (
         inputs.confirmed_full_loss_exposure_qty
         + inputs.unresolved_full_loss_exposure_qty
-    ) * completed_full_loss_rate
+    ) * delivered_full_loss_rate
     projected_future_full_loss_qty = min(
         inputs.unresolved_full_loss_exposure_qty,
         max(
@@ -409,6 +427,7 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
         status=ProjectionStatus.AVAILABLE,
         refund_amount_rate=refund_amount_rate,
         completed_full_loss_rate=completed_full_loss_rate,
+        delivered_full_loss_rate=delivered_full_loss_rate,
         projected_future_refund_amount_cny=projected_future_refund,
         projected_terminal_refund_amount_cny=projected_terminal_refund,
         projected_future_full_loss_order_count=(

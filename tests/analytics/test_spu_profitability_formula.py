@@ -36,8 +36,8 @@ def cny_from_vnd(value: str) -> Decimal:
 
 def _inputs(**overrides) -> FormulaInput:
     values = {
-        "spend_usd": Decimal("10"),
-        "ad_gmv_usd": Decimal("80"),
+        "spend_usd": Decimal(10),
+        "ad_gmv_usd": Decimal(80),
         "ad_orders": 5,
         "order_count": 1,
         "cancelled_orders": 1,
@@ -50,15 +50,15 @@ def _inputs(**overrides) -> FormulaInput:
         "refund_order_count": 1,
         "refund_only_qty": 0,
         "refund_return_qty": 1,
-        "sales_vnd": Decimal("2633000"),
+        "sales_vnd": Decimal(2633000),
         "settled_net_vnd": Decimal(0),
         "settled_sales_vnd": Decimal(0),
-        "unsettled_sales_vnd": Decimal("2633000"),
+        "unsettled_sales_vnd": Decimal(2633000),
         "confirmed_unsettled_refund_vnd": Decimal(0),
         "refund_only_vnd": Decimal(0),
-        "refund_return_vnd": Decimal("526600"),
+        "refund_return_vnd": Decimal(526600),
         "refund_cancelled_vnd": Decimal(0),
-        "cancelled_sales_vnd": Decimal("1053200"),
+        "cancelled_sales_vnd": Decimal(1053200),
         "unit_cost_cny": Decimal(40),
         "usd_cny": USD_CNY,
         "usd_vnd": Decimal(26330),
@@ -168,15 +168,15 @@ def test_v10_formula_current_unsettled_net_uses_only_confirmed_refund() -> None:
 
     result = calculate(
         _inputs(
-            sales_vnd=Decimal("2633000"),
-            unsettled_sales_vnd=Decimal("2633000"),
-            refund_return_vnd=Decimal("526600"),
-            confirmed_unsettled_refund_vnd=Decimal("263300"),
+            sales_vnd=Decimal(2633000),
+            unsettled_sales_vnd=Decimal(2633000),
+            refund_return_vnd=Decimal(526600),
+            confirmed_unsettled_refund_vnd=Decimal(263300),
         )
     )
 
     vnd_per_cny = Decimal(26330) / USD_CNY
-    expected = Decimal("2369700") * Decimal("0.692") / vnd_per_cny
+    expected = Decimal(2369700) * Decimal("0.692") / vnd_per_cny
     assert result.unsettled_net_cny == expected
     assert result.net_revenue_cny == expected
 
@@ -184,8 +184,8 @@ def test_v10_formula_current_unsettled_net_uses_only_confirmed_refund() -> None:
 def test_v10_formula_uses_settlement_as_actual_net_revenue() -> None:
     result = calculate(
         _inputs(
-            settled_net_vnd=Decimal("1316500"),
-            settled_sales_vnd=Decimal("2633000"),
+            settled_net_vnd=Decimal(1316500),
+            settled_sales_vnd=Decimal(2633000),
             unsettled_sales_vnd=Decimal(0),
             refund_return_vnd=Decimal(0),
             refund_order_count=0,
@@ -204,10 +204,10 @@ def test_v10_formula_strict_loss_reduces_kept_cogs_for_breakeven() -> None:
             units_sold=10,
             refund_only_qty=1,
             refund_return_qty=0,
-            sales_vnd=Decimal("2633000"),
-            unsettled_sales_vnd=Decimal("2633000"),
-            confirmed_unsettled_refund_vnd=Decimal("263300"),
-            refund_only_vnd=Decimal("263300"),
+            sales_vnd=Decimal(2633000),
+            unsettled_sales_vnd=Decimal(2633000),
+            confirmed_unsettled_refund_vnd=Decimal(263300),
+            refund_only_vnd=Decimal(263300),
             refund_return_vnd=Decimal(0),
             strict_full_loss_qty=1,
             domestic_cancelled_orders=0,
@@ -255,7 +255,7 @@ def test_v10_ad_system_breakeven_is_undefined_without_positive_capacity() -> Non
     result = calculate(
         _inputs(
             units_sold=20,
-            ad_gmv_usd=Decimal("80"),
+            ad_gmv_usd=Decimal(80),
         )
     )
 
@@ -277,6 +277,8 @@ def _projection_inputs(**overrides) -> ProjectionInput:
         "projection_terminal_full_loss_qty": Decimal(2),
         "projection_completed_basis_order_count": 10,
         "projection_completed_full_loss_order_count": 1,
+        "projection_delivered_basis_order_count": 10,
+        "projection_delivered_full_loss_order_count": 1,
         "unsettled_order_count": 5,
         "confirmed_unsettled_full_loss_order_count": 0,
         "confirmed_unsettled_full_loss_qty": Decimal(0),
@@ -327,6 +329,7 @@ def test_projection_uses_completed_order_full_loss_rate_and_current_profit_delta
 
     assert result.status is ProjectionStatus.AVAILABLE
     assert result.completed_full_loss_rate == Decimal("0.10")
+    assert result.delivered_full_loss_rate == Decimal("0.10")
     assert result.refund_amount_rate == Decimal("0.10")
     assert result.projected_future_full_loss_order_count == Decimal("0.5")
     assert result.projected_future_full_loss_qty == Decimal(2)
@@ -472,11 +475,11 @@ def test_projection_completed_rate_is_independent_of_legacy_samples() -> None:
     assert result.projected_net_profit_cny is not None
 
 
-def test_projection_uses_current_cross_border_completed_order_ratio() -> None:
+def test_projection_uses_current_cross_border_delivered_order_ratio() -> None:
     result = calculate_projection(
         _projection_inputs(
-            projection_completed_basis_order_count=759,
-            projection_completed_full_loss_order_count=80,
+            projection_delivered_basis_order_count=759,
+            projection_delivered_full_loss_order_count=80,
             full_loss_exposure_unsettled_order_count=115,
             confirmed_full_loss_exposure_order_count=0,
             unresolved_full_loss_exposure_order_count=115,
@@ -489,13 +492,31 @@ def test_projection_uses_current_cross_border_completed_order_ratio() -> None:
     )
 
     rate = Decimal(80) / Decimal(759)
-    assert result.completed_full_loss_rate == rate
+    assert result.delivered_full_loss_rate == rate
+    # The legacy completed cohort stays on its own defaults and does not drive
+    # the projection anymore.
+    assert result.completed_full_loss_rate == Decimal("0.10")
     assert result.projected_future_full_loss_order_count == Decimal(115) * rate
     assert result.projected_future_full_loss_qty == Decimal(117) * rate
     assert result.projected_future_refund_amount_cny == Decimal("13568.22") * rate
 
 
-def test_projection_requires_a_completed_order_sample() -> None:
+def test_projection_requires_a_delivered_order_sample() -> None:
+    result = calculate_projection(
+        _projection_inputs(
+            projection_delivered_basis_order_count=0,
+            projection_delivered_full_loss_order_count=0,
+        )
+    )
+
+    assert result.status is ProjectionStatus.INSUFFICIENT_SAMPLE
+    assert result.delivered_full_loss_rate is None
+    # The legacy completed rate is still reported for compatibility.
+    assert result.completed_full_loss_rate == Decimal("0.10")
+    assert result.projected_net_profit_cny is None
+
+
+def test_projection_uses_delivered_sample_when_completed_sample_empty() -> None:
     result = calculate_projection(
         _projection_inputs(
             projection_completed_basis_order_count=0,
@@ -503,9 +524,11 @@ def test_projection_requires_a_completed_order_sample() -> None:
         )
     )
 
-    assert result.status is ProjectionStatus.INSUFFICIENT_SAMPLE
+    assert result.status is ProjectionStatus.AVAILABLE
+    assert result.delivered_full_loss_rate == Decimal("0.10")
     assert result.completed_full_loss_rate is None
-    assert result.projected_net_profit_cny is None
+    assert result.projected_future_full_loss_order_count == Decimal("0.5")
+    assert result.projected_net_profit_cny is not None
 
 
 def test_projection_without_unsettled_orders_matches_current_actual_result() -> None:

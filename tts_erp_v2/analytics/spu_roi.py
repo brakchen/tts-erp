@@ -125,6 +125,7 @@ _FOUR_DECIMAL_RATIO_FIELDS = {
     "fee_rate_used",
     "projection_refund_amount_rate",
     "completed_full_loss_rate",
+    "delivered_full_loss_rate",
 }
 
 _COST_ASSUMPTION = (
@@ -169,10 +170,11 @@ _FEE_FALLBACK_MESSAGE = (
 )
 _PROJECTION_NOTE = (
     "按店铺及已应用 SPU 范围，截至店铺本地 as-of 日期预测尚未送达的未结算订单；"
-    "预测样本窗口独立于报表日期范围。已完结样本包括已结算、已送达"
-    "以及结果已确定的国内取消订单；全损分子包括终局物流全损，以及到达海外或送达后"
-    "最终全额退款的订单。跨境业务没有海外仓，后者无法重新入库销售；国内取消进入"
-    "分母但不进入全损分子。该已完结订单全损率同时用于预测风险订单数、件数和收入折损。"
+    "预测样本窗口独立于报表日期范围。成熟样本只包含有送达证据的已付款订单"
+    "（订单状态 DELIVERED/COMPLETED、物流状态 DELIVERED、delivered_at 或 "
+    "50101 事件任一确认），包含已结算和已送达未结算；全损分子包括同一送达样本中"
+    "终局物流全损，以及到达海外或送达后最终全额退款的订单。跨境业务没有海外仓，"
+    "后者无法重新入库销售。该已送达订单全损率同时用于预测风险订单数、件数和收入折损。"
     "已送达但结算滞后的订单不再预测；已确认结果只扣一次，货本和广告费不重复扣除。"
 )
 
@@ -476,6 +478,12 @@ def _meta_payload(
                 and basis.projection.completed_full_loss_rate is not None
                 else None
             ),
+            "delivered_full_loss_rate": (
+                _fmt_rate(basis.projection.delivered_full_loss_rate)
+                if basis.projection is not None
+                and basis.projection.delivered_full_loss_rate is not None
+                else None
+            ),
             "scope": (
                 basis.projection.scope_description
                 if basis.projection is not None
@@ -489,18 +497,23 @@ def _meta_payload(
             "note": _PROJECTION_NOTE,
             "date_attribution": "COALESCE(order_time, paid_at)",
             "refund_sample": (
-                "已完结订单：已结算、已送达或结果已确定的国内取消订单"
+                "已送达样本订单：有送达/签收证据的已付款订单，"
+                "包含已结算和已送达未结算"
             ),
             "full_loss_sample": (
-                "终局物流全损，或商品到达海外/已送达后最终全额退款；"
-                "国内取消进入分母但不进入全损分子"
+                "同一送达样本中的终局物流全损，或商品到达海外/已送达后"
+                "最终全额退款的订单"
             ),
             "refund_amount_rate_source": (
                 "兼容诊断字段：旧物流终态金额率，不参与当前预测"
             ),
-            "full_loss_rate_source": "已完结全损订单数 ÷ 全部已完结订单数",
+            "completed_full_loss_rate_source": (
+                "兼容字段：旧已完结口径全损订单数 ÷ 已完结订单数，"
+                "不参与当前预测"
+            ),
+            "full_loss_rate_source": "已送达全损订单数 ÷ 已送达样本订单数",
             "target": "店铺及已应用 SPU 范围内，截至本地 as-of 尚未送达的未结算风险订单，已确认结果只扣一次",
-            "refund_target": "待完结风险订单费后收入 × 已完结订单全损率",
+            "refund_target": "待完结风险订单费后收入 × 已送达订单全损率",
             "full_loss_target": (
                 "尚未送达的未结算订单；订单状态 DELIVERED/COMPLETED，或物流状态、"
                 "delivered_at、50101 事件任一确认已送达时排除；80101 退回卖家证据视为终局全损"
