@@ -19,7 +19,9 @@ describe('buy-assistant refunds page', () => {
     const fetcher = vi.fn().mockResolvedValue(json(envelope)); vi.stubGlobal('fetch', fetcher);
     await mount();
     const table = await screen.findByRole('grid', { name: '退款记录' });
-    expect(within(table).getByText('TEST_<script>.5789001')).toBeVisible();
+    // The grid renders before the ledger rows arrive; wait for the first row
+    // instead of assuming the fetch resolved in the same tick.
+    expect(await within(table).findByText('TEST_<script>.5789001')).toBeVisible();
     expect(document.querySelector('script')).toBeNull();
     expect(within(table).getByText('TEST_5789002')).toBeVisible();
     expect(within(table).getByText('已退货')).toBeVisible();
