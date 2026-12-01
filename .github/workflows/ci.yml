@@ -46,12 +46,22 @@ jobs:
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
 
+      # 只扫本次变更的提交范围(历史既有命中已在 .gitleaksignore 登记)。
       - name: Gitleaks 密钥扫描
         run: |
           GITLEAKS_VERSION=8.28.0
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar xz gitleaks
-          ./gitleaks git --config .gitleaks.toml --redact --verbose .
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}..HEAD"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            BEFORE="${{ github.event.before }}"
+            case "$BEFORE" in ''|*0*) RANGE="HEAD~1..HEAD" ;; *) RANGE="$BEFORE..HEAD" ;; esac
+          else
+            RANGE="origin/master..HEAD"
+          fi
+          echo "scan range: $RANGE"
+          ./gitleaks git --config .gitleaks.toml --redact --verbose --log-opts="$RANGE" .
 
   frontend:
     runs-on: ubuntu-latest
@@ -130,13 +140,15 @@ jobs:
           PG_DOCKER: ''
         # base 用分叉点:分支落后于 master 时,origin/master 不是 HEAD 祖先,
         # 选择器(merge-base --is-ancestor 校验)会直接报错。
+        # --refresh-template:runner 是全新环境,模板每次都用
+        # alembic/base_schema.sql + 迁移链从零构建(基线驱动对迁移变更加此要求)。
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
-            bash scripts/test_baseline.sh --scope auto --base "$BASE"
+            bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
           elif [ "${{ github.ref_name }}" = "master" ]; then
-            bash scripts/test_baseline.sh --scope fast --base HEAD
+            bash scripts/test_baseline.sh --refresh-template --scope fast --base HEAD
           else
             BASE="$(git merge-base origin/master HEAD)"
-            bash scripts/test_baseline.sh --scope auto --base "$BASE"
+            bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
           fi

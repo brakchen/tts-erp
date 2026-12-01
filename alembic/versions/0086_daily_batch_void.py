@@ -10,10 +10,13 @@ branch_labels = None
 depends_on = None
 
 # Frozen DDL: never import mutable application models in a migration.
+# Idempotent guards: production already carries this change (applied ahead of
+# the merge while stamped at 0085), so a plain ADD COLUMN/DROP CONSTRAINT fails
+# both on prod upgrade and on template rebuilds from a prod-schema dump.
 DDL = r"""
-ALTER TABLE publishing.daily_batches ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE;
-ALTER TABLE publishing.daily_batches DROP CONSTRAINT uq_daily_batch_day;
-CREATE UNIQUE INDEX uq_daily_batch_day ON publishing.daily_batches (workflow_key, business_date) WHERE deleted_at IS NULL
+ALTER TABLE publishing.daily_batches ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE publishing.daily_batches DROP CONSTRAINT IF EXISTS uq_daily_batch_day;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_batch_day ON publishing.daily_batches (workflow_key, business_date) WHERE deleted_at IS NULL
 """
 
 
