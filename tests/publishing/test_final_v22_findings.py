@@ -487,7 +487,8 @@ def test_v22_docs_and_layout_match_shipped_contracts() -> None:
     assert "tests/browser/test_video_publish_page.py" not in design
     assert "0053`–`0066" in runbook
     assert "[测试指南](../guides/agent-testing.md)" in architecture
-    assert "bash scripts/test_isolated.sh" in testing_guide
+    assert "bash scripts/test_isolated.sh" not in testing_guide
+    assert "正式质量门禁是 GitHub Actions 的 CI" in testing_guide
     assert "scripts/test.sh" not in architecture
     assert "tts_erp_v3_test" not in architecture
 
