@@ -5,6 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 KEEP_DB=0
 REFRESH_TEMPLATE=0
+# Template source: "base" rebuilds from alembic/base_schema.sql (default,
+# no production dependency); "prod" imports the production schema (legacy,
+# requires a reachable production-shape source URL).
+TEMPLATE_SOURCE="${TTS_ERP_TEST_TEMPLATE_SOURCE:-base}"
 TEMPLATE_DB="${TTS_ERP_TEST_TEMPLATE_DB:-tts_erp_test_template}"
 RUN_DB="${TTS_ERP_TEST_DB_NAME:-}"
 PG_DOCKER_VALUE="${PG_DOCKER-postgres}"
@@ -22,6 +26,7 @@ usage() {
   printf '%s\n' \
     'Usage: bash scripts/test_isolated.sh [options] [test.sh args...]' \
     '  --refresh-template   Rebuild the guarded test template before cloning' \
+    '  --from-prod          Template source: import production schema (default: alembic/base_schema.sql)' \
     '  --template-db NAME   Explicit test-named template (default tts_erp_test_template)' \
     '  --db-name NAME       Explicit test-named ephemeral database' \
     '  --keep-db            Preserve this run clone for diagnosis' \
@@ -30,6 +35,7 @@ usage() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --refresh-template) REFRESH_TEMPLATE=1; shift ;;
+    --from-prod) TEMPLATE_SOURCE=prod; shift ;;
     --template-db) TEMPLATE_DB="${2:-}"; shift 2 ;;
     --db-name) RUN_DB="${2:-}"; shift 2 ;;
     --keep-db) KEEP_DB=1; shift ;;
@@ -80,7 +86,8 @@ if [[ -n "$PG_DOCKER_VALUE" ]]; then PG_DOCKER_VALUE="${connection_fields[5]}"; 
 
 pg_exec() {
   if [[ -n "$PG_DOCKER_VALUE" ]]; then
-    docker --host "$PG_DOCKER_PIN" exec "$PG_DOCKER_VALUE" "$@"
+    # -i keeps stdin usable (base-schema restore pipes alembic/base_schema.sql).
+    docker --host "$PG_DOCKER_PIN" exec -i "$PG_DOCKER_VALUE" "$@"
   else command "$@"; fi
 }
 plain_pg_url() { printf '%s' "${1/postgresql+psycopg:\/\//postgresql://}"; }
@@ -122,7 +129,6 @@ prod_alembic_revision() {
 code_tree_alembic_head() {
   local alembic
   alembic="${TTS_ERP_TEST_ALEMBIC_BIN:-.venv/bin/alembic}"
-  [[ -x "$alembic" ]] || alembic='/home/schan/tts-erp/.venv/bin/alembic'
   [[ -x "$alembic" ]] || return 0
   "$alembic" heads 2>/dev/null | awk -F'[ (]' '/\(head\)/{print $1; exit}'
 }
@@ -148,13 +154,46 @@ warn_revision_drift() {
     echo "  Fix: sync this checkout to origin/master, then refresh the template" >&2
     echo "        git pull --ff-only origin master" >&2
     echo "        bash scripts/test_isolated.sh --refresh-template fast" >&2
-    echo "        (--refresh-template needs a read-only production-shape source URL;" >&2
-    echo "         see docs/ops/tts-erp.md)" >&2
+    echo "        (the default template source is alembic/base_schema.sql —" >&2
+    echo "         no production access required)" >&2
   }
 }
 TEMPLATE_CREATED_OR_REFRESHED=0
 refresh_template() {
-  echo "[isolated-test] refreshing template DB: $TEMPLATE_DB"
+  case "$TEMPLATE_SOURCE" in
+    base) refresh_template_from_base ;;
+    prod) refresh_template_from_prod ;;
+    *) fail "unknown template source: $TEMPLATE_SOURCE" ;;
+  esac
+}
+# Default path: rebuild the template purely from repository artifacts
+# (alembic/base_schema.sql + migrations). No production URL, no .env.
+refresh_template_from_base() {
+  local base_file="alembic/base_schema.sql" alembic python_bin
+  [[ -f "$base_file" ]] || fail "missing $base_file (test template base schema)"
+  echo "[isolated-test] rebuilding template DB $TEMPLATE_DB from $base_file"
+  pg_exec dropdb --maintenance-db "$MAINTENANCE_URL" --if-exists --force "$TEMPLATE_DB" >/dev/null 2>&1 || true
+  pg_exec createdb --maintenance-db "$MAINTENANCE_URL" "$TEMPLATE_DB" || \
+    fail 'could not create template database'
+  pg_exec psql --no-psqlrc --quiet --single-transaction -v ON_ERROR_STOP=1 \
+    --dbname "$(plain_pg_url "$TEMPLATE_URL")" < "$base_file" || \
+    fail 'base schema restore failed'
+  alembic="${TTS_ERP_TEST_ALEMBIC_BIN:-.venv/bin/alembic}"
+  [[ -x "$alembic" ]] || fail 'missing .venv/bin/alembic; run install-test-deps.sh'
+  echo '[isolated-test] upgrading template to worktree head'
+  TTS_ERP_DB_URL="$TEMPLATE_URL" "$alembic" upgrade head || \
+    fail 'alembic upgrade head failed on freshly restored base schema'
+  python_bin="${alembic%/alembic}/python"
+  if [[ -x "$python_bin" ]]; then
+    echo '[isolated-test] seeding built-in test roles and permissions'
+    TTS_ERP_DB_URL="$TEMPLATE_URL" "$python_bin" -m tts_erp_v2.accounts.cli sync-permissions
+  fi
+  TEMPLATE_CREATED_OR_REFRESHED=1
+}
+# Legacy path: import the production schema. Requires a reachable
+# production-shape source URL (.env TTS_ERP_DB_URL or TTS_ERP_DB_URL_PROD_SOURCE).
+refresh_template_from_prod() {
+  echo "[isolated-test] refreshing template DB from production schema: $TEMPLATE_DB"
   local prod_url revision alembic python_bin
   prod_url="$(source_prod_url)"
   [[ -n "$prod_url" ]] || fail 'cannot resolve production schema source URL'
@@ -164,7 +203,6 @@ refresh_template() {
     bash scripts/import_prod_to_test.sh --schema-only --recreate-test-db --yes
   revision="$(prod_alembic_revision "$prod_url")"
   alembic="${TTS_ERP_TEST_ALEMBIC_BIN:-.venv/bin/alembic}"
-  [[ -x "$alembic" ]] || alembic='/home/schan/tts-erp/.venv/bin/alembic'
   if [[ -x "$alembic" && -n "$revision" ]]; then
     if compgen -G "alembic/versions/${revision}*.py" >/dev/null; then
       echo "[isolated-test] stamping template at prod revision: $revision"

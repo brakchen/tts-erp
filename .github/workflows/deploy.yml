@@ -1,0 +1,122 @@
+name: deploy
+
+on:
+  # master 的 CI 绿灯后自动发布,无审批门。
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [master]
+  # 手动发布 / 回滚:填入目标 SHA(回滚时填旧的已验证 SHA)。
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: '目标 commit(留空 = master HEAD;回滚填旧 SHA)'
+        required: false
+        default: ''
+      services:
+        description: '发布范围'
+        type: choice
+        options: [both, api, sync]
+        default: both
+
+# 同一时刻只允许一个发布;进行中的发布不可取消(避免半截状态)。
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # workflow_run 取 CI 通过的 head_sha;手动触发取输入或 master HEAD。
+  TARGET_SHA: ${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}
+  SERVICES: ${{ inputs.services || 'both' }}
+
+jobs:
+  deploy:
+    # CI 失败或被取消时不发布;手动触发不受此限。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production # 保留部署历史,不要求审批
+    timeout-minutes: 45
+    outputs:
+      old_api_sha: ${{ steps.previous.outputs.old_api_sha }}
+      old_sync_sha: ${{ steps.previous.outputs.old_sync_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 需要的仓库 secrets:
+      #   PROD_SSH_KEY        — 生产机专用部署私钥(ed25519)
+      #   PROD_KNOWN_HOSTS    — 生产机主机公钥(ssh-keyscan 85.189.59.112)
+      # 可选仓库 vars:
+      #   PROD_HOST           — 生产机地址(默认 85.189.59.112)
+      - name: 配置生产机 SSH
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          PROD_HOST: ${{ vars.PROD_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$PROD_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host tts-erp-prod
+              HostName ${PROD_HOST:-85.189.59.112}
+              User root
+              IdentityFile ~/.ssh/id_ed25519
+              IdentitiesOnly yes
+          EOF
+          chmod 600 ~/.ssh/config
+          ssh -o BatchMode=yes -o ConnectTimeout=15 tts-erp-prod true
+
+      - name: 记录当前部署版本(回滚基线)
+        id: previous
+        run: |
+          old_api="$(ssh -o BatchMode=yes tts-erp-prod 'cat /opt/tts-erp/.deployed-commit 2>/dev/null' || true)"
+          old_sync="$(ssh -o BatchMode=yes tts-erp-prod \
+            'd=$(systemctl show tts-erp-sync.service -p WorkingDirectory --value); cat "$d/.deployed-commit" 2>/dev/null' || true)"
+          echo "old_api_sha=$old_api" >> "$GITHUB_OUTPUT"
+          echo "old_sync_sha=$old_sync" >> "$GITHUB_OUTPUT"
+          echo "当前 API: ${old_api:-未知} / Sync Worker: ${old_sync:-未知}"
+          echo "目标版本: $TARGET_SHA($SERVICES)"
+
+      - name: 发布 API
+        if: SERVICES != 'sync'
+        run: bash scripts/prod_deploy.sh --yes "$TARGET_SHA"
+
+      - name: 发布 Sync Worker
+        if: SERVICES != 'api'
+        run: bash scripts/prod_sync_deploy.sh --yes "$TARGET_SHA"
+
+      # 发布脚本自带健康校验;任一失败即按之前记录的版本自动回滚。
+      - name: 自动回滚(发布失败时)
+        if: failure()
+        run: |
+          rc=0
+          if [ "${{ steps.previous.outputs.old_api_sha }}" ] && [ "$SERVICES" != "sync" ]; then
+            echo "::warning::回滚 API 到 ${{ steps.previous.outputs.old_api_sha }}"
+            bash scripts/prod_deploy.sh --yes "${{ steps.previous.outputs.old_api_sha }}" || rc=1
+          fi
+          if [ "${{ steps.previous.outputs.old_sync_sha }}" ] && [ "$SERVICES" != "api" ]; then
+            echo "::warning::回滚 Sync Worker 到 ${{ steps.previous.outputs.old_sync_sha }}"
+            bash scripts/prod_sync_deploy.sh --yes --rollback "${{ steps.previous.outputs.old_sync_sha }}" || rc=1
+          fi
+          exit $rc
+
+      - name: 发布结果
+        if: success()
+        run: |
+          bash scripts/prod_deploy.sh --verify-only
+          bash scripts/prod_sync_deploy.sh --verify-only

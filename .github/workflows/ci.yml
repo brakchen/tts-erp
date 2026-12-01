@@ -1,0 +1,125 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+# 同一分支的新提交取代旧的 PR 检查;master 上的检查跑完(供部署链参考)。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks 需要完整历史
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Ruff
+        run: |
+          python -m pip install --quiet ruff
+          ruff check --output-format=github .
+
+      - name: 未定义名检查(生产树必须为零)
+        run: python scripts/check_undefined_names.py tts_erp_v2
+
+      - name: Gitleaks 密钥扫描
+        run: |
+          GITLEAKS_VERSION=8.28.0
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar xz gitleaks
+          ./gitleaks git --config .gitleaks.toml --redact --verbose .
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --prefix frontend
+
+      - name: TypeScript 类型检查
+        run: npm --prefix frontend run typecheck
+
+      - name: Vitest 组件测试
+        run: npm --prefix frontend run test:unit
+
+      - name: 前端构建
+        run: bash scripts/build_frontend.sh
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18 # 与生产主版本一致
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # --scope auto 需要与 base 的完整比较历史
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: PostgreSQL 客户端
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+
+      - name: Python 环境
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --upgrade pip
+          .venv/bin/pip install --quiet -e '.[dev]' pytest pytest-asyncio pytest-cov
+
+      - name: 前端依赖(域内组件/构建契约测试需要)
+        run: npm ci --prefix frontend
+
+      - name: 测试连接串
+        run: |
+          echo 'TTS_ERP_DB_URL_TEST=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/tts_erp_test_template' > .env.test
+
+      # PG_DOCKER 置空:使用宿主机 psql 直连 service 容器,不经 Docker 包装。
+      # 模板库默认由 alembic/base_schema.sql + 迁移链构建,无需生产库。
+      - name: 基线门禁(PR: 自动范围;master: 完整 fast)
+        env:
+          PG_DOCKER: ''
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            bash scripts/test_baseline.sh --scope auto --base "origin/${{ github.base_ref }}"
+          else
+            bash scripts/test_baseline.sh --scope fast --base HEAD
+          fi

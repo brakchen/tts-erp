@@ -22,9 +22,11 @@
 
 ### 2.2 模板与迁移
 
-- 迁移/表结构变化、模板缺失或过旧时，先刷新模板：`bash scripts/test_isolated.sh --refresh-template fast`。
+- 模板库默认由仓库内的离线基线 `alembic/base_schema.sql` + 迁移链构建，**不需要生产库可达**(CI 与干净开发机同一路径);只有显式 `--from-prod` 才走旧的生产 schema 导入。
+- 迁移/表结构变化、模板缺失或过旧时，先刷新模板:`bash scripts/test_isolated.sh --refresh-template fast`。
 - 克隆或前置失败时，停止并用 `bash scripts/envsetup/install-test-deps.sh --check` 修复，禁止换用其他运行器或共享数据库。
 - 迁移验证只能走 isolated 运行器，对 `tts_erp_test_template` 及其临时克隆进行；迁移变更给 baseline 命令加 `--refresh-template`。
+- 基线文件需要刷新时(极少),由运维在有生产访问的机器上跑 `bash scripts/envsetup/dump-base-schema.sh` 并提交。
 
 ### 2.3 范围与命令
 
