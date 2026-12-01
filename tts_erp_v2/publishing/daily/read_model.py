@@ -26,7 +26,7 @@ LABELS = {
     "idle": "空闲", "leased": "执行中", "quarantined": "隔离待核对",
     "unconfigured": "尚未配置通知", "delivered": "已送达", "sending": "发送中",
     "suppressed": "已停止发送", "retrying": "待重试", "captcha": "手机出现验证码",
-    "voided": "已作废",
+    "voided": "已作废", "ACCOUNT_LOGGED_OUT": "账号已退出登录，需重新登录",
 }
 
 
@@ -136,7 +136,7 @@ def hold(session, actor, incident_id):
     return {"incidentId": str(row.id), "batchId": str(row.batch_id) if row.batch_id else "global",
             "rowVersion": row.version, "deviceLabel": mask(serial), "deviceSerialMasked": mask(serial),
             "accountLabel": row.facts.get("accountName") or row.facts.get("accountId"),
-            "reasonLabel": label(row.kind), "status": row.status, "statusLabel": label(row.status),
+            "reasonLabel": label(row.facts.get("reasonCode") or row.kind), "status": row.status, "statusLabel": label(row.status),
             "detectedAt": iso(row.created_at), "acknowledgedAt": event_time("human.acknowledged"),
             "recheckRequestedAt": event_time("human.recheck_requested"),
             "lastExecutorSeenAt": iso(executor.last_seen_at) if executor else None,

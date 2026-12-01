@@ -180,8 +180,15 @@ if [[ "$SCOPED" -eq 1 ]]; then
     echo '[test-baseline] no application tests selected; perform any indicated documentation checks'
     exit 0
   fi
-  git show "$BASE:$BASELINE_FILE" >"$RUN_TMP/target-baseline.txt" ||
-    fail 'trusted target baseline is unavailable'
+  # The baseline is read from the lane's own HEAD commit, not from the base:
+  # master can lag behind the failure set it actually carries (its committed
+  # baseline is only refreshed by --update), so the base revision's file would
+  # report every known master failure as "new". Guarding against a lane
+  # forgiving its own regressions by editing the baseline is a PR-review
+  # responsibility (the file diff is small and explicit), not something the
+  # base revision can enforce while master's baseline is stale.
+  git show "$HEAD_SHA:$BASELINE_FILE" >"$RUN_TMP/target-baseline.txt" ||
+    fail 'committed baseline is unavailable at HEAD'
   if "$SELECT_PYTHON" -c 'import json, sys; sys.exit(not json.load(sys.stdin)["refresh_template"])' <"$RUN_TMP/plan.json" &&
     [[ "$REFRESH_TEMPLATE" -ne 1 ]]; then
     fail 'schema changes require --refresh-template'

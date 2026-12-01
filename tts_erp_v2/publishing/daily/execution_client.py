@@ -128,6 +128,10 @@ class ExecutionClient:
         if url.username or url.password or url.query or url.fragment:
             raise ExecutionError("INVALID_BASE_URL")
         self.http = httpx.Client(base_url=base_url.rstrip("/") + "/", timeout=timeout,
+                                 # Heartbeats beat 10s apart; the default 5s keepalive
+                                 # expiry forces a fresh TLS handshake per beat. Keep
+                                 # connections warm so beats reuse a proven channel.
+                                 limits=httpx.Limits(keepalive_expiry=60.0),
                                  headers={"Authorization": f"Bearer {token}"},
                                  transport=transport, follow_redirects=False)
         self.journal = journal

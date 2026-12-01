@@ -1,0 +1,212 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [master]
+  # 所有分支 push 都跑 CI,让特性分支在开 PR 前就有信号;部署只由 master 触发。
+  push:
+
+# 同一分支的新提交取代旧的 PR 检查;master 上的检查跑完(供部署链参考)。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks 需要完整历史
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      # master 全量 ruff 有既有债务(454 个),CI 只门禁本次变更的 Python 文件。
+      - name: Ruff(仅变更文件)
+        run: |
+          python -m pip install --quiet ruff
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="origin/master"
+          fi
+          CHANGED="$(git diff --name-only --diff-filter=ACMR "$(git merge-base "$BASE" HEAD)" HEAD -- '*.py' | grep -v '^plugins/' || true)"
+          if [ -z "$CHANGED" ]; then
+            echo "无 Python 变更,跳过 ruff"
+          else
+            echo "$CHANGED" | xargs ruff check --output-format=github
+          fi
+
+      - name: 未定义名检查(生产树必须为零)
+        run: python scripts/check_undefined_names.py tts_erp_v2
+
+      # 只扫本次变更的提交范围(历史既有命中已在 .gitleaksignore 登记)。
+      - name: Gitleaks 密钥扫描
+        run: |
+          GITLEAKS_VERSION=8.28.0
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar xz gitleaks
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}..HEAD"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            BEFORE="${{ github.event.before }}"
+            case "$BEFORE" in ''|*0*) RANGE="HEAD~1..HEAD" ;; *) RANGE="$BEFORE..HEAD" ;; esac
+          else
+            RANGE="origin/master..HEAD"
+          fi
+          echo "scan range: $RANGE"
+          ./gitleaks git --config .gitleaks.toml --redact --verbose --log-opts="$RANGE" .
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --prefix frontend
+
+      - name: TypeScript 类型检查
+        run: npm --prefix frontend run typecheck
+
+      - name: Vitest 组件测试
+        run: npm --prefix frontend run test:unit
+
+      - name: 前端构建
+        run: bash scripts/build_frontend.sh
+
+  # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
+  # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。
+  backend_plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - id: plan
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+            BACKEND_ALL="$(python scripts/_test_selection.py --scope auto --base "$BASE" \
+              | python -c 'import json,sys; print(json.load(sys.stdin)["backend_all"])')"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            BACKEND_ALL=True  # master 固定完整 fast 套件
+          else
+            BASE="$(git merge-base origin/master HEAD)"
+            BACKEND_ALL="$(python scripts/_test_selection.py --scope auto --base "$BASE" \
+              | python -c 'import json,sys; print(json.load(sys.stdin)["backend_all"])')"
+          fi
+          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2"]'; else SHARDS='["0"]'; fi
+          echo "backend_all=$BACKEND_ALL shards=$SHARDS"
+          echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "count=$(echo "$SHARDS" | python -c 'import json,sys; print(len(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
+
+  backend:
+    needs: backend_plan
+    strategy:
+      fail-fast: false # 一个分片失败不取消其它分片,保留完整失败清单
+      matrix:
+        shard: ${{ fromJSON(needs.backend_plan.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
+    services:
+      postgres:
+        image: postgres:18 # 与生产主版本一致
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # --scope auto 需要与 base 的完整比较历史
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # ffmpeg/ffprobe:tests/api/test_runninghub.py 等媒体链路测试的真实依赖,
+      # ubuntu runner 镜像不自带;缺失时 12 个测试在 fixture setup 即 ERROR。
+      - name: PostgreSQL 客户端 + ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client ffmpeg
+
+      - name: Python 环境
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --upgrade pip
+          .venv/bin/pip install --quiet -e '.[dev]' pytest pytest-asyncio pytest-cov
+
+      - name: 前端依赖(域内组件/构建契约测试需要)
+        run: npm ci --prefix frontend
+
+      - name: 测试连接串
+        run: |
+          echo 'TTS_ERP_DB_URL_TEST=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/tts_erp_test_template' > .env.test
+
+      # PG_DOCKER 置空:使用宿主机 psql 直连 service 容器,不经 Docker 包装。
+      # 模板库默认由 alembic/base_schema.sql + 迁移链构建,无需生产库。
+      - name: "基线门禁(PR 自动范围 / master 完整 fast)"
+        env:
+          PG_DOCKER: ''
+        # base 用分叉点:分支落后于 master 时,origin/master 不是 HEAD 祖先,
+        # 选择器(merge-base --is-ancestor 校验)会直接报错。
+        # --refresh-template:runner 是全新环境,模板每次都用
+        # alembic/base_schema.sql + 迁移链从零构建(基线驱动对迁移变更加此要求)。
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+            bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            bash scripts/test_baseline.sh --refresh-template --scope fast --base HEAD
+          else
+            BASE="$(git merge-base origin/master HEAD)"
+            bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
+          fi
+
+      # 失败时保留 phased runner 的各阶段日志(pytest 全文/traceback 在
+      # .git/test-runs 的分阶段日志里,主日志只有摘要),用于诊断 CI 环境特异失败。
+      - name: 失败时上传测试运行日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-runs-${{ matrix.shard }}
+          path: .git/test-runs/
+          if-no-files-found: ignore
+          retention-days: 14

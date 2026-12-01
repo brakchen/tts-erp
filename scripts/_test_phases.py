@@ -35,6 +35,14 @@ HEARTBEAT_SECONDS = 20
 CLEANUP_GRACE_SECONDS = 30
 
 
+def _shard_spec() -> tuple[int, int]:
+    index, _, count = os.environ.get("TTS_ERP_TEST_SHARD", "").partition("/")
+    try:
+        return int(index), int(count)
+    except ValueError:
+        return 0, 1
+
+
 def _write(path: Path, value: dict[str, Any]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, indent=2), encoding="utf-8")
@@ -108,16 +116,21 @@ def _terminal_evidence(value: dict[str, Any]) -> bool:
                     and bool(skip["markers"]) and set(skip["markers"]) <= {"skip", "skipif"} for skip in skips))
 
 
-def _valid_report(value: dict[str, Any] | None, phase: Phase) -> bool:
+def _valid_report(value: dict[str, Any] | None, phase: Phase, *, sharded: bool = False) -> bool:
+    # 分片运行时,插件只验收本分片拥有的 required 目标(报告里是子集);
+    # 未分片时报告必须原样回显完整 required。
+    required = value.get("required") if isinstance(value, dict) else None
+    required_ok = (_strings(required) and set(required) <= set(phase.required)) if sharded \
+        else required == phase.required
     return bool(isinstance(value, dict) and value.get("phase") == phase.name
-                and value.get("required") == phase.required
+                and required_ok
                 and type(value.get("status")) is int and value["status"] in range(6)
                 and type(value.get("ran")) is int and value["ran"] >= 0
                 and all(_strings(value.get(key)) for key in ("failed", "missing", "nodes", "collectedNodes", "executedNodes"))
                 and _terminal_evidence(value))
 
 
-def aggregate(phases: list[Phase], results: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def aggregate(phases: list[Phase], results: dict[str, dict[str, Any]], *, sharded: bool = False) -> dict[str, Any]:
     missing: set[str] = set()
     failed: set[str] = set()
     seen: set[str] = set()
@@ -134,7 +147,7 @@ def aggregate(phases: list[Phase], results: dict[str, dict[str, Any]]) -> dict[s
         elif fingerprint != expected_template:
             missing.add(f"phase:{phase.name}:template-changed")
         value = result.get("report")
-        if not _valid_report(value, phase):
+        if not _valid_report(value, phase, sharded=sharded):
             missing.update([f"phase:{phase.name}", *phase.required])
             continue
         missing.update(value["missing"])
@@ -153,10 +166,13 @@ def aggregate(phases: list[Phase], results: dict[str, dict[str, Any]]) -> dict[s
                 or set(value["nodes"]) != executed | terminal_failed):
             missing.add(f"phase:{phase.name}:inconsistent-execution")
         allowed_skips = {skip["nodeid"] for skip in value["allowedSkips"]}
-        evidence = set(value["nodes"]) | {node for node, outcome in terminal.items() if outcome == "xfailed"}
-        missing.update(target for target in phase.required if not any(
-            _matches(node, target) for node in evidence | (allowed_skips if "::" not in target else set())
-        ))
+        if not sharded:
+            # 分片运行时 required 验收由插件按分片归属完成(见
+            # selected_test_report 的 _shard_required),此处只对未分片运行复查。
+            evidence = set(value["nodes"]) | {node for node, outcome in terminal.items() if outcome == "xfailed"}
+            missing.update(target for target in phase.required if not any(
+                _matches(node, target) for node in evidence | (allowed_skips if "::" not in target else set())
+            ))
         failed.update(value["failed"])
         failed.update(terminal_failed)
         ran += value["ran"]
@@ -222,6 +238,11 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
         raise ValueError("phase orchestration requires generated per-phase database names")
     base, head, plan = committed_plan(base, head, scenarios, scope)
     phases = phase_plan(plan, scope)
+    shard_index, shard_count = _shard_spec()
+    sharded = shard_count > 1
+    if sharded and shard_index > 0:
+        # frontend 用例不分片(量小),全部落在 0 号分片的 frontend 阶段。
+        phases = [phase for phase in phases if phase.name != "frontend"]
     if plan.refresh_template and not refresh:
         raise ValueError("schema changes require --refresh-template")
     destination = Path(report).resolve()
@@ -234,7 +255,7 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
     template_fingerprint: str | None = None
 
     def save() -> dict[str, Any]:
-        value = aggregate(phases, results)
+        value = aggregate(phases, results, sharded=sharded)
         value.update(base=base, head=head, scope=scope, elapsedSeconds=round(time.monotonic() - started, 3))
         _write(destination, value)
         return value
@@ -292,12 +313,12 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
             _component_summary(result.get("components"))
             value = result["report"]
             fingerprint = _template_fingerprint(result["templateReceipt"])
-            if _valid_report(value, phase):
+            if _valid_report(value, phase, sharded=sharded):
                 for node in value["failed"]:
                     print(f"FAILED {node}", flush=True)
             # A missing report means the wrapper/collection never established
             # usable execution evidence. Cleanup failure is always terminal.
-            if (not _valid_report(value, phase) or result["exitCode"] in {70, 130, 143}
+            if (not _valid_report(value, phase, sharded=sharded) or result["exitCode"] in {70, 130, 143}
                     or fingerprint is None
                     or (template_fingerprint is not None and fingerprint != template_fingerprint)):
                 break

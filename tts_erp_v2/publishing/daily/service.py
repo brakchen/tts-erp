@@ -601,10 +601,10 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
         observed_account = action.input.get("accountId") or facts.get("accountId")
         if action.input.get("accountIds") and observed_account not in action.input["accountIds"]:
             observed_account = None
-        hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"accountId": observed_account, "evidenceRefs": evidence}, last_seen_at=now)
+        hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"accountId": observed_account, "reasonCode": facts.get("reasonCode"), "evidenceRefs": evidence}, last_seen_at=now)
         session.add(hold)
         session.flush()
-        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "accountId": action.input.get("accountId"), "rowVersion": hold.version}, notify=True)
+        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "accountId": action.input.get("accountId"), "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=True)
     else:
         hold.last_seen_at = now
     batch.control_version += 1
