@@ -14,9 +14,11 @@ Verified live on 2026-08-30 against the production shop:
 
 Data flow
 ---------
-1. Prioritize shipped orders without a shipment, then select recent
-   ``integration.raw_records`` with a ``tracking_number`` whose order is
-   not already in a terminal logistics state.
+1. Select recent ``integration.raw_records`` with a ``tracking_number``
+   whose order is not already in a terminal logistics state (off/shadow
+   main path). When the switch is ``on``, select this shop's
+   non-terminal shipments that have a tracking number. Unstubbed
+   shipped orders are not repaired from raw payload.
 2. For each candidate: ``GET /fulfillment/202309/orders/{id}/tracking``.
 3. Upsert ``fulfillment.shipments`` (one row per package) and
    ``fulfillment.tracking_events`` (one row per event; most-recent wins
@@ -72,7 +74,7 @@ TARGET_LIMIT = 300
 #: Selection source switch. Default stays on the raw_records main path
 #: so production does not flip until backfill is complete.
 #: off = old path; shadow = compute both, execute old, write a report;
-#: on = shipments main path (plus the original backfill fallback).
+#: on = shipments main path (unstubbed orders are not filled from raw).
 TARGET_SOURCE_ENV = "TTS_ERP_LOGISTICS_TARGET_SOURCE"
 TARGET_SOURCE_MODES = ("off", "shadow", "on")
 SHADOW_REPORT_ENV = "TTS_ERP_LOGISTICS_SHADOW_REPORT"
@@ -221,10 +223,10 @@ def compare_tracking_targets(
         "common_new_order": common_new_order,
         "order_differs": common_old_order != common_new_order,
         "notes": [
-            "old main path: integration.raw_records ordered by captured_at desc, after backfill priority",
+            "old main path: integration.raw_records ordered by captured_at desc",
             "new main path: this shop's sales_orders + non-terminal shipments with a tracking number, ordered by shipments.updated_at asc",
-            "the original backfill subpath (shipped sales_orders with a TN and no shipment row) is kept in both",
-            "only_in_old is expected for raw rows with no sales_order yet, or with a TN but no shipment stub (and not eligible for the backfill slice)",
+            "the backfill subpath no longer reads raw payload; unstubbed shipped orders are not added as targets",
+            "only_in_old is expected for raw rows with no sales_order yet, or with a TN but no shipment stub",
             "only_in_new is expected for historical non-terminal shipments that have fallen outside the recent raw_records window",
             "sort differences are expected: captured_at desc vs shipment.updated_at asc (oldest update first)",
         ],
@@ -291,35 +293,16 @@ def _merge_targets(*groups: list[dict[str, Any]], limit: int) -> list[dict[str, 
 def _select_tracking_targets_backfill(
     session: Session, *, account_id: int, limit: int
 ) -> list[dict[str, Any]]:
-    """Shipped sales_orders that still have no shipment row.
+    """No-op fallback: do not read raw payload for unstubbed orders.
 
-    Kept as a safety net after the write path / one-off backfill land
-    stubs, matching the original subpath (canonical raw_record JSON).
+    Missing shipment stubs must be created by the live orders write path
+    or ``scripts/oneoff_backfill_shipment_stubs.py``. This subpath used
+    to join ``RawRecord.payload`` (packages[0] / shipping_provider_name)
+    for shipped sales_orders without a shipment row, up to 100 per shop.
+    That raw read is retired; orders without a shipment row are not
+    turned into tracking targets here.
     """
-    payload = RawRecord.payload
-    backfill_limit = min(limit, 100)
-    rows = session.execute(
-        select(
-            SalesOrder.order_id,
-            payload["tracking_number"].astext,
-            payload["packages"],
-            payload["shipping_provider_id"].astext,
-            payload["shipping_provider_name"].astext,
-        )
-        .join(RawRecord, RawRecord.id == SalesOrder.raw_record_id)
-        .where(SalesOrder.shop_pk == account_id)
-        .where(SalesOrder.shipped_at.is_not(None))
-        .where(payload["tracking_number"].astext.is_not(None))
-        .where(~select(Shipment.id).where(Shipment.order_pk == SalesOrder.id).exists())
-        .order_by(SalesOrder.id)
-        .limit(backfill_limit)
-    ).all()
-    targets: list[dict[str, Any]] = []
-    for row in rows:
-        target = _target_from_raw_row(*row)
-        if target is not None:
-            targets.append(target)
-    return targets
+    return []
 
 
 def _select_tracking_targets_from_raw(
@@ -441,9 +424,11 @@ def _select_tracking_targets(
     When the switch is ``on``, the main path reads this shop's
     ``commerce.sales_orders`` plus non-terminal ``fulfillment.shipments``
     that have a tracking number (scoped by ``shop_pk``; no raw scan).
-    The original backfill subpath is retained as a fallback. ``shadow``
-    computes both lists, writes a comparison report, and still executes
-    the old list.
+    The backfill subpath no longer reads raw payload; unstubbed orders
+    wait for the shipment-stub backfill or the live write path.
+    ``shadow`` computes both lists, writes a comparison report, and
+    still executes the old list. ``_select_tracking_targets_from_raw``
+    remains off/shadow only.
 
     Two filters keep the *old* target list honest (2026-10-03 fix):
 
@@ -466,7 +451,7 @@ def _select_tracking_targets(
     )
     if chosen == "on":
         # Do not scan the raw_records main path; that was the performance
-        # goal. The original backfill subpath stays as a fallback.
+        # goal. The backfill subpath no longer reads payload either.
         new_main = _select_tracking_targets_from_shipments(
             session, account_id=account_id, limit=limit
         )
