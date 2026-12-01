@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishAttempt, VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyCommand, DailyEvent, DailyExecutionSession,
+    DailyAction, DailyBatch, DailyCommand, DailyDeviceBinding, DailyEvent, DailyExecutionSession,
     DailyExecutorGrant, DailyHold, DailyResourceLease,
 )
 from tts_erp_v2.publishing.daily.domain import DailyError, canonical_hash, identifier, require_text
@@ -107,6 +107,14 @@ def lock_resources(session: Session, keys: list[str]) -> list[DailyResourceLease
         assert row is not None
         rows.append(row)
     return rows
+
+
+def device_binding_map(session: Session) -> dict[str, tuple[int, bool]]:
+    """serial -> (shop_pk, enabled) for every authoritative binding."""
+    rows = session.execute(select(
+        DailyDeviceBinding.device_serial, DailyDeviceBinding.shop_pk, DailyDeviceBinding.enabled,
+    )).all()
+    return {serial: (shop_pk, enabled) for serial, shop_pk, enabled in rows}
 
 
 def manual_device_busy(session: Session, serial: str) -> bool:

@@ -13,7 +13,7 @@ from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
 from tts_erp_v2.publishing.daily import service, read_model
 from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS, canonical_hash
-from tts_erp_v2.publishing.daily.repository import add_event, lock_event_stream
+from tts_erp_v2.publishing.daily.repository import add_event, device_binding_map, lock_event_stream
 
 
 class PrivateInputRoute(APIRoute):
@@ -219,6 +219,16 @@ def reconcile(action_id: str, body: Payload, request: Request, session: SessionD
     return call(session, request, "reconcile_action", {**body, "actionId": action_id}, write=True)
 
 
+@router.get("/device-bindings")
+def device_bindings(request: Request, session: SessionDep, shopPk: int | None = None):
+    return call(session, request, "list_device_bindings", {"shopPk": shopPk})
+
+
+@router.put("/device-bindings/{serial}")
+def device_binding(serial: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "upsert_device_binding", {**body, "deviceSerial": serial}, write=True)
+
+
 @router.post("/executor-grants")
 def grant(body: Payload, request: Request, session: SessionDep):
     require_role_at_least(request, "readwrite")
@@ -243,6 +253,12 @@ def grant(body: Payload, request: Request, session: SessionDep):
         if replay.payload_hash != digest:
             raise HTTPException(409, {"code": "REQUEST_ID_REUSED"})
         return replay.response
+    bindings = device_binding_map(session)
+    for item in resources:
+        if item.startswith("device:"):
+            bound = bindings.get(item.removeprefix("device:"))
+            if bound is None or bound[0] not in shops:
+                raise HTTPException(422, {"code": "GRANT_SCOPE_INCONSISTENT"})
     row = session.get(DailyExecutorGrant, target)
     if body["expectedVersion"] != (row.version if row else 0):
         raise HTTPException(409, {"code": "VERSION_CONFLICT"})
