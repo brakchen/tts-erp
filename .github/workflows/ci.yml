@@ -128,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false # 一个分片失败不取消其它分片,保留完整失败清单
       matrix:
-        shard: fromJSON(needs.backend_plan.outputs.shards)
+        shard: ${{ fromJSON(needs.backend_plan.outputs.shards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
