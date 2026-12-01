@@ -136,7 +136,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 ### 6.1 验证门禁
 
 - 正式质量与发布门禁是 GitHub Actions 的 `lint`、`frontend`、`backend` 三个 job；交付结论以 CI 结果为准。
-- PR 必须通过对应 checks；合并到 master 后由 `deploy.yml` 自动发布，紧急手动生产发布使用 `bash scripts/prod_deploy.sh <sha>` / `bash scripts/prod_sync_deploy.sh <sha>`。
+- PR 必须通过对应 checks；合并到 master 后由 `deploy.yml` 自动发布。
 - 测试规则细节：`docs/guides/agent-testing.md`。
 
 ### 6.2 Reuse-first implementation policy
