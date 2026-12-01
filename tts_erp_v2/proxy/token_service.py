@@ -405,7 +405,7 @@ def upsert_credentials(
         # unreachable here because the caller verified the row exists.
         upsert_stmt = insert_stmt.on_conflict_do_update(
             **conflict,
-            set_where=Credentials.ciphertext == expected_ciphertext,
+            where=Credentials.ciphertext == expected_ciphertext,
         ).returning(Credentials.id)
         claimed = session.execute(upsert_stmt).scalar_one_or_none()
         if claimed is None:

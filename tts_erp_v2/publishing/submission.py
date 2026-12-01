@@ -103,11 +103,10 @@ def _issue_upload_ticket(
             VideoPublishTask.row_version == task.row_version,
         )
         .values(object_upload_expires_at=fence, row_version=task.row_version + 1)
+        .execution_options(synchronize_session="fetch")
     )
     if claimed.rowcount == 0:
         raise OptimisticConflictError()
-    task.object_upload_expires_at = fence
-    task.row_version += 1
     session.commit()
     return url, expires_at
 
@@ -180,6 +179,62 @@ def _presign_put(store: VideoObjectStore, key: str, content_type: str) -> str:
         raise ValueError("OBJECT_STORE_UNAVAILABLE") from exc
 
 
+def _replay_existing_ticket(
+    session: Session,
+    task_id: UUID,
+    command: CreateCommand,
+    store: VideoObjectStore,
+    *,
+    caption: str,
+    browser_filename: str,
+) -> tuple[VideoPublishTask, str, bool]:
+    """Replay path for an existing ``client_request_id`` row, with retry.
+
+    Each attempt re-reads the task: after an optimistic conflict the previous
+    snapshot is stale, and the retried read may reveal a state change (e.g. a
+    concurrent cancel) that turns the replay into a plain idempotent return
+    instead of a new ticket.
+    """
+
+    def attempt() -> tuple[VideoPublishTask, str, bool]:
+        existing = get_task(session, task_id)
+        if existing is None:
+            raise LookupError("TASK_NOT_FOUND")
+        owner_matches = (
+            existing.created_by_user_id == command.actor_user_id
+            and existing.created_by_key_hash == command.actor_key_hash
+            if command.actor_user_id is not None or command.actor_key_hash is not None
+            else existing.created_by_user_id is None
+            and existing.created_by_key_hash is None
+        )
+        if not owner_matches:
+            raise PermissionError("TASK_NOT_FOUND")
+        if (
+            existing.original_filename,
+            existing.content_type,
+            existing.size_bytes,
+            existing.caption,
+        ) != (
+            browser_filename,
+            command.content_type,
+            command.size_bytes,
+            caption,
+        ):
+            raise ValueError("IDEMPOTENCY_PAYLOAD_MISMATCH")
+        if existing.stage != TaskStage.AWAITING_UPLOAD.value:
+            return existing, "", True
+        upload_url, _expires_at = _issue_upload_ticket(session, existing, store)
+        return existing, upload_url, True
+
+    try:
+        return optimistic_retry(attempt, on_conflict=session.rollback)
+    except OptimisticConflictError as exc:
+        task = get_task(session, task_id)
+        if task is None:
+            raise LookupError("TASK_NOT_FOUND") from exc
+        raise TaskConflict("TASK_VERSION_CONFLICT", task) from exc
+
+
 def create_upload_ticket(
     session: Session,
     command: CreateCommand,
@@ -217,31 +272,14 @@ def create_upload_ticket(
         .where(VideoPublishTask.client_request_id == command.client_request_id)
     )
     if existing:
-        owner_matches = (
-            existing.created_by_user_id == command.actor_user_id
-            and existing.created_by_key_hash == command.actor_key_hash
-            if command.actor_user_id is not None or command.actor_key_hash is not None
-            else existing.created_by_user_id is None
-            and existing.created_by_key_hash is None
+        return _replay_existing_ticket(
+            session,
+            existing.public_id,
+            command,
+            store,
+            caption=caption,
+            browser_filename=browser_filename,
         )
-        if not owner_matches:
-            raise PermissionError("TASK_NOT_FOUND")
-        if (
-            existing.original_filename,
-            existing.content_type,
-            existing.size_bytes,
-            existing.caption,
-        ) != (
-            browser_filename,
-            command.content_type,
-            command.size_bytes,
-            caption,
-        ):
-            raise ValueError("IDEMPOTENCY_PAYLOAD_MISMATCH")
-        if existing.stage != TaskStage.AWAITING_UPLOAD.value:
-            return existing, "", True
-        upload_url, _expires_at = _issue_upload_ticket(session, existing, store)
-        return existing, upload_url, True
     if new_task_ready is not None and not new_task_ready():
         raise ValueError("PUBLISH_WORKER_UNAVAILABLE")
     task_id = uuid4()
@@ -280,26 +318,14 @@ def create_upload_ticket(
         )
         if winner is None:
             raise
-        owner_matches = (
-            winner.created_by_user_id == command.actor_user_id
-            and winner.created_by_key_hash == command.actor_key_hash
-            if command.actor_user_id is not None or command.actor_key_hash is not None
-            else winner.created_by_user_id is None
-            and winner.created_by_key_hash is None
+        return _replay_existing_ticket(
+            session,
+            winner.public_id,
+            command,
+            store,
+            caption=caption,
+            browser_filename=browser_filename,
         )
-        if not owner_matches:
-            raise PermissionError("TASK_NOT_FOUND") from None
-        if (
-            winner.original_filename,
-            winner.content_type,
-            winner.size_bytes,
-            winner.caption,
-        ) != (browser_filename, command.content_type, command.size_bytes, caption):
-            raise ValueError("IDEMPOTENCY_PAYLOAD_MISMATCH") from None
-        if winner.stage != TaskStage.AWAITING_UPLOAD.value:
-            return winner, "", True
-        upload_url, _expires_at = _issue_upload_ticket(session, winner, store)
-        return winner, upload_url, True
     emit_publish_event(
         "publish_task_created",
         task_id=task.public_id,
@@ -451,7 +477,6 @@ def update_settings(
         raise ValueError("TASK_BUSY")
     if expected_version is not None and expected_version != task.row_version:
         raise ValueError("TASK_VERSION_CONFLICT")
-    claim_task_version(session, task)
     # Validate every supplied field before touching the row: a rejected edit
     # must never leave half of the parameters written (02 §9.5).
     prompt = command.prompt
@@ -471,6 +496,7 @@ def update_settings(
         app_package = app_package.strip()
         if not _APP_PACKAGE_RE.fullmatch(app_package):
             raise ValueError("APP_PACKAGE_INVALID")
+    claim_task_version(session, task)
     if prompt is not None:
         task.prompt_override = prompt or None
     if device_serial is not None:

@@ -2423,12 +2423,14 @@ def test_claim_task_version_conflict_on_stale_snapshot(
     db_session.refresh(task)
     seen = task.row_version
 
-    # Concurrent writer commits first (the identity-map copy of `task`
-    # keeps the stale row_version, so claim_task_version sees `seen`).
+    # Concurrent writer commits first. synchronize_session=False keeps the
+    # identity-map copy of `task` at the stale row_version, emulating a second
+    # session whose snapshot predates the concurrent write.
     db_session.execute(
         update(VideoPublishTask)
         .where(VideoPublishTask.public_id == task.public_id)
         .values(row_version=seen + 9)
+        .execution_options(synchronize_session=False)
     )
     db_session.flush()
 
