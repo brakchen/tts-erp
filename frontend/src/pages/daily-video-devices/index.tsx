@@ -264,7 +264,7 @@ function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel
     </TextField>
     <Select fullWidth selectedKey={draft.shopPk || null} isDisabled={pending} isInvalid={Boolean(errors.shopPk)} onSelectionChange={(key) => edit('shopPk', key == null ? '' : String(key))}>
       <Label>{fieldLabels.shopPk}</Label>
-      <Select.Trigger className="h-11"><Select.Value placeholder="选择店铺" /><Select.Indicator /></Select.Trigger>
+      <Select.Trigger className="h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
       <Select.Popover><ListBox>{options.map((shop) => <ListBox.Item key={shop.id} id={String(shop.id)} textValue={displayShopName(shop, `shopPk ${shop.id}`)}>{displayShopName(shop, `shopPk ${shop.id}`)}<ListBox.ItemIndicator /></ListBox.Item>)}</ListBox></Select.Popover>
       <FieldError>{errors.shopPk}</FieldError>
     </Select>
