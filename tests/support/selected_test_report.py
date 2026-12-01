@@ -15,6 +15,7 @@ _collected: list[str] = []
 _declared_marks: dict[str, list[str]] = {}
 _allowed_skips: dict[str, dict[str, object]] = {}
 _shard_required: list[str] | None = None
+_shard: tuple[int, int] = (0, 1)
 
 
 def _shard_spec() -> tuple[int, int]:
@@ -62,10 +63,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         config.hook.pytest_deselected(items=deselected)
         rejected = set(deselected)
         items[:] = [item for item in items if item not in rejected]
-    global _shard_required
+    global _shard_required, _shard
     _shard_required = None
-    shard_index, shard_count = _shard_spec()
+    _shard = _shard_spec()
+    shard_index, shard_count = _shard
     if shard_count > 1 and phase == "backend":
+        # 分片变量只作用于本次收集:读出即移除,避免泄漏进测试进程内的
+        # 嵌套 pytest / phased-runner 调用(元测试按未分片语义断言)。
+        os.environ.pop("TTS_ERP_TEST_SHARD", None)
         # CI 分片:按 nodeid 哈希把 backend 用例确定性地分给本作业。
         full = list(items)
         items[:] = [item for item in full if _shard_of(item.nodeid, shard_count) == shard_index]
@@ -158,12 +163,11 @@ def pytest_terminal_summary(terminalreporter: TerminalReporter, exitstatus: int)
             progress = json.loads(Path(progress_path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
-    shard_index, shard_count = _shard_spec()
     Path(os.environ["TTS_ERP_TEST_SELECTION_REPORT"]).write_text(
         json.dumps({
             "status": int(exitstatus), "ran": len(ran), "failed": sorted(failed), "missing": missing,
             "phase": os.environ["TTS_ERP_TEST_PHASE"], "required": required,
-            "shard": {"index": shard_index, "count": shard_count},
+            "shard": {"index": _shard[0], "count": _shard[1]},
             "nodes": sorted(ran | failed), "collectedNodes": _collected,
             "executedNodes": sorted(ran),
             "terminalOutcomes": terminal,

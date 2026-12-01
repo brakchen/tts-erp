@@ -114,13 +114,13 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 - **`ci.yml`**(`pull_request` + `push: master`):
   - `lint`:ruff、`scripts/check_undefined_names.py tts_erp_v2`(生产树必须为零)、gitleaks 密钥扫描(配置 `.gitleaks.toml`)。
   - `frontend`:`npm ci` → `tsc --noEmit` → Vitest → `scripts/build_frontend.sh`。
-  - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。
+  - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。`backend-plan` 作业决定分片:master 全量或选择命中 `backend_all`(schema/核心基建变更)时拆 3 个并行分片(`backend (0..2)`,按 `sha256(nodeid) % 3` 确定性分配,frontend 用例固定在 0 号分片),小范围 PR 保持单作业。本地/单作业不设 `TTS_ERP_TEST_SHARD`,行为不变。
 - **`deploy.yml`**(`workflow_run: ci 绿灯` + `workflow_dispatch`):master CI 通过后**自动发布生产,无审批门**;任一服务健康校验失败自动回滚到之前记录的部署版本;也可手动触发部署/回滚到任意 SHA。部署历史通过 GitHub Environment `production` 记录。
 - 数据库迁移**永远是人工操作**,不在任何流水线内;部署脚本检测到新迁移只警告。
 
 部署需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;可选 vars:`PROD_HOST`。详见 `deploy.yml` 注释与 [部署手册](docs/ops/tts-erp.md)。
 
-分支保护建议:master 要求 `lint` / `frontend` / `backend` 三个 check 通过才能合并。
+分支保护建议:master 要求 `lint` / `frontend` / `backend` 全部 check 通过才能合并(分片后 backend 显示为 `backend (0)` 等矩阵 check,建议用规则集按名称模式 `backend` 匹配,或要求全部三个分片)。
 
 ## 6. Development workflow
 
