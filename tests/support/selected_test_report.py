@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Iterator
@@ -13,6 +14,20 @@ from _pytest.terminal import TerminalReporter
 _collected: list[str] = []
 _declared_marks: dict[str, list[str]] = {}
 _allowed_skips: dict[str, dict[str, object]] = {}
+_shard_required: list[str] | None = None
+
+
+def _shard_spec() -> tuple[int, int]:
+    index, _, count = os.environ.get("TTS_ERP_TEST_SHARD", "").partition("/")
+    try:
+        return int(index), int(count)
+    except ValueError:
+        return 0, 1
+
+
+def _shard_of(nodeid: str, count: int) -> int:
+    digest = hashlib.sha256(nodeid.encode("utf-8")).hexdigest()
+    return int(digest, 16) % count
 
 
 def _matches(node: str, target: str) -> bool:
@@ -47,6 +62,30 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         config.hook.pytest_deselected(items=deselected)
         rejected = set(deselected)
         items[:] = [item for item in items if item not in rejected]
+    global _shard_required
+    _shard_required = None
+    shard_index, shard_count = _shard_spec()
+    if shard_count > 1 and phase == "backend":
+        # CI 分片:按 nodeid 哈希把 backend 用例确定性地分给本作业。
+        full = list(items)
+        items[:] = [item for item in full if _shard_of(item.nodeid, shard_count) == shard_index]
+        kept = {id(item) for item in items}
+        dropped = [item for item in full if id(item) not in kept]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+        # required 目标由拥有其匹配用例的分片各自验收;任何分片都收集不到
+        # 用例的过期目标由 0 号分片报 missing,保证恰好报一次。
+        required = json.loads(os.environ["TTS_ERP_TEST_SELECTION_REQUIRED"])
+        _shard_required = [
+            target
+            for target in required
+            if any(
+                _shard_of(item.nodeid, shard_count) == shard_index
+                for item in full
+                if _matches(item.nodeid, target)
+            )
+            or (shard_index == 0 and not any(_matches(item.nodeid, target) for item in full))
+        ]
     _collected[:] = [item.nodeid for item in items]
     _declared_marks.clear()
     _allowed_skips.clear()
@@ -98,6 +137,8 @@ def pytest_terminal_summary(terminalreporter: TerminalReporter, exitstatus: int)
                 and outcome in {"failed", "error", "skipped", "xfailed"}))
     }
     required = json.loads(os.environ["TTS_ERP_TEST_SELECTION_REQUIRED"])
+    if _shard_required is not None:
+        required = list(_shard_required)
     evidence = ran | failed | {node for node, outcome in terminal.items() if outcome == "xfailed"}
     missing = [target for target in required if not any(
         _matches(node, target) for node in evidence | (set(_allowed_skips) if "::" not in target else set())
@@ -117,10 +158,12 @@ def pytest_terminal_summary(terminalreporter: TerminalReporter, exitstatus: int)
             progress = json.loads(Path(progress_path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+    shard_index, shard_count = _shard_spec()
     Path(os.environ["TTS_ERP_TEST_SELECTION_REPORT"]).write_text(
         json.dumps({
             "status": int(exitstatus), "ran": len(ran), "failed": sorted(failed), "missing": missing,
             "phase": os.environ["TTS_ERP_TEST_PHASE"], "required": required,
+            "shard": {"index": shard_index, "count": shard_count},
             "nodes": sorted(ran | failed), "collectedNodes": _collected,
             "executedNodes": sorted(ran),
             "terminalOutcomes": terminal,
