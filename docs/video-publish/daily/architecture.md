@@ -41,7 +41,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 ## API
 
-所有 cookie 写请求需 `X-Requested-With: tts-erp`。读操作 readonly，普通命令 readwrite；executor grant 和孤儿动作人工协调同样 readwrite。页面另受 `page:daily-video` 控制，初始仅授予 admin。
+所有 cookie 写请求需 `X-Requested-With: tts-erp`。读操作 readonly，普通命令 readwrite；executor grant 和孤儿动作人工协调同样 readwrite。页面另受 `page:daily-video` 控制，初始仅授予 admin；`/device-bindings*` 管理 API 与其管理页受 `page:daily-video-devices` 控制，同样初始仅授予 admin。
 
 用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用 preview/建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
 
@@ -67,7 +67,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 `publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑与退役（`enabled=false`）都走版本化 upsert，不物理删除，变更写 `device.binding_changed` 事件；已冻结批次的 snapshot 不受换绑影响。
 
-准入是 fail-closed：`plans/preview` 与 `batches` 建批前校验 `accountsSnapshot` 每个 `deviceSerial` 必须已绑定、启用且属于本 `shopPk`（`DEVICE_NOT_BOUND_TO_SHOP`）；`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。
+准入是 fail-closed：`plans/preview` 与 `batches` 建批前校验 `accountsSnapshot` 每个 `deviceSerial` 必须已绑定、启用且属于本 `shopPk`（`DEVICE_NOT_BOUND_TO_SHOP`）；`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
 
 ## 通知进程
 
