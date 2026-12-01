@@ -184,7 +184,10 @@ def upsert_campaign_snapshot(
     request_id: str | None,
     source: str,
 ) -> None:
-    from tts_erp_v2.plugin.ads.repository import SQL_INSERT_RAW_LOG
+    from tts_erp_v2.plugin.ads.repository import (
+        SQL_INSERT_RAW_LOG,
+        _ad_raw_log_params,
+    )
 
     received_at = datetime.now(UTC)
     normalized = validate_snapshot(
@@ -213,35 +216,35 @@ def upsert_campaign_snapshot(
         )
     # Keep the exact HTTP exchange and its page identity together. This archive
     # and every accepted observation commit atomically; absent plans are untouched.
+    # Reuse the shared binder so new ad_raw_log columns (such as
+    # empty_table_success) cannot be omitted from this writer.
+    # campaignSnapshot is not daily, so the flag is stored as NULL.
     sess.execute(
         text(SQL_INSERT_RAW_LOG),
-        {
-            "seller_id": seller_id,
-            "advertiser_id": advertiser_id,
-            "endpoint": endpoint,
-            "campaign_id": None,
-            "product_id": None,
-            "kind": "campaignSnapshot",
-            "day": None,
-            "request_url": request.get("url", ""),
-            "request_method": method,
-            "request_body": json.dumps(
-                {
-                    **request,
-                    "snapshot": {
-                        "snapshotId": snapshot_id,
-                        "page": page,
-                        "pageCount": page_count,
-                    },
+        _ad_raw_log_params(
+            seller_id=seller_id,
+            advertiser_id=advertiser_id,
+            endpoint=endpoint,
+            campaign_id=None,
+            product_id=None,
+            kind="campaignSnapshot",
+            day=None,
+            request_url=request.get("url", ""),
+            request_method=method,
+            request_body={
+                **request,
+                "snapshot": {
+                    "snapshotId": snapshot_id,
+                    "page": page,
+                    "pageCount": page_count,
                 },
-                ensure_ascii=False,
-            ),
-            "response_status": response["status"],
-            "response_body": json.dumps(response, ensure_ascii=False),
-            "created_at": created_at,
-            "request_id": request_id,
-            "source": source,
-        },
+            },
+            response_status=response["status"],
+            response_body=response,
+            created_at=created_at,
+            request_id=request_id,
+            source=source,
+        ),
     )
     sess.commit()
 
