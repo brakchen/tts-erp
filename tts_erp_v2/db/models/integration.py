@@ -126,7 +126,7 @@ class RawRecord(Base):
     captured_at: Mapped[datetime] = mapped_column(
         nullable=False, server_default=text("now()")
     )
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict | None] = mapped_column(JSONB)
     payload_hash: Mapped[str | None] = mapped_column(
         String(64)
     )  # sha256 hex of payload
@@ -138,6 +138,12 @@ class RawRecord(Base):
         nullable=False,
         server_default=text("now()"),
         onupdate=text("now()"),
+    )
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
     )
 
 

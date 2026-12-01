@@ -222,6 +222,7 @@ class MinioClient:
     - :meth:`presign_get`
     - :meth:`stat`
     - :meth:`remove`
+    - :meth:`get_bytes`
     - :meth:`public_url_or_none`
     """
 
@@ -333,6 +334,8 @@ class MinioClient:
         object_key: str,
         data: bytes,
         content_type: str,
+        *,
+        metadata: dict[str, str] | None = None,
     ) -> None:
         """Server-side upload of raw bytes (proxy path, no presign).
 
@@ -349,7 +352,7 @@ class MinioClient:
         """
         import io
 
-        self.put_stream(object_key, io.BytesIO(data), len(data), content_type)
+        self.put_stream(object_key, io.BytesIO(data), len(data), content_type, metadata=metadata)
 
     def put_stream(
         self,
@@ -357,6 +360,8 @@ class MinioClient:
         stream: BinaryIO,
         length: int,
         content_type: str,
+        *,
+        metadata: dict[str, str] | None = None,
     ) -> None:
         """Upload a sized file-like object without loading it into RAM."""
         self._sdk.put_object(
@@ -365,6 +370,7 @@ class MinioClient:
             stream,
             length=length,
             content_type=content_type,
+            metadata=metadata or None,
         )
 
     def presign_get(
@@ -405,6 +411,7 @@ class MinioClient:
             "size": obj.size,
             "content_type": obj.content_type,
             "etag": obj.etag,
+            "metadata": dict(obj.metadata or {}),
         }
 
     def remove(self, object_key: str) -> None:
@@ -419,6 +426,20 @@ class MinioClient:
             if e.code in {"NoSuchKey", "NoSuchBucket"}:
                 return
             raise
+
+    def get_bytes(self, object_key: str) -> bytes:
+        """Download an object as bytes. Never returns a public or presigned URL."""
+        try:
+            response = self._sdk.get_object(self._config.bucket, object_key)
+        except S3Error as e:
+            if e.code in {"NoSuchKey", "NoSuchBucket"}:
+                raise ObjectNotFound(object_key) from e
+            raise
+        try:
+            return response.read()
+        finally:
+            response.close()
+            response.release_conn()
 
     # -- public CDN URL --------------------------------------------------
 

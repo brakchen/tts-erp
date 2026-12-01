@@ -262,11 +262,22 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
+    # ── Raw cold archive (upload + pointer only; never purges payloads) ──
+    # Runs on the API/Worker host. Object writes go to the private
+    # tts-erp-raw-archive bucket. Payload NULLing is a separate CLI.
+    "raw.cold_archive": JobSpec(
+        job_name="raw.cold_archive",
+        module_path="tts_erp_v2.jobs.raw_cold_archive",
+        interval_seconds=1800,  # 30 min — small batches, tight worker memory
+        is_tiktok=False,
+        entrypoint="run_scheduled",
+    ),
     # ── 旧阈值告警 evaluator 已于 2026-11-09 停写 ──────────────────────
     # `analytics.spu_profit_deterioration_alert` 不再注册。PRD v3 的对比页
     # 直接读 `analytics.spu_profitability`，从不读 `analytics.spu_deterioration_alerts`；
     # 旧 evaluator 每天算出的 severity / sample_status 判定已无任何读取方
     # （`read_alerts()` 零调用方）。JOBS 数 20 → 19。
+    # 2026-12-02：raw.cold_archive 加入（上传+写指针，不抽空）→ 18 → 19。
     # 只撤销注册：不删 `tts_erp_v2/jobs/spu_deterioration_alert.py`，也不删
     # 快照表 —— 删表属破坏性操作，需用户授权后另开 migration 处置。
     # 重新启用属产品决定，不接受在注册表里静默改回。

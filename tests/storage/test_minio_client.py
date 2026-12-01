@@ -335,6 +335,7 @@ def test_stat_returns_normalised_dict(monkeypatch):
         size=1024,
         content_type="image/jpeg",
         etag="d41d8cd98f00b204e9800998ecf8427e",
+        metadata=None,
     )
     with patch("tts_erp_v2.storage.minio_client.Minio") as Mock:
         instance = Mock.return_value
@@ -345,6 +346,7 @@ def test_stat_returns_normalised_dict(monkeypatch):
         "size": 1024,
         "content_type": "image/jpeg",
         "etag": "d41d8cd98f00b204e9800998ecf8427e",
+        "metadata": {},
     }
 
 
@@ -563,3 +565,38 @@ def test_rewritten_url_uses_prefixed_public_host(monkeypatch):
     )
     assert "X-Amz-Signature=178e9efa5144" in url
     assert "127.0.0.1" not in url
+
+def test_put_bytes_forwards_optional_metadata(monkeypatch):
+    for k, v in _env().items():
+        monkeypatch.setenv(k, v)
+    with patch("tts_erp_v2.storage.minio_client.Minio") as Mock:
+        instance = Mock.return_value
+        client = MinioClient.from_env()
+        client.put_bytes("k", b"abc", "application/gzip", metadata={"fields-sha256": "abc"})
+    kwargs = instance.put_object.call_args.kwargs
+    assert kwargs["metadata"] == {"fields-sha256": "abc"}
+    assert kwargs["content_type"] == "application/gzip"
+    assert kwargs["length"] == 3
+
+
+def test_get_bytes_reads_and_releases(monkeypatch):
+    for k, v in _env().items():
+        monkeypatch.setenv(k, v)
+    response = SimpleNamespace(read=lambda: b"gzip-body", close=lambda: None, release_conn=lambda: None)
+    with patch("tts_erp_v2.storage.minio_client.Minio") as Mock:
+        instance = Mock.return_value
+        instance.get_object.return_value = response
+        client = MinioClient.from_env()
+        assert client.get_bytes("raw-v1/raw_records/2026/01/01/1.json.gz") == b"gzip-body"
+    instance.get_object.assert_called_once()
+
+
+def test_get_bytes_raises_object_not_found(monkeypatch):
+    for k, v in _env().items():
+        monkeypatch.setenv(k, v)
+    with patch("tts_erp_v2.storage.minio_client.Minio") as Mock:
+        instance = Mock.return_value
+        instance.get_object.side_effect = _s3error("NoSuchKey", "missing")
+        client = MinioClient.from_env()
+        with pytest.raises(ObjectNotFound):
+            client.get_bytes("missing-key")

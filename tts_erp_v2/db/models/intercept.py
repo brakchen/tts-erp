@@ -144,6 +144,12 @@ class InterceptedRequest(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    cold_object_key: Mapped[str | None] = mapped_column(Text)
+    cold_etag: Mapped[str | None] = mapped_column(Text)
+    cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
 
 # ── intercept_sessions ───────────────────────────────────────────────
