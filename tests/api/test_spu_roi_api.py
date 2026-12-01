@@ -29,7 +29,6 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TypeVar
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -1288,10 +1287,7 @@ def _commit_all(sess) -> None:
     sess.commit()
 
 
-_SeedResult = TypeVar("_SeedResult")
-
-
-def _seed(sess: Session, fn: Callable[[Session], _SeedResult]) -> _SeedResult:
+def _seed[R](sess: Session, fn: Callable[[Session], R]) -> R:
     """在真 commit 的 session 里执行一个 seed 函数。"""
     result = fn(sess)
     sess.commit()
@@ -1472,7 +1468,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert Decimal(body["meta"]["fx"]["usd_cny"]) == USD_CNY
     assert body["meta"]["fx"]["cny_vnd"] == format(USD_VND / USD_CNY, "f")
     assert body["meta"]["fx"]["vnd_cny"] == format(USD_CNY / USD_VND, "f")
-    reconstructed_spend = Decimal("10") * Decimal(body["meta"]["fx"]["usd_cny"])
+    reconstructed_spend = Decimal(10) * Decimal(body["meta"]["fx"]["usd_cny"])
     reconstructed_sales = Decimal(2_633_000) / Decimal(
         body["meta"]["fx"]["cny_vnd"]
     )
@@ -3727,7 +3723,7 @@ def test_spu_roi_ad_window_single_side_only(api_client, readonly_key, db_engine)
     - 双边界 w_start=09-01 & w_end=09-30 → 仅 09-10+09-25（边界全开）
     """
     with Session(db_engine) as sess:
-        shop_pk = _seed_shop(sess, "TEST_SELLER_WADSS")  # noqa: F841 — 传入 _seed_spu
+        shop_pk = _seed_shop(sess, "TEST_SELLER_WADSS")
         _seed_spu(sess, shop_pk, "TEST_ROI_SPU_WADSS")
         # 4 天 ad：过远过去 / 窗内早 / 窗内晚 / 过远未来
         for day, camp, spend in (
@@ -3935,7 +3931,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
     # A spend=10, B=50, C=10（已知常数）
     expected_order = sorted(spu_roi, key=lambda k: spu_roi[k])
     assert [i["spu_id"] for i in items] == expected_order
-    for spu_id, _ in spu_roi.items():
+    for spu_id in spu_roi:
         # 不再写死：从行 net_revenue/strict_full_loss_cost/spend 反推（舍入到 2dp）
         row = next(it for it in items if it["spu_id"] == spu_id)
         nc = Decimal(row["net_revenue"])
@@ -4663,7 +4659,7 @@ def test_spu_roi_drill_summary_excludes_projection_metrics():
     current_fields = {field for _, field, _ in current}
     projected_fields = {field for _, field, _ in projected}
     assert current_fields.isdisjoint(projected_fields)
-    assert not any(field.startswith("projection") or field.startswith("projected") for field in current_fields)
+    assert not any(field.startswith(("projection", "projected")) for field in current_fields)
     details = _react_profitability_source("DrillDetails.tsx")
     assert "<Metrics values={row}" in details
     assert "metrics={projectedMetrics}" not in details and "projection_status" not in details

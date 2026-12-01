@@ -36,8 +36,8 @@ def cny_from_vnd(value: str) -> Decimal:
 
 def _inputs(**overrides) -> FormulaInput:
     values = {
-        "spend_usd": Decimal("10"),
-        "ad_gmv_usd": Decimal("80"),
+        "spend_usd": Decimal(10),
+        "ad_gmv_usd": Decimal(80),
         "ad_orders": 5,
         "order_count": 1,
         "cancelled_orders": 1,
@@ -50,15 +50,15 @@ def _inputs(**overrides) -> FormulaInput:
         "refund_order_count": 1,
         "refund_only_qty": 0,
         "refund_return_qty": 1,
-        "sales_vnd": Decimal("2633000"),
+        "sales_vnd": Decimal(2633000),
         "settled_net_vnd": Decimal(0),
         "settled_sales_vnd": Decimal(0),
-        "unsettled_sales_vnd": Decimal("2633000"),
+        "unsettled_sales_vnd": Decimal(2633000),
         "confirmed_unsettled_refund_vnd": Decimal(0),
         "refund_only_vnd": Decimal(0),
-        "refund_return_vnd": Decimal("526600"),
+        "refund_return_vnd": Decimal(526600),
         "refund_cancelled_vnd": Decimal(0),
-        "cancelled_sales_vnd": Decimal("1053200"),
+        "cancelled_sales_vnd": Decimal(1053200),
         "unit_cost_cny": Decimal(40),
         "usd_cny": USD_CNY,
         "usd_vnd": Decimal(26330),
@@ -168,15 +168,15 @@ def test_v10_formula_current_unsettled_net_uses_only_confirmed_refund() -> None:
 
     result = calculate(
         _inputs(
-            sales_vnd=Decimal("2633000"),
-            unsettled_sales_vnd=Decimal("2633000"),
-            refund_return_vnd=Decimal("526600"),
-            confirmed_unsettled_refund_vnd=Decimal("263300"),
+            sales_vnd=Decimal(2633000),
+            unsettled_sales_vnd=Decimal(2633000),
+            refund_return_vnd=Decimal(526600),
+            confirmed_unsettled_refund_vnd=Decimal(263300),
         )
     )
 
     vnd_per_cny = Decimal(26330) / USD_CNY
-    expected = Decimal("2369700") * Decimal("0.692") / vnd_per_cny
+    expected = Decimal(2369700) * Decimal("0.692") / vnd_per_cny
     assert result.unsettled_net_cny == expected
     assert result.net_revenue_cny == expected
 
@@ -184,8 +184,8 @@ def test_v10_formula_current_unsettled_net_uses_only_confirmed_refund() -> None:
 def test_v10_formula_uses_settlement_as_actual_net_revenue() -> None:
     result = calculate(
         _inputs(
-            settled_net_vnd=Decimal("1316500"),
-            settled_sales_vnd=Decimal("2633000"),
+            settled_net_vnd=Decimal(1316500),
+            settled_sales_vnd=Decimal(2633000),
             unsettled_sales_vnd=Decimal(0),
             refund_return_vnd=Decimal(0),
             refund_order_count=0,
@@ -204,10 +204,10 @@ def test_v10_formula_strict_loss_reduces_kept_cogs_for_breakeven() -> None:
             units_sold=10,
             refund_only_qty=1,
             refund_return_qty=0,
-            sales_vnd=Decimal("2633000"),
-            unsettled_sales_vnd=Decimal("2633000"),
-            confirmed_unsettled_refund_vnd=Decimal("263300"),
-            refund_only_vnd=Decimal("263300"),
+            sales_vnd=Decimal(2633000),
+            unsettled_sales_vnd=Decimal(2633000),
+            confirmed_unsettled_refund_vnd=Decimal(263300),
+            refund_only_vnd=Decimal(263300),
             refund_return_vnd=Decimal(0),
             strict_full_loss_qty=1,
             domestic_cancelled_orders=0,
@@ -255,7 +255,7 @@ def test_v10_ad_system_breakeven_is_undefined_without_positive_capacity() -> Non
     result = calculate(
         _inputs(
             units_sold=20,
-            ad_gmv_usd=Decimal("80"),
+            ad_gmv_usd=Decimal(80),
         )
     )
 
