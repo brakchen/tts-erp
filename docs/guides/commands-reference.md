@@ -56,23 +56,16 @@ systemctl status tts-erp.service tts-erp-sync.service
 journalctl -u tts-erp-sync.service -n 50 --no-pager
 ```
 
-本地手动启动见 [测试指南](agent-testing.md#本地启动与手动验证)。生产服务变更由人工执行。
+本地手动启动见 [测试指南](agent-testing.md#本地启动与手动验证)。生产服务变更由 CI/CD 的 `deploy` 工作流执行（见 §4）。
 
 ## 4. 发布与回退
 
-按照 [部署手册](../ops/tts-erp.md#发布与回退) 选定已验收的完整 SHA。
-API 与 Sync Worker 分别发布，涉及两个服务时传入相同的 `target_sha`。
+发布与回退统一走 GitHub Actions 的 `deploy` 工作流（`.github/workflows/deploy.yml`）：
 
-```bash
-bash scripts/prod_deploy.sh --verify-only
-bash scripts/prod_sync_deploy.sh --verify-only
-bash scripts/prod_deploy.sh "$target_sha"
-bash scripts/prod_sync_deploy.sh "$target_sha"
-bash scripts/prod_deploy.sh "$previous_api_sha"
-bash scripts/prod_sync_deploy.sh --rollback "$previous_worker_sha"
-```
+- master 的 `ci` 绿灯后自动发布 API 与 Sync Worker（同一 SHA，串行）；任一服务健康校验失败自动回滚到发布前记录的版本。
+- 手动发布或回滚：Actions 页面触发 `deploy`，填入目标 SHA（回滚填旧的已验证 SHA）并选择范围（api / sync / both）；部署历史见 GitHub Environment `production`。
 
-两个入口都支持 `--dry-run`。依赖和数据库迁移安排见部署手册。
+`deploy.yml` 内部调用 `scripts/prod_deploy.sh` / `scripts/prod_sync_deploy.sh` 执行发布；两者支持 `--dry-run` / `--verify-only` 供排查使用。数据库迁移永远是人工操作，详见 [部署手册](../ops/tts-erp.md#发布与回退)。
 
 ## 5. 前端回归与端到端测试
 

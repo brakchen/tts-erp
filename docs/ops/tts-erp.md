@@ -35,50 +35,15 @@ HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机
   可选 vars:`PROD_HOST`。
 - **数据库迁移永远是人工操作**,不在任何流水线内;发布脚本检测到新 alembic 迁移只警告。
 
-人工应急路径(流水线不可用时)仍保留,执行前核对目标主机、当前运行版本、数据库 schema
-及依赖兼容性。API 和 Worker 使用独立发布目录及 systemd 单元，共用生产机的
-`/opt/tts-erp/.env` 和 Python 虚拟环境。
+发布与回退统一走上面的 GitHub Actions,不再保留人工发布流程。`deploy.yml` 内部调用
+[prod_deploy.sh](../../scripts/prod_deploy.sh) 与 [prod_sync_deploy.sh](../../scripts/prod_sync_deploy.sh)
+完成打包、systemd 切换与健康校验:API 部署到 `/opt/tts-erp`,Sync Worker 部署到
+`/opt/tts-erp-sync/releases/<sha>`,两者共用生产机的 `/opt/tts-erp/.env` 和 Python 虚拟环境。
+这两个脚本只是流水线的执行机制,不再是独立的发布入口;流水线不可用时的人工应急直接执行
+前,须核对目标主机、当前运行版本、数据库 schema 及依赖兼容性。
 
-- 仅页面或 API 变化时，发布 API。仅同步实现变化时，发布 Sync Worker。
-- 两者都受影响时，先确定一个已通过验收的完整 Git SHA，核对共享 schema 和依赖兼容性，
-  再串行把该 SHA 传给两个入口。记录各服务切换前后的版本和健康检查结果。
-- 只更新 Worker 时，确认共享 venv 已满足目标依赖。API 发布的 `--sync-deps`
-  会改共享 venv，使用前应核对两份代码的兼容性。
-
-```bash
-git fetch origin master
-target_sha="$(git rev-parse origin/master^{commit})"
-# 核对 target_sha 是否为已验证的发布提交
-bash scripts/prod_deploy.sh --dry-run "$target_sha"
-bash scripts/prod_sync_deploy.sh --dry-run "$target_sha"
-
-# 由运维执行受影响的服务发布
-bash scripts/prod_deploy.sh "$target_sha"
-bash scripts/prod_sync_deploy.sh "$target_sha"
-
-# 只读查询两个运行版本
-bash scripts/prod_deploy.sh --verify-only
-bash scripts/prod_sync_deploy.sh --verify-only
-```
-
-- **API** 由 [prod_deploy.sh](../../scripts/prod_deploy.sh) 构建、打包并部署到
-  `/opt/tts-erp`，重启 API 后核对本机和公网的健康、登录页及前端构建 ID。
-  回退时传入已验证的旧 API SHA 重新发布。`tts_erp_v2.prev` 是应急代码副本。
-- **Sync Worker** 由 [prod_sync_deploy.sh](../../scripts/prod_sync_deploy.sh) 从已提交的
-  Git 对象打包到 `/opt/tts-erp-sync/releases/<sha>`。它预检 job 导入和 PostgreSQL
-  连接，使用 systemd drop-in 切换工作目录，只重启 Worker，并检查本次启动的调度器日志。
-  发布启动失败时尝试恢复此前配置。该脚本需要生产机已有系统级 `tts-erp-sync.service`。
-- 两个发布入口均保留生产确认，人工确认后才允许用 `--yes` 运行非交互发布。
-  数据库迁移按 [生产安全规则](../guides/agent-safety.md) 单独处理。
-
-```bash
-bash scripts/prod_deploy.sh "$previous_api_sha"
-bash scripts/prod_sync_deploy.sh --rollback "$previous_worker_sha"
-```
-
-Worker 回退使用生产机上保留的完整 SHA 目录。若要退回 HP desk，先在生产机
-停用 Worker 并确认进程退出，再在 HP desk 执行
-`systemctl --user start tts-erp-sync.service`。恢复到生产机前同样先停旧实例，保证任一时刻只有一个调度实例。
+- 两个脚本支持 `--dry-run` 预检和 `--verify-only` 只读查询运行版本,供排查时使用。
+- **数据库迁移永远是人工操作**,按 [生产安全规则](../guides/agent-safety.md) 单独处理。
 
 ## 运行状态与日志
 
@@ -106,7 +71,7 @@ systemctl list-timers '*logrotate*'
 任务结果；依赖故障分别核对 PostgreSQL、MinIO 和 frp。
 
 采购价同步停用核验（2026-11-26）：`miaoshou.purchase_price_clean` 的注册入口已注释。
-由人工按上面的 Sync Worker 发布流程切换版本并重启后，确认本次启动的调度器日志不再注册
+按上面的 `deploy` 工作流发布 Sync Worker 版本并重启后，确认本次启动的调度器日志不再注册
 该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出也不再包含该任务。
 发布后连续 24 小时确认它没有新的执行记录；旧 Worker 进程退出前仍可能继续调度，
 只发布 API 不会停用采购价同步。历史采购数据保留，采购价由人工维护。
