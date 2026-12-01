@@ -191,10 +191,10 @@ def test_select_tracking_targets_does_not_load_full_raw_record(db_session) -> No
     assert loaded == []
 
 
-def test_select_tracking_targets_prioritizes_shipped_orders_without_shipments(
+def test_select_tracking_targets_backfill_does_not_read_unstubbed_payload(
     db_session,
 ) -> None:
-    """A historical shipped order must not starve behind recent raw captures."""
+    """Shipped orders without a shipment row are not filled from raw payload."""
     account = _make_account_with_order(db_session)
     old_order = db_session.execute(
         select(SalesOrder).where(SalesOrder.shop_pk == account.id)
@@ -208,19 +208,12 @@ def test_select_tracking_targets_prioritizes_shipped_orders_without_shipments(
         package_id="PKG_OLD",
     )
     old_order.raw_record_id = old_raw.id
-    for i in range(5):
-        _seed_orders_raw_record(
-            db_session,
-            order_id=f"TEST_NEW_{i}",
-            tracking_number=f"TN_NEW_{i}",
-        )
     db_session.flush()
 
-    targets = logistics_job._select_tracking_targets(
-        db_session, account_id=account.id, limit=1
+    backfill = logistics_job._select_tracking_targets_backfill(
+        db_session, account_id=account.id, limit=100
     )
-    assert [target["order_id"] for target in targets] == ["TEST_SO_L"]
-    assert targets[0]["external_package_id"] == "PKG_OLD"
+    assert backfill == []
 
 
 def test_logistics_synthesizes_package_id_from_order_id(db_session) -> None:
@@ -649,8 +642,8 @@ def test_select_from_shipments_excludes_terminal_and_other_shops(
     assert targets[0]["external_package_id"] == "PKG_OPEN"
 
 
-def test_select_on_mode_keeps_backfill_fallback(db_session) -> None:
-    """A shipped order with no shipment row still wins via the old subpath."""
+def test_select_on_mode_does_not_read_payload_for_unstubbed_orders(db_session) -> None:
+    """on mode must not invent targets from raw when no shipment row exists."""
     account = _make_account_with_order(
         db_session, shop_id="TEST_TT_LOG_SHOP_BF", order_id="TEST_SO_BF"
     )
@@ -670,8 +663,7 @@ def test_select_on_mode_keeps_backfill_fallback(db_session) -> None:
     targets = logistics_job._select_tracking_targets(
         db_session, account_id=account.id, limit=1, mode="on"
     )
-    assert [t["order_id"] for t in targets] == ["TEST_SO_BF"]
-    assert targets[0]["external_package_id"] == "PKG_BF"
+    assert targets == []
 
 
 def test_shadow_mode_executes_old_path_and_reports_set_and_order_diffs(
