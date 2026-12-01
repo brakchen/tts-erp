@@ -422,3 +422,60 @@ def test_upsert_campaign_opt_logs_skips_bad_opt_time(db_session):
     assert [r[0] for r in rows] == ["TEST_opt_ok"]
     # 好行的时间必须是解析出来的真实值，不是 now()
     assert rows[0][1].replace(tzinfo=None) == datetime(2026, 9, 12, 15, 40, 46)
+
+
+def test_upsert_daily_rows_sets_empty_table_success(db_session):
+    """Insert path computes empty_table_success from the same predicate."""
+    from tts_erp_v2.plugin.ads import repository
+
+    rows = [_base_row()]
+    repository.upsert_daily_rows(
+        db_session,
+        seller_id=_SELLER,
+        advertiser_id=_ADV,
+        endpoint=_ENDPOINT,
+        campaign_id=_CAMPAIGN,
+        day=date(2026, 9, 1),
+        rows=rows,
+        request_url="https://ads.tiktok.com/...",
+        request_body={},
+        response_status=200,
+        response_body={"status": 200, "body": {"code": 0, "data": {"table": []}}},
+        created_at=datetime(2026, 9, 2, 12, 0, 0, tzinfo=UTC),
+        request_id="TEST_req_empty_success",
+        source="tiktok-shop-data-sync",
+    )
+    flag = db_session.execute(
+        text(
+            "SELECT empty_table_success FROM plugin.ad_raw_log "
+            "WHERE request_id = :rid"
+        ),
+        {"rid": "TEST_req_empty_success"},
+    ).scalar()
+    assert flag is True
+
+    repository.upsert_today_rows(
+        db_session,
+        seller_id=_SELLER,
+        advertiser_id=_ADV,
+        endpoint=_ENDPOINT,
+        campaign_id=_CAMPAIGN,
+        day=date(2026, 9, 2),
+        rows=rows,
+        request_url="https://ads.tiktok.com/...",
+        request_body={},
+        response_status=200,
+        response_body={"status": 200, "body": {"code": 0, "data": {"table": []}}},
+        created_at=datetime(2026, 9, 2, 12, 0, 0, tzinfo=UTC),
+        request_id="TEST_req_today_flag",
+        source="tiktok-shop-data-sync",
+    )
+    today_flag = db_session.execute(
+        text(
+            "SELECT empty_table_success FROM plugin.ad_raw_log "
+            "WHERE request_id = :rid"
+        ),
+        {"rid": "TEST_req_today_flag"},
+    ).scalar()
+    assert today_flag is None
+

@@ -1589,7 +1589,8 @@ CREATE TABLE IF NOT EXISTS plugin.ad_raw_log (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     request_id text,
-    source text DEFAULT 'tiktok-shop-data-sync'::text
+    source text DEFAULT 'tiktok-shop-data-sync'::text,
+    empty_table_success boolean
 );
 
 

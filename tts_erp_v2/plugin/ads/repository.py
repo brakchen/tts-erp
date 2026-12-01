@@ -19,6 +19,7 @@ from tts_erp_v2.plugin.ads.coverage import (
     coverage_read_uses_table,
     upsert_ad_coverage_from_archive,
 )
+from tts_erp_v2.plugin.ads.empty_table_success import compute_empty_table_success
 from tts_erp_v2.plugin.ads.metrics import normalize_ad_metrics
 
 log = logging.getLogger("tts_erp_v2.plugin.ads.repository")
@@ -133,14 +134,53 @@ INSERT INTO plugin.ad_raw_log (
     seller_id, advertiser_id, endpoint, campaign_id, product_id,
     kind, day,
     request_url, request_method, request_body, response_status, response_body,
-    created_at, request_id, source
+    created_at, request_id, source, empty_table_success
 ) VALUES (
     :seller_id, :advertiser_id, :endpoint, :campaign_id, :product_id,
     :kind, :day,
     :request_url, :request_method, CAST(:request_body AS JSONB), :response_status, CAST(:response_body AS JSONB),
-    :created_at, :request_id, :source
+    :created_at, :request_id, :source, :empty_table_success
 )
 """
+
+
+def _ad_raw_log_params(
+    *,
+    seller_id: str,
+    advertiser_id: str,
+    endpoint: str,
+    campaign_id: str | None,
+    product_id: str | None,
+    kind: str,
+    day: date | None,
+    request_url: str,
+    request_body: dict[str, Any] | None,
+    response_status: int | None,
+    response_body: dict[str, Any] | None,
+    created_at: datetime,
+    request_id: str | None,
+    source: str | None,
+) -> dict[str, Any]:
+    return {
+        "seller_id": seller_id,
+        "advertiser_id": advertiser_id,
+        "endpoint": endpoint,
+        "campaign_id": campaign_id,
+        "product_id": product_id,
+        "kind": kind,
+        "day": day,
+        "request_url": request_url,
+        "request_method": "POST",
+        "request_body": json.dumps(request_body, ensure_ascii=False),
+        "response_status": response_status,
+        "response_body": json.dumps(response_body, ensure_ascii=False),
+        "created_at": created_at,
+        "request_id": request_id,
+        "source": source,
+        "empty_table_success": compute_empty_table_success(
+            kind, response_status, response_body
+        ),
+    }
 
 SQL_INSERT_PLUGIN_LOG = """
 INSERT INTO plugin.plugin_logs (
@@ -220,23 +260,22 @@ def _archive_raw_log_only(
     # pi-lens-ignore: python-sql-injection
     sess.execute(
         text(SQL_INSERT_RAW_LOG),
-        {
-            "seller_id": seller_id,
-            "advertiser_id": advertiser_id,
-            "endpoint": endpoint,
-            "campaign_id": campaign_id,
-            "product_id": None,
-            "kind": kind,
-            "day": day,
-            "request_url": request_url,
-            "request_method": "POST",
-            "request_body": json.dumps(request_body, ensure_ascii=False),
-            "response_status": response_status,
-            "response_body": json.dumps(response_body, ensure_ascii=False),
-            "created_at": created_at,
-            "request_id": request_id,
-            "source": source,
-        },
+        _ad_raw_log_params(
+            seller_id=seller_id,
+            advertiser_id=advertiser_id,
+            endpoint=endpoint,
+            campaign_id=campaign_id,
+            product_id=None,
+            kind=kind,
+            day=day,
+            request_url=request_url,
+            request_body=request_body,
+            response_status=response_status,
+            response_body=response_body,
+            created_at=created_at,
+            request_id=request_id,
+            source=source,
+        ),
     )
     # 与 ad_raw_log / campaign_opt_logs 同一事务：只在入库边界解析一次 JSON。
     if day is not None and kind:
@@ -413,23 +452,22 @@ def upsert_daily_rows(
     # pi-lens-ignore: python-sql-injection
     sess.execute(
         text(SQL_INSERT_RAW_LOG),
-        {
-            "seller_id": seller_id,
-            "advertiser_id": advertiser_id,
-            "endpoint": endpoint,
-            "campaign_id": campaign_id,
-            "product_id": first_product_id,
-            "kind": "daily",
-            "day": day,
-            "request_url": request_url,
-            "request_method": "POST",
-            "request_body": json.dumps(request_body, ensure_ascii=False),
-            "response_status": response_status,
-            "response_body": json.dumps(response_body, ensure_ascii=False),
-            "created_at": created_at,
-            "request_id": request_id,
-            "source": source,
-        },
+        _ad_raw_log_params(
+            seller_id=seller_id,
+            advertiser_id=advertiser_id,
+            endpoint=endpoint,
+            campaign_id=campaign_id,
+            product_id=first_product_id,
+            kind="daily",
+            day=day,
+            request_url=request_url,
+            request_body=request_body,
+            response_status=response_status,
+            response_body=response_body,
+            created_at=created_at,
+            request_id=request_id,
+            source=source,
+        ),
     )
 
     sess.commit()
@@ -506,23 +544,22 @@ def upsert_today_rows(
     # pi-lens-ignore: python-sql-injection
     sess.execute(
         text(SQL_INSERT_RAW_LOG),
-        {
-            "seller_id": seller_id,
-            "advertiser_id": advertiser_id,
-            "endpoint": endpoint,
-            "campaign_id": campaign_id,
-            "product_id": first_product_id,
-            "kind": "today",
-            "day": day,
-            "request_url": request_url,
-            "request_method": "POST",
-            "request_body": json.dumps(request_body, ensure_ascii=False),
-            "response_status": response_status,
-            "response_body": json.dumps(response_body, ensure_ascii=False),
-            "created_at": created_at,
-            "request_id": request_id,
-            "source": source,
-        },
+        _ad_raw_log_params(
+            seller_id=seller_id,
+            advertiser_id=advertiser_id,
+            endpoint=endpoint,
+            campaign_id=campaign_id,
+            product_id=first_product_id,
+            kind="today",
+            day=day,
+            request_url=request_url,
+            request_body=request_body,
+            response_status=response_status,
+            response_body=response_body,
+            created_at=created_at,
+            request_id=request_id,
+            source=source,
+        ),
     )
 
     sess.commit()

@@ -641,6 +641,7 @@ class AdRawLog(Base):
     )
     request_id: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(Text)
+    empty_table_success: Mapped[bool | None] = mapped_column(Boolean)
 
 
 
