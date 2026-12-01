@@ -11,8 +11,8 @@
 #   bash scripts/test_baseline.sh --update
 #
 # scope:   fast
-# master:  bdabc90001acc21c17713fbe0ade9b2db9d83568
-# updated: 2026-12-01T07:11:47Z
+# master:  ffb645488e2ca34208f0f7b45a1c110165542d42
+# updated: 2026-12-01T07:49:02Z
 # count:   50
 #
 # One normalized pytest test id per line. Sorted; no reason text.
