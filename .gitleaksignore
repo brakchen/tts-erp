@@ -28,3 +28,22 @@ tech-doc/_archive/data-model-survey-v1.md:generic-api-key:1475
 # scripts/test.sh:36 — `PYTEST=".venv/bin/pytest"` path assignment;
 # gitleaks generic-api-key rule false-positive on the substring.
 scripts/test.sh:generic-api-key:36
+# ─── CI run 46598778352 (2026-12-01, feat/github-actions-cicd) ───
+# 全部为测试夹具 / 文档示例中的假凭证误报,按 git-history 指纹豁免。
+165ba1beb47270997da620777d37b30cf02264a8:docs/video-publish/daily/notification-config.example.json:generic-api-key:2
+165ba1beb47270997da620777d37b30cf02264a8:tts_erp_v2/publishing/daily/notifications.py:generic-api-key:28
+19016eeee4211e4f197d207b8da1c0b132a9fb98:tests/proxy/test_miaoshou_safe_message.py:jwt:151
+33e5d99908ab20204ecf48801574fd290416be06:tests/analytics/test_repository.py:generic-api-key:214
+33e5d99908ab20204ecf48801574fd290416be06:tests/analytics/test_repository.py:generic-api-key:439
+586d71470537465f594f6eac994e5cfe0bf502a7:tests/publishing/test_final_v24_findings.py:generic-api-key:582
+586d71470537465f594f6eac994e5cfe0bf502a7:tests/publishing/test_final_v24_findings.py:generic-api-key:632
+586d71470537465f594f6eac994e5cfe0bf502a7:tests/publishing/test_final_v24_findings.py:generic-api-key:704
+59c0d68361a1cfeb1640797194af588765f971a9:setup/analytics-sync.md:curl-auth-header:149
+59c0d68361a1cfeb1640797194af588765f971a9:setup/analytics-sync.md:curl-auth-header:155
+5cbc021781e382d097169174d9152fa7f8016285:tdd/test_oauth_receiver_core.py:generic-api-key:120
+5cbc021781e382d097169174d9152fa7f8016285:tdd/test_oauth_receiver_core.py:generic-api-key:206
+689574a163aba133fabeb61ad9d0a26b66a935b3:docs/api/external-api.md:generic-api-key:857
+689574a163aba133fabeb61ad9d0a26b66a935b3:frontend/src/pages/buy-assistant-refunds/index.test.tsx:generic-api-key:29
+689574a163aba133fabeb61ad9d0a26b66a935b3:frontend/src/pages/buy-assistant-refunds/index.test.tsx:generic-api-key:9
+774c0bea9c264ce5be79c48bcc2289afd2041987:tests/proxy/test_miaoshou_safe_message.py:jwt:151
+f591eeecb0babfcf1d7c0aea1f774584b6c1c755:tests_v2/analytics/test_repository.py:generic-api-key:220
