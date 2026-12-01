@@ -35,7 +35,10 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import SessionDep, require_role_at_least
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause, require_authorized_shop
+from tts_erp_v2.commerce.shop_access import (
+    authorized_shop_clause,
+    require_authorized_shop,
+)
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
 from tts_erp_v2.db.models.plugin import AdDaily, AdToday
