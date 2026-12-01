@@ -93,11 +93,11 @@ jobs:
           echo "目标版本: $TARGET_SHA($SERVICES)"
 
       - name: 发布 API
-        if: SERVICES != 'sync'
+        if: env.SERVICES != 'sync'
         run: bash scripts/prod_deploy.sh --yes "$TARGET_SHA"
 
       - name: 发布 Sync Worker
-        if: SERVICES != 'api'
+        if: env.SERVICES != 'api'
         run: bash scripts/prod_sync_deploy.sh --yes "$TARGET_SHA"
 
       # 发布脚本自带健康校验;任一失败即按之前记录的版本自动回滚。

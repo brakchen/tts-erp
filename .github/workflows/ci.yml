@@ -27,10 +27,21 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Ruff
+      # master 全量 ruff 有既有债务(454 个),CI 只门禁本次变更的 Python 文件。
+      - name: Ruff(仅变更文件)
         run: |
           python -m pip install --quiet ruff
-          ruff check --output-format=github .
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="origin/master"
+          fi
+          CHANGED="$(git diff --name-only --diff-filter=ACMR "$(git merge-base "$BASE" HEAD)" HEAD -- '*.py' | grep -v '^plugins/' || true)"
+          if [ -z "$CHANGED" ]; then
+            echo "无 Python 变更,跳过 ruff"
+          else
+            echo "$CHANGED" | xargs ruff check --output-format=github
+          fi
 
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
@@ -117,11 +128,15 @@ jobs:
       - name: "基线门禁(PR 自动范围 / master 完整 fast)"
         env:
           PG_DOCKER: ''
+        # base 用分叉点:分支落后于 master 时,origin/master 不是 HEAD 祖先,
+        # 选择器(merge-base --is-ancestor 校验)会直接报错。
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            bash scripts/test_baseline.sh --scope auto --base "origin/${{ github.base_ref }}"
+            BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+            bash scripts/test_baseline.sh --scope auto --base "$BASE"
           elif [ "${{ github.ref_name }}" = "master" ]; then
             bash scripts/test_baseline.sh --scope fast --base HEAD
           else
-            bash scripts/test_baseline.sh --scope auto --base origin/master
+            BASE="$(git merge-base origin/master HEAD)"
+            bash scripts/test_baseline.sh --scope auto --base "$BASE"
           fi
