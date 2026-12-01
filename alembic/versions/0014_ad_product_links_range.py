@@ -17,10 +17,10 @@ Create Date: 2026-09-07
 - (review P2b) campaign 是否已由 live 模型接管（遮蔽 daily）直接判 ad_raw 的
   live 行存在性（live_spans CTE），与响应是否含 product 行解耦。
 
-注意：视图 JOIN 的 commerce 列名 = 当前生产（naming-refactor 后）命名
-（commerce.shops.shop_id / products_spu.spu_id / products_spu.shop_pk）。若在
-一个未做 naming-refactor 的裸 alembic 库上直接跑本迁移会缺列 —— 生产/测试库均按
-“先 alembic 后 naming-refactor” 或 docs/schema/schema_tts_erp.sql + stamp 的方式保证列名一致。
+注意：视图 JOIN 的 commerce 列名（commerce.shops.shop_id /
+products_spu.spu_id / products_spu.shop_pk）自 0001_init_nine_schemas
+起就是建表列名 —— 早期的 naming-refactor 是手工带外操作，现已回填进
+初始迁移，裸 alembic 空库链与生产结构一致。
 """
 
 from __future__ import annotations

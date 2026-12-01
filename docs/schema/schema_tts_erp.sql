@@ -481,11 +481,20 @@ CREATE TABLE IF NOT EXISTS config.enum_map (
 );
 
 
+-- Name: enum_map_id_seq; Type: SEQUENCE; Schema: config; Owner: -
 
+CREATE SEQUENCE IF NOT EXISTS config.enum_map_id_seq
     AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
+-- Name: enum_map_id_seq; Type: SEQUENCE OWNED BY; Schema: config; Owner: -
 
+ALTER SEQUENCE config.enum_map_id_seq OWNED BY config.enum_map.id;
 
 
 -- Name: runtime_config_items; Type: TABLE; Schema: config; Owner: -
@@ -522,10 +531,20 @@ CREATE TABLE IF NOT EXISTS config.runtime_config_revisions (
 );
 
 
+-- Name: runtime_config_revisions_id_seq; Type: SEQUENCE; Schema: config; Owner: -
+
+CREATE SEQUENCE IF NOT EXISTS config.runtime_config_revisions_id_seq
+    AS bigint
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
+-- Name: runtime_config_revisions_id_seq; Type: SEQUENCE OWNED BY; Schema: config; Owner: -
 
-
+ALTER SEQUENCE config.runtime_config_revisions_id_seq OWNED BY config.runtime_config_revisions.id;
 
 
 -- Name: runtime_config_secrets; Type: TABLE; Schema: config; Owner: -
@@ -2722,9 +2741,12 @@ ALTER TABLE security.users ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 
 -- Name: enum_map id; Type: DEFAULT; Schema: config; Owner: -
 
+ALTER TABLE ONLY config.enum_map ALTER COLUMN id SET DEFAULT nextval('config.enum_map_id_seq'::regclass);
 
 
 -- Name: runtime_config_revisions id; Type: DEFAULT; Schema: config; Owner: -
+
+ALTER TABLE ONLY config.runtime_config_revisions ALTER COLUMN id SET DEFAULT nextval('config.runtime_config_revisions_id_seq'::regclass);
 
 
 
