@@ -194,7 +194,9 @@ def main() -> int:
                 _, captcha = read_tree(adapter._ui_factory(serial=serial))
                 if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
-                return {**facts, **closeout(controls.adb, serial, payload.get("screenOriginals"), controls.inject_keyevent)}
+                sleep_key = getattr(controls, "inject_keyevent", None) or (
+                    lambda s, key: controls.adb(s, ["shell", "input", "keyevent", key]))
+                return {**facts, **closeout(controls.adb, serial, payload.get("screenOriginals"), sleep_key)}
             observed = step("closeout", finish_phone)
             complete = all(observed.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff"))
             result = {"outcome": "closed_out" if complete else "unknown", "facts": observed}

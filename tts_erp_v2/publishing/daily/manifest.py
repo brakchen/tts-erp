@@ -149,7 +149,15 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
             if any(existing != marker for existing in existing_markers):
                 raise ValueError("CAPTION_PUBLICATION_MARKER_CONFLICT")
             if not existing_markers:
-                caption = caption.rstrip() + "\n" + marker
+                body = caption.rstrip()
+                # TikTok renders hashtags as chips and inserts a space before a
+                # newline following a chip, which breaks the legacy executor's
+                # exact caption check. Keep the marker off a newline that
+                # directly follows a hashtag.
+                if "#" in body.splitlines()[-1]:
+                    caption = body + " " + marker
+                else:
+                    caption = body + "\n" + marker
             rows.append({"publicationKey": str(publication_key), "publicationMarker": marker,
                 "sourceId": source.source_id, "relativePath": relative,
                 "sha256": file_hash(video), "sizeBytes": video.stat().st_size,
