@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, func, or_, select, true, update
+from sqlalchemy import and_, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -21,6 +21,7 @@ from tts_erp_v2.db.models.publishing import (
     VideoPublishConfirmation,
     VideoPublishTask,
 )
+from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.publishing.diagnostics import sanitize_artemis_output, sanitize_text
 from tts_erp_v2.publishing.domain import (
     ACTIVE_ATTEMPT_STATUSES,
@@ -1233,17 +1234,37 @@ def schedule_spool_reconciliation(
         return True
 
 
-def get_task(
-    session: Session, public_id: UUID, *, lock: bool = False
-) -> VideoPublishTask | None:
-    query: Select[VideoPublishTask] = (
+def get_task(session: Session, public_id: UUID) -> VideoPublishTask | None:
+    return session.scalars(
         select(VideoPublishTask)
         .where(VideoPublishTask.public_id == public_id)
         .options(selectinload(VideoPublishTask.attempts))
+    ).unique().first()
+
+
+def claim_task_version(session: Session, task: VideoPublishTask) -> None:
+    """Optimistically claim one task edit instead of holding ``FOR UPDATE``.
+
+    The guarded UPDATE bumps ``row_version`` only while it still equals the
+    caller's observed value, so a concurrent editor (worker transition or
+    another API action) makes the predicate miss. The loser raises
+    ``OptimisticConflictError`` (a ``ValueError`` with code
+    ``TASK_VERSION_CONFLICT``) instead of blocking on a row lock; API handlers
+    already map that code to HTTP 409. The identity-map copy keeps the bumped
+    version so subsequent ORM mutations flush consistently.
+    """
+    seen = task.row_version
+    claimed = session.execute(
+        update(VideoPublishTask)
+        .where(
+            VideoPublishTask.public_id == task.public_id,
+            VideoPublishTask.row_version == seen,
+        )
+        .values(row_version=seen + 1)
     )
-    if lock:
-        query = query.with_for_update()
-    return session.scalars(query).unique().first()
+    if claimed.rowcount == 0:
+        raise OptimisticConflictError()
+    task.row_version = seen + 1
 
 
 def _lease_task(
@@ -1440,15 +1461,16 @@ def confirm_published(
 ) -> ConfirmationOutcome:
     """Record the manual confirmation that a video reached TikTok (02 §7.4).
 
-    This is the only path to ``succeeded``. One transaction locks the task,
-    replays an existing confirmation instead of writing a second one, and lets
-    the unique index decide the winner when two operators click at once.
+    This is the only path to ``succeeded``. One transaction reads the task
+    without a row lock, replays an existing confirmation instead of writing a
+    second one, and lets the unique index decide the winner when two operators
+    click at once — the losing transaction reports the replayed winner instead
+    of blocking on the task row (optimistic, no ``FOR UPDATE``).
     """
     with session_factory() as session:
         task = session.scalar(
             select(VideoPublishTask)
             .where(VideoPublishTask.public_id == task_id)
-            .with_for_update()
         )
         if task is None:
             raise LookupError("TASK_NOT_FOUND")
@@ -1526,7 +1548,7 @@ def request_verification(session: Session, task_id: UUID) -> VideoPublishTask:
     # The device-scope cleanup selector serializes on the same per-device slot
     # and yields while this device is running, so a verification must take that
     # exact lock before it reserves the device. The serial is read before the
-    # lock to keep the lock order advisory-then-row, exactly as the cleanup
+    # lock to keep the lock order advisory-then-claim, exactly as the cleanup
     # selector does; target_device_serial never changes after creation.
     device_serial = session.scalar(
         select(VideoPublishTask.target_device_serial).where(
@@ -1539,7 +1561,7 @@ def request_verification(session: Session, task_id: UUID) -> VideoPublishTask:
     from tts_erp_v2.publishing.daily.resources import device_blocked
     if device_blocked(session, device_serial):
         raise ValueError("DEVICE_BUSY")
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.status != TaskStatus.NEEDS_REVIEW.value:
@@ -1573,6 +1595,10 @@ def request_verification(session: Session, task_id: UUID) -> VideoPublishTask:
         raise ValueError("VERIFY_NOT_AVAILABLE")
     if related.artemis_profile is None or related.artemis_verification_level is None:
         raise ValueError("VERIFY_SNAPSHOT_UNKNOWN")
+    # Optimistic claim: the device slot advisory lock above already serializes
+    # device-level allocation; this version bump replaces the task row lock for
+    # concurrent edits of the same task.
+    claim_task_version(session, task)
     now = _db_now(session)
     task.status = TaskStatus.RUNNING.value
     set_task_stage(task, TaskStage.VERIFYING, now=now)
@@ -1582,7 +1608,6 @@ def request_verification(session: Session, task_id: UUID) -> VideoPublishTask:
     task.lease_expires_at = None
     task.heartbeat_at = None
     _new_verify_attempt(session, task, related, now)
-    task.row_version += 1
     return task
 
 
@@ -1613,13 +1638,15 @@ def retry_cleanup_resources(
         raise ValueError("CLEANUP_LEASE_BUSY")
     if task.cleanup_intent == CleanupIntent.NONE.value:
         task.cleanup_intent = CleanupIntent.PRESERVE_STATE.value
+    # Optimistic claim: concurrent editors of this task lose the version bump
+    # instead of blocking on a row lock.
+    claim_task_version(session, task)
     for name in failed:
         setattr(task, f"{name}_cleanup_status", "pending")
         setattr(task, f"{name}_cleanup_next_attempt_at", now)
     task.cleanup_lease_owner = None
     task.cleanup_lease_expires_at = None
     task.cleanup_heartbeat_at = None
-    task.row_version += 1
     return failed
 
 

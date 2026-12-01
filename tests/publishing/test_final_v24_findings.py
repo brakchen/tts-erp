@@ -349,9 +349,15 @@ async def test_stale_device_cleaner_cannot_address_new_execution_generation(
     assert new_path not in removed_paths
 
 
-def test_existing_ticket_issuance_serializes_with_cancellation(
+def test_cancellation_wins_over_in_flight_ticket_issuance(
     db_engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Optimistic contract: cancel never blocks behind a replay's signing.
+
+    With row locks the cancel serialized behind the replay's FOR UPDATE; now
+    the cancel commits immediately, the replay's guarded UPDATE misses, and the
+    conflict surfaces to the replay's caller (no hidden retry loop).
+    """
     monkeypatch.setenv("ARTEMIS_DEVICE_SERIAL", "TESTV24SERIAL")
     monkeypatch.setenv("TIKTOK_PUBLISH_MINIO_BUCKET", "tiktok-video")
     factory = sessionmaker(db_engine, expire_on_commit=False)
@@ -395,15 +401,18 @@ def test_existing_ticket_issuance_serializes_with_cancellation(
         replay_future = pool.submit(replay_ticket)
         assert signing.wait(timeout=2)
         cancel_future = pool.submit(cancel)
-        threading.Event().wait(0.2)
-        assert not cancel_future.done()
-        release.set()
-        _replayed_task, url, replay = replay_future.result(timeout=5)
         cancelled = cancel_future.result(timeout=5)
+        # The replay is still parked inside presign_put: no lock made the
+        # cancel wait, and the replay has not claimed the task yet.
+        assert not replay_future.done()
+        release.set()
+        # The replay's guarded UPDATE missed because the cancel moved
+        # row_version first; the conflict is raised to the caller as
+        # TASK_VERSION_CONFLICT instead of being retried internally.
+        with pytest.raises(ValueError, match="TASK_VERSION_CONFLICT"):
+            replay_future.result(timeout=5)
 
-    assert replay is True
-    assert url
-    assert cancelled.object_upload_expires_at is not None
+    assert cancelled.status == "cancelled"
     # Cancelling never queues a MinIO deletion (02 §5.3).
     assert cancelled.object_cleanup_next_attempt_at is None
     assert cancelled.object_cleanup_status == "not_started"
@@ -891,8 +900,17 @@ def test_concurrent_replays_persist_monotonic_maximum_ticket_expiry(
     )
 
     def replay(store: Store):
-        with factory() as session:
-            return create_upload_ticket(session, command, cast(Any, store))
+        # Caller-side retry: a TASK_VERSION_CONFLICT means a concurrent writer
+        # moved first; the caller re-reads and re-issues instead of relying on
+        # a hidden retry loop inside the service layer.
+        for _attempt in range(3):
+            try:
+                with factory() as session:
+                    return create_upload_ticket(session, command, cast(Any, store))
+            except ValueError as exc:
+                if str(exc) != "TASK_VERSION_CONFLICT":
+                    raise
+        raise AssertionError("TEST_replay kept conflicting beyond 3 attempts")
 
     before = datetime.now(UTC)
     with ThreadPoolExecutor(max_workers=2) as pool:

@@ -62,6 +62,11 @@ def _bound_names(tree: ast.AST) -> set[str]:
             bound.add(node.name)
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             bound.update(node.names)
+        elif isinstance(node, tuple(t for t in (getattr(ast, "TypeVar", None),
+                                                getattr(ast, "ParamSpec", None),
+                                                getattr(ast, "TypeVarTuple", None)) if t)):
+            # PEP 695 type parameters (def f[T](...), class C[T]) bind their name.
+            bound.add(node.name)
     return bound
 
 
@@ -71,9 +76,13 @@ def undefined_names(source: str, filename: str) -> list[tuple[int, str]]:
     bound = _bound_names(tree) | BUILTINS | IMPLICIT
     found: dict[str, int] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            if node.id not in bound and node.id not in found:
-                found[node.id] = node.lineno
+        if (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id not in bound
+            and node.id not in found
+        ):
+            found[node.id] = node.lineno
     return sorted((line, name) for name, line in found.items())
 
 

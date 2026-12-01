@@ -345,14 +345,21 @@ def upsert_credentials(
     granted_scopes: list | None = None,
     service_id: str | None = None,
     extra: dict | None = None,
-) -> Credentials:
+    expected_ciphertext: bytes | None = None,
+) -> Credentials | None:
     """Insert or update a Credentials row keyed by (provider, external_account_id).
 
     Stores the three plaintext fields in a single encrypted JSON bundle
     inside ``ciphertext`` to keep the schema tight (the existing
     ``Credentials`` model has one ``ciphertext`` bytea column).
 
-    Returns the row (caller must ``session.commit()``).
+    When ``expected_ciphertext`` is given, the update leg of the upsert is a
+    CAS guarded by ``ciphertext = expected_ciphertext``: a concurrent writer
+    that already rotated the row makes the statement affect zero rows and the
+    function returns ``None`` (optimistic-lock conflict; re-read instead of
+    overwriting). Without it the function always returns the row.
+
+    Returns the row, or ``None`` on CAS conflict (caller must ``session.commit()``).
     """
     if not plaintext_access_token:
         raise SigningError("plaintext_access_token is required")
@@ -378,9 +385,9 @@ def upsert_credentials(
         "updated_at": datetime.now(UTC),
     }
     insert_stmt = pg_insert(Credentials).values(**values)
-    upsert_stmt = insert_stmt.on_conflict_do_update(
-        index_elements=["provider", "external_account_id"],
-        set_={
+    conflict: dict[str, Any] = {
+        "index_elements": ["provider", "external_account_id"],
+        "set_": {
             "ciphertext": blob,
             "account_label": values["account_label"],
             "expires_at": values["expires_at"],
@@ -392,8 +399,19 @@ def upsert_credentials(
             "extra": values["extra"],
             "updated_at": values["updated_at"],
         },
-    )
-    session.execute(upsert_stmt)
+    }
+    if expected_ciphertext is not None:
+        # The CAS predicate only guards the DO UPDATE leg; the INSERT leg is
+        # unreachable here because the caller verified the row exists.
+        upsert_stmt = insert_stmt.on_conflict_do_update(
+            **conflict,
+            where=Credentials.ciphertext == expected_ciphertext,
+        ).returning(Credentials.id)
+        claimed = session.execute(upsert_stmt).scalar_one_or_none()
+        if claimed is None:
+            return None
+    else:
+        session.execute(insert_stmt.on_conflict_do_update(**conflict))
     row = session.execute(
         select(Credentials).where(
             Credentials.provider == provider,
@@ -520,7 +538,6 @@ def refresh_if_needed(
                 Credentials.provider == provider,
                 Credentials.external_account_id == external_account_id,
             )
-            .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if current is None:
@@ -529,7 +546,7 @@ def refresh_if_needed(
         # overwrite it with a response obtained from the previous credentials.
         if current.id != old_view.id or current.ciphertext != previous_ciphertext:
             return CredentialsView.from_row(current)
-        upsert_credentials(
+        row = upsert_credentials(
             session,
             provider=provider,
             external_account_id=external_account_id,
@@ -537,11 +554,25 @@ def refresh_if_needed(
             plaintext_refresh_token=next_refresh_token,
             plaintext_shop_cipher=next_shop_cipher,
             expires_at=expires_at,
+            expected_ciphertext=previous_ciphertext,
             **metadata,
         )
-        session.flush()
-        session.expire(current)
-        return CredentialsView.from_row(current)
+        if row is None:
+            # CAS conflict: another writer rotated the row between our read
+            # and the guarded write. Their refresh already owns the row, so
+            # returning their latest committed view is the successful outcome
+            # (no retry needed — the token is fresh either way).
+            latest = session.execute(
+                select(Credentials)
+                .where(
+                    Credentials.provider == provider,
+                    Credentials.external_account_id == external_account_id,
+                )
+                .execution_options(populate_existing=True)
+            ).scalar_one()
+            return CredentialsView.from_row(latest)
+        session.expire(row)
+        return CredentialsView.from_row(row)
 
 
 __all__ = [

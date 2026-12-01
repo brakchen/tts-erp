@@ -233,14 +233,15 @@ def set_config(body: ProfileIn, request: Request, session: SessionDep) -> dict:
     except (SigningError, DecryptionError):
         key = None
     if key:
-        quota = session.scalar(
-            select(CloudQuota)
+        # Single unconditional UPDATE: the written value does not depend on
+        # the previously read state, so no row lock is needed (replaces
+        # FOR UPDATE). A missing quota row is simply a no-op, as before.
+        session.execute(
+            update(CloudQuota)
             .where(CloudQuota.id == hashlib.sha256(key.encode()).hexdigest())
-            .with_for_update()
-        )
-        if quota:
             # Only an explicit operator configuration can raise a previously lowered cap.
-            quota.limit_count = body.concurrency
+            .values(limit_count=body.concurrency)
+        )
     session.commit()
     return config(session)
 
@@ -266,13 +267,13 @@ def resume_dispatch(body: StartIn, request: Request, session: SessionDep) -> dic
         key = load_runninghub_api_key(session, _profile(session).credential_ref)
     except (SigningError, DecryptionError):
         raise HTTPException(503, "CREDENTIAL_UNAVAILABLE") from None
-    quota = session.scalar(
-        select(CloudQuota)
+    # Unconditional UPDATE: clearing paused_reason does not depend on the
+    # current row state, so no row lock is needed (replaces FOR UPDATE).
+    session.execute(
+        update(CloudQuota)
         .where(CloudQuota.id == hashlib.sha256(key.encode()).hexdigest())
-        .with_for_update()
+        .values(paused_reason=None)
     )
-    if quota:
-        quota.paused_reason = None
     session.commit()
     return {"resumed": True}
 

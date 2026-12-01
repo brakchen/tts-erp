@@ -26,12 +26,17 @@ class RetiredSecretError(ValueError):
     """A write attempted to use a secret that was deliberately retired."""
 
 
-def locked_item(session: Session, config_key: str) -> RuntimeConfigItem | None:
-    """Load one config row under a transaction-scoped row lock."""
+def get_item(session: Session, config_key: str) -> RuntimeConfigItem | None:
+    """Load one config row without a lock.
+
+    Concurrent publishes to the same key are serialized by the
+    ``uq_runtime_config_revision`` unique constraint instead of a row lock;
+    the loser surfaces the conflict as 409 and its caller decides whether to
+    retry with a fresh read (re-read, re-validate, re-publish).
+    """
     return session.execute(
         select(RuntimeConfigItem)
         .where(RuntimeConfigItem.config_key == config_key)
-        .with_for_update()
     ).scalar_one_or_none()
 
 
@@ -56,7 +61,15 @@ def publish(
     comment: str | None,
     actor: str,
 ) -> RuntimeConfigRevision:
-    """Publish while the caller holds ``locked_item``'s row lock."""
+    """Insert the next immutable revision for ``item``.
+
+    Version assignment is optimistic: the ``uq_runtime_config_revision``
+    unique constraint rejects a duplicate version computed by a concurrent
+    publisher, and the API layer retries the whole attempt instead of holding
+    a row lock across the request. The secret-reference check keeps its row
+    lock because it pairs with secret retirement (see
+    ``lock_referenced_secrets``); that cross-row pair cannot be optimistic.
+    """
     validate_spu_deterioration_alert_runtime_mutation(item.config_key, payload=payload)
     ensure_secret_references_exist(session, payload)
     next_version = (item.published_version or 0) + 1

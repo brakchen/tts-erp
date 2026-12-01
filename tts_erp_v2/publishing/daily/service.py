@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import date, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -18,19 +18,51 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyDeviceBinding, DailyEvent, DailyExecutionSession, DailyExecutorGrant,
-    DailyHold, DailyRecoveryRound, DailyResourceLease, DailyStorePlan, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyDeviceBinding,
+    DailyEvent,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyRecoveryRound,
+    DailyResourceLease,
+    DailyStorePlan,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily.domain import (
-    ACTIVE_ACTIONS, LEASE_SECONDS, MAX_RECOVERY_ROUNDS, OPERATIONS, WRITE_STEPS,
-    DailyError, canonical_hash, identifier, iso, linked_evidence, match_platform_candidates, published_evidence,
-    require_evidence, require_identity, require_text, validate_step,
+    ACTIVE_ACTIONS,
+    LEASE_SECONDS,
+    MAX_RECOVERY_ROUNDS,
+    OPERATIONS,
+    WRITE_STEPS,
+    DailyError,
+    canonical_hash,
+    identifier,
+    iso,
+    linked_evidence,
+    match_platform_candidates,
+    published_evidence,
+    require_evidence,
+    require_identity,
+    require_text,
+    validate_step,
 )
 from tts_erp_v2.publishing.daily.planner import normalize_manifest
 from tts_erp_v2.publishing.daily.repository import (
-    action_for_update, add_event, advisory_lock, batch_for_update, database_now,
-    device_binding_map, enqueue, execution_session, holds_for_action, idempotent,
-    lock_resources, manual_device_busy, own_action,
+    action_get,
+    add_event,
+    advisory_lock,
+    batch_get,
+    database_now,
+    device_binding_map,
+    enqueue,
+    execution_session,
+    holds_for_action,
+    idempotent,
+    lock_resources,
+    manual_device_busy,
+    own_action,
 )
 
 
@@ -194,12 +226,14 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
     manifest = normalize_manifest(params, device_binding_map(session))
 
     def execute() -> dict:
+        # The per-day advisory lock plus the uq_daily_batch_day unique index
+        # already serialize same-day creation; no row lock needed here.
         advisory_lock(session, f"batch:{manifest['workflowKey']}:{manifest['businessDate']}")
         batch = session.scalar(select(DailyBatch).where(
             DailyBatch.workflow_key == manifest["workflowKey"],
             DailyBatch.business_date == date.fromisoformat(manifest["businessDate"]),
             DailyBatch.deleted_at.is_(None),
-        ).with_for_update())
+        ))
         if batch is None:
             batch = DailyBatch(
                 workflow_key=manifest["workflowKey"], business_date=date.fromisoformat(manifest["businessDate"]),
@@ -593,7 +627,7 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
     hold = session.scalar(select(DailyHold).where(
         DailyHold.kind == "captcha", DailyHold.scope_type == "device",
         DailyHold.scope_key == action.device_serial, DailyHold.status != "resolved",
-    ).with_for_update())
+    ))
     now = database_now(session)
     if hold is None:
         observed_account = action.input.get("accountId") or facts.get("accountId")
@@ -625,7 +659,7 @@ def append_events(session: Session, actor: str, params: dict) -> dict:
     call = {**params, "requestId": params.get("requestId", event_id)}
 
     def execute() -> dict:
-        action, batch = action_for_update(session, params.get("actionId"))
+        action, batch = action_get(session, params.get("actionId"))
         if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
             raise DailyError("ACTION_OWNER_MISMATCH", 403)
         existing = session.scalar(select(DailyEvent).where(DailyEvent.event_key == f"client:{event_id}"))
@@ -820,7 +854,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
         elif outcome == "human_verified":
             if action.operation != "verify_human_resolution":
                 raise DailyError("OUTCOME_NOT_ALLOWED")
-            hold = session.scalar(select(DailyHold).where(DailyHold.id == identifier(action.input["incidentId"])).with_for_update())
+            hold = session.scalar(select(DailyHold).where(DailyHold.id == identifier(action.input["incidentId"])))
             if hold is None or hold.status != "resolution_check_requested" or hold.version != action.input["incidentVersion"] or facts.get("incidentVersion") != hold.version:
                 raise DailyError("STALE_HUMAN_RESOLUTION")
             expected_accounts = action.input.get("accountIds", [])
@@ -884,7 +918,7 @@ def get_action(session: Session, actor: str, params: dict) -> dict:
 
 def pause_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
-        batch = batch_for_update(session, params.get("batchId"))
+        batch = batch_get(session, params.get("batchId"))
         if batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
         if batch.phase in {"complete", "partial"}:
@@ -904,11 +938,11 @@ def pause_batch(session: Session, actor: str, params: dict) -> dict:
 
 def resume_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
-        batch = batch_for_update(session, params.get("batchId"))
+        batch = batch_get(session, params.get("batchId"))
         if batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
         _version(params, batch.row_version)
-        holds = list(session.scalars(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved").with_for_update()))
+        holds = list(session.scalars(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved")))
         for hold in holds:
             hold.status = "resolved"
             hold.resolved_at = database_now(session)
@@ -942,7 +976,7 @@ def void_batch(session: Session, actor: str, params: dict) -> dict:
 
     def execute() -> dict:
         batch = session.scalar(select(DailyBatch).where(
-            DailyBatch.id == identifier(params.get("batchId"), "batchId")).with_for_update())
+            DailyBatch.id == identifier(params.get("batchId"), "batchId")))
         if batch is None or batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
         if expected != batch.row_version:
@@ -990,7 +1024,7 @@ def _scope_batches(session: Session, scope: str, key: str) -> list[DailyBatch]:
     if scope != "global":
         match = DailyVideoTask.shop_pk == int(key) if scope == "shop" else DailyVideoTask.device_serial == key
         query = query.where(DailyBatch.id.in_(select(DailyVideoTask.batch_id).where(match)))
-    return list(session.scalars(query.order_by(DailyBatch.id).with_for_update()))
+    return list(session.scalars(query.order_by(DailyBatch.id)))
 
 
 def pause_scope(session: Session, actor: str, params: dict) -> dict:
@@ -998,7 +1032,7 @@ def pause_scope(session: Session, actor: str, params: dict) -> dict:
     scope, key = _control_scope(params)
     def execute() -> dict:
         batches = _scope_batches(session, scope, key)
-        hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == scope, DailyHold.scope_key == key, DailyHold.status != "resolved").with_for_update())
+        hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == scope, DailyHold.scope_key == key, DailyHold.status != "resolved"))
         if hold is None:
             hold = DailyHold(kind="user_pause", scope_type=scope, scope_key=key, created_by=actor, facts={"reason": str(params.get("reason", "USER_PAUSE"))[:500]})
             session.add(hold)
@@ -1015,7 +1049,7 @@ def resume_scope(session: Session, actor: str, params: dict) -> dict:
     scope, key = _control_scope(params)
     def execute() -> dict:
         batches = _scope_batches(session, scope, key)
-        hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == scope, DailyHold.scope_key == key, DailyHold.status != "resolved").with_for_update())
+        hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == scope, DailyHold.scope_key == key, DailyHold.status != "resolved"))
         if hold is not None:
             _version(params, hold.version)
             hold.status = "resolved"
@@ -1049,13 +1083,20 @@ def list_incidents(session: Session, actor: str, params: dict) -> dict:
     return {"items": [_hold_wire(h) for h in rows[:limit]], "nextCursor": str(rows[limit - 1].id) if len(rows) > limit else None, **_time(session)}
 
 
-def _incident_for_update(session: Session, params: dict) -> tuple[DailyHold, DailyBatch]:
+def _incident_pair(session: Session, params: dict) -> tuple[DailyHold, DailyBatch]:
+    """Read a captcha incident without a row lock; optimistic version check.
+
+    Callers run under ``idempotent()``, which holds the global
+    ``daily:event-stream`` advisory lock, so a row lock here was redundant.
+    The ``hold.version`` check in ``_version`` is the optimistic guard against
+    a stale request payload.
+    """
     hid = identifier(params.get("incidentId", params.get("holdId")), "incidentId")
     initial = session.get(DailyHold, hid)
     if initial is None or initial.kind != "captcha" or initial.batch_id is None:
         raise DailyError("INCIDENT_NOT_FOUND", 404)
-    batch = batch_for_update(session, initial.batch_id)
-    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).with_for_update().execution_options(populate_existing=True))
+    batch = batch_get(session, initial.batch_id)
+    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).execution_options(populate_existing=True))
     assert hold is not None
     _version(params, hold.version)
     if hold.status == "resolved":
@@ -1065,7 +1106,7 @@ def _incident_for_update(session: Session, params: dict) -> tuple[DailyHold, Dai
 
 def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
-        hold, batch = _incident_for_update(session, params)
+        hold, batch = _incident_pair(session, params)
         if hold.status == "awaiting_human":
             hold.status = "acknowledged"
             hold.acknowledged_by = actor
@@ -1077,7 +1118,7 @@ def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
 
 def request_recheck(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
-        hold, batch = _incident_for_update(session, params)
+        hold, batch = _incident_pair(session, params)
         if params.get("controlReturned") is not True:
             raise DailyError("HUMAN_CONTROL_NOT_RETURNED", 422)
         if hold.recheck_action_id is not None:
@@ -1116,7 +1157,7 @@ def read_events(session: Session, actor: str, params: dict) -> dict:
 
 def retry_eligible(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
-        batch = batch_for_update(session, params.get("batchId"))
+        batch = batch_get(session, params.get("batchId"))
         _version(params, batch.row_version)
         _advance(session, batch)
         return _summary(session, batch)
@@ -1126,7 +1167,7 @@ def retry_eligible(session: Session, actor: str, params: dict) -> dict:
 def reconcile_action(session: Session, actor: str, params: dict) -> dict:
     """Operator evidence gate; API exposes this only to the recovery role/readwrite."""
     def execute() -> dict:
-        action, batch = action_for_update(session, params.get("actionId"))
+        action, batch = action_get(session, params.get("actionId"))
         if action.status not in {"orphaned", "blocked", "settled"}:
             raise DailyError("ACTION_NOT_RECOVERABLE")
         facts = params.get("facts", {})

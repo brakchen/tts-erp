@@ -2383,3 +2383,57 @@ def test_startup_orphan_spool_cleanup_schedules_without_deleting(
     assert terminal.spool_cleanup_next_attempt_at is not None
     assert leased.spool_cleanup_status == "not_started"
     assert leased.cleanup_lease_owner == "cleanup-owner"
+
+
+def test_claim_task_version_bumps_and_persists(db_session: Session) -> None:
+    from tts_erp_v2.publishing.repository import claim_task_version
+
+    task = _task()
+    db_session.add(task)
+    db_session.flush()
+    db_session.refresh(task)
+    seen = task.row_version
+
+    claim_task_version(db_session, task)
+    db_session.flush()
+    assert task.row_version == seen + 1
+    db_session.expire(task)
+    assert task.row_version == seen + 1
+
+    # A second claim on the now-current snapshot succeeds again (each edit
+    # must re-observe; there is no permanent owner).
+    claim_task_version(db_session, task)
+    db_session.flush()
+    assert task.row_version == seen + 2
+
+
+def test_claim_task_version_conflict_on_stale_snapshot(
+    db_session: Session,
+) -> None:
+    """A concurrent writer that bumped row_version first makes the guarded
+    UPDATE miss; the loser raises instead of blocking on a row lock."""
+    from sqlalchemy import update
+
+    from tts_erp_v2.db.optimistic import OptimisticConflictError
+    from tts_erp_v2.publishing.repository import claim_task_version
+
+    task = _task()
+    db_session.add(task)
+    db_session.flush()
+    db_session.refresh(task)
+    seen = task.row_version
+
+    # Concurrent writer commits first. synchronize_session=False keeps the
+    # identity-map copy of `task` at the stale row_version, emulating a second
+    # session whose snapshot predates the concurrent write.
+    db_session.execute(
+        update(VideoPublishTask)
+        .where(VideoPublishTask.public_id == task.public_id)
+        .values(row_version=seen + 9)
+        .execution_options(synchronize_session=False)
+    )
+    db_session.flush()
+
+    with pytest.raises(OptimisticConflictError, match="TASK_VERSION_CONFLICT"):
+        claim_task_version(db_session, task)
+    db_session.rollback()

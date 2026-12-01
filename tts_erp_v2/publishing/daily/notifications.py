@@ -9,12 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import signal
 import tempfile
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import and_, func, or_, select
@@ -22,13 +22,25 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigSecret
-from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyEvent,
+    DailyHold,
+    DailyNotification,
+)
 from tts_erp_v2.proxy.token_service import decrypt
 from tts_erp_v2.publishing.daily.feishu_notification import send_feishu
 from tts_erp_v2.publishing.daily.notification_transport import (
-    NotificationError, incident_link, public_base_url, send_https, valid_host,
+    NotificationError,
+    incident_link,
+    public_base_url,
+    send_https,
+    valid_host,
 )
-from tts_erp_v2.publishing.daily.repository import add_event, advisory_lock, lock_event_stream
+from tts_erp_v2.publishing.daily.repository import (
+    add_event,
+    advisory_lock,
+    lock_event_stream,
+)
 from tts_erp_v2.runtime_config.repository import published_revision
 from tts_erp_v2.runtime_config.validation import is_secret_reference
 
@@ -230,7 +242,7 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
             url = decrypt(_secret_row(session, channel["urlRef"]).encrypted_value)
             auth = decrypt(_secret_row(session, channel["authRef"]).encrypted_value) if channel.get("authRef") else None
             signing_secret = decrypt(_secret_row(session, channel["signingSecretRef"]).encrypted_value) if channel.get("signingSecretRef") else None
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             row.status = "failed"
             row.last_error = str(error) if isinstance(error, NotificationError) else "NOTIFICATION_SECRET_UNAVAILABLE"
             row.updated_at = now
@@ -276,10 +288,12 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
             failure = "WEBHOOK_RESPONSE_INVALID"
         elif not 200 <= status < 300:
             failure = f"WEBHOOK_HTTP_{int(status)}"
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         failure = str(error) if isinstance(error, NotificationError) else "WEBHOOK_TRANSPORT_FAILED"
     with session_factory() as session, session.begin():
-        row = session.scalar(select(DailyNotification).where(DailyNotification.id == delivery_id).with_for_update())
+        # Plain read: the SKIP LOCKED claim above guarantees a single owner
+        # for this row, so at most one finalize writes it (replaces FOR UPDATE).
+        row = session.scalar(select(DailyNotification).where(DailyNotification.id == delivery_id))
         if row.lease_owner != owner or row.status != "sending":
             return True
         now = session.scalar(select(func.clock_timestamp()))
@@ -398,7 +412,7 @@ def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_
             state.update(status="ok", lastSuccessAt=timestamp(), consecutiveFailures=0, lastErrorCode=None)
             state["counters"]["cycles"] += 1
             exit_code = 0
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             # Exception bodies may contain database URLs, secret URLs or tokens.
             code = str(error) if isinstance(error, NotificationError) else "WORKER_CYCLE_FAILED"
             state.update(status="error", consecutiveFailures=state["consecutiveFailures"] + 1, lastErrorCode=code)

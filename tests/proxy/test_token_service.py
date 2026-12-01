@@ -482,3 +482,120 @@ def test_from_row_invalid_token_raises_decryption_error(
 
     with pytest.raises(DecryptionError):
         CredentialsView.from_row(row)
+
+
+# ─── CAS (optimistic-locking) semantics ────────────────────────────────
+#
+# ``upsert_credentials`` accepts ``expected_ciphertext``: the UPDATE leg is
+# guarded by ``ciphertext = expected`` so a concurrent rotation makes it
+# affect zero rows and return None instead of silently overwriting the
+# newer identity. ``refresh_if_needed`` builds on that: after the refresher
+# returned, it re-reads the row and adopts a concurrent writer's newer
+# credentials rather than overwriting them with a response obtained from
+# the previous snapshot.
+
+
+def test_upsert_credentials_cas_conflict_returns_none(
+    db_session, fernet_key: str
+) -> None:
+    from sqlalchemy import select
+
+    from tts_erp_v2.db.models.integration import Credentials
+    from tts_erp_v2.proxy.token_service import upsert_credentials
+
+    upsert_credentials(
+        db_session,
+        provider="tiktok",
+        external_account_id="shop_TEST_CAS_001",
+        plaintext_access_token="at_v1",
+    )
+    db_session.commit()
+    persisted = db_session.execute(
+        select(Credentials).where(
+            Credentials.external_account_id == "shop_TEST_CAS_001"
+        )
+    ).scalar_one()
+    stale_ciphertext = persisted.ciphertext
+
+    # A concurrent writer rotates the row first.
+    upsert_credentials(
+        db_session,
+        provider="tiktok",
+        external_account_id="shop_TEST_CAS_001",
+        plaintext_access_token="at_v2",
+    )
+    db_session.commit()
+
+    # Our snapshot is now stale: the guarded update must miss and return None.
+    result = upsert_credentials(
+        db_session,
+        provider="tiktok",
+        external_account_id="shop_TEST_CAS_001",
+        plaintext_access_token="at_stale",
+        expected_ciphertext=stale_ciphertext,
+    )
+    db_session.commit()
+    assert result is None
+
+    # The concurrent writer's ciphertext survived — no silent overwrite.
+    persisted = db_session.execute(
+        select(Credentials)
+        .where(Credentials.external_account_id == "shop_TEST_CAS_001")
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    assert persisted.ciphertext != stale_ciphertext
+
+
+def test_refresh_if_needed_adopts_concurrent_rotation(
+    db_session, fernet_key: str
+) -> None:
+    """A concurrent refresh commits between our read and our write; we must
+    return their newer view instead of clobbering it with our refresh."""
+    from tts_erp_v2.proxy.token_service import (
+        load_credentials,
+        refresh_if_needed,
+        upsert_credentials,
+    )
+
+    upsert_credentials(
+        db_session,
+        provider="tiktok",
+        external_account_id="shop_TEST_CAS_002",
+        plaintext_access_token="stale_at",
+        plaintext_refresh_token="stale_rt",
+        expires_at=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    db_session.commit()
+
+    def concurrent_refresher(view) -> dict:
+        # Simulate the competing writer committing its own rotation while we
+        # were waiting on the (network) refresh call.
+        upsert_credentials(
+            db_session,
+            provider="tiktok",
+            external_account_id="shop_TEST_CAS_002",
+            plaintext_access_token="concurrent_at",
+            plaintext_refresh_token="concurrent_rt",
+            expires_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+        db_session.commit()
+        return {
+            "access_token": "ours_at",
+            "refresh_token": "ours_rt",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+        }
+
+    loaded = invoke_seeded_job(refresh_if_needed,
+        db_session,
+        provider="tiktok",
+        external_account_id="shop_TEST_CAS_002",
+        refresher=concurrent_refresher,
+    )
+    assert loaded is not None
+    # The concurrent rotation wins; our refresh result is discarded.
+    assert loaded.access_token == "concurrent_at"
+    assert loaded.refresh_token == "concurrent_rt"
+
+    persisted = load_credentials(db_session, "tiktok", "shop_TEST_CAS_002")
+    assert persisted is not None
+    assert persisted.access_token == "concurrent_at"

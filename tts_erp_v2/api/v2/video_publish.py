@@ -421,7 +421,7 @@ def _mask(value: str) -> str:
 
 
 def _task_or_404(
-    session: Session, task_id: UUID, request: Request, *, lock: bool = False
+    session: Session, task_id: UUID, request: Request
 ) -> VideoPublishTask:
     """Load one task or answer the single 404 of the error contract.
 
@@ -430,7 +430,7 @@ def _task_or_404(
     by its creator. ``created_by_*`` stays for audit only.
     """
     try:
-        task = _task(session, task_id, lock=lock)
+        task = _task(session, task_id)
     except HTTPException as exc:
         if exc.status_code != status.HTTP_404_NOT_FOUND:
             raise
@@ -1035,15 +1035,12 @@ def confirm(
     )
 
 
-def _task(session: Session, task_id: UUID, *, lock: bool = False) -> VideoPublishTask:
-    query = (
+def _task(session: Session, task_id: UUID) -> VideoPublishTask:
+    task = session.scalar(
         select(VideoPublishTask)
         .where(VideoPublishTask.public_id == task_id)
         .options(selectinload(VideoPublishTask.attempts))
     )
-    if lock:
-        query = query.with_for_update()
-    task = session.scalar(query)
     if task is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "TASK_NOT_FOUND")
     # Access the relationship before the session closes.
@@ -1338,7 +1335,7 @@ def cancel(
     require_role_at_least(request, "readwrite")
     _csrf(request)
     require_destructive_guard(request, op_name="video_publish.cancel_object")
-    task_snapshot = _task_or_404(session, task_id, request, lock=True)
+    task_snapshot = _task_or_404(session, task_id, request)
     _require_row_version(request, task_snapshot, body.row_version)
     try:
         return _snapshot(
@@ -1386,7 +1383,7 @@ def retry(
 ) -> dict:
     require_role_at_least(request, "readwrite")
     _csrf(request)
-    task_snapshot = _task_or_404(session, task_id, request, lock=True)
+    task_snapshot = _task_or_404(session, task_id, request)
     _require_row_version(request, task_snapshot, body.row_version)
     try:
         task = retry_task(session, task_id, store)
@@ -1446,7 +1443,7 @@ def replace_upload_task(
 ) -> dict:
     require_role_at_least(request, "readwrite")
     _csrf(request)
-    task_snapshot = _task_or_404(session, task_id, request, lock=True)
+    task_snapshot = _task_or_404(session, task_id, request)
     _require_row_version(request, task_snapshot, body.row_version)
     try:
         return _snapshot(
@@ -1473,7 +1470,7 @@ def verify(
 ) -> dict:
     require_role_at_least(request, "readwrite")
     _csrf(request)
-    task_snapshot = _task_or_404(session, task_id, request, lock=True)
+    task_snapshot = _task_or_404(session, task_id, request)
     _require_row_version(request, task_snapshot, body.row_version)
     try:
         task = request_verification(session, task_id)
@@ -1519,7 +1516,7 @@ def retry_cleanup(
     require_role_at_least(request, "readwrite")
     _csrf(request)
     require_destructive_guard(request, op_name="video_publish.retry_cleanup")
-    task = _task_or_404(session, task_id, request, lock=True)
+    task = _task_or_404(session, task_id, request)
     _require_row_version(request, task, body.row_version)
     try:
         retry_cleanup_resources(session, task, resources=body.resources)
