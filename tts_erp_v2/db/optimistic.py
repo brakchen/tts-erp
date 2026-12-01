@@ -12,12 +12,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import TypeVar
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
-
-R = TypeVar("R")
 
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_BASE_BACKOFF_SECONDS = 0.05
@@ -36,7 +33,7 @@ class OptimisticConflictError(ValueError):
         super().__init__(message)
 
 
-def optimistic_retry(
+def optimistic_retry[R](
     fn: Callable[[], R],
     *,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,

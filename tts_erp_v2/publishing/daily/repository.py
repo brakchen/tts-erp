@@ -21,10 +21,22 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishAttempt, VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyCommand, DailyDeviceBinding, DailyEvent, DailyExecutionSession,
-    DailyExecutorGrant, DailyHold, DailyResourceLease,
+    DailyAction,
+    DailyBatch,
+    DailyCommand,
+    DailyDeviceBinding,
+    DailyEvent,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyResourceLease,
 )
-from tts_erp_v2.publishing.daily.domain import DailyError, canonical_hash, identifier, require_text
+from tts_erp_v2.publishing.daily.domain import (
+    DailyError,
+    canonical_hash,
+    identifier,
+    require_text,
+)
 from tts_erp_v2.publishing.repository import _lock_device_slot
 
 

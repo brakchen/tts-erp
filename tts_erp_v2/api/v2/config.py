@@ -87,7 +87,7 @@ class EnumMapOut(BaseModel):
 
 
 @router.get("/enum-map")
-def get_enum_map(sess: Session = Depends(get_session)) -> dict[str, dict[str, str]]:
+def get_enum_map(sess: Annotated[Session, Depends(get_session)]) -> dict[str, dict[str, str]]:
     """返回所有枚举映射，按 enum_type 分组。
 
     返回格式：
@@ -117,7 +117,7 @@ def get_enum_map(sess: Session = Depends(get_session)) -> dict[str, dict[str, st
 
 
 @router.get("/enum-map/list")
-def list_enum_map(sess: Session = Depends(get_session)) -> list[dict]:
+def list_enum_map(sess: Annotated[Session, Depends(get_session)]) -> list[dict]:
     """返回所有枚举映射（带 id），管理页面 CRUD 用。"""
     rows = (
         sess.execute(
@@ -145,7 +145,7 @@ def list_enum_map(sess: Session = Depends(get_session)) -> list[dict]:
 def upsert_enum_map(
     body: EnumMapUpsert,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict:
     """新增或更新一条枚举映射。readwrite 角色。"""
     require_role_at_least(request, "readwrite")
@@ -184,7 +184,7 @@ def upsert_enum_map(
 def delete_enum_map(
     id: int,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict:
     """删除一条枚举映射。readwrite 角色。"""
     require_role_at_least(request, "readwrite")
@@ -350,8 +350,8 @@ def _validation_error(
 @router.get("/runtime/items")
 def list_runtime_config_items(
     request: Request,
+    sess: Annotated[Session, Depends(get_session)],
     include_retired: bool = Query(default=False, alias="includeRetired"),
-    sess: Session = Depends(get_session),
 ) -> dict[str, list[dict[str, Any]]]:
     """List runtime keys; retired records are operator-only and opt-in."""
     if include_retired:
@@ -377,7 +377,7 @@ def preview_runtime_config_schema(
 def create_runtime_config_item(
     body: RuntimeConfigCreate,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, Any]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
@@ -428,7 +428,7 @@ def create_runtime_config_item(
 def get_runtime_config_item(
     config_key: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, Any]:
     require_role_at_least(request, "readwrite")
     return _detail_out(sess, _runtime_item_or_404(sess, config_key))
@@ -439,7 +439,7 @@ def save_runtime_config_draft(
     config_key: str,
     body: RuntimeDraftUpdate,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, Any]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
@@ -578,7 +578,7 @@ def publish_runtime_config_item(
 def list_runtime_config_revisions(
     config_key: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, list[dict[str, Any]]]:
     require_role_at_least(request, "readwrite")
     _runtime_item_or_404(sess, config_key)
@@ -663,7 +663,7 @@ def rollback_runtime_config_item(
 def retire_runtime_config_item(
     config_key: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     """Retire a key without deleting its immutable audit history."""
     require_role_at_least(request, "readwrite")
@@ -694,7 +694,7 @@ def retire_runtime_config_item(
 def restore_runtime_config_item(
     config_key: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
@@ -730,7 +730,7 @@ def restore_runtime_config_item(
 @router.get("/runtime/snapshot")
 def runtime_config_snapshot(
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> Response:
     """Return each active published default payload/version with ETag caching.
 
@@ -771,8 +771,8 @@ def runtime_config_snapshot(
 @router.get("/runtime/secrets")
 def list_runtime_config_secrets(
     request: Request,
+    sess: Annotated[Session, Depends(get_session)],
     include_retired: bool = Query(default=False, alias="includeRetired"),
-    sess: Session = Depends(get_session),
 ) -> dict[str, list[dict[str, Any]]]:
     """List secret metadata; encrypted values are never returned."""
     require_role_at_least(request, "readwrite")
@@ -799,7 +799,7 @@ def save_runtime_config_secret(
     name: str,
     body: RuntimeSecretUpsert,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
@@ -820,7 +820,7 @@ def save_runtime_config_secret(
 def retire_runtime_config_secret(
     name: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     """Retire an unreferenced secret; history remains encrypted and intact."""
     require_role_at_least(request, "readwrite")
@@ -852,7 +852,7 @@ def retire_runtime_config_secret(
 def restore_runtime_config_secret(
     name: str,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)

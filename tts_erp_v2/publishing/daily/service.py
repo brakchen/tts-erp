@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import date, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -18,19 +18,51 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyDeviceBinding, DailyEvent, DailyExecutionSession, DailyExecutorGrant,
-    DailyHold, DailyRecoveryRound, DailyResourceLease, DailyStorePlan, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyDeviceBinding,
+    DailyEvent,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyRecoveryRound,
+    DailyResourceLease,
+    DailyStorePlan,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily.domain import (
-    ACTIVE_ACTIONS, LEASE_SECONDS, MAX_RECOVERY_ROUNDS, OPERATIONS, WRITE_STEPS,
-    DailyError, canonical_hash, identifier, iso, linked_evidence, match_platform_candidates, published_evidence,
-    require_evidence, require_identity, require_text, validate_step,
+    ACTIVE_ACTIONS,
+    LEASE_SECONDS,
+    MAX_RECOVERY_ROUNDS,
+    OPERATIONS,
+    WRITE_STEPS,
+    DailyError,
+    canonical_hash,
+    identifier,
+    iso,
+    linked_evidence,
+    match_platform_candidates,
+    published_evidence,
+    require_evidence,
+    require_identity,
+    require_text,
+    validate_step,
 )
 from tts_erp_v2.publishing.daily.planner import normalize_manifest
 from tts_erp_v2.publishing.daily.repository import (
-    action_get, add_event, advisory_lock, batch_get, database_now,
-    device_binding_map, enqueue, execution_session, holds_for_action, idempotent,
-    lock_resources, manual_device_busy, own_action,
+    action_get,
+    add_event,
+    advisory_lock,
+    batch_get,
+    database_now,
+    device_binding_map,
+    enqueue,
+    execution_session,
+    holds_for_action,
+    idempotent,
+    lock_resources,
+    manual_device_busy,
+    own_action,
 )
 
 

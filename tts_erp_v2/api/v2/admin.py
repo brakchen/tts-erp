@@ -36,6 +36,12 @@ from tts_erp_v2.api.deps import (
     require_cookie_csrf,
     require_role_at_least,
 )
+from tts_erp_v2.api.schemas import ChannelAccountOut
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
+from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
+from tts_erp_v2.db.models.commerce import ChannelAccount
+from tts_erp_v2.db.models.integration import Credentials
+from tts_erp_v2.db.optimistic import OptimisticConflictError, optimistic_retry
 from tts_erp_v2.middleware.rate_limit import (
     ENV_VAR_NAME,
     reset_shared,
@@ -51,13 +57,6 @@ from tts_erp_v2.sync_worker.scheduler import (
     run_scheduled_job_once,
     set_job_enabled,
 )
-
-from tts_erp_v2.api.schemas import ChannelAccountOut
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause
-from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
-from tts_erp_v2.db.models.commerce import ChannelAccount
-from tts_erp_v2.db.models.integration import Credentials
-from tts_erp_v2.db.optimistic import OptimisticConflictError, optimistic_retry
 
 router = APIRouter()
 
@@ -417,7 +416,7 @@ def purge_plugin_data(
     dry_run = not confirm
     executed = confirm and (not is_prod or allow_prod_env or (allow_prod and dev_env))
 
-    from sqlalchemy import select, text
+    from sqlalchemy import text
 
     from tts_erp_v2.db.base import get_engine
 
