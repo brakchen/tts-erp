@@ -8,6 +8,7 @@ Executors report evidence, never directly set business state or retry budgets.
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -15,8 +16,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyEvent, DailyExecutionSession, DailyExecutorGrant,
+    DailyAction, DailyBatch, DailyDeviceBinding, DailyEvent, DailyExecutionSession, DailyExecutorGrant,
     DailyHold, DailyRecoveryRound, DailyResourceLease, DailyStorePlan, DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily.domain import (
@@ -27,13 +29,89 @@ from tts_erp_v2.publishing.daily.domain import (
 from tts_erp_v2.publishing.daily.planner import normalize_manifest
 from tts_erp_v2.publishing.daily.repository import (
     action_for_update, add_event, advisory_lock, batch_for_update, database_now,
-    enqueue, execution_session, holds_for_action, idempotent, lock_resources,
-    manual_device_busy, own_action,
+    device_binding_map, enqueue, execution_session, holds_for_action, idempotent,
+    lock_resources, manual_device_busy, own_action,
 )
 
 
 def _time(session: Session) -> dict:
     return {"serverTime": iso(database_now(session))}
+
+
+_DEVICE_SERIAL_RE = re.compile(r"[A-Za-z0-9]{4,64}")
+
+
+def _binding_wire(row: DailyDeviceBinding) -> dict:
+    return {
+        "deviceSerial": row.device_serial, "shopPk": row.shop_pk,
+        "machineLabel": row.machine_label, "machineIndex": row.machine_index,
+        "enabled": row.enabled, "rowVersion": row.version,
+        "updatedAt": iso(row.updated_at),
+    }
+
+
+def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
+    query = select(DailyDeviceBinding).order_by(DailyDeviceBinding.shop_pk, DailyDeviceBinding.machine_index)
+    shop = params.get("shopPk")
+    if shop is not None:
+        if type(shop) is not int or shop <= 0:
+            raise DailyError("INVALID_SHOP", 422)
+        query = query.where(DailyDeviceBinding.shop_pk == shop)
+    return {"items": [_binding_wire(row) for row in session.scalars(query)], **_time(session)}
+
+
+def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
+    serial = require_text(params, "deviceSerial", max_length=64)
+    if not _DEVICE_SERIAL_RE.fullmatch(serial):
+        raise DailyError("DEVICE_SERIAL_INVALID", 422)
+    shop = params.get("shopPk")
+    if type(shop) is not int or shop <= 0:
+        raise DailyError("INVALID_SHOP", 422)
+    label = require_text(params, "machineLabel", max_length=100)
+    index = params.get("machineIndex")
+    if type(index) is not int or index < 1:
+        raise DailyError("INVALID_MACHINE_INDEX", 422)
+    enabled = params.get("enabled", True)
+    if type(enabled) is not bool:
+        raise DailyError("INVALID_ENABLED", 422)
+    expected = params.get("expectedVersion")
+    if type(expected) is not int or expected < 0:
+        raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
+
+    def execute() -> dict:
+        advisory_lock(session, f"device-binding:{serial}")
+        if session.get(ChannelAccount, shop) is None:
+            raise DailyError("SHOP_NOT_FOUND", 422)
+        row = session.get(DailyDeviceBinding, serial)
+        if expected != (row.version if row else 0):
+            raise DailyError("VERSION_CONFLICT")
+        taken = session.scalar(select(DailyDeviceBinding.device_serial).where(
+            DailyDeviceBinding.shop_pk == shop, DailyDeviceBinding.machine_index == index,
+            DailyDeviceBinding.device_serial != serial,
+        ))
+        if taken is not None:
+            raise DailyError("MACHINE_INDEX_TAKEN")
+        previous = None if row is None else _binding_wire(row)
+        if row is None:
+            row = DailyDeviceBinding(
+                device_serial=serial, shop_pk=shop, machine_label=label,
+                machine_index=index, enabled=enabled, version=0,
+                created_by=actor, updated_by=actor,
+            )
+            session.add(row)
+        else:
+            row.shop_pk, row.machine_label, row.machine_index = shop, label, index
+            row.enabled, row.updated_by = enabled, actor
+        row.version += 1
+        session.flush()
+        current = _binding_wire(row)
+        add_event(session, actor=actor, kind="device.binding_changed", payload={
+            "deviceSerial": serial, "version": row.version,
+            "previous": previous, "current": current,
+        })
+        return current
+
+    return idempotent(session, actor, "upsert_device_binding", params, execute)
 
 
 def _version(params: dict, value: int) -> None:
@@ -107,12 +185,12 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
 
 
 def preview_plan(session: Session, actor: str, params: dict) -> dict:
-    manifest = normalize_manifest(params)
+    manifest = normalize_manifest(params, device_binding_map(session))
     return {**manifest, "plannedCount": sum(len(p["videos"]) for p in manifest["storePlans"]), **_time(session)}
 
 
 def create_batch(session: Session, actor: str, params: dict) -> dict:
-    manifest = normalize_manifest(params)
+    manifest = normalize_manifest(params, device_binding_map(session))
 
     def execute() -> dict:
         advisory_lock(session, f"batch:{manifest['workflowKey']}:{manifest['businessDate']}")

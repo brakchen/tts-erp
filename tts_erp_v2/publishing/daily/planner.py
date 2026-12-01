@@ -10,7 +10,13 @@ from uuid import UUID
 from tts_erp_v2.publishing.daily.domain import DailyError, canonical_hash, require_text
 
 
-def normalize_manifest(params: dict) -> dict:
+def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | None = None) -> dict:
+    """Validate a caller-submitted manifest.
+
+    ``bindings`` is the authoritative serial -> (shop_pk, enabled) map loaded by
+    the service layer; when given, every account's deviceSerial must be bound,
+    enabled, and owned by the plan's shopPk (DEVICE_NOT_BOUND_TO_SHOP).
+    """
     try:
         business_date = date.fromisoformat(params["businessDate"])
     except (KeyError, TypeError, ValueError) as exc:
@@ -43,6 +49,11 @@ def normalize_manifest(params: dict) -> dict:
             by_account[aid] = {"accountId": aid, "deviceSerial": serial, "accountName": account.get("accountName", aid)}
             if account.get("platformAccountId"):
                 by_account[aid]["platformAccountId"] = require_text(account, "platformAccountId")
+        if bindings is not None:
+            for account in by_account.values():
+                bound = bindings.get(account["deviceSerial"])
+                if bound is None or not bound[1] or bound[0] != shop:
+                    raise DailyError("DEVICE_NOT_BOUND_TO_SHOP", 422)
         raw_videos = raw.get("videos")
         if not isinstance(raw_videos, list) or not raw_videos or len(raw_videos) > 10000:
             raise DailyError("VIDEOS_REQUIRED_NOT_UNKNOWN_ZERO", 422)

@@ -93,6 +93,27 @@ class DailyExecutorGrant(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
+class DailyDeviceBinding(Base):
+    """Authoritative device-to-shop binding; serial is the hardware id, never an address."""
+    __tablename__ = "daily_device_bindings"
+    __table_args__ = (
+        UniqueConstraint("shop_pk", "machine_index", name="uq_daily_device_binding_machine"),
+        CheckConstraint("device_serial ~ '^[A-Za-z0-9]{4,64}$'", name="daily_device_binding_serial_check"),
+        CheckConstraint("machine_index >= 1", name="daily_device_binding_index_check"),
+        {"schema": "publishing"},
+    )
+    device_serial: Mapped[str] = mapped_column(Text, primary_key=True)
+    shop_pk: Mapped[int] = mapped_column(BigInteger, ForeignKey("commerce.shops.id", ondelete="RESTRICT"), nullable=False)
+    machine_label: Mapped[str] = mapped_column(Text, nullable=False)
+    machine_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_by: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class DailyExecutionSession(Base):
     __tablename__ = "daily_execution_sessions"
     __table_args__ = (UniqueConstraint("actor", "request_id", name="uq_daily_session_request"), {"schema": "publishing"})
@@ -249,6 +270,6 @@ class DailyNotification(Base):
 
 DAILY_TABLES = tuple(cls.__table__ for cls in (
     DailyBatch, DailyStorePlan, DailyVideoTask, DailyExecutorGrant,
-    DailyExecutionSession, DailyAction, DailyResourceLease, DailyHold,
+    DailyDeviceBinding, DailyExecutionSession, DailyAction, DailyResourceLease, DailyHold,
     DailyEvent, DailyCommand, DailyRecoveryRound, DailyNotification,
 ))
