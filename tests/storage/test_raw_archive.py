@@ -174,7 +174,7 @@ def test_object_key_uses_utc_day_and_table_name() -> None:
 
 
 def test_raw_records_and_intercept_use_captured_at_utc() -> None:
-    naive = {"captured_at": datetime(2026, 3, 1, 20, 0, 0)}  # noqa: DTZ001 — intentional naive
+    naive = {"captured_at": datetime(2026, 3, 1, 20, 0, 0)}
     aware = {"captured_at": datetime(2026, 3, 2, 1, 0, 0, tzinfo=UTC)}
     # Naive is treated as UTC, not as a local day.
     assert archive_date_for(ARCHIVE_TABLES["raw_records"], naive) == date(2026, 3, 1)
