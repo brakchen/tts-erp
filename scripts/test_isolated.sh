@@ -175,14 +175,20 @@ refresh_template_from_base() {
   pg_exec dropdb --maintenance-db "$MAINTENANCE_URL" --if-exists --force "$TEMPLATE_DB" >/dev/null 2>&1 || true
   pg_exec createdb --maintenance-db "$MAINTENANCE_URL" "$TEMPLATE_DB" || \
     fail 'could not create template database'
+  # A failed build must not leave a partial/empty template behind: db_exists
+  # would accept it and every later clone would inherit a broken schema.
   pg_exec psql --no-psqlrc --quiet --single-transaction -v ON_ERROR_STOP=1 \
-    --dbname "$(plain_pg_url "$TEMPLATE_URL")" < "$base_file" || \
+    --dbname "$(plain_pg_url "$TEMPLATE_URL")" < "$base_file" || {
+    pg_exec dropdb --maintenance-db "$MAINTENANCE_URL" --if-exists --force "$TEMPLATE_DB" >/dev/null 2>&1 || true
     fail 'base schema restore failed'
+  }
   alembic="${TTS_ERP_TEST_ALEMBIC_BIN:-.venv/bin/alembic}"
   [[ -x "$alembic" ]] || fail 'missing .venv/bin/alembic; run install-test-deps.sh'
   echo '[isolated-test] upgrading template to worktree head'
-  TTS_ERP_DB_URL="$TEMPLATE_URL" "$alembic" upgrade head || \
+  TTS_ERP_DB_URL="$TEMPLATE_URL" "$alembic" upgrade head || {
+    pg_exec dropdb --maintenance-db "$MAINTENANCE_URL" --if-exists --force "$TEMPLATE_DB" >/dev/null 2>&1 || true
     fail 'alembic upgrade head failed on freshly restored base schema'
+  }
   python_bin="${alembic%/alembic}/python"
   if [[ -x "$python_bin" ]]; then
     echo '[isolated-test] seeding built-in test roles and permissions'

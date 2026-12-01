@@ -120,7 +120,9 @@ if name in {"createdb", "dropdb"}:
         if os.environ.get("FAKE_CREATE_FAIL") == "1":
             sys.exit(4)
         fresh.write_text("TEST_new_database")
-    elif name == "createdb":
+    elif name == "createdb" and ("-T" in args or "--template" in args):
+        # Only -T clones earn the CLONE marker; a plain createdb (base-schema
+        # template rebuild) is not a clone and must not trip CLONE assertions.
         if os.environ.get("FAKE_CLONE_FAIL") == "1":
             record("TEST_CLONE_REFUSED")
             sys.exit(4)
@@ -197,26 +199,30 @@ def _run_refresh(
     target: str = TARGET_URL,
     settings: dict[str, str] | None = None,
     seed: bool = False,
+    from_prod: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     tools, trace = _fake_tools(tmp_path)
+    # The default template source is alembic/base_schema.sql + migrations, so a
+    # refresh always invokes alembic; double it (and python) to stay hermetic.
+    _fake_alembic_and_python(tools, trace)
     env = _environment(tools, trace, pg_docker)
     env.update({
         "TTS_ERP_DB_URL_PROD_SOURCE": SOURCE_URL,
         "TTS_ERP_DB_URL_TEST": target,
         "TTS_ERP_TEST_TEMPLATE_LOCK": str(tmp_path / "template.lock"),
+        "TTS_ERP_TEST_ALEMBIC_BIN": str(tools / "alembic"),
+        "TTS_ERP_TEST_PYTHON_BIN": str(tools / "python"),
     })
     if seed:
-        _fake_alembic_and_python(tools, trace)
-        env.update({
-            "FAKE_PROD_REVISION": "0052_user_accounts",
-            "TTS_ERP_TEST_ALEMBIC_BIN": str(tools / "alembic"),
-            "TTS_ERP_TEST_PYTHON_BIN": str(tools / "python"),
-        })
+        env["FAKE_PROD_REVISION"] = "0052_user_accounts"
     env.update(settings or {})
+    args = ["bash", str(ISOLATED), "--refresh-template"]
+    if from_prod:
+        args.append("--from-prod")
+    args += ["--template-db", "tts_erp_test_template",
+             "--db-name", "tts_erp_test_refresh_run", "--", "--help"]
     return subprocess.run(
-        ["bash", str(ISOLATED), "--refresh-template", "--template-db", "tts_erp_test_template",
-         "--db-name", "tts_erp_test_refresh_run", "--", "--help"],
-        cwd=REPO_ROOT, env=env, text=True, capture_output=True, check=False, timeout=30,
+        args, cwd=REPO_ROOT, env=env, text=True, capture_output=True, check=False, timeout=30,
     )
 
 
@@ -246,8 +252,11 @@ def test_phase_template_fingerprint_rejects_changed_schema_before_tests(tmp_path
 
 
 def _mutations(trace: str) -> list[str]:
+    # Command records start with "docker "/"host "; the base-schema restore also
+    # lands the SQL file's own comment text in the trace, which must not match.
     return [line for line in trace.splitlines()
-            if (" dropdb " in line or " createdb " in line) and "--version" not in line]
+            if line.startswith(("docker ", "host "))
+            and (" dropdb " in line or " createdb " in line) and "--version" not in line]
 
 
 def test_unset_pg_docker_defaults_to_configured_container(tmp_path: Path) -> None:
@@ -291,7 +300,7 @@ def test_schema_only_restores_schema_without_data_dumps(tmp_path: Path) -> None:
 
 
 def test_existing_template_is_not_dropped_before_refresh_preflight(tmp_path: Path) -> None:
-    result = _run_refresh(tmp_path)
+    result = _run_refresh(tmp_path, from_prod=True)
     assert result.returncode == 0, result.stderr
     trace = _trace(tmp_path)
     template_drops = [line for line in _mutations(trace) if line.endswith(" tts_erp_test_template") and " dropdb " in line]
@@ -306,7 +315,7 @@ def _fake_alembic_and_python(tools: Path, trace: Path) -> None:
 
 
 def test_refresh_template_seeds_builtin_roles_after_alembic_upgrade(tmp_path: Path) -> None:
-    result = _run_refresh(tmp_path, seed=True)
+    result = _run_refresh(tmp_path, seed=True, from_prod=True)
     assert result.returncode == 0, result.stderr
     trace = _trace(tmp_path)
     assert "fake-alembic stamp 0052_user_accounts" in trace
@@ -315,9 +324,39 @@ def test_refresh_template_seeds_builtin_roles_after_alembic_upgrade(tmp_path: Pa
     assert trace.index("fake-alembic upgrade head") < trace.index("fake-python -m tts_erp_v2.accounts.cli sync-permissions")
 
 
+def test_base_refresh_rebuilds_from_repo_schema_without_production(tmp_path: Path) -> None:
+    result = _run_refresh(tmp_path)
+    assert result.returncode == 0, result.stderr
+    trace = _trace(tmp_path)
+    mutations = _mutations(trace)
+    assert any(" dropdb " in line and line.endswith(" tts_erp_test_template") for line in mutations)
+    assert any(" createdb " in line and line.endswith(" tts_erp_test_template") for line in mutations)
+    assert "fake-alembic upgrade head" in trace
+    assert "fake-alembic stamp" not in trace
+    assert trace.index("fake-alembic upgrade head") < trace.index("fake-python -m tts_erp_v2.accounts.cli sync-permissions")
+    # No production contact and no schema dump: the repo file is the source.
+    commands = [line for line in trace.splitlines() if line.startswith(("docker ", "host "))]
+    assert not any(" pg_dump " in line for line in commands)
+    assert "restored stdin" in trace
+    assert trace.index("restored stdin") < trace.index("fake-alembic upgrade head")
+
+
+def test_base_restore_failure_drops_partial_template_and_never_clones(tmp_path: Path) -> None:
+    result = _run_refresh(tmp_path, settings={"FAKE_RESTORE_FAIL": "1"})
+    assert result.returncode != 0
+    trace = _trace(tmp_path)
+    assert "base schema restore failed" in result.stderr
+    # The partial template is removed again, and no run clone is ever created.
+    drops = [i for i, line in enumerate(trace.splitlines())
+             if " dropdb " in line and line.endswith(" tts_erp_test_template")]
+    assert len(drops) >= 2, trace
+    assert "CLONE tts_erp_test_refresh_run" not in trace
+    assert "TEST_RUN_URL" not in trace
+
+
 @pytest.mark.parametrize("pg_docker", [None, "postgres"])
 def test_existing_table_extra_constraint_is_removed_by_fresh_template(tmp_path: Path, pg_docker) -> None:
-    result = _run_refresh(tmp_path, pg_docker=pg_docker, settings={"FAKE_NEEDS_FRESH": "1"})
+    result = _run_refresh(tmp_path, pg_docker=pg_docker, settings={"FAKE_NEEDS_FRESH": "1"}, from_prod=True)
     assert result.returncode == 0, result.stderr
     trace = _trace(tmp_path)
     assert "template0" in trace and "CLONE tts_erp_test_refresh_run" in trace
@@ -389,7 +428,7 @@ def test_container_is_pinned_to_inspected_immutable_identity(tmp_path: Path) -> 
     result = _run_refresh(tmp_path, settings={"FAKE_CONTAINER_ID": identity})
     assert result.returncode == 0, result.stderr
     for line in _mutations(_trace(tmp_path)):
-        assert f" exec {identity} " in line
+        assert f" exec -i {identity} " in line
 
 
 @pytest.mark.parametrize("source,target", [
@@ -425,7 +464,7 @@ def test_host_lifecycle_uses_same_nondefault_routing_as_test_uri(tmp_path: Path)
 
 
 def test_dump_failure_preserves_existing_template(tmp_path: Path) -> None:
-    result = _run_refresh(tmp_path, settings={"FAKE_DUMP_FAIL": "1"})
+    result = _run_refresh(tmp_path, settings={"FAKE_DUMP_FAIL": "1"}, from_prod=True)
     assert result.returncode != 0
     assert not [line for line in _mutations(_trace(tmp_path)) if line.endswith(" tts_erp_test_template")]
     assert "CLONE" not in _trace(tmp_path) and "TEST_RUN_URL" not in _trace(tmp_path)
@@ -433,13 +472,13 @@ def test_dump_failure_preserves_existing_template(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("setting", ["FAKE_DROP_FAIL", "FAKE_CREATE_FAIL", "FAKE_RESTORE_FAIL"])
 def test_rebuild_failure_cannot_continue_to_clone(tmp_path: Path, setting: str) -> None:
-    result = _run_refresh(tmp_path, settings={setting: "1"})
+    result = _run_refresh(tmp_path, settings={setting: "1"}, from_prod=True)
     assert result.returncode != 0
     assert "CLONE" not in _trace(tmp_path) and "TEST_RUN_URL" not in _trace(tmp_path)
 
 
 def test_missing_template_is_created_only_after_complete_dump(tmp_path: Path) -> None:
-    result = _run_refresh(tmp_path, settings={"FAKE_TEMPLATE_MISSING": "1", "FAKE_NEEDS_FRESH": "1"})
+    result = _run_refresh(tmp_path, settings={"FAKE_TEMPLATE_MISSING": "1", "FAKE_NEEDS_FRESH": "1"}, from_prod=True)
     assert result.returncode == 0, result.stderr
     trace = _trace(tmp_path)
     creates = [line for line in _mutations(trace) if " createdb " in line]

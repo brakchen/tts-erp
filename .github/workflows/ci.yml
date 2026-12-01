@@ -152,3 +152,14 @@ jobs:
             BASE="$(git merge-base origin/master HEAD)"
             bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
           fi
+
+      # 失败时保留 phased runner 的各阶段日志(pytest 全文/traceback 在
+      # .git/test-runs 的分阶段日志里,主日志只有摘要),用于诊断 CI 环境特异失败。
+      - name: 失败时上传测试运行日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-runs
+          path: .git/test-runs/
+          if-no-files-found: ignore
+          retention-days: 14
