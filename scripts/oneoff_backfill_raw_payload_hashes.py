@@ -20,17 +20,29 @@ Postgres jsonb::text is not byte-identical to Python's canonical dumps in
 every edge case (number formatting, escaping). Hash consistency with the
 writers matters more than doing it in SQL, so we compute in Python.
 
+Landing order (must not be reversed)
+-----------------------------------
+Complete this hash backfill on the currently deployed writers (which
+still have a jsonb equality fallback) BEFORE deploying the new
+``_store_raw`` that dedups only by payload_hash. Deploying first would
+insert duplicate raw rows for any still-NULL hashes.
+
 USAGE
 -----
-    # 1. dry-run preview (no writes; prints how many rows need a hash)
+    # 1. dry-run preview (COUNT only; does not SELECT payload, no writes)
     python3 scripts/oneoff_backfill_raw_payload_hashes.py --dry-run
 
-    # 2. actually do it (prod-shaped dbname tts_erp / tts_erp_prod /
+    # 2. apply. --confirm commits after each batch. Default --batch-size
+    #    is 500; keep production batches in 200–500 because the API host
+    #    has tight memory. Prod-shaped dbname tts_erp / tts_erp_prod /
     #    tts_erp_prod_* needs ALLOW_PROD_DESTRUCTIVE=1 in the process
-    #    environment; never write that flag into .env)
+    #    environment; never write that flag into .env.
     ALLOW_PROD_DESTRUCTIVE=1 python3 scripts/oneoff_backfill_raw_payload_hashes.py --confirm
 
-Do not run this against production in this change window unless a later
+    # optional smaller batches
+    ... --confirm --batch-size 200
+
+This change must not itself be run against production until a later
 production authorization is given.
 """
 
@@ -48,7 +60,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-DEFAULT_BATCH_SIZE = 5000
+DEFAULT_BATCH_SIZE = 500
 
 
 def _load_env() -> None:
@@ -98,12 +110,33 @@ def canonical_payload_hash(payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def run_backfill(session, *, apply: bool, batch_size: int = DEFAULT_BATCH_SIZE) -> dict[str, int]:
-    """Fill NULL payload_hash values. ``apply=False`` computes but does not UPDATE."""
+def run_backfill(
+    session,
+    *,
+    apply: bool,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    commit_batches: bool = False,
+) -> dict[str, int]:
+    """Fill NULL payload_hash values.
+
+    ``apply=False`` (dry-run) only counts NULL-hash rows and must not
+    SELECT ``payload``. ``apply=True`` with ``commit_batches=True``
+    commits after each batch so a long production run is not one
+    transaction and can resume on ``payload_hash IS NULL``.
+    """
     from sqlalchemy import text
 
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
+    if not apply:
+        scanned = session.execute(
+            text(
+                "SELECT count(*) FROM integration.raw_records "
+                "WHERE payload_hash IS NULL"
+            )
+        ).scalar_one()
+        return {"null_hash_rows": int(scanned), "updated": 0}
+
     after_id = 0
     scanned = 0
     updated = 0
@@ -120,8 +153,6 @@ def run_backfill(session, *, apply: bool, batch_size: int = DEFAULT_BATCH_SIZE) 
             break
         scanned += len(rows)
         after_id = int(rows[-1][0])
-        if not apply:
-            continue
         ids = [int(row_id) for row_id, _ in rows]
         hashes = [canonical_payload_hash(payload) for _, payload in rows]
         result = session.execute(
@@ -135,6 +166,8 @@ def run_backfill(session, *, apply: bool, batch_size: int = DEFAULT_BATCH_SIZE) 
             {"ids": ids, "hashes": hashes},
         )
         updated += int(result.rowcount or 0)
+        if commit_batches:
+            session.commit()
     return {"null_hash_rows": scanned, "updated": updated}
 
 
@@ -172,13 +205,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with Session(engine) as session:
             counts = run_backfill(
-                session, apply=args.confirm, batch_size=args.batch_size
+                session,
+                apply=args.confirm,
+                batch_size=args.batch_size,
+                commit_batches=args.confirm,
             )
             print(
                 f"rows with NULL payload_hash: {counts['null_hash_rows']}"
             )
             if args.confirm:
-                session.commit()
                 print(f"updated {counts['updated']} rows")
                 print("backfill complete")
             else:

@@ -6,7 +6,6 @@ import hashlib
 import json
 
 import pytest
-from sqlalchemy import select
 
 from tts_erp_v2.db.models import RawRecord
 
@@ -97,3 +96,68 @@ def test_backfill_confirm_refuses_when_resolved_url_is_prod_shaped(monkeypatch) 
         main(["--confirm"])
     assert excinfo.value.code == 2
     assert connected["n"] == 0
+
+def test_backfill_dry_run_does_not_select_payload(db_session) -> None:
+    from sqlalchemy import event
+
+    from scripts.oneoff_backfill_raw_payload_hashes import run_backfill
+
+    row = RawRecord(
+        endpoint="/finance/202309/payments",
+        external_id="PAY_HASH_DRY_SQL",
+        payload={"payment_id": "PAY_HASH_DRY_SQL"},
+        payload_hash=None,
+    )
+    db_session.add(row)
+    db_session.flush()
+    statements: list[str] = []
+
+    def record_query(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", record_query)
+    try:
+        counts = run_backfill(db_session, apply=False, batch_size=10)
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", record_query)
+    assert counts["null_hash_rows"] >= 1
+    assert counts["updated"] == 0
+    related = [
+        sql for sql in statements if "raw_records" in sql.lower()
+    ]
+    assert related, statements
+    for sql in related:
+        stripped = sql.replace("payload_hash", "")
+        assert "payload" not in stripped.lower()
+        assert "count" in sql.lower()
+
+
+def test_backfill_confirm_commits_each_batch(db_session, monkeypatch) -> None:
+    from scripts.oneoff_backfill_raw_payload_hashes import run_backfill
+
+    for i in range(5):
+        db_session.add(
+            RawRecord(
+                endpoint="/finance/202309/payments",
+                external_id=f"PAY_HASH_COMMIT_{i}",
+                payload={"payment_id": f"PAY_HASH_COMMIT_{i}"},
+                payload_hash=None,
+            )
+        )
+    db_session.flush()
+
+    commits = {"n": 0}
+    original_commit = db_session.commit
+
+    def _counting_commit():
+        commits["n"] += 1
+        original_commit()
+
+    monkeypatch.setattr(db_session, "commit", _counting_commit)
+    counts = run_backfill(
+        db_session, apply=True, batch_size=2, commit_batches=True
+    )
+    # 5 rows at batch_size=2 → 3 committed pages.
+    assert commits["n"] == 3
+    assert counts["null_hash_rows"] == 5
+    assert counts["updated"] == 5
