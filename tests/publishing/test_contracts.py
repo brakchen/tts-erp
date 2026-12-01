@@ -227,7 +227,10 @@ def test_concurrency_and_migration_contracts_include_active_protection() -> None
     repository = (ROOT / "tts_erp_v2/publishing/repository.py").read_text()
     migration = (ROOT / "alembic/versions/0053_video_publish.py").read_text()
     assert "with_for_update(skip_locked=True)" in repository
-    assert ".with_for_update()" in repository
+    # API-side task editors no longer hold FOR UPDATE; they claim the task
+    # optimistically via a row_version guarded UPDATE instead.
+    assert "def claim_task_version(" in repository
+    assert "OptimisticConflictError" in repository
     assert "def commit_publish_transition(" in repository
     assert "VideoPublishTask.lease_expires_at > now" in repository
     assert "VideoPublishTask.row_version == token.row_version" in repository

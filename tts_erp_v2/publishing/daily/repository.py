@@ -63,20 +63,26 @@ def idempotent(session: Session, actor: str, operation: str, params: dict, execu
     return response
 
 
-def batch_for_update(session: Session, value: Any) -> DailyBatch:
-    row = session.scalar(select(DailyBatch).where(DailyBatch.id == identifier(value, "batchId")).with_for_update().execution_options(populate_existing=True))
+def batch_get(session: Session, value: Any) -> DailyBatch:
+    # Plain read: every command runs under idempotent()'s global
+    # ``daily:event-stream`` advisory lock (the same lock claim_work's sweep
+    # takes), so command and sweep writes are already serialized; the former
+    # FOR UPDATE row lock was redundant and only added lock wait.
+    row = session.scalar(select(DailyBatch).where(DailyBatch.id == identifier(value, "batchId")).execution_options(populate_existing=True))
     if row is None:
         raise DailyError("BATCH_NOT_FOUND", 404)
     return row
 
 
-def action_for_update(session: Session, value: Any) -> tuple[DailyAction, DailyBatch]:
+def action_get(session: Session, value: Any) -> tuple[DailyAction, DailyBatch]:
     action_id = identifier(value, "actionId")
     batch_id = session.scalar(select(DailyAction.batch_id).where(DailyAction.id == action_id))
     if batch_id is None:
         raise DailyError("ACTION_NOT_FOUND", 404)
-    batch = batch_for_update(session, batch_id)
-    action = session.scalar(select(DailyAction).where(DailyAction.id == action_id).with_for_update().execution_options(populate_existing=True))
+    batch = batch_get(session, batch_id)
+    # See batch_get: the event-stream advisory lock serializes all commands,
+    # so the action row needs no FOR UPDATE either.
+    action = session.scalar(select(DailyAction).where(DailyAction.id == action_id).execution_options(populate_existing=True))
     assert action is not None
     return action, batch
 
@@ -158,7 +164,7 @@ def holds_for_action(session: Session, action: DailyAction) -> list[DailyHold]:
 
 def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool = False) -> tuple[DailyAction, DailyBatch, DailyExecutionSession]:
     owner = execution_session(session, actor, params)
-    action, batch = action_for_update(session, params.get("actionId"))
+    action, batch = action_get(session, params.get("actionId"))
     if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
         raise DailyError("ACTION_OWNER_MISMATCH", 403)
     if not allow_ended and (action.status not in {"leased", "inflight"} or action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):

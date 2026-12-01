@@ -174,20 +174,45 @@ def record_upload_verification(
     asset = session.scalar(
         _asset_base_query(include_portrait=True)
         .where(MediaAsset.id == asset_id)
-        .with_for_update()
         .execution_options(populate_existing=True)
     )
     if asset is None:
         return None
     if asset.status != AssetStatus.READY.value:
-        asset.failure_reason = failure_reason
+        # Optimistic CAS: the status predicate skips the write when a
+        # concurrent verification already marked the asset READY (replaces
+        # the former FOR UPDATE on the asset row).
         if failure_reason is None:
-            asset.status = AssetStatus.READY.value
-            asset.uploaded_at = datetime.now(UTC)
+            session.execute(
+                update(MediaAsset)
+                .where(
+                    MediaAsset.id == asset_id,
+                    MediaAsset.status != AssetStatus.READY.value,
+                )
+                .values(
+                    failure_reason=None,
+                    status=AssetStatus.READY.value,
+                    uploaded_at=datetime.now(UTC),
+                )
+            )
         else:
-            asset.status = AssetStatus.FAILED.value
+            session.execute(
+                update(MediaAsset)
+                .where(
+                    MediaAsset.id == asset_id,
+                    MediaAsset.status != AssetStatus.READY.value,
+                )
+                .values(
+                    failure_reason=failure_reason,
+                    status=AssetStatus.FAILED.value,
+                )
+            )
     session.commit()
-    return asset
+    return session.scalar(
+        _asset_base_query(include_portrait=True)
+        .where(MediaAsset.id == asset_id)
+        .execution_options(populate_existing=True)
+    )
 
 
 def update_asset_metadata(

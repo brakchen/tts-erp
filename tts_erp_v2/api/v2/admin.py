@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -57,6 +57,7 @@ from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
 from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.integration import Credentials
+from tts_erp_v2.db.optimistic import OptimisticConflictError, optimistic_retry
 
 router = APIRouter()
 
@@ -647,21 +648,53 @@ def update_shop(request: Request, shop_pk: int, body: ShopUpdateBody) -> ShopUpd
     require_cookie_csrf(request)
     from tts_erp_v2.db.base import get_engine
     with Session(get_engine()) as session, session.begin():
-        shop = session.scalar(select(ChannelAccount).where(ChannelAccount.id == shop_pk).with_for_update())
-        if shop is None:
-            raise HTTPException(404, "shop not found")
-        service_id = body.service_id if body.service_id is not None else shop.service_id
-        plaintext = _validated_plaintext_app_secret(service_id=service_id,
-            app_key=body.app_key, app_secret=body.app_secret)
-        if "opened_date" in body.model_fields_set:
-            shop.opened_date = body.opened_date
-        if "shop_alias" in body.model_fields_set:
-            shop.shop_alias = body.shop_alias
-        if body.service_id is not None or body.app_key is not None:
-            _configure_or_validate_app_credentials(session, shop_pk=shop.id,
-                service_id=service_id, app_key=body.app_key, app_secret=plaintext)
-            shop.service_id = service_id
-        shop.updated_at = datetime.now(UTC)
-        session.flush()
-        result = ShopUpdateResponse(shop=_shop_out(session, shop))
+
+        def attempt() -> ShopUpdateResponse:
+            shop = session.scalar(
+                select(ChannelAccount)
+                .where(ChannelAccount.id == shop_pk)
+                .execution_options(populate_existing=True)
+            )
+            if shop is None:
+                raise HTTPException(404, "shop not found")
+            seen_service_id = shop.service_id
+            service_id = body.service_id if body.service_id is not None else shop.service_id
+            plaintext = _validated_plaintext_app_secret(service_id=service_id,
+                app_key=body.app_key, app_secret=body.app_secret)
+            values: dict[str, Any] = {"updated_at": datetime.now(UTC)}
+            if "opened_date" in body.model_fields_set:
+                values["opened_date"] = body.opened_date
+            if "shop_alias" in body.model_fields_set:
+                values["shop_alias"] = body.shop_alias
+            if body.service_id is not None or body.app_key is not None:
+                _configure_or_validate_app_credentials(session, shop_pk=shop.id,
+                    service_id=service_id, app_key=body.app_key, app_secret=plaintext)
+                values["service_id"] = service_id
+            # Optimistic CAS: the service_id predicate catches a concurrent App
+            # reconfiguration (including an in-flight OAuth callback) instead
+            # of blocking it behind a row lock (replaces FOR UPDATE).
+            updated = session.execute(
+                update(ChannelAccount)
+                .where(
+                    ChannelAccount.id == shop_pk,
+                    ChannelAccount.service_id == seen_service_id,
+                )
+                .values(**values)
+            )
+            if updated.rowcount == 0:
+                raise OptimisticConflictError()
+            fresh = session.scalar(
+                select(ChannelAccount)
+                .where(ChannelAccount.id == shop_pk)
+                .execution_options(populate_existing=True)
+            )
+            session.flush()
+            return ShopUpdateResponse(shop=_shop_out(session, fresh))
+
+        try:
+            result = optimistic_retry(attempt, on_conflict=session.rollback)
+        except OptimisticConflictError as exc:
+            raise HTTPException(
+                409, "shop configuration changed concurrently; retry the request"
+            ) from exc
     return result

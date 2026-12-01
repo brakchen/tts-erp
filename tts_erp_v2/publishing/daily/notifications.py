@@ -273,7 +273,9 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
     except Exception as error:
         failure = str(error) if isinstance(error, NotificationError) else "WEBHOOK_TRANSPORT_FAILED"
     with session_factory() as session, session.begin():
-        row = session.scalar(select(DailyNotification).where(DailyNotification.id == delivery_id).with_for_update())
+        # Plain read: the SKIP LOCKED claim above guarantees a single owner
+        # for this row, so at most one finalize writes it (replaces FOR UPDATE).
+        row = session.scalar(select(DailyNotification).where(DailyNotification.id == delivery_id))
         if row.lease_owner != owner or row.status != "sending":
             return True
         now = session.scalar(select(func.clock_timestamp()))

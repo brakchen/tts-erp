@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -33,10 +33,11 @@ from tts_erp_v2.db.models.config import (
     RuntimeConfigRevision,
     RuntimeConfigSecret,
 )
+from tts_erp_v2.db.optimistic import optimistic_retry
 from tts_erp_v2.runtime_config.repository import (
     RetiredSecretError,
+    get_item,
     lock_referenced_secrets,
-    locked_item,
     publish,
     published_revision,
     secret_is_referenced_by_active_config,
@@ -294,7 +295,7 @@ def _runtime_item_or_404(sess: Session, config_key: str) -> RuntimeConfigItem:
 
 
 def _active_runtime_item_or_409(sess: Session, config_key: str) -> RuntimeConfigItem:
-    item = locked_item(sess, config_key)
+    item = get_item(sess, config_key)
     if item is None:
         raise HTTPException(status_code=404, detail="runtime config not found")
     if item.retired_at is not None:
@@ -507,53 +508,69 @@ def publish_runtime_config_item(
 ) -> dict[str, Any]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
-    item = _active_runtime_item_or_409(sess, config_key)
     candidate_mode = "payload" in body.model_fields_set
+    actor = _runtime_actor(request)
+
+    def attempt() -> RuntimeConfigRevision:
+        item = _active_runtime_item_or_409(sess, config_key)
+        try:
+            check_versions(
+                item,
+                expected_draft_version=body.expected_draft_version,
+                expected_published_version=body.expected_published_version,
+                check_published_version="expected_published_version" in body.model_fields_set,
+            )
+            payload = body.payload if candidate_mode else item.draft_payload
+            if payload is None:
+                raise ConfigValidationError("a draft payload is required before publishing")
+            review = review_candidate(
+                sess, item=item, payload=payload,
+                source_revision_version=body.source_revision_version,
+            )
+            if candidate_mode and not review.has_changes:
+                raise HTTPException(
+                    status_code=409, detail="candidate matches current published configuration"
+                )
+            revision = publish(
+                sess,
+                item=item,
+                payload=payload,
+                comment=body.comment,
+                actor=actor,
+            )
+        except CandidateValidationError as exc:
+            if candidate_mode:
+                raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+            raise _validation_error(exc) from exc
+        except ConfigVersionConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ConfigRevisionNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ConfigValidationError, KeyError) as exc:
+            if candidate_mode:
+                # repository.publish repeats business/reference checks inside
+                # the retry attempt; keep its defensive failures controlled.
+                code = (
+                    "runtime_secret_unavailable"
+                    if isinstance(exc, KeyError)
+                    else "runtime_business_invalid"
+                )
+                raise HTTPException(status_code=422, detail={"code": code}) from exc
+            raise _validation_error(exc) from exc
+        sess.commit()
+        return revision
+
     try:
-        check_versions(
-            item,
-            expected_draft_version=body.expected_draft_version,
-            expected_published_version=body.expected_published_version,
-            check_published_version="expected_published_version" in body.model_fields_set,
-        )
-        payload = body.payload if candidate_mode else item.draft_payload
-        if payload is None:
-            raise ConfigValidationError("a draft payload is required before publishing")
-        review = review_candidate(
-            sess, item=item, payload=payload,
-            source_revision_version=body.source_revision_version,
-        )
-        if candidate_mode and not review.has_changes:
-            raise HTTPException(
-                status_code=409, detail="candidate matches current published configuration"
-            )
-        revision = publish(
-            sess,
-            item=item,
-            payload=payload,
-            comment=body.comment,
-            actor=_runtime_actor(request),
-        )
-    except CandidateValidationError as exc:
-        if candidate_mode:
-            raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
-        raise _validation_error(exc) from exc
-    except ConfigVersionConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ConfigRevisionNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (ConfigValidationError, KeyError) as exc:
-        if candidate_mode:
-            # repository.publish repeats business/reference checks under the
-            # same locks; keep its defensive failures controlled as well.
-            code = (
-                "runtime_secret_unavailable"
-                if isinstance(exc, KeyError)
-                else "runtime_business_invalid"
-            )
-            raise HTTPException(status_code=422, detail={"code": code}) from exc
-        raise _validation_error(exc) from exc
-    sess.commit()
+        # Optimistic publish: two concurrent publishers compute the same next
+        # version and the uq_runtime_config_revision constraint picks a winner;
+        # the loser retries (rollback + re-read) instead of blocking on the
+        # config row's former FOR UPDATE lock.
+        revision = optimistic_retry(attempt, on_conflict=sess.rollback)
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="concurrent publish conflict; retry the request",
+        ) from exc
     return {"configKey": config_key, "publishedVersion": revision.version}
 
 
@@ -589,44 +606,56 @@ def rollback_runtime_config_item(
     config_key: str,
     body: RuntimeRollback,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, Any]:
     """Republish a historical revision as a higher immutable version."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
-    item = _active_runtime_item_or_409(sess, config_key)
-    if body.expected_draft_version != item.draft_version:
-        raise HTTPException(
-            status_code=409, detail="draft version conflict; reload before rolling back"
-        )
-    target = sess.execute(
-        select(RuntimeConfigRevision).where(
-            RuntimeConfigRevision.config_key == config_key,
-            RuntimeConfigRevision.version == body.target_version,
-        )
-    ).scalar_one_or_none()
-    if target is None:
-        raise HTTPException(status_code=404, detail="runtime config revision not found")
+    actor = _runtime_actor(request)
+
+    def attempt() -> tuple[RuntimeConfigRevision, int]:
+        item = _active_runtime_item_or_409(sess, config_key)
+        if body.expected_draft_version != item.draft_version:
+            raise HTTPException(
+                status_code=409, detail="draft version conflict; reload before rolling back"
+            )
+        target = sess.execute(
+            select(RuntimeConfigRevision).where(
+                RuntimeConfigRevision.config_key == config_key,
+                RuntimeConfigRevision.version == body.target_version,
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            raise HTTPException(status_code=404, detail="runtime config revision not found")
+        try:
+            # A revision may predate the rollout retirement, so validate the stored
+            # sidecar too: retained rollout data must never become active behavior.
+            validate_spu_deterioration_alert_runtime_mutation(
+                config_key, payload=target.payload, rollout=target.rollout
+            )
+            revision = publish(
+                sess,
+                item=item,
+                payload=target.payload,
+                comment=body.comment or f"rollback to version {target.version}",
+                actor=actor,
+            )
+        except (ConfigValidationError, KeyError) as exc:
+            raise _validation_error(exc) from exc
+        sess.commit()
+        return revision, target.version
+
     try:
-        # A revision may predate the rollout retirement, so validate the stored
-        # sidecar too: retained rollout data must never become active behavior.
-        validate_spu_deterioration_alert_runtime_mutation(
-            config_key, payload=target.payload, rollout=target.rollout
-        )
-        revision = publish(
-            sess,
-            item=item,
-            payload=target.payload,
-            comment=body.comment or f"rollback to version {target.version}",
-            actor=_runtime_actor(request),
-        )
-    except (ConfigValidationError, KeyError) as exc:
-        raise _validation_error(exc) from exc
-    sess.commit()
+        revision, rolled_back_from = optimistic_retry(attempt, on_conflict=sess.rollback)
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="concurrent publish conflict; retry the request",
+        ) from exc
     return {
         "configKey": config_key,
         "publishedVersion": revision.version,
-        "rolledBackFrom": target.version,
+        "rolledBackFrom": rolled_back_from,
     }
 
 
@@ -639,12 +668,24 @@ def retire_runtime_config_item(
     """Retire a key without deleting its immutable audit history."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
-    item = locked_item(sess, config_key)
+    item = get_item(sess, config_key)
     if item is None:
         raise HTTPException(status_code=404, detail="runtime config not found")
     if item.retired_at is None:
-        item.retired_at = datetime.now(UTC)
-        item.retired_by = _runtime_actor(request)
+        # Optimistic CAS: a concurrent retire already retired the key when the
+        # predicate misses; both outcomes are identical, so the request stays
+        # idempotently successful (replaces the former row lock).
+        sess.execute(
+            update(RuntimeConfigItem)
+            .where(
+                RuntimeConfigItem.config_key == config_key,
+                RuntimeConfigItem.retired_at.is_(None),
+            )
+            .values(
+                retired_at=datetime.now(UTC),
+                retired_by=_runtime_actor(request),
+            )
+        )
         sess.commit()
     return {"configKey": item.config_key, "status": "retired"}
 
@@ -657,7 +698,7 @@ def restore_runtime_config_item(
 ) -> dict[str, str]:
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
-    item = locked_item(sess, config_key)
+    item = get_item(sess, config_key)
     if item is None:
         raise HTTPException(status_code=404, detail="runtime config not found")
     revision = published_revision(sess, item)
@@ -672,8 +713,16 @@ def restore_runtime_config_item(
                     f"missing: {names}; restore them first"
                 ),
             )
-    item.retired_at = None
-    item.retired_by = None
+    # Optimistic CAS: restore only while still retired; a concurrent restore
+    # already produced the same active state (replaces the former row lock).
+    sess.execute(
+        update(RuntimeConfigItem)
+        .where(
+            RuntimeConfigItem.config_key == config_key,
+            RuntimeConfigItem.retired_at.is_not(None),
+        )
+        .values(retired_at=None, retired_by=None)
+    )
     sess.commit()
     return {"configKey": item.config_key, "status": "active"}
 
@@ -777,6 +826,10 @@ def retire_runtime_config_secret(
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _validate_secret_name(name)
+    # Kept FOR UPDATE on purpose: this lock pairs with the publish-side
+    # lock_referenced_secrets — together they prevent a config revision being
+    # published that references a secret retired in the same instant. That
+    # cross-row check-then-act pair cannot be expressed optimistically.
     row = sess.execute(
         select(RuntimeConfigSecret)
         .where(RuntimeConfigSecret.name == name)
@@ -804,14 +857,20 @@ def restore_runtime_config_secret(
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _validate_secret_name(name)
-    row = sess.execute(
-        select(RuntimeConfigSecret)
-        .where(RuntimeConfigSecret.name == name)
-        .with_for_update()
+    exists = sess.execute(
+        select(RuntimeConfigSecret.name).where(RuntimeConfigSecret.name == name)
     ).scalar_one_or_none()
-    if row is None:
+    if exists is None:
         raise HTTPException(status_code=404, detail="runtime config secret not found")
-    row.retired_at = None
-    row.retired_by = None
+    # Optimistic CAS: restore only while still retired; a concurrent restore
+    # already produced the same active state (replaces the former row lock).
+    sess.execute(
+        update(RuntimeConfigSecret)
+        .where(
+            RuntimeConfigSecret.name == name,
+            RuntimeConfigSecret.retired_at.is_not(None),
+        )
+        .values(retired_at=None, retired_by=None)
+    )
     sess.commit()
-    return {"name": row.name, "status": "active"}
+    return {"name": name, "status": "active"}

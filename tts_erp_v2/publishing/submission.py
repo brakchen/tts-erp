@@ -11,11 +11,12 @@ from pathlib import PurePosixPath
 from typing import cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishTask
+from tts_erp_v2.db.optimistic import OptimisticConflictError, optimistic_retry
 from tts_erp_v2.publishing.domain import (
     CANCELLABLE_RUNNING_STAGES,
     CleanupIntent,
@@ -30,6 +31,7 @@ from tts_erp_v2.publishing.object_store import VideoObjectStore
 from tts_erp_v2.publishing.observability import emit_publish_event
 from tts_erp_v2.publishing.repository import (
     active_attempt_exists,
+    claim_task_version,
     database_now,
     get_task,
     queue_task,
@@ -81,16 +83,30 @@ def upload_expires_at(
 def _issue_upload_ticket(
     session: Session, task: VideoPublishTask, store: VideoObjectStore
 ) -> tuple[str, datetime]:
-    """Persist the ticket expiry before exposing its external PUT capability."""
+    """Persist the ticket expiry before exposing its external PUT capability.
+
+    The expiry fence is written under an optimistic ``row_version`` claim
+    instead of a row lock: a concurrent editor of the task makes the guarded
+    UPDATE miss and raises ``OptimisticConflictError``.
+    """
     # URL creation is local and remains unobservable until this function returns.
     # Anchor the persisted fence after signing so cleanup cannot run before the
     # SDK-issued URL's lifetime ends.
     url = _presign_put(store, task.object_key, task.content_type)
     now = database_now(session)
     expires_at = upload_expires_at(store, database_time=now)
-    task.object_upload_expires_at = max(
-        filter(None, (task.object_upload_expires_at, expires_at))
+    fence = max(filter(None, (task.object_upload_expires_at, expires_at)))
+    claimed = session.execute(
+        update(VideoPublishTask)
+        .where(
+            VideoPublishTask.public_id == task.public_id,
+            VideoPublishTask.row_version == task.row_version,
+        )
+        .values(object_upload_expires_at=fence, row_version=task.row_version + 1)
     )
+    if claimed.rowcount == 0:
+        raise OptimisticConflictError()
+    task.object_upload_expires_at = fence
     task.row_version += 1
     session.commit()
     return url, expires_at
@@ -99,13 +115,22 @@ def _issue_upload_ticket(
 def refresh_upload_ticket(
     session: Session, task_id: UUID, store: VideoObjectStore
 ) -> tuple[VideoPublishTask, str, datetime]:
-    task = get_task(session, task_id, lock=True)
-    if task is None:
-        raise LookupError("TASK_NOT_FOUND")
-    if task.stage != TaskStage.AWAITING_UPLOAD.value:
-        raise TaskConflict("TASK_ACTION_NOT_ALLOWED", task)
-    url, expires_at = _issue_upload_ticket(session, task, store)
-    return task, url, expires_at
+    def attempt() -> tuple[VideoPublishTask, str, datetime]:
+        task = get_task(session, task_id)
+        if task is None:
+            raise LookupError("TASK_NOT_FOUND")
+        if task.stage != TaskStage.AWAITING_UPLOAD.value:
+            raise TaskConflict("TASK_ACTION_NOT_ALLOWED", task)
+        url, expires_at = _issue_upload_ticket(session, task, store)
+        return task, url, expires_at
+
+    try:
+        return optimistic_retry(attempt, on_conflict=session.rollback)
+    except OptimisticConflictError as exc:
+        task = get_task(session, task_id)
+        if task is None:
+            raise LookupError("TASK_NOT_FOUND") from exc
+        raise TaskConflict("TASK_VERSION_CONFLICT", task) from exc
 
 
 class TaskConflict(ValueError):
@@ -185,10 +210,11 @@ def create_upload_ticket(
         raise ValueError("PUBLISH_BUCKET_MISMATCH")
     if len(caption) > max_caption_chars():
         raise ValueError("CAPTION_TOO_LONG")
+    # Plain read: the uq on client_request_id is the real race arbiter; the
+    # ticket re-issue below guards itself with an optimistic row_version claim.
     existing = session.scalar(
         select(VideoPublishTask)
         .where(VideoPublishTask.client_request_id == command.client_request_id)
-        .with_for_update()
     )
     if existing:
         owner_matches = (
@@ -246,10 +272,11 @@ def create_upload_ticket(
         session.commit()
     except IntegrityError:
         session.rollback()
+        # The concurrent winner's row is committed by definition of the
+        # IntegrityError; a plain read sees it without a lock.
         winner = session.scalar(
             select(VideoPublishTask)
             .where(VideoPublishTask.client_request_id == command.client_request_id)
-            .with_for_update()
         )
         if winner is None:
             raise
@@ -292,7 +319,7 @@ def confirm_upload(
     *,
     expected_version: int | None = None,
 ) -> VideoPublishTask:
-    """HEAD without a row lock, then CAS the still-awaiting task under lock."""
+    """HEAD without a row lock, then claim the still-awaiting task optimistically."""
     observed = get_task(session, task_id)
     if observed is None:
         raise LookupError("TASK_NOT_FOUND")
@@ -320,20 +347,20 @@ def confirm_upload(
         raise ValueError("UPLOAD_ETAG_MISSING")
 
     session.expire_all()
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.stage != TaskStage.AWAITING_UPLOAD.value:
         raise TaskConflict("TASK_ACTION_NOT_ALLOWED", task)
     if task.row_version != expected_version or task.object_key != object_key:
         raise TaskConflict("TASK_VERSION_CONFLICT", task)
+    claim_task_version(session, task)
     now = database_now(session)
     task.object_etag = etag.strip()
     task.object_uploaded_at = now
     task.status = TaskStatus.PENDING.value
     set_task_stage(task, TaskStage.QUEUED, now=now)
     task.queued_at = now
-    task.row_version += 1
     session.commit()
     emit_publish_event(
         "upload_confirmed",
@@ -345,7 +372,7 @@ def confirm_upload(
 
 
 def replace_upload(session: Session, task_id: UUID) -> VideoPublishTask:
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.status != TaskStatus.FAILED.value:
@@ -358,6 +385,7 @@ def replace_upload(session: Session, task_id: UUID) -> VideoPublishTask:
         raise ValueError("UPLOAD_REPLACEMENT_REQUIRED")
     if not replace_upload_allowed(task):
         raise ValueError("RETRY_BUDGET_EXHAUSTED")
+    claim_task_version(session, task)
     now = database_now(session)
     generation = uuid4()
     task.status = TaskStatus.PENDING.value
@@ -384,7 +412,6 @@ def replace_upload(session: Session, task_id: UUID) -> VideoPublishTask:
     release_lease(task)
     task.last_error_code = None
     task.last_error_message = None
-    task.row_version += 1
     session.commit()
     return task
 
@@ -415,7 +442,7 @@ def update_settings(
     owns the outcome and the parameters may never change again, so every later
     edit is refused with ``TASK_ALREADY_SUBMITTED``.
     """
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.params_locked_at is not None:
@@ -424,6 +451,7 @@ def update_settings(
         raise ValueError("TASK_BUSY")
     if expected_version is not None and expected_version != task.row_version:
         raise ValueError("TASK_VERSION_CONFLICT")
+    claim_task_version(session, task)
     # Validate every supplied field before touching the row: a rejected edit
     # must never leave half of the parameters written (02 §9.5).
     prompt = command.prompt
@@ -449,7 +477,6 @@ def update_settings(
         task.target_device_serial = device_serial
     if app_package is not None:
         task.target_app_package = app_package
-    task.row_version += 1
     session.commit()
     return task
 
@@ -458,12 +485,13 @@ def cancel_task(
     session: Session, task_id: UUID, store: VideoObjectStore
 ) -> VideoPublishTask:
     """Cancel an unpublished task (02 §6.5). Never deletes the source video."""
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.params_locked_at is not None:
         # Artemis already accepted the publish: the phone owns the outcome.
         raise ValueError("TASK_ALREADY_SUBMITTED")
+    claim_task_version(session, task)
     now = database_now(session)
     if task.status == TaskStatus.PENDING.value and task.stage in {
         TaskStage.AWAITING_UPLOAD.value,
@@ -473,7 +501,6 @@ def cancel_task(
         task.status = TaskStatus.CANCELLED.value
         set_task_stage(task, TaskStage.DONE, now=now)
         task.completed_at = now
-        task.row_version += 1
         release_lease(task)
         session.commit()
         return task
@@ -489,7 +516,6 @@ def cancel_task(
     ):
         # The worker stops at the next stage boundary and never submits.
         task.cancel_requested = True
-        task.row_version += 1
         session.commit()
         return task
     raise ValueError("TASK_ACTION_NOT_ALLOWED")
@@ -503,7 +529,7 @@ def retry_task(
     There is no attempt counter and no budget: a failed task may be retried as
     often as the operator needs, and the attempt history stays for display.
     """
-    task = get_task(session, task_id, lock=True)
+    task = get_task(session, task_id)
     if task is None:
         raise LookupError("TASK_NOT_FOUND")
     if task.status != TaskStatus.FAILED.value or task.stage != TaskStage.DONE.value:
@@ -528,7 +554,7 @@ def retry_task(
             raise ValueError("UPLOAD_REPLACEMENT_REQUIRED") from exc
         except Exception as exc:
             raise ValueError("OBJECT_STORE_UNAVAILABLE") from exc
+    claim_task_version(session, task)
     queue_task(session, task)
-    task.row_version += 1
     session.commit()
     return task

@@ -162,15 +162,12 @@ def complete_tiktok_authorization(
     if not shop_pk or not expected_shop_id or not service_id or not revision:
         raise OAuthFlowError("state_invalid", "This link has no target shop; generate a fresh link")
 
-    def target_configuration(*, lock: bool = False):
+    def target_configuration():
         query = select(ChannelAccount).where(ChannelAccount.id == shop_pk)
         app_query = select(TikTokAppCredential).where(
             TikTokAppCredential.shop_pk == shop_pk,
             TikTokAppCredential.service_id == service_id,
         )
-        if lock:
-            query = query.with_for_update()
-            app_query = app_query.with_for_update()
         account = session.execute(query.execution_options(populate_existing=True)).scalar_one_or_none()
         app = session.execute(app_query.execution_options(populate_existing=True)).scalar_one_or_none()
         if (account is None or account.platform != "tiktok"
@@ -199,7 +196,7 @@ def complete_tiktok_authorization(
     if not shop.get("shop_cipher"):
         raise OAuthFlowError("missing_shop_cipher", "The target shop's authorization is missing its shop cipher")
 
-    account = target_configuration(lock=True)
+    account = target_configuration()
     now = datetime.now(UTC)
     cred = upsert_credentials(
         session, provider="tiktok", external_account_id=expected_shop_id,
@@ -210,19 +207,40 @@ def complete_tiktok_authorization(
         expires_at=grant.get("expires_at"), granted_scopes=grant.get("granted_scopes"),
         service_id=service_id, extra={"app_revision": revision},
     )
-    account.account_name = account.account_name or shop.get("account_name") or grant.get("account_name")
-    account.region = account.region or shop.get("region") or grant.get("region")
-    account.seller_type = account.seller_type or shop.get("seller_type") or grant.get("seller_type")
-    account.credential_id = cred.id
-    account.status = "active"
-    account.source_updated_at = now
-    account.synced_at = now
-    account.updated_at = now
+    assert cred is not None  # unguarded upsert always returns the row
+    # Optimistic CAS: update the account only while its configuration columns
+    # still match the values we validated. A concurrent reconfiguration makes
+    # the predicate match zero rows instead of being overwritten silently
+    # (replaces the former SELECT ... FOR UPDATE on ChannelAccount).
+    updated = session.execute(
+        update(ChannelAccount)
+        .where(
+            ChannelAccount.id == shop_pk,
+            ChannelAccount.platform == "tiktok",
+            ChannelAccount.shop_id == expected_shop_id,
+            ChannelAccount.service_id == service_id,
+        )
+        .values(
+            account_name=account.account_name or shop.get("account_name") or grant.get("account_name"),
+            region=account.region or shop.get("region") or grant.get("region"),
+            seller_type=account.seller_type or shop.get("seller_type") or grant.get("seller_type"),
+            credential_id=cred.id,
+            status="active",
+            source_updated_at=now,
+            synced_at=now,
+            updated_at=now,
+        )
+    )
+    if updated.rowcount == 0:
+        raise OAuthFlowError("configuration_changed", "The shop App configuration changed; generate a fresh link")
     summary = {
-        "shop_id": account.shop_id, "credential_id": cred.id, "account_id": account.id,
-        "account_name": account.account_name, "shop_alias": account.shop_alias,
-        "region": account.region,
-        "seller_type": account.seller_type, "granted_scopes": grant.get("granted_scopes"),
+        "shop_id": expected_shop_id, "credential_id": cred.id,
+        "account_id": shop_pk,
+        "account_name": account.account_name or shop.get("account_name") or grant.get("account_name"),
+        "shop_alias": account.shop_alias,
+        "region": account.region or shop.get("region") or grant.get("region"),
+        "seller_type": account.seller_type or shop.get("seller_type") or grant.get("seller_type"),
+        "granted_scopes": grant.get("granted_scopes"),
         "expires_at": grant.get("expires_at"),
     }
     session.commit()
