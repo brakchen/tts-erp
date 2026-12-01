@@ -120,6 +120,8 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             bash scripts/test_baseline.sh --scope auto --base "origin/${{ github.base_ref }}"
-          else
+          elif [ "${{ github.ref_name }}" = "master" ]; then
             bash scripts/test_baseline.sh --scope fast --base HEAD
+          else
+            bash scripts/test_baseline.sh --scope auto --base origin/master
           fi
