@@ -433,6 +433,7 @@ _SQL_ROI_PROJECTION = text(
                orders.is_terminal_full_loss,
                orders.is_completed,
                orders.is_completed_full_loss,
+               orders.is_return_refund,
                least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
                CASE
                    WHEN orders.is_completed_full_loss THEN sl.quantity
@@ -802,6 +803,7 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
                orders.is_terminal_full_loss,
                orders.is_completed,
                orders.is_completed_full_loss,
+               orders.is_return_refund,
                least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
                CASE
                    WHEN orders.is_completed_full_loss THEN sl.quantity
