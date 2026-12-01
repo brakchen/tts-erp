@@ -425,6 +425,12 @@ def daily_video_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "daily-video")
 
 
+@router.get("/daily-video-devices", response_class=HTMLResponse)
+def daily_video_devices_page(request: Request) -> HTMLResponse:
+  """设备绑定管理页：店铺 ↔ 发布设备序列号的绑定、改绑与启停。"""
+  return frontend_pages.render_frontend_page(request, "daily-video-devices")
+
+
 @router.get("/users", response_class=HTMLResponse)
 def users_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """用户管理（设计 §9）：用户 + 角色权限两页签。

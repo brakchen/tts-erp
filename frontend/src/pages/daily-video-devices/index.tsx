@@ -1,0 +1,287 @@
+import { displayShopName } from '../../shared/shop-name';
+import PageIntro from '../../shared/PageIntro';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Chip, FieldError, Input, Label, ListBox, Modal, Select, Table, TextField } from '@heroui/react';
+import { ApiError, requestJson } from '../../shared/api/client';
+import { errorCopy, isNetworkError } from '../../shared/api/error-copy';
+import type { PageProps } from '../../shared/contracts';
+import { useOperationToast } from '../../shared/operation-toast';
+import { decodeBindingList, decodeShopOptions, type DeviceBinding, type ShopOption } from './contracts';
+
+interface Draft { deviceSerial: string; shopPk: string; machineLabel: string; machineIndex: string }
+type Dialog = { kind: 'create' } | { kind: 'edit'; binding: DeviceBinding };
+type FieldKey = keyof Draft;
+
+const SERIAL_PATTERN = /^[A-Za-z0-9]{4,64}$/;
+const fieldLabels: Record<FieldKey, string> = {
+  deviceSerial: '设备序列号', shopPk: '绑定店铺', machineLabel: '机号标签', machineIndex: '机号',
+};
+
+function localTime(value: string) {
+  const time = new Date(value);
+  return Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN') : value;
+}
+
+function validate(draft: Draft, editing: boolean): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!editing && !SERIAL_PATTERN.test(draft.deviceSerial.trim())) errors.deviceSerial = '4–64 位字母或数字';
+  if (!draft.shopPk) errors.shopPk = '请选择店铺';
+  if (!draft.machineLabel.trim()) errors.machineLabel = '请填写机号标签';
+  if (!/^\d+$/.test(draft.machineIndex.trim()) || Number(draft.machineIndex) < 1) errors.machineIndex = '机号为不小于 1 的整数';
+  return errors;
+}
+
+export default function DailyVideoDevices({ bootstrap }: PageProps) {
+  const canWrite = bootstrap.roleCapabilities?.readwrite === true;
+  const [refresh, setRefresh] = useState(0);
+  const [list, setList] = useState<{ loading: boolean; items?: DeviceBinding[]; error?: string }>({ loading: true });
+  const [shops, setShops] = useState<{ loading: boolean; options?: ShopOption[]; error?: string }>({ loading: true });
+  const [shopFilter, setShopFilter] = useState('all');
+  const [dialog, setDialog] = useState<Dialog>();
+  const [toggle, setToggle] = useState<DeviceBinding>();
+  const [pending, setPending] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [dialogError, setDialogError] = useState<string>();
+  const requestId = useRef('');
+  const mounted = useRef(true);
+  const notify = useOperationToast();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setList((previous) => ({ ...previous, loading: true, error: undefined }));
+    requestJson<unknown>(bootstrap.rootPath, '/v2/daily-video/device-bindings', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setList({ loading: false, items: decodeBindingList(data) });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setList((previous) => ({ ...previous, loading: false, error: errorCopy(error) }));
+      });
+    return () => controller.abort();
+  }, [bootstrap.rootPath, refresh]);
+  useEffect(() => {
+    const controller = new AbortController();
+    requestJson<unknown>(bootstrap.rootPath, '/v2/commerce/channel-accounts?platform=tiktok&view=management&limit=200', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setShops({ loading: false, options: decodeShopOptions(data) });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setShops({ loading: false, error: errorCopy(error) });
+      });
+    return () => controller.abort();
+  }, [bootstrap.rootPath]);
+
+  const shopByPk = new Map((shops.options ?? []).map((shop) => [shop.id, shop]));
+  const shopName = (shopPk: number) => displayShopName(shopByPk.get(shopPk), `shopPk ${shopPk}`);
+  const items = (list.items ?? []).filter((binding) => shopFilter === 'all' || binding.shopPk === Number(shopFilter));
+
+  function openCreate() {
+    if (!canWrite || pending) return;
+    requestId.current = crypto.randomUUID();
+    setFieldErrors({});
+    setDialogError(undefined);
+    setDialog({ kind: 'create' });
+  }
+  function openEdit(binding: DeviceBinding) {
+    if (!canWrite || pending) return;
+    requestId.current = crypto.randomUUID();
+    setFieldErrors({});
+    setDialogError(undefined);
+    setDialog({ kind: 'edit', binding });
+  }
+  function openToggle(binding: DeviceBinding) {
+    if (!canWrite || pending) return;
+    requestId.current = crypto.randomUUID();
+    setDialogError(undefined);
+    setToggle(binding);
+  }
+  function closeDialog() {
+    if (pending) return;
+    setDialog(undefined);
+    setToggle(undefined);
+  }
+
+  function failureFieldErrors(error: unknown): Record<string, string> {
+    if (!(error instanceof ApiError)) return {};
+    const detail = error.detail;
+    const code = typeof detail === 'object' && detail !== null && !Array.isArray(detail)
+      ? (detail as Record<string, unknown>).code : undefined;
+    switch (code) {
+      case 'DEVICE_SERIAL_INVALID': return { deviceSerial: '设备序列号格式无效' };
+      case 'INVALID_SHOP': return { shopPk: '店铺参数无效' };
+      case 'SHOP_NOT_FOUND': return { shopPk: '店铺不存在，请刷新后重选' };
+      case 'INVALID_MACHINE_INDEX': return { machineIndex: '机号为不小于 1 的整数' };
+      case 'MACHINE_INDEX_TAKEN': return { machineIndex: '该店铺下此机号已被占用' };
+      default: return {};
+    }
+  }
+
+  async function submit(path: string, body: Record<string, unknown>, successTitle: string) {
+    setPending(true);
+    setDialogError(undefined);
+    setFieldErrors({});
+    try {
+      await requestJson<unknown>(bootstrap.rootPath, path, { method: 'PUT', body: JSON.stringify(body) });
+      if (!mounted.current) return;
+      notify.success(successTitle);
+      setDialog(undefined);
+      setToggle(undefined);
+      setRefresh((value) => value + 1);
+    } catch (error: unknown) {
+      if (!mounted.current) return;
+      const fields = failureFieldErrors(error);
+      setFieldErrors(fields);
+      const uncertain = isNetworkError(error) || (error instanceof ApiError && error.status >= 500);
+      if (error instanceof ApiError && error.status === 409 && Object.keys(fields).length === 0) {
+        setDialogError(errorCopy(error));
+        setRefresh((value) => value + 1);
+      } else if (Object.keys(fields).length === 0) {
+        setDialogError(errorCopy(error));
+      }
+      notify.failure('操作未完成', errorCopy(error), { uncertain });
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  }
+
+  async function save(draft: Draft) {
+    if (!dialog || pending) return;
+    const editing = dialog.kind === 'edit';
+    const errors = validate(draft, editing);
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      return;
+    }
+    const serial = editing ? dialog.binding.deviceSerial : draft.deviceSerial.trim();
+    await submit(`/v2/daily-video/device-bindings/${encodeURIComponent(serial)}`, {
+      requestId: requestId.current,
+      shopPk: Number(draft.shopPk),
+      machineLabel: draft.machineLabel.trim(),
+      machineIndex: Number(draft.machineIndex),
+      enabled: editing ? dialog.binding.enabled : true,
+      expectedVersion: editing ? dialog.binding.rowVersion : 0,
+    }, editing ? '绑定已更新' : '绑定已创建');
+  }
+
+  async function confirmToggle() {
+    if (!toggle || pending) return;
+    await submit(`/v2/daily-video/device-bindings/${encodeURIComponent(toggle.deviceSerial)}`, {
+      requestId: requestId.current,
+      shopPk: toggle.shopPk,
+      machineLabel: toggle.machineLabel,
+      machineIndex: toggle.machineIndex,
+      enabled: !toggle.enabled,
+      expectedVersion: toggle.rowVersion,
+    }, toggle.enabled ? '设备已停用解绑' : '设备已重新启用');
+  }
+
+  return <div className="erp-page">
+    <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计。">
+      <Button variant="secondary" className="h-11" isDisabled={list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
+      <Button className="h-11" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
+    </PageIntro>
+    <div className="erp-filters">
+      <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-72 max-w-full">
+        <Label>店铺筛选</Label>
+        <Select.Trigger className="h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
+        <Select.Popover><ListBox>
+          <ListBox.Item key="all" id="all" textValue="全部店铺">全部店铺<ListBox.ItemIndicator /></ListBox.Item>
+          {(shops.options ?? []).map((shop) => <ListBox.Item key={shop.id} id={String(shop.id)} textValue={displayShopName(shop, shop.shop_id)}>{displayShopName(shop, shop.shop_id)}<ListBox.ItemIndicator /></ListBox.Item>)}
+        </ListBox></Select.Popover>
+      </Select>
+    </div>
+    {!canWrite && <p className="erp-table-meta">当前为只读权限，绑定的新增、调整与启停需要写入权限。</p>}
+    {shops.error && <Alert status="warning"><Alert.Content><Alert.Title>店铺列表读取失败</Alert.Title><Alert.Description>{shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。</Alert.Description></Alert.Content></Alert>}
+    <section aria-label="设备绑定列表" aria-busy={list.loading}>
+      {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => setRefresh((value) => value + 1)}>重试</Button></Alert.Content></Alert>}
+      {list.items && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="设备绑定表格"><Table.Content aria-label="设备绑定列表" className="erp-table-content"><Table.Header className="erp-table-head">
+        {['机号', '设备序列号', '店铺', '状态', '最近更新', '操作'].map((name, index) => <Table.Column className="erp-table-column" key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
+      </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无设备绑定。点击右上角「新增绑定」登记发布设备。</div>}>{items.map((binding) => <Table.Row className="erp-table-row" key={binding.deviceSerial} id={binding.deviceSerial}>
+        <Table.Cell className="erp-table-cell"><p className="erp-table-primary">{binding.machineIndex} 号机</p><p className="erp-table-meta">{binding.machineLabel}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p className="erp-table-id">{binding.deviceSerial}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p className="font-medium">{shopName(binding.shopPk)}</p><p className="erp-table-meta">shopPk {binding.shopPk}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
+          <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
+        </div></Table.Cell>
+      </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
+    </section>
+    <Modal.Backdrop isOpen={dialog !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
+      <Modal.CloseTrigger aria-label="关闭绑定表单" isDisabled={pending} />
+      <Modal.Header><Modal.Heading>{dialog?.kind === 'edit' ? '编辑设备绑定' : '新增设备绑定'}</Modal.Heading></Modal.Header>
+      <Modal.Body className="space-y-4">{dialog && <BindingForm key={dialog.kind === 'edit' ? dialog.binding.deviceSerial : 'create'} dialog={dialog} shops={shops.options ?? []} pending={pending} errors={fieldErrors} error={dialogError}
+        onFieldEdit={(field) => setFieldErrors((previous) => { const next = { ...previous }; delete next[field]; return next; })}
+        onSubmit={(draft) => { void save(draft); }} onCancel={closeDialog} />}</Modal.Body>
+    </Modal.Dialog></Modal.Container></Modal.Backdrop>
+    <Modal.Backdrop isOpen={toggle !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="sm"><Modal.Dialog>
+      <Modal.Header><Modal.Heading>{toggle?.enabled ? '停用并解绑这台设备？' : '重新启用这台设备？'}</Modal.Heading></Modal.Header>
+      <Modal.Body className="space-y-3">{toggle && <>
+        <p>{toggle.enabled
+          ? `停用后，${shopName(toggle.shopPk)} 的每日发布任务不会再分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。绑定记录保留，可随时重新启用。`
+          : `启用后，${shopName(toggle.shopPk)} 的每日发布任务可继续分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。`}</p>
+        <p className="erp-table-meta">设备序列号 {toggle.deviceSerial}</p>
+        {dialogError && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{dialogError}</Alert.Description></Alert.Content></Alert>}
+      </>}</Modal.Body>
+      <Modal.Footer>
+        <Button variant="secondary" isDisabled={pending} onPress={closeDialog}>取消</Button>
+        <Button variant={toggle?.enabled ? 'danger' : 'primary'} isDisabled={pending} onPress={() => { void confirmToggle(); }}>{pending ? '提交中…' : toggle?.enabled ? '确认停用' : '确认启用'}</Button>
+      </Modal.Footer>
+    </Modal.Dialog></Modal.Container></Modal.Backdrop>
+  </div>;
+}
+
+function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel, onFieldEdit }: {
+  dialog: Dialog; shops: ShopOption[]; pending: boolean; errors: Record<string, string>; error?: string;
+  onSubmit: (draft: Draft) => void; onCancel: () => void; onFieldEdit: (field: FieldKey) => void;
+}) {
+  const editing = dialog.kind === 'edit' ? dialog.binding : undefined;
+  const [draft, setDraft] = useState<Draft>({
+    deviceSerial: editing?.deviceSerial ?? '',
+    shopPk: editing ? String(editing.shopPk) : '',
+    machineLabel: editing?.machineLabel ?? '',
+    machineIndex: editing ? String(editing.machineIndex) : '',
+  });
+  const options = editing && !shops.some((shop) => shop.id === editing.shopPk)
+    ? [...shops, { id: editing.shopPk, shop_id: '', account_name: null, shop_alias: null }]
+    : shops;
+  const edit = (field: FieldKey, value: string) => {
+    onFieldEdit(field);
+    setDraft((previous) => ({ ...previous, [field]: value }));
+  };
+  return <form aria-label="设备绑定表单" className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) onSubmit(draft); }}>
+    {error && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
+    <TextField className="min-w-0" name="deviceSerial" value={draft.deviceSerial} isRequired isReadOnly={editing !== undefined} isDisabled={pending} isInvalid={Boolean(errors.deviceSerial)} onChange={(value) => edit('deviceSerial', value)}>
+      <Label>{fieldLabels.deviceSerial}</Label>
+      <Input fullWidth className="h-11" autoComplete="off" maxLength={64} placeholder="例如 73d44fe9" />
+      <FieldError>{errors.deviceSerial}</FieldError>
+    </TextField>
+    <Select fullWidth selectedKey={draft.shopPk || null} isDisabled={pending} isInvalid={Boolean(errors.shopPk)} onSelectionChange={(key) => edit('shopPk', key == null ? '' : String(key))}>
+      <Label>{fieldLabels.shopPk}</Label>
+      <Select.Trigger className="h-11"><Select.Value placeholder="选择店铺" /><Select.Indicator /></Select.Trigger>
+      <Select.Popover><ListBox>{options.map((shop) => <ListBox.Item key={shop.id} id={String(shop.id)} textValue={displayShopName(shop, `shopPk ${shop.id}`)}>{displayShopName(shop, `shopPk ${shop.id}`)}<ListBox.ItemIndicator /></ListBox.Item>)}</ListBox></Select.Popover>
+      <FieldError>{errors.shopPk}</FieldError>
+    </Select>
+    <TextField className="min-w-0" name="machineLabel" value={draft.machineLabel} isRequired isDisabled={pending} isInvalid={Boolean(errors.machineLabel)} onChange={(value) => edit('machineLabel', value)}>
+      <Label>{fieldLabels.machineLabel}</Label>
+      <Input fullWidth className="h-11" autoComplete="off" maxLength={100} placeholder="例如 4店-1号机" />
+      <FieldError>{errors.machineLabel}</FieldError>
+    </TextField>
+    <TextField className="min-w-0" name="machineIndex" value={draft.machineIndex} isRequired isDisabled={pending} isInvalid={Boolean(errors.machineIndex)} onChange={(value) => edit('machineIndex', value)}>
+      <Label>{fieldLabels.machineIndex}</Label>
+      <Input fullWidth className="h-11" autoComplete="off" inputMode="numeric" placeholder="同一店铺内唯一，从 1 开始" />
+      <FieldError>{errors.machineIndex}</FieldError>
+    </TextField>
+    {editing === undefined && <p className="erp-table-meta">新设备默认启用；序列号创建后只读。</p>}
+    <div className="flex flex-wrap gap-3">
+      <Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button>
+      <Button type="submit" className="h-11" isDisabled={pending}>{pending ? '保存中…' : '保存'}</Button>
+    </div>
+  </form>;
+}
