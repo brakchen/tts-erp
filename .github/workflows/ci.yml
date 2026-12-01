@@ -114,7 +114,7 @@ jobs:
 
       # PG_DOCKER 置空:使用宿主机 psql 直连 service 容器,不经 Docker 包装。
       # 模板库默认由 alembic/base_schema.sql + 迁移链构建,无需生产库。
-      - name: 基线门禁(PR: 自动范围;master: 完整 fast)
+      - name: "基线门禁(PR 自动范围 / master 完整 fast)"
         env:
           PG_DOCKER: ''
         run: |
