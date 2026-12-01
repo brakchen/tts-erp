@@ -3,8 +3,8 @@ name: ci
 on:
   pull_request:
     branches: [master]
+  # 所有分支 push 都跑 CI,让特性分支在开 PR 前就有信号;部署只由 master 触发。
   push:
-    branches: [master]
 
 # 同一分支的新提交取代旧的 PR 检查;master 上的检查跑完(供部署链参考)。
 concurrency:
