@@ -126,7 +126,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 
 1. 从当前 `origin/master` 建任务分支,推送后开 PR 到 `master`。
 2. PR 的完成定义(Definition of done):
-   - 先跑最窄相关的本地测试(见 §6.1 命令表);
+   - 本地自验跑最窄相关的测试(见 §6.1 命令表;跑不动或不完整时以 CI 为准,正式门禁是 CI,不是本地全量);
    - CI 三个 job 全绿(`backend` 即正式基线门禁,不允许引入新的稳定失败);
    - 受影响的契约与运维文档已同步更新;
    - 确认没有混入密钥、生产数据、无关 WIP 或他人文件。
