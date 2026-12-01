@@ -114,7 +114,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 - **`ci.yml`**(`pull_request` + `push: master`):
   - `lint`:ruff、`scripts/check_undefined_names.py tts_erp_v2`(生产树必须为零)、gitleaks 密钥扫描(配置 `.gitleaks.toml`)。
   - `frontend`:`npm ci` → `tsc --noEmit` → Vitest → `scripts/build_frontend.sh`。
-  - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。`backend-plan` 作业决定分片:master 全量或选择命中 `backend_all`(schema/核心基建变更)时拆 3 个并行分片(`backend (0..2)`,按 `sha256(nodeid) % 3` 确定性分配,frontend 用例固定在 0 号分片),小范围 PR 保持单作业。本地/单作业不设 `TTS_ERP_TEST_SHARD`,行为不变。
+  - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。`backend-plan` 作业决定分片:master 全量或选择命中 `backend_all`(schema/核心基建变更)时拆 3 个并行分片(`backend (0..2)`,按 `sha256(nodeid) % 3` 确定性分配,frontend 用例固定在 0 号分片),小范围 PR 保持单作业。
 - **`deploy.yml`**(`workflow_run: ci 绿灯` + `workflow_dispatch`):master CI 通过后**自动发布生产,无审批门**;任一服务健康校验失败自动回滚到之前记录的部署版本;也可手动触发部署/回滚到任意 SHA。部署历史通过 GitHub Environment `production` 记录。
 - 数据库迁移**永远是人工操作**,不在任何流水线内;部署脚本检测到新迁移只警告。
 
@@ -126,7 +126,6 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 
 1. 从当前 `origin/master` 建任务分支,推送后开 PR 到 `master`。
 2. PR 的完成定义(Definition of done):
-   - 本地自验跑最窄相关的测试(见 §6.1 命令表;跑不动或不完整时以 CI 为准,正式门禁是 CI,不是本地全量);
    - CI 三个 job 全绿(`backend` 即正式基线门禁,不允许引入新的稳定失败);
    - 受影响的契约与运维文档已同步更新;
    - 确认没有混入密钥、生产数据、无关 WIP 或他人文件。
@@ -134,12 +133,11 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 4. 禁止使用仓库级破坏性 Git 命令(§3);stage 一律用显式文件路径,不用 `git add -A` / `git add .`。
 5. Commit message 使用 `feat/fix/chore/docs/style/merge` 前缀加简洁中文描述。
 
-### 6.1 验证口径
+### 6.1 验证门禁
 
-- 正式质量与发布门禁是 GitHub Actions 的 `lint`、`frontend`、`backend` 三个 job；本地环境不齐全不阻塞开工。
-- 本地自验可选：环境已就绪时只跑与改动直接相关的最窄检查；跑不动、环境缺失或覆盖不完整时直接以 PR CI 为准，不把本地环境准备当成开发前置步骤。
-- 常用辅助命令：未定义名检查 `python scripts/check_undefined_names.py tts_erp_v2`；紧急手动生产发布 `bash scripts/prod_deploy.sh <sha>` / `bash scripts/prod_sync_deploy.sh <sha>`。
-- 完整命令参考：`docs/guides/commands-reference.md`；测试规则细节：`docs/guides/agent-testing.md`。
+- 正式质量与发布门禁是 GitHub Actions 的 `lint`、`frontend`、`backend` 三个 job；交付结论以 CI 结果为准。
+- PR 必须通过对应 checks；合并到 master 后由 `deploy.yml` 自动发布，紧急手动生产发布使用 `bash scripts/prod_deploy.sh <sha>` / `bash scripts/prod_sync_deploy.sh <sha>`。
+- 测试规则细节：`docs/guides/agent-testing.md`。
 
 ### 6.2 Reuse-first implementation policy
 
@@ -180,7 +178,7 @@ Do not reimplement functionality that a suitable maintained dependency already p
 
 测试规则维护在 [`docs/guides/agent-testing.md`](docs/guides/agent-testing.md)；已知常见失败见 `docs/guides/common-bugs.md`。要点：
 
-- 正式门禁是 PR CI 的 `backend` job；本地自验可选且只跑最窄相关检查，不作为开工前置。
+- 正式门禁是 PR CI 的 `backend` job；交付结论以 CI 结果为准。
 - 不得对 `tts_erp`、`tts_erp_prod` 或任何生产形态库名运行测试。
 
 ### 7.3 前端开发

@@ -2,7 +2,7 @@ import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select } from '@heroui/react';
+import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
 import { datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, reportingZone, shiftDay, type Profile, type Query } from './query';
@@ -16,6 +16,8 @@ import './profitability.css';
 const emptyRows: ProfitRow[] = [];
 const emptyOverview = { items: emptyRows, total: 0, totals: {}, meta: {} };
 function displayTimestamp(value: unknown, region?: string | null): string { if (typeof value !== 'string') return '—'; const date = new Date(value); const zone = reportingZone(region); return Number.isNaN(date.getTime()) || !zone ? value : new Intl.DateTimeFormat('zh-CN', { timeZone: zone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date); }
+function freshnessSources(value: RecordValue | undefined): RecordValue[] { return Array.isArray(value?.sources) ? value.sources.map((raw) => optionalRecord(raw)) : []; }
+function freshnessSourceLabel(source: RecordValue): string { return text(source.label ?? source.key); }
 function ProfitabilityContent({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath; const profile: Profile = bootstrap.pageId === 'focused-spus' ? 'focused-spus' : 'spu-roi'; const focused = profile === 'focused-spus';
   const [query, setQuery] = useState(() => initialQuery(profile, location.search, readPreferences(profile)));
@@ -28,6 +30,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const [focusedCount, setFocusedCount] = useState<number | null>(null); const [drill, setDrill] = useState<{ row: ProfitRow; host: HTMLElement }>();
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
   const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
+  const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
   const cache = useRef(new Map<string, RecordValue>());
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
@@ -44,6 +47,20 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const enums = useRead(root, '/v2/config/enum-map', record);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
+  const staleSources = useMemo(() => freshnessSources(freshness.data).filter((source) => source.stale_48h === true), [freshness.data]);
+  const staleKey = staleSources.map((source) => `${String(source.key)}:${text(source.synced_at)}`).join('|');
+  useEffect(() => {
+    if (!staleSources.length) {
+      if (staleToast.current) { toast.close(staleToast.current.id); staleToast.current = undefined; }
+      return;
+    }
+    if (staleToast.current?.key === staleKey) return;
+    if (staleToast.current) toast.close(staleToast.current.id);
+    const labels = staleSources.map(freshnessSourceLabel).join('、');
+    const id = toast.danger('数据同步严重滞后', { description: `${labels} 已超过 48 小时未同步，页面数据可能不是最新。请立即检查同步任务。`, timeout: 0 });
+    staleToast.current = { key: staleKey, id };
+  }, [staleKey, staleSources]);
+  useEffect(() => () => { if (staleToast.current) toast.close(staleToast.current.id); }, []);
   useEffect(() => { persistQuery(profile, query); }, [profile, query]);
   useEffect(() => {
     if (focused || query.datesTouched || !today || !shop) return;
