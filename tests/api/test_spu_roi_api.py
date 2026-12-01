@@ -1775,12 +1775,12 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     assert item["projection_delivered_full_loss_order_count"] == 1
     assert item["delivered_full_loss_rate"] == "0.3333"
     # 唯一暴露单按 1/3 全损率预测：1 单 × 1/3 的未来全损单、
-    # 在途 2 件 × 1/3 的未来全损件。
+    # 在途 2 件 × 1/3 的未来全损件（实现端为 qty×rate，非 2/3 直除）。
     assert Decimal(item["projected_future_full_loss_order_count"]) == (
         Decimal(1) / Decimal(3)
     )
     assert Decimal(item["projected_future_full_loss_qty"]) == (
-        Decimal(2) / Decimal(3)
+        Decimal(2) * (Decimal(1) / Decimal(3))
     )
     assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
 
@@ -1925,9 +1925,12 @@ def test_projection_sample_is_independent_but_target_follows_reporting_window(
     assert all_time["totals"]["projected_net_profit"] != september["totals"][
         "projected_net_profit"
     ]
-    assert september["totals"]["projected_net_profit"] == september["totals"][
-        "net_profit"
-    ]
+    # 已送达样本的完结退货退款使全损率=1：September 唯一在途 400,000 VND 单
+    # 全额折损，预计净利润 = 当前净利润 − 该单费后收入。
+    assert september["totals"]["projected_net_profit"] == m4(
+        Decimal(september["totals"]["net_profit"])
+        - Decimal(400_000) * one_minus_fee * vnd_cny
+    )
     assert "projection_low_sample" in all_time["meta"]["projection"]["warnings"]
 
 
