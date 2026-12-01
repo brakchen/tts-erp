@@ -1,8 +1,9 @@
 """Soft-delete support for daily batches: deleted_at + partial root uniqueness."""
 from __future__ import annotations
 
-from alembic import op
 from sqlalchemy import text
+
+from alembic import op
 
 revision = "0086_daily_batch_void"
 down_revision = "0085_device_devices_operator"
