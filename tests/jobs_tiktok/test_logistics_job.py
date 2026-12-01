@@ -427,7 +427,7 @@ def test_logistics_excludes_terminal_status_orders(db_session) -> None:
             ),
         },
     )
-    _, result = invoke_seeded_job(run_with_sync_job,
+    invoke_seeded_job(run_with_sync_job,
         db_session,
         job_name="tiktok.logistics",
         credential_id=account.credential_id,
@@ -502,7 +502,7 @@ def test_logistics_excludes_other_shops_orders(db_session) -> None:
         package_id="PKG_OTHER",
     )
     proxy = FakeProxy()
-    _, result = invoke_seeded_job(run_with_sync_job,
+    invoke_seeded_job(run_with_sync_job,
         db_session,
         job_name="tiktok.logistics",
         credential_id=own.credential_id,
@@ -586,7 +586,7 @@ def test_select_from_shipments_excludes_terminal_and_other_shops(
     own = _make_account_with_order(
         db_session, shop_id="TEST_TT_LOG_SHOP_ON", order_id="TEST_SO_OPEN"
     )
-    other = _make_account_with_order(
+    _make_account_with_order(
         db_session, shop_id="TEST_TT_LOG_SHOP_ON_OTHER", order_id="TEST_SO_FOREIGN"
     )
     open_order = db_session.execute(
@@ -792,7 +792,7 @@ def test_on_mode_does_not_scan_raw_main_path(db_session, monkeypatch) -> None:
 
 
 def test_upsert_shipment_explicitly_touches_updated_at(db_session) -> None:
-    account = _make_account_with_order(
+    _make_account_with_order(
         db_session, shop_id="TEST_TT_LOG_SHOP_TOUCH", order_id="TEST_SO_TOUCH"
     )
     order = db_session.execute(

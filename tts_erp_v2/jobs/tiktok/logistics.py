@@ -223,10 +223,10 @@ def compare_tracking_targets(
         "common_new_order": common_new_order,
         "order_differs": common_old_order != common_new_order,
         "notes": [
-            "old main path: integration.raw_records ordered by captured_at desc, after backfill priority",
+            "old main path: integration.raw_records ordered by captured_at desc",
             "new main path: this shop's sales_orders + non-terminal shipments with a tracking number, ordered by shipments.updated_at asc",
-            "the original backfill subpath (shipped sales_orders with a TN and no shipment row) is kept in both",
-            "only_in_old is expected for raw rows with no sales_order yet, or with a TN but no shipment stub (and not eligible for the backfill slice)",
+            "the backfill subpath no longer reads raw payload; unstubbed shipped orders are not added as targets",
+            "only_in_old is expected for raw rows with no sales_order yet, or with a TN but no shipment stub",
             "only_in_new is expected for historical non-terminal shipments that have fallen outside the recent raw_records window",
             "sort differences are expected: captured_at desc vs shipment.updated_at asc (oldest update first)",
         ],
