@@ -13,6 +13,7 @@ from typing import Any, Callable
 from ..manifest import contained_file, file_hash
 from .phone_controls import (
     CaptchaStop,
+    capture_screenshot,
     closeout,
     human_identity,
     is_auth_challenge_error,
@@ -20,6 +21,7 @@ from .phone_controls import (
     restore_editor,
     screen_settings,
     tree_has_auth_challenge,
+    tree_has_logged_out,
 )
 
 
@@ -166,6 +168,15 @@ def main() -> int:
                     return {**facts, "captchaDetected": True, "deviceReady": False,
                             "noInFlight": True,
                             "reasonCode": "CAPTCHA_REQUIRES_HUMAN"}
+                if tree is not None and tree_has_logged_out(tree):
+                    # A logged-out account blocks the legacy roster navigation
+                    # entirely; report it for human re-login instead of crashing.
+                    shot_dir = config.get("screenshotDirectory") or Path(config["lockDirectory"]).parent / "screenshots"
+                    screenshot = capture_screenshot(controls.adb, serial, shot_dir)
+                    return {**facts, "captchaDetected": True, "accountLoggedOut": True,
+                            "deviceReady": False, "noInFlight": True,
+                            "reasonCode": "ACCOUNT_LOGGED_OUT",
+                            **({"screenshotPath": screenshot} if screenshot else {})}
                 if operation == "precheck_device":
                     originals = screen_settings(controls.adb, serial)
                     names = {str(n).lstrip("@").casefold() for n in account.list_accounts(serial)}

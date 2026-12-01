@@ -191,7 +191,7 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                 context.event("captcha.detected", result, event_key="captcha")
                 send({"continue": False})
                 return {"outcome": "blocked" if result["noInFlight"] else "unknown",
-                        "reasonCode": "CAPTCHA_REQUIRES_HUMAN", "facts": result}
+                        "reasonCode": result.get("reasonCode") or "CAPTCHA_REQUIRES_HUMAN", "facts": result}
             else:
                 send({"continue": True})
     finally:
