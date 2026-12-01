@@ -178,8 +178,9 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
         "phase": batch.phase, "policyVersion": batch.policy_version,
         "planRevision": batch.revision, "rowVersion": batch.row_version,
         "controlVersion": batch.control_version, "counts": counts,
+        "deletedAt": iso(batch.deleted_at) if batch.deleted_at is not None else None,
         "holds": [_hold_wire(h) for h in relevant],
-        "allowedActions": ["report"] if terminal else ["report", "reconcile"] + (["resume"] if any(h.kind == "user_pause" and h.batch_id == batch.id for h in relevant) else ["pause"]),
+        "allowedActions": ["report"] if terminal or batch.deleted_at is not None else ["report", "reconcile"] + (["resume"] if any(h.kind == "user_pause" and h.batch_id == batch.id for h in relevant) else ["pause"]),
         **_time(session),
     }
 
@@ -197,6 +198,7 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
         batch = session.scalar(select(DailyBatch).where(
             DailyBatch.workflow_key == manifest["workflowKey"],
             DailyBatch.business_date == date.fromisoformat(manifest["businessDate"]),
+            DailyBatch.deleted_at.is_(None),
         ).with_for_update())
         if batch is None:
             batch = DailyBatch(
@@ -268,7 +270,7 @@ def get_summary(session: Session, actor: str, params: dict) -> dict:
 
 
 def list_batches(session: Session, actor: str, params: dict) -> dict:
-    query = select(DailyBatch).order_by(DailyBatch.id)
+    query = select(DailyBatch).where(DailyBatch.deleted_at.is_(None)).order_by(DailyBatch.id)
     if params.get("cursor"):
         query = query.where(DailyBatch.id > identifier(params["cursor"], "cursor"))
     limit = min(100, max(1, int(params.get("limit", 30))))
@@ -337,7 +339,7 @@ def _publish_window_expired(session: Session, batch: DailyBatch) -> bool:
 
 def _advance(session: Session, batch: DailyBatch) -> None:
     """Persist automatic recovery rounds and downstream actions, never execute I/O."""
-    if batch.phase in {"complete", "partial"}:
+    if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:
         return
     videos = _videos(session, batch)
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
@@ -465,7 +467,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             batch = session.get(DailyBatch, own.batch_id)
             assert batch is not None
             return {"status": "action", "action": _action_wire(own, batch), **_time(session)}
-        batches = list(session.scalars(select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"])).order_by(DailyBatch.business_date, DailyBatch.id).with_for_update(skip_locked=True)))
+        batches = list(session.scalars(select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]), DailyBatch.deleted_at.is_(None)).order_by(DailyBatch.business_date, DailyBatch.id).with_for_update(skip_locked=True)))
         for batch in batches:
             # One ordered resource lock acquisition for this batch avoids lock
             # order inversions while quarantining expired actions and claiming.
@@ -883,6 +885,8 @@ def get_action(session: Session, actor: str, params: dict) -> dict:
 def pause_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
+        if batch.deleted_at is not None:
+            raise DailyError("BATCH_NOT_FOUND", 404)
         if batch.phase in {"complete", "partial"}:
             raise DailyError("BATCH_TERMINAL")
         _version(params, batch.row_version)
@@ -901,6 +905,8 @@ def pause_batch(session: Session, actor: str, params: dict) -> dict:
 def resume_batch(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         batch = batch_for_update(session, params.get("batchId"))
+        if batch.deleted_at is not None:
+            raise DailyError("BATCH_NOT_FOUND", 404)
         _version(params, batch.row_version)
         holds = list(session.scalars(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved").with_for_update()))
         for hold in holds:
@@ -922,6 +928,51 @@ def resume_batch(session: Session, actor: str, params: dict) -> dict:
     return idempotent(session, actor, "resume_batch", params, execute)
 
 
+def void_batch(session: Session, actor: str, params: dict) -> dict:
+    """Soft-delete a batch that never submitted anything, freeing the day's scope.
+
+    Voiding is reserved for batches with zero submission attempts: submitted
+    evidence keeps its batch visible. Queued actions are cancelled; expired
+    leases are orphaned first so their evidence is preserved. The row stays
+    for audit (`batch.voided` event) but leaves all active flows.
+    """
+    expected = params.get("expectedVersion")
+    if type(expected) is not int or expected < 1:
+        raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
+
+    def execute() -> dict:
+        batch = session.scalar(select(DailyBatch).where(
+            DailyBatch.id == identifier(params.get("batchId"), "batchId")).with_for_update())
+        if batch is None or batch.deleted_at is not None:
+            raise DailyError("BATCH_NOT_FOUND", 404)
+        if expected != batch.row_version:
+            raise DailyError("VERSION_CONFLICT")
+        submitted = session.scalar(select(func.count()).select_from(DailyVideoTask).where(
+            DailyVideoTask.batch_id == batch.id, DailyVideoTask.submitted_at.is_not(None)))
+        if submitted:
+            raise DailyError("BATCH_HAS_SUBMISSIONS", 409)
+        _expire(session, batch)
+        # After expiry, only an unexpired lease still blocks voiding; orphaned
+        # actions are finished evidence and stay on the voided batch for audit.
+        active = session.scalar(select(func.count()).select_from(DailyAction).where(
+            DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased", "inflight"])))
+        if active:
+            raise DailyError("BATCH_HAS_ACTIVE_ACTIONS", 409)
+        queued = list(session.scalars(select(DailyAction).where(
+            DailyAction.batch_id == batch.id, DailyAction.status == "queued")))
+        for action in queued:
+            action.status = "cancelled"
+            action.result = {"outcome": "cancelled", "reasonCode": "BATCH_VOIDED"}
+        batch.deleted_at = database_now(session)
+        batch.row_version += 1
+        session.flush()
+        add_event(session, actor=actor, kind="batch.voided", batch_id=batch.id, payload={
+            "businessDate": batch.business_date.isoformat(), "cancelledActions": len(queued)})
+        return _summary(session, batch)
+
+    return idempotent(session, actor, "void_batch", params, execute)
+
+
 def _control_scope(params: dict) -> tuple[str, str]:
     scope = require_text(params, "scopeType")
     key = require_text(params, "scopeKey", max_length=200)
@@ -935,7 +986,7 @@ def _control_scope(params: dict) -> tuple[str, str]:
 
 
 def _scope_batches(session: Session, scope: str, key: str) -> list[DailyBatch]:
-    query = select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]))
+    query = select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]), DailyBatch.deleted_at.is_(None))
     if scope != "global":
         match = DailyVideoTask.shop_pk == int(key) if scope == "shop" else DailyVideoTask.device_serial == key
         query = query.where(DailyBatch.id.in_(select(DailyVideoTask.batch_id).where(match)))

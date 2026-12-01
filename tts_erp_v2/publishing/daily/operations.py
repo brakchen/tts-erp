@@ -77,9 +77,11 @@ def operations_status(
         now = session.scalar(select(func.clock_timestamp()))
         if now is None:
             raise ValueError("DATABASE_CLOCK_UNAVAILABLE")
-        batch_conditions = [] if workflow_key is None else [
-            DailyBatch.workflow_key == workflow_key, DailyBatch.business_date == business_date,
-        ]
+        batch_conditions = [DailyBatch.deleted_at.is_(None)]
+        if workflow_key is not None:
+            batch_conditions += [
+                DailyBatch.workflow_key == workflow_key, DailyBatch.business_date == business_date,
+            ]
         batch_ids = select(DailyBatch.id).where(*batch_conditions)
         actions = [DailyAction.batch_id.in_(batch_ids)]
         active = DailyAction.status.in_(["leased", "inflight"])

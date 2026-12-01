@@ -50,6 +50,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | POST `/plans/preview`、`/batches` | 校验清单、幂等创建冻结批次 |
 | GET `/batches`、`/batches/{id}`、`/batches/{id}/videos` | 分页查询批次与逐视频事实 |
 | POST `/batches/{id}/pause`、`/resume` | 带 expectedVersion 的范围控制 |
+| POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |
 | GET `/holds`、`/holds/{id}`、`/resources` | 人工待办、占用与通知状态 |
 | POST `/holds/{id}/ack`、`/request-recheck` | 知晓和交还后复查两个不同动作 |
 | POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作 |
@@ -62,6 +63,10 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | GET `/controls`、POST `/controls/pause`、`/controls/resume` | 管理员按 global/shop/device 暂停；解除指定暂停不解除验证码或其他阻塞 |
 
 命令携带稳定 `requestId`；重试同一个 HTTP 请求保留该 ID。设备动作不因 HTTP 重试而再次发生。429 按 Retry-After；断线、5xx 或响应丢失查询原对象。令牌、文件内容和 webhook 地址不写入错误响应。
+
+## 批次作废（软删除）
+
+`POST /batches/{id}/void`（readwrite，`expectedVersion` 乐观锁 + 幂等 `requestId`）把 `deleted_at` 写到批次上：行与事件保留审计，但批次退出列表、领取、范围控制和 operations 探针，当日的 `(workflowKey, businessDate)` 根批次唯一性也随之释放（部分唯一索引 `WHERE deleted_at IS NULL`），同日可以重新建批。作废旧动作时先把过期租约按 `_expire` 语义转 orphaned，再取消全部 queued 动作；存在已提交视频（`submitted_at` 非空，`BATCH_HAS_SUBMISSIONS`）或未过期在途动作（`BATCH_HAS_ACTIVE_ACTIONS`）的批次拒绝作废——有提交证据的台账不能离开活跃视图。
 
 ## 设备绑定
 

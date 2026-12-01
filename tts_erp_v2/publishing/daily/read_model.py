@@ -26,6 +26,7 @@ LABELS = {
     "idle": "空闲", "leased": "执行中", "quarantined": "隔离待核对",
     "unconfigured": "尚未配置通知", "delivered": "已送达", "sending": "发送中",
     "suppressed": "已停止发送", "retrying": "待重试", "captcha": "手机出现验证码",
+    "voided": "已作废",
 }
 
 
@@ -65,7 +66,7 @@ def batch(session, actor, batch_id):
                   musicExceptions=sum(v.music_status == "failed" for v in videos),
                   musicUnknown=sum(v.music_status == "unknown" for v in videos))
     paused = row.phase not in {"complete", "partial"} and any(h["kind"] == "user_pause" for h in result.get("holds", []))
-    status = "paused" if paused else row.phase
+    status = "voided" if row.deleted_at is not None else "paused" if paused else row.phase
     return {**result, "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
             "storeLabels": [str(p.snapshot.get("shopName") or p.snapshot.get("shopLabel") or f"店铺 {p.shop_pk}") for p in plans],
             "timezone": row.timezone, "counts": counts,
@@ -74,7 +75,7 @@ def batch(session, actor, batch_id):
 
 
 def batches(session, actor, *, status=None, cursor=None, limit=50):
-    query = select(DailyBatch)
+    query = select(DailyBatch).where(DailyBatch.deleted_at.is_(None))
     if status == "active":
         query = query.where(DailyBatch.phase.not_in(["complete", "partial"]))
     elif status == "paused":
