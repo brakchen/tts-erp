@@ -27,8 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     # Import late so --help works without MinIO env.
-    from tts_erp_v2.storage.raw_archive import DEFAULT_BUCKET, archive_bucket_name
     from tts_erp_v2.storage.minio_client import MinioClient
+    from tts_erp_v2.storage.raw_archive import DEFAULT_BUCKET, archive_bucket_name
 
     bucket = archive_bucket_name()
     print(f"target bucket: {bucket}")

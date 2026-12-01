@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
 from tts_erp_v2.jobs import raw_cold_archive as job
 from tts_erp_v2.storage.raw_archive import (
     ARCHIVE_TABLES,
+    ArchiveConfigError,
     DEFAULT_BATCH_SIZE,
     DEFAULT_BUCKET,
+    DEFAULT_MAX_ROWS,
     MAX_BATCH_SIZE,
+    MAX_MAX_ROWS,
     ObjectPutResult,
     PayloadRow,
     PendingMeta,
@@ -26,6 +30,7 @@ from tts_erp_v2.storage.raw_archive import (
     build_object_key,
     canonical_json,
     clamp_batch_size,
+    clamp_max_rows,
     gzip_bytes,
     load_payload_sql,
     pending_meta_sql,
@@ -72,6 +77,7 @@ class FakeRepo(SqlArchiveRepository):
         self.pointers: dict[str, dict[int, dict[str, Any]]] = {}
         self.nulled: list[tuple[str, int]] = []
         self.write_fail_ids: set[int] = set()
+        self.write_zero_ids: set[int] = set()
         self.list_sql_seen: list[str] = []
 
     def list_pending(self, session, table, batch_size):
@@ -86,6 +92,8 @@ class FakeRepo(SqlArchiveRepository):
     def write_pointer(self, session, table, *, row_id, object_key, etag, nbytes, uploaded_at):
         if row_id in self.write_fail_ids:
             raise RuntimeError("pointer write failed")
+        if row_id in self.write_zero_ids:
+            return 0
         self.pointers.setdefault(table.key, {})[row_id] = {
             "key": object_key,
             "etag": etag,
@@ -98,9 +106,11 @@ class FakeRepo(SqlArchiveRepository):
         ]
         return 1
 
-    def list_purge_candidates(self, session, table, *, now, batch_size):
+    def list_purge_candidates(self, session, table, *, now, batch_size, after_id=0):
         rows = []
-        for row in self.payloads.get(table.key, {}).values():
+        for row in sorted(self.payloads.get(table.key, {}).values(), key=lambda item: item.id):
+            if row.id <= after_id:
+                continue
             pointer = self.pointers.get(table.key, {}).get(row.id)
             if not pointer:
                 continue
@@ -280,10 +290,45 @@ def test_archive_processes_only_requested_batch_size() -> None:
 
 def test_default_bucket_is_private_raw_archive_not_media(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RAW_ARCHIVE_MINIO_BUCKET", raising=False)
+    monkeypatch.delenv("MEDIA_MINIO_BUCKET", raising=False)
+    monkeypatch.delenv("TIKTOK_PUBLISH_MINIO_BUCKET", raising=False)
+    monkeypatch.delenv("RUNNINGHUB_MINIO_BUCKET", raising=False)
     monkeypatch.setenv("MINIO_BUCKET", "tts-erp-spu-images")
     assert archive_bucket_name() == "tts-erp-raw-archive"
     monkeypatch.setenv("RAW_ARCHIVE_MINIO_BUCKET", "tts-erp-spu-images")
-    with pytest.raises(Exception):
+    with pytest.raises(ArchiveConfigError):
+        archive_bucket_name()
+
+
+@pytest.mark.parametrize(
+    ("env_name", "default_or_value", "set_env"),
+    [
+        ("MEDIA_MINIO_BUCKET", "tts-erp-media", False),
+        ("TIKTOK_PUBLISH_MINIO_BUCKET", "tiktok-video", False),
+        ("RUNNINGHUB_MINIO_BUCKET", "tts-erp-runninghub", False),
+        ("MEDIA_MINIO_BUCKET", "custom-media-bucket", True),
+        ("TIKTOK_PUBLISH_MINIO_BUCKET", "custom-video-bucket", True),
+        ("RUNNINGHUB_MINIO_BUCKET", "custom-runninghub-bucket", True),
+    ],
+)
+def test_archive_bucket_rejects_reserved_buckets(
+    monkeypatch: pytest.MonkeyPatch,
+    env_name: str,
+    default_or_value: str,
+    set_env: bool,
+) -> None:
+    for name in (
+        "RAW_ARCHIVE_MINIO_BUCKET",
+        "MINIO_BUCKET",
+        "MEDIA_MINIO_BUCKET",
+        "TIKTOK_PUBLISH_MINIO_BUCKET",
+        "RUNNINGHUB_MINIO_BUCKET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    if set_env:
+        monkeypatch.setenv(env_name, default_or_value)
+    monkeypatch.setenv("RAW_ARCHIVE_MINIO_BUCKET", default_or_value)
+    with pytest.raises(ArchiveConfigError, match=env_name):
         archive_bucket_name()
 
 
@@ -467,3 +512,107 @@ def test_all_five_tables_are_catalogued() -> None:
     assert ARCHIVE_TABLES["intercepted_requests"].heat_window_days == 7
     for key in ("raw_records", "ad_raw_log", "package_raw_records", "purchase_order_raw_records"):
         assert ARCHIVE_TABLES[key].heat_window_days == 14
+
+
+def test_clamp_max_rows_has_hard_cap() -> None:
+    assert clamp_max_rows(None) == DEFAULT_MAX_ROWS
+    assert clamp_max_rows(0) == 1
+    assert clamp_max_rows(500) == 500
+    assert clamp_max_rows(1000) == MAX_MAX_ROWS
+    assert clamp_max_rows(5000) == MAX_MAX_ROWS
+
+
+def test_pointer_write_zero_rows_is_failure() -> None:
+    repo = FakeRepo()
+    store = FakeStore()
+    repo.write_zero_ids.add(21)
+    row = _payload_row("raw_records", 21, date(2026, 6, 4), {"payload": {"n": 1}})
+    _seed(repo, "raw_records", row)
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records"])
+    assert result == {"rows_total": 1, "rows_inserted": 0, "rows_failed": 1}
+    assert repo.pointers == {}
+    assert 21 in repo.payloads["raw_records"]
+
+
+def test_purge_checksum_failure_does_not_block_later_rows() -> None:
+    repo = FakeRepo()
+    store = FakeStore()
+    now = datetime(2026, 9, 20, tzinfo=UTC)
+    when = date(2026, 8, 1)
+    heat = datetime(2026, 8, 1, tzinfo=UTC)
+    bad = _payload_row("raw_records", 31, when, {"payload": {"ok": True}}, heat_instant=heat)
+    good = _payload_row("raw_records", 32, when, {"payload": {"ok": True}}, heat_instant=heat)
+    _seed(repo, "raw_records", bad)
+    _seed(repo, "raw_records", good)
+    assert archive_tables(object(), store=store, repo=repo, tables=["raw_records"])["rows_inserted"] == 2
+    repo.payloads["raw_records"][31] = _payload_row(
+        "raw_records", 31, when, {"payload": {"ok": False}}, heat_instant=heat
+    )
+    result = purge_tables(
+        object(),
+        store=store,
+        repo=repo,
+        tables=["raw_records"],
+        now=now,
+        batch_size=1,
+        confirm=True,
+        confirm_phrase="PURGE_HOT_PAYLOADS",
+        allow_env="CONFIRM",
+    )
+    assert result["rows_inserted"] == 1
+    assert result["rows_failed"] == 1
+    assert repo.nulled == [("raw_records", 32)]
+
+
+def test_cli_purge_requires_destructive_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAW_COLD_ARCHIVE_ALLOW_PURGE", "CONFIRM")
+    monkeypatch.setattr(job, "_session", lambda: MagicMock())
+    called: list[dict] = []
+
+    def fake_guard(**kwargs):
+        called.append(kwargs)
+        raise SystemExit(2)
+
+    monkeypatch.setattr(
+        "tts_erp_v2.api.deps.require_destructive_script_guard", fake_guard
+    )
+
+    def fail_purge(*args, **kwargs):
+        raise AssertionError("purge_tables must not run when the prod guard refuses")
+
+    monkeypatch.setattr(job, "purge_tables", fail_purge)
+    with pytest.raises(SystemExit) as excinfo:
+        job.main(
+            [
+                "purge",
+                "--confirm-purge-payloads",
+                "--confirm-phrase",
+                "PURGE_HOT_PAYLOADS",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert called == [
+        {
+            "script_name": "raw_cold_archive_purge",
+            "confirmation": True,
+            "dangerous": True,
+        }
+    ]
+
+
+def test_cli_upload_does_not_call_destructive_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = MagicMock()
+    monkeypatch.setattr(job, "_session", lambda: session)
+    monkeypatch.setattr(
+        job,
+        "run",
+        lambda *args, **kwargs: {"rows_total": 0, "rows_inserted": 0, "rows_failed": 0},
+    )
+
+    def boom(**kwargs):
+        raise AssertionError("upload must not call require_destructive_script_guard")
+
+    monkeypatch.setattr(
+        "tts_erp_v2.api.deps.require_destructive_script_guard", boom
+    )
+    assert job.main(["upload"]) == 0

@@ -949,21 +949,16 @@ class CampaignOptLog(Base):
 
 
 __all__ = [
-    # 广告消耗 + 插件日志
     "AdCampaign",
     "AdCoverageDaily",
     "AdDaily",
     "AdRawLog",
     "AdToday",
-    # alibaba-collector 1688 买家订单
     "AlibabaOrder",
     "AlibabaOrderDetail",
     "AlibabaRefund",
-    # buy-assistant 退款管理台账
     "BuyAssistantRefund",
-    # 广告操作日志
     "CampaignOptLog",
-    # 订单/物流/结算
     "ChromeOrder",
     "ChromeOrderLine",
     "ChromeSettlement",

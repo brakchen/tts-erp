@@ -428,7 +428,7 @@ def _run_tiktok_job(
     for shop_id in shop_ids:
         try:
             _run_tiktok_job_for_shop(spec, session_factory, shop_id=shop_id, mod=mod)
-        except Exception:
+        except Exception:  # noqa: BLE001 — per-shop tick must continue
             failures.append(shop_id)
     if failures:
         raise RuntimeError(f"{spec.job_name}: {len(failures)} shop runs failed")

@@ -70,14 +70,18 @@ python -m tts_erp_v2.jobs.raw_cold_archive upload --table raw_records --batch-si
 2. 对象内容 hash 与当前热库正文 hash 一致（并核对 etag / 对象元数据）
 3. 已离开热窗口：raw_records / ad_raw_log / 两张妙手表 14 天，intercept 7 天
 
-必须显式确认，三者缺一不可：
+必须显式确认，以下全部缺一不可：
 
 - `--confirm-purge-payloads`
 - `--confirm-phrase PURGE_HOT_PAYLOADS`
 - 环境变量 `RAW_COLD_ARCHIVE_ALLOW_PURGE=CONFIRM`
+- 与其他 oneoff 相同的 prod-shape 防护：`ALLOW_PROD_DESTRUCTIVE=1`（`require_destructive_script_guard`）。upload 不加此守卫。
+
+`RAW_COLD_ARCHIVE_MAX_ROWS` 默认 500，硬上限 1000。
 
 ```bash
 RAW_COLD_ARCHIVE_ALLOW_PURGE=CONFIRM \
+ALLOW_PROD_DESTRUCTIVE=1 \
   python -m tts_erp_v2.jobs.raw_cold_archive purge \
     --confirm-purge-payloads \
     --confirm-phrase PURGE_HOT_PAYLOADS

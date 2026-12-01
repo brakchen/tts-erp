@@ -26,6 +26,7 @@ from tts_erp_v2.storage.raw_archive import (
     PurgeNotConfirmedError,
     SqlArchiveRepository,
     archive_tables,
+    assert_purge_confirmed,
     clamp_batch_size,
     clamp_max_rows,
     purge_tables,
@@ -102,8 +103,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "purge",
         help=(
             "NULL hot payloads after pointer + checksum + heat-window checks. "
-            "Disabled unless both confirmation flags and "
-            f"{PURGE_ALLOW_ENV}={PURGE_ALLOW_VALUE} are present."
+            "Disabled unless confirmation flags, "
+            f"{PURGE_ALLOW_ENV}={PURGE_ALLOW_VALUE}, and "
+            "ALLOW_PROD_DESTRUCTIVE=1 (prod-shape) are all present."
         ),
     )
     purge.add_argument("--table", help="Comma-separated table keys (default: all five)")
@@ -140,6 +142,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 0 if result["rows_failed"] == 0 else 1
+        try:
+            assert_purge_confirmed(
+                confirm=args.confirm_purge_payloads,
+                confirm_phrase=args.confirm_phrase,
+            )
+        except PurgeNotConfirmedError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        from tts_erp_v2.api.deps import require_destructive_script_guard
+
+        require_destructive_script_guard(
+            script_name="raw_cold_archive_purge",
+            confirmation=True,
+            dangerous=True,
+        )
         try:
             result = purge_tables(
                 session,

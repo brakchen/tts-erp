@@ -42,6 +42,7 @@ PURGE_CONFIRM_PHRASE = "PURGE_HOT_PAYLOADS"
 DEFAULT_BATCH_SIZE = 50
 MAX_BATCH_SIZE = 100
 DEFAULT_MAX_ROWS = 500
+MAX_MAX_ROWS = 1000
 
 # Explicit phrase an operator must pass to the purge path.
 # Keeping it here (not in logs) so tests and the CLI share one value.
@@ -169,14 +170,36 @@ class RawArchiveStore(Protocol):
     def stat(self, object_key: str) -> dict[str, Any]: ...
 
 
+# Buckets the archiver must never write to. Env value wins; otherwise the
+# in-code default is used (MINIO_BUCKET has no implicit default).
+_RESERVED_BUCKETS: tuple[tuple[str, str | None], ...] = (
+    ("MINIO_BUCKET", None),
+    ("MEDIA_MINIO_BUCKET", "tts-erp-media"),
+    ("TIKTOK_PUBLISH_MINIO_BUCKET", "tiktok-video"),
+    ("RUNNINGHUB_MINIO_BUCKET", "tts-erp-runninghub"),
+)
+
+
+def _reserved_bucket_names() -> dict[str, str]:
+    reserved: dict[str, str] = {}
+    for env_name, default in _RESERVED_BUCKETS:
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            reserved[env_name] = raw
+        elif default:
+            reserved[env_name] = default
+    return reserved
+
+
 def archive_bucket_name() -> str:
     bucket = os.environ.get(BUCKET_ENV, DEFAULT_BUCKET).strip() or DEFAULT_BUCKET
     if not bucket:
         raise ArchiveConfigError(f"{BUCKET_ENV} must not be empty")
-    if bucket == os.environ.get("MINIO_BUCKET", "").strip():
-        raise ArchiveConfigError(
-            "raw archive must not reuse the default media/SPU MinIO bucket"
-        )
+    for env_name, reserved in _reserved_bucket_names().items():
+        if bucket == reserved:
+            raise ArchiveConfigError(
+                f"raw archive must not reuse {env_name} bucket {reserved!r}"
+            )
     return bucket
 
 
@@ -189,7 +212,7 @@ def clamp_batch_size(value: int | None = None) -> int:
 def clamp_max_rows(value: int | None = None) -> int:
     if value is None:
         value = _env_int(MAX_ROWS_ENV, DEFAULT_MAX_ROWS)
-    return max(1, int(value))
+    return max(1, min(int(value), MAX_MAX_ROWS))
 
 
 def _env_int(name: str, default: int) -> int:
@@ -307,9 +330,7 @@ def normalize_etag(etag: str | None) -> str:
 def normalize_metadata(metadata: Mapping[str, Any] | None) -> dict[str, str]:
     out: dict[str, str] = {}
     for key, value in dict(metadata or {}).items():
-        name = str(key).lower()
-        if name.startswith("x-amz-meta-"):
-            name = name[len("x-amz-meta-") :]
+        name = str(key).lower().removeprefix("x-amz-meta-")
         out[name] = "" if value is None else str(value)
     return out
 
@@ -322,7 +343,7 @@ def pending_meta_sql(table: ArchiveTable) -> str:
         date_cols = "id, captured_at"
     present = " OR ".join(f'"{col}" IS NOT NULL' for col in table.payload_columns)
     return (
-        f"SELECT {date_cols} FROM {table.qualified} "  # noqa: S608 — names from catalog
+        f"SELECT {date_cols} FROM {table.qualified} "
         f"WHERE cold_object_key IS NULL AND ({present}) "
         f"ORDER BY id LIMIT :limit"
     )
@@ -339,14 +360,14 @@ def load_payload_sql(table: ArchiveTable) -> str:
         cols.append(f'"{table.hash_column}"')
     joined = ", ".join(cols)
     return (
-        f"SELECT {joined} FROM {table.qualified} "  # noqa: S608
+        f"SELECT {joined} FROM {table.qualified} "
         f"WHERE id = ANY(:ids)"
     )
 
 
 def write_pointer_sql(table: ArchiveTable) -> str:
     return (
-        f"UPDATE {table.qualified} "  # noqa: S608
+        f"UPDATE {table.qualified} "
         f"SET cold_object_key = :key, cold_etag = :etag, "
         f"cold_bytes = :nbytes, cold_uploaded_at = :uploaded_at "
         f"WHERE id = :id AND (cold_object_key IS NULL OR cold_object_key = :key)"
@@ -367,10 +388,11 @@ def purge_candidate_sql(table: ArchiveTable) -> str:
     payload_cols = ", ".join(f'"{col}"' for col in table.payload_columns)
     hash_col = f', "{table.hash_column}"' if table.hash_column else ""
     return (
-        f"SELECT {date_cols}, {payload_cols}{hash_col}, "  # noqa: S608
+        f"SELECT {date_cols}, {payload_cols}{hash_col}, "
         f"cold_object_key, cold_etag, cold_bytes, cold_uploaded_at "
         f"FROM {table.qualified} "
         f"WHERE cold_object_key IS NOT NULL AND ({present}) AND ({heat_pred}) "
+        f"AND id > :after_id "
         f"ORDER BY id LIMIT :limit"
     )
 
@@ -378,7 +400,7 @@ def purge_candidate_sql(table: ArchiveTable) -> str:
 def null_payload_sql(table: ArchiveTable) -> str:
     assignments = ", ".join(f'"{col}" = NULL' for col in table.payload_columns)
     return (
-        f"UPDATE {table.qualified} "  # noqa: S608
+        f"UPDATE {table.qualified} "
         f"SET {assignments} "
         f"WHERE id = :id AND cold_object_key = :key"
     )
@@ -480,6 +502,7 @@ class SqlArchiveRepository:
         *,
         now: datetime,
         batch_size: int,
+        after_id: int = 0,
     ) -> list[PayloadRow]:
         cutoff = now - timedelta(days=table.heat_window_days)
         sql = text(purge_candidate_sql(table))
@@ -490,6 +513,7 @@ class SqlArchiveRepository:
                     "limit": batch_size,
                     "cutoff_ts": cutoff,
                     "cutoff_date": cutoff.date(),
+                    "after_id": after_id,
                 },
             ).mappings().all()
         out: list[PayloadRow] = []
@@ -603,7 +627,7 @@ def upload_row(
         return False
     uploaded_at = now or datetime.now(UTC)
     try:
-        repo.write_pointer(
+        updated = repo.write_pointer(
             session,
             table,
             row_id=row.id,
@@ -615,6 +639,14 @@ def upload_row(
     except Exception:
         log.exception(
             "raw archive pointer write failed table=%s id=%s key=%s",
+            table.key,
+            row.id,
+            object_key,
+        )
+        return False
+    if updated <= 0:
+        log.warning(
+            "raw archive pointer write updated 0 rows table=%s id=%s key=%s",
             table.key,
             row.id,
             object_key,
@@ -796,12 +828,18 @@ def purge_tables(
     scanned = 0
     for key in selected:
         table = ARCHIVE_TABLES[key]
+        after_id = 0
         while remaining > 0:
             candidates = repo.list_purge_candidates(
-                session, table, now=clock, batch_size=min(size, remaining)
+                session,
+                table,
+                now=clock,
+                batch_size=min(size, remaining),
+                after_id=after_id,
             )
             if not candidates:
                 break
+            after_id = max(row.id for row in candidates)
             for row in candidates:
                 scanned += 1
                 remaining -= 1
@@ -846,9 +884,11 @@ __all__ = [
     "ARCHIVE_TABLES",
     "ArchiveConfigError",
     "ArchiveTable",
-    "DEFAULT_BUCKET",
     "DEFAULT_BATCH_SIZE",
+    "DEFAULT_BUCKET",
+    "DEFAULT_MAX_ROWS",
     "MAX_BATCH_SIZE",
+    "MAX_MAX_ROWS",
     "MinioRawArchiveStore",
     "ObjectPutResult",
     "PURGE_ALLOW_ENV",
@@ -867,6 +907,7 @@ __all__ = [
     "build_object_key",
     "canonical_json",
     "clamp_batch_size",
+    "clamp_max_rows",
     "gzip_bytes",
     "load_payload_sql",
     "pending_meta_sql",

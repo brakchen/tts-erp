@@ -11,6 +11,9 @@ miaoshou.package_raw_records, and miaoshou.purchase_order_raw_records.
 payload on raw_records and the two miaoshou raw tables becomes nullable so
 a later, default-off purge step can NULL hot bodies after checksum verification.
 ad_raw_log / intercepted_requests large JSONB columns are already nullable.
+
+downgrade() restores payload to NOT NULL. Once a later, default-off purge
+has NULLed any hot payloads, downgrade is no longer possible.
 """
 
 from __future__ import annotations
