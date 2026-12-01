@@ -338,8 +338,18 @@ it('shows only a short lag label for critical sync sources', async () => {
   await screen.findByText('TEST_RESULT');
   const freshness = document.getElementById('data-freshness')!;
   await waitFor(() => expect(freshness).toHaveTextContent('TEST_crit'));
+  const title = freshness.querySelector('.erp-profit-freshness-title');
+  const content = freshness.querySelector('.erp-profit-freshness-content');
+  const sourceRow = content?.querySelector('.erp-profit-freshness-sources');
+  const fxRow = content?.querySelector('.erp-profit-freshness-fx');
+  expect(title).toHaveTextContent('数据更新');
+  expect(content?.firstElementChild).toBe(sourceRow);
+  expect(content?.lastElementChild).toBe(fxRow);
+  expect(sourceRow?.querySelector('[data-source=fx]')).toBeNull();
+  expect(fxRow?.querySelector('[data-source=fx]')).not.toBeNull();
+  expect(fxRow).toHaveTextContent('汇率快照');
   for (const { key, severity } of sources) {
-    const source = freshness.querySelector(`[data-source="${key}"]`)!;
+    const source = sourceRow?.querySelector(`[data-source="${key}"]`)!;
     expect(source).toHaveTextContent(`${key} 11/27 07:00${severity === 'crit' ? ' · 滞后' : ''}`);
     expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
     if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');

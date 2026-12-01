@@ -14,8 +14,12 @@
 .erp-spu-selection-field [data-slot=tag-group] { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .erp-spu-selection-field [data-slot=tag] { max-width: 100%; min-height: 27px; height: auto; }
 .erp-spu-selection-field .erp-spu-query-input { flex: 1 1 16rem; min-width: min(100%, 16rem); width: auto; height: 30px; min-height: 30px; padding: 3px 2px; border: 0; box-shadow: none; background: transparent; }
-.erp-profit-freshness { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); font-size: 12px; }
-.erp-profit-freshness > span { min-width: 0; overflow-wrap: anywhere; }
+.erp-profit-freshness { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; width: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.erp-profit-freshness-title { flex: 0 0 auto; padding-top: 1px; color: var(--ink-soft); font-weight: 500; }
+.erp-profit-freshness-content { display: flex; min-width: min(100%, 18rem); flex: 1 1 28rem; flex-direction: column; align-items: flex-start; gap: 4px; }
+.erp-profit-freshness-sources { display: flex; flex-wrap: wrap; flex-wrap: balance; min-width: 0; max-width: 100%; align-items: center; gap: 4px 14px; }
+.erp-profit-freshness-fx { min-width: 0; max-width: 100%; }
+.erp-profit-freshness-sources > span, .erp-profit-freshness-fx > span { min-width: 0; overflow-wrap: anywhere; }
 .erp-profit-freshness [data-severity=crit] { color: var(--danger); }
 .erp-profit-freshness [data-severity=warn] { color: var(--warn); }
 .erp-freshness-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--muted); }
