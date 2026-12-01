@@ -19,3 +19,6 @@
 [submodule "plugins/buy-assistant"]
 	path = plugins/buy-assistant
 	url = https://github.com/brakchen/buy-assistant.git
+[submodule "plugins/alibaba-collector"]
+	path = plugins/alibaba-collector
+	url = https://github.com/brakchen/alibaba-collector.git
