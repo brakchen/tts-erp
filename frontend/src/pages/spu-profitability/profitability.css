@@ -138,3 +138,9 @@
 }
 
 .erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-size: 12px; font-weight: 600; line-height: 1.3; }
+
+/* 当前广告投放状态列(后端聚合的 ad_delivery) */
+span[data-ad-delivery] { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--rule); border-radius: 4px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
+span[data-ad-delivery=active] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--rule)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+span[data-ad-delivery=inactive] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--rule)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+span[data-ad-delivery] .erp-ad-delivery-stale { color: var(--warn); font-size: 11px; }

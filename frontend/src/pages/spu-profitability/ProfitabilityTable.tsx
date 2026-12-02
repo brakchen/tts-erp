@@ -34,6 +34,31 @@ export const columns = [
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
 export function sortLabel(field: string): string { const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
+// 当前广告投放状态由后端聚合(ad_delivery):code ∈ active/inactive/unobserved/none,
+// 与报表日期窗口无关;这里只做展示,不在前端推导投放状态。
+export function adDeliveryFormatter(cell: Cell): HTMLElement {
+  const value = optionalRecord(cell.getValue());
+  const code = typeof value.code === 'string' ? value.code : 'unknown';
+  const label = typeof value.label === 'string' ? value.label : '—';
+  const active = typeof value.activeCampaignCount === 'number' ? value.activeCampaignCount : 0;
+  const linked = typeof value.linkedCampaignCount === 'number' ? value.linkedCampaignCount : 0;
+  const observed = typeof value.observedCampaignCount === 'number' ? value.observedCampaignCount : 0;
+  const wrap = document.createElement('span');
+  wrap.dataset.adDelivery = code;
+  wrap.textContent = label;
+  const parts = [`关联计划 ${linked}、已同步 ${observed}、投放中 ${active}`];
+  if (typeof value.detail === 'string' && value.detail) parts.push(value.detail);
+  if (typeof value.observedAt === 'string' && value.observedAt) parts.push(`状态采集时间 ${value.observedAt}`);
+  if (value.isStale === true) {
+    parts.push('状态更新滞后');
+    const stale = document.createElement('span');
+    stale.className = 'erp-ad-delivery-stale';
+    stale.textContent = '（滞后）';
+    wrap.append(stale);
+  }
+  wrap.title = parts.join('；');
+  return wrap;
+}
 export function ProfitabilityTable({ root, rows, sort, order, prices, meta, selectedKey, onSort, onDrill, onZoom }: {
   root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean;
   meta: RecordValue; selectedKey: string | null; onSort: (sort: string, order: 'asc' | 'desc') => void;
@@ -64,6 +89,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       const formatter = (cell: Cell) => { const row = cell.getData(); const field = cell.getField(); const output = document.createElement('span'); if (field === 'net_profit' && row.profit_status === 'loss') output.className = 'text-danger'; output.textContent = field === 'cancel_rate' || field === 'strict_full_loss_rate' ? displayPercent(cell.getValue()) : `${field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && cell.getValue() != null ? '≈' : ''}${displayValue(cell.getValue())}`; return output; };
       const instance = new Tabulator(element, {
         columns: [{ title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
+          { title: '广告投放', field: 'ad_delivery', minWidth: 92, hozAlign: 'center', headerHozAlign: 'center', headerSort: false, formatter: adDeliveryFormatter },
           ...columns.map(([title, field]) => ({ title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter })),
           ...priceGroups.map(([title, metric]) => ({ title, headerHozAlign: 'center', columns: ['mean', 'median'].map((kind) => ({ title: kind === 'mean' ? '平均值' : '中位数', field: `priceStats.${metric}.${kind}`, minWidth: 96, visible: state.current.prices, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter: (cell: Cell) => priceValue(cell.getValue(), metric === 'purchase' && optionalRecord(optionalRecord(cell.getData().priceStats)[metric]).estimated === true) })) }))],
         data: [], layout: 'fitColumns', renderVertical: 'basic', maxHeight: 'min(72vh, 880px)', sortMode: 'remote', columnDefaults: { headerWordWrap: true, vertAlign: 'middle' }, placeholder: '暂无商品',

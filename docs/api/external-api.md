@@ -608,7 +608,7 @@ SPU 盈利主端点和四个懒加载钻取端点是稳定的 readonly API。完
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。`listed_only=true` 只返回目录状态 ACTIVATE（已上架）的 SPU，与 `include_all` 解耦。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md) |
+| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。`listed_only=true` 只返回目录状态 ACTIVATE（已上架）的 SPU，与 `include_all` 解耦。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接复用 ad_daily product 维度，per-campaign 状态解释唯一出口为 `campaign_status_view` |
 | `GET /v2/analytics/spu-roi/{spu_pk}/orders` | readonly | 订单与物流证据 |
 | `GET /v2/analytics/spu-roi/{spu_pk}/settlements` | readonly | 结算组件证据 |
 | `GET /v2/analytics/spu-roi/{spu_pk}/cases` | readonly | 售后证据 |
@@ -825,6 +825,10 @@ Query parameters:
 无状态观察时，广告日明细和 SPU 广告明细的 `campaignStatus=null`；否则返回
 `code,label,detail,observedAt,receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。
 状态始终表示当前观察，不表示费用日期的历史状态；超过 20 分钟标记过期。
+SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计划的聚合
+（任一关联计划 active 即 `active`；有关联无 active 为 `inactive`；
+从未消耗链接为 `none`；有链接但全部无观察为 `unobserved`），
+聚合函数 `spu_ad_delivery_view` 只组合 `campaign_status_view`，不复制状态映射。
 旧广告金额、指标和时间筛选保持原语义。SPU 广告明细新增 `seller_id/advertiser_id`
 标明完整计划归属，避免不同店铺或广告账户的同号计划混合。
 

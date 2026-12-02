@@ -420,6 +420,7 @@ class SpuProfitability:
     projected_ad_system_actual_roi: Decimal | None
     projected_ad_system_max_ad_spend: Decimal | None
     projected_ad_system_breakeven_roi: Decimal | None
+    ad_delivery: dict | None
 
     @property
     def profit_status(self) -> str:
