@@ -227,8 +227,8 @@ it('renders the delivered-sample basis metrics in the projection card', () => {
   render(<Summary data={{ items: [], total: 0, totals, meta: { projection: null } }} />);
   const sample = screen.getByRole('region', { name: '历史预测依据' });
   expect(within(sample).getByText('已送达样本单')).toBeInTheDocument();
-  expect(within(sample).getByText('已送达全损单')).toBeInTheDocument();
-  expect(within(sample).getByText('已送达订单全损率')).toBeInTheDocument();
+  expect(within(sample).getByText('全损单')).toBeInTheDocument();
+  expect(within(sample).getByText('订单全损率')).toBeInTheDocument();
   expect(within(sample).queryByText(/已完结/)).toBeNull();
   expect(sample.querySelector('#sum-projection-delivered-basis-orders')).toHaveTextContent('353');
   expect(sample.querySelector('#sum-projection-delivered-loss-orders')).toHaveTextContent('72');

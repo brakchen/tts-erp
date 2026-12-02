@@ -208,9 +208,9 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
     The driving sample cohort is paid orders with delivery evidence (order
     status DELIVERED/COMPLETED, shipment DELIVERED, delivered_at, or tracking
     50101), whether already settled or still awaiting settlement. Full loss
-    means a terminal logistics loss or a full refund after the goods reached
-    overseas/delivery, restricted to the same delivered cohort. The resulting
-    order rate drives both the expected lost orders and risk-cohort revenue;
+    means a terminal logistics loss, a full refund after the goods reached
+    overseas/delivery, or a completed return-and-refund (RETURN_AND_REFUND)
+    case, restricted to the same delivered cohort. The resulting order rate drives both the expected lost orders and risk-cohort revenue;
     confirmed outcomes are subtracted so only the future increment remains.
     Existing COGS and ad spend stay in current profit and are never deducted a
     second time. The completed-cohort rate is still computed as a legacy wire

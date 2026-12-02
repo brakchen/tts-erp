@@ -359,7 +359,14 @@ _SQL_ROI_PROJECTION = text(
                    JOIN fulfillment.tracking_events te ON te.shipment_id = sh.id
                    WHERE sh.order_pk = so.id
                      AND te.action_code = :overseas_action_code
-               ) AS is_overseas_arrived
+               ) AS is_overseas_arrived,
+               EXISTS (
+                   SELECT 1
+                   FROM after_sales.cases rc
+                   WHERE rc.order_pk = so.id
+                     AND rc.status IN (:st0, :st1)
+                     AND rc.case_type = 'RETURN_AND_REFUND'
+               ) AS is_return_refund
         FROM selected_orders selected
         JOIN commerce.sales_orders so ON so.id = selected.order_pk
         JOIN order_gmv og ON og.order_pk = so.id
@@ -426,6 +433,7 @@ _SQL_ROI_PROJECTION = text(
                orders.is_terminal_full_loss,
                orders.is_completed,
                orders.is_completed_full_loss,
+               orders.is_return_refund,
                least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
                CASE
                    WHEN orders.is_completed_full_loss THEN sl.quantity
@@ -504,7 +512,7 @@ _SQL_ROI_PROJECTION = text(
            count(DISTINCT order_pk) FILTER (
                WHERE is_projection_sample
                  AND is_paid AND is_delivery_terminal
-                 AND is_completed_full_loss)
+                 AND (is_completed_full_loss OR is_return_refund))
                AS projection_delivered_full_loss_order_count,
            count(DISTINCT order_pk) FILTER (
                WHERE is_current_window AND is_completed_full_loss)
@@ -725,7 +733,14 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
                    JOIN fulfillment.tracking_events te ON te.shipment_id = sh.id
                    WHERE sh.order_pk = so.id
                      AND te.action_code = :overseas_action_code
-               ) AS is_overseas_arrived
+               ) AS is_overseas_arrived,
+               EXISTS (
+                   SELECT 1
+                   FROM after_sales.cases rc
+                   WHERE rc.order_pk = so.id
+                     AND rc.status IN (:st0, :st1)
+                     AND rc.case_type = 'RETURN_AND_REFUND'
+               ) AS is_return_refund
         FROM selected_orders selected
         JOIN commerce.sales_orders so ON so.id = selected.order_pk
         JOIN order_gmv og ON og.order_pk = so.id
@@ -788,6 +803,7 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
                orders.is_terminal_full_loss,
                orders.is_completed,
                orders.is_completed_full_loss,
+               orders.is_return_refund,
                least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
                CASE
                    WHEN orders.is_completed_full_loss THEN sl.quantity
@@ -831,7 +847,7 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
            count(DISTINCT order_pk) FILTER (
                WHERE is_projection_sample
                  AND is_paid AND is_delivery_terminal
-                 AND is_completed_full_loss)
+                 AND (is_completed_full_loss OR is_return_refund))
                AS projection_delivered_full_loss_order_count,
            count(DISTINCT order_pk) FILTER (
                WHERE is_current_window AND is_completed_full_loss)
