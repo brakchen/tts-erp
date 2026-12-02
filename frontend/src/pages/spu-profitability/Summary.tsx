@@ -173,13 +173,12 @@ function ProfitHelp({ data }: { data: Overview }) {
   </Modal.Root>;
 }
 
-export function Summary({ data, scope, stateMessage, salesPrices, costPrices, feeFacts, projectionControl, reportingRegion }: { data: Overview; scope?: string; stateMessage?: string; salesPrices?: ReactNode; costPrices?: ReactNode; feeFacts?: ReactNode; projectionControl?: ReactNode; reportingRegion?: string | null }) {
+export function Summary({ data, scope, dataPending, salesPrices, costPrices, feeFacts, projectionControl, reportingRegion }: { data: Overview; scope?: string; dataPending?: boolean; salesPrices?: ReactNode; costPrices?: ReactNode; feeFacts?: ReactNode; projectionControl?: ReactNode; reportingRegion?: string | null }) {
   const projection = optionalRecord(data.meta.projection);
   const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
   const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt, reportingRegion) : null;
   return <section id="summaries" className="erp-overview space-y-4" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading"><div><h2 className="erp-section-heading">经营概览</h2></div><span className="erp-report-range">{scope ?? '—'} · CNY</span></header>
-    {stateMessage && <p role="status" className="erp-table-meta">{stateMessage}</p>}
     <div className="erp-overview-kpis"><Metrics values={data.totals} meta={data.meta} metrics={kpiMetrics} prefix="kpi-" /></div>
     <div className="erp-overview-grid">
       <Card aria-label="销售"><Card.Header><Card.Title>销售</Card.Title></Card.Header><Card.Content>
@@ -188,12 +187,12 @@ export function Summary({ data, scope, stateMessage, salesPrices, costPrices, fe
         {salesPrices}
       </Card.Content></Card>
       <Card aria-label="成本"><Card.Header><Card.Title>成本</Card.Title></Card.Header><Card.Content>
-        <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} missingNotes={stateMessage ? undefined : { cogs_total: '未提供汇总；采购价为单件口径' }} metrics={[[ '采购成本', 'cogs_total', 'sum-purchase-cost' ]]} /></div>
+        <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} missingNotes={dataPending ? undefined : { cogs_total: '未提供汇总；采购价为单件口径' }} metrics={[[ '采购成本', 'cogs_total', 'sum-purchase-cost' ]]} /></div>
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
         {feeFacts}{costPrices}
       </Card.Content></Card>
       <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{projectionControl}<ProfitHelp data={data} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitHeadline data={data} showMissingNote={!stateMessage} /><ProfitComparison data={data} />
+        <ProfitHeadline data={data} showMissingNote={!dataPending} /><ProfitComparison data={data} />
         <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>
         <section id="projection-basis-card" className="erp-projection-basis" aria-label="历史预测依据">
           <header className="erp-overview-heading"><div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">历史预测依据</h3></div><span className="erp-report-range">计算日 {calculatedDay ?? '—'}</span></header>
@@ -210,8 +209,8 @@ export function PriceSummary({ data, supported, loading, error, kind }: { data?:
   const all = optionalRecord(data?.totals.priceStats);
   const visiblePrices = Object.entries(priceLabels).filter(([metric]) => (metric === 'purchase') === (kind === 'purchase'));
   return <section id={kind === 'sales' ? 'price-summary' : 'price-summary-purchase'} hidden={supported !== true} className="erp-overview-prices space-y-2" aria-label={kind === 'sales' ? '销售价格' : '采购价格'} aria-busy={loading}>
-    <span id={kind === 'sales' ? 'price-summary-status' : 'price-summary-purchase-status'} className={loading || error ? 'erp-table-meta' : 'sr-only'}>{loading ? '加载中…' : error ? `加载失败 · ${error}` : '已加载'}</span>
-    <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll"><Table.Content aria-label={kind === 'sales' ? '销售价格统计' : '采购价格统计'} className="erp-table-content erp-price-summary-table"><Table.Header><Table.Column isRowHeader>价格</Table.Column><Table.Column>均价</Table.Column><Table.Column>中位数</Table.Column></Table.Header><Table.Body>{visiblePrices.map(([metric, label]) => { const value = optionalRecord(all[metric]); return <Table.Row key={metric} id={metric}><Table.Cell>{label}</Table.Cell>{['mean', 'median'].map((statistic) => <Table.Cell key={statistic} className="erp-table-number"><span id={`price-${metric}-${statistic}`}>{loading ? '加载中…' : error ? '—' : priceValue(value[statistic], metric === 'purchase' && value.estimated === true)}</span></Table.Cell>)}</Table.Row>; })}</Table.Body></Table.Content></Table.ScrollContainer></Table>
+    <span id={kind === 'sales' ? 'price-summary-status' : 'price-summary-purchase-status'} className="sr-only">{loading ? '加载中…' : error ? `加载失败 · ${error}` : '已加载'}</span>
+    <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll"><Table.Content aria-label={kind === 'sales' ? '销售价格统计' : '采购价格统计'} className="erp-table-content erp-price-summary-table"><Table.Header><Table.Column isRowHeader>价格</Table.Column><Table.Column>均价</Table.Column><Table.Column>中位数</Table.Column></Table.Header><Table.Body>{visiblePrices.map(([metric, label]) => { const value = optionalRecord(all[metric]); return <Table.Row key={metric} id={metric}><Table.Cell>{label}</Table.Cell>{['mean', 'median'].map((statistic) => <Table.Cell key={statistic} className="erp-table-number"><span id={`price-${metric}-${statistic}`}>{loading || error ? '—' : priceValue(value[statistic], metric === 'purchase' && value.estimated === true)}</span></Table.Cell>)}</Table.Row>; })}</Table.Body></Table.Content></Table.ScrollContainer></Table>
   </section>;
 }
 

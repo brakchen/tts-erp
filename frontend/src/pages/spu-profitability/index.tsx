@@ -47,6 +47,40 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const enums = useRead(root, '/v2/config/enum-map', record);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
+  // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再
+  // 保留内联提示文案；需要重试的入口放在 toast 的 action 上。空结果等内容占位仍内联。
+  useEffect(() => {
+    if (!shops.loading && !overview.loading) return;
+    const id = toast('正在加载经营数据', { description: '正在按当前筛选条件计算 SPU ROI，请稍候…', isLoading: true, timeout: 0 });
+    return () => { toast.close(id); };
+  }, [shops.loading, overview.loading]);
+  useEffect(() => {
+    if (!overview.error) return;
+    let id = '';
+    id = toast.danger('经营概览加载失败', { description: overview.error, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); setRevision((value) => value + 1); } } });
+    return () => { toast.close(id); };
+  }, [overview.error]);
+  useEffect(() => {
+    if (!shops.error) return;
+    let id = '';
+    id = toast.danger('店铺读取失败', { description: shops.error, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); setShopRevision((value) => value + 1); } } });
+    return () => { toast.close(id); };
+  }, [shops.error]);
+  useEffect(() => {
+    if (!blocked) return;
+    const id = toast.warning('服务端冷却中', { description: '冷却结束后可重试，期间筛选操作暂不生效。', timeout: 0 });
+    return () => { toast.close(id); };
+  }, [blocked]);
+  useEffect(() => {
+    if (!dateInverted) return;
+    const id = toast.warning('起始日期不能晚于截止日期', { description: '输入已保留，修正日期后自动生效。', timeout: 0 });
+    return () => { toast.close(id); };
+  }, [dateInverted]);
+  useEffect(() => {
+    if (!unknownZone) return;
+    const id = toast.warning('当前店铺地区无法确定报表时区', { description: '请先补充受支持的地区。', timeout: 0 });
+    return () => { toast.close(id); };
+  }, [unknownZone]);
   const staleSources = useMemo(() => freshnessSources(freshness.data).filter((source) => source.stale_48h === true), [freshness.data]);
   const staleKey = staleSources.map((source) => `${String(source.key)}:${text(source.synced_at)}`).join('|');
   useEffect(() => {
@@ -114,8 +148,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       </div>
 
       {more && <div id="toolbar-more" className="flex flex-wrap items-center gap-4"><label>临时佣金费率（%）<Input id="filter-fee" aria-label="临时覆写平台佣金费率（百分比）" inputMode="decimal" value={query.feePercent} disabled={blocked} placeholder="留空使用实测 / 基线" onChange={(event) => update({ feePercent: event.target.value })} /></label><Checkbox id="filter-include-all" isSelected={query.includeAll} isDisabled={blocked} onChange={(checked) => update({ includeAll: checked })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>含无活动 SPU</Checkbox.Content></Checkbox></div>}
-      {dateInverted && <p role="alert">起始日期不能晚于截止日期；输入已保留。</p>}{unknownZone && <p role="alert">当前店铺地区无法确定报表时区，请先补充受支持的地区。</p>}
-      {blocked && <p role="status">冷却结束后可重试。</p>}
       {shop && <Selection key={`${root}:${shop.id}:${profile}`} root={root} shopPk={shop.id} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
     </section>;
   const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label="预测样本天数" value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
@@ -127,18 +159,17 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     </div>
   </section>;
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
-    <Summary data={data ?? emptyOverview} stateMessage={overview.error ? '经营概览加载失败' : overview.loading ? '加载中…' : !shop ? '请选择店铺' : undefined} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
+    <Summary data={data ?? emptyOverview} dataPending={!data} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
       reportingRegion={shop?.region} projectionControl={projectionControl}
       salesPrices={!focused && <PriceSummary data={data} supported={priceCapability} loading={overview.loading} error={overview.error} kind="sales" />}
       costPrices={!focused && <PriceSummary data={data} supported={priceCapability} loading={overview.loading} error={overview.error} kind="purchase" />}
       feeFacts={focused ? <FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} /> : undefined}
     />
     {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
-    {shops.error && <div role="alert"><p>店铺读取失败：{shops.error}</p><Button variant="secondary" isDisabled={shops.loading || shops.blocked} onPress={() => setShopRevision((value) => value + 1)}>重试店铺列表</Button></div>}{shops.loading && <p role="status">加载店铺中…</p>}
     {filterBar}
     <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
-      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} loading={overview.loading} error={overview.error} selectedKey={drill?.row.spu_pk ?? null} blocked={blocked} onSort={(sort, order) => update({ sort, order })} onDrill={receiveDrill} onZoom={setImage} onRetry={() => setRevision((value) => value + 1)} />
+      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selectedKey={drill?.row.spu_pk ?? null} onSort={(sort, order) => update({ sort, order })} onDrill={receiveDrill} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />

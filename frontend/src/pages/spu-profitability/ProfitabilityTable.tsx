@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@heroui/react';
+import { toast } from '@heroui/react';
 import { pathFor } from '../../shared/api/paths';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
 import { displayPercent, displayValue, priceValue } from './Summary';
@@ -34,15 +34,15 @@ export const columns = [
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
 export function sortLabel(field: string): string { const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
-export function ProfitabilityTable({ root, rows, sort, order, prices, meta, loading, error, selectedKey, blocked, onSort, onDrill, onZoom, onRetry }: {
+export function ProfitabilityTable({ root, rows, sort, order, prices, meta, selectedKey, onSort, onDrill, onZoom }: {
   root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean;
-  meta: RecordValue; loading: boolean; error?: string; selectedKey: string | null; blocked: boolean; onSort: (sort: string, order: 'asc' | 'desc') => void;
-  onDrill: (row: ProfitRow | null, host: HTMLElement | null) => void; onZoom: (url: string) => void; onRetry: () => void;
+  meta: RecordValue; selectedKey: string | null; onSort: (sort: string, order: 'asc' | 'desc') => void;
+  onDrill: (row: ProfitRow | null, host: HTMLElement | null) => void; onZoom: (url: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null); const table = useRef<Table | undefined>(undefined); const open = useRef<{ key: string; host: HTMLElement; opener: HTMLElement | null } | undefined>(undefined);
   const suppress = useRef(false); const [ready, setReady] = useState(false); const [failed, setFailed] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const state = useRef({ rows, sort, order, prices, meta, onSort, onDrill, onZoom, onRetry }); state.current = { rows, sort, order, prices, meta, onSort, onDrill, onZoom, onRetry };
+  const state = useRef({ rows, sort, order, prices, meta, onSort, onDrill, onZoom }); state.current = { rows, sort, order, prices, meta, onSort, onDrill, onZoom };
   function close() { state.current.onDrill(null, null); open.current?.opener?.setAttribute('aria-expanded', 'false'); open.current?.host.remove(); open.current = undefined; }
   const frozenWidth = (width: number) => width < 600 ? Math.max(100, Math.min(160, width - 156)) : 280;
   useEffect(() => {
@@ -103,7 +103,13 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, load
     for (const column of instance.getColumns()) { const key = column.getDefinition().field; if (key?.startsWith('priceStats.')) { if (prices) column.show(); else column.hide(); } }
     void instance.replaceData(rows).then(() => setFailed('')).catch(() => setFailed('表格更新失败，请刷新重试'));
   }, [ready, rows, sort, order, prices]);
+  // 表格脚本加载/数据更新失败的提示统一走 toast，重试入口放在 toast 的 action 上。
+  useEffect(() => {
+    if (!failed) return;
+    let id = '';
+    id = toast.danger('商品经营明细加载失败', { description: failed, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); setAttempt((value) => value + 1); } } });
+    return () => { toast.close(id); };
+  }, [failed]);
   return <div className="min-w-0 space-y-2"><div id="rows" ref={host} className="erp-profit-grid" role="grid" aria-label="SPU 盈利明细表" />
-    {loading && <p role="status">加载中…</p>}{(error || failed) && <div role="alert"><p>{error ?? failed}</p><Button type="button" id="retry-link" isDisabled={blocked || loading} onPress={() => { if (blocked || loading) return; if (failed) setAttempt((value) => value + 1); else onRetry(); }}>重试</Button></div>}
   </div>;
 }
