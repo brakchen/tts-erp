@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy import select, text
@@ -13,6 +16,7 @@ from tts_erp_v2.db.models import (
     CaseLine,
     ChannelAccount,
     Credentials,
+    RawRecord,
     SalesOrder,
     SalesOrderLine,
     SyncIssue,
@@ -22,6 +26,12 @@ from tts_erp_v2.sync_worker import watermarks
 from tts_erp_v2.sync_worker.job_runner import run_with_sync_job
 
 pytestmark = [pytest.mark.domain_after_sales, pytest.mark.layer_integration]
+
+
+def _expected_payload_hash(payload: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 @pytest.fixture(autouse=True)
@@ -204,6 +214,34 @@ def test_after_sales_writes_returns_and_cancellations(db_session) -> None:
         db_session, job_name="tiktok.after_sales", scope=account.shop_id
     )
     assert cursor == 1_700_000_600_000
+    return_payload = _return_payload("R1", "TEST_SO_A")
+    cancel_payload = _cancel_payload(
+        "C1",
+        "TEST_SO_A",
+        lines=[
+            {
+                "line_id": "CL1",
+                "quantity": 1,
+                "refund_amount": {"amount": "5.00", "currency": "USD"},
+            }
+        ],
+    )
+    return_raw = db_session.execute(
+        select(RawRecord).where(
+            RawRecord.endpoint == "/return_refund/202309/returns/search",
+            RawRecord.external_id == "R1",
+        )
+    ).scalar_one()
+    cancel_raw = db_session.execute(
+        select(RawRecord).where(
+            RawRecord.endpoint == "/return_refund/202309/cancellations/search",
+            RawRecord.external_id == "C1",
+        )
+    ).scalar_one()
+    assert return_raw.payload == return_payload
+    assert return_raw.payload_hash == _expected_payload_hash(return_payload)
+    assert cancel_raw.payload == cancel_payload
+    assert cancel_raw.payload_hash == _expected_payload_hash(cancel_payload)
 
 
 def test_after_sales_unknown_order_writes_sync_issue(db_session) -> None:

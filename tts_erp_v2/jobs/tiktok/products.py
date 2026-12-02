@@ -49,6 +49,7 @@ from tts_erp_v2.db.models import (
     SalesOrderLine,
     SyncIssue,
 )
+from tts_erp_v2.jobs.raw_payload_hash import canonical_payload_hash
 from tts_erp_v2.jobs.tiktok import spu_link
 from tts_erp_v2.proxy.errors import RateLimitedError
 from tts_erp_v2.sync_worker.job_runner import JobResult
@@ -327,7 +328,7 @@ def run(
             raise
         except RateLimitedError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — boundary
             image_errors[product_id] = exc
 
     for raw in products:
@@ -377,6 +378,7 @@ def run(
                 endpoint=ENDPOINT,
                 external_id=p_fields["spu_id"],
                 payload=raw,
+                payload_hash=canonical_payload_hash(raw),
             )
             session.add(raw_row)
             session.flush()

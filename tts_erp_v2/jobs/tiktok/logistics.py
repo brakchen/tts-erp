@@ -53,6 +53,7 @@ from tts_erp_v2.db.models import (
     SyncIssue,
     TrackingEvent,
 )
+from tts_erp_v2.jobs.raw_payload_hash import canonical_payload_hash
 from tts_erp_v2.jobs.tiktok.shipment_stubs import extract_shipment_stub
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
@@ -632,6 +633,7 @@ def run(
                 endpoint=TRACKING_ENDPOINT_TEMPLATE.format(order_id=oid),
                 external_id=target["external_package_id"],
                 payload=raw_tracking,
+                payload_hash=canonical_payload_hash(raw_tracking),
             )
             session.add(raw_row)
             session.flush()
