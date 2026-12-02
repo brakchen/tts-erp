@@ -4798,8 +4798,8 @@ def test_spu_roi_js_shop_switch_listener_before_early_return():
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
     assert "shopPk: id, spuIds: []" in page and "query.datesTouched" in page
     assert "'/v2/config/enum-map'" in page
-    assert "shopRevision" in page and "重试店铺列表" in page
-    assert "shops.loading || shops.blocked" in page
+    assert "shopRevision" in page and "店铺读取失败" in page
+    assert "shops.loading || blocked" in page
     for obsolete in ("REDIRECT_COUNTDOWN_SEC", "秒后自动返回首页", "showToast"):
         assert obsolete not in page
 
