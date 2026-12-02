@@ -11,6 +11,8 @@ follows the legacy v1 contract:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,6 +34,12 @@ from tts_erp_v2.sync_worker import watermarks
 from tts_erp_v2.sync_worker.job_runner import run_with_sync_job
 
 pytestmark = [pytest.mark.domain_logistics, pytest.mark.layer_integration]
+
+
+def _expected_payload_hash(payload: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 class FakeProxy:
@@ -157,6 +165,51 @@ def test_logistics_writes_shipment_and_tracks_watermark(db_session) -> None:
         db_session, job_name="tiktok.logistics", scope=account.shop_id
     )
     assert cursor == 1_700_002_100_000
+    tracking_payload = [
+        {
+            "action_code": 20101,
+            "description": "Order placed.",
+            "update_time_millis": 1_700_002_100_000,
+            "location": "HCMC",
+        },
+    ]
+    tracking_raw = (
+        db_session.execute(
+            select(RawRecord).where(
+                RawRecord.endpoint
+                == "/fulfillment/202309/orders/TEST_SO_L/tracking"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(tracking_raw) == 1
+    assert tracking_raw[0].payload == tracking_payload
+    assert tracking_raw[0].payload_hash == _expected_payload_hash(tracking_payload)
+
+    # Same payload still appends a new raw row; do not reuse by hash.
+    invoke_seeded_job(
+        run_with_sync_job,
+        db_session,
+        job_name="tiktok.logistics",
+        credential_id=account.credential_id,
+        inner=logistics_job.run,
+        inner_kwargs={"proxy_call": proxy, "shop_id": account.shop_id},
+    )
+    tracking_raw = (
+        db_session.execute(
+            select(RawRecord).where(
+                RawRecord.endpoint
+                == "/fulfillment/202309/orders/TEST_SO_L/tracking"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(tracking_raw) == 2
+    assert {row.payload_hash for row in tracking_raw} == {
+        _expected_payload_hash(tracking_payload)
+    }
 
 
 def test_select_tracking_targets_does_not_load_full_raw_record(db_session) -> None:

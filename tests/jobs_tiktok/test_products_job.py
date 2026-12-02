@@ -9,6 +9,8 @@ Verifies:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 import pytest
@@ -20,6 +22,7 @@ from tts_erp_v2.db.models import (
     ChannelProduct,
     ChannelProductVariant,
     Credentials,
+    RawRecord,
     SalesOrder,
     SalesOrderLine,
     SyncIssue,
@@ -30,6 +33,12 @@ from tts_erp_v2.sync_worker import watermarks
 from tts_erp_v2.sync_worker.job_runner import run_with_sync_job
 
 pytestmark = [pytest.mark.domain_commerce, pytest.mark.layer_integration]
+
+
+def _expected_payload_hash(payload: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 class FakeProxy:
@@ -153,6 +162,29 @@ def test_products_first_run_writes_products_and_variants(db_session) -> None:
         db_session, job_name="tiktok.products", scope=account.shop_id
     )
     assert cursor == 1_700_000_200_000  # ms
+    expected_payloads = {
+        "P1": _product_payload(
+            "P1",
+            update_time=1_700_000_100,
+            variants=[_variant_payload("V1", update_time=1_700_000_100)],
+        ),
+        "P2": _product_payload("P2", update_time=1_700_000_200),
+    }
+    raw_rows = (
+        db_session.execute(
+            select(RawRecord).where(
+                RawRecord.endpoint == "/product/202309/products/search",
+                RawRecord.external_id.in_(["P1", "P2"]),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {row.external_id for row in raw_rows} == {"P1", "P2"}
+    by_id = {row.external_id: row for row in raw_rows}
+    for spu_id, payload in expected_payloads.items():
+        assert by_id[spu_id].payload == payload
+        assert by_id[spu_id].payload_hash == _expected_payload_hash(payload)
 
 
 def test_products_second_run_advances_watermark_only(db_session) -> None:

@@ -28,6 +28,7 @@ from tts_erp_v2.db.models import (
     SalesOrder,
     SalesOrderLine,
 )
+from tts_erp_v2.jobs.raw_payload_hash import canonical_payload_hash
 from tts_erp_v2.jobs.runner import record_sync_issue
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
@@ -375,6 +376,7 @@ def _process_one_type(
                 endpoint=endpoint,
                 external_id=fields["external_case_id"],
                 payload=raw,
+                payload_hash=canonical_payload_hash(raw),
             )
             session.add(raw_row)
             session.flush()
