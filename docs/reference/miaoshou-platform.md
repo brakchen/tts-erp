@@ -132,10 +132,6 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
   `data.orderPackageList[].items[].originalPrice` 是平台商品原始售价，币种随包裹的
   `orderInfo.currency`。2026-11-11 用现有签名凭据实测，TikTok 样本的订单币种为 VND，
   单件商品的 `originalPrice` 与订单的 `productAmount` 相等。这个字段不能写入 CNY 采购成本。
-- [获取采购单列表](https://qrzmpphmpd.apifox.cn/492780567e0.md) 的
-  `data.goodsPurchaseOrderList[].goodsPurchaseOrderSkuList[].purchasePrice` 才是该接口定义的 SKU
-  采购单价。同一账号实测无筛选、1688 来源、已完成状态、已知采购单号均返回 `total=0`。
-  文档也没有给出采购明细到 TikTok 店铺和 SPU 的明确关联键。
 - 代发采购记录另有两个签名接口。列表（Apifox `api-523326861`）为
   `POST /open/v1/order/purchase_order/purchase_record/search_list`，详情（`api-523329034`）为
   `POST /open/v1/order/purchase_order/purchase_record/get_detail`。两者都定义了顶层采购商品的
