@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './index';
 import type { FrontendBootstrap } from '../../shared/contracts';
 
-vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, error }: { rows: { spu_id: string }[]; error?: string }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}</span>)}{error && <p role="alert">{error}</p>}</div> }));
+vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows }: { rows: { spu_id: string }[] }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}</span>)}</div> }));
 // Keep Summary real by default for layout, dates and the focused-save integration.
 // Request/selection cases opt out explicitly; Summary.test.tsx owns metric detail.
 const componentScope = vi.hoisted(() => ({ renderSummary: true }));
@@ -212,13 +212,17 @@ it('inverted date edits retain both inputs without querying a widened range', as
   fireEvent.change(screen.getByLabelText('销售/退款起始日期（空 = 不限）'), { target: { value: '2026-10-01' } });
   expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue('2026-10-01');
   expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue('2026-09-30');
-  expect(screen.getByRole('alert')).toHaveTextContent('起始日期不能晚于截止日期');
+  expect(await screen.findByText('起始日期不能晚于截止日期')).toBeVisible();
 });
 it('explains only the typed missing-FX error and leaves no old successful result visible', async () => {
   overviewError = { code: 'FX_RATE_UNAVAILABLE' };
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
-  // 加载中的 toast 也占 alert 角色，按错误文本定位内联报错。
-  expect(await screen.findByText('汇率数据缺失，无法计算结果')).toBeVisible();
+  // 失败提示统一走 toast，重试入口在 toast 的 action 上。
+  expect(await screen.findByText('经营概览加载失败')).toBeVisible();
+  expect(screen.getByText('汇率数据缺失，无法计算结果')).toBeVisible();
+  const before = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).length;
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).length).toBeGreaterThan(before));
   expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
 });
 it('a server write denial remains a denial after reading the focused facts', async () => {
@@ -390,7 +394,8 @@ it('shows a loading toast while the overview computes and closes it once data ar
     return original(input, init);
   });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
-  expect(await screen.findByText('正在加载经营数据')).toBeVisible();
+  // 店铺列表加载阶段也会短暂出现同名 toast，等概览请求挂起后的稳定实例。
+  await waitFor(() => expect(screen.getByText('正在加载经营数据')).toBeVisible());
   expect(screen.getByText('正在按当前筛选条件计算 SPU ROI，请稍候…')).toBeVisible();
   await act(async () => { finish(); });
   await screen.findByText('TEST_RESULT');

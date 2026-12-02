@@ -109,11 +109,13 @@
 - 复用：修改一次导航/Header 能在所有已迁移页面生效；至少两个不同页面验证同一骨架，不能
   每个页面都有自己的导航和 Header 副本。
 
-### 5.2.1 操作结果反馈（Toast）
+### 5.2.1 提示信息反馈（Toast）
 
-写操作的结果反馈统一走 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`，它基于全站共用的 AppShell 内 `Toast.Provider`：成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失；流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+需要提示用户的信息统一走 toast（全站共用的 AppShell 内 `Toast.Provider`），页面内不再保留「加载中…」「加载失败」「冷却结束后可重试」这类内联提示文案；重试等动作入口放在 toast 的 `actionProps` 上。空结果、空清单、面板内的数据占位（如「—」）属于内容展示，仍内联呈现。既有页面的内联提示在下次改动该页面时迁移（SPU ROI / 重点关注 SPU 已按此执行）。
 
-一次性操作结果用 toast；请求等待状态用 `pending()`（带加载指示、不自动消失，请求结束后调用返回的关闭句柄）。空结果、服务端冷却/限流等待，以及「查询核对 → 明确重试」这类需要页面内动作的多步恢复流程仍内联展示。表单字段校验错误默认在字段下内联；登录页已改为把字段错误并入失败 toast（字段仅保留标红）。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
+写操作的一次性结果反馈统一走 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`：成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失；流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+
+持续性状态（加载中、冷却中、校验未通过）用不自动消失（`timeout: 0`）的 toast，状态消失时在 effect cleanup 里关闭；请求等待状态也可用 `pending()`（带加载指示，请求结束后调用返回的关闭句柄）。表单字段校验提醒走 toast，字段仅保留标红。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
 
 HeroUI 内容槽有自身布局默认值，例如 Card.Content 默认纵向排列；页面应通过公开 API 或内层布局容器
 表达所需排列，不全局改库样式。按钮式链接按[官方组合方式](https://heroui.com/en/docs/react/getting-started/composition)
