@@ -217,7 +217,8 @@ it('inverted date edits retain both inputs without querying a widened range', as
 it('explains only the typed missing-FX error and leaves no old successful result visible', async () => {
   overviewError = { code: 'FX_RATE_UNAVAILABLE' };
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
-  expect(await screen.findByRole('alert')).toHaveTextContent('汇率数据缺失，无法计算结果');
+  // 加载中的 toast 也占 alert 角色，按错误文本定位内联报错。
+  expect(await screen.findByText('汇率数据缺失，无法计算结果')).toBeVisible();
   expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
 });
 it('a server write denial remains a denial after reading the focused facts', async () => {
@@ -376,6 +377,24 @@ it('shows one persistent danger toast for sources stale over 48 hours', async ()
   expect(await screen.findByText('数据同步严重滞后')).toBeVisible();
   expect(screen.getAllByText('数据同步严重滞后')).toHaveLength(1);
   expect(screen.getByText('订单、物流 已超过 48 小时未同步，页面数据可能不是最新。请立即检查同步任务。')).toBeVisible();
+});
+
+it('shows a loading toast while the overview computes and closes it once data arrives', async () => {
+  componentScope.renderSummary = false;
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: () => void;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?')) {
+      calls.push({ url: String(input), init });
+      return new Promise<Response>((resolve) => { finish = () => { void original(input, init).then(resolve); }; });
+    }
+    return original(input, init);
+  });
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  expect(await screen.findByText('正在加载经营数据')).toBeVisible();
+  expect(screen.getByText('正在按当前筛选条件计算 SPU ROI，请稍候…')).toBeVisible();
+  await act(async () => { finish(); });
+  await screen.findByText('TEST_RESULT');
+  await waitFor(() => expect(screen.queryByText('正在加载经营数据')).toBeNull());
 });
 
 it('hides calculation notes on the SPU ROI page', async () => {

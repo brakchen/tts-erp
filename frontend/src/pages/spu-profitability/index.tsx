@@ -1,5 +1,6 @@
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
+import { useOperationToast } from '../../shared/operation-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
@@ -47,6 +48,13 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const enums = useRead(root, '/v2/config/enum-map', record);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
+  const notify = useOperationToast();
+  // 概览查询是重计算请求，内联「加载中…」之外再给一条不自动消失的加载 toast，
+  // 请求结束（成功或失败）即关闭。
+  useEffect(() => {
+    if (!overview.loading) return;
+    return notify.pending('正在加载经营数据', '正在按当前筛选条件计算 SPU ROI，请稍候…');
+  }, [overview.loading, notify]);
   const staleSources = useMemo(() => freshnessSources(freshness.data).filter((source) => source.stale_48h === true), [freshness.data]);
   const staleKey = staleSources.map((source) => `${String(source.key)}:${text(source.synced_at)}`).join('|');
   useEffect(() => {
