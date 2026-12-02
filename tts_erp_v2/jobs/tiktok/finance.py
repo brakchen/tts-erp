@@ -88,9 +88,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -463,15 +463,17 @@ def _store_raw(
     statements cursor re-fetches its boundary items (``statement_time_ge``
     is >=, so the newest day's statement + transactions repeat each tick)
     - so blindly appending a RawRecord per fetch grew the table without
-    bound. We key on (endpoint, external_id, payload): an identical
-    payload reuses the FIRST copy (business rows keep pointing at it),
-    while a genuinely-changed payload still appends a fresh audit row.
+    bound. An identical payload reuses the FIRST copy (business rows
+    keep pointing at it), while a genuinely-changed payload still
+    appends a fresh audit row.
 
-    ``payload_hash`` is sha256 of the canonical sorted-keys JSON - same
-    convention as jobs/tiktok/orders.py::_store_raw and
-    jobs/runner.py::record_raw_payload - and doubles as the quick dedup
-    key. Rows written before hashing existed (payload_hash NULL) are
-    matched by payload equality and upgraded in place.
+    Dedup is only ``(endpoint, external_id, payload_hash)``. The hash is
+    sha256 of the canonical sorted-keys JSON — same convention as
+    jobs/tiktok/orders.py::_store_raw and jobs/runner.py::record_raw_payload.
+    Do not load or compare ``payload`` jsonb: after a later payload wipe,
+    jsonb equality would miss the existing row. Pre-hash rows
+    (``payload_hash`` NULL) are filled by
+    ``scripts/oneoff_backfill_raw_payload_hashes.py``, not in this path.
     """
     payload_bytes = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode(
         "utf-8"
@@ -479,20 +481,23 @@ def _store_raw(
     payload_hash = hashlib.sha256(payload_bytes).hexdigest()
     existing = session.execute(
         select(RawRecord)
+        .options(
+            load_only(
+                RawRecord.id,
+                RawRecord.endpoint,
+                RawRecord.external_id,
+                RawRecord.payload_hash,
+            )
+        )
         .where(
             RawRecord.endpoint == endpoint,
             RawRecord.external_id == external_id,
-            or_(
-                RawRecord.payload_hash == payload_hash,
-                RawRecord.payload == payload,
-            ),
+            RawRecord.payload_hash == payload_hash,
         )
         .order_by(RawRecord.id)
         .limit(1)
     ).scalar_one_or_none()
     if existing is not None:
-        if existing.payload_hash is None:
-            existing.payload_hash = payload_hash  # upgrade pre-hash rows
         return existing
     row = RawRecord(
         endpoint=endpoint,

@@ -1268,7 +1268,104 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
     assert payout.raw_record_id == payout_rows[0].id
 
 
+
+def test_store_raw_dedups_by_hash_when_payload_emptied(db_session) -> None:
+    """After payload wipe, dedup must still reuse the hashed row.
+
+    jsonb equality would fail once payload is emptied; hash-only lookup
+    must not load or compare the jsonb column.
+    """
+    import hashlib
+    import json
+
+    from sqlalchemy import event
+
+    payload = {"payment_id": "PAY_EMPTY", "amount": "1"}
+    expected = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    first = RawRecord(
+        endpoint=finance_job.PAYOUTS_ENDPOINT,
+        external_id="PAY_EMPTY",
+        payload={},
+        payload_hash=expected,
+    )
+    db_session.add(first)
+    db_session.flush()
+
+    statements: list[str] = []
+
+    def record_query(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db_session.bind, "before_cursor_execute", record_query)
+    try:
+        reused = finance_job._store_raw(
+            db_session,
+            endpoint=finance_job.PAYOUTS_ENDPOINT,
+            external_id="PAY_EMPTY",
+            payload=payload,
+        )
+    finally:
+        event.remove(db_session.bind, "before_cursor_execute", record_query)
+
+    assert reused.id == first.id
+    rows = list(
+        db_session.execute(
+            select(RawRecord).where(
+                RawRecord.endpoint == finance_job.PAYOUTS_ENDPOINT,
+                RawRecord.external_id == "PAY_EMPTY",
+            )
+        ).scalars()
+    )
+    assert len(rows) == 1
+    lookup_sql = [sql for sql in statements if "integration.raw_records" in sql.lower() or "raw_records" in sql.lower()]
+    assert lookup_sql, statements
+    # The lookup must not compare or select the jsonb payload column.
+    # payload_hash is a varchar and is expected in the SQL.
+    for sql in lookup_sql:
+        assert "payload_hash" in sql
+        # Strip the hash column name so a bare "payload" token would still fail.
+        stripped = sql.replace("payload_hash", "")
+        assert "payload" not in stripped.lower()
+
+
+def test_store_raw_does_not_match_prehash_rows_by_jsonb(db_session) -> None:
+    """NULL payload_hash rows are no longer matched by jsonb equality.
+
+    Fill them with scripts/oneoff_backfill_raw_payload_hashes.py before
+    relying on hash-only dedup in production.
+    """
+    payload = {"payment_id": "PAY_PREHASH", "amount": "2"}
+    first = RawRecord(
+        endpoint=finance_job.PAYOUTS_ENDPOINT,
+        external_id="PAY_PREHASH",
+        payload=payload,
+        payload_hash=None,
+    )
+    db_session.add(first)
+    db_session.flush()
+    second = finance_job._store_raw(
+        db_session,
+        endpoint=finance_job.PAYOUTS_ENDPOINT,
+        external_id="PAY_PREHASH",
+        payload=payload,
+    )
+    assert second.id != first.id
+    assert second.payload_hash is not None
+    rows = list(
+        db_session.execute(
+            select(RawRecord).where(
+                RawRecord.endpoint == finance_job.PAYOUTS_ENDPOINT,
+                RawRecord.external_id == "PAY_PREHASH",
+            )
+        ).scalars()
+    )
+    assert len(rows) == 2
+
+
 def test_finance_payout_cursor_falls_back_to_create_time(db_session) -> None:
+
     """Real 202309 /payments payloads have no ``update_time``; the payouts
     watermark must advance off ``create_time`` so the sub-job stops
     re-pulling everything every tick (and writing a cursor row)."""
