@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -287,3 +287,48 @@ def campaign_status_view(
         "rawStatus": status,
         "rawOptStatus": snapshot.get("raw_opt_status"),
     }
+
+
+def spu_ad_delivery_view(
+    snapshots: Iterable[Mapping[str, Any] | None], *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Aggregate one SPU's linked campaigns into a single delivery indicator.
+
+    ``snapshots`` carries one entry per linked campaign; a ``None`` entry marks
+    a linked campaign whose state was never observed. Per-campaign raw-code
+    interpretation stays with :func:`campaign_status_view`; this aggregation
+    only composes it and never re-implements the mapping.
+    """
+    snaps = list(snapshots)
+    linked = len(snaps)
+    current = now or datetime.now(UTC)
+    observed = [view for s in snaps if (view := campaign_status_view(s, now=current))]
+    if not observed:
+        return {
+            "code": "unobserved" if linked else "none",
+            "label": "尚未同步" if linked else "无投放记录",
+            "detail": None,
+            "activeCampaignCount": 0,
+            "linkedCampaignCount": linked,
+            "observedCampaignCount": 0,
+            "observedAt": None,
+            "isStale": False,
+        }
+    active = [v for v in observed if v["code"] == "active"]
+    freshest = max(observed, key=lambda v: v["observedAt"])
+    base: dict[str, Any] = {
+        "activeCampaignCount": len(active),
+        "linkedCampaignCount": linked,
+        "observedCampaignCount": len(observed),
+        "observedAt": freshest["observedAt"],
+        "isStale": freshest["isStale"],
+    }
+    if active:
+        return {"code": "active", "label": "投放中", "detail": None, **base}
+    counts: dict[str, int] = {}
+    labels: dict[str, str] = {}
+    for v in observed:
+        counts[v["code"]] = counts.get(v["code"], 0) + 1
+        labels[v["code"]] = v["label"]
+    detail = "、".join(f"{labels[code]}×{counts[code]}" for code in counts)
+    return {"code": "inactive", "label": "未投放", "detail": detail, **base}

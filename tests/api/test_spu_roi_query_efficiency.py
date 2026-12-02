@@ -24,6 +24,7 @@ pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
 _FACT_QUERIES = (
     "_SQL_ROI_AD",
+    "_SQL_ROI_AD_STATUS",
     "_SQL_ROI_SALES",
     "_SQL_ROI_ROW_STATUS",
     "_SQL_ROI_REFUNDS",

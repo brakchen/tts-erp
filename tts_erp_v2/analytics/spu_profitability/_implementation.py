@@ -67,7 +67,10 @@ from tts_erp_v2.db.constants import (
     SHOP_FEE_RATE_CALCULATION_VERSION,
 )
 from tts_erp_v2.fx.rates import load_rate_map
-from tts_erp_v2.plugin.ads.campaign_status import campaign_status_view
+from tts_erp_v2.plugin.ads.campaign_status import (
+    campaign_status_view,
+    spu_ad_delivery_view,
+)
 from tts_erp_v2.reporting.purchase_cost import load_effective_purchase_prices
 
 log = logging.getLogger(__name__)
@@ -160,6 +163,40 @@ _SQL_ROI_AD = text(
     GROUP BY spu_pk
     """
 )
+
+# 当前广告投放状态(v11 新增):与日期窗口无关的"当前态"。链接复用
+# _SQL_ROI_AD 同一链路(ad_daily product 维度 → shops/products_spu),
+# 状态取 plugin.ad_campaigns 最新观察(LEFT JOIN 保留"有链接但从未观察"),
+# 原始码解释统一走 plugin.ads.campaign_status 的 campaign_status_view /
+# spu_ad_delivery_view,不在 SQL 内复制状态逻辑。
+_SQL_ROI_AD_STATUS = text(
+    """
+    SELECT DISTINCT cp.id AS spu_pk,
+           d.campaign_id,
+           ac.raw_primary_status,
+           ac.raw_status,
+           ac.raw_opt_status,
+           ac.observed_at,
+           ac.received_at
+    FROM commerce.products_spu cp
+    JOIN commerce.shops ca ON ca.platform = 'tiktok' AND ca.id = cp.shop_pk
+    JOIN (
+        SELECT DISTINCT seller_id, advertiser_id, campaign_id, product_id
+        FROM plugin.ad_daily
+        WHERE endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+          AND seller_id = ANY(CAST(:selected_seller_ids AS text[]))
+    ) d ON d.seller_id = ca.shop_id AND d.product_id = cp.spu_id
+    LEFT JOIN plugin.ad_campaigns ac
+      ON ac.seller_id = d.seller_id
+     AND ac.advertiser_id = d.advertiser_id
+     AND ac.campaign_id = d.campaign_id
+    WHERE cp.id = ANY(CAST(:selected_pks AS bigint[]))
+    """
+)
+
+# 无广告链接的 SPU 的兜底视图(无投放记录);有链接但未观察由
+# spu_ad_delivery_view 产出 unobserved。
+_AD_DELIVERY_NONE = spu_ad_delivery_view(())
 
 # 主表 SQL ── 销售域（v7 CTE：已/未结算分层 + line_net 分摊 + per-SPU 桶）
 # Bound orders before reading evidence; order_gmv still includes every line of
@@ -1989,6 +2026,33 @@ def _query_spu_roi(
         int(r["spu_pk"]): r for r in ad_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
+    ad_status_rows = (
+        sess.execute(_SQL_ROI_AD_STATUS, common_fact_params)
+        .mappings()
+        .all()
+        if selected_pks
+        else []
+    )
+    linked_snapshots: dict[int, list[dict | None]] = {}
+    for r in ad_status_rows:
+        pk = int(r["spu_pk"])
+        snapshot = (
+            {
+                "raw_primary_status": r["raw_primary_status"],
+                "raw_status": r["raw_status"],
+                "raw_opt_status": r["raw_opt_status"],
+                "observed_at": r["observed_at"],
+                "received_at": r["received_at"],
+            }
+            if r["observed_at"] is not None
+            else None
+        )
+        linked_snapshots.setdefault(pk, []).append(snapshot)
+    ad_delivery_map = {
+        pk: spu_ad_delivery_view(snaps)
+        for pk, snaps in linked_snapshots.items()
+    }
+
     sales_rows = (
         sess.execute(
             _SQL_ROI_SALES,
@@ -2549,6 +2613,7 @@ def _query_spu_roi(
                 "roi_l0": roi_l0,
                 "ad_first_day": ad_first_day,
                 "ad_last_day": ad_last_day,
+                "ad_delivery": ad_delivery_map.get(pk) or _AD_DELIVERY_NONE,
                 "order_count": order_count,
                 "cancelled_order_count": cancelled_orders,
                 "total_orders": formula.total_orders,
