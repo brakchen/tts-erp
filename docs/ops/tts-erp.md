@@ -5,7 +5,7 @@
 | 位置 | 生产职责 |
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
-| 云 PostgreSQL（`47.104.129.50:5432`，凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
+| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
 | HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
 
