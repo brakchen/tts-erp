@@ -1,38 +1,42 @@
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProfitabilityTable } from './ProfitabilityTable';
 import type { ProfitRow } from './contracts';
 
 // 捕获传给 Tabulator 构造函数的 options，直接调用商品列 formatter 验证
 // flag 渲染,不模拟完整表格渲染。
-interface CapturedOptions { columns: { field?: string; formatter?: (cell: unknown) => HTMLElement }[] }
+interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; formatter?: unknown; titleFormatter?: unknown }[] }
 let options: CapturedOptions | undefined;
-let handlers: Record<string, () => void>;
+let handlers: Record<string, (...args: unknown[]) => void>;
 
 class FakeTabulator {
   constructor(_host: HTMLElement, opts: Record<string, unknown>) {
     options = opts as unknown as CapturedOptions; handlers = {};
     queueMicrotask(() => handlers.tableBuilt?.());
   }
-  on(name: string, handler: () => void) { handlers[name] = handler; }
+  on(name: string, handler: (...args: unknown[]) => void) { handlers[name] = handler; }
   replaceData() { return Promise.resolve(); }
   setSort() {}
   getColumns() { return []; }
+  getRows() { return []; }
+  getSelectedRows() { return []; }
+  selectRow() {}
+  deselectRow() {}
   updateColumnDefinition() { return Promise.resolve(); }
   destroy() {}
 }
 
 const base: ProfitRow = { spu_pk: '101', spu_id: 'TEST_SPU', title: 'TEST 商品', status: 'ACTIVATE', main_image_url: null };
 
-async function mount() {
+async function mount(props: { onSelect?: (spuId: string, selected: boolean) => void } = {}) {
   await act(async () => {
-    render(<ProfitabilityTable root="" rows={[]} sort="roi_real" order="desc" prices={false} meta={{}} selectedKey={null} onSort={() => {}} onDrill={() => {}} onZoom={() => {}} />);
+    render(<ProfitabilityTable root="" rows={[]} sort="roi_real" order="desc" prices={false} meta={{}} selectedKey={null} selected={[]} onSelect={props.onSelect ?? (() => {})} onSort={() => {}} onDrill={() => {}} onZoom={() => {}} />);
   });
 }
 
 function productCell(row: ProfitRow): HTMLElement {
   const column = options!.columns.find((c) => c.field === 'spu_id')!;
-  return column.formatter!({ getData: () => row, getValue: () => row.spu_id, getField: () => 'spu_id' });
+  return (column.formatter as (cell: unknown) => HTMLElement)({ getData: () => row, getValue: () => row.spu_id, getField: () => 'spu_id' });
 }
 
 beforeEach(() => { options = undefined; (window as { Tabulator?: unknown }).Tabulator = FakeTabulator; });
@@ -51,4 +55,38 @@ it('inactive/unobserved/none/缺失值一律不展示投广中标签', async () 
     const cell = productCell({ ...base, ad_delivery: adDelivery });
     expect(cell.querySelector('span[data-flag=ad-delivery]')).toBeNull();
   }
+});
+
+it('商品列提供单行复制按钮：只写剪贴板并阻止冒泡到行点击', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  await mount();
+  const cell = productCell(base);
+  const host = document.createElement('div'); host.append(cell);
+  let bubbled = 0; host.addEventListener('click', () => { bubbled += 1; });
+  const copy = cell.querySelector('button.erp-copy-id') as HTMLButtonElement;
+  expect(copy.getAttribute('aria-label')).toBe('复制商品 ID TEST_SPU');
+  expect(cell.querySelector('.erp-profit-id-row > .erp-table-id')?.textContent).toBe('TEST_SPU');
+  copy.click();
+  await act(async () => { await Promise.resolve(); });
+  expect(writeText).toHaveBeenCalledWith('TEST_SPU');
+  expect(bubbled).toBe(0);
+});
+
+it('表格首列是行选择列，避免与固定商品列抢宽度', async () => {
+  await mount();
+  // highlight 保留复选框 API，但不绑定整行点击/拖动勾选，行点击仍只打开详情。
+  expect(options!.selectableRows).toBe('highlight');
+  expect(options!.columns[0].field).toBe('pick');
+  expect(options!.columns[0].formatter).toBe('rowSelection');
+  expect(options!.columns[0].titleFormatter).toBe('rowSelection');
+});
+
+it('勾选/取消勾选把 spu_id 变更交给页面持有，交给页面的只是变更量', async () => {
+  const changes: [string, boolean][] = [];
+  await mount({ onSelect: (spuId, selected) => changes.push([spuId, selected]) });
+  const row = { getData: () => base, getElement: () => document.createElement('div') };
+  handlers.rowSelected(row);
+  handlers.rowDeselected(row);
+  expect(changes).toEqual([['TEST_SPU', true], ['TEST_SPU', false]]);
 });

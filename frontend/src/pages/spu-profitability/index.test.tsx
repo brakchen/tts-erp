@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './index';
 import type { FrontendBootstrap } from '../../shared/contracts';
 
-vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows }: { rows: { spu_id: string }[] }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}</span>)}</div> }));
+vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
+const exportActions = vi.hoisted(() => ({ build: vi.fn(), download: vi.fn() }));
+vi.mock('./exportIds', async (original) => ({ ...await original<typeof import('./exportIds')>(), buildSpuIdWorkbook: exportActions.build, downloadFile: exportActions.download }));
 // Keep Summary real by default for layout, dates and the focused-save integration.
 // Request/selection cases opt out explicitly; Summary.test.tsx owns metric detail.
 const componentScope = vi.hoisted(() => ({ renderSummary: true }));
@@ -38,6 +40,7 @@ async function clickWithFakeTimers(user: ReturnType<typeof userEvent.setup>, tar
 }
 beforeEach(() => {
   componentScope.renderSummary = true;
+  exportActions.build.mockReset().mockResolvedValue(new Blob(['TEST_XLSX'])); exportActions.download.mockReset();
   calls = []; stored = [{ spuId: 'TEST_OLD', title: 'TEST 原商品' }]; patchFailure = undefined; overviewError = undefined; overviewTotal = 1; shopRows = [shop]; limitedFocusedShop = undefined; localStorage.clear(); history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init });
@@ -441,4 +444,64 @@ it('keeps fee basis on the focused SPU page', async () => {
   expect(document.getElementById('fee-card')).not.toBeNull();
   expect(screen.getByLabelText('本次费率依据')).toBeVisible();
   expect(screen.getByRole('button', { name: '费率依据' })).toBeInTheDocument();
+});
+
+it.each(['spu-roi', 'focused-spus'])('%s 切换店铺清空导出勾选，避免混入其他店铺产品', async (pageId) => {
+  componentScope.renderSummary = false;
+  shopRows = [shop, { ...shop, id: 8, shop_id: 'TEST_SHOP_EIGHT', account_name: 'TEST 店铺八' }];
+  const user = userEvent.setup();
+  render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>);
+  await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_RESULT' }));
+  expect(screen.getByRole('button', { name: '导出已选的 1 个产品 ID' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: (name) => name.includes('当前店铺') }));
+  await user.click(screen.getByRole('option', { name: 'TEST 店铺八 · TEST_SHOP_EIGHT' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出产品 ID（请先勾选商品）' })).toBeDisabled());
+  expect(screen.queryByRole('button', { name: '清空已选' })).not.toBeInTheDocument();
+});
+
+it('跨页累积导出勾选、取消和清空，并将所选原文交给文件生成器', async () => {
+  componentScope.renderSummary = false; overviewTotal = 101;
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => {
+    if (String(input).includes('/analytics/spu-roi?')) {
+      const offset = new URL(String(input), location.origin).searchParams.get('offset') ?? '0';
+      return response(payload(`TEST_PAGE_${offset}`));
+    }
+    return original(input, init);
+  });
+  const user = userEvent.setup(); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_PAGE_0' }));
+  await user.click(screen.getByRole('button', { name: '下一页' }));
+  await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_PAGE_100' }));
+  await user.click(screen.getByRole('button', { name: '导出已选的 2 个产品 ID' }));
+  await waitFor(() => expect(exportActions.build).toHaveBeenCalledWith(['TEST_PAGE_0', 'TEST_PAGE_100']));
+  expect(exportActions.download).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole('button', { name: '上一页' }));
+  const first = await screen.findByRole('checkbox', { name: '导出选择 TEST_PAGE_0' });
+  expect(first).toBeChecked(); await user.click(first);
+  expect(screen.getByRole('button', { name: '导出已选的 1 个产品 ID' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: '清空已选' }));
+  expect(screen.getByRole('button', { name: '导出产品 ID（请先勾选商品）' })).toBeDisabled();
+});
+
+it('导出失败保留选择供重试，处理中禁用导出', async () => {
+  componentScope.renderSummary = false;
+  let reject!: (error: Error) => void;
+  exportActions.build.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const user = userEvent.setup(); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_RESULT' }));
+  const button = screen.getByRole('button', { name: '导出已选的 1 个产品 ID' });
+  await user.click(button); expect(button).toBeDisabled();
+  await act(async () => reject(new Error('TEST_EXPORT_FAILURE')));
+  expect(await screen.findByText('导出失败')).toBeVisible();
+  expect(button).toBeEnabled(); expect(exportActions.download).not.toHaveBeenCalled();
+  await user.click(button);
+  await waitFor(() => expect(exportActions.download).toHaveBeenCalledTimes(1));
+});
+
+it('商品明细提供批量导出产品 ID 入口，未勾选时禁用且无清空入口', async () => {
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.getByRole('button', { name: '导出产品 ID（请先勾选商品）' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '清空已选' })).toBeNull();
 });
