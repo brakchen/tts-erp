@@ -343,6 +343,59 @@ def test_review_history_source_and_legacy_publish_compatibility(api_client, db_e
     assert published.json()["publishedVersion"] == 3
 
 
+def test_publish_cas_preserves_erp_draft_saved_after_review(api_client, db_engine, review_config, monkeypatch):
+    """A valid precheck is not permission to erase a subsequent editor's draft."""
+    from tts_erp_v2.api.v2 import config
+
+    key, base, headers, detail = review_config
+    original = config.review_candidate
+
+    def interleave(session, **kwargs):
+        reviewed = original(session, **kwargs)
+        with Session(db_engine) as editor:
+            row = editor.get(RuntimeConfigItem, key)
+            assert row is not None
+            row.draft_payload = {"value": "TEST newer ERP draft"}
+            row.draft_version += 1
+            editor.commit()
+        return reviewed
+
+    monkeypatch.setattr(config, "review_candidate", interleave)
+    response = api_client.post(f"{base}/publish", headers=headers,
+                               json=_body(detail, {"value": "TEST stale upload"}))
+    assert response.status_code == 409, response.text
+    state = _state(db_engine, key)
+    assert state[:3] == (2, None, {"value": "TEST newer ERP draft"})
+    assert state[4] == []
+
+
+def test_draft_cas_cannot_overwrite_concurrent_publication(api_client, db_engine, review_config, monkeypatch):
+    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.runtime_config.repository import publish
+
+    key, base, headers, detail = review_config
+    original = config.validate_payload
+
+    def interleave(payload, schema):
+        original(payload, schema)
+        with Session(db_engine) as publisher:
+            item = publisher.get(RuntimeConfigItem, key)
+            assert item is not None
+            publish(publisher, item=item,
+                    payload={"value": "TEST winning publication"}, comment="TEST race", actor="TEST")
+            publisher.commit()
+
+    monkeypatch.setattr(config, "validate_payload", interleave)
+    response = api_client.put(f"{base}/draft", headers=headers,
+                              json={"expectedDraftVersion": detail["draftVersion"],
+                                    "payload": {"value": "TEST stale draft"}})
+    assert response.status_code == 409, response.text
+    state = _state(db_engine, key)
+    assert state[:3] == (2, 1, None)
+    assert len(state[4]) == 1
+    assert state[4][0][1] == {"value": "TEST winning publication"}
+
+
 @pytest.mark.parametrize("first_command", ["draft", "publish"])
 @pytest.mark.parametrize("stale_command", ["draft", "publish"])
 def test_runtime_database_write_rejects_stale_observation(
