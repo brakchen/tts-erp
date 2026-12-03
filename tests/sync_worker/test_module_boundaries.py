@@ -110,9 +110,7 @@ def test_execution_accepts_injected_factory_and_dispatches(
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", default_factory)
     monkeypatch.setattr(execution, target, dispatch)
 
-    execution.run_scheduled_job_once(
-        job_name, session_factory=factory, shop_id=shop_id
-    )
+    execution.run_scheduled_job_once(job_name, session_factory=factory, shop_id=shop_id)
 
     if shop_id is None:
         dispatch.assert_called_once_with(registry.JOBS[job_name], factory)
