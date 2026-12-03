@@ -139,7 +139,7 @@ def factory(current, tmp_path, monkeypatch):
 
         return configured
 
-    module.install = MagicMock(side_effect=install)
+    monkeypatch.setattr(module, "install", MagicMock(side_effect=install), raising=False)
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return app, order, module, base
 
@@ -284,7 +284,7 @@ def test_fixed_profile_only_replaces_collaborators_and_restores_on_shutdown(
         inner_events.append("production_shutdown")
 
     app = FastAPI(lifespan=original_lifespan)
-    preserved_dependency = object()
+    preserved_dependency = MagicMock(name="TEST_preserved_dependency")
     app.dependency_overrides[object] = preserved_dependency
     configured = install(app)
     # Match the actual launcher: mounted sub-app lifespans do not run.
@@ -484,7 +484,7 @@ def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, pr
         seed_and_check_canary,
     )
     from tts_erp_v2.db.models.publishing import PublishWorkerHeartbeat, VideoPublishTask
-    from tts_erp_v2.sync_worker.scheduler import JOBS
+    from tts_erp_v2.sync_worker.registry import JOBS
 
     value, binding = current
     marker = "TEST_hook_" + uuid4().hex

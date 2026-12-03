@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, date, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, text, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -36,7 +37,7 @@ from tts_erp_v2.api.deps import (
     require_cookie_csrf,
     require_role_at_least,
 )
-from tts_erp_v2.api.schemas import ChannelAccountOut
+from tts_erp_v2.api.schemas import ChannelAccountOut, ShopPluginSourceOut
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
 from tts_erp_v2.db.models.commerce import ChannelAccount
@@ -51,11 +52,9 @@ from tts_erp_v2.proxy.token_service import (
     resolve_tiktok_app_credentials,
     upsert_tiktok_app_credentials,
 )
-from tts_erp_v2.sync_worker.scheduler import (
-    JOBS,
-    run_scheduled_job_once,
-    set_job_enabled,
-)
+from tts_erp_v2.sync_worker.controls import set_job_enabled
+from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
+from tts_erp_v2.sync_worker.registry import JOBS
 
 router = APIRouter()
 
@@ -587,7 +586,11 @@ def _shop_out(session: Session, shop: ChannelAccount) -> ShopOut:
         id=shop.id, platform=shop.platform, shop_id=shop.shop_id,
         account_name=shop.account_name, shop_alias=shop.shop_alias,
         region=shop.region, shop_code=shop.shop_code,
-        discovered_at=shop.discovered_at, plugin_sources=plugin_sources(shop.plugin_metadata),
+        discovered_at=shop.discovered_at,
+        plugin_sources=[
+            ShopPluginSourceOut.model_validate(source)
+            for source in plugin_sources(shop.plugin_metadata)
+        ],
         seller_type=shop.seller_type, status=shop.status,
         credential_id=shop.credential_id, service_id=shop.service_id,
         app_credentials_configured=configured, opened_date=shop.opened_date,
@@ -678,14 +681,14 @@ def update_shop(request: Request, shop_pk: int, body: ShopUpdateBody) -> ShopUpd
             )
             .values(**values)
         )
-        if updated.rowcount == 0:
+        if cast(CursorResult, updated).rowcount == 0:
             raise HTTPException(
                 409, "shop configuration changed concurrently; retry the request"
             )
-        fresh = session.scalar(
+        fresh = session.scalars(
             select(ChannelAccount)
             .where(ChannelAccount.id == shop_pk)
             .execution_options(populate_existing=True)
-        )
+        ).one()
         session.flush()
         return ShopUpdateResponse(shop=_shop_out(session, fresh))

@@ -1,7 +1,7 @@
 # 同步任务的事务边界
 
-适用于 `sync_worker.scheduler.JOBS` 的全部任务。任务入口接收**没有活动事务**的
-SQLAlchemy Session；调度器使用 `with session_factory() as session` 关闭会话，
+适用于 `sync_worker.registry.JOBS` 的全部任务。任务入口接收**没有活动事务**的
+SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as session` 关闭会话，
 任务使用 `with session.begin()` 提交或回滚每个明确的数据单元。不要在调度器、
 底层凭据函数或异常处理里额外调用 `session.commit()`。
 
@@ -18,6 +18,9 @@ SQLAlchemy Session；调度器使用 `with session_factory() as session` 关闭�
 
 `jobs.runner.run_job` 只管理审计生命周期，不包裹业务事务。
 `sync_worker.job_runner.run_with_sync_job` 复用这一 owner，将 `JobResult` 写入审计。
+`scheduler` 只负责调度；`controls` 和 `shops` 使用短事务读取开关及授权店铺；
+`child_process` 只在子进程异常退出后，用独立短事务补偿仍为 running 的审计行。
+这些职责不能提交任务尚未完成的业务写入。
 测试布置产生的活动事务必须在进入任务前结束；测试 fixture 的外层隔离事务不变。
 
 ## 游标与重试

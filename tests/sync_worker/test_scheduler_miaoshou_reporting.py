@@ -34,8 +34,8 @@ from tts_erp_v2.db.models import (
     SalesOrderLine,
 )
 from tts_erp_v2.jobs import reporting as reporting_job
-from tts_erp_v2.sync_worker import scheduler
-from tts_erp_v2.sync_worker.scheduler import JOBS, JobSpec
+from tts_erp_v2.sync_worker import execution
+from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
 
 # ─── Registry wiring ────────────────────────────────────────────────
 
@@ -103,7 +103,7 @@ def _fake_module(monkeypatch: pytest.MonkeyPatch, fn) -> None:
     """Inject a fake module into importlib for the dispatch test."""
     fake = MagicMock()
     fake.fake_entry = fn
-    monkeypatch.setattr(scheduler.importlib, "import_module", lambda _path: fake)
+    monkeypatch.setattr(execution.importlib, "import_module", lambda _path: fake)
 
 
 def test_system_job_commits_on_success(monkeypatch):
@@ -124,7 +124,7 @@ def test_system_job_commits_on_success(monkeypatch):
         is_tiktok=False,
         entrypoint="fake_entry",
     )
-    scheduler._run_system_job(spec, factory)
+    execution._run_system_job(spec, factory)
     assert called["n"] == 1
     session.commit.assert_not_called()
     session.__exit__.assert_called_once()
@@ -140,7 +140,7 @@ def test_system_job_writes_sentinel_on_exception(monkeypatch):
     factory = MagicMock(return_value=session)
     sentinel_calls = []
     monkeypatch.setattr(
-        scheduler,
+        execution,
         "_record_failed_tick",
         lambda sf, spec, reason: sentinel_calls.append(reason),
     )
@@ -152,7 +152,7 @@ def test_system_job_writes_sentinel_on_exception(monkeypatch):
         entrypoint="fake_entry",
     )
     with pytest.raises(RuntimeError, match="boom"):
-        scheduler._run_system_job(spec, factory)
+        execution._run_system_job(spec, factory)
     session.rollback.assert_not_called()
     session.__exit__.assert_called_once()
     assert sentinel_calls == []
@@ -181,7 +181,7 @@ def test_system_job_passes_registry_only_for_token_refresh(monkeypatch):
         entrypoint="fake_entry",
         needs_token_registry=True,
     )
-    scheduler._run_system_job(spec, factory)
+    execution._run_system_job(spec, factory)
     assert "registry" in seen_kwargs
 
 

@@ -25,8 +25,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tts_erp_v2.sync_worker import execution
 from tts_erp_v2.sync_worker import main as main_mod
-from tts_erp_v2.sync_worker import scheduler
 from tts_erp_v2.sync_worker.main import main
 
 pytestmark = [pytest.mark.domain_sync]
@@ -251,8 +251,8 @@ def test_run_one_job_dispatches_tiktok_job(
         seen["spec"] = spec
         seen["sf"] = sf
 
-    monkeypatch.setattr(scheduler, "_run_tiktok_job", fake_tiktok)
-    monkeypatch.setattr(scheduler, "_run_system_job", lambda *a, **k: None)
+    monkeypatch.setattr(execution, "_run_tiktok_job", fake_tiktok)
+    monkeypatch.setattr(execution, "_run_system_job", lambda *a, **k: None)
     monkeypatch.setattr(
         "tts_erp_v2.db.base.get_session_factory",
         lambda *a, **k: fake_factory,
@@ -275,8 +275,8 @@ def test_run_one_job_dispatches_system_job(
         seen["spec"] = spec
         seen["sf"] = sf
 
-    monkeypatch.setattr(scheduler, "_run_system_job", fake_system)
-    monkeypatch.setattr(scheduler, "_run_tiktok_job", lambda *a, **k: None)
+    monkeypatch.setattr(execution, "_run_system_job", fake_system)
+    monkeypatch.setattr(execution, "_run_tiktok_job", lambda *a, **k: None)
     monkeypatch.setattr(
         "tts_erp_v2.db.base.get_session_factory",
         lambda *a, **k: fake_factory,

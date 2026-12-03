@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.v2.sync_status import _build_status
 from tts_erp_v2.db.models.integration import SyncJob
-from tts_erp_v2.sync_worker.scheduler import JOBS
+from tts_erp_v2.sync_worker.registry import JOBS
 
 TEST_JOB = "TEST_sync_status_probe"
 
