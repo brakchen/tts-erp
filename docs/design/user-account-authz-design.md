@@ -431,8 +431,9 @@ sync-permissions                            # 将代码权限点清单 upsert �
 **一键执行**：`bash scripts/oneoff_user_account_rollout.sh`（人工执行，含库名
 逐字确认、`--dry-run` 预演、冒烟与首个 admin 引导；内部按下述 1-5 编排）。
 
-1. 代码合并后 `alembic upgrade`（**生产迁移人工执行**，agent 只在测试形态库验证，
-   AGENTS.md §3）；
+1. 代码合并后 `alembic upgrade`（合并触发部署时由流水线自动执行：正向部署且
+   `alembic/versions` 有变化时，重启服务前 `alembic upgrade head`；agent 只在
+   测试形态库验证，不得手动执行生产迁移，AGENTS.md §3/§5）；
 2. `python -m tts_erp_v2.accounts.cli sync-permissions`（或 migration 自带种子）；
 3. CLI 创建首个 `admin` 账号（密码交互输入）；
 4. `bash restart.sh` + `systemctl --user restart tts-erp-sync.service`（涉及

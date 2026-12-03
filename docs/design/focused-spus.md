@@ -667,7 +667,7 @@ bash scripts/test_isolated.sh fast \
 bash scripts/test_isolated.sh fast
 ```
 
-禁止在生产库运行迁移或测试；生产 migration 与服务重启由人工执行。
+禁止在生产库手动运行迁移或测试；生产 migration 由部署流水线在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`），服务重启同样由部署链路完成。
 
 ## 10. 上线与回滚
 

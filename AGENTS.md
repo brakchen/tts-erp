@@ -25,7 +25,7 @@
 ## 3. Non-negotiable safety boundaries
 
 - Never execute `DELETE`, `TRUNCATE`, `DROP`, or irreversible `UPDATE` against production data without the documented guard and explicit human authorization.
-- Never run `alembic upgrade` against production; production migration and restart are human-operated.
+- Never run `alembic upgrade` against production manually; pending migrations are applied automatically by the deploy pipeline (see §5). Agents must not execute production migrations themselves.
 - Do not add an HTTP, CLI, migration, or job path that destroys source-of-truth facts (settlement, order, refund, ad, or config rows) without the shared guard from `tts_erp_v2.api.deps`.
 - Credentials must go through `tts_erp_v2.proxy.token_service`; never query legacy `oauth_tokens` or decrypt `integration.credentials` directly.
 - Do not reintroduce v1 `public.*` business tables or remove `public.fn_touch_updated_at()`.
@@ -116,7 +116,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
   - `frontend`:`npm ci` → `tsc --noEmit` → Vitest → `scripts/build_frontend.sh`。
   - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。`backend-plan` 作业决定分片:master 全量或选择命中 `backend_all`(schema/核心基建变更)时拆 3 个并行分片(`backend (0..2)`,按 `sha256(nodeid) % 3` 确定性分配,frontend 用例固定在 0 号分片),小范围 PR 保持单作业。
 - **`deploy.yml`**(`workflow_run: ci 绿灯` + `workflow_dispatch`):master CI 通过后**自动发布生产,无审批门**;任一服务健康校验失败自动回滚到之前记录的部署版本;也可手动触发部署/回滚到任意 SHA。部署历史通过 GitHub Environment `production` 记录。
-- 数据库迁移**永远是人工操作**,不在任何流水线内;部署脚本检测到新迁移只警告。
+- 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前跑 `alembic upgrade head`,失败即中止不重启;回滚部署(旧 SHA)不跑迁移也不做 downgrade。agent 仍不得手动执行生产迁移。
 
 部署需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;可选 vars:`PROD_HOST`。详见 `deploy.yml` 注释与 [部署手册](docs/ops/tts-erp.md)。
 
