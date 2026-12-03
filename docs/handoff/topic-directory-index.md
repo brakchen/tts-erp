@@ -93,7 +93,7 @@
 | 运行配置交互改造 | `docs/plans/2026-11-01-runtime-config-ux-design.md`、`docs/aegis/work/2026-11-01-runtime-config-ux/` | 运行配置 UI、原子发布、只读检查 | 建 `docs/runtime-config-ux/`；`aegis/work` 是执行记录，留在原处 |
 | RunningHub 换装工作流 | `docs/api/runninghub.md`、`docs/aegis/work/2026-11-07-runninghub/` | AI 工作流接入、凭据级配额、批量任务 | 建 `docs/runninghub/`；`api/runninghub.md` 是活契约，**留在原处只做引用，不要移动** |
 | 店铺入驻 / OAuth 授权 | `docs/plans/2026-10-31-shop-onboarding-design.md`、`docs/ops/shop-onboarding-upgrade.md` | 店铺注册台、OAuth、运营流程 | 建 `docs/shop-onboarding/`；注意 `api/tiktok-shop-oauth.md` 是活契约，别动 |
-| 前端渐进迁移 | `docs/plans/frontend-progressive-migration.md`、`docs/plans/frontend-p01-implementation.md`、`docs/plans/frontend-p2-implementation.md`、`docs/plans/frontend-remaining-implementation.md` | React/TS/Vite 迁移、HeroUI 应用壳 | 建 `docs/frontend-migration/` |
+| 前端渐进迁移 | `docs/plans/frontend-progressive-migration.md`、`docs/plans/frontend-p01-implementation.md`、`docs/plans/frontend-p2-implementation.md`、`docs/archive/frontend-remaining-implementation.md` | React/TS/Vite 迁移、HeroUI 应用壳 | 建 `docs/frontend-migration/` |
 | 插件架构清理 / dumps 重构 | `docs/plans/plugin-arch-cleanup-plan.md`、`docs/plans/dumps-tts-erp-refactor-proposal.md` | 插件接入协议、dumps 契约 | 建 `docs/plugin-arch-cleanup/` |
 | 测试基建提速 | `docs/plans/2026-11-06-test-feedback-speed.md`、`docs/plans/2026-11-07-test-throughput.md`、`docs/testing/baseline-*.md` | 隔离测试 runner、基线比对 | 建 `docs/test-infra/` |
 | SPU 利润劣化告警（旧方案） | `docs/design/spu-profit-deterioration-alert.md`、`docs/aegis/plans/2026-10-05-spu-profit-deterioration-alert.md` | SPU 盈利、阈值告警 | 历史方案，运行版本差异见 §5.1 |
