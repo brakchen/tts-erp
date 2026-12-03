@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { parse, stringify } from 'lossless-json';
 import type { PageProps } from '../../shared/contracts';
-import RuntimeConfigs from './index';
+import RuntimeConfigs from './BusinessConfigs';
 vi.mock('vanilla-jsoneditor', () => ({ Mode: { text: 'text', tree: 'tree' }, createJSONEditor: () => ({ updateProps: vi.fn(), destroy: async () => {} }) }));
 const bootstrap: PageProps['bootstrap'] = { rootPath: '/tts', pageId: 'runtime-configs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } };
 const initial = { configKey: 'test.flags', displayName: 'TEST 配置', publishedVersion: 1, hasDraft: true, updatedAt: '2026-01-01', publishedAt: '2026-01-01', retiredAt: null, jsonSchema: { type: 'object' }, draftPayload: { enabled: false }, draftVersion: 3, publishedPayload: { enabled: true } };

@@ -70,6 +70,10 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 页面入口为 Dashboard「运行配置」卡片及侧边栏「基础设置 → 运行配置」。
 
+页面分为「业务配置」「拦截配置」两个页签。业务配置和凭证管理继续使用本文的草稿/发布契约；拦截规则继续使用 `/v2/intercept/configs`，保存后由插件按现有拉取时机获取，不进入运行配置 revision 或 snapshot。「数据工具 → 拦截配置」入口已合并，旧 `/v2/pages/intercept-configs` 地址在校验原权限后跳至 `runtime-configs?section=intercept`。
+
+原 `page:runtime-configs` 与 `page:intercept-configs` 权限分别控制两个页签。容器接受任一权限且要求 readwrite；不自动授予另一页签，API 档位与删除护栏保持原约束。切换页签经完整页面导航，使用当前编辑器的未保存输入离开提示；提交中或结果未确认时禁止切换。
+
 ## 采购助手：`buy.assistant`
 
 采购助手（独立插件仓库 `plugins/buy-assistant`，1.6.0 起）复用本页维护全团队共享的商家/货代规则。无新配置表、后端路由或迁移；只有已发布且未归档的配置会出现在 snapshot 中。

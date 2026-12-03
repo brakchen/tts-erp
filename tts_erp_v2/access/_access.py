@@ -17,7 +17,7 @@ from tts_erp_v2.access._types import (
     Credential,
     UserCredential,
 )
-from tts_erp_v2.accounts.pages import required_page_permission
+from tts_erp_v2.accounts.pages import required_page_permissions
 from tts_erp_v2.accounts.service import authenticate_session_cookie
 
 _MISSING_CREDENTIAL = (
@@ -114,14 +114,14 @@ async def evaluate_access(
         detail = f"requires {needed.value}"
     else:
         # 页面权限只约束 session user。API key 不持有 page permission。
-        needed_page = required_page_permission(request.route_path)
+        needed_pages = required_page_permissions(request.route_path)
         if (
-            needed_page is not None
+            needed_pages
             and isinstance(credential, UserCredential)
-            and needed_page not in credential.pages
+            and not any(page in credential.pages for page in needed_pages)
         ):
             denied_status = 403
-            detail = f"requires {needed_page}"
+            detail = f"requires {' or '.join(needed_pages)}"
 
     if denied_status is None:
         return AccessDecision(

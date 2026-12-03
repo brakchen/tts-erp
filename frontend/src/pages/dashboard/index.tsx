@@ -92,7 +92,7 @@ function formatInterval(seconds: number | null) {
 const severityLabels: Record<string, string> = { crit: '红灯：落后 ≥2 个周期', warn: '落后 1 个周期', ok: '正常（一个周期内）', unknown: '未知（从未运行或无周期配置）' };
 const severityRank: Record<string, number> = { crit: 0, warn: 1, ok: 2, unknown: 3 };
 const statusLabels: Record<string, string> = { succeeded: '成功', failed: '失败', running: '运行中…' };
-const quickPageIds = new Set(['manual-costs', 'spu-roi', 'shops', 'intercept-configs', 'runtime-configs', 'ad-daily']);
+const quickPageIds = new Set(['manual-costs', 'spu-roi', 'shops', 'intercept-stats', 'runtime-configs', 'ad-daily']);
 
 export default function Dashboard({ bootstrap }: PageProps) {
   const shops = useDashboardRead(bootstrap.rootPath, '/v2/commerce/channel-accounts?limit=500', decodeShops);

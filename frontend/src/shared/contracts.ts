@@ -12,6 +12,13 @@ export interface RoleCapabilities {
   admin: boolean;
 }
 
+export interface PageCapabilities {
+  runtimeConfigs: boolean;
+  interceptConfigs: boolean;
+  interceptStats: boolean;
+  interceptRequests: boolean;
+}
+
 /** Presentation-only documents outside the permission/navigation catalog. */
 export interface MessageSection {
   title: string;
@@ -39,6 +46,8 @@ export interface FrontendBootstrap {
   loginNextPath?: string;
   /** Backend role-gate hints only; APIs remain authoritative for every command. */
   roleCapabilities?: RoleCapabilities;
+  /** Backend-owned section visibility; API gates remain authoritative. */
+  pageCapabilities?: PageCapabilities;
 }
 
 export interface PageProps {

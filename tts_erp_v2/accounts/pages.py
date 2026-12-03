@@ -1,13 +1,13 @@
 """页面权限点注册表（设计：docs/design/user-account-authz-design.md §7.3）。
 
-权限点与侧边栏页面一一对应（``page:<page_id>``），是权限体系的唯一页面清单
-来源：侧边栏渲染、alembic 种子、角色编辑表单共用本清单。
+权限点（``page:<page_id>``）的唯一清单。合并页的原功能权限仍各自保留；
+侧边栏通过 navigation_pages 聚合入口，alembic 种子与角色表单共用原清单。
 新增页面时在此登记 + migration/CLI 补 permissions 行 + 给角色授权。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +50,47 @@ PAGES: tuple[PageDef, ...] = (
 PAGE_BY_ID: dict[str, PageDef] = {p.page_id: p for p in PAGES}
 
 ALL_PERMISSION_CODES: tuple[str, ...] = tuple(p.permission_code for p in PAGES)
+
+# Shared URLs do not merge existing grants. Legacy permission codes remain
+# independently editable, including for custom roles with only one section.
+_COMBINED_PAGES: dict[str, tuple[str, ...]] = {
+    "runtime-configs": ("runtime-configs", "intercept-configs"),
+    "intercept-stats": ("intercept-stats", "intercept-requests"),
+}
+
+
+def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
+    pages = []
+    for page in PAGES:
+        if page.page_id in {"intercept-configs", "intercept-requests"}:
+            continue
+        members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
+        if allowed is not None and not any(f"page:{item}" in allowed for item in members):
+            continue
+        pages.append(replace(page, label="拦截监控") if page.page_id == "intercept-stats" else page)
+    return pages
+
+
+def page_capabilities(allowed: frozenset[str] | None) -> dict[str, bool]:
+    """Display projection only; data endpoints keep their own access gates."""
+    return {
+        name: allowed is None or f"page:{page_id}" in allowed
+        for name, page_id in (
+            ("runtimeConfigs", "runtime-configs"),
+            ("interceptConfigs", "intercept-configs"),
+            ("interceptStats", "intercept-stats"),
+            ("interceptRequests", "intercept-requests"),
+        )
+    }
+
+
+def required_page_permissions(route_path: str) -> tuple[str, ...]:
+    path = route_path.split("?", 1)[0].rstrip("/")
+    for page_id, members in _COMBINED_PAGES.items():
+        if path == f"/v2/pages/{page_id}":
+            return tuple(f"page:{member}" for member in members)
+    permission = required_page_permission(route_path)
+    return (permission,) if permission else ()
 
 
 def permission_catalog() -> list[dict]:

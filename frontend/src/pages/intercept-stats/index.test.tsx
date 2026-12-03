@@ -1,72 +1,80 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageLoader } from '../../app/page-loader';
-import type { PageProps } from '../../shared/contracts';
+import { Toast, toastQueue } from '@heroui/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import InterceptMonitor from './index';
+import type { PageCapabilities } from '../../shared/contracts';
 
-// Component tests inspect the wrapper input only; native canvas is a separate browser gate.
 vi.mock('uplot-react', () => ({ default: ({ data }: { data: number[][] }) => <div data-testid="TEST_plot_data">{JSON.stringify(data)}</div> }));
-const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'intercept-stats', navigation: [], releaseId: 'TEST' } };
+const capabilities: PageCapabilities = { runtimeConfigs: false, interceptConfigs: false, interceptStats: true, interceptRequests: true };
+const bootstrap = { rootPath: '/tts', pageId: 'intercept-stats', navigation: [], releaseId: 'TEST', pageCapabilities: capabilities };
 const stats = { total_requests: 1537, whitelisted_requests: 1001, today_requests: 11, error_requests: 7,
   by_host: [{ label: 'TEST_<script>.example', count: 1537, percentage: '99.7' }],
-  by_method: [{ label: 'GET', count: 1537, percentage: '88.8' }],
-  by_status: [{ label: '未知', count: 1537, percentage: '77.7' }],
+  by_method: [{ label: 'GET', count: 1537, percentage: '88.8' }], by_status: [{ label: '未知', count: 1537, percentage: '77.7' }],
   daily: [{ date: '2026-10-23', count: 12 }, { date: '2026-10-24', count: 0 }] };
-const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
-async function mount() { const { default: Stats } = await pageLoader('intercept-stats')(); return { Stats, view: render(<Stats {...props} />) }; }
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+const rows = { requests: [], total: 201, limit: 100, offset: 0 };
+function api() {
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => json(url.includes('/stats?') ? stats : rows)); vi.stubGlobal('fetch', fetcher); return fetcher;
+}
+function mount(pageCapabilities: PageCapabilities | undefined = capabilities) { return render(<><InterceptMonitor bootstrap={{ ...bootstrap, pageCapabilities }} /><Toast.Provider /></>); }
+beforeEach(() => window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats'));
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
 
-describe('readonly stats content', () => {
-  it('shows all backend metrics/percentages and UTC dates with GET only, without an extra session', async () => {
-    const fetcher = vi.fn().mockResolvedValue(json(stats)); vi.stubGlobal('fetch', fetcher);
-    await mount();
-    expect(await screen.findByRole('region', { name: '总请求数' })).toHaveTextContent('1,537');
-    expect(screen.getByRole('region', { name: '白名单命中' })).toHaveTextContent('1,001');
-    expect(screen.getByRole('region', { name: '今日请求（UTC）' })).toHaveTextContent('11');
-    expect(screen.getByRole('region', { name: '错误请求' })).toHaveTextContent('7');
-    expect(await screen.findByText('99.7%')).toBeVisible(); expect(screen.getByText('88.8%')).toBeVisible(); expect(screen.getByText('77.7%')).toBeVisible();
+describe('combined interception monitoring', () => {
+  it('shows backend values, UTC scope, safe labels and collapsible distributions', async () => {
+    const fetcher = api(); const user = userEvent.setup(); mount();
+    expect(await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537')).toBeVisible(); expect(screen.getByLabelText('今日请求（UTC）')).toHaveTextContent('11');
+    await user.click(screen.getByText('每日明细与分布')); expect(await screen.findByText('99.7%')).toBeVisible(); expect(screen.getByText('88.8%')).toBeVisible(); expect(screen.getByText('77.7%')).toBeVisible();
     expect(screen.getByText('TEST_<script>.example')).toBeVisible(); expect(document.querySelector('script')).toBeNull();
-    const table = screen.getByRole('grid', { name: '每日请求（UTC）' });
-    expect(within(table).getByText('2026-10-24')).toBeVisible(); expect(within(table).getByText('0')).toBeVisible();
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls[0][0]).toBe('/tts/v2/intercept/requests/stats?days=7');
-    expect(fetcher.mock.calls[0][1].method ?? 'GET').toBe('GET');
+    expect(fetcher).toHaveBeenCalledTimes(2); expect(fetcher.mock.calls.every(([, init]) => !init || (init as RequestInit).method === undefined)).toBe(true);
   });
-  it.each([null, {}, { ...stats, error_requests: null }, { ...stats, by_host: [{ label: 'TEST', count: -1, percentage: '20' }] }, { ...stats, daily: [{ date: '2026-02-31', count: 1 }] }])('rejects malformed data rather than showing zero or stale success %#', async (payload) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(payload)));
-    await mount(); expect(await screen.findByText('统计响应格式错误')).toBeVisible();
-    expect(screen.queryByRole('region', { name: '总请求数' })).toBeNull();
+  it('uses identical filters for aggregates and records; paging only refreshes records', async () => {
+    const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    await user.click(screen.getByRole('button', { name: '下一页' })); await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/stats?'))).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('域名（精确）'), { target: { value: ' TEST.example ' } }); fireEvent.change(screen.getByLabelText('路径（包含）'), { target: { value: '/orders' } });
+    fireEvent.change(screen.getByLabelText('状态码'), { target: { value: '404' } }); fireEvent.change(screen.getByLabelText('起始（UTC）'), { target: { value: '2026-10-01' } }); fireEvent.change(screen.getByLabelText('截止（UTC）'), { target: { value: '2026-10-23' } });
+    await user.click(screen.getByRole('button', { name: /方法/ })); await user.click(screen.getByRole('option', { name: 'POST' }));
+    await user.click(screen.getByRole('button', { name: /^白名单/ })); await user.click(screen.getByRole('option', { name: '否' }));
+    await user.click(screen.getByRole('button', { name: '查询' })); await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
+    const params = fetcher.mock.calls.slice(-2).map(([url]) => { const query = new URL(url, 'https://test.invalid').searchParams; query.delete('limit'); query.delete('offset'); return Object.fromEntries(query); });
+    expect(params[0]).toEqual(params[1]); expect(params[0]).toMatchObject({ endpoint_host: 'TEST.example', endpoint_path: '/orders', status: '404', method: 'POST', is_whitelisted: 'false', from: '2026-10-01', to: '2026-10-23', allTime: 'true' });
+    expect(window.location.search).toContain('endpoint_host=TEST.example'); expect(window.location.search).not.toContain('offset=100');
   });
-  it('distinguishes empty daily/distributions from errors, retaining genuine zero metrics', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...stats, total_requests: 0, daily: [], by_host: [], by_method: [], by_status: [] })));
-    await mount(); expect(await screen.findByText('暂无每日数据')).toBeVisible();
-    expect(await screen.findByText('暂无域名数据')).toBeVisible(); expect(screen.getByRole('region', { name: '总请求数' })).toHaveTextContent('0');
-    expect(screen.queryByTestId('TEST_plot_data')).toBeNull();
+  it('drills down from errors and distributions, preserving the applied range', async () => {
+    const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    const from = (screen.getByLabelText('起始（UTC）') as HTMLInputElement).value;
+    await user.click(screen.getByRole('button', { name: '筛选错误请求' })); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('hasError=true'));
+    expect(window.location.search).toContain('hasError=true'); expect(window.location.search).toContain(`from=${from}`);
+    await user.click(screen.getByText('每日明细与分布')); await user.click(screen.getByRole('button', { name: 'TEST_<script>.example' }));
+    await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('endpoint_host=TEST_'));
   });
-  it('keeps the approved fixed seven-day workflow on initial load, refresh and retry without date controls', async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(json(stats)).mockResolvedValueOnce(json({}, 403)).mockResolvedValue(json(stats)); vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup(); await mount(); await screen.findByText('99.7%');
-    expect(screen.queryByRole('spinbutton')).toBeNull(); expect(document.querySelector('input[type="datetime-local"],input[type="date"]')).toBeNull();
-    await user.click(screen.getByRole('button', { name: '刷新统计' })); await screen.findByText(/HTTP 403/);
-    expect(screen.queryByText('99.7%')).toBeNull();
-    await user.click(screen.getByRole('button', { name: '重试统计' })); await screen.findByText('99.7%');
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(fetcher.mock.calls.every(([url]) => url === '/tts/v2/intercept/requests/stats?days=7')).toBe(true);
+  it.each([[true, false], [false, true], [false, false]])('requests only server-authorized sections: stats %s records %s', async (interceptStats, interceptRequests) => {
+    const fetcher = api(); mount({ ...capabilities, interceptStats, interceptRequests }); await act(async () => {});
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/stats?'))).toBe(interceptStats);
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/requests?'))).toBe(interceptRequests);
+    if (!interceptRequests) expect(screen.queryByRole('button', { name: '查看详情' })).toBeNull();
   });
-  it('aborts obsolete reads and never lets an old root replace current data', async () => {
-    let resolve!: (r: Response) => void; let oldSignal: AbortSignal | undefined;
-    vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => url.startsWith('/tts/') ? new Promise<Response>((r) => { resolve = r; oldSignal = init.signal as AbortSignal; }) : Promise.resolve(json(stats))));
-    const { Stats, view } = await mount(); view.rerender(<Stats bootstrap={{ ...props.bootstrap, rootPath: '' }} />);
-    expect(oldSignal?.aborted).toBe(true); await screen.findByText('99.7%');
-    await act(async () => { resolve(json({ ...stats, total_requests: 666 })); });
-    expect(screen.getByRole('region', { name: '总请求数' })).toHaveTextContent('1,537');
+  it('fails closed on missing visibility hints', async () => {
+    const fetcher = api(); render(<InterceptMonitor bootstrap={{ ...bootstrap, pageCapabilities: undefined }} />); await act(async () => {}); expect(fetcher).not.toHaveBeenCalled();
   });
-  it('honors full cooldown, retries only explicitly and clears timers on unmount', async () => {
-    vi.useFakeTimers(); const fetcher = vi.fn().mockResolvedValue(json({ detail: 'TEST limited' }, 429, { 'Retry-After': '600' })); vi.stubGlobal('fetch', fetcher);
-    const { view } = await mount(); await act(async () => {});
-    expect(screen.getByRole('button', { name: '重试统计' })).toBeDisabled();
-    await act(async () => { await vi.advanceTimersByTimeAsync(599_000); }); expect(fetcher).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); expect(screen.getByRole('button', { name: '重试统计' })).toBeEnabled(); expect(fetcher).toHaveBeenCalledTimes(1);
-    view.unmount(); expect(vi.getTimerCount()).toBe(0);
+  it('restores URL filters, unbounded range and pagination on browser back', async () => {
+    window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.old&offset=100');
+    const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    expect(screen.getByLabelText('起始（UTC）')).toHaveValue(''); expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(true);
+    await user.click(screen.getByRole('button', { name: '今日' })); await waitFor(() => expect(window.location.search).toContain('from='));
+    window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.restored&offset=100');
+    act(() => window.dispatchEvent(new PopStateEvent('popstate')));
+    expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.restored'); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('offset=100'));
+  });
+  it('rejects reversed dates without changing query or fetching', async () => {
+    const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    fireEvent.change(screen.getByLabelText('起始（UTC）'), { target: { value: '2026-10-24' } }); fireEvent.change(screen.getByLabelText('截止（UTC）'), { target: { value: '2026-10-01' } });
+    await user.click(screen.getByRole('button', { name: '查询' })); expect(await screen.findByText('请检查筛选条件')).toBeVisible(); expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it.each([null, {}, { ...stats, error_requests: null }, { ...stats, by_host: [{ label: 'TEST', count: -1, percentage: '20' }] }, { ...stats, daily: [{ date: '2026-02-31', count: 1 }] }])('rejects malformed aggregates while records remain usable %#', async (payload) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, _init?: RequestInit) => json(url.includes('/stats?') ? payload : { ...rows, total: 0 })));
+    mount(); expect(await screen.findByText('统计响应格式错误')).toBeVisible(); expect(await screen.findByText('暂无记录')).toBeVisible();
   });
 });

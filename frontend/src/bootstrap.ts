@@ -54,6 +54,14 @@ export function readBootstrap(): FrontendBootstrap {
   });
   const bootstrap: FrontendBootstrap = { rootPath: value.rootPath, pageId: value.pageId, releaseId: value.releaseId, navigation };
   const hints = value.roleCapabilities;
+  const pages = value.pageCapabilities;
+  if (pages !== undefined) {
+    if (!isRecord(pages) || !['runtimeConfigs', 'interceptConfigs', 'interceptStats', 'interceptRequests'].every((key) => typeof pages[key] === 'boolean')) {
+      throw new Error('页面区域权限数据无效');
+    }
+    bootstrap.pageCapabilities = { runtimeConfigs: pages.runtimeConfigs as boolean, interceptConfigs: pages.interceptConfigs as boolean,
+      interceptStats: pages.interceptStats as boolean, interceptRequests: pages.interceptRequests as boolean };
+  }
   // Old documents remain readable; missing/malformed hints never enable writes.
   if (isRecord(hints) && typeof hints.readwrite === 'boolean' && typeof hints.admin === 'boolean') {
     bootstrap.roleCapabilities = { readwrite: hints.readwrite, admin: hints.admin };
