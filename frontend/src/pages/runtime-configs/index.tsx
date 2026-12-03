@@ -231,9 +231,7 @@ export default function RuntimeConfigs({ bootstrap }: PageProps) {
   const editing = state.view === 'edit';
   const viewTitles: Record<View, string> = { list: '运行配置', overview: '配置概览', edit: '修改配置', review: '检查发布', history: '发布历史', create: '新建配置', secrets: '凭证管理' };
   // Recovery facts and decisions stay in the active surface; notifications use Toast.
-  const feedback = <div className="space-y-3">
-    {commands.recovery && <section aria-label="提交结果核对" className="space-y-3"><p>提交结果尚未确认，不会自动重新提交。请先查询当前事实；你的输入已保留。</p><Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave || commands.recovery.phase === 'checking'} onPress={() => { setReadRetry(undefined); void commands.verify(); }}>查询核对</Button>{commands.recovery.summary && <p role="status" className="break-all">{commands.recovery.summary}</p>}{commands.recovery.phase === 'checked' && <Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave} onPress={() => { void allowManual(); }}>我已核对，重新检查内容</Button>}</section>}
-  </div>;
+  const feedback = commands.recovery && <section aria-label="提交结果核对" className="space-y-3"><p>提交结果尚未确认，不会自动重新提交。请先查询当前事实；你的输入已保留。</p><Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave || commands.recovery.phase === 'checking'} onPress={() => { setReadRetry(undefined); void commands.verify(); }}>查询核对</Button>{commands.recovery.summary && <p role="status" className="break-all">{commands.recovery.summary}</p>}{commands.recovery.phase === 'checked' && <Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave} onPress={() => { void allowManual(); }}>我已核对，重新检查内容</Button>}</section>;
   return <div className="erp-page runtime-config-page">
     <div className="runtime-config-title">
       <div className="min-w-0"><h2 ref={heading} tabIndex={-1} className="text-lg font-semibold break-all">{detail && !['list', 'create', 'secrets'].includes(state.view) ? detail.displayName : viewTitles[state.view]}</h2>{detail && !['list', 'create', 'secrets'].includes(state.view) && <code className="block break-all text-muted">{detail.configKey}</code>}</div>

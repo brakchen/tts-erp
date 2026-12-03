@@ -274,7 +274,7 @@ describe('runtime config guided workflow', () => {
     const f = api(async () => json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText, sourceRevisionVersion: null }));
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
     fireEvent.click(screen.getByRole('button', { name: '检查变更' }));
-    await screen.findByText('服务出错了，请稍后重试');
+    await screen.findByText('读取或检查失败，请手动重试。');
     expect(screen.queryByRole('button', { name: '确认发布' })).toBeNull(); expect(writes(f)).toHaveLength(0);
     expect(text()).toHaveValue('{\n  "enabled": false\n}');
   });
