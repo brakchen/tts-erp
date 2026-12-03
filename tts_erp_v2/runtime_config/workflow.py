@@ -1,6 +1,6 @@
 """Shared validation and review for runtime publication candidates.
 
-Callers own the transaction and hold the item's row lock. Validation never
+Callers own the transaction; repository writes atomically claim versions. Validation never
 changes drafts or revisions; publication remains owned by repository.publish.
 """
 
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigRevision
 from tts_erp_v2.runtime_config.repository import (
+    ConfigVersionConflict,
     ensure_secret_references_exist,
     published_revision,
 )
@@ -24,10 +25,6 @@ from tts_erp_v2.runtime_config.validation import (
     validate_payload,
     validate_spu_deterioration_alert_runtime_mutation,
 )
-
-
-class ConfigVersionConflict(ValueError):
-    """The operator reviewed a stale item version."""
 
 
 class ConfigRevisionNotFound(LookupError):

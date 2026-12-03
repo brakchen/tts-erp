@@ -39,6 +39,7 @@ from tts_erp_v2.runtime_config.repository import (
     lock_referenced_secrets,
     publish,
     published_revision,
+    save_draft,
     secret_is_referenced_by_active_config,
     upsert_secret,
 )
@@ -454,8 +455,10 @@ def save_runtime_config_draft(
         )
     except ConfigValidationError as exc:
         raise _validation_error(exc) from exc
-    item.draft_payload = body.payload
-    item.draft_version += 1
+    try:
+        save_draft(sess, item=item, payload=body.payload)
+    except ConfigVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     sess.commit()
     return _detail_out(sess, item)
 
@@ -560,10 +563,8 @@ def publish_runtime_config_item(
         return revision
 
     try:
-        # Optimistic publish: two concurrent publishers compute the same next
-        # version and the uq_runtime_config_revision constraint picks a winner
-        # (replaces the former FOR UPDATE lock on the config row). The loser
-        # surfaces a clear 409 so its caller retries with a fresh read.
+        # Repository CAS protects both publication and concurrent ERP draft
+        # edits; the immutable revision unique constraint is a backstop.
         revision = attempt()
     except IntegrityError as exc:
         raise HTTPException(
@@ -645,9 +646,9 @@ def rollback_runtime_config_item(
         return revision, target.version
 
     try:
-        # Same optimistic-publish contract as above: the uq picks a winner and
-        # the loser's caller retries with a fresh read on the 409.
         revision, rolled_back_from = attempt()
+    except ConfigVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,

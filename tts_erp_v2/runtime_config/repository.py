@@ -5,7 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,10 @@ from tts_erp_v2.runtime_config.validation import (
 )
 
 
+class ConfigVersionConflict(ValueError):
+    """The operator's item snapshot lost an atomic version claim."""
+
+
 class RetiredSecretError(ValueError):
     """A write attempted to use a secret that was deliberately retired."""
 
@@ -29,10 +33,8 @@ class RetiredSecretError(ValueError):
 def get_item(session: Session, config_key: str) -> RuntimeConfigItem | None:
     """Load one config row without a lock.
 
-    Concurrent publishes to the same key are serialized by the
-    ``uq_runtime_config_revision`` unique constraint instead of a row lock;
-    the loser surfaces the conflict as 409 and its caller decides whether to
-    retry with a fresh read (re-read, re-validate, re-publish).
+    Writers atomically claim the observed draft/published versions in
+    ``_write_item``; reading this row alone is not a concurrency guard.
     """
     return session.execute(
         select(RuntimeConfigItem)
@@ -53,6 +55,37 @@ def published_revision(
     ).scalar_one()
 
 
+def _write_item(session: Session, item: RuntimeConfigItem, **values: Any) -> None:
+    """CAS both counters and active state, including a concurrent ERP draft save.
+
+    SQLAlchemy 2 UPDATE/RETURNING, not a SELECT-then-unconditional ORM flush:
+    https://docs.sqlalchemy.org/en/20/orm/queryguide/dml.html
+    The caller owns the transaction; revision insertion and this claim roll back
+    together. No lock is held across a user's editing/network round trip.
+    """
+    with session.no_autoflush:
+        claimed = session.execute(
+            update(RuntimeConfigItem)
+            .where(
+                RuntimeConfigItem.config_key == item.config_key,
+                RuntimeConfigItem.draft_version == item.draft_version,
+                RuntimeConfigItem.published_version == item.published_version,
+                RuntimeConfigItem.retired_at.is_(None),
+            )
+            .values(draft_version=item.draft_version + 1, **values)
+            .returning(RuntimeConfigItem.config_key)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
+    if claimed is None:
+        raise ConfigVersionConflict("runtime config changed; reload before writing")
+    session.refresh(item)
+
+
+def save_draft(session: Session, *, item: RuntimeConfigItem, payload: dict[str, Any]) -> None:
+    """Persist a validated draft without clobbering a concurrent publication."""
+    _write_item(session, item, draft_payload=payload)
+
+
 def publish(
     session: Session,
     *,
@@ -63,16 +96,14 @@ def publish(
 ) -> RuntimeConfigRevision:
     """Insert the next immutable revision for ``item``.
 
-    Version assignment is optimistic: the ``uq_runtime_config_revision``
-    unique constraint rejects a duplicate version computed by a concurrent
-    publisher, and the API layer retries the whole attempt instead of holding
-    a row lock across the request. The secret-reference check keeps its row
-    lock because it pairs with secret retirement (see
-    ``lock_referenced_secrets``); that cross-row pair cannot be optimistic.
+    Both draft and published versions are claimed atomically. The revision
+    unique constraint remains a defensive backstop. The secret-reference check
+    keeps its row lock because it pairs with secret retirement.
     """
     validate_spu_deterioration_alert_runtime_mutation(item.config_key, payload=payload)
     ensure_secret_references_exist(session, payload)
     next_version = (item.published_version or 0) + 1
+    _write_item(session, item, published_version=next_version, draft_payload=None)
     revision = RuntimeConfigRevision(
         config_key=item.config_key,
         version=next_version,
@@ -81,9 +112,6 @@ def publish(
         created_by=actor,
     )
     session.add(revision)
-    item.published_version = next_version
-    item.draft_payload = None
-    item.draft_version += 1
     session.flush()
     return revision
 
