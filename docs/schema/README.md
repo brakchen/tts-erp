@@ -83,9 +83,11 @@
 `procurement_products / procurement_accounts`（货源）、`spu_images`（SPU 图片元数据，DDL 见 `docs/schema/schema_storage.sql`）。
 
 ### reporting —— 报表与派生快照（4 表）
-`shop_fee_rate_estimates`（店铺费率 `fee-v2` 日快照）、`product_cost_snapshots`（成本快照）、
-`focused_spus`（重点关注 SPU 集合）、`product_profit_daily`（**旧粗略毛利快照，禁止新增消费者**，
-退役约束见 [`docs/design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md) §5）。
+`shop_fee_rate_estimates`（店铺费率 `fee-v2` 日快照）、`focused_spus`（重点关注 SPU 集合）为活动模型。
+`product_cost_snapshots` / `product_profit_daily` **仅保留历史物理表及数据**：
+2026-12-03 已删除相关任务、实现、ORM 和查询 API，不再作为成本或盈利来源。
+本次无删表迁移；历史数据清理须另行确认，详见
+[`退役范围与验证`](../plans/2026-12-03-retire-legacy-reporting.md)。
 
 ### fx —— 汇率（2 表）
 `exchange_rate_snapshots / exchange_rates`；盈利换算的唯一汇率来源（快照缺失 = 结果不可计算）。

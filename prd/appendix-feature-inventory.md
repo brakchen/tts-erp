@@ -71,7 +71,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
   - **预计最终**：在当前事实之上，用独立成熟样本（避开最近 7 个完整日后的 30/90 天已完结订单）估计尚未完结风险，只出现在大盘。
   - **成本优先级**：统一采购价优先；缺失时使用 40 CNY/件估算兜底，货源挂牌价不作为采购价。
   - 无可用汇率快照时整页不可算（服务端失败），不用固定汇率凑数。
-  - 旧表 `reporting.product_profit_daily` 是粗略毛利快照，**不是**本页真相源。
+  - 旧成本/粗毛利派生链路已退役，历史物理表仅留存数据，**不是**本页真相源。
 - **入口**：
   - 菜单「经营分析 / SPU ROI」，`/v2/pages/spu-roi`
   - 菜单「经营分析 / 重点关注 SPU」，`/v2/pages/focused-spus`
@@ -130,7 +130,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 - **目的**：查看同步任务健康度，手动触发一次，或（管理员）启停周期调度。
 - **已实现**：任务清单（周期、范围、状态、上次运行、落后周期）；「立即执行」（系统级或指定/全部授权店铺，全店铺执行需确认）；「启用/停用」周期调度。停用周期不影响手动触发。页面要求 **readwrite** 才能打开。
-- **当前已注册的同步任务及大致周期**（`tts_erp_v2/sync_worker/scheduler.py` 的 `JOBS`）：
+- **当前已注册 17 个同步任务及大致周期**（`tts_erp_v2/sync_worker/registry.py` 的 `JOBS`）：
 
   | 任务 | 周期 | 范围 |
   | --- | --- | --- |
@@ -147,12 +147,10 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
   | miaoshou.move_collect 搬家任务 | 30 分钟 | 系统级 |
   | miaoshou.common_collect_box 公共采集箱（货源价） | 6 小时 | 系统级 |
   | miaoshou.sync_source_cost_to_master 货源成本回填 | 6 小时 | 系统级 |
-  | miaoshou.purchase_price_clean 采购价清洗 | 1 小时 | 系统级 |
   | miaoshou.packages 妙手包裹 | 30 分钟 | 系统级 |
-  | reporting.cost_snapshots 成本快照 | 6 小时 | 系统级 |
-  | reporting.profit_daily 旧版利润日报 | 1 小时 | 系统级 |
   | spu.image_mirror SPU 主图本地镜像 | 30 分钟 | 系统级 |
   | analytics.shop_fee_rate 店铺平台费率估算 | 24 小时 | 系统级 |
+  | raw.cold_archive 原始数据归档上传与指针 | 30 分钟 | 系统级 |
 
 - **入口**：菜单「基础设置 / 定时任务」，`/v2/pages/sync-jobs`。
 
@@ -220,7 +218,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 插件发现的店铺可通过 `/v2/plugin/shops/*` 登记到本地店铺主档（不必先 OAuth）。OAuth 授权后，才进入 TikTok 官方同步任务的「已授权店铺」扇出。
 
-另有只读/工具 API，**无对应运营菜单**：汇率查询与换算 `/v2/fx/*`，商品/订单只读列表 `/v2/commerce/*`，成本快照与旧利润日报 `/v2/reporting/cost-snapshots|profit-daily`，给 LLM 用的系统自描述 `/v2/llm-context`，商品实时透传 `/v2/tiktok-shop/products/{id}`。
+另有只读/工具 API，**无对应运营菜单**：汇率查询与换算 `/v2/fx/*`，商品/订单只读列表 `/v2/commerce/*`，给 LLM 用的系统自描述 `/v2/llm-context`，商品实时透传 `/v2/tiktok-shop/products/{id}`。旧成本快照与粗毛利日报任务、实现和查询 API 已退役，不再作为工具能力提供。
 
 ### 1.16 基础设施（对产品可见的部分）
 
@@ -535,9 +533,10 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
    证据：存在 `/v2/commerce/sales-orders*` 等只读 API，以及售后/结算数据模型与同步任务；`frontend/src/pages/` 无订单中心、售后中心、结算中心。这些事实出现在 SPU 盈利下钻里。  
    影响：不能按订单号在独立页面里浏览全量订单或处理售后（系统也本就不提供向 TikTok 回写状态）。
 
-10. **汇率、旧版利润日报、成本快照、商品实时透传没有运营页**  
-    证据：`/v2/fx/*`、`/v2/reporting/profit-daily`、`/v2/reporting/cost-snapshots`、`/v2/tiktok-shop/products/{id}` 有 API；无对应 `PAGES` 项。`reporting.profit_daily` 在代码中标记为已过时的粗略毛利，但仍在调度。  
-    影响：运营不能在菜单里直接查汇率或旧日报；盈利页会消费汇率快照。旧日报若仍在跑，也不等同于 SPU 盈利。
+10. **汇率与商品实时透传没有独立运营页**
+
+    证据：`/v2/fx/*`、`/v2/tiktok-shop/products/{id}` 有 API；无对应 `PAGES` 项。旧成本快照与粗毛利日报任务及 API 已退役，不是待补页面。
+    影响：运营不能在菜单里独立查汇率；盈利页会消费汇率快照。
 
 11. **拦截插件的服务端地址在扩展内写死**  
     证据：`plugins/tts-request-intercept/README.md` 写明服务器地址固定，使用者只手动填 API Key。  

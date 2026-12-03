@@ -259,7 +259,7 @@ def _parse_line_payload(order_id: str, raw: dict[str, Any]) -> dict[str, Any]:
     # every one of the 472 historical rows is exactly 1, and 420/452
     # orders reconcile payment_amount == Σ line price with qty=1).
     # Storing NULL when upstream omits the field silently zeroes every
-    # line-aggregated revenue report (product_profit_daily / spu-roi),
+    # line-aggregated revenue report (including canonical SPU profitability),
     # so default to exactly 1 unit per line. If upstream ever starts
     # sending a real quantity, honour it.
     raw_qty = _to_decimal(raw.get("quantity"))
@@ -623,7 +623,7 @@ __all__ = [
     "JOB_NAME",
     "ParseError",
     "ProxyCall",
-    "incoming_order_is_stale",
     "UpstreamJobError",
+    "incoming_order_is_stale",
     "run",
 ]

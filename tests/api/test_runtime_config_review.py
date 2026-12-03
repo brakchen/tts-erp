@@ -46,6 +46,7 @@ def review_config(api_client, db_engine, readwrite_key):
 def _state(db_engine, key):
     with Session(db_engine) as session:
         item = session.get(RuntimeConfigItem, key)
+        assert item is not None
         revisions = session.scalars(
             select(RuntimeConfigRevision)
             .where(RuntimeConfigRevision.config_key == key)
@@ -103,6 +104,7 @@ def test_review_empty_first_publication_without_saved_draft(api_client, db_engin
     key, base, headers, detail = review_config
     with Session(db_engine) as session:
         item = session.get(RuntimeConfigItem, key)
+        assert item is not None
         item.draft_payload = None
         item.draft_version = 0
         session.commit()
@@ -253,6 +255,7 @@ def test_review_revalidates_schema_active_secrets_and_retirement(api_client, db_
     with Session(db_engine) as session:
         session.add(RuntimeConfigSecret(name=key, encrypted_value=b"TEST_cipher", fingerprint="TEST_fp"))
         item = session.get(RuntimeConfigItem, key)
+        assert item is not None
         item.json_schema = {"type": "object", "required": ["value"], "properties": {"value": {"type": "integer"}}}
         session.commit()
     before = _state(db_engine, key)
@@ -261,14 +264,18 @@ def test_review_revalidates_schema_active_secrets_and_retirement(api_client, db_
     assert invalid_schema.json()["detail"] == {"code": "runtime_schema_invalid"}
     assert _state(db_engine, key) == before
     with Session(db_engine) as session:
-        session.get(RuntimeConfigItem, key).json_schema = {"type": "object"}
+        item = session.get(RuntimeConfigItem, key)
+        assert item is not None
+        item.json_schema = {"type": "object"}
         session.commit()
     valid_body = _body(detail, {"token": f"secret://{key}"})
     preview = api_client.post(f"{base}/preview", headers=headers, json=valid_body)
     assert preview.status_code == 200, preview.text
     # A successful preview must not authorize later use of a retired secret.
     with Session(db_engine) as session:
-        session.get(RuntimeConfigSecret, key).retired_at = datetime.now(UTC)
+        secret = session.get(RuntimeConfigSecret, key)
+        assert secret is not None
+        secret.retired_at = datetime.now(UTC)
         session.commit()
     before = _state(db_engine, key)
     retired_secret = api_client.post(f"{base}/{operation}", headers=headers, json=_body(detail, {"token": f"secret://{key}"}))
@@ -304,7 +311,9 @@ def test_review_publish_preserves_unrelated_legacy_metadata(api_client, db_engin
 def test_review_legacy_publish_retains_string_validation_detail(api_client, db_engine, review_config):
     key, base, headers, detail = review_config
     with Session(db_engine) as session:
-        session.get(RuntimeConfigItem, key).json_schema = {
+        item = session.get(RuntimeConfigItem, key)
+        assert item is not None
+        item.json_schema = {
             "type": "object", "properties": {"value": {"type": "integer"}}
         }
         session.commit()

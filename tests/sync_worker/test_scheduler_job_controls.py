@@ -114,7 +114,7 @@ def test_make_executor_skips_disabled_system_job(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     spec = JobSpec(
-        job_name="reporting.profit_daily",
+        job_name="fx.sync",
         module_path="tts_erp_v2.jobs.reporting",
         interval_seconds=3600,
         is_tiktok=False,
@@ -145,8 +145,8 @@ def test_manual_run_ignores_disabled_control(monkeypatch: pytest.MonkeyPatch) ->
         lambda spec, _sf: calls.append((spec.job_name, None)),
     )
 
-    execution.run_scheduled_job_once("reporting.profit_daily")
-    assert calls == [("reporting.profit_daily", None)]
+    execution.run_scheduled_job_once("fx.sync")
+    assert calls == [("fx.sync", None)]
 
 
 # ─── A killed child must not leave its sync_jobs row 'running' forever ───
