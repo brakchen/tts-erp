@@ -117,8 +117,8 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 ### 1.8 基础设置：枚举映射
 
 - **目的**：把上游英文枚举翻译成页面使用的中文标签（订单状态、售后类型/状态、结算组件、成本来源、物流状态、表头翻译等）。
-- **已实现**：按分类查看；新增/编辑/删除映射（英文值、中文标签、排序）。**写入实际要求 admin**（见第 2 节与文档差异）。
-- **入口**：菜单「基础设置 / 枚举映射」，`/v2/pages/enum-map`。
+- **已实现**：运行配置项 `ui.enum_map.v1` 内按分类查看和编辑映射，支持搜索、暂存、检查发布与历史恢复。草稿不影响当前已发布翻译，维护要求 readwrite 和运行配置页面权限。
+- **入口**：菜单「基础设置 / 运行配置」，深链接 `/v2/pages/runtime-configs?configKey=ui.enum_map.v1`；旧 `/v2/pages/enum-map` 返回 303 跳转。
 
 ### 1.9 基础设置：运行配置
 
@@ -249,13 +249,13 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 - **readonly**：看经营分析、店铺列表、广告明细、拦截记录/统计、媒体只读、盈利与劣化、枚举只读等。
 - **readwrite**：在只读之上，可维护采购价、店铺注册/App/授权链接、关注 SPU、拦截配置（含读取）、插件上报、手动触发同步、运行配置、媒体/数字人/换装生成、视频发布写操作等。
-- **admin**：用户与角色管理、枚举映射的增删改、启停同步周期调度、限流热加载、RunningHub 工作流/账户类配置、部分高风险清理操作等。
+- **admin**：用户与角色管理、启停同步周期调度、限流热加载、RunningHub 工作流/账户类配置、部分高风险清理操作等。
 
 关键细化（以代码为准）：
 
 - `/v2/pages/sync-jobs`、`/v2/pages/runtime-configs`：打开页面就要求 readwrite。
 - 拦截配置相关 API（`/v2/intercept/configs*`）整段要求 readwrite（包括 GET、导出）。
-- 枚举映射：GET 为只读；PUT/DELETE 在 handler 内再要求 **admin**（前端文案也是 admin）。`accounts/pages.py` 里的「写操作最低档位」把 enum-map 写成了 readwrite，**与实现和页面提示不一致，以 handler / 页面为准**。
+- 枚举映射：业务 GET 保留 readonly，仅返回运行配置的已发布翻译；管理使用运行配置的 readwrite 出口。旧 list/PUT/DELETE 授权后返回 410，旧页面权限不扩大为运行配置权限。
 - 同步：手动触发 = readwrite；启停周期 = admin。
 - 改自己的密码：任何已登录会话用户可调；API key 无会话，不能用该接口。
 - 视频发布：会话用户还需 `page:video-publish`；API key 默认按更严格的 admin 门槛（可用环境开关放宽，产品上应视为默认收紧）。
@@ -278,9 +278,9 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 侧边栏、角色编辑勾选、权限种子同源，共 18 个页面权限：
 
-`page:dashboard`、`focused-spus`、`spu-roi`、`spu-profit-deterioration`、`ad-daily`、`manual-costs`、`shops`、`enum-map`、`runtime-configs`、`sync-jobs`、`users`、`intercept-configs`、`intercept-requests`、`intercept-stats`、`video-publish`、`media-assets`、`digital-humans`、`runninghub`。
+`page:dashboard`、`focused-spus`、`spu-roi`、`spu-profit-deterioration`、`ad-daily`、`manual-costs`、`shops`、`runtime-configs`、`sync-jobs`、`users`、`intercept-configs`、`intercept-requests`、`intercept-stats`、`video-publish`、`media-assets`、`digital-humans`、`runninghub`。历史 `page:enum-map` 记录保留，但独立入口已退役。
 
-设计上的写操作最低档位（`PAGE_MIN_WRITE_TIER`，提示用）：采购/店铺/运行配置/定时任务/拦截配置与记录/视频发布/三类内容资产 → readwrite；用户管理 → admin。枚举映射该表写的是 readwrite，但实际写入是 admin。
+设计上的写操作最低档位（`PAGE_MIN_WRITE_TIER`，提示用）：采购/店铺/运行配置/定时任务/拦截配置与记录/视频发布/三类内容资产 → readwrite；用户管理 → admin。枚举维护纳入运行配置档位。
 
 会话用户访问 `/v2/pages/<id>` 必须持有对应 `page:<id>`；`/v2/users*`、`/v2/roles*` 绑定 `page:users`；`/v2/video-publish*` 绑定 `page:video-publish`；`/v2/runninghub/*` 绑定 `page:runninghub`。其它数据 API 主要靠 API 档位。
 
@@ -413,7 +413,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 | 经营分析 | 广告日明细 | `/v2/pages/ad-daily` |
 | 基础设置 | 采购工作台 | `/v2/pages/manual-costs` |
 | 基础设置 | 店铺注册 | `/v2/pages/shops` |
-| 基础设置 | 枚举映射 | `/v2/pages/enum-map` |
+| 基础设置 | 枚举映射（运行配置项） | `/v2/pages/runtime-configs?configKey=ui.enum_map.v1` |
 | 基础设置 | 运行配置 | `/v2/pages/runtime-configs` |
 | 基础设置 | 定时任务 | `/v2/pages/sync-jobs` |
 | 基础设置 | 用户管理 | `/v2/pages/users` |
@@ -454,7 +454,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 **店铺注册**：页引「店铺接入管理」+「刷新店铺」「手工补录」；筛选（搜索、发现来源、App 配置、OAuth 授权）；店铺表（店铺、区域/开店日期、插件资料同步、App 配置、OAuth 授权、操作：编辑信息 / 配置 App / 获取授权链接）；分页；相应弹窗。只读提示需写入权限。
 
-**枚举映射**：分类筛选；新增/刷新；映射表（英文值、中文标签、排序、编辑/删除）。维护按钮对非 admin 会提示权限不足。
+**枚举映射**：运行配置内分类筛选、搜索、映射表（英文值、分类、中文标签、排序）；新增/编辑/移除进入工作副本，统一暂存与检查发布，保留历史恢复。维护要求 readwrite 和运行配置页面权限。
 
 **运行配置**：配置列表（可显示已停用）；新建；配置工作区（概览、改草稿、检查发布、发布历史、停用/恢复）；凭证管理（不回读明文）。
 
@@ -513,9 +513,8 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
    证据：`BUILTIN_ROLES["viewer"]` 只有控制台、重点关注、SPU ROI、广告日明细、拦截统计，不含利润劣化、采购、店铺、拦截配置/记录等（`accounts/pages.py`）。  
    影响：发一个「只读分析」账号后，对方默认进不了劣化告警和成本/店铺页，除非改角色。
 
-5. **枚举映射「谁能改」的登记表与真实限制不一致**  
-   证据：`PAGE_MIN_WRITE_TIER` 将 enum-map 标为 readwrite；页面写「维护需要 admin」；`PUT/DELETE /v2/config/enum-map` 调用 `require_role_at_least(..., "admin")`。  
-   影响：若只按登记表给运营 readwrite + 该页权限，对方能打开页面但保存会被拒绝。
+5. **枚举管理已收口到运行配置**
+   枚举工作区和写接口统一使用运行配置的 readwrite 档位，旧独立页面跳转，旧逐条接口退役；原登记表与维护入口的档位差异已随该入口退出而消除。业务只读接口保留 readonly。
 
 6. **广告插件的「会话分析」未作为生产同步集合启用**  
    证据：`plugins/ads-data-sync/README.md` 写明会话分析实现仍在，但已从集合注册表和默认设置移除；当前启用的是商品分析和变更日志。另有文档中的 Outbox/重试重构「尚未实现」。  

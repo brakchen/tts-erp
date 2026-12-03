@@ -7,13 +7,14 @@ import re
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
 from tts_erp_v2.access import AccessGrant, AuthMode, Role
 from tts_erp_v2.access._context import user_pages_var
-from tts_erp_v2.accounts.models import RolePermission
+from tts_erp_v2.accounts.models import Permission, RolePermission
 from tts_erp_v2.accounts.pages import PAGES
 from tts_erp_v2.api.v2 import frontend_pages
 
@@ -332,7 +333,7 @@ def test_retired_enum_page_redirects_to_runtime_selection(request, readwrite_key
 
 
 @pytest.mark.parametrize("permission,expected", [("page:runtime-configs", 303), ("page:enum-map", 403)])
-def test_enum_redirect_requires_destination_permission(api_client, db_engine, ua_role_factory, ua_user_factory, permission, expected):
+def test_enum_redirect_requires_destination_permission(api_client, db_engine, ua_role_factory, ua_user_factory, legacy_enum_permission, permission, expected):
     role = ua_role_factory("TEST_ua_enum_redirect", api_tier="readwrite", permissions=(permission,) if permission != "page:enum-map" else ())
     if permission == "page:enum-map":
         # Simulate a retained pre-migration grant, which new role forms no longer offer.
@@ -344,6 +345,21 @@ def test_enum_redirect_requires_destination_permission(api_client, db_engine, ua
     assert response.status_code == 200
     response = api_client.get("/v2/pages/enum-map", follow_redirects=False)
     assert response.status_code == expected
+
+
+@pytest.fixture
+def legacy_enum_permission(db_engine):
+    """Fresh templates have no retired catalogue row; model an actual retained grant."""
+    with Session(db_engine) as session:
+        created = session.get(Permission, "page:enum-map") is None
+        if created:
+            session.add(Permission(code="page:enum-map", name="TEST legacy enum page", kind="page"))
+            session.commit()
+    yield
+    if created:
+        with Session(db_engine) as session:
+            session.execute(delete(Permission).where(Permission.code == "page:enum-map"))
+            session.commit()
 
 
 def test_anonymous_and_denied_session_keep_original_gates(

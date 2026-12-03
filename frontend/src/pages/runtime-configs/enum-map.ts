@@ -7,7 +7,8 @@ export interface EnumEntry { enumType: string; enumValue: string; labelZh: strin
 export interface EnumRemoval { entry: EnumEntry; index: number }
 export const enumCategories: Record<string, string> = { order_status: '订单状态', case_type: '售后类型', case_status: '售后状态', settle_component: '结算组件', cost_source: '成本来源', shipment_status: '物流状态', column_header: '表头翻译' };
 export const enumCategoryName = (key: string) => Object.hasOwn(enumCategories, key) ? `${enumCategories[key]}（${key}）` : key;
-export const enumIdentity = (entry: Pick<EnumEntry, 'enumType' | 'enumValue'>) => JSON.stringify([entry.enumType, entry.enumValue]);
+// React Aria incorporates collection keys into DOM IDs used by label selectors.
+export const enumIdentity = (entry: Pick<EnumEntry, 'enumType' | 'enumValue'>) => encodeURIComponent(JSON.stringify([entry.enumType, entry.enumValue]));
 
 /** Bounded display-order metadata only; publication validation belongs to Python. */
 export function parseEnumOrder(value: unknown): number {
