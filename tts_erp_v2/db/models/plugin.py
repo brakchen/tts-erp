@@ -13,6 +13,9 @@
 buy-assistant 退款管理台账（1 张，2026-11-30 feat/buy-assistant-refunds 建）：
   buy_assistant_refunds
 
+buy-assistant 支揽率供应商台账（2 张，2026-12-03 feat/buy-assistant-suppliers 建）：
+  buy_assistant_suppliers + buy_assistant_supplier_logs
+
 数据来源：Chrome 扩展从 TikTok Seller Center 抓取的 HTTP 响应，
 通过 /v2/order-sync/dumps 端点写入并直接解析为结构化数据落库
 （不再写原始 dump body，2026-09-17 chore/deprecate-plugin-raw-log
@@ -32,6 +35,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -791,6 +795,90 @@ class BuyAssistantRefund(Base):
     )
 
 
+# ── buy_assistant_suppliers ─────────────────────────────────────────
+# buy-assistant 插件「支揽率」供应商台账：插件在 1688 图搜结果页
+# 点「支揽率」按钮后上报详情页 shopcard 数据，全站共享一份；
+# seller_user_id（1688 卖家数字 userId）是唯一识别键。
+class BuyAssistantSupplier(Base):
+    __tablename__ = "buy_assistant_suppliers"
+    __table_args__ = (
+        UniqueConstraint(
+            "seller_user_id", name="uq_buy_assistant_suppliers_user"
+        ),
+        CheckConstraint(
+            "seller_user_id ~ '^[0-9]+$'",
+            name="ck_buy_assistant_suppliers_user_digits",
+        ),
+        CheckConstraint(
+            "length(shop_name) BETWEEN 1 AND 128",
+            name="ck_buy_assistant_suppliers_shop_name_length",
+        ),
+        Index(
+            "ix_buy_assistant_suppliers_shop_name",
+            "shop_name",
+        ),
+        {"schema": "plugin"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    seller_user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    seller_member_id: Mapped[str | None] = mapped_column(Text)
+    shop_name: Mapped[str] = mapped_column(Text, nullable=False)
+    last_offer_id: Mapped[str | None] = mapped_column(Text)
+    zhil_rate: Mapped[str] = mapped_column(Text, nullable=False)
+    shop_data: Mapped[list | None] = mapped_column(JSONB)
+    created_by: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("''")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+# ── buy_assistant_supplier_logs ─────────────────────────────────────
+# 供应商数据刷新日志：zhil_rate / shop_name / shop_data 任一变化时
+# 记录变更前后快照（创建不写日志）。
+class BuyAssistantSupplierLog(Base):
+    __tablename__ = "buy_assistant_supplier_logs"
+    __table_args__ = (
+        Index(
+            "ix_buy_assistant_supplier_logs_supplier",
+            "supplier_id",
+        ),
+        Index(
+            "ix_buy_assistant_supplier_logs_created",
+            text("created_at DESC"),
+        ),
+        {"schema": "plugin"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    supplier_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("plugin.buy_assistant_suppliers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    before_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    after_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    changed_by: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("''")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 # ── alibaba_orders ────────────────────────────────────────────────────
 # 1688 买家订单头，来自 alibaba-collector 插件上报的 buyerOrderList 响应。
 # 金额一律为「分」（上游口径），时间已归一化为 UTC。
@@ -958,6 +1046,8 @@ __all__ = [
     "AlibabaOrderDetail",
     "AlibabaRefund",
     "BuyAssistantRefund",
+    "BuyAssistantSupplier",
+    "BuyAssistantSupplierLog",
     "CampaignOptLog",
     "ChromeOrder",
     "ChromeOrderLine",

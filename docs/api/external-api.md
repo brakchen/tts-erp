@@ -71,6 +71,7 @@ credential kinds:
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
+| buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
 
@@ -855,7 +856,7 @@ GET 需 **readonly**，写需 **readwrite**。
 
 ```json
 {"orderNo": "5789...", "returned": false, "source": "hook",
- "createdBy": "key:1a2b3c4d5e6f7a8b",
+ "createdBy": "key:<哈希前8位>",
  "createdAt": "2026-11-30T08:00:00+00:00", "updatedAt": "..."}
 ```
 
@@ -882,6 +883,47 @@ Body `{"returned": true}`；记录不存在返回 404 `NOT_FOUND`。
 #### `DELETE /v2/buy-assistant/refunds/{orderNo}`
 
 删除一条记录；不存在返回 404 `NOT_FOUND`。
+
+### buy-assistant 支揽率供应商台账（`/v2/buy-assistant/suppliers`）
+
+buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽率」按钮，
+点击后调详情页 shopcard 接口拿到支揽率等店铺指标并上报本端点留存；
+图搜页扫描时按店铺名批量 GET，有记录直接展示，没有才显示按钮。
+全站共享一份台账（与退款台账同策略），GET 需 **readonly**，写需 **readwrite**。
+`sellerUserId`（1688 卖家数字 userId）是唯一识别键；支揽率等数据刷新时
+`plugin.buy_assistant_supplier_logs` 记录每次变更前后的快照
+（只有 `zhilRate` / `shopName` / `shopData` 变化才写日志，创建不写）。
+
+#### `GET /v2/buy-assistant/suppliers?names=…&names=…`
+
+按店铺名批量查询（重复参数，最多 200 个，去空去重）。响应 `data.records[]`：
+
+```json
+{"sellerUserId": "2218427659718", "sellerMemberId": "b2b-2218427659718c1844",
+ "shopName": "常熟市琴川街道丹馨雨服装商行", "lastOfferId": "1077829223060",
+ "zhilRate": "99.8%", "shopData": [{"dataKey": "支揽率", "dataValue": "99.8%"}],
+ "createdBy": "key:<哈希前8位>",
+ "createdAt": "2026-12-03T08:00:00+00:00", "updatedAt": "..."}
+```
+
+#### `POST /v2/buy-assistant/suppliers`
+
+批量上报，按 `sellerUserId` upsert。Body：
+
+```json
+{"records": [{"sellerUserId": "2218427659718",
+              "sellerMemberId": "b2b-2218427659718c1844",
+              "shopName": "常熟市琴川街道丹馨雨服装商行",
+              "offerId": "1077829223060", "zhilRate": "99.8%",
+              "shopData": [{"dataKey": "支揽率", "dataValue": "99.8%"}]}]}
+```
+
+- `records` 1–500 条；`sellerUserId` 必须为纯数字，`shopName` 非空
+- 响应 `data`：`{"created": [...], "updated": [...], "unchanged": [...], "logged": 1}`
+  （均为 sellerUserId 列表；`logged` 为本次写入的变更日志条数）
+- 已存在记录且 `zhilRate` / `shopName` / `shopData` 有变化时更新并写一条
+  日志（`before_data` / `after_data` 快照）；完全相同则只更新
+  `lastOfferId` / `sellerMemberId`，不记日志
 
 ### Alibaba Sync (`/v2/alibaba-sync/*`)
 
