@@ -55,7 +55,7 @@ from scripts import (
     watchdog_sync as wd,
 )
 from tts_erp_v2.db.models import SyncJob
-from tts_erp_v2.sync_worker.scheduler import JobSpec
+from tts_erp_v2.sync_worker.registry import JobSpec
 
 pytestmark = [pytest.mark.domain_sync, pytest.mark.layer_integration]
 

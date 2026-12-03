@@ -37,18 +37,19 @@ from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.db.base import get_engine
 from tts_erp_v2.db.models import ChannelAccount, Credentials
-from tts_erp_v2.sync_worker import scheduler
-from tts_erp_v2.sync_worker.scheduler import (
-    JOBS,
-    JobSpec,
-    _enumerate_tiktok_shops,
-    _make_executor,
-    _overdue_first_runs,
+from tts_erp_v2.sync_worker import child_process, execution, scheduler
+from tts_erp_v2.sync_worker.execution import (
     _record_failed_tick,
     _run_system_job,
     _run_tiktok_job,
+)
+from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
+from tts_erp_v2.sync_worker.scheduler import (
+    _make_executor,
+    _overdue_first_runs,
     build_scheduler,
 )
+from tts_erp_v2.sync_worker.shops import _enumerate_tiktok_shops
 
 pytestmark = [pytest.mark.domain_sync]
 
@@ -332,7 +333,7 @@ def test_make_executor_for_tiktok_starts_one_shot_child(monkeypatch) -> None:
         assert check is False
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(scheduler.subprocess, "run", _fake_run)
+    monkeypatch.setattr(child_process.subprocess, "run", _fake_run)
     spec = JobSpec(
         job_name="tiktok.orders",
         module_path="tts_erp_v2.jobs.tiktok.orders",
@@ -340,7 +341,7 @@ def test_make_executor_for_tiktok_starts_one_shot_child(monkeypatch) -> None:
         is_tiktok=True,
     )
     _make_executor(spec, MagicMock())()
-    assert seen == [scheduler._scheduled_child_command("tiktok.orders")]
+    assert seen == [child_process._scheduled_child_command("tiktok.orders")]
 
 
 def test_make_executor_for_system_starts_one_shot_child(monkeypatch) -> None:
@@ -353,7 +354,7 @@ def test_make_executor_for_system_starts_one_shot_child(monkeypatch) -> None:
         assert check is False
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(scheduler.subprocess, "run", _fake_run)
+    monkeypatch.setattr(child_process.subprocess, "run", _fake_run)
     spec = JobSpec(
         job_name="token.refresh",
         module_path="tts_erp_v2.jobs.token_refresh",
@@ -363,7 +364,7 @@ def test_make_executor_for_system_starts_one_shot_child(monkeypatch) -> None:
         needs_token_registry=True,
     )
     _make_executor(spec, MagicMock())()
-    assert seen == [scheduler._scheduled_child_command("token.refresh")]
+    assert seen == [child_process._scheduled_child_command("token.refresh")]
 
 
 # ─── _enumerate_tiktok_shops (DB-backed, TEST_-sentinel isolation) ──
@@ -640,7 +641,7 @@ def test_run_tiktok_job_skips_when_no_shops(monkeypatch: pytest.MonkeyPatch) -> 
     """
     factory = MagicMock()
     factory.return_value = MagicMock()
-    monkeypatch.setattr(scheduler, "_enumerate_tiktok_shops_in_factory", lambda _sf: [])
+    monkeypatch.setattr(execution, "_enumerate_tiktok_shops_in_factory", lambda _sf: [])
 
     run_called = {"n": 0}
 
@@ -654,7 +655,7 @@ def test_run_tiktok_job_skips_when_no_shops(monkeypatch: pytest.MonkeyPatch) -> 
     def fake_import(name: str):
         return fake_mod
 
-    monkeypatch.setattr(scheduler.importlib, "import_module", fake_import)
+    monkeypatch.setattr(execution.importlib, "import_module", fake_import)
 
     spec = JobSpec(
         job_name="tiktok.orders",
@@ -676,12 +677,12 @@ def test_run_tiktok_job_runs_per_shop_and_closes_session(
     session_mock.__enter__.return_value = session_mock
     factory.return_value = session_mock
     monkeypatch.setattr(
-        scheduler, "_enumerate_tiktok_shops_in_factory", lambda _sf: ["S1", "S2"]
+        execution, "_enumerate_tiktok_shops_in_factory", lambda _sf: ["S1", "S2"]
     )
 
     mod = MagicMock()
     mod.run.return_value = MagicMock(rows_total=5, rows_inserted=3, rows_failed=0)
-    monkeypatch.setattr(scheduler.importlib, "import_module", lambda _p: mod)
+    monkeypatch.setattr(execution.importlib, "import_module", lambda _p: mod)
 
     # build_proxy_call returns a sentinel closure; capture the shop_id arg.
     proxy_calls: list = []
@@ -690,7 +691,7 @@ def test_run_tiktok_job_runs_per_shop_and_closes_session(
         proxy_calls.append(shop_id)
         return MagicMock(name="proxy_call")
 
-    monkeypatch.setattr(scheduler, "build_proxy_call", fake_build)
+    monkeypatch.setattr(execution, "build_proxy_call", fake_build)
 
     spec = JobSpec(
         job_name="tiktok.orders",
@@ -715,14 +716,14 @@ def test_run_tiktok_job_retries_once_then_gives_up(
     factory = MagicMock()
     factory.return_value = MagicMock()
     monkeypatch.setattr(
-        scheduler, "_enumerate_tiktok_shops_in_factory", lambda _sf: ["S1"]
+        execution, "_enumerate_tiktok_shops_in_factory", lambda _sf: ["S1"]
     )
     mod = MagicMock()
     mod.run.side_effect = RuntimeError("upstream down")
-    monkeypatch.setattr(scheduler.importlib, "import_module", lambda _p: mod)
-    monkeypatch.setattr(scheduler, "build_proxy_call", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(execution.importlib, "import_module", lambda _p: mod)
+    monkeypatch.setattr(execution, "build_proxy_call", lambda *a, **k: MagicMock())
     # Don't actually sleep for 5s in the retry path.
-    monkeypatch.setattr(scheduler.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(execution.time, "sleep", lambda _s: None)
 
     spec = JobSpec(
         job_name="tiktok.orders",
@@ -750,12 +751,12 @@ def test_run_tiktok_job_waits_one_minute_only_on_rate_limit(
         RateLimitedError("upstream 429"),
         MagicMock(rows_total=1, rows_inserted=1, rows_failed=0),
     ]
-    monkeypatch.setattr(scheduler, "build_proxy_call", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(execution, "build_proxy_call", lambda *a, **k: MagicMock())
     waits = []
-    monkeypatch.setattr(scheduler.time, "sleep", waits.append)
+    monkeypatch.setattr(execution.time, "sleep", waits.append)
     spec = JobSpec("tiktok.orders", "tts_erp_v2.jobs.tiktok.orders", 600)
 
-    scheduler._run_tiktok_job_for_shop(spec, factory, shop_id="S1", mod=mod)
+    execution._run_tiktok_job_for_shop(spec, factory, shop_id="S1", mod=mod)
 
     assert waits == [60]
     assert mod.run.call_count == 2
@@ -781,10 +782,10 @@ def test_run_system_job_propagates_commit_error(
     session.commit.side_effect = RuntimeError("commit blew up")
     factory = MagicMock(return_value=session)
 
-    monkeypatch.setattr(scheduler.importlib, "import_module", fake_import)
+    monkeypatch.setattr(execution.importlib, "import_module", fake_import)
     sentinel_calls: list = []
     monkeypatch.setattr(
-        scheduler,
+        execution,
         "_record_failed_tick",
         lambda sf, spec, reason: sentinel_calls.append(reason),
     )
@@ -818,10 +819,10 @@ def test_run_system_job_swallows_rollback_error(
     session.__enter__.return_value = session
     session.rollback.side_effect = RuntimeError("rollback blew up")
     factory = MagicMock(return_value=session)
-    monkeypatch.setattr(scheduler.importlib, "import_module", fake_import)
+    monkeypatch.setattr(execution.importlib, "import_module", fake_import)
     sentinel_calls: list = []
     monkeypatch.setattr(
-        scheduler,
+        execution,
         "_record_failed_tick",
         lambda sf, spec, reason: sentinel_calls.append(reason),
     )
@@ -853,7 +854,7 @@ def test_run_system_job_skips_registry_when_needs_token_registry_false(
         return fake_mod
 
     factory = MagicMock(return_value=MagicMock())
-    monkeypatch.setattr(scheduler.importlib, "import_module", fake_import)
+    monkeypatch.setattr(execution.importlib, "import_module", fake_import)
 
     fake_registry = MagicMock(return_value=MagicMock())
     monkeypatch.setattr(

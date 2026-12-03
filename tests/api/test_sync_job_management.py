@@ -11,11 +11,8 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.v2 import admin as admin_module
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
-from tts_erp_v2.sync_worker.scheduler import (
-    CONTROL_DISABLED,
-    JOBS,
-    SCHEDULER_CONTROL_JOB,
-)
+from tts_erp_v2.sync_worker.controls import CONTROL_DISABLED, SCHEDULER_CONTROL_JOB
+from tts_erp_v2.sync_worker.registry import JOBS
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 

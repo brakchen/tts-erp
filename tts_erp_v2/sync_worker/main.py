@@ -45,7 +45,9 @@ import pathlib
 import signal
 import sys
 
-from tts_erp_v2.sync_worker.scheduler import JOBS, build_scheduler
+from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
+from tts_erp_v2.sync_worker.registry import JOBS
+from tts_erp_v2.sync_worker.scheduler import build_scheduler
 
 log = logging.getLogger("tts_erp_v2.sync_worker.main")
 
@@ -203,16 +205,8 @@ def _run_one_job(name: str) -> int:
     from tts_erp_v2.db.base import get_session_factory
 
     session_factory = get_session_factory()
-    spec = JOBS[name]
     try:
-        if spec.is_tiktok:
-            from tts_erp_v2.sync_worker.scheduler import _run_tiktok_job
-
-            _run_tiktok_job(spec, session_factory)
-        else:
-            from tts_erp_v2.sync_worker.scheduler import _run_system_job
-
-            _run_system_job(spec, session_factory)
+        run_scheduled_job_once(name, session_factory=session_factory)
     except Exception:
         logging.getLogger(__name__).exception("[%s] one-shot run failed", name)
         return 1
@@ -229,11 +223,11 @@ def _run_daemon() -> int:
     session_factory = get_session_factory()
     sched = build_scheduler(session_factory)
 
-    def _shutdown(signum, _frame):  # noqa: ANN001 — signal handler shape
+    def _shutdown(signum, _frame):
         log.info("received signal %d, shutting down", signum)
         try:
             sched.shutdown(wait=False)
-        except Exception:  # noqa: BLE001 — boundary
+        except Exception:
             log.exception("error shutting down scheduler")
         sys.exit(0)
 

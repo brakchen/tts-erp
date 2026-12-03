@@ -42,12 +42,9 @@ from tts_erp_v2.commerce.shop_access import (
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
 from tts_erp_v2.db.models.plugin import AdDaily, AdToday
-from tts_erp_v2.sync_worker.scheduler import (
-    CONTROL_DISABLED,
-    JOBS,
-    NON_PRODUCTION_SHOP_PREFIXES,
-    get_job_control_values,
-)
+from tts_erp_v2.sync_worker.controls import CONTROL_DISABLED, get_job_control_values
+from tts_erp_v2.sync_worker.registry import JOBS
+from tts_erp_v2.sync_worker.shops import NON_PRODUCTION_SHOP_PREFIXES
 
 router = APIRouter(prefix="/v2/sync", tags=["sync"])
 

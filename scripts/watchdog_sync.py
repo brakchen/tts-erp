@@ -367,11 +367,11 @@ def evaluate(
     if jobs is None:
         # Lazy import: keeps `python -c "import scripts.watchdog_sync"`
         # working without a configured DB / scheduler boot path.
-        from tts_erp_v2.sync_worker.scheduler import JOBS
+        from tts_erp_v2.sync_worker.registry import JOBS
 
         jobs = JOBS
     if now is None:
-        now = dt.datetime.now(tz=dt.timezone.utc)
+        now = dt.datetime.now(tz=dt.UTC)
 
     findings: list[Finding] = []
     for job_name, spec in jobs.items():
@@ -423,7 +423,7 @@ def emit(findings: Iterable[Finding], *, stream=None) -> None:
         json.dumps(
             {
                 "event": "watchdog_tick",
-                "ts": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+                "ts": dt.datetime.now(tz=dt.UTC).isoformat(),
                 "finding_count": len(findings),
             },
             sort_keys=True,
@@ -436,7 +436,7 @@ def emit(findings: Iterable[Finding], *, stream=None) -> None:
         # inside ``details`` (and at the top level for grep convenience).
         envelope = {
             "event": "finding",
-            "ts": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+            "ts": dt.datetime.now(tz=dt.UTC).isoformat(),
             "job_name": f.job_name,
             "rule": f.rule,
             "severity": f.severity,
@@ -460,7 +460,7 @@ def post_webhook(url: str, findings: list[Finding], *, timeout: float = WEBHOOK_
         return True
     payload = {
         "event": "watchdog_alert",
-        "ts": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+        "ts": dt.datetime.now(tz=dt.UTC).isoformat(),
         "findings": [json.loads(f.to_json()) for f in findings],
     }
     try:
@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "event": "watchdog_tick",
-                    "ts": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+                    "ts": dt.datetime.now(tz=dt.UTC).isoformat(),
                     "finding_count": -1,
                     "error": str(exc),
                 },
@@ -551,13 +551,13 @@ if __name__ == "__main__":
 
 
 __all__ = [
-    "Finding",
-    "CREDENTIAL_ERROR_SUBSTRINGS",
     "CONSECUTIVE_FAILURE_THRESHOLD",
-    "STALE_MULTIPLIER",
+    "CREDENTIAL_ERROR_SUBSTRINGS",
     "RECENT_RUN_WINDOW",
-    "evaluate",
+    "STALE_MULTIPLIER",
+    "Finding",
     "emit",
-    "post_webhook",
+    "evaluate",
     "main",
+    "post_webhook",
 ]
