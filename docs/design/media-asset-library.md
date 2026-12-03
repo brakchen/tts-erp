@@ -209,7 +209,7 @@ bash scripts/test_baseline.sh --scope auto \
   ```
 
 - **nginx 上传上限**：`~/setup/nginx/conf.d/services.conf` 的 `location /minio/` 段 `client_max_body_size` 从 `10m` 提到 `500m`（否则 200 MiB 视频会被 413 拒），然后 `nginx -t` + reload。
-- **生产迁移与重启由人工执行**：本仓库不自动 `alembic upgrade`，不自动重启服务。
+- **生产迁移与重启由部署流水线执行**：正向部署且 `alembic/versions` 有变化时，`prod_deploy.sh` 在重启服务前自动 `alembic upgrade head`（失败即中止不重启）；回滚部署不跑迁移、不做 downgrade。agent 不得手动执行生产迁移。
 
 ## 9. 测试
 
