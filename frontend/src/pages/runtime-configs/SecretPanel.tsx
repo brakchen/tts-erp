@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, FieldError, Input, Label, Modal, Table, TextField } from '@heroui/react';
+import { Button, Input, Label, Modal, Table, TextField } from '@heroui/react';
 import type { Secret } from './contracts';
 export default function SecretPanel({ secrets, disabled, errors, edited, invalid, save, lifecycle, dirty }: {
   secrets: Secret[]; disabled: boolean; errors: Record<string, string>; edited: () => void; invalid: (message: string) => void;
@@ -21,11 +21,11 @@ export default function SecretPanel({ secrets, disabled, errors, edited, invalid
     if (form === 'create' && secrets.some((s) => s.name === name.trim())) { invalid('名称已存在，请从列表选择更新或恢复该凭证。'); return; }
     if (form === 'update') setConfirm(true); else await persist();
   }
-  return <section className="erp-panel space-y-4" aria-label="凭证管理"><h2 className="text-xl font-semibold">凭证管理</h2><p>明文永不回读；配置中使用 secret:// 引用。凭证更新独立生效，不需要重新发布引用它的配置。</p>
+  return <section className="erp-panel space-y-4" aria-label="凭证管理"><p>明文永不回读；配置中使用 secret:// 引用。凭证更新独立生效，不需要重新发布引用它的配置。</p>
     <Button variant="secondary" isDisabled={disabled} onPress={() => start('create')}>新增凭证</Button>
     {form && <form aria-label="凭证写入" className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}><h3 className="font-semibold">{form === 'update' ? '更新凭证' : '新增凭证'}</h3>
       <TextField value={name} isDisabled={disabled || form === 'update'} isRequired onChange={(v) => { edited(); setName(v); }}><Label>凭证名称</Label><Input maxLength={128} autoComplete="off" /></TextField>
-      <TextField value={value} isDisabled={disabled} isRequired isInvalid={Boolean(errors.value)} onChange={(v) => { edited(); setValue(v); }}><Label>凭证明文</Label><Input type="password" maxLength={16384} autoComplete="new-password" /><FieldError>{errors.value}</FieldError></TextField>
+      <TextField value={value} isDisabled={disabled} isRequired isInvalid={Boolean(errors.value)} onChange={(v) => { edited(); setValue(v); }}><Label>凭证明文</Label><Input type="password" maxLength={16384} autoComplete="new-password" /></TextField>
       <div className="flex flex-wrap gap-3"><Button type="submit" isDisabled={disabled}>{form === 'update' ? '更新并加密保存' : '加密保存新凭证'}</Button><Button variant="secondary" isDisabled={disabled} onPress={() => { setValue(''); setName(''); setForm(undefined); }}>放弃输入</Button></div>
     </form>}
     <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="凭证元数据表格"><Table.Content aria-label="凭证元数据" className="min-w-[42rem] erp-table-content"><Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>引用</Table.Column><Table.Column className="erp-table-column">指纹</Table.Column><Table.Column className="erp-table-column">更新时间</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">操作</Table.Column></Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无凭证'}</div>}>{secrets.map((secret) => <Table.Row className="erp-table-row" key={secret.name} id={secret.name}><Table.Cell className="erp-table-cell"><code className="block break-all">{secret.ref}</code></Table.Cell><Table.Cell className="erp-table-cell">{secret.fingerprint}</Table.Cell><Table.Cell className="erp-table-cell">{secret.updatedAt}</Table.Cell><Table.Cell className="erp-table-cell">{secret.retiredAt ? '已归档' : '有效'}</Table.Cell><Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">{!secret.retiredAt && <Button className="erp-table-action" size="sm" variant="secondary" isDisabled={disabled} onPress={() => start('update', secret.name)}>更新凭证 {secret.name}</Button>}<Button className="erp-table-action" size="sm" variant="secondary" isDisabled={disabled} onPress={() => lifecycle(secret)}>{secret.retiredAt ? '恢复凭证' : '归档凭证'} {secret.name}</Button></div></Table.Cell></Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>
