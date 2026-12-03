@@ -7,14 +7,15 @@ import re
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
 from tts_erp_v2.access import AccessGrant, AuthMode, Role
 from tts_erp_v2.access._context import user_pages_var
+from tts_erp_v2.accounts.models import RolePermission
 from tts_erp_v2.accounts.pages import PAGES
 from tts_erp_v2.api.v2 import frontend_pages
-
-from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -285,7 +286,7 @@ def test_explicit_development_origin_injects_react_refresh(
 
 
 def test_activation_matches_implemented_candidate_pages():
-    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-requests", "intercept-stats", "shops", "enum-map", "ad-daily", "sync-jobs", "users", "runtime-configs", "intercept-configs", "spu-profit-deterioration", "manual-costs", "video-publish", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
+    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-requests", "intercept-stats", "shops", "ad-daily", "sync-jobs", "users", "runtime-configs", "intercept-configs", "spu-profit-deterioration", "manual-costs", "video-publish", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
 
 
 @pytest.fixture
@@ -293,11 +294,11 @@ def activated(release, monkeypatch):
     monkeypatch.setattr(
         frontend_pages,
         "MIGRATED_PAGE_IDS",
-        frozenset({"dashboard", "intercept-requests", "intercept-stats", "shops", "enum-map"}),
+        frozenset({"dashboard", "intercept-requests", "intercept-stats", "shops"}),
     )
 
 
-@pytest.mark.parametrize("page_id", ["dashboard", "intercept-requests", "intercept-stats", "shops", "enum-map"])
+@pytest.mark.parametrize("page_id", ["dashboard", "intercept-requests", "intercept-stats", "shops"])
 def test_original_route_uses_frontend_only_when_activated(
     api_client, readonly_key, activated, page_id
 ):
@@ -319,6 +320,30 @@ def test_prefixed_route_produces_prefixed_links(
     assert response.status_code == 200, response.text
     assert _bootstrap(response.text)["rootPath"] == "/tts"
     assert 'src="/tts/static/frontend/TEST_release/assets/main.js"' in response.text
+
+
+@pytest.mark.parametrize("client_fixture,prefix", [("api_client", ""), ("prefixed_client", "/tts")])
+def test_retired_enum_page_redirects_to_runtime_selection(request, readwrite_key, client_fixture, prefix):
+    client = request.getfixturevalue(client_fixture)
+    response = client.get("/v2/pages/enum-map", headers={"X-API-Key": readwrite_key}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{prefix}/v2/pages/runtime-configs?configKey=ui.enum_map.v1"
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("permission,expected", [("page:runtime-configs", 303), ("page:enum-map", 403)])
+def test_enum_redirect_requires_destination_permission(api_client, db_engine, ua_role_factory, ua_user_factory, permission, expected):
+    role = ua_role_factory("TEST_ua_enum_redirect", api_tier="readwrite", permissions=(permission,) if permission != "page:enum-map" else ())
+    if permission == "page:enum-map":
+        # Simulate a retained pre-migration grant, which new role forms no longer offer.
+        with Session(db_engine) as session:
+            session.add(RolePermission(role_code=role, permission_code=permission))
+            session.commit()
+    user = ua_user_factory("TEST_ua_enum_redirect", roles=(role,))
+    response = api_client.post("/v2/auth/login", json={"username": user.username, "password": user.password})
+    assert response.status_code == 200
+    response = api_client.get("/v2/pages/enum-map", follow_redirects=False)
+    assert response.status_code == expected
 
 
 def test_anonymous_and_denied_session_keep_original_gates(

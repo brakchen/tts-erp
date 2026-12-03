@@ -15,6 +15,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigRevision
+from tts_erp_v2.runtime_config.enum_map import (
+    ENUM_MAP_CONFIG_KEY,
+    validate_enum_map_schema,
+)
 from tts_erp_v2.runtime_config.repository import (
     ensure_secret_references_exist,
     published_revision,
@@ -22,7 +26,7 @@ from tts_erp_v2.runtime_config.repository import (
 from tts_erp_v2.runtime_config.validation import (
     ConfigValidationError,
     validate_payload,
-    validate_spu_deterioration_alert_runtime_mutation,
+    validate_runtime_mutation,
 )
 
 
@@ -80,15 +84,18 @@ def review_candidate(
     except ConfigValidationError as exc:
         raise CandidateValidationError("runtime_number_invalid", str(exc)) from exc
     try:
+        if item.config_key == ENUM_MAP_CONFIG_KEY:
+            validate_enum_map_schema(item.json_schema)
         validate_payload(payload, item.json_schema)
     except ConfigValidationError as exc:
         raise CandidateValidationError("runtime_schema_invalid", str(exc)) from exc
     try:
-        validate_spu_deterioration_alert_runtime_mutation(item.config_key, payload=payload)
+        validate_runtime_mutation(item.config_key, payload=payload)
     except ConfigValidationError as exc:
         raise CandidateValidationError("runtime_business_invalid", str(exc)) from exc
     try:
-        ensure_secret_references_exist(session, payload)
+        if item.config_key != ENUM_MAP_CONFIG_KEY:
+            ensure_secret_references_exist(session, payload)
     except (ConfigValidationError, KeyError) as exc:
         raise CandidateValidationError("runtime_secret_unavailable", str(exc)) from exc
     if source_revision_version is not None:
@@ -103,7 +110,7 @@ def review_candidate(
         # Provenance checks retained sidecars, while business/schema rules apply
         # to the edited candidate. Old invalid content can therefore be repaired.
         try:
-            validate_spu_deterioration_alert_runtime_mutation(
+            validate_runtime_mutation(
                 item.config_key, rollout=source.rollout
             )
         except ConfigValidationError as exc:

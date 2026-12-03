@@ -107,8 +107,8 @@ API_CONTRACTS = {
         ),
     ),
     "config": (
-        ("enum-map", "runtime-configs"),
-        ("tests/api/test_enum_map.py", "tests/api/test_runtime_config.py", "tests/api/test_runtime_config_review.py"),
+        ("runtime-configs",),
+        ("tests/api/test_enum_map.py", "tests/api/test_enum_map_runtime.py", "tests/api/test_runtime_config.py", "tests/api/test_runtime_config_review.py"),
     ),
     "focused_spus": (("spu-profitability",), ("tests/api/test_focused_spus.py",)),
     "intercept": (

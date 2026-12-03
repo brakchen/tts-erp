@@ -1,7 +1,7 @@
 """Live 冒烟：运维/配置只读端点（同步任务、拦截统计、运行时配置、汇率换算）。
 
 覆盖 /v2/sync/*、/v2/intercept/*、/v2/config/*、/v2/fx/convert 的读侧，
-断言结构与类型契约；任务清单/枚举表来自迁移种子，可安全断言非空。
+断言结构与类型契约；枚举映射读取当前已发布版本，明确停用时可为空。
 """
 
 from __future__ import annotations
@@ -45,13 +45,14 @@ def test_intercept_configs_shape() -> None:
     assert isinstance(body.get("total"), int), body
 
 
-def test_config_enum_map_non_empty() -> None:
-    """枚举映射表（迁移种子）非空，每项带 enum_type/enum_value/label_zh。"""
-    status, body = request_json("GET", "/v2/config/enum-map/list")
+def test_config_enum_map_shape() -> None:
+    """枚举映射保留只读分组响应；合法空配置也可以成功。"""
+    status, body = request_json("GET", "/v2/config/enum-map")
     assert status == 200, body
-    assert isinstance(body, list) and body, "枚举映射表应有迁移种子数据"
-    for entry in body:
-        assert {"enum_type", "enum_value", "label_zh"} <= set(entry), entry
+    assert isinstance(body, dict), body
+    for category, entries in body.items():
+        assert isinstance(category, str) and isinstance(entries, dict), body
+        assert all(isinstance(value, str) and isinstance(label, str) for value, label in entries.items()), entries
 
 
 def test_config_runtime_items_shape() -> None:

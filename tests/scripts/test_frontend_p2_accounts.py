@@ -29,16 +29,16 @@ REFUSAL = "P2 isolated account fixture refused"
 
 def fake_probe(monkeypatch):
     value, child = fake_child(monkeypatch, canary)
-    probe = canary.VerifiedDataProbe(child=child, prefix="", enum_pk=123, enum_type="TEST_type",
+    probe = canary.VerifiedDataProbe(child=child, prefix="", revision_version=123, enum_type="TEST_type",
                                     enum_value="TEST_value", label_zh="TEST_label", key_name="TEST_key",
                                     readonly_key="TEST_readonly_secret")
-    rows = [{"id": 123, "enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_label", "sort_order": 0}]
+    rows = {"TEST_type": {"TEST_value": "TEST_label"}}
     network = MagicMock(return_value=rows)
     monkeypatch.setattr(canary, "_bound_json", network)
     return value, probe, network
 
 
-@pytest.mark.parametrize("fault", ["identity-only", "old-run", "wrong-origin", "wrong-prefix", "gone-fact", "duplicate", "changed-fact"])
+@pytest.mark.parametrize("fault", ["identity-only", "old-run", "wrong-origin", "wrong-prefix", "gone-fact", "malformed-value", "changed-fact"])
 def test_account_seed_requires_fresh_actual_probe_before_parent_engine_or_user_service(monkeypatch, fault):
     support = importlib.import_module(MODULE)
     _value, probe, network = fake_probe(monkeypatch)
@@ -54,10 +54,10 @@ def test_account_seed_requires_fresh_actual_probe_before_parent_engine_or_user_s
         candidate = probe
         if fault == "gone-fact":
             network.return_value = []
-        elif fault == "duplicate":
-            network.return_value *= 2
+        elif fault == "malformed-value":
+            network.return_value["TEST_type"]["TEST_value"] = ["TEST_label"]
         else:
-            network.return_value[0]["label_zh"] = "TEST_other"
+            network.return_value["TEST_type"]["TEST_value"] = "TEST_other"
     engine, service = MagicMock(), MagicMock()
     monkeypatch.setattr(support, "create_engine", engine)
     monkeypatch.setattr(support, "create_user", service)
@@ -207,11 +207,13 @@ def test_real_cookie_roles_page_access_scope_and_revocation_use_same_clone(prefi
                     payload = me.json()
                     assert payload["authenticated"] is True and payload["username"] == account.username
                     assert payload["role"] == BUILTIN_ROLES[account.role_code][0]
-                    assert {"page:shops", "page:enum-map"}.issubset(payload["pages"]) is (account.role_code != "viewer")
-                    for page_id in ("intercept-stats", "shops", "enum-map"):
+                    assert {"page:shops", "page:runtime-configs"}.issubset(payload["pages"]) is (account.role_code != "viewer")
+                    for page_id in ("intercept-stats", "shops", "runtime-configs"):
                         page = bound_request(probe, client, "GET", prefix + "/v2/pages/" + page_id)
                         expected = 403 if account.role_code == "viewer" and page_id != "intercept-stats" else 200
                         assert page.status_code == expected
+                    retired = bound_request(probe, client, "GET", prefix + "/v2/pages/enum-map")
+                    assert retired.status_code == (403 if account.role_code == "viewer" else 303)
                     # Without this cookie the readonly key cannot access the
                     # admin role catalog. Admin cookie wins over that Bearer.
                     headers = {"Authorization": "Bearer " + probe.readonly_key}

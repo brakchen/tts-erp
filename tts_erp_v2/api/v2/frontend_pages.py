@@ -26,7 +26,7 @@ from tts_erp_v2.api.deps import require_role_at_least
 # Sole activation owner for reviewed content candidates, not a traffic switch.
 # Candidate/native acceptance and same-version publication remain separate.
 MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
-    "dashboard", "intercept-requests", "intercept-stats", "shops", "enum-map",
+    "dashboard", "intercept-requests", "intercept-stats", "shops",
     "ad-daily", "sync-jobs", "users", "runtime-configs", "intercept-configs",
     "spu-profit-deterioration", "manual-costs", "video-publish", "login",
     "spu-roi", "focused-spus",

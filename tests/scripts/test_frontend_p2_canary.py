@@ -105,15 +105,15 @@ def test_wrong_actual_parent_session_refuses_before_inserts_or_commit(monkeypatc
     with pytest.raises(ValueError, match="^P2 isolated data verification refused$"):
         support.seed_and_check_canary(child)
     assert factory.call_count == 0
-    session.add_all.assert_not_called()
+    session.add.assert_not_called()
     session.commit.assert_not_called()
     engine.dispose.assert_called_once()
 
 
-@pytest.mark.parametrize("bad", [None, {}, [], [{"id": 1}], [{"id": 1, "enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_wrong", "sort_order": 0}]])
+@pytest.mark.parametrize("bad", [None, {}, [], {"TEST_type": {}}, {"TEST_type": {"TEST_value": "TEST_wrong"}}, {"TEST_type": {"TEST_value": False}}, {"TEST_type": ["TEST_label"]}])
 def test_missing_wrong_or_malformed_data_is_not_authenticated_probe_acceptance(bad):
     support = importlib.import_module(MODULE)
-    expected = {"id": 1, "enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_label", "sort_order": 0}
+    expected = {"enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_label"}
     with pytest.raises(ValueError, match="^P2 isolated data verification refused$"):
         support.verify_probe_payload(expected, bad)
 
@@ -130,20 +130,21 @@ def test_probe_prefix_cannot_select_another_origin_or_scope(monkeypatch, prefix)
     assert network.call_count == engine.call_count == 0
 
 
-@pytest.mark.parametrize("change", ["bool-id", "bool-sort", "wrong-id", "duplicate"])
-def test_canary_fact_identity_is_typed_exact_and_unique(change):
+@pytest.mark.parametrize("change", ["bool-value", "bool-label", "wrong-value", "malformed-extra"])
+def test_canary_fact_identity_is_typed_exact_and_valid_projection(change):
     support = importlib.import_module(MODULE)
-    expected = {"id": 1, "enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_label", "sort_order": 0}
-    actual = dict(expected)
-    if change == "bool-id":
-        actual["id"] = True
-    elif change == "bool-sort":
-        actual["sort_order"] = False
-    elif change == "wrong-id":
-        actual["id"] = 2
-    rows = [actual, actual] if change == "duplicate" else [actual]
+    expected = {"enum_type": "TEST_type", "enum_value": "TEST_value", "label_zh": "TEST_label"}
+    payload = {"TEST_type": {"TEST_value": "TEST_label"}}
+    if change == "bool-value":
+        payload["TEST_type"] = {True: "TEST_label"}
+    elif change == "bool-label":
+        payload["TEST_type"]["TEST_value"] = False
+    elif change == "wrong-value":
+        payload["TEST_type"] = {"TEST_other": "TEST_label"}
+    else:
+        payload["TEST_extra"] = []
     with pytest.raises(ValueError, match="^P2 isolated data verification refused$"):
-        support.verify_probe_payload(expected, rows)
+        support.verify_probe_payload(expected, payload)
 
 
 def test_missing_probe_after_one_commit_cannot_accept_or_automatically_seed_again(monkeypatch):
@@ -157,7 +158,8 @@ def test_missing_probe_after_one_commit_cannot_accept_or_automatically_seed_agai
     session.__enter__.return_value = session
     session.get_bind.return_value = engine
     session.scalar.return_value = child.binding.run_db
-    session.flush.side_effect = lambda: setattr(session.add_all.call_args.args[0][0], "id", 123)
+    publication = MagicMock(return_value=123)
+    monkeypatch.setattr(support, "_publish_probe_enum", publication)
     factory = MagicMock()
     factory.kw = {"bind": engine}
     factory.return_value = session
@@ -165,7 +167,9 @@ def test_missing_probe_after_one_commit_cannot_accept_or_automatically_seed_agai
     monkeypatch.setattr(support, "sessionmaker", MagicMock(return_value=factory))
     with pytest.raises(ValueError, match="^P2 isolated data verification refused$"):
         support.seed_and_check_canary(child)
-    assert session.commit.call_count == 1 and session.add_all.call_count == 1
+    assert session.commit.call_count == 1 and session.add.call_count == 1
+    publication.assert_called_once()
+    assert publication.call_args.args[0] is session
     assert network.call_count == 2
     engine.dispose.assert_called_once()
 
@@ -215,7 +219,7 @@ def test_owned_child_exit_during_valid_response_refuses_seed_or_acceptance(monke
 
                     def read(self, size):
                         body = response.read(size)
-                        is_target = path.endswith("/healthz") if stage == "health" else path.endswith("/enum-map/list")
+                        is_target = path.endswith("/healthz") if stage == "health" else path.endswith("/enum-map")
                         if is_target:
                             assert response.status == 200
                             assert response.getheader(support.NONCE_HEADER) == child.nonce
@@ -258,8 +262,9 @@ def test_owned_child_exit_during_valid_response_refuses_seed_or_acceptance(monke
 def test_real_authenticated_data_probe_is_same_clone_and_readonly_after_identity(prefix):
     support = importlib.import_module(MODULE)
     binding_module = importlib.import_module("tests.support.frontend_p2_binding")
-    from tts_erp_v2.db.models.config import EnumMap
+    from tts_erp_v2.db.models.config import RuntimeConfigRevision
     from tts_erp_v2.db.models.security import ApiKey
+    from tts_erp_v2.runtime_config.enum_map import ENUM_MAP_CONFIG_KEY
 
     value, binding = current_binding()
     with live_api_server(value) as child:
@@ -270,8 +275,13 @@ def test_real_authenticated_data_probe_is_same_clone_and_readonly_after_identity
         engine = create_engine(value)
         try:
             with binding_module.checked_session(binding, engine, sessionmaker(bind=engine)) as session:
-                actual = session.get(EnumMap, probe.enum_pk)
-                assert actual is not None and actual.label_zh == probe.label_zh
+                actual = session.scalar(select(RuntimeConfigRevision).where(
+                    RuntimeConfigRevision.config_key == ENUM_MAP_CONFIG_KEY,
+                    RuntimeConfigRevision.version == probe.revision_version,
+                ))
+                assert actual is not None
+                assert {"enumType": probe.enum_type, "enumValue": probe.enum_value,
+                        "labelZh": probe.label_zh, "sortOrder": 0} in actual.payload["entries"]
                 key = session.scalar(select(ApiKey).where(ApiKey.name == probe.key_name))
                 assert key is not None and key.role == "readonly" and key.status == "active"
         finally:
