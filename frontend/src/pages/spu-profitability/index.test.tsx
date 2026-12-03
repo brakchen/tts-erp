@@ -442,3 +442,10 @@ it('keeps fee basis on the focused SPU page', async () => {
   expect(screen.getByLabelText('本次费率依据')).toBeVisible();
   expect(screen.getByRole('button', { name: '费率依据' })).toBeInTheDocument();
 });
+
+it('商品明细提供批量导出产品 ID 入口，未勾选时禁用且无清空入口', async () => {
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.getByRole('button', { name: '导出产品 ID（请先勾选商品）' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '清空已选' })).toBeNull();
+});
