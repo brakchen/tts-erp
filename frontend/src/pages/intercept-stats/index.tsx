@@ -38,7 +38,7 @@ export default function InterceptMonitor({ bootstrap }: PageProps) {
       <div className="flex flex-wrap items-end gap-3">
         {([{ key: 'from', label: '起始（UTC）', type: 'date' }, { key: 'to', label: '截止（UTC）', type: 'date' },
           { key: 'endpoint_host', label: '域名（精确）' }, { key: 'endpoint_path', label: '路径（包含）' }, { key: 'status', label: '状态码' }] as const).map((field) =>
-          <TextField key={field.key} className={`erp-field ${'type' in field ? 'erp-field-date' : field.key === 'status' ? 'erp-field-short' : 'erp-field-search'}`} value={draft[field.key]} onChange={(value) => setDraft((previous) => ({ ...previous, [field.key]: value }))}>
+          <TextField key={field.key} className={`erp-field ${'type' in field ? '' : field.key === 'status' ? 'erp-field-short' : 'erp-field-search'}`} value={draft[field.key]} onChange={(value) => setDraft((previous) => ({ ...previous, [field.key]: value }))}>
             <Label>{field.label}</Label><Input type={'type' in field ? field.type : 'text'} />
           </TextField>)}
         {([{ key: 'method', label: '方法', options: [['GET', 'GET'], ['POST', 'POST'], ['PUT', 'PUT'], ['PATCH', 'PATCH'], ['DELETE', 'DELETE'], ['HEAD', 'HEAD'], ['OPTIONS', 'OPTIONS']] },

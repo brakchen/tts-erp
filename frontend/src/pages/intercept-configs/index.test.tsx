@@ -21,6 +21,7 @@ afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 describe('intercept-configs content', () => {
   it('retains a dirty create draft across cancel and refuses to overwrite it with row selection', async () => {
     api(async () => json({ config: row })); const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user);
+    const leaving = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
     await user.click(screen.getByRole('button', { name: '详情与编辑' }));
     expect(screen.queryByRole('dialog')).toBeNull(); await user.click(screen.getByRole('button', { name: '恢复配置草稿' }));

@@ -26,8 +26,8 @@ describe('runtime config sections', () => {
   });
   it('blocks switching sections during a submission or result verification', () => {
     render(<RuntimeConfigs bootstrap={bootstrap} />); fireEvent.click(screen.getByText('TEST 业务配置'));
-    expect(screen.getByRole('tab', { name: '拦截配置' })).toBeDisabled();
-    fireEvent.click(screen.getByText('TEST 业务配置')); expect(screen.getByRole('tab', { name: '拦截配置' })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: '拦截配置' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByText('TEST 业务配置')); expect(screen.getByRole('tab', { name: '拦截配置' })).not.toHaveAttribute('aria-disabled', 'true');
   });
   it('fails closed when page visibility hints are absent', () => {
     render(<RuntimeConfigs bootstrap={{ ...bootstrap, pageCapabilities: undefined }} />); expect(screen.queryByRole('tablist')).toBeNull(); expect(screen.getByText(/没有运行配置/)).toBeVisible();

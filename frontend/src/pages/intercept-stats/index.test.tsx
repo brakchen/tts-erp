@@ -27,7 +27,7 @@ describe('combined interception monitoring', () => {
     expect(await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537')).toBeVisible(); expect(screen.getByLabelText('今日请求（UTC）')).toHaveTextContent('11');
     await user.click(screen.getByText('每日明细与分布')); expect(await screen.findByText('99.7%')).toBeVisible(); expect(screen.getByText('88.8%')).toBeVisible(); expect(screen.getByText('77.7%')).toBeVisible();
     expect(screen.getByText('TEST_<script>.example')).toBeVisible(); expect(document.querySelector('script')).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2); expect(fetcher.mock.calls.every(([, init]) => !init || (init as RequestInit).method === undefined)).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(2); expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   });
   it('uses identical filters for aggregates and records; paging only refreshes records', async () => {
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
@@ -36,7 +36,7 @@ describe('combined interception monitoring', () => {
     fireEvent.change(screen.getByLabelText('域名（精确）'), { target: { value: ' TEST.example ' } }); fireEvent.change(screen.getByLabelText('路径（包含）'), { target: { value: '/orders' } });
     fireEvent.change(screen.getByLabelText('状态码'), { target: { value: '404' } }); fireEvent.change(screen.getByLabelText('起始（UTC）'), { target: { value: '2026-10-01' } }); fireEvent.change(screen.getByLabelText('截止（UTC）'), { target: { value: '2026-10-23' } });
     await user.click(screen.getByRole('button', { name: /方法/ })); await user.click(screen.getByRole('option', { name: 'POST' }));
-    await user.click(screen.getByRole('button', { name: /^白名单/ })); await user.click(screen.getByRole('option', { name: '否' }));
+    await user.click(within(screen.getByRole('form', { name: '拦截监控筛选' })).getByRole('button', { name: /白名单/ })); await user.click(screen.getByRole('option', { name: '否' }));
     await user.click(screen.getByRole('button', { name: '查询' })); await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
     const params = fetcher.mock.calls.slice(-2).map(([url]) => { const query = new URL(url, 'https://test.invalid').searchParams; query.delete('limit'); query.delete('offset'); return Object.fromEntries(query); });
     expect(params[0]).toEqual(params[1]); expect(params[0]).toMatchObject({ endpoint_host: 'TEST.example', endpoint_path: '/orders', status: '404', method: 'POST', is_whitelisted: 'false', from: '2026-10-01', to: '2026-10-23', allTime: 'true' });
@@ -72,6 +72,29 @@ describe('combined interception monitoring', () => {
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     fireEvent.change(screen.getByLabelText('起始（UTC）'), { target: { value: '2026-10-24' } }); fireEvent.change(screen.getByLabelText('截止（UTC）'), { target: { value: '2026-10-01' } });
     await user.click(screen.getByRole('button', { name: '查询' })); expect(await screen.findByText('请检查筛选条件')).toBeVisible(); expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('retries failed statistics without refetching or clearing working records', async () => {
+    let attempts = 0;
+    const fetcher = vi.fn(async (url: string) => url.includes('/stats?')
+      ? attempts++ === 0 ? json({}, 403) : json(stats) : json({ ...rows, total: 0 }));
+    vi.stubGlobal('fetch', fetcher); const user = userEvent.setup(); mount();
+    expect(await screen.findByText(/HTTP 403/)).toBeVisible(); expect(await screen.findByText('暂无记录')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '重试统计' }));
+    await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/requests?'))).toHaveLength(1);
+  });
+  it('aborts old query reads and ignores late aggregates and metadata', async () => {
+    window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.old');
+    const pending: ((value: Response) => void)[] = []; const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+      if (url.includes('endpoint_host=TEST.old')) { signals.push(init.signal as AbortSignal); return new Promise<Response>((resolve) => pending.push(resolve)); }
+      return Promise.resolve(json(url.includes('/stats?') ? stats : rows));
+    }));
+    const user = userEvent.setup(); mount();
+    fireEvent.change(screen.getByLabelText('域名（精确）'), { target: { value: 'TEST.new' } }); await user.click(screen.getByRole('button', { name: '查询' }));
+    await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537'); expect(signals.every((signal) => signal.aborted)).toBe(true);
+    await act(async () => { pending[0](json({ ...stats, total_requests: 666 })); pending[1](json({ ...rows, total: 999 })); });
+    expect(screen.queryByText('666')).toBeNull(); expect(screen.queryByText('共 999 条')).toBeNull();
   });
   it.each([null, {}, { ...stats, error_requests: null }, { ...stats, by_host: [{ label: 'TEST', count: -1, percentage: '20' }] }, { ...stats, daily: [{ date: '2026-02-31', count: 1 }] }])('rejects malformed aggregates while records remain usable %#', async (payload) => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, _init?: RequestInit) => json(url.includes('/stats?') ? payload : { ...rows, total: 0 })));

@@ -36,7 +36,7 @@ function DistributionTable({ title, rows, field, drill }: { title: string; rows:
 export default function StatsOverview({ rootPath, query, refresh, drill }: { rootPath: string; query: string; refresh: number; drill?: Drill }) {
   const state = useCaptureRead(rootPath, `/v2/intercept/requests/stats?${query}`, decode, '统计', refresh);
   const stats = state.data;
-  return <section aria-label="统计概览" aria-busy={state.loading} className="space-y-4">
+  return <section aria-label="统计概览" aria-busy={state.loading} className="min-w-0 space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">统计概览</h2><Button variant="secondary" isDisabled={state.loading || state.blocked} onPress={state.retry}>刷新统计</Button></div>
     <div className="grid gap-3 sm:grid-cols-3">{([
       ['总请求数', stats?.total_requests, undefined], ['白名单命中', stats?.whitelisted_requests, { is_whitelisted: 'true' }], ['错误请求', stats?.error_requests, { hasError: 'true' }],
