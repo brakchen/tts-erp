@@ -33,7 +33,7 @@
 
 ## 缺口
 - 无独立「订单 / 售后 / 结算」菜单，证据只在下钻中。
-- 旧表 `reporting.product_profit_daily` 不是本页真相源。
+- 旧成本快照与粗毛利日报链路已退役；其历史物理表不参与本页计算。
 
 ## 现状附录
 - 路由：`/v2/pages/spu-roi`；与 focused-spus 共用 `spu-profitability` 前端模块。

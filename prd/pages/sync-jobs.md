@@ -13,7 +13,7 @@
 
 ## 关键字段 / 操作
 - 表列：任务、周期、范围、状态、上次运行、周期调度、立即执行。
-- 当前注册表示例（周期以调度表为准）：tiktok.orders / order_detail / products / logistics / after_sales / finance，token.refresh，fx.sync，妙手相关采集与成本回填，reporting.cost_snapshots，reporting.profit_daily（旧版粗略毛利，不是 v10 真相源），spu.image_mirror，analytics.shop_fee_rate。
+- 当前注册表共 17 项（以 `sync_worker/registry.py::JOBS` 为准）：tiktok.orders / order_detail / products / logistics / after_sales / finance，token.refresh，fx.sync，妙手相关采集与货源参考价桥接，spu.image_mirror，analytics.shop_fee_rate，raw.cold_archive。旧成本快照与粗毛利日报任务、实现和查询 API 已退役。
 
 ## 空态 / 错态
 - 暂无注册任务。原执行店铺已不可用时重置为全部授权店铺。冷却期内读取和提交均暂停，不会自动重试。核对不能证明原命令已生效，重新执行可能重复上游同步。

@@ -95,7 +95,7 @@
 
 | 字段 | 类型 | 文件 |
 | --- | --- | --- |
-| `reporting.product_cost_snapshots.cost_method` | text (内部) | [`cost-method.md`](cost-method.md) |
+| `reporting.product_cost_snapshots.cost_method` | text（历史留存字段，无运行态读写） | [`cost-method.md`](cost-method.md) |
 | `procurement.procurement_products.product_type` | text (内部) | [`procurement-product-type.md`](procurement-product-type.md) |
 | `procurement.procurement_products.status` / `accounts.status` | text (妙手 free-text) | [`procurement-products-status.md`](procurement-products-status.md) |
 

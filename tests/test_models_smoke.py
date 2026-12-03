@@ -22,8 +22,6 @@ from tts_erp_v2.db.models import (
     Payout,
     ProcurementAccount,
     ProcurementProduct,
-    ProductCostSnapshot,
-    ProductProfitDaily,
     RawRecord,
     SalesOrder,
     SalesOrderLine,
@@ -484,41 +482,6 @@ def test_finance_chain(
 
     with pytest.raises(sqlalchemy.exc.IntegrityError):
         db_session.flush()
-
-
-def test_reporting_cost_snapshot(
-    db_session: Session, channel_product_row: ChannelProduct
-) -> None:
-    snap = ProductCostSnapshot(
-        spu_pk=channel_product_row.id,
-        cost_method="MANUAL_ENTRY",
-        unit_cost=42.5,
-        currency="CNY",
-        calculation_version=1,
-    )
-    db_session.add(snap)
-    db_session.flush()
-    assert snap.cost_method == "MANUAL_ENTRY"
-
-
-def test_reporting_profit_daily(
-    db_session: Session, channel_product_row: ChannelProduct
-) -> None:
-    from datetime import date
-
-    p = ProductProfitDaily(
-        spu_pk=channel_product_row.id,
-        profit_date=date(2024, 8, 29),
-        units_sold=10,
-        gross_revenue=1000.0,
-        estimated_cogs=500.0,
-        estimated_gross_profit=500.0,
-        currency="VND",
-        cost_method="MANUAL_ENTRY",
-    )
-    db_session.add(p)
-    db_session.flush()
-    assert p.profit_date == date(2024, 8, 29)
 
 
 def test_api_keys_hashed(db_session: Session) -> None:

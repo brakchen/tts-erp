@@ -43,7 +43,7 @@ def test_registry_import_does_not_load_scheduler_database_or_jobs() -> None:
                 "    return original_import(name, *args, **kwargs)\n"
                 "builtins.__import__ = guarded_import\n"
                 "from tts_erp_v2.sync_worker.registry import JOBS\n"
-                "assert len(JOBS) == 19\n"
+                "assert len(JOBS) == 17\n"
             ),
         ],
         capture_output=True,
@@ -96,7 +96,7 @@ def test_extracted_modules_do_not_depend_on_scheduler(name: str) -> None:
     [
         ("tiktok.orders", None, "_run_tiktok_job"),
         ("tiktok.orders", "TEST_SHOP", "_run_tiktok_job_for_shop"),
-        ("reporting.profit_daily", None, "_run_system_job"),
+        ("fx.sync", None, "_run_system_job"),
     ],
 )
 def test_execution_accepts_injected_factory_and_dispatches(
@@ -131,7 +131,7 @@ def test_execution_rejects_system_job_shop_scope_without_running(
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
     with pytest.raises(ValueError, match="not shop-scoped"):
         execution.run_scheduled_job_once(
-            "reporting.profit_daily", session_factory=MagicMock(), shop_id="TEST_SHOP"
+            "fx.sync", session_factory=MagicMock(), shop_id="TEST_SHOP"
         )
     dispatch.assert_not_called()
 
@@ -146,7 +146,7 @@ def test_execution_propagates_failure_to_cli_exit_code(
     dispatch = MagicMock(side_effect=failure)
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", MagicMock())
-    assert main._run_one_job("reporting.profit_daily") == 1
+    assert main._run_one_job("fx.sync") == 1
     dispatch.assert_called_once()
 
 

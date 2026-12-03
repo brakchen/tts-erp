@@ -547,7 +547,11 @@ TikTok 商品销量
 - 采购销售数量差异；
 - 商品退货率和退款率。
 
-## 11.3 `reporting.product_cost_snapshots`
+## 11.3 `reporting.product_cost_snapshots`（历史留存）
+
+> 2026-12-03：本节及 §11.4 的旧派生模型已退役，相关任务、实现、ORM 和查询 API 均已移除。
+> 下列字段仅说明仍保留的物理历史表；不再生成新快照，也不参与覆盖率或现行盈利计算。
+> 历史保留不构成重新启用依据；删表与历史数据清理须另行确认。
 
 ```text
 id bigint PK
@@ -564,17 +568,16 @@ calculated_at timestamptz
 `cost_method`（2026-11-27 统一采购价口径）：
 
 ```text
-PURCHASE_PRICE -- 当前新快照统一使用的有效采购价
-MANUAL_ENTRY   -- 历史人工维护成本标签，保留读取兼容，不再生成
+PURCHASE_PRICE -- 历史快照中的有效采购价标签
+MANUAL_ENTRY   -- 更早的人工维护成本标签；仅说明历史存储
 ```
 
 `tts_erp_v2/reporting/purchase_cost.py` 优先读取当前有效维护值，缺失时使用已核实的
-历史采购成交价；两者均解析为一个有效采购价，历史存储来源不再决定新快照标签。
+历史采购成交价；两者均解析为一个有效采购价，直接供商品、覆盖率与盈利读取。
 
 2026-11-24 核验后，`procurement_products.source_unit_cost` 仅表示公共采集箱的
-1688 挂牌价。已匹配的在售 SPU 中，挂牌价与妙手采购成交价通常不同，故不再生成
-`SOURCE_PRICE` 成本快照。旧行保留审计，但成本查询、覆盖率和利润计算忽略。
-无人工成本且无已核实采购成交价的 SPU 不生成新成本快照，进入缺成本清单。
+1688 挂牌价，不能作为确认采购成本。旧快照中的 `SOURCE_PRICE` 行仅保留历史审计意义；
+现行采购价、覆盖率和盈利均不读取旧表。统一解析缺价的 SPU 进入缺成本清单。
 
 ## 11.4 利润口径
 
@@ -596,13 +599,13 @@ estimated_gross_profit
 
 ## 11.5 防止重复计算
 
-成本解析按单个 SPU 独立执行，并只输出一条当前成本快照：
+当前成本解析按单个 SPU 独立执行，直接服务业务读取，不再经过旧派生表：
 
 ```text
 当前有效维护值（缺失时取已核实历史采购成交价）
 → 统一采购价解析器
-→ reporting.product_cost_snapshots（PURCHASE_PRICE）
-→ reporting.product_profit_daily
+→ 商品 / 采购价维护 / 缺价 / 覆盖率
+→ analytics.spu_profitability（结合订单、结算、广告与汇率）
 ```
 
 生产数据已验证 `procurement_products.external_product_id` 当前无重复；若未来出现重复，
