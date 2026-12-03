@@ -49,8 +49,8 @@ def test_endpoints_lists_v2_business_routes(api_client):
     assert "/v2/commerce/channel-accounts" in paths
     assert not any(path.startswith("/v2/linkage/") for path in paths)
     # reporting
-    assert "/v2/reporting/cost-snapshots" in paths
-    assert "/v2/reporting/profit-daily" in paths
+    assert "/v2/reporting/cost-snapshots" not in paths
+    assert "/v2/reporting/profit-daily" not in paths
     assert "/v2/reporting/coverage" in paths
     # pages
     assert "/v2/pages/manual-costs" in paths

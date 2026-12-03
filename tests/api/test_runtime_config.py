@@ -604,6 +604,7 @@ def test_alert_runtime_config_lifecycle_and_legacy_rollout_rejection(
                     RuntimeConfigRevision.version == 2,
                 )
             )
+            assert old_revision is not None
             old_revision.payload = {**payload, "enabled": "TEST old invalid business"}
             session.commit()
         repaired_body = {

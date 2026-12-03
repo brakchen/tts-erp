@@ -187,7 +187,7 @@ def test_configure_logging_dedupes_file_handler() -> None:
         (3600, "1h"),
         (21600, "6h"),  # products + token.refresh
         (86399, "23h"),
-        (86400, "1d"),  # day-long job (reporting.profit_daily 等)
+        (86400, "1d"),  # analytics.shop_fee_rate
         (259200, "3d"),
     ],
 )

@@ -118,8 +118,8 @@ class ProcurementProduct(Base):
 class ManualProductCost(Base):
     """Operator-entered cost for a TikTok product. Historical rows are kept;
     the effective row per SPU is `valid_to IS NULL` (or the row with the most
-    recent valid_from). Source of truth for cost_snapshots; priority over
-    synchronized source-price estimates.
+    recent valid_from). Current entries take priority over verified historical
+    purchase prices in the shared purchase-price resolver.
     """
 
     __tablename__ = "manual_product_costs"

@@ -129,8 +129,8 @@ API_CONTRACTS = {
     "reporting": (
         ("dashboard", "manual-costs"),
         (
-            "tests/reporting", "tests/api/test_reporting_cost_snapshots.py",
-            "tests/api/test_reporting_profit_daily.py", "tests/api/test_manual_costs.py",
+            "tests/reporting", "tests/api/test_legacy_reporting_retired.py",
+            "tests/api/test_manual_costs.py",
             "tests/api/test_manual_costs_single_tx.py", "tests/api/test_manual_costs_page_v2.py",
             "tests/api/test_manual_cost_import.py", "tests/api/test_missing_cost_photos.py",
             "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py",

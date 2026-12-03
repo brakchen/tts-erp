@@ -88,7 +88,7 @@ explain_spu(session, *, scope, spu_pk, evidence) -> SpuProfitExplanation
 - 汇率只读数据库快照，缺失时整页返回 `503 FX_RATE_UNAVAILABLE`；
 - 成本优先级为 **人工价 > 妙手货源价 > 40 CNY/件兜底**；
 - 前端不得重算净收入、COGS、净利润或 ROI；
-- `reporting.product_profit_daily` 是旧版粗略毛利快照，不是 SPU 盈利真相源。
+- 旧成本快照与粗毛利日报的任务、实现和读 API 已退役；历史物理表仅保留存量数据，不能作为 SPU 盈利来源。
 
 详细决策见
 [`docs/design/spu-profitability-technical-design.md`](docs/design/spu-profitability-technical-design.md)。
