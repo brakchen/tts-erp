@@ -757,7 +757,6 @@ def test_published_rollout_fails_closed_without_replacing_rows(db_engine) -> Non
                 display_name="TEST published rollout alert",
                 json_schema={"type": "object"},
                 draft_payload=payload,
-                draft_rollout=[],
                 draft_version=1,
                 published_version=1,
             )

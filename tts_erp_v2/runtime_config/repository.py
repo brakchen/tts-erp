@@ -5,7 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from tts_erp_v2.db.models.config import (
     RuntimeConfigRevision,
     RuntimeConfigSecret,
 )
+from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.proxy.token_service import encrypt
 from tts_erp_v2.runtime_config.validation import (
     ConfigValidationError,
@@ -29,10 +30,8 @@ class RetiredSecretError(ValueError):
 def get_item(session: Session, config_key: str) -> RuntimeConfigItem | None:
     """Load one config row without a lock.
 
-    Concurrent publishes to the same key are serialized by the
-    ``uq_runtime_config_revision`` unique constraint instead of a row lock;
-    the loser surfaces the conflict as 409 and its caller decides whether to
-    retry with a fresh read (re-read, re-validate, re-publish).
+    Writers must use a conditional database update; a Python-side comparison
+    of this observation alone does not protect against concurrent writes.
     """
     return session.execute(
         select(RuntimeConfigItem)
@@ -53,6 +52,57 @@ def published_revision(
     ).scalar_one()
 
 
+def _update_active_item(
+    session: Session,
+    *,
+    item: RuntimeConfigItem,
+    values: dict[str, Any],
+    action: str,
+) -> None:
+    """Write only if the observed draft, publication and active state still hold.
+
+    Reuse the project's conditional-UPDATE optimistic locking pattern. The
+    database checks these predicates after any competing writer commits; no
+    automatic retry may replace the operator's observed versions.
+
+    SQLAlchemy 2 public UPDATE/RETURNING API (MIT), no additional dependency:
+    https://docs.sqlalchemy.org/en/20/tutorial/data_update.html
+    """
+    changed_key = session.execute(
+        update(RuntimeConfigItem)
+        .where(
+            RuntimeConfigItem.config_key == item.config_key,
+            RuntimeConfigItem.draft_version == item.draft_version,
+            RuntimeConfigItem.published_version.is_not_distinct_from(
+                item.published_version
+            ),
+            RuntimeConfigItem.retired_at.is_(None),
+        )
+        .values(**values)
+        .returning(RuntimeConfigItem.config_key)
+        .execution_options(synchronize_session="fetch")
+    ).scalar_one_or_none()
+    if changed_key is None:
+        raise OptimisticConflictError(
+            f"draft version conflict; reload before {action}"
+        )
+
+
+def save_draft(
+    session: Session, *, item: RuntimeConfigItem, payload: dict[str, Any]
+) -> None:
+    """Persist a validated draft without overwriting an intervening writer."""
+    _update_active_item(
+        session,
+        item=item,
+        values={
+            "draft_payload": payload,
+            "draft_version": RuntimeConfigItem.draft_version + 1,
+        },
+        action="saving",
+    )
+
+
 def publish(
     session: Session,
     *,
@@ -63,16 +113,25 @@ def publish(
 ) -> RuntimeConfigRevision:
     """Insert the next immutable revision for ``item``.
 
-    Version assignment is optimistic: the ``uq_runtime_config_revision``
-    unique constraint rejects a duplicate version computed by a concurrent
-    publisher, and the API layer retries the whole attempt instead of holding
-    a row lock across the request. The secret-reference check keeps its row
-    lock because it pairs with secret retirement (see
-    ``lock_referenced_secrets``); that cross-row pair cannot be optimistic.
+    A conditional item update rejects any intervening draft save, publication
+    or retirement. The immutable revision and pointer update commit together;
+    the unique revision constraint remains a final integrity guard. Conflict
+    recovery belongs to the caller and never automatically retries old input.
+    Secret-reference locks still serialize publication with secret retirement.
     """
     validate_spu_deterioration_alert_runtime_mutation(item.config_key, payload=payload)
     ensure_secret_references_exist(session, payload)
     next_version = (item.published_version or 0) + 1
+    _update_active_item(
+        session,
+        item=item,
+        values={
+            "published_version": next_version,
+            "draft_payload": None,
+            "draft_version": RuntimeConfigItem.draft_version + 1,
+        },
+        action="publishing",
+    )
     revision = RuntimeConfigRevision(
         config_key=item.config_key,
         version=next_version,
@@ -81,9 +140,6 @@ def publish(
         created_by=actor,
     )
     session.add(revision)
-    item.published_version = next_version
-    item.draft_payload = None
-    item.draft_version += 1
     session.flush()
     return revision
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Disclosure, FieldError, Input, Label, TextField } from '@heroui/react';
+import { Button, Checkbox, Disclosure, Input, Label, TextField } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import JsonEditor from './JsonEditor';
 import { parseObject, stringifyRuntime } from './json';
@@ -29,15 +29,13 @@ export default function CreateConfig({ disabled, errors, edited, invalid, create
     catch { invalid('初始内容和校验规则必须是有效 JSON 对象'); return; }
     await create(draft);
   }
-  return <section className="erp-panel space-y-4" aria-label="新建配置"><h2 className="text-xl font-semibold">新建配置</h2><p>创建后尚未发布。新配置需要已有业务接入读取，创建本身不会新增业务功能。</p>
+  return <section className="erp-panel space-y-4" aria-label="新建配置"><p>创建后尚未发布。新配置需要已有业务接入读取。</p>
     <form aria-label="创建配置" className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <TextField value={name} isRequired isDisabled={disabled} isInvalid={Boolean(errors.displayName)} onChange={(v) => { edit(); setName(v); }}><Label>配置名称</Label><Input maxLength={256} /><FieldError>{errors.displayName}</FieldError></TextField>
-      <TextField value={key} isRequired isDisabled={disabled} isInvalid={Boolean(errors.configKey)} onChange={(v) => { edit(); setKey(v); }}><Label>配置键</Label><Input maxLength={128} placeholder="例如 example.notifications.v1" /><FieldError>{errors.configKey}</FieldError></TextField>
+      <TextField value={name} isRequired isDisabled={disabled} isInvalid={Boolean(errors.displayName)} onChange={(v) => { edit(); setName(v); }}><Label>配置名称</Label><Input maxLength={256} /></TextField>
+      <TextField value={key} isRequired isDisabled={disabled} isInvalid={Boolean(errors.configKey)} onChange={(v) => { edit(); setKey(v); }}><Label>配置键</Label><Input maxLength={128} placeholder="例如 example.notifications.v1" /></TextField>
       <JsonEditor label="初始内容" value={payload} disabled={disabled || previewing} onChange={(v) => { edit(); setPayload(v); }} />
       <Disclosure><Disclosure.Heading><Disclosure.Trigger type="button">高级选项：校验规则 Schema<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="space-y-3"><p>默认根据初始内容自动推断；创建后不可修改。</p><div className="flex flex-wrap gap-3"><Button variant="secondary" isDisabled={disabled || previewing} onPress={() => { void infer(); }}>预览自动校验规则</Button><Checkbox isSelected={custom} isDisabled={disabled || previewing} onChange={(checked) => { edit(); setCustom(checked); }}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>自定义校验规则</Label></Checkbox.Content></Checkbox></div><JsonEditor label="新配置 Schema" value={schema} disabled={disabled || previewing} readOnly={!custom} onChange={(v) => { edit(); setSchema(v); }} /></Disclosure.Body></Disclosure.Content></Disclosure>
-      {previewing && <p role="status">正在推断校验规则…</p>}
-      {Object.entries(errors).filter(([key]) => ['jsonSchema', 'draftPayload'].includes(key)).map(([key, value]) => <p role="alert" key={key}>{value}</p>)}
-      <Button type="submit" isDisabled={disabled || previewing}>创建并继续编辑</Button>
+      <Button type="submit" isDisabled={disabled || previewing}>创建草稿</Button>
     </form>
   </section>;
 }

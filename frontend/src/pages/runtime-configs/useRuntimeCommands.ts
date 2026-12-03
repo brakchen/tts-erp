@@ -10,6 +10,9 @@ export interface Attempt { kind: 'create' | 'draft' | 'publish' | 'rollback' | '
 const labels = { configKey: '配置键', displayName: '配置名称', draftPayload: '初始草稿', jsonSchema: '校验规则', payload: '配置内容', expectedDraftVersion: '草稿版本', expectedPublishedVersion: '发布版本', comment: '发布说明', value: '凭证明文' };
 function runtimeFailure(error: unknown): CommandFailure {
   const result = commandFailure(error, labels);
+  // A transport/parser/5xx failure cannot prove that a write was rolled back.
+  // Read-only callers explicitly clear this uncertainty in reportRead().
+  result.uncertain = !(error instanceof ApiError) || error.status >= 500;
   if (error instanceof ApiError && error.status === 422 && record(error.detail)) {
     const codes: Record<string, string> = {
       runtime_schema_invalid: '配置内容不符合校验规则，请展开高级信息核对字段类型、必填项和取值范围。',
@@ -60,6 +63,7 @@ export function useRuntimeCommands(rootPath: string, canWrite: boolean) {
   async function run(attempt: Attempt, path: string, method: string, body: string | undefined, success: string): Promise<Detail | { publishedVersion: number } | true | undefined> {
     if (!canStart()) return;
     flight.current = true; setPending(true); setFailure(undefined); setNotice('');
+    const dismissPending = notify.pending('正在提交…', '请等待结果，勿重复操作。');
     try {
       const { data } = await requestJson<unknown>(rootPath, runtimePath + path, { method, body }, parseRuntime);
       let result: Detail | { publishedVersion: number } | true = true;
@@ -73,8 +77,9 @@ export function useRuntimeCommands(rootPath: string, canWrite: boolean) {
     } catch (error) {
       if (!alive.current) return;
       delay(error); const result = runtimeFailure(error); setFailure(result);
+      notify.failure('操作未完成', result.message, { uncertain: result.uncertain });
       if (result.uncertain) { const next: Recovery = { attempt, phase: 'unverified' }; gate.current = next; setRecovery(next); }
-    } finally { flight.current = false; if (alive.current) setPending(false); }
+    } finally { dismissPending(); flight.current = false; if (alive.current) setPending(false); }
   }
   async function verify() {
     const current = gate.current;
@@ -106,10 +111,11 @@ export function useRuntimeCommands(rootPath: string, canWrite: boolean) {
   }
   function allowManual() {
     if (gate.current?.phase !== 'checked' || !canRead()) return;
+    notify.dismiss();
     gate.current = undefined; setRecovery(undefined); setFailure(undefined); setNotice('已允许手动操作；不会自动重放。请核对版本后重新选择操作。');
   }
   function edited() { setFailure((old) => old && Object.keys(old.fieldErrors).length ? { ...old, fieldErrors: {} } : old); }
-  function invalid(message: string) { setFailure({ message, fieldErrors: {}, uncertain: false, retryAfter: 0 }); }
+  function invalid(message: string) { setFailure({ message, fieldErrors: {}, uncertain: false, retryAfter: 0 }); notify.failure('请检查输入', message); }
   function reportRead(error: unknown, failureMessage?: string) { const result = runtimeFailure(error); setFailure({ ...result, uncertain: false, message: result.uncertain ? failureMessage ?? '读取或检查失败，请手动重试。' : result.message }); }
   function clear(keepNotice = false) { if (!gate.current) { setFailure(undefined); if (!keepNotice) setNotice(''); } }
   return { pending, blocked, failure, recovery, notice, read, run, verify, allowManual, edited, invalid, canRead, reportRead, clear,
