@@ -33,12 +33,14 @@ from tts_erp_v2.db.models.config import (
     RuntimeConfigRevision,
     RuntimeConfigSecret,
 )
+from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.runtime_config.repository import (
     RetiredSecretError,
     get_item,
     lock_referenced_secrets,
     publish,
     published_revision,
+    save_draft,
     secret_is_referenced_by_active_config,
     upsert_secret,
 )
@@ -454,9 +456,12 @@ def save_runtime_config_draft(
         )
     except ConfigValidationError as exc:
         raise _validation_error(exc) from exc
-    item.draft_payload = body.payload
-    item.draft_version += 1
-    sess.commit()
+    try:
+        save_draft(sess, item=item, payload=body.payload)
+        sess.commit()
+    except OptimisticConflictError as exc:
+        sess.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _detail_out(sess, item)
 
 
@@ -467,7 +472,7 @@ def preview_runtime_config_candidate(
     request: Request,
     sess: Annotated[Session, Depends(get_session)],
 ) -> dict[str, Any]:
-    """Check a candidate against one consistent, locked observation; write nothing."""
+    """Check a candidate against the observed versions without writing anything."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     item = _active_runtime_item_or_409(sess, config_key)
@@ -560,15 +565,16 @@ def publish_runtime_config_item(
         return revision
 
     try:
-        # Optimistic publish: two concurrent publishers compute the same next
-        # version and the uq_runtime_config_revision constraint picks a winner
-        # (replaces the former FOR UPDATE lock on the config row). The loser
-        # surfaces a clear 409 so its caller retries with a fresh read.
+        # Publication atomically checks both observed versions in the database,
+        # including races with draft saves and retirement.
         revision = attempt()
+    except OptimisticConflictError as exc:
+        sess.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
-            detail="concurrent publish conflict; retry the request",
+            detail="draft version conflict; reload before publishing",
         ) from exc
     return {"configKey": config_key, "publishedVersion": revision.version}
 
@@ -645,13 +651,15 @@ def rollback_runtime_config_item(
         return revision, target.version
 
     try:
-        # Same optimistic-publish contract as above: the uq picks a winner and
-        # the loser's caller retries with a fresh read on the 409.
+        # Historical publication uses the same atomic version predicate.
         revision, rolled_back_from = attempt()
+    except OptimisticConflictError as exc:
+        sess.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
-            detail="concurrent publish conflict; retry the request",
+            detail="draft version conflict; reload before publishing",
         ) from exc
     return {
         "configKey": config_key,

@@ -341,3 +341,221 @@ def test_review_history_source_and_legacy_publish_compatibility(api_client, db_e
     published = api_client.post(f"{base}/publish", headers=headers, json=body)
     assert published.status_code == 200, published.text
     assert published.json()["publishedVersion"] == 3
+
+
+def test_publish_cas_preserves_erp_draft_saved_after_review(api_client, db_engine, review_config, monkeypatch):
+    """A valid precheck is not permission to erase a subsequent editor's draft."""
+    from tts_erp_v2.api.v2 import config
+
+    key, base, headers, detail = review_config
+    original = config.review_candidate
+
+    def interleave(session, **kwargs):
+        reviewed = original(session, **kwargs)
+        with Session(db_engine) as editor:
+            row = editor.get(RuntimeConfigItem, key)
+            assert row is not None
+            row.draft_payload = {"value": "TEST newer ERP draft"}
+            row.draft_version += 1
+            editor.commit()
+        return reviewed
+
+    monkeypatch.setattr(config, "review_candidate", interleave)
+    response = api_client.post(f"{base}/publish", headers=headers,
+                               json=_body(detail, {"value": "TEST stale upload"}))
+    assert response.status_code == 409, response.text
+    state = _state(db_engine, key)
+    assert state[:3] == (2, None, {"value": "TEST newer ERP draft"})
+    assert state[4] == []
+
+
+def test_draft_cas_cannot_overwrite_concurrent_publication(api_client, db_engine, review_config, monkeypatch):
+    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.runtime_config.repository import publish
+
+    key, base, headers, detail = review_config
+    original = config.validate_payload
+
+    def interleave(payload, schema):
+        original(payload, schema)
+        with Session(db_engine) as publisher:
+            item = publisher.get(RuntimeConfigItem, key)
+            assert item is not None
+            publish(publisher, item=item,
+                    payload={"value": "TEST winning publication"}, comment="TEST race", actor="TEST")
+            publisher.commit()
+
+    monkeypatch.setattr(config, "validate_payload", interleave)
+    response = api_client.put(f"{base}/draft", headers=headers,
+                              json={"expectedDraftVersion": detail["draftVersion"],
+                                    "payload": {"value": "TEST stale draft"}})
+    assert response.status_code == 409, response.text
+    state = _state(db_engine, key)
+    assert state[:3] == (2, 1, None)
+    assert len(state[4]) == 1
+    assert state[4][0][1] == {"value": "TEST winning publication"}
+
+
+@pytest.mark.parametrize("first_command", ["draft", "publish"])
+@pytest.mark.parametrize("stale_command", ["draft", "publish"])
+def test_runtime_database_write_rejects_stale_observation(
+    db_engine, review_config, first_command, stale_command,
+):
+    """Both writers read first; the second must lose at the database boundary."""
+    from tts_erp_v2.db.optimistic import OptimisticConflictError
+    from tts_erp_v2.runtime_config.repository import publish, save_draft
+
+    key, _, _, _ = review_config
+    with Session(db_engine) as winner, Session(db_engine) as stale:
+        winning_item = winner.get(RuntimeConfigItem, key)
+        stale_item = stale.get(RuntimeConfigItem, key)
+        assert winning_item is not None and stale_item is not None
+        assert winning_item.draft_version == stale_item.draft_version
+
+        if first_command == "draft":
+            save_draft(winner, item=winning_item, payload={"value": "TEST winner draft"})
+        else:
+            publish(winner, item=winning_item, payload={"value": "TEST winner publish"}, comment=None, actor="TEST winner")
+        winner.commit()
+        before = _state(db_engine, key)
+
+        with pytest.raises(OptimisticConflictError, match="draft version conflict"):
+            if stale_command == "draft":
+                save_draft(stale, item=stale_item, payload={"value": "TEST stale draft"})
+            else:
+                publish(stale, item=stale_item, payload={"value": "TEST stale publish"}, comment=None, actor="TEST stale")
+        stale.rollback()
+    assert _state(db_engine, key) == before
+
+
+@pytest.mark.parametrize("operation", ["preview", "publish"])
+def test_runtime_v1_editor_cannot_replace_other_operators_v2(
+    api_client, db_engine, review_config, operation,
+):
+    key, base, headers, initial = review_config
+    first = api_client.post(f"{base}/publish", headers=headers, json=_body(initial, {"value": "TEST V1"}))
+    assert first.status_code == 200, first.text
+    v1 = api_client.get(base, headers=headers).json()
+    assert v1["publishedVersion"] == 1
+
+    a = api_client.post(f"{base}/publish", headers=headers, json=_body(v1, {"value": "TEST A V2"}))
+    assert a.status_code == 200, a.text
+    assert a.json()["publishedVersion"] == 2
+    before = _state(db_engine, key)
+
+    b = api_client.post(f"{base}/{operation}", headers=headers, json=_body(v1, {"value": "TEST B based on V1"}))
+    assert b.status_code == 409, b.text
+    assert _state(db_engine, key) == before
+
+
+@pytest.mark.parametrize("commands", [("draft", "draft"), ("draft", "publish"), ("publish", "publish")])
+def test_runtime_simultaneous_writers_commit_only_one_generation(
+    db_engine, review_config, commands,
+):
+    """Both transactions load the same version before either writes."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from tts_erp_v2.db.optimistic import OptimisticConflictError
+    from tts_erp_v2.runtime_config.repository import publish, save_draft
+
+    key, _, _, _ = review_config
+    ready = Barrier(2, timeout=10)
+
+    def write(index: int, command: str) -> tuple[bool, dict, str]:
+        payload = {"value": f"TEST simultaneous writer {index}"}
+        with Session(db_engine) as session:
+            item = session.get(RuntimeConfigItem, key)
+            assert item is not None
+            ready.wait()
+            try:
+                if command == "draft":
+                    save_draft(session, item=item, payload=payload)
+                else:
+                    publish(session, item=item, payload=payload, comment=None, actor="TEST simultaneous")
+                session.commit()
+                return True, payload, command
+            except OptimisticConflictError:
+                session.rollback()
+                return False, payload, command
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        jobs = [executor.submit(write, index, command) for index, command in enumerate(commands)]
+        results = [job.result(timeout=20) for job in jobs]
+    winners = [result for result in results if result[0]]
+    assert len(winners) == 1
+    state = _state(db_engine, key)
+    assert state[0] == 2
+    _, payload, command = winners[0]
+    if command == "draft":
+        assert state[1:3] == (None, payload)
+        assert state[4] == []
+    else:
+        assert state[1:3] == (1, None)
+        assert len(state[4]) == 1
+        assert state[4][0][1] == payload
+
+
+@pytest.mark.parametrize("operation", ["draft", "publish", "rollback"])
+def test_runtime_api_maps_database_conflict_after_precheck_to_409(
+    api_client, db_engine, review_config, monkeypatch, operation,
+):
+    """Interleave a committed winner after the route's initial version check."""
+    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.runtime_config import repository
+
+    key, base, headers, detail = review_config
+    if operation == "rollback":
+        seeded = api_client.post(f"{base}/publish", headers=headers, json=_body(detail, {"value": "TEST history"}))
+        assert seeded.status_code == 200, seeded.text
+        detail = api_client.get(base, headers=headers).json()
+
+    before_version = detail["draftVersion"]
+    original = config.save_draft if operation == "draft" else config.publish
+
+    def write_after_another_operator(session, **kwargs):
+        with Session(db_engine) as winner:
+            item = winner.get(RuntimeConfigItem, key)
+            assert item is not None
+            repository.save_draft(winner, item=item, payload={"value": "TEST winner retained"})
+            winner.commit()
+        return original(session, **kwargs)
+
+    monkeypatch.setattr(config, "save_draft" if operation == "draft" else "publish", write_after_another_operator)
+    body = {"expectedDraftVersion": before_version, "targetVersion": 1} if operation == "rollback" else _body(detail, {"value": "TEST stale candidate"})
+    if operation == "draft":
+        body.pop("expectedPublishedVersion")
+        response = api_client.put(f"{base}/draft", headers=headers, json=body)
+    else:
+        response = api_client.post(f"{base}/{operation}", headers=headers, json=body)
+    assert response.status_code == 409, response.text
+    after = _state(db_engine, key)
+    assert after[0] == before_version + 1
+    assert after[1] == detail["publishedVersion"]
+    assert after[2] == {"value": "TEST winner retained"}
+    assert len(after[4]) == (1 if operation == "rollback" else 0)
+
+
+@pytest.mark.parametrize("command", ["draft", "publish"])
+def test_runtime_write_rechecks_retirement_even_when_versions_did_not_change(
+    api_client, db_engine, review_config, command,
+):
+    from tts_erp_v2.db.optimistic import OptimisticConflictError
+    from tts_erp_v2.runtime_config.repository import publish, save_draft
+
+    key, base, headers, _ = review_config
+    with Session(db_engine) as stale:
+        item = stale.get(RuntimeConfigItem, key)
+        assert item is not None and item.retired_at is None
+        before_version = item.draft_version
+        retired = api_client.post(f"{base}/retire", headers=headers)
+        assert retired.status_code == 200, retired.text
+        before = _state(db_engine, key)
+        assert before[0] == before_version
+        with pytest.raises(OptimisticConflictError):
+            if command == "draft":
+                save_draft(stale, item=item, payload={"value": "TEST retired write"})
+            else:
+                publish(stale, item=item, payload={"value": "TEST retired write"}, comment=None, actor="TEST retired")
+        stale.rollback()
+    assert _state(db_engine, key) == before

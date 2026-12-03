@@ -1,5 +1,6 @@
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
+import { useOperationToast } from '../../shared/operation-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
@@ -11,6 +12,7 @@ import Selection from './Selection';
 import { FeeFacts, PriceSummary, Summary } from './Summary';
 import { ProfitabilityTable, sortLabel } from './ProfitabilityTable';
 import DrillDetails from './DrillDetails';
+import { buildSpuIdWorkbook, downloadFile, spuIdFileName } from './exportIds';
 import './profitability.css';
 
 const emptyRows: ProfitRow[] = [];
@@ -29,6 +31,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const selectionFence = useRef(0);
   const [focusedCount, setFocusedCount] = useState<number | null>(null); const [drill, setDrill] = useState<{ row: ProfitRow; host: HTMLElement }>();
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
+  // 勾选只在页面层持有：表格分页/换排序会重置已加载行，但用户选中的产品 ID 跨页累积。
+  const [pickedIds, setPickedIds] = useState<string[]>([]); const [exporting, setExporting] = useState(false);
+  const exportNotice = useOperationToast();
   const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
   const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
@@ -158,6 +163,20 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-freshness-fx"><span data-source="fx" data-severity="unknown"><i className="erp-freshness-dot" aria-hidden="true" />汇率快照 <time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></div>
     </div>
   </section>;
+  useEffect(() => { setPickedIds([]); }, [query.shopPk]);
+  const pickId = useCallback((spuId: string, picked: boolean) => {
+    setPickedIds((old) => picked ? (old.includes(spuId) ? old : [...old, spuId]) : old.filter((id) => id !== spuId));
+  }, []);
+  async function exportPickedIds() {
+    if (exporting || pickedIds.length === 0) return;
+    setExporting(true);
+    try {
+      const blob = await buildSpuIdWorkbook(pickedIds);
+      downloadFile(blob, spuIdFileName(displayShopName(shop, shop?.shop_id ?? ''), today ?? new Date().toISOString().slice(0, 10), pickedIds.length));
+      exportNotice.success(`已导出 ${pickedIds.length} 个产品 ID`);
+    } catch (error: unknown) { exportNotice.failure('导出失败', error instanceof Error ? error.message : '请重试'); }
+    finally { setExporting(false); }
+  }
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     <Summary data={data ?? emptyOverview} dataPending={!data} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
       reportingRegion={shop?.region} projectionControl={projectionControl}
@@ -167,9 +186,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     />
     {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
     {filterBar}
-    <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span></div>
+    <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
-      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selectedKey={drill?.row.spu_pk ?? null} onSort={(sort, order) => update({ sort, order })} onDrill={receiveDrill} onZoom={setImage} />
+      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selectedKey={drill?.row.spu_pk ?? null} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onDrill={receiveDrill} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />

@@ -49,11 +49,9 @@ class EnumMap(Base):
 class RuntimeConfigItem(Base):
     """One versioned runtime configuration key and its mutable draft.
 
-    ``draft_rollout`` is a retired column kept only to hold historical data.
-    Generic rollout is no longer a capability: no application code reads or
-    writes rollout rules, and the column exists solely because the legacy
-    ``NOT NULL DEFAULT '[]'`` definition is still in the database and is left
-    untouched pending an explicit production audit.
+    The retired ``draft_rollout`` column is not mapped: no application consumer
+    remains. Existing databases retain its historical data and server default;
+    removing this ORM field neither migrates nor deletes that physical column.
     """
 
     __tablename__ = "runtime_config_items"
@@ -63,7 +61,6 @@ class RuntimeConfigItem(Base):
     display_name: Mapped[str] = mapped_column(String(256), nullable=False)
     json_schema: Mapped[dict] = mapped_column(JSONB, nullable=False)
     draft_payload: Mapped[dict | None] = mapped_column(JSONB)
-    draft_rollout: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     draft_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     published_version: Mapped[int | None] = mapped_column(Integer)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -79,9 +76,9 @@ class RuntimeConfigItem(Base):
 class RuntimeConfigRevision(Base):
     """Immutable published payload for a runtime configuration key.
 
-    ``rollout`` is retained for the same data-retention reason as
-    ``RuntimeConfigItem.draft_rollout``: published rules stay readable as
-    history but are never evaluated, and new revisions always store ``[]``.
+    ``rollout`` remains mapped for historical audit and the alert reader's
+    fail-closed validation. Rules are never evaluated, and new revisions
+    always store ``[]``.
     """
 
     __tablename__ = "runtime_config_revisions"

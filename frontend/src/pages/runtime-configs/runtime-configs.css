@@ -1,0 +1,20 @@
+.runtime-config-page { gap: 16px; }
+.runtime-config-title { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; }
+.runtime-config-workspace { padding-bottom: 0; }
+.runtime-config-editor { height: clamp(18rem, 42vh, 30rem); }
+.runtime-config-actions { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--surface); }
+.runtime-config-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--paper); white-space: nowrap; }
+.runtime-config-table { width: 100%; min-width: 0; table-layout: fixed; }
+.runtime-config-name { width: 40%; overflow-wrap: anywhere; }
+.runtime-config-time { overflow-wrap: anywhere; }
+.runtime-config-diff { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .runtime-config-table, .runtime-config-body { display: block; }
+  .runtime-config-head { display: none; }
+  .runtime-config-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 10px; border-bottom: 1px solid var(--rule); }
+  .runtime-config-row > .erp-table-cell { width: auto; height: auto; min-height: 0; padding: 6px; border: 0; }
+  .runtime-config-name { grid-column: 1 / -1; }
+  .runtime-config-time { grid-column: 1 / -1; color: var(--muted); }
+  .runtime-config-actions { gap: 8px; }
+  .runtime-config-actions > div { gap: 8px; }
+}

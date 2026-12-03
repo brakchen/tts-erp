@@ -111,7 +111,7 @@
 .erp-profit-grid.tabulator .tabulator-header .tabulator-col-content { padding: 6px 10px; }
 .erp-profit-product { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .erp-profit-product-facts { flex: 1 1 0; min-width: 0; }
-.erp-profit-product-facts > .erp-table-id { white-space: normal; }
+.erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
 .erp-profit-product > button { flex: 0 0 48px; }
 .erp-profit-detail-trigger { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
@@ -139,3 +139,10 @@
 }
 
 .erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-size: 12px; font-weight: 600; line-height: 1.3; }
+
+/* 商品列：SPU ID 与单行复制按钮同一行，ID 可换行、按钮不被压缩。 */
+.erp-profit-id-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.erp-profit-id-row > .erp-table-id { flex: 0 1 auto; min-width: 0; white-space: normal; }
+.erp-copy-id { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 11px; line-height: 18px; cursor: pointer; }
+.erp-copy-id:hover { border-color: var(--muted); color: var(--ink); }
+.erp-copy-id:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
