@@ -26,16 +26,19 @@ function api(command?: (url: string, init: RequestInit) => Promise<Response>, ge
   }); vi.stubGlobal('fetch', fetcher); return fetcher;
 }
 const writes = (f: ReturnType<typeof api>) => f.mock.calls.filter(([url, init]) => init?.method !== 'GET' && !url.endsWith('/preview'));
-async function open() { fireEvent.click(await screen.findByRole('button', { name: '查看与修改 TEST 配置' })); await screen.findByRole('button', { name: '继续编辑草稿' }); }
+async function open() { fireEvent.click(await screen.findByRole('button', { name: '打开配置 TEST 配置' })); await screen.findByRole('button', { name: '继续编辑草稿' }); }
 async function revealJsonText(label = '配置内容') {
   const editor = screen.getByRole('region', { name: label });
-  const trigger = within(editor).getByRole('button', { name: '无障碍 JSON 文本编辑' });
-  if (trigger.getAttribute('aria-expanded') === 'false') await userEvent.click(trigger);
+  if (!within(editor).queryByRole('textbox', { name: `${label} JSON 文本` })) {
+    await userEvent.click(within(editor).getByRole('button', { name: new RegExp(`${label} 显示方式`) }));
+    await userEvent.click(await screen.findByRole('option', { name: '纯文本' }));
+  }
   return within(editor).getByRole('textbox', { name: `${label} JSON 文本` });
 }
 async function edit() { await open(); fireEvent.click(screen.getByRole('button', { name: '继续编辑草稿' })); await revealJsonText(); }
 const text = () => screen.getByLabelText('配置内容 JSON 文本');
-async function review() { fireEvent.click(screen.getByRole('button', { name: '检查并发布' })); await screen.findByRole('button', { name: '确认发布' }); }
+async function openHistory() { await userEvent.click(screen.getByRole('button', { name: '配置选项' })); await userEvent.click(await screen.findByRole('menuitem', { name: '发布历史' })); }
+async function review() { fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByRole('button', { name: '确认发布' }); }
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('runtime config guided workflow', () => {
   it('shows published content before editing without unrelated forms', async () => {
@@ -50,24 +53,32 @@ describe('runtime config guided workflow', () => {
     const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST":0}' } }); fireEvent.click(screen.getByRole('button', { name: '暂存草稿' })); await screen.findByText(/草稿已保存，尚未发布/); expect(writes(f)).toHaveLength(1); await review(); expect(f.mock.calls.find(([url]) => url.endsWith('/preview'))?.[1]?.body).toContain('"expectedDraftVersion":4');
   });
   it('keeps invalid JSON and sends no preview', async () => {
-    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{TEST invalid' } }); fireEvent.click(screen.getByRole('button', { name: '检查并发布' })); await screen.findByText(/必须是有效 JSON 对象/); expect(text()).toHaveValue('{TEST invalid'); expect(f.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(false);
+    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{TEST invalid' } }); fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByText(/必须是有效 JSON 对象/); expect(text()).toHaveValue('{TEST invalid'); expect(f.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(false);
   });
   it('does not leave after a failed save and allows explicit discard', async () => {
-    api(async () => json({}, 422)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST":true}' } }); fireEvent.click(screen.getByRole('button', { name: '返回配置概览' })); const dialog = await screen.findByRole('dialog'); fireEvent.click(within(dialog).getByRole('button', { name: '暂存并离开' })); await within(dialog).findByText('请检查标红的字段'); expect(text()).toHaveValue('{"TEST":true}'); expect(screen.getByRole('dialog')).toBeVisible(); fireEvent.click(within(dialog).getByRole('button', { name: '放弃修改并离开' })); await screen.findByRole('button', { name: '继续编辑草稿' });
+    api(async () => json({}, 422)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST":true}' } }); fireEvent.click(screen.getByRole('button', { name: '取消编辑' })); const dialog = await screen.findByRole('dialog'); fireEvent.click(within(dialog).getByRole('button', { name: '暂存并离开' })); await screen.findByText('请检查标红的字段'); expect(text()).toHaveValue('{"TEST":true}'); expect(screen.getByRole('dialog')).toBeVisible(); fireEvent.click(within(dialog).getByRole('button', { name: '放弃修改并离开' })); await screen.findByRole('button', { name: '继续编辑草稿' });
   });
   it('uses historical content as input rather than directly publishing', async () => {
-    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); fireEvent.click(screen.getByRole('button', { name: '查看发布历史' })); fireEvent.click(await screen.findByRole('button', { name: '使用 v1 内容' })); await revealJsonText(); expect(text()).toHaveValue('{\n  "enabled": true\n}'); expect(writes(f)).toHaveLength(0); await review(); expect(f.mock.calls.find(([url]) => url.endsWith('/preview'))?.[1]?.body).toContain('"sourceRevisionVersion":1');
+    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); await openHistory(); fireEvent.click(await screen.findByRole('button', { name: '使用 v1 内容' })); await revealJsonText(); expect(text()).toHaveValue('{\n  "enabled": true\n}'); expect(writes(f)).toHaveLength(0); await review(); expect(f.mock.calls.find(([url]) => url.endsWith('/preview'))?.[1]?.body).toContain('"sourceRevisionVersion":1');
   });
   it('obeys the server no-change decision', async () => {
     api(async () => json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: false, publishedText: '{}', candidateText: '{}', sourceRevisionVersion: null })); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review(); expect(screen.getByRole('button', { name: '确认发布' })).toBeDisabled(); expect(screen.getByText(/无需重复发布/)).toBeVisible();
   });
   it('preserves input during conflict and compares latest facts', async () => {
-    api(async () => json({ detail: 'published version conflict; reload before publishing' }, 409)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST_mine":true}' } }); fireEvent.click(screen.getByRole('button', { name: '检查并发布' })); await screen.findByText(/版本已变化/); fireEvent.click(screen.getByRole('button', { name: '查看最新内容' })); await screen.findByRole('region', { name: '最新服务端内容' }); expect(text()).toHaveValue('{"TEST_mine":true}');
+    api(async () => json({ detail: 'published version conflict; reload before publishing' }, 409)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST_mine":true}' } }); fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByText(/版本已变化/); fireEvent.click(screen.getByRole('button', { name: '查看最新内容' })); await screen.findByRole('region', { name: '最新服务端内容' }); expect(text()).toHaveValue('{"TEST_mine":true}');
   });
   it('does not replay unknown writes and requires another review after verification', async () => {
-    expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
-    return;
-});
+    const f = api(async (url, init) => url.endsWith('/preview') ? json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText: stringify((parse(String(init.body)) as { payload: unknown }).payload), sourceRevisionVersion: null }) : json({}, 500));
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
+    fireEvent.change(text(), { target: { value: '{"TEST_unknown":true}' } }); await review();
+    fireEvent.click(screen.getByRole('button', { name: '确认发布' }));
+    fireEvent.click(await screen.findByRole('button', { name: '查询核对' }));
+    fireEvent.click(await screen.findByRole('button', { name: '我已核对，重新检查内容' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '检查变更' })).toBeEnabled());
+    await revealJsonText(); expect(text()).toHaveValue('{"TEST_unknown":true}');
+    expect(writes(f)).toHaveLength(1); expect(screen.queryByRole('button', { name: '确认发布' })).toBeNull();
+    await review(); expect(writes(f)).toHaveLength(1);
+  });
   it('prevents duplicate final commands', async () => {
     const f = api(async (url) => url.endsWith('/preview') ? json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText: '{}', sourceRevisionVersion: null }) : new Promise<Response>(() => {})); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review(); const b = screen.getByRole('button', { name: '确认发布' }); fireEvent.click(b); fireEvent.click(b); await waitFor(() => expect(writes(f)).toHaveLength(1)); expect(b).toBeDisabled();
   });
@@ -92,21 +103,31 @@ describe('runtime config guided workflow', () => {
     // The toolbar exists during the initial read; only an enabled control can
     // navigate. Clicking the disabled first-render button silently does nothing.
     await waitFor(() => expect(manageSecrets).toBeEnabled());
-    fireEvent.click(manageSecrets); const secretFilter = await screen.findByRole('checkbox', { name: '显示已归档凭证' });
-    await waitFor(() => expect(secretFilter).toBeEnabled()); fireEvent.click(secretFilter); await waitFor(() => expect(secretFilter).toBeEnabled()); expect(secretFilter).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: '返回配置列表' })); expect(await screen.findByRole('checkbox', { name: '显示已停用配置' })).not.toBeChecked();
+    fireEvent.click(manageSecrets);
+    await waitFor(() => expect(screen.getByRole('button', { name: '列表选项' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: '列表选项' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: '显示已归档凭证' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '列表选项' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '返回配置列表' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '列表选项' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: '列表选项' }));
+    expect(screen.getByRole('menuitem', { name: '显示已停用配置' })).toBeVisible();
   });
   it('actually discards input before reopening an editor', async () => {
     api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.change(text(), { target: { value: '{"TEST_discard":1}' } });
-    await review(); fireEvent.change(screen.getByLabelText('发布说明'), { target: { value: 'TEST discard comment' } }); fireEvent.click(screen.getByRole('button', { name: '返回配置概览' }));
+    await review(); fireEvent.change(screen.getByLabelText('发布说明'), { target: { value: 'TEST discard comment' } }); fireEvent.click(screen.getByRole('button', { name: '返回修改' })); fireEvent.click(screen.getByRole('button', { name: '取消编辑' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '放弃修改并离开' })); fireEvent.click(await screen.findByRole('button', { name: '继续编辑草稿' }));
     await revealJsonText(); expect(text()).toHaveValue('{\n  "enabled": false\n}'); await review(); expect(screen.getByLabelText('发布说明')).toHaveValue('');
   });
   it('keeps independent create inputs during manual recovery even after visiting a config', async () => {
-    api(async () => json({}, 500), (url) => url.endsWith('/items/test.new') ? json({ detail: 'runtime config not found' }, 404) : undefined); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); fireEvent.click(screen.getByRole('button', { name: '返回配置列表' })); fireEvent.click(await screen.findByRole('button', { name: '新建配置' }));
+    const f = api(async () => json({}, 500), (url) => url.endsWith('/items/test.new') ? json({ detail: 'runtime config not found' }, 404) : undefined); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); fireEvent.click(screen.getByRole('button', { name: '返回配置列表' })); fireEvent.click(await screen.findByRole('button', { name: '新建配置' }));
     fireEvent.change(screen.getByLabelText('配置键'), { target: { value: 'test.new' } }); fireEvent.change(screen.getByLabelText('配置名称'), { target: { value: 'TEST new' } }); fireEvent.submit(screen.getByRole('form', { name: '创建配置' }));
-    expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
-    return;
+    fireEvent.click(await screen.findByRole('button', { name: '查询核对' }));
+    await screen.findByRole('button', { name: '我已核对，重新检查内容' });
+    expect(screen.getByRole('button', { name: '创建草稿' })).toBeDisabled();
+    expect(screen.getByLabelText('配置键')).toHaveValue('test.new');
+    expect(screen.queryByRole('button', { name: '继续编辑草稿' })).toBeNull();
+    expect(writes(f)).toHaveLength(1);
 });
   it('can leave a confirmed publication whose refresh failed without locking the list', async () => {
     let acknowledged = false;
@@ -114,22 +135,22 @@ describe('runtime config guided workflow', () => {
       if (url.endsWith('/preview')) return json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText: '{}', sourceRevisionVersion: null });
       acknowledged = true; return json({ configKey: initial.configKey, publishedVersion: 2 });
     }, (url) => acknowledged && url.endsWith('/items/test.flags') ? json({}, 503) : undefined);
-    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review(); fireEvent.click(screen.getByRole('button', { name: '确认发布' })); await screen.findByText(/发布已确认；请先重试/);
-    fireEvent.click(screen.getByRole('button', { name: '返回配置列表' })); await waitFor(() => expect(screen.getByRole('button', { name: '查看与修改 TEST 配置' })).toBeEnabled()); expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled();
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review(); fireEvent.click(screen.getByRole('button', { name: '确认发布' })); await screen.findByText(/发布为 v2 已确认，最新详情加载失败/);
+    fireEvent.click(screen.getByRole('button', { name: '返回配置列表' })); await waitFor(() => expect(screen.getByRole('button', { name: '打开配置 TEST 配置' })).toBeEnabled()); expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled();
   });
   it.each([
     ['runtime_schema_invalid', '配置内容不符合校验规则'], ['runtime_secret_unavailable', '引用的凭证不存在'], ['runtime_business_invalid', '配置未通过业务规则校验'], ['runtime_source_rollout_invalid', '此历史版本带有已退役'], ['runtime_number_invalid', '配置包含无法存储的数字'],
   ])('shows controlled corrective feedback for %s', async (code, message) => {
-    api(async () => json({ detail: { code, rawSecret: 'TEST_do_not_show' } }, 422)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.click(screen.getByRole('button', { name: '检查并发布' })); await screen.findByText(new RegExp(message)); expect(screen.queryByText('TEST_do_not_show')).toBeNull(); expect(text()).toHaveValue('{\n  "enabled": false\n}');
+    api(async () => json({ detail: { code, rawSecret: 'TEST_do_not_show' } }, 422)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByText(new RegExp(message)); expect(screen.queryByText('TEST_do_not_show')).toBeNull(); expect(text()).toHaveValue('{\n  "enabled": false\n}');
   });
   it('locks leaving throughout historical validation and the following save', async () => {
     let resolve!: (response: Response) => void;
     const validation = new Promise<Response>((done) => { resolve = done; });
     const f = api(async (url, init) => url.endsWith('/preview') ? validation : json({ ...initial, draftVersion: 4, draftPayload: (parse(String(init.body)) as { payload: unknown }).payload }));
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open();
-    fireEvent.click(screen.getByRole('button', { name: '查看发布历史' }));
+    await openHistory();
     fireEvent.click(await screen.findByRole('button', { name: '使用 v1 内容' }));
-    fireEvent.click(screen.getByRole('button', { name: '返回配置概览' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消编辑' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '暂存并离开' }));
     await waitFor(() => expect(f.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(true));
@@ -147,7 +168,7 @@ describe('runtime config guided workflow', () => {
     let attempts = 0;
     const f = api(undefined, (url) => url.endsWith('/items/test.flags') && ++attempts === 1 ? json({}, 503) : undefined);
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
-    fireEvent.click(await screen.findByRole('button', { name: '查看与修改 TEST 配置' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开配置 TEST 配置' }));
     fireEvent.click(await screen.findByRole('button', { name: '重试读取' }));
     await screen.findByRole('button', { name: '继续编辑草稿' });
     expect(attempts).toBe(2); expect(screen.queryByText(/读取或检查失败/)).toBeNull(); expect(writes(f)).toHaveLength(0);
@@ -168,12 +189,12 @@ describe('runtime config guided workflow', () => {
     let attempts = 0;
     const f = api(undefined, (url) => url.endsWith('/revisions') && ++attempts % 2 === 1 ? json({}, 503) : undefined);
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open();
-    fireEvent.click(screen.getByRole('button', { name: '查看发布历史' }));
+    await openHistory();
     fireEvent.click(await screen.findByRole('button', { name: '重试读取' }));
     await screen.findByRole('button', { name: '使用 v1 内容' });
     expect(attempts).toBe(2);
     fireEvent.click(screen.getByRole('button', { name: '返回配置概览' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看发布历史' }));
+    await openHistory();
     await screen.findByRole('button', { name: '重试读取' });
     fireEvent.click(screen.getByRole('button', { name: '返回配置列表' }));
     await screen.findByRole('button', { name: '新建配置' });
@@ -183,12 +204,12 @@ describe('runtime config guided workflow', () => {
     let attempts = 0;
     const f = api(async (_url, init) => ++attempts % 2 === 1 ? json({}, 503) : json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText: stringify((parse(String(init.body)) as { payload: unknown }).payload), sourceRevisionVersion: null }));
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
-    fireEvent.click(screen.getByRole('button', { name: '检查并发布' }));
+    fireEvent.click(screen.getByRole('button', { name: '检查变更' }));
     fireEvent.click(await screen.findByRole('button', { name: '重试读取' }));
     await screen.findByRole('button', { name: '确认发布' });
     fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
     await revealJsonText();
-    fireEvent.click(screen.getByRole('button', { name: '检查并发布' }));
+    fireEvent.click(screen.getByRole('button', { name: '检查变更' }));
     await screen.findByRole('button', { name: '重试读取' });
     fireEvent.change(text(), { target: { value: '{"TEST_changed":true}' } });
     expect(screen.queryByRole('button', { name: '重试读取' })).toBeNull(); expect(writes(f)).toHaveLength(0);
@@ -203,9 +224,22 @@ describe('runtime config guided workflow', () => {
     fireEvent.submit(screen.getByRole('form', { name: '创建配置' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     fireEvent.click(screen.getByRole('button', { name: '返回配置列表' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '放弃修改并离开' }));
-    expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
-    return;
-});
+    fireEvent.click(await screen.findByRole('button', { name: '查询核对' }));
+    fireEvent.click(await screen.findByRole('button', { name: '我已核对，重新检查内容' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建配置' })).toBeEnabled());
+    expect(screen.queryByRole('button', { name: '继续编辑草稿' })).toBeNull();
+    expect(writes(f)).toHaveLength(1);
+  });
+  it('offers discard rather than saving when only the local publication comment changed', async () => {
+    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review();
+    fireEvent.change(screen.getByLabelText('发布说明'), { target: { value: 'TEST comment only' } });
+    fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消编辑' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: '暂存并离开' })).toBeNull();
+    expect(within(dialog).getByText(/发布说明不会随草稿保存/)).toBeVisible();
+    expect(writes(f)).toHaveLength(0);
+  });
   it('shows canonical acknowledged content and preserves publication success when refresh fails', async () => {
     const raw = '{"ratio":0.123456789012345678901}';
     const canonical = '{\n  "ratio": 0.12345678901234568\n}';
@@ -217,29 +251,29 @@ describe('runtime config guided workflow', () => {
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
     fireEvent.change(text(), { target: { value: raw } }); await review();
     fireEvent.click(screen.getByRole('button', { name: '确认发布' }));
-    await screen.findByText(/发布已确认；请先重试/);
+    await screen.findByText(/发布为 v2 已确认，最新详情加载失败/);
     await revealJsonText('当前生效内容'); expect(screen.getByLabelText('当前生效内容 JSON 文本')).toHaveValue(canonical);
     expect(screen.queryByText(/没有发出写入操作/)).toBeNull(); expect(screen.getByText(/已发布为 v2/)).toBeVisible();
     failRefresh = false; fireEvent.click(screen.getByRole('button', { name: '重试读取' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '修改配置' })).toBeEnabled());
     expect(screen.queryByText(/读取或检查失败|最新详情加载失败/)).toBeNull(); expect(writes(f)).toHaveLength(1);
   });
-  it('keeps leave-dialog input after a determined save failure and allows an explicit retry without a check flow', async () => {
+  it('keeps leave-dialog input and requires reconciliation after an uncertain save', async () => {
     api(async () => json({}, 500)); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
     fireEvent.change(text(), { target: { value: '{"TEST_retained":true}' } });
-    fireEvent.click(screen.getByRole('button', { name: '返回配置概览' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消编辑' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '暂存并离开' }));
-    await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
-    expect(within(dialog).queryByRole('button', { name: '查询核对' })).toBeNull();
-    expect(within(dialog).getByRole('button', { name: '暂存并离开' })).toBeEnabled();
+    await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    expect(within(dialog).getByRole('button', { name: '查询核对' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: '暂存并离开' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('button', { name: '继续编辑' }));
     expect(text()).toHaveValue('{"TEST_retained":true}');
   });
   it.each(['[]', 'TEST invalid JSON'])('refuses malformed canonical candidate %s before enabling publication', async (candidateText) => {
     const f = api(async () => json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: true, publishedText: '{}', candidateText, sourceRevisionVersion: null }));
     render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit();
-    fireEvent.click(screen.getByRole('button', { name: '检查并发布' }));
+    fireEvent.click(screen.getByRole('button', { name: '检查变更' }));
     await screen.findByText('服务出错了，请稍后重试');
     expect(screen.queryByRole('button', { name: '确认发布' })).toBeNull(); expect(writes(f)).toHaveLength(0);
     expect(text()).toHaveValue('{\n  "enabled": false\n}');

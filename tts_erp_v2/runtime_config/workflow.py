@@ -1,7 +1,7 @@
 """Shared validation and review for runtime publication candidates.
 
-Callers own the transaction and hold the item's row lock. Validation never
-changes drafts or revisions; publication remains owned by repository.publish.
+Callers own the transaction. Validation never changes drafts or revisions;
+publication atomically rechecks the observed item versions in repository.publish.
 """
 
 from __future__ import annotations
