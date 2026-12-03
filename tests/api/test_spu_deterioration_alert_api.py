@@ -1676,7 +1676,6 @@ def test_malformed_legacy_alert_config_does_not_block_valid_comparison(
                     display_name="TEST comparison ignores malformed legacy policy",
                     json_schema={"type": "object"},
                     draft_payload=None,
-                    draft_rollout=[],
                     draft_version=0,
                     published_version=1,
                 )

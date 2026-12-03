@@ -92,7 +92,7 @@ TDD Route: strict；mode auto；authority=已记录风险路由；持久化/CAS/
 
 ### 本地实现证据与保留边界（2026-12-03）
 
-- 实际交错先证实发布会擦掉ERP后保存草稿、陈旧暂存会覆盖并发发布两个RED，再在统一repository条件UPDATE中修复；相关API经隔离PostgreSQL回归62项通过。统一异常仍由workflow导入使用，兼容原调用方；未引入新持久化权威。
+- 实际交错先证实发布会擦掉ERP后保存草稿、陈旧暂存会覆盖并发发布两个RED，初版条件UPDATE经隔离PostgreSQL相关回归62项通过。交付同步master时发现上游PR30（`972491aa`）已合入等价且更完整的CAS；**已撤去本分支重复CAS与异常别名，完整复用上游repository/workflow/API和共享OptimisticConflictError**，保留两项独立交错回归。最终PR不另改这三个生产模块，不引入第二持久化权威；已在合并后新基线重新执行隔离相关API回归，**76项通过**（含上游双线程竞争/停用及本分支两种交错），ruff与生产undefined-names通过。
 - Node29项、6页Chrome通过：原轮询42断言（原生间隔约3秒）、上传35断言、导入导出、退款及采购页面标记回归。另观察并修复迟到storage读取抢掉新输入、409核对吞掉ERP草稿原因、服务器已确认发布却因本机缓存失败被报失败的RED。
 - 真实Chrome155加载1.8.0 MV3，验证worker importScripts/Web Locks、真实popup→runtime→固定GET/preview/publish→真实storage、双版本请求及非popup发送者403。该探针用TEST载荷在网络发出前拦截全部3个响应，**不是生产HTTPS/真实ERP联调证据**。
 - 6份JS语法、变更Python的ruff、生产树undefined-names与diff检查通过。主动LSP未声称全绿：既有测试前缀仍有10项可空记录诊断，插件有原有alert及风格提示，部分文件检查未确认；新增race测试已显式断言记录非空。原测试前缀与起点完全一致。

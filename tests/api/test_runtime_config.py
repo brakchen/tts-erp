@@ -137,7 +137,11 @@ def test_alert_migration_seeds_strict_draft_idempotently_without_publication(
         item = session.get(RuntimeConfigItem, ALERT_CONFIG_KEY)
         assert item is not None
         assert item.published_version is None
-        assert item.draft_rollout == []
+        # The legacy physical column remains intact after ORM retirement.
+        assert session.scalar(
+            text("SELECT draft_rollout FROM config.runtime_config_items WHERE config_key = :key"),
+            {"key": ALERT_CONFIG_KEY},
+        ) == []
         assert item.draft_payload == config_to_payload(SEED_FALLBACK_CONFIG)
         assert item.draft_payload is not None
         assert set(item.draft_payload) == {
@@ -650,7 +654,6 @@ def test_alert_malformed_published_payload_fails_closed(db_engine):
                 display_name="TEST malformed alert",
                 json_schema={"type": "object"},
                 draft_payload=None,
-                draft_rollout=[],
                 draft_version=0,
                 published_version=1,
             )

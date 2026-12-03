@@ -21,9 +21,11 @@
 
 列表、配置概览、编辑、检查、历史、新建和凭证管理分别显示。概览默认显示当前生效内容，有草稿时明确提示另有未发布草稿；Schema 默认折叠。暂存不保存发布说明，暂存成功也不会影响当前发布版本。
 
+2026-12-03 精简：配置名称直接打开工作区，手机条目保留全部状态与更新时间且无需横移找操作。移除宣传页头及重复返回入口；查看状态保留配置选项，编辑状态底部只保留“取消编辑 / 暂存草稿 / 检查变更”，检查状态只保留“返回修改 / 确认发布”。编辑器用一个中文显示方式选择器切换代码、树形、纯文本，格式化与压缩归入工具菜单；只读内容不显示编辑工具。长段未变内容折叠，完整旧/新内容可展开。暂存草稿不能保存发布说明，因此仅说明发生变化时离开不提供“暂存并离开”。请求与错误提示复用全局 Toast，未知提交的事实核对流程保留在当前工作区。
+
 `POST /v2/config/runtime/items/{config_key}/preview` 用于只读检查：请求包含 `expectedDraftVersion`、显式提供的 `expectedPublishedVersion`（未发布为 `null`）、对象 `payload` 和可选 `sourceRevisionVersion`。返回 `configKey`、两个当前版本、服务端判断的 `hasChanges`、只读规范化文本 `publishedText`/`candidateText` 和历史来源。未发布时 `publishedText=null`。对象键顺序和排版不构成变化，数组顺序保留，布尔与数字严格区分，非有限数字拒绝。
 
-同一个 `/publish` 接口支持候选模式：在上述请求中添加可选 `comment`，服务端原子核对配置版本并锁定引用凭证，重新校验两个版本、Schema、业务约束和历史 sidecar，一次事务创建 revision。失败不改变原草稿或发布指针。已有发布内容与候选相同时返回 `409`，不创建重复 revision。
+同一个 `/publish` 接口支持候选模式：在上述请求中添加可选 `comment`，服务端重新核对两个版本、Schema、业务约束和历史 sidecar；最终用同时包含配置键、草稿版本、发布版本和未停用状态的条件 UPDATE 原子更新指针，与 revision 一次事务提交。引用凭证仍使用与归档配对的行锁。失败不改变原草稿或发布指针。已有发布内容与候选相同时返回 `409`，不创建重复 revision。
 
 旧客户端只发送 `expectedDraftVersion` / `comment` 时，仍发布服务器草稿，普通未知附加字段仍忽略；退役 `rollout` / `draftRollout` 请求字段明确返回 `422`。新模式不能省略 `expectedPublishedVersion`，`payload=null` 非法。旧模式若显式携带发布版本，也必须通过版本检查。
 
@@ -44,7 +46,7 @@
 - 请求体不再接受 `rollout` / `draftRollout`，响应不再返回 `draftRollout` / `publishedRollout` / `rolloutRuleIndex`，页面也不再提供灰度规则编辑器。
 - `GET /v2/config/runtime/snapshot` 只返回每个未归档配置项的**已发布默认 payload 与 version**，请求按 `subject` 区分的行为已移除（遗留 `subject` 查询参数被忽略）；ETag 只由版本映射生成。
 - `resolve_runtime_config()` / `select_payload()` 等通用 resolver 导出已删除，不恢复通用明文解密入口；受控业务消费者见下方 Secret 引用。
-- `config.runtime_config_items.draft_rollout` 与 `config.runtime_config_revisions.rollout` **列与历史数据一律保留**，本仓库不为此新增迁移、也不执行任何 `DROP COLUMN`/`DROP TABLE`。它们只剩两个作用：满足旧表 `NOT NULL DEFAULT '[]'` 定义以保证新写入合法，以及供审计读取。新代码不读写灰度行为；新 revision 固定写 `[]`。
+- `config.runtime_config_items.draft_rollout` 已退出 ORM 和无调用者的草稿校验参数；已有物理列、默认值及历史数据保留，未新增删除列迁移。`config.runtime_config_revisions.rollout` 仍由历史审计和读取侧安全护栏使用，不能作为无消费者字段删除。新 revision 固定写 `[]`，不执行灰度行为。
 - 保留的读取侧护栏：`analytics.spu_profit_deterioration_alert.v1` 仍会拒绝带非空 rollout sidecar 的历史 revision（fail closed），不会把退役数据当成生效行为。
 
 ## Secret 引用
@@ -109,3 +111,10 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 ## Schema
 
 创建配置键时可选择携带固定的 JSON Schema 子集，或省略它并由初始草稿自动推断。推断保留对象字段的已观测类型、同构数组的元素类型及 `secret://` 的 `secret-reference` 格式；对象默认不设 `required` 且允许新增字段，避免首次草稿冻结未来配置。支持 `type`、`properties`、`required`、`additionalProperties`、`items`、`enum`、`format: "secret-reference"` 和基础长度/数值约束。创建、保存草稿、发布前都会校验 payload；标记为 `secret-reference` 的字段只能接收 `secret://<name>`，Schema 创建后不可修改，以保证历史版本可解释。
+
+
+## 并发写入约束
+
+`expectedDraftVersion` 与 `expectedPublishedVersion` 分别保护草稿和发布基线，不能因页面精简而删除。发布成功会递增草稿版本并创建不可变 revision；已发布 V2 后，基于 V1 的候选检查和发布返回 409，不改变 V2。
+
+草稿保存、发布及历史重新发布的最终写入都检查数据库中的原始版本与有效状态；两个请求即使同时通过 Python 校验，也只有匹配当前版本的写入能成功。条件不匹配返回 409，保留其他操作者已提交的数据，不自动更新版本或重放请求。

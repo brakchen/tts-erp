@@ -1,6 +1,6 @@
-import PageIntro from '../../shared/PageIntro';
+import './runtime-configs.css';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Label, Modal } from '@heroui/react';
+import { Button, Dropdown, Modal, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeDetail, decodeItem, decodeList, decodeReview, decodeRevision, decodeSecret, record, type Detail, type Item, type Revision, type Secret } from './contracts';
 import { parseObject, parseRuntime, stringifyRuntime } from './json';
@@ -47,6 +47,21 @@ export default function RuntimeConfigs({ bootstrap }: PageProps) {
     if (firstView.current) { firstView.current = false; return; }
     heading.current?.focus();
   }, [state.view, detail?.configKey]);
+  useEffect(() => {
+    if (!loading) return;
+    const id = toast('正在读取或检查…', { isLoading: true, timeout: 0 });
+    return () => toast.close(id);
+  }, [loading]);
+  useEffect(() => {
+    if (!commands.blocked) return;
+    const id = toast.warning('请求冷却中', { description: '等待服务端冷却结束后可手动重试。', timeout: 0 });
+    return () => toast.close(id);
+  }, [commands.blocked]);
+  useEffect(() => {
+    if (!readRetry || !commands.failure) return;
+    const id = toast.danger('读取未完成', { description: commands.failure.message, timeout: 0, actionProps: { children: '重试读取', isDisabled: commands.blocked || loading || commands.pending || savingToLeave, onPress: readRetry } });
+    return () => toast.close(id);
+  }, [readRetry, commands.failure, commands.blocked, loading, commands.pending, savingToLeave]);
 
   async function reading<T>(task: () => Promise<T>, options: ReadOptions = {}): Promise<T | undefined> {
     if (readFlight.current || commands.pending || !commands.canRead()) return;
@@ -214,30 +229,27 @@ export default function RuntimeConfigs({ bootstrap }: PageProps) {
   }
   if (!writable) return <p>当前没有运行配置的读写权限，请联系管理员。</p>;
   const editing = state.view === 'edit';
-  const viewTitles: Record<View, string> = { list: '配置列表', overview: '配置概览', edit: '修改配置', review: '检查发布', history: '发布历史', create: '新建配置', secrets: '凭证管理' };
-  // Render feedback in the active interaction surface, never behind a modal.
-  const feedback = <div className="space-y-3">
-    {loading && <p role="status">正在读取或检查，请稍候…</p>}{commands.pending && <p role="status">正在提交，请等待结果，不要重复操作…</p>}{commands.blocked && <p role="status">请求过于频繁，等待服务端冷却后可手动重试。</p>}
-    {commands.notice && <p role="status">{commands.notice}</p>}
-    {commands.failure && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{commands.failure.message}</Alert.Description></Alert.Content></Alert>}
-    {Object.entries(errors).map(([field, message]) => <p role="alert" key={field}>{message}</p>)}
-    {readRetry && <Button variant="secondary" isDisabled={commands.blocked || loading || commands.pending || savingToLeave} onPress={readRetry}>重试读取</Button>}
-    {refreshRequired && <p role="status">发布已确认；请先重试读取最新详情，再继续修改。</p>}
-    {commands.recovery && <section aria-label="提交结果核对" className="space-y-3"><p>提交结果尚未确认，不会自动重新提交。请先查询当前事实；你的输入已保留。</p><Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave || commands.recovery.phase === 'checking'} onPress={() => { setReadRetry(undefined); void commands.verify(); }}>查询核对</Button>{commands.recovery.summary && <p role="status" className="break-all">{commands.recovery.summary}</p>}{commands.recovery.phase === 'checked' && <Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave} onPress={() => { void allowManual(); }}>我已核对，重新检查内容</Button>}</section>}
-  </div>;
-  return <div className="erp-page">
-    <PageIntro eyebrow="RUNTIME CONFIGURATION" title="让每次配置变更都有依据" description="查看已发布版本、编辑草稿，并在确认后发布或恢复历史。" />
-    <div className="erp-toolbar">
-    <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold break-all">{detail && !['list', 'create', 'secrets'].includes(state.view) ? `${detail.displayName} / ${viewTitles[state.view]}` : viewTitles[state.view]}</h2>
-      {state.view === 'list' ? <><p className="text-sm text-muted">管理业务使用的配置；修改确认发布后才会生效。</p><Button variant="secondary" isDisabled={disabled} onPress={() => protect(() => navigate('secrets'))}>管理凭证</Button><Button isDisabled={disabled} onPress={() => protect(() => navigate('create'))}>新建配置</Button></> : <Button variant="secondary" isDisabled={commands.pending || loading} onPress={() => protect(() => navigate(editing || state.view === 'review' || state.view === 'history' ? 'overview' : 'list'))}>{editing || state.view === 'review' || state.view === 'history' ? '返回配置概览' : '返回配置列表'}</Button>}
-    {(state.view === 'list' || state.view === 'secrets') && <div className="erp-toolbar"><Button variant="secondary" isDisabled={disabled} onPress={() => { if (state.view === 'list') void loadList(); else void loadSecrets(); }}>刷新{state.view === 'list' ? '配置列表' : '凭证列表'}</Button><Checkbox isSelected={state.view === 'list' ? configRetired : secretRetired} isDisabled={disabled} onChange={(value) => { if (state.view === 'list') { setConfigRetired(value); void loadList(value); } else { setSecretRetired(value); void loadSecrets(value); } }}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>显示已{state.view === 'list' ? '停用配置' : '归档凭证'}</Label></Checkbox.Content></Checkbox></div>}
+  const viewTitles: Record<View, string> = { list: '运行配置', overview: '配置概览', edit: '修改配置', review: '检查发布', history: '发布历史', create: '新建配置', secrets: '凭证管理' };
+  // Recovery facts and decisions stay in the active surface; notifications use Toast.
+  const feedback = commands.recovery && <section aria-label="提交结果核对" className="space-y-3"><p>提交结果尚未确认，不会自动重新提交。请先查询当前事实；你的输入已保留。</p><Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave || commands.recovery.phase === 'checking'} onPress={() => { setReadRetry(undefined); void commands.verify(); }}>查询核对</Button>{commands.recovery.summary && <p role="status" className="break-all">{commands.recovery.summary}</p>}{commands.recovery.phase === 'checked' && <Button variant="secondary" isDisabled={commands.blocked || loading || savingToLeave} onPress={() => { void allowManual(); }}>我已核对，重新检查内容</Button>}</section>;
+  return <div className="erp-page runtime-config-page">
+    <div className="runtime-config-title">
+      <div className="min-w-0"><h2 ref={heading} tabIndex={-1} className="text-lg font-semibold break-all">{detail && !['list', 'create', 'secrets'].includes(state.view) ? detail.displayName : viewTitles[state.view]}</h2>{detail && !['list', 'create', 'secrets'].includes(state.view) && <code className="block break-all text-muted">{detail.configKey}</code>}</div>
+      <div className="flex flex-wrap items-center gap-3">
+        {state.view === 'list' && <><Button variant="ghost" isDisabled={disabled} onPress={() => protect(() => navigate('secrets'))}>管理凭证</Button><Button isDisabled={disabled} onPress={() => protect(() => navigate('create'))}>新建配置</Button></>}
+        {['create', 'secrets', 'history'].includes(state.view) && <Button variant="ghost" isDisabled={commands.pending || loading} onPress={() => protect(() => navigate(state.view === 'history' ? 'overview' : 'list'))}>{state.view === 'history' ? '返回配置概览' : '返回配置列表'}</Button>}
+        {(state.view === 'list' || state.view === 'secrets') && <Dropdown><Button variant="ghost" aria-label="列表选项" isDisabled={disabled}>列表选项</Button><Dropdown.Popover><Dropdown.Menu onAction={(key) => {
+          if (key === 'refresh') { if (state.view === 'list') void loadList(); else void loadSecrets(); }
+          else if (state.view === 'list') { setConfigRetired(!configRetired); void loadList(!configRetired); }
+          else { setSecretRetired(!secretRetired); void loadSecrets(!secretRetired); }
+        }}><Dropdown.Item id="refresh" textValue="刷新列表">刷新列表</Dropdown.Item><Dropdown.Item id="retired" textValue={`${(state.view === 'list' ? configRetired : secretRetired) ? '隐藏' : '显示'}已${state.view === 'list' ? '停用配置' : '归档凭证'}`}>{(state.view === 'list' ? configRetired : secretRetired) ? '隐藏' : '显示'}已{state.view === 'list' ? '停用配置' : '归档凭证'}</Dropdown.Item></Dropdown.Menu></Dropdown.Popover></Dropdown>}
+      </div>
     </div>
-    {detail && (state.view === 'review' || state.view === 'history') && <code className="block break-all text-muted">{detail.configKey}</code>}
     {!leave && feedback}
     {state.view === 'list' && <ConfigList items={items} disabled={disabled} open={(item) => { void openItem(item); }} />}
     {detail && (state.view === 'overview' || editing) && <ConfigWorkspace detail={detail} editing={editing} text={state.text} disabled={disabled} dirty={dirty} latest={state.latest} conflict={conflict}
       onText={(value) => { edited(); dispatch({ type: 'text', value }); }} edit={() => { setReadRetry(undefined); commands.clear(); dispatch({ type: 'edit' }); }} save={() => { void saveDraft(); }} check={() => { void check(); }} history={() => { void loadHistory(); }} lifecycle={() => protect(() => confirmLifecycle())}
-      loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} />}
+      loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} back={() => protect(() => navigate(editing ? 'overview' : 'list'))} backDisabled={commands.pending || loading} />}
     {state.view === 'review' && state.review && <PublishReview review={state.review} comment={state.comment} disabled={disabled} changeComment={(value) => dispatch({ type: 'comment', value })} back={() => { setReadRetry(undefined); dispatch({ type: 'edit' }); }} publish={() => { void publish(); }} />}
     {state.view === 'history' && <RevisionHistory rows={history} disabled={disabled} useRevision={useRevision} />}
     {state.view === 'create' && <CreateConfig key={formVersion} disabled={disabled} errors={errors} edited={edited} invalid={commands.invalid} create={create} preview={infer} dirty={setExternalDirty} />}
@@ -249,7 +261,7 @@ export default function RuntimeConfigs({ bootstrap }: PageProps) {
         {leave && feedback}
         {conflict && <p>版本已变化，请选择“继续编辑”，查看最新内容后重新检查。</p>}
         <div className="flex flex-wrap gap-3">
-          {!externalDirty && detail && <Button isDisabled={disabled || leaveBusy || conflict} onPress={() => { void saveAndLeave(); }}>暂存并离开</Button>}
+          {!externalDirty && detail && state.text !== state.savedText && <Button isDisabled={disabled || leaveBusy || conflict} onPress={() => { void saveAndLeave(); }}>暂存并离开</Button>}
           <Button variant="secondary" isDisabled={leaveBusy} onPress={() => {
             if (leaveFlight.current || leaveBusy) return;
             const action = leave; setLeave(undefined); setExternalDirty(false); setReadRetry(undefined); dispatch({ type: 'discard' }); setFormVersion((value) => value + 1); action?.();

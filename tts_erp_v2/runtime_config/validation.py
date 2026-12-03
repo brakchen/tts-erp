@@ -122,13 +122,11 @@ def validate_spu_deterioration_alert_runtime_mutation(
     *,
     payload: dict[str, Any] | None = None,
     rollout: list[dict[str, Any]] | None = None,
-    draft_rollout: list[dict[str, Any]] | None = None,
 ) -> None:
     """Validate the global alert key and reject any stored rollout sidecar.
 
-    Generic rollout is a retired capability, so the ``rollout``/``draft_rollout``
-    arguments exist only so readers of historical rows fail closed instead of
-    treating retained rollout data as active behavior.
+    The retained revision ``rollout`` argument lets historical readers fail
+    closed. The unused draft-rollout argument has no application callers.
     """
     if config_key != "analytics.spu_profit_deterioration_alert.v1":
         return
@@ -148,10 +146,6 @@ def validate_spu_deterioration_alert_runtime_mutation(
     if rollout:
         raise ConfigValidationError(
             "rollout is not supported for the global deterioration alert"
-        )
-    if draft_rollout:
-        raise ConfigValidationError(
-            "draftRollout is not supported for the global deterioration alert"
         )
 
 
