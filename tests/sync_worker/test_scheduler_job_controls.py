@@ -7,17 +7,17 @@ from unittest.mock import MagicMock
 import pytest
 
 from tts_erp_v2.db.models.integration import SyncCursor
-from tts_erp_v2.sync_worker import scheduler
-from tts_erp_v2.sync_worker.scheduler import (
+from tts_erp_v2.sync_worker import child_process, execution, scheduler
+from tts_erp_v2.sync_worker.controls import (
     CONTROL_DISABLED,
     CONTROL_ENABLED,
     SCHEDULER_CONTROL_JOB,
-    JobSpec,
-    _make_executor,
     get_job_control_values,
     is_job_enabled,
     set_job_enabled,
 )
+from tts_erp_v2.sync_worker.registry import JobSpec
+from tts_erp_v2.sync_worker.scheduler import _make_executor
 
 pytestmark = [pytest.mark.domain_sync]
 
@@ -80,10 +80,10 @@ def test_retired_purchase_price_job_cannot_be_run_manually(
     factory = MagicMock()
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", factory)
     dispatch = MagicMock()
-    monkeypatch.setattr(scheduler, "_run_system_job", dispatch)
+    monkeypatch.setattr(execution, "_run_system_job", dispatch)
 
     with pytest.raises(KeyError, match="miaoshou.purchase_price_clean"):
-        scheduler.run_scheduled_job_once("miaoshou.purchase_price_clean")
+        execution.run_scheduled_job_once("miaoshou.purchase_price_clean")
     factory.assert_not_called()
     dispatch.assert_not_called()
 
@@ -140,12 +140,12 @@ def test_manual_run_ignores_disabled_control(monkeypatch: pytest.MonkeyPatch) ->
         lambda: MagicMock(),
     )
     monkeypatch.setattr(
-        scheduler,
+        execution,
         "_run_system_job",
         lambda spec, _sf: calls.append((spec.job_name, None)),
     )
 
-    scheduler.run_scheduled_job_once("reporting.profit_daily")
+    execution.run_scheduled_job_once("reporting.profit_daily")
     assert calls == [("reporting.profit_daily", None)]
 
 
@@ -171,7 +171,7 @@ def test_close_orphaned_running_row_marks_the_stuck_row_failed(db_engine) -> Non
         session.flush()
         row_id = row.id
 
-    scheduler._close_orphaned_running_row("TEST_tiktok.finance", -9, factory)
+    child_process._close_orphaned_running_row("TEST_tiktok.finance", -9, factory)
 
     with factory() as session:
         closed = session.get(SyncJob, row_id)
@@ -196,8 +196,12 @@ def test_close_orphaned_running_row_leaves_finished_rows_alone(db_engine) -> Non
         succeeded_id = succeeded.id
         running_id = running.id
 
-    scheduler._close_orphaned_running_row("TEST_tiktok.finance", -9, factory)
+    child_process._close_orphaned_running_row("TEST_tiktok.finance", -9, factory)
 
     with factory() as session:
-        assert session.get(SyncJob, succeeded_id).status == "succeeded"
-        assert session.get(SyncJob, running_id).status == "failed"
+        succeeded = session.get(SyncJob, succeeded_id)
+        running = session.get(SyncJob, running_id)
+        assert succeeded is not None
+        assert running is not None
+        assert succeeded.status == "succeeded"
+        assert running.status == "failed"

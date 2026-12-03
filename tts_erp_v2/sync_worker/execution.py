@@ -1,0 +1,181 @@
+"""One-shot execution shared by the worker CLI and operator manual runs.
+
+Business jobs own transactions and durable audit via the existing job runners.
+This module owns session lifetime, per-shop fan-out and retry, not scheduling
+or subprocess creation. Manual calls deliberately bypass scheduled switches.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import time
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from tts_erp_v2.proxy.errors import RateLimitedError
+from tts_erp_v2.sync_worker.job_runner import JobResult, run_with_sync_job
+from tts_erp_v2.sync_worker.proxy_call import build_proxy_call
+from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
+from tts_erp_v2.sync_worker.shops import _enumerate_tiktok_shops_in_factory
+
+log = logging.getLogger("tts_erp_v2.sync_worker.scheduler")
+
+
+def _run_tiktok_job(
+    spec: JobSpec,
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Run once per eligible shop; finish the fan-out before raising failures."""
+    mod = importlib.import_module(spec.module_path)
+    shop_ids = _enumerate_tiktok_shops_in_factory(session_factory)
+    if not shop_ids:
+        log.info("[%s] no authorised TikTok shops — skipping tick", spec.job_name)
+        return
+
+    failures = []
+    for shop_id in shop_ids:
+        try:
+            _run_tiktok_job_for_shop(spec, session_factory, shop_id=shop_id, mod=mod)
+        except Exception:  # noqa: BLE001 — per-shop tick must continue
+            failures.append(shop_id)
+    if failures:
+        raise RuntimeError(f"{spec.job_name}: {len(failures)} shop runs failed")
+
+
+def _run_tiktok_job_for_shop(
+    spec: JobSpec,
+    session_factory: sessionmaker[Session],
+    *,
+    shop_id: str,
+    mod=None,
+) -> None:
+    """Run one explicit shop, with the original two-attempt retry policy."""
+    if mod is None:
+        mod = importlib.import_module(spec.module_path)
+    for attempt in range(2):
+        try:
+            with session_factory() as session:
+
+                def inner(business_session: Session) -> JobResult:
+                    proxy_call = build_proxy_call(business_session, shop_id=shop_id)
+                    return mod.run(
+                        business_session, proxy_call=proxy_call, shop_id=shop_id
+                    )
+
+                _row, result = run_with_sync_job(
+                    session,
+                    job_name=spec.job_name,
+                    extra={"shop_id": shop_id},
+                    inner=inner,
+                )
+            log.info(
+                "[%s] shop=%s ok total=%d inserted=%d failed=%d",
+                spec.job_name,
+                shop_id,
+                result.rows_total,
+                result.rows_inserted,
+                result.rows_failed,
+            )
+            return
+        except Exception as exc:
+            if attempt:
+                log.exception(
+                    "[%s] shop=%s giving up after 2 attempts", spec.job_name, shop_id
+                )
+                raise
+            delay = 60 if isinstance(exc, RateLimitedError) else 5
+            log.warning(
+                "[%s] shop=%s retrying in %ds",
+                spec.job_name,
+                shop_id,
+                delay,
+                exc_info=True,
+            )
+        # The failed session/transaction is closed BEFORE backoff.
+        time.sleep(delay)
+
+
+def _run_system_job(
+    spec: JobSpec,
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Execute a system entrypoint without wrapping its business transactions."""
+    mod = importlib.import_module(spec.module_path)
+
+    kwargs: dict = {}
+    if spec.needs_token_registry:
+        from tts_erp_v2.proxy.tiktok_auth import build_token_registry
+
+        kwargs["registry"] = build_token_registry(session_factory=session_factory)
+
+    try:
+        with session_factory() as session:
+            entrypoint = getattr(mod, spec.entrypoint)
+            result = entrypoint(session, **kwargs)
+            if isinstance(result, dict) and result.get("status") == "failed":
+                raise RuntimeError(f"{spec.job_name}: job reported failure")
+        log.info("[%s] ok result=%s", spec.job_name, result)
+    except Exception:
+        log.exception("[%s] tick failed", spec.job_name)
+        raise
+
+
+def _record_failed_tick(
+    session_factory: sessionmaker[Session],
+    spec: JobSpec,
+    reason: str,
+) -> None:
+    """Retain the historical sentinel helper; normal audits stay job-owned.
+
+    No new invocation is added: system jobs already persist failure through
+    jobs.runner. Keeping this helper avoids unrelated retirement in the split.
+    """
+    from tts_erp_v2.db.models.integration import SyncJob as _SyncJob
+
+    with session_factory() as session, session.begin():
+        session.add(
+            _SyncJob(
+                job_name=spec.job_name,
+                status="failed",
+                started_at=datetime.now(UTC),
+                finished_at=datetime.now(UTC),
+                error_message=reason[:2000],
+            )
+        )
+
+
+def run_scheduled_job_once(
+    job_name: str,
+    *,
+    shop_id: str | None = None,
+    session_factory: sessionmaker[Session] | None = None,
+) -> None:
+    """Execute a registered job now, independent of its scheduled switch.
+
+    CLI callers inject their session factory; the operator API uses the default.
+    TikTok may target one explicit shop or fan out to all eligible shops. System
+    jobs reject a shop scope. Unknown jobs are rejected before DB setup.
+    """
+    if job_name not in JOBS:
+        supported = ", ".join(sorted(JOBS.keys()))
+        raise KeyError(f"unknown job {job_name!r}; available: {supported}")
+
+    if session_factory is None:
+        from tts_erp_v2.db.base import get_session_factory
+
+        session_factory = get_session_factory()
+    spec = JOBS[job_name]
+    if spec.is_tiktok:
+        if shop_id:
+            _run_tiktok_job_for_shop(spec, session_factory, shop_id=shop_id)
+        else:
+            _run_tiktok_job(spec, session_factory)
+        return
+    if shop_id:
+        raise ValueError(f"job {job_name!r} is not shop-scoped")
+    _run_system_job(spec, session_factory)
+
+
+__all__ = ["run_scheduled_job_once"]

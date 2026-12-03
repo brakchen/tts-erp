@@ -167,6 +167,7 @@ def test_register_never_clobbers_credential_link(api_client, admin_key, db_engin
             plaintext_shop_cipher="cipher",
         )
         sess.flush()
+        assert cred is not None
         cred_id = cred.id
         conn.execute(
             text(
@@ -248,7 +249,7 @@ def test_registered_shop_not_synced_until_credential(api_client, admin_key):
     """A registered plugin-only shop must NOT be picked up by the sync
     worker (no credential); once a credential exists it joins the
     API-sync fan-out — the plugin → API upgrade path."""
-    from tts_erp_v2.sync_worker.scheduler import _enumerate_tiktok_shops
+    from tts_erp_v2.sync_worker.shops import _enumerate_tiktok_shops
 
     r = _register(api_client, admin_key)
     assert r.status_code == 200

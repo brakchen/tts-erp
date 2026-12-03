@@ -115,7 +115,7 @@ shop_cipher = cred.shop_cipher
 
 ### 7.2 已拆除、不要再找
 
-- 没有 `POST /v2/sync/*` —— 同步全部由 `tts-erp-sync.service` 调度（`sync_worker/scheduler.py` 的 `JOBS`）
+- 没有 `POST /v2/sync/*` —— 同步全部由 `tts-erp-sync.service` 调度（`sync_worker/registry.py` 的唯一 `JOBS`；`scheduler.py` 仅装配调度）
 - 没有任何 `/v2/linkage/*` —— 未接通的映射层与 DB schema 已由 migration 0044 删除
 - 没有任何 `/miaoshou/*` 路由（出站代理和回调端点未挂 v2，实测 404）
 - 没有 `/v1/analytics/sync/*` —— 2026-09-02 硬切 `/v2/analytics/sync/*`（无别名）；`/batches` 已换

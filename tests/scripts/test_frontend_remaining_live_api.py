@@ -588,7 +588,7 @@ def test_intercept_test_config_create_read_update_and_permission_rejection(
 def test_sync_trigger_only_accepts_via_fixed_noop_collaborator(
     clone: OwnedClone,
 ) -> None:
-    from tts_erp_v2.sync_worker.scheduler import JOBS
+    from tts_erp_v2.sync_worker.registry import JOBS
 
     require_data_probe(clone.probe)
     job = next(name for name, spec in JOBS.items() if not spec.is_tiktok)

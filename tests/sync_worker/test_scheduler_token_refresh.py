@@ -106,10 +106,8 @@ def test_run_token_refresh_writes_succeeded_sync_job(
     disabled, the row cannot be confused with a real prod tick
     (which would inflate the watchdog's "last_success_at" baseline).
     """
-    from tts_erp_v2.sync_worker.scheduler import (
-        JobSpec,
-        _run_system_job,
-    )
+    from tts_erp_v2.sync_worker.execution import _run_system_job
+    from tts_erp_v2.sync_worker.registry import JobSpec
 
     external_id = "TEST_TT_TK_REFRESH_OK"
     test_job_name = f"TEST_token.refresh.{uuid4().hex[:12]}"
@@ -208,10 +206,8 @@ def test_run_token_refresh_writes_failed_sync_job_on_exception(
     and the patch on ``JOB_NAME`` is belt-and-braces against future
     refactors that might let the real constant leak in.
     """
-    from tts_erp_v2.sync_worker.scheduler import (
-        JobSpec,
-        _run_system_job,
-    )
+    from tts_erp_v2.sync_worker.execution import _run_system_job
+    from tts_erp_v2.sync_worker.registry import JobSpec
 
     external_id = "TEST_TT_TK_REFRESH_FAIL"
     test_job_name = f"TEST_token.refresh.{uuid4().hex[:12]}"
@@ -297,10 +293,8 @@ def test_run_token_refresh_wires_real_tiktok_refresher(
     ``JOB_NAME`` for belt-and-braces so the row is unmistakably a
     test row even in the brief window between commit and teardown.
     """
-    from tts_erp_v2.sync_worker.scheduler import (
-        JobSpec,
-        _run_system_job,
-    )
+    from tts_erp_v2.sync_worker.execution import _run_system_job
+    from tts_erp_v2.sync_worker.registry import JobSpec
 
     external_id = "TEST_TT_TK_REFRESH_WIRED"
     test_job_name = f"TEST_token.refresh.{uuid4().hex[:12]}"
