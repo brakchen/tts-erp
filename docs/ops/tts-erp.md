@@ -33,7 +33,7 @@ HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机
   GitHub Environment `production`。
 - 需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;
   可选 vars:`PROD_HOST`。
-- **数据库迁移永远是人工操作**,不在任何流水线内;发布脚本检测到新 alembic 迁移只警告。
+- 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前自动执行 `alembic upgrade head`(生产机 `.env` 提供 `TTS_ERP_DB_URL`,置 `ALLOW_PROD_DESTRUCTIVE=1`);迁移失败即中止且不重启服务,旧代码继续运行。回滚部署(旧 SHA)与无迁移变化时不跑迁移,也不做 downgrade。
 
 人工应急路径(流水线不可用时)仍保留,执行前核对目标主机、当前运行版本、数据库 schema
 及依赖兼容性。API 和 Worker 使用独立发布目录及 systemd 单元，共用生产机的
@@ -69,7 +69,9 @@ bash scripts/prod_sync_deploy.sh --verify-only
   连接，使用 systemd drop-in 切换工作目录，只重启 Worker，并检查本次启动的调度器日志。
   发布启动失败时尝试恢复此前配置。该脚本需要生产机已有系统级 `tts-erp-sync.service`。
 - 两个发布入口均保留生产确认，人工确认后才允许用 `--yes` 运行非交互发布。
-  数据库迁移按 [生产安全规则](../guides/agent-safety.md) 单独处理。
+  数据库迁移由 `prod_deploy.sh` 在正向部署且 `alembic/versions` 有变化时自动执行
+  （重启服务前 `alembic upgrade head`，失败即中止不重启）；回滚部署不跑迁移。
+  agent 手动执行生产迁移仍按 [生产安全规则](../guides/agent-safety.md) 禁止。
 
 ```bash
 bash scripts/prod_deploy.sh "$previous_api_sha"
