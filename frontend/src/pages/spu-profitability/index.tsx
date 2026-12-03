@@ -1,5 +1,6 @@
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
+import { useOperationToast } from '../../shared/operation-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
@@ -32,6 +33,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
   // 勾选只在页面层持有：表格分页/换排序会重置已加载行，但用户选中的产品 ID 跨页累积。
   const [pickedIds, setPickedIds] = useState<string[]>([]); const [exporting, setExporting] = useState(false);
+  const exportNotice = useOperationToast();
   const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
   const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
@@ -161,7 +163,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-freshness-fx"><span data-source="fx" data-severity="unknown"><i className="erp-freshness-dot" aria-hidden="true" />汇率快照 <time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></div>
     </div>
   </section>;
-  useEffect(() => { if (shop?.id && !focused) setPickedIds([]); }, [shop?.id]);
+  useEffect(() => { setPickedIds([]); }, [query.shopPk]);
   const pickId = useCallback((spuId: string, picked: boolean) => {
     setPickedIds((old) => picked ? (old.includes(spuId) ? old : [...old, spuId]) : old.filter((id) => id !== spuId));
   }, []);
@@ -171,8 +173,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     try {
       const blob = await buildSpuIdWorkbook(pickedIds);
       downloadFile(blob, spuIdFileName(displayShopName(shop, shop?.shop_id ?? ''), today ?? new Date().toISOString().slice(0, 10), pickedIds.length));
-      toast.success(`已导出 ${pickedIds.length} 个产品 ID`);
-    } catch (error: unknown) { toast.danger('导出失败', { description: error instanceof Error ? error.message : '请重试' }); }
+      exportNotice.success(`已导出 ${pickedIds.length} 个产品 ID`);
+    } catch (error: unknown) { exportNotice.failure('导出失败', error instanceof Error ? error.message : '请重试'); }
     finally { setExporting(false); }
   }
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>

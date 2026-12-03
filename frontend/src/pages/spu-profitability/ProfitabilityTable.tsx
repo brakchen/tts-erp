@@ -74,7 +74,8 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       };
       const formatter = (cell: Cell) => { const row = cell.getData(); const field = cell.getField(); const output = document.createElement('span'); if (field === 'net_profit' && row.profit_status === 'loss') output.className = 'text-danger'; output.textContent = field === 'cancel_rate' || field === 'strict_full_loss_rate' ? displayPercent(cell.getValue()) : `${field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && cell.getValue() != null ? '≈' : ''}${displayValue(cell.getValue())}`; return output; };
       const instance = new Tabulator(element, {
-        selectableRows: true,
+        // 原生复选框负责勾选；普通行点击仍只打开盈利查证，不顺带改变导出集合。
+        selectableRows: 'highlight',
         columns: [{ title: '', field: 'pick', width: 44, minWidth: 44, maxWidth: 44, frozen: true, headerSort: false, resizable: false, hozAlign: 'center', headerHozAlign: 'center', formatter: 'rowSelection', titleFormatter: 'rowSelection' }, { title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
           ...columns.map(([title, field]) => ({ title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter })),
           ...priceGroups.map(([title, metric]) => ({ title, headerHozAlign: 'center', columns: ['mean', 'median'].map((kind) => ({ title: kind === 'mean' ? '平均值' : '中位数', field: `priceStats.${metric}.${kind}`, minWidth: 96, visible: state.current.prices, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter: (cell: Cell) => priceValue(cell.getValue(), metric === 'purchase' && optionalRecord(optionalRecord(cell.getData().priceStats)[metric]).estimated === true) })) }))],
@@ -112,8 +113,8 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       });
       // Make library column headers keyboard sortable using the same remote-state path.
       element.addEventListener('keydown', keyboard);
-      function keyboard(event: KeyboardEvent) { if (event.key !== 'Enter' && event.key !== ' ') return; const target = event.target instanceof Element ? event.target : null; if (target?.closest('.tabulator-col[tabulator-field]')) { event.preventDefault(); (target.closest('.tabulator-col') as HTMLElement).click(); } }
-      instance.on('renderComplete', () => { for (const column of element.querySelectorAll<HTMLElement>('.tabulator-col[tabulator-field]')) { if (column.getAttribute('tabulator-field') !== 'spu_id') { column.tabIndex = 0; column.setAttribute('role', 'columnheader'); } } });
+      function keyboard(event: KeyboardEvent) { if (event.key !== 'Enter' && event.key !== ' ') return; const target = event.target instanceof Element ? event.target : null; if (target?.closest('input, button')) return; if (target?.closest('.tabulator-col[tabulator-field]')) { event.preventDefault(); (target.closest('.tabulator-col') as HTMLElement).click(); } }
+      instance.on('renderComplete', () => { for (const column of element.querySelectorAll<HTMLElement>('.tabulator-col[tabulator-field]')) { if (!['spu_id', 'pick'].includes(column.getAttribute('tabulator-field') ?? '')) { column.tabIndex = 0; column.setAttribute('role', 'columnheader'); } } });
       let width = frozenWidth(element.clientWidth);
       const resize = new ResizeObserver(() => { if (open.current) open.current.host.style.width = `${element.clientWidth}px`; const next = frozenWidth(element.clientWidth); if (next !== width) { width = next; void instance.updateColumnDefinition('spu_id', { width: next }).catch(() => {}); } }); resize.observe(element);
       dispose = () => { resize.disconnect(); element.removeEventListener('keydown', keyboard); };

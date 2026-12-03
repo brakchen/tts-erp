@@ -5,7 +5,7 @@ import type { ProfitRow } from './contracts';
 
 // 捕获传给 Tabulator 构造函数的 options，直接调用商品列 formatter 验证
 // flag 渲染,不模拟完整表格渲染。
-interface CapturedOptions { selectableRows?: boolean; columns: { field?: string; formatter?: unknown; titleFormatter?: unknown }[] }
+interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; formatter?: unknown; titleFormatter?: unknown }[] }
 let options: CapturedOptions | undefined;
 let handlers: Record<string, (...args: unknown[]) => void>;
 
@@ -75,7 +75,8 @@ it('商品列提供单行复制按钮：只写剪贴板并阻止冒泡到行点�
 
 it('表格首列是行选择列，避免与固定商品列抢宽度', async () => {
   await mount();
-  expect(options!.selectableRows).toBe(true);
+  // highlight 保留复选框 API，但不绑定整行点击/拖动勾选，行点击仍只打开详情。
+  expect(options!.selectableRows).toBe('highlight');
   expect(options!.columns[0].field).toBe('pick');
   expect(options!.columns[0].formatter).toBe('rowSelection');
   expect(options!.columns[0].titleFormatter).toBe('rowSelection');
