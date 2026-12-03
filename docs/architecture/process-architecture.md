@@ -31,7 +31,7 @@ tts_erp_v2/
 ├── middleware/          # auth.py、session_auth.py、rate_limit.py、access_log.py
 ├── proxy/               # 出站层：tts_shop/（TikTok 签名+客户端）、miaoshou/、token_service.py
 ├── jobs/                # 同步 job 实现：tiktok/*、miaoshou/*、
-│                        #   reporting（cost_snapshots 6h / profit_daily 1h）、token_refresh（6h）、runner
+│                        #   token_refresh（6h）、finance_fee_rate、raw_cold_archive、runner
 ├── sync_worker/         # scheduler 装配；registry.JOBS 单源；controls / shops / execution / child_process；
 │                        #   operator controls use readwrite-gated /v2/pages/sync-jobs;
 │                        #   manual trigger and enable/disable are readwrite+

@@ -9,14 +9,15 @@ all current business tables. Public schema and legacy tables are explicitly igno
 from __future__ import annotations
 
 import configparser
-from contextlib import suppress
 import os
 import sys
+from contextlib import suppress
 from logging.config import fileConfig
 from pathlib import Path
 
-from alembic import context  # pyright: ignore[reportAttributeAccessIssue]
 from sqlalchemy import engine_from_config, pool
+
+from alembic import context  # pyright: ignore[reportAttributeAccessIssue]
 
 # ── Project root on path so we can import tts_erp_v2.db.models ───────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +43,7 @@ _load_env()
 # Importing models registers them on Base.metadata. We do this BEFORE
 # alembic touches the config so the metadata is ready when context.configure
 # needs it.
-from tts_erp_v2.db.models import load_all_metadata  # noqa: E402
+from tts_erp_v2.db.models import load_all_metadata
 
 
 # ── alembic config ───────────────────────────────────────────────────
@@ -81,7 +82,7 @@ if _db_url.startswith("postgresql://") and "+psycopg" not in _db_url:
 # ``ALLOW_PROD_DESTRUCTIVE=1`` explicitly. ``alembic upgrade --sql``
 # is exempt (it only emits SQL, never executes it) so we detect it
 # from ``sys.argv`` below.
-from tts_erp_v2.api.deps import require_destructive_script_guard  # noqa: E402
+from tts_erp_v2.api.deps import require_destructive_script_guard
 
 # ``alembic upgrade --sql`` is purely a SQL emitter (no DB writes);
 # treat it as a dry-run preview. Anything else (revision stamping,
@@ -126,6 +127,15 @@ def include_object(object_, name, type_, reflected, compare_to):
     """Only manage objects in the current tts_erp_v2 business schemas."""
     if type_ == "table":
         schema = getattr(object_, "schema", None)
+        # The legacy reporting ORM is retired, not its historical storage.
+        # Do not let a later autogenerate propose deleting retained data.
+        if (
+            reflected
+            and compare_to is None
+            and schema == "reporting"
+            and name in {"product_cost_snapshots", "product_profit_daily"}
+        ):
+            return False
         return bool(schema is None or schema in OWNED_SCHEMAS)
     if type_ in {"index", "unique_constraint", "foreign_key_constraint"}:
         tbl = getattr(object_, "table", None)

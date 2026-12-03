@@ -134,7 +134,7 @@ def test_reporting_selection_keeps_writes_readers_permissions_and_page_consumers
     assert {
         "tests/reporting", "tests/api/test_manual_costs_single_tx.py",
         "tests/api/test_manual_cost_import.py", "tests/api/test_missing_cost_photos.py",
-        "tests/api/test_reporting_cost_snapshots.py", "tests/api/test_reporting_profit_daily.py",
+        "tests/api/test_legacy_reporting_retired.py",
         "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py",
         "tests/api/test_middleware.py", "tests/api/test_user_auth.py",
         "tests/scripts/test_frontend_remaining_catalogue_queries_live.py",

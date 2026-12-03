@@ -1,12 +1,15 @@
-# `reporting.product_cost_snapshots.cost_method` — 单位采购成本来源
+# 历史成本快照的 `cost_method`
 
-当前新生成的成本快照统一使用 `PURCHASE_PRICE`；读取侧保留历史标签兼容：
+> 2026-12-03：成本快照和旧粗毛利日报的任务、实现、ORM 与查询 API 已退役。
+> `reporting.product_cost_snapshots` 物理表仅保留历史数据。本页解释历史字段，不定义运行态接口。
 
-| 值 | 含义 | 写入 / 读取 |
-| --- | --- | --- |
-| `PURCHASE_PRICE` | 统一解析器得到的当前有效采购价 | 当前新快照使用；读取侧接受 |
-| `MANUAL_ENTRY` | 历史人工维护成本快照 | 当前不再生成；成本查询、覆盖率及日利润仍接受历史行 |
+| 历史值 | 含义 |
+| --- | --- |
+| `PURCHASE_PRICE` | 当次统一解析器得到的有效采购价 |
+| `MANUAL_ENTRY` | 早期人工维护成本快照标签 |
+| `SOURCE_PRICE` | 更早期货源挂牌价快照；不能作为确认采购成本 |
 
-统一解析由 `tts_erp_v2/reporting/purchase_cost.py` 拥有：当前有效维护值 `procurement.manual_product_costs` 优先，缺失时使用已核实匹配店铺和 SPU 的 `miaoshou.purchase_prices` 历史 CNY 成交价。历史标签和存储表名不构成多个业务采购价字段。
-
-公共采集箱的 `procurement.procurement_products.source_unit_cost` 是 1688 挂牌价，保留作货源参考和成交价差异核验，不创建成本快照，也不进入 ROI。历史 `SOURCE_PRICE` 快照保留为审计事实，成本查询、覆盖率和日利润计算忽略它。统一采购价缺失时不写新快照，SPU 进入缺成本清单；SPU ROI 使用 `DEFAULT_K1` 40 CNY/件并标明来源。
+当前采购价由 `tts_erp_v2/reporting/purchase_cost.py` 直接解析：有效维护值优先，
+缺失时使用同店同 SPU 已核实的历史 CNY 采购成交价。公共采集箱的挂牌参考价不进入采购成本。
+商品与缺价接口不依赖这张历史表，当前 SPU 盈利只使用 `analytics.spu_profitability`。
+历史表清理需另行确认数据保留策略与迁移执行授权，本次没有数据删除。

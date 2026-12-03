@@ -18,7 +18,6 @@ from sqlalchemy.exc import IntegrityError
 from tts_erp_v2.db.models.commerce import ChannelAccount, ChannelProduct, SalesOrder
 from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
 from tts_erp_v2.db.models.procurement import ManualProductCost
-from tts_erp_v2.db.models.reporting import ProductCostSnapshot
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -40,12 +39,16 @@ def _seed_graph(engine: Engine, marker: str) -> tuple[int, int]:
         spu = conn.scalar(insert(ChannelProduct).values(
             shop_pk=shop, spu_id=marker, title="TEST_cleanup",
         ).returning(ChannelProduct.id))
+        assert shop is not None and spu is not None
         conn.execute(insert(ManualProductCost).values(
             spu_pk=spu, unit_cost=1, currency="CNY", note="TEST_cleanup",
         ))
-        conn.execute(insert(ProductCostSnapshot).values(
-            spu_pk=spu, cost_method="PURCHASE_PRICE", unit_cost=1, currency="CNY",
-        ))
+        # Retained historical storage still participates in FK cleanup; it has no ORM.
+        conn.execute(text(
+            "INSERT INTO reporting.product_cost_snapshots "
+            "(spu_pk, cost_method, unit_cost, currency) "
+            "VALUES (:spu, 'PURCHASE_PRICE', 1, 'CNY')"
+        ), {"spu": spu})
         conn.execute(text("""
             INSERT INTO procurement.spu_images
                 (shop_pk, spu_pk, object_key, filename, content_type, size_bytes)
@@ -61,7 +64,8 @@ def _has_graph(engine: Engine, ids: tuple[int, int]) -> tuple[bool, ...]:
             conn.scalar(select(ChannelAccount.id).where(ChannelAccount.id == shop)) is not None,
             conn.scalar(select(ChannelProduct.id).where(ChannelProduct.id == spu)) is not None,
             conn.scalar(select(ManualProductCost.id).where(ManualProductCost.spu_pk == spu)) is not None,
-            conn.scalar(select(ProductCostSnapshot.id).where(ProductCostSnapshot.spu_pk == spu)) is not None,
+            conn.scalar(text("SELECT id FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"),
+                        {"spu": spu}) is not None,
             conn.scalar(text("SELECT id FROM procurement.spu_images WHERE spu_pk = :spu"),
                         {"spu": spu}) is not None,
         )
@@ -72,7 +76,7 @@ def _delete_graph(engine: Engine, ids: tuple[int, int]) -> None:
     shop, spu = ids
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM procurement.spu_images WHERE spu_pk = :spu"), {"spu": spu})
-        conn.execute(delete(ProductCostSnapshot).where(ProductCostSnapshot.spu_pk == spu))
+        conn.execute(text("DELETE FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"), {"spu": spu})
         conn.execute(delete(ManualProductCost).where(ManualProductCost.spu_pk == spu))
         conn.execute(delete(ChannelProduct).where(ChannelProduct.id == spu))
         conn.execute(delete(ChannelAccount).where(ChannelAccount.id == shop))
