@@ -481,3 +481,28 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
     assert after[1] == detail["publishedVersion"]
     assert after[2] == {"value": "TEST winner retained"}
     assert len(after[4]) == (1 if operation == "rollback" else 0)
+
+
+@pytest.mark.parametrize("command", ["draft", "publish"])
+def test_runtime_write_rechecks_retirement_even_when_versions_did_not_change(
+    api_client, db_engine, review_config, command,
+):
+    from tts_erp_v2.db.optimistic import OptimisticConflictError
+    from tts_erp_v2.runtime_config.repository import publish, save_draft
+
+    key, base, headers, _ = review_config
+    with Session(db_engine) as stale:
+        item = stale.get(RuntimeConfigItem, key)
+        assert item is not None and item.retired_at is None
+        before_version = item.draft_version
+        retired = api_client.post(f"{base}/retire", headers=headers)
+        assert retired.status_code == 200, retired.text
+        before = _state(db_engine, key)
+        assert before[0] == before_version
+        with pytest.raises(OptimisticConflictError):
+            if command == "draft":
+                save_draft(stale, item=item, payload={"value": "TEST retired write"})
+            else:
+                publish(stale, item=item, payload={"value": "TEST retired write"}, comment=None, actor="TEST retired")
+        stale.rollback()
+    assert _state(db_engine, key) == before
