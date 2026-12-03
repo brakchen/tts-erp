@@ -1,6 +1,6 @@
 # 验证依据
 
-状态：PR CI 待执行；不构成生产上线或数据已迁移结论。
+状态：本地与审查阶段验证记录；正式 CI 以 [PR #36 精确 HEAD 的 checks](https://github.com/brakchen/tts-erp/pull/36/checks) 为准。不构成生产上线或数据已迁移结论。
 
 - 本地 `npm ci` 后 Node 22.23.2，typecheck 与 Vite 生产构建通过；未新增依赖，未改锁文件。
 - 所有变更 Python 文件 Ruff 通过；compileall、`check_undefined_names.py tts_erp_v2`、`git diff --check` 通过。
@@ -9,6 +9,6 @@
 - 本地隔离测试入口在执行用例前因 Git Bash 缺 `flock` 终止；未绕过 runner，也没有本地测试通过结论。新建临时测试 PG 实例已停止，未使用生产数据/数据库；未执行生产写入、迁移、服务重启或主干合并。
 - 生产前必须人工冻结旧写入、审阅导入候选/摘要、导入并发布 v1、比对成功，再允许自动部署切换。未准备 v1 时不能合并发布此变更。
 
-首次 PR CI（7b3a8783，run 47144965999）lint 通过；前端 854/855 通过，唯一失败为原始 JSON 行键导致的非法 CSS 标签选择器。backend (1) 唯一新增失败为历史授权测试缺少被当前目录退役的 Permission 行，backend (0) 新增失败仅为同一前端组件用例。已修正映射身份的 DOM 安全编码、补齐历史权限 fixture，保留回归断言，不调整基线或跳过。待新 CI 验证。
+PR CI 1e75e8d9（run 47147712247）：lint 通过；前端 65 个文件、855 用例及构建通过；后端分片 (1) 基线通过。旧导航断言已同步为运行配置顺序和独立枚举菜单退出，最终三个后端分片的正式结果读取 PR checks；不调整基线或跳过用例。
 
 最终交付需补 PR 精确提交的 lint / frontend / backend 结果。原有 `plugins/ads-data-sync` 改动始终排除在本任务提交外。

@@ -1,6 +1,6 @@
 # 枚举映射迁入运行配置：设计方案
 
-日期：2026-12-03。状态：用户已批准，实施中；生产导入尚未执行。
+日期：2026-12-03。状态：已实现（PR #36，待合并与人工生产导入）；正式验证以 PR checks 为准。
 
 ## 1. 推荐结论
 
@@ -132,7 +132,7 @@ flowchart LR
 | --- | --- |
 | 专用表格与统一工作副本 | `frontend/src/pages/runtime-configs/ConfigWorkspace.tsx`、页面内枚举编辑组件、`useConfigWorkflow.ts` |
 | 深链接、选中和离开保护 | `frontend/src/pages/runtime-configs/index.tsx` |
-| 复用已有枚举字段与分类显示 | `frontend/src/pages/enum-map/EnumForm.tsx`、`contracts.ts`，迁入后移除旧页面网络与状态逻辑 |
+| 复用已有枚举字段与分类显示 | `frontend/src/pages/runtime-configs/EnumEntryForm.tsx`、`enum-map.ts`；旧枚举页及其网络/状态逻辑已移除 |
 | 校验、投影和旧端点退出 | `tts_erp_v2/api/v2/config.py`、`tts_erp_v2/runtime_config/validation.py`、`workflow.py` 及枚举专用小模块 |
 | 菜单、旧 URL 与权限映射 | `tts_erp_v2/accounts/pages.py`、页面路由、Dashboard、page-loader / frontend 页面清单 |
 | 一次导入 | `scripts/oneoff_migrate_enum_map_runtime.py` |
@@ -149,7 +149,7 @@ flowchart LR
 - 未发布/损坏配置返回非 2xx；明确停用或空配置回到原始值，绝不复活旧表数据。
 - 桌面、窄屏、长英文值、键盘与弹窗焦点可用；Toast、发布差异与成功反馈符合共享规范。
 
-测试只通过仓库隔离入口执行，后续交付以 PR 的 lint / frontend / backend CI 为准。本次交付仅完成页面与源码调研、设计及文档，尚未执行上述实现验收。
+测试只通过仓库隔离入口执行，后续交付以 PR 的 lint / frontend / backend CI 为准。实现与回归已提交到 PR #36；前端完整测试及构建已通过，最终 API/导入/并发回归以 PR 精确 HEAD 的 CI 为准。生产数据迁移与现场读写验收尚未执行。
 
 ### 核对来源
 
