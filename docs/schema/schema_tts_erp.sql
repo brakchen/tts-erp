@@ -1826,6 +1826,60 @@ ALTER TABLE plugin.buy_assistant_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS
 );
 
 
+-- Name: buy_assistant_supplier_logs; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.buy_assistant_supplier_logs (
+    id bigint NOT NULL,
+    supplier_id bigint NOT NULL,
+    before_data jsonb NOT NULL,
+    after_data jsonb NOT NULL,
+    changed_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: buy_assistant_supplier_logs_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.buy_assistant_supplier_logs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.buy_assistant_supplier_logs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: buy_assistant_suppliers; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.buy_assistant_suppliers (
+    id bigint NOT NULL,
+    seller_user_id text NOT NULL,
+    seller_member_id text,
+    shop_name text NOT NULL,
+    last_offer_id text,
+    zhil_rate text NOT NULL,
+    shop_data jsonb,
+    created_by text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_buy_assistant_suppliers_shop_name_length CHECK (((length(shop_name) >= 1) AND (length(shop_name) <= 128))),
+    CONSTRAINT ck_buy_assistant_suppliers_user_digits CHECK ((seller_user_id ~ '^[0-9]+$'::text))
+);
+
+
+-- Name: buy_assistant_suppliers_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.buy_assistant_suppliers ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME plugin.buy_assistant_suppliers_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
 -- Name: campaign_opt_logs; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.campaign_opt_logs (
@@ -3772,6 +3826,16 @@ ALTER TABLE ONLY plugin.alibaba_refunds
 ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT buy_assistant_refunds_pkey PRIMARY KEY (id);
 
+-- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
+    ADD CONSTRAINT buy_assistant_supplier_logs_pkey PRIMARY KEY (id);
+
+-- Name: buy_assistant_suppliers buy_assistant_suppliers_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_suppliers
+    ADD CONSTRAINT buy_assistant_suppliers_pkey PRIMARY KEY (id);
+
 
 -- Name: campaign_opt_logs campaign_opt_logs_log_id_key; Type: CONSTRAINT; Schema: plugin; Owner: -
 
@@ -3951,6 +4015,11 @@ ALTER TABLE ONLY plugin.alibaba_refunds
 
 ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
+
+-- Name: buy_assistant_suppliers uq_buy_assistant_suppliers_user; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_suppliers
+    ADD CONSTRAINT uq_buy_assistant_suppliers_user UNIQUE (seller_user_id);
 
 
 -- Name: order_details uq_order_details_shop_order; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -4925,6 +4994,18 @@ CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_order ON plugin.alibaba_refunds US
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
 
+-- Name: ix_buy_assistant_supplier_logs_created; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_created ON plugin.buy_assistant_supplier_logs USING btree (created_at DESC);
+
+-- Name: ix_buy_assistant_supplier_logs_supplier; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_supplier ON plugin.buy_assistant_supplier_logs USING btree (supplier_id);
+
+-- Name: ix_buy_assistant_suppliers_shop_name; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_suppliers_shop_name ON plugin.buy_assistant_suppliers USING btree (shop_name);
+
 
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -
 
@@ -5365,6 +5446,10 @@ CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plug
 
 CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
+-- Name: buy_assistant_suppliers trg_plugin_buy_assistant_suppliers_touch; Type: TRIGGER; Schema: plugin; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_suppliers_touch BEFORE UPDATE ON plugin.buy_assistant_suppliers FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
 
 -- Name: manual_product_costs trg_procurement_manual_product_costs_touch; Type: TRIGGER; Schema: procurement; Owner: -
 
@@ -5475,6 +5560,12 @@ CREATE OR REPLACE TRIGGER trg_users_touch BEFORE UPDATE ON security.users FOR EA
 
 ALTER TABLE ONLY after_sales.case_lines
     ADD CONSTRAINT case_lines_case_id_fkey FOREIGN KEY (case_id) REFERENCES after_sales.cases(id) ON DELETE CASCADE;
+
+
+-- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_supplier_id_fkey; Type: FK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
+    ADD CONSTRAINT buy_assistant_supplier_logs_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES plugin.buy_assistant_suppliers(id) ON DELETE CASCADE;
 
 
 -- Name: case_lines case_lines_sales_order_line_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
