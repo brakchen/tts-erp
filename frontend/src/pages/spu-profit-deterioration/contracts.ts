@@ -28,6 +28,7 @@ export interface Comparison {
   };
 }
 export interface Shop { id: Identity; account_name: string | null; shop_alias?: string | null; shop_id: string }
+export function safeRequestId(value: unknown): string | undefined { return typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,160}$/.test(value) ? value : undefined; }
 function invalid(): never { throw new Error('数据格式不符合约定'); }
 function object(v: unknown): Record<string, unknown> { return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : invalid(); }
 function text(v: unknown): string { return typeof v === 'string' ? v : invalid(); }
