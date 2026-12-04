@@ -63,7 +63,7 @@ def test_sync_jobs_readwrite_returns_definitions(api_client, readwrite_key) -> N
     by_name = {j["job_name"]: j for j in body["jobs"]}
     assert set(JOBS).issubset(by_name)
     assert by_name["tiktok.orders"]["scope_type"] == "tiktok_shop"
-    assert by_name["reporting.profit_daily"]["scope_type"] == "system"
+    assert by_name["fx.sync"]["scope_type"] == "system"
     assert isinstance(body["tiktok_shops"], list)
 
 
@@ -136,7 +136,7 @@ def test_readonly_cannot_toggle_job(api_client, readonly_key, db_engine, clean_j
 
 def test_readonly_cannot_trigger_job(api_client, readonly_key) -> None:
     r = api_client.post(
-        "/v2/admin/sync-jobs/reporting.profit_daily/trigger",
+        "/v2/admin/sync-jobs/fx.sync/trigger",
         headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
         json={},
     )
@@ -153,18 +153,18 @@ def test_readwrite_can_trigger_queues_background_task(
 
     monkeypatch.setattr(admin_module, "run_scheduled_job_once", fake_run)
     r = api_client.post(
-        "/v2/admin/sync-jobs/reporting.profit_daily/trigger",
+        "/v2/admin/sync-jobs/fx.sync/trigger",
         headers={"Authorization": f"Bearer {readwrite_key}", "X-Requested-With": "tts-erp"},
         json={},
     )
     assert r.status_code == 200, r.text
     assert r.json()["accepted"] is True
-    assert calls == [("reporting.profit_daily", None)]
+    assert calls == [("fx.sync", None)]
 
 
 def test_trigger_rejects_shop_for_system_job(api_client, admin_key) -> None:
     r = api_client.post(
-        "/v2/admin/sync-jobs/reporting.profit_daily/trigger",
+        "/v2/admin/sync-jobs/fx.sync/trigger",
         headers={"Authorization": f"Bearer {admin_key}", "X-Requested-With": "tts-erp"},
         json={"shop_id": "123"},
     )

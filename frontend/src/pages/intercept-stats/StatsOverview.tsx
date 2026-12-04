@@ -33,14 +33,16 @@ function DistributionTable({ title, rows, field, drill }: { title: string; rows:
     </Table.Content></Table.ScrollContainer></Table>
   </section>;
 }
-export default function StatsOverview({ rootPath, query, refresh, drill }: { rootPath: string; query: string; refresh: number; drill?: Drill }) {
+export default function StatsOverview({ rootPath, query, refresh, drill, appliedFilters, refreshRange }: { rootPath: string; query: string; refresh: number; drill?: Drill; appliedFilters: Filters; refreshRange: () => boolean }) {
   const state = useCaptureRead(rootPath, `/v2/intercept/requests/stats?${query}`, decode, '统计', refresh);
   const stats = state.data;
   return <section aria-label="统计概览" aria-busy={state.loading} className="min-w-0 space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">统计概览</h2><Button variant="secondary" isDisabled={state.loading || state.blocked} onPress={state.retry}>刷新统计</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">统计概览</h2><Button variant="secondary" isDisabled={state.loading || state.blocked} onPress={() => { if (!refreshRange()) state.retry(); }}>刷新统计</Button></div>
     <div className="grid gap-3 sm:grid-cols-3">{([
       ['总请求数', stats?.total_requests, undefined], ['白名单命中', stats?.whitelisted_requests, { is_whitelisted: 'true' }], ['错误请求', stats?.error_requests, { hasError: 'true' }],
-    ] as const).map(([label, value, filter]) => <section key={label} aria-label={label} className="erp-metric"><h3>{label}</h3><p>{value === undefined ? '—' : number(value)}</p>{filter && drill && <Button variant="tertiary" size="sm" onPress={() => drill(filter)}>筛选{label}</Button>}</section>)}</div>
+    ] as const).map(([label, value, filter]) => <section key={label} aria-label={label} className="erp-metric"><h3>{label}</h3><p>{value === undefined ? '—' : number(value)}</p>{filter && drill && <Button variant="tertiary" size="sm"
+      isDisabled={value === undefined || Object.entries(filter).some(([key, target]) => Boolean(appliedFilters[key as keyof Filters]) && appliedFilters[key as keyof Filters] !== target)}
+      onPress={() => drill(filter)}>筛选{label}</Button>}</section>)}</div>
     <p className="text-sm text-muted" aria-label="今日请求（UTC）">今日请求（UTC）：{stats ? number(stats.today_requests) : '—'}；使用当前非日期筛选，不受所选日期范围限制。</p>
     <div className="erp-panel min-w-0 space-y-3"><h3>每日请求（UTC）</h3>{stats ? stats.daily.length > 0 ? <DailyChart rows={stats.daily} /> : <p>暂无每日数据</p> : <p>—</p>}
       {stats && <details><summary className="cursor-pointer">每日明细与分布</summary><div className="mt-3 space-y-4">

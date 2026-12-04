@@ -12,6 +12,8 @@ import PublishReview from './PublishReview';
 import RevisionHistory from './RevisionHistory';
 import { useConfigWorkflow, type View } from './useConfigWorkflow';
 import { useRuntimeCommands, type Attempt } from './useRuntimeCommands';
+import { useConfigLocation } from './useConfigLocation';
+import { enumMapKey, type EnumRemoval } from './enum-map';
 
 interface Confirmation { attempt: Attempt; path: string; title: string; message: string }
 interface ReadOptions { retry?: () => void; failureMessage?: string }
@@ -19,6 +21,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   const writable = bootstrap.roleCapabilities?.readwrite === true;
   const commands = useRuntimeCommands(bootstrap.rootPath, writable);
   const [externalDirty, setExternalDirty] = useState(false);
+  const [enumRemovals, setEnumRemovals] = useState<EnumRemoval[]>([]);
   const { state, dispatch, dirty } = useConfigWorkflow(externalDirty);
   const [items, setItems] = useState<Item[]>([]);
   const [secrets, setSecrets] = useState<Secret[]>([]);
@@ -43,6 +46,10 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   const leaveBusy = savingToLeave || commands.pending || loading;
   useEffect(() => { onNavigationBlockedChange?.(commands.pending || commands.recovery !== undefined || savingToLeave); }, [commands.pending, commands.recovery, savingToLeave, onNavigationBlockedChange]);
   const path = (key: string) => `/items/${encodeURIComponent(key)}`;
+  const selectLocation = useConfigLocation({ dirty: dirty || externalDirty, busy: commands.pending || loading, protect, navigate: (key) => {
+    if (key) { dispatch({ type: 'view', view: 'list' }); void openKey(key, false); }
+    else navigate('list', false);
+  } });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     if (firstView.current) { firstView.current = false; return; }
@@ -83,14 +90,21 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       const rows = decodeList(data, decodeItem); if (alive.current) setItems(rows);
     });
   }
-  useEffect(() => { if (writable) void loadList(false); }, [bootstrap.rootPath, writable]);
+  useEffect(() => {
+    if (!writable) return;
+    const key = new URLSearchParams(window.location.search).get('configKey');
+    if (key) void openKey(key, false); else void loadList(false);
+  }, [bootstrap.rootPath, writable]);
 
   async function getDetail(key: string) {
     const { data } = await commands.read<unknown>(path(key), {}, parseRuntime);
     return decodeDetail(data, key);
   }
   async function openItem(item: Item) {
-    await reading(async () => { const result = await getDetail(item.configKey); if (alive.current) { setConflict(false); setRefreshRequired(false); dispatch({ type: 'open', detail: result }); } });
+    await openKey(item.configKey);
+  }
+  async function openKey(key: string, updateLocation = true) {
+    await reading(async () => { const result = await getDetail(key); if (alive.current) { setEnumRemovals([]); setConflict(false); setRefreshRequired(false); dispatch({ type: 'open', detail: result }); if (updateLocation) selectLocation(key); } });
   }
   async function loadSecrets(retired = secretRetired) {
     await reading(async () => {
@@ -98,10 +112,11 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       const rows = decodeList(data, decodeSecret); if (alive.current) setSecrets(rows);
     });
   }
-  function navigate(view: View) {
+  function navigate(view: View, updateLocation = true) {
+    if (view === 'list') setEnumRemovals([]);
     if (view === 'list' || view === 'create' || view === 'secrets') setRefreshRequired(false);
     setReadRetry(undefined); commands.clear(); setExternalDirty(false); setConflict(false); dispatch({ type: 'view', view });
-    if (view === 'list') void loadList();
+    if (view === 'list') { if (updateLocation) selectLocation(null); void loadList(); }
     if (view === 'secrets') void loadSecrets();
   }
   function protect(action: () => void) {
@@ -147,6 +162,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
     if (!review || !detail || disabled || !review.hasChanges || state.reviewedText !== state.text) return;
     const result = await commands.run({ kind: 'publish', key: detail.configKey }, `${path(detail.configKey)}/publish`, 'POST', stringifyRuntime({ expectedDraftVersion: review.draftVersion, expectedPublishedVersion: review.publishedVersion, payload: parseObject(state.reviewedText), sourceRevisionVersion: review.sourceRevisionVersion, comment: state.comment || null }), '发布已确认');
     if (result && result !== true && 'publishedVersion' in result) {
+      setEnumRemovals([]);
       // The acknowledged write remains successful even if the following GET fails.
       const committed = { ...detail, publishedVersion: result.publishedVersion, publishedPayload: parseObject(review.candidateText), draftPayload: null, hasDraft: false };
       setRefreshRequired(true);
@@ -171,6 +187,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   }
   function useRevision(row: Revision) {
     if (!detail) return;
+    setEnumRemovals([]);
     setReadRetry(undefined);
     // Historical content may need repair. Validate provenance before any save
     // or publication, rather than blocking entry to the editor.
@@ -195,7 +212,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       setConfirmation({ attempt: { kind: restore ? 'secret-restore' : 'secret-retire', key: secret.name }, path: `/secrets/${encodeURIComponent(secret.name)}/${restore ? 'restore' : 'retire'}`, title: restore ? '恢复凭证' : '归档凭证', message: '凭证明文不会回读；归档必须通过服务端引用检查，保留加密记录。' });
     } else if (detail) {
       const restore = Boolean(detail.retiredAt);
-      setConfirmation({ attempt: { kind: restore ? 'restore' : 'retire', key: detail.configKey }, path: `${path(detail.configKey)}/${restore ? 'restore' : 'retire'}`, title: restore ? '重新启用配置' : '停用配置', message: restore ? `重新启用原发布版本${detail.publishedVersion === null ? '（此配置尚未发布）' : ` v${detail.publishedVersion}`}，不会发布草稿。服务器将检查凭证引用。` : '停用后不再出现在运行快照，历史记录保留。这不会停止正在运行的任务。' });
+      setConfirmation({ attempt: { kind: restore ? 'restore' : 'retire', key: detail.configKey }, path: `${path(detail.configKey)}/${restore ? 'restore' : 'retire'}`, title: restore ? '重新启用配置' : '停用配置', message: restore ? `重新启用原发布版本${detail.publishedVersion === null ? '（此配置尚未发布）' : ` v${detail.publishedVersion}`}，不会发布草稿。服务器将检查配置有效性。` : detail.configKey === enumMapKey ? '停用后暂停中文翻译，业务页面显示原始值；草稿与发布历史保留。' : '停用后不再出现在运行快照，历史记录保留。这不会停止正在运行的任务。' });
     }
   }
   async function executeLifecycle() {
@@ -250,7 +267,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
     {state.view === 'list' && <ConfigList items={items} disabled={disabled} open={(item) => { void openItem(item); }} />}
     {detail && (state.view === 'overview' || editing) && <ConfigWorkspace detail={detail} editing={editing} text={state.text} disabled={disabled} dirty={dirty} latest={state.latest} conflict={conflict}
       onText={(value) => { edited(); dispatch({ type: 'text', value }); }} edit={() => { setReadRetry(undefined); commands.clear(); dispatch({ type: 'edit' }); }} save={() => { void saveDraft(); }} check={() => { void check(); }} history={() => { void loadHistory(); }} lifecycle={() => protect(() => confirmLifecycle())}
-      loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} back={() => protect(() => navigate(editing ? 'overview' : 'list'))} backDisabled={commands.pending || loading} />}
+      loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} back={() => protect(() => navigate(editing ? 'overview' : 'list'))} backDisabled={commands.pending || loading} onExternalDirty={setExternalDirty} enumRemovals={enumRemovals} onEnumRemovals={setEnumRemovals} />}
     {state.view === 'review' && state.review && <PublishReview review={state.review} comment={state.comment} disabled={disabled} changeComment={(value) => dispatch({ type: 'comment', value })} back={() => { setReadRetry(undefined); dispatch({ type: 'edit' }); }} publish={() => { void publish(); }} />}
     {state.view === 'history' && <RevisionHistory rows={history} disabled={disabled} useRevision={useRevision} />}
     {state.view === 'create' && <CreateConfig key={formVersion} disabled={disabled} errors={errors} edited={edited} invalid={commands.invalid} create={create} preview={infer} dirty={setExternalDirty} />}
@@ -265,7 +282,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
           {!externalDirty && detail && state.text !== state.savedText && <Button isDisabled={disabled || leaveBusy || conflict} onPress={() => { void saveAndLeave(); }}>暂存并离开</Button>}
           <Button variant="secondary" isDisabled={leaveBusy} onPress={() => {
             if (leaveFlight.current || leaveBusy) return;
-            const action = leave; setLeave(undefined); setExternalDirty(false); setReadRetry(undefined); dispatch({ type: 'discard' }); setFormVersion((value) => value + 1); action?.();
+            const action = leave; setLeave(undefined); setExternalDirty(false); setEnumRemovals([]); setReadRetry(undefined); dispatch({ type: 'discard' }); setFormVersion((value) => value + 1); action?.();
           }}>放弃修改并离开</Button>
           <Button variant="secondary" isDisabled={leaveBusy} onPress={() => { if (!leaveFlight.current && !leaveBusy) setLeave(undefined); }}>继续编辑</Button>
         </div>

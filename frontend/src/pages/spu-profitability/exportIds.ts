@@ -20,7 +20,10 @@ export function uniqueSpuIds(ids: readonly string[]): string[] {
 export async function buildSpuIdBuffer(ids: readonly string[]): Promise<Uint8Array> {
   const unique = uniqueSpuIds(ids);
   if (unique.length === 0) throw new Error('请先勾选要导出的产品 ID');
+  // SAFETY: this is the pinned ExcelJS 4.4.0 module, not external data. Vite's
+  // CommonJS interop may expose it as a default export or a module namespace.
   const loaded = (await import('exceljs')) as unknown as { default?: ExcelJSModule };
+  // SAFETY: without a CommonJS default wrapper, loaded is the pinned module namespace itself.
   const ExcelJS = loaded.default ?? (loaded as unknown as ExcelJSModule);
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(SHEET_NAME);
@@ -29,11 +32,15 @@ export async function buildSpuIdBuffer(ids: readonly string[]): Promise<Uint8Arr
   // 整列按文本格式，避免长数字 ID 被 Excel 当成数值后再科学计数或丢精度。
   for (let index = 2; index <= unique.length + 1; index += 1) sheet.getCell(`A${index}`).numFmt = '@';
   const buffer = await workbook.xlsx.writeBuffer();
+  // SAFETY: ExcelJS types Buffer as ArrayBuffer, while its browser stream returns
+  // Buffer/Uint8Array bytes. Uint8Array copies either representation into owned bytes.
   return new Uint8Array(buffer as unknown as ArrayBuffer);
 }
 
 /** 生成「一列产品 ID」的 xlsx 文件体。 */
 export async function buildSpuIdWorkbook(ids: readonly string[]): Promise<Blob> {
+  // SAFETY: buildSpuIdBuffer creates an owned Uint8Array, never a SharedArrayBuffer
+  // view. Its bytes satisfy BlobPart despite the broader typed-array declaration.
   return new Blob([(await buildSpuIdBuffer(ids)) as unknown as BlobPart], { type: XLSX_MIME });
 }
 

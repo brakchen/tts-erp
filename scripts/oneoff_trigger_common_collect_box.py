@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Oneoff: trigger miaoshou.common_collect_box against dev DB + show impact.
 
 Loads .env for MIAOSHOU_* / TTS_ERP_DB_URL, prints before/after counts of
@@ -25,15 +24,15 @@ for line in (REPO / ".env").read_text().splitlines():
     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 sys.path.insert(0, str(REPO))
-from sqlalchemy import text  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.base import get_engine, reset_for_testing  # noqa: E402
-from tts_erp_v2.jobs.miaoshou._common import (  # noqa: E402
+from tts_erp_v2.db.base import get_engine, reset_for_testing
+from tts_erp_v2.jobs.miaoshou._common import (
     miaoshou_client_factory,
     resolve_miaoshou_context,
 )
-from tts_erp_v2.jobs.miaoshou.common_collect_box import (  # noqa: E402
+from tts_erp_v2.jobs.miaoshou.common_collect_box import (
     sync_common_collect_box,
 )
 
@@ -54,9 +53,7 @@ _COUNT_SQL = text(
              WHERE source_unit_cost IS NOT NULL)                                   AS pp_with_cost,
         (SELECT count(*) FROM procurement.procurement_products pp
              JOIN commerce.products_spu cp ON cp.spu_id = pp.external_product_id
-             WHERE cp.status = 'ACTIVATE')                                          AS linked_active_spu,
-        (SELECT count(*) FROM reporting.product_cost_snapshots
-             WHERE cost_method = 'SOURCE_PRICE')                                    AS snapshots_source
+             WHERE cp.status = 'ACTIVATE')                                          AS linked_active_spu
     """
 )
 

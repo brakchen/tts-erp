@@ -12,7 +12,7 @@
 - **定时同步**：TikTok Shop、妙手、汇率、成本快照和图片镜像由独立 sync-worker 调度。
 - **插件接入**：Chrome 扩展上传广告、订单域 dump 和拦截记录；服务端负责协议校验、幂等与健康记录。
 - **读侧 API**：销售、联动、报表、汇率、同步状态和分析结果以 `/v2/*` 暴露。
-- **运营页面**：dashboard、店铺注册台、人工成本、SPU ROI、拦截管理和枚举映射页面。
+- **运营页面**：dashboard、店铺注册台、人工成本、SPU ROI、拦截管理和运行配置（含枚举映射）。
 - **SPU 盈利 v10**：在一致数据库快照中计算明细、大盘和证据；前端只展示结果，不重复计算。
 - **统一访问策略**：API key、浏览器 cookie、角色、反向代理前缀和拒绝限流集中在 access 深模块。
 
@@ -88,7 +88,7 @@ explain_spu(session, *, scope, spu_pk, evidence) -> SpuProfitExplanation
 - 汇率只读数据库快照，缺失时整页返回 `503 FX_RATE_UNAVAILABLE`；
 - 成本优先级为 **人工价 > 妙手货源价 > 40 CNY/件兜底**；
 - 前端不得重算净收入、COGS、净利润或 ROI；
-- `reporting.product_profit_daily` 是旧版粗略毛利快照，不是 SPU 盈利真相源。
+- 旧成本快照与粗毛利日报的任务、实现和读 API 已退役；历史物理表仅保留存量数据，不能作为 SPU 盈利来源。
 
 详细决策见
 [`docs/design/spu-profitability-technical-design.md`](docs/design/spu-profitability-technical-design.md)。

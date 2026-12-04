@@ -71,8 +71,8 @@ def capture_filters(
             clauses.append(f"{column} = :{column}")
             parameters[column] = value
     if endpoint_path:
-        clauses.append("endpoint_path LIKE :endpoint_path")
-        parameters["endpoint_path"] = f"%{endpoint_path}%"
+        clauses.append("strpos(endpoint_path, :endpoint_path) > 0")
+        parameters["endpoint_path"] = endpoint_path
     if has_error is not None:
         clauses.append("error_type IS NOT NULL" if has_error else "error_type IS NULL")
     return CaptureFilters(tuple(clauses), parameters, start, end, all_time)

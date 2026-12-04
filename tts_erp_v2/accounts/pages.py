@@ -31,7 +31,6 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("ad-daily", "广", "广告日明细", "经营分析"),
     PageDef("manual-costs", "采", "采购工作台", "基础设置"),
     PageDef("shops", "店", "店铺注册", "基础设置"),
-    PageDef("enum-map", "映", "枚举映射", "基础设置"),
     PageDef("runtime-configs", "运", "运行配置", "基础设置"),
     PageDef("sync-jobs", "时", "定时任务", "基础设置"),
     PageDef("users", "员", "用户管理", "基础设置"),
@@ -123,7 +122,6 @@ BUILTIN_ROLE_NAMES: dict[str, str] = {
 PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "manual-costs": "readwrite",
     "shops": "readwrite",
-    "enum-map": "readwrite",
     "runtime-configs": "readwrite",
     "sync-jobs": "readwrite",
     "users": "readwrite",
@@ -152,6 +150,8 @@ def required_page_permission(route_path: str) -> str | None:
         page_id = path[len("/v2/pages/") :].strip("/")
         if "/" in page_id or not page_id:
             return None
+        if page_id == "enum-map":
+            return "page:runtime-configs"
         return f"page:{page_id}"
     if path.startswith(("/v2/users", "/v2/roles")):
         return "page:users"

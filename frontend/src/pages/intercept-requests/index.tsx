@@ -8,16 +8,17 @@ import RequestDetail from './RequestDetail';
 interface Props extends PageProps {
   query: string; offset: number; refresh: number; requestId: string | null;
   onPage: (offset: number) => void; onSelect: (id: string | null) => void;
+  refreshRange?: () => boolean;
 }
 const pageSize = 100;
 
 /** Metadata only until a user explicitly opens the full request detail. */
-export default function RequestRecords({ bootstrap, query, offset, refresh, requestId, onPage, onSelect }: Props) {
+export default function RequestRecords({ bootstrap, query, offset, refresh, requestId, onPage, onSelect, refreshRange }: Props) {
   const list = useCaptureRead(bootstrap.rootPath, `/v2/intercept/requests?${query}&limit=${pageSize}&offset=${offset}`, decodeRequests, '列表', refresh);
   const total = list.data?.total;
   return <section id="records" tabIndex={-1} aria-label="拦截记录" aria-busy={list.loading} className="erp-panel min-w-0 space-y-3 scroll-mt-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">请求记录</h2><p aria-live="polite">{total == null ? '共 — 条' : `共 ${total.toLocaleString('en-US')} 条`}</p></div>
-      <Button variant="secondary" isDisabled={list.loading || list.blocked} onPress={list.retry}>刷新记录</Button></div>
+      <Button variant="secondary" isDisabled={list.loading || list.blocked} onPress={() => { if (!refreshRange?.()) list.retry(); }}>刷新记录</Button></div>
     {list.data ? <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="记录表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="拦截记录">
       <Table.Header className="erp-table-head">{['时间（UTC）', '方法', '域名', '路径', '状态', '耗时', '白名单', '详情'].map((label, index) => <Table.Column className="erp-table-column" key={label} isRowHeader={index === 0}>{label}</Table.Column>)}</Table.Header>
       <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无记录</div>}>{list.data.requests.map((item) => <Table.Row className="erp-table-row" key={item.request_id} id={item.request_id} onAction={() => onSelect(item.request_id)}>

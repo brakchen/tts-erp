@@ -67,7 +67,7 @@ ERP 的 `plugin.ad_campaigns` 按店铺、广告账户和计划 ID 保留当前�
 原始页沿用 `plugin.ad_raw_log` 留证；新功能不自动清理现有广告事实或原始日志。
 长期保留策略按 [数据库维护待办](database-maintenance-todos.md) 统一管理。
 
-发布顺序：由人工完成迁移 `0078_ad_campaign_status`，发布包含状态接收和查询的 ERP API/前端，
+发布顺序：迁移 `0078_ad_campaign_status` 由部署流水线在正向部署时自动执行（重启服务前 `alembic upgrade head`），发布包含状态接收和查询的 ERP API/前端，
 随后更新广告插件至 `0.1.262` 或兼容版本。旧版广告消耗协议仍可使用；无需为状态同步启用新的服务端轮询 Worker。
 迁移以 `NOT VALID` 扩大原始日志的已有类型约束，避免在发布事务中扫描历史日志；
 新写入仍立即校验。如需完成旧行验证，由人工在独立维护事务中执行 `VALIDATE CONSTRAINT`。

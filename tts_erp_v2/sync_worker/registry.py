@@ -126,20 +126,6 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="sync_packages",
     ),
-    "reporting.cost_snapshots": JobSpec(
-        job_name="reporting.cost_snapshots",
-        module_path="tts_erp_v2.jobs.reporting",
-        interval_seconds=21600,
-        is_tiktok=False,
-        entrypoint="run_cost_snapshots",
-    ),
-    "reporting.profit_daily": JobSpec(
-        job_name="reporting.profit_daily",
-        module_path="tts_erp_v2.jobs.reporting",
-        interval_seconds=3600,
-        is_tiktok=False,
-        entrypoint="run_profit_daily",
-    ),
     # Mirrors source images to MinIO; source-URL hashes provide deduplication.
     "spu.image_mirror": JobSpec(
         job_name="spu.image_mirror",

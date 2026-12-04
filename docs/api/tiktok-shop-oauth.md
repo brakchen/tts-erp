@@ -97,7 +97,7 @@
 App Secret 只进入 Fernet 加密列，不回显。
 Redirect URL 应使用部署实际公网前缀；当前配置示例为
 `https://chen.daqiangplatform.com/tts/v2/oauth/tiktok/callback`。由运维在 Partner Center 核对登记值，路径前缀以 `TTS_ERP_EXTERNAL_PREFIX` 为准。
-部署、生产迁移及服务重启由人工执行，本文不提供自动迁移入口。
+部署由 deploy 流水线自动发布；生产迁移由 `prod_deploy.sh` 在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`，失败即中止不重启；回滚部署不迁移、不做 downgrade）。本文不描述手动迁移入口。
 
 | 变量 | 作用 |
 | --- | --- |

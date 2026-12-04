@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { parse, stringify } from 'lossless-json';
@@ -39,6 +39,7 @@ async function edit() { await open(); fireEvent.click(screen.getByRole('button',
 const text = () => screen.getByLabelText('配置内容 JSON 文本');
 async function openHistory() { await userEvent.click(screen.getByRole('button', { name: '配置选项' })); await userEvent.click(await screen.findByRole('menuitem', { name: '发布历史' })); }
 async function review() { fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByRole('button', { name: '确认发布' }); }
+beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/runtime-configs'); });
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('runtime config guided workflow', () => {
   it('shows published content before editing without unrelated forms', async () => {

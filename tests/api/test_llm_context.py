@@ -57,7 +57,7 @@ REQUIRED_PHRASES = [
     # Endpoints — at least the v2 canonical ones
     "/v2/commerce/sales-orders",
     "/v2/commerce/channel-products",
-    "/v2/reporting/profit-daily",
+    "/v2/analytics/spu-roi",
     "/v2/reporting/coverage",
     "/v2/reporting/missing-cost-products",
     "/v2/pages/manual-costs",

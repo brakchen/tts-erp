@@ -1,7 +1,6 @@
 """Coverage-lift tests for ``tts_erp_v2.sync_worker.scheduler``.
 
-Complements ``test_scheduler_miaoshou_reporting.py`` (miaoshou +
-reporting + token.refresh) and ``test_scheduler_token_refresh.py``
+Complements ``test_scheduler_system_jobs.py`` (miaoshou + token.refresh) and ``test_scheduler_token_refresh.py``
 (token.refresh durability). Here we focus on:
 
 * The :data:`JOBS` registry is complete and the intervals match the
@@ -71,8 +70,6 @@ EXPECTED_JOB_INTERVALS = {
     "miaoshou.common_collect_box": 21600,
     "miaoshou.sync_source_cost_to_master": 21600,
     "miaoshou.packages": 1800,
-    "reporting.cost_snapshots": 21600,
-    "reporting.profit_daily": 3600,
     "spu.image_mirror": 1800,
     "fx.sync": 3600,
     "analytics.shop_fee_rate": 86400,
@@ -81,8 +78,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 13 system jobs."""
-    assert len(JOBS) == 19
+    """The registry contains 6 TikTok jobs and 11 system jobs."""
+    assert len(JOBS) == 17
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:
@@ -791,7 +788,7 @@ def test_run_system_job_propagates_commit_error(
     )
 
     spec = JobSpec(
-        job_name="reporting.profit_daily",
+        job_name="fx.sync",
         module_path="fake.module",
         interval_seconds=60,
         is_tiktok=False,
@@ -828,7 +825,7 @@ def test_run_system_job_swallows_rollback_error(
     )
 
     spec = JobSpec(
-        job_name="reporting.profit_daily",
+        job_name="fx.sync",
         module_path="fake.module",
         interval_seconds=60,
         is_tiktok=False,
@@ -862,7 +859,7 @@ def test_run_system_job_skips_registry_when_needs_token_registry_false(
     )
 
     spec = JobSpec(
-        job_name="reporting.profit_daily",
+        job_name="fx.sync",
         module_path="fake.module",
         interval_seconds=60,
         is_tiktok=False,

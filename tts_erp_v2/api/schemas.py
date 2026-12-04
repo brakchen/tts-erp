@@ -151,45 +151,16 @@ class PurchasePriceOut(BaseModel):
     updated_at: datetime | None = None
 
 
-class CostSnapshotOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    spu_pk: int
-    cost_method: str
-    unit_cost: Decimal
-    currency: str
-    calculation_version: int
-    calculated_at: datetime | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
-class ProfitDailyOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    spu_pk: int
-    on_date: datetime | None = None
-    revenue: Decimal | None = None
-    cost: Decimal | None = None
-    profit: Decimal | None = None
-    currency: str | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
 class CoverageReport(BaseModel):
     """Coverage / health snapshot for the operator dashboard.
 
-    ``costed_spus`` counts products with a current cost snapshot.
-    ``missing_cost_spus`` counts active products with neither a current manual
-    cost nor a current cost snapshot. Calculation version is bumped each
-    rebuild so callers can detect a fresh run.
+    Counts resolve current purchase prices directly through the shared owner.
+    Historical derived-table versions are not part of this live read model.
     """
 
     total_spus: int
     active_spus: int
     costed_spus: int
     missing_cost_spus: int
-    calculation_version: int
     created_at: datetime | None = None
     updated_at: datetime | None = None

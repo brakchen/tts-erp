@@ -14,7 +14,7 @@
 | --- | --- |
 | 测试唯一入口 | `bash scripts/test_isolated.sh ...`。没有 direct runner，也没有共享库 fallback |
 | 禁止连生产形状库 | 绝不直接跑 `tts_erp` / `tts_erp_prod`；也**不要**把 `TTS_ERP_TEST_OFF=1` 当免检开关 |
-| 禁止对生产跑迁移 | `alembic upgrade` 只允许在隔离 clone 上验证，生产迁移由人工操作 |
+| 禁止对生产跑迁移 | `alembic upgrade` 只允许在隔离 clone 上验证；生产迁移由部署流水线在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`，失败即中止不重启），agent 不得手动执行 |
 | 每个任务独立分支 | 从 `origin/master` 开独立 worktree/分支，不在 master 主工作区写代码 |
 | 暂存禁用通配 | 绝不 `git add -A` / `git add .`，只显式列出自己的文件路径 |
 | 改后台代码要重启 | 改 `tts_erp_v2/jobs/`、`sync_worker/`、`analytics/` 后必须 `systemctl --user restart tts-erp-sync.service` |

@@ -39,8 +39,6 @@ credential kinds:
 | List / get orders (+ lines) | `GET /v2/commerce/sales-orders[/{id}[/lines]]` | readonly |
 | TikTok Shop product detail (read-through) | `GET /v2/tiktok-shop/products/{product_id}` | readonly — see [`docs/api/tiktok-shop-get-product.md`](tiktok-shop-get-product.md) |
 | Per-shop order aggregate | `GET /v2/commerce/channel-accounts/{id}/order-stats` | readonly |
-| Cost snapshots | `GET /v2/reporting/cost-snapshots` | readonly |
-| Daily profit | `GET /v2/reporting/profit-daily` | readonly |
 | Advertising daily facts | `GET /v2/reporting/ad-daily` | readonly; includes persisted plugin facts regardless of shop OAuth authorization |
 | Advertising filter metadata | `GET /v2/reporting/ad-daily/options` | readonly; registered TikTok shops (including zero-row shops) plus observed Sellers |
 | Coverage / health snapshot | `GET /v2/reporting/coverage` | readonly |
@@ -91,8 +89,7 @@ Key gotchas (read these before writing code):
 - **Money is a string.** `numeric(20,4)` columns serialize as JSON strings
   (`"1187324.0000"`) to avoid float drift — parse with a decimal type.
 - **Timestamps are ISO-8601 UTC strings** (`timestamptz` in DB), e.g.
-  `2026-08-30T13:33:37Z`. `profit-daily`'s `on_date` filter accepts a date
-  or datetime.
+  `2026-08-30T13:33:37Z`.
 - Cookie-authed mutations (browser session) must send
   `X-Requested-With: tts-erp` (CSRF guard). Header-key clients are exempt.
 
@@ -289,9 +286,7 @@ require valid storage settings. Other query and processing errors remain failure
 
 | Endpoint | Role | Query params / body |
 | --- | --- | --- |
-| `GET /v2/reporting/cost-snapshots` | readonly | `spu_pk`, `cost_method`, `limit`, `offset` |
-| `GET /v2/reporting/profit-daily` | readonly | `spu_pk`, `on_date`, `limit`, `offset` |
-| `GET /v2/reporting/coverage` | readonly | — → `{total_spus, active_spus, costed_spus, missing_cost_spus, calculation_version}` |
+| `GET /v2/reporting/coverage` | readonly | — → `{total_spus, active_spus, costed_spus, missing_cost_spus}`；直接解析当前采购价，不依赖派生快照 |
 | `GET /v2/reporting/missing-cost-products` | readonly | `shop_pk`, `limit` (default 200), `offset` → `{items: [{spu_pk, spu_id, title, shop_pk, missing_photo}], total_missing_photo}` |
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
 | `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
@@ -304,19 +299,20 @@ Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数�
 （`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
 使用同店同 SPU 已核实的历史成交价。历史成交价必须为 `matched_shop`、正数 CNY，
 且有成交时间；取最新成交时间，同一时间出现不同价格时不采用该历史来源。
-公共采集箱 / 1688 挂牌参考价不能参与采购价、成本快照或缺价判断。
+公共采集箱 / 1688 挂牌参考价不能参与采购价、盈利或缺价判断。
 列表、详情、缺价筛选和盈利解析共用这一生效规则。
 
-新生成的成本快照和商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的
-历史表名返回 `MANUAL_ENTRY`；已有历史快照不重写，快照查询仍可读取旧标记。
+商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的历史表名返回 `MANUAL_ENTRY`。
 `/v2/reporting/manual-costs` 的 GET/POST 保留为 `/v2/reporting/purchase-prices`
 的兼容别名。妙手采购价**同步任务**已停用，但已保存的有效历史成交价仍参与上述解析；
 后续采购价由工作台维护，详见[部署手册](../ops/tts-erp.md)。
 
-成本快照与利润日报属于异步派生结果：Sync Worker 已注册
-`reporting.cost_snapshots`（每 6 小时）和 `reporting.profit_daily`（每 1 小时）。
-提交采购价后，商品列表 / 详情与维护历史立即读到新值；快照需等待任务刷新。
-空快照不能据此推断当前采购价缺失。
+2026-12-03：旧成本快照与粗毛利日报任务、重算实现及其 GET
+`/v2/reporting/cost-snapshots`、`/v2/reporting/profit-daily` 接口已退役；
+不保留兼容路由，认证调用返回 404。`coverage` 不再返回旧快照的
+`calculation_version`。当前 SPU 盈利以 `/v2/analytics/spu-roi` 为准。
+采购价维护、导入、缺价与覆盖率都直接读取生效价格，不需要等待定时任务。
+两张旧派生物理表仅保留历史数据，不再有运行时代码或 ORM owner；本次不删除历史数据。
 
 ### Intercept statistics (`/v2/intercept/requests/stats`)
 
@@ -368,6 +364,19 @@ curl -sS -H "X-API-Key: $TTS_ERP_RO_KEY" \
 ```
 
 ### Runtime configuration (`/v2/config/runtime/*`)
+
+Enum mappings use the published runtime key `ui.enum_map.v1`, with payload
+`{"entries":[{"enumType":"order_status","enumValue":"AWAITING_SHIPMENT","labelZh":"待发货","sortOrder":0}]}`.
+The key requires its fixed Schema, rejects duplicate `(enumType, enumValue)` pairs,
+and treats all text literally, including `secret://` strings. All mutation and
+restore/rollback paths retain these checks. No legacy table fallback or dual writes.
+
+| Enum compatibility endpoint | Role | Contract |
+| --- | --- | --- |
+| `GET /v2/config/enum-map` | readonly | Only the published enum payload projected as `{enumType:{enumValue:labelZh}}`; missing/unpublished/invalid state returns 503. Explicit retirement or valid empty entries returns `{}`. |
+| `GET /v2/config/enum-map/list` | readonly | Retired management endpoint, returns 410 under its existing read authorization. |
+| `PUT /v2/config/enum-map`, `DELETE /v2/config/enum-map/{id}` | readwrite | Retired writers, return 410 after authorization and cookie CSRF checks. No legacy writes or implicit publication. |
+| `GET /v2/pages/enum-map` | readwrite + page:runtime-configs | 303 to `/v2/pages/runtime-configs?configKey=ui.enum_map.v1`, preserving deployment prefix. Old page grants do not imply destination access. |
 
 Versioned JSON configuration with draft/publish/rollback and encrypted
 `secret://` references. Full lifecycle contract:
@@ -1093,6 +1102,8 @@ checkpoint 异常或精确巡检时，插件按页调用 `has-data` 只补缺失
 `GET /v2/pages/runtime-configs` remains readwrite and contains separately authorized business/config-rule sections. The original `GET /v2/pages/intercept-configs` checks its original grant and redirects to `runtime-configs?section=intercept`. No permission or configuration rows are migrated. All links respect `root_path`.
 
 `GET /v2/intercept/requests` and `/v2/intercept/requests/stats` share `seller_id`, exact `endpoint_host`, substring `endpoint_path`, `method`, `status`, `is_whitelisted`, `from`, `to` and optional `hasError` filters. `hasError=true` means `error_type IS NOT NULL`, independent of HTTP response status. Existing readonly API access and authorized-shop visibility remain unchanged. Lists still fetch metadata only; full headers/bodies are retrieved from the detail endpoint on demand.
+
+`endpoint_path` is a literal substring: `_` and `%` do not act as pattern wildcards. Monitoring bookmarks use page-only `range=1|7|30` for relative UTC calendar presets and resolve those dates again on refresh/reload; explicit `from`/`to` bookmarks remain fixed. Counter drill actions are disabled when their predicate conflicts with an already-applied filter.
 
 Both reads validate UTC date bounds (422 for invalid/reversed dates). A date-only `to` includes the entire UTC day; timestamp bounds retain inclusive comparison. Statistics retain the legacy default seven-day window; `allTime=true` disables implicit missing date bounds, including when an explicit open range is supplied. The monitoring page always supplies this flag and explicit calendar-date bounds so its list and aggregates use the same scope. `today_requests` uses the same non-date filters but always UTC today, independently of the selected dates. Percentages and counts remain backend-owned, and legacy response field aliases remain available.
 

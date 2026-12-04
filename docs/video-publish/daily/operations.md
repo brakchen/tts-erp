@@ -116,7 +116,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 | `NOTIFICATION_DUE_AGE_EXCEEDED` | 到期可处理的通知积压超阈值；未来退避中的旧通知不会仅因创建时间早就误报。检查独立 worker 与接收端，不把下一次尝试时间提前 |
 | `NOTIFICATION_SEND_LEASE_EXPIRED` | 通知消费者发送占用异常；按 worker 故障流程检查。已有消费者的恢复逻辑负责重领，探针不改状态 |
 | `NOTIFICATION_UNCONFIGURED_AGE_EXCEEDED` / `NOTIFICATION_CHANNEL_UNAVAILABLE` | 事件长期未能配置渠道，或显式要求通知但配置缺失/无启用渠道。通过运行配置发布有效渠道；未选真实渠道时保持待配置 |
-| `SCHEMA_HEAD_MISMATCH` | 实际迁移 head 与明确传入值不同；核对部署版本，由人工执行迁移流程，探针不升级数据库 |
+| `SCHEMA_HEAD_MISMATCH` | 实际迁移 head 与明确传入值不同；核对部署版本。迁移由部署流水线在正向部署时自动执行，探针不升级数据库 |
 | `observations.openHolds` | 仍需人工或暂停的持久事实；不把接手当解决，也不因通知成功而解除 |
 
 `notifications.notification_status(session)` 提供 outbox 各状态计数、到期/未配置的最早时间、过期发送租约及配置状态。通知 worker 的 `--health-file <私有路径>` 另原子记录 `heartbeatAt`、`lastSuccessAt`、`consecutiveFailures`、固定 `lastErrorCode` 及计数；PID 仅是诊断信息，旧文件不证明存活。持续 worker 要结合宿主管理器与心跳年龄；`--once`/timer 则结合最近触发与退出结果。台账探针刻意不把本机文件或 PID 当作跨机健康真相。

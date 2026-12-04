@@ -9,8 +9,8 @@ from __future__ import annotations
 from sqlalchemy import MetaData
 
 from tts_erp_v2.db.base import Base
-from tts_erp_v2.db.models import runninghub as runninghub
 from tts_erp_v2.db.models import publishing_daily as publishing_daily
+from tts_erp_v2.db.models import runninghub as runninghub
 from tts_erp_v2.db.models.after_sales import (
     Case,
     CaseLine,
@@ -106,8 +106,6 @@ from tts_erp_v2.db.models.publishing import (
 )
 from tts_erp_v2.db.models.reporting import (
     FocusedSpu,
-    ProductCostSnapshot,
-    ProductProfitDaily,
     ShopFeeRateEstimate,
 )
 from tts_erp_v2.db.models.security import ApiKey
@@ -120,6 +118,7 @@ __all__ = [
     "AdToday",
     "ApiKey",
     "Base",
+    "BuyAssistantRefund",
     "Case",
     "CaseLine",
     "ChannelAccount",
@@ -159,8 +158,6 @@ __all__ = [
     "PluginLog",
     "ProcurementAccount",
     "ProcurementProduct",
-    "ProductCostSnapshot",
-    "ProductProfitDaily",
     "PublishWorkerHeartbeat",
     "RawRecord",
     "RuntimeConfigItem",

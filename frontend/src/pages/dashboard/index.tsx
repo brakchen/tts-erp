@@ -121,7 +121,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
       </nav>
     </Card.Content></Card>
     <Card><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><div><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据摘要</Card.Title><Card.Description>{scope}</Card.Description></div>
-      {navigation('enum-map') && <a href={href(navigation('enum-map')!)} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>枚举映射管理</a>}
+      {navigation('runtime-configs') && <a href={`${href(navigation('runtime-configs')!)}?configKey=ui.enum_map.v1`} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>枚举映射配置</a>}
     </Card.Header><Card.Content>
       <ReadFeedback state={coverage} label="数据摘要" />
       <div className="grid gap-4 sm:grid-cols-3">{metrics.map((metric) => {

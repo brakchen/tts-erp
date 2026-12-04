@@ -346,7 +346,7 @@ def _redirect_combined_page(
   request: Request, page_id: str, *, section: str | None = None, anchor: str = "",
 ) -> RedirectResponse:
   allowed = {"domain", "enabled", "endpoint_host", "endpoint_path", "method", "status",
-             "is_whitelisted", "from", "to", "allTime", "hasError", "offset", "requestId"}
+             "is_whitelisted", "from", "to", "allTime", "hasError", "offset", "requestId", "range"}
   params = {key: value for key, value in request.query_params.items() if key in allowed}
   if section:
     params["section"] = section
@@ -415,10 +415,16 @@ def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTM
 
 
 
-@router.get("/enum-map", response_class=HTMLResponse)
-def enum_map_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """枚举映射管理页面。CRUD 管理 config.enum_map 枚举翻译。"""
-  return frontend_pages.render_frontend_page(request, "enum-map")
+@router.get("/enum-map", response_class=RedirectResponse)
+def enum_map_page(request: Request) -> RedirectResponse:
+  """Retired editor; destination page permission is enforced by the auth layer."""
+  require_role_at_least(request, "readwrite")
+  root_path = request.scope.get("root_path", "").rstrip("/")
+  return RedirectResponse(
+      f"{root_path}/v2/pages/runtime-configs?configKey=ui.enum_map.v1",
+      status_code=303,
+      headers={"Cache-Control": "private, no-store"},
+  )
 
 
 @router.get("/runtime-configs", response_class=HTMLResponse)

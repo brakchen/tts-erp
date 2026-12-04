@@ -1,7 +1,7 @@
-"""/v2/reporting/* — cost / profit / coverage reports + manual-costs POST.
+"""/v2/reporting/* — live purchase prices, missing costs, and coverage.
 
 Auth classification (in ``auth.required_role``):
-- ``GET /v2/reporting/*`` → readonly (cost snapshot, profit daily, coverage)
+- ``GET /v2/reporting/*`` → readonly (purchase-price maintenance and coverage)
 - ``POST /v2/reporting/manual-costs`` → readwrite (operator entry point
   that writes ``procurement.manual_product_costs``)
 """
@@ -9,7 +9,7 @@ Auth classification (in ``auth.required_role``):
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import text
@@ -17,9 +17,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session, require_role_at_least
 from tts_erp_v2.api.schemas import (
-    CostSnapshotOut,
     CoverageReport,
-    ProfitDailyOut,
     PurchasePriceIn,
     PurchasePriceOut,
 )
@@ -48,45 +46,7 @@ _AUTHORIZED_PRODUCTS = (
 
 
 # --- SQL constants (module-level, no interpolation) -----------------------
-SQL_COST_SNAPSHOTS = (
-    "SELECT id, spu_pk, cost_method, unit_cost, currency, "
-    "calculation_version, calculated_at "
-    "FROM reporting.product_cost_snapshots "
-    # (2026-08-31) The optional-filter pattern (:param IS NULL OR col = :param)
-    # used to fire psycopg.errors.AmbiguousParameter — when :param is NULL,
-    # PG cannot infer its type and refuses to plan the query. Explicit CASTs
-    # pin the parameter types to the column types (channel_id bigint,
-    # method text) so the WHERE evaluates cleanly with either bound value.
-    "WHERE cost_method IN ('MANUAL_ENTRY', 'PURCHASE_PRICE') "
-    "AND spu_pk IN (" + _AUTHORIZED_PRODUCTS + ") AND (CAST(:channel_id AS bigint) IS NULL "
-    "OR spu_pk = :channel_id) "
-    "AND (CAST(:method AS text) IS NULL OR cost_method = :method) "
-    "ORDER BY calculated_at DESC NULLS LAST LIMIT :limit OFFSET :offset"
-)
-SQL_PROFIT_DAILY = (
-    # 2026-09-01: column-name repair (audit P1-2). The table columns
-    # are profit_date / gross_revenue / estimated_cogs /
-    # estimated_gross_profit (NOT on_date / revenue / cost / profit),
-    # so a straight SELECT was producing 500 with
-    # psycopg.errors.UndefinedColumn. The aliases below match the
-    # ProfitDailyOut pydantic schema. ``profit_date`` is a DATE so the
-    # filter is compared as text — PG coerces both sides implicitly
-    # but we CAST the bound param to date for the same reason
-    # cost-snapshots had to CAST (PG otherwise raises
-    # AmbiguousParameter when the param is NULL).
-    "SELECT id, spu_pk, "
-    "       profit_date AS on_date, "
-    "       gross_revenue AS revenue, "
-    "       CASE WHEN cost_method = 'SOURCE_PRICE' THEN NULL ELSE estimated_cogs END AS cost, "
-    "       CASE WHEN cost_method = 'SOURCE_PRICE' THEN NULL ELSE estimated_gross_profit END AS profit, "
-    "       currency "
-    "FROM reporting.product_profit_daily "
-    "WHERE spu_pk IN (" + _AUTHORIZED_PRODUCTS + ") AND (CAST(:channel_id AS bigint) IS NULL "
-    "OR spu_pk = CAST(:channel_id AS bigint)) "
-    "AND (CAST(:on_date AS date) IS NULL "
-    "OR profit_date = CAST(:on_date AS date)) "
-    "ORDER BY profit_date DESC NULLS LAST LIMIT :limit OFFSET :offset"
-)
+
 SQL_COVERAGE_REPORT = (
     "SELECT "
     "(SELECT COUNT(*) FROM commerce.products_spu WHERE id IN (" + _AUTHORIZED_PRODUCTS + ")) AS total_spus, "
@@ -100,19 +60,15 @@ SQL_COVERAGE_REPORT = (
     + PURCHASE_PRICE_AMOUNT + " IS NOT NULL) AS costed_spus, "
     "(SELECT COUNT(*) FROM commerce.products_spu cp " + PURCHASE_PRICE_JOINS +
     "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN (" + _AUTHORIZED_SHOPS + ") "
-    "AND " + PURCHASE_PRICE_AMOUNT + " IS NULL) AS missing_cost_spus, "
-    "(SELECT COALESCE(MAX(calculation_version), 1) "
-    "FROM reporting.product_cost_snapshots WHERE spu_pk IN (" + _AUTHORIZED_PRODUCTS + ")) AS calculation_version"
+    "AND " + PURCHASE_PRICE_AMOUNT + " IS NULL) AS missing_cost_spus"
 )
 SQL_RESOLVE_CHANNEL_PRODUCT = (
     "SELECT id FROM commerce.products_spu WHERE spu_id = :ext_id AND shop_pk IN (" + _AUTHORIZED_SHOPS + ") "
     "AND (CAST(:spu_pk AS bigint) IS NULL OR id = CAST(:spu_pk AS bigint)) "
     "LIMIT 2"
 )
-# 2026-09-06: recently-filed list reads the truth table directly so the
-# operator sees their submission immediately — the old page relied on
-# reporting.cost_snapshots which is recomputed every 6 h (empty right
-# after a manual entry). Join products_spu for shop_pk / spu_id / title.
+# Recently filed prices read their source directly, so submissions are visible
+# immediately. Join products_spu for shop_pk / spu_id / title.
 SQL_LIST_MANUAL_COSTS = (
     "WITH ranked AS ("
     "  SELECT m.id, m.spu_pk, m.unit_cost, m.currency, "
@@ -165,8 +121,6 @@ SQL_TOTAL_MISSING_PHOTO = (
 )
 
 
-_STMT_COST_SNAPSHOTS = text(SQL_COST_SNAPSHOTS)
-_STMT_PROFIT_DAILY = text(SQL_PROFIT_DAILY)
 _STMT_COVERAGE_REPORT = text(SQL_COVERAGE_REPORT)
 _STMT_RESOLVE_CHANNEL_PRODUCT = text(SQL_RESOLVE_CHANNEL_PRODUCT)
 _STMT_LIST_MISSING_COST_PRODUCTS = text(SQL_LIST_MISSING_COST_PRODUCTS)
@@ -219,30 +173,6 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _cost_snapshot_row(row: Any) -> CostSnapshotOut:
-    return CostSnapshotOut(
-        id=row.id,
-        spu_pk=row.spu_pk,
-        cost_method=row.cost_method,
-        unit_cost=row.unit_cost,
-        currency=row.currency,
-        calculation_version=row.calculation_version,
-        calculated_at=row.calculated_at,
-    )
-
-
-def _profit_daily_row(row: Any) -> ProfitDailyOut:
-    return ProfitDailyOut(
-        id=row.id,
-        spu_pk=row.spu_pk,
-        on_date=row.on_date,
-        revenue=row.revenue,
-        cost=row.cost,
-        profit=row.profit,
-        currency=row.currency,
-    )
-
-
 def _purchase_price_row(row: Any) -> PurchasePriceOut:
     return PurchasePriceOut(
         id=row.id,
@@ -256,48 +186,8 @@ def _purchase_price_row(row: Any) -> PurchasePriceOut:
     )
 
 
-@router.get("/cost-snapshots", response_model=list[CostSnapshotOut])
-def list_cost_snapshots(
-    sess: Session = Depends(get_session),
-    spu_pk: int | None = Query(default=None),
-    cost_method: str | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-) -> list[CostSnapshotOut]:
-    rows = sess.execute(
-        _STMT_COST_SNAPSHOTS,
-        {
-            "channel_id": spu_pk,
-            "method": cost_method,
-            "limit": limit,
-            "offset": offset,
-        },
-    ).all()
-    return [_cost_snapshot_row(r) for r in rows]
-
-
-@router.get("/profit-daily", response_model=list[ProfitDailyOut])
-def list_profit_daily(
-    sess: Session = Depends(get_session),
-    spu_pk: int | None = Query(default=None),
-    on_date: datetime | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-) -> list[ProfitDailyOut]:
-    rows = sess.execute(
-        _STMT_PROFIT_DAILY,
-        {
-            "channel_id": spu_pk,
-            "on_date": on_date,
-            "limit": limit,
-            "offset": offset,
-        },
-    ).all()
-    return [_profit_daily_row(r) for r in rows]
-
-
 @router.get("/coverage", response_model=CoverageReport)
-def coverage_report(sess: Session = Depends(get_session)) -> CoverageReport:
+def coverage_report(sess: Annotated[Session, Depends(get_session)]) -> CoverageReport:
     """Aggregate coverage / health snapshot."""
     row = sess.execute(_STMT_COVERAGE_REPORT).one()
     return CoverageReport(
@@ -305,13 +195,12 @@ def coverage_report(sess: Session = Depends(get_session)) -> CoverageReport:
         active_spus=_safe_int(row.active_spus),
         costed_spus=_safe_int(row.costed_spus),
         missing_cost_spus=_safe_int(row.missing_cost_spus),
-        calculation_version=_safe_int(row.calculation_version, default=1),
     )
 
 
 @router.get("/missing-cost-products")
 def list_missing_cost_products(
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
     shop_pk: int | None = Query(default=None, ge=1),
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -366,7 +255,7 @@ def list_missing_cost_products(
 @router.get("/manual-costs", include_in_schema=False)
 @router.get("/purchase-prices")
 def list_purchase_prices(
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
     shop_pk: int | None = Query(default=None, ge=1),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=500),
@@ -374,11 +263,8 @@ def list_purchase_prices(
 ) -> dict:
     """Recently filed manual costs (newest first) — the 最近提交 tab.
 
-    2026-09-06: this tab used to read ``reporting.cost_snapshots`` which
-    is recomputed every 6 h — right after a manual entry the tab stayed
-    empty (the operator's fresh submission appeared only after the next
-    snapshot tick). This endpoint reads ``procurement.manual_product_costs``
-    (the truth table) so a submission shows up immediately.
+    Reads ``procurement.manual_product_costs`` directly, so a submission
+    appears immediately without any scheduled rebuild.
 
     ``shop_pk`` scopes to one shop; omit for all shops.
     """
@@ -430,7 +316,7 @@ def list_purchase_prices(
 def submit_purchase_price(
     body: PurchasePriceIn,
     request: Request,
-    sess: Session = Depends(get_session),
+    sess: Annotated[Session, Depends(get_session)],
 ) -> PurchasePriceOut:
     """Operator-entered unit cost for one SPU. Requires readwrite.
 

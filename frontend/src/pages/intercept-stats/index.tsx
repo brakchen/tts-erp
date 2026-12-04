@@ -4,7 +4,7 @@ import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import RequestRecords from '../intercept-requests';
 import StatsOverview from './StatsOverview';
-import { dateRange, emptyFilters, filterKeys, filterQuery, readQuery, validFilters, writeQuery, type Filters, type MonitorQuery } from './query';
+import { dateRange, emptyFilters, filterKeys, filterQuery, readQuery, refreshRelative, validFilters, writeQuery, type Filters, type MonitorQuery, type RelativeDays } from './query';
 
 export default function InterceptMonitor({ bootstrap }: PageProps) {
   const [query, setQuery] = useState<MonitorQuery>(readQuery);
@@ -24,17 +24,28 @@ export default function InterceptMonitor({ bootstrap }: PageProps) {
   function commit(next: MonitorQuery) {
     setQuery(next); writeQuery(next);
   }
-  function apply(filters: Filters, records = false) {
+  function refreshRange() {
+    const next = refreshRelative(query);
+    if (next === query) return false;
+    setQuery(next); writeQuery(next, true);
+    setDraft((previous) => ({ ...previous,
+      from: previous.from === query.filters.from ? next.filters.from : previous.from,
+      to: previous.to === query.filters.to ? next.filters.to : previous.to,
+    }));
+    return true;
+  }
+  function apply(filters: Filters, records = false, relativeDays: RelativeDays = null) {
     const trimmed = Object.fromEntries(filterKeys.map((key) => [key, filters[key].trim()])) as Filters;
+    if (relativeDays !== null) Object.assign(trimmed, dateRange(relativeDays));
     if (!validFilters(trimmed)) { notify.warning('请检查筛选条件', '起止日期须有效且起始不晚于截止；状态码填写三位数字。'); return; }
-    setDraft(trimmed); commit({ filters: trimmed, offset: 0, requestId: null }); setRefresh((value) => value + 1);
+    setDraft(trimmed); commit({ filters: trimmed, offset: 0, requestId: null, relativeDays }); setRefresh((value) => value + 1);
     if (records) { const region = document.getElementById('records'); region?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); region?.focus({ preventScroll: true }); }
   }
   if (!canStats && !canRecords) return <p>当前没有拦截监控的页面权限，请联系管理员。</p>;
   return <div className="erp-page">
-    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">按 UTC 查询采集请求，统计与记录共用筛选范围。</p><Button variant="secondary" onPress={() => setRefresh((value) => value + 1)}>刷新全部</Button></div>
-    <form aria-label="拦截监控筛选" className="erp-panel space-y-3" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
-      <div className="flex flex-wrap gap-2">{[1, 7, 30].map((days) => <Button key={days} size="sm" variant="secondary" onPress={() => apply({ ...draft, ...dateRange(days) })}>{days === 1 ? '今日' : `最近 ${days} 天`}</Button>)}<Button size="sm" variant="secondary" onPress={() => apply({ ...draft, from: '', to: '' })}>不限时间</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">按 UTC 查询采集请求，统计与记录共用筛选范围。</p><Button variant="secondary" onPress={() => { refreshRange(); setRefresh((value) => value + 1); }}>刷新全部</Button></div>
+    <form aria-label="拦截监控筛选" className="erp-panel space-y-3" onSubmit={(event) => { event.preventDefault(); apply(draft, false, draft.from === query.filters.from && draft.to === query.filters.to ? query.relativeDays : null); }}>
+      <div className="flex flex-wrap gap-2">{([1, 7, 30] as const).map((days) => <Button key={days} size="sm" variant="secondary" onPress={() => apply({ ...draft, ...dateRange(days) }, false, days)}>{days === 1 ? '今日' : `最近 ${days} 天`}</Button>)}<Button size="sm" variant="secondary" onPress={() => apply({ ...draft, from: '', to: '' })}>不限时间</Button></div>
       <div className="flex flex-wrap items-end gap-3">
         {([{ key: 'from', label: '起始（UTC）', type: 'date' }, { key: 'to', label: '截止（UTC）', type: 'date' },
           { key: 'endpoint_host', label: '域名（精确）' }, { key: 'endpoint_path', label: '路径（包含）' }, { key: 'status', label: '状态码' }] as const).map((field) =>
@@ -48,11 +59,12 @@ export default function InterceptMonitor({ bootstrap }: PageProps) {
               <ListBox.Item id="all" textValue="全部">全部</ListBox.Item>{field.options.map(([value, label]) => <ListBox.Item key={value} id={value} textValue={label}>{label}</ListBox.Item>)}
             </ListBox></Select.Popover>
           </Select>)}
-        <Button type="submit">查询</Button><Button variant="secondary" onPress={() => apply({ ...emptyFilters(), ...dateRange(7) })}>重置</Button>
+        <Button type="submit">查询</Button><Button variant="secondary" onPress={() => apply({ ...emptyFilters(), ...dateRange(7) }, false, 7)}>重置</Button>
       </div>
     </form>
-    {canStats && <StatsOverview rootPath={bootstrap.rootPath} query={search} refresh={refresh} drill={canRecords ? (filter) => apply({ ...query.filters, ...filter }, true) : undefined} />}
+    {canStats && <StatsOverview rootPath={bootstrap.rootPath} query={search} refresh={refresh} appliedFilters={query.filters} refreshRange={refreshRange}
+      drill={canRecords ? (filter) => apply({ ...query.filters, ...filter }, true, 'from' in filter || 'to' in filter ? null : query.relativeDays) : undefined} />}
     {canRecords && <RequestRecords bootstrap={bootstrap} query={search} offset={query.offset} refresh={refresh} requestId={query.requestId}
-      onPage={(offset) => commit({ ...query, offset, requestId: null })} onSelect={(requestId) => commit({ ...query, requestId })} />}
+      refreshRange={refreshRange} onPage={(offset) => commit({ ...query, offset, requestId: null })} onSelect={(requestId) => commit({ ...query, requestId })} />}
   </div>;
 }

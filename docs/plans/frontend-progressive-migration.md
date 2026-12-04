@@ -10,7 +10,7 @@
 > 测试侧旧实现断言退役、旧 CSS 与无消费者 vendor 副本清理、退役护栏补齐，全部通过隔离测试验证。
 > 本状态行只描述代码与文档现状，**不等于生产环境已上线同一版本**，也不扩大后续部署授权。
 > P0/P1 原始证据见[实施计划](frontend-p01-implementation.md)；P2 之后的逐批实施记录见
-> [P2 实现计划](frontend-p2-implementation.md)与[剩余控制台页面迁移实施计划](frontend-remaining-implementation.md)；
+> [P2 实现计划](frontend-p2-implementation.md)与[剩余控制台页面迁移实施计划](../archive/frontend-remaining-implementation.md)；
 > P6 退役执行记录见[并行执行方案](../handoff/p6-retirement-parallel-plan.md)与
 > [本期工作总结](../handoff/session-summary-2026-11-08.md)。
 > 开发标准唯一入口：[前端开发规范](../guides/frontend-development.md)。
@@ -97,7 +97,7 @@
 7/3 天对比契约迁入 `frontend/src/pages/spu-profit-deterioration/`，**未恢复旧阈值告警**；
 `video-publish` 迁入 `frontend/src/pages/video-publish/`，发布权限、状态机、确认、取消与失败恢复
 按原契约保留，未新增店铺写 API。逐条实施记录见
-[剩余控制台页面迁移实施计划](frontend-remaining-implementation.md)。
+[剩余控制台页面迁移实施计划](../archive/frontend-remaining-implementation.md)。
 
 ## 3. 路径比较与推荐
 

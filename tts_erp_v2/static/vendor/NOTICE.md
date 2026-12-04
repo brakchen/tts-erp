@@ -35,7 +35,7 @@ npm 依赖或共享样式，不再加载这些文件：
 | --- | --- | --- |
 | `uplot.iife.min.js`、`uplot.min.css` | 旧 `static/js/intercept-stats.js` | npm `uplot@1.6.32` + `uplot-react@1.2.4`，`frontend/src/pages/intercept-stats/DailyChart.tsx` 直接 import |
 | `jsoneditor.min.js`、`jsoneditor.min.css`、`jsoneditor.LICENSE`、`img/jsoneditor-icons.svg` | 旧 `static/js/runtime-configs.js` | npm `vanilla-jsoneditor@3.13.0` + `lossless-json@4.3.3`，`frontend/src/pages/runtime-configs/JsonEditor.tsx` |
-| `tom-select.complete.min.js`、`tom-select.bootstrap5.min.css`、`tom-select.LICENSE` | 旧 `static/js/enum-map.js` | HeroUI `Select`（`frontend/src/pages/enum-map/index.tsx`） |
+| `tom-select.complete.min.js`、`tom-select.bootstrap5.min.css`、`tom-select.LICENSE` | 旧 `static/js/enum-map.js` | HeroUI `Select`（`frontend/src/pages/runtime-configs/EnumMapEditor.tsx`） |
 
 删除依据见 `docs/handoff/p6-test-side-retirement-plan.md`。随包删除的 LICENSE 文件
 对应的是随包删除的代码，不留孤立许可证。

@@ -305,8 +305,6 @@ ALL_TABLES=(
   "finance.settlement_components"
   "fx.exchange_rate_snapshots"
   "fx.exchange_rates"
-  "reporting.product_cost_snapshots"
-  "reporting.product_profit_daily"
   "integration.sync_jobs"
   "integration.sync_cursors"
   "integration.raw_records"

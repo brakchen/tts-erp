@@ -17,7 +17,10 @@
 #     --sync-deps   pyproject 变化时在生产机执行 pip install -e .（默认只警告）
 #     -h, --help    显示帮助
 #
-# 边界：不执行数据库迁移（生产迁移一律人工操作，检测到新迁移只警告）；
+# 边界：正向部署（目标 commit 为当前部署的后代）且 alembic/versions 有
+# 变化时，在重启服务前自动执行 alembic upgrade head（生产机 .env 提供
+# TTS_ERP_DB_URL，置 ALLOW_PROD_DESTRUCTIVE=1）；迁移失败即中止且不重启。
+# 回滚部署（旧 SHA）与无迁移变化时不跑迁移；不做 downgrade。
 # 不覆盖生产机的 .env / .venv / logs；不在输出中打印任何密钥。
 set -euo pipefail
 
@@ -95,17 +98,22 @@ dl_log "目标 commit：${COMMIT:0:12} $SUBJECT"
 
 OLD_COMMIT="$(ssh "${SSH_OPTS[@]}" "$PROD_HOST" "cat '$PROD_DIR/.deployed-commit' 2>/dev/null" || true)"
 
-# 迁移与依赖变化预警（仅在已知旧部署 commit 时可比对）
+# 迁移与依赖变化检测（仅在已知旧部署 commit 时可比对）。
+# 迁移只在正向部署（目标为当前部署的后代）且 alembic/versions 有变化时执行；
+# 回滚部署（旧 SHA）不跑迁移，也不做 downgrade。
+MIGRATE=0
 if [ -n "$OLD_COMMIT" ] && git -C "$DL_REPO_ROOT" cat-file -e "$OLD_COMMIT" 2>/dev/null; then
-  if git -C "$DL_REPO_ROOT" diff --name-only "$OLD_COMMIT" "$COMMIT" -- \
+  if git -C "$DL_REPO_ROOT" merge-base --is-ancestor "$OLD_COMMIT" "$COMMIT" \
+      && git -C "$DL_REPO_ROOT" diff --name-only "$OLD_COMMIT" "$COMMIT" -- \
       alembic/versions 2>/dev/null | grep -q .; then
-    dl_warn "本次部署包含新 alembic 迁移：生产迁移由人工执行，本脚本不会代跑"
+    MIGRATE=1
+    dl_log "本次部署包含新 alembic 迁移：将在重启服务前自动执行 alembic upgrade head"
   fi
   DEPS_CHANGED=0
   git -C "$DL_REPO_ROOT" diff --name-only "$OLD_COMMIT" "$COMMIT" -- \
     pyproject.toml uv.lock requirements.txt 2>/dev/null | grep -q . && DEPS_CHANGED=1 || true
 else
-  dl_warn "生产机上无已知部署基线（.deployed-commit），跳过迁移/依赖差异检查"
+  dl_warn "生产机上无已知部署基线（.deployed-commit），跳过迁移/依赖差异检查，不执行迁移"
   DEPS_CHANGED=0
 fi
 
@@ -121,7 +129,8 @@ if [ "$DRY_RUN" = "1" ]; then
   2. tar 管道同步到 $PROD_DIR（tts_erp_v2 原子替换，留 .prev 回滚副本）
   3. systemctl restart tts-erp.service
   4. 生产机本机 + 公网 $PUBLIC_ORIGIN 只读校验
-  不执行：数据库迁移、.env/.venv/logs 修改
+  迁移：正向部署且 alembic/versions 有变化时，重启前自动 alembic upgrade head
+  不执行：downgrade、.env/.venv/logs 修改
 EOF
   exit 0
 fi
@@ -156,6 +165,18 @@ if [ "${DEPS_CHANGED:-0}" = "1" ]; then
   else
     dl_warn "pyproject/依赖清单有变化；如需安装新依赖请加 --sync-deps 重跑"
   fi
+fi
+
+if [ "$MIGRATE" = "1" ]; then
+  dl_log "执行生产数据库迁移（alembic upgrade head）…"
+  ssh "${SSH_OPTS[@]}" "$PROD_HOST" "PROD_DIR='$PROD_DIR' bash -s" <<'REMOTE_MIGRATE' \
+    || dl_die "生产数据库迁移失败（服务未重启，旧代码仍在运行；可人工登录 $PROD_HOST 查 alembic current 后重跑）"
+set -euo pipefail
+cd "$PROD_DIR"
+# .env 提供 TTS_ERP_DB_URL；不在输出中打印密钥
+set -a; . ./.env; set +a
+ALLOW_PROD_DESTRUCTIVE=1 "$PROD_DIR/.venv/bin/alembic" upgrade head
+REMOTE_MIGRATE
 fi
 
 dl_log "重启生产 tts-erp.service 并等待就绪 …"

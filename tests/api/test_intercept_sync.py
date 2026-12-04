@@ -608,6 +608,20 @@ def test_capture_reads_validate_date_ranges(api_client, readwrite_key, params, p
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("needle,other", [("logistic_detail", "logistic-detail"), ("100%", "100X")])
+def test_path_contains_is_literal_in_records_and_statistics(api_client, readwrite_key, needle, other):
+    for index, value in enumerate((needle, other)):
+        body = _sync_body(request_id=f"TEST_literal_path_{index}")
+        body["requests"][0]["endpointPath"] = f"/TEST/{value}"
+        response = api_client.post("/v2/intercept/sync", json=body, headers=_auth_header(readwrite_key))
+        assert response.status_code == 200
+    params = {"allTime": "true", "endpoint_path": needle}
+    for path, count_field in (("/v2/intercept/requests", "total"), ("/v2/intercept/requests/stats", "total_requests")):
+        response = api_client.get(path, params=params, headers=_auth_header(readwrite_key))
+        assert response.status_code == 200
+        assert response.json()[count_field] == 1
+
+
 # ─── seller_id 从 URL query string 提取（§7.3 修复）──────────────────
 
 

@@ -1,11 +1,4 @@
-"""config API — 枚举映射 CRUD。
-
-GET    /v2/config/enum-map     — 一次性返回全量映射（readonly）
-PUT    /v2/config/enum-map     — 新增/更新单条映射（readwrite）
-DELETE /v2/config/enum-map/{id} — 删除单条映射（readwrite）
-
-详见 docs/design/spu-roi-enum-translation-plan.md。
-"""
+"""Runtime configuration API and the readonly enum-map compatibility read."""
 
 from __future__ import annotations
 
@@ -18,22 +11,26 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import (
     get_session,
     require_cookie_csrf,
-    require_destructive_guard,
     require_role_at_least,
 )
 from tts_erp_v2.db.models.config import (
-    EnumMap,
     RuntimeConfigItem,
     RuntimeConfigRevision,
     RuntimeConfigSecret,
 )
 from tts_erp_v2.db.optimistic import OptimisticConflictError
+from tts_erp_v2.runtime_config.enum_map import (
+    ENUM_MAP_CONFIG_KEY,
+    project_enum_map,
+    validate_enum_map_runtime,
+    validate_enum_map_schema,
+)
 from tts_erp_v2.runtime_config.repository import (
     RetiredSecretError,
     get_item,
@@ -48,8 +45,8 @@ from tts_erp_v2.runtime_config.validation import (
     ConfigValidationError,
     infer_schema,
     validate_payload,
+    validate_runtime_mutation,
     validate_schema,
-    validate_spu_deterioration_alert_runtime_mutation,
 )
 from tts_erp_v2.runtime_config.workflow import (
     CandidateValidationError,
@@ -62,56 +59,42 @@ from tts_erp_v2.runtime_config.workflow import (
 router = APIRouter(prefix="/v2/config", tags=["config"])
 
 
-# ── response / request schemas ──────────────────────────────────────
-
-
-class EnumMapUpsert(BaseModel):
-    """PUT body: 新增或更新一条枚举映射。"""
-
-    enum_type: str = Field(..., min_length=1, max_length=64)
-    enum_value: str = Field(..., min_length=1, max_length=128)
-    label_zh: str = Field(..., min_length=1, max_length=256)
-    sort_order: int = Field(default=0, ge=0)
-
-
-class EnumMapOut(BaseModel):
-    """单条映射（用于 list/detail）。"""
-
-    id: int
-    enum_type: str
-    enum_value: str
-    label_zh: str
-    sort_order: int
-
-
 # ── GET /v2/config/enum-map — 一次性返回全量 ──────────────────────
 
 
 @router.get("/enum-map")
 def get_enum_map(sess: Annotated[Session, Depends(get_session)]) -> dict[str, dict[str, str]]:
-    """返回所有枚举映射，按 enum_type 分组。
-
-    返回格式：
-    {
-      "order_status": {"AWAITING_SHIPMENT": "待发货", ...},
-      "case_type": {"RETURN_AND_REFUND": "退货退款", ...},
-      ...
-    }
-    """
-    rows = (
-        sess.execute(
-            select(EnumMap).order_by(EnumMap.enum_type, EnumMap.sort_order, EnumMap.id)
+    """Project only the active published runtime key; never read legacy rows."""
+    item = get_item(sess, ENUM_MAP_CONFIG_KEY)
+    if item is not None and item.retired_at is not None:
+        return {}
+    if item is None or item.published_version is None:
+        raise _enum_map_unavailable()
+    try:
+        validate_enum_map_schema(item.json_schema)
+        revision = published_revision(sess, item)
+        assert revision is not None
+        validate_enum_map_runtime(
+            item.config_key, payload=revision.payload, rollout=revision.rollout
         )
-        .scalars()
-        .all()
-    )
+        return project_enum_map(revision.payload)
+    except (ConfigValidationError, NoResultFound) as exc:
+        raise _enum_map_unavailable() from exc
 
-    result: dict[str, dict[str, str]] = {}
-    for r in rows:
-        if r.enum_type not in result:
-            result[r.enum_type] = {}
-        result[r.enum_type][r.enum_value] = r.label_zh
-    return result
+
+def _enum_map_unavailable() -> HTTPException:
+    return HTTPException(status_code=503, detail={"code": "enum_map_runtime_unavailable"})
+
+
+def _enum_map_retired() -> HTTPException:
+    return HTTPException(
+        status_code=410,
+        detail={
+            "code": "enum_map_management_retired",
+            "configKey": ENUM_MAP_CONFIG_KEY,
+            "hint": "Manage ui.enum_map.v1 at /v2/pages/runtime-configs",
+        },
+    )
 
 
 # ── GET /v2/config/enum-map/list — 带 id 的完整列表（管理页面用）──
@@ -119,24 +102,8 @@ def get_enum_map(sess: Annotated[Session, Depends(get_session)]) -> dict[str, di
 
 @router.get("/enum-map/list")
 def list_enum_map(sess: Annotated[Session, Depends(get_session)]) -> list[dict]:
-    """返回所有枚举映射（带 id），管理页面 CRUD 用。"""
-    rows = (
-        sess.execute(
-            select(EnumMap).order_by(EnumMap.enum_type, EnumMap.sort_order, EnumMap.id)
-        )
-        .scalars()
-        .all()
-    )
-    return [
-        {
-            "id": r.id,
-            "enum_type": r.enum_type,
-            "enum_value": r.enum_value,
-            "label_zh": r.label_zh,
-            "sort_order": r.sort_order,
-        }
-        for r in rows
-    ]
+    """Retained route for authenticated legacy clients; no legacy-table access."""
+    raise _enum_map_retired()
 
 
 # ── PUT /v2/config/enum-map — 新增/更新单条 ────────────────────────
@@ -144,38 +111,14 @@ def list_enum_map(sess: Annotated[Session, Depends(get_session)]) -> list[dict]:
 
 @router.put("/enum-map")
 def upsert_enum_map(
-    body: EnumMapUpsert,
     request: Request,
     sess: Annotated[Session, Depends(get_session)],
 ) -> dict:
-    """新增或更新一条枚举映射。readwrite 角色。"""
+    """Freeze legacy writes after the normal role and cookie-CSRF checks."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
 
-    existing = sess.execute(
-        select(EnumMap).where(
-            EnumMap.enum_type == body.enum_type,
-            EnumMap.enum_value == body.enum_value,
-        )
-    ).scalar_one_or_none()
-
-    if existing:
-        existing.label_zh = body.label_zh
-        existing.sort_order = body.sort_order
-        sess.flush()
-        sess.commit()
-        return {"id": existing.id, "action": "updated"}
-
-    new_row = EnumMap(
-        enum_type=body.enum_type,
-        enum_value=body.enum_value,
-        label_zh=body.label_zh,
-        sort_order=body.sort_order,
-    )
-    sess.add(new_row)
-    sess.flush()
-    sess.commit()
-    return {"id": new_row.id, "action": "created"}
+    raise _enum_map_retired()
 
 
 # ── DELETE /v2/config/enum-map/{id} ─────────────────────────────────
@@ -187,18 +130,10 @@ def delete_enum_map(
     request: Request,
     sess: Annotated[Session, Depends(get_session)],
 ) -> dict:
-    """删除一条枚举映射。readwrite 角色。"""
+    """Retired command; it never deletes or accesses legacy rows."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
-    require_destructive_guard(request, op_name="enum_map.delete")
-
-    row = sess.get(EnumMap, id)
-    if not row:
-        raise HTTPException(status_code=404, detail="enum_map entry not found")
-    sess.delete(row)
-    sess.flush()
-    sess.commit()
-    return {"deleted": id}
+    raise _enum_map_retired()
 
 
 # ── Versioned runtime configuration ─────────────────────────────────
@@ -391,6 +326,8 @@ def create_runtime_config_item(
         )
         raise HTTPException(status_code=409, detail=detail)
     try:
+        if body.config_key == ENUM_MAP_CONFIG_KEY:
+            validate_enum_map_schema(body.json_schema)
         if body.json_schema is None:
             if body.draft_payload is None:
                 raise ConfigValidationError(
@@ -402,8 +339,9 @@ def create_runtime_config_item(
         validate_schema(json_schema)
         if body.draft_payload is not None:
             validate_payload(body.draft_payload, json_schema)
-        validate_spu_deterioration_alert_runtime_mutation(
-            body.config_key, payload=body.draft_payload
+        validate_runtime_mutation(
+            body.config_key, json_schema=json_schema,
+            **({"payload": body.draft_payload} if body.draft_payload is not None else {}),
         )
     except ConfigValidationError as exc:
         raise _validation_error(exc) from exc
@@ -451,8 +389,8 @@ def save_runtime_config_draft(
         )
     try:
         validate_payload(body.payload, item.json_schema)
-        validate_spu_deterioration_alert_runtime_mutation(
-            config_key, payload=body.payload
+        validate_runtime_mutation(
+            config_key, json_schema=item.json_schema, payload=body.payload
         )
     except ConfigValidationError as exc:
         raise _validation_error(exc) from exc
@@ -635,8 +573,9 @@ def rollback_runtime_config_item(
         try:
             # A revision may predate the rollout retirement, so validate the stored
             # sidecar too: retained rollout data must never become active behavior.
-            validate_spu_deterioration_alert_runtime_mutation(
-                config_key, payload=target.payload, rollout=target.rollout
+            validate_runtime_mutation(
+                config_key, json_schema=item.json_schema,
+                payload=target.payload, rollout=target.rollout
             )
             revision = publish(
                 sess,
@@ -710,8 +649,19 @@ def restore_runtime_config_item(
     item = get_item(sess, config_key)
     if item is None:
         raise HTTPException(status_code=404, detail="runtime config not found")
-    revision = published_revision(sess, item)
-    if revision is not None:
+    try:
+        if config_key == ENUM_MAP_CONFIG_KEY:
+            validate_enum_map_schema(item.json_schema)
+            if item.draft_payload is not None:
+                validate_enum_map_runtime(config_key, payload=item.draft_payload)
+        revision = published_revision(sess, item)
+        if revision is not None:
+            validate_enum_map_runtime(
+                config_key, payload=revision.payload, rollout=revision.rollout
+            )
+    except (ConfigValidationError, NoResultFound) as exc:
+        raise HTTPException(status_code=409, detail="published runtime config is invalid") from exc
+    if revision is not None and config_key != ENUM_MAP_CONFIG_KEY:
         missing = lock_referenced_secrets(sess, revision.payload)
         if missing:
             names = ", ".join(sorted(missing))
@@ -756,7 +706,18 @@ def runtime_config_snapshot(
     values: dict[str, dict[str, Any]] = {}
     versions: dict[str, int] = {}
     for item in items:
-        revision = published_revision(sess, item)
+        try:
+            if item.config_key == ENUM_MAP_CONFIG_KEY:
+                validate_enum_map_schema(item.json_schema)
+            revision = published_revision(sess, item)
+            if revision is not None:
+                validate_enum_map_runtime(
+                    item.config_key, payload=revision.payload, rollout=revision.rollout
+                )
+        except (ConfigValidationError, NoResultFound) as exc:
+            if item.config_key == ENUM_MAP_CONFIG_KEY:
+                raise _enum_map_unavailable() from exc
+            raise
         assert revision is not None
         values[item.config_key] = {
             "version": revision.version,

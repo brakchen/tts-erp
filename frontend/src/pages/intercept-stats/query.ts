@@ -1,6 +1,7 @@
 export const filterKeys = ['endpoint_host', 'endpoint_path', 'status', 'is_whitelisted', 'method', 'hasError', 'from', 'to'] as const;
 export type Filters = Record<typeof filterKeys[number], string>;
-export interface MonitorQuery { filters: Filters; offset: number; requestId: string | null }
+export type RelativeDays = 1 | 7 | 30 | null;
+export interface MonitorQuery { filters: Filters; offset: number; requestId: string | null; relativeDays: RelativeDays }
 
 export function dateRange(days: number): Pick<Filters, 'from' | 'to'> {
   const today = new Date(); const start = new Date(today);
@@ -13,10 +14,13 @@ export function emptyFilters(): Filters {
 export function readQuery(): MonitorQuery {
   const params = new URLSearchParams(window.location.search);
   const filters = emptyFilters();
-  if (!params.has('from') && !params.has('to') && params.get('allTime') !== 'true') Object.assign(filters, dateRange(7));
   for (const key of filterKeys) if (params.has(key)) filters[key] = params.get(key) ?? '';
+  const relative = Number(params.get('range'));
+  const relativeDays: RelativeDays = relative === 1 || relative === 7 || relative === 30 ? relative
+    : !params.has('from') && !params.has('to') && params.get('allTime') !== 'true' ? 7 : null;
+  if (relativeDays !== null) Object.assign(filters, dateRange(relativeDays));
   const offset = Number(params.get('offset') ?? 0);
-  return { filters, offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0, requestId: params.get('requestId') || null };
+  return { filters, offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0, requestId: params.get('requestId') || null, relativeDays };
 }
 export function filterQuery(filters: Filters): string {
   // Explicit bounds (including open/unbounded ranges) prevent the legacy
@@ -27,10 +31,19 @@ export function filterQuery(filters: Filters): string {
 }
 export function writeQuery(query: MonitorQuery, replace = false) {
   const params = new URLSearchParams(filterQuery(query.filters));
+  if (query.relativeDays !== null) {
+    params.delete('from'); params.delete('to'); params.set('range', String(query.relativeDays));
+  }
   if (query.offset) params.set('offset', String(query.offset));
   if (query.requestId) params.set('requestId', query.requestId);
   const url = `${window.location.pathname}?${params}${window.location.hash}`;
   window.history[replace ? 'replaceState' : 'pushState'](null, '', url);
+}
+export function refreshRelative(query: MonitorQuery): MonitorQuery {
+  if (query.relativeDays === null) return query;
+  const range = dateRange(query.relativeDays);
+  return range.from === query.filters.from && range.to === query.filters.to ? query
+    : { ...query, filters: { ...query.filters, ...range }, offset: 0, requestId: null };
 }
 export function validFilters(filters: Filters): boolean {
   const validDate = (value: string) => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value)

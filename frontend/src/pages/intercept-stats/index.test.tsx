@@ -46,7 +46,7 @@ describe('combined interception monitoring', () => {
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     const from = (screen.getByLabelText('起始（UTC）') as HTMLInputElement).value;
     await user.click(screen.getByRole('button', { name: '筛选错误请求' })); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('hasError=true'));
-    expect(window.location.search).toContain('hasError=true'); expect(window.location.search).toContain(`from=${from}`);
+    expect(window.location.search).toContain('hasError=true'); expect(window.location.search).toContain('range=7'); expect(screen.getByLabelText('起始（UTC）')).toHaveValue(from);
     await user.click(screen.getByText('每日明细与分布')); await user.click(screen.getByRole('button', { name: 'TEST_<script>.example' }));
     await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('endpoint_host=TEST_'));
   });
@@ -63,7 +63,7 @@ describe('combined interception monitoring', () => {
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.old&offset=100');
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     expect(screen.getByLabelText('起始（UTC）')).toHaveValue(''); expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(true);
-    await user.click(screen.getByRole('button', { name: '今日' })); await waitFor(() => expect(window.location.search).toContain('from='));
+    await user.click(screen.getByRole('button', { name: '今日' })); await waitFor(() => expect(window.location.search).toContain('range=1'));
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.restored&offset=100');
     act(() => window.dispatchEvent(new PopStateEvent('popstate')));
     expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.restored'); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('offset=100'));
@@ -72,6 +72,23 @@ describe('combined interception monitoring', () => {
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     fireEvent.change(screen.getByLabelText('起始（UTC）'), { target: { value: '2026-10-24' } }); fireEvent.change(screen.getByLabelText('截止（UTC）'), { target: { value: '2026-10-01' } });
     await user.click(screen.getByRole('button', { name: '查询' })); expect(await screen.findByText('请检查筛选条件')).toBeVisible(); expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('does not drill counters outside an opposing applied predicate', async () => {
+    window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&hasError=false&is_whitelisted=false');
+    const fetcher = vi.fn(async (url: string) => json(url.includes('/stats?') ? { ...stats, error_requests: 0, whitelisted_requests: 0 } : rows));
+    vi.stubGlobal('fetch', fetcher); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    const errors = screen.getByRole('button', { name: '筛选错误请求' }); const whitelist = screen.getByRole('button', { name: '筛选白名单命中' });
+    expect(errors).toBeDisabled(); expect(whitelist).toBeDisabled();
+    fireEvent.click(errors); fireEvent.click(whitelist); expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(window.location.search).toContain('hasError=false'); expect(window.location.search).toContain('is_whitelisted=false');
+  });
+  it('refreshes the relative default after UTC midnight and keeps both reads in the same range', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-03T23:59:00Z'));
+    const fetcher = api(); mount(); await act(async () => {});
+    expect(screen.getByLabelText('截止（UTC）')).toHaveValue('2026-12-03'); expect(window.location.search).toContain('range=7');
+    vi.setSystemTime(new Date('2026-12-04T00:01:00Z')); fireEvent.click(screen.getByRole('button', { name: '刷新全部' })); await act(async () => {});
+    expect(screen.getByLabelText('截止（UTC）')).toHaveValue('2026-12-04'); expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher.mock.calls.slice(-2).every(([url]) => new URL(url, 'https://test.invalid').searchParams.get('to') === '2026-12-04')).toBe(true);
   });
   it('retries failed statistics without refetching or clearing working records', async () => {
     let attempts = 0;

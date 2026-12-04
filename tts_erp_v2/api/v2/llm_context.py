@@ -42,8 +42,8 @@ What this endpoint does NOT include (secrets, noise)
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -115,7 +115,7 @@ SHA-256 hashes only; the plaintext is shown ONCE on creation via
 | fulfillment  | 物流                                       | shipments, tracking_events                            |
 | after_sales  | 退货 / 取消                                | cases, case_lines                                     |
 | finance      | 对账 / 打款                                | payouts, settlement_statements, settlement_transactions, settlement_components |
-| reporting    | 利润 / 成本快照                            | product_cost_snapshots, product_profit_daily          |
+| reporting    | 店铺费率 / 关注商品                         | shop_fee_rate_estimates, focused_spus                 |
 | security     | API key                                    | api_keys                                              |
 
 > **DO NOT** read ``public.*`` tables. They are legacy V1 data kept only
@@ -136,20 +136,21 @@ procurement workbench at ``GET /v2/pages/manual-costs``.
 
 **Implication for queries**: never join against
 ``miaoshou_move_collect_tasks.platform_item_id`` as a cost proxy. Always
-look up cost via the shared purchase-price resolver above. The
-``reporting.product_profit_daily`` and ``reporting.product_cost_snapshots``
-tables already encode this — **prefer reading those over recomputing**.
+look up cost via the shared purchase-price resolver above. Current profitability
+comes from ``GET /v2/analytics/spu-roi`` and the canonical
+``tts_erp_v2.analytics.spu_profitability`` module, never from historical derived
+reporting tables. Physical table presence does not imply an active data contract.
 
 ## 6. The right JOINs (template queries)
 
 - **Sales per SKU per day** → ``commerce.sales_order_lines`` joined to
   ``commerce.sales_orders`` and ``commerce.products_spu``.
-- **Profit per SKU per day** → ``reporting.product_profit_daily``
-  (pre-aggregated, currency-normalized within the row's ``currency``).
+- **SPU profitability** → ``GET /v2/analytics/spu-roi`` with the required
+  shop/date scope; use the canonical calculation, not ad-hoc gross-margin SQL.
 - **Miaoshou product ↔ TikTok SPU** → direct identity via
   ``procurement.procurement_products.external_product_id = commerce.products_spu.spu_id``.
 - **Active SPU without cost** → ``GET /v2/reporting/missing-cost-products``
-  (active products with neither a current manual cost nor a current cost snapshot).
+  (active products without an effective purchase price from the shared resolver).
 - **Time semantics**: TikTok ``update_time`` / ``create_time`` are
   **epoch seconds**; ``tracking_events.event_time_millis`` are
   **epoch milliseconds**; Miaoshou ``gmt_create`` / ``gmt_modified`` are
@@ -208,7 +209,7 @@ _SCHEMAS: list[tuple[str, str]] = [
     ),
     (
         "reporting",
-        "Profit/cost: product_cost_snapshots, product_profit_daily",
+        "Measured shop fees and focused scope: shop_fee_rate_estimates, focused_spus",
     ),
     (
         "fx",
@@ -324,13 +325,11 @@ opaque `next_cursor` where applicable.
 | GET | `/v2/commerce/sales-orders/{order_pk}/lines` | order lines only (lightweight) |
 | GET | `/v2/commerce/sales-orders/{order_pk}/raw` | the original TikTok JSON envelope (for debugging) |
 
-### 10.2 Reporting (cost + profit) — readonly + readwrite for manual entry
+### 10.2 Reporting (purchase-price maintenance and coverage)
 
 | method | path | role | purpose |
 | --- | --- | --- | --- |
-| GET | `/v2/reporting/cost-snapshots?shop_id=X` | readonly | per-SKU cost snapshots (which method, which version) |
-| GET | `/v2/reporting/profit-daily?shop_id=X&on_date=YYYY-MM-DD` | readonly | per-SKU daily profit |
-| GET | `/v2/reporting/coverage?shop_id=X` | readonly | cost-coverage report (linked / with-cost / without-cost) |
+| GET | `/v2/reporting/coverage` | readonly | current purchase-price availability counts |
 | GET | `/v2/reporting/missing-cost-products?shop_id=X&limit=...` | readonly | **the SPU list operators need to act on** |
 | GET | `/v2/pages/manual-costs?shop_id=X` | readonly | HTML form for manual cost entry |
 | POST | `/v2/reporting/manual-costs` | **readwrite** | submit a manual cost entry (replaces active one for that SPU) |
@@ -432,7 +431,8 @@ def get_llm_context(
         "(structured envelope around the same content).",
         pattern="^(md|markdown|json)$",
     ),
-    session: Session = Depends(get_session),
+    *,
+    session: Annotated[Session, Depends(get_session)],
 ) -> Any:
     """Return the LLM-facing system + data dictionary.
 
@@ -543,7 +543,7 @@ def get_llm_context(
     return JSONResponse(
         {
             "schema_version": "v2-1",
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "host": os.environ.get(
                 "TTS_ERP_HOST", "0.0.0.0"
             ),  # pi-lens-ignore: no-server-bind-wildcard — JSON debug field reporting the bind host, NOT a socket bind (uvicorn binds via systemd --host ${TTS_ERP_HOST})
