@@ -18,10 +18,10 @@
 同步 worker 只写 sync_jobs 不读本端点；本端点只读，无任何上游外呼。
 
 ``GET /v2/sync/freshness`` 给 SPU ROI 页头用：当前店铺的广告 / 订单 / 物流
-最近同步时间，以及妙手流水线最近一次成功同步。红灯规则与本模块一致
-（落后 ≥1 个周期 warn，≥2 个周期 crit）。广告没有周期作业，按插件
-今日刷新的可观察间隔（15 分钟）判灯。每个来源额外返回服务端判定的
-``stale_48h``：最近同步时间距 ``server_time`` 达到 48 小时。
+最近同步时间，以及妙手流水线最近一次成功同步。页头统一在距最近同步
+超过 48 小时时返回 ``crit``，48 小时内返回 ``ok``，无同步时间为
+``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 与红灯
+使用同一个阈值，不影响控制台按作业周期判灯的规则。
 """
 
 from __future__ import annotations
@@ -257,13 +257,9 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
     )
 
 
-# 插件今日广告按 30s 刷新。页头不按 30s 判灯，否则一次网络抖动就红。
-# 15 分钟 ≈ 30 个错过的刷新，作为「广告同步落后一个周期」。
-_ADS_INTERVAL_SECONDS = 15 * 60
 # 按店归因的 sync_jobs.extra.shop_id 从本次改动才开始写。只回看近期，
 # 避免历史无 shop_id 的行把「没有归因记录」扫成全表。
 _JOB_LOOKBACK = timedelta(days=14)
-_SEV_RANK = {"unknown": 0, "ok": 1, "warn": 2, "crit": 3}
 _STALE_THRESHOLD = timedelta(hours=48)
 
 
@@ -294,30 +290,18 @@ class SyncFreshnessOut(BaseModel):
 
 def _freshness_severity(
     synced_at: datetime | None,
-    interval_seconds: int | None,
     now: datetime,
 ) -> str:
-    """Same cycle rule as ``/v2/sync/status``, measured from the displayed time."""
-    if synced_at is None or not interval_seconds:
+    """Header sources turn red only after 48 hours without a sync."""
+    if synced_at is None:
         return "unknown"
-    lag = (now - _as_utc(synced_at)).total_seconds()
-    if lag >= 2 * interval_seconds:
-        return "crit"
-    if lag >= interval_seconds:
-        return "warn"
-    return "ok"
+    return "crit" if _is_stale_48h(synced_at, now) else "ok"
 
 
 def _is_stale_48h(synced_at: datetime | None, now: datetime) -> bool:
     if synced_at is None:
         return False
-    return now - _as_utc(synced_at) >= _STALE_THRESHOLD
-
-
-def _raise_severity(current: str, floor: str) -> str:
-    if _SEV_RANK.get(current, 0) >= _SEV_RANK.get(floor, 0):
-        return current
-    return floor
+    return now - _as_utc(synced_at) > _STALE_THRESHOLD
 
 
 def _latest_attributed_job(
@@ -374,16 +358,14 @@ def _source(
     scope: str,
     synced_at: datetime | None,
     basis: str,
-    interval_seconds: int | None,
     job_name: str | None,
     last_status: str | None,
     now: datetime,
     failed_recently: bool,
     detail: str,
 ) -> FreshnessSourceOut:
-    severity = _freshness_severity(synced_at, interval_seconds, now)
+    severity = _freshness_severity(synced_at, now)
     if failed_recently:
-        severity = _raise_severity(severity, "warn")
         detail = f"{detail} · 最近一次运行失败"
     return FreshnessSourceOut(
         key=key,
@@ -395,7 +377,7 @@ def _source(
         last_status=last_status,
         severity=severity,
         detail=detail,
-        stale_48h=_is_stale_48h(synced_at, now),
+        stale_48h=severity == "crit",
     )
 
 
@@ -408,7 +390,6 @@ def _shop_job_source(
     shop_id: str,
     now: datetime,
 ) -> FreshnessSourceOut:
-    interval = JOBS[job_name].interval_seconds
     success = _latest_attributed_job(
         session, job_name=job_name, shop_id=shop_id, status="succeeded", now=now
     )
@@ -433,7 +414,6 @@ def _shop_job_source(
         scope="shop",
         synced_at=synced_at,
         basis=basis,
-        interval_seconds=interval,
         job_name=job_name,
         last_status=latest.status if latest is not None else None,
         now=now,
@@ -461,7 +441,6 @@ def _ads_source(session: Session, shop_id: str, now: datetime) -> FreshnessSourc
         scope="shop",
         synced_at=synced_at,
         basis="rows" if synced_at is not None else "none",
-        interval_seconds=_ADS_INTERVAL_SECONDS,
         job_name=None,
         last_status=None,
         now=now,
@@ -490,7 +469,6 @@ def _miaoshou_source(session: Session, now: datetime) -> FreshnessSourceOut:
     latest = _latest_miaoshou(session, status=None, now=now)
     synced_at = _job_synced_at(success)
     job_name = success.job_name if success is not None else None
-    interval = JOBS[job_name].interval_seconds if job_name in JOBS else None
     if synced_at is not None:
         basis = "job"
         detail = f"最近成功：{job_name}"
@@ -503,7 +481,6 @@ def _miaoshou_source(session: Session, now: datetime) -> FreshnessSourceOut:
         scope="system",
         synced_at=synced_at,
         basis=basis,
-        interval_seconds=interval,
         job_name=job_name,
         last_status=latest.status if latest is not None else None,
         now=now,

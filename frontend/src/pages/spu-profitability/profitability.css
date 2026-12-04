@@ -14,17 +14,17 @@
 .erp-spu-selection-field [data-slot=tag-group] { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .erp-spu-selection-field [data-slot=tag] { max-width: 100%; min-height: 27px; height: auto; }
 .erp-spu-selection-field .erp-spu-query-input { flex: 1 1 16rem; min-width: min(100%, 16rem); width: auto; height: 30px; min-height: 30px; padding: 3px 2px; border: 0; box-shadow: none; background: transparent; }
-.erp-profit-freshness { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; width: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.erp-profit-freshness-title { flex: 0 0 auto; padding-top: 1px; color: var(--ink-soft); font-weight: 500; }
-.erp-profit-freshness-content { display: flex; min-width: min(100%, 18rem); flex: 1 1 28rem; flex-direction: column; align-items: flex-start; gap: 4px; }
-.erp-profit-freshness-sources { display: flex; flex-wrap: wrap; flex-wrap: balance; min-width: 0; max-width: 100%; align-items: center; gap: 4px 14px; }
-.erp-profit-freshness-fx { min-width: 0; max-width: 100%; }
-.erp-profit-freshness-sources > span, .erp-profit-freshness-fx > span { min-width: 0; overflow-wrap: anywhere; }
+.erp-profit-freshness { display: flex; flex-direction: column; gap: 8px; width: 100%; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.erp-profit-freshness-title { color: var(--ink-soft); font-weight: 500; }
+.erp-profit-freshness-content { display: flex; flex-wrap: wrap; min-width: 0; gap: 12px 24px; }
+.erp-profit-freshness-sources { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 12px 24px; }
+.erp-profit-freshness-fx { min-width: 0; }
+.erp-freshness-source { display: flex; flex-direction: column; min-width: 104px; gap: 4px; overflow-wrap: anywhere; }
+.erp-freshness-label { display: flex; align-items: center; gap: 6px; }
+.erp-freshness-source time { font-variant-numeric: tabular-nums; }
 .erp-profit-freshness [data-severity=crit] { color: var(--danger); }
-.erp-profit-freshness [data-severity=warn] { color: var(--warn); }
-.erp-freshness-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--muted); }
+.erp-freshness-dot { display: inline-block; flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .erp-profit-freshness [data-severity=ok] .erp-freshness-dot { background: var(--accent); }
-.erp-profit-freshness [data-severity=warn] .erp-freshness-dot { background: var(--warn); }
 .erp-profit-freshness [data-severity=crit] .erp-freshness-dot { background: var(--danger); }
 .erp-profit-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 16px; padding-block: 16px; }
 .erp-profit-metrics > div { min-width: 0; border-left: 2px solid var(--rule); padding-left: 14px; }

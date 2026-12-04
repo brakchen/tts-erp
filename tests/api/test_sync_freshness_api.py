@@ -34,7 +34,9 @@ def _aware(minutes_ago: int) -> datetime:
 def freshness_shop(db_engine) -> Iterator[int]:
     with Session(db_engine) as sess:
         _wipe(sess)
-        shop = ChannelAccount(platform="tiktok", shop_id=SHOP_ID, account_name="TEST_freshness")
+        shop = ChannelAccount(
+            platform="tiktok", shop_id=SHOP_ID, account_name="TEST_freshness"
+        )
         sess.add(shop)
         sess.flush()
         authorize_test_shop(sess, shop.id, SHOP_ID)
@@ -73,14 +75,30 @@ def _job(
     )
 
 
-def test_freshness_severity_follows_cycle_rule() -> None:
+@pytest.mark.parametrize(
+    ("lag", "expected"),
+    [
+        (timedelta(minutes=5), "ok"),
+        (timedelta(minutes=15), "ok"),
+        (timedelta(minutes=25), "ok"),
+        (timedelta(hours=48) - timedelta(microseconds=1), "ok"),
+        (timedelta(hours=48), "ok"),
+        (timedelta(hours=48, microseconds=1), "crit"),
+        (timedelta(hours=49), "crit"),
+    ],
+)
+def test_freshness_severity_turns_red_only_over_48_hours(
+    lag: timedelta, expected: str
+) -> None:
+    now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    assert _freshness_severity(now - lag, now) == expected
+
+
+def test_freshness_severity_handles_missing_and_naive_times() -> None:
     now = datetime.now(UTC)
-    assert _freshness_severity(now - timedelta(minutes=5), 600, now) == "ok"
-    assert _freshness_severity(now - timedelta(minutes=15), 600, now) == "warn"
-    assert _freshness_severity(now - timedelta(minutes=25), 600, now) == "crit"
-    assert _freshness_severity(None, 600, now) == "unknown"
+    assert _freshness_severity(None, now) == "unknown"
     naive = (now - timedelta(minutes=5)).replace(tzinfo=None)
-    assert _freshness_severity(naive, 600, now) == "ok"
+    assert _freshness_severity(naive, now) == "ok"
 
 
 def test_freshness_marks_stale_after_48_hours(
@@ -112,7 +130,9 @@ def test_freshness_marks_stale_after_48_hours(
     assert response.status_code == 200, response.text
     by_key = {item["key"]: item for item in response.json()["sources"]}
     assert by_key["orders"]["stale_48h"] is True
+    assert by_key["orders"]["severity"] == "crit"
     assert by_key["logistics"]["stale_48h"] is False
+    assert by_key["logistics"]["severity"] == "ok"
 
 
 def test_freshness_requires_auth(api_client) -> None:
@@ -137,7 +157,11 @@ def test_freshness_reports_shop_job_ad_rows_and_miaoshou(
     with Session(db_engine) as sess:
         sess.add_all(
             [
-                _job(job_name="tiktok.orders", status="succeeded", started_at=now - timedelta(minutes=6)),
+                _job(
+                    job_name="tiktok.orders",
+                    status="succeeded",
+                    started_at=now - timedelta(minutes=6),
+                ),
                 _job(
                     job_name="tiktok.orders",
                     status="failed",
@@ -204,13 +228,15 @@ def test_freshness_reports_shop_job_ad_rows_and_miaoshou(
 
     logistics = by_key["logistics"]
     assert logistics["basis"] == "job"
-    assert logistics["severity"] == "crit"
+    assert logistics["severity"] == "ok"
 
     miaoshou = by_key["miaoshou"]
     assert miaoshou["scope"] == "system"
     assert miaoshou["job_name"] == "miaoshou.packages"
     assert miaoshou["basis"] == "job"
-    assert abs(_parse(miaoshou["synced_at"]) - (now + timedelta(minutes=5, seconds=20))) < timedelta(seconds=2)
+    assert abs(
+        _parse(miaoshou["synced_at"]) - (now + timedelta(minutes=5, seconds=20))
+    ) < timedelta(seconds=2)
 
 
 def test_freshness_falls_back_to_cursor_and_flags_failed_run(
@@ -254,12 +280,58 @@ def test_freshness_falls_back_to_cursor_and_flags_failed_run(
     orders = by_key["orders"]
     assert orders["basis"] == "cursor"
     assert orders["severity"] == "ok"
-    assert abs(_parse(orders["synced_at"]) - cursor_at.replace(tzinfo=UTC)) < timedelta(seconds=2)
+    assert abs(_parse(orders["synced_at"]) - cursor_at.replace(tzinfo=UTC)) < timedelta(
+        seconds=2
+    )
 
     logistics = by_key["logistics"]
     assert logistics["last_status"] == "failed"
-    assert logistics["severity"] in {"warn", "crit"}
+    assert logistics["severity"] == "unknown"
+    assert logistics["stale_48h"] is False
     assert "最近一次运行失败" in logistics["detail"]
+
+
+@pytest.mark.parametrize(("hours_ago", "expected"), [(2, "ok"), (49, "crit")])
+def test_freshness_failure_does_not_override_age(
+    api_client,
+    readonly_key,
+    db_engine,
+    freshness_shop: int,
+    hours_ago: int,
+    expected: str,
+) -> None:
+    now = datetime.now(UTC)
+    with Session(db_engine) as sess:
+        sess.add(
+            SyncCursor(
+                job_name="tiktok.orders",
+                scope=SHOP_ID,
+                cursor_epoch_ms=1,
+                updated_at=(now - timedelta(hours=hours_ago)).replace(tzinfo=None),
+            )
+        )
+        sess.add(
+            _job(
+                job_name="tiktok.orders",
+                status="failed",
+                started_at=now - timedelta(minutes=1),
+            )
+        )
+        sess.commit()
+
+    response = api_client.get(
+        "/v2/sync/freshness",
+        params={"shop_pk": freshness_shop},
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert response.status_code == 200, response.text
+    orders = next(
+        item for item in response.json()["sources"] if item["key"] == "orders"
+    )
+    assert orders["last_status"] == "failed"
+    assert orders["severity"] == expected
+    assert orders["stale_48h"] is (expected == "crit")
+    assert "最近一次运行失败" in orders["detail"]
 
 
 def _parse(value: str) -> datetime:
