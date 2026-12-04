@@ -4912,6 +4912,11 @@ CREATE INDEX IF NOT EXISTS idx_plugin_logs_seller_time ON plugin.plugin_logs USI
 CREATE INDEX IF NOT EXISTS ix_ad_daily_roi_seller_product_day ON plugin.ad_daily USING btree (seller_id, product_id, day) INCLUDE (campaign_id, mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value) WHERE (endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'::text);
 
 
+-- Name: ix_ad_raw_log_empty_observation; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_ad_raw_log_empty_observation ON plugin.ad_raw_log USING btree (seller_id, endpoint, kind, day) INCLUDE (advertiser_id, campaign_id) WHERE ((empty_table_success IS TRUE) AND (campaign_id IS NOT NULL));
+
+
 -- Name: ix_after_sale_items_shop_cancel; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_after_sale_items_shop_cancel ON plugin.after_sale_items USING btree (shop_id, cancel_id);

@@ -223,7 +223,13 @@ def get(api_client, readonly_key, scope, **params):
 
 @pytest.mark.parametrize("active_rw", [False, True], ids=["fresh", "read-write"])
 def test_http_comparison_preserves_session_snapshot_boundary(
-    api_client, readonly_key, comparison_scope, db_engine, monkeypatch, caplog, active_rw
+    api_client,
+    readonly_key,
+    comparison_scope,
+    db_engine,
+    monkeypatch,
+    caplog,
+    active_rw,
 ):
     from tts_erp_v2.api.deps import get_session
 
@@ -542,7 +548,7 @@ def test_availability_history_reads_are_bounded_and_do_not_load_raw_payloads(
     sql, options = raw_reads[0]
     assert "response_body" not in sql
     assert "empty_table_success" in sql.split("WHERE", 1)[1]
-    assert options.get("yield_per") == 500
+    assert options.get("yield_per") == 5000
 
 
 def test_missing_source_is_unavailable_not_success_empty(
@@ -677,7 +683,6 @@ def test_successful_empty_ads_and_local_start_cutoff(
     )
 
 
-
 def test_empty_ads_without_column_are_not_availability_evidence(
     api_client, readonly_key, comparison_scope, db_engine
 ):
@@ -707,8 +712,71 @@ def test_empty_ads_without_column_are_not_availability_evidence(
     assert get(api_client, readonly_key, scope, activity="all").status_code == 503
 
 
-def test_negative_canonical_roi_is_not_hidden(
+def test_observation_streams_keep_history_and_empty_days_across_batches(
+    comparison_scope, db_engine, monkeypatch
+):
+    from tts_erp_v2.analytics.spu_deterioration_alert import availability
+    from tts_erp_v2.analytics.spu_profitability import consistent_read_snapshot
 
+    monkeypatch.setattr(availability, "_OBSERVATION_FETCH_BATCH_SIZE", 2)
+    anchor = comparison_scope["anchor"]
+    with Session(db_engine) as session:
+        for ago in (100, 102):
+            for product in ("TEST_STREAM_A", "TEST_STREAM_B"):
+                session.add(
+                    AdDaily(
+                        seller_id="TEST_COMPARE_SHOP",
+                        advertiser_id="TEST_ADV",
+                        campaign_id="TEST_STREAM",
+                        endpoint=ENDPOINT,
+                        product_id=product,
+                        day=anchor - timedelta(days=ago),
+                    )
+                )
+        for ago, flag, endpoint in (
+            (101, True, ENDPOINT),
+            (101, True, ENDPOINT),
+            (103, False, ENDPOINT),
+            (104, None, ENDPOINT),
+            (105, True, "TEST_OTHER_ENDPOINT"),
+            (-1, True, ENDPOINT),
+        ):
+            session.add(
+                AdRawLog(
+                    seller_id="TEST_COMPARE_SHOP",
+                    advertiser_id="TEST_ADV",
+                    campaign_id="TEST_STREAM",
+                    endpoint=endpoint,
+                    kind="daily",
+                    day=anchor - timedelta(days=ago),
+                    request_url="https://example.invalid",
+                    request_method="POST",
+                    response_status=200,
+                    response_body=None,
+                    empty_table_success=flag,
+                )
+            )
+        session.commit()
+
+    with Session(db_engine) as session, consistent_read_snapshot(session) as now:
+        observed = availability.resolve_availability(
+            session,
+            shop=session.get(ChannelAccount, comparison_scope["shop"]),
+            timezone=TZ,
+            now=now,
+        )
+    assert observed.observations[("TEST_ADV", "TEST_STREAM")] == {
+        anchor - timedelta(days=ago) for ago in (100, 101, 102)
+    }
+    assert not observed.ad_gaps(
+        anchor - timedelta(days=102), anchor - timedelta(days=100)
+    )
+    assert observed.observations[("TEST_ADV", "TEST_CAMPAIGN")] == {
+        anchor - timedelta(days=ago) for ago in range(14)
+    }
+
+
+def test_negative_canonical_roi_is_not_hidden(
     api_client, readonly_key, comparison_scope, db_engine
 ):
     scope = comparison_scope
@@ -855,8 +923,12 @@ def test_general_financial_sync_issues_preserve_canonical_comparison_values(
         assert actual["spuPk"] == expected["spuPk"]
         for period in ("previous", "current"):
             for field in (
-                "Roi", "NetProfitCny", "OrderCount", "SpendCny",
-                "NoOrderAdSpend", "RoiUnavailableReason",
+                "Roi",
+                "NetProfitCny",
+                "OrderCount",
+                "SpendCny",
+                "NoOrderAdSpend",
+                "RoiUnavailableReason",
             ):
                 assert actual[period + field] == expected[period + field]
         assert actual["warnings"] == expected["warnings"]

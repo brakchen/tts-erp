@@ -33,6 +33,9 @@ from tts_erp_v2.db.models import (
 
 AD_ENDPOINT = "/oec_ads/shopping/v1/oec/stat/post_product_list"
 SOURCE_JOBS = ("tiktok.orders", "tiktok.after_sales", "tiktok.finance")
+# Only three scalar metadata columns are streamed. A larger bounded buffer
+# avoids hundreds of cloud-DB FETCH round trips without loading raw payloads.
+_OBSERVATION_FETCH_BATCH_SIZE = 5000
 
 
 class ComparisonUnavailable(RuntimeError):
@@ -159,7 +162,7 @@ def resolve_availability(
             AdDaily.day <= cutoff,
         )
         .distinct()
-        .execution_options(yield_per=500)
+        .execution_options(yield_per=_OBSERVATION_FETCH_BATCH_SIZE)
     )
     for advertiser, campaign, day in daily:
         observations[(advertiser, campaign)].add(day)
@@ -178,7 +181,7 @@ def resolve_availability(
             AdRawLog.empty_table_success.is_(True),
         )
         .distinct()
-        .execution_options(yield_per=500)
+        .execution_options(yield_per=_OBSERVATION_FETCH_BATCH_SIZE)
     )
     for advertiser, campaign, day in raw_rows:
         assert campaign is not None and day is not None
