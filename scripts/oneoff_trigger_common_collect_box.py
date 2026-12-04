@@ -9,6 +9,7 @@ Idempotent: upsert on (procurement_account_id, external_product_id).
 Usage:
     /home/schan/tts-erp/.venv/bin/python scripts/oneoff_trigger_common_collect_box.py
 """
+
 from __future__ import annotations
 
 import os

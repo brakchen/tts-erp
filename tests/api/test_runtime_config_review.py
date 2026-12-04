@@ -22,7 +22,10 @@ pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 @pytest.fixture
 def review_config(api_client, db_engine, readwrite_key):
     key = f"test_runtime_review_{uuid4().hex}"
-    headers = {"Authorization": f"Bearer {readwrite_key}", "X-Requested-With": "tts-erp"}
+    headers = {
+        "Authorization": f"Bearer {readwrite_key}",
+        "X-Requested-With": "tts-erp",
+    }
     base = f"/v2/config/runtime/items/{key}"
     created = api_client.post(
         "/v2/config/runtime/items",
@@ -37,9 +40,15 @@ def review_config(api_client, db_engine, readwrite_key):
     assert created.status_code == 201, created.text
     yield key, base, headers, created.json()
     with Session(db_engine) as session:
-        session.execute(delete(RuntimeConfigRevision).where(RuntimeConfigRevision.config_key == key))
-        session.execute(delete(RuntimeConfigItem).where(RuntimeConfigItem.config_key == key))
-        session.execute(delete(RuntimeConfigSecret).where(RuntimeConfigSecret.name == key))
+        session.execute(
+            delete(RuntimeConfigRevision).where(RuntimeConfigRevision.config_key == key)
+        )
+        session.execute(
+            delete(RuntimeConfigItem).where(RuntimeConfigItem.config_key == key)
+        )
+        session.execute(
+            delete(RuntimeConfigSecret).where(RuntimeConfigSecret.name == key)
+        )
         session.commit()
 
 
@@ -53,8 +62,14 @@ def _state(db_engine, key):
             .order_by(RuntimeConfigRevision.version)
         ).all()
         return (
-            item.draft_version, item.published_version, item.draft_payload, item.updated_at,
-            [(row.version, row.payload, row.comment, row.created_at) for row in revisions],
+            item.draft_version,
+            item.published_version,
+            item.draft_payload,
+            item.updated_at,
+            [
+                (row.version, row.payload, row.comment, row.created_at)
+                for row in revisions
+            ],
         )
 
 
@@ -67,11 +82,15 @@ def _body(detail, candidate, **extra):
     }
 
 
-def test_review_preview_is_read_only_and_preserves_large_integer(api_client, db_engine, review_config):
+def test_review_preview_is_read_only_and_preserves_large_integer(
+    api_client, db_engine, review_config
+):
     key, base, headers, detail = review_config
     before = _state(db_engine, key)
     payload = {"z": [9007199254740993, 9007199254740995], "a": {"enabled": True}}
-    response = api_client.post(f"{base}/preview", headers=headers, json=_body(detail, payload))
+    response = api_client.post(
+        f"{base}/preview", headers=headers, json=_body(detail, payload)
+    )
     assert response.status_code == 200, response.text
     assert response.json() == {
         "configKey": key,
@@ -79,17 +98,22 @@ def test_review_preview_is_read_only_and_preserves_large_integer(api_client, db_
         "publishedVersion": None,
         "hasChanges": True,
         "publishedText": None,
-        "candidateText": json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        "candidateText": json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, indent=2
+        ),
         "sourceRevisionVersion": None,
     }
     assert _state(db_engine, key) == before
 
 
-def test_review_atomic_publish_uses_candidate_without_intermediate_draft(api_client, db_engine, review_config):
+def test_review_atomic_publish_uses_candidate_without_intermediate_draft(
+    api_client, db_engine, review_config
+):
     key, base, headers, detail = review_config
     payload = {"value": "TEST candidate", "large": 9007199254740993}
     response = api_client.post(
-        f"{base}/publish", headers=headers,
+        f"{base}/publish",
+        headers=headers,
         json=_body(detail, payload, comment="TEST atomic publish"),
     )
     assert response.status_code == 200, response.text
@@ -100,7 +124,9 @@ def test_review_atomic_publish_uses_candidate_without_intermediate_draft(api_cli
     assert state[4][0][:3] == (1, payload, "TEST atomic publish")
 
 
-def test_review_empty_first_publication_without_saved_draft(api_client, db_engine, review_config):
+def test_review_empty_first_publication_without_saved_draft(
+    api_client, db_engine, review_config
+):
     key, base, headers, detail = review_config
     with Session(db_engine) as session:
         item = session.get(RuntimeConfigItem, key)
@@ -109,16 +135,22 @@ def test_review_empty_first_publication_without_saved_draft(api_client, db_engin
         item.draft_version = 0
         session.commit()
     detail = api_client.get(base, headers=headers).json()
-    preview = api_client.post(f"{base}/preview", headers=headers, json=_body(detail, {}))
+    preview = api_client.post(
+        f"{base}/preview", headers=headers, json=_body(detail, {})
+    )
     assert preview.status_code == 200, preview.text
     assert preview.json()["hasChanges"] is True
     assert preview.json()["publishedText"] is None
-    published = api_client.post(f"{base}/publish", headers=headers, json=_body(detail, {}))
+    published = api_client.post(
+        f"{base}/publish", headers=headers, json=_body(detail, {})
+    )
     assert published.status_code == 200, published.text
     assert _state(db_engine, key)[:3] == (1, 1, None)
 
 
-def test_review_flush_failure_rolls_back_candidate_and_old_draft(api_client, db_engine, review_config, monkeypatch):
+def test_review_flush_failure_rolls_back_candidate_and_old_draft(
+    api_client, db_engine, review_config, monkeypatch
+):
     from tts_erp_v2.api.v2 import config
 
     key, base, headers, detail = review_config
@@ -131,52 +163,79 @@ def test_review_flush_failure_rolls_back_candidate_and_old_draft(api_client, db_
 
     monkeypatch.setattr(config, "publish", fail_after_flush)
     with pytest.raises(RuntimeError, match="TEST failure after publication flush"):
-        api_client.post(f"{base}/publish", headers=headers, json=_body(detail, {"value": "TEST candidate"}))
+        api_client.post(
+            f"{base}/publish",
+            headers=headers,
+            json=_body(detail, {"value": "TEST candidate"}),
+        )
     assert _state(db_engine, key) == before
 
 
-@pytest.mark.parametrize("candidate,has_changes", [
-    ({"object": {"b": 2, "a": 1}, "array": [1, 2], "value": 1}, False),
-    ({"object": {"a": 1, "b": 2}, "array": [2, 1], "value": 1}, True),
-    ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": True}, True),
-    ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": 1.0}, False),
-    ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": "1"}, True),
-    ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": None}, True),
-])
-def test_review_semantic_equality(api_client, db_engine, review_config, candidate, has_changes):
+@pytest.mark.parametrize(
+    "candidate,has_changes",
+    [
+        ({"object": {"b": 2, "a": 1}, "array": [1, 2], "value": 1}, False),
+        ({"object": {"a": 1, "b": 2}, "array": [2, 1], "value": 1}, True),
+        ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": True}, True),
+        ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": 1.0}, False),
+        ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": "1"}, True),
+        ({"object": {"a": 1, "b": 2}, "array": [1, 2], "value": None}, True),
+    ],
+)
+def test_review_semantic_equality(
+    api_client, db_engine, review_config, candidate, has_changes
+):
     key, base, headers, detail = review_config
     original = {"object": {"a": 1, "b": 2}, "array": [1, 2], "value": 1}
-    assert api_client.post(f"{base}/publish", headers=headers, json=_body(detail, original)).status_code == 200
+    assert (
+        api_client.post(
+            f"{base}/publish", headers=headers, json=_body(detail, original)
+        ).status_code
+        == 200
+    )
     detail = api_client.get(base, headers=headers).json()
     before = _state(db_engine, key)
-    preview = api_client.post(f"{base}/preview", headers=headers, json=_body(detail, candidate))
+    preview = api_client.post(
+        f"{base}/preview", headers=headers, json=_body(detail, candidate)
+    )
     assert preview.status_code == 200, preview.text
     assert preview.json()["hasChanges"] is has_changes
     assert json.loads(preview.json()["publishedText"]) == original
     assert _state(db_engine, key) == before
     if not has_changes:
-        duplicate = api_client.post(f"{base}/publish", headers=headers, json=_body(detail, candidate))
+        duplicate = api_client.post(
+            f"{base}/publish", headers=headers, json=_body(detail, candidate)
+        )
         assert duplicate.status_code == 409, duplicate.text
-        assert duplicate.json()["detail"] == "candidate matches current published configuration"
+        assert (
+            duplicate.json()["detail"]
+            == "candidate matches current published configuration"
+        )
         assert _state(db_engine, key) == before
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
-@pytest.mark.parametrize("override,status", [
-    ({"expectedDraftVersion": 0}, 409),
-    ({"expectedPublishedVersion": 1}, 409),
-    ({"payload": None}, 422),
-    ({"payload": []}, 422),
-    ({"rollout": []}, 422),
-    ({"draftRollout": []}, 422),
-    ({"sourceRevisionVersion": 99}, 404),
-    ({"payload": {"token": "secret://test_runtime_missing_review"}}, 422),
-])
-def test_review_failure_preserves_all_state(api_client, db_engine, review_config, operation, override, status):
+@pytest.mark.parametrize(
+    "override,status",
+    [
+        ({"expectedDraftVersion": 0}, 409),
+        ({"expectedPublishedVersion": 1}, 409),
+        ({"payload": None}, 422),
+        ({"payload": []}, 422),
+        ({"rollout": []}, 422),
+        ({"draftRollout": []}, 422),
+        ({"sourceRevisionVersion": 99}, 404),
+        ({"payload": {"token": "secret://test_runtime_missing_review"}}, 422),
+    ],
+)
+def test_review_failure_preserves_all_state(
+    api_client, db_engine, review_config, operation, override, status
+):
     key, base, headers, detail = review_config
     before = _state(db_engine, key)
     response = api_client.post(
-        f"{base}/{operation}", headers=headers,
+        f"{base}/{operation}",
+        headers=headers,
         json=_body(detail, {"value": "TEST candidate"}, **override),
     )
     assert response.status_code == status, response.text
@@ -184,16 +243,23 @@ def test_review_failure_preserves_all_state(api_client, db_engine, review_config
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
-@pytest.mark.parametrize("raw_number", ["1e400", "-1e400", "NaN", "Infinity", "-Infinity"])
-def test_review_rejects_nested_nonfinite_raw_numbers(api_client, db_engine, review_config, operation, raw_number):
+@pytest.mark.parametrize(
+    "raw_number", ["1e400", "-1e400", "NaN", "Infinity", "-Infinity"]
+)
+def test_review_rejects_nested_nonfinite_raw_numbers(
+    api_client, db_engine, review_config, operation, raw_number
+):
     key, base, headers, detail = review_config
     before = _state(db_engine, key)
     # Use raw JSON: httpx's json= serializer itself rejects NaN/Infinity, while
     # Starlette's existing parser accepts them and overflows +/-1e400 to inf.
     raw = (
-        '{"expectedDraftVersion": ' + str(detail["draftVersion"])
+        '{"expectedDraftVersion": '
+        + str(detail["draftVersion"])
         + ', "expectedPublishedVersion": null, '
-        + '"payload": {"unconstrained": [{"number": ' + raw_number + '}]}}'
+        + '"payload": {"unconstrained": [{"number": '
+        + raw_number
+        + "}]}}"
     )
     response = api_client.post(
         f"{base}/{operation}",
@@ -206,23 +272,35 @@ def test_review_rejects_nested_nonfinite_raw_numbers(api_client, db_engine, revi
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
-def test_review_requires_explicit_published_version(api_client, db_engine, review_config, operation):
+def test_review_requires_explicit_published_version(
+    api_client, db_engine, review_config, operation
+):
     key, base, headers, detail = review_config
     before = _state(db_engine, key)
-    response = api_client.post(f"{base}/{operation}", headers=headers, json={
-        "expectedDraftVersion": detail["draftVersion"], "payload": {},
-    })
+    response = api_client.post(
+        f"{base}/{operation}",
+        headers=headers,
+        json={
+            "expectedDraftVersion": detail["draftVersion"],
+            "payload": {},
+        },
+    )
     assert response.status_code == 422, response.text
     assert _state(db_engine, key) == before
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
-def test_review_requires_write_role(api_client, db_engine, review_config, readonly_key, operation):
+def test_review_requires_write_role(
+    api_client, db_engine, review_config, readonly_key, operation
+):
     key, base, _, detail = review_config
     before = _state(db_engine, key)
     response = api_client.post(
         f"{base}/{operation}",
-        headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
+        headers={
+            "Authorization": f"Bearer {readonly_key}",
+            "X-Requested-With": "tts-erp",
+        },
         json=_body(detail, {}),
     )
     assert response.status_code == 403, response.text
@@ -230,18 +308,28 @@ def test_review_requires_write_role(api_client, db_engine, review_config, readon
 
 
 @pytest.mark.parametrize("other_command", ["draft", "publish"])
-def test_review_final_publish_rejects_changes_since_preview(api_client, db_engine, review_config, other_command):
+def test_review_final_publish_rejects_changes_since_preview(
+    api_client, db_engine, review_config, other_command
+):
     key, base, headers, detail = review_config
     body = _body(detail, {"value": "TEST reviewed"})
     preview = api_client.post(f"{base}/preview", headers=headers, json=body)
     assert preview.status_code == 200, preview.text
     if other_command == "draft":
-        changed = api_client.put(f"{base}/draft", headers=headers, json={
-            "expectedDraftVersion": detail["draftVersion"],
-            "payload": {"value": "TEST another operator"},
-        })
+        changed = api_client.put(
+            f"{base}/draft",
+            headers=headers,
+            json={
+                "expectedDraftVersion": detail["draftVersion"],
+                "payload": {"value": "TEST another operator"},
+            },
+        )
     else:
-        changed = api_client.post(f"{base}/publish", headers=headers, json=_body(detail, {"value": "TEST another operator"}))
+        changed = api_client.post(
+            f"{base}/publish",
+            headers=headers,
+            json=_body(detail, {"value": "TEST another operator"}),
+        )
     assert changed.status_code == 200, changed.text
     before = _state(db_engine, key)
     response = api_client.post(f"{base}/publish", headers=headers, json=body)
@@ -250,16 +338,28 @@ def test_review_final_publish_rejects_changes_since_preview(api_client, db_engin
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
-def test_review_revalidates_schema_active_secrets_and_retirement(api_client, db_engine, review_config, operation):
+def test_review_revalidates_schema_active_secrets_and_retirement(
+    api_client, db_engine, review_config, operation
+):
     key, base, headers, detail = review_config
     with Session(db_engine) as session:
-        session.add(RuntimeConfigSecret(name=key, encrypted_value=b"TEST_cipher", fingerprint="TEST_fp"))
+        session.add(
+            RuntimeConfigSecret(
+                name=key, encrypted_value=b"TEST_cipher", fingerprint="TEST_fp"
+            )
+        )
         item = session.get(RuntimeConfigItem, key)
         assert item is not None
-        item.json_schema = {"type": "object", "required": ["value"], "properties": {"value": {"type": "integer"}}}
+        item.json_schema = {
+            "type": "object",
+            "required": ["value"],
+            "properties": {"value": {"type": "integer"}},
+        }
         session.commit()
     before = _state(db_engine, key)
-    invalid_schema = api_client.post(f"{base}/{operation}", headers=headers, json=_body(detail, {"value": True}))
+    invalid_schema = api_client.post(
+        f"{base}/{operation}", headers=headers, json=_body(detail, {"value": True})
+    )
     assert invalid_schema.status_code == 422, invalid_schema.text
     assert invalid_schema.json()["detail"] == {"code": "runtime_schema_invalid"}
     assert _state(db_engine, key) == before
@@ -278,19 +378,27 @@ def test_review_revalidates_schema_active_secrets_and_retirement(api_client, db_
         secret.retired_at = datetime.now(UTC)
         session.commit()
     before = _state(db_engine, key)
-    retired_secret = api_client.post(f"{base}/{operation}", headers=headers, json=_body(detail, {"token": f"secret://{key}"}))
+    retired_secret = api_client.post(
+        f"{base}/{operation}",
+        headers=headers,
+        json=_body(detail, {"token": f"secret://{key}"}),
+    )
     assert retired_secret.status_code == 422, retired_secret.text
     assert retired_secret.json()["detail"] == {"code": "runtime_secret_unavailable"}
     assert _state(db_engine, key) == before
     api_client.post(f"{base}/retire", headers=headers)
     before = _state(db_engine, key)
-    retired_item = api_client.post(f"{base}/{operation}", headers=headers, json=_body(detail, {}))
+    retired_item = api_client.post(
+        f"{base}/{operation}", headers=headers, json=_body(detail, {})
+    )
     assert retired_item.status_code == 409, retired_item.text
     assert _state(db_engine, key) == before
 
 
 @pytest.mark.parametrize("candidate_mode", [False, True])
-def test_review_publish_preserves_unrelated_legacy_metadata(api_client, db_engine, review_config, candidate_mode):
+def test_review_publish_preserves_unrelated_legacy_metadata(
+    api_client, db_engine, review_config, candidate_mode
+):
     key, base, headers, detail = review_config
     body = {
         "expectedDraftVersion": detail["draftVersion"],
@@ -308,18 +416,22 @@ def test_review_publish_preserves_unrelated_legacy_metadata(api_client, db_engin
     assert state[4][0][1] == expected_payload
 
 
-def test_review_legacy_publish_retains_string_validation_detail(api_client, db_engine, review_config):
+def test_review_legacy_publish_retains_string_validation_detail(
+    api_client, db_engine, review_config
+):
     key, base, headers, detail = review_config
     with Session(db_engine) as session:
         item = session.get(RuntimeConfigItem, key)
         assert item is not None
         item.json_schema = {
-            "type": "object", "properties": {"value": {"type": "integer"}}
+            "type": "object",
+            "properties": {"value": {"type": "integer"}},
         }
         session.commit()
     before = _state(db_engine, key)
     rejected = api_client.post(
-        f"{base}/publish", headers=headers,
+        f"{base}/publish",
+        headers=headers,
         json={"expectedDraftVersion": detail["draftVersion"]},
     )
     assert rejected.status_code == 422, rejected.text
@@ -327,23 +439,52 @@ def test_review_legacy_publish_retains_string_validation_detail(api_client, db_e
     assert _state(db_engine, key) == before
 
 
-def test_review_history_source_and_legacy_publish_compatibility(api_client, db_engine, review_config):
+def test_review_history_source_and_legacy_publish_compatibility(
+    api_client, db_engine, review_config
+):
     key, base, headers, detail = review_config
     # Legacy mode still publishes the saved server draft.
-    legacy = api_client.post(f"{base}/publish", headers=headers, json={"expectedDraftVersion": 1, "comment": "TEST legacy"})
+    legacy = api_client.post(
+        f"{base}/publish",
+        headers=headers,
+        json={"expectedDraftVersion": 1, "comment": "TEST legacy"},
+    )
     assert legacy.status_code == 200, legacy.text
     assert _state(db_engine, key)[4][0][1] == detail["draftPayload"]
     detail = api_client.get(base, headers=headers).json()
-    saved = api_client.put(f"{base}/draft", headers=headers, json={"expectedDraftVersion": detail["draftVersion"], "payload": {"value": "TEST v2"}})
+    saved = api_client.put(
+        f"{base}/draft",
+        headers=headers,
+        json={
+            "expectedDraftVersion": detail["draftVersion"],
+            "payload": {"value": "TEST v2"},
+        },
+    )
     assert saved.status_code == 200, saved.text
     before = _state(db_engine, key)
-    conflict = api_client.post(f"{base}/publish", headers=headers, json={"expectedDraftVersion": saved.json()["draftVersion"], "expectedPublishedVersion": None})
+    conflict = api_client.post(
+        f"{base}/publish",
+        headers=headers,
+        json={
+            "expectedDraftVersion": saved.json()["draftVersion"],
+            "expectedPublishedVersion": None,
+        },
+    )
     assert conflict.status_code == 409, conflict.text
     assert _state(db_engine, key) == before
-    accepted = api_client.post(f"{base}/publish", headers=headers, json={"expectedDraftVersion": saved.json()["draftVersion"], "expectedPublishedVersion": 1})
+    accepted = api_client.post(
+        f"{base}/publish",
+        headers=headers,
+        json={
+            "expectedDraftVersion": saved.json()["draftVersion"],
+            "expectedPublishedVersion": 1,
+        },
+    )
     assert accepted.status_code == 200, accepted.text
     detail = api_client.get(base, headers=headers).json()
-    body = _body(detail, {"value": "TEST edited historical candidate"}, sourceRevisionVersion=1)
+    body = _body(
+        detail, {"value": "TEST edited historical candidate"}, sourceRevisionVersion=1
+    )
     preview = api_client.post(f"{base}/preview", headers=headers, json=body)
     assert preview.status_code == 200, preview.text
     assert preview.json()["sourceRevisionVersion"] == 1
@@ -352,7 +493,9 @@ def test_review_history_source_and_legacy_publish_compatibility(api_client, db_e
     assert published.json()["publishedVersion"] == 3
 
 
-def test_publish_cas_preserves_erp_draft_saved_after_review(api_client, db_engine, review_config, monkeypatch):
+def test_publish_cas_preserves_erp_draft_saved_after_review(
+    api_client, db_engine, review_config, monkeypatch
+):
     """A valid precheck is not permission to erase a subsequent editor's draft."""
     from tts_erp_v2.api.v2 import config
 
@@ -370,15 +513,20 @@ def test_publish_cas_preserves_erp_draft_saved_after_review(api_client, db_engin
         return reviewed
 
     monkeypatch.setattr(config, "review_candidate", interleave)
-    response = api_client.post(f"{base}/publish", headers=headers,
-                               json=_body(detail, {"value": "TEST stale upload"}))
+    response = api_client.post(
+        f"{base}/publish",
+        headers=headers,
+        json=_body(detail, {"value": "TEST stale upload"}),
+    )
     assert response.status_code == 409, response.text
     state = _state(db_engine, key)
     assert state[:3] == (2, None, {"value": "TEST newer ERP draft"})
     assert state[4] == []
 
 
-def test_draft_cas_cannot_overwrite_concurrent_publication(api_client, db_engine, review_config, monkeypatch):
+def test_draft_cas_cannot_overwrite_concurrent_publication(
+    api_client, db_engine, review_config, monkeypatch
+):
     from tts_erp_v2.api.v2 import config
     from tts_erp_v2.runtime_config.repository import publish
 
@@ -390,14 +538,24 @@ def test_draft_cas_cannot_overwrite_concurrent_publication(api_client, db_engine
         with Session(db_engine) as publisher:
             item = publisher.get(RuntimeConfigItem, key)
             assert item is not None
-            publish(publisher, item=item,
-                    payload={"value": "TEST winning publication"}, comment="TEST race", actor="TEST")
+            publish(
+                publisher,
+                item=item,
+                payload={"value": "TEST winning publication"},
+                comment="TEST race",
+                actor="TEST",
+            )
             publisher.commit()
 
     monkeypatch.setattr(config, "validate_payload", interleave)
-    response = api_client.put(f"{base}/draft", headers=headers,
-                              json={"expectedDraftVersion": detail["draftVersion"],
-                                    "payload": {"value": "TEST stale draft"}})
+    response = api_client.put(
+        f"{base}/draft",
+        headers=headers,
+        json={
+            "expectedDraftVersion": detail["draftVersion"],
+            "payload": {"value": "TEST stale draft"},
+        },
+    )
     assert response.status_code == 409, response.text
     state = _state(db_engine, key)
     assert state[:3] == (2, 1, None)
@@ -408,7 +566,10 @@ def test_draft_cas_cannot_overwrite_concurrent_publication(api_client, db_engine
 @pytest.mark.parametrize("first_command", ["draft", "publish"])
 @pytest.mark.parametrize("stale_command", ["draft", "publish"])
 def test_runtime_database_write_rejects_stale_observation(
-    db_engine, review_config, first_command, stale_command,
+    db_engine,
+    review_config,
+    first_command,
+    stale_command,
 ):
     """Both writers read first; the second must lose at the database boundary."""
     from tts_erp_v2.db.optimistic import OptimisticConflictError
@@ -422,44 +583,75 @@ def test_runtime_database_write_rejects_stale_observation(
         assert winning_item.draft_version == stale_item.draft_version
 
         if first_command == "draft":
-            save_draft(winner, item=winning_item, payload={"value": "TEST winner draft"})
+            save_draft(
+                winner, item=winning_item, payload={"value": "TEST winner draft"}
+            )
         else:
-            publish(winner, item=winning_item, payload={"value": "TEST winner publish"}, comment=None, actor="TEST winner")
+            publish(
+                winner,
+                item=winning_item,
+                payload={"value": "TEST winner publish"},
+                comment=None,
+                actor="TEST winner",
+            )
         winner.commit()
         before = _state(db_engine, key)
 
         with pytest.raises(OptimisticConflictError, match="draft version conflict"):
             if stale_command == "draft":
-                save_draft(stale, item=stale_item, payload={"value": "TEST stale draft"})
+                save_draft(
+                    stale, item=stale_item, payload={"value": "TEST stale draft"}
+                )
             else:
-                publish(stale, item=stale_item, payload={"value": "TEST stale publish"}, comment=None, actor="TEST stale")
+                publish(
+                    stale,
+                    item=stale_item,
+                    payload={"value": "TEST stale publish"},
+                    comment=None,
+                    actor="TEST stale",
+                )
         stale.rollback()
     assert _state(db_engine, key) == before
 
 
 @pytest.mark.parametrize("operation", ["preview", "publish"])
 def test_runtime_v1_editor_cannot_replace_other_operators_v2(
-    api_client, db_engine, review_config, operation,
+    api_client,
+    db_engine,
+    review_config,
+    operation,
 ):
     key, base, headers, initial = review_config
-    first = api_client.post(f"{base}/publish", headers=headers, json=_body(initial, {"value": "TEST V1"}))
+    first = api_client.post(
+        f"{base}/publish", headers=headers, json=_body(initial, {"value": "TEST V1"})
+    )
     assert first.status_code == 200, first.text
     v1 = api_client.get(base, headers=headers).json()
     assert v1["publishedVersion"] == 1
 
-    a = api_client.post(f"{base}/publish", headers=headers, json=_body(v1, {"value": "TEST A V2"}))
+    a = api_client.post(
+        f"{base}/publish", headers=headers, json=_body(v1, {"value": "TEST A V2"})
+    )
     assert a.status_code == 200, a.text
     assert a.json()["publishedVersion"] == 2
     before = _state(db_engine, key)
 
-    b = api_client.post(f"{base}/{operation}", headers=headers, json=_body(v1, {"value": "TEST B based on V1"}))
+    b = api_client.post(
+        f"{base}/{operation}",
+        headers=headers,
+        json=_body(v1, {"value": "TEST B based on V1"}),
+    )
     assert b.status_code == 409, b.text
     assert _state(db_engine, key) == before
 
 
-@pytest.mark.parametrize("commands", [("draft", "draft"), ("draft", "publish"), ("publish", "publish")])
+@pytest.mark.parametrize(
+    "commands", [("draft", "draft"), ("draft", "publish"), ("publish", "publish")]
+)
 def test_runtime_simultaneous_writers_commit_only_one_generation(
-    db_engine, review_config, commands,
+    db_engine,
+    review_config,
+    commands,
 ):
     """Both transactions load the same version before either writes."""
     from concurrent.futures import ThreadPoolExecutor
@@ -481,7 +673,13 @@ def test_runtime_simultaneous_writers_commit_only_one_generation(
                 if command == "draft":
                     save_draft(session, item=item, payload=payload)
                 else:
-                    publish(session, item=item, payload=payload, comment=None, actor="TEST simultaneous")
+                    publish(
+                        session,
+                        item=item,
+                        payload=payload,
+                        comment=None,
+                        actor="TEST simultaneous",
+                    )
                 session.commit()
                 return True, payload, command
             except OptimisticConflictError:
@@ -489,7 +687,10 @@ def test_runtime_simultaneous_writers_commit_only_one_generation(
                 return False, payload, command
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        jobs = [executor.submit(write, index, command) for index, command in enumerate(commands)]
+        jobs = [
+            executor.submit(write, index, command)
+            for index, command in enumerate(commands)
+        ]
         results = [job.result(timeout=20) for job in jobs]
     winners = [result for result in results if result[0]]
     assert len(winners) == 1
@@ -507,7 +708,11 @@ def test_runtime_simultaneous_writers_commit_only_one_generation(
 
 @pytest.mark.parametrize("operation", ["draft", "publish", "rollback"])
 def test_runtime_api_maps_database_conflict_after_precheck_to_409(
-    api_client, db_engine, review_config, monkeypatch, operation,
+    api_client,
+    db_engine,
+    review_config,
+    monkeypatch,
+    operation,
 ):
     """Interleave a committed winner after the route's initial version check."""
     from tts_erp_v2.api.v2 import config
@@ -515,7 +720,11 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
 
     key, base, headers, detail = review_config
     if operation == "rollback":
-        seeded = api_client.post(f"{base}/publish", headers=headers, json=_body(detail, {"value": "TEST history"}))
+        seeded = api_client.post(
+            f"{base}/publish",
+            headers=headers,
+            json=_body(detail, {"value": "TEST history"}),
+        )
         assert seeded.status_code == 200, seeded.text
         detail = api_client.get(base, headers=headers).json()
 
@@ -526,12 +735,22 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
         with Session(db_engine) as winner:
             item = winner.get(RuntimeConfigItem, key)
             assert item is not None
-            repository.save_draft(winner, item=item, payload={"value": "TEST winner retained"})
+            repository.save_draft(
+                winner, item=item, payload={"value": "TEST winner retained"}
+            )
             winner.commit()
         return original(session, **kwargs)
 
-    monkeypatch.setattr(config, "save_draft" if operation == "draft" else "publish", write_after_another_operator)
-    body = {"expectedDraftVersion": before_version, "targetVersion": 1} if operation == "rollback" else _body(detail, {"value": "TEST stale candidate"})
+    monkeypatch.setattr(
+        config,
+        "save_draft" if operation == "draft" else "publish",
+        write_after_another_operator,
+    )
+    body = (
+        {"expectedDraftVersion": before_version, "targetVersion": 1}
+        if operation == "rollback"
+        else _body(detail, {"value": "TEST stale candidate"})
+    )
     if operation == "draft":
         body.pop("expectedPublishedVersion")
         response = api_client.put(f"{base}/draft", headers=headers, json=body)
@@ -547,7 +766,10 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
 
 @pytest.mark.parametrize("command", ["draft", "publish"])
 def test_runtime_write_rechecks_retirement_even_when_versions_did_not_change(
-    api_client, db_engine, review_config, command,
+    api_client,
+    db_engine,
+    review_config,
+    command,
 ):
     from tts_erp_v2.db.optimistic import OptimisticConflictError
     from tts_erp_v2.runtime_config.repository import publish, save_draft
@@ -565,6 +787,12 @@ def test_runtime_write_rechecks_retirement_even_when_versions_did_not_change(
             if command == "draft":
                 save_draft(stale, item=item, payload={"value": "TEST retired write"})
             else:
-                publish(stale, item=item, payload={"value": "TEST retired write"}, comment=None, actor="TEST retired")
+                publish(
+                    stale,
+                    item=item,
+                    payload={"value": "TEST retired write"},
+                    comment=None,
+                    actor="TEST retired",
+                )
         stale.rollback()
     assert _state(db_engine, key) == before

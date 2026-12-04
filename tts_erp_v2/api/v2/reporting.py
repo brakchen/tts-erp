@@ -37,7 +37,9 @@ from tts_erp_v2.storage.minio_client import MinioClient, MinioConfigError
 
 router = APIRouter(prefix="/v2/reporting", tags=["reporting"])
 router.include_router(purchase_price_import_router, prefix="/purchase-prices")
-router.include_router(purchase_price_import_router, prefix="/manual-costs", include_in_schema=False)
+router.include_router(
+    purchase_price_import_router, prefix="/manual-costs", include_in_schema=False
+)
 
 _AUTHORIZED_SHOPS = "SELECT id FROM commerce.shops WHERE " + authorized_shop_clause()
 _AUTHORIZED_PRODUCTS = (
@@ -49,21 +51,34 @@ _AUTHORIZED_PRODUCTS = (
 
 SQL_COVERAGE_REPORT = (
     "SELECT "
-    "(SELECT COUNT(*) FROM commerce.products_spu WHERE id IN (" + _AUTHORIZED_PRODUCTS + ")) AS total_spus, "
+    "(SELECT COUNT(*) FROM commerce.products_spu WHERE id IN ("
+    + _AUTHORIZED_PRODUCTS
+    + ")) AS total_spus, "
     # (2026-09-01) status is free-text — TikTok sync stores 'ACTIVATE'
     # (uppercase) but tests / docs / earlier code expected lowercase
     # 'active'. Use ILIKE so the aggregate matches either case.
     "(SELECT COUNT(*) FROM commerce.products_spu "
-    "WHERE status ILIKE 'activate' AND id IN (" + _AUTHORIZED_PRODUCTS + ")) AS active_spus, "
-    "(SELECT COUNT(*) FROM commerce.products_spu cp " + PURCHASE_PRICE_JOINS +
-    "WHERE cp.id IN (" + _AUTHORIZED_PRODUCTS + ") AND "
-    + PURCHASE_PRICE_AMOUNT + " IS NOT NULL) AS costed_spus, "
-    "(SELECT COUNT(*) FROM commerce.products_spu cp " + PURCHASE_PRICE_JOINS +
-    "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN (" + _AUTHORIZED_SHOPS + ") "
+    "WHERE status ILIKE 'activate' AND id IN ("
+    + _AUTHORIZED_PRODUCTS
+    + ")) AS active_spus, "
+    "(SELECT COUNT(*) FROM commerce.products_spu cp "
+    + PURCHASE_PRICE_JOINS
+    + "WHERE cp.id IN ("
+    + _AUTHORIZED_PRODUCTS
+    + ") AND "
+    + PURCHASE_PRICE_AMOUNT
+    + " IS NOT NULL) AS costed_spus, "
+    "(SELECT COUNT(*) FROM commerce.products_spu cp "
+    + PURCHASE_PRICE_JOINS
+    + "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN ("
+    + _AUTHORIZED_SHOPS
+    + ") "
     "AND " + PURCHASE_PRICE_AMOUNT + " IS NULL) AS missing_cost_spus"
 )
 SQL_RESOLVE_CHANNEL_PRODUCT = (
-    "SELECT id FROM commerce.products_spu WHERE spu_id = :ext_id AND shop_pk IN (" + _AUTHORIZED_SHOPS + ") "
+    "SELECT id FROM commerce.products_spu WHERE spu_id = :ext_id AND shop_pk IN ("
+    + _AUTHORIZED_SHOPS
+    + ") "
     "AND (CAST(:spu_pk AS bigint) IS NULL OR id = CAST(:spu_pk AS bigint)) "
     "LIMIT 2"
 )
@@ -86,7 +101,9 @@ SQL_LIST_MANUAL_COSTS = (
     "       cp.spu_id, cp.shop_pk, cp.title "
     "FROM ranked r "
     "JOIN commerce.products_spu cp ON cp.id = r.spu_pk "
-    "WHERE cp.shop_pk IN (" + _AUTHORIZED_SHOPS + ") AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
+    "WHERE cp.shop_pk IN ("
+    + _AUTHORIZED_SHOPS
+    + ") AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
     "AND (CAST(:q AS text) IS NULL "
     "     OR cp.spu_id ILIKE '%' || CAST(:q AS text) || '%' "
     "     OR COALESCE(cp.title, '') ILIKE '%' || CAST(:q AS text) || '%') "
@@ -96,14 +113,19 @@ SQL_LIST_MANUAL_COSTS = (
 SQL_COUNT_MANUAL_COSTS = (
     "SELECT COUNT(*) AS n FROM procurement.manual_product_costs m "
     "JOIN commerce.products_spu cp ON cp.id = m.spu_pk "
-    "WHERE cp.shop_pk IN (" + _AUTHORIZED_SHOPS + ") AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
+    "WHERE cp.shop_pk IN ("
+    + _AUTHORIZED_SHOPS
+    + ") AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
     "AND (CAST(:q AS text) IS NULL "
     "     OR cp.spu_id ILIKE '%' || CAST(:q AS text) || '%' "
     "     OR COALESCE(cp.title, '') ILIKE '%' || CAST(:q AS text) || '%')"
 )
 _MISSING_PURCHASE_PRICE_SCOPE = (
-    "FROM commerce.products_spu cp " + PURCHASE_PRICE_JOINS +
-    "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN (" + _AUTHORIZED_SHOPS + ") "
+    "FROM commerce.products_spu cp "
+    + PURCHASE_PRICE_JOINS
+    + "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN ("
+    + _AUTHORIZED_SHOPS
+    + ") "
     "AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
     "AND " + PURCHASE_PRICE_AMOUNT + " IS NULL "
 )
@@ -113,8 +135,10 @@ _MISSING_PHOTO = (
 )
 SQL_LIST_MISSING_COST_PRODUCTS = (
     "SELECT cp.id, cp.spu_id, cp.title, cp.shop_pk, cp.main_image_url, cp.mirror_object_key, "
-    + _MISSING_PHOTO + " AS missing_photo " + _MISSING_PURCHASE_PRICE_SCOPE +
-    "ORDER BY cp.id LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)"
+    + _MISSING_PHOTO
+    + " AS missing_photo "
+    + _MISSING_PURCHASE_PRICE_SCOPE
+    + "ORDER BY cp.id LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)"
 )
 SQL_TOTAL_MISSING_PHOTO = (
     "SELECT COUNT(*) AS n " + _MISSING_PURCHASE_PRICE_SCOPE + "AND " + _MISSING_PHOTO
@@ -307,7 +331,12 @@ def list_purchase_prices(
     }
 
 
-@router.post("/manual-costs", response_model=PurchasePriceOut, status_code=status.HTTP_201_CREATED, include_in_schema=False)
+@router.post(
+    "/manual-costs",
+    response_model=PurchasePriceOut,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
 @router.post(
     "/purchase-prices",
     response_model=PurchasePriceOut,
@@ -359,8 +388,13 @@ def submit_purchase_price(
     role = request.scope.get("api_key_role") or "unknown"
     created_by = f"api_key:{role}"
     new_row = append_purchase_price(
-        sess, spu_pk=cp_id, unit_cost=body.unit_cost, currency=body.currency,
-        valid_from=body.valid_from or datetime.now(UTC), note=body.note, created_by=created_by,
+        sess,
+        spu_pk=cp_id,
+        unit_cost=body.unit_cost,
+        currency=body.currency,
+        valid_from=body.valid_from or datetime.now(UTC),
+        note=body.note,
+        created_by=created_by,
     )
     sess.commit()
     return _purchase_price_row(new_row)

@@ -138,10 +138,15 @@ def test_alert_migration_seeds_strict_draft_idempotently_without_publication(
         assert item is not None
         assert item.published_version is None
         # The legacy physical column remains intact after ORM retirement.
-        assert session.scalar(
-            text("SELECT draft_rollout FROM config.runtime_config_items WHERE config_key = :key"),
-            {"key": ALERT_CONFIG_KEY},
-        ) == []
+        assert (
+            session.scalar(
+                text(
+                    "SELECT draft_rollout FROM config.runtime_config_items WHERE config_key = :key"
+                ),
+                {"key": ALERT_CONFIG_KEY},
+            )
+            == []
+        )
         assert item.draft_payload == config_to_payload(SEED_FALLBACK_CONFIG)
         assert item.draft_payload is not None
         assert set(item.draft_payload) == {
