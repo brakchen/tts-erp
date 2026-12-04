@@ -89,7 +89,9 @@ def test_sync_jobs_reflects_disabled_control(
     assert by_name[TEST_JOB]["enabled"] is False
 
 
-def test_admin_can_toggle_job(api_client, admin_key, db_engine, clean_job_control) -> None:
+def test_admin_can_toggle_job(
+    api_client, admin_key, db_engine, clean_job_control
+) -> None:
     r = api_client.patch(
         f"/v2/admin/sync-jobs/{TEST_JOB}/enabled",
         headers={"Authorization": f"Bearer {admin_key}", "X-Requested-With": "tts-erp"},
@@ -99,45 +101,73 @@ def test_admin_can_toggle_job(api_client, admin_key, db_engine, clean_job_contro
     assert r.json()["enabled"] is False
 
     with Session(db_engine) as sess:
-        value = sess.query(SyncCursor.cursor_value).filter_by(
-            job_name=SCHEDULER_CONTROL_JOB,
-            scope=TEST_JOB,
-        ).scalar()
+        value = (
+            sess.query(SyncCursor.cursor_value)
+            .filter_by(
+                job_name=SCHEDULER_CONTROL_JOB,
+                scope=TEST_JOB,
+            )
+            .scalar()
+        )
     assert value == CONTROL_DISABLED
 
 
-def test_readwrite_can_toggle_job(api_client, readwrite_key, db_engine, clean_job_control) -> None:
+def test_readwrite_can_toggle_job(
+    api_client, readwrite_key, db_engine, clean_job_control
+) -> None:
     r = api_client.patch(
         f"/v2/admin/sync-jobs/{TEST_JOB}/enabled",
-        headers={"Authorization": f"Bearer {readwrite_key}", "X-Requested-With": "tts-erp"},
+        headers={
+            "Authorization": f"Bearer {readwrite_key}",
+            "X-Requested-With": "tts-erp",
+        },
         json={"enabled": False},
     )
     assert r.status_code == 200, r.text
     assert r.json()["enabled"] is False
     with Session(db_engine) as sess:
-        value = sess.query(SyncCursor.cursor_value).filter_by(
-            job_name=SCHEDULER_CONTROL_JOB, scope=TEST_JOB,
-        ).scalar()
+        value = (
+            sess.query(SyncCursor.cursor_value)
+            .filter_by(
+                job_name=SCHEDULER_CONTROL_JOB,
+                scope=TEST_JOB,
+            )
+            .scalar()
+        )
     assert value == CONTROL_DISABLED
 
 
-def test_readonly_cannot_toggle_job(api_client, readonly_key, db_engine, clean_job_control) -> None:
+def test_readonly_cannot_toggle_job(
+    api_client, readonly_key, db_engine, clean_job_control
+) -> None:
     r = api_client.patch(
         f"/v2/admin/sync-jobs/{TEST_JOB}/enabled",
-        headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
+        headers={
+            "Authorization": f"Bearer {readonly_key}",
+            "X-Requested-With": "tts-erp",
+        },
         json={"enabled": False},
     )
     assert r.status_code == 403 and r.json()["detail"] == "requires readwrite"
     with Session(db_engine) as sess:
-        assert sess.query(SyncCursor).filter_by(
-            job_name=SCHEDULER_CONTROL_JOB, scope=TEST_JOB,
-        ).count() == 0
+        assert (
+            sess.query(SyncCursor)
+            .filter_by(
+                job_name=SCHEDULER_CONTROL_JOB,
+                scope=TEST_JOB,
+            )
+            .count()
+            == 0
+        )
 
 
 def test_readonly_cannot_trigger_job(api_client, readonly_key) -> None:
     r = api_client.post(
         "/v2/admin/sync-jobs/fx.sync/trigger",
-        headers={"Authorization": f"Bearer {readonly_key}", "X-Requested-With": "tts-erp"},
+        headers={
+            "Authorization": f"Bearer {readonly_key}",
+            "X-Requested-With": "tts-erp",
+        },
         json={},
     )
     assert r.status_code == 403, r.text
@@ -154,7 +184,10 @@ def test_readwrite_can_trigger_queues_background_task(
     monkeypatch.setattr(admin_module, "run_scheduled_job_once", fake_run)
     r = api_client.post(
         "/v2/admin/sync-jobs/fx.sync/trigger",
-        headers={"Authorization": f"Bearer {readwrite_key}", "X-Requested-With": "tts-erp"},
+        headers={
+            "Authorization": f"Bearer {readwrite_key}",
+            "X-Requested-With": "tts-erp",
+        },
         json={},
     )
     assert r.status_code == 200, r.text
@@ -208,7 +241,9 @@ def test_sync_jobs_includes_latest_status(api_client, readonly_key, db_engine) -
 
 
 @pytest.mark.parametrize("shop_alias", ["TEST sync alias", "", None])
-def test_sync_jobs_shop_alias_keeps_original_identity(api_client, readwrite_key, db_engine, monkeypatch, shop_alias) -> None:
+def test_sync_jobs_shop_alias_keeps_original_identity(
+    api_client, readwrite_key, db_engine, monkeypatch, shop_alias
+) -> None:
     from tests._job_invocation import authorize_test_shop
     from tts_erp_v2.api.v2 import sync_status
     from tts_erp_v2.db.models import ChannelAccount
@@ -216,14 +251,23 @@ def test_sync_jobs_shop_alias_keeps_original_identity(api_client, readwrite_key,
     # Permit only this TEST_ fixture in the read-only selector; no job is triggered.
     monkeypatch.setattr(sync_status, "NON_PRODUCTION_SHOP_PREFIXES", ("MOCK_",))
     with Session(db_engine) as session, session.begin():
-        shop = ChannelAccount(platform="tiktok", shop_id="TEST_SYNC_ALIAS", account_name="TEST sync name", shop_alias=shop_alias)
+        shop = ChannelAccount(
+            platform="tiktok",
+            shop_id="TEST_SYNC_ALIAS",
+            account_name="TEST sync name",
+            shop_alias=shop_alias,
+        )
         session.add(shop)
         session.flush()
         authorize_test_shop(session, shop.id, shop.shop_id)
         shop_pk = shop.id
-    response = api_client.get("/v2/sync/jobs", headers={"Authorization": f"Bearer {readwrite_key}"})
+    response = api_client.get(
+        "/v2/sync/jobs", headers={"Authorization": f"Bearer {readwrite_key}"}
+    )
     assert response.status_code == 200, response.text
-    row = next(row for row in response.json()["tiktok_shops"] if row["shop_pk"] == shop_pk)
+    row = next(
+        row for row in response.json()["tiktok_shops"] if row["shop_pk"] == shop_pk
+    )
     assert row["shop_alias"] == shop_alias
     assert row["account_name"] == "TEST sync name"
     assert row["shop_id"] == "TEST_SYNC_ALIAS"

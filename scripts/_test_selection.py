@@ -18,26 +18,45 @@ STYLE_TOKENS = "tests/frontend/test_style_tokens.py"
 SELECTOR_TESTS = "tests/scripts/test_test_selection.py"
 PLUGIN_METADATA_TEST = "tests/scripts/test_plugin_metadata.py"
 PLUGIN_CONTRACT_TESTS = (
-    "tests/api/test_cross_repo_plugin_contract.py", "tests/api/test_analytics_dumps_v4.py",
-    "tests/api/test_analytics_v2_contract.py", "tests/api/test_analytics_v2_errors.py",
-    "tests/api/test_analytics_coverage.py", "tests/api/test_cors.py",
-    "tests/api/test_campaign_snapshot.py", "tests/api/test_order_sync_contract.py",
-    "tests/api/test_monitor_telemetry.py", "tests/api/test_monitor_health_wiring.py",
-    "tests/api/test_intercept_sync.py", "tests/api/test_intercept_configs.py", "tests/plugin",
+    "tests/api/test_cross_repo_plugin_contract.py",
+    "tests/api/test_analytics_dumps_v4.py",
+    "tests/api/test_analytics_v2_contract.py",
+    "tests/api/test_analytics_v2_errors.py",
+    "tests/api/test_analytics_coverage.py",
+    "tests/api/test_cors.py",
+    "tests/api/test_campaign_snapshot.py",
+    "tests/api/test_order_sync_contract.py",
+    "tests/api/test_monitor_telemetry.py",
+    "tests/api/test_monitor_health_wiring.py",
+    "tests/api/test_intercept_sync.py",
+    "tests/api/test_intercept_configs.py",
+    "tests/plugin",
 )
 # Exact gitlinks only: an unknown collector or a tracked file inside plugins/
 # must still reach the broad fallback. Collector tests run in their own repos.
-PLUGIN_POINTERS = frozenset({
-    "plugins/ads-data-sync", "plugins/order-data-sync", "plugins/miaoshou-order-capture",
-    "plugins/monitor", "plugins/tts-request-intercept", "plugins/supplier_tag",
-    "plugins/buy-assistant",
-})
-SHIPMENT_STUB_PATHS = frozenset({
-    "tts_erp_v2/jobs/tiktok/shipment_stubs.py", "scripts/oneoff_backfill_shipment_stubs.py",
-})
+PLUGIN_POINTERS = frozenset(
+    {
+        "plugins/ads-data-sync",
+        "plugins/order-data-sync",
+        "plugins/miaoshou-order-capture",
+        "plugins/monitor",
+        "plugins/tts-request-intercept",
+        "plugins/supplier_tag",
+        "plugins/buy-assistant",
+    }
+)
+SHIPMENT_STUB_PATHS = frozenset(
+    {
+        "tts_erp_v2/jobs/tiktok/shipment_stubs.py",
+        "scripts/oneoff_backfill_shipment_stubs.py",
+    }
+)
 SHIPMENT_STUB_TESTS = (
-    "tests/jobs_tiktok", "tests/analytics", "tests/api/test_spu_roi_api.py",
-    "tests/api/test_spu_roi_evidence.py", "tests/api/test_spu_roi_query_efficiency.py",
+    "tests/jobs_tiktok",
+    "tests/analytics",
+    "tests/api/test_spu_roi_api.py",
+    "tests/api/test_spu_roi_evidence.py",
+    "tests/api/test_spu_roi_query_efficiency.py",
     "tests/sync_worker/test_transaction_boundaries.py",
 )
 ZABBIX_TEMPLATE = "docs/plugins/monitor/zabbix-monitor.yaml"
@@ -47,42 +66,60 @@ PROTOTYPE_PREFIX = "prd/prototypes/"
 SHOP_NAME_HELPER = "frontend/src/shared/shop-name.ts"
 SHOP_NAME_TEST = "frontend/src/shared/shop-name.test.ts"
 SHOP_NAME_PAGES = (
-    "dashboard", "manual-costs", "shops", "spu-profit-deterioration",
-    "spu-profitability", "sync-jobs",
+    "dashboard",
+    "manual-costs",
+    "shops",
+    "spu-profit-deterioration",
+    "spu-profitability",
+    "sync-jobs",
 )
 # Audited against the shop-alias-display candidate f6f3e38b. Keep exact source
 # files: a new importer must widen selection until its coverage is registered.
-SHOP_NAME_CONSUMERS = frozenset({
-    SHOP_NAME_HELPER, SHOP_NAME_TEST,
-    "frontend/src/pages/dashboard/index.tsx",
-    "frontend/src/pages/manual-costs/contracts.ts", "frontend/src/pages/manual-costs/index.tsx",
-    "frontend/src/pages/shops/ShopForm.tsx", "frontend/src/pages/shops/index.tsx",
-    "frontend/src/pages/spu-profit-deterioration/contracts.ts",
-    "frontend/src/pages/spu-profit-deterioration/index.tsx",
-    "frontend/src/pages/spu-profitability/contracts.ts", "frontend/src/pages/spu-profitability/index.tsx",
-    "frontend/src/pages/sync-jobs/contracts.ts", "frontend/src/pages/sync-jobs/index.tsx",
-})
+SHOP_NAME_CONSUMERS = frozenset(
+    {
+        SHOP_NAME_HELPER,
+        SHOP_NAME_TEST,
+        "frontend/src/pages/dashboard/index.tsx",
+        "frontend/src/pages/manual-costs/contracts.ts",
+        "frontend/src/pages/manual-costs/index.tsx",
+        "frontend/src/pages/shops/ShopForm.tsx",
+        "frontend/src/pages/shops/index.tsx",
+        "frontend/src/pages/spu-profit-deterioration/contracts.ts",
+        "frontend/src/pages/spu-profit-deterioration/index.tsx",
+        "frontend/src/pages/spu-profitability/contracts.ts",
+        "frontend/src/pages/spu-profitability/index.tsx",
+        "frontend/src/pages/sync-jobs/contracts.ts",
+        "frontend/src/pages/sync-jobs/index.tsx",
+    }
+)
 SCHEDULER = "tts_erp_v2/sync_worker/scheduler.py"
 SCHEDULER_TESTS = (
-    "tests/sync_worker", "tests/api/test_admin_shops.py",
+    "tests/sync_worker",
+    "tests/api/test_admin_shops.py",
     "tests/scripts/test_frontend_remaining_live_api.py",
     "tests/scripts/test_frontend_test_collaborators.py",
 )
 MONITOR_RELAY = "tts_erp_v2/plugin/monitor_relay.py"
 MONITOR_TESTS = (
-    "tests/plugin/test_monitor_relay.py", "tests/api/test_monitor_telemetry.py",
+    "tests/plugin/test_monitor_relay.py",
+    "tests/api/test_monitor_telemetry.py",
     "tests/api/test_monitor_health_wiring.py",
 )
 OAUTH_PATHS = {"tts_erp_v2/api/v2/oauth.py", "tts_erp_v2/proxy/tiktok_oauth.py"}
 OAUTH_TESTS = (
-    "tests/api/test_oauth_api.py", "tests/api/test_frontend_auxiliary.py",
-    "tests/proxy/test_oauth_flow.py", "tests/proxy/test_tiktok_oauth.py",
-    "tests/api/test_middleware.py", "tests/api/test_cookie_csrf.py",
+    "tests/api/test_oauth_api.py",
+    "tests/api/test_frontend_auxiliary.py",
+    "tests/proxy/test_oauth_flow.py",
+    "tests/proxy/test_tiktok_oauth.py",
+    "tests/api/test_middleware.py",
+    "tests/api/test_cookie_csrf.py",
 )
 PROFITABILITY_SELECTION = "tts_erp_v2/analytics/spu_profitability/_selection.py"
 PROFITABILITY_TESTS = (
-    "tests/analytics", "tests/api/test_spu_roi_evidence.py",
-    "tests/api/test_spu_roi_query_scope.py", "tests/api/test_spu_roi_query_efficiency.py",
+    "tests/analytics",
+    "tests/api/test_spu_roi_evidence.py",
+    "tests/api/test_spu_roi_query_scope.py",
+    "tests/api/test_spu_roi_query_efficiency.py",
     "tests/sync_worker/test_spu_deterioration_alert_job.py",
     "tests/scripts/test_frontend_remaining_financial_reads_live_api.py",
 )
@@ -101,14 +138,23 @@ API_CONTRACTS = {
     "analytics": (
         ("dashboard", "spu-profitability"),
         (
-            "tests/api/test_analytics_coverage.py", "tests/api/test_analytics_dumps_v4.py",
-            "tests/api/test_analytics_v2_contract.py", "tests/api/test_analytics_v2_errors.py",
-            "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py", "tests/api/test_spu_roi_fee_rate.py",
+            "tests/api/test_analytics_coverage.py",
+            "tests/api/test_analytics_dumps_v4.py",
+            "tests/api/test_analytics_v2_contract.py",
+            "tests/api/test_analytics_v2_errors.py",
+            "tests/api/test_spu_roi_api.py",
+            "tests/api/test_spu_price_stats.py",
+            "tests/api/test_spu_roi_fee_rate.py",
         ),
     ),
     "config": (
         ("runtime-configs",),
-        ("tests/api/test_enum_map.py", "tests/api/test_enum_map_runtime.py", "tests/api/test_runtime_config.py", "tests/api/test_runtime_config_review.py"),
+        (
+            "tests/api/test_enum_map.py",
+            "tests/api/test_enum_map_runtime.py",
+            "tests/api/test_runtime_config.py",
+            "tests/api/test_runtime_config_review.py",
+        ),
     ),
     "focused_spus": (("spu-profitability",), ("tests/api/test_focused_spus.py",)),
     "intercept": (
@@ -116,26 +162,44 @@ API_CONTRACTS = {
         ("tests/api/test_intercept_configs.py", "tests/api/test_intercept_sync.py"),
     ),
     "media": (("digital-humans", "media-assets"), ("tests/api/test_media_api.py",)),
-    "spu_deterioration_alert": (("spu-profit-deterioration",), ("tests/api/test_spu_deterioration_alert_api.py",)),
+    "spu_deterioration_alert": (
+        ("spu-profit-deterioration",),
+        ("tests/api/test_spu_deterioration_alert_api.py",),
+    ),
     "sync_status": (
         ("dashboard", "sync-jobs", "spu-profitability"),
         (
-            "tests/api/test_sync_status_api.py", "tests/api/test_sync_job_management.py",
-            "tests/api/test_sync_freshness_api.py", "tests/api/test_frontend_remaining_safety.py",
+            "tests/api/test_sync_status_api.py",
+            "tests/api/test_sync_job_management.py",
+            "tests/api/test_sync_freshness_api.py",
+            "tests/api/test_frontend_remaining_safety.py",
         ),
     ),
-    "users": (("users",), ("tests/api/test_user_auth.py", "tests/api/test_frontend_remaining_cookie_writes.py")),
+    "users": (
+        ("users",),
+        (
+            "tests/api/test_user_auth.py",
+            "tests/api/test_frontend_remaining_cookie_writes.py",
+        ),
+    ),
     "video_publish": (("video-publish",), ("tests/publishing/test_http_contracts.py",)),
     "reporting": (
         ("dashboard", "manual-costs"),
         (
-            "tests/reporting", "tests/api/test_legacy_reporting_retired.py",
+            "tests/reporting",
+            "tests/api/test_legacy_reporting_retired.py",
             "tests/api/test_manual_costs.py",
-            "tests/api/test_manual_costs_single_tx.py", "tests/api/test_manual_costs_page_v2.py",
-            "tests/api/test_manual_cost_import.py", "tests/api/test_missing_cost_photos.py",
-            "tests/api/test_spu_roi_api.py", "tests/api/test_spu_price_stats.py",
-            "tests/api/test_frontend_remaining_manual_identity.py", "tests/api/test_endpoints_index.py",
-            "tests/api/test_llm_context.py", "tests/api/test_middleware.py", "tests/api/test_user_auth.py",
+            "tests/api/test_manual_costs_single_tx.py",
+            "tests/api/test_manual_costs_page_v2.py",
+            "tests/api/test_manual_cost_import.py",
+            "tests/api/test_missing_cost_photos.py",
+            "tests/api/test_spu_roi_api.py",
+            "tests/api/test_spu_price_stats.py",
+            "tests/api/test_frontend_remaining_manual_identity.py",
+            "tests/api/test_endpoints_index.py",
+            "tests/api/test_llm_context.py",
+            "tests/api/test_middleware.py",
+            "tests/api/test_user_auth.py",
             "tests/api/test_pages.py",
             "tests/scripts/test_frontend_remaining_catalogue_queries_live.py",
             "tests/scripts/test_frontend_remaining_live_api.py",
@@ -171,7 +235,13 @@ class Selection:
     reasons: dict[str, str] = field(default_factory=dict)
 
     def finish(self) -> None:
-        for items in (self.vitest, self.backend, self.checks, self.contracts, self.scenarios):
+        for items in (
+            self.vitest,
+            self.backend,
+            self.checks,
+            self.contracts,
+            self.scenarios,
+        ):
             items[:] = sorted(set(items))
         self.build = bool(self.scenarios or self.build)
 
@@ -207,14 +277,22 @@ def _classify(selection: Selection, path: str) -> str:
     if path in SHIPMENT_STUB_PATHS:
         selection.backend.extend(SHIPMENT_STUB_TESTS)
         return "shipment stubs; order/detail/logistics/backfill writers and profitability readers"
-    if path.startswith(PROTOTYPE_PREFIX) and Path(path).suffix in {".html", ".css", ".js"}:
+    if path.startswith(PROTOTYPE_PREFIX) and Path(path).suffix in {
+        ".html",
+        ".css",
+        ".js",
+    }:
         selection.checks.append(PROTOTYPE_CHECK)
-        return "prototype HTML references, CSS and JavaScript syntax; no application build"
+        return (
+            "prototype HTML references, CSS and JavaScript syntax; no application build"
+        )
     if path in {ZABBIX_TEMPLATE, ZABBIX_CHECK}:
         selection.checks.append(ZABBIX_CHECK)
         return "Zabbix template syntax and structure"
     if path == "frontend/src/app/navigation-drawer.css":
-        _frontend_filters(selection, "src/app/AppShell.test.tsx", "src/app/SessionActions.test.tsx")
+        _frontend_filters(
+            selection, "src/app/AppShell.test.tsx", "src/app/SessionActions.test.tsx"
+        )
         selection.checks.append(STYLE_TOKENS)
         return "mobile navigation drawer theme and focus"
     if path in PAGE_ASSETS:
@@ -239,7 +317,9 @@ def _classify(selection: Selection, path: str) -> str:
         selection.backend.extend(PROFITABILITY_TESTS)
         for api in ("analytics", "focused_spus", "spu_deterioration_alert"):
             _contract(selection, api)
-        return "profitability selection, evidence and comparison providers and consumers"
+        return (
+            "profitability selection, evidence and comparison providers and consumers"
+        )
     if path in OAUTH_PATHS:
         selection.backend.extend(OAUTH_TESTS)
         _frontend_filters(selection, "src/bootstrap.test.ts", "src/shared/api/")
@@ -251,16 +331,28 @@ def _classify(selection: Selection, path: str) -> str:
         return "registered API provider and consumer"
     if path in {"tts_erp_v2/api/v2/auth.py", "tts_erp_v2/middleware/auth.py"}:
         _frontend_filters(
-            selection, "src/app/", "src/bootstrap-login.test.ts", "src/pages/login/",
-            "src/pages/oauth-onboard/", "src/shared/api/",
+            selection,
+            "src/app/",
+            "src/bootstrap-login.test.ts",
+            "src/pages/login/",
+            "src/pages/oauth-onboard/",
+            "src/shared/api/",
         )
-        selection.backend.extend((
-            "tests/api/test_auth_login.py", "tests/api/test_cookie_csrf.py", "tests/api/test_middleware.py",
-            "tests/api/test_oauth_api.py", "tests/api/test_user_auth.py", "tests/api/test_frontend_auxiliary.py",
-        ))
+        selection.backend.extend(
+            (
+                "tests/api/test_auth_login.py",
+                "tests/api/test_cookie_csrf.py",
+                "tests/api/test_middleware.py",
+                "tests/api/test_oauth_api.py",
+                "tests/api/test_user_auth.py",
+                "tests/api/test_frontend_auxiliary.py",
+            )
+        )
         return "auth contract; validate live browser behavior with explicit E2E smoke"
     if path.startswith(("tts_erp_v2/api/", "frontend/src/shared/api/")) or path in {
-        "frontend/src/bootstrap.ts", "frontend/src/shared/contracts.ts", "tts_erp_v2/app.py",
+        "frontend/src/bootstrap.ts",
+        "frontend/src/shared/contracts.ts",
+        "tts_erp_v2/app.py",
     }:
         _frontend_all(selection)
         selection.backend_all = True
@@ -271,10 +363,16 @@ def _classify(selection: Selection, path: str) -> str:
             _page(selection, page)
         selection.checks.append(SOURCE_CONTRACTS)
         return "shared shop display helper and all registered page consumers"
-    if path.startswith(PAGE_PREFIX) and "/" in path[len(PAGE_PREFIX):]:
-        page = path[len(PAGE_PREFIX):].split("/", 1)[0]
+    if path.startswith(PAGE_PREFIX) and "/" in path[len(PAGE_PREFIX) :]:
+        page = path[len(PAGE_PREFIX) :].split("/", 1)[0]
         _page(selection, page)
-        if page in {"dashboard", "shops", "spu-profitability", "spu-profit-deterioration", "sync-jobs"}:
+        if page in {
+            "dashboard",
+            "shops",
+            "spu-profitability",
+            "spu-profit-deterioration",
+            "sync-jobs",
+        }:
             selection.checks.append(SOURCE_CONTRACTS)
         if path.endswith(".css"):
             selection.checks.append(STYLE_TOKENS)
@@ -285,17 +383,30 @@ def _classify(selection: Selection, path: str) -> str:
         return "changed frontend test"
     if path == "tts_erp_v2/static/css/video-publish.css":
         _page(selection, "video-publish")
-        selection.checks.extend((
-            STYLE_TOKENS,
-            "tests/publishing/test_contracts.py::test_publish_responsive_accessibility_contract_uses_existing_css",
-            "tests/publishing/test_contracts.py::test_publish_confirm_dialog_layout_and_copy_match_design_spec",
-        ))
+        selection.checks.extend(
+            (
+                STYLE_TOKENS,
+                "tests/publishing/test_contracts.py::test_publish_responsive_accessibility_contract_uses_existing_css",
+                "tests/publishing/test_contracts.py::test_publish_confirm_dialog_layout_and_copy_match_design_spec",
+            )
+        )
         return "legacy video-publish stylesheet and accessibility contract"
-    if path.startswith(("frontend/", "tests/frontend/", "tts_erp_v2/static/css/", "tts_erp_v2/static/js/")):
+    if path.startswith(
+        (
+            "frontend/",
+            "tests/frontend/",
+            "tts_erp_v2/static/css/",
+            "tts_erp_v2/static/js/",
+        )
+    ):
         _frontend_all(selection)
         if path.endswith(".css"):
             selection.checks.extend((SOURCE_CONTRACTS, STYLE_TOKENS))
-        if path in {"frontend/vite.config.ts", "frontend/package.json", "frontend/package-lock.json"}:
+        if path in {
+            "frontend/vite.config.ts",
+            "frontend/package.json",
+            "frontend/package-lock.json",
+        }:
             selection.build = True
             selection.checks.append(PACKAGER)
         return "frontend"
@@ -303,8 +414,11 @@ def _classify(selection: Selection, path: str) -> str:
         selection.backend_all = True
         selection.refresh_template = True
         return "database schema"
-    if path.startswith("tts_erp_v2/analytics/spu_profitability/") and Path(path).name in {
-        "_formula_v10.py", "_projection.py",
+    if path.startswith("tts_erp_v2/analytics/spu_profitability/") and Path(
+        path
+    ).name in {
+        "_formula_v10.py",
+        "_projection.py",
     }:
         selection.backend.append("tests/analytics/test_spu_profitability_formula.py")
         return "backend profitability formula"
@@ -317,15 +431,26 @@ def _classify(selection: Selection, path: str) -> str:
     if path.startswith("tts_erp_v2/"):
         selection.backend_all = True
         return "backend"
-    if path in {"tests/api/test_spu_roi_api.py", "tests/scripts/test_frontend_p2_accounts.py"}:
+    if path in {
+        "tests/api/test_spu_roi_api.py",
+        "tests/scripts/test_frontend_p2_accounts.py",
+    }:
         selection.backend.append(path)
-        selection.scenarios.append("page-assets" if path.startswith("tests/api/") else "account-page")
+        selection.scenarios.append(
+            "page-assets" if path.startswith("tests/api/") else "account-page"
+        )
         return "changed backend test file with an explicit asset-dependent case"
-    if path.startswith("tests/") and path.endswith(".py") and path != "tests/conftest.py":
+    if (
+        path.startswith("tests/")
+        and path.endswith(".py")
+        and path != "tests/conftest.py"
+    ):
         if path.startswith("tests/e2e/"):
             return "explicit smoke change; validate affected smoke separately in its approved environment"
         name = Path(path).name
-        if path.startswith("tests/support/") or not (name.startswith("test_") or name.endswith("_test.py")):
+        if path.startswith("tests/support/") or not (
+            name.startswith("test_") or name.endswith("_test.py")
+        ):
             # Package markers and helpers can change imports across domains,
             # but are not pytest modules and cannot be required collected IDs.
             selection.backend_all = True
@@ -333,10 +458,18 @@ def _classify(selection: Selection, path: str) -> str:
             return "shared test support; validate its consumers"
         selection.backend.append(path)
         return "changed backend test file"
-    if path.startswith("scripts/test") or path in {"scripts/_test_selection.py", "scripts/_test_frontend.py", "AGENTS.md"}:
-        selection.backend.extend((
-            SELECTOR_TESTS, "tests/test_test_template_refresh.py", "tests/test_test_run_binding.py",
-        ))
+    if path.startswith("scripts/test") or path in {
+        "scripts/_test_selection.py",
+        "scripts/_test_frontend.py",
+        "AGENTS.md",
+    }:
+        selection.backend.extend(
+            (
+                SELECTOR_TESTS,
+                "tests/test_test_template_refresh.py",
+                "tests/test_test_run_binding.py",
+            )
+        )
         _frontend_all(selection)
         return "test infrastructure"
     if path.endswith(".md"):
@@ -348,8 +481,11 @@ def _classify(selection: Selection, path: str) -> str:
 
 
 def select(
-    paths: list[str], scenarios: list[str] | None = None, *,
-    scope: str = "auto", deleted: frozenset[str] = frozenset(),
+    paths: list[str],
+    scenarios: list[str] | None = None,
+    *,
+    scope: str = "auto",
+    deleted: frozenset[str] = frozenset(),
 ) -> Selection:
     selection = Selection(
         frontend=scope in {"frontend", "fast"},
@@ -360,10 +496,14 @@ def select(
         for path in sorted(set(paths)):
             if path in deleted and path.startswith("tests/frontend/"):
                 _frontend_all(selection)
-                selection.reasons[path] = "removed test; validate remaining frontend coverage"
+                selection.reasons[path] = (
+                    "removed test; validate remaining frontend coverage"
+                )
             elif path in deleted and path.startswith("tests/") and path.endswith(".py"):
                 selection.backend_all = True
-                selection.reasons[path] = "removed test; validate remaining backend coverage"
+                selection.reasons[path] = (
+                    "removed test; validate remaining backend coverage"
+                )
             else:
                 selection.reasons[path] = _classify(selection, path)
     else:
@@ -380,11 +520,17 @@ def git(*args: str) -> bytes:
 def _git_paths(raw: bytes) -> list[str]:
     if raw and not raw.endswith(b"\0"):
         raise ValueError("Git path output was incomplete")
-    return [path.decode("utf-8", errors="surrogateescape") for path in raw.split(b"\0")[:-1]]
+    return [
+        path.decode("utf-8", errors="surrogateescape") for path in raw.split(b"\0")[:-1]
+    ]
 
 
-def select_commits(base: str, head: str, scenarios: list[str] | None, scope: str) -> Selection:
-    fields = _git_paths(git("diff", "--name-status", "-z", "--no-renames", base, head, "--"))
+def select_commits(
+    base: str, head: str, scenarios: list[str] | None, scope: str
+) -> Selection:
+    fields = _git_paths(
+        git("diff", "--name-status", "-z", "--no-renames", base, head, "--")
+    )
     if len(fields) % 2:
         raise ValueError("Git status output was incomplete")
     changes = dict(zip(fields[1::2], fields[::2], strict=True))
@@ -395,10 +541,18 @@ def select_commits(base: str, head: str, scenarios: list[str] | None, scope: str
         # other worktrees may have a different dependency graph). Matching both
         # module and export names deliberately prefers a safe false positive.
         try:
-            references = _git_paths(git(
-                "grep", "-l", "-z", "-E", "shop-name|displayShopName|decodeShopAlias",
-                head, "--", "frontend/src",
-            ))
+            references = _git_paths(
+                git(
+                    "grep",
+                    "-l",
+                    "-z",
+                    "-E",
+                    "shop-name|displayShopName|decodeShopAlias",
+                    head,
+                    "--",
+                    "frontend/src",
+                )
+            )
         except subprocess.CalledProcessError as exc:
             if exc.returncode != 1:
                 raise
@@ -406,25 +560,48 @@ def select_commits(base: str, head: str, scenarios: list[str] | None, scope: str
         consumers = {path.removeprefix(f"{head}:") for path in references}
         if not consumers or consumers - SHOP_NAME_CONSUMERS:
             _frontend_all(plan)
-            plan.reasons["shop-name"] = "unmapped shop display consumers; run full frontend suite"
+            plan.reasons["shop-name"] = (
+                "unmapped shop display consumers; run full frontend suite"
+            )
     if plan.vitest:
-        files = _git_paths(git("ls-tree", "-r", "--name-only", "-z", head, "--", "frontend/src"))
-        tests = [path.removeprefix("frontend/") for path in files if path.endswith((".test.ts", ".test.tsx"))]
-        if any(not any(test.startswith(pattern) for test in tests) for pattern in plan.vitest):
+        files = _git_paths(
+            git("ls-tree", "-r", "--name-only", "-z", head, "--", "frontend/src")
+        )
+        tests = [
+            path.removeprefix("frontend/")
+            for path in files
+            if path.endswith((".test.ts", ".test.tsx"))
+        ]
+        if any(
+            not any(test.startswith(pattern) for test in tests)
+            for pattern in plan.vitest
+        ):
             _frontend_all(plan)
-            plan.reasons["vitest"] = "unmapped page tests; run full frontend component suite"
+            plan.reasons["vitest"] = (
+                "unmapped page tests; run full frontend component suite"
+            )
     return plan
 
 
 def resolve_commit(revision: str) -> str:
-    return git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").decode().strip()
+    return (
+        git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
+        .decode()
+        .strip()
+    )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
-    parser.add_argument("--scope", choices=("auto", "frontend", "backend", "fast"), default="auto")
-    parser.add_argument("--head", default="HEAD", help="inspect a historical commit without checking it out")
+    parser.add_argument(
+        "--scope", choices=("auto", "frontend", "backend", "fast"), default="auto"
+    )
+    parser.add_argument(
+        "--head",
+        default="HEAD",
+        help="inspect a historical commit without checking it out",
+    )
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), action="append")
     args = parser.parse_args()
     try:

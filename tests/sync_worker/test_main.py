@@ -396,9 +396,7 @@ def test_main_list_runs_without_db(
         s.get_jobs.return_value = [job]
         return s
 
-    monkeypatch.setattr(
-        "tts_erp_v2.sync_worker.main.build_scheduler", fake_build
-    )
+    monkeypatch.setattr("tts_erp_v2.sync_worker.main.build_scheduler", fake_build)
 
     rc = main(["list"])
     assert rc == 0
@@ -423,7 +421,7 @@ def test_main_run_delegates_to_run_one_job(
     monkeypatch.setattr(
         main_mod,
         "_run_one_job",
-        lambda name: (called.update({"name": name}) or 0),
+        lambda name: called.update({"name": name}) or 0,
     )
 
     rc = main(["run", "tiktok.orders"])

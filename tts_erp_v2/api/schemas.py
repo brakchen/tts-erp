@@ -62,10 +62,18 @@ class ChannelProductOut(BaseModel):
     unit_cost: Decimal | None = None
     currency: str | None = None
     cost_method: str | None = None
-    purchase_unit_cost: Decimal | None = Field(default=None, deprecated=True, description="Legacy reference; use unit_cost for the effective purchase price.")
+    purchase_unit_cost: Decimal | None = Field(
+        default=None,
+        deprecated=True,
+        description="Legacy reference; use unit_cost for the effective purchase price.",
+    )
     # Public collect-box list price is exposed only for reference/comparison.
     # Kept for existing clients; the purchase workbench consumes only unit_cost.
-    source_unit_cost: Decimal | None = Field(default=None, deprecated=True, description="Legacy listing reference, never a purchase price.")
+    source_unit_cost: Decimal | None = Field(
+        default=None,
+        deprecated=True,
+        description="Legacy listing reference, never a purchase price.",
+    )
     image_url: str | None = None
     main_image_url: str | None = None
 
