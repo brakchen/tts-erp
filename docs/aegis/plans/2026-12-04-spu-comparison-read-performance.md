@@ -59,3 +59,8 @@ TDD Route：mode=off，decision=skipped；用户未要求严格 TDD。实施后�
 `ruff check`、生产树未定义名检查和 `git diff --check` 通过。SQL 快照由标准
 `regen_schema.py` 从已到 0091 的隔离模板只读生成，差异仅新增该索引。
 正式交付状态以本分支 PR CI 的 lint/frontend/backend 为准；此记录不宣称索引已在生产生效。
+
+正式 CI 首轮的新增失败只有两条页面契约断言：主干 #43 已移除 warn 状态，
+旧断言仍要求四态。仅同步 tests/api/test_pages.py 的这条期望为现行三态，
+未修改页面代码、业务状态或失败基线；唯一隔离入口最小复跑两项均通过（1.81 s）。
+原优化的索引及历史观察测试未出现在新增失败列表。后续以修正提交的 CI 为准。

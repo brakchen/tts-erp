@@ -122,7 +122,7 @@ def test_spu_profiles_share_workspace_navigation_without_losing_content(
         assert duplicate not in page
     for hook in ("shop-switcher", "data-freshness", "filter-limit"):
         assert page.count(f'id="{hook}"') == 1
-    assert "['ok', 'warn', 'crit', 'unknown']" in page
+    assert "['ok', 'crit', 'unknown']" in page
     assert 'data-source="fx"' in page
 
 
