@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './index';
+import Selection from './Selection';
 import type { FrontendBootstrap } from '../../shared/contracts';
 
 vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
@@ -74,6 +75,16 @@ it.each(['', '&w_start=2026-09-01&w_end=2026-09-30'])('loads the standard overvi
   const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
   expect(reads).toHaveLength(1);
   expect(reads[0].init?.signal?.aborted).toBe(false);
+});
+it('standard selection recovers from cooldown without notifying the focused overview', async () => {
+  vi.useFakeTimers(); let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const onFocused = vi.fn();
+  render(<><Selection root="" shopPk="7" focused={false} canWrite blocked={false} fence={{ current: 1000 }} applied={[]} onApply={vi.fn()} onFocused={onFocused} /><Toast.Provider /></>);
+  expect(screen.getByRole('button', { name: '查询' })).toBeDisabled();
+  expect(onFocused).not.toHaveBeenCalled();
+  now = 1001; await act(async () => { await vi.advanceTimersByTimeAsync(1001); });
+  expect(screen.getByRole('button', { name: '查询' })).toBeEnabled();
+  expect(onFocused).not.toHaveBeenCalled();
 });
 it.each(['spu-roi', 'focused-spus'] as const)('keeps %s dates with results and the sample control inside profit', async (pageId) => {
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });

@@ -29,13 +29,13 @@ export default function Selection({ root, shopPk, focused, canWrite, blocked, fe
     const controller = new AbortController(); lifetime.current = controller; pending.current = false;
     const cooling = performance.now() < notBefore.current;
     setDraft(focused ? [] : applied); setChoices([]); setQuery(''); setBusy(false); setNotice(''); setNeedsCheck(false); setCooldown(cooling); cancelDelay.current?.();
-    // Only focused-list reads invalidate the parent's focused overview.
-    if (!shopPk || !focused) { setLoading(false); if (focused) focusedCallback.current(null); return () => controller.abort(); }
     if (cooling) {
-      setLoading(false); setNotice('服务端冷却尚未结束；到期后请明确重试读取或搜索。'); setNeedsCheck(focused); focusedCallback.current(null);
+      setLoading(false); setNotice('服务端冷却尚未结束；到期后请明确重试读取或搜索。'); setNeedsCheck(focused); if (focused) focusedCallback.current(null);
       cancelDelay.current = scheduleReadDelay(() => setCooldown(false), notBefore.current - performance.now());
       return () => { controller.abort(); resolveController.current?.abort(); cancelDelay.current?.(); };
     }
+    // Only focused-list reads invalidate the parent's focused overview.
+    if (!shopPk || !focused) { setLoading(false); if (focused) focusedCallback.current(null); return () => controller.abort(); }
     setLoading(true); focusedCallback.current(null);
     void (async () => {
       const items: Option[] = []; let offset = 0; let total = 0;
