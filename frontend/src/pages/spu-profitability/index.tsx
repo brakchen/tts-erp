@@ -159,8 +159,15 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const freshnessSection = <section id="data-freshness" className="erp-profit-freshness" aria-label="数据更新" aria-live="polite">
     <span className="erp-profit-freshness-title">数据更新</span>
     <div className="erp-profit-freshness-content">
-      <div className="erp-profit-freshness-sources">{freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => { const source = optionalRecord(raw); const severity = ['ok', 'warn', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown'; return <span key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={text(source.synced_at)}><i className="erp-freshness-dot" aria-hidden="true" /><strong>{text(source.label ?? source.key)}</strong> <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{displayTimestamp(source.synced_at, shop?.region)}</time>{severity === 'crit' ? ' · 滞后' : ''}{source.scope === 'system' ? ' · 全账号' : ''}</span>; }) : <span>—</span>}</div>
-      <div className="erp-profit-freshness-fx"><span data-source="fx" data-severity="unknown"><i className="erp-freshness-dot" aria-hidden="true" />汇率快照 <time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></div>
+      <div className="erp-profit-freshness-sources">{freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => {
+        const source = optionalRecord(raw);
+        const severity = ['ok', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown';
+        return <span className="erp-freshness-source" key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={text(source.synced_at)}>
+          <span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>{text(source.label ?? source.key)}</strong>{severity === 'crit' ? ' · 滞后' : ''}</span>
+          <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{displayTimestamp(source.synced_at, shop?.region)}</time>
+        </span>;
+      }) : <span>—</span>}</div>
+      <div className="erp-profit-freshness-fx"><span className="erp-freshness-source" data-source="fx" data-severity="unknown"><span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>汇率快照</strong></span><time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></div>
     </div>
   </section>;
   useEffect(() => { setPickedIds([]); }, [query.shopPk]);

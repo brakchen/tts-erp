@@ -354,12 +354,12 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
   await waitFor(() => expect(screen.queryByText('有未应用的 SPU 选择，点击查询生效')).toBeNull());
 });
 
-it('shows only a short lag label for critical sync sources', async () => {
+it('stacks each sync label above its timestamp without yellow or account scope text', async () => {
   componentScope.renderSummary = false;
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   const sources = ['crit', 'warn', 'ok', 'unknown'].map((severity) => ({
     key: `TEST_${severity}`, label: `TEST_${severity}`, synced_at: '2026-11-27T00:00:00Z',
-    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: 'shop', stale_48h: false,
+    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: severity === 'ok' ? 'system' : 'shop', stale_48h: false,
   }));
   fetcher.mockImplementation((input, init) => String(input).includes('/v2/sync/freshness')
     ? Promise.resolve(response({ sources }))
@@ -378,14 +378,19 @@ it('shows only a short lag label for critical sync sources', async () => {
   expect(sourceRow?.querySelector('[data-source=fx]')).toBeNull();
   expect(fxRow?.querySelector('[data-source=fx]')).not.toBeNull();
   expect(fxRow).toHaveTextContent('汇率快照');
+  expect(freshness).not.toHaveTextContent('全账号');
+  expect(freshness.querySelector('[data-severity="warn"]')).toBeNull();
   expect(screen.queryByText('数据同步严重滞后')).toBeNull();
   for (const { key, severity } of sources) {
     const source = sourceRow?.querySelector(`[data-source="${key}"]`)!;
-    expect(source).toHaveTextContent(`${key} 11/27 07:00${severity === 'crit' ? ' · 滞后' : ''}`);
+    expect(source.querySelector('.erp-freshness-label')).toHaveTextContent(`${key}${severity === 'crit' ? ' · 滞后' : ''}`);
+    expect(source.querySelector('time')).toHaveTextContent('11/27 07:00');
+    expect(source.firstElementChild).toHaveClass('erp-freshness-label');
+    expect(source.lastElementChild?.tagName).toBe('TIME');
     expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
     if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');
     expect(source).toHaveAttribute('title', '2026-11-27T00:00:00Z');
-    expect(source).toHaveAttribute('data-severity', severity);
+    expect(source).toHaveAttribute('data-severity', severity === 'warn' ? 'unknown' : severity);
     expect(source.querySelector('.erp-freshness-dot')).not.toBeNull();
   }
 });
