@@ -24,7 +24,7 @@ from tts_erp_v2.analytics.spu_deterioration_alert.config import (
     config_to_payload,
 )
 from tts_erp_v2.analytics.spu_deterioration_alert.materialize import replace_anchor
-from tts_erp_v2.analytics.spu_profitability import _implementation
+from tts_erp_v2.analytics.spu_profitability import _implementation, _query_reader
 from tts_erp_v2.db.models import (
     ChannelAccount,
     ChannelProduct,
@@ -922,6 +922,7 @@ def test_real_canonical_queries_batch_more_than_500_scope(
     current_formula_index = 0
     original_query = _implementation._query_spu_roi
     original_calculate = _implementation.calculate
+    original_read_batch = _query_reader.read_batch
 
     def capture_sql(_connection, _cursor, statement, parameters, context, _executemany):
         family = _fact_family(statement, parameters, context)
@@ -940,6 +941,13 @@ def test_real_canonical_queries_batch_more_than_500_scope(
         if current_families is not None:
             current_families.add(family)
         sql_key_observations.append((family, selected_pks, set(current_batch_pks)))
+
+    def capture_batch(session, queries):
+        # Driver pipeline reads bypass SQLAlchemy cursor events. Keep the same
+        # numeric-key/batch bounds assertions at the new execution boundary.
+        for query in queries.values():
+            capture_sql(None, None, query.statement.text, query.params, None, False)
+        return original_read_batch(session, queries)
 
     def capture_calculate(inputs):
         nonlocal current_formula_index
@@ -985,6 +993,7 @@ def test_real_canonical_queries_batch_more_than_500_scope(
             current_formula_index = 0
 
     event.listen(db_engine, "before_cursor_execute", capture_sql)
+    monkeypatch.setattr(_query_reader, "read_batch", capture_batch)
     monkeypatch.setattr(_implementation, "_query_spu_roi", observed_query)
     monkeypatch.setattr(_implementation, "calculate", capture_calculate)
     anchor = datetime.now(UTC).astimezone(
