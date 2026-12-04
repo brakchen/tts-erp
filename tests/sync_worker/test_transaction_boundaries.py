@@ -313,14 +313,13 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
 @pytest.mark.parametrize(
     "module_name,entrypoint",
     [
-        ("shops", "sync_shops"),
         ("collect_box", "sync_collect_box"),
         ("move_collect", "sync_move_collect"),
         ("packages", "sync_packages"),
     ],
 )
 def test_miaoshou_network_releases_shared_account_lock(
-    db_engine, monkeypatch, module_name, entrypoint
+    db_engine, module_name, entrypoint
 ):
     from sqlalchemy import text
 
@@ -358,14 +357,7 @@ def test_miaoshou_network_releases_shared_account_lock(
                 calls.append(kwargs)
                 return {"result": "success", "data": {}}
 
-        if module_name == "shops":
-            monkeypatch.setattr(
-                "tts_erp_v2.jobs.miaoshou._common.miaoshou_client_factory",
-                lambda ctx: Client(),
-            )
-            getattr(module, entrypoint)(session, license_id=name)
-        else:
-            getattr(module, entrypoint)(session, client=Client(), license_id=name)
+        getattr(module, entrypoint)(session, client=Client(), license_id=name)
         assert calls
         assert not session.in_transaction()
 

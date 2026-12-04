@@ -13,13 +13,13 @@
 
 ## 关键字段 / 操作
 - 表列：任务、周期、范围、状态、上次运行、周期调度、立即执行。
-- 当前注册表共 15 项（以 `sync_worker/registry.py::JOBS` 为准）：tiktok.orders / order_detail / products / logistics / after_sales / finance，token.refresh，fx.sync，妙手店铺、采集箱、搬家列表与包裹采集，spu.image_mirror，analytics.shop_fee_rate，raw.cold_archive。旧成本快照与粗毛利日报任务、实现和查询 API 已退役。
+- 当前注册表共 14 项（以 `sync_worker/registry.py::JOBS` 为准）：tiktok.orders / order_detail / products / logistics / after_sales / finance，token.refresh，fx.sync，妙手采集箱、搬家列表与包裹采集，spu.image_mirror，analytics.shop_fee_rate，raw.cold_archive。旧成本快照与粗毛利日报任务、实现和查询 API 已退役。
 
 ## 空态 / 错态
 - 暂无注册任务。原执行店铺已不可用时重置为全部授权店铺。冷却期内读取和提交均暂停，不会自动重试。核对不能证明原命令已生效，重新执行可能重复上游同步。
 
 ## 验收要点
-- 已停用的 `plugin.ad_merge_today2daily`、`analytics.spu_profit_deterioration_alert` 不再作为现行调度任务。
+- 已停用的 `plugin.ad_merge_today2daily`、`analytics.spu_profit_deterioration_alert` 不再作为现行调度任务；`miaoshou.shops` 店铺目录同步已退役，不可重新启用或手动执行，现有采购账号数据保留。
 - 店铺授权和手动同步不是必须 admin（与部分旧注释不同）。
 
 ## 缺口

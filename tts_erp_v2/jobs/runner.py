@@ -24,7 +24,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -49,7 +49,7 @@ def start_job(
     job = SyncJob(
         job_name=job_name,
         credential_id=credential_id,
-        started_at=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
         status="running",
         rows_total=0,
         rows_inserted=0,
@@ -81,7 +81,7 @@ def finish_job(
     """
     if status not in ("succeeded", "failed", "skipped"):
         raise ValueError(f"invalid terminal status: {status!r}")
-    job.finished_at = datetime.now(timezone.utc)
+    job.finished_at = datetime.now(UTC)
     job.status = status
     if rows_total is not None:
         job.rows_total = rows_total
@@ -118,7 +118,7 @@ def run_job(
 
     Usage::
 
-        with run_job(session, job_name="miaoshou.shops") as job:
+        with run_job(session, job_name="miaoshou.packages") as job:
             ...
             job.extra = {"pages": 3}
     """
@@ -192,7 +192,7 @@ def record_raw_payload(
         credential_id=credential_id,
         endpoint=endpoint,
         external_id=external_id,
-        captured_at=datetime.now(timezone.utc),
+        captured_at=datetime.now(UTC),
         payload=payload_for_db,
         payload_hash=payload_hash,
     )
@@ -226,7 +226,7 @@ def record_sync_issue(
         .where(SyncIssue.resolved_at.is_(None))
     ).scalar_one_or_none()
     if existing is not None:
-        existing.detected_at = datetime.now(timezone.utc)
+        existing.detected_at = datetime.now(UTC)
         if details is not None:
             existing.details = details
         session.flush()
@@ -236,7 +236,7 @@ def record_sync_issue(
         issue_type=issue_type,
         external_id=external_id,
         details=details,
-        detected_at=datetime.now(timezone.utc),
+        detected_at=datetime.now(UTC),
     )
     session.add(row)
     session.flush()

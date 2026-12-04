@@ -25,9 +25,9 @@
 
 ## 3. 调度状态
 
-**查看方式**：`sync_worker/scheduler.py` 顶部 `NOTE`
+**查看方式**：`tts_erp_v2/sync_worker/registry.py` 的 `JOBS` 注册表。
 
-**说明**：谁注册了 / 谁故意不注册 → 以那里为准，勿重复维护
+**说明**：当前可调度和可手动执行的任务以注册表为准；旧开关不能重新注册已退役任务。
 
 ## 4. 签名规范
 
@@ -88,6 +88,15 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
 
 备份默认写入 `$HOME/backups/tts_erp_manual/miaoshou_package_0045_*.jsonl.gz`，并生成带行数和 ID
 清单的 `.meta.json`。脚本自身不会设置生产 destructive override；缺少环境变量或 `--confirm` 会拒绝执行。
+
+## 6. 店铺目录同步（已退役）
+
+2026-12-04 退役 `miaoshou.shops`：删除调度注册与专用实现，管理列表不再展示；
+旧任务的触发、重新启用请求返回 404，历史 `enabled` 开关不能恢复执行。
+现有 `procurement.procurement_accounts` 行、原始响应与执行历史保留，不新增数据库迁移。
+共享 SDK 店铺接口及 `_common.resolve_miaoshou_context` / `ensure_procurement_account`
+仍保留，其他妙手任务可自行创建或复用许可级采购账号，无需先运行店铺目录任务。
+采购价维护、文件导入、历史成交价解析及盈利计算不受影响。
 
 ## 7. 采购价同步（已停用）
 
