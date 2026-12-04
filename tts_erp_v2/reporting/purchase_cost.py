@@ -7,11 +7,14 @@ separate business price fields.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import TextClause
 
 PURCHASE_PRICE_JOIN = (
     "LEFT JOIN LATERAL ("
@@ -29,8 +32,7 @@ PURCHASE_PRICE_JOIN = (
 )
 PURCHASE_PRICE_JOINS = (
     "LEFT JOIN procurement.manual_product_costs m "
-    "  ON m.spu_pk = cp.id AND m.valid_to IS NULL "
-    + PURCHASE_PRICE_JOIN
+    "  ON m.spu_pk = cp.id AND m.valid_to IS NULL " + PURCHASE_PRICE_JOIN
 )
 PURCHASE_PRICE_AMOUNT = "COALESCE(m.unit_cost, purchase.unit_cost)"
 PURCHASE_PRICE_CURRENCY = (
@@ -57,31 +59,55 @@ _SQL_EFFECTIVE_PURCHASE_PRICES = text(
     "AND pp.unit_cost > 0 AND pp.source_purchase_at IS NOT NULL), "
     "purchase_prices AS (SELECT spu_pk, min(unit_cost) AS unit_cost FROM ranked "
     "WHERE price_rank = 1 GROUP BY spu_pk HAVING count(DISTINCT unit_cost) = 1) "
-    "SELECT cp.id AS spu_pk, m.id AS record_id, " + PURCHASE_PRICE_AMOUNT + " AS unit_cost, "
-    + PURCHASE_PRICE_CURRENCY + " AS currency FROM requested cp "
+    "SELECT cp.id AS spu_pk, m.id AS record_id, "
+    + PURCHASE_PRICE_AMOUNT
+    + " AS unit_cost, "
+    + PURCHASE_PRICE_CURRENCY
+    + " AS currency FROM requested cp "
     "LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = cp.id AND m.valid_to IS NULL "
     "LEFT JOIN purchase_prices purchase ON purchase.spu_pk = cp.id "
     "WHERE " + PURCHASE_PRICE_AMOUNT + " IS NOT NULL"
 )
 
-def load_effective_purchase_prices(
-    session: Session, spu_pks: list[int],
+
+def effective_purchase_prices_query(
+    spu_pks: list[int],
+) -> tuple[TextClause, dict[str, Any]]:
+    """Expose the source-owned query for same-snapshot batched reads."""
+    return _SQL_EFFECTIVE_PURCHASE_PRICES, {"spu_pks": spu_pks}
+
+
+def purchase_prices_from_rows(
+    rows: Iterable[Mapping[str, Any]],
 ) -> dict[int, PurchasePrice]:
-    """One price owner for catalogue, editing and import previews."""
-    if not spu_pks:
-        return {}
-    rows = session.execute(
-        _SQL_EFFECTIVE_PURCHASE_PRICES, {"spu_pks": spu_pks},
-    ).mappings()
+    """Materialize the same prices for standalone and batched reads."""
     return {
         int(row["spu_pk"]): PurchasePrice(
-            unit_cost=Decimal(row["unit_cost"]), currency=row["currency"],
+            unit_cost=Decimal(row["unit_cost"]),
+            currency=row["currency"],
             record_id=row["record_id"],
         )
         for row in rows
     }
 
+
+def load_effective_purchase_prices(
+    session: Session,
+    spu_pks: list[int],
+) -> dict[int, PurchasePrice]:
+    """One price owner for catalogue, editing and import previews."""
+    if not spu_pks:
+        return {}
+    statement, params = effective_purchase_prices_query(spu_pks)
+    return purchase_prices_from_rows(session.execute(statement, params).mappings())
+
+
 __all__ = [
-    "PURCHASE_PRICE_AMOUNT", "PURCHASE_PRICE_CURRENCY", "PURCHASE_PRICE_JOINS",
-    "PurchasePrice", "load_effective_purchase_prices",
+    "PURCHASE_PRICE_AMOUNT",
+    "PURCHASE_PRICE_CURRENCY",
+    "PURCHASE_PRICE_JOINS",
+    "PurchasePrice",
+    "effective_purchase_prices_query",
+    "load_effective_purchase_prices",
+    "purchase_prices_from_rows",
 ]

@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._types import (
     ExactIdsSelection,
     FocusedSelection,
@@ -25,7 +26,9 @@ _SQL_SELECTED_CATALOG = text(
            COALESCE(NULLIF(s.shop_alias, ''), s.account_name) AS shop_name
     FROM commerce.products_spu cp
     LEFT JOIN commerce.shops s ON s.id = cp.shop_pk
-    WHERE """ + authorized_shop_clause("s") + """
+    WHERE """
+    + authorized_shop_clause("s")
+    + """
       AND (CAST(:shop_pk AS bigint) IS NULL
            OR cp.shop_pk = CAST(:shop_pk AS bigint))
       AND (CAST(:only_spu_pk AS bigint) IS NULL
@@ -49,6 +52,32 @@ _SQL_SELECTED_CATALOG = text(
 )
 
 
+def selected_spu_query(
+    *,
+    selection: SpuSelection,
+    shop_pk: int | None,
+    catalog_search: str | None,
+    active_only: bool,
+    delisted_only: bool = False,
+    only_spu_pk: int | None = None,
+) -> ReadQuery:
+    """Build the same authorized catalog read for staged or standalone reads."""
+    spu_ids = selection.spu_ids if isinstance(selection, ExactIdsSelection) else None
+    return ReadQuery(
+        _SQL_SELECTED_CATALOG,
+        {
+            "shop_pk": shop_pk,
+            "only_spu_pk": only_spu_pk,
+            "q": catalog_search,
+            "spu_ids": list(spu_ids) if spu_ids is not None else None,
+            "focused_scope": isinstance(selection, FocusedSelection),
+            "active_only": active_only,
+            "delisted_only": delisted_only,
+            "delisted_statuses": sorted(DELISTED_PRODUCT_STATUSES),
+        },
+    )
+
+
 def resolve_selected_spus(
     session: Session,
     *,
@@ -60,24 +89,14 @@ def resolve_selected_spus(
     only_spu_pk: int | None = None,
 ) -> list[Any]:
     """Resolve one selection into catalog rows inside the caller's snapshot."""
-
     if shop_pk is not None:
         require_authorized_shop(session, shop_pk=shop_pk)
-    spu_ids = selection.spu_ids if isinstance(selection, ExactIdsSelection) else None
-    return list(
-        session.execute(
-            _SQL_SELECTED_CATALOG,
-            {
-                "shop_pk": shop_pk,
-                "only_spu_pk": only_spu_pk,
-                "q": catalog_search,
-                "spu_ids": list(spu_ids) if spu_ids is not None else None,
-                "focused_scope": isinstance(selection, FocusedSelection),
-                "active_only": active_only,
-                "delisted_only": delisted_only,
-                "delisted_statuses": sorted(DELISTED_PRODUCT_STATUSES),
-            },
-        )
-        .mappings()
-        .all()
+    query = selected_spu_query(
+        selection=selection,
+        shop_pk=shop_pk,
+        catalog_search=catalog_search,
+        active_only=active_only,
+        delisted_only=delisted_only,
+        only_spu_pk=only_spu_pk,
     )
+    return list(session.execute(query.statement, query.params).mappings())

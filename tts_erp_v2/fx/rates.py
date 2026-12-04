@@ -81,26 +81,31 @@ def load_rate_map(
     """Return the latest snapshot + rates for ``base_code``, or None if the
     sync job has never fetched that base yet."""
     code = (base_code or "").strip().upper() or DEFAULT_BASE_CODE
-    snap = session.execute(
-        select(ExchangeRateSnapshot)
+    latest_id = (
+        select(ExchangeRateSnapshot.id)
         .where(ExchangeRateSnapshot.base_code == code)
         .order_by(ExchangeRateSnapshot.id.desc())
         .limit(1)
-    ).scalar_one_or_none()
-    if snap is None:
-        return None
+        .correlate(None)
+        .scalar_subquery()
+    )
     rows = session.execute(
-        select(ExchangeRate.target_code, ExchangeRate.rate).where(
-            ExchangeRate.snapshot_id == snap.id
-        )
+        select(ExchangeRateSnapshot, ExchangeRate.target_code, ExchangeRate.rate)
+        .outerjoin(ExchangeRate, ExchangeRate.snapshot_id == ExchangeRateSnapshot.id)
+        .where(ExchangeRateSnapshot.id == latest_id)
     ).all()
+    if not rows:
+        return None
+    snap = rows[0][0]
     return RateMap(
         snapshot_id=snap.id,
         base_code=snap.base_code,
         upstream_last_update=snap.upstream_last_update,
         next_update_at=snap.next_update_at,
         fetched_at=snap.fetched_at,
-        rates={row.target_code: row.rate for row in rows},
+        rates={
+            row.target_code: row.rate for row in rows if row.target_code is not None
+        },
     )
 
 

@@ -177,6 +177,26 @@ def test_pipeline_payload_matches_sequential_reads(
     assert actual == expected
 
 
+def test_overview_collects_catalog_cost_and_prices_in_three_batches(
+    api_client, readonly_key, selected_scope, monkeypatch
+):
+    batches = []
+    read_batch = _query_reader.read_batch
+
+    def record_batch(session, queries):
+        if queries:
+            batches.append(set(queries))
+        return read_batch(session, queries)
+
+    monkeypatch.setattr(_query_reader, "read_batch", record_batch)
+    shop_pk, _ = selected_scope
+    _overview(api_client, readonly_key, shop_pk)
+    assert len(batches) == 3
+    assert {"catalog", "fee_table", "price_table", "region"} <= batches[0]
+    assert {"sales", "costs", "prices", "fees"} <= batches[1]
+    assert {"orders", "refunds", "projection"} <= batches[2]
+
+
 def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
     api_client, readonly_key, selected_scope, monkeypatch
 ):

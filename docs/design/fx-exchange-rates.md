@@ -57,6 +57,7 @@ fx.exchange_rates             汇率换算表：snapshot_id FK(CASCADE) / base_c
 ## 4. 读路径（API / 服务，零上游）
 
 - `tts_erp_v2/fx/rates.py`：`load_rate_map` / `convert(_or_none)`。
+- `load_rate_map` 在一条 outer join 查询中读取按 id 最新的 snapshot 和全部 rates；最新 snapshot 没有 rates 时返回该 snapshot 的空 rates，不回退旧值。保持同一 `RateMap`、Decimal 精度与 horizon 契约。
   `RateMap.is_stale` = `next_update_at is None or now >= next_update_at`
   （数据超过上游 horizon 仍未刷新 → 告知客户端按近似值处理）。
 - `GET /v2/fx/latest?base_code=`（默认 USD）→ 最新快照全量汇率

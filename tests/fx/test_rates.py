@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import delete, event
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import ExchangeRate, ExchangeRateSnapshot
@@ -90,6 +91,29 @@ def test_load_rate_map_latest_snapshot_wins(db_session) -> None:
     assert rm.rates["USD"] == Decimal("1.00000000")
     assert rm.rate_count == 2
     assert rm.base_code == BASE
+
+
+@pytest.mark.parametrize("empty_latest", [False, True])
+def test_latest_snapshot_and_all_rates_use_one_read(db_session, empty_latest) -> None:
+    _seed(db_session, upstream=datetime(2026, 9, 1, tzinfo=UTC))
+    latest = _seed(db_session, upstream=datetime(2026, 9, 5, tzinfo=UTC))
+    if empty_latest:
+        db_session.execute(delete(ExchangeRate).where(ExchangeRate.snapshot_id == latest))
+        db_session.flush()
+    calls = []
+    bind = db_session.get_bind()
+
+    def record(_conn, _cursor, statement, *_args):
+        calls.append(statement)
+
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        rm = load_rate_map(db_session, base_code=BASE)
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+    assert len(calls) == 1
+    assert rm is not None and rm.snapshot_id == latest
+    assert rm.rates == ({} if empty_latest else {key: Decimal(value) for key, value in RATES.items()})
 
 
 def test_is_stale_uses_next_update_horizon(db_session) -> None:
