@@ -29,7 +29,8 @@ def _include_object():
     namespace = {}
     # pi-lens-ignore: S102
     exec(  # noqa: S102 -- trusted repository AST; excludes migration bootstrap
-        compile(ast.Module(body=definitions, type_ignores=[]), str(path), "exec"), namespace
+        compile(ast.Module(body=definitions, type_ignores=[]), str(path), "exec"),
+        namespace,
     )
     return namespace["include_object"]
 
@@ -37,7 +38,10 @@ def _include_object():
 @pytest.mark.parametrize("name", ["product_cost_snapshots", "product_profit_daily"])
 def test_retained_reporting_tables_are_excluded_from_autogenerate_drops(name):
     include_object = _include_object()
-    assert include_object(SimpleNamespace(schema="reporting"), name, "table", True, None) is False
+    assert (
+        include_object(SimpleNamespace(schema="reporting"), name, "table", True, None)
+        is False
+    )
 
 
 @pytest.mark.parametrize(
@@ -51,4 +55,7 @@ def test_retained_reporting_tables_are_excluded_from_autogenerate_drops(name):
 )
 def test_other_table_ownership_is_unchanged(schema, name, expected):
     include_object = _include_object()
-    assert include_object(SimpleNamespace(schema=schema), name, "table", True, None) is expected
+    assert (
+        include_object(SimpleNamespace(schema=schema), name, "table", True, None)
+        is expected
+    )

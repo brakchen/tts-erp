@@ -26,34 +26,59 @@ pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 def api_fixtures(request: pytest.FixtureRequest) -> ModuleType:
     # Read pytest's loaded plugin; importing conftest again can create two modules.
     path = Path(__file__).with_name("conftest.py").resolve()
-    return next(plugin for plugin in request.config.pluginmanager.get_plugins()
-                if getattr(plugin, "__file__", None)
-                and Path(plugin.__file__).resolve() == path)
+    return next(
+        plugin
+        for plugin in request.config.pluginmanager.get_plugins()
+        if getattr(plugin, "__file__", None) and Path(plugin.__file__).resolve() == path
+    )
 
 
 def _seed_graph(engine: Engine, marker: str) -> tuple[int, int]:
     with engine.begin() as conn:
-        shop = conn.scalar(insert(ChannelAccount).values(
-            platform="tiktok", shop_id=marker, account_name="TEST_cleanup",
-        ).returning(ChannelAccount.id))
-        spu = conn.scalar(insert(ChannelProduct).values(
-            shop_pk=shop, spu_id=marker, title="TEST_cleanup",
-        ).returning(ChannelProduct.id))
+        shop = conn.scalar(
+            insert(ChannelAccount)
+            .values(
+                platform="tiktok",
+                shop_id=marker,
+                account_name="TEST_cleanup",
+            )
+            .returning(ChannelAccount.id)
+        )
+        spu = conn.scalar(
+            insert(ChannelProduct)
+            .values(
+                shop_pk=shop,
+                spu_id=marker,
+                title="TEST_cleanup",
+            )
+            .returning(ChannelProduct.id)
+        )
         assert shop is not None and spu is not None
-        conn.execute(insert(ManualProductCost).values(
-            spu_pk=spu, unit_cost=1, currency="CNY", note="TEST_cleanup",
-        ))
+        conn.execute(
+            insert(ManualProductCost).values(
+                spu_pk=spu,
+                unit_cost=1,
+                currency="CNY",
+                note="TEST_cleanup",
+            )
+        )
         # Retained historical storage still participates in FK cleanup; it has no ORM.
-        conn.execute(text(
-            "INSERT INTO reporting.product_cost_snapshots "
-            "(spu_pk, cost_method, unit_cost, currency) "
-            "VALUES (:spu, 'PURCHASE_PRICE', 1, 'CNY')"
-        ), {"spu": spu})
-        conn.execute(text("""
+        conn.execute(
+            text(
+                "INSERT INTO reporting.product_cost_snapshots "
+                "(spu_pk, cost_method, unit_cost, currency) "
+                "VALUES (:spu, 'PURCHASE_PRICE', 1, 'CNY')"
+            ),
+            {"spu": spu},
+        )
+        conn.execute(
+            text("""
             INSERT INTO procurement.spu_images
                 (shop_pk, spu_pk, object_key, filename, content_type, size_bytes)
             VALUES (:shop, :spu, :key, 'TEST_cleanup.png', 'image/png', 1)
-        """), {"shop": shop, "spu": spu, "key": "TEST_cleanup/" + marker})
+        """),
+            {"shop": shop, "spu": spu, "key": "TEST_cleanup/" + marker},
+        )
     return shop, spu
 
 
@@ -61,13 +86,26 @@ def _has_graph(engine: Engine, ids: tuple[int, int]) -> tuple[bool, ...]:
     shop, spu = ids
     with engine.connect() as conn:
         return (
-            conn.scalar(select(ChannelAccount.id).where(ChannelAccount.id == shop)) is not None,
-            conn.scalar(select(ChannelProduct.id).where(ChannelProduct.id == spu)) is not None,
-            conn.scalar(select(ManualProductCost.id).where(ManualProductCost.spu_pk == spu)) is not None,
-            conn.scalar(text("SELECT id FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"),
-                        {"spu": spu}) is not None,
-            conn.scalar(text("SELECT id FROM procurement.spu_images WHERE spu_pk = :spu"),
-                        {"spu": spu}) is not None,
+            conn.scalar(select(ChannelAccount.id).where(ChannelAccount.id == shop))
+            is not None,
+            conn.scalar(select(ChannelProduct.id).where(ChannelProduct.id == spu))
+            is not None,
+            conn.scalar(
+                select(ManualProductCost.id).where(ManualProductCost.spu_pk == spu)
+            )
+            is not None,
+            conn.scalar(
+                text(
+                    "SELECT id FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"
+                ),
+                {"spu": spu},
+            )
+            is not None,
+            conn.scalar(
+                text("SELECT id FROM procurement.spu_images WHERE spu_pk = :spu"),
+                {"spu": spu},
+            )
+            is not None,
         )
 
 
@@ -75,15 +113,21 @@ def _delete_graph(engine: Engine, ids: tuple[int, int]) -> None:
     # Only the explicit test-owned control graph escapes the normal TEST filter.
     shop, spu = ids
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM procurement.spu_images WHERE spu_pk = :spu"), {"spu": spu})
-        conn.execute(text("DELETE FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"), {"spu": spu})
+        conn.execute(
+            text("DELETE FROM procurement.spu_images WHERE spu_pk = :spu"), {"spu": spu}
+        )
+        conn.execute(
+            text("DELETE FROM reporting.product_cost_snapshots WHERE spu_pk = :spu"),
+            {"spu": spu},
+        )
         conn.execute(delete(ManualProductCost).where(ManualProductCost.spu_pk == spu))
         conn.execute(delete(ChannelProduct).where(ChannelProduct.id == spu))
         conn.execute(delete(ChannelAccount).where(ChannelAccount.id == shop))
 
 
 def test_cleanup_preserves_scope_order_and_one_round_trip(
-    db_engine: Engine, api_fixtures: ModuleType,
+    db_engine: Engine,
+    api_fixtures: ModuleType,
 ) -> None:
     marker = uuid4().hex
     test_ids = _seed_graph(db_engine, "TEST_cleanup_" + marker)
@@ -91,7 +135,12 @@ def test_cleanup_preserves_scope_order_and_one_round_trip(
     statements = []
 
     def capture(
-        _conn: Any, _cursor: Any, statement: str, _parameters: Any, _context: Any, _many: bool,
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _many: bool,
     ) -> None:
         statements.append(statement)
 
@@ -113,43 +162,72 @@ def test_cleanup_preserves_scope_order_and_one_round_trip(
 
 
 def test_cleanup_keeps_fx_marker_then_orphan_semantics(
-    db_engine: Engine, api_fixtures: ModuleType,
+    db_engine: Engine,
+    api_fixtures: ModuleType,
 ) -> None:
     marker = uuid4().hex
     with db_engine.begin() as conn:
         snapshots = []
         # The lower-case bases are deliberate nonmatching sentinels, owned here.
-        for suffix, target in (("marked", "TEST_rate"), ("control", "CNY"), ("orphan", None)):
+        for suffix, target in (
+            ("marked", "TEST_rate"),
+            ("control", "CNY"),
+            ("orphan", None),
+        ):
             base = "control_TEST_" + marker + suffix
-            snapshot = conn.scalar(insert(ExchangeRateSnapshot).values(
-                base_code=base, upstream_last_update=datetime.now(UTC),
-            ).returning(ExchangeRateSnapshot.id))
+            snapshot = conn.scalar(
+                insert(ExchangeRateSnapshot)
+                .values(
+                    base_code=base,
+                    upstream_last_update=datetime.now(UTC),
+                )
+                .returning(ExchangeRateSnapshot.id)
+            )
             snapshots.append(snapshot)
             if target is not None:
-                conn.execute(insert(ExchangeRate).values(
-                    snapshot_id=snapshot, base_code=base, target_code=target, rate=1,
-                ))
+                conn.execute(
+                    insert(ExchangeRate).values(
+                        snapshot_id=snapshot,
+                        base_code=base,
+                        target_code=target,
+                        rate=1,
+                    )
+                )
     try:
         api_fixtures._wipe_test_rows(db_engine)
         with db_engine.connect() as conn:
-            remaining = list(conn.scalars(select(ExchangeRateSnapshot.id).where(
-                ExchangeRateSnapshot.id.in_(snapshots),
-            )))
+            remaining = list(
+                conn.scalars(
+                    select(ExchangeRateSnapshot.id).where(
+                        ExchangeRateSnapshot.id.in_(snapshots),
+                    )
+                )
+            )
         assert remaining == [snapshots[1]]
     finally:
         with db_engine.begin() as conn:
-            conn.execute(delete(ExchangeRateSnapshot).where(ExchangeRateSnapshot.id.in_(snapshots)))
+            conn.execute(
+                delete(ExchangeRateSnapshot).where(
+                    ExchangeRateSnapshot.id.in_(snapshots)
+                )
+            )
 
 
 def test_cleanup_error_rolls_back_earlier_deletes(
-    db_engine: Engine, api_fixtures: ModuleType,
+    db_engine: Engine,
+    api_fixtures: ModuleType,
 ) -> None:
     marker = "TEST_cleanup_failure_" + uuid4().hex
     ids = _seed_graph(db_engine, marker)
     with db_engine.begin() as conn:
-        order = conn.scalar(insert(SalesOrder).values(
-            shop_pk=ids[0], order_id=marker,
-        ).returning(SalesOrder.id))
+        order = conn.scalar(
+            insert(SalesOrder)
+            .values(
+                shop_pk=ids[0],
+                order_id=marker,
+            )
+            .returning(SalesOrder.id)
+        )
     try:
         # This test-owned order is outside the fixture's cleanup table list.
         # Its real FK rejects the shop deletion after earlier deletes succeeded.
@@ -164,7 +242,9 @@ def test_cleanup_error_rolls_back_earlier_deletes(
 
 @contextmanager
 def _fixture_lifecycle(
-    api_fixtures: ModuleType, engine: Engine, monkeypatch: pytest.MonkeyPatch,
+    api_fixtures: ModuleType,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[None]:
     scope = api_fixtures._isolate_state.__wrapped__(engine, monkeypatch)
     next(scope)
@@ -178,7 +258,10 @@ def _fixture_lifecycle(
 
 @pytest.mark.parametrize("body_fails", [False, True], ids=["success", "failure"])
 def test_fixture_cleans_cold_start_body_and_late_teardown(
-    db_engine: Engine, api_fixtures: ModuleType, monkeypatch: pytest.MonkeyPatch, body_fails: bool,
+    db_engine: Engine,
+    api_fixtures: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    body_fails: bool,
 ) -> None:
     marker = "TEST_cleanup_lifecycle_" + uuid4().hex
     cold = _seed_graph(db_engine, marker + "_cold")
