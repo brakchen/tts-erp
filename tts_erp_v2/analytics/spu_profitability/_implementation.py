@@ -35,16 +35,19 @@ from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceStatsBasis,
     PriceStatsOverview,
     PriceStatsRequest,
+    build_price_stats,
     is_price_sort_field,
     price_sort_value,
-    read_price_stats,
+    price_stats_capability_query,
+    price_stats_query,
+    split_price_rows,
 )
 from tts_erp_v2.analytics.spu_profitability._projection import (
     ProjectionPolicy,
     projection_warning_codes,
 )
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
-from tts_erp_v2.analytics.spu_profitability._selection import resolve_selected_spus
+from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
 from tts_erp_v2.analytics.spu_profitability._types import (
     FormulaStatus,
     FxBasis,
@@ -73,7 +76,12 @@ from tts_erp_v2.plugin.ads.campaign_status import (
     campaign_status_view,
     spu_ad_delivery_view,
 )
-from tts_erp_v2.reporting.purchase_cost import load_effective_purchase_prices
+from tts_erp_v2.reporting.purchase_cost import (
+    PurchasePrice,
+    effective_purchase_prices_query,
+    load_effective_purchase_prices,
+    purchase_prices_from_rows,
+)
 
 log = logging.getLogger(__name__)
 
@@ -1445,14 +1453,27 @@ def _shop_reporting_timezone(
         # raise SpuNotFound after the profitability selection resolves empty.
         return UTC
 
+    return _region_reporting_timezone(
+        row.region if row is not None else None,
+        shop_pk=shop_pk,
+        only_spu_pk=only_spu_pk,
+    )
+
+
+def _region_reporting_timezone(
+    region: object,
+    *,
+    shop_pk: int | None,
+    only_spu_pk: int | None,
+) -> tzinfo:
     region = (
-        row.region.strip().upper()
-        if row is not None and isinstance(row.region, str) and row.region.strip()
-        else None
+        region.strip().upper() if isinstance(region, str) and region.strip() else None
     )
     zone_name = _REGION_TIME_ZONES.get(region) if region else None
     if zone_name is None:
-        shop_label = f"shop_pk={shop_pk}" if shop_pk is not None else f"spu_pk={only_spu_pk}"
+        shop_label = (
+            f"shop_pk={shop_pk}" if shop_pk is not None else f"spu_pk={only_spu_pk}"
+        )
         region_label = region or "missing"
         raise ReportingTimezoneUnavailable(
             f"cannot determine reporting timezone for {shop_label} (region={region_label})"
@@ -1527,6 +1548,12 @@ def _load_shop_fee_estimates(
         .mappings()
         .all()
     )
+    return _fee_estimates_from_rows(rows)
+
+
+def _fee_estimates_from_rows(
+    rows: list[Mapping[str, Any]],
+) -> dict[int, ShopFeeRateEstimate]:
     # 这里不再套 int()：列值是 psycopg 直接返回的 Python int/Decimal，
     # 多余的类型转换还会触发 pi-lens 的 unchecked-throwing-call-python。
     return {
@@ -1591,10 +1618,14 @@ def _resolve_costs_batch(
     """批量读取统一采购价；缺价时保留现有 40 CNY/件估算兜底。"""
     if not spu_pks:
         return {}
-    out = {
-        pk: (price.unit_cost, "PURCHASE_PRICE")
-        for pk, price in load_effective_purchase_prices(sess, spu_pks).items()
-    }
+    return _costs_from_prices(load_effective_purchase_prices(sess, spu_pks), spu_pks)
+
+
+def _costs_from_prices(
+    prices: Mapping[int, PurchasePrice],
+    spu_pks: list[int],
+) -> dict[int, tuple[Decimal, str]]:
+    out = {pk: (price.unit_cost, "PURCHASE_PRICE") for pk, price in prices.items()}
 
     for pk in spu_pks:
         if pk not in out:
@@ -1930,7 +1961,6 @@ def _query_spu_roi(
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
     # 最新快照（超 MAX_ESTIMATE_AGE_DAYS 视为过期），无可用快照的店回退
     # FEE_RATE_BASELINE。
-    shop_fee_estimates = _load_shop_fee_estimates(sess)
     override_rate = fee_rate
     fee_fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     fx_basis = _resolve_fx_basis(sess)
@@ -1938,16 +1968,62 @@ def _query_spu_roi(
     fx_usd_vnd = fx_basis.usd_vnd
     vnd_per_cny = fx_usd_vnd / fx_usd_cny
     has_date_window = w_start is not None or w_end is not None
+    catalog_q = q if shop_pk is None else None
+    preflight_queries = {
+        "fee_table": ReadQuery(_SQL_SHOP_FEE_TABLE_EXISTS, {}),
+        "catalog": selected_spu_query(
+            selection=selection,
+            shop_pk=shop_pk,
+            catalog_search=catalog_q,
+            active_only=active_only,
+            delisted_only=delisted_only,
+        ),
+    }
+    if shop_pk is not None:
+        preflight_queries["price_table"] = price_stats_capability_query()
+        preflight_queries["region"] = ReadQuery(
+            text(
+                "SELECT s.region FROM commerce.shops s WHERE s.id = :shop_pk AND "
+                + authorized_shop_clause("s")
+            ),
+            {"shop_pk": shop_pk},
+        )
+    elif only_spu_pk is not None:
+        preflight_queries["region"] = ReadQuery(
+            text(
+                "SELECT s.region FROM commerce.products_spu p "
+                "JOIN commerce.shops s ON s.id = p.shop_pk WHERE p.id = :spu_pk AND "
+                + authorized_shop_clause("s")
+            ),
+            {"spu_pk": only_spu_pk},
+        )
+    preflight = _query_reader.read_batch(sess, preflight_queries)
+    region_rows = preflight.get("region", [])
+    if shop_pk is not None and not region_rows:
+        # The region and catalog queries both use the canonical authorization
+        # relation. Preserve its 404 classification for missing/unauthorized shops.
+        require_authorized_shop(sess, shop_pk=shop_pk)
     try:
-        reporting_timezone = _shop_reporting_timezone(
-            sess, shop_pk=shop_pk, only_spu_pk=only_spu_pk
+        reporting_timezone = (
+            _region_reporting_timezone(
+                region_rows[0]["region"], shop_pk=shop_pk, only_spu_pk=only_spu_pk
+            )
+            if region_rows
+            else UTC
         )
     except ReportingTimezoneUnavailable:
         if has_date_window:
             raise
-        # An unrestricted legacy read needs no date boundary. Keep it available
-        # when old shop rows lack region metadata; windowed reads fail closed.
         reporting_timezone = UTC
+    fee_table_available = bool(next(iter(preflight["fee_table"][0].values())))
+    price_table_available = shop_pk is not None and bool(
+        next(iter(preflight["price_table"][0].values()))
+    )
+    if not fee_table_available:
+        log.warning(
+            "reporting.shop_fee_rate_estimates missing (migration not applied?); falling back to baseline %s",
+            FEE_RATE_BASELINE,
+        )
     ws_dt, we_dt = _window_dates(w_start, w_end, reporting_timezone)
     projection_policy = ProjectionPolicy(lookback_days=projection_lookback_days)
     projection_window = projection_policy.window(calculated_at, reporting_timezone)
@@ -1965,35 +2041,9 @@ def _query_spu_roi(
     paid_statuses = list(PAID_SALES_ORDER_STATUSES)
     st0, st1 = _CASE_COMPLETED_STATUSES
 
-    # Legacy callers may omit shop_pk and historically used q as their only
-    # bounded scope.  Once a shop is present (the production page contract), q
-    # is presentation-only and must not alter the profitability overview.
-    catalog_q = q if shop_pk is None else None
-    cats = resolve_selected_spus(
-        sess,
-        selection=selection,
-        shop_pk=shop_pk,
-        catalog_search=catalog_q,
-        active_only=active_only,
-        delisted_only=delisted_only,
-    )
+    cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
-
-    # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
-    # meta 共用同一份结果，避免两处各自推导出不一致口径。
-    shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in cats:
-        spk = cat["shop_pk"]
-        if spk in shop_fee:
-            continue
-        shop_fee[spk] = _resolve_shop_fee(
-            spk,
-            shop_name=cat["shop_name"],
-            override_rate=override_rate,
-            estimates=shop_fee_estimates,
-            fresh_before=fee_fresh_before,
-        )
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
@@ -2035,8 +2085,7 @@ def _query_spu_roi(
     }
     # Selection and date/FX validation are complete. These facts are independent;
     # send them together on the same read-only snapshot before doing any math.
-    facts = _query_reader.read_batch(
-        sess,
+    fact_queries = (
         {
             "ads": ReadQuery(
                 _SQL_ROI_AD,
@@ -2052,8 +2101,46 @@ def _query_spu_roi(
             "projection": ReadQuery(_SQL_ROI_PROJECTION, projection_params),
         }
         if selected_pks
-        else {},
+        else {}
     )
+    if fee_table_available:
+        fact_queries["fees"] = ReadQuery(
+            _SQL_SHOP_FEE_RATES,
+            {"calculation_version": SHOP_FEE_RATE_CALCULATION_VERSION},
+        )
+    if selected_pks:
+        fact_queries["costs"] = ReadQuery(
+            *effective_purchase_prices_query(selected_pks)
+        )
+    price_request = (
+        PriceStatsRequest(
+            shop_pk=shop_pk,
+            selected_spu_pks=tuple(selected_pks),
+            window_start_utc=ws_dt,
+            window_end_exclusive_utc=we_dt,
+        )
+        if shop_pk is not None
+        else None
+    )
+    if price_table_available and price_request is not None:
+        fact_queries["prices"] = price_stats_query(price_request)
+    facts = _query_reader.read_batch(sess, fact_queries)
+    shop_fee_estimates = _fee_estimates_from_rows(facts.get("fees", []))
+    # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
+    # meta 共用同一份结果，避免两处各自推导出不一致口径。
+    shop_fee: dict[int, ShopFeeRateEntry] = {}
+    for cat in cats:
+        spk = cat["shop_pk"]
+        if spk in shop_fee:
+            continue
+        shop_fee[spk] = _resolve_shop_fee(
+            spk,
+            shop_name=cat["shop_name"],
+            override_rate=override_rate,
+            estimates=shop_fee_estimates,
+            fresh_before=fee_fresh_before,
+        )
+
     ad_rows = facts.get("ads", [])
     ad_map = {
         int(r["spu_pk"]): r for r in ad_rows if r["spu_pk"] is not None
@@ -2099,29 +2186,21 @@ def _query_spu_roi(
         int(r["spu_pk"]): r for r in projection_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
-    # 成本链批量解析（D1）
-    cost_map = _resolve_costs_batch(sess, selected_pks)
-
-    # 价格统计与利润共用一个读快照、一份已解析的 SPU 选择、一份当前有效成本 map。
-    # 无单一店铺（legacy 跨店读）时无法按 shop_pk 限定价格观察，返回 None，
-    # 由 HTTP adapter 省略价格字段（能力探测），不猜测范围。
+    cost_map = _costs_from_prices(
+        purchase_prices_from_rows(facts.get("costs", [])), selected_pks
+    )
     price_stats: PriceStatsOverview | None = (
-        read_price_stats(
-            sess,
+        build_price_stats(
             basis=PriceStatsBasis(
                 calculated_at=calculated_at,
                 fx=fx_basis,
                 unit_costs_cny=cost_map,
                 default_k1_cny=K1_DEFAULT_CNY,
             ),
-            request=PriceStatsRequest(
-                shop_pk=shop_pk,
-                selected_spu_pks=tuple(selected_pks),
-                window_start_utc=ws_dt,
-                window_end_exclusive_utc=we_dt,
-            ),
+            request=price_request,
+            rows=split_price_rows(facts["prices"]),
         )
-        if shop_pk is not None
+        if price_table_available and price_request is not None
         else None
     )
 

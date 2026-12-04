@@ -452,17 +452,28 @@ def test_full_api_payload_unchanged_and_price_population_read_once(
         assert response.status_code == 200, response.text
         return response.json()
 
+    read_batch = _query_reader.read_batch
     for shop, spu_id in (
         (price_scope[0], "TEST_SCOPE_PRICE_X"),
         (sales_scope[0], "TEST_SCOPE_SALES_X"),
     ):
         with monkeypatch.context() as patch:
             patch.setattr(impl, "_SQL_ROI_SALES", text(baseline_sql["sales"]))
-            patch.setattr(
-                price,
-                "_read_price_rows",
-                lambda session, params: _old_price_rows(session, params, baseline_sql),
-            )
+            def old_price_batch(session, queries):
+                ordinary = {
+                    name: query for name, query in queries.items()
+                    if query.statement.text != price._SQL_PRICE_STATS.text
+                }
+                result = read_batch(session, ordinary)
+                for name, query in queries.items():
+                    if query.statement.text == price._SQL_PRICE_STATS.text:
+                        coverage, buckets = _old_price_rows(session, query.params, baseline_sql)
+                        result[name] = [dict(row, row_kind="coverage") for row in coverage] + [
+                            dict(row, row_kind="bucket") for row in buckets
+                        ]
+                return result
+
+            patch.setattr(_query_reader, "read_batch", old_price_batch)
             before = fetch(shop, spu_id)
         with _statements(db_engine) as calls:
             after = fetch(shop, spu_id)

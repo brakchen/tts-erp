@@ -19,7 +19,7 @@ a historical paid price observation.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.analytics.spu_profitability._price_math import (
     summarize_weighted_prices,
 )
+from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._types import (
     DEFAULT_COST_SOURCE,
     FxBasis,
@@ -685,17 +686,38 @@ def _purchase_metric(
     )
 
 
-def _read_price_rows(
-    session: Session, params: Mapping[str, Any]
-) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+def price_stats_query(request: PriceStatsRequest) -> ReadQuery:
+    return ReadQuery(
+        _SQL_PRICE_STATS,
+        {
+            "shop_pk": request.shop_pk,
+            "selected_pks": list(request.selected_spu_pks),
+            "ws": request.window_start_utc,
+            "we": request.window_end_exclusive_utc,
+            "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
+        },
+    )
+
+
+def price_stats_capability_query() -> ReadQuery:
+    return ReadQuery(_SQL_PRICE_OBSERVATION_TABLE_EXISTS, {})
+
+
+def split_price_rows(rows: Iterable[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     coverage_rows: list[Mapping[str, Any]] = []
     bucket_rows: list[Mapping[str, Any]] = []
-    for row in session.execute(_SQL_PRICE_STATS, params).mappings():
+    for row in rows:
         if row["row_kind"] == "coverage":
             coverage_rows.append(row)
         else:
             bucket_rows.append(row)
     return coverage_rows, bucket_rows
+
+
+def _read_price_rows(
+    session: Session, params: Mapping[str, Any]
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    return split_price_rows(session.execute(_SQL_PRICE_STATS, params).mappings())
 
 
 def read_price_stats(
@@ -714,15 +736,20 @@ def read_price_stats(
     """
     if not session.execute(_SQL_PRICE_OBSERVATION_TABLE_EXISTS).scalar():
         return None
+    query = price_stats_query(request)
+    rows = _read_price_rows(session, query.params)
+    return build_price_stats(basis=basis, request=request, rows=rows)
+
+
+def build_price_stats(
+    *,
+    basis: PriceStatsBasis,
+    request: PriceStatsRequest,
+    rows: tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]],
+) -> PriceStatsOverview:
+    """Build the authoritative statistics from standalone or pipelined rows."""
     rates = native_to_cny_rates(basis.fx)
-    params = {
-        "shop_pk": request.shop_pk,
-        "selected_pks": list(request.selected_spu_pks),
-        "ws": request.window_start_utc,
-        "we": request.window_end_exclusive_utc,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-    }
-    coverage_rows, bucket_rows = _read_price_rows(session, params)
+    coverage_rows, bucket_rows = rows
 
     coverage_by_spu: dict[int, PriceCoverage] = {}
     totals_coverage = PriceCoverage()

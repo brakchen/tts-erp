@@ -130,7 +130,7 @@ def test_evidence_matches_full_explanation_without_aggregating_roi(
         pytest.fail("Evidence-only requests must not load or calculate profitability")
 
     for name in (
-        "calculate", "calculate_projection", "read_price_stats",
+        "calculate", "calculate_projection", "build_price_stats",
         "_resolve_costs_batch", "_load_shop_fee_estimates",
     ):
         monkeypatch.setattr(impl, name, unexpected_financial_work)
