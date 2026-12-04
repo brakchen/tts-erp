@@ -366,7 +366,9 @@ ranked_price_observations AS (
      AND p.external_line_id = s.external_line_id
     WHERE p.shop_pk = CAST(:shop_pk AS bigint)
 ),
-canonical_price_observations AS (
+-- Rank the selected history once, even when an underestimated population
+-- makes the outer join choose nested-loop rescans.
+canonical_price_observations AS MATERIALIZED (
     SELECT * FROM ranked_price_observations WHERE canonical_rank = 1
 ),
 population_lines AS MATERIALIZED (

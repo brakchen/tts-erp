@@ -20,6 +20,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, text
@@ -29,7 +30,7 @@ from tests.api import test_spu_price_stats as prices
 from tests.api import test_spu_roi_api as seeds
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability import _price_stats as price
-from tts_erp_v2.analytics.spu_profitability import _snapshot
+from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -380,6 +381,28 @@ def test_price_scope_matches_original_rows(
         }
 
 
+def test_price_canonical_ranking_runs_once_with_nested_loop_join(db_engine, price_scope):
+    shop, x, y = price_scope
+    with Session(db_engine) as session:
+        # Reproduce the production rescan risk independently of row estimates.
+        # These planner settings affect only this isolated test transaction.
+        session.execute(text("SET LOCAL enable_hashjoin = off"))
+        session.execute(text("SET LOCAL enable_mergejoin = off"))
+        session.execute(text("SET LOCAL enable_material = off"))
+        plan = _plan(session, price._SQL_PRICE_STATS.text, _params(shop, [x, y]))
+
+    def nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        yield node
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    ranking_nodes = [
+        node for node in nodes(plan["Plan"]) if node["Node Type"] == "WindowAgg"
+    ]
+    assert len(ranking_nodes) == 1
+    assert ranking_nodes[0]["Actual Loops"] == 1
+
+
 @contextmanager
 def _statements(engine) -> Iterator[list[str]]:
     calls: list[str] = []
@@ -391,8 +414,15 @@ def _statements(engine) -> Iterator[list[str]]:
         )
 
     event.listen(engine, "before_cursor_execute", record)
+    read_batch = _query_reader.read_batch
+
+    def record_batch(session, queries):
+        calls.extend(query.statement.text for query in queries.values())
+        return read_batch(session, queries)
+
     try:
-        yield calls
+        with patch.object(_query_reader, "read_batch", record_batch):
+            yield calls
     finally:
         event.remove(engine, "before_cursor_execute", record)
 

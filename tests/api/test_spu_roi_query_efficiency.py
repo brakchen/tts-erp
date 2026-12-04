@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, text
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_spu_roi_api as seeds
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
-from tts_erp_v2.analytics.spu_profitability import _snapshot
+from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -61,8 +62,18 @@ def _queries(engine: Engine) -> Iterator[list[tuple[str, dict[str, Any]]]]:
         )
 
     event.listen(engine, "before_cursor_execute", record)
+    read_batch = _query_reader.read_batch
+
+    def record_batch(session, queries):
+        calls.extend(
+            (names.get(query.statement.text, query.statement.text), dict(query.params))
+            for query in queries.values()
+        )
+        return read_batch(session, queries)
+
     try:
-        yield calls
+        with patch.object(_query_reader, "read_batch", record_batch):
+            yield calls
     finally:
         event.remove(engine, "before_cursor_execute", record)
 
@@ -136,6 +147,34 @@ def test_overview_reads_each_fact_once_without_losing_historical_sample(
         params for name, params in calls if name == "_SQL_ROI_PROJECTION_SCOPE_COUNTS"
     )
     assert set(params["selected_pks"]) == set(selected_pks)
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        {},
+        {"limit": 1, "offset": 1, "sort": "spend", "order": "desc"},
+        {"q": "TEST_NO_MATCH"},
+        {"include_all": True, "sort": "paidPriceMean"},
+        {"projection_lookback_days": 30},
+        {"scope": "focused"},
+    ],
+)
+def test_pipeline_payload_matches_sequential_reads(
+    api_client, readonly_key, selected_scope, monkeypatch, view
+):
+    shop_pk, _ = selected_scope
+    actual = _overview(api_client, readonly_key, shop_pk, **view)
+
+    def sequential(session, queries):
+        return {
+            name: list(session.execute(query.statement, query.params).mappings())
+            for name, query in queries.items()
+        }
+
+    monkeypatch.setattr(_query_reader, "read_batch", sequential)
+    expected = _overview(api_client, readonly_key, shop_pk, **view)
+    assert actual == expected
 
 
 def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
