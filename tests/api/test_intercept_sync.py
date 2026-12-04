@@ -577,6 +577,51 @@ def test_get_requests_stats_empty(api_client, readwrite_key):
     assert data["whitelisted"] == 0
 
 
+def test_shared_filters_include_complete_utc_end_day_and_preserve_error_semantics(api_client, readwrite_key):
+    for suffix, timestamp, error_type, status_code in (
+        ("first", "2026-10-23T00:00:00Z", None, 500),
+        ("last", "2026-10-23T23:59:59.999999Z", "TEST_network", 200),
+        ("next", "2026-10-24T00:00:00Z", "TEST_network", 200),
+    ):
+        body = _sync_body(request_id=f"TEST_monitor_{suffix}")
+        body["requests"][0].update(capturedAt=timestamp, errorType=error_type, responseStatus=status_code)
+        response = api_client.post("/v2/intercept/sync", json=body, headers=_auth_header(readwrite_key))
+        assert response.status_code == 200, response.text
+    common = {"allTime": "true", "from": "2026-10-23", "to": "2026-10-23", "endpoint_host": "seller.tiktokglobalshop.com",
+              "endpoint_path": "/orders", "method": "GET", "is_whitelisted": "true", "seller_id": SELLER}
+    for extra, expected in (({}, 2), ({"hasError": "true"}, 1), ({"hasError": "false"}, 1), ({"status": "500"}, 1), ({"status": "500", "hasError": "true"}, 0)):
+        params = {**common, **extra}
+        records = api_client.get("/v2/intercept/requests", params=params, headers=_auth_header(readwrite_key)).json()
+        aggregate = api_client.get("/v2/intercept/requests/stats", params=params, headers=_auth_header(readwrite_key)).json()
+        assert records["total"] == aggregate["total_requests"] == expected
+        assert len(records["requests"]) == expected
+        if expected:
+            assert aggregate["by_host"][0]["percentage"] == "100.0"
+    # The 500 response alone is not an error_type-based error record.
+    assert api_client.get("/v2/intercept/requests/stats", params=common, headers=_auth_header(readwrite_key)).json()["error_requests"] == 1
+
+
+@pytest.mark.parametrize("params", [{"from": "invalid"}, {"to": "2026-02-31"}, {"from": "2026-10-24", "to": "2026-10-23"}])
+@pytest.mark.parametrize("path", ["/v2/intercept/requests", "/v2/intercept/requests/stats"])
+def test_capture_reads_validate_date_ranges(api_client, readwrite_key, params, path):
+    response = api_client.get(path, params=params, headers=_auth_header(readwrite_key))
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("needle,other", [("logistic_detail", "logistic-detail"), ("100%", "100X")])
+def test_path_contains_is_literal_in_records_and_statistics(api_client, readwrite_key, needle, other):
+    for index, value in enumerate((needle, other)):
+        body = _sync_body(request_id=f"TEST_literal_path_{index}")
+        body["requests"][0]["endpointPath"] = f"/TEST/{value}"
+        response = api_client.post("/v2/intercept/sync", json=body, headers=_auth_header(readwrite_key))
+        assert response.status_code == 200
+    params = {"allTime": "true", "endpoint_path": needle}
+    for path, count_field in (("/v2/intercept/requests", "total"), ("/v2/intercept/requests/stats", "total_requests")):
+        response = api_client.get(path, params=params, headers=_auth_header(readwrite_key))
+        assert response.status_code == 200
+        assert response.json()[count_field] == 1
+
+
 # ─── seller_id 从 URL query string 提取（§7.3 修复）──────────────────
 
 

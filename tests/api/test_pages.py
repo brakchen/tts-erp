@@ -72,7 +72,7 @@ def test_sidebar_marks_ad_daily_entry_active():
     assert body.index("店铺注册") < body.index("运行配置")
     assert "枚举映射" not in body
     assert body.index("运行配置") < body.index("定时任务")
-    assert body.index("数据工具</h2>") < body.index("拦截配置")
+    assert body.index("数据工具</h2>") < body.index("拦截监控")
 
 
 def test_sidebar_script_synchronizes_persisted_and_responsive_state():

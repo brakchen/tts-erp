@@ -239,6 +239,10 @@ CREATE INDEX ix_user_sessions_active ON security.user_sessions(expires_at)
 
 ## 7. 权限控制
 
+2026-12-03 页面整合：`runtime-configs` 容器接受 `page:runtime-configs` 或 `page:intercept-configs`，各自控制业务配置（含凭证）与拦截规则；`intercept-stats` 容器显示为「拦截监控」，接受 `page:intercept-stats` 或 `page:intercept-requests`，各自控制统计与记录区域。原四个权限点保留，不迁移或扩大已有角色授权；这是既有完整页面功能的合并展示，不引入按钮级权限。原独立配置/记录 URL 仍先检查原权限再重定向。
+
+导航由 `accounts/pages.py::navigation_pages` 聚合，功能提示由同一 owner 的 `page_capabilities` 投影；前端不另建权限矩阵。容器路由使用 `required_page_permissions` 的 OR 集合，其他路由仍为单权限；API key 不受页面权限点限制，原 api_tier 和店铺范围仍由服务端执行。下文一页一权限描述对未合并页面保持适用。
+
 ### 7.1 页面级权限（核心需求）
 
 - 权限点与页面一一对应。**页面路由**（`GET /v2/pages/<id>`）要求会话权限集包含

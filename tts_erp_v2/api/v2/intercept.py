@@ -17,6 +17,7 @@ import logging
 import re
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -28,6 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session, require_destructive_guard
+from tts_erp_v2.api.v2.intercept_queries import CaptureFilters, capture_filters
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 # ─── Config ───────────────────────────────────────────────────────────
@@ -840,105 +842,108 @@ def _capture_query(sql: str):
 def get_requests_stats(
     request: Request,
     days: int = Query(7, ge=1, le=31),
-    from_date: str | None = Query(None, alias="from"),
-    to_date: str | None = Query(None, alias="to"),
+    query_filters: CaptureFilters = Depends(capture_filters),
     db: Session = Depends(get_session),
 ) -> Response:
     """获取拦截统计"""
-    # 默认最近 7 天
-    if not from_date:
-        from_date = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-    if not to_date:
-        to_date = datetime.now(UTC).isoformat()
+    now = datetime.now(UTC)
+    effective = query_filters if query_filters.all_time else replace(
+        query_filters,
+        start=query_filters.start or now - timedelta(days=days),
+        end=query_filters.end or now,
+    )
+    filters, params = effective.where()
 
     # 总请求数
     total = db.execute(
         _capture_query(
-            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE captured_at >= :from_date AND captured_at <= :to_date"
+            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE 1=1" + filters
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).scalar()
 
     # 白名单请求数
     whitelisted = db.execute(
         _capture_query(
-            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE is_whitelisted = true AND captured_at >= :from_date AND captured_at <= :to_date"
+            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE is_whitelisted = true" + filters
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).scalar()
 
     # 今日请求数
-    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    today_filters, today_params = replace(
+        query_filters, start=now.replace(hour=0, minute=0, second=0, microsecond=0), end=None,
+    ).where()
     today_count = db.execute(
         _capture_query(
-            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE captured_at >= :today"
+            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE 1=1" + today_filters
         ),
-        {"today": today},
+        today_params,
     ).scalar()
 
     # 错误请求数
     errors = db.execute(
         _capture_query(
-            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE error_type IS NOT NULL AND captured_at >= :from_date AND captured_at <= :to_date"
+            "SELECT COUNT(*) FROM plugin.intercepted_requests WHERE error_type IS NOT NULL" + filters
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).scalar()
 
     # 按域名分布
     by_host = db.execute(
         _capture_query(
-            """
+            f"""
             SELECT endpoint_host, COUNT(*) as count
             FROM plugin.intercepted_requests
-            WHERE captured_at >= :from_date AND captured_at <= :to_date
+            WHERE 1=1 {filters}
             GROUP BY endpoint_host
             ORDER BY count DESC
             LIMIT 10
             """
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).fetchall()
 
     # 按方法分布
     by_method = db.execute(
         _capture_query(
-            """
+            f"""
             SELECT method, COUNT(*) as count
             FROM plugin.intercepted_requests
-            WHERE captured_at >= :from_date AND captured_at <= :to_date
+            WHERE 1=1 {filters}
             GROUP BY method
             ORDER BY count DESC
             """
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).fetchall()
 
     # 按状态码分布
     by_status = db.execute(
         _capture_query(
-            """
+            f"""
             SELECT response_status, COUNT(*) as count
             FROM plugin.intercepted_requests
-            WHERE captured_at >= :from_date AND captured_at <= :to_date
+            WHERE 1=1 {filters}
             GROUP BY response_status
             ORDER BY count DESC
             LIMIT 10
             """
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).fetchall()
 
     daily = db.execute(
         _capture_query(
-            """
+            f"""
             SELECT DATE(captured_at AT TIME ZONE 'UTC') AS day, COUNT(*) AS count
             FROM plugin.intercepted_requests
-            WHERE captured_at >= :from_date AND captured_at <= :to_date
+            WHERE 1=1 {filters}
             GROUP BY day
             ORDER BY day
             """
         ),
-        {"from_date": from_date, "to_date": to_date},
+        params,
     ).fetchall()
 
     host_distribution = _distribution_payload(
@@ -1008,53 +1013,14 @@ _LIST_REQUEST_BODY_FIELDS = (
 @router.get("/requests")
 def list_requests(
     request: Request,
-    seller_id: str | None = None,
-    endpoint_host: str | None = None,
-    endpoint_path: str | None = None,
-    is_whitelisted: bool | None = None,
-    method: str | None = None,
-    status_code: int | None = Query(None, alias="status"),
-    from_date: str | None = Query(None, alias="from"),
-    to_date: str | None = Query(None, alias="to"),
+    query_filters: CaptureFilters = Depends(capture_filters),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_session),
 ) -> Response:
     """查询拦截记录（列表只读元数据，不拉取 headers/body 等大 JSON）。"""
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
-    filters = ""
-
-    if seller_id:
-        filters += " AND seller_id = :seller_id"
-        params["seller_id"] = seller_id
-
-    if endpoint_host:
-        filters += " AND endpoint_host = :endpoint_host"
-        params["endpoint_host"] = endpoint_host
-
-    if endpoint_path:
-        filters += " AND endpoint_path LIKE :endpoint_path"
-        params["endpoint_path"] = f"%{endpoint_path}%"
-
-    if is_whitelisted is not None:
-        filters += " AND is_whitelisted = :is_whitelisted"
-        params["is_whitelisted"] = is_whitelisted
-
-    if method:
-        filters += " AND method = :method"
-        params["method"] = method
-
-    if status_code is not None:
-        filters += " AND response_status = :status_code"
-        params["status_code"] = status_code
-
-    if from_date:
-        filters += " AND captured_at >= :from_date"
-        params["from_date"] = from_date
-
-    if to_date:
-        filters += " AND captured_at <= :to_date"
-        params["to_date"] = to_date
+    filters, params = query_filters.where()
+    params.update(limit=limit, offset=offset)
 
     select_list = ", ".join(_LIST_REQUEST_METADATA_COLUMNS)
     query = (

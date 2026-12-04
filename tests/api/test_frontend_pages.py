@@ -15,7 +15,7 @@ from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
 from tts_erp_v2.access import AccessGrant, AuthMode, Role
 from tts_erp_v2.access._context import user_pages_var
 from tts_erp_v2.accounts.models import Permission, RolePermission
-from tts_erp_v2.accounts.pages import PAGES
+from tts_erp_v2.accounts.pages import navigation_pages
 from tts_erp_v2.api.v2 import frontend_pages
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -44,7 +44,7 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
     assert response.headers["cache-control"] == "private, no-store"
     body = bytes(response.body).decode()
     bootstrap = _bootstrap(body)
-    assert set(bootstrap) == {"rootPath", "pageId", "navigation", "releaseId", "roleCapabilities"}
+    assert set(bootstrap) == {"rootPath", "pageId", "navigation", "releaseId", "roleCapabilities", "pageCapabilities"}
     assert bootstrap["roleCapabilities"] == {"readwrite": False, "admin": False}
     assert bootstrap["rootPath"] == prefix
     assert bootstrap["pageId"] == "dashboard"
@@ -56,7 +56,7 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
             "group": p.group,
             "href": f"{prefix}/v2/pages/{p.page_id}",
         }
-        for p in PAGES
+        for p in navigation_pages(None)
     ]
     assert 'id="frontend-root"' in body
     for name in ("main.js", "shared.js", "main.css", "shared.css"):
@@ -145,7 +145,7 @@ def test_bootstrap_cannot_terminate_script(release, monkeypatch):
 
     hostile = '</script><script>alert("TEST")</script>&\u2028\u2029'
     monkeypatch.setattr(
-        frontend_pages, "PAGES", (PageDef("dashboard", "", hostile, hostile),)
+        "tts_erp_v2.accounts.pages.PAGES", (PageDef("dashboard", "", hostile, hostile),)
     )
     body = bytes(
         frontend_pages.render_frontend_page(_request(), "dashboard").body
@@ -287,7 +287,7 @@ def test_explicit_development_origin_injects_react_refresh(
 
 
 def test_activation_matches_implemented_candidate_pages():
-    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-requests", "intercept-stats", "shops", "ad-daily", "sync-jobs", "users", "runtime-configs", "intercept-configs", "spu-profit-deterioration", "manual-costs", "video-publish", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
+    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-stats", "shops", "ad-daily", "sync-jobs", "users", "runtime-configs", "spu-profit-deterioration", "manual-costs", "video-publish", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
 
 
 @pytest.fixture
@@ -299,7 +299,7 @@ def activated(release, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("page_id", ["dashboard", "intercept-requests", "intercept-stats", "shops"])
+@pytest.mark.parametrize("page_id", ["dashboard", "intercept-stats", "shops"])
 def test_original_route_uses_frontend_only_when_activated(
     api_client, readonly_key, activated, page_id
 ):
@@ -399,10 +399,10 @@ def test_every_registered_page_is_migrated(api_client, readonly_key):
 
     P6 退役了旧 Jinja renderer 的回落分支：``MIGRATED_PAGE_IDS`` 现在是
     「哪些页面用 React」的唯一接线，不再兼任「是否回落旧实现」的开关。
-    页面集合与 ``accounts.pages.PAGES`` 必须完全一致——少一个会 404，
+    页面集合与合并后的 ``accounts.pages.navigation_pages`` 必须完全一致——少一个会 404，
     多一个说明登记了没有路由的页面。
     """
-    registered = {page.page_id for page in PAGES}
+    registered = {page.page_id for page in navigation_pages(None)}
     migrated = frontend_pages.MIGRATED_PAGE_IDS
 
     assert registered <= migrated, (

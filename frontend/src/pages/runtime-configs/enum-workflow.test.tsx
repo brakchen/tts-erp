@@ -7,7 +7,7 @@ import RuntimeConfigs from './index';
 import type { Detail } from './contracts';
 
 vi.mock('vanilla-jsoneditor', () => ({ Mode: { text: 'text', tree: 'tree' }, createJSONEditor: () => ({ updateProps: vi.fn(), destroy: async () => {} }) }));
-const bootstrap: PageProps['bootstrap'] = { rootPath: '/tts', pageId: 'runtime-configs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } };
+const bootstrap: PageProps['bootstrap'] = { rootPath: '/tts', pageId: 'runtime-configs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false }, pageCapabilities: { runtimeConfigs: true, interceptConfigs: false, interceptStats: false, interceptRequests: false } };
 const published = { entries: [{ enumType: 'TEST_status', enumValue: 'TEST_CODE', labelZh: 'TEST 已发布', sortOrder: 0 }] };
 const draft = { entries: [{ ...published.entries[0], labelZh: 'TEST 草稿' }] };
 const detail = { configKey: 'ui.enum_map.v1', displayName: 'TEST 枚举映射', publishedVersion: 1, hasDraft: true, updatedAt: '2026-12-03', publishedAt: '2026-12-03', retiredAt: null, jsonSchema: { type: 'object' }, draftPayload: draft, draftVersion: 3, publishedPayload: published };
