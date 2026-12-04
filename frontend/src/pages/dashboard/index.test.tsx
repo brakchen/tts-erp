@@ -188,6 +188,7 @@ it.each(['TEST_alias', '', null])('uses alias or platform name in the dashboard 
     ? json([{ ...shop, shop_alias }], 200, { 'X-Total-Count': '1' }) : responses(url)));
   render(<Dashboard {...props} />);
   const grid = await screen.findByRole('grid', { name: '已注册店铺' });
-  expect(within(grid).getByText(shop_alias || shop.account_name)).toBeVisible();
-  expect(screen.getByText(`${shop_alias || shop.account_name} · VN`)).toBeVisible();
+  // React Aria 的 Table 集合行在表壳挂载后的下一个渲染 pass 才出现，getByText 会与之竞态。
+  expect(await within(grid).findByText(shop_alias || shop.account_name)).toBeVisible();
+  expect(await screen.findByText(`${shop_alias || shop.account_name} · VN`)).toBeVisible();
 });
