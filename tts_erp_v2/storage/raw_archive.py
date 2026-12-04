@@ -20,11 +20,13 @@ import io
 import json
 import logging
 import os
-from collections.abc import Iterable, Mapping, Sequence
+import tempfile
+from collections import deque
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, BinaryIO, Protocol
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -35,6 +37,8 @@ DEFAULT_BUCKET = "tts-erp-raw-archive"
 BUCKET_ENV = "RAW_ARCHIVE_MINIO_BUCKET"
 BATCH_SIZE_ENV = "RAW_COLD_ARCHIVE_BATCH_SIZE"
 MAX_ROWS_ENV = "RAW_COLD_ARCHIVE_MAX_ROWS"
+MAX_PAYLOAD_BYTES_ENV = "RAW_COLD_ARCHIVE_MAX_PAYLOAD_BYTES"
+TMP_DIR_ENV = "RAW_COLD_ARCHIVE_TMPDIR"
 PURGE_ALLOW_ENV = "RAW_COLD_ARCHIVE_ALLOW_PURGE"
 PURGE_ALLOW_VALUE = "CONFIRM"
 PURGE_CONFIRM_PHRASE = "PURGE_HOT_PAYLOADS"
@@ -43,6 +47,9 @@ DEFAULT_BATCH_SIZE = 50
 MAX_BATCH_SIZE = 100
 DEFAULT_MAX_ROWS = 500
 MAX_MAX_ROWS = 1000
+DEFAULT_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+JSON_CHUNK_SIZE = 64 * 1024
 
 # Explicit phrase an operator must pass to the purge path.
 # Keeping it here (not in logs) so tests and the CLI share one value.
@@ -54,6 +61,10 @@ class PurgeNotConfirmedError(RuntimeError):
 
 class ArchiveConfigError(RuntimeError):
     """Raised when the raw-archive bucket configuration is invalid."""
+
+
+class PayloadTooLargeError(RuntimeError):
+    """The SQL projection withheld a payload exceeding the decoding budget."""
 
 
 @dataclass(frozen=True)
@@ -162,7 +173,7 @@ class RawArchiveStore(Protocol):
     def bucket(self) -> str: ...
 
     def put_gzip(
-        self, object_key: str, data: bytes, metadata: Mapping[str, str]
+        self, object_key: str, stream: BinaryIO, length: int, metadata: Mapping[str, str]
     ) -> ObjectPutResult: ...
 
     def get_bytes(self, object_key: str) -> bytes: ...
@@ -213,6 +224,12 @@ def clamp_max_rows(value: int | None = None) -> int:
     if value is None:
         value = _env_int(MAX_ROWS_ENV, DEFAULT_MAX_ROWS)
     return max(1, min(int(value), MAX_MAX_ROWS))
+
+
+def clamp_max_payload_bytes(value: int | None = None) -> int:
+    if value is None:
+        value = _env_int(MAX_PAYLOAD_BYTES_ENV, DEFAULT_MAX_PAYLOAD_BYTES)
+    return max(1, min(int(value), MAX_PAYLOAD_BYTES))
 
 
 def _env_int(name: str, default: int) -> int:
@@ -321,6 +338,49 @@ def build_archive_document(table: ArchiveTable, row_id: int, fields: Mapping[str
     return canonical_json(document), fields_sha256
 
 
+def write_archive_gzip(
+    stream: BinaryIO, table: ArchiveTable, row_id: int, fields: Mapping[str, Any]
+) -> str:
+    """Write the existing canonical raw-v1 document without whole-document copies.
+
+    fields sorts before the other envelope keys, so hash and compress it once,
+    then append its digest. JSONEncoder.iterencode is the stdlib streaming API:
+    https://docs.python.org/3.13/library/json.html#json.JSONEncoder.iterencode
+    """
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=_json_default
+    )
+    digest = hashlib.sha256()
+    buffer = bytearray()
+    with gzip.GzipFile(fileobj=stream, mode="wb", mtime=0, compresslevel=6) as compressed:
+        compressed.write(b'{"fields":')
+        for part in encoder.iterencode(dict(fields)):
+            # iterencode may emit one entire string value; do not also make a
+            # full UTF-8 copy. The SQL guard bounds the decoded value itself.
+            for offset in range(0, len(part), JSON_CHUNK_SIZE):
+                buffer.extend(part[offset : offset + JSON_CHUNK_SIZE].encode("utf-8"))
+                if len(buffer) >= JSON_CHUNK_SIZE:
+                    digest.update(buffer)
+                    compressed.write(buffer)
+                    buffer.clear()
+        if buffer:
+            digest.update(buffer)
+            compressed.write(buffer)
+        fields_sha256 = digest.hexdigest()
+        tail = canonical_json(
+            {
+                "fields_sha256": fields_sha256,
+                "id": row_id,
+                "schema": table.schema,
+                "table": table.table,
+                "v": 1,
+            }
+        )
+        compressed.write(b",")
+        compressed.write(tail[1:])
+    return fields_sha256
+
+
 def normalize_etag(etag: str | None) -> str:
     if not etag:
         return ""
@@ -344,24 +404,38 @@ def pending_meta_sql(table: ArchiveTable) -> str:
     present = " OR ".join(f'"{col}" IS NOT NULL' for col in table.payload_columns)
     return (
         f"SELECT {date_cols} FROM {table.qualified} "
-        f"WHERE cold_object_key IS NULL AND ({present}) "
+        f"WHERE cold_object_key IS NULL AND ({present}) AND id > :after_id "
         f"ORDER BY id LIMIT :limit"
     )
 
 
 def load_payload_sql(table: ArchiveTable) -> str:
+    """Gate the actual uncompressed JSON text size before driver decoding.
+
+    Materialization and CASE use one snapshot; a separate preflight SELECT
+    would race updates and pg_column_size can undercount toasted JSONB.
+    """
     cols = ["id"]
     if table.date_mode == "day_or_created_at":
         cols.extend(["day", "created_at"])
     else:
         cols.append("captured_at")
-    cols.extend(f'"{col}"' for col in table.payload_columns)
     if table.hash_column:
         cols.append(f'"{table.hash_column}"')
-    joined = ", ".join(cols)
+    metadata = ", ".join(cols)
+    payloads = ", ".join(f'"{col}"' for col in table.payload_columns)
+    nbytes = " + ".join(
+        f'coalesce(octet_length("{col}"::text), 0)::bigint' for col in table.payload_columns
+    )
+    bounded_payloads = ", ".join(
+        f'CASE WHEN payload_bytes <= :max_payload_bytes THEN "{col}" END AS "{col}"'
+        for col in table.payload_columns
+    )
     return (
-        f"SELECT {joined} FROM {table.qualified} "
-        f"WHERE id = ANY(:ids)"
+        f"WITH sized AS MATERIALIZED ("
+        f"SELECT {metadata}, {payloads}, ({nbytes}) AS payload_bytes "
+        f"FROM {table.qualified} WHERE id = :id AND cold_object_key IS NULL) "
+        f"SELECT {metadata}, {bounded_payloads}, payload_bytes FROM sized"
     )
 
 
@@ -418,11 +492,11 @@ class SqlArchiveRepository:
     """Short-transaction access to the five raw tables via catalog SQL."""
 
     def list_pending(
-        self, session: Session, table: ArchiveTable, batch_size: int
+        self, session: Session, table: ArchiveTable, batch_size: int, *, after_id: int = 0
     ) -> list[PendingMeta]:
         sql = text(pending_meta_sql(table))
         with session.begin():
-            rows = session.execute(sql, {"limit": batch_size}).mappings().all()
+            rows = session.execute(sql, {"limit": batch_size, "after_id": after_id}).mappings().all()
         pending: list[PendingMeta] = []
         for row in rows:
             when = archive_date_for(table, row)
@@ -444,31 +518,31 @@ class SqlArchiveRepository:
             )
         return pending
 
-    def load_payloads(
-        self, session: Session, table: ArchiveTable, metas: Sequence[PendingMeta]
-    ) -> list[PayloadRow]:
-        if not metas:
-            return []
-        by_id = {meta.id: meta for meta in metas}
+    def load_payload(
+        self, session: Session, table: ArchiveTable, meta: PendingMeta, *, max_payload_bytes: int
+    ) -> PayloadRow | None:
         sql = text(load_payload_sql(table))
         with session.begin():
-            rows = session.execute(sql, {"ids": [meta.id for meta in metas]}).mappings().all()
-        loaded: list[PayloadRow] = []
-        for row in rows:
-            if not _row_has_payload(table, row):
-                continue
-            meta = by_id[int(row["id"])]
-            hash_value = row.get(table.hash_column) if table.hash_column else None
-            loaded.append(
-                PayloadRow(
-                    id=int(row["id"]),
-                    archive_date=meta.archive_date,
-                    fields=fields_from_row(table, row),
-                    payload_hash=str(hash_value) if hash_value else None,
-                    heat_instant=heat_instant_for(table, {**meta.__dict__, **dict(row)}),
-                )
+            row = session.execute(
+                sql, {"id": meta.id, "max_payload_bytes": max_payload_bytes}
+            ).mappings().one_or_none()
+        if row is None:
+            return None
+        if row["payload_bytes"] > max_payload_bytes:
+            raise PayloadTooLargeError(
+                f"table={table.key} id={meta.id} bytes={row['payload_bytes']} "
+                f"limit={max_payload_bytes}"
             )
-        return loaded
+        if not _row_has_payload(table, row):
+            return None
+        hash_value = row.get(table.hash_column) if table.hash_column else None
+        return PayloadRow(
+            id=int(row["id"]),
+            archive_date=meta.archive_date,
+            fields=fields_from_row(table, row),
+            payload_hash=str(hash_value) if hash_value else None,
+            heat_instant=heat_instant_for(table, {**meta.__dict__, **dict(row)}),
+        )
 
     def write_pointer(
         self,
@@ -565,18 +639,21 @@ class MinioRawArchiveStore:
         return self._client.bucket
 
     def put_gzip(
-        self, object_key: str, data: bytes, metadata: Mapping[str, str]
+        self, object_key: str, stream: BinaryIO, length: int, metadata: Mapping[str, str]
     ) -> ObjectPutResult:
-        self._client.put_bytes(
+        self._client.put_stream(
             object_key,
-            data,
+            stream,
+            length,
             "application/gzip",
             metadata=dict(metadata),
+            part_size=5 * 1024 * 1024,
+            num_parallel_uploads=1,
         )
         info = self._client.stat(object_key)
         return ObjectPutResult(
             etag=normalize_etag(info.get("etag")),
-            size=int(info.get("size") or len(data)),
+            size=int(info.get("size") or length),
             metadata=normalize_metadata(info.get("metadata")),
         )
 
@@ -607,16 +684,20 @@ def upload_row(
     payload in place for a later retry. The same id always uses the same
     object key, so a repeat upload is idempotent.
     """
-    document, fields_sha256 = build_archive_document(table, row.id, row.fields)
-    compressed = gzip_bytes(document)
     object_key = build_object_key(table.key, row.id, row.archive_date)
-    metadata = {
-        "fields-sha256": fields_sha256,
-        "archive-table": table.key,
-        "archive-id": str(row.id),
-    }
     try:
-        put = store.put_gzip(object_key, compressed, metadata)
+        # Always file-backed: a spooled buffer still makes large records occupy
+        # RAM until rollover. Context cleanup also covers disk/upload failures.
+        with tempfile.TemporaryFile(dir=os.environ.get(TMP_DIR_ENV) or None) as compressed:
+            fields_sha256 = write_archive_gzip(compressed, table, row.id, row.fields)
+            length = compressed.tell()
+            compressed.seek(0)
+            metadata = {
+                "fields-sha256": fields_sha256,
+                "archive-table": table.key,
+                "archive-id": str(row.id),
+            }
+            put = store.put_gzip(object_key, compressed, length, metadata)
     except Exception:
         log.exception(
             "raw archive upload failed table=%s id=%s key=%s",
@@ -670,32 +751,36 @@ def archive_tables(
     tables: Iterable[str] | None = None,
     batch_size: int | None = None,
     max_rows: int | None = None,
+    max_payload_bytes: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, int]:
     """Upload pending rows and write pointers. Never nulls payloads."""
     repo = repo or SqlArchiveRepository()
     size = clamp_batch_size(batch_size)
     remaining = clamp_max_rows(max_rows)
+    payload_limit = clamp_max_payload_bytes(max_payload_bytes)
     selected = list(tables) if tables is not None else list(ARCHIVE_TABLES)
+    queue = deque(dict.fromkeys(selected))
+    cursors = dict.fromkeys(selected, 0)
     uploaded = 0
     failed = 0
     scanned = 0
-    for key in selected:
+    while remaining > 0 and queue:
+        key = queue.popleft()
         table = ARCHIVE_TABLES[key]
-        seen_ids: set[int] = set()
-        while remaining > 0:
-            pending = repo.list_pending(session, table, min(size, remaining))
-            if not pending:
-                break
-            if all(meta.id in seen_ids for meta in pending):
-                break
-            seen_ids.update(meta.id for meta in pending)
-            payloads = repo.load_payloads(session, table, pending)
-            if not payloads:
-                break
-            for row in payloads:
-                scanned += 1
-                remaining -= 1
+        limit = min(size, remaining)
+        pending = repo.list_pending(session, table, limit, after_id=cursors[key])
+        if not pending:
+            continue
+        cursors[key] = max(meta.id for meta in pending)
+        for meta in pending:
+            scanned += 1
+            remaining -= 1
+            row = None
+            try:
+                row = repo.load_payload(session, table, meta, max_payload_bytes=payload_limit)
+                if row is None:
+                    continue
                 if upload_row(
                     table=table,
                     row=row,
@@ -707,8 +792,17 @@ def archive_tables(
                     uploaded += 1
                 else:
                     failed += 1
-            if len(pending) < size:
-                break
+            except PayloadTooLargeError as error:
+                failed += 1
+                log.warning("raw archive payload too large; retained hot: %s", error)
+            except Exception:
+                failed += 1
+                log.exception("raw archive row failed table=%s id=%s", key, meta.id)
+            finally:
+                # Release the decoded tree before loading the next row.
+                row = None
+        if len(pending) == limit:
+            queue.append(key)
     return {
         "rows_total": scanned,
         "rows_inserted": uploaded,
