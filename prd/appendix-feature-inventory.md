@@ -130,7 +130,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 
 - **目的**：查看同步任务健康度，手动触发一次，或（管理员）启停周期调度。
 - **已实现**：任务清单（周期、范围、状态、上次运行、落后周期）；「立即执行」（系统级或指定/全部授权店铺，全店铺执行需确认）；「启用/停用」周期调度。停用周期不影响手动触发。页面要求 **readwrite** 才能打开。
-- **当前已注册 15 个同步任务及大致周期**（`tts_erp_v2/sync_worker/registry.py` 的 `JOBS`）：
+- **当前已注册 14 个同步任务及大致周期**（`tts_erp_v2/sync_worker/registry.py` 的 `JOBS`）：
 
   | 任务 | 周期 | 范围 |
   | --- | --- | --- |
@@ -142,7 +142,6 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
   | tiktok.finance 财务结算 | 1 小时 | 每家已授权店 |
   | token.refresh 凭证续期 | 6 小时 | 系统级 |
   | fx.sync 汇率快照 | 1 小时（上游未到更新点会跳过） | 系统级 |
-  | miaoshou.shops 妙手店铺 | 6 小时 | 系统级 |
   | miaoshou.collect_box 采集箱 | 30 分钟 | 系统级 |
   | miaoshou.move_collect 搬家任务 | 30 分钟 | 系统级 |
   | miaoshou.packages 妙手包裹 | 30 分钟 | 系统级 |

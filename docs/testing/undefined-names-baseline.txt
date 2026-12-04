@@ -17,7 +17,3 @@ tests/miaoshou/test_sync_routes.py:86: persist_miaoshou_price_template
 tests/miaoshou/test_sync_routes.py:100: persist_miaoshou_collect_box_detail
 tests/miaoshou/test_sync_routes.py:115: persist_miaoshou_move_collect_task
 tests/miaoshou/test_sync_routes.py:146: m_sync
-tests/miaoshou/test_sync_shops.py:149: json
-tests/miaoshou/test_sync_shops.py:162: m_sync
-tests/miaoshou/test_sync_shops.py:164: patch
-tests/miaoshou/test_sync_shops.py:188: MagicMock

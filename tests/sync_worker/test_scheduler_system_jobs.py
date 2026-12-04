@@ -12,7 +12,6 @@ from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
 
 def test_jobs_registry_includes_miaoshou():
     expected = {
-        "miaoshou.shops": ("tts_erp_v2.jobs.miaoshou.shops", "sync_shops", 21600),
         "miaoshou.collect_box": (
             "tts_erp_v2.jobs.miaoshou.collect_box",
             "sync_collect_box",
@@ -91,7 +90,7 @@ def test_system_job_writes_sentinel_on_exception(monkeypatch):
         lambda sf, spec, reason: sentinel_calls.append(reason),
     )
     spec = JobSpec(
-        job_name="miaoshou.shops",
+        job_name="fx.sync",
         module_path="fake.module",
         interval_seconds=60,
         is_tiktok=False,

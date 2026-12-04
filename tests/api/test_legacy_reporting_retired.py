@@ -61,7 +61,7 @@ def test_retired_jobs_cannot_execute_or_create_sessions(job_name):
     from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
     from tts_erp_v2.sync_worker.registry import JOBS
 
-    assert len(JOBS) == 15
+    assert len(JOBS) == 14
     assert job_name not in JOBS
     factory = MagicMock(name="TEST_session_factory")
     with pytest.raises(KeyError, match="unknown job"):

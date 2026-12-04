@@ -77,13 +77,6 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
-    "miaoshou.shops": JobSpec(
-        job_name="miaoshou.shops",
-        module_path="tts_erp_v2.jobs.miaoshou.shops",
-        interval_seconds=21600,
-        is_tiktok=False,
-        entrypoint="sync_shops",
-    ),
     "miaoshou.collect_box": JobSpec(
         job_name="miaoshou.collect_box",
         module_path="tts_erp_v2.jobs.miaoshou.collect_box",
