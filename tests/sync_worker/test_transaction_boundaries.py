@@ -114,16 +114,15 @@ def test_token_refresh_cannot_commit_an_active_business_transaction(db_engine):
     name = "TEST_TOKEN_UNRELATED_TRANSACTION"
     calls = []
     with Session(db_engine) as session:
-        with pytest.raises(InvalidRequestError):
-            with session.begin():
-                session.add(RawRecord(endpoint=name, payload={"incomplete": True}))
-                refresh_if_needed(
-                    session,
-                    provider="tiktok",
-                    external_account_id=name,
-                    refresher=lambda *args: calls.append(args),
-                    force=True,
-                )
+        with pytest.raises(InvalidRequestError), session.begin():
+            session.add(RawRecord(endpoint=name, payload={"incomplete": True}))
+            refresh_if_needed(
+                session,
+                provider="tiktok",
+                external_account_id=name,
+                refresher=lambda *args: calls.append(args),
+                force=True,
+            )
         assert calls == []
         with session.begin():
             assert (
@@ -316,7 +315,6 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
     [
         ("shops", "sync_shops"),
         ("collect_box", "sync_collect_box"),
-        ("common_collect_box", "sync_common_collect_box"),
         ("move_collect", "sync_move_collect"),
         ("packages", "sync_packages"),
     ],

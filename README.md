@@ -86,7 +86,7 @@ explain_spu(session, *, scope, spu_pk, evidence) -> SpuProfitExplanation
 - 业务口径以 [`docs/business/spu-profitability.md`](docs/business/spu-profitability.md) v10 为准；
 - 同一请求的明细、大盘、证据和汇率使用同一个只读一致快照；
 - 汇率只读数据库快照，缺失时整页返回 `503 FX_RATE_UNAVAILABLE`；
-- 成本优先级为 **人工价 > 妙手货源价 > 40 CNY/件兜底**；
+- 成本优先级为 **当前有效维护采购价 > 已核实历史采购成交价 > 40 CNY/件估算兜底**；
 - 前端不得重算净收入、COGS、净利润或 ROI；
 - 旧成本快照与粗毛利日报的任务、实现和读 API 已退役；历史物理表仅保留存量数据，不能作为 SPU 盈利来源。
 
@@ -284,7 +284,7 @@ docs/schema/                # 数据库 DDL 快照与数据结构索引（维护
 
 - 不存在 store-writing TikTok HTTP 接口；不要新增确认、取消、退货或发货写操作。
 - `/miaoshou/*` 没有 v2 HTTP surface；妙手是进程内 SDK + scheduled jobs。
-- 妙手采购单同步与相关表已由 migration 0046 退役；成本只使用人工价和 SOURCE_PRICE 估算。
+- 旧妙手采购单同步已退役；当前采购价通过页面维护或文件导入，统一解析器也可使用已核实的历史采购成交价。
 - v1 `/orders/*`、`/finance/*`、`/db/*`、`/sync/*` 等路由已删除。
 - TikTok signing 必须保持 `shop_cipher` query、排序签名键和原始 JSON body 语义；见
   [`docs/reference/tiktok-hmac-signing.md`](docs/reference/tiktok-hmac-signing.md)。

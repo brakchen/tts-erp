@@ -51,6 +51,7 @@ from tts_erp_v2.api.v2 import (
     auth,
     buy_assistant,
     commerce,
+    daily_video,
     focused_spus,
     fx,
     intercept,
@@ -68,7 +69,6 @@ from tts_erp_v2.api.v2 import (
     tiktok_shop,
     users,
     video_publish,
-    daily_video,
 )
 from tts_erp_v2.api.v2 import config as config_router
 from tts_erp_v2.middleware.access_log import AccessLogMiddleware
@@ -142,7 +142,7 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(alibaba_sync.router)
     app.include_router(plugin_shops.router)
     # config schema 枚举映射 CRUD（GET readonly；PUT/DELETE readwrite）。
-    # 详见 docs/design/spu-roi-enum-translation-plan.md。
+    # 现行枚举字段清单见 docs/reference/enums/README.md。
     app.include_router(config_router.router)
     # SPU 实际 ROI 看板主表(GET /v2/analytics/spu-roi, readonly)——
     # 读 plugin.ad_* 表；URL 保持 /v2/analytics/ 前缀与 sync 端点同域。

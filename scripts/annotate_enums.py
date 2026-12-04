@@ -50,10 +50,6 @@ PER_FILE_STATUS: dict[str, list[tuple[str, str]]] = {
         ("`REFUND_ONLY`", "✅"),
         ("`RETURN_AND_REFUND`", "✅"),
     ],
-    "cost-method.md": [
-        ("`MANUAL_ENTRY`", "✅"),
-        ("`SOURCE_PRICE`", "✅"),
-    ],
     "procurement-product-type.md": [
         ("`COLLECTED_PRODUCT`", "✅"),
         ("`PROCUREMENT_PRODUCT`", "✅"),
@@ -306,11 +302,9 @@ def is_placeholder(value: str) -> bool:
     """占位/注释行：值以"（"开头（如"（其他）"），或裸中文短词（"其他" "待补" "待发现"）。"""
     if value.startswith("（"):
         return True
-    if value.startswith("`") or value.startswith('"'):
+    if value.startswith(("`", '"')):
         return False
-    if 0 < len(value) <= 6 and any("\u4e00" <= c <= "\u9fff" for c in value):
-        return True
-    return False
+    return 0 < len(value) <= 6 and any("\u4e00" <= c <= "\u9fff" for c in value)
 
 
 def process_file(
@@ -449,7 +443,7 @@ def main() -> int:
             path.write_text(new_text)
             print(f"✓  {filename}: 写入 {len(pairs)} 行等级")
         files_processed += 1
-    print(f"\n=== 总结 ===")
+    print("\n=== 总结 ===")
     print(f"处理文件: {files_processed}")
     print(f"含警告文件: {files_with_warnings}")
     print(f"警告总数: {total_warnings}")

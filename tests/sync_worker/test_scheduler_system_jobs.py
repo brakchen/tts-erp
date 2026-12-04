@@ -23,16 +23,6 @@ def test_jobs_registry_includes_miaoshou():
             "sync_move_collect",
             1800,
         ),
-        "miaoshou.common_collect_box": (
-            "tts_erp_v2.jobs.miaoshou.common_collect_box",
-            "sync_common_collect_box",
-            21600,
-        ),
-        "miaoshou.sync_source_cost_to_master": (
-            "tts_erp_v2.jobs.miaoshou.sync_source_cost_to_master",
-            "sync_source_cost_to_master",
-            21600,
-        ),
         "miaoshou.packages": (
             "tts_erp_v2.jobs.miaoshou.packages",
             "sync_packages",

@@ -10,9 +10,9 @@ import ManualCosts from './index';
 // tests/api/test_manual_costs_page_v2.py. No legacy DOM hooks are required here.
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'manual-costs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const shop = { id: '9007199254740993', shop_id: 'TEST_shop', account_name: 'TEST 店铺' };
-const product = (index = 0): Product & { purchase_unit_cost?: string | null; source_unit_cost?: string | null } => ({
+const product = (index = 0): Product & { purchase_unit_cost?: string | null } => ({
   id: String(9007199254740995n + BigInt(index)), shop_pk: shop.id, spu_id: `TEST_SPU_${index}`, title: `TEST 商品 ${index}`, status: 'ACTIVATE',
-  unit_cost: '0.0000', currency: 'VND', purchase_unit_cost: null, source_unit_cost: '123456789012345.1234',
+  unit_cost: '0.0000', currency: 'VND', purchase_unit_cost: null,
   source_created_at: '2026-10-23T12:00:00+07:00', source_updated_at: '2026-10-24T12:00:00+00:00', image_url: null,
 });
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
@@ -153,7 +153,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     const rows = [
       { ...product(), unit_cost: '999999999999999.9999' },
       { ...product(1), unit_cost: '-0.0100', status: 'DELETED' },
-      { ...product(2), unit_cost: null, source_unit_cost: null, currency: null, status: 'SELLER_DEACTIVATED' },
+      { ...product(2), unit_cost: null, currency: null, status: 'SELLER_DEACTIVATED' },
       { ...product(3), status: 'TEST_UPSTREAM_STATUS' },
     ];
     setup(rows); render(<ManualCosts {...props} />); await screen.findByText('TEST 商品 0');

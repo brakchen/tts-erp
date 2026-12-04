@@ -67,8 +67,6 @@ EXPECTED_JOB_INTERVALS = {
     "miaoshou.shops": 21600,
     "miaoshou.collect_box": 1800,
     "miaoshou.move_collect": 1800,
-    "miaoshou.common_collect_box": 21600,
-    "miaoshou.sync_source_cost_to_master": 21600,
     "miaoshou.packages": 1800,
     "spu.image_mirror": 1800,
     "fx.sync": 3600,
@@ -78,8 +76,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 11 system jobs."""
-    assert len(JOBS) == 17
+    """The registry contains 6 TikTok jobs and 9 system jobs."""
+    assert len(JOBS) == 15
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:

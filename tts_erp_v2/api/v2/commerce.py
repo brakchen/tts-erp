@@ -126,13 +126,7 @@ SQL_LIST_CHANNEL_PRODUCTS = (
     "       cp.main_image_url, cp.mirror_object_key, "
     "       " + PURCHASE_PRICE_AMOUNT + " AS unit_cost, "
     + PURCHASE_PRICE_CURRENCY + " AS currency, purchase.unit_cost AS purchase_unit_cost, "
-    "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method, "
-    "       (SELECT pp.source_unit_cost "
-    "        FROM procurement.procurement_products pp "
-    "        WHERE pp.external_product_id = cp.spu_id "
-    "          AND pp.source_unit_cost IS NOT NULL "
-    "        ORDER BY pp.synced_at DESC NULLS LAST, pp.id DESC "
-    "        LIMIT 1) AS source_unit_cost "
+    "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method "
     "FROM commerce.products_spu cp "
     + PURCHASE_PRICE_JOINS +
     "WHERE " + _PRODUCT_SHOP_AUTH + " AND (CAST(:acct_id AS bigint) IS NULL OR cp.shop_pk = CAST(:acct_id AS bigint)) "
@@ -224,13 +218,7 @@ SQL_GET_CHANNEL_PRODUCT = (
     "       cp.main_image_url, cp.mirror_object_key, "
     "       " + PURCHASE_PRICE_AMOUNT + " AS unit_cost, "
     + PURCHASE_PRICE_CURRENCY + " AS currency, purchase.unit_cost AS purchase_unit_cost, "
-    "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method, "
-    "       (SELECT pp.source_unit_cost "
-    "        FROM procurement.procurement_products pp "
-    "        WHERE pp.external_product_id = cp.spu_id "
-    "          AND pp.source_unit_cost IS NOT NULL "
-    "        ORDER BY pp.synced_at DESC NULLS LAST, pp.id DESC "
-    "        LIMIT 1) AS source_unit_cost "
+    "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method "
     "FROM commerce.products_spu cp "
     + PURCHASE_PRICE_JOINS +
     "WHERE cp.id = :id AND " + _PRODUCT_SHOP_AUTH
@@ -337,8 +325,6 @@ def _row_to_channel_product(row: Any) -> ChannelProductOut:
         currency=row.currency,
         cost_method=row.cost_method,
         purchase_unit_cost=row.purchase_unit_cost,
-        # Public collect-box list price, kept separate from purchase cost.
-        source_unit_cost=getattr(row, "source_unit_cost", None),
         image_url=_resolve_mirror_url(row.mirror_object_key),
         main_image_url=row.main_image_url,
     )
@@ -391,7 +377,7 @@ def _require_tiktok_region(row: Any, *, platform: str, shop_id: str) -> None:
 
 @router.get("/channel-accounts", response_model=list[ChannelAccountOut])
 def list_shops(
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
     platform: str | None = Query(default=None, max_length=32),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -472,7 +458,7 @@ def list_shops(
 )
 def get_channel_account_by_external(
     shop_id: str,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
     platform: str = Query(
         default="tiktok",
         max_length=32,
@@ -505,7 +491,7 @@ def get_channel_account_by_external(
 @router.get("/channel-accounts/{shop_pk}", response_model=ChannelAccountOut)
 def get_channel_account(
     shop_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
     view: Literal["management"] | None = Query(default=None),
 ) -> ChannelAccountOut:
     row = _q(_STMT_GET_CHANNEL_ACCOUNT, {"id": shop_pk}, sess).first()
@@ -525,7 +511,7 @@ def _sort_key(sort: str, order: str) -> str:
 
 @router.get("/channel-products", response_model=list[ChannelProductOut])
 def list_products_spu(
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
     shop_pk: int | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     q: str | None = Query(
@@ -638,7 +624,7 @@ def list_channel_product_options(
 @router.get("/channel-products/{spu_pk}", response_model=ChannelProductOut)
 def get_channel_product(
     spu_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
 ) -> ChannelProductOut:
     row = _q(_STMT_GET_CHANNEL_PRODUCT, {"id": spu_pk}, sess).first()
     if row is None:
@@ -652,7 +638,7 @@ def get_channel_product(
 )
 def list_products_sku(
     spu_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
 ) -> list[ChannelProductVariantOut]:
     rows = _q(_STMT_LIST_CHANNEL_VARIANTS, {"id": spu_pk}, sess).all()
     return [
@@ -669,7 +655,7 @@ def list_products_sku(
 
 @router.get("/sales-orders", response_model=list[SalesOrderOut])
 def list_sales_orders(
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
     shop_pk: int | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
@@ -693,7 +679,7 @@ def list_sales_orders(
 @router.get("/sales-orders/{order_pk}", response_model=SalesOrderOut)
 def get_sales_order(
     order_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
 ) -> SalesOrderOut:
     row = _q(_STMT_GET_SALES_ORDER, {"id": order_pk}, sess).first()
     if row is None:
@@ -707,7 +693,7 @@ def get_sales_order(
 )
 def list_sales_order_lines(
     order_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
 ) -> list[SalesOrderLineOut]:
     rows = _q(_STMT_LIST_ORDER_LINES, {"id": order_pk}, sess).all()
     return [
@@ -730,7 +716,7 @@ def list_sales_order_lines(
 )
 def channel_account_order_stats(
     shop_pk: int,
-    sess: Session = Depends(get_session),
+    sess: Session = Depends(get_session),  # noqa: B008
 ) -> dict:
     """Lightweight aggregate: distinct order count + sum of payment_amount.
 

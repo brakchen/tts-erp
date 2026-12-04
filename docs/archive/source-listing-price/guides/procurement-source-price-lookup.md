@@ -1,5 +1,7 @@
 # 公共采集箱挂牌价查询
 
+> 2026-12-04 已归档：相关功能已退役，本文只作历史取证，不得执行或恢复。
+
 `procurement.procurement_products.source_unit_cost` / `source_min_unit_cost` / `source_max_unit_cost` 来自妙手公共采集箱的 1688 挂牌价。`miaoshou.common_collect_box` 定时同步这些字段；`miaoshou.sync_source_cost_to_master` 可将同一 `source_item_id` 的价格复制到 TikTok 侧采集行。这些字段用于货源参考和与采购成交价对比，**不是采购成本**。
 
 TikTok SPU 的成交成本来源为当前人工成本 `procurement.manual_product_costs`，或已核实匹配店铺和 SPU 的 `miaoshou.purchase_prices`。旧 `SOURCE_PRICE` 快照只保留审计，不进入成本查询、覆盖率、日利润或 SPU ROI。

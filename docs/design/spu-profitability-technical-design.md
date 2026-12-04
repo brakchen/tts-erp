@@ -721,7 +721,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 售后 | `after_sales.cases/case_lines` | 完成 case、退款/退货数量和金额 |
 | 物流 | `fulfillment.shipments/tracking_events` | delivery/overseas/terminal evidence |
 | 广告 | `plugin.ad_daily` | `mixed_real_cost`、`onsite_roi2_shopping_value`、`onsite_roi2_shopping_sku`；按 endpoint 和 day 过滤 |
-| 成本 | `procurement.manual_product_costs.unit_cost valid_to IS NULL` | 缺失使用 40 CNY/件；`procurement_products.source_unit_cost` 不进入当前目标口径 |
+| 成本 | `reporting.purchase_cost` 统一解析器 | 当前有效维护采购价优先，其次已核实历史成交价；缺失使用 40 CNY/件 |
 | 费率 | `reporting.shop_fee_rate_estimates` | 新鲜 `fee-v2` 实测；缺失/过期 0.308；页面覆写优先 |
 | 汇率 | `fx.exchange_rate_snapshots/exchange_rates` | 统一 snapshot；广告 USD、销售/退款 VND 转 CNY |
 | 重点 SPU | `reporting.focused_spus` | active membership；按店铺隔离 |

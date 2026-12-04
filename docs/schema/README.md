@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0079_daily_ads_merge`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0090_retire_source_prices`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -76,10 +76,9 @@
 ### miaoshou —— 妙手采购采集（8 表）
 `packages / package_items / package_gift_items`（包裹）、`purchase_prices`（采购价）、
 `purchase_order_raw_records / package_raw_records`（原始报文）、`sync_cursors / sync_issues`。
-注意：妙手同步货源价**不参与**盈利计算（见 [`docs/reference/miaoshou-platform.md`](../reference/miaoshou-platform.md)）。
 
 ### procurement —— 采购与成本（4 表）
-`manual_product_costs`（人工标注成本，**ROI 计算唯一成本源**，`valid_to IS NULL` 为当前有效）、
+`manual_product_costs`（页面维护及文件导入的采购价历史，`valid_to IS NULL` 为当前有效；统一解析器在缺价时使用已核实历史成交价）、
 `procurement_products / procurement_accounts`（货源）、`spu_images`（SPU 图片元数据，DDL 见 `docs/schema/schema_storage.sql`）。
 
 ### reporting —— 报表与派生快照（4 表）

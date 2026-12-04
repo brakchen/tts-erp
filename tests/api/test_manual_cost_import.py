@@ -37,6 +37,7 @@ SHOP_B = "TEST remaining shop 1"
 def xlsx(rows, headers=HEADERS):
     workbook = Workbook()
     sheet = workbook.active
+    assert sheet is not None
     sheet.append(headers)
     for row in rows:
         sheet.append(row)
@@ -145,6 +146,16 @@ def test_single_upload_imports_averages_and_reports_skips(api_client, readwrite_
         assert len(history) == 2 and history[0].valid_to is not None
         assert history[1].valid_to is None and str(history[1].unit_cost) == expected
         assert history[1].currency == "CNY"
+        headers = {"Authorization": f"Bearer {readwrite_key}"}
+        detail = api_client.get(f"/v2/commerce/channel-products/{pk}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["unit_cost"] == expected
+        assert "source_unit_cost" not in detail.json()
+        catalogue = api_client.get("/v2/commerce/channel-products", headers=headers)
+        assert catalogue.status_code == 200, catalogue.text
+        product = next(row for row in catalogue.json() if row["id"] == pk)
+        assert product["unit_cost"] == expected
+        assert "source_unit_cost" not in product
 
 
 def test_single_upload_reports_no_eligible_rows_without_changing_prices(api_client, readwrite_key, db_engine, products):
