@@ -237,6 +237,8 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 
 上述查询预算和范围边界由 `tests/api/test_spu_roi_query_efficiency.py` 验证；业务公式仍以现有 API 和纯公式回归测试为准。2026-12-04 的修复与并发读取评估见 [性能验证记录](../testing/spu-roi-performance-2026-12-04.md)。
 
+单连接 pipeline 通过 `_query_reader` 将依赖已齐备的六条当前/预测事实查询合为首批，当前行活动范围确定后将全局计数与 metadata 合为第二批。它直接复用当前 Session 的 psycopg driver_connection，在同一个只读 REPEATABLE READ 快照排队 SQL，再交由原 Decimal 公式计算；不增加连接、线程、运行时 fallback 或原始历史的内存聚合。辅助读取继续服从原有依赖。批次错误整体失败并由现有 Session 回滚，游标与断开连接由读取边界正确释放。实现与回归范围见 [pipeline 接入记录](../testing/spu-roi-pipeline-2026-12-04.md)。
+
 ### 5.4 范围、排序和分页
 
 - `shop_pk` 是内部 `commerce.shops.id`，不接受 `shop_id` 作为盈利过滤。

@@ -20,6 +20,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, text
@@ -29,7 +30,7 @@ from tests.api import test_spu_price_stats as prices
 from tests.api import test_spu_roi_api as seeds
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability import _price_stats as price
-from tts_erp_v2.analytics.spu_profitability import _snapshot
+from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -413,8 +414,15 @@ def _statements(engine) -> Iterator[list[str]]:
         )
 
     event.listen(engine, "before_cursor_execute", record)
+    read_batch = _query_reader.read_batch
+
+    def record_batch(session, queries):
+        calls.extend(query.statement.text for query in queries.values())
+        return read_batch(session, queries)
+
     try:
-        yield calls
+        with patch.object(_query_reader, "read_batch", record_batch):
+            yield calls
     finally:
         event.remove(engine, "before_cursor_execute", record)
 

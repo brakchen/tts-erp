@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.spu_profitability import _query_reader
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
     FormulaOutput,
@@ -42,6 +43,7 @@ from tts_erp_v2.analytics.spu_profitability._projection import (
     ProjectionPolicy,
     projection_warning_codes,
 )
+from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._selection import resolve_selected_spus
 from tts_erp_v2.analytics.spu_profitability._types import (
     FormulaStatus,
@@ -1995,9 +1997,7 @@ def _query_spu_roi(
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
-    selected_pks = [
-        int(cat["spu_pk"]) for cat in cats
-    ]  # pi-lens-ignore: no-try-except
+    selected_pks = [int(cat["spu_pk"]) for cat in cats]  # pi-lens-ignore: no-try-except
     selected_seller_ids = sorted(
         {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
     )
@@ -2008,31 +2008,58 @@ def _query_spu_roi(
         "we": we_dt,
     }
 
-    ad_rows = (
-        sess.execute(
-            _SQL_ROI_AD,
-            {
-                **common_fact_params,
-                "ad_start": ad_start,
-                "ad_end": ad_end,
-            },
-        )
-        .mappings()
-        .all()
+    paid_fact_params = {
+        **common_fact_params,
+        "paid_statuses": paid_statuses,
+        "st0": st0,
+        "st1": st1,
+    }
+    projection_params = {
+        **paid_fact_params,
+        "ws": None,
+        "we": None,
+        "current_start": ws_dt,
+        "current_end": we_dt,
+        "projection_sample_start": projection_sample_start,
+        "projection_sample_end": projection_sample_end,
+        "projection_as_of_end": projection_as_of_end,
+        "projection_target_start": ws_dt,
+        "projection_target_end": we_dt,
+        "delivery_terminal_order_statuses": list(_DELIVERY_TERMINAL_ORDER_STATUSES),
+        "delivery_terminal_shipment_statuses": list(
+            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
+        ),
+        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
+        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
+        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+    }
+    # Selection and date/FX validation are complete. These facts are independent;
+    # send them together on the same read-only snapshot before doing any math.
+    facts = _query_reader.read_batch(
+        sess,
+        {
+            "ads": ReadQuery(
+                _SQL_ROI_AD,
+                {**common_fact_params, "ad_start": ad_start, "ad_end": ad_end},
+            ),
+            "ad_status": ReadQuery(_SQL_ROI_AD_STATUS, common_fact_params),
+            "sales": ReadQuery(_SQL_ROI_SALES, paid_fact_params),
+            "row_status": ReadQuery(
+                _SQL_ROI_ROW_STATUS,
+                {**paid_fact_params, "ac": _TRACK_ACTION_CODE_OVERSEAS},
+            ),
+            "refunds": ReadQuery(_SQL_ROI_REFUNDS, paid_fact_params),
+            "projection": ReadQuery(_SQL_ROI_PROJECTION, projection_params),
+        }
         if selected_pks
-        else []
+        else {},
     )
+    ad_rows = facts.get("ads", [])
     ad_map = {
         int(r["spu_pk"]): r for r in ad_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
-    ad_status_rows = (
-        sess.execute(_SQL_ROI_AD_STATUS, common_fact_params)
-        .mappings()
-        .all()
-        if selected_pks
-        else []
-    )
+    ad_status_rows = facts.get("ad_status", [])
     linked_snapshots: dict[int, list[dict | None]] = {}
     for r in ad_status_rows:
         pk = int(r["spu_pk"])
@@ -2049,103 +2076,25 @@ def _query_spu_roi(
         )
         linked_snapshots.setdefault(pk, []).append(snapshot)
     ad_delivery_map = {
-        pk: spu_ad_delivery_view(snaps)
-        for pk, snaps in linked_snapshots.items()
+        pk: spu_ad_delivery_view(snaps) for pk, snaps in linked_snapshots.items()
     }
 
-    sales_rows = (
-        sess.execute(
-            _SQL_ROI_SALES,
-            {
-                **common_fact_params,
-                "paid_statuses": paid_statuses,
-                "st0": st0,
-                "st1": st1,
-            },
-        )
-        .mappings()
-        .all()
-        if selected_pks
-        else []
-    )
+    sales_rows = facts.get("sales", [])
     sales_map = {
         int(r["spu_pk"]): r for r in sales_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
-    rs_rows = (
-        sess.execute(
-            _SQL_ROI_ROW_STATUS,
-            {
-                **common_fact_params,
-                "paid_statuses": paid_statuses,
-                "st0": st0,
-                "st1": st1,
-                "ac": _TRACK_ACTION_CODE_OVERSEAS,
-            },
-        )
-        .mappings()
-        .all()
-        if selected_pks
-        else []
-    )
+    rs_rows = facts.get("row_status", [])
     rs_map = {
         int(r["spu_pk"]): r for r in rs_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
-    refund_rows = (
-        sess.execute(
-            _SQL_ROI_REFUNDS,
-            {
-                **common_fact_params,
-                "paid_statuses": paid_statuses,
-                "st0": st0,
-                "st1": st1,
-            },
-        )
-        .mappings()
-        .all()
-        if selected_pks
-        else []
-    )
+    refund_rows = facts.get("refunds", [])
     refund_map = {
         int(r["spu_pk"]): r for r in refund_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
 
-    projection_rows = (
-        sess.execute(
-            _SQL_ROI_PROJECTION,
-            {
-                **common_fact_params,
-                "ws": None,
-                "we": None,
-                "current_start": ws_dt,
-                "current_end": we_dt,
-                "projection_sample_start": projection_sample_start,
-                "projection_sample_end": projection_sample_end,
-                "projection_as_of_end": projection_as_of_end,
-                "projection_target_start": ws_dt,
-                "projection_target_end": we_dt,
-                "paid_statuses": paid_statuses,
-                "st0": st0,
-                "st1": st1,
-                "delivery_terminal_order_statuses": list(
-                    _DELIVERY_TERMINAL_ORDER_STATUSES
-                ),
-                "delivery_terminal_shipment_statuses": list(
-                    _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-                ),
-                "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-                "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-                "returned_to_seller_action_code": (
-                    _TRACK_ACTION_CODE_RETURNED_TO_SELLER
-                ),
-            },
-        )
-        .mappings()
-        .all()
-        if selected_pks
-        else []
-    )
+    projection_rows = facts.get("projection", [])
     projection_map = {
         int(r["spu_pk"]): r for r in projection_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
@@ -2848,22 +2797,46 @@ def _query_spu_roi(
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
     spu_pks_in_scope = [r["spu_pk"] for r in scope_plain]
-    scope_row = None
+    scope_queries = {
+        "window": ReadQuery(_SQL_ROI_WINDOW, {}),
+        "data_window": ReadQuery(
+            _SQL_ROI_DATA_WINDOW,
+            {
+                "paid_statuses": paid_statuses,
+                "st0": st0,
+                "st1": st1,
+                "shop_pk": shop_pk,
+                "reporting_timezone": getattr(reporting_timezone, "key", "UTC"),
+            },
+        ),
+        "unattributed": ReadQuery(
+            _SQL_ROI_UNATTRIBUTED,
+            {
+                "st0": st0,
+                "st1": st1,
+                "paid_statuses": paid_statuses,
+                "shop_pk": shop_pk,
+            },
+        ),
+    }
     if spu_pks_in_scope:
-        scope_row = (
-            sess.execute(
-                _SQL_ROI_ORDER_SCOPE,
-                {
-                    "paid_statuses": paid_statuses,
-                    "pks": spu_pks_in_scope,
-                    "ac": _TRACK_ACTION_CODE_OVERSEAS,
-                    "ws": ws_dt,
-                    "we": we_dt,
-                },
-            )
-            .mappings()
-            .first()
+        scope_params = {
+            "paid_statuses": paid_statuses,
+            "pks": spu_pks_in_scope,
+            "st0": st0,
+            "st1": st1,
+            "ac": _TRACK_ACTION_CODE_OVERSEAS,
+            "ws": ws_dt,
+            "we": we_dt,
+        }
+        scope_queries["orders"] = ReadQuery(_SQL_ROI_ORDER_SCOPE, scope_params)
+        scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
+    if selected_pks:
+        scope_queries["projection"] = ReadQuery(
+            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
         )
+    scope_facts = _query_reader.read_batch(sess, scope_queries)
+    scope_row = next(iter(scope_facts.get("orders", [])), None)
     eff_orders = _row_int(scope_row["order_count"]) if scope_row else 0
     cancelled_orders_total = (
         _row_int(scope_row["cancelled_order_count"]) if scope_row else 0
@@ -2878,23 +2851,7 @@ def _query_spu_roi(
     gmv_total = Decimal(scope_row["gmv"]) / vnd_per_cny if scope_row else Decimal(0)
 
     # 全局退款订单数（distinct orders with refund cases；窗口跟随原订单）
-    refund_scope_row = None
-    if spu_pks_in_scope:
-        refund_scope_row = (
-            sess.execute(
-                _SQL_ROI_REFUND_SCOPE,
-                {
-                    "paid_statuses": paid_statuses,
-                    "pks": spu_pks_in_scope,
-                    "st0": st0,
-                    "st1": st1,
-                    "ws": ws_dt,
-                    "we": we_dt,
-                },
-            )
-            .mappings()
-            .first()
-        )
+    refund_scope_row = next(iter(scope_facts.get("refunds", [])), None)
     refund_order_count_total = (
         _row_int(refund_scope_row["refund_order_count"]) if refund_scope_row else 0
     )
@@ -2908,41 +2865,7 @@ def _query_spu_roi(
         (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in scope_plain), Decimal(0)
     )
 
-    projection_scope_counts_row = None
-    if selected_pks:
-        projection_scope_counts_row = (
-            sess.execute(
-                _SQL_ROI_PROJECTION_SCOPE_COUNTS,
-                {
-                    "selected_pks": selected_pks,
-                    "ws": None,
-                    "we": None,
-                    "current_start": ws_dt,
-                    "current_end": we_dt,
-                    "projection_sample_start": projection_sample_start,
-                    "projection_sample_end": projection_sample_end,
-                    "projection_as_of_end": projection_as_of_end,
-                    "projection_target_start": ws_dt,
-                    "projection_target_end": we_dt,
-                    "paid_statuses": paid_statuses,
-                    "st0": st0,
-                    "st1": st1,
-                    "delivery_terminal_order_statuses": list(
-                        _DELIVERY_TERMINAL_ORDER_STATUSES
-                    ),
-                    "delivery_terminal_shipment_statuses": list(
-                        _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-                    ),
-                    "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-                    "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-                    "returned_to_seller_action_code": (
-                        _TRACK_ACTION_CODE_RETURNED_TO_SELLER
-                    ),
-                },
-            )
-            .mappings()
-            .first()
-        )
+    projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
         cats=cats,
         current_by_spu=current_by_spu,
@@ -3009,34 +2932,9 @@ def _query_spu_roi(
     )
 
     # meta（§4 v7）
-    window_row = sess.execute(_SQL_ROI_WINDOW).mappings().first()
-    data_window_row = (
-        sess.execute(
-            _SQL_ROI_DATA_WINDOW,
-            {
-                "paid_statuses": paid_statuses,
-                "st0": st0,
-                "st1": st1,
-                "shop_pk": shop_pk,
-                "reporting_timezone": getattr(reporting_timezone, "key", "UTC"),
-            },
-        )
-        .mappings()
-        .first()
-    )
-    unattributed = (
-        sess.execute(
-            _SQL_ROI_UNATTRIBUTED,
-            {
-                "st0": st0,
-                "st1": st1,
-                "paid_statuses": paid_statuses,
-                "shop_pk": shop_pk,
-            },
-        )
-        .mappings()
-        .first()
-    )
+    window_row = next(iter(scope_facts["window"]), None)
+    data_window_row = next(iter(scope_facts["data_window"]), None)
+    unattributed = next(iter(scope_facts["unattributed"]), None)
 
     warnings: list[str] = []
     if any(row["cost_source"] == "DEFAULT_K1" for row in scope_plain):
