@@ -616,6 +616,17 @@ class AdRawLog(Base):
         ),
         Index("idx_ad_raw_log_day", "day"),
         Index("idx_ad_raw_log_request_id", "request_id"),
+        Index(
+            "ix_ad_raw_log_empty_observation",
+            "seller_id",
+            "endpoint",
+            "kind",
+            "day",
+            postgresql_include=["advertiser_id", "campaign_id"],
+            postgresql_where=text(
+                "empty_table_success IS TRUE AND campaign_id IS NOT NULL"
+            ),
+        ),
         {"schema": "plugin"},
     )
 

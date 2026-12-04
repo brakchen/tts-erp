@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0090_retire_source_prices`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0091_ad_observation_index`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -62,6 +62,11 @@
 `case_lines`（退货件数 / 退款额；行级金额可能缺失，缺失不造数）。
 
 ### plugin —— Chrome 扩展采集与探活（21 表）
+盈利对比的历史观察读取复用 `ad_daily.idx_ad_daily_coverage`；
+`ad_raw_log.ix_ad_raw_log_empty_observation` 覆盖 seller/endpoint/kind/day 筛选及
+advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非空的行，不索引正文。
+0091 使用并发构建，部署重试会重建本索引遗留的 INVALID 状态；不删除业务行。
+
 `raw_log` 理念已退役，业务表即事实：订单域 `orders / order_lines / order_details / order_timeline`，
 物流域 `shipments / tracking_events`，结算域 `settlements / settlement_details`，
 售后域 `after_sales / after_sale_items`，广告域 `ad_daily / ad_today / ad_raw_log / campaign_opt_logs / ad_campaigns`，

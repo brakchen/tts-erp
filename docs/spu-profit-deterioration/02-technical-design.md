@@ -62,6 +62,13 @@ ROI/净利润统一置空。通用诊断只在 `meta.warnings` 披露一次，�
 
 有合法可用上限后，默认取该日；请求更晚日期 422 并返回上限，禁止静默钳制；更早历史日期允许读取。旧结果可用时 `stale=true` 仍返回并显示实际数据日期及“数据未更新”，不受旧告警任务 enabled/config version 影响。`calculatedAt` 变化不代表数据更新。
 
+观察读取只流式传输 advertiser/campaign/day 三列，统一以 5000 行为 FETCH 批次；
+不加载正文、不截断历史、不改变日期/活动范围和同一只读快照边界。日事实复用已有
+`idx_ad_daily_coverage`；空成功使用 0091 的部分覆盖 B-tree 索引，其谓词只含查询内的
+字面量 `empty_table_success IS TRUE AND campaign_id IS NOT NULL`，endpoint/kind 仍为键列，
+兼容 generic prepared plan。性能对照、迁移重试与验证见
+[实施记录](../aegis/plans/2026-12-04-spu-comparison-read-performance.md)。
+
 ## 5. HTTP 查询契约（本次 producer/consumer 冻结字段）
 
 | 参数 | 规则 |
