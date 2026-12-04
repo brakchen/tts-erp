@@ -274,7 +274,7 @@ WITH ranked_price_observations AS (
                     p.semantic_observation_hash ASC
          ) AS canonical_rank
   FROM commerce.sales_order_line_price_observations AS p
-), canonical_price_observations AS (
+), canonical_price_observations AS MATERIALIZED (
   SELECT *
   FROM ranked_price_observations
   WHERE canonical_rank = 1

@@ -380,6 +380,28 @@ def test_price_scope_matches_original_rows(
         }
 
 
+def test_price_canonical_ranking_runs_once_with_nested_loop_join(db_engine, price_scope):
+    shop, x, y = price_scope
+    with Session(db_engine) as session:
+        # Reproduce the production rescan risk independently of row estimates.
+        # These planner settings affect only this isolated test transaction.
+        session.execute(text("SET LOCAL enable_hashjoin = off"))
+        session.execute(text("SET LOCAL enable_mergejoin = off"))
+        session.execute(text("SET LOCAL enable_material = off"))
+        plan = _plan(session, price._SQL_PRICE_STATS.text, _params(shop, [x, y]))
+
+    def nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        yield node
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    ranking_nodes = [
+        node for node in nodes(plan["Plan"]) if node["Node Type"] == "WindowAgg"
+    ]
+    assert len(ranking_nodes) == 1
+    assert ranking_nodes[0]["Actual Loops"] == 1
+
+
 @contextmanager
 def _statements(engine) -> Iterator[list[str]]:
     calls: list[str] = []

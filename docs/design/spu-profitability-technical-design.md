@@ -233,7 +233,9 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 - 订单与结算 evidence 各保留原主查询，再按唯一订单 PK 批量聚合整单/目标 SPU GMV；物流按 shipment PK、结算组件按 transaction PK 批量读取。每类 evidence 最多两条附加批量查询，空 ID 集不发查询。
 - 分母包含整单其他 SPU 与未归属商品行。订单行 × 包裹粒度、订单 500 行截断、结算交易粒度、组内时间/组件排序、Decimal 精度、NULL/零值和返回字段保持原契约。
 
-上述查询预算和范围边界由 `tests/api/test_spu_roi_query_efficiency.py` 验证；业务公式仍以现有 API 和纯公式回归测试为准。
+canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 nested loop 的计划也只执行一次历史版本排名，避免每条订单行重复扫描排名子树。coverage 与价格分桶继续共用物化 population；不改变最新版本选择、缺价覆盖旧价、金额精度或统计范围。标准 SPU 页的 Selection 初始化不发布 focused 清单回调，避免 overview 首次请求被 revision 变化取消并重复计算；重点关注页的读取、保存与失败后重读仍触发必要刷新。
+
+上述查询预算和范围边界由 `tests/api/test_spu_roi_query_efficiency.py` 验证；业务公式仍以现有 API 和纯公式回归测试为准。2026-12-04 的修复与并发读取评估见 [性能验证记录](../testing/spu-roi-performance-2026-12-04.md)。
 
 ### 5.4 范围、排序和分页
 

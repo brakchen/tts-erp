@@ -66,6 +66,15 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { toastQueue.clear(); cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+it.each(['', '&w_start=2026-09-01&w_end=2026-09-30'])('loads the standard overview once with date query %s', async (dates) => {
+  componentScope.renderSummary = false;
+  history.replaceState(null, '', `/v2/pages/spu-roi?shop_pk=7${dates}`);
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
+  expect(reads).toHaveLength(1);
+  expect(reads[0].init?.signal?.aborted).toBe(false);
+});
 it.each(['spu-roi', 'focused-spus'] as const)('keeps %s dates with results and the sample control inside profit', async (pageId) => {
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
@@ -148,6 +157,7 @@ it('adding one focused search result never implicitly removes existing subscript
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   await waitFor(() => expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00'));
+  expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(1);
   fireEvent.change(screen.getByLabelText('按 SPU ID / 标题搜索'), { target: { value: 'TEST 新' } });
   const option = await screen.findByRole('checkbox', { name: /TEST_NEW/ }); fireEvent.click(option);
   await waitFor(() => expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1));
@@ -156,6 +166,7 @@ it('adding one focused search result never implicitly removes existing subscript
   expect(patch.init?.headers && new Headers(patch.init.headers).get('X-Requested-With')).toBe('tts-erp');
   await screen.findByRole('button', { name: '移除 SPU TEST_NEW' });
   await waitFor(() => expect(document.getElementById('kpi-net-profit')).toHaveTextContent('24.00'));
+  expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(2);
   expect(screen.getByRole('button', { name: '移除 SPU TEST_OLD' })).toBeInTheDocument();
   expect(calls.filter((call) => call.init?.method === 'PATCH')).toHaveLength(1);
 });
