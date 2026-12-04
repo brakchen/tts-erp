@@ -18,6 +18,17 @@ interface List { key: string; loading: boolean; products?: Product[]; history?: 
 const limit = 50;
 const shopPath = '/v2/commerce/channel-accounts?platform=tiktok&limit=500';
 const statuses = { ACTIVATE: '在售', DELETED: '下架', SELLER_DEACTIVATED: '停售' };
+const catalogueColumns = [
+  { id: 'shop', label: '店铺' },
+  { id: 'spu_id', label: 'SPU' },
+  { id: 'title', label: '标题' },
+  { id: 'status', label: '状态', sortable: true },
+  { id: 'unit_cost', label: '采购价', sortable: true },
+  { id: 'created_at', label: '创建时间', sortable: true },
+  { id: 'updated_at', label: '更新时间', sortable: true },
+  { id: 'image', label: '图片' },
+  { id: 'action', label: '操作' },
+] as const;
 function statusLabel(status: string | null) { return status && Object.hasOwn(statuses, status) ? statuses[status as keyof typeof statuses] : status ?? '—'; }
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -149,22 +160,12 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
             <Button type="submit" isDisabled={pending || cooldown}>搜索</Button>
           </div>}
         </div>
-        {view === 'all' && <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="erp-filter-row" role="group" aria-label="商品状态筛选">
-            <Select className="w-40 max-w-full" value={`choice:${status}`} isDisabled={pending || cooldown} onChange={(key) => { if (typeof key === 'string') changeScope(() => setStatus(key.slice(7))); }}>
-              <Label>状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[['', '全部'], ...Object.entries(statuses)].map(([value, label]) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover>
-            </Select>
-            <Checkbox isSelected={hasOrders} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setHasOrders(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看有单</Checkbox.Content></Checkbox>
-            <Checkbox isSelected={missingPrice} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setMissingPrice(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看缺采购价</Checkbox.Content></Checkbox>
-          </div>
-          <div className="erp-filter-row" role="group" aria-label="排序设置">
-            <Select className="w-40 max-w-full" aria-label="排序字段" value={sort} isDisabled={pending || cooldown} onChange={(key) => { if (typeof key === 'string') changeScope(() => setSort(key)); }}>
-              <Label>排序</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[['status', '状态'], ['unit_cost', '采购价'], ['created_at', '创建时间'], ['updated_at', '更新时间']].map(([value, label]) => <ListBox.Item key={value} id={value} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover>
-            </Select>
-            <Select className="w-32 max-w-full" aria-label="排序方向" value={order} isDisabled={pending || cooldown} onChange={(key) => { if (typeof key === 'string') changeScope(() => setOrder(key)); }}>
-              <Label>方向</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="asc" textValue="升序">升序</ListBox.Item><ListBox.Item id="desc" textValue="降序">降序</ListBox.Item></ListBox></Select.Popover>
-            </Select>
-          </div>
+        {view === 'all' && <div className="erp-filter-row" role="group" aria-label="商品状态筛选">
+          <Select className="w-40 max-w-full" value={`choice:${status}`} isDisabled={pending || cooldown} onChange={(key) => { if (typeof key === 'string') changeScope(() => setStatus(key.slice(7))); }}>
+            <Label>状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[['', '全部'], ...Object.entries(statuses)].map(([value, label]) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover>
+          </Select>
+          <Checkbox isSelected={hasOrders} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setHasOrders(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看有单</Checkbox.Content></Checkbox>
+          <Checkbox isSelected={missingPrice} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setMissingPrice(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看缺采购价</Checkbox.Content></Checkbox>
         </div>}
         {view === 'missing' && <div className="erp-filter-row">
           <Checkbox isSelected={onlyPhoto} isDisabled={pending || cooldown} onChange={setOnlyPhoto}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看本页缺图</Checkbox.Content></Checkbox>
@@ -190,19 +191,31 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       </div>
     </div>
     {currentList.loading && <p role="status">加载列表中…</p>}{currentList.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{currentList.error}</Alert.Description><Button isDisabled={cooldown || pending} onPress={() => setRefresh((value) => value + 1)}>重试列表</Button></Alert.Content></Alert>}
-    {currentList.products && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域"><Table.Content aria-label="SPU 采购价工作台" className="min-w-[90rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺 / SPU', '标题', '状态', '采购价', '创建时间', '更新时间', '图片', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前页暂无商品</div>}>{products.map((product) =>
+    {currentList.products && <Table variant="secondary" className="erp-table">
+      <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域">
+        <Table.Content aria-label="SPU 采购价工作台" className="min-w-[96rem] erp-table-content"
+          sortDescriptor={view === 'all' ? { column: sort, direction: order === 'asc' ? 'ascending' : 'descending' } : undefined}
+          onSortChange={(descriptor) => { const column = String(descriptor.column); const direction = descriptor.direction === 'descending' ? 'desc' : 'asc'; changeScope(() => { setSort(column); setOrder(direction); }); }}>
+          <Table.Header className="erp-table-head">{catalogueColumns.map((column) => (
+            <Table.Column className="erp-table-column" key={column.id} id={column.id} isRowHeader={column.id === 'shop'} allowsSorting={view === 'all' && 'sortable' in column}>
+              {({ sortDirection }) => view === 'all' && 'sortable' in column
+                ? <Table.SortableColumnHeader className="justify-start gap-1" sortDirection={sortDirection}>{column.label}</Table.SortableColumnHeader>
+                : column.label}
+            </Table.Column>
+          ))}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前页暂无商品</div>}>{products.map((product) =>
       <Table.Row className="erp-table-row" key={product.id} id={product.id}>
-        <Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{shopName(product.shop_pk)}</p><p className="w-48 break-all">{product.spu_id}</p><p className="erp-table-meta">PK {product.id}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p className="w-44 whitespace-normal break-words">{shopName(product.shop_pk)}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p className="w-40 break-all">{product.spu_id}</p></Table.Cell>
         <Table.Cell className="erp-table-cell">{product.title ? <Tooltip delay={400}><p tabIndex={0} className="block w-56 truncate">{product.title}</p><Tooltip.Content>{product.title}</Tooltip.Content></Tooltip> : <p>—</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{statusLabel(product.status)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.unit_cost ?? '—'} {product.currency ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.source_created_at ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.source_updated_at ?? '—'}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 PK ${product.id}`} onPress={() => setImage(product.image_url!)}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
+        <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 SPU ${product.spu_id}`} onPress={() => setImage(product.image_url!)}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={commandBlocked} onPress={() => setEditor({ target: { ...product }, fields: initialFields(product), errors: {} })}>编辑详情</Button></Table.Cell>
       </Table.Row>
     )}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
-    {currentList.history && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="历史表格滚动区域"><Table.Content aria-label="最近提交记录" className="min-w-[85rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺 / SPU', '标题', '变更前', '变更后', '备注', '生效 / 结束', '提交时间', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无提交记录</div>}>{currentList.history.map((row) => <Table.Row className="erp-table-row" key={row.id} id={row.id}><Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{shopName(row.shop_pk)}</p><p className="w-48 break-all">{row.spu_id}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-56 whitespace-normal break-words">{row.title ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.prev_unit_cost ?? '—'} {row.prev_currency ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell">{row.unit_cost} {row.currency}</Table.Cell><Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{row.note ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell"><p>{row.valid_from ?? '—'}</p><p>{row.valid_to ?? '当前有效'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.created_at ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={pending || cooldown} onPress={() => changeScope(() => { setView('all'); setShopId(row.shop_pk); setQuery(row.spu_id); setSearchInput(row.spu_id); })}>查看当前商品</Button></Table.Cell></Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
+    {currentList.history && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="历史表格滚动区域"><Table.Content aria-label="最近提交记录" className="min-w-[90rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺', 'SPU', '标题', '变更前', '变更后', '备注', '生效 / 结束', '提交时间', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无提交记录</div>}>{currentList.history.map((row) => <Table.Row className="erp-table-row" key={row.id} id={row.id}><Table.Cell className="erp-table-cell"><p className="w-44 whitespace-normal break-words">{shopName(row.shop_pk)}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-40 break-all">{row.spu_id}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-56 whitespace-normal break-words">{row.title ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.prev_unit_cost ?? '—'} {row.prev_currency ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell">{row.unit_cost} {row.currency}</Table.Cell><Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{row.note ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell"><p>{row.valid_from ?? '—'}</p><p>{row.valid_to ?? '当前有效'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.created_at ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={pending || cooldown} onPress={() => changeScope(() => { setView('all'); setShopId(row.shop_pk); setQuery(row.spu_id); setSearchInput(row.spu_id); })}>查看当前商品</Button></Table.Cell></Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
     <OffsetPagination label="采购工作台分页" offset={offset} pageSize={limit} total={currentList.total} hasNext={!currentList.error && !nextPageExhausted}
       disabled={pending || cooldown || currentList.loading} onPage={setOffset} />
     <Modal.Backdrop isOpen={editor !== undefined} isDismissable={!pending} onOpenChange={(open) => { if (!open) closeEditor(); }}>

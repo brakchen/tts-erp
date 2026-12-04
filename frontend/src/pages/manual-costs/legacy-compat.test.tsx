@@ -35,14 +35,12 @@ function catalogueQuery(fetcher: ReturnType<typeof setup>) {
 }
 const selectOptionLabels: Record<string, string> = {
   DELETED: '下架', SELLER_DEACTIVATED: '停售', ACTIVATE: '在售',
-  unit_cost: '采购价', created_at: '创建时间', updated_at: '更新时间', desc: '降序',
 };
 async function chooseOption(user: ReturnType<typeof userEvent.setup>, label: string, option: string) {
   // Select includes both its aria-label and visible Label in the trigger name.
   // Limit catalogue controls to their form so 50 rows' actions are not scanned.
   const scope = label === '店铺' ? screen : within(screen.getByLabelText('工作台筛选'));
-  await user.click(scope.getByRole('button', { name: (name) => name === label || name.endsWith(` ${label}`)
-    || (['排序字段', '排序方向'].includes(label) && name.includes(label)) }));
+  await user.click(scope.getByRole('button', { name: (name) => name === label || name.endsWith(` ${label}`) }));
   const options = within(await screen.findByRole('listbox'));
   await user.click(options.getByRole('option', { name: option }));
 }
@@ -64,6 +62,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     await user.click(views.getByRole('button', { name: '缺采购价候选' }));
     expect(await screen.findByText(/缺图总数 9007199254740999/)).toBeVisible();
     expect(screen.getByText('缺少主图')).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '采购价' })).not.toHaveAttribute('aria-sort');
     expect(screen.queryByRole('textbox', { name: '按 SPU 或标题搜索' })).toBeNull();
     for (const retired of ['待处理', '待填成本', '待传图片']) expect(document.body.textContent).not.toContain(retired);
     expect(fetcher.mock.calls.every(([url, init]) => init.method === 'GET' && !url.includes('pending'))).toBe(true);
@@ -92,10 +91,10 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     ['status', 'ACTIVATE', '状态'],
     ['has_orders', 'true', '仅看有单'],
     ['missing_purchase_cost', 'true', '仅看缺采购价'],
-    ['sort', 'unit_cost', '排序字段'],
-    ['sort', 'created_at', '排序字段'],
-    ['sort', 'updated_at', '排序字段'],
-    ['order', 'desc', '排序方向'],
+    ['sort', 'unit_cost', '采购价'],
+    ['sort', 'created_at', '创建时间'],
+    ['sort', 'updated_at', '更新时间'],
+    ['order', 'desc', '采购价'],
     ['q', 'TEST 搜索 & SPU', '按 SPU 或标题搜索'],
   ])('sends %s=%s to the server before pagination and resets a nonzero offset', async (key, value, label) => {
     const rowCount = key === 'status' && value === 'DELETED' ? 50 : 2;
@@ -125,6 +124,10 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
       await user.click(filters().getByRole('button', { name: '搜索' }));
     } else if (key === 'has_orders' || key === 'missing_purchase_cost') {
       await user.click(filters().getByRole('checkbox', { name: label }));
+    } else if (key === 'sort' || key === 'order') {
+      // Sorting is header-driven; the second click on the same header flips direction.
+      await user.click(catalogue().getByRole('columnheader', { name: label }));
+      if (key === 'order') await user.click(catalogue().getByRole('columnheader', { name: label }));
     } else {
       await chooseOption(user, label, selectOptionLabels[value] ?? value);
     }
@@ -144,7 +147,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
       expect(catalogue().getAllByText('在售')).toHaveLength(rowCount);
     }
     expect(catalogueReads().map(([url]) => new URL(url, 'https://test.invalid').searchParams.get('offset')))
-      .toEqual(clearsFilter ? ['0', '50', '0', '0'] : ['0', '50', '0']);
+      .toEqual(clearsFilter || key === 'order' ? ['0', '50', '0', '0'] : ['0', '50', '0']);
     expect(catalogueReads().every(([url]) => new URL(url, 'https://test.invalid').searchParams.get('limit') === '50')).toBe(true);
     expect(fetcher.mock.calls.every(([url, init]) => url.startsWith('/tts/v2/') && init.method === 'GET')).toBe(true);
   }, 10_000);
@@ -158,12 +161,16 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     ];
     setup(rows); render(<ManualCosts {...props} />); await screen.findByText('TEST 商品 0');
     expect(screen.getByRole('textbox', { name: '按 SPU 或标题搜索' })).toBeVisible();
-    expect(screen.getByRole('columnheader', { name: '店铺 / SPU' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '店铺' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'SPU' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '店铺' })).not.toHaveAttribute('aria-sort');
+    expect(screen.getByRole('columnheader', { name: '状态' })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getByRole('columnheader', { name: '采购价' })).toHaveAttribute('aria-sort', 'none');
+    expect(document.body.textContent).not.toContain('PK ');
     expect(document.body.textContent).not.toContain('SKU');
     for (const [index, value] of ['999999999999999.9999', '-0.0100', '', '0.0000'].entries()) {
       const row = screen.getByText(`TEST 商品 ${index}`).closest('tr')!;
       expect(readRowCost(row)).toBe(value);
-      expect(within(row).getByText(`PK ${rows[index].id}`)).toBeVisible();
       expect(within(row).getByText(rows[index].spu_id)).toBeVisible();
       expect(within(row).getByText(rows[index].source_created_at!)).toBeVisible();
       expect(within(row).getByText(rows[index].source_updated_at!)).toBeVisible();
@@ -192,7 +199,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     const imageUrl = '/tts/static/TEST_mirrored.webp';
     const fetcher = setup([{ ...product(), image_url: imageUrl }]); const user = userEvent.setup();
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
-    const thumbnail = await screen.findByRole('button', { name: `放大图片 PK ${product().id}` });
+    const thumbnail = await screen.findByRole('button', { name: `放大图片 SPU ${product().spu_id}` });
     expect(screen.getByRole('img', { name: 'TEST 商品 0 主图' })).toHaveAttribute('src', imageUrl);
     // Enter the composite Table and use its documented arrow-key navigation.
     // Direct child.focus() leaves the collection focusedKey on the row.
@@ -223,7 +230,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     render(<ManualCosts {...props} />);
     const image = await screen.findByRole('img', { name: 'TEST 商品 0 主图' });
     fireEvent.error(image);
-    expect(screen.queryByRole('button', { name: `放大图片 PK ${product().id}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: `放大图片 SPU ${product().spu_id}` })).toBeNull();
     expect(screen.getAllByText('暂无图片')).toHaveLength(2);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
