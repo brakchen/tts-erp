@@ -31,6 +31,12 @@ it('renders exact server periods, full-scope totals, string financial values and
   expect(within(table).getByRole('link', { name: /本期盈利详情/ })).toHaveAttribute('href', `/tts${testItem.drilldown.pageUrl}`);
   expect(fetcher.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
   expect(fetcher.mock.calls[1][0]).not.toContain('anchor_date');
+  expect(screen.getByText('SPU 盈利表现对比')).toBeVisible();
+  expect(screen.getByText(/最新可用日：2026-10-03/)).toBeVisible();
+  expect(screen.getByText(/可查历史日期/)).not.toBeVisible();
+  expect(screen.getByText('TEST：不是最终会计利润')).not.toBeVisible();
+  fireEvent.click(screen.getByText('对比口径与限制'));
+  expect(screen.getByText('TEST：不是最终会计利润')).toBeVisible();
 });
 it('retains draft input, rejects invalid exact investigation, and preserves server anchor across 3-day apply and paging', async () => {
   const fetcher = api(); render(<Page {...props} />); await screen.findByRole('grid');
@@ -47,6 +53,7 @@ it('retains draft input, rejects invalid exact investigation, and preserves serv
   expect(fetcher.mock.calls[2][0]).toContain('spu_ids=9007199254740993');
   expect(fetcher.mock.calls[2][0]).toContain('anchor_date=2026-10-03');
   await screen.findByRole('grid');
+  fireEvent.click(screen.getByText('对比口径与限制'));
   expect(screen.getByText(/3 天用于观察近期变化/)).toBeVisible();
   expect(screen.getByText(/本期 2026-10-01 至 2026-10-03/)).toBeVisible();
   expect(screen.getByRole('link', { name: /本期盈利详情/ })).toHaveAttribute('href', `/tts${testPayload3.items[0].drilldown.pageUrl}`);

@@ -6,16 +6,16 @@ import { Button, Input, Label, ListBox, Select } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { parseIdentityJson } from '../../shared/api/identity-json';
-import { decodeComparison, decodeShops, isoDate, type Comparison, type Shop } from './contracts';
+import { decodeComparison, decodeShops, isoDate, safeRequestId, type Comparison, type Shop } from './contracts';
 import { queryError, queryParams, readQuery, type Query } from './query';
 import ComparisonTable, { displayValue } from './ComparisonTable';
+import ComparisonNotes from './ComparisonNotes';
 import CoverageDetails from './CoverageDetails';
 function readFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return error instanceof Error && ['数据格式不符合约定', '没有可用店铺，请确认访问权限；未自动切换店铺。', '请求的店铺不可用或无权限，请选择店铺；未自动切换。'].includes(error.message) ? error.message : '网络或响应不可用，请手动重试。';
   const label = { 401: '会话已失效，请重新登录', 403: '无权限读取此范围', 422: '参数或日期错误，请检查输入', 429: '请求过于频繁，等待结束后请手动重试', 503: '数据不可用，请重试' }[error.status] ?? '读取失败，请重试';
   return `${label}（HTTP ${error.status}）`;
 }
-function safeRequestId(value: unknown): string | undefined { return typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,160}$/.test(value) ? value : undefined; }
 function errorRequestId(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return;
   const detail = error.detail;
@@ -115,8 +115,7 @@ export default function SpuProfitDeterioration({ bootstrap }: PageProps) {
   const dirty = applied !== undefined && ['shop', 'spus', 'window', 'activity', 'anchor', 'limit'].some((key) => draft[key as keyof Query] !== applied[key as keyof Query]);
   const dateMax = bound?.shop === draft.shop ? bound.date : undefined;
   return <div className="erp-page">
-    <PageIntro eyebrow="PROFIT MONITORING" title="及时发现利润的变化" description="选择店铺和分析日期，对比商品表现，查看服务端分析结果。" />
-    <p>SPU 盈利表现对比：7 天主参考，3 天观察近期变化；不做阈值告警或投放建议。</p>
+    <PageIntro eyebrow="经营分析" title="SPU 盈利表现对比" description="7 天主参考，3 天观察近期变化。" />
     {/* noValidate: the date input carries a learned ``max``, and the browser's
         native range validation would swallow the submit before ``apply()`` runs —
         leaving the operator with a browser tooltip instead of this page's own
@@ -132,25 +131,22 @@ export default function SpuProfitDeterioration({ bootstrap }: PageProps) {
         <Select className="w-24 min-w-0" aria-label="每页条数" value={`choice:${draft.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ ...draft, limit: key.slice(7) }); } } }><Label>每页条数</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{!['50', '100', '200'].includes(draft.limit) && <ListBox.Item key={draft.limit} id={`choice:${draft.limit}`} textValue={draft.limit}>{draft.limit}</ListBox.Item>}{['50', '100', '200'].map((v) => <ListBox.Item key={v} id={`choice:${v}`} textValue={v}>{v}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <div className="flex flex-wrap gap-3"><Button type="submit" isDisabled={blocked}>应用筛选</Button><Button variant="secondary" isDisabled={blocked} onPress={() => { const next = readQuery(''); update(next); commit(next); }}>重置筛选</Button><Button variant="secondary" isDisabled={blocked || loading} onPress={() => { if (!blocked) setRefresh((v) => v + 1); }}>刷新 / 重试</Button></div>
     </form>
-    <p>{dateMax ? `最新可用日期：${dateMax}（店铺当地完整日）` : '等待后台确认此店铺的最新可用日期。'}；可查历史日期，刷新只重新读取，不触发同步。</p>
+    <p>{dateMax ? `最新可用日：${dateMax}` : '等待后台确认此店铺的最新可用日期。'}</p>
     {dirty && <p role="status">当前输入尚未应用；下方仅为已应用范围，点击应用筛选后更新。</p>}
     {validation && <p role="alert">{validation}</p>}{error && <p role="alert">{error}{requestId ? ` · 请求编号：${requestId}` : ''}</p>}
     {blocked && <p role="status">服务端等待期内，读取暂不可用。等待结束后请手动重试。</p>}
     {loading && <p role="status">正在加载当前范围…</p>}
     {!loading && !data && <p>当前条件未取得可用结果；不展示旧条件数据。</p>}
     {data && applied && <>
-      <section aria-label="已应用对比范围" className="erp-panel grid gap-x-6 gap-y-2 lg:grid-cols-2">
+      <section aria-label="已应用对比范围" className="erp-panel space-y-1">
         <p>{data.meta.scopeDescription}{data.meta.activityBypassed ? '；精确调查：活动排除不生效。' : ''}</p>
-        <p>店铺 {data.meta.shopPk} · {data.meta.windowDays} 天 · 截至日 {data.meta.anchorDate}</p>
-        <p>本期 {data.meta.periods.current.startDate} 至 {data.meta.periods.current.endDate}；上期 {data.meta.periods.previous.startDate} 至 {data.meta.periods.previous.endDate}（含首尾，{data.meta.reportingTimezone}）</p>
-        <p>{data.meta.windowDays === 3 ? '3 天用于观察近期变化，易受少量订单和投放节奏影响，有短期波动；不单独代表持续改善或恶化。' : '7 天为主参考，覆盖完整星期，但累计订单不等于两期样本充分；3 天与 7 天方向可不同。'}</p>
-        <p role="status">{data.meta.stale ? '数据未更新 · ' : ''}实际数据日期：{data.meta.dataAsOf}；计算时间：{data.meta.calculatedAt}（不代表数据更新）。</p>
-        <p>无单但有广告费的记录保留并重点标注。ROI 可计算的正数、零和负数均正常展示；不可计算时显示原因。变化为展示值，不构成经营决策。</p>
-        {data.meta.warnings.map((note, index) => <p key={index}>{note}</p>)}<p>请求编号：{safeRequestId(data.meta.requestId) || '未提供'}</p>
+        <p>店铺 {data.meta.shopPk} · {data.meta.windowDays} 天 · 截至日 {data.meta.anchorDate} · 本期 {data.meta.periods.current.startDate} 至 {data.meta.periods.current.endDate} · 上期 {data.meta.periods.previous.startDate} 至 {data.meta.periods.previous.endDate}（{data.meta.reportingTimezone}）</p>
+        <p role="status">{data.meta.stale ? '数据未更新 · ' : ''}实际数据日期：{data.meta.dataAsOf} · 计算时间：{data.meta.calculatedAt}</p>
       </section>
+      <ComparisonNotes meta={data.meta} />
       <section role="region" aria-label="完整分析范围统计" className="space-y-4 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">完整分析范围统计</h2><dl className="grid gap-4 sm:grid-cols-3">{[['分析 SPU 数', data.totals.analysisSpuCount], ['本期订单数', data.totals.currentOrderCount], ['上期订单数', data.totals.previousOrderCount]].map(([label, value]) => <div key={label as string}><dt>{label}</dt><dd className="break-all text-xl font-semibold tabular-nums">{displayValue(value as number | null)}</dd></div>)}</dl>
-        <p>{data.totals.unavailableReason || '完整范围：SPU 去重，每期订单跨 SPU 全局去重；不是当前页或行级订单相加。'}</p>
+        {data.totals.unavailableReason && <p>{data.totals.unavailableReason}</p>}
       </section>
       <CoverageDetails coverage={data.meta.coverage} />
       {data.items.length > 0 ? <ComparisonTable root={bootstrap.rootPath} data={data} /> : <p role="status">当前条件无匹配 SPU，请调整范围或日期；不代表全店正常或无风险。</p>}
