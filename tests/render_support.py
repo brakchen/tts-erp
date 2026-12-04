@@ -16,7 +16,7 @@ from tests.support.test_runtime import record_phase
 
 logger = logging.getLogger(__name__)
 
-# 全站 13 个页面 slug（与 tts_erp_v2.accounts.pages.PAGES 一一对应）
+# 显式浏览器 smoke 的规范页面入口（合并前的旧 URL 由重定向契约覆盖）
 PAGE_SLUGS = [
     "dashboard",
     "focused-spus",
@@ -28,8 +28,6 @@ PAGE_SLUGS = [
     "runtime-configs",
     "sync-jobs",
     "users",
-    "intercept-configs",
-    "intercept-requests",
     "intercept-stats",
 ]
 

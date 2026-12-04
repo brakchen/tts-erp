@@ -1,6 +1,6 @@
 """Current-clone authenticated data readback, NOT traffic canary/rollout.
 
-Only TEST EnumMap + readonly API-key facts are inserted, after fresh child and
+Only TEST runtime enum + readonly API-key facts are inserted, after fresh child and
 actual parent-session identity gates. No users/login/OAuth/business commands or
 browser write capability is provided. The isolated wrapper owns DB teardown;
 this fixture adds no destructive cleanup or production override.
@@ -12,11 +12,12 @@ import http.client
 import json
 import os
 import secrets
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from scripts._test_db_connections import RunBinding, _process_state
 from tests.support.frontend_p2_binding import (
@@ -34,7 +35,7 @@ REFUSAL = "P2 isolated data verification refused"
 class VerifiedDataProbe:
     child: VerifiedChild
     prefix: str
-    enum_pk: int
+    revision_version: int
     enum_type: str
     enum_value: str
     label_zh: str
@@ -72,14 +73,52 @@ def _bound_json(child: VerifiedChild, path: str, headers: dict[str, str] | None 
         connection.close()
 
 
-def verify_probe_payload(expected: dict[str, str | int], payload: object) -> None:
-    if isinstance(payload, list):
-        matches = [row for row in payload if isinstance(row, dict) and all(
-            type(row.get(key)) is type(value) and row[key] == value for key, value in expected.items()
-        )]
-        if len(matches) == 1:
+def verify_probe_payload(expected: dict[str, str], payload: object) -> None:
+    if isinstance(payload, dict) and all(
+        isinstance(category, str) and isinstance(values, dict)
+        and all(isinstance(value, str) and isinstance(label, str) for value, label in values.items())
+        for category, values in payload.items()
+    ):
+        values = payload.get(expected["enum_type"])
+        if isinstance(values, dict) and values.get(expected["enum_value"]) == expected["label_zh"]:
             return
     raise ValueError(REFUSAL)
+
+
+def _publish_probe_enum(session: Session, marker: str) -> int:
+    """Append a TEST fact using the sole runtime publication owner."""
+    from tts_erp_v2.db.models.config import RuntimeConfigItem
+    from tts_erp_v2.runtime_config.enum_map import (
+        ENUM_MAP_CONFIG_KEY,
+        ENUM_MAP_SCHEMA,
+        validate_enum_map_runtime,
+    )
+    from tts_erp_v2.runtime_config.repository import (
+        get_item,
+        publish,
+        published_revision,
+    )
+
+    item = get_item(session, ENUM_MAP_CONFIG_KEY)
+    if item is None:
+        item = RuntimeConfigItem(config_key=ENUM_MAP_CONFIG_KEY, display_name="TEST_P2_枚举映射",
+                                 json_schema=deepcopy(ENUM_MAP_SCHEMA), draft_version=0)
+        session.add(item)
+        session.flush()
+        entries = []
+    else:
+        if item.retired_at is not None or item.draft_payload is not None or item.published_version is None:
+            raise ValueError(REFUSAL)
+        revision = published_revision(session, item)
+        if revision is None:
+            raise ValueError(REFUSAL)
+        validate_enum_map_runtime(item.config_key, json_schema=item.json_schema,
+                                  payload=revision.payload, rollout=revision.rollout)
+        entries = deepcopy(revision.payload["entries"])
+    entries.append({"enumType": marker, "enumValue": marker, "labelZh": marker, "sortOrder": 0})
+    revision = publish(session, item=item, payload={"entries": entries},
+                       comment="TEST_P2_authenticated_probe", actor="TEST_frontend_p2")
+    return revision.version
 
 
 def require_data_probe(probe: VerifiedDataProbe) -> tuple[str, RunBinding]:
@@ -88,12 +127,13 @@ def require_data_probe(probe: VerifiedDataProbe) -> tuple[str, RunBinding]:
     The earlier returned record alone is never a standing seed/write grant.
     """
     try:
-        if not isinstance(probe, VerifiedDataProbe) or probe.prefix not in ("", "/tts"):
+        if (not isinstance(probe, VerifiedDataProbe) or probe.prefix not in ("", "/tts")
+                or type(probe.revision_version) is not int or probe.revision_version < 1):
             raise ValueError(REFUSAL)
         _require_child(probe.child)
-        expected = {"id": probe.enum_pk, "enum_type": probe.enum_type, "enum_value": probe.enum_value,
-                    "label_zh": probe.label_zh, "sort_order": 0}
-        payload = _bound_json(probe.child, probe.prefix + "/v2/config/enum-map/list",
+        expected = {"enum_type": probe.enum_type, "enum_value": probe.enum_value,
+                    "label_zh": probe.label_zh}
+        payload = _bound_json(probe.child, probe.prefix + "/v2/config/enum-map",
                               {"Authorization": "Bearer " + probe.readonly_key})
         verify_probe_payload(expected, payload)
         return _require_child(probe.child)
@@ -114,7 +154,6 @@ def seed_and_check_canary(child: VerifiedChild, *, prefix: str = "") -> Verified
         value, binding = _require_child(child)
         engine = create_engine(value)
         try:
-            from tts_erp_v2.db.models.config import EnumMap
             from tts_erp_v2.db.models.security import ApiKey
 
             factory = sessionmaker(bind=engine, expire_on_commit=False)
@@ -123,24 +162,23 @@ def seed_and_check_canary(child: VerifiedChild, *, prefix: str = "") -> Verified
                 # This is the SAME session whose actual bind and DB were checked.
                 marker = "TEST_P2_" + secrets.token_hex(16)
                 readonly_key = "ttserp_readonly_TEST_P2_" + secrets.token_hex(24)
-                row = EnumMap(enum_type=marker, enum_value=marker, label_zh=marker, sort_order=0)
+                revision_version = _publish_probe_enum(session, marker)
                 key = ApiKey(key_hash=hashlib.sha256(readonly_key.encode()).hexdigest(),
                              key_prefix=readonly_key[:16], name=marker, role="readonly", status="active")
-                session.add_all([row, key])
+                session.add(key)
                 session.flush()
-                expected: dict[str, str | int] = {"id": row.id, "enum_type": marker,
-                                                "enum_value": marker, "label_zh": marker, "sort_order": 0}
+                expected = {"enum_type": marker, "enum_value": marker, "label_zh": marker}
                 _require_child(child)
                 session.commit()
         finally:
             engine.dispose()
         # First authenticated data request follows successful child/parent identity;
         # API-key lookup may update last_used_at, so it is not storage-pure.
-        payload = _bound_json(child, prefix + "/v2/config/enum-map/list",
+        payload = _bound_json(child, prefix + "/v2/config/enum-map",
                               {"Authorization": "Bearer " + readonly_key})
         verify_probe_payload(expected, payload)
         _require_child(child)
-        return VerifiedDataProbe(child=child, prefix=prefix, enum_pk=int(expected["id"]),
+        return VerifiedDataProbe(child=child, prefix=prefix, revision_version=revision_version,
                                  enum_type=marker, enum_value=marker, label_zh=marker,
                                  key_name=marker, readonly_key=readonly_key)
     except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError,

@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 _SECRET_NAME = re.compile(r"^[a-z0-9_.-]+$")
+_UNSET = object()
 
 
 class ConfigValidationError(ValueError):
@@ -147,6 +148,27 @@ def validate_spu_deterioration_alert_runtime_mutation(
         raise ConfigValidationError(
             "rollout is not supported for the global deterioration alert"
         )
+
+
+def validate_runtime_mutation(
+    config_key: str,
+    *,
+    json_schema: Any = _UNSET,
+    payload: Any = _UNSET,
+    rollout: list[dict[str, Any]] | None = None,
+) -> None:
+    """Dispatch the maintained business contracts for reserved runtime keys."""
+    from tts_erp_v2.runtime_config.enum_map import validate_enum_map_runtime
+
+    validate_spu_deterioration_alert_runtime_mutation(
+        config_key, payload=None if payload is _UNSET else payload, rollout=rollout
+    )
+    enum_arguments: dict[str, Any] = {"rollout": rollout}
+    if json_schema is not _UNSET:
+        enum_arguments["json_schema"] = json_schema
+    if payload is not _UNSET:
+        enum_arguments["payload"] = payload
+    validate_enum_map_runtime(config_key, **enum_arguments)
 
 
 def infer_schema(value: Any) -> dict[str, Any]:

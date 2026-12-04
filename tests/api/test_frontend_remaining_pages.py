@@ -7,9 +7,8 @@ import re
 
 import pytest
 
-from tts_erp_v2.api.v2 import frontend_pages
-
 from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
+from tts_erp_v2.api.v2 import frontend_pages
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -45,7 +44,6 @@ def _bootstrap(text):
         "sync-jobs",
         "users",
         "runtime-configs",
-        "intercept-configs",
         "spu-profit-deterioration",
         "manual-costs",
         "video-publish",
@@ -77,7 +75,6 @@ def test_actual_reviewed_page_routes_use_one_document(
         "sync-jobs",
         "users",
         "runtime-configs",
-        "intercept-configs",
         "spu-profit-deterioration",
         "manual-costs",
         "video-publish",
@@ -137,7 +134,6 @@ def test_only_the_authoritative_registry_activates_reviewed_pages():
         "sync-jobs",
         "users",
         "runtime-configs",
-        "intercept-configs",
         "spu-profit-deterioration",
         "login",
         "spu-roi",

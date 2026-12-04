@@ -366,6 +366,19 @@ curl -sS -H "X-API-Key: $TTS_ERP_RO_KEY" \
 
 ### Runtime configuration (`/v2/config/runtime/*`)
 
+Enum mappings use the published runtime key `ui.enum_map.v1`, with payload
+`{"entries":[{"enumType":"order_status","enumValue":"AWAITING_SHIPMENT","labelZh":"待发货","sortOrder":0}]}`.
+The key requires its fixed Schema, rejects duplicate `(enumType, enumValue)` pairs,
+and treats all text literally, including `secret://` strings. All mutation and
+restore/rollback paths retain these checks. No legacy table fallback or dual writes.
+
+| Enum compatibility endpoint | Role | Contract |
+| --- | --- | --- |
+| `GET /v2/config/enum-map` | readonly | Only the published enum payload projected as `{enumType:{enumValue:labelZh}}`; missing/unpublished/invalid state returns 503. Explicit retirement or valid empty entries returns `{}`. |
+| `GET /v2/config/enum-map/list` | readonly | Retired management endpoint, returns 410 under its existing read authorization. |
+| `PUT /v2/config/enum-map`, `DELETE /v2/config/enum-map/{id}` | readwrite | Retired writers, return 410 after authorization and cookie CSRF checks. No legacy writes or implicit publication. |
+| `GET /v2/pages/enum-map` | readwrite + page:runtime-configs | 303 to `/v2/pages/runtime-configs?configKey=ui.enum_map.v1`, preserving deployment prefix. Old page grants do not imply destination access. |
+
 Versioned JSON configuration with draft/publish/rollback and encrypted
 `secret://` references. Full lifecycle contract:
 [`runtime-config-management.md`](../ops/runtime-config-management.md).
@@ -1123,6 +1136,18 @@ checkpoint 异常或精确巡检时，插件按页调用 `has-data` 只补缺失
 明确终态时才跳过，未知状态和缺少包裹记录的订单继续返回为候选。
 
 ### Misc
+
+#### Interception monitoring and configuration navigation
+
+`GET /v2/pages/intercept-stats` is the canonical combined monitoring page. The statistics and record regions retain their independent `page:intercept-stats` / `page:intercept-requests` grants. `GET /v2/pages/intercept-requests` checks its original grant, then returns a private/no-store 302 to the combined page's `#records` region, preserving supported filters and pagination. The legacy unbounded records query is preserved with `allTime=true` when no date bounds were supplied.
+
+`GET /v2/pages/runtime-configs` remains readwrite and contains separately authorized business/config-rule sections. The original `GET /v2/pages/intercept-configs` checks its original grant and redirects to `runtime-configs?section=intercept`. No permission or configuration rows are migrated. All links respect `root_path`.
+
+`GET /v2/intercept/requests` and `/v2/intercept/requests/stats` share `seller_id`, exact `endpoint_host`, substring `endpoint_path`, `method`, `status`, `is_whitelisted`, `from`, `to` and optional `hasError` filters. `hasError=true` means `error_type IS NOT NULL`, independent of HTTP response status. Existing readonly API access and authorized-shop visibility remain unchanged. Lists still fetch metadata only; full headers/bodies are retrieved from the detail endpoint on demand.
+
+`endpoint_path` is a literal substring: `_` and `%` do not act as pattern wildcards. Monitoring bookmarks use page-only `range=1|7|30` for relative UTC calendar presets and resolve those dates again on refresh/reload; explicit `from`/`to` bookmarks remain fixed. Counter drill actions are disabled when their predicate conflicts with an already-applied filter.
+
+Both reads validate UTC date bounds (422 for invalid/reversed dates). A date-only `to` includes the entire UTC day; timestamp bounds retain inclusive comparison. Statistics retain the legacy default seven-day window; `allTime=true` disables implicit missing date bounds, including when an explicit open range is supplied. The monitoring page always supplies this flag and explicit calendar-date bounds so its list and aggregates use the same scope. `today_requests` uses the same non-date filters but always UTC today, independently of the selected dates. Percentages and counts remain backend-owned, and legacy response field aliases remain available.
 
 #### `GET /healthz`
 

@@ -7,7 +7,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 const nodeTestFiles = [
   'src/pages/ad-daily/contracts.test.ts',
   'src/pages/ad-daily/query.test.ts',
-  'src/pages/enum-map/contracts.test.ts',
+  'src/pages/runtime-configs/enum-map.test.ts',
   'src/pages/intercept-configs/contracts.test.ts',
   'src/pages/media-assets/contracts.test.ts',
   'src/pages/runtime-configs/json.test.ts',

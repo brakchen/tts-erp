@@ -16,10 +16,11 @@ from tts_erp_v2.db.models.config import (
 )
 from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.proxy.token_service import encrypt
+from tts_erp_v2.runtime_config.enum_map import ENUM_MAP_CONFIG_KEY
 from tts_erp_v2.runtime_config.validation import (
     ConfigValidationError,
     iter_secret_references,
-    validate_spu_deterioration_alert_runtime_mutation,
+    validate_runtime_mutation,
 )
 
 
@@ -92,6 +93,7 @@ def save_draft(
     session: Session, *, item: RuntimeConfigItem, payload: dict[str, Any]
 ) -> None:
     """Persist a validated draft without overwriting an intervening writer."""
+    validate_runtime_mutation(item.config_key, json_schema=item.json_schema, payload=payload)
     _update_active_item(
         session,
         item=item,
@@ -119,8 +121,9 @@ def publish(
     recovery belongs to the caller and never automatically retries old input.
     Secret-reference locks still serialize publication with secret retirement.
     """
-    validate_spu_deterioration_alert_runtime_mutation(item.config_key, payload=payload)
-    ensure_secret_references_exist(session, payload)
+    validate_runtime_mutation(item.config_key, json_schema=item.json_schema, payload=payload)
+    if item.config_key != ENUM_MAP_CONFIG_KEY:
+        ensure_secret_references_exist(session, payload)
     next_version = (item.published_version or 0) + 1
     _update_active_item(
         session,
@@ -181,6 +184,9 @@ def secret_is_referenced_by_active_config(session: Session, name: str) -> bool:
         select(RuntimeConfigItem).where(RuntimeConfigItem.retired_at.is_(None))
     ).scalars()
     for item in items:
+        # Enum values and labels are literal strings, never credential references.
+        if item.config_key == ENUM_MAP_CONFIG_KEY:
+            continue
         values: list[Any] = [item.draft_payload]
         revision = published_revision(session, item)
         if revision is not None:

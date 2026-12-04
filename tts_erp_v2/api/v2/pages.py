@@ -18,13 +18,14 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import escape
 
 from tts_erp_v2.access._context import user_label_var, user_pages_var
-from tts_erp_v2.accounts.pages import PAGES
+from tts_erp_v2.accounts.pages import navigation_pages
 from tts_erp_v2.api.deps import require_role_at_least
 from tts_erp_v2.api.v2 import frontend_pages
 
@@ -73,7 +74,7 @@ _SIDEBAR_CSS = """
 def _sidebar_html(current_page: str) -> str:
   """Use the same brand, menu slots and visual owner as the React workspace."""
   allowed = user_pages_var.get()
-  pages = [page for page in PAGES if allowed is None or page.permission_code in allowed]
+  pages = navigation_pages(allowed)
   groups: dict[str, list[str]] = {}
   for page in pages:
     active = ' aria-current="page"' if page.page_id == current_page else ''
@@ -341,24 +342,44 @@ def dashboard_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
 
 
 
-@router.get("/intercept-configs", response_class=HTMLResponse)
-def intercept_configs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
+def _redirect_combined_page(
+  request: Request, page_id: str, *, section: str | None = None, anchor: str = "",
+) -> RedirectResponse:
+  allowed = {"domain", "enabled", "endpoint_host", "endpoint_path", "method", "status",
+             "is_whitelisted", "from", "to", "allTime", "hasError", "offset", "requestId", "range"}
+  params = {key: value for key, value in request.query_params.items() if key in allowed}
+  if section:
+    params["section"] = section
+  elif not any(key in params for key in ("from", "to", "allTime")):
+    # The former records page defaulted to an unbounded query.
+    params["allTime"] = "true"
+  prefix = request.scope.get("root_path", "").rstrip("/")
+  location = f"{prefix}/v2/pages/{page_id}"
+  if params:
+    location += "?" + urlencode(params)
+  if anchor:
+    location += "#" + anchor
+  return RedirectResponse(location, status_code=302, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/intercept-configs")
+def intercept_configs_page(request: Request) -> RedirectResponse:
   """拦截配置管理页面。
 
   功能：配置列表、新增/编辑弹窗、批量操作、导入导出、筛选分页。
   行为在 frontend/src/pages/intercept-configs/。
   """
-  return frontend_pages.render_frontend_page(request, "intercept-configs")
+  return _redirect_combined_page(request, "runtime-configs", section="intercept")
 
 
-@router.get("/intercept-requests", response_class=HTMLResponse)
-def intercept_requests_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
+@router.get("/intercept-requests")
+def intercept_requests_page(request: Request) -> RedirectResponse:
   """拦截记录查询页面。
 
   功能：记录列表、详情弹窗、筛选（域名/路径/状态码/白名单/时间）、分页。
   行为在 frontend/src/pages/intercept-requests/。
   """
-  return frontend_pages.render_frontend_page(request, "intercept-requests")
+  return _redirect_combined_page(request, "intercept-stats", anchor="records")
 
 
 @router.get("/intercept-stats", response_class=HTMLResponse)
@@ -394,10 +415,16 @@ def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTM
 
 
 
-@router.get("/enum-map", response_class=HTMLResponse)
-def enum_map_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """枚举映射管理页面。CRUD 管理 config.enum_map 枚举翻译。"""
-  return frontend_pages.render_frontend_page(request, "enum-map")
+@router.get("/enum-map", response_class=RedirectResponse)
+def enum_map_page(request: Request) -> RedirectResponse:
+  """Retired editor; destination page permission is enforced by the auth layer."""
+  require_role_at_least(request, "readwrite")
+  root_path = request.scope.get("root_path", "").rstrip("/")
+  return RedirectResponse(
+      f"{root_path}/v2/pages/runtime-configs?configKey=ui.enum_map.v1",
+      status_code=303,
+      headers={"Cache-Control": "private, no-store"},
+  )
 
 
 @router.get("/runtime-configs", response_class=HTMLResponse)

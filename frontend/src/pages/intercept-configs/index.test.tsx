@@ -21,6 +21,7 @@ afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 describe('intercept-configs content', () => {
   it('retains a dirty create draft across cancel and refuses to overwrite it with row selection', async () => {
     api(async () => json({ config: row })); const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user);
+    const leaving = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
     await user.click(screen.getByRole('button', { name: '详情与编辑' }));
     expect(screen.queryByRole('dialog')).toBeNull(); await user.click(screen.getByRole('button', { name: '恢复配置草稿' }));
@@ -42,16 +43,16 @@ describe('intercept-configs content', () => {
     expect(screen.queryByText(/当前仅浏览/)).toBeNull(); expect(document.body.textContent).not.toContain('TEST_UNTRUSTED_DENIAL');
     expect(screen.getByRole('button', { name: '新增配置' })).toBeDisabled(); expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it('preserves exact filters/search wire, server total, page size and paging order', async () => {
+  it('preserves exact filters, server total and paging without the unsupported search control', async () => {
     const fetcher = api(async () => json({})); const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); await screen.findByText(row.domain);
     expect(screen.getByText('共 51 条 · 已选 0 条')).toBeVisible(); await user.click(screen.getByRole('button', { name: '下一页' }));
     await screen.findByText('第 2 页 · 共 2 页'); expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/tts/v2/intercept/configs?limit=50&offset=50');
-    fireEvent.change(screen.getByRole('textbox', { name: '筛选域名' }), { target: { value: ' TEST.example ' } }); await user.click(screen.getByRole('button', { name: /筛选状态/ })); await user.click(screen.getByRole('option', { name: '禁用' })); fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: ' test ' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '筛选域名' }), { target: { value: ' TEST.example ' } }); await user.click(screen.getByRole('button', { name: /筛选状态/ })); await user.click(screen.getByRole('option', { name: '禁用' }));
     await user.click(screen.getByRole('button', { name: '查询配置' })); await screen.findByText('第 1 页 · 共 2 页');
-    expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/tts/v2/intercept/configs?domain=TEST.example&enabled=false&search=test&limit=50&offset=0'); expect(screen.getByText(/当前接口未实现搜索/)).toBeVisible();
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/tts/v2/intercept/configs?domain=TEST.example&enabled=false&limit=50&offset=0'); expect(screen.queryByRole('textbox', { name: '搜索' })).toBeNull();
     await user.click(screen.getByRole('button', { name: /筛选状态/ })); await user.click(screen.getByRole('option', { name: '全部' }));
     await user.click(screen.getByRole('button', { name: '查询配置' }));
-    await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/tts/v2/intercept/configs?domain=TEST.example&search=test&limit=50&offset=0'));
+    await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/tts/v2/intercept/configs?domain=TEST.example&limit=50&offset=0'));
   });
   it.each([403, 409, 422])('retains draft on known HTTP %s without raw error or replay', async (status) => {
     let writes = 0; api(async () => { writes++; return json({ detail: [{ loc: ['body', 'domain'], type: 'string_too_long', msg: 'TEST_RAW_SECRET', input: 'TEST_RAW_SECRET' }] }, status); });

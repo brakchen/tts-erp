@@ -1,5 +1,4 @@
 import OffsetPagination from '../../shared/OffsetPagination';
-import PageIntro from '../../shared/PageIntro';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, TextArea, TextField } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -13,7 +12,7 @@ const base = '/v2/intercept/configs';
 const pageSize = 50;
 const actions = { enable: '启用', disable: '禁用', delete: '删除' };
 type BatchAction = keyof typeof actions;
-type Filters = { domain: string; enabled: string; search: string };
+type Filters = { domain: string; enabled: string };
 type ListState = { loading: boolean; configs?: ConfigRow[]; total?: string; error?: string };
 type Dialog = { kind: 'create' } | { kind: 'import' } | { kind: 'detail'; id: string; row?: ConfigRow; error?: string } | { kind: 'delete' | 'toggle'; row: ConfigRow } | { kind: 'batch'; action: BatchAction; rows: ConfigRow[] };
 interface Attempt { kind: string; ids: string[]; inputs: ConfigInput[]; description: string }
@@ -23,9 +22,9 @@ function Facts({ row }: { row: ConfigRow }) {
   return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 break-all"><dt>ID</dt><dd>{row.id}</dd><dt>域名</dt><dd>{row.domain}</dd><dt>Endpoint</dt><dd>{row.endpoint}</dd><dt>模式</dt><dd>{row.mode === 'blacklist' ? '黑名单' : '白名单'}</dd><dt>状态</dt><dd>{row.enabled ? '启用' : '禁用'}</dd><dt>记录头</dt><dd>{row.capture_headers ? '是' : '否'}</dd><dt>记录体</dt><dd>{row.capture_body ? '是' : '否'}</dd><dt>描述</dt><dd>{row.description === null ? '—' : row.description === '' ? '（空字符串）' : row.description}</dd><dt>标签</dt><dd>{row.tags.join('、') || '—'}</dd><dt>创建时间</dt><dd>{row.created_at ?? '—'}</dd><dt>更新时间</dt><dd>{row.updated_at ?? '—'}</dd></dl>;
 }
 
-export default function InterceptConfigs({ bootstrap }: PageProps) {
+export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange }: PageProps & { onNavigationBlockedChange?: (blocked: boolean) => void }) {
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
-  const [draftFilters, setDraftFilters] = useState<Filters>({ domain: '', enabled: '', search: '' });
+  const [draftFilters, setDraftFilters] = useState<Filters>(() => { const params = new URLSearchParams(window.location.search); return { domain: params.get('domain') ?? '', enabled: ['true', 'false'].includes(params.get('enabled') ?? '') ? params.get('enabled')! : '' }; });
   const [filters, setFilters] = useState(draftFilters);
   const [offset, setOffset] = useState(0); const [refresh, setRefresh] = useState(0);
   const [list, setList] = useState<ListState>({ loading: true });
@@ -61,6 +60,13 @@ export default function InterceptConfigs({ bootstrap }: PageProps) {
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, filters, offset, refresh, blockRead]);
   const needsCheck = recovery !== undefined && recovery.phase !== 'checked';
+  useEffect(() => { onNavigationBlockedChange?.(pending || needsCheck); }, [pending, needsCheck, onNavigationBlockedChange]);
+  useEffect(() => {
+    if (!savedForm && !importText && !pending && !needsCheck) return;
+    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [savedForm, importText, pending, needsCheck]);
   const disabled = !canWrite || pending || commandBlocked || needsCheck;
   function mayWrite() { return canWrite && !inFlight.current && performance.now() >= commandDeadline.current && (recoveryGate.current === 'none' || recoveryGate.current === 'checked'); }
   function open(target: Dialog) {
@@ -187,14 +193,14 @@ export default function InterceptConfigs({ bootstrap }: PageProps) {
   const rows = list.configs ?? []; const selectedRows = rows.filter((row) => selected.includes(row.id));
   const nextDisabled = list.total === undefined || BigInt(offset + pageSize) >= BigInt(list.total) || offset > Number.MAX_SAFE_INTEGER - pageSize;
   return <div className="erp-page">
-    <PageIntro eyebrow="COLLECTION RULES" title="让数据采集有章可循" description="集中管理采集规则、启停状态与捕获范围。" />
-    <form aria-label="配置筛选" className="erp-filters flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); if (performance.now() < readDeadline.current) return; setFilters({ ...draftFilters, domain: draftFilters.domain.trim(), search: draftFilters.search.trim() }); setOffset(0); setRefresh((value) => value + 1); }}>
+    <h2 className="text-lg font-semibold">拦截配置</h2>
+    <form aria-label="配置筛选" className="erp-filters flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); if (performance.now() < readDeadline.current) return; setFilters({ ...draftFilters, domain: draftFilters.domain.trim() }); setOffset(0); setRefresh((value) => value + 1); }}>
       <TextField value={draftFilters.domain} onChange={(value) => setDraftFilters((previous) => ({ ...previous, domain: value }))}><Label>筛选域名</Label><Input /></TextField>
       <Select className="w-40" value={draftFilters.enabled || 'all'} onChange={(key) => { if (typeof key === 'string') setDraftFilters((previous) => ({ ...previous, enabled: key === 'all' ? '' : key })); }}><Label>筛选状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[['all', '全部'], ['true', '启用'], ['false', '禁用']].map(([value, label]) => <ListBox.Item key={value} id={value} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
-      <TextField value={draftFilters.search} onChange={(value) => setDraftFilters((previous) => ({ ...previous, search: value }))}><Label>搜索</Label><Input /></TextField><Button type="submit" isDisabled={readBlocked}>查询配置</Button>
+      <Button type="submit" isDisabled={readBlocked}>查询配置</Button>
       <Button variant="secondary" isDisabled={readBlocked || list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新配置</Button>
     </form>
-    <p>域名按服务端精确筛选。保留旧版 search 参数；当前接口未实现搜索，不保证搜索条件生效。排序沿用服务端 ID 倒序。</p>
+    <p className="text-sm text-muted">域名精确匹配。规则保存后，插件在下次拉取时获取更新。</p>
     <div className="erp-toolbar"><Button isDisabled={disabled} onPress={() => open({ kind: 'create' })}>新增配置</Button><Button variant="secondary" isDisabled={disabled} onPress={() => open({ kind: 'import' })}>导入配置</Button><Button variant="secondary" isDisabled={readBlocked || exporting} onPress={() => { void exportConfigs(); }}>{exporting ? '导出中…' : '导出全部配置'}</Button>
     <p role="status">{list.total === undefined ? '共 — 条' : `共 ${list.total} 条`} · 已选 {selectedRows.length} 条</p>
     <div className="erp-toolbar">{(Object.keys(actions) as BatchAction[]).map((action) => <Button key={action} variant={action === 'delete' ? 'danger' : 'secondary'} isDisabled={disabled || !selectedRows.length} onPress={() => open({ kind: 'batch', action, rows: [...selectedRows] })}>批量{actions[action]}</Button>)}</div></div>
@@ -204,10 +210,10 @@ export default function InterceptConfigs({ bootstrap }: PageProps) {
     {!dialog && <>{alert}{check}</>}
     {list.loading && <p role="status">加载配置中…</p>}{list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button isDisabled={readBlocked} onPress={() => setRefresh((value) => value + 1)}>重试列表</Button></Alert.Content></Alert>}
     {list.configs && <><p>字段较多，可在表格区域横向滚动。</p><Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="拦截配置表格"><Table.Content aria-label="拦截配置" className="min-w-[78rem] erp-table-content"><Table.Header className="erp-table-head">
-      {['选择', 'ID', '域名', 'Endpoint', '模式', '状态', '记录头', '记录体', '描述', '标签', '操作'].map((title) => <Table.Column className="erp-table-column" key={title} isRowHeader={title === 'ID'}>{title === '选择' ? <Checkbox slot={null} aria-label="选择本页全部" isSelected={rows.length > 0 && selectedRows.length === rows.length} onChange={(checked) => setSelected(checked ? rows.map((row) => row.id) : [])}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>本页</Label></Checkbox.Content></Checkbox> : title}</Table.Column>)}
+      {['选择', 'ID', '域名', 'Endpoint', '模式', '状态', '记录头', '记录体', '描述', '标签', '操作'].map((title) => <Table.Column className="erp-table-column whitespace-nowrap" key={title} isRowHeader={title === 'ID'}>{title === '选择' ? <Checkbox slot={null} aria-label="选择本页全部" isSelected={rows.length > 0 && selectedRows.length === rows.length} onChange={(checked) => setSelected(checked ? rows.map((row) => row.id) : [])}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>本页</Label></Checkbox.Content></Checkbox> : title}</Table.Column>)}
     </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无配置'}</div>}>{rows.map((row) => <Table.Row className="erp-table-row" key={row.id} id={row.id}>
       <Table.Cell className="erp-table-cell" focusMode="child"><Checkbox slot={null} aria-label={`选择配置 ${row.id}`} isSelected={selected.includes(row.id)} onChange={(checked) => setSelected((previous) => checked ? [...previous, row.id] : previous.filter((id) => id !== row.id))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content></Checkbox></Table.Cell>
-      <Table.Cell className="erp-table-cell">{row.id}</Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 break-all">{row.domain}</span></Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 break-all">{row.endpoint}</span></Table.Cell><Table.Cell className="erp-table-cell">{row.mode === 'blacklist' ? '黑名单' : '白名单'}</Table.Cell><Table.Cell className="erp-table-cell">{row.enabled ? '启用' : '禁用'}</Table.Cell><Table.Cell className="erp-table-cell">{row.capture_headers ? '是' : '否'}</Table.Cell><Table.Cell className="erp-table-cell">{row.capture_body ? '是' : '否'}</Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 whitespace-pre-wrap break-all">{row.description ?? '—'}</span></Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-36 break-all">{row.tags.join('、') || '—'}</span></Table.Cell>
+      <Table.Cell className="erp-table-cell whitespace-nowrap">{row.id}</Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 break-all">{row.domain}</span></Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 break-all">{row.endpoint}</span></Table.Cell><Table.Cell className="erp-table-cell whitespace-nowrap">{row.mode === 'blacklist' ? '黑名单' : '白名单'}</Table.Cell><Table.Cell className="erp-table-cell whitespace-nowrap">{row.enabled ? '启用' : '禁用'}</Table.Cell><Table.Cell className="erp-table-cell whitespace-nowrap">{row.capture_headers ? '是' : '否'}</Table.Cell><Table.Cell className="erp-table-cell whitespace-nowrap">{row.capture_body ? '是' : '否'}</Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-48 whitespace-pre-wrap break-all">{row.description ?? '—'}</span></Table.Cell><Table.Cell className="erp-table-cell"><span className="block w-36 break-all">{row.tags.join('、') || '—'}</span></Table.Cell>
       <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2 erp-table-actions"><Button className="erp-table-action" size="sm" variant="secondary" isDisabled={pending || needsCheck || readBlocked} onPress={() => { void loadDetail(row.id); }}>{canWrite ? '详情与编辑' : '查询详情（需 readwrite 授权）'}</Button><Button className="erp-table-action" size="sm" variant="secondary" isDisabled={disabled} onPress={() => open({ kind: 'toggle', row })}>{row.enabled ? '禁用配置' : '启用配置'}</Button><Button className="erp-table-action" size="sm" variant="danger" isDisabled={disabled} onPress={() => open({ kind: 'delete', row })}>删除配置</Button></div></Table.Cell>
     </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table></>}
     <OffsetPagination label="拦截配置分页" offset={offset} pageSize={pageSize} total={list.total}

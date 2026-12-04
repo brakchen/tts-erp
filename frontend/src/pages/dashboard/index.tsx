@@ -92,7 +92,7 @@ function formatInterval(seconds: number | null) {
 const severityLabels: Record<string, string> = { crit: '红灯：落后 ≥2 个周期', warn: '落后 1 个周期', ok: '正常（一个周期内）', unknown: '未知（从未运行或无周期配置）' };
 const severityRank: Record<string, number> = { crit: 0, warn: 1, ok: 2, unknown: 3 };
 const statusLabels: Record<string, string> = { succeeded: '成功', failed: '失败', running: '运行中…' };
-const quickPageIds = new Set(['manual-costs', 'spu-roi', 'shops', 'intercept-configs', 'runtime-configs', 'ad-daily']);
+const quickPageIds = new Set(['manual-costs', 'spu-roi', 'shops', 'intercept-stats', 'runtime-configs', 'ad-daily']);
 
 export default function Dashboard({ bootstrap }: PageProps) {
   const shops = useDashboardRead(bootstrap.rootPath, '/v2/commerce/channel-accounts?limit=500', decodeShops);
@@ -121,7 +121,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
       </nav>
     </Card.Content></Card>
     <Card><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><div><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据摘要</Card.Title><Card.Description>{scope}</Card.Description></div>
-      {navigation('enum-map') && <a href={href(navigation('enum-map')!)} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>枚举映射管理</a>}
+      {navigation('runtime-configs') && <a href={`${href(navigation('runtime-configs')!)}?configKey=ui.enum_map.v1`} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>枚举映射配置</a>}
     </Card.Header><Card.Content>
       <ReadFeedback state={coverage} label="数据摘要" />
       <div className="grid gap-4 sm:grid-cols-3">{metrics.map((metric) => {

@@ -122,7 +122,7 @@ def test_auth_selection_covers_session_and_middleware_contracts():
 def test_api_contract_selection_keeps_enum_and_roi_consumers():
     config = select(["tts_erp_v2/api/v2/config.py"])
     assert "tests/api/test_enum_map.py" in config.backend
-    assert "src/pages/enum-map/" in config.vitest
+    assert "src/pages/runtime-configs/" in config.vitest
     analytics = select(["tts_erp_v2/api/v2/analytics.py"])
     assert "tests/api/test_spu_price_stats.py" in analytics.backend
     assert "tests/api/test_spu_roi_fee_rate.py" in analytics.backend

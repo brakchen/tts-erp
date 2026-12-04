@@ -20,14 +20,14 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from tts_erp_v2.access._context import user_pages_var
-from tts_erp_v2.accounts.pages import PAGES
+from tts_erp_v2.accounts.pages import navigation_pages, page_capabilities
 from tts_erp_v2.api.deps import require_role_at_least
 
 # Sole activation owner for reviewed content candidates, not a traffic switch.
 # Candidate/native acceptance and same-version publication remain separate.
 MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
-    "dashboard", "intercept-requests", "intercept-stats", "shops", "enum-map",
-    "ad-daily", "sync-jobs", "users", "runtime-configs", "intercept-configs",
+    "dashboard", "intercept-stats", "shops",
+    "ad-daily", "sync-jobs", "users", "runtime-configs",
     "spu-profit-deterioration", "manual-costs", "video-publish", "login",
     "spu-roi", "focused-spus",
     "media-assets", "digital-humans",
@@ -214,10 +214,10 @@ def render_frontend_page(
                 "group": page.group,
                 "href": f"{root_path}/v2/pages/{page.page_id}",
             }
-            for page in PAGES
-            if allowed is None or page.permission_code in allowed
+            for page in navigation_pages(allowed)
         ],
         "releaseId": assets.release_id,
+        "pageCapabilities": page_capabilities(frozenset() if public_login else allowed),
         "roleCapabilities": (
             {"readwrite": False, "admin": False}
             if public_login else _role_capabilities(request)
