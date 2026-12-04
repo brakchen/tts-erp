@@ -43,7 +43,7 @@ def test_registry_import_does_not_load_scheduler_database_or_jobs() -> None:
                 "    return original_import(name, *args, **kwargs)\n"
                 "builtins.__import__ = guarded_import\n"
                 "from tts_erp_v2.sync_worker.registry import JOBS\n"
-                "assert len(JOBS) == 17\n"
+                "assert len(JOBS) == 15\n"
             ),
         ],
         capture_output=True,

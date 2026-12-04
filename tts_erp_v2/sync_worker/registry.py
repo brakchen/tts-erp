@@ -98,24 +98,6 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="sync_move_collect",
     ),
-    # Common-box prices populate source_unit_cost/min/max for reference, not
-    # cost calculation. TK collect-box originPrice can be manually corrupted.
-    "miaoshou.common_collect_box": JobSpec(
-        job_name="miaoshou.common_collect_box",
-        module_path="tts_erp_v2.jobs.miaoshou.common_collect_box",
-        interval_seconds=21600,
-        is_tiktok=False,
-        entrypoint="sync_common_collect_box",
-    ),
-    # Bridge latest common-box prices to TK rows by source_item_id; the job
-    # uses IS DISTINCT FROM to keep writes idempotent.
-    "miaoshou.sync_source_cost_to_master": JobSpec(
-        job_name="miaoshou.sync_source_cost_to_master",
-        module_path="tts_erp_v2.jobs.miaoshou.sync_source_cost_to_master",
-        interval_seconds=21600,
-        is_tiktok=False,
-        entrypoint="sync_source_cost_to_master",
-    ),
     # 2026-11-26: purchase prices are manually maintained. Do not re-register
     # miaoshou.purchase_price_clean without a product decision; an old enabled
     # control must not restore scheduled, catch-up or manual execution.

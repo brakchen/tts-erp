@@ -378,8 +378,7 @@ POST dumps；但 `api-managed` 守卫（commit `ae843a1`）把 `data_source='api
 - **D2 数据层零值落库**（先行 lane：feat/settlement-zero-components）：
   `_write_components` 删 amount==0 跳过；历史回填 2,339 行；「有交易必有
   SETTLEMENT 行」实测成立（605/605）。
-- **D1 成本链 4 层**：MANUAL → PURCHASE → SOURCE_PRICE → DEFAULT_K1=40 CNY
-  （D1 拍板：原 30→40）；`cost_source` 枚举扩四值。
+- **D1 历史成本口径**：当时的成本链设计已归档；现行采购价以统一解析器为准。
 - **D4 M13b 切 38301 全损口径**：`return_loss = full_loss_qty × cost`（含已出海
   取消件），不再用完结退货件数口径。
 - **D5 已结/未结分层**：已结算按 SETTLEMENT 实到账分摊，未结算按

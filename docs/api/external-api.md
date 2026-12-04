@@ -266,7 +266,7 @@ All list endpoints accept `limit` (1..500, default 100) + `offset` (≥0).
 | `GET /v2/commerce/channel-accounts/{shop_pk}` | — | one account; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | [`api/channel-accounts-by-external.md`](channel-accounts-by-external.md) | reverse-lookup by upstream shop_id; `?platform=tiktok` default; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/{shop_pk}/order-stats` | — | `{order_count, payment_amount_sum}` aggregate (0/0 when empty) |
-| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, purchase_unit_cost, source_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`purchase_unit_cost` 保留已核实历史成交价，`source_unit_cost` 仅为挂牌参考价；`unit_cost` 排序使用生效采购价，挂牌价不参与；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
+| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, purchase_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`purchase_unit_cost` 保留已核实历史成交价；`unit_cost` 排序使用生效采购价；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
 | `GET /v2/commerce/channel-product-options` | required `shop_pk`; optional `q`, `spu_ids`, `limit` (1..100, default 50) | Bootstrap multi-select 的轻量 SPU 选项：`[{spu_id,title,status}]`。`q` 对 `spu_id/title` 做 ILIKE；`spu_ids` 按中英文逗号拆分后精确匹配，最多 100 个。 |
 | `GET /v2/commerce/channel-products/{spu_pk}` | — | one SPU; 404 if unknown |
 | `GET /v2/commerce/channel-products/{spu_pk}/variants` | — | SKU list: `{id, spu_pk, sku_id, seller_sku, variant_name}` |
@@ -300,7 +300,6 @@ Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数�
 （`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
 使用同店同 SPU 已核实的历史成交价。历史成交价必须为 `matched_shop`、正数 CNY，
 且有成交时间；取最新成交时间，同一时间出现不同价格时不采用该历史来源。
-公共采集箱 / 1688 挂牌参考价不能参与采购价、盈利或缺价判断。
 列表、详情、缺价筛选和盈利解析共用这一生效规则。
 
 商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的历史表名返回 `MANUAL_ENTRY`。
@@ -1406,8 +1405,8 @@ current price even when it comes from retained transaction history.
 - `POST /v2/reporting/purchase-prices/import` parses and imports prices in one request.
 - `GET /v2/commerce/channel-products?missing_purchase_cost=true` selects products
   without a price; its count header uses the identical rule.
-- `purchase_unit_cost` and `source_unit_cost` on the legacy product response are
-  deprecated transport references. Current clients consume only `unit_cost`.
+- `purchase_unit_cost` on the legacy product response is a deprecated transport
+  reference. Current clients consume only `unit_cost`.
 - Previously distributed clients retain hidden `/v2/reporting/manual-costs`
   aliases and the deprecated `missing_manual_cost` query alias. They call the
   same handlers, authorization and lock, not a separate price implementation.

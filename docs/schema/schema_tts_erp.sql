@@ -121,15 +121,10 @@ CREATE SCHEMA security;
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             NEW.updated_at = now();
-
             RETURN NEW;
-
         END;
-
         $$;
 
 
@@ -138,15 +133,10 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURN
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             NEW.updated_at = now();
-
             RETURN NEW;
-
         END;
-
         $$;
 
 
@@ -155,15 +145,10 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() R
 CREATE OR REPLACE FUNCTION public.fn_touch_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
 BEGIN
-
   NEW.updated_at := clock_timestamp();
-
   RETURN NEW;
-
 END;
-
 $$;
 
 
@@ -172,45 +157,25 @@ $$;
 CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identity() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             IF NEW.task_id IS DISTINCT FROM OLD.task_id
-
                OR NEW.sequence_no IS DISTINCT FROM OLD.sequence_no
-
                OR NEW.kind IS DISTINCT FROM OLD.kind
-
                OR NEW.related_attempt_id IS DISTINCT FROM OLD.related_attempt_id
-
                OR NEW.artemis_session_id IS DISTINCT FROM OLD.artemis_session_id
-
                OR NEW.prompt_version IS DISTINCT FROM OLD.prompt_version
-
                OR NEW.prompt_snapshot IS DISTINCT FROM OLD.prompt_snapshot
-
                OR NEW.device_serial IS DISTINCT FROM OLD.device_serial
-
                OR NEW.device_path IS DISTINCT FROM OLD.device_path
-
                OR NEW.target_app_package IS DISTINCT FROM OLD.target_app_package
-
                OR NEW.artemis_profile IS DISTINCT FROM OLD.artemis_profile
-
                OR NEW.artemis_verification_level IS DISTINCT FROM OLD.artemis_verification_level THEN
-
                 RAISE EXCEPTION
-
                     'video publish attempt identity fields are immutable'
-
                     USING ERRCODE = '23514';
-
             END IF;
-
             RETURN NEW;
-
         END
-
         $$;
 
 
@@ -219,41 +184,23 @@ CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identit
 CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         DECLARE related_task_id bigint;
-
         DECLARE related_kind text;
-
         BEGIN
-
             IF NEW.kind = 'verify' THEN
-
                 SELECT task_id, kind INTO related_task_id, related_kind
-
                 FROM publishing.video_publish_attempts
-
                 WHERE id = NEW.related_attempt_id;
-
                 IF related_task_id IS NULL
-
                    OR related_task_id <> NEW.task_id
-
                    OR related_kind <> 'publish' THEN
-
                     RAISE EXCEPTION
-
                         'verify related attempt must reference a publish attempt in the same task'
-
                         USING ERRCODE = '23514';
-
                 END IF;
-
             END IF;
-
             RETURN NEW;
-
         END
-
         $$;
 
 
@@ -955,10 +902,14 @@ CREATE TABLE IF NOT EXISTS integration.raw_records (
     endpoint text NOT NULL,
     external_id text,
     captured_at timestamp with time zone DEFAULT now() NOT NULL,
-    payload jsonb NOT NULL,
+    payload jsonb,
     payload_hash character varying(64),
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    cold_object_key text,
+    cold_etag text,
+    cold_bytes bigint,
+    cold_uploaded_at timestamp with time zone
 );
 
 
@@ -1301,10 +1252,14 @@ CREATE TABLE IF NOT EXISTS miaoshou.package_raw_records (
     credential_id bigint,
     external_package_id text,
     endpoint text NOT NULL,
-    payload jsonb NOT NULL,
+    payload jsonb,
     payload_hash text NOT NULL,
     captured_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cold_object_key text,
+    cold_etag text,
+    cold_bytes bigint,
+    cold_uploaded_at timestamp with time zone
 );
 
 
@@ -1378,10 +1333,14 @@ CREATE TABLE IF NOT EXISTS miaoshou.purchase_order_raw_records (
     credential_id bigint,
     external_purchase_order_id text NOT NULL,
     endpoint text NOT NULL,
-    payload jsonb NOT NULL,
+    payload jsonb,
     payload_hash text NOT NULL,
     captured_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cold_object_key text,
+    cold_etag text,
+    cold_bytes bigint,
+    cold_uploaded_at timestamp with time zone
 );
 
 
@@ -1590,7 +1549,11 @@ CREATE TABLE IF NOT EXISTS plugin.ad_raw_log (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     request_id text,
     source text DEFAULT 'tiktok-shop-data-sync'::text,
-    empty_table_success boolean
+    empty_table_success boolean,
+    cold_object_key text,
+    cold_etag text,
+    cold_bytes bigint,
+    cold_uploaded_at timestamp with time zone
 );
 
 
@@ -2024,7 +1987,11 @@ CREATE TABLE IF NOT EXISTS plugin.intercepted_requests (
     business_context jsonb,
     pagination jsonb,
     captured_at timestamp with time zone NOT NULL,
-    received_at timestamp with time zone DEFAULT now() NOT NULL
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    cold_object_key text,
+    cold_etag text,
+    cold_bytes bigint,
+    cold_uploaded_at timestamp with time zone
 );
 
 
@@ -2452,10 +2419,7 @@ CREATE TABLE IF NOT EXISTS procurement.procurement_products (
     raw_record_id bigint,
     source_updated_at timestamp with time zone,
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    source_unit_cost numeric(20,4),
-    source_min_unit_cost numeric(20,4),
-    source_max_unit_cost numeric(20,4)
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -3826,10 +3790,12 @@ ALTER TABLE ONLY plugin.alibaba_refunds
 ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT buy_assistant_refunds_pkey PRIMARY KEY (id);
 
+
 -- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
     ADD CONSTRAINT buy_assistant_supplier_logs_pkey PRIMARY KEY (id);
+
 
 -- Name: buy_assistant_suppliers buy_assistant_suppliers_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
@@ -4015,6 +3981,7 @@ ALTER TABLE ONLY plugin.alibaba_refunds
 
 ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
+
 
 -- Name: buy_assistant_suppliers uq_buy_assistant_suppliers_user; Type: CONSTRAINT; Schema: plugin; Owner: -
 
@@ -4994,13 +4961,16 @@ CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_order ON plugin.alibaba_refunds US
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
 
+
 -- Name: ix_buy_assistant_supplier_logs_created; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_created ON plugin.buy_assistant_supplier_logs USING btree (created_at DESC);
 
+
 -- Name: ix_buy_assistant_supplier_logs_supplier; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_supplier ON plugin.buy_assistant_supplier_logs USING btree (supplier_id);
+
 
 -- Name: ix_buy_assistant_suppliers_shop_name; Type: INDEX; Schema: plugin; Owner: -
 
@@ -5446,6 +5416,7 @@ CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plug
 
 CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
+
 -- Name: buy_assistant_suppliers trg_plugin_buy_assistant_suppliers_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_suppliers_touch BEFORE UPDATE ON plugin.buy_assistant_suppliers FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -5560,12 +5531,6 @@ CREATE OR REPLACE TRIGGER trg_users_touch BEFORE UPDATE ON security.users FOR EA
 
 ALTER TABLE ONLY after_sales.case_lines
     ADD CONSTRAINT case_lines_case_id_fkey FOREIGN KEY (case_id) REFERENCES after_sales.cases(id) ON DELETE CASCADE;
-
-
--- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_supplier_id_fkey; Type: FK CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
-    ADD CONSTRAINT buy_assistant_supplier_logs_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES plugin.buy_assistant_suppliers(id) ON DELETE CASCADE;
 
 
 -- Name: case_lines case_lines_sales_order_line_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
@@ -5902,6 +5867,12 @@ ALTER TABLE ONLY miaoshou.sync_cursors
 
 ALTER TABLE ONLY miaoshou.sync_issues
     ADD CONSTRAINT sync_issues_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES integration.credentials(id) ON DELETE CASCADE;
+
+
+-- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_supplier_id_fkey; Type: FK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
+    ADD CONSTRAINT buy_assistant_supplier_logs_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES plugin.buy_assistant_suppliers(id) ON DELETE CASCADE;
 
 
 -- Name: manual_product_costs manual_product_costs_channel_product_id_fkey; Type: FK CONSTRAINT; Schema: procurement; Owner: -

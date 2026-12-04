@@ -1477,7 +1477,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["sales"] == m4(reconstructed_sales)
     assert "SETTLEMENT" in body["meta"]["fee"]["note"]
     assert "使用当前有效的统一采购价(PURCHASE_PRICE)" in body["meta"]["cost_assumption"]
-    assert "公共采集箱挂牌价不参与计算" in body["meta"]["cost_assumption"]
+    assert "默认 40 CNY/件" in body["meta"]["cost_assumption"]
     assert "40 CNY" in body["meta"]["cost_assumption"]
     assert "缺成本" in body["meta"]["cost_assumption"]
 
@@ -4956,31 +4956,6 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
 # ═════════════════════════════════════════════════════════════════════
 
 
-def _seed_synced_source_price(sess, *, spu_id: str, cost: str) -> None:
-    """插入一条应被 SPU ROI 忽略的妙手/1688 同步货源价。"""
-    account_id = sess.execute(
-        text(
-            "INSERT INTO procurement.procurement_accounts ("
-            " provider, external_account_id, account_name, status"
-            ") VALUES ('miaoshou', 'TEST_ROI_SOURCE_PRICE',"
-            " 'TEST ROI source price', 'active') "
-            "ON CONFLICT (provider, external_account_id) DO UPDATE SET "
-            " account_name = EXCLUDED.account_name "
-            "RETURNING id"
-        )
-    ).scalar_one()
-    sess.execute(
-        text(
-            "INSERT INTO procurement.procurement_products ("
-            " procurement_account_id, external_product_id, product_type, title,"
-            " source_platform, source_unit_cost, synced_at"
-            ") VALUES (:account_id, :ext, 'SPU', 'TEST 货源价', '1688',"
-            " CAST(:cost AS numeric), now())"
-        ),
-        {"account_id": account_id, "ext": spu_id, "cost": cost},
-    )
-
-
 def _seed_tracking_event_overseas(
     sess, *, order_pk: int, action_code: int = 38301
 ) -> int:
@@ -5012,28 +4987,12 @@ def _seed_tracking_event_overseas(
     return ship_pk
 
 
-def test_spu_roi_ignores_synced_source_price(api_client, readonly_key, db_engine):
-    """妙手/1688 同步货源价不参与 SPU ROI 成本解析。
-
-    即使 procurement_products 有 source_unit_cost，只要没有人工成本，页面也必须
-    使用 DEFAULT_K1，避免同步报价被当成实际采购成本。
-    """
-    # 清理前次运行残留（unique constraint 防重复）
-    with Session(db_engine) as sess:
-        sess.execute(
-            text(
-                "DELETE FROM procurement.procurement_products "
-                "WHERE external_product_id = :ext"
-            ),
-            {"ext": "TEST_ROI_SPU_PRICE_DIRECT"},
-        )
-        sess.commit()
-
+def test_spu_roi_without_purchase_price_uses_default(api_client, readonly_key, db_engine):
+    """缺少统一采购价的商品仍使用明确标记的 DEFAULT_K1 估算。"""
     with Session(db_engine) as sess:
         spu_id = "TEST_ROI_SPU_PRICE_DIRECT"
         shop_pk = _seed_shop(sess, "TEST_SELLER_PRICE")
         spu_pk = _seed_spu(sess, shop_pk, spu_id)
-        _seed_synced_source_price(sess, spu_id=spu_id, cost="35.0000")
         _seed_order_line(
             sess,
             shop_pk=shop_pk,
