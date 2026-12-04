@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+import gzip
+import io
+import json
+import tracemalloc
+import weakref
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -16,9 +24,12 @@ from tts_erp_v2.storage.raw_archive import (
     DEFAULT_MAX_ROWS,
     MAX_BATCH_SIZE,
     MAX_MAX_ROWS,
+    MAX_PAYLOAD_BYTES,
     ArchiveConfigError,
+    MinioRawArchiveStore,
     ObjectPutResult,
     PayloadRow,
+    PayloadTooLargeError,
     PendingMeta,
     PurgeNotConfirmedError,
     SqlArchiveRepository,
@@ -30,6 +41,7 @@ from tts_erp_v2.storage.raw_archive import (
     build_object_key,
     canonical_json,
     clamp_batch_size,
+    clamp_max_payload_bytes,
     clamp_max_rows,
     gzip_bytes,
     load_payload_sql,
@@ -37,6 +49,7 @@ from tts_erp_v2.storage.raw_archive import (
     purge_tables,
     sha256_hex,
     upload_row,
+    write_archive_gzip,
 )
 
 pytestmark = [pytest.mark.layer_unit]
@@ -53,10 +66,12 @@ class FakeStore:
     def bucket(self) -> str:
         return self._bucket
 
-    def put_gzip(self, object_key: str, data: bytes, metadata: dict[str, str]) -> ObjectPutResult:
+    def put_gzip(self, object_key, stream, length, metadata) -> ObjectPutResult:
         self.put_calls += 1
         if self.fail_on_put or object_key in self.fail_keys:
             raise RuntimeError("upload failed")
+        data = stream.read()
+        assert len(data) == length
         etag = sha256_hex(data)[:16]
         self.objects[object_key] = (data, dict(metadata), etag)
         return ObjectPutResult(etag=etag, size=len(data), metadata=dict(metadata))
@@ -79,14 +94,17 @@ class FakeRepo(SqlArchiveRepository):
         self.write_zero_ids: set[int] = set()
         self.list_sql_seen: list[str] = []
 
-    def list_pending(self, session, table, batch_size):
+    def list_pending(self, session, table, batch_size, *, after_id=0):
         self.list_sql_seen.append(pending_meta_sql(table))
-        rows = list(self.pending.get(table.key, []))
+        rows = sorted(
+            (row for row in self.pending.get(table.key, []) if row.id > after_id),
+            key=lambda row: row.id,
+        )
         return rows[:batch_size]
 
-    def load_payloads(self, session, table, metas):
+    def load_payload(self, session, table, meta, *, max_payload_bytes):
         by_id = self.payloads.get(table.key, {})
-        return [by_id[meta.id] for meta in metas if meta.id in by_id]
+        return by_id.get(meta.id)
 
     def write_pointer(self, session, table, *, row_id, object_key, etag, nbytes, uploaded_at):
         if row_id in self.write_fail_ids:
@@ -217,7 +235,7 @@ def test_pending_sql_does_not_select_jsonb_payloads() -> None:
 
 def test_load_sql_restricts_to_given_ids() -> None:
     sql = load_payload_sql(ARCHIVE_TABLES["raw_records"])
-    assert "WHERE id = ANY(:ids)" in sql
+    assert "WHERE id = :id" in sql
     assert '"payload"' in sql
 
 
@@ -615,3 +633,167 @@ def test_cli_upload_does_not_call_destructive_guard(monkeypatch: pytest.MonkeyPa
         "tts_erp_v2.api.deps.require_destructive_script_guard", boom
     )
     assert job.main(["upload"]) == 0
+
+
+@pytest.mark.parametrize("table_key", list(ARCHIVE_TABLES))
+def test_streamed_document_is_byte_compatible_with_v1(table_key) -> None:
+    fields = {
+        "payload": {
+            "z": [None, False, 1, 1.25, Decimal("1.230"), {"中": "引号\"\n\\"}],
+            "a": datetime(2026, 1, 1, tzinfo=UTC),
+            "empty": {},
+            "string": "中𠮷" * 70000,
+        }
+    }
+    table = ARCHIVE_TABLES[table_key]
+    expected, expected_hash = build_archive_document(table, 1, fields)
+    stream = io.BytesIO()
+    actual_hash = write_archive_gzip(stream, table, 1, fields)
+    assert actual_hash == expected_hash
+    assert gzip.decompress(stream.getvalue()) == expected
+
+
+def test_failed_first_page_does_not_block_later_pages_and_retries_next_run() -> None:
+    repo, store = FakeRepo(), FakeStore()
+    for row_id in range(1, 7):
+        _seed(repo, "raw_records", _payload_row("raw_records", row_id, date(2026, 1, 1), {"payload": {"id": row_id}}))
+    store.fail_keys = {build_object_key("raw_records", n, date(2026, 1, 1)) for n in (1, 2)}
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records"], batch_size=2)
+    assert result == {"rows_total": 6, "rows_inserted": 4, "rows_failed": 2}
+    assert store.put_calls == 6
+    assert set(repo.pointers["raw_records"]) == {3, 4, 5, 6}
+    store.fail_keys.clear()
+    assert archive_tables(object(), store=store, repo=repo, tables=["raw_records"])["rows_inserted"] == 2
+
+
+def test_oversized_or_broken_row_does_not_block_later_rows(caplog) -> None:
+    class RejectingRepo(FakeRepo):
+        def load_payload(self, session, table, meta, *, max_payload_bytes):
+            if meta.id == 1:
+                raise PayloadTooLargeError(f"id=1 bytes=999 limit={max_payload_bytes}")
+            if meta.id == 2:
+                raise ValueError("TEST_bad_row")
+            return super().load_payload(session, table, meta, max_payload_bytes=max_payload_bytes)
+
+    repo, store = RejectingRepo(), FakeStore()
+    for n in range(1, 4):
+        _seed(repo, "raw_records", _payload_row("raw_records", n, date(2026, 1, 1), {"payload": {"id": n}}))
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records"], batch_size=1, max_payload_bytes=100)
+    assert result == {"rows_total": 3, "rows_inserted": 1, "rows_failed": 2}
+    assert set(repo.pointers["raw_records"]) == {3}
+    assert repo.nulled == []
+    assert "bytes=999 limit=100" in caplog.text
+
+
+def test_tables_rotate_before_first_table_backlog_consumes_budget() -> None:
+    repo, store = FakeRepo(), FakeStore()
+    for key in ("raw_records", "ad_raw_log"):
+        for n in range(1, 5):
+            _seed(repo, key, _payload_row(key, n, date(2026, 1, 1), {"payload": {"id": n}}))
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records", "ad_raw_log"], batch_size=2, max_rows=4)
+    assert result["rows_inserted"] == 4
+    assert set(repo.pointers["raw_records"]) == {1, 2}
+    assert set(repo.pointers["ad_raw_log"]) == {1, 2}
+
+
+def test_decoded_row_released_before_next_load() -> None:
+    class EphemeralRepo(FakeRepo):
+        last = None
+
+        def load_payload(self, session, table, meta, *, max_payload_bytes):
+            assert self.last is None or self.last() is None
+            row = _payload_row(table.key, meta.id, meta.archive_date, {"payload": {"id": meta.id}})
+            self.last = weakref.ref(row)
+            return row
+
+    repo, store = EphemeralRepo(), FakeStore()
+    repo.pending["raw_records"] = [PendingMeta(n, date(2026, 1, 1)) for n in range(1, 4)]
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records"])
+    assert result["rows_inserted"] == 3
+    assert repo.last() is None
+
+
+@pytest.mark.parametrize("fail_upload", [False, True])
+def test_upload_closes_temporary_file_on_success_and_failure(monkeypatch, fail_upload) -> None:
+    from tts_erp_v2.storage import raw_archive
+
+    streams = []
+    real_tempfile = raw_archive.tempfile.TemporaryFile
+
+    def tracked_tempfile(**kwargs):
+        stream = real_tempfile(**kwargs)
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(raw_archive.tempfile, "TemporaryFile", tracked_tempfile)
+    store, repo = FakeStore(), FakeRepo()
+    store.fail_on_put = fail_upload
+    row = _payload_row("raw_records", 1, date(2026, 1, 1), {"payload": {"id": 1}})
+    assert upload_row(table=ARCHIVE_TABLES["raw_records"], row=row, store=store, session=object(), repo=repo) is not fail_upload
+    assert len(streams) == 1 and streams[0].closed
+    assert bool(repo.pointers) is not fail_upload
+
+
+def test_serialization_or_disk_failure_leaves_hot_row_pending(monkeypatch) -> None:
+    from tts_erp_v2.storage import raw_archive
+
+    def no_disk(**kwargs):
+        raise OSError("TEST_disk_full")
+
+    monkeypatch.setattr(raw_archive.tempfile, "TemporaryFile", no_disk)
+    repo, store = FakeRepo(), FakeStore()
+    _seed(repo, "raw_records", _payload_row("raw_records", 1, date(2026, 1, 1), {"payload": {"id": 1}}))
+    result = archive_tables(object(), store=store, repo=repo, tables=["raw_records"])
+    assert result == {"rows_total": 1, "rows_inserted": 0, "rows_failed": 1}
+    assert store.put_calls == 0 and not repo.pointers and not repo.nulled
+
+
+def test_minio_archive_upload_bounds_multipart_buffers() -> None:
+    client = MagicMock()
+    client.stat.return_value = {"etag": "TEST_etag", "size": 3}
+    stream = io.BytesIO(b"abc")
+    put = MinioRawArchiveStore(client).put_gzip("TEST_key", stream, 3, {"fields-sha256": "TEST_hash"})
+    client.put_stream.assert_called_once_with(
+        "TEST_key", stream, 3, "application/gzip", metadata={"fields-sha256": "TEST_hash"},
+        part_size=5 * 1024 * 1024, num_parallel_uploads=1,
+    )
+    assert put.size == 3
+
+
+def test_payload_limit_configuration_cannot_exceed_hard_cap(monkeypatch) -> None:
+    monkeypatch.setenv("RAW_COLD_ARCHIVE_MAX_PAYLOAD_BYTES", "1234")
+    assert clamp_max_payload_bytes() == 1234
+    assert clamp_max_payload_bytes(MAX_PAYLOAD_BYTES * 10) == MAX_PAYLOAD_BYTES
+    assert clamp_max_payload_bytes(0) == 1
+
+
+def test_large_array_compression_does_not_allocate_whole_document(tmp_path) -> None:
+    # Build input before tracing: this check isolates serialization copies.
+    fields = {"payload": ["TEST_" + "x" * 100 for _ in range(40000)]}
+    with (tmp_path / "TEST_archive.gz").open("w+b") as stream:
+        tracemalloc.start()
+        try:
+            write_archive_gzip(stream, ARCHIVE_TABLES["raw_records"], 1, fields)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < 2 * 1024 * 1024, peak
+        stream.seek(0)
+        with gzip.GzipFile(fileobj=stream) as decoded:
+            assert json.load(decoded)["fields"] == fields
+
+
+def test_scheduled_partial_failure_is_visible_in_job_status(monkeypatch) -> None:
+    audit = SimpleNamespace(status="running")
+
+    @contextmanager
+    def audit_job(*args, **kwargs):
+        yield audit
+
+    monkeypatch.setattr(job, "run_job", audit_job)
+    monkeypatch.setattr(job, "run", lambda *args, **kwargs: {
+        "rows_total": 2, "rows_inserted": 1, "rows_failed": 1,
+    })
+    assert job.run_scheduled(object())["rows_inserted"] == 1
+    assert audit.status == "failed"
+    assert audit.rows_total == 2 and audit.rows_inserted == 1 and audit.rows_failed == 1

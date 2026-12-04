@@ -362,6 +362,8 @@ class MinioClient:
         content_type: str,
         *,
         metadata: dict[str, str] | None = None,
+        part_size: int = 0,
+        num_parallel_uploads: int = 3,
     ) -> None:
         """Upload a sized file-like object without loading it into RAM."""
         self._sdk.put_object(
@@ -371,6 +373,8 @@ class MinioClient:
             length=length,
             content_type=content_type,
             metadata=metadata or None,
+            part_size=part_size,
+            num_parallel_uploads=num_parallel_uploads,
         )
 
     def presign_get(

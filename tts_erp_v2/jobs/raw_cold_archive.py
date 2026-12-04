@@ -45,6 +45,7 @@ def run(
     tables: Sequence[str] | None = None,
     batch_size: int | None = None,
     max_rows: int | None = None,
+    max_payload_bytes: int | None = None,
 ) -> dict[str, int]:
     """Upload pending raw rows and write cold pointers. Never purges."""
     if store is None:
@@ -56,6 +57,7 @@ def run(
         tables=tables,
         batch_size=batch_size,
         max_rows=max_rows,
+        max_payload_bytes=max_payload_bytes,
     )
 
 
@@ -66,6 +68,8 @@ def run_scheduled(session: Session) -> dict[str, int]:
         job.rows_total = result["rows_total"]
         job.rows_inserted = result["rows_inserted"]
         job.rows_failed = result["rows_failed"]
+        if job.rows_failed:
+            job.status = "failed"
     return result
 
 
@@ -96,8 +100,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     upload = sub.add_parser("upload", help="Upload payloads and write pointers")
     upload.add_argument("--table", help="Comma-separated table keys (default: all five)")
-    upload.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    upload.add_argument("--batch-size", type=int, default=None)
     upload.add_argument("--max-rows", type=int, default=None)
+    upload.add_argument("--max-payload-bytes", type=int, default=None)
 
     purge = sub.add_parser(
         "purge",
@@ -135,6 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tables=tables,
                 batch_size=batch_size,
                 max_rows=max_rows,
+                max_payload_bytes=args.max_payload_bytes,
             )
             print(
                 "uploaded={rows_inserted} failed={rows_failed} scanned={rows_total}".format(
