@@ -84,12 +84,13 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `controls.py`：持久启停开关；只拦截定时触发，手动运行仍可执行禁用任务。
 - `shops.py`：可同步店铺枚举，复用 `commerce.shop_access` 的授权资格判断并过滤测试前缀。
 - `execution.py`：CLI 和操作员手动入口共用 `run_scheduled_job_once`；负责逐店分发、
-  原有重试及系统任务分发，不包裹业务事务。
+  原有重试、系统任务分发及系统任务瞬时故障重试（最多两次尝试），不包裹业务事务。
 - `child_process.py`：定时子进程启动、等待退出及孤立 running 审计补偿。
 - `job_runner.py`：继续适配 `jobs.runner` 的审计生命周期，不增加第二套 owner。
 
-定时路径为 `scheduler → child_process → CLI → execution → jobs`：线程池最多等待两个
-一次性子进程，每个任务 `max_instances=1`。不能因模块拆分改成调度进程内执行。
+定时路径为 `scheduler → child_process → CLI → execution → jobs`：通用线程池最多等待两个
+一次性子进程，`miaoshou.*` 另有 1 个专用执行槽（合计最多 3 个），每个任务
+`max_instances=1`。不能因模块拆分改成调度进程内执行。
 手动 API 保持原来的执行环境，不强制变为子进程。`scheduler` 对原公开导出保留显式
 重导出兼容，内部消费者及测试应使用实际职责模块，不依赖 facade 私有执行函数。
 任务事务、联网与失败边界见 [同步事务约束](sync-transaction-boundaries.md)。

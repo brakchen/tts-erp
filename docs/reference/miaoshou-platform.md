@@ -71,7 +71,9 @@ sign = MD5(busData + companySecret).upper()
   不用 NULL/空值覆盖已知状态。
 - 增量：`miaoshou.packages` 每 30 分钟运行，按 Miaoshou credential 独立保存最新
   `gmtOrderModified`，下次请求回退 5 分钟重叠以避免边界漏数；分页未达到上游 `total`
-  时整次事务失败且不推进 cursor。
+  时整次事务失败且不推进 cursor。调度层为 `miaoshou.*` 保留 1 个专用执行槽，
+  避免被两个 TikTok 长任务同时阻塞；系统级同步任务对瞬时上游失败（含妙手通用
+  `[code=fail]`）最多尝试两次，签名/参数等确定性错误不重试。
 - `integration.sync_jobs` 只保留跨数据源统一的任务执行状态，不承载妙手业务 payload、cursor 或 issue。
 - 单包修复：`sync_package_detail(session, op_order_package_id=...)` 调详情接口并复用相同的归一化逻辑；
   详情接口不单独定时全量调用，避免 N+1 请求。
