@@ -380,7 +380,7 @@ def _expire(session: Session, batch: DailyBatch) -> None:
             video = session.get(DailyVideoTask, action.video_task_id)
             if video is not None and action.operation == "publish_one":
                 video.publish_status = "unknown"
-        queue_event(session, actor="system", kind="action.orphaned", batch_id=batch.id, action_id=action.id, payload={"writeIntent": action.write_intent})
+        add_event(session, actor="system", kind="action.orphaned", batch_id=batch.id, action_id=action.id, payload={"writeIntent": action.write_intent})
 
 
 def _open_publish_window(session: Session, batch: DailyBatch) -> bool:

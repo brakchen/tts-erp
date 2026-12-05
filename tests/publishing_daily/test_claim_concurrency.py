@@ -16,6 +16,7 @@ from tests.publishing_daily.test_repository import (
 )
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
+    DailyDeviceBinding,
     DailyEvent,
     DailyEventOutbox,
 )
@@ -24,8 +25,26 @@ from tts_erp_v2.publishing.daily import service as S
 pytestmark = [pytest.mark.domain_publishing]
 
 
+def _bound_setup(db):
+    if db.get(DailyDeviceBinding, "TEST_phone") is None:
+        db.add(DailyDeviceBinding(device_serial="TEST_phone", shop_pk=4, machine_label="TEST-phone",
+                                  machine_index=1, enabled=True, version=1,
+                                  created_by="TEST", updated_by="TEST"))
+        db.flush()
+    return _setup(db)
+
+
+def _bound_setup(db):
+    if db.get(DailyDeviceBinding, "TEST_phone") is None:
+        db.add(DailyDeviceBinding(device_serial="TEST_phone", shop_pk=4, machine_label="TEST-phone",
+                                  machine_index=1, enabled=True, version=1,
+                                  created_by="TEST", updated_by="TEST"))
+        db.flush()
+    return _setup(db)
+
+
 def test_two_sessions_cannot_lease_the_same_phone(db_session):
-    actor, _batch, credentials = _setup(db_session)
+    actor, _batch, credentials = _bound_setup(db_session)
     other = _register(db_session, actor)
 
     first = _claim(db_session, actor, credentials)
@@ -41,7 +60,7 @@ def test_two_sessions_cannot_lease_the_same_phone(db_session):
 
 
 def test_submit_is_refused_when_the_store_gate_regressed_after_claim(db_session):
-    actor, _batch, credentials = _setup(db_session)
+    actor, _batch, credentials = _bound_setup(db_session)
     _precheck(db_session, actor, credentials)
     publish = _claim(db_session, actor, credentials)["action"]
     assert publish["operation"] == "publish_one"
@@ -55,7 +74,7 @@ def test_submit_is_refused_when_the_store_gate_regressed_after_claim(db_session)
 
 
 def test_audit_events_are_queued_and_drained_in_order(db_session):
-    actor, _batch, credentials = _setup(db_session)
+    actor, _batch, credentials = _bound_setup(db_session)
     before = db_session.scalar(select(func.count()).select_from(DailyEvent))
 
     _claim(db_session, actor, credentials)
@@ -72,7 +91,7 @@ def test_audit_events_are_queued_and_drained_in_order(db_session):
 
 
 def test_drain_is_idempotent_under_replay(db_session):
-    actor, _batch, credentials = _setup(db_session)
+    actor, _batch, credentials = _bound_setup(db_session)
     _claim(db_session, actor, credentials)
     assert S.drain_events(db_session) == 1
     db_session.flush()
