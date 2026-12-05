@@ -36,6 +36,9 @@ class PrivateInputRoute(APIRoute):
                 return JSONResponse(status_code=422, content={"detail": {"code": "INVALID_REQUEST"}})
             except DailyError as error:
                 return JSONResponse(status_code=error.http_status, content={"detail": {"code": error.code}})
+            except HTTPException:
+                # Role/CSRF rejections keep their own status and body.
+                raise
             except Exception as error:
                 logger.exception("daily-video command failed")
                 return JSONResponse(status_code=500, content={
