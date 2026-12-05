@@ -53,7 +53,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |
 | GET `/holds`、`/holds/{id}`、`/resources` | 人工待办、占用与通知状态 |
 | POST `/holds/{id}/ack`、`/request-recheck` | 知晓和交还后复查两个不同动作 |
-| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作 |
+| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作；无可领动作时 `claim` 仍返回 `wait`，并用 `reason` 与 `blocked[]` 说明原因（资源隔离、店级预检未过、人工暂停、窗口关闭、设备被占用）；确实没有工作时 `reason` 为 `NO_ELIGIBLE_WORK` |
 | POST `/executor/actions/{id}/heartbeat`、`/authorize-step`、`/events`、`/finish` | 续租、步骤许可、证据与结果 |
 | GET `/executor/actions/{id}` | 查询原动作；token 放 `X-Daily-Session-Token` header，不能放 URL |
 | GET `/events` | 游标读取事件，不能以 memory 代替 |

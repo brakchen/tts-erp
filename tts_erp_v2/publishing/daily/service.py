@@ -476,15 +476,50 @@ def _enqueue_candidate_scans(session: Session, batch: DailyBatch, videos: list[D
             inputs={"shopPk": shop, "businessDate": batch.business_date.isoformat(), "expectedVideos": expected, "planRevision": batch.revision})
 
 
-def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
-    if holds_for_action(session, action):
-        return False
+def _ineligible_reason(session: Session, action: DailyAction, batch: DailyBatch, passes: dict | None = None) -> str | None:
+    """Why this queued action cannot be handed to an executor, or ``None``.
+
+    The code is returned to the claiming client so a phone that sees nothing to
+    do can tell "no work" apart from "this store is blocked", without parsing
+    batches or reading the database.
+    """
+    holds = holds_for_action(session, action)
+    if holds:
+        return "HOLD:" + ",".join(sorted({hold.kind for hold in holds}))
     if action.operation == "publish_one":
-        if batch.phase == "linking" or not _open_publish_window(session, batch):
-            return False
-        prechecks = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.shop_pk == action.shop_pk, DailyAction.operation == "precheck_device")))
-        return bool(prechecks) and all(a.status == "settled" and a.result and a.result.get("outcome") == "precheck_passed" for a in prechecks)
-    return True
+        if batch.phase == "linking":
+            return "BATCH_LINKING"
+        if not _open_publish_window(session, batch):
+            return "PUBLISH_WINDOW_CLOSED"
+        key = (batch.id, action.shop_pk)
+        if passes is not None and key in passes:
+            passed = passes[key]
+        else:
+            prechecks = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.shop_pk == action.shop_pk, DailyAction.operation == "precheck_device")))
+            passed = bool(prechecks) and all(a.status == "settled" and a.result and a.result.get("outcome") == "precheck_passed" for a in prechecks)
+            if passes is not None:
+                passes[key] = passed
+        if not passed:
+            return "STORE_PRECONDITION_NOT_PASSED"
+    return None
+
+
+def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
+    return _ineligible_reason(session, action, batch) is None
+
+
+_REASON_PRIORITY = (
+    "RESOURCE_QUARANTINED", "STORE_PRECONDITION_NOT_PASSED", "MANUAL_DEVICE_BUSY",
+    "PUBLISH_WINDOW_CLOSED", "BATCH_LINKING", "RESOURCE_BUSY",
+)
+
+
+def _top_reason(entries: list[dict]) -> str:
+    codes = [entry["code"] for entry in entries]
+    hold = next((code for code in codes if code.startswith("HOLD:")), None)
+    if hold is not None:
+        return hold
+    return next((code for code in _REASON_PRIORITY if code in codes), codes[0])
 
 
 def claim_work(session: Session, actor: str, params: dict) -> dict:
@@ -502,6 +537,19 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             assert batch is not None
             return {"status": "action", "action": _action_wire(own, batch), **_time(session)}
         batches = list(session.scalars(select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]), DailyBatch.deleted_at.is_(None)).order_by(DailyBatch.business_date, DailyBatch.id).with_for_update(skip_locked=True)))
+        blocked: list[dict] = []
+        seen: set[tuple] = set()
+        precheck_passes: dict[tuple, bool] = {}
+
+        def record(code: str, action: DailyAction) -> None:
+            key = (code, str(action.batch_id), action.shop_pk, action.device_serial)
+            if key in seen:
+                return
+            seen.add(key)
+            blocked.append({"code": code, "operation": action.operation,
+                            "batchId": str(action.batch_id), "shopPk": action.shop_pk,
+                            "deviceSerial": action.device_serial})
+
         for batch in batches:
             # One ordered resource lock acquisition for this batch avoids lock
             # order inversions while quarantining expired actions and claiming.
@@ -514,12 +562,28 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             for action in candidates:
                 if action.operation not in owner.operations or action.shop_pk not in owner.shop_pks or not set(action.resources).issubset(owner.resources):
                     continue
-                if not _eligible(session, action, batch):
+                reason = _ineligible_reason(session, action, batch, precheck_passes)
+                if reason is not None:
+                    record(reason, action)
+                    continue
+                unavailable = None
+                for key in sorted(action.resources):
+                    lease = session.get(DailyResourceLease, key)
+                    if lease is not None and lease.state == "quarantined":
+                        unavailable = "RESOURCE_QUARANTINED"
+                        break
+                    if lease is not None and lease.state == "leased":
+                        unavailable = "RESOURCE_BUSY"
+                        break
+                if unavailable is not None:
+                    record(unavailable, action)
+                    continue
+                if any(manual_device_busy(session, key.removeprefix("device:")) for key in action.resources if key.startswith("device:")):
+                    record("MANUAL_DEVICE_BUSY", action)
                     continue
                 resources = lock_resources(session, action.resources)
                 if any(r.state != "idle" for r in resources):
-                    continue
-                if any(manual_device_busy(session, key.removeprefix("device:")) for key in action.resources if key.startswith("device:")):
+                    record("RESOURCE_BUSY", action)
                     continue
                 now = database_now(session)
                 action.status = "leased"
@@ -548,6 +612,11 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
                 add_event(session, actor=actor, kind="action.claimed", batch_id=batch.id, action_id=action.id, payload={"ownerGeneration": action.owner_generation})
                 session.flush()
                 return {"status": "action", "action": _action_wire(action, batch), **_time(session)}
+        if blocked:
+            # Status stays "wait": nothing can be handed out either way. The
+            # extra fields tell an idle phone *why*, without turning a normal
+            # "someone else is using this device" into a blocking incident.
+            return {"status": "wait", "reason": _top_reason(blocked), "blocked": blocked[:20], "retryAfterSeconds": 60, **_time(session)}
         return {"status": "wait", "reason": "NO_ELIGIBLE_WORK", "retryAfterSeconds": 30, **_time(session)}
 
     return idempotent(session, actor, "claim_work", params, execute)

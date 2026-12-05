@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,16 @@ def main(argv: list[str] | None = None) -> int:
         if name == "execute":
             command.add_argument("--config", required=True)
             command.add_argument("--live", action="store_true", help="execute only a previously claimed action with server grants")
+    run = commands.add_parser("run", help="claim and execute work for every phone on this host; one session per phone")
+    run.add_argument("--planner", required=True, help="dated planner.json; authoritative account -> device mapping")
+    run.add_argument("--runner", required=True, help="dated runner.json; must declare the printable superset")
+    run.add_argument("--adapter", required=True, help="dated adapter.json")
+    run.add_argument("--devices", help="comma separated serials; default every phone in the planner")
+    run.add_argument("--status-dir", type=Path, help="per-phone status files; default next to the journal")
+    run.add_argument("--idle-exit-seconds", type=float, default=1800)
+    run.add_argument("--max-runtime-seconds", type=float, default=21600)
+    run.add_argument("--once", action="store_true", help="execute at most one action per phone")
+    run.add_argument("--print-plan", action="store_true", help="print derived per-phone scopes and exit")
     args = parser.parse_args(argv)
     client: ExecutionClient | None = None
     try:
@@ -97,6 +108,19 @@ def main(argv: list[str] | None = None) -> int:
                 plans.append(build_store_plan(store["shopPk"], args.date, sources, accounts))
             result = build_manifest(args.date, plans, request_id=args.request_id,
                                     policy_version=config.get("policyVersion", "v1"))
+        elif args.command == "run":
+            from .runner import device_scopes, run_devices
+            planner, runner_config, adapter = _read(args.planner), _read(args.runner), _read(args.adapter)
+            devices = [item.strip() for item in args.devices.split(",") if item.strip()] if args.devices else None
+            if args.print_plan:
+                result = {"devices": device_scopes(planner, runner_config, only=devices), "executed": False}
+            else:
+                if args.journal is None:
+                    raise ExecutionError("JOURNAL_REQUIRED")
+                result = run_devices(planner=planner, runner=runner_config, adapter=adapter,
+                                     journal_path=args.journal, status_dir=args.status_dir, devices=devices,
+                                     idle_exit=args.idle_exit_seconds, max_runtime=args.max_runtime_seconds,
+                                     once=args.once)
         else:
             if args.journal is None:
                 raise ExecutionError("JOURNAL_REQUIRED")
@@ -140,12 +164,13 @@ def main(argv: list[str] | None = None) -> int:
                             result = context.finish(observed["outcome"], reason_code=observed.get("reasonCode"),
                                                     facts=observed.get("facts", {}), evidence_refs=observed.get("evidenceRefs", []))
         print(json.dumps(_public(result), ensure_ascii=False))
-        return 0
+        return 0 if not isinstance(result, dict) or result.get("ok", True) else 2
     except ExecutionError as error:
         print(json.dumps({"error": {"code": error.code}}, ensure_ascii=False))
         return 2
-    except (KeyError, ValueError, OSError):
-        print(json.dumps({"error": {"code": "LOCAL_CONFIGURATION_INVALID"}}))
+    except (KeyError, ValueError, OSError) as error:
+        code = str(error) if isinstance(error, ValueError) and re.fullmatch(r"[A-Z_]+(:\S+)?", str(error)) else "LOCAL_CONFIGURATION_INVALID"
+        print(json.dumps({"error": {"code": code}}, ensure_ascii=False))
         return 2
     finally:
         if client:

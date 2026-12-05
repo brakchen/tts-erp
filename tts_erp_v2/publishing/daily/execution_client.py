@@ -225,6 +225,16 @@ class ExecutionClient:
     def context(self, session_id: str, action: dict[str, Any]) -> ActionContext:
         return ActionContext(self, session_id, action)
 
+    def reconcile(self, action_id: str, *, facts: dict[str, Any], evidence_refs: list[str], request_key: str) -> dict[str, Any]:
+        """Prove a crashed executor stopped so the server can release its phone.
+
+        Only the three positive facts plus local evidence are submitted; the
+        server still decides whether an unknown write becomes a verification.
+        """
+        from uuid import UUID
+        action_id = str(UUID(action_id))
+        return self._post(f"/actions/{action_id}/reconcile", {"facts": facts, "evidenceRefs": evidence_refs}, request_key)
+
     def recover(self, action_id: str, session_id: str) -> dict[str, Any]:
         # UUID validation prevents caller-controlled paths.
         from uuid import UUID

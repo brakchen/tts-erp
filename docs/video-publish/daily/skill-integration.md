@@ -18,8 +18,11 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --ses
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config> --live
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --session <id> --action-id <id>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> run --planner <planner> --runner <runner> --adapter <adapter> [--devices <serial,...>] [--once] [--print-plan]
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> export-evidence --ref <evidence-ref>
 ```
+
+`run` 是本机常驻执行入口：从 planner 的账号→设备映射推导每台机一个 execution session，并发领取、执行、回传，并把状态写进 `--status-dir`（缺省为 journal 同级 `status/`）的 `<serial>.json`。同一台机第二个 runner 被本机锁拒绝；`stop` 文件是优雅停止方式。原子命令保留给排查与单步恢复。模型会话不应在 turn 内手工循环 claim/execute：手机动作单条耗时数分钟，会话退出会中断执行。
 
 preview/submit 使用普通 readwrite 角色授权；同一 API 凭据可能同时满足建批和 executor 请求的角色条件。宿主仍须明确区分规划入口与执行入口，执行模式只领取和回报。先保存并审阅 preview 返回的规范 manifest，再 submit；客户端移除 preview 的 serverTime/plannedCount。素材扫描的 sourceManifestHash 仅用于本地对账；权威 manifestHash 由服务端规范化后返回。两个命令的请求 ID 均在发送前持久保存，超时重用同一 key，不手写重建 HTTP 请求。
 

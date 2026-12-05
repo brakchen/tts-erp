@@ -21,15 +21,20 @@ ERP 不扫描本机目录。若宿主尚未配置当日规划，执行会话遇�
 ## 普通执行
 
 ```text
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> register --config <dated-runner.json> --key <stable-registration-key>
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --session <id> --key <new-claim-key>
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <dated-adapter.json>
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <dated-adapter.json> --live
+<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> run --planner <dated-planner.json> --runner <dated-runner.json> --adapter <dated-adapter.json> --print-plan
+<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> run --planner <dated-planner.json> --runner <dated-runner.json> --adapter <dated-adapter.json>
+<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> run ... --devices <serial> --once
 ```
 
-先 dry-run 核对服务器返回的 operation、批次、资源和 inputHash。真正执行还需本机 `allowExecution:true` 与服务端逐步许可。每次新 claim 使用新 key；只有响应丢失重试同一个请求才复用 key。注册、preview、submit 也保留各自稳定 key，journal 自动保存其 requestId。
+`run` 为本机每台手机各建一个 execution session，并发领取、执行、回传，并在 `--status-dir` 下写 `<serial>.json` 状态文件（state、当前 operation、done/blocked 计数、最近错误、blocked 原因）。`--print-plan` 只打印推导出的会话声明，不连服务端。`--once` 每台机只处理一个动作，用于联调。同一台机第二个 runner 会被本机锁拒绝（`DEVICE_ALREADY_RUNNING`）。
 
-手机资源同时声明 `device:<serial>` 和所有 `account:<stable-id>`；浏览器资源同时声明 `browser:shop:<shopPk>` 与 `link:global`。声明是服务端持久 grant 的子集，客户端不能凭配置获得权限。
+退出条件：连续 `--idle-exit-seconds` 没有可领工作、`--max-runtime-seconds` 到、`claim` 返回 `done`，或状态目录出现 `stop` 文件。停止请用 `stop` 文件，不要强杀进程；被强杀的 runner 会在下次启动时 `recover` 并 `reconcile` 遗留的 orphaned 动作。
+
+`claim` 在没有任何可领动作但存在阻塞时仍返回 `status: "wait"`，并带上 `blocked[]`；`reason` 是 `HOLD:<kind>`、`RESOURCE_QUARANTINED`、`STORE_PRECONDITION_NOT_PASSED`、`MANUAL_DEVICE_BUSY`、`PUBLISH_WINDOW_CLOSED` 或 `BATCH_LINKING`，`blocked[]` 给出对应的操作、批次、店铺和设备。`reason` 为 `NO_ELIGIBLE_WORK` 且没有 `blocked[]` 才表示确实没有工作。
+
+原子命令仍可用于排查：`register`、`claim`、`execute --live`、`recover`。每个新 claim 使用新 key；只有响应丢失重试同一请求才复用原 key。
+
+手机资源同时声明 `device:<serial>` 和所有 `account:<stable-id>`；浏览器资源同时声明 `browser:shop:<shopPk>` 与 `link:global`。声明是服务端持久 grant 的子集，客户端不能凭配置获得权限。`run` 从 planner 的账号→设备映射推导每台机的子集，任何未在 runner 配置中声明的资源或店铺都会在注册前失败。
 
 手机 prepare→submit→observe 整段占设备，长动作自动续租；挂链只按 read→create_once→verify 执行。客户端退出码 0 只代表协议调用完成，成功以服务端业务状态为准。`wait/hold/done` 使用 reason、retryAfterSeconds 决定等待或汇报，不自行补造动作。
 
