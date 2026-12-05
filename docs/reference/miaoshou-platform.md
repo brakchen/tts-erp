@@ -100,16 +100,14 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
 仍保留，其他妙手任务可自行创建或复用许可级采购账号，无需先运行店铺目录任务。
 采购价维护、文件导入、历史成交价解析及盈利计算不受影响。
 
-## 7. 采购价同步（已停用）
+## 7. 采购价同步
 
-2026-11-26 决定停用 `miaoshou.purchase_price_clean`，采购价通过
-[采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/manual-costs` 人工维护。
-任务注册入口已注释，Worker 发布并重启后不再定时执行、启动补跑或接受操作员手动触发；
-历史 `enabled` 开关不能恢复此任务。历史采购记录、采购价及其读取优先级保留，人工成本仍优先。
+2026-11-26 曾停用 `miaoshou.purchase_price_clean`，2026-12-05 按产品决定恢复注册，
+每小时执行，启动补跑和操作员手动触发同时恢复。人工成本仍可通过
+[采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/manual-costs`
+维护，并在成本解析时优先于同步价格。
 
-以下为停用前的实现说明，保留供历史数据复核：
-
-任务原先每小时使用现有妙手开放平台应用凭据调用采购记录列表。
+任务每小时使用现有妙手开放平台应用凭据调用采购记录列表。
 应用需具备「包裹 → 采购记录 → 采购记录列表」权限。凭据由 `token_service` 加载，
 配置入口与妙手包裹同步相同。
 
