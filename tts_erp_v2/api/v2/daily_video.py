@@ -61,8 +61,9 @@ logger = getLogger(__name__)
 
 
 def call(session, request, operation: str, params: dict, *, write: bool = False):
-    # Concurrent claims use optimistic updates instead of a global lock, so a
-    # deadlock is a retryable outcome, not an error the caller must handle.
+    # Every command takes its locks in one total order - batch advisory lock,
+    # then action row, then resource rows sorted by key - so the known cycles
+    # cannot form. The retry below is a last-resort guard only.
     for attempt in range(2):
         try:
             result = getattr(service, operation)(session, actor(request), params)

@@ -40,7 +40,9 @@
 | 资源 | 一台设备/一个账号同一时刻一个动作 | 逐 key 条件 `UPDATE ... WHERE state='idle'`，按 key 排序避免交叉加锁；设备槽用 `pg_try_advisory_xact_lock` |
 | 批次 | 阶段推进 | 批次级 advisory lock（`daily:batch:<id>`），`_expire` 与 `_advance` 都在其内 |
 
-一次领取最多扫描 32 个候选，全部输给并发时返回 `CLAIM_CONTENTION` 与 `retryAfterSeconds=1`，客户端立即重领。竞态用提交前补偿堵住：`authorize_step('submit')` 会重新校验店铺预检、发布窗口和 hold，这是真正的不可逆点。
+一次领取最多扫描 32 个候选，全部输给并发时返回 `CLAIM_CONTENTION` 与 `retryAfterSeconds=1`，客户端立即重领。
+
+所有命令按同一总序加锁，避免死锁：**批次 advisory 锁 → 动作行 → 资源行（按 key 排序）**。凡是同时需要批次锁和动作/资源的命令（`finish`、`append_events`、`_expire`、`pause/resume/void`）都先取批次锁；`claim` 只取动作行与资源行，且设备槽用 try-lock 不等待，因此不会与批次锁持有者形成环。API 层的 `40P01` 重放只是兜底，不是机制。竞态用提交前补偿堵住：`authorize_step('submit')` 会重新校验店铺预检、发布窗口和 hold，这是真正的不可逆点。
 
 审计事件先写 `publishing.daily_event_outbox`（业务事务不拿事件锁），提交后由 `drain_events` 在全局事件锁内分配顺序 id 写入 `daily_events`；因此 `GET /events?cursor=` 的契约不变。客户端事件与通知事件仍同步写入。`_expire` 与截止取消使用条件更新，避免覆盖并发完成的结果。
 

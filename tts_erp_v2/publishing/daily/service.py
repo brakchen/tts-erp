@@ -359,12 +359,6 @@ def _expire(session: Session, batch: DailyBatch) -> None:
     expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased", "inflight"]), DailyAction.lease_expires_at <= now)))
     if not expired:
         return
-    # Lock only the expired actions' own resources. A busy resource means a
-    # claim or finish still owns it; leave the action for the next sweep instead
-    # of blocking the batch.
-    locked = lock_resources(session, [key for action in expired for key in action.resources], wait=False)
-    if locked is None:
-        return
     now = database_now(session)
     for action in expired:
         # Conditional status change: a concurrent finish may have settled this
@@ -377,6 +371,8 @@ def _expire(session: Session, batch: DailyBatch) -> None:
         if changed != 1:
             continue
         session.refresh(action)
+        # Resources last, in sorted-key order: the same order claim uses, so two
+        # transactions can never hold one row and wait for the other's.
         for resource in lock_resources(session, action.resources):
             if resource.action_id == action.id:
                 resource.state = "quarantined"
@@ -422,6 +418,10 @@ def _advance(session: Session, batch: DailyBatch) -> None:
         return
     videos = _videos(session, batch)
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
+    if batch.phase == "planned" and any(a.status in {"leased", "inflight"} for a in actions):
+        # Promoting here (under the batch lock) keeps claim out of the batch row.
+        batch.phase = "publishing"
+        batch.row_version += 1
     publish_open = _open_publish_window(session, batch)
     publish_expired = _publish_window_expired(session, batch)
     if batch.phase in {"planned", "publishing"} and publish_expired:
@@ -706,9 +706,6 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
                 # Another phone won this row or its resources; try the next.
                 contended = True
                 continue
-            session.execute(update(DailyBatch).where(
-                DailyBatch.id == batch.id, DailyBatch.phase == "planned",
-            ).values(phase="publishing", row_version=DailyBatch.row_version + 1))
             queue_event(session, actor=actor, kind="action.claimed", batch_id=batch.id,
                         action_id=action.id, payload={"ownerGeneration": action.owner_generation})
             session.flush()
@@ -851,6 +848,10 @@ def append_events(session: Session, actor: str, params: dict) -> dict:
     call = {**params, "requestId": params.get("requestId", event_id)}
 
     def execute() -> dict:
+        batch_id = session.scalar(select(DailyAction.batch_id).where(
+            DailyAction.id == identifier(params.get("actionId"), "actionId")))
+        if batch_id is not None:
+            advisory_lock(session, f"batch:{batch_id}")
         action, batch = action_get(session, params.get("actionId"), for_update=True)
         if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
             raise DailyError("ACTION_OWNER_MISMATCH", 403)
@@ -899,6 +900,13 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
     execution_session(session, actor, params)
 
     def execute() -> dict:
+        # Lock order is batch -> action -> resources. Taking the batch lock first
+        # is what makes the order total: an advancing transaction can hold the
+        # batch lock and want this action row, never the other way around.
+        batch_id = session.scalar(select(DailyAction.batch_id).where(
+            DailyAction.id == identifier(params.get("actionId"), "actionId")))
+        if batch_id is not None:
+            advisory_lock(session, f"batch:{batch_id}")
         action, batch, _ = own_action(session, actor, params, allow_ended=True, for_update=True)
         if action.status not in {"leased", "inflight", "blocked"}:
             raise DailyError("ACTION_NOT_FINISHABLE")
