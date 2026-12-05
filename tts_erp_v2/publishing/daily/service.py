@@ -349,7 +349,16 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
 def _expire(session: Session, batch: DailyBatch) -> None:
     now = database_now(session)
     expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased", "inflight"]), DailyAction.lease_expires_at <= now)))
+    if not expired:
+        return
+    # Lock only the expired actions' own resources. Sweeping the whole batch
+    # made every claim queue behind unrelated phones' device slots.
+    lock_resources(session, [key for action in expired for key in action.resources])
+    now = database_now(session)
     for action in expired:
+        session.refresh(action)
+        if action.status not in {"leased", "inflight"} or action.lease_expires_at is None or action.lease_expires_at > now:
+            continue
         action.status = "orphaned"
         for resource in lock_resources(session, action.resources):
             if resource.action_id == action.id:
@@ -536,7 +545,15 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             batch = session.get(DailyBatch, own.batch_id)
             assert batch is not None
             return {"status": "action", "action": _action_wire(own, batch), **_time(session)}
-        batches = list(session.scalars(select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]), DailyBatch.deleted_at.is_(None)).order_by(DailyBatch.business_date, DailyBatch.id).with_for_update(skip_locked=True)))
+        # Only batches that contain one of this executor's shops can ever hand
+        # it work; scanning every active batch multiplied each poll by the
+        # number of phones in the system.
+        scoped_batches = select(DailyStorePlan.batch_id).where(DailyStorePlan.shop_pk.in_(owner.shop_pks))
+        batches = list(session.scalars(select(DailyBatch).where(
+            DailyBatch.phase.not_in(["complete", "partial"]),
+            DailyBatch.deleted_at.is_(None),
+            DailyBatch.id.in_(scoped_batches),
+        ).order_by(DailyBatch.business_date, DailyBatch.id).with_for_update(skip_locked=True)))
         blocked: list[dict] = []
         seen: set[tuple] = set()
         precheck_passes: dict[tuple, bool] = {}
@@ -551,13 +568,15 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
                             "deviceSerial": action.device_serial})
 
         for batch in batches:
-            # One ordered resource lock acquisition for this batch avoids lock
-            # order inversions while quarantining expired actions and claiming.
-            all_actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
-            lock_resources(session, [key for action in all_actions for key in action.resources])
             _expire(session, batch)
             _advance(session, batch)
-            candidates = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status == "queued").order_by(DailyAction.created_at, DailyAction.id)))
+            # JSONB containment keeps other phones' actions out of this poll;
+            # the Python subset check below stays as the authoritative guard.
+            candidates = list(session.scalars(select(DailyAction).where(
+                DailyAction.batch_id == batch.id,
+                DailyAction.status == "queued",
+                DailyAction.resources.contained_by(owner.resources),
+            ).order_by(DailyAction.created_at, DailyAction.id)))
             candidates.sort(key=lambda a: 0 if a.operation == "verify_human_resolution" else 1)
             for action in candidates:
                 if action.operation not in owner.operations or action.shop_pk not in owner.shop_pks or not set(action.resources).issubset(owner.resources):
