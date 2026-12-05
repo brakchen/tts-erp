@@ -173,11 +173,13 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
 
 
 def build_manifest(business_date: str, store_plans: list[dict[str, Any]], *,
-                   request_id: str | None = None, policy_version: str = "v1") -> dict[str, Any]:
+                   request_id: str | None = None, policy_version: str = "v1",
+                   link_enabled: bool = True) -> dict[str, Any]:
     date.fromisoformat(business_date)
     if not store_plans or len({p["shopPk"] for p in store_plans}) != len(store_plans):
         raise ValueError("STORE_SCOPE_INVALID")
     return {"schemaVersion": 1, "workflowKey": "daily-video", "businessDate": business_date,
             "timezone": "Asia/Shanghai", "policyVersion": policy_version,
+            "linkEnabled": bool(link_enabled),
             "requestId": request_id or str(uuid4()), "storePlans": store_plans,
             "sourceManifestHash": input_hash(store_plans)}

@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
                                     a.get("platformAccountId")) for a in store["accounts"]]
                 plans.append(build_store_plan(store["shopPk"], args.date, sources, accounts))
             result = build_manifest(args.date, plans, request_id=args.request_id,
-                                    policy_version=config.get("policyVersion", "v1"))
+                                    policy_version=config.get("policyVersion", "v1"),
+                                    link_enabled=config.get("linkEnabled", True))
         elif args.command == "run":
             from .runner import device_scopes, run_devices
             planner, runner_config, adapter = _read(args.planner), _read(args.runner), _read(args.adapter)

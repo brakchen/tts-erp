@@ -238,7 +238,11 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
             batch = DailyBatch(
                 workflow_key=manifest["workflowKey"], business_date=date.fromisoformat(manifest["businessDate"]),
                 timezone=manifest["timezone"], policy_version=manifest["policyVersion"],
-                policy={"maxRecoveryRounds": 3, "linkWaitSeconds": 600, "cutoff": "23:30"},
+                policy={"maxRecoveryRounds": 3, "linkWaitSeconds": 600, "cutoff": "23:30",
+                        # Product linking is an independent chain; a publish-only
+                        # batch must reach closeout and its terminal state on its
+                        # own. Default keeps the historical linked workflow.
+                        "linkEnabled": manifest["linkEnabled"]},
                 created_by=actor,
             )
             session.add(batch)
@@ -436,21 +440,24 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     last_submission = max((v.submitted_at for v in published if v.submitted_at), default=None)
     if published and (last_submission is None or database_now(session) < last_submission + timedelta(seconds=batch.policy.get("linkWaitSeconds", 600))):
         return
-    if batch.phase != "linking":
-        batch.phase = "linking"
-        batch.row_version += 1
-    for video in published:
-        if video.link_status == "not_started":
-            video.link_status = "pending"
-            _enqueue_video(session, batch, video, "link_one")
-    if not all(v.link_status == "linked_verified" for v in published):
-        session.flush()
-        return
-    for shop in sorted({v.shop_pk for v in published}):
-        enqueue(session, batch=batch, operation="audit_batch", logical_key=f"audit:{batch.id}:{shop}", shop_pk=shop, resources=[f"browser:shop:{shop}", "link:global"], inputs={"shopPk": shop, "videoTaskIds": sorted(str(v.id) for v in published if v.shop_pk == shop), "expectedLinks": [{"videoTaskId": str(v.id), "platformVideoId": v.platform_video_id, "productId": v.product_id, "accountId": v.account_id, "accountName": v.snapshot["accountName"]} for v in published if v.shop_pk == shop], "planRevision": batch.revision})
-    audits = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "audit_batch")))
-    if published and (not audits or not all(a.status == "settled" and a.result and a.result.get("outcome") == "audit_passed" for a in audits)):
-        return
+    if batch.policy.get("linkEnabled", True):
+        if batch.phase != "linking":
+            batch.phase = "linking"
+            batch.row_version += 1
+        for video in published:
+            if video.link_status == "not_started":
+                video.link_status = "pending"
+                _enqueue_video(session, batch, video, "link_one")
+        if not all(v.link_status == "linked_verified" for v in published):
+            session.flush()
+            return
+        for shop in sorted({v.shop_pk for v in published}):
+            enqueue(session, batch=batch, operation="audit_batch", logical_key=f"audit:{batch.id}:{shop}", shop_pk=shop, resources=[f"browser:shop:{shop}", "link:global"], inputs={"shopPk": shop, "videoTaskIds": sorted(str(v.id) for v in published if v.shop_pk == shop), "expectedLinks": [{"videoTaskId": str(v.id), "platformVideoId": v.platform_video_id, "productId": v.product_id, "accountId": v.account_id, "accountName": v.snapshot["accountName"]} for v in published if v.shop_pk == shop], "planRevision": batch.revision})
+        audits = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "audit_batch")))
+        if published and (not audits or not all(a.status == "settled" and a.result and a.result.get("outcome") == "audit_passed" for a in audits)):
+            return
+    # Product linking is a separate chain. With it disabled the batch closes the
+    # phones out as soon as publishing settles, instead of waiting for a browser.
     for serial in sorted({v.device_serial for v in videos}):
         shop = next(v.shop_pk for v in videos if v.device_serial == serial)
         precheck = next((a for a in actions if a.operation == "precheck_device" and a.device_serial == serial and a.result), None)
