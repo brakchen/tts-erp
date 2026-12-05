@@ -103,6 +103,67 @@ def test_system_job_writes_sentinel_on_exception(monkeypatch):
     assert sentinel_calls == []
 
 
+def test_system_job_retries_transient_miaoshou_fail(monkeypatch):
+    from tts_erp_v2.proxy.miaoshou.client import MiaoshouApiError
+
+    calls = {"n": 0}
+    sleeps: list[float] = []
+
+    def flaky_entry(session, **_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise MiaoshouApiError("fail", "fail")
+        return {"ok": True}
+
+    _fake_module(monkeypatch, flaky_entry)
+    monkeypatch.setattr(execution.time, "sleep", sleeps.append)
+    session = MagicMock()
+    session.__enter__.return_value = session
+    factory = MagicMock(return_value=session)
+    spec = JobSpec(
+        job_name="miaoshou.packages",
+        module_path="fake.module",
+        interval_seconds=1800,
+        is_tiktok=False,
+        entrypoint="fake_entry",
+    )
+
+    execution._run_system_job(spec, factory)
+
+    assert calls["n"] == 2
+    assert sleeps == [5]
+    assert factory.call_count == 2
+
+
+def test_system_job_does_not_retry_auth_error(monkeypatch):
+    from tts_erp_v2.proxy.miaoshou.client import MiaoshouApiError
+
+    calls = {"n": 0}
+
+    def auth_error(_session, **_kwargs):
+        calls["n"] += 1
+        raise MiaoshouApiError("signInvalid", "bad sign")
+
+    _fake_module(monkeypatch, auth_error)
+    monkeypatch.setattr(execution.time, "sleep", lambda _seconds: None)
+    session = MagicMock()
+    session.__enter__.return_value = session
+    factory = MagicMock(return_value=session)
+    spec = JobSpec(
+        job_name="miaoshou.packages",
+        module_path="fake.module",
+        interval_seconds=1800,
+        is_tiktok=False,
+        entrypoint="fake_entry",
+    )
+
+    with pytest.raises(MiaoshouApiError, match="bad sign"):
+        execution._run_system_job(spec, factory)
+
+    assert calls["n"] == 1
+    assert factory.call_count == 1
+
+
 def test_system_job_passes_registry_only_for_token_refresh(monkeypatch):
     seen_kwargs = {}
 

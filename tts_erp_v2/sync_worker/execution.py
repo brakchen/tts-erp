@@ -3,6 +3,9 @@
 Business jobs own transactions and durable audit via the existing job runners.
 This module owns session lifetime, per-shop fan-out and retry, not scheduling
 or subprocess creation. Manual calls deliberately bypass scheduled switches.
+
+System jobs get the same two-attempt policy as a TikTok shop run: transient
+upstream failures retry once, while deterministic errors fail immediately.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from tts_erp_v2.proxy.errors import RateLimitedError
+from tts_erp_v2.proxy.errors import RateLimitedError, TransientProxyError
 from tts_erp_v2.sync_worker.job_runner import JobResult, run_with_sync_job
 from tts_erp_v2.sync_worker.proxy_call import build_proxy_call
 from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
@@ -97,6 +100,29 @@ def _run_tiktok_job_for_shop(
         time.sleep(delay)
 
 
+_SYSTEM_JOB_ATTEMPTS = 2
+_SYSTEM_RETRY_DELAY_SEC = 5
+_SYSTEM_RATE_LIMIT_RETRY_DELAY_SEC = 60
+
+
+def _is_retryable_system_error(exc: BaseException) -> bool:
+    """Retry transient upstream failures, never deterministic job errors.
+
+    Miaoshou ERP sometimes returns its generic ``[code=fail] fail`` envelope
+    for a transient call. Treat that as retryable without turning signature or
+    parameter errors (their own string codes) into repeated calls.
+    """
+    if isinstance(exc, (RateLimitedError, TransientProxyError)):
+        return True
+
+    from tts_erp_v2.proxy.miaoshou.client import MiaoshouApiError
+
+    if not isinstance(exc, MiaoshouApiError):
+        return False
+    code = getattr(exc, "code", None)
+    return code in (0, 429, "fail")
+
+
 def _run_system_job(
     spec: JobSpec,
     session_factory: sessionmaker[Session],
@@ -110,16 +136,33 @@ def _run_system_job(
 
         kwargs["registry"] = build_token_registry(session_factory=session_factory)
 
-    try:
-        with session_factory() as session:
-            entrypoint = getattr(mod, spec.entrypoint)
-            result = entrypoint(session, **kwargs)
-            if isinstance(result, dict) and result.get("status") == "failed":
-                raise RuntimeError(f"{spec.job_name}: job reported failure")
-        log.info("[%s] ok result=%s", spec.job_name, result)
-    except Exception:
-        log.exception("[%s] tick failed", spec.job_name)
-        raise
+    for attempt in range(_SYSTEM_JOB_ATTEMPTS):
+        try:
+            with session_factory() as session:
+                entrypoint = getattr(mod, spec.entrypoint)
+                result = entrypoint(session, **kwargs)
+                if isinstance(result, dict) and result.get("status") == "failed":
+                    raise RuntimeError(f"{spec.job_name}: job reported failure")
+            log.info("[%s] ok result=%s", spec.job_name, result)
+            return
+        except Exception as exc:
+            if attempt + 1 >= _SYSTEM_JOB_ATTEMPTS or not _is_retryable_system_error(
+                exc
+            ):
+                log.exception("[%s] tick failed", spec.job_name)
+                raise
+            delay = (
+                _SYSTEM_RATE_LIMIT_RETRY_DELAY_SEC
+                if isinstance(exc, RateLimitedError)
+                else _SYSTEM_RETRY_DELAY_SEC
+            )
+            log.warning(
+                "[%s] transient failure, retrying in %ds: %r",
+                spec.job_name,
+                delay,
+                exc,
+            )
+        time.sleep(delay)
 
 
 def _record_failed_tick(

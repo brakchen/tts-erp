@@ -114,9 +114,11 @@ systemctl list-timers '*logrotate*'
 只发布 API 不会停用采购价同步。历史采购数据保留，采购价由人工维护。
 
 Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上限为
-`MemoryMax=400M`。代码将全局任务子进程并发限制为 2；不要只提高此上限而不增加
-主机内存。发布后检查 `journalctl -u tts-erp-sync.service` 是否仍有 OOM，以及
-`systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak`。
+`MemoryMax=400M`。代码将通用任务子进程并发限制为 2，并为 `miaoshou.*` 保留 1 个
+专用执行槽（合计最多 3 个），避免两个 TikTok 长任务同时占满执行槽；不要只提高
+并发上限而不增加主机内存。发布后检查 `journalctl -u tts-erp-sync.service` 是否仍有
+OOM，以及 `systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak`；
+若峰值接近 400M，优先回退专用槽或先扩容再提高上限。
 
 ### 生产 MinIO 预签名
 

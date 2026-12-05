@@ -67,6 +67,17 @@ def test_retired_purchase_price_job_is_not_scheduled_with_old_enabled_control(
     assert job_name not in {job.id for job in sched.get_jobs()}
 
 
+def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
+    factory = MagicMock()
+    sched = scheduler.build_scheduler(session_factory=factory)
+    jobs = {job.id: job for job in sched.get_jobs()}
+
+    for name in ("miaoshou.collect_box", "miaoshou.move_collect", "miaoshou.packages"):
+        assert jobs[name].executor == "miaoshou"
+    for name in ("tiktok.orders", "fx.sync", "spu.image_mirror"):
+        assert jobs[name].executor == "default"
+
+
 def test_retired_purchase_price_job_cannot_be_enabled() -> None:
     session = MagicMock()
     with pytest.raises(KeyError, match="miaoshou.purchase_price_clean"):

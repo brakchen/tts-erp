@@ -40,9 +40,12 @@ from tts_erp_v2.sync_worker.shops import (
 log = logging.getLogger("tts_erp_v2.sync_worker.scheduler")
 
 # Catch-up fires are staggered after startup to avoid launching all overdue jobs
-# at once. The thread pool limits total children, max_instances limits each job.
+# at once. The default pool carries general/TikTok jobs; Miaoshou keeps one
+# dedicated worker so two long TikTok runs cannot starve its half-hour ticks.
 _MAX_CATCHUP_SPREAD = 300
 _MAX_CONCURRENT_JOBS = 2
+_MAX_CONCURRENT_MIAOSHOU_JOBS = 1
+_MIAOSHOU_EXECUTOR = "miaoshou"
 
 
 def _make_executor(
@@ -101,6 +104,11 @@ def _overdue_first_runs(
     return overdue
 
 
+def _executor_for_job(job_name: str) -> str:
+    """Route Miaoshou's system jobs to their reserved worker."""
+    return _MIAOSHOU_EXECUTOR if job_name.startswith("miaoshou.") else "default"
+
+
 def build_scheduler(
     session_factory: Callable[[], Session] | None = None,
     *,
@@ -120,7 +128,12 @@ def build_scheduler(
 
     sched = BlockingScheduler(
         timezone="UTC",
-        executors={"default": ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_JOBS)},
+        executors={
+            "default": ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_JOBS),
+            _MIAOSHOU_EXECUTOR: ThreadPoolExecutor(
+                max_workers=_MAX_CONCURRENT_MIAOSHOU_JOBS
+            ),
+        },
     )
     now = datetime.now(UTC)
     overdue_runs = _overdue_first_runs(
@@ -139,6 +152,7 @@ def build_scheduler(
             ),
             id=name,
             name=name,
+            executor=_executor_for_job(name),
             max_instances=1,
             coalesce=True,
             misfire_grace_time=spec.interval_seconds,
