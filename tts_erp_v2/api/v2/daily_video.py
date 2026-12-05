@@ -1,6 +1,7 @@
 """Daily task commands. Phone/browser effects remain in scoped pull executors."""
 from __future__ import annotations
 
+from logging import getLogger
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -8,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
@@ -51,15 +53,34 @@ def actor(request: Request) -> str:
     return "key:" + str(key_hash)
 
 
+logger = getLogger(__name__)
+
+
 def call(session, request, operation: str, params: dict, *, write: bool = False):
-    try:
-        result = getattr(service, operation)(session, actor(request), params)
-        if write:
-            session.commit()
-        return result
-    except DailyError as error:
-        session.rollback()
-        raise HTTPException(error.http_status, {"code": error.code}) from None
+    # Concurrent claims use optimistic updates instead of a global lock, so a
+    # deadlock is a retryable outcome, not an error the caller must handle.
+    for attempt in range(2):
+        try:
+            result = getattr(service, operation)(session, actor(request), params)
+            if write:
+                session.commit()
+                # Audit events are queued inside the business transaction and
+                # copied into the ordered stream immediately afterwards.
+                try:
+                    service.drain_events(session)
+                    session.commit()
+                except Exception:  # noqa: BLE001 - publishing already committed
+                    session.rollback()
+                    logger.exception("daily event drain failed")
+            return result
+        except DailyError as error:
+            session.rollback()
+            raise HTTPException(error.http_status, {"code": error.code}) from None
+        except OperationalError as error:
+            session.rollback()
+            if attempt == 0 and getattr(error.orig, "sqlstate", None) == "40P01":
+                continue
+            raise
 
 
 def expected_version(body):

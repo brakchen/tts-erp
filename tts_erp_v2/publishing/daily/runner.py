@@ -315,6 +315,7 @@ class DeviceRunner:
     def _loop(self, *, idle_exit: float, max_runtime: float, once: bool, stop: threading.Event) -> str:
         started = time.monotonic()
         idle_since: float | None = None
+        quick_retries = 0
         while not stop.is_set():
             if max_runtime and time.monotonic() - started >= max_runtime:
                 return "MAX_RUNTIME"
@@ -342,7 +343,13 @@ class DeviceRunner:
                     continue
             if idle_exit is not None and time.monotonic() - idle_since >= idle_exit:
                 return "NO_WORK"
-            stop.wait(min(float(result.get("retryAfterSeconds") or 30), 300))
+            delay = min(float(result.get("retryAfterSeconds") or 30), 300)
+            if delay <= 2 and quick_retries < 2:
+                # Lost a claim race: try again immediately instead of sleeping.
+                quick_retries += 1
+                continue
+            quick_retries = 0
+            stop.wait(delay)
         return "STOPPED"
 
     def _heal_due(self) -> bool:

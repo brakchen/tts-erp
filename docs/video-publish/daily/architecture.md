@@ -30,6 +30,20 @@
 
 资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；手机界面可提交 published_verified 观察，但缺少平台作品 ID 时服务端仍保留身份未确认，等待精确标记扫描，不能直接挂链或计为全部完成。
 
+## 领取并发模型
+
+领取不使用全局锁。三层各自独立：
+
+| 层 | 保护 | 机制 |
+|---|---|---|
+| 动作 | 一条动作只属于一个会话 | 条件 `UPDATE ... WHERE status='queued'` + `uq_daily_session_active_slot` 唯一索引；冲突方换下一个候选 |
+| 资源 | 一台设备/一个账号同一时刻一个动作 | 逐 key 条件 `UPDATE ... WHERE state='idle'`，按 key 排序避免交叉加锁；设备槽用 `pg_try_advisory_xact_lock` |
+| 批次 | 阶段推进 | 批次级 advisory lock（`daily:batch:<id>`），`_expire` 与 `_advance` 都在其内 |
+
+一次领取最多扫描 32 个候选，全部输给并发时返回 `CLAIM_CONTENTION` 与 `retryAfterSeconds=1`，客户端立即重领。竞态用提交前补偿堵住：`authorize_step('submit')` 会重新校验店铺预检、发布窗口和 hold，这是真正的不可逆点。
+
+审计事件先写 `publishing.daily_event_outbox`（业务事务不拿事件锁），提交后由 `drain_events` 在全局事件锁内分配顺序 id 写入 `daily_events`；因此 `GET /events?cursor=` 的契约不变。客户端事件与通知事件仍同步写入。`_expire` 与截止取消使用条件更新，避免覆盖并发完成的结果。
+
 ## 验证码交互
 
 1. 执行器上报验证码及证据，服务端在同一事务写持久 hold 和通知事件。

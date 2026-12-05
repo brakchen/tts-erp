@@ -26,6 +26,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyCommand,
     DailyDeviceBinding,
     DailyEvent,
+    DailyEventOutbox,
     DailyExecutionSession,
     DailyExecutorGrant,
     DailyHold,
@@ -37,7 +38,7 @@ from tts_erp_v2.publishing.daily.domain import (
     identifier,
     require_text,
 )
-from tts_erp_v2.publishing.repository import _lock_device_slot
+from tts_erp_v2.publishing.repository import _lock_device_slot, try_lock_device_slot
 
 
 def database_now(session: Session) -> datetime:
@@ -52,6 +53,11 @@ def advisory_lock(session: Session, key: str) -> None:
     session.execute(select(func.pg_advisory_xact_lock(number)))
 
 
+def try_advisory_lock(session: Session, key: str) -> bool:
+    number = int.from_bytes(hashlib.sha256(("daily:" + key).encode()).digest()[:8], "big", signed=True)
+    return bool(session.scalar(select(func.pg_try_advisory_xact_lock(number))))
+
+
 def lock_event_stream(session: Session) -> None:
     """Acquire before any other daily write locks; held until caller commits."""
     advisory_lock(session, "event-stream")
@@ -60,7 +66,8 @@ def lock_event_stream(session: Session) -> None:
 def idempotent(session: Session, actor: str, operation: str, params: dict, execute: Callable[[], dict]) -> dict:
     request_id = require_text(params, "requestId", max_length=200)
     digest = canonical_hash(params)
-    lock_event_stream(session)
+    # The event stream is no longer locked here: audit events go through the
+    # outbox, and only synchronous event writers take that lock inside add_event.
     advisory_lock(session, f"command:{actor}:{operation}:{request_id}")
     prior = session.scalar(select(DailyCommand).where(
         DailyCommand.actor == actor, DailyCommand.operation == operation, DailyCommand.request_id == request_id,
@@ -86,15 +93,18 @@ def batch_get(session: Session, value: Any) -> DailyBatch:
     return row
 
 
-def action_get(session: Session, value: Any) -> tuple[DailyAction, DailyBatch]:
+def action_get(session: Session, value: Any, *, for_update: bool = False) -> tuple[DailyAction, DailyBatch]:
     action_id = identifier(value, "actionId")
     batch_id = session.scalar(select(DailyAction.batch_id).where(DailyAction.id == action_id))
     if batch_id is None:
         raise DailyError("ACTION_NOT_FOUND", 404)
     batch = batch_get(session, batch_id)
-    # See batch_get: the event-stream advisory lock serializes all commands,
-    # so the action row needs no FOR UPDATE either.
-    action = session.scalar(select(DailyAction).where(DailyAction.id == action_id).execution_options(populate_existing=True))
+    # Callers that mutate the action (finish, authorize, reconcile) take the row
+    # lock explicitly; concurrent commands are no longer serialized globally.
+    query = select(DailyAction).where(DailyAction.id == action_id)
+    if for_update:
+        query = query.with_for_update()
+    action = session.scalar(query.execution_options(populate_existing=True))
     assert action is not None
     return action, batch
 
@@ -112,17 +122,31 @@ def execution_session(session: Session, actor: str, params: dict) -> DailyExecut
     return row
 
 
-def lock_resources(session: Session, keys: list[str]) -> list[DailyResourceLease]:
+def lock_resources(session: Session, keys: list[str], *, wait: bool = True) -> list[DailyResourceLease] | None:
     rows = []
     for key in sorted(set(keys)):
         # Manual claim/cleanup uses this same transaction advisory lock.
         if key.startswith("device:"):
-            _lock_device_slot(session, key.removeprefix("device:"))
+            serial = key.removeprefix("device:")
+            if wait:
+                _lock_device_slot(session, serial)
+            elif not try_lock_device_slot(session, serial):
+                return None
         else:
-            advisory_lock(session, "resource:" + key)
+            if wait:
+                advisory_lock(session, "resource:" + key)
+            elif not try_advisory_lock(session, "resource:" + key):
+                return None
         session.execute(insert(DailyResourceLease).values(resource_key=key, generation=0, state="idle").on_conflict_do_nothing())
-        row = session.scalar(select(DailyResourceLease).where(DailyResourceLease.resource_key == key).with_for_update().execution_options(populate_existing=True))
-        assert row is not None
+        query = select(DailyResourceLease).where(DailyResourceLease.resource_key == key)
+        if not wait:
+            query = query.with_for_update(skip_locked=True)
+        else:
+            query = query.with_for_update()
+        row = session.scalar(query.execution_options(populate_existing=True))
+        if row is None:
+            # Only reachable with wait=False: another transaction owns the row.
+            return None
         rows.append(row)
     return rows
 
@@ -174,9 +198,9 @@ def holds_for_action(session: Session, action: DailyAction) -> list[DailyHold]:
     return result
 
 
-def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool = False) -> tuple[DailyAction, DailyBatch, DailyExecutionSession]:
+def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool = False, for_update: bool = False) -> tuple[DailyAction, DailyBatch, DailyExecutionSession]:
     owner = execution_session(session, actor, params)
-    action, batch = action_get(session, params.get("actionId"))
+    action, batch = action_get(session, params.get("actionId"), for_update=for_update)
     if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
         raise DailyError("ACTION_OWNER_MISMATCH", 403)
     if not allow_ended and (action.status not in {"leased", "inflight"} or action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):
@@ -194,6 +218,45 @@ def add_event(session: Session, *, actor: str, kind: str, payload: dict, batch_i
     session.add(row)
     session.flush()
     return row
+
+
+def queue_event(session: Session, *, actor: str, kind: str, payload: dict, batch_id: UUID | None = None, action_id: UUID | None = None, incident_id: UUID | None = None, event_key: str | None = None, sequence: int | None = None) -> DailyEventOutbox:
+    """Append an audit event without the ordered-stream lock.
+
+    The business transaction stays independent; ``drain_events`` assigns the
+    stream identity after commit.
+    """
+    row = DailyEventOutbox(
+        event_key=event_key or str(uuid4()), actor=actor, kind=kind, payload=payload,
+        batch_id=batch_id, action_id=action_id, incident_id=incident_id, sequence=sequence,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def drain_events(session: Session, *, limit: int = 200) -> int:
+    """Move queued audit events into the ordered stream. Caller commits.
+
+    Holding the stream lock only for this copy keeps id order equal to commit
+    order, which is the whole contract ``GET /events?cursor=`` relies on.
+    """
+    lock_event_stream(session)
+    rows = list(session.scalars(select(DailyEventOutbox).where(
+        DailyEventOutbox.published_at.is_(None),
+    ).order_by(DailyEventOutbox.id).limit(limit).with_for_update(skip_locked=True)))
+    if not rows:
+        return 0
+    now = database_now(session)
+    for row in rows:
+        session.add(DailyEvent(
+            batch_id=row.batch_id, action_id=row.action_id, incident_id=row.incident_id,
+            event_key=row.event_key, sequence=row.sequence, kind=row.kind, actor=row.actor,
+            payload=row.payload, notification_state=row.notification_state, created_at=row.created_at,
+        ))
+        row.published_at = now
+    session.flush()
+    return len(rows)
 
 
 def enqueue(session: Session, *, batch: DailyBatch, operation: str, logical_key: str, shop_pk: int, resources: list[str], inputs: dict, device_serial: str | None = None, video_task_id: UUID | None = None) -> DailyAction:

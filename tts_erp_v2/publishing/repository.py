@@ -1329,6 +1329,24 @@ def _lock_device_slot(session: Session, device_serial: str) -> None:
     )
 
 
+def try_lock_device_slot(session: Session, device_serial: str) -> bool:
+    """Non-blocking device slot for optimistic claimers.
+
+    Holding the slot only for the transaction is unchanged; claim treats a
+    busy slot as "this phone is being driven by someone else" and moves on
+    instead of queueing behind the manual publishing path.
+    """
+    return bool(
+        session.scalar(
+            select(
+                func.pg_try_advisory_xact_lock(
+                    DEVICE_SLOT_LOCK_NAMESPACE, _device_slot_key(device_serial)
+                )
+            )
+        )
+    )
+
+
 def has_pending_device_cleanup(session: Session, device_serial: str) -> bool:
     """Block only the device that still owns an unresolved staged video."""
     return (
