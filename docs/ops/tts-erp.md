@@ -116,11 +116,13 @@ systemctl list-timers '*logrotate*'
 历史采购数据保留，同步价格与人工维护并存，人工成本仍优先。
 
 Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上限为
-`MemoryMax=400M`。代码将通用任务子进程并发限制为 2，并为 `miaoshou.*` 保留 1 个
-专用执行槽（合计最多 3 个），避免两个 TikTok 长任务同时占满执行槽；不要只提高
-并发上限而不增加主机内存。发布后检查 `journalctl -u tts-erp-sync.service` 是否仍有
-OOM，以及 `systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak`；
-若峰值接近 400M，优先回退专用槽或先扩容再提高上限。
+`MemoryMax=400M`。每个子进程约 105–120 MB；2026-12-05 实测 3 个子进程并发时 cgroup
+峰值 327 MB，距上限仅约 73 MB。代码现将通用任务子进程并发限制为 1，并为
+`miaoshou.*` 保留 1 个专用执行槽（合计最多 2 个），避免 TikTok 长任务占满执行槽。
+不要只提高并发上限而不增加主机内存。发布后检查
+`journalctl -u tts-erp-sync.service` 是否仍有 OOM，以及
+`systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak`；
+若峰值仍接近 400M，先扩容主机再提高上限。
 
 ### 生产 MinIO 预签名
 

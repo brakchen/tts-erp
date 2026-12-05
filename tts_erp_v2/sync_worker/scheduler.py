@@ -43,7 +43,10 @@ log = logging.getLogger("tts_erp_v2.sync_worker.scheduler")
 # at once. The default pool carries general/TikTok jobs; Miaoshou keeps one
 # dedicated worker so two long TikTok runs cannot starve its half-hour ticks.
 _MAX_CATCHUP_SPREAD = 300
-_MAX_CONCURRENT_JOBS = 2
+# The 1 GiB worker host caps the unit at 400M. Each child process holds
+# ~105-120 MB; three concurrent children peaked at 327 MB, so keep at most
+# one general child plus the dedicated Miaoshou slot.
+_MAX_CONCURRENT_JOBS = 1
 _MAX_CONCURRENT_MIAOSHOU_JOBS = 1
 _MIAOSHOU_EXECUTOR = "miaoshou"
 
