@@ -13,9 +13,13 @@ from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
-from tts_erp_v2.publishing.daily import service, read_model
-from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS, canonical_hash
-from tts_erp_v2.publishing.daily.repository import add_event, device_binding_map, lock_event_stream
+from tts_erp_v2.publishing.daily import read_model, service
+from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError, canonical_hash
+from tts_erp_v2.publishing.daily.repository import (
+    add_event,
+    device_binding_map,
+    lock_event_stream,
+)
 
 
 class PrivateInputRoute(APIRoute):
@@ -69,7 +73,7 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
                 try:
                     service.drain_events(session)
                     session.commit()
-                except Exception:  # noqa: BLE001 - publishing already committed
+                except Exception:
                     session.rollback()
                     logger.exception("daily event drain failed")
             return result

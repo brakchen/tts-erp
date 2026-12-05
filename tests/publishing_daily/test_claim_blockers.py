@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from tests.publishing_daily.test_repository import (
+    _claim,
+    _finish,
+    _permit,
+    _precheck,
+    _setup,
+)
 from tts_erp_v2.db.models.publishing_daily import DailyResourceLease
-from tests.publishing_daily.test_repository import _claim, _finish, _permit, _precheck, _setup
 
 pytestmark = [pytest.mark.domain_publishing]
 

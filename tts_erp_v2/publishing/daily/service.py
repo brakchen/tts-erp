@@ -57,7 +57,6 @@ from tts_erp_v2.publishing.daily.repository import (
     batch_get,
     database_now,
     device_binding_map,
-    drain_events,
     enqueue,
     execution_session,
     holds_for_action,

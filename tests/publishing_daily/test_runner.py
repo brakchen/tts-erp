@@ -7,13 +7,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 import pytest
 
 from tts_erp_v2.publishing.daily import client_cli
 from tts_erp_v2.publishing.daily import runner as R
-from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, input_hash
+from tts_erp_v2.publishing.daily.execution_client import (
+    DurableJournal,
+    ExecutionError,
+    input_hash,
+)
 
 pytestmark = [pytest.mark.domain_publishing]
 
@@ -52,7 +57,7 @@ class FakeContext:
         self.finished: list[dict] = []
         self.events: list[tuple] = []
 
-    def __enter__(self) -> "FakeContext":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> bool:

@@ -7,8 +7,6 @@ from uuid import UUID
 import pytest
 from sqlalchemy import func, select
 
-from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyEvent, DailyEventOutbox
-from tts_erp_v2.publishing.daily import service as S
 from tests.publishing_daily.test_repository import (
     _claim,
     _permit,
@@ -16,6 +14,12 @@ from tests.publishing_daily.test_repository import (
     _register,
     _setup,
 )
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction,
+    DailyEvent,
+    DailyEventOutbox,
+)
+from tts_erp_v2.publishing.daily import service as S
 
 pytestmark = [pytest.mark.domain_publishing]
 

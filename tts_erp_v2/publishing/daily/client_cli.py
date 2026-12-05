@@ -19,7 +19,7 @@ from .manifest import Account, Source, build_manifest, build_store_plan, file_ha
 def _read(path: str) -> dict[str, Any]:
     value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     if not isinstance(value, dict):
-        raise ValueError("CONFIG_MUST_BE_OBJECT")
+        raise TypeError("CONFIG_MUST_BE_OBJECT")
     return value
 
 
@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
                     with context:
                         try:
                             observed = execute(context, config, dry_run=False)
-                        except Exception as error:
+                        except Exception as error:  # noqa: BLE001
                             code = error.code if isinstance(error, ExecutionError) else "ADAPTER_EXECUTION_UNKNOWN"
                             # The journal retains all preceding intents. Reporting
                             # unknown cannot authorize another publish/create.
@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     except ExecutionError as error:
         print(json.dumps({"error": {"code": error.code}}, ensure_ascii=False))
         return 2
-    except (KeyError, ValueError, OSError) as error:
+    except (KeyError, TypeError, ValueError, OSError) as error:
         code = str(error) if isinstance(error, ValueError) and re.fullmatch(r"[A-Z_]+(:\S+)?", str(error)) else "LOCAL_CONFIGURATION_INVALID"
         print(json.dumps({"error": {"code": code}}, ensure_ascii=False))
         return 2

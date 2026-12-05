@@ -17,13 +17,22 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
+from logging import getLogger
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from uuid import uuid4
 
 from .adapters import execute as execute_action
-from .execution_client import DurableJournal, ExecutionClient, ExecutionError, input_hash
+from .execution_client import (
+    DurableJournal,
+    ExecutionClient,
+    ExecutionError,
+    input_hash,
+)
+
+logger = getLogger(__name__)
 
 PHONE_OPERATIONS = [
     "precheck_device", "publish_one", "verify_submission", "closeout_device", "verify_human_resolution",
@@ -35,7 +44,7 @@ RECONCILE_FACTS = {"executorStopped": True, "noInFlight": True, "controlReturned
 def read_json(path: Path) -> dict[str, Any]:
     value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     if not isinstance(value, dict):
-        raise ValueError("CONFIG_MUST_BE_OBJECT")
+        raise TypeError("CONFIG_MUST_BE_OBJECT")
     return value
 
 
@@ -240,9 +249,8 @@ class DeviceRunner:
                     continue
                 if self._reconcile(action_id, current, attempts.get(action_id, 0)):
                     handled += 1
-            elif status in {"leased", "inflight"}:
-                if self._finish_unknown(session_id, current, "EXECUTOR_RESTARTED"):
-                    handled += 1
+            elif status in {"leased", "inflight"} and self._finish_unknown(session_id, current, "EXECUTOR_RESTARTED"):
+                handled += 1
         return handled
 
     def _reconcile(self, action_id: str, action: dict[str, Any], attempt: int) -> bool:
@@ -337,10 +345,9 @@ class DeviceRunner:
             blocked = result.get("blocked") or []
             self.status.update(state="blocked" if blocked else "idle",
                                reason=result.get("reason"), blockedWork=blocked)
-            if blocked and self._quarantined(result) and self._heal_due():
-                if self.recover():
-                    idle_since = None
-                    continue
+            if blocked and self._quarantined(result) and self._heal_due() and self.recover():
+                idle_since = None
+                continue
             if idle_exit is not None and time.monotonic() - idle_since >= idle_exit:
                 return "NO_WORK"
             delay = min(float(result.get("retryAfterSeconds") or 30), 300)
@@ -381,8 +388,8 @@ class DeviceRunner:
         finally:
             try:
                 self.client.close()
-            except Exception:  # noqa: BLE001 - closing must not mask the result
-                pass
+            except Exception:
+                logger.debug("runner client close failed", exc_info=True)
             self.lock.release()
 
 
