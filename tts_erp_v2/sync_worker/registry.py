@@ -91,9 +91,15 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="sync_move_collect",
     ),
-    # 2026-11-26: purchase prices are manually maintained. Do not re-register
-    # miaoshou.purchase_price_clean without a product decision; an old enabled
-    # control must not restore scheduled, catch-up or manual execution.
+    # Re-enabled 2026-12-05 by product decision after the 2026-11-26 pause.
+    # Manual costs still take priority over synchronized purchase prices.
+    "miaoshou.purchase_price_clean": JobSpec(
+        job_name="miaoshou.purchase_price_clean",
+        module_path="tts_erp_v2.jobs.miaoshou.purchase_price_clean",
+        interval_seconds=3600,
+        is_tiktok=False,
+        entrypoint="sync_purchase_prices",
+    ),
     "miaoshou.packages": JobSpec(
         job_name="miaoshou.packages",
         module_path="tts_erp_v2.jobs.miaoshou.packages",

@@ -107,11 +107,13 @@ systemctl list-timers '*logrotate*'
 `/healthz` 返回 `service: "tts-erp-v2"` 表示 API 进程响应。Worker 发布后还应查看近期
 任务结果；依赖故障分别核对 PostgreSQL、MinIO 和 frp。
 
-采购价同步停用核验（2026-11-26）：`miaoshou.purchase_price_clean` 的注册入口已注释。
-由人工按上面的 Sync Worker 发布流程切换版本并重启后，确认本次启动的调度器日志不再注册
-该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出也不再包含该任务。
-发布后连续 24 小时确认它没有新的执行记录；旧 Worker 进程退出前仍可能继续调度，
-只发布 API 不会停用采购价同步。历史采购数据保留，采购价由人工维护。
+采购价同步启停核验（2026-11-26 停用，2026-12-05 恢复）：`miaoshou.purchase_price_clean`
+已重新注册，每小时执行。由人工按上面的 Sync Worker 发布流程切换版本并重启后，确认本次启动的
+调度器日志重新注册该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出包含该任务；
+该任务没有历史成功记录时会启动补跑一次。若生产库残留该任务的 `disabled` 控制行，通过
+`PATCH /v2/admin/sync-jobs/miaoshou.purchase_price_clean/enabled`（body `{"enabled": true}`）
+重新启用；旧 Worker 进程退出前不会加载新注册，只发布 API 不会恢复采购价同步。
+历史采购数据保留，同步价格与人工维护并存，人工成本仍优先。
 
 Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上限为
 `MemoryMax=400M`。代码将通用任务子进程并发限制为 2，并为 `miaoshou.*` 保留 1 个
