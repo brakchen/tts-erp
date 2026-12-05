@@ -1817,8 +1817,13 @@ ALTER TABLE plugin.buy_assistant_supplier_logs ALTER COLUMN id ADD GENERATED ALW
 
 CREATE TABLE IF NOT EXISTS plugin.buy_assistant_suppliers (
     id bigint NOT NULL,
-    seller_user_id text NOT NULL,
-    seller_member_id text,
+    seller_user_id text,
+    seller_member_id text NOT NULL,
+    seller_identity text GENERATED ALWAYS AS (
+        CASE
+            WHEN (seller_user_id IS NOT NULL) THEN ('user:'::text || seller_user_id)
+            ELSE ('member:'::text || seller_member_id)
+        END) STORED NOT NULL,
     shop_name text NOT NULL,
     last_offer_id text,
     zhil_rate text NOT NULL,
@@ -3983,12 +3988,6 @@ ALTER TABLE ONLY plugin.buy_assistant_refunds
     ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
 
 
--- Name: buy_assistant_suppliers uq_buy_assistant_suppliers_user; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.buy_assistant_suppliers
-    ADD CONSTRAINT uq_buy_assistant_suppliers_user UNIQUE (seller_user_id);
-
-
 -- Name: order_details uq_order_details_shop_order; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.order_details
@@ -4980,6 +4979,11 @@ CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_supplier ON plugin.buy
 -- Name: ix_buy_assistant_suppliers_shop_name; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_suppliers_shop_name ON plugin.buy_assistant_suppliers USING btree (shop_name);
+
+
+-- Name: uq_buy_assistant_suppliers_identity; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_buy_assistant_suppliers_identity ON plugin.buy_assistant_suppliers USING btree (seller_identity);
 
 
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -

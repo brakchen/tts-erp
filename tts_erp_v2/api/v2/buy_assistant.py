@@ -8,7 +8,8 @@
 
 「支揽率」供应商台账（1688 图搜结果页）：
 - GET    /suppliers              按店铺名批量查询（查到的直接展示，不再点按钮）
-- POST   /suppliers              上报详情页 shopcard 数据，按 seller_user_id upsert；
+- POST   /suppliers              上报详情页 shopcard 数据，按稳定卖家身份 upsert
+                                 （有数字 userId 用 user:<userId>，否则 member:<登录名>）；
                                  zhil_rate / shop_name / shop_data 变化时写日志
 
 全站共享一份列表：ERP 数据查看页（cookie 会话）与插件（API key）读写
@@ -23,7 +24,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -257,7 +258,14 @@ MAX_SUPPLIER_NAMES_PER_QUERY = 200
 
 
 class SupplierRecordInBody(BaseModel):
-    seller_user_id: str = Field(min_length=1, max_length=64, alias="sellerUserId")
+    """一条供应商上报。
+
+    稳定身份：有数字 sellerUserId 用 user:<userId>，否则用 member:<sellerMemberId>。
+    sellerMemberId 是上报原始串（b2b-... 或店铺登录名），必填；sellerUserId 可空。
+    老客户端只带 sellerUserId 时沿用它作为 sellerMemberId。
+    """
+
+    seller_user_id: str | None = Field(default=None, max_length=64, alias="sellerUserId")
     seller_member_id: str | None = Field(default=None, max_length=128, alias="sellerMemberId")
     shop_name: str = Field(min_length=1, max_length=128, alias="shopName")
     offer_id: str | None = Field(default=None, max_length=64, alias="offerId")
@@ -266,11 +274,26 @@ class SupplierRecordInBody(BaseModel):
 
     @field_validator("seller_user_id")
     @classmethod
-    def _user_id_must_be_digits(cls, v: str) -> str:
+    def _user_id_must_be_digits(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         v = v.strip()
+        if not v:
+            return None
         if not v.isdigit():
             raise ValueError("sellerUserId must be digits")
         return v
+
+    @model_validator(mode="after")
+    def _identity_present(self) -> SupplierRecordInBody:
+        member = (self.seller_member_id or "").strip()
+        if member:
+            self.seller_member_id = member
+            return self
+        if not self.seller_user_id:
+            raise ValueError("sellerMemberId or sellerUserId is required")
+        self.seller_member_id = self.seller_user_id
+        return self
 
     @field_validator("shop_name")
     @classmethod
@@ -329,7 +352,11 @@ def post_suppliers(
     body: SupplierUpsertRequest,
     sess: Session = Depends(get_session),  # noqa: B008
 ) -> JSONResponse:
-    """上报供应商 shopcard 数据；按 seller_user_id upsert，值变化写日志。"""
+    """上报供应商 shopcard 数据；按稳定卖家身份 upsert，值变化写日志。
+
+    结果列表元素为该记录的数字 sellerUserId；登录名身份没有数字 id，回退
+    sellerMemberId。
+    """
     request_id = _request_id(request)
     key_prefix = _key_prefix(request)
     path = "/v2/buy-assistant/suppliers"
@@ -340,7 +367,7 @@ def post_suppliers(
         records=[
             SupplierRecordIn(
                 seller_user_id=r.seller_user_id,
-                seller_member_id=r.seller_member_id,
+                seller_member_id=r.seller_member_id or r.seller_user_id or "",
                 shop_name=r.shop_name,
                 offer_id=r.offer_id,
                 zhil_rate=r.zhil_rate,
