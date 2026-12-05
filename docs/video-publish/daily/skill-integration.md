@@ -18,8 +18,11 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --ses
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config> --live
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> recover --session <id> --action-id <id>
+python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> run --planner <planner> --runner <runner> --adapter <adapter> [--devices <serial,...>] [--once] [--print-plan]
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> export-evidence --ref <evidence-ref>
 ```
+
+`run` 是本机常驻执行入口：从 planner 的账号→设备映射推导每台机一个 execution session，并发领取、执行、回传，并把状态写进 `--status-dir`（缺省为 journal 同级 `status/`）的 `<serial>.json`。同一台机第二个 runner 被本机锁拒绝；`stop` 文件是优雅停止方式。原子命令保留给排查与单步恢复。模型会话不应在 turn 内手工循环 claim/execute：手机动作单条耗时数分钟，会话退出会中断执行。
 
 preview/submit 使用普通 readwrite 角色授权；同一 API 凭据可能同时满足建批和 executor 请求的角色条件。宿主仍须明确区分规划入口与执行入口，执行模式只领取和回报。先保存并审阅 preview 返回的规范 manifest，再 submit；客户端移除 preview 的 serverTime/plannedCount。素材扫描的 sourceManifestHash 仅用于本地对账；权威 manifestHash 由服务端规范化后返回。两个命令的请求 ID 均在发送前持久保存，超时重用同一 key，不手写重建 HTTP 请求。
 
@@ -54,8 +57,10 @@ prepare 默认只预览；Apply 产出 `<root>/<date>/{planner,runner,adapter,no
 `manifest --config <file> --date YYYY-MM-DD` 只读取素材，不连接 ERP/设备。配置示例：
 
 ```json
-{"policyVersion":"v1","stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old-2026-11-29","directory":"D:/materials/4店/老品/2026-11-29","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
+{"policyVersion":"v1","linkEnabled":false,"stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old-2026-11-29","directory":"D:/materials/4店/老品/2026-11-29","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
 ```
+
+`linkEnabled` 缺省为 `true`。设为 `false` 时该批次只做发布与收尾，不派 `link_one`/`audit_batch`，各机在发布落定后立即 `closeout_device`；挂链由独立链路处理。
 
 复用旧 batch_plan 的日期/SPU/MP4层级、两类文案文件及整 SPU 连续均分规则，但不导入会探测设备的 store_routes。账号以稳定 identity 去重，临时离线份额保留。每视频包含 sourceId、相对路径、SHA256、大小、文案/文案来源与计划账号。禁止把多视频总文案静默当每条文案；不能确定对应时拒绝。重复导入保持 publicationKey；素材变化保留身份并由服务器检测计划冲突。符号链接逃出源目录、缺目录、空源、缺文案均失败。
 

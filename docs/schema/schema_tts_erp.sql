@@ -2564,6 +2564,22 @@ CREATE TABLE IF NOT EXISTS publishing.daily_device_bindings (
 
 -- Name: daily_events; Type: TABLE; Schema: publishing; Owner: -
 
+CREATE TABLE IF NOT EXISTS publishing.daily_event_outbox (
+    id bigint NOT NULL,
+    batch_id uuid,
+    action_id uuid,
+    incident_id uuid,
+    event_key text NOT NULL,
+    sequence integer,
+    kind text NOT NULL,
+    actor text NOT NULL,
+    payload jsonb NOT NULL,
+    notification_state text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    published_at timestamp with time zone
+);
+
+
 CREATE TABLE IF NOT EXISTS publishing.daily_events (
     id bigint NOT NULL,
     batch_id uuid,

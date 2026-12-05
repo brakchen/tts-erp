@@ -9,10 +9,11 @@ description: 通过 tts-erp 规划每日视频批次，领取、执行和回传�
 
 执行模式（普通定时唤醒与继续执行）：
 
-1. 只建立或恢复 execution session，保留同一私有 journal；不自行扫描、重建或修改店铺范围。
-2. 原子 `claim`。每次新领取使用新 request key；仅响应丢失重试原请求时复用原 key。`wait/hold/done` 按服务器原因和 retryAfterSeconds 等待或汇报；没有执行者时任务不会自动推进。
-3. 对返回的 action 先 dry-run 核对 operation、批次、设备、账号和内容。使用受控 `execute --live` 执行已授权动作；客户端自动续租，每个关键步骤取得许可，并耐久记录结果。
-4. 结束后以服务器 finish 返回的业务状态为准，再领取下一动作。CLI 正常退出只表示协议请求完成，不表示整批发布或挂链成功。
+1. 只使用本机已批准的 planner/runner/adapter 配置与同一私有 journal；不自行扫描、重建或修改店铺范围。
+2. 先跑 `run --print-plan` 核对每台手机的会话声明（资源、操作、店铺）。它不连服务端、不操作设备。
+3. 用 `run` 起常驻执行：每台手机一个 execution session，后台领取、执行、回传并写状态文件。同一台手机只允许一个 runner；第二个会被本机锁拒绝。
+4. 模型会话每档只负责启动、读状态文件和按 blocked 原因处理人工项；不要在模型 turn 内手工拼 claim/execute 循环，也不要让手机动作阻塞在会话里。
+5. 结束后以服务器批次状态为准。runner 退出只表示本机没有更多可领动作，不表示整批发布或挂链成功。
 
 验证码立即报告并保留手机现场。用户“已处理”只触发服务器派发的 `verify_human_resolution`，普通发布、切号、收尾继续受 hold 约束。
 

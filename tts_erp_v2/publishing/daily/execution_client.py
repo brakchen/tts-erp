@@ -12,10 +12,11 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Self
 from uuid import uuid4
 
 import httpx
@@ -225,6 +226,16 @@ class ExecutionClient:
     def context(self, session_id: str, action: dict[str, Any]) -> ActionContext:
         return ActionContext(self, session_id, action)
 
+    def reconcile(self, action_id: str, *, facts: dict[str, Any], evidence_refs: list[str], request_key: str) -> dict[str, Any]:
+        """Prove a crashed executor stopped so the server can release its phone.
+
+        Only the three positive facts plus local evidence are submitted; the
+        server still decides whether an unknown write becomes a verification.
+        """
+        from uuid import UUID
+        action_id = str(UUID(action_id))
+        return self._post(f"/actions/{action_id}/reconcile", {"facts": facts, "evidenceRefs": evidence_refs}, request_key)
+
     def recover(self, action_id: str, session_id: str) -> dict[str, Any]:
         # UUID validation prevents caller-controlled paths.
         from uuid import UUID
@@ -283,7 +294,7 @@ class ActionContext:
         self.check()
         return result
 
-    def __enter__(self) -> ActionContext:
+    def __enter__(self) -> Self:
         self.heartbeat()
         last_ok = time.monotonic()
         # Tolerate short transport outages: the server lease outlives several
@@ -295,7 +306,7 @@ class ActionContext:
             while not self._stop.wait(self._interval):
                 try:
                     self.heartbeat()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     detail = f"{type(exc).__name__}: {exc}"
                     if exc.__cause__ is not None:
                         detail += f" <- {type(exc.__cause__).__name__}: {exc.__cause__}"
@@ -310,7 +321,7 @@ class ActionContext:
         self._heartbeat_thread.start()
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self._stop.set()
         if self._heartbeat_thread:
             self._heartbeat_thread.join(timeout=self.client.http.timeout.read or 30)
@@ -359,7 +370,7 @@ class ActionContext:
             raise ExecutionError("STEP_NOT_AUTHORIZED")
         if grant.get("ownerGeneration") != self.owner["ownerGeneration"] or grant.get("controlVersion") != self.control_version:
             raise ExecutionError("STEP_GRANT_SCOPE_MISMATCH")
-        expires = datetime.fromisoformat(grant["expiresAt"].replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(grant["expiresAt"])
         if expires.tzinfo is None or expires <= datetime.now(UTC):
             raise ExecutionError("STEP_GRANT_EXPIRED")
         self.check()

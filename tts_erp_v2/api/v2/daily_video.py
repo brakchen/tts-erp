@@ -1,6 +1,7 @@
 """Daily task commands. Phone/browser effects remain in scoped pull executors."""
 from __future__ import annotations
 
+from logging import getLogger
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -8,12 +9,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
-from tts_erp_v2.publishing.daily import service, read_model
-from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS, canonical_hash
-from tts_erp_v2.publishing.daily.repository import add_event, device_binding_map, lock_event_stream
+from tts_erp_v2.publishing.daily import read_model, service
+from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError, canonical_hash
+from tts_erp_v2.publishing.daily.repository import (
+    add_event,
+    device_binding_map,
+    lock_event_stream,
+)
 
 
 class PrivateInputRoute(APIRoute):
@@ -51,15 +57,35 @@ def actor(request: Request) -> str:
     return "key:" + str(key_hash)
 
 
+logger = getLogger(__name__)
+
+
 def call(session, request, operation: str, params: dict, *, write: bool = False):
-    try:
-        result = getattr(service, operation)(session, actor(request), params)
-        if write:
-            session.commit()
-        return result
-    except DailyError as error:
-        session.rollback()
-        raise HTTPException(error.http_status, {"code": error.code}) from None
+    # Every command takes its locks in one total order - batch advisory lock,
+    # then action row, then resource rows sorted by key - so the known cycles
+    # cannot form. The retry below is a last-resort guard only.
+    for attempt in range(2):
+        try:
+            result = getattr(service, operation)(session, actor(request), params)
+            if write:
+                session.commit()
+                # Audit events are queued inside the business transaction and
+                # copied into the ordered stream immediately afterwards.
+                try:
+                    service.drain_events(session)
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    logger.exception("daily event drain failed")
+            return result
+        except DailyError as error:
+            session.rollback()
+            raise HTTPException(error.http_status, {"code": error.code}) from None
+        except OperationalError as error:
+            session.rollback()
+            if attempt == 0 and getattr(error.orig, "sqlstate", None) == "40P01":
+                continue
+            raise
 
 
 def expected_version(body):

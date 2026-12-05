@@ -20,6 +20,8 @@
 
 发布提交和平台核实分开；挂链创建和读回核实分开；音乐质量和收尾分开。异常/未完成项保持在分母。三轮补发预算写入原批次/设备的恢复记录，仅针对有明确未提交证据的缺项。租约到期不是手机空闲证明；未知提交只进入核验。
 
+挂链与发布可以彻底解耦：批次创建时传 `linkEnabled=false`，发布侧在视频全部落定后直接给各机派 `closeout_device`，不再等浏览器节点的 link/audit，也不进入 `linking` 阶段；终态仍按已发布子集判定 `complete`/`partial`。默认 `linkEnabled=true` 保持历史行为。`linkEnabled` 进入 manifest 规范化结果与 `manifestHash`，只在首次建批时生效。
+
 首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、账号、提交窗口和唯一候选建立作品归属。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
 
 明确未提交且补发预算耗尽/已过截止的缺项不会阻止成功子集挂链。全批发布进入确定终态后，仅核实已发布子集的链接，再核实全部设备收尾；有缺口最终是 `partial`，没有缺口才是 `complete`。结果未知、仍在途或有 hold 时不能用“部分完成”跳过恢复。
@@ -27,6 +29,22 @@
 注册执行会话前，管理员必须授予 principal 的资源、店铺和操作范围。`GET /me` 返回该 principal 的稳定 actor 标识。客户端注册声明必须全部属于持久授权的子集；任一资源、店铺或操作越界都会被拒绝，不会静默取交集。会话 token 存 hash；executor 请求必须同时带执行会话身份、token 与当前 generation。服务端冻结输入 hash、controlVersion、步骤许可。客户端在不可逆动作前持久化 journal；重启后先同步事实。
 
 资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；手机界面可提交 published_verified 观察，但缺少平台作品 ID 时服务端仍保留身份未确认，等待精确标记扫描，不能直接挂链或计为全部完成。
+
+## 领取并发模型
+
+领取不使用全局锁。三层各自独立：
+
+| 层 | 保护 | 机制 |
+|---|---|---|
+| 动作 | 一条动作只属于一个会话 | 条件 `UPDATE ... WHERE status='queued'` + `uq_daily_session_active_slot` 唯一索引；冲突方换下一个候选 |
+| 资源 | 一台设备/一个账号同一时刻一个动作 | 逐 key 条件 `UPDATE ... WHERE state='idle'`，按 key 排序避免交叉加锁；设备槽用 `pg_try_advisory_xact_lock` |
+| 批次 | 阶段推进 | 批次级 advisory lock（`daily:batch:<id>`），`_expire` 与 `_advance` 都在其内 |
+
+一次领取最多扫描 32 个候选，全部输给并发时返回 `CLAIM_CONTENTION` 与 `retryAfterSeconds=1`，客户端立即重领。
+
+所有命令按同一总序加锁，避免死锁：**批次 advisory 锁 → 动作行 → 资源行（按 key 排序）**。凡是同时需要批次锁和动作/资源的命令（`finish`、`append_events`、`_expire`、`pause/resume/void`）都先取批次锁；`claim` 只取动作行与资源行，且设备槽用 try-lock 不等待，因此不会与批次锁持有者形成环。API 层的 `40P01` 重放只是兜底，不是机制。竞态用提交前补偿堵住：`authorize_step('submit')` 会重新校验店铺预检、发布窗口和 hold，这是真正的不可逆点。
+
+审计事件先写 `publishing.daily_event_outbox`（业务事务不拿事件锁），提交后由 `drain_events` 在全局事件锁内分配顺序 id 写入 `daily_events`；因此 `GET /events?cursor=` 的契约不变。客户端事件与通知事件仍同步写入。`_expire` 与截止取消使用条件更新，避免覆盖并发完成的结果。
 
 ## 验证码交互
 
@@ -53,7 +71,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |
 | GET `/holds`、`/holds/{id}`、`/resources` | 人工待办、占用与通知状态 |
 | POST `/holds/{id}/ack`、`/request-recheck` | 知晓和交还后复查两个不同动作 |
-| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作 |
+| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作；无可领动作时 `claim` 仍返回 `wait`，并用 `reason` 与 `blocked[]` 说明原因（资源隔离、店级预检未过、人工暂停、窗口关闭、设备被占用）；确实没有工作时 `reason` 为 `NO_ELIGIBLE_WORK` |
 | POST `/executor/actions/{id}/heartbeat`、`/authorize-step`、`/events`、`/finish` | 续租、步骤许可、证据与结果 |
 | GET `/executor/actions/{id}` | 查询原动作；token 放 `X-Daily-Session-Token` header，不能放 URL |
 | GET `/events` | 游标读取事件，不能以 memory 代替 |

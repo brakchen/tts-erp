@@ -117,12 +117,16 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
             "accountsSnapshot": sorted(by_account.values(), key=lambda x: (x["deviceSerial"], x["accountId"])),
             "videos": sorted(videos, key=lambda x: x["publicationKey"]),
         })
+    link_enabled = params.get("linkEnabled", True)
+    if type(link_enabled) is not bool:
+        raise DailyError("INVALID_LINK_POLICY", 422)
     manifest = {
         "schemaVersion": 1,
         "workflowKey": params.get("workflowKey", "daily-video"),
         "businessDate": business_date.isoformat(),
         "timezone": "Asia/Shanghai",
         "policyVersion": params.get("policyVersion", "v1"),
+        "linkEnabled": link_enabled,
         "storePlans": sorted(normalized, key=lambda x: x["shopPk"]),
     }
     require_text(manifest, "workflowKey", max_length=100)

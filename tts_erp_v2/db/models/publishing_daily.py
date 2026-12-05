@@ -11,8 +11,18 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity,
-    Index, Integer, Text, UniqueConstraint, text,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -221,6 +231,35 @@ class DailyEvent(Base):
     notification_state: Mapped[str] = mapped_column(Text, nullable=False, default="none")
     notification_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class DailyEventOutbox(Base):
+    """Audit events queued without the ordered stream lock.
+
+    A business transaction appends here with a plain insert, so it never holds
+    ``daily:event-stream`` until commit. ``drain_events`` assigns
+    ``daily_events`` identities in a short serialized transaction, keeping the
+    reader contract (id order == commit order) while claims run concurrently.
+    """
+
+    __tablename__ = "daily_event_outbox"
+    __table_args__ = (
+        UniqueConstraint("event_key", name="uq_daily_event_outbox_key"),
+        Index("ix_daily_event_outbox_pending", "id", postgresql_where=text("published_at IS NULL")),
+        {"schema": "publishing"},
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    batch_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"))
+    action_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_actions.id", ondelete="RESTRICT"))
+    incident_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_holds.id", ondelete="RESTRICT"))
+    event_key: Mapped[str] = mapped_column(Text, nullable=False)
+    sequence: Mapped[int | None] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    actor: Mapped[str] = mapped_column(Text, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    notification_state: Mapped[str] = mapped_column(Text, nullable=False, default="none")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DailyCommand(Base):
