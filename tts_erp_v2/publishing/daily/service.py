@@ -69,10 +69,23 @@ from tts_erp_v2.publishing.daily.repository import (
     try_advisory_lock,
     try_lock_device_slot,
 )
+from tts_erp_v2.publishing.daily.repository import (
+    drain_events as _drain_events,
+)
 
 
 def _time(session: Session) -> dict:
     return {"serverTime": iso(database_now(session))}
+
+
+def drain_events(session: Session, *, limit: int = 200) -> int:
+    """Publish queued audit events into the ordered stream.
+
+    Exposed through this module because the API calls it after each write. A
+    plain re-export gets removed by the linter as an unused import, which
+    silently turns audit events into a growing outbox.
+    """
+    return _drain_events(session, limit=limit)
 
 
 _DEVICE_SERIAL_RE = re.compile(r"[A-Za-z0-9]{4,64}")
@@ -419,7 +432,7 @@ def _advance(session: Session, batch: DailyBatch) -> None:
         return
     videos = _videos(session, batch)
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
-    if batch.phase == "planned" and any(a.status in {"leased", "inflight"} for a in actions):
+    if batch.phase == "planned" and any(a.status != "queued" for a in actions):
         # Promoting here (under the batch lock) keeps claim out of the batch row.
         batch.phase = "publishing"
         batch.row_version += 1
