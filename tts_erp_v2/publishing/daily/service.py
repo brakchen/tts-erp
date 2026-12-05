@@ -687,9 +687,12 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
         ).order_by(DailyAction.created_at, DailyAction.id).limit(CLAIM_CANDIDATE_LIMIT)))
         candidates.sort(key=lambda a: 0 if a.operation == "verify_human_resolution" else 1)
         contended = False
+        blocked_batches: list = []
         for action in candidates:
             batch = session.get(DailyBatch, action.batch_id)
             assert batch is not None
+            if batch.id not in blocked_batches:
+                blocked_batches.append(batch.id)
             reason = _ineligible_reason(session, action, batch, precheck_passes)
             if reason is not None:
                 record(reason, action)
@@ -719,13 +722,18 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             DailyBatch.deleted_at.is_(None),
             DailyBatch.id.in_(select(DailyStorePlan.batch_id).where(DailyStorePlan.shop_pk.in_(owner.shop_pks))),
         ).order_by(DailyBatch.business_date, DailyBatch.id).limit(3)))
-        if scoped:
+        expired = None
+        if blocked_batches or scoped:
             expired = session.scalar(select(DailyAction.batch_id).where(
-                DailyAction.batch_id.in_(scoped),
+                DailyAction.batch_id.in_(blocked_batches or scoped),
                 DailyAction.status.in_(["leased", "inflight"]),
                 DailyAction.lease_expires_at <= now,
             ).limit(1))
-            advance_batch(session, expired or scoped[0], wait=False)
+        # Advance the batches this poll actually looked at; an arbitrary older
+        # batch in the same shops must not be advanced instead of a blocked one.
+        targets = [expired] if expired else blocked_batches[:2] or scoped[:1]
+        for batch_id in targets:
+            advance_batch(session, batch_id, wait=False)
         if contended:
             return {"status": "wait", "reason": "CLAIM_CONTENTION", "retryAfterSeconds": 1, **_time(session)}
         if blocked:
