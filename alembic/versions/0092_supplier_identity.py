@@ -41,7 +41,7 @@ from collections.abc import Sequence
 
 from alembic import op  # pyright: ignore[reportAttributeAccessIssue]
 
-revision: str = "0092_buy_assistant_supplier_identity"
+revision: str = "0092_supplier_identity"
 down_revision: str | None = "0091_ad_observation_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

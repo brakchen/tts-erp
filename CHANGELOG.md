@@ -5,7 +5,7 @@
 - 1688 图搜自然结果卡的 `data-renderkey`（如 `1_3_normal_aijockjock_1046755512150`）
   只有店铺登录名，解析不出数字 sellerUserId；buy-assistant 1.14.2 起这类卡片
   也注入按钮并上报。原表 `seller_user_id NOT NULL` + 唯一键会拒绝入库。
-- 迁移 `0092_buy_assistant_supplier_identity`：`seller_user_id` 改为可空，
+- 迁移 `0092_supplier_identity`：`seller_user_id` 改为可空，
   `seller_member_id` 用 userId 回填后置为非空；新增生成列 `seller_identity`
   （有数字 userId 用 `user:<userId>`，否则 `member:<登录名>`）与唯一索引，
   广告位记录的 `b2b-...` 随机后缀变化时不会再新建一行。
