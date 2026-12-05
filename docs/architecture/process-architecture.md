@@ -88,8 +88,8 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `child_process.py`：定时子进程启动、等待退出及孤立 running 审计补偿。
 - `job_runner.py`：继续适配 `jobs.runner` 的审计生命周期，不增加第二套 owner。
 
-定时路径为 `scheduler → child_process → CLI → execution → jobs`：通用线程池最多等待两个
-一次性子进程，`miaoshou.*` 另有 1 个专用执行槽（合计最多 3 个），每个任务
+定时路径为 `scheduler → child_process → CLI → execution → jobs`：通用线程池最多等待一个
+一次性子进程，`miaoshou.*` 另有 1 个专用执行槽（合计最多 2 个），每个任务
 `max_instances=1`。不能因模块拆分改成调度进程内执行。
 手动 API 保持原来的执行环境，不强制变为子进程。`scheduler` 对原公开导出保留显式
 重导出兼容，内部消费者及测试应使用实际职责模块，不依赖 facade 私有执行函数。
