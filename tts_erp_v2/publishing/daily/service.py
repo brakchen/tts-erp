@@ -14,6 +14,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -590,6 +591,13 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
         input_hash = canonical_hash(input_value)
     savepoint = session.begin_nested()
     try:
+        # A phone or account that was never leased has no resource row yet; the
+        # conditional update below would then match nothing and look like a lost
+        # race forever. Create the idle row first, exactly like lock_resources.
+        for key in sorted(set(action.resources)):
+            session.execute(pg_insert(DailyResourceLease).values(
+                resource_key=key, generation=0, state="idle",
+            ).on_conflict_do_nothing())
         taken = session.execute(
             update(DailyAction)
             .where(DailyAction.id == action.id, DailyAction.status == "queued")
