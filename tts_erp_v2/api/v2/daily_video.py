@@ -21,6 +21,8 @@ from tts_erp_v2.publishing.daily.repository import (
     lock_event_stream,
 )
 
+logger = getLogger(__name__)
+
 
 class PrivateInputRoute(APIRoute):
     def get_route_handler(self):
@@ -34,6 +36,13 @@ class PrivateInputRoute(APIRoute):
                 return JSONResponse(status_code=422, content={"detail": {"code": "INVALID_REQUEST"}})
             except DailyError as error:
                 return JSONResponse(status_code=error.http_status, content={"detail": {"code": error.code}})
+            except HTTPException:
+                # Role/CSRF rejections keep their own status and body.
+                raise
+            except Exception as error:
+                logger.exception("daily-video command failed")
+                return JSONResponse(status_code=500, content={
+                    "detail": {"code": "INTERNAL_ERROR", "kind": type(error).__name__}})
         return safe
 
 
@@ -55,9 +64,6 @@ def actor(request: Request) -> str:
     if not key_hash:
         raise HTTPException(403, {"code": "IDENTIFIED_PRINCIPAL_REQUIRED"})
     return "key:" + str(key_hash)
-
-
-logger = getLogger(__name__)
 
 
 def call(session, request, operation: str, params: dict, *, write: bool = False):
