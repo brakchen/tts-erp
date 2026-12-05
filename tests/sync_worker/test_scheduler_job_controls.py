@@ -47,7 +47,7 @@ def test_set_job_enabled_rejects_unknown_job(db_session) -> None:
         set_job_enabled(db_session, "unknown.job", False)
 
 
-def test_retired_purchase_price_job_is_not_scheduled_with_old_enabled_control(
+def test_purchase_price_job_is_scheduled_with_old_enabled_control(
     db_session,
 ) -> None:
     job_name = "miaoshou.purchase_price_clean"
@@ -60,11 +60,11 @@ def test_retired_purchase_price_job_is_not_scheduled_with_old_enabled_control(
     )
     db_session.flush()
 
-    assert job_name not in get_job_control_values(db_session)
+    assert get_job_control_values(db_session)[job_name] == CONTROL_ENABLED
     factory = MagicMock()
     factory.return_value.__enter__.return_value = db_session
     sched = scheduler.build_scheduler(session_factory=factory)
-    assert job_name not in {job.id for job in sched.get_jobs()}
+    assert job_name in {job.id for job in sched.get_jobs()}
 
 
 def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
@@ -72,20 +72,27 @@ def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
     sched = scheduler.build_scheduler(session_factory=factory)
     jobs = {job.id: job for job in sched.get_jobs()}
 
-    for name in ("miaoshou.collect_box", "miaoshou.move_collect", "miaoshou.packages"):
+    for name in (
+        "miaoshou.collect_box",
+        "miaoshou.move_collect",
+        "miaoshou.purchase_price_clean",
+        "miaoshou.packages",
+    ):
         assert jobs[name].executor == "miaoshou"
     for name in ("tiktok.orders", "fx.sync", "spu.image_mirror"):
         assert jobs[name].executor == "default"
 
 
-def test_retired_purchase_price_job_cannot_be_enabled() -> None:
-    session = MagicMock()
-    with pytest.raises(KeyError, match="miaoshou.purchase_price_clean"):
-        set_job_enabled(session, "miaoshou.purchase_price_clean", True)
-    session.execute.assert_not_called()
+def test_purchase_price_job_can_be_enabled(db_session) -> None:
+    job_name = "miaoshou.purchase_price_clean"
+    set_job_enabled(db_session, job_name, False)
+    assert is_job_enabled(db_session, job_name) is False
+
+    set_job_enabled(db_session, job_name, True)
+    assert is_job_enabled(db_session, job_name) is True
 
 
-def test_retired_purchase_price_job_cannot_be_run_manually(
+def test_purchase_price_job_can_be_run_manually(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory = MagicMock()
@@ -93,10 +100,10 @@ def test_retired_purchase_price_job_cannot_be_run_manually(
     dispatch = MagicMock()
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
 
-    with pytest.raises(KeyError, match="miaoshou.purchase_price_clean"):
-        execution.run_scheduled_job_once("miaoshou.purchase_price_clean")
-    factory.assert_not_called()
-    dispatch.assert_not_called()
+    execution.run_scheduled_job_once("miaoshou.purchase_price_clean")
+    factory.assert_called_once()
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args[0].job_name == "miaoshou.purchase_price_clean"
 
 
 def test_make_executor_skips_disabled_tiktok_job(

@@ -66,6 +66,7 @@ EXPECTED_JOB_INTERVALS = {
     "token.refresh": 21600,
     "miaoshou.collect_box": 1800,
     "miaoshou.move_collect": 1800,
+    "miaoshou.purchase_price_clean": 3600,
     "miaoshou.packages": 1800,
     "spu.image_mirror": 1800,
     "fx.sync": 3600,
@@ -75,8 +76,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 8 system jobs."""
-    assert len(JOBS) == 14
+    """The registry contains 6 TikTok jobs and 9 system jobs."""
+    assert len(JOBS) == 15
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:
@@ -109,6 +110,14 @@ def test_jobs_registry_tiktok_jobs_default_to_is_tiktok_true() -> None:
         assert JOBS[name].is_tiktok is True
         assert JOBS[name].entrypoint == "run"  # default
         assert JOBS[name].needs_token_registry is False
+
+
+def test_jobs_registry_includes_miaoshou_purchase_price_clean() -> None:
+    spec = JOBS["miaoshou.purchase_price_clean"]
+    assert spec.module_path == "tts_erp_v2.jobs.miaoshou.purchase_price_clean"
+    assert spec.entrypoint == "sync_purchase_prices"
+    assert spec.interval_seconds == 3600
+    assert spec.is_tiktok is False
 
 
 def test_jobs_registry_includes_miaoshou_packages() -> None:
