@@ -33,6 +33,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -809,12 +810,15 @@ class BuyAssistantRefund(Base):
 # ── buy_assistant_suppliers ─────────────────────────────────────────
 # buy-assistant 插件「支揽率」供应商台账：插件在 1688 图搜结果页
 # 点「支揽率」按钮后上报详情页 shopcard 数据，全站共享一份；
-# seller_user_id（1688 卖家数字 userId）是唯一识别键。
+# seller_identity 是稳定身份键（有数字 userId 用 user:<userId>，否则
+# member:<店铺登录名>），seller_member_id 是上报原始串（b2b 后缀可能变化）。
 class BuyAssistantSupplier(Base):
     __tablename__ = "buy_assistant_suppliers"
     __table_args__ = (
-        UniqueConstraint(
-            "seller_user_id", name="uq_buy_assistant_suppliers_user"
+        Index(
+            "uq_buy_assistant_suppliers_identity",
+            "seller_identity",
+            unique=True,
         ),
         CheckConstraint(
             "seller_user_id ~ '^[0-9]+$'",
@@ -836,8 +840,16 @@ class BuyAssistantSupplier(Base):
         primary_key=True,
         server_default=text("generate_always_as_identity()"),
     )
-    seller_user_id: Mapped[str] = mapped_column(Text, nullable=False)
-    seller_member_id: Mapped[str | None] = mapped_column(Text)
+    seller_user_id: Mapped[str | None] = mapped_column(Text)
+    seller_member_id: Mapped[str] = mapped_column(Text, nullable=False)
+    seller_identity: Mapped[str] = mapped_column(
+        Text,
+        Computed(
+            "CASE WHEN seller_user_id IS NOT NULL THEN 'user:' || seller_user_id "
+            "ELSE 'member:' || seller_member_id END",
+            persisted=True,
+        ),
+    )
     shop_name: Mapped[str] = mapped_column(Text, nullable=False)
     last_offer_id: Mapped[str | None] = mapped_column(Text)
     zhil_rate: Mapped[str] = mapped_column(Text, nullable=False)

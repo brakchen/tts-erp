@@ -2,7 +2,9 @@
 
 退款管理：全站共享一份列表，created_by 仅记录创建者用于展示溯源。
 供应商支揽率：插件在 1688 图搜页查询/上报详情页 shopcard 数据，
-seller_user_id 唯一；zhil_rate / shop_name / shop_data 变化时写日志。
+seller_identity（有数字 userId 用 user:<userId>，否则 member:<登录名>）唯一；
+seller_user_id 可空，seller_member_id 为上报原始串（b2b 后缀可能变化）。
+zhil_rate / shop_name / shop_data 变化时写日志。
 所有函数不 commit，由 HTTP 层控制事务边界。
 """
 
@@ -114,10 +116,10 @@ MAX_SUPPLIER_NAMES_PER_QUERY = 200
 
 
 class SupplierRecordIn(NamedTuple):
-    seller_user_id: str
     shop_name: str
     zhil_rate: str
-    seller_member_id: str | None = None
+    seller_member_id: str
+    seller_user_id: str | None = None
     offer_id: str | None = None
     shop_data: list[dict[str, Any]] | None = None
 
@@ -129,10 +131,23 @@ class SupplierUpsertResult(NamedTuple):
     logged: int
 
 
+def _supplier_label(user_id: str | None, member_id: str) -> str:
+    """结果列表元素：有数字 userId 用 userId，登录名身份回退 memberId。"""
+    return user_id or member_id
+
+
+def _supplier_identity(rec: SupplierRecordIn) -> str:
+    """稳定身份：广告位卡用数字 userId（memberId 后缀可能漂移），否则用登录名。"""
+    if rec.seller_user_id:
+        return f"user:{rec.seller_user_id}"
+    return f"member:{rec.seller_member_id}"
+
+
 def _supplier_snapshot(row: BuyAssistantSupplier) -> dict[str, Any]:
     return {
         "zhilRate": row.zhil_rate,
         "shopName": row.shop_name,
+        "sellerUserId": row.seller_user_id,
         "sellerMemberId": row.seller_member_id,
         "lastOfferId": row.last_offer_id,
         "shopData": row.shop_data,
@@ -142,13 +157,21 @@ def _supplier_snapshot(row: BuyAssistantSupplier) -> dict[str, Any]:
 def list_suppliers_by_names(
     session: Session, *, names: list[str]
 ) -> list[BuyAssistantSupplier]:
-    """按店铺名批量查询供应商记录（全站共享台账）。"""
+    """按店铺名批量查询；同一店铺名有多行（登录名 / b2b-...）时返回最新一行。"""
     if not names:
         return []
-    stmt = select(BuyAssistantSupplier).where(
-        BuyAssistantSupplier.shop_name.in_(names)
+    stmt = (
+        select(BuyAssistantSupplier)
+        .where(BuyAssistantSupplier.shop_name.in_(names))
+        .order_by(
+            BuyAssistantSupplier.updated_at.desc(),
+            BuyAssistantSupplier.id.desc(),
+        )
     )
-    return list(session.execute(stmt).scalars())
+    latest: dict[str, BuyAssistantSupplier] = {}
+    for row in session.execute(stmt).scalars():
+        latest.setdefault(row.shop_name, row)
+    return [latest[name] for name in names if name in latest]
 
 
 def upsert_suppliers(
@@ -157,34 +180,39 @@ def upsert_suppliers(
     created_by: str,
     records: list[SupplierRecordIn],
 ) -> SupplierUpsertResult:
-    """按 seller_user_id upsert；zhil_rate / shop_name / shop_data 变化时写日志。"""
+    """按稳定身份 upsert；zhil_rate / shop_name / shop_data 变化时写日志。
+
+    身份有数字 userId 时用 ``user:<userId>``（b2b memberId 后缀漂移不换行），
+    登录名身份用 ``member:<login>``。上报的 seller_member_id 原串静默跟随。
+    """
     now = datetime.now(UTC)
     created: list[str] = []
     updated: list[str] = []
     unchanged: list[str] = []
     logged = 0
 
-    # 同一批次重复 seller_user_id 去重，后者覆盖前者
+    # 同一批次重复身份去重，后者覆盖前者
     deduped: dict[str, SupplierRecordIn] = {}
     for rec in records:
-        deduped[rec.seller_user_id] = rec
+        deduped[_supplier_identity(rec)] = rec
     if not deduped:
         return SupplierUpsertResult(created=created, updated=updated,
                                     unchanged=unchanged, logged=logged)
 
     stmt = select(BuyAssistantSupplier).where(
-        BuyAssistantSupplier.seller_user_id.in_(list(deduped))
+        BuyAssistantSupplier.seller_identity.in_(list(deduped))
     )
     existing = {
-        row.seller_user_id: row for row in session.execute(stmt).scalars()
+        row.seller_identity: row for row in session.execute(stmt).scalars()
     }
 
-    for uid, rec in deduped.items():
-        row = existing.get(uid)
+    for identity, rec in deduped.items():
+        label = _supplier_label(rec.seller_user_id, rec.seller_member_id)
+        row = existing.get(identity)
         if row is None:
             session.add(
                 BuyAssistantSupplier(
-                    seller_user_id=uid,
+                    seller_user_id=rec.seller_user_id,
                     seller_member_id=rec.seller_member_id,
                     shop_name=rec.shop_name,
                     last_offer_id=rec.offer_id,
@@ -193,7 +221,7 @@ def upsert_suppliers(
                     created_by=created_by,
                 )
             )
-            created.append(uid)
+            created.append(label)
             continue
 
         before = _supplier_snapshot(row)
@@ -209,6 +237,7 @@ def upsert_suppliers(
             row.shop_name = rec.shop_name
         if row.shop_data != rec.shop_data:
             row.shop_data = rec.shop_data
+        # 原始 memberId 可能带新的随机后缀，跟随更新但不参与身份
         if row.seller_member_id != rec.seller_member_id:
             row.seller_member_id = rec.seller_member_id
         if row.last_offer_id != rec.offer_id:
@@ -225,9 +254,9 @@ def upsert_suppliers(
                 )
             )
             logged += 1
-            updated.append(uid)
+            updated.append(label)
         else:
-            unchanged.append(uid)
+            unchanged.append(label)
 
     return SupplierUpsertResult(created=created, updated=updated,
                                 unchanged=unchanged, logged=logged)

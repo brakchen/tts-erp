@@ -902,7 +902,12 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
 点击后调详情页 shopcard 接口拿到支揽率等店铺指标并上报本端点留存；
 图搜页扫描时按店铺名批量 GET，有记录直接展示，没有才显示按钮。
 全站共享一份台账（与退款台账同策略），GET 需 **readonly**，写需 **readwrite**。
-`sellerUserId`（1688 卖家数字 userId）是唯一识别键；支揽率等数据刷新时
+
+身份键是稳定的卖家身份：有数字 `sellerUserId` 时用 user:<sellerUserId>（同一卖家
+`b2b-...` 后缀变化不会新增行），否则用登录名 member:<sellerMemberId>。
+`sellerMemberId` 是上报的原始串（`b2b-{sellerUserId}{5位后缀}` 或店铺登录名），
+`sellerUserId` 只有广告位卡能解析，可空。同一店铺可能出现登录名 / `b2b-...`
+两行，GET 按店铺名只返回最新一行。支揽率等数据刷新时
 `plugin.buy_assistant_supplier_logs` 记录每次变更前后的快照
 （只有 `zhilRate` / `shopName` / `shopData` 变化才写日志，创建不写）。
 
@@ -918,24 +923,42 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
  "createdAt": "2026-12-03T08:00:00+00:00", "updatedAt": "..."}
 ```
 
+登录名身份的记录 `sellerUserId` 为 `null`：
+
+```json
+{"sellerUserId": null, "sellerMemberId": "aijockjock",
+ "shopName": "嘉兴市爱亚电子商务有限公司", "lastOfferId": "1046755512150",
+ "zhilRate": "97.5%", "shopData": [...], "createdBy": "key:…",
+ "createdAt": "...", "updatedAt": "..."}
+```
+
 #### `POST /v2/buy-assistant/suppliers`
 
-批量上报，按 `sellerUserId` upsert。Body：
+批量上报，按 `sellerMemberId` upsert。Body：
 
 ```json
 {"records": [{"sellerUserId": "2218427659718",
               "sellerMemberId": "b2b-2218427659718c1844",
               "shopName": "常熟市琴川街道丹馨雨服装商行",
               "offerId": "1077829223060", "zhilRate": "99.8%",
-              "shopData": [{"dataKey": "支揽率", "dataValue": "99.8%"}]}]}
+              "shopData": [{"dataKey": "支揽率", "dataValue": "99.8%"}]},
+             {"sellerMemberId": "aijockjock",
+              "shopName": "嘉兴市爱亚电子商务有限公司",
+              "offerId": "1046755512150", "zhilRate": "97.5%",
+              "shopData": [{"dataKey": "支揽率", "dataValue": "97.5%"}]}]}
 ```
 
-- `records` 1–500 条；`sellerUserId` 必须为纯数字，`shopName` 非空
+- `records` 1–500 条；`sellerMemberId` 与 `sellerUserId` 至少有一个非空，
+  `sellerUserId` 必须为纯数字，`shopName` 非空
+- 老客户端只带 `sellerUserId` 时沿用它作为 `sellerMemberId` 入库
 - 响应 `data`：`{"created": [...], "updated": [...], "unchanged": [...], "logged": 1}`
-  （均为 sellerUserId 列表；`logged` 为本次写入的变更日志条数）
+  （元素为该记录的数字 `sellerUserId`；登录名身份回退 `sellerMemberId`；
+  `logged` 为本次写入的变更日志条数）
 - 已存在记录且 `zhilRate` / `shopName` / `shopData` 有变化时更新并写一条
   日志（`before_data` / `after_data` 快照）；完全相同则只更新
   `lastOfferId` / `sellerMemberId`，不记日志
+- 同一数字 `sellerUserId` 的 `b2b-...` 后缀变化时更新同一行（`seller_member_id`
+  跟随最新上报，不记日志）
 
 ### Alibaba Sync (`/v2/alibaba-sync/*`)
 

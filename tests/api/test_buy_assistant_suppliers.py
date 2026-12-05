@@ -35,6 +35,23 @@ def _record(
     return body
 
 
+def _login_record(
+    member_id: str = "aijockjock",
+    shop_name: str = "TEST_BA_登录名店铺",
+    zhil_rate: str = "97.5%",
+    **kw: object,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "sellerMemberId": member_id,
+        "shopName": shop_name,
+        "offerId": "1046755512150",
+        "zhilRate": zhil_rate,
+        "shopData": [{"dataKey": "支揽率", "dataValue": zhil_rate}],
+    }
+    body.update(kw)
+    return body
+
+
 def test_post_and_get_suppliers(api_client, readwrite_key) -> None:
     response = api_client.post(
         BASE,
@@ -189,3 +206,158 @@ def test_roles_and_validation(api_client, readwrite_key, readonly_key) -> None:
         json={"records": [_record("2218000000032", "   ")]},
     )
     assert blank_name.status_code == 422
+
+    # 两个身份都没有 / sellerUserId 空白且无 memberId → 422
+    missing_identity = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [{"shopName": "TEST_BA_供应商G", "zhilRate": "90.0%"}]},
+    )
+    assert missing_identity.status_code == 422
+    blank_identity = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={
+            "records": [
+                {"sellerUserId": "  ", "shopName": "TEST_BA_供应商G", "zhilRate": "90.0%"}
+            ]
+        },
+    )
+    assert blank_identity.status_code == 422
+
+
+def test_login_identity_record_without_user_id(api_client, readwrite_key) -> None:
+    created = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [_login_record()]},
+    )
+    assert created.status_code == 200
+    assert created.json()["data"]["created"] == ["aijockjock"]
+
+    rows = api_client.get(
+        BASE, headers=_headers(readwrite_key), params={"names": "TEST_BA_登录名店铺"}
+    ).json()["data"]["records"]
+    assert len(rows) == 1
+    assert rows[0]["sellerMemberId"] == "aijockjock"
+    assert rows[0]["sellerUserId"] is None
+    assert rows[0]["zhilRate"] == "97.5%"
+
+    # 按 memberId upsert：同值 unchanged，改值 updated 且写日志
+    dup = api_client.post(
+        BASE, headers=_headers(readwrite_key), json={"records": [_login_record()]}
+    )
+    assert dup.json()["data"]["unchanged"] == ["aijockjock"]
+    changed = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [_login_record(zhil_rate="96.0%")]},
+    )
+    payload = changed.json()["data"]
+    assert payload["updated"] == ["aijockjock"]
+    assert payload["logged"] == 1
+
+    # sellerUserId 传空串按缺省处理，不影响登录名身份
+    blank_uid = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [_login_record(zhil_rate="96.0%", sellerUserId="")]},
+    )
+    assert blank_uid.status_code == 200
+    assert blank_uid.json()["data"]["unchanged"] == ["aijockjock"]
+
+
+def test_legacy_user_id_only_client_uses_user_id_as_member(
+    api_client, readwrite_key
+) -> None:
+    response = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={
+            "records": [
+                {
+                    "sellerUserId": "2218000000051",
+                    "shopName": "TEST_BA_老客户端",
+                    "zhilRate": "88.0%",
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["created"] == ["2218000000051"]
+
+    rows = api_client.get(
+        BASE, headers=_headers(readwrite_key), params={"names": "TEST_BA_老客户端"}
+    ).json()["data"]["records"]
+    assert rows[0]["sellerMemberId"] == "2218000000051"
+    assert rows[0]["sellerUserId"] == "2218000000051"
+
+
+def test_same_shop_returns_latest_identity(api_client, readwrite_key) -> None:
+    api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [_record("2218000000041", "TEST_BA_同店双身份", "90.0%")]},
+    )
+    api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={"records": [_login_record("aijockjock2", "TEST_BA_同店双身份", "95.0%")]},
+    )
+    rows = api_client.get(
+        BASE,
+        headers=_headers(readwrite_key),
+        params={"names": "TEST_BA_同店双身份"},
+    ).json()["data"]["records"]
+    assert len(rows) == 1
+    assert rows[0]["sellerMemberId"] == "aijockjock2"
+    assert rows[0]["zhilRate"] == "95.0%"
+
+
+def test_member_id_suffix_drift_keeps_one_row(
+    api_client, readwrite_key, db_session
+) -> None:
+    from sqlalchemy import select
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+
+    first = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={
+            "records": [
+                _record(
+                    "2218000000061",
+                    "TEST_BA_后缀漂移",
+                    "92.0%",
+                    sellerMemberId="b2b-2218000000061c1111",
+                )
+            ]
+        },
+    )
+    assert first.json()["data"]["created"] == ["2218000000061"]
+
+    # 同一 sellerUserId、memberId 后缀变化：仍更新同一行，不新增
+    second = api_client.post(
+        BASE,
+        headers=_headers(readwrite_key),
+        json={
+            "records": [
+                _record(
+                    "2218000000061",
+                    "TEST_BA_后缀漂移",
+                    "92.0%",
+                    sellerMemberId="b2b-2218000000061c2222",
+                )
+            ]
+        },
+    )
+    assert second.json()["data"]["unchanged"] == ["2218000000061"]
+
+    rows = db_session.execute(
+        select(BuyAssistantSupplier).where(
+            BuyAssistantSupplier.shop_name == "TEST_BA_后缀漂移"
+        )
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].seller_member_id == "b2b-2218000000061c2222"
