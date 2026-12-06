@@ -723,7 +723,7 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
         # race forever. Create the idle row first, exactly like lock_resources.
         for key in sorted(set(action.resources)):
             session.execute(pg_insert(DailyResourceLease).values(
-                resource_key=key, generation=0, state="idle",
+                resource_key=key, state="idle",
             ).on_conflict_do_nothing())
         taken = session.execute(
             update(DailyAction)
@@ -742,7 +742,6 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
                 update(DailyResourceLease)
                 .where(DailyResourceLease.resource_key == key, DailyResourceLease.state == "idle")
                 .values(state="leased", action_id=action.id, execution_session_id=owner.id,
-                        generation=DailyResourceLease.generation + 1,
                         lease_expires_at=now + timedelta(seconds=LEASE_SECONDS))
             ).rowcount
             if changed != 1:

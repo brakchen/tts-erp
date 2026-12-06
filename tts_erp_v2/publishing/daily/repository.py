@@ -137,7 +137,7 @@ def lock_resources(session: Session, keys: list[str], *, wait: bool = True) -> l
                 advisory_lock(session, "resource:" + key)
             elif not try_advisory_lock(session, "resource:" + key):
                 return None
-        session.execute(insert(DailyResourceLease).values(resource_key=key, generation=0, state="idle").on_conflict_do_nothing())
+        session.execute(insert(DailyResourceLease).values(resource_key=key, state="idle").on_conflict_do_nothing())
         query = select(DailyResourceLease).where(DailyResourceLease.resource_key == key)
         if not wait:
             query = query.with_for_update(skip_locked=True)
