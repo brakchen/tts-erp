@@ -10,8 +10,8 @@ from sqlalchemy import text
 
 from alembic import op
 
-revision = "0096_daily_device_control_lease"
-down_revision = "0095_daily_publication_by_hash"
+revision = "0097_daily_device_control_lease"
+down_revision = "0096_daily_state_cleanup"
 branch_labels = None
 depends_on = None
 
