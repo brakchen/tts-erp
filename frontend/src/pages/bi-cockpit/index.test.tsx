@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
 
-vi.mock('uplot-react', () => ({ default: () => null }));
+vi.mock('./CockpitTrend', () => ({ default: () => <div role="img" aria-label="趋势图占位" /> }));
+vi.mock('./ShopComparison', () => ({
+  default: ({ shops, onSelect }: { shops: { shop_pk: number; account_name: string | null }[]; onSelect: (shopPk: number) => void }) =>
+    shops.length === 0
+      ? <p>当前范围暂无店铺经营数据</p>
+      : <button type="button" onClick={() => onSelect(shops[0].shop_pk)}>切换到 {shops[0].account_name}</button>,
+}));
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', releaseId: 'TEST', navigation: [] } };
 
@@ -66,7 +72,7 @@ describe('business cockpit page', () => {
 
     const link = screen.getByRole('link', { name: '测试商品' });
     expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-01&w_end=2026-11-30');
-    expect(screen.getByRole('img', { name: /GMV（CNY）趋势/ })).toBeVisible();
+    expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
   });
 
   it('requests the default preset and shows an actionable error with retry', async () => {

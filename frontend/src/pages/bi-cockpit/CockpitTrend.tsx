@@ -1,55 +1,65 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import uPlot from 'uplot';
-import UplotReact from 'uplot-react';
-import 'uplot/dist/uPlot.min.css';
+import { useMemo } from 'react';
+import type { EChartsOption } from 'echarts';
+import ReactEChartsCore from 'echarts-for-react/lib/core';
+import * as echarts from 'echarts/core';
+import { LineChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import type { CockpitSeriesPoint } from './contracts';
-import { formatCompact, toNumber } from './format';
+import { chartColors } from './chart-theme';
+import { formatCompact, formatInteger, formatMoney, toNumber } from './format';
+
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 export type TrendMetric = 'gmv' | 'order_count' | 'ad_spend';
 
-const METRIC_LABELS: Record<TrendMetric, string> = {
-  gmv: 'GMV（CNY）',
-  order_count: '订单数',
-  ad_spend: '广告花费（CNY）',
+const METRIC_META: Record<TrendMetric, { label: string; money: boolean }> = {
+  gmv: { label: 'GMV', money: true },
+  order_count: { label: '订单数', money: false },
+  ad_spend: { label: '广告花费', money: true },
 };
 
-/** Presentation adapter only: uPlot owns drawing and lifecycle. */
+/** Presentation adapter only: ECharts owns drawing, scaling and tooltips. */
 export default function CockpitTrend({ rows, metric }: { rows: CockpitSeriesPoint[]; metric: TrendMetric }) {
-  const container = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = container.current;
-    if (!element) return;
-    const update = () => setWidth(Math.max(0, Math.floor(element.getBoundingClientRect().width)));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const data = useMemo<uPlot.AlignedData>(() => [
-    rows.map((row) => Date.parse(`${row.date}T00:00:00Z`) / 1000),
-    rows.map((row) => (metric === 'order_count' ? row.order_count : toNumber(metric === 'gmv' ? row.gmv : row.ad_spend))),
-  ], [rows, metric]);
-  const base = useMemo(() => {
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
-    const font = '12px ' + getComputedStyle(document.documentElement).getPropertyValue('--sans').trim();
+  const option = useMemo<EChartsOption>(() => {
+    const meta = METRIC_META[metric];
+    const colors = chartColors();
     return {
-      height: 280,
-      legend: { show: false },
-      cursor: { drag: { x: false, y: false } },
-      scales: { x: { time: true }, y: { range: (_plot: uPlot, min: number, max: number) => [Math.min(0, min), max === min ? min + 1 : max] as [number, number] } },
-      axes: [
-        { font, incrs: [86400, 172800, 604800, 1209600, 2592000], values: (_plot: uPlot, splits: number[]) => splits.map((value) => new Date(value * 1000).toISOString().slice(5, 10)) },
-        { font, size: 64, values: (_plot: uPlot, splits: number[]) => splits.map((value) => formatCompact(String(value))) },
-      ],
+      animation: false,
+      color: [colors.accent],
+      grid: { left: 8, right: 20, top: 16, bottom: 8, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        valueFormatter: (value) => (meta.money ? formatMoney(String(value)) : formatInteger(Number(value))),
+      },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: rows.map((row) => row.date.slice(5)),
+        axisLabel: { color: colors.muted },
+        axisLine: { lineStyle: { color: colors.rule } },
+        axisTick: { show: false },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: colors.muted, formatter: (value) => (meta.money ? formatCompact(String(value)) : formatInteger(Number(value))) },
+        splitLine: { lineStyle: { color: colors.rule } },
+      },
       series: [
-        { label: '日期' },
-        { label: METRIC_LABELS[metric], stroke: accent, width: 2, points: { show: false } },
+        {
+          name: meta.label,
+          type: 'line',
+          smooth: false,
+          showSymbol: false,
+          data: rows.map((row) => (metric === 'order_count' ? row.order_count : toNumber(metric === 'gmv' ? row.gmv : row.ad_spend))),
+          lineStyle: { width: 2 },
+          areaStyle: { opacity: 0.08 },
+        },
       ],
     };
-  }, [metric]);
-  const options = useMemo<uPlot.Options>(() => ({ ...base, width }), [base, width]);
-  return <div ref={container} className="erp-cockpit-trend min-w-0 w-full" role="img" aria-label={`${METRIC_LABELS[metric]}趋势，共 ${rows.length} 天`}>
-    {width > 0 && <UplotReact options={options} data={data} />}
+  }, [rows, metric]);
+
+  return <div className="min-w-0 w-full" role="img" aria-label={`${METRIC_META[metric].label}趋势，共 ${rows.length} 天`}>
+    <ReactEChartsCore echarts={echarts} option={option} notMerge opts={{ renderer: 'canvas' }} style={{ height: 280, width: '100%' }} />
   </div>;
 }

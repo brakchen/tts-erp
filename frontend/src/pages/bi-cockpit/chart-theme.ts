@@ -1,0 +1,20 @@
+/** Chart colors follow the console theme; fallbacks keep tests deterministic. */
+export interface ChartColors {
+  accent: string;
+  muted: string;
+  rule: string;
+}
+
+function token(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback;
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+export function chartColors(): ChartColors {
+  return {
+    accent: token('--accent', '#2563eb'),
+    muted: token('--muted', '#64748b'),
+    rule: token('--rule', '#e2e8f0'),
+  };
+}

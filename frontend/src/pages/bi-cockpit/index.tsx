@@ -6,6 +6,7 @@ import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/clien
 import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
 import CockpitTrend, { type TrendMetric } from './CockpitTrend';
+import ShopComparison from './ShopComparison';
 import {
   decodeCockpit,
   decodeCoverage,
@@ -130,7 +131,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
-  const maxShopGmv = Math.max(1, ...(payload?.shops.map((shop) => toNumber(shop.gmv) ?? 0) ?? []));
 
   return <div className="erp-page space-y-4">
     <PageIntro
@@ -218,30 +218,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             <Card.Description>{shopPk === null ? `全部店铺（${payload.scope.shop_count}）· 点击切换单店` : shopLabel}</Card.Description>
           </Card.Header>
           <Card.Content>
-            {payload.shops.length === 0
-              ? <p>当前范围暂无店铺经营数据</p>
-              : <ul className="space-y-3">
-                {payload.shops.map((shop) => {
-                  const value = toNumber(shop.gmv) ?? 0;
-                  return <li key={shop.shop_pk}>
-                    <button
-                      type="button"
-                      className="w-full text-left"
-                      aria-label={`切换到 ${displayShopName(shop, shop.shop_id)}`}
-                      onClick={() => setShopPk(shop.shop_pk)}
-                    >
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="font-medium">{displayShopName(shop, shop.shop_id)}</span>
-                        <span className="tabular-nums">{formatMoney(shop.gmv)}</span>
-                      </div>
-                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-black/5">
-                        <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.max(2, (value / maxShopGmv) * 100)}%` }} />
-                      </div>
-                      <p className="mt-1 text-xs text-muted">订单 {formatInteger(shop.order_count)} · 广告 {formatMoney(shop.ad_spend)}</p>
-                    </button>
-                  </li>;
-                })}
-              </ul>}
+            <ShopComparison shops={payload.shops} onSelect={setShopPk} />
           </Card.Content>
         </Card>
 
