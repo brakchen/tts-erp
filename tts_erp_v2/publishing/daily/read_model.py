@@ -74,8 +74,9 @@ def batch(session, actor, batch_id):
                   musicUnknown=sum(v.music_status == "unknown" for v in videos))
     paused = row.phase not in {"complete", "partial"} and any(h["kind"] == "user_pause" for h in result.get("holds", []))
     status = "voided" if row.deleted_at is not None else "paused" if paused else row.phase
+    shops = {p.shop_pk for p in plans} | {v.shop_pk for v in videos}
     return {**result, "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
-            "storeLabels": [str(p.snapshot.get("shopName") or p.snapshot.get("shopLabel") or f"店铺 {p.shop_pk}") for p in plans],
+            "storeLabels": [f"店铺 {shop}" for shop in sorted(shops)],
             "timezone": row.timezone, "counts": counts,
             "closeout": {"status": closeout, "label": "收尾已核实" if closeout == "complete" else "收尾待核实"},
             "updatedAt": now(session), "nextActionAt": None}
@@ -189,6 +190,8 @@ def videos(session, actor, batch_id, *, cursor=None, limit=50):
         DailyVideoTask.batch_id == identifier(batch_id)), DailyVideoTask, cursor, limit)
     return page(session, [{"videoId": str(v.id), "productId": v.product_id,
         "filename": PurePosixPath(v.snapshot.get("relativePath", "").replace("\\", "/")).name,
+        "videoHash": v.video_hash, "videoPath": v.video_path, "deviceSerial": v.device_serial,
+        "publicationMarker": v.publication_marker, "submittedAt": iso(v.submitted_at),
         "deviceLabel": mask(v.device_serial), "stageLabel": label(v.publish_status),
         "submissionStatusLabel": "已提交" if v.submitted_at else "尚未确认提交",
         "platformStatusLabel": label(v.publish_status), "linkStatusLabel": label(v.link_status),

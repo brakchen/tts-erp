@@ -73,15 +73,24 @@ class DailyVideoTask(Base):
         UniqueConstraint("plan_id", "publication_key", name="uq_daily_video_intent"),
         CheckConstraint("recovery_round BETWEEN 0 AND 3", name="daily_video_round_check"),
         Index("uq_daily_platform_publication", "platform_video_id", unique=True, postgresql_where=text("platform_video_id IS NOT NULL")),
+        Index("uq_daily_video_hash", "batch_id", "shop_pk", "video_hash", unique=True,
+              postgresql_where=text("video_hash IS NOT NULL")),
         {"schema": "publishing"},
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     batch_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"), nullable=False, index=True)
-    plan_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_store_plans.id", ondelete="RESTRICT"), nullable=False)
+    # Legacy frozen-plan lineage. New rows are registered by the publisher at
+    # send time and carry no plan.
+    plan_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_store_plans.id", ondelete="RESTRICT"))
     shop_pk: Mapped[int] = mapped_column(BigInteger, nullable=False)
     publication_key: Mapped[str] = mapped_column(Text, nullable=False)
     device_serial: Mapped[str] = mapped_column(Text, nullable=False)
     product_id: Mapped[str] = mapped_column(Text, nullable=False)
+    # Declared by the publishing host before the upload starts; this is the
+    # dedupe identity, not a planned scope.
+    video_hash: Mapped[str | None] = mapped_column(Text)
+    video_path: Mapped[str | None] = mapped_column(Text)
+    publication_marker: Mapped[str | None] = mapped_column(Text)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     publish_status: Mapped[str] = mapped_column(Text, nullable=False, default="planned")
     link_status: Mapped[str] = mapped_column(Text, nullable=False, default="not_started")

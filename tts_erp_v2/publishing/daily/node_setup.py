@@ -20,8 +20,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 OPERATIONS = {
-    "precheck_device", "publish_one", "verify_submission", "scan_link_candidates",
-    "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution",
+    "publish_device", "precheck_device", "publish_one", "verify_submission",
+    "scan_link_candidates", "link_one", "verify_link", "audit_batch",
+    "closeout_device", "verify_human_resolution",
 }
 PHONE_OPERATIONS = OPERATIONS - {"scan_link_candidates", "link_one", "verify_link", "audit_batch"}
 SECRET_KEYS = {"token", "sessiontoken", "authorization", "apikey", "password", "secret", "credential"}

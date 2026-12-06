@@ -115,6 +115,7 @@ def identity(request: Request):
 
 @router.post("/plans/preview")
 def preview(body: Payload, request: Request, session: SessionDep):
+    """Legacy frozen-plan preview; new publishers declare videos as they send."""
     if body.get("workflowKey", "daily-video") != "daily-video":
         raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
     if body.get("policyVersion", "v1") != "v1":
@@ -124,10 +125,7 @@ def preview(body: Payload, request: Request, session: SessionDep):
 
 @router.post("/batches")
 def create_batch(body: Payload, request: Request, session: SessionDep):
-    if body.get("workflowKey", "daily-video") != "daily-video":
-        raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
-    if body.get("policyVersion", "v1") != "v1":
-        raise HTTPException(422, {"code": "UNSUPPORTED_POLICY_VERSION"})
+    """Ensure the day's root batch; publishing hosts register videos as they go."""
     return call(session, request, "create_batch", body, write=True)
 
 
@@ -259,6 +257,12 @@ def append_events(action_id: str, body: Payload, request: Request, session: Sess
 @router.post("/executor/actions/{action_id}/finish")
 def finish(action_id: str, body: Payload, request: Request, session: SessionDep):
     return call(session, request, "finish_action", {**body, "actionId": action_id}, write=True)
+
+
+@router.post("/executor/publications")
+def start_publication(body: Payload, request: Request, session: SessionDep):
+    """Declare one video before upload; returns a leased publish_one action or a skip reason."""
+    return call(session, request, "start_publication", body, write=True)
 
 
 @router.post("/actions/{action_id}/reconcile")

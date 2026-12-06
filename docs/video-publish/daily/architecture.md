@@ -1,6 +1,6 @@
 # 每日发布控制系统
 
-本模块位于 `tts_erp_v2/publishing/daily/`。PostgreSQL 记录计划、逐视频身份、动作、资源占用、执行会话、恢复轮次、人工阻塞和通知。Windows 上的 skill 通过 API 领取工作；agent harness 负责定时唤醒。系统不需要一直保留原模型会话。
+本模块位于 `tts_erp_v2/publishing/daily/`。素材留在发布机磁盘上，系统**不保存计划**：PostgreSQL 记录设备租约、发送占位（`(日期, 店铺, 视频 hash)`）、发送事实、动作、资源占用、执行会话、人工阻塞和通知。Windows 上的 runner 通过 API 领取设备租约并本地扫描目录；agent harness 负责定时唤醒。系统不需要一直保留原模型会话。
 
 ## 领域与复用
 
@@ -16,11 +16,11 @@
 
 ## 真相源与协议
 
-同一 `workflowKey + businessDate` 只有一个根批次。某店先提交、之后提交其他店时，在尚未领取动作之前并入同一根批次；开始执行后范围冻结。同一店的清单、视频身份、设备分配、商品、文案、文件 hash 不随补发改变。截止或跨日不创建新的“待发副本”。
+同一 `workflowKey + businessDate` 只有一个根批次：runner 启动时宣告当天（`selfReported=true`），重复宣告不会创建第二个；只有带该标记的批次才会派生发布运行，历史冻结批次不受影响。批次不携带计划：视频在发送前才登记，登记身份是 `(日期, 店铺, 视频 hash)`；同一 hash 的第二次登记不会产生第二次发布。截止或跨日不创建新的“待发副本”。历史冻结批次（`daily_store_plans`）保留只读语义，不参与新流程。
 
 发布提交和平台核实分开；挂链创建和读回核实分开；音乐质量和收尾分开。异常/未完成项保持在分母。三轮补发预算写入原批次/设备的恢复记录，仅针对有明确未提交证据的缺项。租约到期不是手机空闲证明；未知提交只进入核验。
 
-挂链与发布可以彻底解耦：批次创建时传 `linkEnabled=false`，发布侧在视频全部落定后直接给各机派 `closeout_device`，不再等浏览器节点的 link/audit，也不进入 `linking` 阶段；终态仍按已发布子集判定 `complete`/`partial`。默认 `linkEnabled=true` 保持历史行为。`linkEnabled` 进入 manifest 规范化结果与 `manifestHash`，只在首次建批时生效。
+挂链与发布彻底解耦：新批次默认 `linkEnabled=false`，发布侧在各机发送与核验落定后派 `closeout_device`，不进入 `linking` 阶段。历史冻结批次仍按 `linkEnabled` 保持原行为。
 
 首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、提交窗口和唯一候选建立作品归属（标识是逐视频随机标记，账号不作为身份维度）。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
 
@@ -65,7 +65,8 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 | 路由（前缀 `/v2/daily-video`） | 用途 |
 |---|---|
-| POST `/plans/preview`、`/batches` | 校验清单、幂等创建冻结批次 |
+| POST `/executor/actions/<runId>/publication` | 发送前占位；返回已租约的 `publish_one` 或 `posted`/`pending`/`failed_limit` |
+| POST `/plans/preview`、`/batches` | 历史兼容：校验清单并幂等创建冻结批次；新流程不使用 |
 | GET `/batches`、`/batches/{id}`、`/batches/{id}/videos` | 分页查询批次与逐视频事实 |
 | POST `/batches/{id}/pause`、`/resume` | 带 expectedVersion 的范围控制 |
 | POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |
@@ -90,7 +91,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 `publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑与退役（`enabled=false`）都走版本化 upsert，不物理删除，变更写 `device.binding_changed` 事件；已冻结批次的 snapshot 不受换绑影响。
 
-准入是 fail-closed：`plans/preview` 与 `batches` 建批前校验每条视频的 `deviceSerial` 必须已绑定、启用且属于本 `shopPk`（`DEVICE_NOT_BOUND_TO_SHOP`）；`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
+准入是 fail-closed：领取时只为本会话声明、且已绑定启用的 `device:<serial>` 建当天工作；发布前占位要求视频的 `deviceSerial` 与租约设备一致（`DEVICE_IDENTITY_MISMATCH`）。`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
 
 ## 通知进程
 
