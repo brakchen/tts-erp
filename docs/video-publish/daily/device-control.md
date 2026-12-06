@@ -19,6 +19,9 @@ Windows 主机 tools/device_bridge（只转发 ADB Server 字节）
   │  127.0.0.1:5037
   ▼
 adb server → USB 真机
+
+反向：Windows 桥接每 30 秒 POST /v2/daily-video/device-presence（Bearer API Key）
+      上报 ADB 设备列表，ERP 用 90 秒新鲜度判断在线。
 ```
 
 - ADB/scrcpy 协议由 Tango 开源包实现，ERP 与桥接服务都不解析视频或控制报文。
@@ -286,6 +289,39 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 - 终止重连的情况：被其他会话强抢（close code `4001` 或心跳/续签 409）、浏览器不支持 WebCodecs、5 次重试仍失败、续签无法完成。
 - 重连成功会替换掉旧的 scrcpy 会话（同一 `sid`），不会产生第二条人工租约，也不会触发“强抢”审计。
 
+## 设备在线状态
+
+桥接每 30 秒查询一次 ADB `host:devices` 并上报到 ERP，设备列表页据此显示在线状态：
+
+- 上报：`POST /v2/daily-video/device-presence`，`Authorization: Bearer <readwrite API Key>`，
+  body `{"devices":[{"deviceSerial":"...","adbState":"device|offline|unauthorized|unknown"}]}`，单次最多 200 台；
+- 判定：ERP 每个设备保留最近一次观察，**`adbState=device` 且最近 90 秒内上报**才算在线；超过窗口自动离线；
+- 页面：设备列表每 30 秒自动刷新一次，显示“在线 / 离线 / 未授权 / 未知”；
+- 失败降级：ADB 查询失败或没有设备时桥接不上报空列表，保留上次状态；桥接停止或断网后最多 90 秒转为离线。
+
+启用步骤：
+
+1. 在 API 服务器创建专用 readwrite key（明文只显示一次）：
+
+   ```bash
+   cd /opt/tts-erp && .venv/bin/python api_keys.py create --role readwrite --name device-bridge-presence
+   ```
+
+2. 在 Windows 主机 `tools/device_bridge/.env` 增加：
+
+   ```
+   TTS_ERP_API_URL=https://chen.daqiangplatform.com/tts
+   TTS_ERP_API_KEY=<上一步的 key>
+   DEVICE_PRESENCE_INTERVAL_SECONDS=30
+   ```
+
+3. 重启计划任务，或用安装器 `Apply -ErpApiUrl ... -ErpApiKey ...` 写入；桥接日志出现
+   `presence: reported N devices` 即成功。
+4. 打开设备绑定页，30 秒内应看到对应设备“在线”；拔掉手机后约 1–2 分钟变为“离线”。
+
+注意：该 key 具备 readwrite 权限，只放在宿主 `.env`（安装器会收紧 ACL）；泄露时用
+`api_keys.py rotate --prefix ...` 轮换并更新 `.env`。
+
 ## 安全边界
 
 - 令牌是 HMAC 签名，不写入数据库；ERP 访问日志不应记录请求体。
@@ -305,6 +341,7 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 7. 设备正在执行自动动作时点击“远程操控”，应看到“设备正在执行自动任务”，并提供“强行抢占”；抢占后确认自动任务仍在运行、页面有冲突提示。
 8. 用两个浏览器/两个账号连接同一台手机：第二个应看到“设备已被另一个会话操控”；强行抢占后第一个画面立即断开或在一个心跳周期内提示“设备已被其他会话接管”。
 9. 断线重连：在远程操控中临时断开本机网络（或重启 frpc），页面应显示“连接中断，正在重连…”并在网络恢复后自动恢复画面；超过 2 分钟的长会话会先续签令牌再重连。
+10. 在线状态：配置上报后打开设备绑定页，设备应显示“在线”；拔掉 USB 后 1–2 分钟内变为“离线”，重新插回后 30 秒内恢复。
 
 ## 常见故障
 
@@ -316,6 +353,7 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 | 502 / 504 | frpc 是否在线、`remotePort` 是否在 frps `allowPorts`、Nginx `proxy_pass` 是否指向 6010、WebSocket Upgrade 头是否设置 |
 | “连接主机桥接服务失败” | 本机 `/healthz`、frpc 日志、Nginx 错误日志、任务是否 Running |
 | 设备列表为空 / `unauthorized` | 任务账户的 ADB 授权、USB 连接、`adb devices`；换用户会换密钥 |
+| 设备一直显示“离线” | 桥接日志的 `presence:` 行、ERP API Key 是否 401、`TTS_ERP_API_URL` 是否正确、`adb devices` 是否有该设备 |
 | 画面突然中断、显示“连接中断，正在重连…” | 正常自动重连中；若 5 次后仍失败，检查 frpc/网络/桥接任务。被强抢时会显示“设备已被其他会话接管”并停止重连 |
 | 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`bridge.exe -fetch-server` 是否成功 |
 | 触控位置偏移 | 页面按视频宽高保持比例居中；刷新后重试，确认设备旋转已生效 |

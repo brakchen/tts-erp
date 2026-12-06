@@ -277,6 +277,12 @@ def device_bindings_delete(body: Payload, request: Request, session: SessionDep)
     return call(session, request, "delete_device_bindings", body, write=True)
 
 
+@router.post("/device-presence")
+def device_presence(body: Payload, request: Request, session: SessionDep):
+    """Host bridge reports the current ADB device list."""
+    return call(session, request, "report_device_presence", body, write=True)
+
+
 @router.post("/device-control/session")
 def device_control_session(body: Payload, request: Request, session: SessionDep):
     """Acquire a TTL-bound control lease and mint a host-side bridge token."""

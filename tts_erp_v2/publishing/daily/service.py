@@ -30,6 +30,8 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyResourceLease,
     DailyVideoTask,
 )
+from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
+from tts_erp_v2.publishing.daily.device_presence import report as presence_report
 from tts_erp_v2.publishing.daily.domain import (
     ACTIVE_ACTIONS,
     LEASE_SECONDS,
@@ -103,7 +105,19 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
         if type(shop) is not int or shop <= 0:
             raise DailyError("INVALID_SHOP", 422)
         query = query.where(DailyDeviceBinding.shop_pk == shop)
-    return {"items": [_binding_wire(row) for row in session.scalars(query)], **_time(session)}
+    rows = list(session.scalars(query))
+    now = database_now(session)
+    presence = presence_for(session, [row.device_serial for row in rows])
+    items = []
+    for row in rows:
+        item = _binding_wire(row)
+        item.update(presence_wire(presence.get(row.device_serial), now=now))
+        items.append(item)
+    return {"items": items, **_time(session)}
+
+
+def report_device_presence(session: Session, actor: str, params: dict) -> dict:
+    return presence_report(session, actor, params)
 
 
 def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -18,6 +19,7 @@ const (
 	defaultListenPort   = 15038
 	defaultADBHost      = "127.0.0.1"
 	defaultADBPort      = 5037
+	defaultPresenceSecs = 30
 	minSecretLength     = 32
 )
 
@@ -32,6 +34,9 @@ type config struct {
 	ScrcpyServer   string
 	AllowedOrigins map[string]struct{}
 	LogPath        string
+	ErpURL         string
+	ErpAPIKey      string
+	PresencePeriod time.Duration
 }
 
 func exeDir() string {
@@ -89,6 +94,12 @@ func loadConfig() (config, error) {
 		logPath = filepath.Join(exeDir(), "bridge.log")
 	}
 
+	presenceSecs, err := envInt("DEVICE_PRESENCE_INTERVAL_SECONDS", defaultPresenceSecs)
+	if err != nil {
+		return config{}, err
+	}
+	erpURL := strings.TrimRight(strings.TrimSpace(os.Getenv("TTS_ERP_API_URL")), "/")
+
 	return config{
 		Host:           envString("DEVICE_BRIDGE_HOST", defaultListenHost),
 		Port:           port,
@@ -98,6 +109,9 @@ func loadConfig() (config, error) {
 		ScrcpyServer:   scrcpy,
 		AllowedOrigins: allowed,
 		LogPath:        logPath,
+		ErpURL:         erpURL,
+		ErpAPIKey:      strings.TrimSpace(os.Getenv("TTS_ERP_API_KEY")),
+		PresencePeriod: time.Duration(presenceSecs) * time.Second,
 	}, nil
 }
 

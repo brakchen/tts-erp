@@ -105,6 +105,9 @@ go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
 | `ADB_SERVER_HOST` | `127.0.0.1` | 本机 ADB Server 地址 |
 | `ADB_SERVER_PORT` | `5037` | 本机 ADB Server 端口 |
 | `DEVICE_BRIDGE_LOG` | `<exe目录>/bridge.log` | 日志文件路径 |
+| `TTS_ERP_API_URL` | 空 | ERP 地址（如 `https://chen.daqiangplatform.com/tts`）；与 `TTS_ERP_API_KEY` 同时设置才启用在线状态上报 |
+| `TTS_ERP_API_KEY` | 空 | ERP readwrite API Key；只用于上报设备在线状态 |
+| `DEVICE_PRESENCE_INTERVAL_SECONDS` | `30` | 在线状态上报间隔（1–3600 秒） |
 
 `DEVICE_BRIDGE_SECRET` 低于 32 字符时进程拒绝启动；端口非法同样拒绝启动。
 
@@ -211,7 +214,25 @@ token = body + "." + sig
 
 ---
 
-## 8. 安全边界
+## 8. 设备在线状态上报（可选）
+
+设置 `TTS_ERP_API_URL` 与 `TTS_ERP_API_KEY` 后，桥接每 `DEVICE_PRESENCE_INTERVAL_SECONDS`（默认 30 秒）执行一次：
+
+1. 直连 `ADB_SERVER_HOST:ADB_SERVER_PORT`，发送 ADB smart-socket 请求 `host:devices`（不依赖 `adb` CLI）；
+2. 解析 `serial<TAB>state`，把 `device / offline / unauthorized` 原样保留，其余状态归一为 `unknown`；
+3. `POST {TTS_ERP_API_URL}/v2/daily-video/device-presence`，`Authorization: Bearer <TTS_ERP_API_KEY>`，
+   body 为 `{"devices":[{"deviceSerial":"...","adbState":"device"}]}`。
+
+ERP 侧每个设备只保留最近一次观察，**90 秒内且状态为 `device` 才算在线**；超过窗口自动显示离线，不需要桥接
+再发“离线”事件。ADB 查询失败或没有设备时不会上报空列表，保留上一次状态并写日志。
+
+未配置 URL/Key 时上报器静默禁用（启动日志会说明），桥接其余功能不受影响。API Key 由运维在 API 服务器上创建：
+
+```bash
+cd /opt/tts-erp && .venv/bin/python api_keys.py create --role readwrite --name device-bridge-presence
+```
+
+## 9. 安全边界
 
 - 监听地址默认 `127.0.0.1`；**不要**直接监听公网。公网入口用 frp + Nginx TLS，
   按需叠加 IP/身份白名单。
@@ -222,7 +243,7 @@ token = body + "." + sig
 
 ---
 
-## 9. Windows 部署
+## 10. Windows 部署
 
 ### 9.1 安装器
 
@@ -268,7 +289,7 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
 
 ---
 
-## 10. 运维与排障
+## 11. 运维与排障
 
 ### 日志
 
@@ -318,11 +339,12 @@ frpc（隧道）和浏览器（WebSocket）。浏览器已实现带退避的自�
 | 设备列表为空 / `unauthorized` | 手机未授权调试、USB 线/驱动问题；计划任务用户与 `adbkey` 所属用户不一致 |
 | 登录后仍有终端窗口 | 旧任务仍指向 `node.exe`/`wscript`；重新 `Apply` 覆盖任务，或检查任务 `Actions.Execute` |
 | 强抢后旧画面未立即断开 | 桥接不可达或版本过旧；旧页面会在下一次心跳（≤20 秒）收到 `409` 关闭 |
+| 设备一直显示离线 | 检查桥接日志 `presence:` 行、ERP API Key 是否有效（401）、ERP 地址是否正确、`adb devices` 是否有该设备 |
 | 任务不启动 | 用户未登录、`bridge.exe` 被移动/删除；查看 `LastTaskResult` 与 `bridge.log` |
 
 ---
 
-## 11. 测试
+## 12. 测试
 
 ```powershell
 cd tools/device_bridge
@@ -345,7 +367,7 @@ CI 在 `.github/workflows/ci.yml` 的 `bridge` job 中执行 `go vet`、`go test
 
 ---
 
-## 12. 升级与回滚
+## 13. 升级与回滚
 
 - 升级：拉取新代码后重新 `Apply`（Go 可用时会重建 exe，否则复用现有 `bridge.exe`）。
 - 只换二进制：停止任务 → 覆盖 `bridge.exe` → 启动任务；协议不变时 ERP 无需改动。
@@ -355,7 +377,7 @@ CI 在 `.github/workflows/ci.yml` 的 `bridge` job 中执行 `go vet`、`go test
 
 ---
 
-## 13. 上游与许可证
+## 14. 上游与许可证
 
 - 转发形态参考 Tango Bridge（`tango-adb/bridge-rs`，MIT）：
   <https://github.com/tango-adb/bridge-rs>
