@@ -8,7 +8,7 @@ export function Facts({ items }: { items: [string, string | number | null | unde
   return <dl className="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">{items.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-sm text-muted">{label}</dt><dd className="break-words">{value ?? '—'}</dd></div>)}</dl>;
 }
 const countLabels: [keyof Counts, string][] = [
-  ['planned', '计划视频'], ['submitted', '已提交'], ['submittedUnconfirmed', '提交待确认'],
+  ['planned', '已登记'], ['sending', '发送中'], ['submitted', '已提交'], ['submittedUnconfirmed', '提交待确认'],
   ['publishedVerified', '平台已确认'], ['failedUnsubmitted', '未提交失败'],
   ['blocked', '受阻'], ['unknown', '结果未知'], ['musicExceptions', '音乐异常'], ['musicUnknown', '音乐待确认'],
 ];
@@ -20,7 +20,7 @@ export function BatchFacts({ batch }: { batch: Batch }) {
     ['业务日期', `${batch.businessDate} · ${batch.timezone}`], ['店铺', batch.storeLabels.join('、')],
     ['批次状态', batch.statusLabel], ['当前进展', batch.stageLabel], ['设备收尾', batch.closeout.label],
     ['下一步时间', batch.nextActionAt], ['最近更新', batch.updatedAt],
-  ]} /><CountFacts counts={batch.counts} /><p className="text-sm text-muted">已提交表示进行过提交尝试；平台确认、商品挂链和音乐结果分别记录。</p>
+  ]} /><CountFacts counts={batch.counts} /><p className="text-sm text-muted">已提交表示进行过提交尝试；平台确认与音乐结果分别记录。</p>
     <details><summary>批次记录</summary><Facts items={[
       ['批次编号', batch.batchId], ['规则版本', batch.policyVersion],
     ]} /></details></div>;
