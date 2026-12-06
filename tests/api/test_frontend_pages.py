@@ -375,6 +375,7 @@ def test_anonymous_and_denied_session_keep_original_gates(
     assert permitted.status_code == 200
     assert {p["id"] for p in _bootstrap(permitted.text)["navigation"]} == {
         "dashboard",
+        "bi-cockpit",
         "focused-spus",
         "spu-roi",
         "ad-daily",

@@ -173,6 +173,7 @@ def test_me_authenticated_reports_user_context(api_client, ua_user_factory):
     assert body["pages"] == sorted(
         [
             "page:dashboard",
+            "page:bi-cockpit",
             "page:focused-spus",
             "page:spu-roi",
             "page:ad-daily",
