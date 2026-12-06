@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,16 @@ def _public(value: Any) -> Any:
     if isinstance(value, list):
         return [_public(item) for item in value]
     return value
+
+
+def _store_plans(config: dict[str, Any], business_date: str) -> list[dict[str, Any]]:
+    date.fromisoformat(business_date)
+    plans = []
+    for store in config["stores"]:
+        sources = [Source(s["sourceId"], Path(s["directory"]), Path(s["allowedRoot"])) for s in store["sources"]]
+        devices = sorted({a["deviceSerial"] for a in store["accounts"] if a.get("enabled", True)})
+        plans.append(build_store_plan(store["shopPk"], business_date, sources, devices))
+    return plans
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,11 +111,7 @@ def main(argv: list[str] | None = None) -> int:
                     attachments=_read(args.attachments)["attachments"] if args.attachments else None)
         elif args.command == "manifest":
             config = _read(args.config)
-            plans = []
-            for store in config["stores"]:
-                sources = [Source(s["sourceId"], Path(s["directory"]), Path(s["allowedRoot"])) for s in store["sources"]]
-                devices = sorted({a["deviceSerial"] for a in store["accounts"] if a.get("enabled", True)})
-                plans.append(build_store_plan(store["shopPk"], args.date, sources, devices))
+            plans = _store_plans(config, args.date)
             result = build_manifest(args.date, plans, request_id=args.request_id,
                                     policy_version=config.get("policyVersion", "v1"),
                                     link_enabled=config.get("linkEnabled", True))

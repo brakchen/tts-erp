@@ -107,7 +107,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 
 | 诊断码 / 观察 | 解释与下一步 |
 |---|---|
-| `EXPECTED_BATCH_MISSING` | 指定 workflow/date 未建批。检查规划 harness、已批准的日期化配置、manifest/preview/submit 收据；先确认原请求事实再处理，不能让执行入口自动建替代批次 |
+| `EXPECTED_BATCH_MISSING` | 指定 workflow/date 未建批。检查 runner 是否启动、设备绑定是否启用；新流程由第一台设备的领取动作建批，不能用旧 manifest 重建 |
 | `QUEUED_WITHOUT_RECENT_COMPATIBLE_EXECUTOR` | 积压超过设定年龄，且没有近期接触、授权仍有效并覆盖完整资源/店铺/动作的会话。检查执行 harness、API 可达性、grant 与本地日志；不是进程死亡证明，也不代表队列项一定可执行 |
 | `LIVE_ACTION_AGE_EXCEEDED` | leased/inflight 动作运行时间超过显式阈值；先查原 action/journal 及实际在途状态，不因耗时长重新发布 |
 | `ACTION_LEASE_EXPIRED` / `RESOURCE_LEASE_EXPIRED` | 已记录租约过期或缺期限。期限到达不代表手机空闲；旧进程/平台请求未排除前继续保留证据和隔离 |
@@ -123,7 +123,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 
 ## 日常值守与故障交接
 
-每日先看明确业务日是否建批，再看计划分母、待确认/未知项、验证码待办、通知状态和设备收尾。规划、执行唤醒、通知 worker 是三个独立运行点；只启动执行入口会一直等待尚未建立的计划。任何一个进程退出都不能生成“全部完成”的结论。
+每日先看明确业务日是否建批，再看已登记/已发/待确认/未知项、验证码待办、通知状态和设备收尾。执行唤醒、通知 worker 是两个独立运行点；批次由第一台设备的领取动作创建。任何一个进程退出都不能生成“全部完成”的结论。
 
 异常期间保留 batchId、actionId、incidentId、核对时间及私有 journal 位置。需要跨机审阅时按 [证据归档合同](skill-integration.md#协议和恢复) 导出选定回执与批准附件，验证归档后交接；不复制含 session secret 的整份 journal。旧提交未知优先走核验，验证码优先走人工，恢复写操作仍由明确的服务端允许动作决定。
 

@@ -21,7 +21,7 @@
     "clientInstance": "TEST-windows-daily-01",
     "resources": ["device:TEST-hardware-serial", "account:TEST-account-stable-id", "browser:shop:9004", "link:global"],
     "shopPks": [9004],
-    "operations": ["precheck_device", "publish_one", "verify_submission", "scan_link_candidates", "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution"]
+    "operations": ["publish_device", "precheck_device", "publish_one", "verify_submission", "closeout_device", "verify_human_resolution"]
   },
   "adapter": {
     "allowExecution": false,

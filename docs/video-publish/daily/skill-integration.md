@@ -2,7 +2,7 @@
 
 客户端入口为 `python -m tts_erp_v2.publishing.daily.client_cli --help`。不启动常驻节点；每次 live action 的客户端在后台线程续租，外部动作通过每设备独立 Python 子进程或固定 Node worker 执行。
 
-宿主分两个模式：规划模式用已批准配置完成每日首次 manifest→preview→submit；ERP 不读取本机目录，未建批只会返回 wait。执行模式只注册/恢复 session→claim→execute→回传，不自行改变批次范围。定时唤醒可以触发已配置的规划模式，但普通执行者不能因为 wait 就临时规划新范围。每次新的 claim 使用新的 key；网络响应丢失时才以原 key 重试。已成功响应的 key 会返回原始缓存结果，不能用作下一次轮询。
+素材在发布机磁盘上，系统不保存计划：按店铺配置的目录在发布机本地扫描，发送前向服务端占位，发送后回传事实。执行入口只需注册/恢复 session → claim → 执行 → 回传；每台手机领取到的是 `publish_device` 租约，内部逐条调用 `/executor/actions/<run>/publication` 占位并执行 `publish_one`。`manifest`/`preview`/`submit` 仍保留为历史冻结批次的兼容入口，新流程不使用。每次新的 claim 使用新的 key；网络响应丢失时才以原 key 重试。已成功响应的 key 会返回原始缓存结果，不能用作下一次轮询。
 
 ## 配置与入口
 
@@ -31,7 +31,7 @@ preview/submit 使用普通 readwrite 角色授权；同一 API 凭据可能同�
 手机执行者只需声明 `device:<硬件序列号>`；账号不是身份维度（一机一号由运营保证）。浏览器执行者需同时声明 `browser:shop:<shopPk>` 和 `link:global`。例如同一 Windows 节点处理店铺4的一个账号：
 
 ```json
-{"clientInstance":"windows-daily-01","resources":["device:hardware-serial","account:account-stable-id","browser:shop:4","link:global"],"shopPks":[4],"operations":["precheck_device","publish_one","verify_submission","scan_link_candidates","link_one","verify_link","audit_batch","closeout_device","verify_human_resolution"]}
+{"clientInstance":"windows-daily-01","resources":["device:hardware-serial"],"shopPks":[4],"operations":["publish_device","precheck_device","publish_one","verify_submission","closeout_device","verify_human_resolution"]}
 ```
 
 资源键和操作名必须与管理员 grant、冻结计划及本机 adapter 配置一致；此示例本身不会授予权限。
@@ -75,7 +75,7 @@ Windows 的紫鸟配置优先使用 `ziniaoExecutable=<node_modules>/@ziniao-ope
 - 手机：`legacyPhoneRoot` 指向经审核固定版本的现有手机动作树；`legacyPhoneHashes` 是该树根目录全部 `.py` 的哈希。`pin-phone --root <path>` 只生成审核候选哈希；运行时必须完全一致。子进程使用启动 CLI 的同一 Python，该环境必须同时安装 ERP 客户端与旧手机动作依赖；设置 legacyPhoneRoot 不会自动切换到旧虚拟环境。`sources` 映射 sourceId 到素材日期目录；建议使用含日期的 sourceId，旧批次完成前保留原映射和文件，不得把昨天的 sourceId 重新绑定今天的目录。每次子进程固定导入已审核模块，不调用 tk_daily_publish 整店调度。
 - Node：`nodeExecutable`、`ziniaoExecutable` 为本机管理员配置的完整路径；`stores` 将 shopPk 映射为 `{storeId,expectedName}`。每次 read/create/verify 前以只读 `store list --all` 实际回包 `data.items` 核对唯一 storeId、精确 storeName 和 TikTok 平台。只使用该店已打开且域名为 seller.tiktokshopglobalselling.com 的 ads-creation 页面；未打开或身份不符返回阻断，不自行打开别的店铺。平台模板固定在 worker 内部，数据以 JSON 传入；不接受任意 JS。固定前端 bundle 不兼容时停止，不能当空池。
 
-手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，整段占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，必须等精确标记扫描；该观察不表示可直接挂链。挂链分别 read、create_once、verify；未知写结果绝不重试 create。全池分页未证实完整时 scanComplete=false。
+每台手机先领取 `publish_device`（当天租约），runner 扫描本地目录后逐条向 `/executor/actions/<run>/publication` 声明 `(店铺, 设备, 视频 hash, 路径, 文案)`：服务端以 `(日期, 店铺, 视频 hash)` 占位并返回一个已租给本会话的 `publish_one` 动作，重复声明返回 `posted`/`pending` 而不新建。手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，必须等精确标记扫描；该观察不表示可直接挂链。挂链分别 read、create_once、verify；未知写结果绝不重试 create。全池分页未证实完整时 scanComplete=false。
 
 分页沿用旧 `fetch_all2.tpl.js` 已使用的 `pagination.total` 与 200 条页大小。完整性要求结束页不足 200，且去重后数量不少于各页所报 total 的最大值；兼容明确的非负整数字符串，缺元数据/截断/到达页数上限都返回未完整。测试以本地 fake module 验证，不访问浏览器。
 

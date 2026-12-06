@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -31,12 +32,15 @@ from .execution_client import (
     ExecutionError,
     input_hash,
 )
+from .manifest import Source, build_store_plan
 
 logger = getLogger(__name__)
 
 PHONE_OPERATIONS = [
-    "precheck_device", "publish_one", "verify_submission", "closeout_device", "verify_human_resolution",
+    "publish_device", "precheck_device", "publish_one", "verify_submission",
+    "closeout_device", "verify_human_resolution",
 ]
+NO_MATERIAL_CODES = {"EMPTY_VIDEO_SOURCE"}
 MAX_RECONCILE_ATTEMPTS = 3
 RECONCILE_FACTS = {"executorStopped": True, "noInFlight": True, "controlReturned": True}
 
@@ -166,9 +170,11 @@ class _DeviceLock:
 class DeviceRunner:
     def __init__(self, *, scope: dict[str, Any], client: Any, journal: DurableJournal,
                  adapter: dict[str, Any], status: DeviceStatus, lock_directory: Path,
+                 planner: dict[str, Any] | None = None,
                  execute_fn: Callable[..., dict[str, Any]] = execute_action) -> None:
         self.scope = scope
         self.serial = scope["serial"]
+        self.planner = planner or {"stores": []}
         self.client = client
         self.journal = journal
         self.adapter = adapter
@@ -276,7 +282,8 @@ class DeviceRunner:
         return True
 
     # -- execution -------------------------------------------------------
-    def _execute(self, action: dict[str, Any]) -> None:
+    def _execute_action(self, action: dict[str, Any]) -> dict[str, Any]:
+        """Run one phone action and report its outcome; never retries a write."""
         operation = action.get("operation")
         self.status.update(state="executing", operation=operation, actionId=action.get("actionId"))
         context = self.client.context(self.session_id, action)
@@ -294,12 +301,90 @@ class DeviceRunner:
                     except ExecutionError:
                         pass
                     result = context.finish("unknown", reason_code=code)
-                else:
-                    result = context.finish(observed["outcome"], reason_code=observed.get("reasonCode"),
-                                            facts=observed.get("facts", {}), evidence_refs=observed.get("evidenceRefs", []))
+                    return {"outcome": "unknown", "reasonCode": code,
+                            "finished": (result.get("action") or {}).get("status")}
+                result = context.finish(observed["outcome"], reason_code=observed.get("reasonCode"),
+                                        facts=observed.get("facts", {}), evidence_refs=observed.get("evidenceRefs", []))
+                return {"outcome": observed["outcome"], "reasonCode": observed.get("reasonCode"),
+                        "finished": (result.get("action") or {}).get("status")}
         except ExecutionError as error:
             # The server no longer accepts this action (lease lost, control
             # lost); it stays for expiry/reconcile rather than being retried.
+            self.status.update(state="error", lastError=error.code)
+            return {"outcome": "error", "reasonCode": error.code, "finished": None}
+
+    def _execute(self, action: dict[str, Any]) -> None:
+        if action.get("operation") == "publish_device":
+            self._publish_device(action)
+            return
+        observed = self._execute_action(action)
+        if observed["finished"] == "settled":
+            self.done += 1
+        elif observed["finished"] == "blocked":
+            self.blocked += 1
+        self.status.update(state="idle", operation=None, actionId=None,
+                           done=self.done, blocked=self.blocked, lastResult=observed["finished"])
+
+    # -- self-planned device run ------------------------------------------
+    def _scan(self, action: dict[str, Any]) -> list[dict[str, Any]]:
+        """Read this phone's share of today's folders; the server never sees the tree."""
+        payload = action["input"]
+        shop, day = int(payload["shopPk"]), str(payload["businessDate"])
+        store = next((s for s in self.planner.get("stores", []) if s.get("shopPk") == shop), None)
+        if store is None:
+            raise ExecutionError("PLANNER_STORE_MISSING")
+        devices = sorted({a["deviceSerial"] for a in store.get("accounts", []) if a.get("enabled", True)})
+        if self.serial not in devices:
+            raise ExecutionError("PLANNER_DEVICE_MISSING")
+        sources = []
+        for spec in store.get("sources", []):
+            base = Path(spec["directory"])
+            dated = base if re.sub(r"[-_.]", "", base.name) == day.replace("-", "") else base / day
+            sources.append(Source(spec["sourceId"], dated, Path(spec.get("allowedRoot") or base)))
+        try:
+            plan = build_store_plan(shop, day, sources, devices)
+        except ValueError as error:
+            if str(error) in NO_MATERIAL_CODES:
+                return []
+            raise ExecutionError(str(error)) from error
+        return [row for row in plan["videos"] if row["deviceSerial"] == self.serial]
+
+    def _publish_device(self, action: dict[str, Any]) -> None:
+        """Declare, publish and report every video this phone still owes today."""
+        facts = {"scanned": 0, "published": 0, "skipped": 0, "failed": 0, "unknown": 0,
+                 "reasonCode": None}
+        context = self.client.context(self.session_id, action)
+        try:
+            with context:
+                try:
+                    videos = self._scan(action)
+                except ExecutionError as error:
+                    facts["reasonCode"] = error.code
+                    context.finish("blocked", reason_code=error.code,
+                                   facts={**facts, "noInFlight": True})
+                    self.status.update(state="blocked", operation=None, actionId=None,
+                                       done=self.done, blocked=self.blocked + 1,
+                                       lastError=error.code, lastFacts=facts)
+                    return
+                facts["scanned"] = len(videos)
+                for video in videos:
+                    if (self.status.directory / "stop").exists():
+                        facts["reasonCode"] = "STOPPED"
+                        break
+                    started = context.publication(video)
+                    if started.get("status") != "action":
+                        facts["skipped"] += 1
+                        continue
+                    observed = self._execute_action(started["action"])
+                    if observed["outcome"] in {"submitted", "published_verified"}:
+                        facts["published"] += 1
+                    elif observed["outcome"] in {"unknown", "error"}:
+                        facts["unknown"] += 1
+                    else:
+                        facts["failed"] += 1
+                terminal = "run_completed" if videos else "nothing_to_publish"
+                result = context.finish(terminal, facts=facts)
+        except ExecutionError as error:
             self.status.update(state="error", lastError=error.code)
             return
         finished = (result.get("action") or {}).get("status")
@@ -307,8 +392,8 @@ class DeviceRunner:
             self.done += 1
         elif finished == "blocked":
             self.blocked += 1
-        self.status.update(state="idle", operation=None, actionId=None,
-                           done=self.done, blocked=self.blocked, lastResult=finished)
+        self.status.update(state="idle", operation=None, actionId=None, done=self.done,
+                           blocked=self.blocked, lastResult=finished, lastFacts=facts)
 
     # -- loop ------------------------------------------------------------
     def _quarantined(self, result: dict[str, Any]) -> bool:
@@ -409,8 +494,8 @@ def run_devices(*, planner: dict[str, Any], runner: dict[str, Any], adapter: dic
         status = DeviceStatus(directory, scope["serial"])
         device = DeviceRunner(
             scope=scope, client=ExecutionClient(url, token, journal), journal=journal,
-            adapter=adapter, status=status, lock_directory=Path(adapter["lockDirectory"]),
-            execute_fn=execute_fn,
+            adapter=adapter, planner=planner, status=status,
+            lock_directory=Path(adapter["lockDirectory"]), execute_fn=execute_fn,
         )
 
         def target(scope: dict[str, Any] = scope, device: DeviceRunner = device) -> None:

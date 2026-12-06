@@ -23,8 +23,9 @@ import httpx
 
 PREFIX = "/v2/daily-video"
 OPERATIONS = frozenset({
-    "precheck_device", "publish_one", "verify_submission", "scan_link_candidates",
-    "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution",
+    "publish_device", "precheck_device", "publish_one", "verify_submission",
+    "scan_link_candidates", "link_one", "verify_link", "audit_batch",
+    "closeout_device", "verify_human_resolution",
 })
 
 
@@ -201,6 +202,7 @@ class ExecutionClient:
         fields = {"schemaVersion", "workflowKey", "businessDate", "timezone", "policyVersion", "storePlans", "manifestHash"}
         return {key: value for key, value in manifest.items() if key in fields}
 
+
     def preview(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
         return self._post("/plans/preview", self._manifest_payload(manifest), request_key)
 
@@ -267,6 +269,7 @@ class ActionContext:
         self.action = action
         if action.get("inputHash") != input_hash(action["input"]):
             raise ExecutionError("ACTION_INPUT_HASH_MISMATCH")
+        self.session_id = session_id
         self.action_id = str(UUID(action["actionId"]))
         self.scope = f"{self.action_id}:{action['ownerGeneration']}"
         self.owner = {**client._session(session_id), "ownerGeneration": action["ownerGeneration"]}
@@ -346,6 +349,17 @@ class ActionContext:
                 data["events"][key] = record
             body = record["body"]
         return self._post("events", body, f"event:{event_key}")
+
+    def publication(self, video: dict[str, Any]) -> dict[str, Any]:
+        """Declare one video before upload; the server answers with an action or a skip."""
+        result = self._post("publication", {"video": video}, f"publication:{video['sha256']}")
+        registered = result.get("action")
+        if isinstance(registered, dict) and registered.get("actionId"):
+            # A restarted runner must be able to settle an interrupted upload.
+            with self.client.journal.transaction() as data:
+                data["actions"][registered["actionId"]] = {"sessionId": self.session_id,
+                                                           "action": registered}
+        return result
 
     def evidence(self, kind: str, facts: dict[str, Any]) -> str:
         return self.client.journal.save_evidence({"actionId": self.action_id,

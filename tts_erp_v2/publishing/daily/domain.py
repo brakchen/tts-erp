@@ -18,7 +18,7 @@ class DailyError(ValueError):
 
 
 OPERATIONS = frozenset({
-    "precheck_device", "publish_one", "verify_submission", "scan_link_candidates",
+    "publish_device", "precheck_device", "publish_one", "verify_submission", "scan_link_candidates",
     "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution",
 })
 STEPS = {
