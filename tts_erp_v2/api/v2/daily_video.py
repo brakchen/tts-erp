@@ -66,6 +66,15 @@ def actor(request: Request) -> str:
     return "key:" + str(key_hash)
 
 
+def _touched_batches(result: dict) -> list[str]:
+    ids = []
+    if isinstance(result, dict):
+        batch = result.get("batch")
+        if isinstance(batch, dict) and batch.get("batchId"):
+            ids.append(batch["batchId"])
+    return ids
+
+
 def call(session, request, operation: str, params: dict, *, write: bool = False):
     # Every command takes its locks in one total order - batch advisory lock,
     # then action row, then resource rows sorted by key - so the known cycles

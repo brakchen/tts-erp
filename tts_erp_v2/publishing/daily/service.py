@@ -407,6 +407,14 @@ def _publish_window_expired(session: Session, batch: DailyBatch) -> bool:
     return now.date() > batch.business_date or (now.date() == batch.business_date and now.strftime("%H:%M") >= batch.policy.get("cutoff", "23:30"))
 
 
+def advance_batch_id(session: Session, batch_id) -> bool:
+    """Best-effort stage advancement in its own transaction (no waiting)."""
+    try:
+        return advance_batch(session, identifier(batch_id, "batchId"), wait=False)
+    except DailyError:
+        return False
+
+
 def advance_batch(session: Session, batch_id, *, wait: bool = True) -> bool:
     """Run expiry and stage advancement under a per-batch lock.
 
@@ -1127,8 +1135,10 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
         _release(session, action, quarantine=quarantine)
         queue_event(session, actor=actor, kind="action.finished", batch_id=batch.id, action_id=action.id, payload={"outcome": outcome, "quarantined": quarantine})
         session.flush()
-        advance_batch(session, batch.id)
-        return {"accepted": True, "action": _action_wire(action, batch), "batch": _summary(session, batch), **_time(session)}
+        # Never block here: a batch-wide lock held across every phone's finish
+        # serialized the fleet and pushed waits past the database lock timeout.
+        advanced = advance_batch(session, batch.id, wait=False)
+        return {"accepted": True, "advanced": advanced, "action": _action_wire(action, batch), "batch": _summary(session, batch), **_time(session)}
 
     return idempotent(session, actor, "finish_action", params, execute)
 
