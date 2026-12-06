@@ -1,0 +1,41 @@
+# /etc/nginx/conf.d/device-bridge.conf
+#
+# 6010 must match the frpc TCP proxy remotePort. The bridge stays on the
+# Windows host's 127.0.0.1:15038; frpc makes the outbound TCP tunnel and Nginx
+# terminates TLS and WebSocket directly. Do not use an frp HTTP vhost here:
+# Nginx is the HTTP/WebSocket endpoint.
+#
+# Query strings carry short-lived tokens. Keep access_log off, or use a log
+# format that logs $uri instead of $request/$args. Never log the token.
+
+server {
+    listen 80;
+    server_name devices.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name devices.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/devices.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/devices.example.com/privkey.pem;
+
+    # Access control is the ERP-issued HMAC token verified by the bridge.
+    # Do not add a visitor-IP allowlist here unless the egress is stable;
+    # optional extra gates belong in a VPN or identity-aware proxy.
+
+    access_log off;
+
+    location / {
+        proxy_pass http://127.0.0.1:6010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        proxy_buffering off;
+    }
+}

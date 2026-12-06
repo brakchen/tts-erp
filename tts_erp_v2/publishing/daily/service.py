@@ -164,6 +164,12 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
     return idempotent(session, actor, "upsert_device_binding", params, execute)
 
 
+def device_control_session(session: Session, actor: str, params: dict) -> dict:
+    from tts_erp_v2.publishing.daily.device_control import issue_session
+
+    return issue_session(session, actor, params)
+
+
 def _version(params: dict, value: int) -> None:
     expected = params.get("rowVersion", params.get("expectedVersion"))
     if expected is not None and expected != value:

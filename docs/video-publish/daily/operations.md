@@ -121,6 +121,10 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 
 `notifications.notification_status(session)` 提供 outbox 各状态计数、到期/未配置的最早时间、过期发送租约及配置状态。通知 worker 的 `--health-file <私有路径>` 另原子记录 `heartbeatAt`、`lastSuccessAt`、`consecutiveFailures`、固定 `lastErrorCode` 及计数；PID 仅是诊断信息，旧文件不证明存活。持续 worker 要结合宿主管理器与心跳年龄；`--once`/timer 则结合最近触发与退出结果。台账探针刻意不把本机文件或 PID 当作跨机健康真相。
 
+## 远程操控
+
+验证码待办和设备状态卡片提供“远程操控”，在浏览器内直接触控手机。它只用于人工处理，不改变批次、租约或提交事实；设备有在途自动动作且没有人工待办时会被拒绝。安装、入口、安全边界和故障排查见 [device-control.md](device-control.md)。
+
 ## 日常值守与故障交接
 
 每日先看明确业务日是否建批，再看已登记/已发/待确认/未知项、验证码待办、通知状态和设备收尾。执行唤醒、通知 worker 是两个独立运行点；批次由第一台设备的领取动作创建。任何一个进程退出都不能生成“全部完成”的结论。

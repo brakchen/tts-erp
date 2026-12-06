@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+from time import time
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from tts_erp_v2.api.deps import get_session
+from tts_erp_v2.api.v2 import daily_video as api
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyDeviceBinding,
+    DailyHold,
+    DailyResourceLease,
+)
+from tts_erp_v2.publishing.daily import device_control
+from tts_erp_v2.publishing.daily.domain import DailyError
+
+pytestmark = [pytest.mark.domain_api]
+
+SECRET = "TEST_" + "x" * 40
+
+
+def client(db_session: Session, *, role: str = "readwrite", method: str = "bearer") -> TestClient:
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def authenticated(request, call_next):
+        request.scope.update(api_key_role=role, api_key_hash="TEST_key_hash", auth_method=method)
+        return await call_next(request)
+
+    app.include_router(api.router)
+    app.dependency_overrides[get_session] = lambda: db_session
+    return TestClient(app)
+
+
+def configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "https://devices.example.com")
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", SECRET)
+
+
+def binding(db: Session, serial: str) -> None:
+    db.execute(text(
+        "INSERT INTO commerce.shops (id, platform, shop_id) OVERRIDING SYSTEM VALUE "
+        "VALUES (4, 'tiktok', 'TEST_SHOP_DEVICE_CONTROL') ON CONFLICT DO NOTHING"
+    ))
+    index = (db.scalar(select(func.max(DailyDeviceBinding.machine_index)).where(
+        DailyDeviceBinding.shop_pk == 4,
+    )) or 0) + 1
+    db.add(DailyDeviceBinding(
+        device_serial=serial, shop_pk=4, machine_label="TEST-control",
+        machine_index=index, enabled=True, version=1, created_by="TEST", updated_by="TEST",
+    ))
+    db.flush()
+
+
+def decode_token(token: str) -> tuple[dict, bytes]:
+    body, signature = token.split(".")
+    digest = hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest()
+    assert base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4)) == digest
+    payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    return payload, digest
+
+
+def test_config_requires_https_url_and_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_URL", raising=False)
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_SECRET", raising=False)
+    with pytest.raises(DailyError) as error:
+        device_control._config()
+    assert error.value.code == "DEVICE_BRIDGE_NOT_CONFIGURED"
+
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "http://devices.example.com")
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", SECRET)
+    with pytest.raises(DailyError) as error:
+        device_control._config()
+    assert error.value.code == "DEVICE_BRIDGE_NOT_CONFIGURED"
+
+
+def test_cookie_command_requires_csrf(db_session: Session) -> None:
+    with client(db_session, method="cookie") as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": "TESTDEVICE"})
+    assert result.status_code == 403
+
+
+def test_readonly_cannot_open_control(db_session: Session) -> None:
+    with client(db_session, role="readonly") as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": "TESTDEVICE"})
+    assert result.status_code == 403
+
+
+def test_missing_bridge_configuration_is_reported(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_URL", raising=False)
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_SECRET", raising=False)
+    with client(db_session) as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": "TESTDEVICE"})
+    assert result.status_code == 503
+    assert result.json()["detail"]["code"] == "DEVICE_BRIDGE_NOT_CONFIGURED"
+
+
+def test_device_control_session_is_scoped_to_the_device(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    with client(db_session) as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+    assert result.status_code == 200
+    body = result.json()
+    assert body["deviceSerial"] == serial
+    assert body["bridgeUrl"] == "https://devices.example.com"
+    assert body["mode"] == "idle"
+    payload, _ = decode_token(body["token"])
+    assert payload["v"] == 1
+    assert payload["aud"] == "tts-erp-device-bridge"
+    assert payload["serial"] == serial
+    assert payload["exp"] > int(time())
+
+
+def test_busy_device_is_denied_without_a_human_hold(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    db_session.add(DailyResourceLease(
+        resource_key=f"device:{serial}", state="leased", generation=1,
+    ))
+    db_session.flush()
+    with client(db_session) as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+    assert result.status_code == 409
+    assert result.json()["detail"]["code"] == "DEVICE_BUSY"
+
+
+def test_captcha_hold_allows_control_of_a_busy_device(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    db_session.add(DailyResourceLease(
+        resource_key=f"device:{serial}", state="leased", generation=1,
+    ))
+    hold = DailyHold(
+        kind="captcha", scope_type="device", scope_key=f"device:{serial}",
+        status="awaiting_human", version=1, created_by="TEST", facts={},
+    )
+    db_session.add(hold)
+    db_session.flush()
+    with client(db_session) as browser:
+        result = browser.post("/v2/daily-video/device-control/session", json={"incidentId": str(hold.id)})
+    assert result.status_code == 200
+    assert result.json()["deviceSerial"] == serial
+    assert result.json()["mode"] == "hold"

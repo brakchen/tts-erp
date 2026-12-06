@@ -281,6 +281,12 @@ def device_binding(serial: str, body: Payload, request: Request, session: Sessio
     return call(session, request, "upsert_device_binding", {**body, "deviceSerial": serial}, write=True)
 
 
+@router.post("/device-control/session")
+def device_control_session(body: Payload, request: Request, session: SessionDep):
+    """Mint a short-lived token for the host-side ADB bridge."""
+    return call(session, request, "device_control_session", body)
+
+
 @router.post("/executor-grants")
 def grant(body: Payload, request: Request, session: SessionDep):
     require_role_at_least(request, "readwrite")

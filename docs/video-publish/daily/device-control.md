@@ -1,0 +1,308 @@
+# 每日发布设备：浏览器远程操控
+
+每日发布页面提供“远程操控”。它让操作者在浏览器里看到手机画面并直接触控，用于处理验证码、登录和人工接管，不替代发布台账。
+
+## 架构
+
+```
+ERP 页面（每日发布 / 设备绑定）
+  │  POST /v2/daily-video/device-control/session
+  │  ← 120 秒 HMAC 令牌 + 桥接地址
+  ▼
+浏览器 Tango 客户端（@yume-chan/adb / adb-scrcpy / WebCodecs）
+  │  wss://devices.daqiangplatform.com/bridge?token=...
+  ▼
+生产机 Nginx（TLS + WebSocket）→ frps → frpc
+  ▼
+Windows 主机 tools/device_bridge（只转发 ADB Server 字节）
+  │  127.0.0.1:5037
+  ▼
+adb server → USB 真机
+```
+
+- ADB/scrcpy 协议由 Tango 开源包实现，ERP 与桥接服务都不解析视频或控制报文。
+- ERP 只签发短时令牌，不转发视频流；视频从主机经 frp 到浏览器。
+- 桥接服务只监听 `127.0.0.1:15038`，公网入口只有 `devices.daqiangplatform.com` 的 HTTPS/WSS。
+
+## ERP 配置
+
+在生产环境（或本地 `.env`）设置：
+
+```bash
+TTS_ERP_DEVICE_BRIDGE_URL=https://devices.daqiangplatform.com
+TTS_ERP_DEVICE_BRIDGE_SECRET=<至少 32 位随机字符串>
+```
+
+- 非回环地址必须使用 `https://`；`http://localhost` 仅用于本机开发。
+- `SECRET` 必须与每台主机桥接服务的 `DEVICE_BRIDGE_SECRET` 完全一致。
+- 未配置时页面仍可正常使用，点击“远程操控”会提示未配置。
+- 修改生产 `.env` 后按正常发布流程重启 API；不要把密钥写入 Git、聊天或截图。
+
+## Windows 主机安装（推荐脚本）
+
+脚本：`scripts/envsetup/install-device-bridge.ps1`。它不会操作手机、不会改数据库，只管理本机桥接服务。
+
+### 前置条件
+
+- Windows 10/11 或 Windows Server。
+- Node.js **20.6+ 且 <23**；脚本会解析真实 `node.exe` 路径。多版本机器可用 `-NodePath` 指定。
+- Android platform-tools 的 `adb` 在 `PATH` 中；`adb devices` 能看到目标手机为 `device`（不是 `unauthorized`）。
+- 已启用 USB 调试；同一台机器不要同时让两个桥接进程抢 `15038`。
+- 使用公网子域名时，本机还要有可用的 `frpc`。
+
+### 首次安装
+
+```powershell
+cd <repo>
+$env:TTS_ERP_DEVICE_BRIDGE_SECRET = '<与 ERP 相同的至少 32 位随机字符串>'
+
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Check
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode DryRun
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
+  -AllowedOrigins 'https://chen.daqiangplatform.com'
+```
+
+- `Check` 只读，检查 Node、`node_modules/ws`、scrcpy-server、`.env` 密钥；不满足时退出码 2，并在 JSON 的 `reasonCode` 给出原因。
+- `DryRun` 只输出计划，不安装、不写文件、不注册任务。
+- `Apply` 会执行 `npm ci`、`npm run fetch-server`（校验 scrcpy-server 3.3.3 SHA-256）、写入 `tools/device_bridge/.env`，注册登录任务并启动，最后检查 `/healthz`。
+- 不传 `-BridgeSecret` 时依次使用 `$env:TTS_ERP_DEVICE_BRIDGE_SECRET`、已有 `.env`、交互式安全提示。命令行传密钥会进入 shell 历史，优先用环境变量或提示。
+
+`Apply` 创建的 `.env` 权限仅当前用户、`SYSTEM`、`Administrators`。该文件已在 `tools/device_bridge/.gitignore` 中忽略。
+
+### 计划任务
+
+- 任务名：`\TtsErp\TtsErpDeviceBridge`。
+- 触发：当前用户登录时；操作：`node.exe --env-file=.env src/bridge.mjs`。
+- 以当前用户运行，因此能看到该用户 `%USERPROFILE%\.android\adbkey` 下已授权的 ADB 密钥。
+- 设置：开机/登录可用即启动、失败每分钟重试、无执行时限、忽略重复实例。
+- 机器重启后**必须有人登录该用户**，任务才会启动。若需要无人登录也运行，需要改用服务账户/服务包装器，并把 ADB 密钥放到该账户；不要直接用 LocalSystem 而不验证 `adb devices`。
+- 查看状态：
+
+```powershell
+Get-ScheduledTask -TaskName TtsErpDeviceBridge -TaskPath '\TtsErp\' | Select TaskName,State
+Get-ScheduledTaskInfo -TaskName TtsErpDeviceBridge -TaskPath '\TtsErp\'
+Invoke-RestMethod http://127.0.0.1:15038/healthz
+Get-NetTCPConnection -LocalPort 15038 -State Listen
+```
+
+### 重装与卸载
+
+```powershell
+# 改了密钥、端口、允许来源或 Node 路径后，重新 Apply 即可
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply
+
+# 只停止任务并删除任务定义；保留 .env、依赖和 scrcpy-server
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
+```
+
+`Apply` 会先停止同名任务并终止监听 `15038`、且命令行匹配本仓库 `bridge.mjs` 的旧进程，避免端口冲突。`Uninstall` 只删除任务和该进程，不删除文件。
+
+### 手动运行（排障）
+
+```powershell
+cd tools/device_bridge
+npm start
+```
+
+手动运行会占用同一端口；使用计划任务前先停止手动进程，或在任务里 `-Mode Uninstall` 后重装。
+
+## 公网入口：Nginx + frp TCP（选定方案）
+
+WebCodecs 只在安全上下文可用（`https://` 或 `localhost`），所以公网入口必须是带可信证书的 HTTPS/WSS。链路：
+
+```
+浏览器
+  │ HTTPS/WSS 443
+  ▼
+生产机 Nginx（TLS、WebSocket）
+  │ http://127.0.0.1:6010
+  ▼
+frps:6010（TCP proxy）→ frpc → Windows 桥接 127.0.0.1:15038
+```
+
+Nginx 自己处理 HTTP/WebSocket，frp 只转发原始 TCP。不要用 frp 的 HTTP vhost 承载 WebSocket；实测它在较大响应/关闭时序上会截断连接。
+
+### 1. DNS 与证书
+
+- 把 `devices.daqiangplatform.com` 的 A/AAAA 记录指向生产机。
+- 用现有 ACME/证书流程签发该域名证书；不要把私钥提交到仓库。
+- 本文验证时使用 `certbot certonly --webroot -w /var/www/certbot -d devices.daqiangplatform.com`。
+
+### 2. frps
+
+生产配置在 `/opt/frp/frps.toml`。`allowPorts` 必须包含桥接用的远端端口；生产使用 **6010**（6000–6009 已被现有 frps/Nginx 占用，不要用 8080）：
+
+```toml
+allowPorts = [
+  { start = 6000, end = 6010 }
+]
+```
+
+- 不需要 `vhostHTTPPort`。
+- 修改后 `systemctl restart frps`。
+- 防火墙保留 `6001:6100` 仅本机可用的规则；Nginx 通过 `127.0.0.1:6010` 访问，公网不能直连该端口。
+
+### 3. Windows 主机 frpc
+
+把 `tools/device_bridge/deploy/frpc.toml.example` 的 proxy 合并到本机 frpc 配置：
+
+```toml
+[[proxies]]
+name = "device-bridge"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 15038
+remotePort = 6010
+```
+
+- `remotePort` 必须在 frps `allowPorts` 内。
+- 多台 Windows 主机时，每台用不同的 `remotePort`（如 6011、6012），并各自使用独立子域名。
+- 重启 frpc；在生产机确认 `ss -ltnp | grep 6010` 有 frps 监听。
+
+Windows 主机尚未安装 frpc 时：
+
+1. 下载与 frps 相同版本（0.52.3）的 Windows amd64 包，解压 `frpc.exe` 到例如 `C:\Users\<user>\frp`。
+2. 以 `deploy/frpc.toml.example` 为模板创建 `frpc.toml`，填 `serverAddr`、`serverPort`、`auth.token`、`remotePort`。
+3. 用 `icacls` 把 `frpc.toml` 限制为当前用户/SYSTEM/Administrators。
+4. 注册登录计划任务（示例）：
+
+```powershell
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$action = New-ScheduledTaskAction -Execute 'C:\Users\<user>\frp\frpc.exe' `
+  -Argument '-c "C:\Users\<user>\frp\frpc.toml"' -WorkingDirectory 'C:\Users\<user>\frp'
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+  -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName TtsErpFrpc -TaskPath '\TtsErp\' -Action $action `
+  -Trigger $trigger -Principal $principal -Settings $settings -Force
+Start-ScheduledTask -TaskName TtsErpFrpc -TaskPath '\TtsErp\'
+```
+
+### 4. Nginx
+
+把 `tools/device_bridge/deploy/nginx-device-bridge.conf.example` 放到生产机 `/etc/nginx/sites-available/` 并启用，至少修改：
+
+- `server_name`
+- 证书路径
+- `proxy_pass http://127.0.0.1:6010;`
+
+关键点：
+
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Host $host;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
+proxy_read_timeout 1h;
+proxy_send_timeout 1h;
+proxy_buffering off;
+```
+
+`$connection_upgrade` 来自 `conf.d/00-websocket-map.conf`。`access_log off;` 避免 `?token=` 进入日志。
+
+```bash
+nginx -t
+systemctl reload nginx
+```
+
+### 5. 访问控制
+
+公网入口不绑定访问者 IP（出口 IP 会变化）：
+
+1. **ERP 令牌**：`/bridge` 和 `/scrcpy-server` 都要求 ERP 签发的 120 秒 HMAC 令牌；`/healthz` 是唯一无令牌探针。
+2. **Origin 校验**：桥接校验 WebSocket `Origin` 必须精确匹配 `DEVICE_BRIDGE_ALLOWED_ORIGINS`，浏览器跨站不能直接调用。
+3. **日志**：Nginx `access_log off`，避免 `?token=` 进入日志。
+4. 如需额外网络门禁，可选 VPN 或身份感知代理；不要依赖会变化的访问者 IP 白名单。
+
+### 6. 配置桥接允许来源
+
+在 Windows 主机 `.env` 中设置：
+
+```dotenv
+DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
+```
+
+本地联调可追加 `http://localhost:5173,http://127.0.0.1:5173`。改完重启任务/进程。
+
+### 备选：Tailscale
+
+如果后续不想维护公网子域名，可用 `tailscale serve --bg 15038`，把 tailnet 内的 `https://<host>.<tailnet>.ts.net` 填到 `TTS_ERP_DEVICE_BRIDGE_URL`。它与 frp 方案不冲突，二选一即可。
+
+## 多台 Windows 主机部署
+
+**当前版本一个 ERP 只配置一个 `TTS_ERP_DEVICE_BRIDGE_URL`**，一台 Windows 主机可以接多台手机。要让多台 Windows 主机同时被 ERP 使用，需要：
+
+1. 每台主机一个独立公网子域名，例如 `devices-2.daqiangplatform.com`。
+2. 每台主机 frpc 使用不同的 `remotePort`（6011、6012…），并加入 frps `allowPorts`。
+3. 每台主机各自的 Nginx server block 和证书。
+4. ERP 侧按设备序列号选择对应桥接地址。当前代码尚未实现这个映射，扩展点是在 `device_control.issue_session` 里按 `deviceSerial` 读取 `serial → bridge URL` 配置后再签发令牌；在此之前，ERP 只会连默认 `TTS_ERP_DEVICE_BRIDGE_URL` 对应的那台主机。
+
+因此当前可用的部署形态是：
+
+- **单台 Windows 主机 + 多台手机**（本次已配置）。
+- 多台主机时，先把手机集中到一台主机；或等 `serial → bridge URL` 映射扩展到 ERP 后再拆分。
+
+单台主机上的多台手机只需在“设备绑定”页登记各自序列号，不需要额外配置。
+
+### 新机器接入步骤（桥接部分）
+
+1. 复制 `tools/device_bridge` 与 `scripts/envsetup/install-device-bridge.ps1`。
+2. 安装 Node 20.6+、ADB platform-tools；`adb devices` 为 `device`。
+3. 用与 ERP 相同的 `TTS_ERP_DEVICE_BRIDGE_SECRET` 运行 `Apply`。
+4. 按该机器的子域名/端口配置 frpc 与 Nginx，并更新 frps `allowPorts`。
+5. 在 ERP 设备绑定页登记该机器的手机序列号。
+
+每台桥接都必须只绑定 `127.0.0.1`，公网入口由 HMAC 令牌 + Origin 校验保护；令牌持有者在有效期内可以访问所连 ADB Server 上的设备。
+
+## 允许操控的条件
+
+ERP 在签发令牌前检查：
+
+- 设备已在“设备绑定”中登记且启用；
+- 设备空闲，或存在该设备的 captcha 人工待办；
+- 设备正在执行自动动作且没有人工待办时返回 `DEVICE_BUSY`，避免人工操作打断发布。
+
+令牌有效期 120 秒，只用于建立连接；已建立的 WebSocket 不因令牌过期而断开。
+
+## 安全边界
+
+- 令牌是 HMAC 签名，不写入数据库；ERP 访问日志不应记录请求体。
+- `?token=` 不应出现在 Nginx access log；示例关闭该 server 的访问日志。
+- 桥接服务转发的是原始 ADB Server 会话，令牌持有者理论上可以操作该 ADB Server 上的其他设备。只向 admin/readwrite 操作者发放令牌，并保持桥接仅监听 `127.0.0.1`；公网入口由 HMAC 令牌 + Origin 校验保护。
+- 不把 ADB 密钥、令牌、`.env` 或设备账号写入仓库、聊天记录或截图。
+- 不在公网直接暴露 `15038`；只暴露 Nginx 的 443。frps 的 TCP 远端端口 6010 由防火墙保持仅本机可用。
+
+## 验证
+
+1. 本机：`curl http://127.0.0.1:15038/healthz` 返回 `status: ok`。
+2. 生产机：`curl -sS http://127.0.0.1:6010/healthz` 返回 `ok`。
+3. 公网：`curl https://devices.daqiangplatform.com/healthz` 返回 `ok`；未带令牌访问 `/scrcpy-server` 返回 401。
+4. 用令牌通过 `wss://devices.daqiangplatform.com/bridge` 发送 `host:devices`，应返回两台手机（验证 TLS、Nginx、frp、桥接、ADB 全链路）。
+5. ERP 每日发布页对待办点“远程操控”，确认画面、触控、返回/主页/回车、文字发送可用。此步要求生产 API/前端已经部署本功能代码；生产仍是旧 SHA 时先走正常发布流程。
+6. 关闭窗口后确认 `adb shell pidof com.genymobile.scrcpy.Server` 没有残留进程。
+7. 设备正在执行自动动作时点击“远程操控”，应看到“设备正在执行自动任务”。
+
+## 常见故障
+
+| 现象 | 检查 |
+| --- | --- |
+| “未配置设备桥接服务” | ERP 的 `TTS_ERP_DEVICE_BRIDGE_URL` / `SECRET` |
+| 401 / 令牌无效 | 两端 `DEVICE_BRIDGE_SECRET` 是否一致；令牌是否超过 120 秒 |
+| 403 / 连接被拒 | `DEVICE_BRIDGE_ALLOWED_ORIGINS` 是否精确包含 ERP 来源；访问者 IP 不再受白名单限制 |
+| 502 / 504 | frpc 是否在线、`remotePort` 是否在 frps `allowPorts`、Nginx `proxy_pass` 是否指向 6010、WebSocket Upgrade 头是否设置 |
+| “连接主机桥接服务失败” | 本机 `/healthz`、frpc 日志、Nginx 错误日志、任务是否 Running |
+| 设备列表为空 / `unauthorized` | 任务账户的 ADB 授权、USB 连接、`adb devices`；换用户会换密钥 |
+| 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`npm run fetch-server` 是否成功 |
+| 触控位置偏移 | 页面按视频宽高保持比例居中；刷新后重试，确认设备旋转已生效 |
+| `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.mjs`；`Apply` 会尝试清理匹配进程 |
+| 任务不启动 | 用户未登录、Node 路径失效、任务历史；`Get-ScheduledTaskInfo` 查看 `LastTaskResult` |
+| 关闭后手机仍被占用 | 检查 scrcpy 进程；必要时 `adb shell pkill -f com.genymobile.scrcpy.Server` |
+
+## 升级与回退
+
+- 升级仓库后重新 `Apply`：会重装 `node_modules`、重新校验 scrcpy-server、覆盖任务并重启。
+- 升级 Node 后重新 `Apply`，或带 `-NodePath` 指向新 `node.exe`。
+- 回退：切回旧 checkout 后重新 `Apply`；`Uninstall` 只删除任务，不删除 `.env` 和依赖。
+- scrcpy-server 与 `@yume-chan/adb-scrcpy` 版本必须匹配；当前固定 3.3.3。升级 Tango 包时同步更新 `fetch-scrcpy-server.mjs` 的版本与 SHA-256。

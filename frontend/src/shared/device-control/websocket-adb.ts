@@ -1,0 +1,152 @@
+import { AdbReverseNotSupportedError, type AdbServerClient } from '@yume-chan/adb';
+import { MaybeConsumable, ReadableStream } from '@yume-chan/stream-extra';
+
+export interface DeviceControlSession {
+  bridgeUrl: string;
+  token: string;
+  expiresAt: string;
+  deviceSerial: string;
+  mode: 'hold' | 'idle';
+}
+
+const SERIAL = /^[A-Za-z0-9]{4,64}$/;
+
+export function decodeDeviceControlSession(raw: unknown): DeviceControlSession {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('设备操控会话格式无效');
+  const row = raw as Record<string, unknown>;
+  const bridgeUrl = typeof row.bridgeUrl === 'string' ? row.bridgeUrl : '';
+  const token = typeof row.token === 'string' ? row.token : '';
+  const expiresAt = typeof row.expiresAt === 'string' ? row.expiresAt : '';
+  const deviceSerial = typeof row.deviceSerial === 'string' ? row.deviceSerial : '';
+  if (!/^https?:\/\//.test(bridgeUrl) || !token || !SERIAL.test(deviceSerial) || !expiresAt) {
+    throw new Error('设备操控会话格式无效');
+  }
+  return {
+    bridgeUrl,
+    token,
+    expiresAt,
+    deviceSerial,
+    mode: row.mode === 'hold' ? 'hold' : 'idle',
+  };
+}
+
+function bridgePath(base: string, path: string, token: string): string {
+  const url = new URL(base);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}${path}`;
+  url.search = `?token=${encodeURIComponent(token)}`;
+  return url.toString();
+}
+
+export function deviceBridgeUrl(base: string, token: string): string {
+  return bridgePath(base, '/bridge', token);
+}
+
+export function scrcpyServerUrl(base: string, token: string): string {
+  const url = new URL(base);
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/scrcpy-server`;
+  url.search = `?token=${encodeURIComponent(token)}`;
+  return url.toString();
+}
+
+export class WebSocketServerConnector implements AdbServerClient.ServerConnector {
+  readonly #url: string;
+  readonly #connections = new Set<WebSocket>();
+
+  constructor(url: string) {
+    this.#url = url;
+  }
+
+  async connect(): Promise<AdbServerClient.ServerConnection> {
+    const socket = new WebSocket(this.#url);
+    socket.binaryType = 'arraybuffer';
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error('连接主机桥接服务失败'));
+    });
+    this.#connections.add(socket);
+
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const readable = new ReadableStream<Uint8Array>({
+      start(value) {
+        controller = value;
+      },
+      cancel() {
+        socket.close();
+      },
+    });
+
+    let settled = false;
+    let resolveClosed: (() => void) | undefined;
+    const closed = new Promise<undefined>((resolve) => {
+      resolveClosed = () => resolve(undefined);
+    });
+
+    socket.onmessage = (event) => {
+      try {
+        controller?.enqueue(new Uint8Array(event.data as ArrayBuffer));
+      } catch {
+        // The readable side may already be closed.
+      }
+    };
+    socket.onclose = () => {
+      this.#connections.delete(socket);
+      try {
+        controller?.close();
+      } catch {
+        // The readable side may already be errored.
+      }
+      if (!settled) {
+        settled = true;
+        resolveClosed?.();
+      }
+    };
+    socket.onerror = () => {
+      this.#connections.delete(socket);
+      try {
+        controller?.error(new Error('主机桥接连接失败'));
+      } catch {
+        // The readable side may already be closed.
+      }
+      if (!settled) {
+        settled = true;
+        resolveClosed?.();
+      }
+    };
+
+    const writable = new MaybeConsumable.WritableStream<Uint8Array>({
+      write(chunk) {
+        if (socket.readyState === WebSocket.OPEN) socket.send(new Uint8Array(chunk));
+      },
+      close() {
+        socket.close();
+      },
+    });
+
+    return {
+      readable,
+      writable,
+      closed,
+      close() {
+        socket.close();
+      },
+    };
+  }
+
+  addReverseTunnel(): never {
+    throw new AdbReverseNotSupportedError();
+  }
+
+  removeReverseTunnel(): never {
+    throw new AdbReverseNotSupportedError();
+  }
+
+  clearReverseTunnels(): never {
+    throw new AdbReverseNotSupportedError();
+  }
+
+  close(): void {
+    for (const socket of this.#connections) socket.close();
+    this.#connections.clear();
+  }
+}
