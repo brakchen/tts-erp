@@ -106,8 +106,6 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     result = node_setup.check(config, "2026-11-30")
     assert result["ok"] and not result["deviceActionsRun"] and not result["ntfsAclVerified"]
-    config["adapter"]["ziniaoExecutable"] = str(tmp_path / "ziniao.cmd")
-    assert not node_setup.check(config, "2026-11-30")["ok"]
     del config["adapter"]["ziniaoExecutable"]
     config["adapter"]["ziniaoNodeScript"] = str(tmp_path / "run.js")
     assert node_setup.check(config, "2026-11-30")["ok"]

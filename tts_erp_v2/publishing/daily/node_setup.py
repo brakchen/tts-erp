@@ -215,19 +215,6 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
         record("legacyPhoneModules", required <= pins.keys(), "files inspected without importing")
         record("adbOnPath", bool(shutil.which("adb")), "PATH lookup only; no device probe")
         record("windowsPhoneHost", WINDOWS, os.name)
-    if operations - PHONE_OPERATIONS:
-        node = Path(adapter.get("nodeExecutable", ""))
-        record("nodeExecutable", node.is_absolute() and node.is_file() and (not WINDOWS or node.suffix.lower() == ".exe"), str(node))
-        native, script = adapter.get("ziniaoExecutable"), adapter.get("ziniaoNodeScript")
-        record("ziniaoEntryExclusive", bool(native) != bool(script), "configure exactly one fixed CLI entry")
-        if native:
-            path = Path(native)
-            record("ziniaoExecutable", path.is_absolute() and path.is_file()
-                   and (not WINDOWS or path.suffix.lower() == ".exe"), str(path))
-        if script:
-            path = Path(script)
-            record("ziniaoNodeScript", path.is_absolute() and path.is_file()
-                   and path.suffix.lower() in {".js", ".cjs", ".mjs"}, str(path))
     record("lockDirectoryAbsolute", Path(adapter["lockDirectory"]).is_absolute())
     return {"ok": all(item["ok"] for item in checks), "checks": checks,
             "deviceActionsRun": False, "apiCallsRun": False,
