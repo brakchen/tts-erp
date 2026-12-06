@@ -30,6 +30,8 @@ param(
     [string]$BridgeSecret,
     [string]$ErpApiUrl,
     [string]$ErpApiKey,
+    [switch]$BundleAdb,
+    [string]$PlatformToolsZip,
     [string]$TaskName = 'TtsErpDeviceBridge',
     [string]$TaskPath = '\TtsErp\',
     [switch]$NoStart
@@ -37,14 +39,18 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 if (-not $BridgeDirectory) {
+    $repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
     $BridgeDirectory = Join-Path $repo 'tools/device_bridge'
 }
 $bridge = (Resolve-Path -LiteralPath $BridgeDirectory).Path
 $bridgeExe = Join-Path $bridge 'bridge.exe'
 $envFile = Join-Path $bridge '.env'
 $serverFile = Join-Path $bridge 'assets/scrcpy-server-v3.3.3'
+$platformTools = Join-Path $bridge 'platform-tools'
+$PlatformToolsVersion = '37.0.3'
+$PlatformToolsUrl = 'https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip'
+$PlatformToolsSha256 = '89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d'
 $taskPath = $TaskPath
 if (-not $taskPath.StartsWith('\')) { $taskPath = '\' + $taskPath }
 if (-not $taskPath.EndsWith('\')) { $taskPath += '\' }
@@ -63,6 +69,38 @@ function Invoke-BridgeBuild {
         if ($LASTEXITCODE -ne 0) { throw 'BRIDGE_BUILD_FAILED' }
     } finally {
         Pop-Location
+    }
+}
+
+function Install-PlatformTools {
+    $adb = Join-Path $platformTools 'adb.exe'
+    $properties = Join-Path $platformTools 'source.properties'
+    if ((Test-Path -LiteralPath $adb -PathType Leaf) -and (Test-Path -LiteralPath $properties -PathType Leaf)) {
+        $revision = (Get-Content -LiteralPath $properties | Where-Object { $_ -like 'Pkg.Revision=*' }) -replace '^Pkg.Revision=', ''
+        if ($revision.Trim() -eq $PlatformToolsVersion) { return }
+    }
+
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("tts-platform-tools-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    try {
+        $zip = $PlatformToolsZip
+        if (-not $zip) {
+            $zip = Join-Path $tempRoot 'platform-tools.zip'
+            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip
+        }
+        $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $PlatformToolsSha256) { throw 'PLATFORM_TOOLS_CHECKSUM_MISMATCH' }
+
+        Expand-Archive -LiteralPath $zip -DestinationPath $tempRoot -Force
+        New-Item -ItemType Directory -Path $platformTools -Force | Out-Null
+        foreach ($name in 'adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll', 'NOTICE.txt', 'source.properties', 'libwinpthread-1.dll') {
+            $source = Join-Path $tempRoot "platform-tools/$name"
+            if (Test-Path -LiteralPath $source -PathType Leaf) {
+                Copy-Item -LiteralPath $source -Destination (Join-Path $platformTools $name) -Force
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -141,7 +179,10 @@ function Stop-BridgeProcess {
     Start-Sleep -Milliseconds 300
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $bridge 'main.go') -PathType Leaf)) { throw 'BRIDGE_SOURCE_MISSING' }
+if (-not (Test-Path -LiteralPath $bridgeExe -PathType Leaf) -and
+    -not (Test-Path -LiteralPath (Join-Path $bridge 'main.go') -PathType Leaf)) {
+    throw 'BRIDGE_BINARY_MISSING'
+}
 
 $go = Get-GoCommand
 $bridgeExePresent = Test-Path -LiteralPath $bridgeExe -PathType Leaf
@@ -203,6 +244,8 @@ $plan = [ordered]@{
     secretPresent = $secretPresent
     secretLengthOk = [bool]$secretLengthOk
     scrcpyServerPresent = $serverPresent
+    bundleAdb = [bool]$BundleAdb
+    platformToolsPresent = Test-Path -LiteralPath (Join-Path $platformTools 'adb.exe') -PathType Leaf
     taskName = $TaskName
     taskPath = $taskPath
     taskPresent = [bool]$task
@@ -212,6 +255,7 @@ $plan = [ordered]@{
     actions = @(
         'Build bridge.exe with Go when it is missing (windowsgui, no console window)',
         'Run bridge.exe -fetch-server (scrcpy-server 3.3.3 SHA-256)',
+        'Download and verify platform-tools when -BundleAdb is set',
         'Write tools/device_bridge/.env with current-user/SYSTEM/Administrators ACL',
         "Register scheduled task $taskPath$TaskName at logon for $userName",
         'Start the task unless -NoStart is set'
@@ -256,6 +300,8 @@ if (-not $bridgeExePresent) {
     $bridgeExePresent = Test-Path -LiteralPath $bridgeExe -PathType Leaf
     if (-not $bridgeExePresent) { throw 'BRIDGE_BUILD_FAILED' }
 }
+
+if ($BundleAdb) { Install-PlatformTools }
 
 Push-Location -LiteralPath $bridge
 try {

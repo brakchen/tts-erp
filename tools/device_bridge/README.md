@@ -85,7 +85,8 @@ go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
 - `-H=windowsgui` 让进程不附带控制台；因此日志**始终**写 `bridge.log`
   （启动时若单文件已超过 5 MiB，会轮转为 `bridge.log.1`，只保留一份历史）。
 - `DEVICE_BRIDGE_LOG` 可覆盖日志路径。
-- 没有 Go 的机器可以直接复制 `bridge.exe`；运行不需要 Go、Node 或 Python。
+- 没有 Go 的机器可以直接使用发行包（见 §10.1）；运行不需要 Go、Node 或 Python。
+- `.env.enc` 存在时优先于 `.env` 加载；两者都在时以 `.env.enc` 为准（DPAPI 解密失败会直接退出）。
 - 启动后默认监听 `127.0.0.1:15038`，可通过 `DEVICE_BRIDGE_HOST/PORT` 调整。
 
 ---
@@ -105,6 +106,7 @@ go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
 | `ADB_SERVER_HOST` | `127.0.0.1` | 本机 ADB Server 地址 |
 | `ADB_SERVER_PORT` | `5037` | 本机 ADB Server 端口 |
 | `DEVICE_BRIDGE_LOG` | `<exe目录>/bridge.log` | 日志文件路径 |
+| `ADB_BINARY` | 自动探测 | 指定 adb 可执行文件；默认依次找 `platform-tools/adb.exe`、`platform-tools/adb`、`adb.exe` |
 | `TTS_ERP_API_URL` | 空 | ERP 地址（如 `https://chen.daqiangplatform.com/tts`）；与 `TTS_ERP_API_KEY` 同时设置才启用在线状态上报 |
 | `TTS_ERP_API_KEY` | 空 | ERP readwrite API Key；只用于上报设备在线状态 |
 | `DEVICE_PRESENCE_INTERVAL_SECONDS` | `30` | 在线状态上报间隔（1–3600 秒） |
@@ -245,7 +247,35 @@ cd /opt/tts-erp && .venv/bin/python api_keys.py create --role readwrite --name d
 
 ## 10. Windows 部署
 
-### 9.1 安装器
+### 10.1 发行包（新机器推荐）
+
+仓库提供一键打包脚本，产出可直接发给另一台 Windows 的 ZIP：
+
+```powershell
+pwsh -NoProfile -File scripts/envsetup/build-device-bridge-package.ps1 `
+  -OutputDirectory dist -Version 20261207
+# 可选：-SkipAdb 不打包 platform-tools；-PlatformToolsZip 用离线 zip
+```
+
+包内容：
+
+```
+tts-device-bridge-<version>/
+  bridge.exe                  windowsgui，无控制台
+  assets/scrcpy-server-v3.3.3
+  platform-tools/             adb.exe + DLL + NOTICE（固定 r37.0.3，SHA-256 校验）
+  install-device-bridge.ps1
+  setup.ps1                   交互式 Apply 入口
+  .env.example / QUICKSTART.md / README.md
+```
+
+目标机步骤：解压 → 右键 `setup.ps1` 用 PowerShell 运行（或 `pwsh -File .\setup.ps1`）→ 输入
+`DEVICE_BRIDGE_SECRET`（与 ERP 相同）和可选的 `TTS_ERP_API_KEY`。脚本会启动随包 ADB Server、
+写 `.env`、注册登录任务并检查 `/healthz`。目标机不需要 Go/Node。
+
+platform-tools 来自 Google（Apache-2.0，包内保留 `NOTICE.txt`）；scrcpy-server 为 Apache-2.0。
+
+### 10.2 安装器
 
 `scripts/envsetup/install-device-bridge.ps1`（在仓库根目录执行）：
 
@@ -268,7 +298,7 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
 
 未传 `-BridgeSecret` 时依次使用 `$env:TTS_ERP_DEVICE_BRIDGE_SECRET`、已有 `.env`、交互式提示。
 
-### 9.2 计划任务
+### 10.3 计划任务
 
 - 名称/路径：`\TtsErp\TtsErpDeviceBridge`；触发：当前用户登录时；
 - 操作：直接运行 `bridge.exe`，工作目录 `tools/device_bridge`；
@@ -278,7 +308,7 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
 - 机器重启后需要该用户登录才会启动。若要求“开机即启、无需登录”，改用 Windows 服务
   （WinSW/NSSM，需管理员），并验证服务账户能看到 `adb devices`，不要直接拿 LocalSystem 上线。
 
-### 9.3 公网入口
+### 10.4 公网入口
 
 参考 [每日发布设备：浏览器远程操控](../../docs/video-publish/daily/device-control.md)：
 
@@ -339,6 +369,8 @@ frpc（隧道）和浏览器（WebSocket）。浏览器已实现带退避的自�
 | 设备列表为空 / `unauthorized` | 手机未授权调试、USB 线/驱动问题；计划任务用户与 `adbkey` 所属用户不一致 |
 | 登录后仍有终端窗口 | 旧任务仍指向 `node.exe`/`wscript`；重新 `Apply` 覆盖任务，或检查任务 `Actions.Execute` |
 | 强抢后旧画面未立即断开 | 桥接不可达或版本过旧；旧页面会在下一次心跳（≤20 秒）收到 `409` 关闭 |
+| 发行包启动失败 `PLATFORM_TOOLS_CHECKSUM_MISMATCH` | 下载的 platform-tools 不完整；删除 `platform-tools/` 后重跑 `setup.ps1`，或提供官方 zip 的 `-PlatformToolsZip` |
+| `adb start-server failed` | 检查 `platform-tools/adb.exe` 与两个 DLL 是否齐全；端口 5037 是否被其他程序占用 |
 | 设备一直显示离线 | 检查桥接日志 `presence:` 行、ERP API Key 是否有效（401）、ERP 地址是否正确、`adb devices` 是否有该设备 |
 | 任务不启动 | 用户未登录、`bridge.exe` 被移动/删除；查看 `LastTaskResult` 与 `bridge.log` |
 
@@ -385,6 +417,8 @@ CI 在 `.github/workflows/ci.yml` 的 `bridge` job 中执行 `go vet`、`go test
   <https://github.com/gorilla/websocket>
 - `github.com/joho/godotenv` 1.5.1（MIT）：
   <https://github.com/joho/godotenv>
+- Android platform-tools 37.0.3（Apache-2.0，Google）：随发行包分发时保留 `NOTICE.txt`
+- `github.com/billgraziano/dpapi` 0.5.0（MIT）：<https://github.com/billgraziano/dpapi>
 - scrcpy server 3.3.3（Apache-2.0）：
   <https://github.com/Genymobile/scrcpy/releases/tag/v3.3.3>
 - 浏览器端 Tango / ya-webadb（MIT）：<https://github.com/yume-chan/ya-webadb>
