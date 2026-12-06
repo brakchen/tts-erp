@@ -20,7 +20,7 @@ def config_for(root: Path) -> dict:
                                    "allowedRoot": str(root / "materials")}],
         "accounts": [{"accountId": "TEST-account", "accountName": "TEST_username", "deviceSerial": "TEST-phone"}]}]},
         "runner": {"clientInstance": "TEST-node", "shopPks": [4], "operations": sorted(node_setup.OPERATIONS),
-                   "resources": ["device:TEST-phone", "browser:shop:4", "link:global"]},
+                   "resources": ["device:TEST-phone"]},
         "adapter": {"allowExecution": False, "lockDirectory": str(root / "locks"),
                     "sources": {"TEST-shop4-{businessDate}": source}, "legacyPhoneRoot": str(root / "legacy"),
                     "legacyPhoneHashes": {}, "nodeExecutable": str(root / "node.exe"),
