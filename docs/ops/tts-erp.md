@@ -135,7 +135,8 @@ Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上�
 
 每日控制的生产迁移、API/UI 发布、Windows 执行端接入、独立通知服务及旧 cron 切换，
 按[专用切换手册](../video-publish/daily/rollout.md)串行执行。现有 API 发布脚本不会安装或启用
-`tts-erp-daily-notifications.service`，也不会替换 Windows skill 或创建 harness 定时任务。
+`tts-erp-daily-notifications.service`，也不会替换 Windows skill 或创建 harness 定时任务；
+已安装的单元会随 API 发布一并重启（该进程同时承担提醒和 30 秒批次推进，不能停留在旧代码）。
 通知服务由人工安装及启用，运行版本需与共享 schema 兼容；检查其健康文件和只读队列指标，
 不能用 API `/healthz` 代替通知服务检查。
 

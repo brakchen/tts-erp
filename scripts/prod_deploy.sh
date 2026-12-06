@@ -188,6 +188,11 @@ port="$(grep -E '^TTS_ERP_PORT=' .env 2>/dev/null | cut -d= -f2)"; port="${port:
 systemctl restart tts-erp.service
 sleep 2
 systemctl is-active tts-erp.service | grep -q '^active$' || { echo "[prod][错误] 重启后未 active" >&2; exit 1; }
+# 通知进程同时负责提醒与 30 秒批次推进，API 发布后不能让它继续跑旧代码。
+# 仅重启已安装的单元；安装与启用仍由人工执行。
+if systemctl list-unit-files 2>/dev/null | grep -q '^tts-erp-daily-notifications\.service'; then
+  systemctl restart tts-erp-daily-notifications.service     || echo "[prod][警告] 通知服务重启失败，需人工检查" >&2
+fi
 # uvicorn 启动需要时间，持续探活 60 秒、每 10 秒一次
 waited=0
 while [ "$waited" -lt 60 ]; do
