@@ -108,7 +108,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 |---|---|
 | `EXPECTED_BATCH_MISSING` | 指定 workflow/date 未建批。检查 runner 是否启动、设备绑定是否启用；新流程由第一台设备的领取动作建批，不能用旧 manifest 重建 |
 | `QUEUED_WITHOUT_RECENT_COMPATIBLE_EXECUTOR` | 积压超过设定年龄，且没有近期接触、授权仍有效并覆盖完整资源/店铺/动作的会话。检查执行 harness、API 可达性、grant 与本地日志；不是进程死亡证明，也不代表队列项一定可执行 |
-| `LIVE_ACTION_AGE_EXCEEDED` | leased/inflight 动作运行时间超过显式阈值；先查原 action/journal 及实际在途状态，不因耗时长重新发布 |
+| `LIVE_ACTION_AGE_EXCEEDED` | leased 动作运行时间超过显式阈值；先查原 action/journal 及实际在途状态，不因耗时长重新发布 |
 | `ACTION_LEASE_EXPIRED` / `RESOURCE_LEASE_EXPIRED` | 已记录租约过期或缺期限。期限到达不代表手机空闲；旧进程/平台请求未排除前继续保留证据和隔离 |
 | `ACTION_RECONCILIATION_REQUIRED` / `RESOURCE_QUARANTINED` | 原动作或资源需要协调。先停该设备新领取、保留现场，人工确认旧执行者已停、无在途操作并交还控制后，使用既有 readwrite reconcile 合同；未知提交仍只核验 |
 | `NOTIFICATION_FAILED` | 当前仍待人工、未接手且尚无后续有效投递覆盖的通知失败。看 ERP 的脱敏状态，核对接收端、secret 版本与配置；failed 不自动重放，不解除验证码待办。已解决、已接手或已被后续通知覆盖的历史失败保留在 counts.failed，不持续触发此告警 |
