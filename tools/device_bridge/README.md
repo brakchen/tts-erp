@@ -87,6 +87,7 @@ go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
 - `DEVICE_BRIDGE_LOG` 可覆盖日志路径。
 - 没有 Go 的机器可以直接使用发行包（见 §10.1）；运行不需要 Go、Node 或 Python。
 - `.env.enc` 存在时优先于 `.env` 加载；两者都在时以 `.env.enc` 为准（DPAPI 解密失败会直接退出）。
+  已存在 `.env.enc` 时安装器会拒绝重新 `Apply`，避免写入与密封配置不一致的 `.env`；需要换配置时先删除 `.env.enc`。
 - 启动后默认监听 `127.0.0.1:15038`，可通过 `DEVICE_BRIDGE_HOST/PORT` 调整。
 
 ---

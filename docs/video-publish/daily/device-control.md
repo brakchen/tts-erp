@@ -75,7 +75,8 @@ pwsh -NoProfile -File scripts/envsetup/build-device-bridge-package.ps1 `
 .ridge.exe -seal     # 生成 .env.enc；验证能启动后可删除明文 .env
 ```
 
-`.env.enc` 存在时优先于 `.env`；解密失败会直接退出，不会静默回退。
+`.env.enc` 存在时优先于 `.env`；解密失败会直接退出，不会静默回退。已密封后重新运行 `Apply` 会提示
+`SEALED_CONFIG_PRESENT`，需要先删除 `.env.enc` 再改配置和重新密封。
 
 ### 首次安装
 

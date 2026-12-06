@@ -46,6 +46,7 @@ if (-not $BridgeDirectory) {
 $bridge = (Resolve-Path -LiteralPath $BridgeDirectory).Path
 $bridgeExe = Join-Path $bridge 'bridge.exe'
 $envFile = Join-Path $bridge '.env'
+$sealedFile = Join-Path $bridge '.env.enc'
 $serverFile = Join-Path $bridge 'assets/scrcpy-server-v3.3.3'
 $platformTools = Join-Path $bridge 'platform-tools'
 $PlatformToolsVersion = '37.0.3'
@@ -102,6 +103,25 @@ function Install-PlatformTools {
     } finally {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+function Read-SealedSecret([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if (-not $IsWindows) { return $null }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $text = [System.Text.Encoding]::UTF8.GetString($plain)
+        foreach ($line in ($text -split "`r?`n")) {
+            if ($line -match '^DEVICE_BRIDGE_SECRET=(.*)$') {
+                return $Matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    } catch {
+        return $null
+    }
+    return $null
 }
 
 function Read-EnvFile([string]$Path) {
@@ -201,6 +221,7 @@ $existing = Read-EnvFile $envFile
 $secret = $BridgeSecret
 if (-not $secret) { $secret = $env:TTS_ERP_DEVICE_BRIDGE_SECRET }
 if (-not $secret -and $existing.Contains('DEVICE_BRIDGE_SECRET')) { $secret = $existing['DEVICE_BRIDGE_SECRET'] }
+if (-not $secret) { $secret = Read-SealedSecret $sealedFile }
 if (-not $secret -and $Mode -eq 'Apply') {
     $secure = Read-Host -AsSecureString 'DEVICE_BRIDGE_SECRET (at least 32 characters)'
     $secret = (New-Object System.Net.NetworkCredential('', $secure)).Password
@@ -245,6 +266,7 @@ $plan = [ordered]@{
     secretLengthOk = [bool]$secretLengthOk
     scrcpyServerPresent = $serverPresent
     bundleAdb = [bool]$BundleAdb
+    sealedConfigPresent = Test-Path -LiteralPath $sealedFile -PathType Leaf
     platformToolsPresent = Test-Path -LiteralPath (Join-Path $platformTools 'adb.exe') -PathType Leaf
     taskName = $TaskName
     taskPath = $taskPath
@@ -293,6 +315,9 @@ if ($Mode -eq 'Check') {
     exit 0
 }
 
+if (Test-Path -LiteralPath $sealedFile -PathType Leaf) {
+    throw 'SEALED_CONFIG_PRESENT: delete .env.enc before re-running Apply, or keep using the sealed config'
+}
 if (-not $secretLengthOk) { throw 'BRIDGE_SECRET_MISSING_OR_SHORT_32' }
 
 if (-not $bridgeExePresent) {
