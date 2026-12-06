@@ -45,7 +45,8 @@ TTS_ERP_DEVICE_BRIDGE_SECRET=<至少 32 位随机字符串>
 ### 前置条件
 
 - Windows 10/11 或 Windows Server。
-- Node.js **20.6+ 且 <23**；脚本会解析真实 `node.exe` 路径。多版本机器可用 `-NodePath` 指定。
+- **不需要 Node.js**。桥接是单个 Go 可执行文件 `bridge.exe`（windowsgui 子系统），运行时不弹终端。
+- 构建需要 Go 1.24+；没有 Go 的机器可直接复制已构建的 `bridge.exe`（或从 CI 产物获取）。
 - Android platform-tools 的 `adb` 在 `PATH` 中；`adb devices` 能看到目标手机为 `device`（不是 `unauthorized`）。
 - 已启用 USB 调试；同一台机器不要同时让两个桥接进程抢 `15038`。
 - 使用公网子域名时，本机还要有可用的 `frpc`。
@@ -62,9 +63,9 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
   -AllowedOrigins 'https://chen.daqiangplatform.com'
 ```
 
-- `Check` 只读，检查 Node、`node_modules/ws`、scrcpy-server、`.env` 密钥；不满足时退出码 2，并在 JSON 的 `reasonCode` 给出原因。
-- `DryRun` 只输出计划，不安装、不写文件、不注册任务。
-- `Apply` 会执行 `npm ci`、`npm run fetch-server`（校验 scrcpy-server 3.3.3 SHA-256）、写入 `tools/device_bridge/.env`，注册登录任务并启动，最后检查 `/healthz`。
+- `Check` 只读，检查 `bridge.exe`、scrcpy-server、`.env` 密钥；不满足时退出码 2，并在 JSON 的 `reasonCode` 给出原因。
+- `DryRun` 只输出计划，不构建、不写文件、不注册任务；`buildNeeded` 表示是否需要构建。
+- `Apply` 在缺少 `bridge.exe` 时用 Go 构建（`-H=windowsgui`），执行 `bridge.exe -fetch-server`（校验 scrcpy-server 3.3.3 SHA-256），写入 `tools/device_bridge/.env`，注册登录任务并启动，最后检查 `/healthz`。
 - 不传 `-BridgeSecret` 时依次使用 `$env:TTS_ERP_DEVICE_BRIDGE_SECRET`、已有 `.env`、交互式安全提示。命令行传密钥会进入 shell 历史，优先用环境变量或提示。
 
 `Apply` 创建的 `.env` 权限仅当前用户、`SYSTEM`、`Administrators`。该文件已在 `tools/device_bridge/.gitignore` 中忽略。
@@ -72,12 +73,12 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
 ### 计划任务
 
 - 任务名：`\TtsErp\TtsErpDeviceBridge`。
-- 触发：当前用户登录时；操作：`wscript.exe //B scripts/hidden-launch.vbs node.exe --env-file=.env src/bridge.mjs`。
-  经 `scripts/hidden-launch.vbs`（窗口样式 0）启动，登录时不会弹出终端窗口；启动器等待 node 退出并透传退出码，任务失败重启仍然生效。
+- 触发：当前用户登录时；操作：直接启动 `bridge.exe`（工作目录 `tools/device_bridge`，读取同目录 `.env`）。
+- 可执行文件以 windowsgui 子系统构建，登录时不会弹出终端窗口，也不需要额外的启动器。
 - 以当前用户运行，因此能看到该用户 `%USERPROFILE%\.android\adbkey` 下已授权的 ADB 密钥。
 - 设置：开机/登录可用即启动、失败每分钟重试、无执行时限、忽略重复实例。
-- 机器重启后**必须有人登录该用户**，任务才会启动。若需要无人登录也运行，需要改用服务账户/服务包装器，并把 ADB 密钥放到该账户；不要直接用 LocalSystem 而不验证 `adb devices`。
-- 注意：任务现在持有的是 `wscript.exe`（启动器），`Stop-ScheduledTask` 只会结束启动器。停止后确认 `Get-NetTCPConnection -LocalPort 15038 -State Listen` 为空；若仍有 node 进程，按命令行匹配 `bridge.mjs` 结束它（安装器 `Apply`/`Uninstall` 会自动做这一步）。
+- 机器重启后**必须有人登录该用户**，任务才会启动。若需要无人登录也运行，需要改用 Windows 服务（WinSW/NSSM）并以能访问 ADB 密钥的账户运行；不要直接用 LocalSystem 而不验证 `adb devices`。
+- 停止任务会直接结束 `bridge.exe`，不会残留子进程。
 - 查看状态：
 
 ```powershell
@@ -90,23 +91,24 @@ Get-NetTCPConnection -LocalPort 15038 -State Listen
 ### 重装与卸载
 
 ```powershell
-# 改了密钥、端口、允许来源或 Node 路径后，重新 Apply 即可
+# 改了密钥、端口或允许来源后，重新 Apply 即可
 pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply
 
-# 只停止任务并删除任务定义；保留 .env、依赖和 scrcpy-server
+# 只停止任务并删除任务定义；保留 .env、bridge.exe 和 scrcpy-server
 pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
 ```
 
-`Apply` 会先停止同名任务并终止监听 `15038`、且命令行匹配本仓库 `bridge.mjs` 的旧进程，避免端口冲突。`Uninstall` 只删除任务和该进程，不删除文件。
+`Apply` 会先停止同名任务并结束本目录下的 `bridge.exe`，避免端口冲突。`Uninstall` 只删除任务和该进程，不删除文件。
 
 ### 手动运行（排障）
 
 ```powershell
 cd tools/device_bridge
-npm start
+go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
+.\bridge.exe -console
 ```
 
-手动运行会占用同一端口；使用计划任务前先停止手动进程，或在任务里 `-Mode Uninstall` 后重装。
+`-console` 会把日志同时写到 stderr；不加时只写 `bridge.log`。手动运行会占用同一端口；使用计划任务前先停止手动进程，或先 `-Mode Uninstall`。
 
 ## 公网入口：Nginx + frp TCP（选定方案）
 
@@ -251,8 +253,8 @@ DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
 
 ### 新机器接入步骤（桥接部分）
 
-1. 复制 `tools/device_bridge` 与 `scripts/envsetup/install-device-bridge.ps1`。
-2. 安装 Node 20.6+、ADB platform-tools；`adb devices` 为 `device`。
+1. 复制 `tools/device_bridge` 与 `scripts/envsetup/install-device-bridge.ps1`；或在目标机安装 Go 1.24+ 后由 `Apply` 构建，也可直接复制已构建的 `bridge.exe`。
+2. 安装 ADB platform-tools；`adb devices` 为 `device`。不需要 Node.js。
 3. 用与 ERP 相同的 `TTS_ERP_DEVICE_BRIDGE_SECRET` 运行 `Apply`。
 4. 按该机器的子域名/端口配置 frpc 与 Nginx，并更新 frps `allowPorts`。
 5. 在 ERP 设备绑定页登记该机器的手机序列号。
@@ -302,10 +304,10 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 | 502 / 504 | frpc 是否在线、`remotePort` 是否在 frps `allowPorts`、Nginx `proxy_pass` 是否指向 6010、WebSocket Upgrade 头是否设置 |
 | “连接主机桥接服务失败” | 本机 `/healthz`、frpc 日志、Nginx 错误日志、任务是否 Running |
 | 设备列表为空 / `unauthorized` | 任务账户的 ADB 授权、USB 连接、`adb devices`；换用户会换密钥 |
-| 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`npm run fetch-server` 是否成功 |
+| 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`bridge.exe -fetch-server` 是否成功 |
 | 触控位置偏移 | 页面按视频宽高保持比例居中；刷新后重试，确认设备旋转已生效 |
-| `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.mjs`；`Apply` 会尝试清理匹配进程 |
-| 任务不启动 | 用户未登录、Node 路径失效、任务历史；`Get-ScheduledTaskInfo` 查看 `LastTaskResult` |
+| `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.exe`；`Apply` 会尝试清理匹配进程 |
+| 任务不启动 | 用户未登录、`bridge.exe` 被移动或删除、任务历史；`Get-ScheduledTaskInfo` 查看 `LastTaskResult`，并查看 `bridge.log` |
 | 关闭后手机仍被占用 | 检查 scrcpy 进程；必要时 `adb shell pkill -f com.genymobile.scrcpy.Server` |
 | `DEVICE_CONTROL_OCCUPIED` | 另一个会话持有 90 秒人工租约；等待其过期，或点“强行抢占” |
 | `DEVICE_CONTROL_PREEMPTED` | 当前会话已被其他会话抢占；关闭后重新进入 |
@@ -314,7 +316,6 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 
 ## 升级与回退
 
-- 升级仓库后重新 `Apply`：会重装 `node_modules`、重新校验 scrcpy-server、覆盖任务并重启。
-- 升级 Node 后重新 `Apply`，或带 `-NodePath` 指向新 `node.exe`。
-- 回退：切回旧 checkout 后重新 `Apply`；`Uninstall` 只删除任务，不删除 `.env` 和依赖。
-- scrcpy-server 与 `@yume-chan/adb-scrcpy` 版本必须匹配；当前固定 3.3.3。升级 Tango 包时同步更新 `fetch-scrcpy-server.mjs` 的版本与 SHA-256。
+- 升级仓库后重新 `Apply`：会重建 `bridge.exe`（Go 可用时）、重新校验 scrcpy-server、覆盖任务并重启。
+- 回退：切回旧 checkout 后重新 `Apply`；`Uninstall` 只删除任务，不删除 `.env` 和 `bridge.exe`。
+- scrcpy-server 与前端 `@yume-chan/adb-scrcpy` 版本必须匹配；当前固定 3.3.3。升级 Tango 包时同步更新 `tools/device_bridge/fetch_server.go` 的版本与 SHA-256。

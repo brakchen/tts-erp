@@ -1,10 +1,12 @@
 <#
 Install the tts-erp device bridge on a Windows host.
 
-Check/DryRun never change state. Apply installs npm dependencies, fetches the
-pinned scrcpy server, writes tools/device_bridge/.env when needed, and
-registers a per-user scheduled task that starts at logon. Running at logon
-keeps the current user's ADB authorization keys visible to the bridge.
+The bridge is a single Go executable (``bridge.exe``, windowsgui subsystem): it
+needs no Node.js runtime and opens no console window. Check/DryRun never change
+state. Apply builds the executable when Go is available (or reuses an existing
+one), fetches the pinned scrcpy server, writes tools/device_bridge/.env when
+needed, and registers a per-user scheduled task that starts at logon. Running at
+logon keeps the current user's ADB authorization keys visible to the bridge.
 
 The bridge itself stays on 127.0.0.1. Publish it to browsers through the
 frp + Nginx subdomain recipe in docs/video-publish/daily/device-control.md.
@@ -22,7 +24,6 @@ param(
     [ValidateSet('Check', 'DryRun', 'Apply', 'Uninstall')][string]$Mode = 'Check',
     [string]$RepositoryRoot = (Join-Path $PSScriptRoot '../..'),
     [string]$BridgeDirectory,
-    [string]$NodePath,
     [string]$BridgeHost = '127.0.0.1',
     [int]$Port = 15038,
     [string]$AllowedOrigins = 'https://chen.daqiangplatform.com',
@@ -39,28 +40,28 @@ if (-not $BridgeDirectory) {
     $BridgeDirectory = Join-Path $repo 'tools/device_bridge'
 }
 $bridge = (Resolve-Path -LiteralPath $BridgeDirectory).Path
-$bridgeScript = Join-Path $bridge 'src/bridge.mjs'
+$bridgeExe = Join-Path $bridge 'bridge.exe'
 $envFile = Join-Path $bridge '.env'
-$packageJson = Join-Path $bridge 'package.json'
-$packageLock = Join-Path $bridge 'package-lock.json'
-$launcher = Join-Path $bridge 'scripts/hidden-launch.vbs'
 $serverFile = Join-Path $bridge 'assets/scrcpy-server-v3.3.3'
 $taskPath = $TaskPath
 if (-not $taskPath.StartsWith('\')) { $taskPath = '\' + $taskPath }
 if (-not $taskPath.EndsWith('\')) { $taskPath += '\' }
 $userName = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 
-function Resolve-NodePath([string]$ExplicitPath) {
-    if ($ExplicitPath) {
-        $resolved = (Resolve-Path -LiteralPath $ExplicitPath).Path
-        if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { throw 'NODE_NOT_FOUND' }
-        return $resolved
+function Get-GoCommand {
+    return Get-Command go -ErrorAction SilentlyContinue
+}
+
+function Invoke-BridgeBuild {
+    $go = Get-GoCommand
+    if (-not $go) { throw 'BRIDGE_BINARY_MISSING_AND_GO_NOT_FOUND' }
+    Push-Location -LiteralPath $bridge
+    try {
+        & $go.Source build '-trimpath' '-ldflags=-s -w -H=windowsgui' '-o' 'bridge.exe' '.'
+        if ($LASTEXITCODE -ne 0) { throw 'BRIDGE_BUILD_FAILED' }
+    } finally {
+        Pop-Location
     }
-    $command = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $command) { throw 'NODE_NOT_FOUND' }
-    $resolved = (& $command.Source -p 'process.execPath').Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw 'NODE_NOT_FOUND' }
-    return $resolved
 }
 
 function Read-EnvFile([string]$Path) {
@@ -127,24 +128,18 @@ function Get-Health {
 }
 
 function Stop-BridgeProcess {
-    $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-    foreach ($listener in $listeners) {
-        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
-        if ($process -and $process.CommandLine -and $process.CommandLine.Contains($bridgeScript)) {
-            Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='bridge.exe'" -ErrorAction SilentlyContinue) {
+        if ($process.ExecutablePath -and $process.ExecutablePath.Equals($bridgeExe, [StringComparison]::OrdinalIgnoreCase)) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
         }
     }
     Start-Sleep -Milliseconds 300
 }
 
-if (-not (Test-Path -LiteralPath $bridgeScript -PathType Leaf)) { throw 'BRIDGE_SCRIPT_MISSING' }
-if (-not (Test-Path -LiteralPath $packageJson -PathType Leaf)) { throw 'BRIDGE_PACKAGE_MISSING' }
-if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'BRIDGE_LAUNCHER_MISSING' }
+if (-not (Test-Path -LiteralPath (Join-Path $bridge 'main.go') -PathType Leaf)) { throw 'BRIDGE_SOURCE_MISSING' }
 
-$node = Resolve-NodePath $NodePath
-$nodeVersion = (& $node -p 'process.versions.node').Trim()
-$parsedNode = [version]$nodeVersion
-$nodeOk = $parsedNode -ge [version]'20.6.0' -and $parsedNode.Major -lt 23
+$go = Get-GoCommand
+$bridgeExePresent = Test-Path -LiteralPath $bridgeExe -PathType Leaf
 
 $adbCommand = Get-Command adb -ErrorAction SilentlyContinue
 $adbDevices = @()
@@ -175,7 +170,11 @@ elseif (-not $values.Contains('DEVICE_BRIDGE_PORT')) { $values['DEVICE_BRIDGE_PO
 if ($PSBoundParameters.ContainsKey('AllowedOrigins')) { $values['DEVICE_BRIDGE_ALLOWED_ORIGINS'] = $AllowedOrigins }
 elseif (-not $values.Contains('DEVICE_BRIDGE_ALLOWED_ORIGINS')) { $values['DEVICE_BRIDGE_ALLOWED_ORIGINS'] = 'https://chen.daqiangplatform.com' }
 if ($secret) { $values['DEVICE_BRIDGE_SECRET'] = $secret }
-if (-not $values.Contains('DEVICE_BRIDGE_SCRCPY_SERVER')) { $values['DEVICE_BRIDGE_SCRCPY_SERVER'] = './assets/scrcpy-server-v3.3.3' }
+if (-not $values.Contains('DEVICE_BRIDGE_SCRCPY_SERVER')) {
+    $values['DEVICE_BRIDGE_SCRCPY_SERVER'] = $serverFile
+} elseif (-not [IO.Path]::IsPathRooted([string]$values['DEVICE_BRIDGE_SCRCPY_SERVER'])) {
+    $values['DEVICE_BRIDGE_SCRCPY_SERVER'] = Join-Path $bridge ([string]$values['DEVICE_BRIDGE_SCRCPY_SERVER'])
+}
 if (-not $values.Contains('ADB_SERVER_HOST')) { $values['ADB_SERVER_HOST'] = '127.0.0.1' }
 if (-not $values.Contains('ADB_SERVER_PORT')) { $values['ADB_SERVER_PORT'] = '5037' }
 if ($values.Contains('DEVICE_BRIDGE_PORT')) { $Port = [int]$values['DEVICE_BRIDGE_PORT'] }
@@ -183,21 +182,19 @@ if ($values.Contains('DEVICE_BRIDGE_PORT')) { $Port = [int]$values['DEVICE_BRIDG
 $task = Get-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
 $taskInfo = if ($task) { Get-ScheduledTaskInfo -TaskName $TaskName -TaskPath $taskPath } else { $null }
 $health = Get-Health
-$dependenciesPresent = Test-Path -LiteralPath (Join-Path $bridge 'node_modules/ws') -PathType Container
 $serverPresent = Test-Path -LiteralPath $serverFile -PathType Leaf
 
 $plan = [ordered]@{
     mode = $Mode
     bridgeDirectory = $bridge
-    node = $node
-    nodeVersion = $nodeVersion
-    nodeOk = $nodeOk
+    bridgeBinary = $bridgeExe
+    bridgeBinaryPresent = [bool]$bridgeExePresent
+    go = if ($go) { $go.Source } else { $null }
     adb = if ($adbCommand) { $adbCommand.Source } else { $null }
     adbDeviceCount = $adbDevices.Count
     envPresent = (Test-Path -LiteralPath $envFile -PathType Leaf)
     secretPresent = $secretPresent
     secretLengthOk = [bool]$secretLengthOk
-    dependenciesPresent = $dependenciesPresent
     scrcpyServerPresent = $serverPresent
     taskName = $TaskName
     taskPath = $taskPath
@@ -206,9 +203,8 @@ $plan = [ordered]@{
     taskLastResult = if ($taskInfo) { $taskInfo.LastTaskResult } else { $null }
     health = if ($health) { $health.status } else { $null }
     actions = @(
-        'Verify Node 20.6+ (<23) points at node.exe',
-        'Install npm dependencies with npm ci when package-lock.json exists',
-        'Run npm run fetch-server (scrcpy-server 3.3.3 SHA-256)',
+        'Build bridge.exe with Go when it is missing (windowsgui, no console window)',
+        'Run bridge.exe -fetch-server (scrcpy-server 3.3.3 SHA-256)',
         'Write tools/device_bridge/.env with current-user/SYSTEM/Administrators ACL',
         "Register scheduled task $taskPath$TaskName at logon for $userName",
         'Start the task unless -NoStart is set'
@@ -216,6 +212,7 @@ $plan = [ordered]@{
 }
 
 if ($Mode -eq 'DryRun') {
+    $plan['buildNeeded'] = -not $bridgeExePresent
     $plan | ConvertTo-Json -Depth 6
     exit 0
 }
@@ -235,10 +232,9 @@ if ($Mode -eq 'Uninstall') {
 }
 
 if ($Mode -eq 'Check') {
-    $ok = $nodeOk -and $dependenciesPresent -and $serverPresent -and $secretLengthOk
+    $ok = $bridgeExePresent -and $serverPresent -and $secretLengthOk
     $plan['ok'] = $ok
-    if (-not $nodeOk) { $plan['reasonCode'] = 'NODE_VERSION_UNSUPPORTED' }
-    elseif (-not $dependenciesPresent) { $plan['reasonCode'] = 'NODE_DEPENDENCIES_MISSING' }
+    if (-not $bridgeExePresent) { $plan['reasonCode'] = 'BRIDGE_BINARY_MISSING' }
     elseif (-not $serverPresent) { $plan['reasonCode'] = 'SCRCPY_SERVER_MISSING' }
     elseif (-not $secretLengthOk) { $plan['reasonCode'] = 'BRIDGE_SECRET_MISSING_OR_SHORT' }
     $plan | ConvertTo-Json -Depth 6
@@ -246,22 +242,17 @@ if ($Mode -eq 'Check') {
     exit 0
 }
 
-if (-not $nodeOk) { throw 'NODE_VERSION_UNSUPPORTED' }
 if (-not $secretLengthOk) { throw 'BRIDGE_SECRET_MISSING_OR_SHORT_32' }
 
-$npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
-if (-not $npm) { $npm = Get-Command npm -ErrorAction SilentlyContinue }
-if (-not $npm) { throw 'NPM_NOT_FOUND' }
+if (-not $bridgeExePresent) {
+    Invoke-BridgeBuild
+    $bridgeExePresent = Test-Path -LiteralPath $bridgeExe -PathType Leaf
+    if (-not $bridgeExePresent) { throw 'BRIDGE_BUILD_FAILED' }
+}
 
 Push-Location -LiteralPath $bridge
 try {
-    if (Test-Path -LiteralPath $packageLock -PathType Leaf) {
-        & $npm.Source ci --no-audit --no-fund
-    } else {
-        & $npm.Source install --no-audit --no-fund
-    }
-    if ($LASTEXITCODE -ne 0) { throw 'NPM_INSTALL_FAILED' }
-    & $npm.Source run fetch-server
+    & $bridgeExe '-fetch-server'
     if ($LASTEXITCODE -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
 } finally {
     Pop-Location
@@ -273,10 +264,7 @@ if ($task) {
     Stop-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
 }
 Stop-BridgeProcess
-$action = New-ScheduledTaskAction `
-    -Execute (Join-Path $env:SystemRoot 'System32\wscript.exe') `
-    -Argument "//B `"$launcher`" `"$node`" `"--env-file=.env`" `"$bridgeScript`"" `
-    -WorkingDirectory $bridge
+$action = New-ScheduledTaskAction -Execute $bridgeExe -WorkingDirectory $bridge
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userName
 $principal = New-ScheduledTaskPrincipal -UserId $userName -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet `
@@ -294,7 +282,7 @@ Register-ScheduledTask `
     -Trigger $trigger `
     -Principal $principal `
     -Settings $settings `
-    -Description 'tts-erp device bridge (ADB Server WebSocket relay)' `
+    -Description 'tts-erp device bridge (ADB Server WebSocket relay, Go)' `
     -Force | Out-Null
 
 $started = $false
@@ -311,6 +299,7 @@ if (-not $NoStart -and -not $started) { throw 'BRIDGE_HEALTH_FAILED' }
 $registered = Get-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
 $registeredInfo = if ($registered) { Get-ScheduledTaskInfo -TaskName $TaskName -TaskPath $taskPath } else { $null }
 $plan['ok'] = $true
+$plan['bridgeBinaryPresent'] = $true
 $plan['envPresent'] = $true
 $plan['envWritten'] = $true
 $plan['taskPresent'] = [bool]$registered

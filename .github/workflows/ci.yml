@@ -87,6 +87,31 @@ jobs:
       - name: 前端构建
         run: bash scripts/build_frontend.sh
 
+  # 设备桥接是独立的 Go 程序（tools/device_bridge），单独门禁 vet/test/交叉构建。
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/device_bridge/go.mod
+          cache-dependency-path: tools/device_bridge/go.sum
+
+      - name: Go vet 与测试
+        working-directory: tools/device_bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: 交叉构建 Windows exe
+        working-directory: tools/device_bridge
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/bridge.exe .
+
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
   # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。
   backend_plan:

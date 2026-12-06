@@ -1,0 +1,70 @@
+// Command bridge is the tts-erp device bridge: an authenticated WebSocket
+// relay to the local ADB Server. The browser side is Tango (@yume-chan/adb);
+// this process only forwards raw ADB Server bytes and never parses ADB or
+// scrcpy packets. The relay shape follows tango-adb/bridge-rs (MIT).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+)
+
+func main() {
+	console := flag.Bool("console", false, "also write logs to stdout/stderr")
+	fetch := flag.Bool("fetch-server", false, "download and verify the pinned scrcpy-server asset")
+	flag.Parse()
+
+	if *fetch {
+		target := defaultScrcpyPath()
+		if err := fetchScrcpyServer(target); err != nil {
+			fmt.Fprintln(os.Stderr, "fetch-server:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(2)
+	}
+
+	logger, closer, err := newLogger(cfg.LogPath, *console)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "log:", err)
+		os.Exit(2)
+	}
+	defer closer.Close()
+
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           newServer(cfg, logger),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(ctx)
+	}()
+
+	logger.Printf("device bridge listening on http://%s", addr)
+	logger.Printf("ADB server target %s", net.JoinHostPort(cfg.ADBHost, strconv.Itoa(cfg.ADBPort)))
+	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Fatalf("listen: %v", err)
+	}
+	logger.Printf("device bridge stopped")
+}
