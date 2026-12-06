@@ -409,7 +409,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | --- | --- | --- |
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认店铺当地 T-1。 |
-| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。默认近 30 天、店铺当地 T-1；全部店铺时沿用利润引擎的 UTC 日界并在页面标注。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily`。不提供拖拽或自助查询。 |
+| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。默认近 30 天、店铺当地 T-1，也可选 7/30/90 天预设或自定义开始/结束日期（≤366 天）；全部店铺时沿用利润引擎的 UTC 日界并在页面标注。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily`。不提供拖拽或自助查询。 |
 | `GET /v2/pages/spu-profit-deterioration` | readonly + `page:spu-profit-deterioration` | 保留既有入口的 SPU 盈利表现对比。只读消费同名 analytics API；默认 7 天、辅助 3 天，店铺/精确内部 SPU/活动范围/日期/分页可恢复。显示两期盈利原值、展示变化、订单/广告消耗、无单投放事实和来源限制；旧结果可读，日期不得超过后台上限；详情进入同店业务 SPU 与明确经营日期。没有阈值、severity/state/sample/layer、告警数量或配置写操作。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
@@ -73,6 +73,8 @@ describe('business cockpit page', () => {
     const link = screen.getByRole('link', { name: '测试商品' });
     expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-01&w_end=2026-11-30');
     expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
+    expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-01');
+    expect(screen.getByLabelText('结束日期')).toHaveValue('2026-11-30');
   });
 
   it('requests the default preset and shows an actionable error with retry', async () => {
@@ -93,5 +95,36 @@ describe('business cockpit page', () => {
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     const gmv = await screen.findByRole('region', { name: 'GMV' });
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+  });
+
+  it('applies an explicit start and end date instead of a preset', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
+    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
+    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([url]) => String(url));
+      expect(urls.some((url) => url.includes('start_date=2026-11-05') && url.includes('end_date=2026-11-10'))).toBe(true);
+    });
+  });
+
+  it('rejects a reversed date range before sending a request', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+    const before = fetchMock.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-05' } });
+    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+
+    expect(screen.getByText('开始日期不能晚于结束日期')).toBeVisible();
+    expect(fetchMock.mock.calls.length).toBe(before);
   });
 });
