@@ -38,6 +38,7 @@ from tts_erp_v2.analytics.spu_profitability._snapshot import consistent_read_sna
 from tts_erp_v2.analytics.spu_profitability._types import (
     REFUND_RATE_ALERT_THRESHOLD,
     ActivitySelection,
+    DailyNetProfit,
     EvidenceKind,
     EvidenceRequest,
     ExactIdsSelection,
@@ -76,6 +77,7 @@ from tts_erp_v2.db.models import (
 __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
     "ActivitySelection",
+    "DailyNetProfit",
     "EvidenceKind",
     "EvidenceRequest",
     "ExactIdsSelection",
@@ -114,6 +116,8 @@ __all__ = [
     "explain_spu",
     "is_price_sort_field",
     "missing_completed_refund_amounts_in_snapshot",
+    "read_daily_net_profit",
+    "read_daily_net_profit_in_snapshot",
     "read_evidence",
     "read_overview",
     "read_overview_in_snapshot",
@@ -297,6 +301,28 @@ def read_overview(
             view=view,
             calculated_at=calculated_at,
             projection_lookback_days=projection_lookback_days,
+        )
+
+
+def read_daily_net_profit_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> tuple[DailyNetProfit, ...]:
+    """Daily current net profit inside the caller's read snapshot."""
+    return _implementation._read_daily_net_profit(
+        session, scope=scope, calculated_at=calculated_at
+    )
+
+
+def read_daily_net_profit(
+    session: Session, *, scope: ProfitScope
+) -> tuple[DailyNetProfit, ...]:
+    """Daily current net profit from one consistent read snapshot."""
+    with consistent_read_snapshot(session) as calculated_at:
+        return read_daily_net_profit_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
         )
 
 

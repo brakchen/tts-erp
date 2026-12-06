@@ -28,8 +28,8 @@ const payload = {
   },
   previous: { gmv: '800.0000', order_count: 10, ad_spend: '100.0000' },
   series: [
-    { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000' },
-    { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000' },
+    { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '20.0000' },
+    { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '15.0000' },
   ],
   shops: [
     { shop_pk: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', gmv: '1000.0000', order_count: 12, ad_spend: '80.0000' },

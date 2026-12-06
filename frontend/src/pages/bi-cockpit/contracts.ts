@@ -37,6 +37,7 @@ export interface CockpitSeriesPoint {
   gmv: DecimalText;
   order_count: number;
   ad_spend: DecimalText;
+  net_profit: DecimalText;
 }
 
 export interface CockpitShopRow {
@@ -158,6 +159,7 @@ function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
     gmv: decimalText(row.gmv),
     order_count: count(row.order_count),
     ad_spend: decimalText(row.ad_spend),
+    net_profit: decimalText(row.net_profit),
   };
 }
 

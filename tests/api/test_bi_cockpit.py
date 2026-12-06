@@ -46,6 +46,21 @@ def _wipe(db_engine) -> None:
     with db_engine.begin() as conn:
         conn.execute(
             text(
+                "DELETE FROM fulfillment.tracking_events WHERE shipment_id IN ("
+                " SELECT id FROM fulfillment.shipments WHERE order_pk IN ("
+                "  SELECT id FROM commerce.sales_orders WHERE shop_pk IN ("
+                "   SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%')))"
+            )
+        )
+        conn.execute(
+            text(
+                "DELETE FROM fulfillment.shipments WHERE order_pk IN ("
+                " SELECT id FROM commerce.sales_orders WHERE shop_pk IN ("
+                "  SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'))"
+            )
+        )
+        conn.execute(
+            text(
                 "DELETE FROM commerce.sales_order_lines WHERE order_pk IN ("
                 " SELECT id FROM commerce.sales_orders WHERE shop_pk IN ("
                 "  SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'))"
@@ -229,7 +244,13 @@ def test_cockpit_reconciles_totals_series_and_previous_window(api_client, readon
     expected_gmv = money(Decimal(1_000_000) / VND_PER_CNY)
     expected_spend = money(Decimal(10) * USD_CNY)
     assert payload["series"] == [
-        {"date": "2026-09-01", "gmv": expected_gmv, "order_count": 1, "ad_spend": expected_spend}
+        {
+            "date": "2026-09-01",
+            "gmv": expected_gmv,
+            "order_count": 1,
+            "ad_spend": expected_spend,
+            "net_profit": payload["totals"]["net_profit"],
+        }
     ]
     assert payload["totals"]["gmv"] == expected_gmv
     assert payload["totals"]["ad_spend"] == expected_spend
@@ -260,6 +281,76 @@ def test_cockpit_reconciles_totals_series_and_previous_window(api_client, readon
     assert top["order_count"] == 1
     assert payload["currency"]["display"] == "CNY"
 
+
+
+
+def _seed_cancelled_full_loss(
+    session: Session, *, shop_pk: int, spu_pk: int, order_id: str, at: datetime
+) -> None:
+    order_pk = session.execute(
+        text(
+            "INSERT INTO commerce.sales_orders "
+            "(shop_pk, order_id, status, currency, paid_at, order_time) "
+            "VALUES (:shop, :oid, 'CANCELLED', 'VND', :at, :at) RETURNING id"
+        ),
+        {"shop": shop_pk, "oid": order_id, "at": at},
+    ).scalar_one()
+    session.execute(
+        text(
+            "INSERT INTO commerce.sales_order_lines "
+            "(order_pk, external_line_id, spu_pk, quantity, unit_price, currency) "
+            "VALUES (:order, :line, :spu, 1, CAST(300000 AS numeric), 'VND')"
+        ),
+        {"order": order_pk, "line": f"{order_id}-line", "spu": spu_pk},
+    )
+    shipment_pk = session.execute(
+        text(
+            "INSERT INTO fulfillment.shipments "
+            "(order_pk, external_package_id, status) "
+            "VALUES (:order, :package, 'DELIVERED') RETURNING id"
+        ),
+        {"order": order_pk, "package": f"{order_id}-package"},
+    ).scalar_one()
+    session.execute(
+        text(
+            "INSERT INTO fulfillment.tracking_events "
+            "(shipment_id, external_event_key, action_code, event_at) "
+            "VALUES (:shipment, :event, 80101, :at)"
+        ),
+        {"shipment": shipment_pk, "event": f"{order_id}-event", "at": at},
+    )
+
+
+def test_cockpit_daily_net_profit_includes_full_loss_cancellation(
+    api_client, readonly_key, seeded, db_engine
+):
+    with Session(db_engine) as session:
+        _seed_cancelled_full_loss(
+            session,
+            shop_pk=seeded["shop_pk"],
+            spu_pk=seeded["spu_pk"],
+            order_id="TEST_COCKPIT_FULL_LOSS",
+            at=datetime(2026, 9, 2, 8, 0, tzinfo=UTC),
+        )
+        session.commit()
+
+    response = api_client.get(
+        "/v2/bi/cockpit",
+        params={
+            "shop_pk": seeded["shop_pk"],
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-02",
+        },
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    series = {point["date"]: point for point in payload["series"]}
+    assert series["2026-09-02"]["net_profit"] == "-40.0000"
+    total = sum(
+        (Decimal(point["net_profit"]) for point in payload["series"]), Decimal(0)
+    )
+    assert money(total) == payload["totals"]["net_profit"]
 
 def test_cockpit_all_shops_uses_the_engine_utc_window(api_client, readonly_key, seeded):
     response = api_client.get(
