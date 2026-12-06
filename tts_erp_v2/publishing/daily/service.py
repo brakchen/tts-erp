@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -1087,8 +1087,13 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             DailyBatch, DailyBatch.id == DailyAction.batch_id,
         ).where(
             DailyAction.status == "queued",
-            DailyBatch.deleted_at.is_(None),
-            DailyBatch.phase.not_in(["complete", "partial"]),
+            # A human recheck is a read-only observation of one hold; it must
+            # stay claimable even when the hold's batch was voided afterwards.
+            or_(
+                and_(DailyBatch.deleted_at.is_(None),
+                     DailyBatch.phase.not_in(["complete", "partial"])),
+                DailyAction.operation == "verify_human_resolution",
+            ),
             DailyAction.shop_pk.in_(owner.shop_pks),
             DailyAction.operation.in_(owner.operations),
             DailyAction.resources.contained_by(owner.resources),
