@@ -58,7 +58,9 @@ def binding(db: Session, serial: str) -> None:
         device_serial=serial, shop_pk=4, machine_label="TEST-control",
         machine_index=index, enabled=True, version=1, created_by="TEST", updated_by="TEST",
     ))
-    db.flush()
+    # Commit the savepoint: a refused session rolls back pending work, and the
+    # binding must survive for the follow-up force request.
+    db.commit()
 
 
 def decode_token(token: str) -> tuple[dict, bytes]:
@@ -213,7 +215,7 @@ def test_busy_automation_can_be_force_taken_over(
     db_session.add(DailyResourceLease(
         resource_key=f"device:{serial}", state="leased", generation=1,
     ))
-    db_session.flush()
+    db_session.commit()
     with client(db_session) as browser:
         busy = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
         assert busy.status_code == 409
