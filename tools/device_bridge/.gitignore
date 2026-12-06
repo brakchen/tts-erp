@@ -1,3 +1,6 @@
-node_modules/
 assets/
 .env
+bridge.exe
+bridge.log
+bridge.log.1
+*.tmp

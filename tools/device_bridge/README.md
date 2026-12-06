@@ -6,13 +6,14 @@ Server. The browser uses [Tango](https://github.com/yume-chan/ya-webadb)
 scrcpy video and inject touch/keyboard input. This process only forwards raw
 ADB Server bytes; it does not parse ADB or scrcpy packets.
 
+The bridge is a single Go executable. It needs no Node.js runtime and, built
+with `-H=windowsgui`, opens no console window.
+
 ## Install on Windows (recommended)
 
-The repository installer handles dependencies, scrcpy-server, `.env` ACL and a
-logon scheduled task. The task launches node through
-`scripts/hidden-launch.vbs` (window style 0), so logging in does not open a
-terminal window; the launcher waits for node and propagates its exit code, so
-Task Scheduler's restart-on-failure still applies.
+The repository installer builds `bridge.exe` when Go is available (or reuses an
+existing binary), fetches the pinned scrcpy-server, writes `.env` with a
+private ACL and registers a logon scheduled task:
 
 ```powershell
 $env:TTS_ERP_DEVICE_BRIDGE_SECRET = '<same as ERP>'
@@ -27,15 +28,16 @@ troubleshooting. Sample configs live in `deploy/`.
 
 ## Manual quick start
 
-```bash
-cp .env.example .env
-# Set DEVICE_BRIDGE_SECRET to the same value as ERP TTS_ERP_DEVICE_BRIDGE_SECRET.
-npm install
-npm run fetch-server    # downloads scrcpy-server 3.3.3 and verifies SHA-256
-npm start
+```powershell
+cd tools/device_bridge
+go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
+.\bridge.exe -fetch-server      # downloads scrcpy-server 3.3.3 and verifies SHA-256
+cp .env.example .env            # then set DEVICE_BRIDGE_SECRET (same as ERP)
+.\bridge.exe -console           # -console mirrors the file log to stderr
 ```
 
-Default endpoint: `http://127.0.0.1:15038`.
+Default endpoint: `http://127.0.0.1:15038`. Logs go to `bridge.log` next to the
+executable; `-console` also writes to stderr for manual debugging.
 
 - `GET /healthz` — liveness.
 - `WS /bridge?token=<HMAC token>` — raw ADB Server relay. Tokens carry `sid`/`serial`/`generation` so the bridge can group one browser session's sockets.
@@ -46,15 +48,27 @@ The ERP signs the token. See
 [每日发布设备：浏览器远程操控](../../docs/video-publish/daily/device-control.md)
 for the token contract, HTTPS/WSS entry, security boundary and troubleshooting.
 
+## Tests
+
+```powershell
+cd tools/device_bridge
+go vet ./...
+go test ./...
+```
+
+`TTS_TEST_REAL_ADB=1 go test -run TestRealADBRelay` additionally probes the
+local ADB Server on `127.0.0.1:5037` (read-only `host:devices`).
+
 ## Upstream and licenses
 
-- Tango / ya-webadb (`@yume-chan/adb` 2.6.4, `@yume-chan/adb-scrcpy` 2.3.2,
-  `@yume-chan/scrcpy` 2.3.0, `@yume-chan/scrcpy-decoder-webcodecs` 2.5.3):
-  MIT, <https://github.com/yume-chan/ya-webadb>.
-- scrcpy server 3.3.3: Apache-2.0,
-  <https://github.com/Genymobile/scrcpy/releases/tag/v3.3.3>.
 - Relay shape follows Tango Bridge (`tango-adb/bridge-rs`, MIT),
   <https://github.com/tango-adb/bridge-rs>.
+- `github.com/gorilla/websocket` 1.5.3 (BSD-2-Clause),
+  <https://github.com/gorilla/websocket>.
+- `github.com/joho/godotenv` 1.5.1 (MIT),
+  <https://github.com/joho/godotenv>.
+- scrcpy server 3.3.3: Apache-2.0,
+  <https://github.com/Genymobile/scrcpy/releases/tag/v3.3.3>.
 
 ## Security
 
