@@ -26,7 +26,7 @@ export interface Hold {
 export interface Resource {
   resourceId: string; label: string; deviceSerialMasked: string; statusLabel: string;
   pauseReason: string | null; activeTaskLabel: string | null; closeoutStatusLabel: string;
-  lastExecutorSeenAt: string | null;
+  lastExecutorSeenAt: string | null; lastHeartbeatAt: string | null;
 }
 export interface Video {
   videoId: string; productId: string; filename: string; accountLabel: string | null;
@@ -70,7 +70,7 @@ export function decodeResource(value: unknown): Resource {
   const row = object(value);
   return { resourceId: identity(row.resourceId), label: text(row.label), deviceSerialMasked: text(row.deviceSerialMasked), statusLabel: text(row.statusLabel),
     pauseReason: nullable(row.pauseReason), activeTaskLabel: nullable(row.activeTaskLabel), closeoutStatusLabel: text(row.closeoutStatusLabel),
-    lastExecutorSeenAt: nullable(row.lastExecutorSeenAt) };
+    lastExecutorSeenAt: nullable(row.lastExecutorSeenAt), lastHeartbeatAt: nullable(row.lastHeartbeatAt) };
 }
 export function decodeVideo(value: unknown): Video {
   const row = object(value);

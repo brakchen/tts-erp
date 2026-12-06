@@ -139,7 +139,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     <section aria-label="设备状态" className="erp-panel space-y-4"><h2 className="text-xl font-semibold">设备状态</h2><ReadError name="设备状态" error={resources.error} />
       {resources.loading && !resources.data && <p role="status">正在读取设备状态…</p>}
       {resources.data && <>{resources.data.items.length === 0 && <p>暂无设备记录。</p>}<div className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">{resources.data.items.map((resource) => <article key={resource.resourceId} className="space-y-3 rounded-lg border border-default p-4"><h3 className="font-semibold">{resource.label}</h3><Facts items={[
-        ['设备标识', resource.deviceSerialMasked], ['状态', resource.statusLabel], ['当前任务', resource.activeTaskLabel], ['暂停或等待原因', resource.pauseReason], ['设备收尾', resource.closeoutStatusLabel], ['执行者最近在线', resource.lastExecutorSeenAt],
+        ['设备标识', resource.deviceSerialMasked], ['状态', resource.statusLabel], ['当前任务', resource.activeTaskLabel], ['暂停或等待原因', resource.pauseReason], ['设备收尾', resource.closeoutStatusLabel], ['最近心跳', resource.lastHeartbeatAt], ['执行者最近在线', resource.lastExecutorSeenAt],
       ]} /></article>)}</div><Pagination name="设备" {...resources} /></>}
     </section>
 
