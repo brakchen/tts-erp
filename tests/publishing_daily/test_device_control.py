@@ -127,7 +127,7 @@ def test_busy_device_is_denied_without_a_human_hold(db_session: Session, monkeyp
     configured(monkeypatch)
     binding(db_session, serial)
     db_session.add(DailyResourceLease(
-        resource_key=f"device:{serial}", state="leased", generation=1,
+        resource_key=f"device:{serial}", state="leased",
     ))
     db_session.flush()
     with client(db_session) as browser:
@@ -141,7 +141,7 @@ def test_captcha_hold_allows_control_of_a_busy_device(db_session: Session, monke
     configured(monkeypatch)
     binding(db_session, serial)
     db_session.add(DailyResourceLease(
-        resource_key=f"device:{serial}", state="leased", generation=1,
+        resource_key=f"device:{serial}", state="leased",
     ))
     hold = DailyHold(
         kind="captcha", scope_type="device", scope_key=f"device:{serial}",

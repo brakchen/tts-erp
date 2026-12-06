@@ -76,7 +76,7 @@ def test_prepare_rebinding_or_changed_existing_config_is_rejected_without_write(
 @pytest.mark.parametrize("mutation,error", [
     (lambda c: c.update(erpUrl="http://erp.example.invalid"), "HTTPS_REQUIRED"),
     (lambda c: c.update(TTS_ERP_EXECUTOR_TOKEN="TEST-secret"), "CONFIG_SECRET_FORBIDDEN"),
-    (lambda c: c["runner"].update(resources=["device:TEST-phone"]), "RUNNER_PLAN_SCOPE_MISMATCH"),
+    (lambda c: c["runner"].update(resources=["device:TEST-other"]), "RUNNER_PLAN_SCOPE_MISMATCH"),
     (lambda c: c["adapter"]["sources"].clear(), "PLANNER_ADAPTER_SOURCE_MISMATCH"),
 ])
 def test_configuration_rejects_unsafe_or_inconsistent_inputs(tmp_path, mutation, error):

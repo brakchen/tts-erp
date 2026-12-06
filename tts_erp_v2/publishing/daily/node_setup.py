@@ -109,11 +109,6 @@ def render_config(config: dict[str, Any], business_date: str) -> dict[str, Any]:
             accounts.add(serial)
             if operations & PHONE_OPERATIONS:
                 required |= {"device:" + serial}
-        if operations - PHONE_OPERATIONS:
-            required |= {"browser:shop:" + str(shop), "link:global"}
-            binding = adapter.get("stores", {}).get(str(shop), {})
-            if not binding.get("storeId") or not binding.get("expectedName"):
-                raise ValueError("BROWSER_STORE_BINDING_MISSING")
     if not shops or not sources or not accounts:
         raise ValueError("EMPTY_NODE_SCOPE")
     if set(runner["shopPks"]) != shops or set(runner["resources"]) != required:
