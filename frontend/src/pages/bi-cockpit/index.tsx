@@ -26,13 +26,6 @@ import {
   toNumber,
 } from './format';
 
-type Preset = '7d' | '90d';
-
-const PRESETS: { id: Preset; label: string }[] = [
-  { id: '7d', label: '近 7 天' },
-  { id: '90d', label: '近 90 天' },
-];
-
 function readFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return '网络或响应不可用，请手动重试';
   const label = {
@@ -46,9 +39,7 @@ function readFailure(error: unknown): string {
 }
 
 export default function BiCockpit({ bootstrap }: PageProps) {
-  const [preset, setPreset] = useState<Preset>('7d');
-  const [rangeMode, setRangeMode] = useState<'preset' | 'custom'>('preset');
-  const [appliedRange, setAppliedRange] = useState<{ preset: Preset } | { start: string; end: string }>({ preset: '7d' });
+  const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
   const [draftRange, setDraftRange] = useState({ start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
@@ -104,15 +95,15 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     let current = true;
     const controller = new AbortController();
     const params = new URLSearchParams();
-    if ('preset' in appliedRange) params.set('preset', appliedRange.preset);
-    else {
+    if (appliedRange !== null) {
       params.set('start_date', appliedRange.start);
       params.set('end_date', appliedRange.end);
     }
     if (shopPk !== null) params.set('shop_pk', String(shopPk));
+    const query = params.toString();
     setLoading(true);
     setError('');
-    requestJson<unknown>(bootstrap.rootPath, `/v2/bi/cockpit?${params.toString()}`, { signal: controller.signal })
+    requestJson<unknown>(bootstrap.rootPath, query ? `/v2/bi/cockpit?${query}` : '/v2/bi/cockpit', { signal: controller.signal })
       .then(({ data }) => {
         const decoded = decodeCockpit(data);
         if (current) {
@@ -146,7 +137,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       return;
     }
     setDateError('');
-    setRangeMode('custom');
     setAppliedRange({ start: draftRange.start, end: draftRange.end });
   };
 
@@ -165,41 +155,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     <Card>
       <Card.Content>
         <div className="flex flex-wrap items-end gap-3">
-          <Select
-            className="min-w-40"
-            aria-label="时间范围"
-            value={rangeMode === 'preset' ? `preset:${preset}` : 'preset:custom'}
-            onChange={(key) => {
-              if (typeof key !== 'string' || !key.startsWith('preset:')) return;
-              const value = key.slice(7);
-              if (value === 'custom') {
-                setRangeMode('custom');
-                setDateError('');
-                return;
-              }
-              const next = value as Preset;
-              setPreset(next);
-              setRangeMode('preset');
-              setDateError('');
-              setAppliedRange({ preset: next });
-            }}
-          >
-            <Label>时间范围</Label>
-            <Select.Trigger className="h-11 w-full"><Select.Value /><Select.Indicator /></Select.Trigger>
-            <Select.Popover><ListBox>
-              {PRESETS.map((item) => <ListBox.Item key={item.id} id={`preset:${item.id}`} textValue={item.label}>{item.label}</ListBox.Item>)}
-              <ListBox.Item id="preset:custom" textValue="自定义">自定义</ListBox.Item>
-            </ListBox></Select.Popover>
-          </Select>
-          <TextField className="min-w-36">
-            <Label>开始日期</Label>
-            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, start: event.target.value }))} />
-          </TextField>
-          <TextField className="min-w-36">
-            <Label>结束日期</Label>
-            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, end: event.target.value }))} />
-          </TextField>
-          <Button variant="secondary" onPress={applyCustomRange}>应用</Button>
           <Select
             className="min-w-56"
             aria-label="店铺"
@@ -222,6 +177,15 @@ export default function BiCockpit({ bootstrap }: PageProps) {
               })}
             </ListBox></Select.Popover>
           </Select>
+          <TextField className="min-w-36">
+            <Label>开始日期</Label>
+            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, start: event.target.value }))} />
+          </TextField>
+          <TextField className="min-w-36">
+            <Label>结束日期</Label>
+            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, end: event.target.value }))} />
+          </TextField>
+          <Button variant="secondary" onPress={applyCustomRange}>应用</Button>
           <Button variant="secondary" isDisabled={retryBlocked} onPress={retry}>刷新</Button>
           <p className="ml-auto text-sm text-muted">
             {payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
