@@ -76,15 +76,12 @@ def caption_sections(text: str) -> list[tuple[str | None, str]]:
 
 
 def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
-                     accounts: list[Account]) -> dict[str, Any]:
+                     devices: list[str]) -> dict[str, Any]:
     day = date.fromisoformat(business_date)
-    enabled = [a for a in accounts if a.enabled]
-    if not enabled or any(not a.account_id or not a.username or not a.device_serial for a in enabled):
-        raise ValueError("ACCOUNT_SNAPSHOT_INCOMPLETE")
-    if len({a.account_id for a in enabled}) != len(enabled):
-        raise ValueError("DUPLICATE_ACCOUNT_IDENTITY")
-    if len({a.username.lstrip('@').casefold() for a in enabled}) != len(enabled):
-        raise ValueError("DUPLICATE_ACCOUNT_USERNAME")
+    if not devices or any(not serial for serial in devices):
+        raise ValueError("DEVICE_SNAPSHOT_INCOMPLETE")
+    if len(set(devices)) != len(devices):
+        raise ValueError("DUPLICATE_DEVICE_IDENTITY")
     if not sources or len({s.source_id for s in sources}) != len(sources):
         raise ValueError("SOURCE_SNAPSHOT_INVALID")
     products: list[tuple[Source, Path, list[Path]]] = []
@@ -114,12 +111,12 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
             products.append((source, files[0].parent, files))
     # Same contiguous whole-SPU allocation as batch_plan.assign_products. Offline
     # devices remain in this snapshot; transient readiness never redistributes.
-    assignments: list[Account] = []
-    quotient, remainder = divmod(len(products), len(enabled))
-    for index, account in enumerate(enabled):
-        assignments.extend([account] * (quotient + (index < remainder)))
+    assignments: list[str] = []
+    quotient, remainder = divmod(len(products), len(devices))
+    for index, serial in enumerate(devices):
+        assignments.extend([serial] * (quotient + (index < remainder)))
     rows: list[dict[str, Any]] = []
-    for (source, folder, videos), account in zip(products, assignments, strict=True):
+    for (source, folder, videos), serial in zip(products, assignments, strict=True):
         captions = next((folder / name for name in CAPTION_FILES
                          if (folder / name).is_file() and (folder / name).stat().st_size), None)
         if captions is None or not captions.resolve().is_relative_to(source.directory.resolve()):
@@ -164,12 +161,8 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
                 "productId": folder.name, "videoIndex": index + 1, "caption": caption,
                 "sourceCaption": source_caption,
                 "captionSource": caption_source, "captionSha256": file_hash(captions),
-                "accountId": account.account_id, "accountName": account.username.lstrip("@"),
-                "deviceSerial": account.device_serial})
-    return {"shopPk": shop_pk, "videos": rows, "accountsSnapshot": [
-        {"accountId": a.account_id, "accountName": a.username.lstrip("@"),
-         "deviceSerial": a.device_serial, "enabled": a.enabled,
-         **({"platformAccountId": a.platform_account_id} if a.platform_account_id else {})} for a in enabled]}
+                "deviceSerial": serial})
+    return {"shopPk": shop_pk, "videos": rows}
 
 
 def build_manifest(business_date: str, store_plans: list[dict[str, Any]], *,

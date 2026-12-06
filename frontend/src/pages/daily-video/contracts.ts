@@ -18,7 +18,7 @@ export interface Notification {
 }
 export interface Hold {
   incidentId: string; batchId: string; rowVersion: Count; deviceLabel: string;
-  deviceSerialMasked: string; accountLabel: string | null; reasonLabel: string;
+  deviceSerialMasked: string; reasonLabel: string;
   status: string; statusLabel: string; detectedAt: string; acknowledgedAt: string | null;
   recheckRequestedAt: string | null; lastExecutorSeenAt: string | null;
   notification: Notification; allowedActions: string[];
@@ -29,7 +29,7 @@ export interface Resource {
   lastExecutorSeenAt: string | null; lastHeartbeatAt: string | null;
 }
 export interface Video {
-  videoId: string; productId: string; filename: string; accountLabel: string | null;
+  videoId: string; productId: string; filename: string;
   deviceLabel: string; stageLabel: string; submissionStatusLabel: string;
   platformStatusLabel: string; linkStatusLabel: string; musicStatusLabel: string;
   reasonLabel: string | null; lastEvidenceAt: string | null;
@@ -60,7 +60,7 @@ export function decodeBatch(value: unknown): Batch {
 export function decodeHold(value: unknown): Hold {
   const row = object(value); const notice = object(row.notification);
   return { incidentId: identity(row.incidentId), batchId: identity(row.batchId), rowVersion: count(row.rowVersion), deviceLabel: text(row.deviceLabel),
-    deviceSerialMasked: text(row.deviceSerialMasked), accountLabel: nullable(row.accountLabel), reasonLabel: text(row.reasonLabel),
+    deviceSerialMasked: text(row.deviceSerialMasked), reasonLabel: text(row.reasonLabel),
     status: text(row.status), statusLabel: text(row.statusLabel), detectedAt: text(row.detectedAt), acknowledgedAt: nullable(row.acknowledgedAt),
     recheckRequestedAt: nullable(row.recheckRequestedAt), lastExecutorSeenAt: nullable(row.lastExecutorSeenAt), allowedActions: array(row.allowedActions, text),
     notification: { status: text(notice.status), statusLabel: text(notice.statusLabel), lastAttemptAt: nullable(notice.lastAttemptAt),
@@ -74,7 +74,7 @@ export function decodeResource(value: unknown): Resource {
 }
 export function decodeVideo(value: unknown): Video {
   const row = object(value);
-  return { videoId: identity(row.videoId), productId: text(row.productId), filename: text(row.filename), accountLabel: nullable(row.accountLabel),
+  return { videoId: identity(row.videoId), productId: text(row.productId), filename: text(row.filename),
     deviceLabel: text(row.deviceLabel), stageLabel: text(row.stageLabel), submissionStatusLabel: text(row.submissionStatusLabel),
     platformStatusLabel: text(row.platformStatusLabel), linkStatusLabel: text(row.linkStatusLabel), musicStatusLabel: text(row.musicStatusLabel),
     reasonLabel: nullable(row.reasonLabel), lastEvidenceAt: nullable(row.lastEvidenceAt) };

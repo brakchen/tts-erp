@@ -13,7 +13,7 @@ from typing import Any
 from .adapters import execute
 from .evidence_archive import archive, export_receipt, verify
 from .execution_client import DurableJournal, ExecutionClient, ExecutionError
-from .manifest import Account, Source, build_manifest, build_store_plan, file_hash
+from .manifest import Source, build_manifest, build_store_plan, file_hash
 
 
 def _read(path: str) -> dict[str, Any]:
@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--config", required=True)
             command.add_argument("--live", action="store_true", help="execute only a previously claimed action with server grants")
     run = commands.add_parser("run", help="claim and execute work for every phone on this host; one session per phone")
-    run.add_argument("--planner", required=True, help="dated planner.json; authoritative account -> device mapping")
+    run.add_argument("--planner", required=True, help="dated planner.json; declares the devices per shop")
     run.add_argument("--runner", required=True, help="dated runner.json; must declare the printable superset")
     run.add_argument("--adapter", required=True, help="dated adapter.json")
     run.add_argument("--devices", help="comma separated serials; default every phone in the planner")
@@ -103,9 +103,8 @@ def main(argv: list[str] | None = None) -> int:
             plans = []
             for store in config["stores"]:
                 sources = [Source(s["sourceId"], Path(s["directory"]), Path(s["allowedRoot"])) for s in store["sources"]]
-                accounts = [Account(a["accountId"], a["accountName"], a["deviceSerial"], a.get("enabled", True),
-                                    a.get("platformAccountId")) for a in store["accounts"]]
-                plans.append(build_store_plan(store["shopPk"], args.date, sources, accounts))
+                devices = sorted({a["deviceSerial"] for a in store["accounts"] if a.get("enabled", True)})
+                plans.append(build_store_plan(store["shopPk"], args.date, sources, devices))
             result = build_manifest(args.date, plans, request_id=args.request_id,
                                     policy_version=config.get("policyVersion", "v1"),
                                     link_enabled=config.get("linkEnabled", True))

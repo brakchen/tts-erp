@@ -69,8 +69,7 @@ def require_evidence(params: dict) -> list[str]:
 
 
 def require_identity(facts: dict, snapshot: dict) -> None:
-    if facts.get("accountId") != snapshot.get("accountId"):
-        raise DailyError("ACCOUNT_IDENTITY_MISMATCH")
+    """The phone is the identity; the account is whatever that phone is on."""
     if "deviceSerial" in facts and facts["deviceSerial"] != snapshot.get("deviceSerial"):
         raise DailyError("DEVICE_IDENTITY_MISMATCH")
 
@@ -100,25 +99,19 @@ def validate_step(operation: str, step_id: str, input_hash: str, expected_hash: 
 
 
 def match_platform_candidates(rows: list[dict], snapshot: dict, submitted_at: datetime, now: datetime) -> list[dict]:
-    """Match a new-plan marker, frozen account mapping and bounded time window.
+    """Match the frozen publication marker inside a bounded time window.
 
-    Advertising identity_info is deliberately not used as a source-video ID.
-    Legacy captions without a publication marker cannot be auto-associated.
+    The marker is a random per-video UUID, so it is unique across accounts; the
+    account is no longer part of identity (one account per phone is guaranteed
+    by operations). Advertising identity_info is deliberately not used.
     """
     marker = snapshot.get("publicationMarker")
     if not isinstance(marker, str) or not re.fullmatch(r"#tkd[0-9a-f]{32}", marker):
         return []
     matcher = re.compile(r"(?<![\w#])" + re.escape(marker) + r"(?![\w])")
-    expected_username = str(snapshot.get("accountName", "")).removeprefix("@").casefold()
-    if not expected_username:
-        return []
     candidates: dict[str, dict] = {}
     for row in rows:
         if not isinstance(row, dict) or not matcher.search(str(row.get("caption", ""))):
-            continue
-        if str(row.get("username", "")).removeprefix("@").casefold() != expected_username:
-            continue
-        if snapshot.get("platformAccountId") and str(row.get("platformAccountId")) != snapshot["platformAccountId"]:
             continue
         raw = row.get("createdAt")
         try:
@@ -126,7 +119,7 @@ def match_platform_candidates(rows: list[dict], snapshot: dict, submitted_at: da
                 stamp = float(raw)
                 created = datetime.fromtimestamp(stamp / 1000 if stamp > 10**12 else stamp, UTC)
             else:
-                created = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                created = datetime.fromisoformat(str(raw))
             if created.tzinfo is None:
                 continue
         except (ValueError, TypeError, OverflowError, OSError):

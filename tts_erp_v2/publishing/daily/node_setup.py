@@ -31,7 +31,7 @@ WINDOWS = os.name == "nt"
 def read_json(path: Path) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(value, dict):
-        raise ValueError("CONFIG_MUST_BE_OBJECT")
+        raise ValueError("CONFIG_MUST_BE_OBJECT")  # noqa: TRY004
     return value
 
 
@@ -103,12 +103,12 @@ def render_config(config: dict[str, Any], business_date: str) -> dict[str, Any]:
         for account in store["accounts"]:
             if not account.get("enabled", True):
                 continue
-            identity, serial = account["accountId"], account["deviceSerial"]
-            if not identity or not serial or not account["accountName"] or identity in accounts:
-                raise ValueError("ACCOUNT_SNAPSHOT_INVALID")
-            accounts.add(identity)
+            serial = account["deviceSerial"]
+            if not serial or serial in accounts:
+                raise ValueError("DEVICE_SNAPSHOT_INVALID")
+            accounts.add(serial)
             if operations & PHONE_OPERATIONS:
-                required |= {"account:" + identity, "device:" + serial}
+                required |= {"device:" + serial}
         if operations - PHONE_OPERATIONS:
             required |= {"browser:shop:" + str(shop), "link:global"}
             binding = adapter.get("stores", {}).get(str(shop), {})

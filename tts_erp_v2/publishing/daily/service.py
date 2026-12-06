@@ -279,15 +279,14 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
             plan = DailyStorePlan(batch_id=batch.id, shop_pk=snapshot["shopPk"], manifest_hash=digest, snapshot=snapshot, original_count=len(snapshot["videos"]))
             session.add(plan)
             session.flush()
-            devices = sorted({a["deviceSerial"] for a in snapshot["accountsSnapshot"]})
+            devices = sorted({video["deviceSerial"] for video in snapshot["videos"]})
             for serial in devices:
-                account_ids = sorted(a["accountId"] for a in snapshot["accountsSnapshot"] if a["deviceSerial"] == serial)
-                enqueue(session, batch=batch, operation="precheck_device", logical_key=f"precheck:{plan.id}:{serial}", shop_pk=plan.shop_pk, device_serial=serial, resources=[f"device:{serial}"], inputs={"deviceSerial": serial, "accountIds": account_ids, "accountsSnapshot": [a for a in snapshot["accountsSnapshot"] if a["deviceSerial"] == serial], "planId": str(plan.id)})
+                enqueue(session, batch=batch, operation="precheck_device", logical_key=f"precheck:{plan.id}:{serial}", shop_pk=plan.shop_pk, device_serial=serial, resources=[f"device:{serial}"], inputs={"deviceSerial": serial, "planId": str(plan.id)})
             for spec in snapshot["videos"]:
                 video = DailyVideoTask(
                     batch_id=batch.id, plan_id=plan.id, shop_pk=plan.shop_pk,
                     publication_key=spec["publicationKey"], snapshot=spec,
-                    account_id=spec["accountId"], device_serial=spec["deviceSerial"], product_id=spec["productId"],
+                    device_serial=spec["deviceSerial"], product_id=spec["productId"],
                 )
                 session.add(video)
                 session.flush()
@@ -303,7 +302,7 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
 
 def _enqueue_video(session: Session, batch: DailyBatch, video: DailyVideoTask, operation: str, *, suffix: str = "0") -> DailyAction:
     browser = operation in {"link_one", "verify_link"}
-    resources = [f"browser:shop:{video.shop_pk}", "link:global"] if browser else [f"device:{video.device_serial}", f"account:{video.account_id}"]
+    resources = [f"browser:shop:{video.shop_pk}", "link:global"] if browser else [f"device:{video.device_serial}"]
     inputs = {**video.snapshot, "shopPk": video.shop_pk, "videoTaskId": str(video.id), "platformVideoId": video.platform_video_id, "recoveryRound": video.recovery_round}
     if operation == "verify_submission":
         original = session.scalar(select(DailyAction).where(DailyAction.video_task_id == video.id, DailyAction.operation == "publish_one", DailyAction.result.is_not(None)).order_by(DailyAction.created_at.desc()).limit(1))
@@ -525,7 +524,7 @@ def _advance(session: Session, batch: DailyBatch) -> None:
             session.flush()
             return
         for shop in sorted({v.shop_pk for v in published}):
-            enqueue(session, batch=batch, operation="audit_batch", logical_key=f"audit:{batch.id}:{shop}", shop_pk=shop, resources=[f"browser:shop:{shop}", "link:global"], inputs={"shopPk": shop, "videoTaskIds": sorted(str(v.id) for v in published if v.shop_pk == shop), "expectedLinks": [{"videoTaskId": str(v.id), "platformVideoId": v.platform_video_id, "productId": v.product_id, "accountId": v.account_id, "accountName": v.snapshot["accountName"]} for v in published if v.shop_pk == shop], "planRevision": batch.revision})
+            enqueue(session, batch=batch, operation="audit_batch", logical_key=f"audit:{batch.id}:{shop}", shop_pk=shop, resources=[f"browser:shop:{shop}", "link:global"], inputs={"shopPk": shop, "videoTaskIds": sorted(str(v.id) for v in published if v.shop_pk == shop), "expectedLinks": [{"videoTaskId": str(v.id), "platformVideoId": v.platform_video_id, "productId": v.product_id, "deviceSerial": v.device_serial} for v in published if v.shop_pk == shop], "planRevision": batch.revision})
         audits = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "audit_batch")))
         if published and (not audits or not all(a.status == "settled" and a.result and a.result.get("outcome") == "audit_passed" for a in audits)):
             return
@@ -870,13 +869,10 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
     ))
     now = database_now(session)
     if hold is None:
-        observed_account = action.input.get("accountId") or facts.get("accountId")
-        if action.input.get("accountIds") and observed_account not in action.input["accountIds"]:
-            observed_account = None
-        hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"accountId": observed_account, "reasonCode": facts.get("reasonCode"), "evidenceRefs": evidence}, last_seen_at=now)
+        hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"reasonCode": facts.get("reasonCode"), "evidenceRefs": evidence}, last_seen_at=now)
         session.add(hold)
         session.flush()
-        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "accountId": action.input.get("accountId"), "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=True)
+        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=True)
     else:
         hold.last_seen_at = now
     batch.control_version += 1
@@ -999,7 +995,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             video.last_error = str(params.get("reasonCode", "PRE_SUBMISSION_FAILURE"))[:500]
             action.status = "settled"
         elif outcome == "precheck_passed":
-            if action.operation != "precheck_device" or facts.get("deviceReady") is not True or set(facts.get("observedAccountIds", [])) != set(action.input["accountIds"]):
+            if action.operation != "precheck_device" or facts.get("deviceReady") is not True:
                 raise DailyError("PRECHECK_ROSTER_NOT_VERIFIED")
             require_evidence(params)
             action.status = "settled"
@@ -1027,7 +1023,6 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             if platform_id is not None:
                 platform_id = published_evidence({**facts, "platformVideoId": platform_id}, video.snapshot, params)
             duplicate = session.scalar(select(DailyVideoTask.id).where(
-                DailyVideoTask.account_id == video.account_id,
                 DailyVideoTask.platform_video_id == platform_id,
                 DailyVideoTask.id != video.id,
             ).limit(1)) if platform_id else None
@@ -1054,7 +1049,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                 candidates = match_platform_candidates(facts["rows"], candidate_video.snapshot, candidate_video.submitted_at, now)
                 available = []
                 for candidate in candidates:
-                    used = session.scalar(select(DailyVideoTask.id).where(DailyVideoTask.account_id == candidate_video.account_id, DailyVideoTask.platform_video_id == candidate["platformVideoId"], DailyVideoTask.id != candidate_video.id).limit(1))
+                    used = session.scalar(select(DailyVideoTask.id).where(DailyVideoTask.platform_video_id == candidate["platformVideoId"], DailyVideoTask.id != candidate_video.id).limit(1))
                     if used is None:
                         available.append(candidate)
                 if len(available) != 1:
@@ -1108,10 +1103,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             hold = session.scalar(select(DailyHold).where(DailyHold.id == identifier(action.input["incidentId"])))
             if hold is None or hold.status != "resolution_check_requested" or hold.version != action.input["incidentVersion"] or facts.get("incidentVersion") != hold.version:
                 raise DailyError("STALE_HUMAN_RESOLUTION")
-            expected_accounts = action.input.get("accountIds", [])
-            if action.input.get("accountId"):
-                expected_accounts = [action.input["accountId"]]
-            if not all(facts.get(key) is True for key in ("captchaAbsent", "noInFlight")) or not facts.get("accountId") or facts.get("accountId") not in expected_accounts:
+            if not all(facts.get(key) is True for key in ("captchaAbsent", "noInFlight")):
                 raise DailyError("HUMAN_RESOLUTION_NOT_VERIFIED")
             require_evidence(params)
             hold.status = "resolved"
@@ -1403,7 +1395,7 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
         hold.status = "resolution_check_requested"
         hold.requested_by = actor
         hold.version += 1
-        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key, "accountId": hold.facts.get("accountId"), "accountIds": source.input.get("accountIds", []), "accountName": source.input.get("accountName"), "accountsSnapshot": source.input.get("accountsSnapshot", [])})
+        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key})
         hold.recheck_action_id = action.id
         add_event(session, actor=actor, kind="human.recheck_requested", batch_id=batch.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "actionId": str(action.id), "rowVersion": hold.version})
         return {**_hold_wire(hold), **_time(session)}

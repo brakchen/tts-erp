@@ -36,7 +36,7 @@ export function HoldCard({ hold, disabled, onAction, onDetail }: {
   return <article aria-label={`${hold.deviceLabel}人工待办`} className="space-y-3 rounded-lg border border-warning p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{hold.deviceLabel} · {hold.statusLabel}</h3><span className="text-sm">{hold.deviceSerialMasked}</span></div>
     <p>{hold.reasonLabel}</p><Facts items={[
-      ['账号', hold.accountLabel ?? '尚未核实'], ['发现时间', hold.detectedAt], ['接手时间', hold.acknowledgedAt],
+      ['设备', hold.deviceSerialMasked], ['发现时间', hold.detectedAt], ['接手时间', hold.acknowledgedAt],
       ['请求检查时间', hold.recheckRequestedAt], ['执行者最近在线', hold.lastExecutorSeenAt],
       ['通知状态', hold.notification.statusLabel], ['通知最近尝试', hold.notification.lastAttemptAt],
       ['通知下次尝试', hold.notification.nextAttemptAt], ['通知最近接收', hold.notification.lastSuccessAt],

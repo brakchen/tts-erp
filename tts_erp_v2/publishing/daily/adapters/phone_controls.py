@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 SETTINGS = {"timeout": ("system", "screen_off_timeout"),
             "stayOn": ("global", "stay_on_while_plugged_in")}
@@ -15,11 +16,11 @@ PACKAGE = "com.zhiliaoapp.musically"
 # detector also scans a returned tree defensively.
 AUTH_CHALLENGE = re.compile(
     r"身份验证|核实确实是你本人|验证码|验证你的身份|verification code|"
-    r"verify (?:your|it.s)|log in to TikTok|登录 TikTok", re.I)
+    r"verify (?:your|it.s)|log in to TikTok|登录 TikTok", re.IGNORECASE)
 # Logged-out account dialogs ("账号状态 / 你的账号已退出登录，请尝试重新登录").
 # Deliberately narrower than "退出登录", which also labels the settings button.
 LOGGED_OUT = re.compile(
-    r"已退出登录|请尝试重新登录|logged out|log back in|session expired", re.I)
+    r"已退出登录|请尝试重新登录|logged out|log back in|session expired", re.IGNORECASE)
 
 
 def is_auth_challenge_error(error: BaseException) -> bool:
@@ -41,7 +42,10 @@ def tree_has_logged_out(tree: Any) -> bool:
 
 def publication_observation(state: dict[str, Any], expected_name: str, code: int) -> dict[str, Any]:
     receipt = state.get("verify_receipt") or {}
-    account_matches = bool(expected_name) and str(receipt.get("account", "")).lstrip("@").casefold() == expected_name.lstrip("@").casefold()
+    # The account is guaranteed by operations (one per phone); without an
+    # expectation the receipt itself is the evidence.
+    account_matches = not expected_name or (
+        str(receipt.get("account", "")).lstrip("@").casefold() == expected_name.lstrip("@").casefold())
     posted = receipt.get("posted") is True and account_matches
     return {"verdict": "published" if posted else "inconclusive", "noInFlight": posted,
             "platformVideoId": receipt.get("platform_video_id") or receipt.get("item_id"),
@@ -51,16 +55,10 @@ def publication_observation(state: dict[str, Any], expected_name: str, code: int
 
 
 def human_identity(payload: dict[str, Any], texts: set[str]) -> dict[str, Any]:
-    snapshots = payload.get("accountsSnapshot", [])
-    if payload.get("accountId") and payload.get("accountName"):
-        snapshots = [{"accountId": payload["accountId"], "accountName": payload["accountName"]}]
-    matches = [account for account in snapshots if account.get("accountName")
-               and "@" + account["accountName"].lstrip("@").casefold() in texts]
-    identified = len(matches) == 1
-    safe = identified and payload.get("noInFlight") is True
-    return {"accountId": matches[0]["accountId"] if identified else payload.get("accountId"),
-            "noInFlight": safe, "incidentVersion": payload.get("incidentVersion"),
-            "reasonCode": None if safe else "IDENTITY_AND_INFLIGHT_REVIEW_REQUIRED"}
+    """Identity is the device; only the no-in-flight proof still matters."""
+    safe = payload.get("noInFlight") is True
+    return {"noInFlight": safe, "incidentVersion": payload.get("incidentVersion"),
+            "reasonCode": None if safe else "INFLIGHT_REVIEW_REQUIRED"}
 
 
 class CaptchaStop(BaseException):
@@ -125,7 +123,7 @@ def capture_screenshot(adb: Callable[..., Any], serial: str, directory: Any) -> 
         if code != 0 or not local.is_file():
             return None
         return str(local)
-    except Exception:
+    except Exception:  # noqa: BLE001 - screenshot capture is best-effort evidence
         return None
 
 

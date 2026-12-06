@@ -7,8 +7,9 @@ import hashlib
 import importlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..manifest import contained_file, file_hash
 from .phone_controls import (
@@ -75,7 +76,6 @@ def main() -> int:
     with contextlib.redirect_stdout(sys.stderr):
         adapter = importlib.import_module("run_tk_post_win")
         pipeline = importlib.import_module("publish_pipeline")
-        account = importlib.import_module("tk_account")
         controls = importlib.import_module("tk_daily_publish")
         adapter.install()
         # Legacy music verification uses a finally that dismisses its sheet.
@@ -84,8 +84,8 @@ def main() -> int:
         serial = payload["deviceSerial"]
         name, profile = adapter.device_profiles.resolve_profile(serial=serial)
         adapter.set_active_profile(name, profile)
-        adapter.set_expected_account(payload.get("accountName"))
-        facts = {k: payload[k] for k in ("accountId", "deviceSerial", "productId") if k in payload}
+        adapter.set_expected_account(None)
+        facts = {k: payload[k] for k in ("deviceSerial", "productId") if k in payload}
         def observe() -> dict[str, Any]:
             run_id = payload.get("runId") or facts.get("runId")
             if not run_id:
@@ -93,7 +93,7 @@ def main() -> int:
             code, report = pipeline._run(["verify", "--run-id", run_id, "--serial", serial])
             state = report.get("run", {})
             return {**facts, "runId": run_id, "legacyCode": code,
-                    **publication_observation(state, payload["accountName"], code)}
+                    **publication_observation(state, None, code)}
         if operation == "publish_one":
             source = Path(config["sources"][payload["sourceId"]])
             video = contained_file(source, payload["relativePath"])
@@ -105,15 +105,6 @@ def main() -> int:
                 _, captcha = read_tree(ui)
                 if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
-                try:
-                    switched = account.switch_account(serial, payload["accountName"])
-                except Exception:
-                    _, captcha = read_tree(ui)
-                    if captcha:
-                        return {**facts, "captchaDetected": True, "noInFlight": True}
-                    raise
-                if switched.get("account", "").lstrip("@") != payload["accountName"].lstrip("@"):
-                    raise RuntimeError("ACCOUNT_IDENTITY_MISMATCH")
                 pipeline.push_videos(serial, [{"path": video, "remote_name": remote}])
                 media = pipeline.media_ids(serial).get(remote)
                 if not media or not media.get("media_id"):
@@ -152,7 +143,7 @@ def main() -> int:
             code, report = pipeline._run(["publish", "--run-id", facts["runId"], "--serial", serial])
             state = report.get("run", {})
             facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
-            facts.update(publication_observation(state, payload["accountName"], code))
+            facts.update(publication_observation(state, None, code))
             # A UI receipt without a platform ID cannot establish exact platform identity.
             result = {"outcome": "submitted" if facts["submissionAttempted"] else "unknown", "facts": facts}
         elif operation == "verify_submission":
@@ -173,27 +164,15 @@ def main() -> int:
                     # entirely; report it for human re-login instead of crashing.
                     shot_dir = config.get("screenshotDirectory") or Path(config["lockDirectory"]).parent / "screenshots"
                     screenshot = capture_screenshot(controls.adb, serial, shot_dir)
-                    account_ids = payload.get("accountIds") or []
                     return {**facts, "captchaDetected": True, "accountLoggedOut": True,
                             "deviceReady": False, "noInFlight": True,
                             "reasonCode": "ACCOUNT_LOGGED_OUT",
-                            **({"accountId": account_ids[0]} if len(account_ids) == 1 else {}),
                             **({"screenshotPath": screenshot} if screenshot else {})}
                 if operation == "precheck_device":
+                    # The phone is the identity: ready means on screen, awake and
+                    # not on a challenge page. Account history is not checked.
                     originals = screen_settings(controls.adb, serial)
-                    names = {str(n).lstrip("@").casefold() for n in account.list_accounts(serial)}
-                    if not names:
-                        # Single-account phones expose no switcher rows; the
-                        # profile's current account is the roster evidence.
-                        current = account.current_account(serial)
-                        names = {str(current).lstrip("@").casefold()} if current else set()
-                    snapshot = payload.get("accountsSnapshot", [])
-                    expected = [a for a in snapshot if a.get("deviceSerial") == serial and a.get("enabled", True)]
-                    observed = [a["accountId"] for a in expected
-                                if a["accountName"].lstrip("@").casefold() in names]
-                    ready = bool(expected) and len(observed) == len(expected)
-                    return {**facts, "deviceReady": ready, "observedAccountIds": observed, "screenOriginals": originals,
-                            "reasonCode": None if ready else "ACCOUNT_SNAPSHOT_NOT_CONFIRMED"}
+                    return {**facts, "deviceReady": True, "screenOriginals": originals, "reasonCode": None}
                 # A hold-resolution check must not navigate, switch, or close a
                 # scene. Only accept the expected username already in this tree.
                 texts = {str(n.get("text", "")).strip().casefold() for n in tree.iter()}

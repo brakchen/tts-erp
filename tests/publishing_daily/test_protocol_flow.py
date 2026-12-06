@@ -11,10 +11,20 @@ from sqlalchemy import select
 
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2.daily_video import router
-from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyBatch, DailyEvent, DailyVideoTask
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction,
+    DailyBatch,
+    DailyEvent,
+    DailyVideoTask,
+)
 from tts_erp_v2.publishing.daily.domain import OPERATIONS
 from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionClient
-from tts_erp_v2.publishing.daily.manifest import Account, Source, build_manifest, build_store_plan
+from tts_erp_v2.publishing.daily.manifest import (
+    Account,
+    Source,
+    build_manifest,
+    build_store_plan,
+)
 
 pytestmark = [pytest.mark.domain_publishing]
 
@@ -45,7 +55,7 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path, first_r
     (folder / "1.mp4").write_bytes(b"TEST_video_bytes")
     (folder / "越南语TikTok带货文案.txt").write_text("TEST Vietnamese caption #test", encoding="utf-8")
     account = Account("TEST_protocol_account", "test_protocol_user", "TEST_protocol_phone")
-    manifest = build_manifest(day, [build_store_plan(4, day, [Source("TEST_source", source, tmp_path)], [account])])
+    manifest = build_manifest(day, [build_store_plan(4, day, [Source("TEST_source", source, tmp_path)], [account.device_serial])])
     preview = sdk.preview(manifest, request_key="preview")
     assert preview["plannedCount"] == 1
     created = sdk.submit(manifest, request_key="submit-plan")
@@ -70,11 +80,11 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path, first_r
         facts = {"accountId": account.account_id, "deviceSerial": account.device_serial, "noInFlight": True}
         if operation == "precheck_device":
             facts.update(deviceReady=True, observedAccountIds=[account.account_id], screenOriginals={"brightness": 15})
-            ctx.step("observe", lambda: facts)
+            ctx.step("observe", lambda: facts)  # noqa: B023
             result = ctx.finish("precheck_passed", facts=facts)
         elif operation == "publish_one":
-            ctx.step("prepare", lambda: {"prepared": True, **facts})
-            ctx.step("submit", lambda: {"submissionAttempted": True, **facts}, irreversible=True)
+            ctx.step("prepare", lambda: {"prepared": True, **facts})  # noqa: B023
+            ctx.step("submit", lambda: {"submissionAttempted": True, **facts}, irreversible=True)  # noqa: B023
             result = ctx.finish("submitted", facts=facts)
             # Both reads are enqueued by this submission transaction. PG now()
             # gives them the same created_at, so UUID order may legitimately
@@ -93,7 +103,7 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path, first_r
             db_session.commit()
         elif operation == "verify_submission":
             facts.update(verdict="published", platformVideoId="TEST_protocol_post", musicStatus="original_retained")
-            ctx.step("observe", lambda: facts)
+            ctx.step("observe", lambda: facts)  # noqa: B023
             result = ctx.finish("published_verified", facts=facts)
         elif operation == "scan_link_candidates":
             expected = inputs["expectedVideos"]
@@ -104,23 +114,23 @@ def test_real_sdk_api_daily_flow_and_ui_projection(db_session, tmp_path, first_r
                 rows=[{"platformVideoId": "TEST_protocol_post", "username": item["accountName"],
                        "caption": item["caption"], "createdAt": item["submittedAt"],
                        "linkedProductIds": []} for item in expected])
-            ctx.step("read", lambda: facts)
+            ctx.step("read", lambda: facts)  # noqa: B023
             result = ctx.finish("candidates_observed", facts=facts)
             assert result["action"]["result"]["matchedVideoTaskIds"] == [expected[0]["videoTaskId"]]
             assert result["action"]["result"]["unresolvedVideoTaskIds"] == []
         elif operation == "link_one":
-            ctx.step("read", lambda: {"linkedProductIds": [], **facts})
-            ctx.step("create_once", lambda: {"created": True, **facts}, irreversible=True)
+            ctx.step("read", lambda: {"linkedProductIds": [], **facts})  # noqa: B023
+            ctx.step("create_once", lambda: {"created": True, **facts}, irreversible=True)  # noqa: B023
             facts.update(platformVideoId=inputs["platformVideoId"], linkedProductIds=[inputs["productId"]], scanComplete=True)
-            ctx.step("verify", lambda: facts)
+            ctx.step("verify", lambda: facts)  # noqa: B023
             result = ctx.finish("linked_verified", facts=facts)
         elif operation == "audit_batch":
             facts.update(scanComplete=True, verifiedVideoTaskIds=inputs["videoTaskIds"])
-            ctx.step("verify", lambda: facts)
+            ctx.step("verify", lambda: facts)  # noqa: B023
             result = ctx.finish("audit_passed", facts=facts)
         elif operation == "closeout_device":
             facts.update(appClosed=True, homeVisible=True, screenRestored=True, screenOff=True)
-            ctx.step("closeout", lambda: facts)
+            ctx.step("closeout", lambda: facts)  # noqa: B023
             result = ctx.finish("closed_out", facts=facts)
         else:
             pytest.fail(f"Unexpected operation: {operation}")
