@@ -30,6 +30,13 @@
 - `planner.json` 声明**店铺 → 素材目录**与**店铺 → 设备**：
   `sources[].directory` 可以是品类根目录（如 `D:/素材/7店/老品`），runner 会自动补
   `/<业务日期>`；也可以直接写带日期的目录。多品类就写多个 source。
+
+```json
+{"stores":[{"shopPk":7,
+  "sources":[{"sourceId":"7-old","directory":"D:/素材/7店/老品","allowedRoot":"D:/素材/7店"},
+             {"sourceId":"7-new","directory":"D:/素材/7店/新品","allowedRoot":"D:/素材/7店"}],
+  "accounts":[{"deviceSerial":"<硬件序列号>","enabled":true}]}]}
+```
 - `runner.json` 只声明可打印范围的超集（资源、操作、店铺）；`adapter.json` 是手机侧私有配置。
 - 每台手机一个 execution session，互相独立；**不要**自己写 claim 循环。
 - 同一台机已有 runner 时新进程返回 `DEVICE_ALREADY_RUNNING`，这是正常的。
