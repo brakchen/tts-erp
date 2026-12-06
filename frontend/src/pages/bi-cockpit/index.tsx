@@ -141,10 +141,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   };
 
   const retry = () => { if (!retryBlocked) setRefresh((value) => value + 1); };
-  const shopLabel = shopPk === null ? '全部店铺' : displayShopName(shops.find((shop) => shop.id === shopPk), `店铺 ${shopPk}`);
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
+  const showShopComparison = shopPk === null && (payload?.shops.length ?? 0) > 1;
 
   return <div className="erp-page space-y-4">
     <PageIntro
@@ -218,16 +218,16 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card>
+      <div className={`grid gap-4${showShopComparison ? ' xl:grid-cols-2' : ''}`}>
+        {showShopComparison && <Card>
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">店铺对比</Card.Title>
-            <Card.Description>{shopPk === null ? `全部店铺（${payload.scope.shop_count}）· 点击切换单店` : shopLabel}</Card.Description>
+            <Card.Description>{`全部店铺（${payload.scope.shop_count}）· 点击切换单店`}</Card.Description>
           </Card.Header>
           <Card.Content>
             <ShopComparison shops={payload.shops} onSelect={setShopPk} />
           </Card.Content>
-        </Card>
+        </Card>}
 
         <Card>
           <Card.Header>
