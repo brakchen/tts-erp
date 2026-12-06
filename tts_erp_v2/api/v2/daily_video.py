@@ -271,6 +271,12 @@ def device_binding(serial: str, body: Payload, request: Request, session: Sessio
     return call(session, request, "upsert_device_binding", {**body, "deviceSerial": serial}, write=True)
 
 
+@router.post("/device-bindings/batch-delete")
+def device_bindings_delete(body: Payload, request: Request, session: SessionDep):
+    """Soft-delete bindings; rows stay for audit while the machine slot is freed."""
+    return call(session, request, "delete_device_bindings", body, write=True)
+
+
 @router.post("/device-control/session")
 def device_control_session(body: Payload, request: Request, session: SessionDep):
     """Acquire a TTL-bound control lease and mint a host-side bridge token."""

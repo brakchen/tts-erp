@@ -97,7 +97,9 @@ class DailyDeviceBinding(Base):
     """Authoritative device-to-shop binding; serial is the hardware id, never an address."""
     __tablename__ = "daily_device_bindings"
     __table_args__ = (
-        UniqueConstraint("shop_pk", "machine_index", name="uq_daily_device_binding_machine"),
+        # Soft-deleted rows release their machine slot for another device.
+        Index("uq_daily_device_binding_machine", "shop_pk", "machine_index", unique=True,
+              postgresql_where=text("deleted_at IS NULL")),
         CheckConstraint("device_serial ~ '^[A-Za-z0-9]{4,64}$'", name="daily_device_binding_serial_check"),
         CheckConstraint("machine_index >= 1", name="daily_device_binding_index_check"),
         {"schema": "publishing"},
@@ -112,6 +114,9 @@ class DailyDeviceBinding(Base):
     updated_by: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    # Soft delete: removed bindings keep their audit row but leave the list,
+    # admission and the machine slot until the same serial is registered again.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DailyDeviceControlLease(Base):

@@ -77,7 +77,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 | GET `/executor/actions/{id}` | 查询原动作；token 放 `X-Daily-Session-Token` header，不能放 URL |
 | GET `/events` | 游标读取事件，不能以 memory 代替 |
 | GET/POST `/executor-grants` | 管理员维护执行授权和版本；`device:<serial>` 资源必须绑定到 shopPks 内的店铺 |
-| GET `/device-bindings`、PUT `/device-bindings/{serial}` | 店铺↔店机权威绑定（readonly 读 / readwrite 写） |
+| GET `/device-bindings`、PUT `/device-bindings/{serial}`、POST `/device-bindings/batch-delete` | 店铺↔店机权威绑定（readonly 读 / readwrite 写）；批量删除为软删除 |
 | POST `/actions/{id}/reconcile` | 人工确认旧执行者停止、无在途动作且交还设备后协调隔离；提交结果仍只核验 |
 | GET `/controls`、POST `/controls/pause`、`/controls/resume` | 管理员按 global/shop/device 暂停；解除指定暂停不解除验证码或其他阻塞 |
 
@@ -89,9 +89,9 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 ## 设备绑定
 
-`publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑与退役（`enabled=false`）都走版本化 upsert，不物理删除，变更写 `device.binding_changed` 事件；已冻结批次的 snapshot 不受换绑影响。
+`publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑、停用（`enabled=false`）与批量删除都走版本化写入，不物理删除：删除写 `deleted_at` 并同时置 `enabled=false`，行与审计保留，但立即退出列表、准入与机号占用（唯一性改为 `WHERE deleted_at IS NULL` 的部分唯一索引），每行写 `device.binding_deleted` 事件；同一序列号之后再次 PUT 会复活该行（`expectedVersion: 0` 视为新建，`version` 继续递增）。换绑与删除都不影响已冻结批次的 snapshot。
 
-准入是 fail-closed：领取时只为本会话声明、且已绑定启用的 `device:<serial>` 建当天工作；发布前占位要求视频的 `deviceSerial` 与租约设备一致（`DEVICE_IDENTITY_MISMATCH`）。`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
+准入是 fail-closed：领取时只为本会话声明、且已绑定启用的 `device:<serial>` 建当天工作；发布前占位要求视频的 `deviceSerial` 与租约设备一致（`DEVICE_IDENTITY_MISMATCH`）。`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑、停用/启用与批量软删除都调用同一组 `/device-bindings` API，停用即解绑。
 
 ## 通知进程
 

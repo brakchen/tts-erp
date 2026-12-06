@@ -68,7 +68,7 @@ def _binding(session: Session, serial: str) -> DailyDeviceBinding:
     if not _SERIAL.fullmatch(serial):
         raise DailyError("DEVICE_SERIAL_INVALID", 422)
     row = session.get(DailyDeviceBinding, serial)
-    if row is None:
+    if row is None or row.deleted_at is not None:
         raise DailyError("DEVICE_NOT_BOUND", 404)
     if not row.enabled:
         raise DailyError("DEVICE_DISABLED", 409)

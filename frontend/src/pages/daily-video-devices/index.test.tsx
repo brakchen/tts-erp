@@ -1,0 +1,107 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Toast, toastQueue } from '@heroui/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import DailyVideoDevices from './index';
+import type { PageProps } from '../../shared/contracts';
+
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'daily-video-devices', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
+const listUrl = '/tts/v2/daily-video/device-bindings';
+const binding = (serial: string, index: number) => ({
+  deviceSerial: serial, shopPk: 4, machineLabel: `TEST-${index}号机`, machineIndex: index,
+  enabled: true, rowVersion: 1, updatedAt: '2026-12-06T10:00:00+08:00',
+});
+const rows = [binding('TESTDEV1', 1), binding('TESTDEV2', 2)];
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+function api(command: (url: string, init: RequestInit) => Promise<Response>) {
+  const fetcher = vi.fn((url: string, init: RequestInit) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && url === listUrl) {
+      return Promise.resolve(json({ items: rows, serverTime: '2026-12-06T10:00:00+08:00' }));
+    }
+    if (method === 'GET' && url.startsWith('/tts/v2/commerce/channel-accounts')) {
+      return Promise.resolve(json([]));
+    }
+    return command(url, init);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  return fetcher;
+}
+const mount = (ui: React.ReactElement) => render(<>{ui}<Toast.Provider /></>);
+async function table() { return within(await screen.findByRole('region', { name: '设备绑定表格' })); }
+
+afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('daily-video-devices batch soft delete', () => {
+  it('selects bindings and soft-deletes them in one idempotent request', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetcher = api(async (url, init) => { calls.push({ url, init }); return json({ deleted: 2, serverTime: '2026-12-06T10:00:00+08:00' }); });
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices {...props} />);
+    const grid = await table();
+    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
+    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV2' }));
+    expect(screen.getByText('已选 2 条')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '批量删除' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/删除为软删除/)).toBeVisible();
+    expect(within(dialog).getByText(/TESTDEV1/)).toBeVisible();
+    expect(within(dialog).getByText(/TESTDEV2/)).toBeVisible();
+    expect(calls).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
+    await screen.findByText('已删除 2 条设备绑定');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${listUrl}/batch-delete`);
+    expect(calls[0].init.method).toBe('POST');
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body.requestId).toEqual(expect.any(String));
+    expect(body.items).toEqual([
+      { deviceSerial: 'TESTDEV1', expectedVersion: 1 },
+      { deviceSerial: 'TESTDEV2', expectedVersion: 1 },
+    ]);
+    await waitFor(() => expect(fetcher.mock.calls.filter(
+      (call) => call[0] === listUrl && (call[1] as RequestInit).method === 'GET',
+    )).toHaveLength(2));
+    expect(screen.getByText('已选 0 条')).toBeVisible();
+  });
+
+  it('deletes a single row through the same frozen confirmation', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    api(async (url, init) => { calls.push({ url, init }); return json({ deleted: 1, serverTime: '2026-12-06T10:00:00+08:00' }); });
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices {...props} />);
+    const grid = await table();
+    await user.click(grid.getAllByRole('button', { name: '删除' })[0]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('确认删除 1 台设备绑定？')).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
+    await screen.findByText('已删除 1 条设备绑定');
+    expect(JSON.parse(calls[0].init.body as string).items).toEqual([
+      { deviceSerial: 'TESTDEV1', expectedVersion: 1 },
+    ]);
+  });
+
+  it.each([undefined, { readwrite: false, admin: false }])('disables delete controls without write access %#', async (roleCapabilities) => {
+    api(async () => json({}));
+    mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities }} />);
+    const grid = await table();
+    expect(screen.getByRole('button', { name: '批量删除' })).toBeDisabled();
+    for (const button of grid.getAllByRole('button', { name: '删除' })) expect(button).toBeDisabled();
+  });
+
+  it('keeps the confirmation open and reports a version conflict exactly once', async () => {
+    const calls: RequestInit[] = [];
+    api(async (_url, init) => { calls.push(init); return json({ detail: { code: 'VERSION_CONFLICT' } }, 409); });
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices {...props} />);
+    const grid = await table();
+    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
+    await user.click(screen.getByRole('button', { name: '批量删除' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
+    expect(await within(dialog).findByText('数据已变化，请刷新后确认再提交')).toBeVisible();
+    expect(calls).toHaveLength(1);
+    expect(screen.getByRole('dialog')).toBeVisible();
+  });
+});
