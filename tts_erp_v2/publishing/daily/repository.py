@@ -153,10 +153,10 @@ def lock_resources(session: Session, keys: list[str], *, wait: bool = True) -> l
 
 
 def device_binding_map(session: Session) -> dict[str, tuple[int, bool]]:
-    """serial -> (shop_pk, enabled) for every authoritative binding."""
+    """serial -> (shop_pk, enabled) for every live authoritative binding."""
     rows = session.execute(select(
         DailyDeviceBinding.device_serial, DailyDeviceBinding.shop_pk, DailyDeviceBinding.enabled,
-    )).all()
+    ).where(DailyDeviceBinding.deleted_at.is_(None))).all()
     return {serial: (shop_pk, enabled) for serial, shop_pk, enabled in rows}
 
 

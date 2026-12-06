@@ -95,7 +95,9 @@ def _binding_wire(row: DailyDeviceBinding) -> dict:
 
 
 def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
-    query = select(DailyDeviceBinding).order_by(DailyDeviceBinding.shop_pk, DailyDeviceBinding.machine_index)
+    query = select(DailyDeviceBinding).where(
+        DailyDeviceBinding.deleted_at.is_(None),
+    ).order_by(DailyDeviceBinding.shop_pk, DailyDeviceBinding.machine_index)
     shop = params.get("shopPk")
     if shop is not None:
         if type(shop) is not int or shop <= 0:
@@ -127,15 +129,20 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
         if session.get(ChannelAccount, shop) is None:
             raise DailyError("SHOP_NOT_FOUND", 422)
         row = session.get(DailyDeviceBinding, serial)
-        if expected != (row.version if row else 0):
+        # A soft-deleted serial is free to register again: the deleted row keeps
+        # its audit data and version, but the client restarts as a new binding.
+        live_version = row.version if row is not None and row.deleted_at is None else 0
+        if expected != live_version:
             raise DailyError("VERSION_CONFLICT")
         taken = session.scalar(select(DailyDeviceBinding.device_serial).where(
             DailyDeviceBinding.shop_pk == shop, DailyDeviceBinding.machine_index == index,
             DailyDeviceBinding.device_serial != serial,
+            DailyDeviceBinding.deleted_at.is_(None),
         ))
         if taken is not None:
             raise DailyError("MACHINE_INDEX_TAKEN")
-        previous = None if row is None else _binding_wire(row)
+        revived = row is not None and row.deleted_at is not None
+        previous = None if row is None or revived else _binding_wire(row)
         if row is None:
             row = DailyDeviceBinding(
                 device_serial=serial, shop_pk=shop, machine_label=label,
@@ -144,18 +151,82 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
             )
             session.add(row)
         else:
+            row.deleted_at = None
             row.shop_pk, row.machine_label, row.machine_index = shop, label, index
             row.enabled, row.updated_by = enabled, actor
         row.version += 1
         session.flush()
         current = _binding_wire(row)
-        add_event(session, actor=actor, kind="device.binding_changed", payload={
+        event = {
             "deviceSerial": serial, "version": row.version,
             "previous": previous, "current": current,
-        })
+        }
+        if revived:
+            event["revived"] = True
+        add_event(session, actor=actor, kind="device.binding_changed", payload=event)
         return current
 
     return idempotent(session, actor, "upsert_device_binding", params, execute)
+
+
+_MAX_BATCH_DELETE = 200
+
+
+def _delete_items(params: dict) -> list[tuple[str, int]]:
+    items = params.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= _MAX_BATCH_DELETE:
+        raise DailyError("INVALID_ITEMS", 422)
+    parsed: list[tuple[str, int]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise DailyError("INVALID_ITEMS", 422)
+        serial = item.get("deviceSerial")
+        if not isinstance(serial, str) or not _DEVICE_SERIAL_RE.fullmatch(serial):
+            raise DailyError("DEVICE_SERIAL_INVALID", 422)
+        expected = item.get("expectedVersion")
+        if type(expected) is not int or expected < 1:
+            raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
+        parsed.append((serial, expected))
+    if len({serial for serial, _ in parsed}) != len(parsed):
+        raise DailyError("INVALID_ITEMS", 422)
+    # Sorted lock order matches upsert's single lock and prevents deadlocks.
+    return sorted(parsed)
+
+
+def delete_device_bindings(session: Session, actor: str, params: dict) -> dict:
+    """Soft-delete bindings: rows stay for audit, admission and the machine slot are freed.
+
+    All-or-nothing: every item must still be live and match its expected
+    version, otherwise nothing is written. Deleted rows leave the management
+    list, executor admission and remote control, and stop occupying
+    (shop_pk, machine_index) so another device can take the slot.
+    """
+    items = _delete_items(params)
+
+    def execute() -> dict:
+        for serial, _ in items:
+            advisory_lock(session, f"device-binding:{serial}")
+        rows = []
+        for serial, expected in items:
+            row = session.get(DailyDeviceBinding, serial)
+            if row is None or row.deleted_at is not None:
+                raise DailyError("DEVICE_BINDING_NOT_FOUND", 404)
+            if expected != row.version:
+                raise DailyError("VERSION_CONFLICT")
+            rows.append(row)
+        deleted_at = database_now(session)
+        for row in rows:
+            row.deleted_at, row.enabled, row.updated_by = deleted_at, False, actor
+            row.version += 1
+        session.flush()
+        for row in rows:
+            add_event(session, actor=actor, kind="device.binding_deleted", payload={
+                "deviceSerial": row.device_serial, "shopPk": row.shop_pk,
+                "machineIndex": row.machine_index, "version": row.version,
+            })
+        return {"deleted": len(rows), "serverTime": iso(deleted_at)}
+
+    return idempotent(session, actor, "delete_device_bindings", params, execute)
 
 
 def device_control_session(session: Session, actor: str, params: dict) -> dict:
@@ -801,7 +872,8 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
             continue
         serial = resource.removeprefix("device:")
         binding = session.get(DailyDeviceBinding, serial)
-        if binding is None or not binding.enabled or binding.shop_pk not in owner.shop_pks:
+        if (binding is None or binding.deleted_at is not None or not binding.enabled
+                or binding.shop_pk not in owner.shop_pks):
             continue
         batch = session.scalar(select(DailyBatch).where(
             DailyBatch.workflow_key == WORKFLOW_KEY, DailyBatch.business_date == day,
