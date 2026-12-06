@@ -121,15 +121,10 @@ CREATE SCHEMA security;
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             NEW.updated_at = now();
-
             RETURN NEW;
-
         END;
-
         $$;
 
 
@@ -138,15 +133,10 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURN
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             NEW.updated_at = now();
-
             RETURN NEW;
-
         END;
-
         $$;
 
 
@@ -155,15 +145,10 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() R
 CREATE OR REPLACE FUNCTION public.fn_touch_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
 BEGIN
-
   NEW.updated_at := clock_timestamp();
-
   RETURN NEW;
-
 END;
-
 $$;
 
 
@@ -172,45 +157,25 @@ $$;
 CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identity() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         BEGIN
-
             IF NEW.task_id IS DISTINCT FROM OLD.task_id
-
                OR NEW.sequence_no IS DISTINCT FROM OLD.sequence_no
-
                OR NEW.kind IS DISTINCT FROM OLD.kind
-
                OR NEW.related_attempt_id IS DISTINCT FROM OLD.related_attempt_id
-
                OR NEW.artemis_session_id IS DISTINCT FROM OLD.artemis_session_id
-
                OR NEW.prompt_version IS DISTINCT FROM OLD.prompt_version
-
                OR NEW.prompt_snapshot IS DISTINCT FROM OLD.prompt_snapshot
-
                OR NEW.device_serial IS DISTINCT FROM OLD.device_serial
-
                OR NEW.device_path IS DISTINCT FROM OLD.device_path
-
                OR NEW.target_app_package IS DISTINCT FROM OLD.target_app_package
-
                OR NEW.artemis_profile IS DISTINCT FROM OLD.artemis_profile
-
                OR NEW.artemis_verification_level IS DISTINCT FROM OLD.artemis_verification_level THEN
-
                 RAISE EXCEPTION
-
                     'video publish attempt identity fields are immutable'
-
                     USING ERRCODE = '23514';
-
             END IF;
-
             RETURN NEW;
-
         END
-
         $$;
 
 
@@ -219,41 +184,23 @@ CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identit
 CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-
         DECLARE related_task_id bigint;
-
         DECLARE related_kind text;
-
         BEGIN
-
             IF NEW.kind = 'verify' THEN
-
                 SELECT task_id, kind INTO related_task_id, related_kind
-
                 FROM publishing.video_publish_attempts
-
                 WHERE id = NEW.related_attempt_id;
-
                 IF related_task_id IS NULL
-
                    OR related_task_id <> NEW.task_id
-
                    OR related_kind <> 'publish' THEN
-
                     RAISE EXCEPTION
-
                         'verify related attempt must reference a publish attempt in the same task'
-
                         USING ERRCODE = '23514';
-
                 END IF;
-
             END IF;
-
             RETURN NEW;
-
         END
-
         $$;
 
 
@@ -2609,6 +2556,7 @@ CREATE TABLE IF NOT EXISTS publishing.daily_device_bindings (
     updated_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
     CONSTRAINT daily_device_binding_index_check CHECK ((machine_index >= 1)),
     CONSTRAINT daily_device_binding_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text))
 );
@@ -4243,12 +4191,6 @@ ALTER TABLE ONLY publishing.daily_commands
     ADD CONSTRAINT uq_daily_command_request UNIQUE (actor, operation, request_id);
 
 
--- Name: daily_device_bindings uq_daily_device_binding_machine; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_device_bindings
-    ADD CONSTRAINT uq_daily_device_binding_machine UNIQUE (shop_pk, machine_index);
-
-
 -- Name: daily_device_control_leases uq_daily_device_control_session; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_device_control_leases
@@ -5182,6 +5124,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_active_hold ON publishing.daily_holds
 -- Name: uq_daily_batch_day; Type: INDEX; Schema: publishing; Owner: -
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_batch_day ON publishing.daily_batches USING btree (workflow_key, business_date) WHERE (deleted_at IS NULL);
+
+
+-- Name: uq_daily_device_binding_machine; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_device_binding_machine ON publishing.daily_device_bindings USING btree (shop_pk, machine_index) WHERE (deleted_at IS NULL);
 
 
 -- Name: uq_daily_platform_publication; Type: INDEX; Schema: publishing; Owner: -
