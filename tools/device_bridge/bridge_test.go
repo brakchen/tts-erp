@@ -393,3 +393,42 @@ func TestRealADBRelay(t *testing.T) {
 		t.Fatalf("unexpected ADB response: %q", response)
 	}
 }
+
+// TestBridgeReturns502WhenADBUnavailable verifies the pre-upgrade dial: the
+// browser gets a plain 502 instead of an accepted socket that immediately dies.
+func TestBridgeReturns502WhenADBUnavailable(t *testing.T) {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	scrcpyPath := filepath.Join(t.TempDir(), "scrcpy-server")
+	if err := os.WriteFile(scrcpyPath, []byte("TEST"), 0o644); err != nil {
+		t.Fatalf("write scrcpy: %v", err)
+	}
+	cfg := config{
+		Host:           "127.0.0.1",
+		Port:           0,
+		Secret:         testSecret,
+		ADBHost:        "127.0.0.1",
+		ADBPort:        port,
+		ScrcpyServer:   scrcpyPath,
+		AllowedOrigins: map[string]struct{}{"https://erp.example.com": {}},
+		LogPath:        filepath.Join(t.TempDir(), "bridge.log"),
+	}
+	httpServer := httptest.NewServer(newServer(cfg, log.New(io.Discard, "", 0)))
+	t.Cleanup(httpServer.Close)
+
+	conn, response, err := dial(t, httpServer.URL, controlToken(t, "sid-no-adb", "TESTPHONE"), nil)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if err == nil {
+		t.Fatal("expected handshake failure when the ADB Server is down")
+	}
+	if response == nil || response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("response = %v, want 502", response)
+	}
+}

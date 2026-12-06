@@ -61,10 +61,16 @@ func main() {
 		_ = httpServer.Shutdown(ctx)
 	}()
 
-	logger.Printf("device bridge listening on http://%s", addr)
-	logger.Printf("ADB server target %s", net.JoinHostPort(cfg.ADBHost, strconv.Itoa(cfg.ADBPort)))
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	// Bind before logging so a port conflict is reported as a bind error and
+	// never as a successful listen.
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
 		logger.Fatalf("listen: %v", err)
+	}
+	logger.Printf("device bridge listening on http://%s", listener.Addr())
+	logger.Printf("ADB server target %s", net.JoinHostPort(cfg.ADBHost, strconv.Itoa(cfg.ADBPort)))
+	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Fatalf("serve: %v", err)
 	}
 	logger.Printf("device bridge stopped")
 }
