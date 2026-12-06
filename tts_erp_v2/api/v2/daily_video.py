@@ -259,10 +259,10 @@ def finish(action_id: str, body: Payload, request: Request, session: SessionDep)
     return call(session, request, "finish_action", {**body, "actionId": action_id}, write=True)
 
 
-@router.post("/executor/publications")
-def start_publication(body: Payload, request: Request, session: SessionDep):
+@router.post("/executor/actions/{action_id}/publication")
+def start_publication(action_id: str, body: Payload, request: Request, session: SessionDep):
     """Declare one video before upload; returns a leased publish_one action or a skip reason."""
-    return call(session, request, "start_publication", body, write=True)
+    return call(session, request, "start_publication", {**body, "actionId": action_id}, write=True)
 
 
 @router.post("/actions/{action_id}/reconcile")
