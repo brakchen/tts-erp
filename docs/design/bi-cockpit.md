@@ -38,7 +38,7 @@
 | `rilldata/rill` | 3,023 | 2021-12 | 2026-12-06 | 面向文件/数仓 + DuckDB，不适合直接挂业务库 |
 | `frappe/insights` | 1,054 | 2022-06 | 2026-12-04 | 技术栈接近（React），但绑定 Frappe 框架 |
 
-**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Tooltip`/`CanvasRenderer` 控制包体。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
+**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Legend`/`Tooltip`/`CanvasRenderer` 控制包体。日趋势在同图叠加 GMV、广告花费（左轴 CNY）与订单数（右轴），点击图例可隐藏或显示单条曲线。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
 
 ## 3. 接口契约
 
