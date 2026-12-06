@@ -10,10 +10,9 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing import VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
@@ -46,10 +45,11 @@ def _manifest(*, shop=4, serial="TESTPHONE", count=1, workflow=None):
 def _setup(db, *, count=1):
     # The binding check accepts hardware serials only, and the frozen plan is
     # refused unless its phone is bound to the shop.
-    if db.get(ChannelAccount, 4) is None:
-        # daily_device_bindings.shop_pk is an FK to commerce.shops.
-        db.add(ChannelAccount(id=4, platform="tiktok", shop_id="TEST_SHOP_4"))
-        db.flush()
+    # daily_device_bindings.shop_pk is an FK to commerce.shops, whose id is
+    # GENERATED ALWAYS, so the fixture shop must override the identity.
+    db.execute(text(
+        "INSERT INTO commerce.shops (id, platform, shop_id) OVERRIDING SYSTEM VALUE "
+        "VALUES (4, 'tiktok', 'TEST_SHOP_4') ON CONFLICT DO NOTHING"))
     if db.get(DailyDeviceBinding, "TESTPHONE") is None:
         db.add(DailyDeviceBinding(device_serial="TESTPHONE", shop_pk=4, machine_label="TEST-phone",
                                   machine_index=1, enabled=True, version=1,
@@ -329,9 +329,9 @@ def _committed_race_fixture(engine):
     store["videos"][0]["accountId"] = account
     resources = [f"device:{serial}", f"account:{account}"]
     with Session(engine, expire_on_commit=False) as db:
-        if db.get(ChannelAccount, 4) is None:
-            db.add(ChannelAccount(id=4, platform="tiktok", shop_id="TEST_SHOP_4"))
-            db.flush()
+        db.execute(text(
+            "INSERT INTO commerce.shops (id, platform, shop_id) OVERRIDING SYSTEM VALUE "
+            "VALUES (4, 'tiktok', 'TEST_SHOP_4') ON CONFLICT DO NOTHING"))
         db.add(DailyDeviceBinding(device_serial=serial, shop_pk=4, machine_label="TEST-race",
                                   machine_index=2, enabled=True, version=1,
                                   created_by="TEST", updated_by="TEST"))
