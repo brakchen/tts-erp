@@ -86,6 +86,9 @@ class FakeClient:
         self.registered.append({"key": request_key, **metadata})
         return {"executionSessionId": "TEST_session"}
 
+    def ensure_batch(self, business_date: str) -> dict:
+        return {"batchId": "TEST_batch", "businessDate": business_date}
+
     def claim(self, session_id: str, *, request_key: str) -> dict:
         if self.claims:
             return self.claims.pop(0)
