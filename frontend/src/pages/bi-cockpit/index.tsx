@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Chip, Label, ListBox, Link, Select, Table } from '@heroui/react';
+import { Alert, Button, Card, Chip, Input, Label, ListBox, Link, Select, Table, TextField } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
 import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -48,6 +48,10 @@ function readFailure(error: unknown): string {
 
 export default function BiCockpit({ bootstrap }: PageProps) {
   const [preset, setPreset] = useState<Preset>('30d');
+  const [rangeMode, setRangeMode] = useState<'preset' | 'custom'>('preset');
+  const [appliedRange, setAppliedRange] = useState<{ preset: Preset } | { start: string; end: string }>({ preset: '30d' });
+  const [draftRange, setDraftRange] = useState({ start: '', end: '' });
+  const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [payload, setPayload] = useState<CockpitPayload>();
@@ -100,14 +104,23 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
     let current = true;
     const controller = new AbortController();
-    const params = new URLSearchParams({ preset });
+    const params = new URLSearchParams();
+    if ('preset' in appliedRange) params.set('preset', appliedRange.preset);
+    else {
+      params.set('start_date', appliedRange.start);
+      params.set('end_date', appliedRange.end);
+    }
     if (shopPk !== null) params.set('shop_pk', String(shopPk));
     setLoading(true);
     setError('');
     requestJson<unknown>(bootstrap.rootPath, `/v2/bi/cockpit?${params.toString()}`, { signal: controller.signal })
       .then(({ data }) => {
         const decoded = decodeCockpit(data);
-        if (current) { setPayload(decoded); setLoading(false); }
+        if (current) {
+          setPayload(decoded);
+          setDraftRange({ start: decoded.range.start, end: decoded.range.end });
+          setLoading(false);
+        }
       })
       .catch((failure: unknown) => {
         if (!current) return;
@@ -117,7 +130,26 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         blockReads(failure);
       });
     return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath, preset, shopPk, refresh, blockReads]);
+  }, [bootstrap.rootPath, appliedRange, shopPk, refresh, blockReads]);
+
+  const applyCustomRange = () => {
+    if (!draftRange.start || !draftRange.end) {
+      setDateError('请选择开始和结束日期');
+      return;
+    }
+    if (draftRange.start > draftRange.end) {
+      setDateError('开始日期不能晚于结束日期');
+      return;
+    }
+    const span = (Date.parse(draftRange.end) - Date.parse(draftRange.start)) / 86_400_000 + 1;
+    if (span > 366) {
+      setDateError('时间范围不能超过 366 天');
+      return;
+    }
+    setDateError('');
+    setRangeMode('custom');
+    setAppliedRange({ start: draftRange.start, end: draftRange.end });
+  };
 
   const retry = () => { if (!retryBlocked) setRefresh((value) => value + 1); };
   const shopLabel = shopPk === null ? '全部店铺' : displayShopName(shops.find((shop) => shop.id === shopPk), `店铺 ${shopPk}`);
@@ -137,15 +169,38 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Select
             className="min-w-40"
             aria-label="时间范围"
-            value={`preset:${preset}`}
-            onChange={(key) => { if (typeof key === 'string' && key.startsWith('preset:')) setPreset(key.slice(7) as Preset); }}
+            value={rangeMode === 'preset' ? `preset:${preset}` : 'preset:custom'}
+            onChange={(key) => {
+              if (typeof key !== 'string' || !key.startsWith('preset:')) return;
+              const value = key.slice(7);
+              if (value === 'custom') {
+                setRangeMode('custom');
+                setDateError('');
+                return;
+              }
+              const next = value as Preset;
+              setPreset(next);
+              setRangeMode('preset');
+              setDateError('');
+              setAppliedRange({ preset: next });
+            }}
           >
             <Label>时间范围</Label>
             <Select.Trigger className="h-11 w-full"><Select.Value /><Select.Indicator /></Select.Trigger>
             <Select.Popover><ListBox>
               {PRESETS.map((item) => <ListBox.Item key={item.id} id={`preset:${item.id}`} textValue={item.label}>{item.label}</ListBox.Item>)}
+              <ListBox.Item id="preset:custom" textValue="自定义">自定义</ListBox.Item>
             </ListBox></Select.Popover>
           </Select>
+          <TextField className="min-w-36">
+            <Label>开始日期</Label>
+            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, start: event.target.value }))} />
+          </TextField>
+          <TextField className="min-w-36">
+            <Label>结束日期</Label>
+            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, end: event.target.value }))} />
+          </TextField>
+          <Button variant="secondary" onPress={applyCustomRange}>应用</Button>
           <Select
             className="min-w-56"
             aria-label="店铺"
@@ -173,6 +228,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             {payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
           </p>
         </div>
+        {dateError && <p className="mt-3 text-sm text-danger" role="alert">{dateError}</p>}
         {optionsError && <p className="mt-3 text-sm text-danger" role="alert">{optionsError}</p>}
       </Card.Content>
     </Card>
