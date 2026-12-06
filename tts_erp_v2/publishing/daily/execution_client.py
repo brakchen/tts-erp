@@ -209,6 +209,11 @@ class ExecutionClient:
     def submit(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
         return self._post("/batches", self._manifest_payload(manifest), request_key)
 
+    def ensure_batch(self, business_date: str) -> dict[str, Any]:
+        """Announce the day before claiming; idempotent per date."""
+        return self._post("/batches", {"businessDate": business_date, "selfReported": True},
+                          f"ensure-batch:{business_date}")
+
     def claim(self, session_id: str, *, request_key: str) -> dict[str, Any]:
         result = self._post("/executor/claim", self._session(session_id), request_key)
         if result.get("status") not in {"action", "wait", "hold", "done"}:

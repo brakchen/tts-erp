@@ -35,7 +35,8 @@
 - 同一台机已有 runner 时新进程返回 `DEVICE_ALREADY_RUNNING`，这是正常的。
 - 停止用状态目录下的 `stop` 文件，**不要强杀**。
 
-批次不需要手工创建：第一台手机领取时服务端自动建当天根批次；重复领取不会建第二个。
+批次不需要手工创建：runner 启动时先宣告当天（`POST /batches {businessDate, selfReported:true}`），
+重复宣告不会建第二个；只有带 `selfReported` 的批次才会派生发布运行。
 
 ### runner 内部做了什么（模型不需要重复）
 

@@ -250,7 +250,8 @@ def _shanghai_today() -> date:
     return datetime.now(ZoneInfo("Asia/Shanghai")).date()
 
 
-def _day_batch(session: Session, day: date, actor: str, *, policy_version: str = "v1") -> DailyBatch:
+def _day_batch(session: Session, day: date, actor: str, *, policy_version: str = "v1",
+               self_reported: bool = False) -> DailyBatch:
     """Return the workflow's root batch for one day, creating it once."""
     condition = (DailyBatch.workflow_key == WORKFLOW_KEY, DailyBatch.business_date == day,
                  DailyBatch.deleted_at.is_(None))
@@ -263,8 +264,9 @@ def _day_batch(session: Session, day: date, actor: str, *, policy_version: str =
     batch = session.scalar(select(DailyBatch).where(*condition))
     if batch is not None:
         return batch
+    policy = {**DEFAULT_POLICY, **({"selfReported": True} if self_reported else {})}
     batch = DailyBatch(workflow_key=WORKFLOW_KEY, business_date=day, timezone="Asia/Shanghai",
-                       policy_version=policy_version, policy=dict(DEFAULT_POLICY), created_by=actor)
+                       policy_version=policy_version, policy=policy, created_by=actor)
     session.add(batch)
     session.flush()
     queue_event(session, actor=actor, kind="batch.created", batch_id=batch.id,
@@ -354,8 +356,10 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
     except ValueError as error:
         raise DailyError("INVALID_BUSINESS_DATE", 422) from error
 
+    self_reported = params.get("selfReported") is True
+
     def execute() -> dict:
-        return _summary(session, _day_batch(session, day, actor))
+        return _summary(session, _day_batch(session, day, actor, self_reported=self_reported))
 
     return idempotent(session, actor, "create_batch", params, execute)
 
@@ -817,9 +821,12 @@ def _advance_registered(session: Session, batch: DailyBatch) -> None:
     runs = [a for a in actions if a.operation == "publish_device"]
     unsettled = [a for a in actions if a.status in {"queued", "leased", "inflight", "blocked", "orphaned"}]
     closeouts = [a for a in actions if a.operation == "closeout_device"]
+    videos = _videos(session, batch)
+    unfinished = any(v.publish_status in {"failed_unsubmitted", "unknown"} for v in videos)
     finished = bool(runs) and not unsettled
     closed_by_cutoff = bool(expired) and not unsettled
-    closed_by_devices = finished and bool(closeouts) and all(a.status == "settled" for a in closeouts)
+    closed_by_devices = (finished and not unfinished and bool(closeouts)
+                         and all(a.status == "settled" for a in closeouts))
     if closed_by_cutoff or closed_by_devices:
         batch.phase = "complete"
         batch.row_version += 1
@@ -993,8 +1000,10 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
             DailyBatch.workflow_key == WORKFLOW_KEY, DailyBatch.business_date == day,
             DailyBatch.deleted_at.is_(None),
         ))
-        if batch is None:
-            batch = _day_batch(session, day, owner.actor)
+        # The runner announces the day itself; an absent or legacy batch is not
+        # turned into self-reported work from here.
+        if batch is None or batch.policy.get("selfReported") is not True:
+            continue
         if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:
             continue
         if session.scalar(select(DailyStorePlan.id).where(DailyStorePlan.batch_id == batch.id).limit(1)):

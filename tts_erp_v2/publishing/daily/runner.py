@@ -24,6 +24,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from .adapters import execute as execute_action
 from .execution_client import (
@@ -456,6 +457,8 @@ class DeviceRunner:
             return {"serial": self.serial, "ok": False, "code": "DEVICE_ALREADY_RUNNING"}
         try:
             session_id = self._register()
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            self.client.ensure_batch(today)
             self.status.update(state="starting", sessionId=session_id, clientInstance=self.scope["clientInstance"])
             handled = self.recover()
             if handled:
