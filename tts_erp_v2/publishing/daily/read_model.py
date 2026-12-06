@@ -260,6 +260,16 @@ def resources(session, actor):
     owners = {row.id: row for row in session.scalars(
         select(DailyExecutionSession).where(DailyExecutionSession.id.in_(session_ids)))} if session_ids else {}
     serials = [row.resource_key.removeprefix("device:") for row in rows]
+    # Per-device liveness: the declared device resource on a recent execution
+    # session is the only evidence a phone was seen, even while idle.
+    heartbeats: dict[str, object] = {}
+    for resources, seen_at in session.execute(select(
+            DailyExecutionSession.resources, DailyExecutionSession.last_seen_at,
+    ).where(DailyExecutionSession.last_seen_at.is_not(None)).order_by(
+            DailyExecutionSession.last_seen_at.desc()).limit(500)):
+        for key in resources or []:
+            if isinstance(key, str) and key.startswith("device:"):
+                heartbeats.setdefault(key, seen_at)
     holds = list(session.scalars(select(DailyHold).where(
         or_(DailyHold.scope_type == "global",
             DailyHold.scope_key.in_(serials + [row.resource_key for row in rows])),
@@ -278,7 +288,8 @@ def resources(session, actor):
             "label": mask(serial), "deviceSerialMasked": mask(serial), "statusLabel": label(row.state),
             "pauseReason": label(blocking.kind) if blocking else None,
             "activeTaskLabel": action.operation if action else None, "closeoutStatusLabel": "以批次收尾核验为准",
-            "lastExecutorSeenAt": iso(owner.last_seen_at) if owner else None})
+            "lastExecutorSeenAt": iso(owner.last_seen_at) if owner else None,
+            "lastHeartbeatAt": iso(heartbeats.get(row.resource_key))})
     return page(session, items)
 
 
