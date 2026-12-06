@@ -19,6 +19,7 @@ import { ReadableStream as TangoReadableStream, WritableStream as TangoWritableS
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, requestJson } from '../api/client';
 import { errorCopy } from '../api/error-copy';
+import { RECONNECT_MAX_ATTEMPTS, reconnectDelay, sessionReconnectable } from './reconnect';
 import {
   WebSocketServerConnector,
   decodeDeviceControlSession,
@@ -42,7 +43,7 @@ interface Props {
   onClose: () => void;
 }
 
-type Phase = 'idle' | 'authorizing' | 'connecting' | 'occupied' | 'streaming' | 'error';
+type Phase = 'idle' | 'authorizing' | 'connecting' | 'reconnecting' | 'occupied' | 'streaming' | 'error';
 interface Occupied { code: 'DEVICE_CONTROL_OCCUPIED' | 'DEVICE_BUSY' }
 type ScrcpyClient = AdbScrcpyClient<AdbScrcpyOptionsLatest<boolean>>;
 type VideoStream = NonNullable<Awaited<ScrcpyClient['videoStream']>>;
@@ -61,6 +62,7 @@ const PHASE_LABEL: Record<Phase, string> = {
   idle: '准备中…',
   authorizing: '正在申请操控权限…',
   connecting: '正在连接设备…',
+  reconnecting: '连接中断，正在重连…',
   occupied: '设备已被占用',
   streaming: '已连接',
   error: '连接失败',
@@ -115,7 +117,7 @@ async function fetchServer(session: DeviceControlSession, signal: AbortSignal): 
   const response = await fetch(scrcpyServerUrl(session.bridgeUrl, session.token), { signal });
   if (!response.ok) {
     throw new Error(response.status === 503
-      ? '主机桥接服务未安装 scrcpy-server，请先运行 npm run fetch-server。'
+      ? '主机桥接服务未安装 scrcpy-server，请先运行 bridge.exe -fetch-server。'
       : `读取 scrcpy-server 失败（HTTP ${response.status}）。`);
   }
   return new Uint8Array(await response.arrayBuffer());
@@ -165,6 +167,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     let here = true;
     let acquired: DeviceControlSession | undefined;
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    let failures = 0;
     const force = attempt.key === key ? attempt.force : false;
     preempted.current = false;
     setPhase('authorizing');
@@ -172,58 +175,77 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     setSession(undefined);
     setOccupied(undefined);
 
-    async function connect() {
-      let current: DeviceControlSession;
-      if (sessionOverride) {
-        current = sessionOverride;
-      } else {
-        try {
-          const response = await requestJson<unknown>(
-            rootPath,
-            '/v2/daily-video/device-control/session',
-            { method: 'POST', body: JSON.stringify({ ...target, force }), signal: abort.signal },
-          );
-          current = decodeDeviceControlSession(response.data);
-        } catch (reason) {
-          if (reason instanceof ApiError) {
-            const code = apiErrorCode(reason);
-            if (code === 'DEVICE_CONTROL_OCCUPIED' || code === 'DEVICE_BUSY') {
-              if (here) {
-                setPhase('occupied');
-                setOccupied({ code });
-              }
-              return;
-            }
-          }
-          throw reason;
-        }
-      }
-      if (!here) return;
-      acquired = current;
-      setSession(current);
-      setPhase('connecting');
+    function preempt() {
+      if (preempted.current) return;
+      preempted.current = true;
+      setPhase('error');
+      setError('设备已被其他会话接管');
+      const active = runtime.current;
+      runtime.current = undefined;
+      void dispose(active);
+    }
 
+    async function acquire(): Promise<DeviceControlSession | undefined> {
+      if (sessionOverride) return sessionOverride;
+      try {
+        const response = await requestJson<unknown>(
+          rootPath,
+          '/v2/daily-video/device-control/session',
+          { method: 'POST', body: JSON.stringify({ ...target, force }), signal: abort.signal },
+        );
+        return decodeDeviceControlSession(response.data);
+      } catch (reason) {
+        if (reason instanceof ApiError) {
+          const code = apiErrorCode(reason);
+          if (code === 'DEVICE_CONTROL_OCCUPIED' || code === 'DEVICE_BUSY') {
+            if (here) {
+              setPhase('occupied');
+              setOccupied({ code });
+            }
+            return undefined;
+          }
+        }
+        throw reason;
+      }
+    }
+
+    function startHeartbeat(current: DeviceControlSession) {
+      heartbeatTimer = setInterval(() => {
+        if (!here || preempted.current) return;
+        void requestJson(rootPath, `/v2/daily-video/device-control/session/${encodeURIComponent(current.sessionId)}/heartbeat`, {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceSerial: current.deviceSerial,
+            generation: current.generation,
+            requestId: crypto.randomUUID(),
+          }),
+        }).catch((reason: unknown) => {
+          if (!here || preempted.current) return;
+          if (reason instanceof ApiError && reason.status === 409) preempt();
+        });
+      }, 20_000);
+    }
+
+    async function runPipeline(current: DeviceControlSession): Promise<void> {
       const connector = new WebSocketServerConnector(
         deviceBridgeUrl(current.bridgeUrl, current.token),
-        () => {
-          if (!here || preempted.current) return;
-          preempted.current = true;
-          setPhase('error');
-          setError('设备已被其他会话接管');
-          const active = runtime.current;
-          runtime.current = undefined;
-          void dispose(active);
-        },
+        preempt,
       );
       const client = new AdbServerClient(connector);
       let adb: Adb | undefined;
       let scrcpy: ScrcpyClient | undefined;
-      let cleaned = false;
+      let decoder: WebCodecsVideoDecoder | undefined;
+      let built: Runtime | undefined;
+      let released = false;
+      let stableTimer: ReturnType<typeof setTimeout> | undefined;
       const cleanupLocal = async () => {
-        if (cleaned) return;
-        cleaned = true;
+        if (released) return;
+        released = true;
         if (scrcpy) {
           try { await scrcpy.close(); } catch { /* best effort */ }
+        }
+        if (decoder) {
+          try { decoder.dispose(); } catch { /* best effort */ }
         }
         if (adb) {
           try { await adb.close(); } catch { /* best effort */ }
@@ -232,7 +254,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       };
       try {
         adb = await client.createAdb({ serial: current.deviceSerial });
-        if (!here) { await cleanupLocal(); return; }
+        if (!here) return;
         const server = await fetchServer(current, abort.signal);
         await AdbScrcpyClient.pushServer(
           adb,
@@ -244,7 +266,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
           }),
           SERVER_PATH,
         );
-        if (!here) { await cleanupLocal(); return; }
+        if (!here) return;
         const options = new AdbScrcpyOptionsLatest<boolean>({
           audio: false,
           control: true,
@@ -260,9 +282,9 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
             // Drain scrcpy server logs; they are diagnostic only.
           },
         })).catch(() => undefined);
-        if (!here) { await cleanupLocal(); return; }
+        if (!here) return;
         const video = await scrcpy.videoStream;
-        if (!here) { await cleanupLocal(); return; }
+        if (!here) return;
         if (!video) throw new Error('设备没有返回视频流。');
         const controller = scrcpy.controller;
         if (!controller) throw new Error('scrcpy 控制通道未建立。');
@@ -277,54 +299,122 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         const renderer = WebGLVideoFrameRenderer.isSupported
           ? new WebGLVideoFrameRenderer(canvas)
           : new BitmapVideoFrameRenderer(canvas);
-        const decoder = new WebCodecsVideoDecoder({ codec: video.metadata.codec, renderer });
-        runtime.current = { connector, adb, scrcpy, video, decoder, controller };
-        cleaned = true;
+        decoder = new WebCodecsVideoDecoder({ codec: video.metadata.codec, renderer });
+        built = { connector, adb, scrcpy, video, decoder, controller };
+        runtime.current = built;
+        released = true;
         viewport.current?.replaceChildren(canvas);
-        void video.stream.pipeTo(decoder.writable).then(() => {
-          if (here && !preempted.current) {
-            setPhase('error');
-            setError('设备视频流已断开，请关闭后重试。');
-          }
-        }).catch((reason: unknown) => {
-          if (here && !preempted.current) {
-            setPhase('error');
-            setError(reason instanceof Error ? reason.message : '视频流中断。');
-          }
-        });
         setPhase('streaming');
-        heartbeatTimer = setInterval(() => {
-          void requestJson(rootPath, `/v2/daily-video/device-control/session/${encodeURIComponent(current.sessionId)}/heartbeat`, {
-            method: 'POST',
-            body: JSON.stringify({
-              deviceSerial: current.deviceSerial,
-              generation: current.generation,
-              requestId: crypto.randomUUID(),
-            }),
-          }).catch((reason: unknown) => {
-            if (!here || preempted.current) return;
-            if (reason instanceof ApiError && reason.status === 409) {
-              preempted.current = true;
-              setPhase('error');
-              setError('设备已被其他会话接管');
-              const active = runtime.current;
-              runtime.current = undefined;
-              void dispose(active);
-            }
-          });
-        }, 20_000);
-      } catch (reason) {
-        await cleanupLocal();
-        throw reason;
+        // Reset the retry budget only after the stream has stayed up briefly;
+        // a flapping connection still exhausts the attempts.
+        stableTimer = setTimeout(() => { failures = 0; }, 5_000);
+        // Resolves or rejects when the stream ends; the retry loop decides what
+        // happens next. Preemption and dialog close set their own flags.
+        await video.stream.pipeTo(decoder.writable).catch(() => undefined);
+      } finally {
+        if (stableTimer) clearTimeout(stableTimer);
+        if (built) {
+          if (runtime.current === built) runtime.current = undefined;
+          await dispose(built);
+        } else {
+          await cleanupLocal();
+        }
       }
     }
 
-    void connect().catch((reason: unknown) => {
-      if (here && !abort.signal.aborted) {
-        setPhase('error');
-        setError(controlError(reason));
+    async function refresh(current: DeviceControlSession): Promise<DeviceControlSession> {
+      const response = await requestJson<unknown>(
+        rootPath,
+        `/v2/daily-video/device-control/session/${encodeURIComponent(current.sessionId)}/token`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceSerial: current.deviceSerial,
+            generation: current.generation,
+            requestId: crypto.randomUUID(),
+          }),
+          signal: abort.signal,
+        },
+      );
+      const refreshed = decodeDeviceControlSession(response.data);
+      return { ...refreshed, mode: current.mode, automationBusy: refreshed.automationBusy ?? current.automationBusy };
+    }
+
+    async function connectWithRetry() {
+      let current: DeviceControlSession;
+      try {
+        const acquiredSession = await acquire();
+        if (!acquiredSession) return;
+        current = acquiredSession;
+      } catch (reason) {
+        if (here && !abort.signal.aborted) {
+          setPhase('error');
+          setError(controlError(reason));
+        }
+        return;
       }
-    });
+      if (!here) return;
+
+      acquired = current;
+      setSession(current);
+      startHeartbeat(current);
+
+      let streamed = false;
+      let lastError: unknown;
+      while (here && !preempted.current) {
+        setPhase(streamed || failures > 0 ? 'reconnecting' : 'connecting');
+        try {
+          await runPipeline(current);
+          streamed = true;
+        } catch (reason) {
+          if (!here || preempted.current) return;
+          lastError = reason;
+          if (reason instanceof Error && reason.message.includes('WebCodecs')) {
+            setPhase('error');
+            setError(controlError(reason));
+            return;
+          }
+        }
+        if (!here || preempted.current) return;
+        let refreshError: unknown;
+        if (!sessionReconnectable(current.expiresAt)) {
+          try {
+            current = await refresh(current);
+            setSession(current);
+          } catch (reason) {
+            if (!here || preempted.current) return;
+            if (reason instanceof ApiError && reason.status === 409) {
+              preempt();
+              return;
+            }
+            refreshError = reason;
+          }
+        }
+        if (!sessionReconnectable(current.expiresAt)) {
+          if (failures >= RECONNECT_MAX_ATTEMPTS) {
+            setPhase('error');
+            setError(refreshError ? controlError(refreshError) : '无法续签会话，请关闭后重新打开远程操控。');
+            return;
+          }
+          const retryDelay = reconnectDelay(failures);
+          failures += 1;
+          setPhase('reconnecting');
+          await new Promise<void>((resolve) => { setTimeout(resolve, retryDelay); });
+          continue;
+        }
+        if (failures >= RECONNECT_MAX_ATTEMPTS) {
+          setPhase('error');
+          setError(lastError ? controlError(lastError) : '连接中断，自动重连失败，请关闭后重试。');
+          return;
+        }
+        const delay = reconnectDelay(failures);
+        failures += 1;
+        setPhase('reconnecting');
+        await new Promise<void>((resolve) => { setTimeout(resolve, delay); });
+      }
+    }
+
+    void connectWithRetry();
 
     return () => {
       here = false;
@@ -473,7 +563,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
       }}
     />
-    {(phase === 'authorizing' || phase === 'connecting') && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
+    {(phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting') && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
     <div className="flex flex-wrap items-center gap-2">
       <input
         className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"

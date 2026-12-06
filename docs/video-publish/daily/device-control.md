@@ -8,6 +8,7 @@
 ERP 页面（每日发布 / 设备绑定）
   │  POST /v2/daily-video/device-control/session
   │  ← 120 秒 HMAC 令牌 + 桥接地址
+  │  POST .../device-control/session/{sid}/token   ← 断线重连时续签令牌
   ▼
 浏览器 Tango 客户端（@yume-chan/adb / adb-scrcpy / WebCodecs）
   │  wss://devices.daqiangplatform.com/bridge?token=...
@@ -275,6 +276,16 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 
 令牌有效期 120 秒，只用于建立连接；已建立的 WebSocket 不因令牌过期而断开。人工控制租约到期后，新会话可以获取；旧连接由心跳或桥接关闭。
 
+### 断线与自动重连
+
+浏览器与桥接之间的 WebSocket 意外断开（网络抖动、frpc 重连、桥接重启）时，页面会自动重连，不需要操作者关闭窗口：
+
+- 退避间隔 1s / 2s / 4s / 8s / 10s，最多 5 次；期间显示“连接中断，正在重连…”，画面与控制按钮禁用。
+- 心跳（20 秒）不受 WebSocket 断开影响，继续续期 90 秒人工控制租约；流稳定 5 秒后重试预算清零。
+- 令牌只有 120 秒；重连前若令牌已过期，前端调用 `POST /device-control/session/{sessionId}/token` 续签同一 `sessionId/generation`。续签要求仍是当前租约持有者；返回 `409 DEVICE_CONTROL_PREEMPTED` 说明已被接管，页面停止重连并提示。
+- 终止重连的情况：被其他会话强抢（close code `4001` 或心跳/续签 409）、浏览器不支持 WebCodecs、5 次重试仍失败、续签无法完成。
+- 重连成功会替换掉旧的 scrcpy 会话（同一 `sid`），不会产生第二条人工租约，也不会触发“强抢”审计。
+
 ## 安全边界
 
 - 令牌是 HMAC 签名，不写入数据库；ERP 访问日志不应记录请求体。
@@ -293,17 +304,19 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 6. 关闭窗口后确认 `adb shell pidof com.genymobile.scrcpy.Server` 没有残留进程。
 7. 设备正在执行自动动作时点击“远程操控”，应看到“设备正在执行自动任务”，并提供“强行抢占”；抢占后确认自动任务仍在运行、页面有冲突提示。
 8. 用两个浏览器/两个账号连接同一台手机：第二个应看到“设备已被另一个会话操控”；强行抢占后第一个画面立即断开或在一个心跳周期内提示“设备已被其他会话接管”。
+9. 断线重连：在远程操控中临时断开本机网络（或重启 frpc），页面应显示“连接中断，正在重连…”并在网络恢复后自动恢复画面；超过 2 分钟的长会话会先续签令牌再重连。
 
 ## 常见故障
 
 | 现象 | 检查 |
 | --- | --- |
 | “未配置设备桥接服务” | ERP 的 `TTS_ERP_DEVICE_BRIDGE_URL` / `SECRET` |
-| 401 / 令牌无效 | 两端 `DEVICE_BRIDGE_SECRET` 是否一致；令牌是否超过 120 秒 |
+| 401 / 令牌无效 | 两端 `DEVICE_BRIDGE_SECRET` 是否一致；令牌是否超过 120 秒（长会话断线会自动续签，续签失败才报错） |
 | 403 / 连接被拒 | `DEVICE_BRIDGE_ALLOWED_ORIGINS` 是否精确包含 ERP 来源；访问者 IP 不再受白名单限制 |
 | 502 / 504 | frpc 是否在线、`remotePort` 是否在 frps `allowPorts`、Nginx `proxy_pass` 是否指向 6010、WebSocket Upgrade 头是否设置 |
 | “连接主机桥接服务失败” | 本机 `/healthz`、frpc 日志、Nginx 错误日志、任务是否 Running |
 | 设备列表为空 / `unauthorized` | 任务账户的 ADB 授权、USB 连接、`adb devices`；换用户会换密钥 |
+| 画面突然中断、显示“连接中断，正在重连…” | 正常自动重连中；若 5 次后仍失败，检查 frpc/网络/桥接任务。被强抢时会显示“设备已被其他会话接管”并停止重连 |
 | 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`bridge.exe -fetch-server` 是否成功 |
 | 触控位置偏移 | 页面按视频宽高保持比例居中；刷新后重试，确认设备旋转已生效 |
 | `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.exe`；`Apply` 会尝试清理匹配进程 |

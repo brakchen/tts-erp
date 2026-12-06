@@ -281,6 +281,51 @@ def release(session: Session, actor: str, params: dict) -> dict:
     return {"released": True}
 
 
+def refresh_token(session: Session, actor: str, params: dict) -> dict:
+    """Mint a new token for the same control session after the old one expired.
+
+    Long streaming sessions outlive the 120-second handshake token. A reconnect
+    may ask for a fresh token as long as it still presents the current
+    session id and generation; the lease itself is renewed by the heartbeat.
+    """
+    serial = params.get("deviceSerial")
+    session_id = params.get("sessionId")
+    generation = params.get("generation")
+    if not isinstance(serial, str) or not _SERIAL.fullmatch(serial):
+        raise DailyError("DEVICE_SERIAL_INVALID", 422)
+    if not isinstance(session_id, str) or type(generation) is not int:
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
+    try:
+        sid = UUID(session_id)
+    except ValueError:
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409) from None
+
+    lease = session.get(DailyDeviceControlLease, serial)
+    if (
+        lease is None
+        or lease.session_id != sid
+        or lease.generation != generation
+        or lease.holder_actor != actor
+    ):
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
+
+    base, secret = _config()
+    now = database_now(session)
+    token = _issue_token(secret, actor=actor, serial=serial, sid=sid,
+                         generation=generation, now=now)
+    hold = _active_hold(session, serial)
+    return {
+        "bridgeUrl": base,
+        "token": token,
+        "expiresAt": (now + _TOKEN_TTL).isoformat(),
+        "deviceSerial": serial,
+        "sessionId": str(sid),
+        "generation": generation,
+        "mode": "hold" if hold is not None else "idle",
+        "automationBusy": bool(_automation_busy(session, serial, hold)),
+    }
+
+
 def kick_previous_sessions(serial: str, except_sid: str) -> bool:
     """Best-effort bridge call; heartbeat still invalidates the old session."""
     try:

@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	maxCloseBody       = 8192
-	adbDialTimeout     = 5 * time.Second
-	serverWriteTimeout = 30 * time.Second
+	maxCloseBody    = 8192
+	adbDialAttempts = 3
+	adbDialTimeout  = 2 * time.Second
+	adbDialBackoff  = 200 * time.Millisecond
 )
 
 type server struct {
@@ -124,10 +125,12 @@ func (s *server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Connect to the ADB Server before upgrading so a missing ADB Server is a
-	// plain 502 instead of an accepted socket that immediately closes.
-	adb, err := s.dialer.Dial("tcp", net.JoinHostPort(s.cfg.ADBHost, strconv.Itoa(s.cfg.ADBPort)))
+	// plain 502 instead of an accepted socket that immediately closes. A short
+	// retry covers `adb kill-server` / `adb start-server` windows without
+	// keeping the browser handshake waiting for long.
+	adb, err := s.dialADB()
 	if err != nil {
-		s.logger.Printf("adb connect failed: %v", err)
+		s.logger.Printf("adb connect failed after %d attempts: %v", adbDialAttempts, err)
 		http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		return
 	}
@@ -146,6 +149,23 @@ func (s *server) handleBridge(w http.ResponseWriter, r *http.Request) {
 	s.logger.Printf("bridge session connected sid=%s serial=%s", sid, serial)
 	relay(ws, adb)
 	s.logger.Printf("bridge session closed sid=%s serial=%s", sid, serial)
+}
+
+func (s *server) dialADB() (net.Conn, error) {
+	address := net.JoinHostPort(s.cfg.ADBHost, strconv.Itoa(s.cfg.ADBPort))
+	var lastErr error
+	for attempt := 1; attempt <= adbDialAttempts; attempt++ {
+		conn, err := s.dialer.Dial("tcp", address)
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		if attempt < adbDialAttempts {
+			s.logger.Printf("adb connect attempt %d/%d failed: %v", attempt, adbDialAttempts, err)
+			time.Sleep(adbDialBackoff)
+		}
+	}
+	return nil, lastErr
 }
 
 func (s *server) applyCORS(w http.ResponseWriter, r *http.Request) {

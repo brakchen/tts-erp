@@ -247,6 +247,12 @@ def device_control_release(session: Session, actor: str, params: dict) -> dict:
     return release(session, actor, params)
 
 
+def device_control_refresh_token(session: Session, actor: str, params: dict) -> dict:
+    from tts_erp_v2.publishing.daily.device_control import refresh_token
+
+    return refresh_token(session, actor, params)
+
+
 def _version(params: dict, value: int) -> None:
     expected = params.get("rowVersion", params.get("expectedVersion"))
     if expected is not None and expected != value:
