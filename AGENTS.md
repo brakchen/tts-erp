@@ -54,6 +54,12 @@
 - Python tooling is explicitly scoped away from it: `pyproject.toml` `[tool.ruff] exclude`, `pyrightconfig.json` `exclude`. pytest's `testpaths` and setuptools' package `include` are already explicit lists, so they never collect it. If you add a tool that scans the whole tree, exclude `plugins/` too.
 - **Never `git add` inside `plugins/`** — changes there belong to the plugin repositories. Commit a submodule pointer change only when a plugin's pinned commit is intentionally advanced.
 
+### `uiautomator2/` boundary (external phone-automation submodule)
+
+- `uiautomator2/tk-auto-post-video` is a git submodule of `git@github.com:brakchen/tk-auto-post-video.git`: a uiautomator2/ADB tool that drives real Android phones to publish TikTok videos. It has its own Python and device dependencies and is not part of the running ERP service.
+- It is excluded from this repo's Python tooling (`ruff`, `pyright`). Never run ERP test scripts, migrations, or any production database command against it.
+- **Never `git add` inside `uiautomator2/`** — changes belong to the submodule repository. Commit a pointer change only when its pinned commit is intentionally advanced.
+
 Read `docs/guides/agent-safety.md` before any database, credential, migration, destructive, authentication, or production-adjacent change.
 
 ## 4. Domain invariants
