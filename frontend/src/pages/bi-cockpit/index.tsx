@@ -5,7 +5,7 @@ import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
-import CockpitTrend, { type TrendMetric } from './CockpitTrend';
+import CockpitTrend from './CockpitTrend';
 import ShopComparison from './ShopComparison';
 import {
   decodeCockpit,
@@ -34,12 +34,6 @@ const PRESETS: { id: Preset; label: string }[] = [
   { id: '90d', label: '近 90 天' },
 ];
 
-const METRICS: { id: TrendMetric; label: string }[] = [
-  { id: 'gmv', label: 'GMV' },
-  { id: 'order_count', label: '订单数' },
-  { id: 'ad_spend', label: '广告花费' },
-];
-
 function readFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return '网络或响应不可用，请手动重试';
   const label = {
@@ -56,7 +50,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [preset, setPreset] = useState<Preset>('30d');
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [metric, setMetric] = useState<TrendMetric>('gmv');
   const [payload, setPayload] = useState<CockpitPayload>();
   const [shops, setShops] = useState<ShopOption[]>([]);
   const [coverage, setCoverage] = useState<{ total_spus: number | null; missing_cost_spus: number | null }>();
@@ -199,16 +192,11 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       </div>
 
       <Card>
-        <Card.Header className="flex-row flex-wrap items-center justify-between gap-3">
-          <div>
-            <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
-            <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)}</Card.Description>
-          </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="趋势指标">
-            {METRICS.map((item) => <Button key={item.id} size="sm" variant={metric === item.id ? 'secondary' : 'ghost'} onPress={() => setMetric(item.id)}>{item.label}</Button>)}
-          </div>
+        <Card.Header>
+          <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
+          <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线</Card.Description>
         </Card.Header>
-        <Card.Content><CockpitTrend rows={payload.series} metric={metric} /></Card.Content>
+        <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-2">
