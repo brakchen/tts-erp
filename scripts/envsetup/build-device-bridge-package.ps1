@@ -56,13 +56,9 @@ New-Item -ItemType Directory -Path $assetTarget -Force | Out-Null
 if (Test-Path -LiteralPath $assetSource -PathType Leaf) {
     Copy-Item -LiteralPath $assetSource -Destination (Join-Path $assetTarget 'scrcpy-server-v3.3.3') -Force
 } else {
-    Push-Location -LiteralPath $stage
-    try {
-        & (Join-Path $stage 'bridge.exe') '-fetch-server'
-        if ($LASTEXITCODE -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
-    } finally {
-        Pop-Location
-    }
+    $fetch = Start-Process -FilePath (Join-Path $stage 'bridge.exe') -ArgumentList '-fetch-server' `
+        -WorkingDirectory $stage -Wait -PassThru -NoNewWindow
+    if ($fetch.ExitCode -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
 }
 
 if (-not $SkipAdb) {
@@ -146,7 +142,7 @@ $quickstart = @"
 
 可选：把 ``.env`` 加密为 ``.env.enc``（Windows DPAPI，绑定当前用户）：
 
-``.ridge.exe -seal``
+``Start-Process .\bridge.exe -ArgumentList '-seal' -Wait -NoNewWindow``
 
 验证能正常启动后可删除明文 ``.env``。
 

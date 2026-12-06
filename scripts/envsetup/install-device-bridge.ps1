@@ -303,13 +303,9 @@ if (-not $bridgeExePresent) {
 
 if ($BundleAdb) { Install-PlatformTools }
 
-Push-Location -LiteralPath $bridge
-try {
-    & $bridgeExe '-fetch-server'
-    if ($LASTEXITCODE -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
-} finally {
-    Pop-Location
-}
+$fetch = Start-Process -FilePath $bridgeExe -ArgumentList '-fetch-server' `
+    -WorkingDirectory $bridge -Wait -PassThru -NoNewWindow
+if ($fetch.ExitCode -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
 
 Write-EnvFile $envFile $values
 
