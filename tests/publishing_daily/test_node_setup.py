@@ -20,7 +20,7 @@ def config_for(root: Path) -> dict:
                                    "allowedRoot": str(root / "materials")}],
         "accounts": [{"accountId": "TEST-account", "accountName": "TEST_username", "deviceSerial": "TEST-phone"}]}]},
         "runner": {"clientInstance": "TEST-node", "shopPks": [4], "operations": sorted(node_setup.OPERATIONS),
-                   "resources": ["device:TEST-phone", "browser:shop:4", "link:global"]},
+                   "resources": ["device:TEST-phone"]},
         "adapter": {"allowExecution": False, "lockDirectory": str(root / "locks"),
                     "sources": {"TEST-shop4-{businessDate}": source}, "legacyPhoneRoot": str(root / "legacy"),
                     "legacyPhoneHashes": {}, "nodeExecutable": str(root / "node.exe"),
@@ -76,7 +76,7 @@ def test_prepare_rebinding_or_changed_existing_config_is_rejected_without_write(
 @pytest.mark.parametrize("mutation,error", [
     (lambda c: c.update(erpUrl="http://erp.example.invalid"), "HTTPS_REQUIRED"),
     (lambda c: c.update(TTS_ERP_EXECUTOR_TOKEN="TEST-secret"), "CONFIG_SECRET_FORBIDDEN"),
-    (lambda c: c["runner"].update(resources=["device:TEST-phone"]), "RUNNER_PLAN_SCOPE_MISMATCH"),
+    (lambda c: c["runner"].update(resources=["device:TEST-other"]), "RUNNER_PLAN_SCOPE_MISMATCH"),
     (lambda c: c["adapter"]["sources"].clear(), "PLANNER_ADAPTER_SOURCE_MISMATCH"),
 ])
 def test_configuration_rejects_unsafe_or_inconsistent_inputs(tmp_path, mutation, error):
@@ -106,8 +106,6 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     result = node_setup.check(config, "2026-11-30")
     assert result["ok"] and not result["deviceActionsRun"] and not result["ntfsAclVerified"]
-    config["adapter"]["ziniaoExecutable"] = str(tmp_path / "ziniao.cmd")
-    assert not node_setup.check(config, "2026-11-30")["ok"]
     del config["adapter"]["ziniaoExecutable"]
     config["adapter"]["ziniaoNodeScript"] = str(tmp_path / "run.js")
     assert node_setup.check(config, "2026-11-30")["ok"]

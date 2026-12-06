@@ -7,21 +7,24 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
-from ..execution_client import ActionContext, ExecutionError, UncertainEffect, input_hash
+from ..execution_client import (
+    ActionContext,
+    ExecutionError,
+    UncertainEffect,
+    input_hash,
+)
 from .process_tree import ProcessTree
 
 STEPS = {
     "precheck_device": {"observe"}, "publish_one": {"prepare", "submit", "observe"},
-    "verify_submission": {"observe"}, "scan_link_candidates": {"read"},
-    "link_one": {"read", "create_once", "verify"}, "verify_link": {"verify"},
-    "audit_batch": {"read", "verify"}, "closeout_device": {"closeout"},
+    "verify_submission": {"observe"}, "closeout_device": {"closeout"},
     "verify_human_resolution": {"human_resolution"},
 }
-LINK_OPERATIONS = {"scan_link_candidates", "link_one", "verify_link", "audit_batch"}
 
 
 @contextmanager
@@ -59,11 +62,6 @@ def resource_lock(directory: Path, resource: str) -> Iterator[None]:
 def _command(operation: str, config: dict[str, Any]) -> list[str]:
     if operation not in STEPS:
         raise ExecutionError("OPERATION_UNSUPPORTED")
-    if operation in LINK_OPERATIONS:
-        node = Path(config["nodeExecutable"]).resolve(strict=True)
-        if not node.is_file():
-            raise ExecutionError("NODE_EXECUTABLE_INVALID")
-        return [str(node), str(Path(__file__).with_name("link_worker.mjs"))]
     return [sys.executable, "-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"]
 
 
@@ -78,7 +76,7 @@ def execute(context: ActionContext, config: dict[str, Any], *, dry_run: bool = T
     if config.get("allowExecution") is not True:
         raise ExecutionError("LOCAL_EXECUTION_DISABLED")
     # Never accept a command, executable or source module from action input.
-    key = "link:global" if operation in LINK_OPERATIONS else "device:" + str(action["input"]["deviceSerial"])
+    key = "device:" + str(action["input"]["deviceSerial"])
     lock_root = Path(config["lockDirectory"]).resolve()
     with resource_lock(lock_root, key):
         with context.client.journal.transaction() as data:
@@ -169,7 +167,7 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
             if step_id in seen:
                 raise UncertainEffect("ADAPTER_REPEATED_STEP")
             seen.add(step_id)
-            def perform() -> dict[str, Any]:
+            def perform(step_id: str = step_id) -> dict[str, Any]:
                 send({"allow": True, "stepId": step_id})
                 response = receive()
                 if response.get("type") != "step_result" or response.get("stepId") != step_id:

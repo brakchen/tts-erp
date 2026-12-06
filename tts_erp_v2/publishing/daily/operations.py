@@ -17,8 +17,12 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyExecutionSession, DailyExecutorGrant,
-    DailyHold, DailyResourceLease,
+    DailyAction,
+    DailyBatch,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyResourceLease,
 )
 
 
@@ -84,7 +88,7 @@ def operations_status(
             ]
         batch_ids = select(DailyBatch.id).where(*batch_conditions)
         actions = [DailyAction.batch_id.in_(batch_ids)]
-        active = DailyAction.status.in_(["leased", "inflight"])
+        active = DailyAction.status == "leased"
         started = func.coalesce(DailyAction.started_at, DailyAction.created_at)
         batches = _metric(session, DailyBatch, *batch_conditions)
         observations = {
@@ -208,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             # Session.close rolls this observation transaction back; no ledger writes.
         print(json.dumps(result, ensure_ascii=False))
         return 1 if result["status"] == "attention" else 0
-    except Exception:
+    except Exception:  # noqa: BLE001
         # Connection strings, SQL parameters, and raw adapter errors are not logs.
         print(json.dumps({"schemaVersion": 1, "status": "unavailable", "error": {"code": "DAILY_PROBE_UNAVAILABLE"}}))
         return 2

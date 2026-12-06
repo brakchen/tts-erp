@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -18,22 +17,18 @@ class DailyError(ValueError):
 
 
 OPERATIONS = frozenset({
-    "publish_device", "precheck_device", "publish_one", "verify_submission", "scan_link_candidates",
-    "link_one", "verify_link", "audit_batch", "closeout_device", "verify_human_resolution",
+    "publish_device", "precheck_device", "publish_one", "verify_submission",
+    "closeout_device", "verify_human_resolution",
 })
 STEPS = {
     "precheck_device": {"observe", "read"},
     "publish_one": {"prepare", "submit", "observe"},
     "verify_submission": {"observe", "read", "verify"},
-    "scan_link_candidates": {"read", "observe"},
-    "link_one": {"read", "create_once", "verify"},
-    "verify_link": {"read", "verify"},
-    "audit_batch": {"read", "verify"},
     "closeout_device": {"closeout", "observe"},
     "verify_human_resolution": {"human_resolution", "observe"},
 }
-WRITE_STEPS = frozenset({"submit", "create_once"})
-ACTIVE_ACTIONS = ("leased", "inflight", "orphaned")
+WRITE_STEPS = frozenset({"submit"})
+ACTIVE_ACTIONS = ("leased", "orphaned")
 LEASE_SECONDS = 45
 MAX_RECOVERY_ROUNDS = 3
 
@@ -82,51 +77,8 @@ def published_evidence(facts: dict, snapshot: dict, params: dict) -> str:
     return require_text(facts, "platformVideoId", max_length=200)
 
 
-def linked_evidence(facts: dict, snapshot: dict, platform_video_id: str | None, params: dict) -> None:
-    require_evidence(params)
-    require_identity(facts, snapshot)
-    if not platform_video_id or facts.get("platformVideoId") != platform_video_id:
-        raise DailyError("PLATFORM_VIDEO_MISMATCH")
-    if facts.get("scanComplete") is not True or facts.get("linkedProductIds") != [snapshot["productId"]]:
-        raise DailyError("PRODUCT_LINK_NOT_VERIFIED")
-
-
 def validate_step(operation: str, step_id: str, input_hash: str, expected_hash: str) -> None:
     if step_id not in STEPS.get(operation, set()):
         raise DailyError("STEP_NOT_ALLOWED")
     if input_hash != expected_hash:
         raise DailyError("INPUT_SNAPSHOT_MISMATCH")
-
-
-def match_platform_candidates(rows: list[dict], snapshot: dict, submitted_at: datetime, now: datetime) -> list[dict]:
-    """Match the frozen publication marker inside a bounded time window.
-
-    The marker is a random per-video UUID, so it is unique across accounts; the
-    account is no longer part of identity (one account per phone is guaranteed
-    by operations). Advertising identity_info is deliberately not used.
-    """
-    marker = snapshot.get("publicationMarker")
-    if not isinstance(marker, str) or not re.fullmatch(r"#tkd[0-9a-f]{32}", marker):
-        return []
-    matcher = re.compile(r"(?<![\w#])" + re.escape(marker) + r"(?![\w])")
-    candidates: dict[str, dict] = {}
-    for row in rows:
-        if not isinstance(row, dict) or not matcher.search(str(row.get("caption", ""))):
-            continue
-        raw = row.get("createdAt")
-        try:
-            if isinstance(raw, (int, float)) and not isinstance(raw, bool) or isinstance(raw, str) and raw.isdigit():
-                stamp = float(raw)
-                created = datetime.fromtimestamp(stamp / 1000 if stamp > 10**12 else stamp, UTC)
-            else:
-                created = datetime.fromisoformat(str(raw))
-            if created.tzinfo is None:
-                continue
-        except (ValueError, TypeError, OverflowError, OSError):
-            continue
-        if not submitted_at - timedelta(minutes=2) <= created <= min(now + timedelta(minutes=2), submitted_at + timedelta(hours=2)):
-            continue
-        platform_id = row.get("platformVideoId")
-        if isinstance(platform_id, str) and platform_id:
-            candidates[platform_id] = row
-    return list(candidates.values())

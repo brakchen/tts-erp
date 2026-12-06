@@ -220,7 +220,7 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
     with session_factory() as session, session.begin():
         now = session.scalar(select(func.clock_timestamp()))
         row = session.scalar(select(DailyNotification).where(or_(
-            and_(DailyNotification.status.in_(["pending", "retrying"]), or_(DailyNotification.next_attempt_at.is_(None), DailyNotification.next_attempt_at <= now)),
+            and_(DailyNotification.status == "pending", or_(DailyNotification.next_attempt_at.is_(None), DailyNotification.next_attempt_at <= now)),
             and_(DailyNotification.status == "sending", or_(DailyNotification.lease_expires_at.is_(None), DailyNotification.lease_expires_at <= now))
         )).order_by(DailyNotification.created_at).with_for_update(skip_locked=True).limit(1))
         if row is None:
@@ -265,7 +265,7 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
                 DailyNotification.payload["secretFingerprints"]["urlRef"].astext == fingerprint,
             ))
             if latest is not None and now < latest + timedelta(milliseconds=650):
-                row.status = "retrying" if row.attempt_count else "pending"
+                row.status = "pending"
                 row.next_attempt_at = latest + timedelta(milliseconds=650)
                 row.lease_owner, row.lease_expires_at = None, None
                 row.updated_at = now
@@ -304,7 +304,7 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
         elif row.attempt_count >= channel.get("maxAttempts", 6):
             row.status = "failed"
         else:
-            row.status = "retrying"
+            row.status = "pending"
             row.next_attempt_at = now + timedelta(seconds=min(3600, 15 * 2 ** (row.attempt_count - 1)))
         outcome = row.status
     return counted(outcome)
@@ -319,7 +319,7 @@ def notification_status(session):
     for the same incident and channel. It never changes the delivery ledger.
     """
     now = session.scalar(select(func.clock_timestamp()))
-    counts = dict.fromkeys(("pending", "sending", "retrying", "delivered", "failed", "suppressed"), 0)
+    counts = dict.fromkeys(("pending", "sending", "delivered", "failed", "suppressed"), 0)
     for status, count in session.execute(select(DailyNotification.status, func.count()).group_by(DailyNotification.status)):
         counts[status] = count
     newer = aliased(DailyNotification)
@@ -335,10 +335,10 @@ def notification_status(session):
         DailyNotification.status == "failed", DailyHold.status == "awaiting_human",
         DailyHold.acknowledged_by.is_(None), ~superseded,
     ))
-    backlog = DailyNotification.status.in_(["pending", "sending", "retrying"])
+    backlog = DailyNotification.status.in_(["pending", "sending"])
     due_at = func.coalesce(DailyNotification.next_attempt_at, DailyNotification.created_at)
     expired = and_(DailyNotification.status == "sending", or_(DailyNotification.lease_expires_at.is_(None), DailyNotification.lease_expires_at <= now))
-    due = and_(DailyNotification.status.in_(["pending", "retrying"]), due_at <= now)
+    due = and_(DailyNotification.status == "pending", due_at <= now)
     due_count, oldest_due = session.execute(select(func.count(), func.min(due_at)).where(due)).one()
     expired_count, oldest_expired = session.execute(select(func.count(), func.min(func.coalesce(DailyNotification.lease_expires_at, DailyNotification.created_at))).where(expired)).one()
     oldest_backlog = session.scalar(select(func.min(DailyNotification.created_at)).where(backlog))
@@ -353,7 +353,7 @@ def notification_status(session):
         state = "invalid"
     oldest_due = min((value for value in (oldest_due, oldest_expired) if value), default=None)
     return {"serverTime": now.isoformat(), "counts": counts, "failedActiveCount": failed_active_count,
-        "backlogCount": sum(counts[k] for k in ("pending", "sending", "retrying")),
+        "backlogCount": sum(counts[k] for k in ("pending", "sending")),
         "oldestBacklogAt": oldest_backlog.isoformat() if oldest_backlog else None,
         "dueCount": due_count + expired_count, "oldestDueAt": oldest_due.isoformat() if oldest_due else None,
         "expiredLeaseCount": expired_count, "unconfiguredEventCount": unconfigured_count,
@@ -390,7 +390,7 @@ def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_
     state = {"schemaVersion": 1, "status": "starting", "pid": os.getpid(),
         "startedAt": timestamp(), "heartbeatAt": timestamp(), "lastSuccessAt": None,
         "consecutiveFailures": 0, "lastErrorCode": None,
-        "counters": dict.fromkeys(("cycles", "attempted", "delivered", "retrying", "failed", "suppressed"), 0),
+        "counters": dict.fromkeys(("cycles", "attempted", "delivered", "failed", "suppressed"), 0),
         "notificationStatus": None}
     write_health(health_file, state)
     exit_code = 0

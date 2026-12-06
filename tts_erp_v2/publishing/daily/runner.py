@@ -253,7 +253,7 @@ class DeviceRunner:
                     continue
                 if self._reconcile(action_id, current, attempts.get(action_id, 0)):
                     handled += 1
-            elif status in {"leased", "inflight"} and self._finish_unknown(session_id, current, "EXECUTOR_RESTARTED"):
+            elif status == "leased" and self._finish_unknown(session_id, current, "EXECUTOR_RESTARTED"):
                 handled += 1
         return handled
 

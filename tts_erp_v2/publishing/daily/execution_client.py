@@ -24,7 +24,6 @@ import httpx
 PREFIX = "/v2/daily-video"
 OPERATIONS = frozenset({
     "publish_device", "precheck_device", "publish_one", "verify_submission",
-    "scan_link_candidates", "link_one", "verify_link", "audit_batch",
     "closeout_device", "verify_human_resolution",
 })
 
@@ -196,18 +195,6 @@ class ExecutionClient:
         if not token:
             raise ExecutionError("SESSION_TOKEN_UNAVAILABLE")
         return {"executionSessionId": session_id, "sessionToken": token}
-
-    @staticmethod
-    def _manifest_payload(manifest: dict[str, Any]) -> dict[str, Any]:
-        fields = {"schemaVersion", "workflowKey", "businessDate", "timezone", "policyVersion", "storePlans", "manifestHash"}
-        return {key: value for key, value in manifest.items() if key in fields}
-
-
-    def preview(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
-        return self._post("/plans/preview", self._manifest_payload(manifest), request_key)
-
-    def submit(self, manifest: dict[str, Any], *, request_key: str) -> dict[str, Any]:
-        return self._post("/batches", self._manifest_payload(manifest), request_key)
 
     def ensure_batch(self, business_date: str) -> dict[str, Any]:
         """Announce the day before claiming; idempotent per date."""

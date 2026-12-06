@@ -11,9 +11,14 @@ import pytest
 from sqlalchemy import func, select
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyExecutionSession, DailyExecutorGrant, DailyResourceLease,
+    DailyAction,
+    DailyBatch,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyResourceLease,
 )
-from tts_erp_v2.publishing.daily import notifications, operations as O
+from tts_erp_v2.publishing.daily import notifications
+from tts_erp_v2.publishing.daily import operations as O
 
 pytestmark = [pytest.mark.domain_publishing]
 LIMITS = O.Thresholds(60, 600, 120, 90)
@@ -23,7 +28,7 @@ LIMITS = O.Thresholds(60, 600, 120, 90)
 def notification_status(monkeypatch):
     value = {
         "serverTime": datetime.now(UTC).isoformat(),
-        "counts": {key: 0 for key in ("pending", "sending", "retrying", "delivered", "failed", "suppressed")},
+        "counts": {key: 0 for key in ("pending", "sending", "delivered", "failed", "suppressed")},
         "backlogCount": 0, "oldestBacklogAt": None, "dueCount": 0, "oldestDueAt": None,
         "expiredLeaseCount": 0, "failedActiveCount": 0, "unconfiguredEventCount": 0, "oldestUnconfiguredAt": None,
         "configState": "enabled", "configVersion": "TEST_version", "enabledChannelCount": 1,
@@ -41,10 +46,10 @@ def batch(db):
 
 
 def action(db, parent, now, **changes):
-    values = dict(batch_id=parent.id, logical_key=f"TEST_action_{uuid4()}", operation="publish_one",
-        shop_pk=4, device_serial="TEST_private_serial", resources=["device:TEST_private_serial"],
-        input={"sessionToken": "TEST_RAW_SECRET", "caption": "TEST_private_caption"}, input_hash="a" * 64,
-        status="queued", created_at=now - timedelta(minutes=10))
+    values = {"batch_id": parent.id, "logical_key": f"TEST_action_{uuid4()}", "operation": "publish_one",
+              "shop_pk": 4, "device_serial": "TEST_private_serial", "resources": ["device:TEST_private_serial"],
+              "input": {"sessionToken": "TEST_RAW_SECRET", "caption": "TEST_private_caption"},
+              "input_hash": "a" * 64, "status": "queued", "created_at": now - timedelta(minutes=10)}
     row = DailyAction(**{**values, **changes})
     db.add(row)
     db.flush()
@@ -88,18 +93,18 @@ def test_observation_does_not_autoflush_callers_pending_changes(db_session, noti
 def test_probe_reports_old_live_and_quarantine_without_expiring_or_repairing(db_session, notification_status):
     parent = batch(db_session)
     now = db_session.scalar(select(func.clock_timestamp()))
-    row = action(db_session, parent, now, status="inflight", write_intent=True,
+    row = action(db_session, parent, now, status="leased", write_intent=True,
         started_at=now - timedelta(minutes=20), lease_expires_at=now - timedelta(seconds=1))
     resource = DailyResourceLease(resource_key=f"device:TEST_private_{uuid4()}", action_id=row.id,
-        state="quarantined", generation=3)
+        state="quarantined")
     db_session.add(resource)
     db_session.flush()
     result = probe(db_session, parent)
     assert {"ACTION_LEASE_EXPIRED", "LIVE_ACTION_AGE_EXCEEDED", "RESOURCE_QUARANTINED"} <= codes(result)
     db_session.refresh(row)
     db_session.refresh(resource)
-    assert row.status == "inflight" and row.write_intent is True and row.finished_at is None
-    assert resource.state == "quarantined" and resource.generation == 3
+    assert row.status == "leased" and row.write_intent is True and row.finished_at is None
+    assert resource.state == "quarantined"
     serialized = json.dumps(result)
     for private in ("TEST_RAW_SECRET", "TEST_private_actor", "TEST_private_serial", "TEST_private_caption"):
         assert private not in serialized
@@ -131,7 +136,7 @@ def test_notifications_age_uses_due_time_and_does_not_accelerate_retry(db_sessio
     parent = batch(db_session)
     old = (db_session.scalar(select(func.clock_timestamp())) - timedelta(minutes=10)).isoformat()
     notification_status.update(backlogCount=1, oldestBacklogAt=old)
-    notification_status["counts"]["retrying"] = 1
+    notification_status["counts"]["pending"] = 1
     # An old row whose next attempt is still in the future is not overdue.
     assert codes(probe(db_session, parent)) == set()
     notification_status.update(dueCount=1, oldestDueAt=old, expiredLeaseCount=1, failedActiveCount=3,

@@ -27,9 +27,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyExecutionSession,
     DailyExecutorGrant,
     DailyHold,
-    DailyRecoveryRound,
     DailyResourceLease,
-    DailyStorePlan,
     DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily.domain import (
@@ -42,22 +40,18 @@ from tts_erp_v2.publishing.daily.domain import (
     canonical_hash,
     identifier,
     iso,
-    linked_evidence,
-    match_platform_candidates,
     published_evidence,
     require_evidence,
     require_identity,
     require_text,
     validate_step,
 )
-from tts_erp_v2.publishing.daily.planner import normalize_manifest
 from tts_erp_v2.publishing.daily.repository import (
     action_get,
     add_event,
     advisory_lock,
     batch_get,
     database_now,
-    device_binding_map,
     enqueue,
     execution_session,
     holds_for_action,
@@ -197,7 +191,7 @@ def _action_wire(action: DailyAction, batch: DailyBatch) -> dict:
         "batchId": str(action.batch_id),
         "videoTaskId": str(action.video_task_id) if action.video_task_id else None,
         "shopPk": action.shop_pk, "deviceSerial": action.device_serial,
-        "planRevision": batch.revision, "policyVersion": batch.policy_version,
+        "policyVersion": batch.policy_version,
         "input": action.input, "inputHash": action.input_hash,
         "resources": action.resources, "status": action.status,
         "ownerGeneration": action.owner_generation,
@@ -215,7 +209,7 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
     videos = _videos(session, batch)
     holds = list(session.scalars(select(DailyHold).where(DailyHold.status != "resolved")))
     relevant = [h for h in holds if h.scope_type == "global" or h.batch_id == batch.id or h.scope_type == "device" and h.scope_key in {v.device_serial for v in videos} or h.scope_type == "shop" and h.scope_key in {str(v.shop_pk) for v in videos}]
-    terminal = batch.phase in {"complete", "partial"}
+    terminal = batch.phase in {"complete"}
     if terminal:
         # A later control barrier affects future work, not yesterday's ledger.
         relevant = [h for h in relevant if h.batch_id == batch.id]
@@ -224,16 +218,15 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
         "sending": sum(v.publish_status == "sending" for v in videos),
         "submittedUnconfirmed": sum(v.publish_status == "submitted_unconfirmed" for v in videos),
         "publishedVerified": sum(v.publish_status == "published_verified" for v in videos),
-        "linkedVerified": sum(v.link_status == "linked_verified" for v in videos),
         "failedUnsubmitted": sum(v.publish_status == "failed_unsubmitted" for v in videos),
-        "blocked": sum(v.publish_status == "blocked" or not terminal and any(h.scope_type in {"batch", "global"} or h.scope_type == "device" and h.scope_key == v.device_serial or h.scope_type == "shop" and h.scope_key == str(v.shop_pk) for h in relevant) for v in videos),
-        "unknown": sum(v.publish_status == "unknown" or v.link_status == "unknown" for v in videos),
+        "blocked": sum(not terminal and any(h.scope_type in {"batch", "global"} or h.scope_type == "device" and h.scope_key == v.device_serial or h.scope_type == "shop" and h.scope_key == str(v.shop_pk) for h in relevant) for v in videos),
+        "unknown": sum(v.publish_status == "unknown" for v in videos),
     }
     return {
         "batchId": str(batch.id), "workflowKey": batch.workflow_key,
         "businessDate": batch.business_date.isoformat(), "timezone": batch.timezone,
         "phase": batch.phase, "policyVersion": batch.policy_version,
-        "planRevision": batch.revision, "rowVersion": batch.row_version,
+        "rowVersion": batch.row_version,
         "controlVersion": batch.control_version, "counts": counts,
         "deletedAt": iso(batch.deleted_at) if batch.deleted_at is not None else None,
         "holds": [_hold_wire(h) for h in relevant],
@@ -243,11 +236,7 @@ def _summary(session: Session, batch: DailyBatch) -> dict:
 
 
 WORKFLOW_KEY = "daily-video"
-DEFAULT_POLICY = {
-    "maxRecoveryRounds": 3, "linkWaitSeconds": 600, "cutoff": "23:30",
-    # Product linking is an independent chain; publishing closes its own run.
-    "linkEnabled": False,
-}
+DEFAULT_POLICY = {"cutoff": "23:30"}
 HASH_RE = re.compile(r"[0-9a-f]{64}")
 MARKER_RE = re.compile(r"#tkd[0-9a-f]{32}")
 
@@ -280,71 +269,6 @@ def _day_batch(session: Session, day: date, actor: str, *, policy_version: str =
     return batch
 
 
-def preview_plan(session: Session, actor: str, params: dict) -> dict:
-    manifest = normalize_manifest(params, device_binding_map(session))
-    return {**manifest, "plannedCount": sum(len(p["videos"]) for p in manifest["storePlans"]), **_time(session)}
-
-
-def create_batch_with_manifest(session: Session, actor: str, params: dict) -> dict:
-    manifest = normalize_manifest(params, device_binding_map(session))
-
-    def execute() -> dict:
-        # The per-day advisory lock plus the uq_daily_batch_day unique index
-        # already serialize same-day creation; no row lock needed here.
-        advisory_lock(session, f"batch:{manifest['workflowKey']}:{manifest['businessDate']}")
-        batch = session.scalar(select(DailyBatch).where(
-            DailyBatch.workflow_key == manifest["workflowKey"],
-            DailyBatch.business_date == date.fromisoformat(manifest["businessDate"]),
-            DailyBatch.deleted_at.is_(None),
-        ))
-        if batch is None:
-            batch = DailyBatch(
-                workflow_key=manifest["workflowKey"], business_date=date.fromisoformat(manifest["businessDate"]),
-                timezone=manifest["timezone"], policy_version=manifest["policyVersion"],
-                policy={"maxRecoveryRounds": 3, "linkWaitSeconds": 600, "cutoff": "23:30",
-                        # Product linking is an independent chain; a publish-only
-                        # batch must reach closeout and its terminal state on its
-                        # own. Default keeps the historical linked workflow.
-                        "linkEnabled": manifest["linkEnabled"]},
-                created_by=actor,
-            )
-            session.add(batch)
-            session.flush()
-        elif batch.policy_version != manifest["policyVersion"]:
-            raise DailyError("FROZEN_POLICY_CONFLICT")
-        for snapshot in manifest["storePlans"]:
-            old = session.scalar(select(DailyStorePlan).where(DailyStorePlan.batch_id == batch.id, DailyStorePlan.shop_pk == snapshot["shopPk"]))
-            digest = canonical_hash(snapshot)
-            if old is not None:
-                if old.manifest_hash != digest:
-                    raise DailyError("FROZEN_PLAN_CONFLICT")
-                continue
-            if batch.phase != "planned":
-                raise DailyError("ROOT_SCOPE_FROZEN")
-            plan = DailyStorePlan(batch_id=batch.id, shop_pk=snapshot["shopPk"], manifest_hash=digest, snapshot=snapshot, original_count=len(snapshot["videos"]))
-            session.add(plan)
-            session.flush()
-            devices = sorted({video["deviceSerial"] for video in snapshot["videos"]})
-            for serial in devices:
-                enqueue(session, batch=batch, operation="precheck_device", logical_key=f"precheck:{plan.id}:{serial}", shop_pk=plan.shop_pk, device_serial=serial, resources=[f"device:{serial}"], inputs={"deviceSerial": serial, "planId": str(plan.id)})
-            for spec in snapshot["videos"]:
-                video = DailyVideoTask(
-                    batch_id=batch.id, plan_id=plan.id, shop_pk=plan.shop_pk,
-                    publication_key=spec["publicationKey"], snapshot=spec,
-                    device_serial=spec["deviceSerial"], product_id=spec["productId"],
-                )
-                session.add(video)
-                session.flush()
-                _enqueue_video(session, batch, video, "publish_one", suffix="0")
-            batch.revision += 1
-            batch.row_version += 1
-        add_event(session, actor=actor, kind="batch.plan_frozen", batch_id=batch.id, payload={"manifestHash": manifest["manifestHash"], "planRevision": batch.revision})
-        session.flush()
-        return _summary(session, batch)
-
-    return idempotent(session, actor, "create_batch", params, execute)
-
-
 def create_batch(session: Session, actor: str, params: dict) -> dict:
     """Ensure the day's root batch exists; no plan is frozen here.
 
@@ -352,8 +276,6 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
     path (kept for historical batches and their tests). New publishers never
     send one: they declare each video at send time.
     """
-    if isinstance(params.get("storePlans"), list):
-        return create_batch_with_manifest(session, actor, params)
     raw = params.get("businessDate")
     if not isinstance(raw, str):
         raise DailyError("INVALID_BUSINESS_DATE", 422)
@@ -447,7 +369,7 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
         action, batch, owner = own_action(session, actor, params, for_update=True)
         if action.operation != "publish_device":
             raise DailyError("PUBLICATION_RUN_REQUIRED")
-        if batch.deleted_at is not None or batch.phase in {"complete", "partial"}:
+        if batch.deleted_at is not None or batch.phase in {"complete"}:
             raise DailyError("BATCH_CLOSED")
         if not _open_publish_window(session, batch):
             raise DailyError("PUBLISH_WINDOW_CLOSED")
@@ -471,7 +393,7 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
             ).order_by(DailyAction.created_at.desc()).limit(1))
             live = session.scalar(select(DailyAction).where(
                 DailyAction.video_task_id == video.id, DailyAction.operation == "publish_one",
-                DailyAction.status.in_(["leased", "inflight"]),
+                DailyAction.status.in_(["leased"]),
                 DailyAction.lease_expires_at > now,
             ).limit(1))
         if live is not None:
@@ -481,7 +403,7 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
             raise DailyError("PUBLICATION_IN_PROGRESS")
         if video is not None:
             status = video.publish_status
-            if status in {"sending", "blocked", "unknown"}:
+            if status in {"sending", "unknown"}:
                 # Only an attempt that never authorized submit is provably safe
                 # to repeat. Anything else may already be on the platform.
                 if status == "sending" and (previous is None or previous.write_intent is False):
@@ -489,16 +411,15 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
                 else:
                     return {"status": "pending", "videoTaskId": str(video.id),
                             "reasonCode": "PUBLICATION_UNRESOLVED", **_time(session)}
-            if previous is not None and previous.status not in {"leased", "inflight"}:
+            if previous is not None and previous.status != "leased":
                 if video.recovery_round >= MAX_RECOVERY_ROUNDS:
                     return {"status": "failed_limit", "videoTaskId": str(video.id),
                             "reasonCode": video.last_error or "RECOVERY_LIMIT", **_time(session)}
                 video.recovery_round += 1
         if video is None:
             video = DailyVideoTask(
-                batch_id=batch.id, shop_pk=action.shop_pk, publication_key=spec["publicationKey"],
-                device_serial=serial, product_id=spec["productId"], video_hash=spec["sha256"],
-                video_path=spec["relativePath"], publication_marker=spec["publicationMarker"],
+                batch_id=batch.id, shop_pk=action.shop_pk, device_serial=serial,
+                product_id=spec["productId"], video_hash=spec["sha256"],
                 snapshot=spec, publish_status="sending",
             )
             savepoint = session.begin_nested()
@@ -513,9 +434,7 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
             savepoint.commit()
         else:
             video.snapshot = spec
-            video.video_path = spec["relativePath"]
             video.product_id = spec["productId"]
-            video.publication_marker = spec["publicationMarker"]
             video.publish_status = "sending"
             video.last_error = None
             session.flush()
@@ -526,14 +445,12 @@ def start_publication(session: Session, actor: str, params: dict) -> dict:
 
 
 def _enqueue_video(session: Session, batch: DailyBatch, video: DailyVideoTask, operation: str, *, suffix: str = "0") -> DailyAction:
-    browser = operation in {"link_one", "verify_link"}
-    resources = [f"browser:shop:{video.shop_pk}", "link:global"] if browser else [f"device:{video.device_serial}"]
     inputs = {**video.snapshot, "shopPk": video.shop_pk, "videoTaskId": str(video.id), "platformVideoId": video.platform_video_id, "recoveryRound": video.recovery_round}
     if operation == "verify_submission":
         original = session.scalar(select(DailyAction).where(DailyAction.video_task_id == video.id, DailyAction.operation == "publish_one", DailyAction.result.is_not(None)).order_by(DailyAction.created_at.desc()).limit(1))
         if original and original.result:
             inputs["runId"] = original.result.get("facts", {}).get("runId")
-    return enqueue(session, batch=batch, operation=operation, logical_key=f"{operation}:{video.id}:{suffix}", shop_pk=video.shop_pk, device_serial=None if browser else video.device_serial, resources=resources, inputs=inputs, video_task_id=video.id)
+    return enqueue(session, batch=batch, operation=operation, logical_key=f"{operation}:{video.id}:{suffix}", shop_pk=video.shop_pk, device_serial=video.device_serial, resources=[f"device:{video.device_serial}"], inputs=inputs, video_task_id=video.id)
 
 
 def get_batch(session: Session, actor: str, params: dict) -> dict:
@@ -592,7 +509,7 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
 
 def _expire(session: Session, batch: DailyBatch) -> None:
     now = database_now(session)
-    expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased", "inflight"]), DailyAction.lease_expires_at <= now)))
+    expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased"]), DailyAction.lease_expires_at <= now)))
     if not expired:
         return
     now = database_now(session)
@@ -601,7 +518,7 @@ def _expire(session: Session, batch: DailyBatch) -> None:
         # action after our snapshot, and must not be overwritten back to orphaned.
         changed = session.execute(update(DailyAction).where(
             DailyAction.id == action.id,
-            DailyAction.status.in_(["leased", "inflight"]),
+            DailyAction.status.in_(["leased"]),
             DailyAction.lease_expires_at <= now,
         ).values(status="orphaned")).rowcount
         if changed != 1:
@@ -664,123 +581,20 @@ def sweep_active_batches(session: Session, *, limit: int = 20) -> int:
     so a fleet that stops overnight leaves phones "executing" and batches open.
     """
     ids = list(session.scalars(select(DailyBatch.id).where(
-        DailyBatch.phase.not_in(["complete", "partial"]),
+        DailyBatch.phase != "complete",
         DailyBatch.deleted_at.is_(None),
     ).order_by(DailyBatch.business_date, DailyBatch.id).limit(limit)))
     return sum(1 for batch_id in ids if advance_batch(session, batch_id, wait=False))
 
 
 def _advance(session: Session, batch: DailyBatch) -> None:
-    """Legacy frozen plans keep their recovery/linking flow; new batches do not."""
-    frozen = session.scalar(select(DailyStorePlan.id).where(DailyStorePlan.batch_id == batch.id).limit(1))
-    if frozen is not None:
-        return _advance_planned(session, batch)
-    return _advance_registered(session, batch)
-
-
-def _advance_planned(session: Session, batch: DailyBatch) -> None:
-    """Persist automatic recovery rounds and downstream actions, never execute I/O."""
-    if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:
-        return
-    videos = _videos(session, batch)
-    actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
-    if batch.phase == "planned" and any(a.status != "queued" for a in actions):
-        # Promoting here (under the batch lock) keeps claim out of the batch row.
-        batch.phase = "publishing"
-        batch.row_version += 1
-    publish_open = _open_publish_window(session, batch)
-    publish_expired = _publish_window_expired(session, batch)
-    if batch.phase in {"planned", "publishing"} and publish_expired:
-        # A never-started action is known not to have submitted. At cutoff it
-        # becomes a reportable gap; active/unknown writes remain unresolved.
-        for action in actions:
-            if action.operation == "publish_one" and action.status == "queued" and not action.write_intent:
-                video = session.get(DailyVideoTask, action.video_task_id)
-                if video and video.publish_status in {"planned", "failed_unsubmitted"}:
-                    # Conditional: a claim may have taken this row since the
-                    # snapshot above; only a still-queued action is cancelled.
-                    changed = session.execute(update(DailyAction).where(
-                        DailyAction.id == action.id, DailyAction.status == "queued",
-                    ).values(status="cancelled", result={"outcome": "failed_unsubmitted", "reasonCode": "PUBLISH_WINDOW_CLOSED"})).rowcount
-                    if changed != 1:
-                        continue
-                    video.publish_status = "failed_unsubmitted"
-                    video.last_error = "PUBLISH_WINDOW_CLOSED"
-    if batch.phase in {"planned", "publishing"} and publish_open:
-        for serial in sorted({v.device_serial for v in videos}):
-            if any(a.device_serial == serial and a.operation == "publish_one" and a.status in {"queued", *ACTIVE_ACTIONS} for a in actions):
-                continue
-            eligible = [v for v in videos if v.device_serial == serial and v.publish_status == "failed_unsubmitted"]
-            if not eligible:
-                continue
-            round_no = int(session.scalar(select(func.max(DailyRecoveryRound.round_no)).where(DailyRecoveryRound.batch_id == batch.id, DailyRecoveryRound.device_serial == serial)) or 0) + 1
-            if round_no > MAX_RECOVERY_ROUNDS:
-                continue
-            probe = next((a for a in actions if a.device_serial == serial), None)
-            if probe is not None and holds_for_action(session, probe):
-                continue
-            session.add(DailyRecoveryRound(batch_id=batch.id, device_serial=serial, round_no=round_no, video_ids=[str(v.id) for v in eligible]))
-            for video in eligible:
-                video.recovery_round = round_no
-                video.publish_status = "planned"
-                _enqueue_video(session, batch, video, "publish_one", suffix=str(round_no))
-    session.flush()
-    actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
-    _enqueue_candidate_scans(session, batch, videos, actions)
-    published = [v for v in videos if v.publish_status == "published_verified"]
-    if not videos or not all(v.publish_status == "published_verified" or (v.publish_status == "failed_unsubmitted" and (v.recovery_round >= MAX_RECOVERY_ROUNDS or publish_expired)) for v in videos):
-        session.flush()
-        return
-    if any(a.status in {*ACTIVE_ACTIONS, "blocked"} or holds_for_action(session, a) for a in actions):
-        return
-    if any(a.operation in {"publish_one", "verify_submission"} and a.status == "queued" for a in actions):
-        return
-    if session.scalar(select(DailyResourceLease.resource_key).where(DailyResourceLease.action_id.in_([a.id for a in actions]), DailyResourceLease.state == "quarantined").limit(1)):
-        return
-    prechecks = [a for a in actions if a.operation == "precheck_device"]
-    if not prechecks or not all(a.status == "settled" and a.result and a.result.get("outcome") == "precheck_passed" for a in prechecks):
-        return
-    last_submission = max((v.submitted_at for v in published if v.submitted_at), default=None)
-    if published and (last_submission is None or database_now(session) < last_submission + timedelta(seconds=batch.policy.get("linkWaitSeconds", 600))):
-        return
-    if batch.policy.get("linkEnabled", True):
-        if batch.phase != "linking":
-            batch.phase = "linking"
-            batch.row_version += 1
-        for video in published:
-            if video.link_status == "not_started":
-                video.link_status = "pending"
-                _enqueue_video(session, batch, video, "link_one")
-        if not all(v.link_status == "linked_verified" for v in published):
-            session.flush()
-            return
-        for shop in sorted({v.shop_pk for v in published}):
-            enqueue(session, batch=batch, operation="audit_batch", logical_key=f"audit:{batch.id}:{shop}", shop_pk=shop, resources=[f"browser:shop:{shop}", "link:global"], inputs={"shopPk": shop, "videoTaskIds": sorted(str(v.id) for v in published if v.shop_pk == shop), "expectedLinks": [{"videoTaskId": str(v.id), "platformVideoId": v.platform_video_id, "productId": v.product_id, "deviceSerial": v.device_serial} for v in published if v.shop_pk == shop], "planRevision": batch.revision})
-        audits = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "audit_batch")))
-        if published and (not audits or not all(a.status == "settled" and a.result and a.result.get("outcome") == "audit_passed" for a in audits)):
-            return
-    # Product linking is a separate chain. With it disabled the batch closes the
-    # phones out as soon as publishing settles, instead of waiting for a browser.
-    for serial in sorted({v.device_serial for v in videos}):
-        shop = next(v.shop_pk for v in videos if v.device_serial == serial)
-        precheck = next((a for a in actions if a.operation == "precheck_device" and a.device_serial == serial and a.result), None)
-        originals = (precheck.result or {}).get("facts", {}).get("screenOriginals") if precheck else None
-        enqueue(session, batch=batch, operation="closeout_device", logical_key=f"closeout:{batch.id}:{serial}", shop_pk=shop, device_serial=serial, resources=[f"device:{serial}"], inputs={"deviceSerial": serial, "planRevision": batch.revision, "screenOriginals": originals, "noInFlight": True})
-    closeouts = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.operation == "closeout_device")))
-    if closeouts and all(a.status == "settled" and a.result and a.result.get("outcome") == "closed_out" for a in closeouts):
-        batch.phase = "complete" if len(published) == len(videos) else "partial"
-        batch.row_version += 1
-    session.flush()
-
-
-def _advance_registered(session: Session, batch: DailyBatch) -> None:
     """Close out the day without any frozen plan.
 
     Publishing hosts declare each video when they start it, so the batch only
     tracks runs, their per-device closeouts, and terminal bookkeeping. Nothing
     here invents work or decides what should have been published.
     """
-    if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:
+    if batch.phase == "complete" or batch.deleted_at is not None:
         return
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
     if batch.phase == "planned" and any(a.status != "queued" for a in actions):
@@ -825,7 +639,7 @@ def _advance_registered(session: Session, batch: DailyBatch) -> None:
     session.flush()
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
     runs = [a for a in actions if a.operation == "publish_device"]
-    unsettled = [a for a in actions if a.status in {"queued", "leased", "inflight", "blocked", "orphaned"}]
+    unsettled = [a for a in actions if a.status in {"queued", "leased", "blocked", "orphaned"}]
     closeouts = [a for a in actions if a.operation == "closeout_device"]
     videos = _videos(session, batch)
     unfinished = any(v.publish_status in {"failed_unsubmitted", "unknown"} for v in videos)
@@ -837,28 +651,6 @@ def _advance_registered(session: Session, batch: DailyBatch) -> None:
         batch.phase = "complete"
         batch.row_version += 1
     session.flush()
-
-
-def _enqueue_candidate_scans(session: Session, batch: DailyBatch, videos: list[DailyVideoTask], actions: list[DailyAction]) -> None:
-    if batch.phase not in {"planned", "publishing"}:
-        return
-    # A stopped upload may quarantine its phone while later videos remain
-    # queued. Read-only platform reconciliation must be able to unblock that
-    # device; only actual/unknown active publishers postpone the scan.
-    if any(a.operation == "publish_one" and a.status in ACTIVE_ACTIONS for a in actions):
-        return
-    for shop in sorted({v.shop_pk for v in videos}):
-        missing = [v for v in videos if v.shop_pk == shop and v.submitted_at and not v.platform_video_id]
-        if not missing:
-            continue
-        latest = max(v.submitted_at for v in missing if v.submitted_at)
-        if database_now(session) < latest + timedelta(seconds=batch.policy.get("linkWaitSeconds", 600)):
-            continue
-        expected = [{**v.snapshot, "videoTaskId": str(v.id), "submittedAt": iso(v.submitted_at)} for v in missing]
-        key = canonical_hash([{ "id": str(v.id), "submitted": iso(v.submitted_at)} for v in missing])
-        enqueue(session, batch=batch, operation="scan_link_candidates", logical_key=f"scan:{batch.id}:{shop}:{key}", shop_pk=shop,
-            resources=[f"browser:shop:{shop}", "link:global"],
-            inputs={"shopPk": shop, "businessDate": batch.business_date.isoformat(), "expectedVideos": expected, "planRevision": batch.revision})
 
 
 def _store_precondition_passed(session: Session, batch: DailyBatch, shop_pk: int,
@@ -892,8 +684,6 @@ def _ineligible_reason(session: Session, action: DailyAction, batch: DailyBatch,
     if holds:
         return "HOLD:" + ",".join(sorted({hold.kind for hold in holds}))
     if action.operation == "publish_one":
-        if batch.phase == "linking":
-            return "BATCH_LINKING"
         if not _open_publish_window(session, batch):
             return "PUBLISH_WINDOW_CLOSED"
         if not _store_precondition_passed(session, batch, action.shop_pk, passes,
@@ -933,7 +723,7 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
         # race forever. Create the idle row first, exactly like lock_resources.
         for key in sorted(set(action.resources)):
             session.execute(pg_insert(DailyResourceLease).values(
-                resource_key=key, generation=0, state="idle",
+                resource_key=key, state="idle",
             ).on_conflict_do_nothing())
         taken = session.execute(
             update(DailyAction)
@@ -952,7 +742,6 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
                 update(DailyResourceLease)
                 .where(DailyResourceLease.resource_key == key, DailyResourceLease.state == "idle")
                 .values(state="leased", action_id=action.id, execution_session_id=owner.id,
-                        generation=DailyResourceLease.generation + 1,
                         lease_expires_at=now + timedelta(seconds=LEASE_SECONDS))
             ).rowcount
             if changed != 1:
@@ -1010,9 +799,7 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
         # turned into self-reported work from here.
         if batch is None or batch.policy.get("selfReported") is not True:
             continue
-        if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:
-            continue
-        if session.scalar(select(DailyStorePlan.id).where(DailyStorePlan.batch_id == batch.id).limit(1)):
+        if batch.phase == "complete" or batch.deleted_at is not None:
             continue
         if not _open_publish_window(session, batch):
             continue
@@ -1030,7 +817,7 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
                    and a.result.get("outcome") == "precheck_passed" for a in prechecks):
             continue
         runs = [a for a in actions if a.operation == "publish_device"]
-        if any(a.status in {"queued", "leased", "inflight", "blocked", "orphaned"} for a in runs):
+        if any(a.status in {"queued", "leased", "blocked", "orphaned"} for a in runs):
             continue
         settled = [a for a in runs if a.status == "settled"]
         unresolved = any(
@@ -1059,7 +846,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
         # A fresh, authenticated poll is activity even when no work is eligible.
         # Replaying a cached request does not manufacture a new last-seen time.
         owner.last_seen_at = database_now(session)
-        own = session.scalar(select(DailyAction).where(DailyAction.execution_session_id == owner.id, DailyAction.status.in_(["leased", "inflight"])))
+        own = session.scalar(select(DailyAction).where(DailyAction.execution_session_id == owner.id, DailyAction.status.in_(["leased"])))
         if own is not None and own.lease_expires_at and own.lease_expires_at > database_now(session):
             batch = session.get(DailyBatch, own.batch_id)
             assert batch is not None
@@ -1091,7 +878,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
             # stay claimable even when the hold's batch was voided afterwards.
             or_(
                 and_(DailyBatch.deleted_at.is_(None),
-                     DailyBatch.phase.not_in(["complete", "partial"])),
+                     DailyBatch.phase != "complete"),
                 DailyAction.operation == "verify_human_resolution",
             ),
             DailyAction.shop_pk.in_(owner.shop_pks),
@@ -1131,14 +918,14 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
         # quarantined instead of sitting leased forever. Bounded to the batches
         # this session covers, and skipped when another session is advancing.
         scoped = list(session.scalars(select(DailyBatch.id).where(
-            DailyBatch.phase.not_in(["complete", "partial"]),
+            DailyBatch.phase != "complete",
             DailyBatch.deleted_at.is_(None),
         ).order_by(DailyBatch.business_date.desc(), DailyBatch.id.desc()).limit(3)))
         expired = None
         if blocked_batches or scoped:
             expired = session.scalar(select(DailyAction.batch_id).where(
                 DailyAction.batch_id.in_(blocked_batches or scoped),
-                DailyAction.status.in_(["leased", "inflight"]),
+                DailyAction.status.in_(["leased"]),
                 DailyAction.lease_expires_at <= now,
             ).limit(1))
         # Advance the batches this poll actually looked at; an arbitrary older
@@ -1183,8 +970,6 @@ def authorize_step(session: Session, actor: str, params: dict) -> dict:
             raise DailyError("CONTROL_VERSION_CHANGED")
         if holds_for_action(session, action):
             raise DailyError("RESOURCE_ON_HOLD")
-        if action.operation == "publish_one" and batch.phase == "linking":
-            raise DailyError("BATCH_LINKING_NO_NEW_PUBLICATION")
         if action.operation == "publish_one" and step == "submit" and not _open_publish_window(session, batch):
             raise DailyError("PUBLISH_WINDOW_CLOSED")
         if action.operation == "publish_one" and step == "submit" and not _store_precondition_passed(
@@ -1202,7 +987,6 @@ def authorize_step(session: Session, actor: str, params: dict) -> dict:
         now = database_now(session)
         result = {"granted": True, "grantId": str(uuid4()), "actionId": str(action.id), "stepId": step, "expiresAt": iso(min(now + timedelta(seconds=15), action.lease_expires_at)), "ownerGeneration": action.owner_generation, "controlVersion": batch.control_version, **_time(session)}
         action.permits = {**action.permits, step: result}
-        action.status = "inflight"
         if step in WRITE_STEPS:
             action.write_intent = True
             if action.video_task_id and action.operation == "publish_one":
@@ -1256,7 +1040,7 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
     if action.video_task_id:
         video = session.get(DailyVideoTask, action.video_task_id)
         assert video is not None
-        video.publish_status = "unknown" if action.write_intent else "blocked"
+        video.publish_status = "unknown" if action.write_intent else "sending"
     return hold
 
 
@@ -1288,7 +1072,7 @@ def append_events(session: Session, actor: str, params: dict) -> dict:
         evidence = params.get("evidenceRefs", [])
         if not isinstance(facts, dict) or not isinstance(evidence, list):
             raise DailyError("INVALID_EVENT_FACTS", 422)
-        current = action.status in {"leased", "inflight"} and action.lease_expires_at is not None and action.lease_expires_at > database_now(session)
+        current = action.status == "leased" and action.lease_expires_at is not None and action.lease_expires_at > database_now(session)
         row = add_event(session, actor=actor, kind=str(kind), batch_id=batch.id, action_id=action.id,
             event_key=f"client:{event_id}", sequence=sequence,
             payload={"facts": facts, "evidenceRefs": evidence, "ownerGeneration": action.owner_generation, "stale": not current})
@@ -1326,7 +1110,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
         if batch_id is not None:
             advisory_lock(session, f"batch:{batch_id}")
         action, batch, _ = own_action(session, actor, params, allow_ended=True, for_update=True)
-        if action.status not in {"leased", "inflight", "blocked"}:
+        if action.status not in {"leased", "blocked"}:
             raise DailyError("ACTION_NOT_FINISHABLE")
         if action.status != "blocked" and (action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):
             raise DailyError("LEASE_LOST")
@@ -1345,19 +1129,14 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             action.status = "blocked"
             quarantine = action.write_intent or facts.get("noInFlight") is not True
             if video and action.operation == "publish_one":
-                video.publish_status = "unknown" if action.write_intent else "blocked"
+                video.publish_status = "unknown" if action.write_intent else "sending"
         elif outcome == "unknown":
-            action.status = "settled" if action.operation in {"publish_one", "link_one", "publish_device"} else "blocked"
+            action.status = "settled" if action.operation in {"publish_one", "publish_device"} else "blocked"
             quarantine = facts.get("noInFlight") is not True
-            if video:
-                if action.operation in {"publish_one", "verify_submission"}:
-                    video.publish_status = "unknown"
-                    if action.operation == "publish_one":
-                        _enqueue_video(session, batch, video, "verify_submission", suffix=str(action.id))
-                elif action.operation in {"link_one", "verify_link"}:
-                    video.link_status = "unknown"
-                    if action.operation == "link_one":
-                        _enqueue_video(session, batch, video, "verify_link", suffix=str(action.id))
+            if video and action.operation in {"publish_one", "verify_submission"}:
+                video.publish_status = "unknown"
+                if action.operation == "publish_one":
+                    _enqueue_video(session, batch, video, "verify_submission", suffix=str(action.id))
         elif outcome == "failed_unsubmitted":
             if action.operation != "publish_one" or action.write_intent or facts.get("noInFlight") is not True:
                 raise DailyError("UNSUBMITTED_FAILURE_NOT_PROVEN")
@@ -1412,62 +1191,6 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             if action.operation != "publish_device":
                 raise DailyError("OUTCOME_NOT_ALLOWED")
             action.status = "settled"
-        elif outcome == "candidates_observed":
-            if action.operation != "scan_link_candidates" or facts.get("scanComplete") is not True or not isinstance(facts.get("rows"), list):
-                raise DailyError("CANDIDATE_SCAN_INCOMPLETE")
-            require_evidence(params)
-            expected = {identifier(v["videoTaskId"]) for v in action.input["expectedVideos"]}
-            matched = []
-            ambiguous = []
-            for candidate_video in _videos(session, batch):
-                if candidate_video.id not in expected or candidate_video.shop_pk != action.shop_pk or candidate_video.submitted_at is None:
-                    continue
-                candidates = match_platform_candidates(facts["rows"], candidate_video.snapshot, candidate_video.submitted_at, now)
-                available = []
-                for candidate in candidates:
-                    used = session.scalar(select(DailyVideoTask.id).where(DailyVideoTask.platform_video_id == candidate["platformVideoId"], DailyVideoTask.id != candidate_video.id).limit(1))
-                    if used is None:
-                        available.append(candidate)
-                if len(available) != 1:
-                    ambiguous.append(str(candidate_video.id))
-                    continue
-                candidate_video.platform_video_id = available[0]["platformVideoId"]
-                candidate_video.publish_status = "published_verified"
-                candidate_video.verified_at = now
-                matched.append(str(candidate_video.id))
-                # A completed tool call plus platform receipt can close the
-                # upload uncertainty without assuming lease expiry stopped it.
-                # A still-running/missing executor remains quarantined.
-                for source in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "publish_one", DailyAction.status == "settled")):
-                    if source.result and source.result.get("facts", {}).get("executorStopped") is True:
-                        owned = list(session.scalars(select(DailyResourceLease).where(DailyResourceLease.action_id == source.id, DailyResourceLease.state == "quarantined")))
-                        if owned and not manual_device_busy(session, candidate_video.device_serial):
-                            _release(session, source)
-                            queue_event(session, actor=actor, kind="resource.reconciled_from_platform", batch_id=batch.id, action_id=source.id, payload={"scanActionId": str(action.id), "platformVideoId": candidate_video.platform_video_id})
-                for observation in session.scalars(select(DailyAction).where(DailyAction.video_task_id == candidate_video.id, DailyAction.operation == "verify_submission", DailyAction.status.in_(["queued", "blocked"]))):
-                    prior = observation.result or {}
-                    stopped = prior.get("facts", {}).get("executorStopped") is True and prior.get("facts", {}).get("noInFlight") is True
-                    occupied = session.scalar(select(DailyResourceLease.resource_key).where(DailyResourceLease.action_id == observation.id, DailyResourceLease.state != "idle").limit(1))
-                    if observation.write_intent or occupied or (observation.status == "blocked" and not stopped):
-                        continue
-                    # Preserve the failed observation and its evidence; only
-                    # this video's stopped read is superseded by a unique,
-                    # authoritative platform identity. Never cancel a writer.
-                    observation.status = "cancelled"
-                    observation.result = {**prior, "supersededByScanActionId": str(action.id), "supersededByPlatformVideoId": candidate_video.platform_video_id}
-            action.result = {**action.result, "matchedVideoTaskIds": matched, "unresolvedVideoTaskIds": ambiguous}
-            action.status = "settled" if not ambiguous else "blocked"
-        elif outcome == "linked_verified":
-            if action.operation not in {"link_one", "verify_link"} or video is None:
-                raise DailyError("OUTCOME_NOT_ALLOWED")
-            linked_evidence(facts, video.snapshot, video.platform_video_id, params)
-            video.link_status = "linked_verified"
-            action.status = "settled"
-        elif outcome == "audit_passed":
-            if action.operation != "audit_batch" or facts.get("scanComplete") is not True or set(facts.get("verifiedVideoTaskIds", [])) != set(action.input["videoTaskIds"]):
-                raise DailyError("AUDIT_COVERAGE_INCOMPLETE")
-            require_evidence(params)
-            action.status = "settled"
         elif outcome == "closed_out":
             if action.operation != "closeout_device" or not all(facts.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff")):
                 raise DailyError("DEVICE_CLOSEOUT_NOT_VERIFIED")
@@ -1497,7 +1220,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
                 if source.video_task_id:
                     source_video = session.get(DailyVideoTask, source.video_task_id)
                     if source_video:
-                        source_video.publish_status = "planned"
+                        source_video.publish_status = "sending"
             add_event(session, actor=actor, kind="captcha.resolved", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "rowVersion": hold.version, "deviceSerial": hold.scope_key, "shopPk": action.shop_pk}, notify=True)
         else:
             raise DailyError("UNSUPPORTED_OUTCOME", 422)
@@ -1542,7 +1265,7 @@ def pause_batch(session: Session, actor: str, params: dict) -> dict:
         batch = batch_get(session, params.get("batchId"))
         if batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
-        if batch.phase in {"complete", "partial"}:
+        if batch.phase in {"complete"}:
             raise DailyError("BATCH_TERMINAL")
         _version(params, batch.row_version)
         hold = session.scalar(select(DailyHold).where(DailyHold.kind == "user_pause", DailyHold.scope_type == "batch", DailyHold.scope_key == str(batch.id), DailyHold.status != "resolved"))
@@ -1612,7 +1335,7 @@ def void_batch(session: Session, actor: str, params: dict) -> dict:
         # After expiry, only an unexpired lease still blocks voiding; orphaned
         # actions are finished evidence and stay on the voided batch for audit.
         active = session.scalar(select(func.count()).select_from(DailyAction).where(
-            DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased", "inflight"])))
+            DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased"])))
         if active:
             raise DailyError("BATCH_HAS_ACTIVE_ACTIONS", 409)
         queued = list(session.scalars(select(DailyAction).where(
@@ -1643,7 +1366,7 @@ def _control_scope(params: dict) -> tuple[str, str]:
 
 
 def _scope_batches(session: Session, scope: str, key: str) -> list[DailyBatch]:
-    query = select(DailyBatch).where(DailyBatch.phase.not_in(["complete", "partial"]), DailyBatch.deleted_at.is_(None))
+    query = select(DailyBatch).where(DailyBatch.phase != "complete", DailyBatch.deleted_at.is_(None))
     if scope != "global":
         match = DailyVideoTask.shop_pk == int(key) if scope == "shop" else DailyVideoTask.device_serial == key
         query = query.where(DailyBatch.id.in_(select(DailyVideoTask.batch_id).where(match)))
@@ -1748,7 +1471,6 @@ def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
     def execute() -> dict:
         hold, batch = _incident_pair(session, params)
         if hold.status == "awaiting_human":
-            hold.status = "acknowledged"
             hold.acknowledged_by = actor
             hold.version += 1
             add_event(session, actor=actor, kind="human.acknowledged", batch_id=batch.id, incident_id=hold.id, payload={"incidentId": str(hold.id)})
@@ -1839,7 +1561,7 @@ def reconcile_action(session: Session, actor: str, params: dict) -> dict:
         elif action.write_intent and action.video_task_id:
             video = session.get(DailyVideoTask, action.video_task_id)
             assert video is not None
-            verify = "verify_link" if action.operation == "link_one" else "verify_submission"
+            verify = "verify_submission"
             _enqueue_video(session, batch, video, verify, suffix=str(action.id))
             action.status = "settled"
         elif not holds_for_action(session, action):

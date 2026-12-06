@@ -21,10 +21,9 @@ from urllib.parse import urlsplit
 
 OPERATIONS = {
     "publish_device", "precheck_device", "publish_one", "verify_submission",
-    "scan_link_candidates", "link_one", "verify_link", "audit_batch",
     "closeout_device", "verify_human_resolution",
 }
-PHONE_OPERATIONS = OPERATIONS - {"scan_link_candidates", "link_one", "verify_link", "audit_batch"}
+PHONE_OPERATIONS = set(OPERATIONS)
 SECRET_KEYS = {"token", "sessiontoken", "authorization", "apikey", "password", "secret", "credential"}
 WINDOWS = os.name == "nt"
 
@@ -110,11 +109,6 @@ def render_config(config: dict[str, Any], business_date: str) -> dict[str, Any]:
             accounts.add(serial)
             if operations & PHONE_OPERATIONS:
                 required |= {"device:" + serial}
-        if operations - PHONE_OPERATIONS:
-            required |= {"browser:shop:" + str(shop), "link:global"}
-            binding = adapter.get("stores", {}).get(str(shop), {})
-            if not binding.get("storeId") or not binding.get("expectedName"):
-                raise ValueError("BROWSER_STORE_BINDING_MISSING")
     if not shops or not sources or not accounts:
         raise ValueError("EMPTY_NODE_SCOPE")
     if set(runner["shopPks"]) != shops or set(runner["resources"]) != required:
@@ -221,19 +215,6 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
         record("legacyPhoneModules", required <= pins.keys(), "files inspected without importing")
         record("adbOnPath", bool(shutil.which("adb")), "PATH lookup only; no device probe")
         record("windowsPhoneHost", WINDOWS, os.name)
-    if operations - PHONE_OPERATIONS:
-        node = Path(adapter.get("nodeExecutable", ""))
-        record("nodeExecutable", node.is_absolute() and node.is_file() and (not WINDOWS or node.suffix.lower() == ".exe"), str(node))
-        native, script = adapter.get("ziniaoExecutable"), adapter.get("ziniaoNodeScript")
-        record("ziniaoEntryExclusive", bool(native) != bool(script), "configure exactly one fixed CLI entry")
-        if native:
-            path = Path(native)
-            record("ziniaoExecutable", path.is_absolute() and path.is_file()
-                   and (not WINDOWS or path.suffix.lower() == ".exe"), str(path))
-        if script:
-            path = Path(script)
-            record("ziniaoNodeScript", path.is_absolute() and path.is_file()
-                   and path.suffix.lower() in {".js", ".cjs", ".mjs"}, str(path))
     record("lockDirectoryAbsolute", Path(adapter["lockDirectory"]).is_absolute())
     return {"ok": all(item["ok"] for item in checks), "checks": checks,
             "deviceActionsRun": False, "apiCallsRun": False,
