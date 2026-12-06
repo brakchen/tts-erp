@@ -77,7 +77,7 @@ describe('business cockpit page', () => {
     expect(screen.getByLabelText('结束日期')).toHaveValue('2026-11-30');
   });
 
-  it('requests the default preset and shows an actionable error with retry', async () => {
+  it('requests the server default range and shows an actionable error with retry', async () => {
     let calls = 0;
     const fetchMock = vi.fn(async (url: string) => {
       if (!url.includes('/v2/bi/cockpit')) return responses(url);
@@ -90,14 +90,16 @@ describe('business cockpit page', () => {
     expect(await screen.findByText('经营数据加载失败')).toBeVisible();
     expect(screen.getByText(/HTTP 500/)).toBeVisible();
     const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/cockpit'));
-    expect(cockpitCall).toContain('preset=30d');
+    expect(cockpitCall).toBeDefined();
+    expect(cockpitCall).not.toContain('preset=');
+    expect(cockpitCall).not.toContain('start_date=');
 
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     const gmv = await screen.findByRole('region', { name: 'GMV' });
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
   });
 
-  it('applies an explicit start and end date instead of a preset', async () => {
+  it('applies an explicit start and end date', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<BiCockpit {...props} />);
