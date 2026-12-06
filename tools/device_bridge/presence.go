@@ -134,6 +134,9 @@ func startPresenceReporter(cfg config, logger *log.Logger) {
 
 func (r *presenceReporter) report() {
 	devices, err := queryADBDevices(r.cfg.ADBHost, r.cfg.ADBPort)
+	if err != nil && ensureADBServer(r.cfg, r.logger) {
+		devices, err = queryADBDevices(r.cfg.ADBHost, r.cfg.ADBPort)
+	}
 	if err != nil {
 		r.logger.Printf("presence: adb query failed: %v", err)
 		return

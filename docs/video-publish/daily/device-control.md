@@ -50,10 +50,34 @@ TTS_ERP_DEVICE_BRIDGE_SECRET=<至少 32 位随机字符串>
 
 - Windows 10/11 或 Windows Server。
 - **不需要 Node.js**。桥接是单个 Go 可执行文件 `bridge.exe`（windowsgui 子系统），运行时不弹终端。
-- 构建需要 Go 1.24+；没有 Go 的机器可直接复制已构建的 `bridge.exe`（或从 CI 产物获取）。
-- Android platform-tools 的 `adb` 在 `PATH` 中；`adb devices` 能看到目标手机为 `device`（不是 `unauthorized`）。
+- 构建需要 Go 1.24+；发行包自带 `bridge.exe` 与 `platform-tools/`，目标机不需要 Go/Node。
+- 手机已开启 USB 调试并授权；`adb devices` 能看到目标手机为 `device`（不是 `unauthorized`）。发行包会用自带的 adb 启动 server。
 - 已启用 USB 调试；同一台机器不要同时让两个桥接进程抢 `15038`。
 - 使用公网子域名时，本机还要有可用的 `frpc`。
+
+### 发行包（新机器推荐）
+
+在构建机执行：
+
+```powershell
+pwsh -NoProfile -File scripts/envsetup/build-device-bridge-package.ps1 `
+  -OutputDirectory dist -Version 20261207
+```
+
+产出 `dist/tts-device-bridge-<version>.zip`，包含 exe、scrcpy-server、固定版本 platform-tools、
+安装脚本、`.env.example` 和 `setup.ps1`。目标机解压后运行 `setup.ps1`（Windows 自带 PowerShell 5.1 即可：
+`powershell -ExecutionPolicy Bypass -File .\setup.ps1`），按提示输入
+`DEVICE_BRIDGE_SECRET` 和可选的 `TTS_ERP_API_KEY` 即可：脚本会启动随包 ADB Server、
+写 `.env`、注册登录任务并检查 `/healthz`。
+
+也可以手动把 `.env` 加密后再启动（Windows DPAPI，绑定当前用户/机器）：
+
+```powershell
+.ridge.exe -seal     # 生成 .env.enc；验证能启动后可删除明文 .env
+```
+
+`.env.enc` 存在时优先于 `.env`；解密失败会直接退出，不会静默回退。已密封后重新运行 `Apply` 会提示
+`SEALED_CONFIG_PRESENT`，需要先删除 `.env.enc` 再改配置和重新密封。
 
 ### 首次安装
 
@@ -257,9 +281,9 @@ DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
 
 ### 新机器接入步骤（桥接部分）
 
-1. 复制 `tools/device_bridge` 与 `scripts/envsetup/install-device-bridge.ps1`；或在目标机安装 Go 1.24+ 后由 `Apply` 构建，也可直接复制已构建的 `bridge.exe`。
-2. 安装 ADB platform-tools；`adb devices` 为 `device`。不需要 Node.js。
-3. 用与 ERP 相同的 `TTS_ERP_DEVICE_BRIDGE_SECRET` 运行 `Apply`。
+1. 首选发行包：构建机运行 `build-device-bridge-package.ps1`，把 ZIP 发到目标机解压并运行 `setup.ps1`；包内已含 `bridge.exe` 与 platform-tools。
+2. 也可以复制仓库 `tools/device_bridge` + 安装脚本，用 `Apply -BundleAdb` 下载并校验 platform-tools；目标机不需要 Node.js。
+3. 用与 ERP 相同的 `TTS_ERP_DEVICE_BRIDGE_SECRET` 运行安装；手机 USB 调试授权后 `adb devices` 为 `device`。
 4. 按该机器的子域名/端口配置 frpc 与 Nginx，并更新 frps `allowPorts`。
 5. 在 ERP 设备绑定页登记该机器的手机序列号。
 
