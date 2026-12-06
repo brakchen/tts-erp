@@ -1,5 +1,10 @@
 # 真机联动测试 prompt：7 店每日 TikTok 成品视频发布（系统 API 版）
 
+> **已被取代**：本文件是"设备直驱 + 账号分块"那一代的操作 prompt（5 段式）。
+> 当前系统已改为「一机一会话领取 + 设备身份（无账号维度）」，请使用
+> [daily-publish.md](daily-publish.md)（3 段式）。本文件仅作为历史联调记录保留。
+
+
 > 本文件是系统（tts-erp `/v2/daily-video`）+ 真机联动受控测试的入口指令。
 > 它取代旧的「cron prompt + tk_daily_publish.py 直接操控手机」模式；旧 cron 与旧产物保持只读，不得并行控制同一台手机。
 > 依据：`docs/video-publish/daily/architecture.md`（API 合同）、`skill-integration.md`（CLI/adapter）、
