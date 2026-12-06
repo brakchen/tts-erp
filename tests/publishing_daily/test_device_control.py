@@ -224,3 +224,59 @@ def test_busy_automation_can_be_force_taken_over(
                               json={"deviceSerial": serial, "force": True})
         assert forced.status_code == 200
         assert forced.json()["automationBusy"] is True
+
+
+def test_token_refresh_requires_the_current_session(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    monkeypatch.setattr(api.device_control, "kick_previous_sessions", lambda *a, **k: True)
+
+    with client(db_session) as browser:
+        first = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+        assert first.status_code == 200
+        body = first.json()
+        sid, generation = body["sessionId"], body["generation"]
+        old_payload, _ = decode_token(body["token"])
+
+        refreshed = browser.post(
+            f"/v2/daily-video/device-control/session/{sid}/token",
+            json={"deviceSerial": serial, "generation": generation, "requestId": str(uuid4())},
+        )
+        assert refreshed.status_code == 200
+        fresh = refreshed.json()
+        assert fresh["sessionId"] == sid
+        assert fresh["generation"] == generation
+        fresh_payload, _ = decode_token(fresh["token"])
+        assert fresh_payload["sid"] == sid
+        assert fresh_payload["generation"] == generation
+        assert fresh_payload["exp"] >= old_payload["exp"]
+
+        heartbeat = browser.post(
+            f"/v2/daily-video/device-control/session/{sid}/heartbeat",
+            json={"deviceSerial": serial, "generation": generation, "requestId": str(uuid4())},
+        )
+        assert heartbeat.status_code == 200
+
+        stale = browser.post(
+            f"/v2/daily-video/device-control/session/{sid}/token",
+            json={"deviceSerial": serial, "generation": generation + 1, "requestId": str(uuid4())},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"]["code"] == "DEVICE_CONTROL_PREEMPTED"
+
+        forced = browser.post(
+            "/v2/daily-video/device-control/session",
+            json={"deviceSerial": serial, "force": True},
+        )
+        assert forced.status_code == 200
+        assert forced.json()["generation"] == generation + 1
+
+        replaced = browser.post(
+            f"/v2/daily-video/device-control/session/{sid}/token",
+            json={"deviceSerial": serial, "generation": generation, "requestId": str(uuid4())},
+        )
+        assert replaced.status_code == 409
+        assert replaced.json()["detail"]["code"] == "DEVICE_CONTROL_PREEMPTED"

@@ -300,6 +300,13 @@ def device_control_release(session_id: str, body: Payload, request: Request, ses
                 {**body, "sessionId": session_id}, write=True)
 
 
+@router.post("/device-control/session/{session_id}/token")
+def device_control_refresh_token(session_id: str, body: Payload, request: Request, session: SessionDep):
+    """Re-issue the bridge token for a still-current control session."""
+    return call(session, request, "device_control_refresh_token",
+                {**body, "sessionId": session_id}, write=True)
+
+
 @router.post("/executor-grants")
 def grant(body: Payload, request: Request, session: SessionDep):
     require_role_at_least(request, "readwrite")
