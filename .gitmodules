@@ -22,3 +22,6 @@
 [submodule "plugins/alibaba-collector"]
 	path = plugins/alibaba-collector
 	url = https://github.com/brakchen/alibaba-collector.git
+[submodule "uiautomator2/tk-auto-post-video"]
+	path = uiautomator2/tk-auto-post-video
+	url = git@github.com:brakchen/tk-auto-post-video.git
