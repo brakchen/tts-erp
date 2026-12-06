@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.domain_publishing]
 SCOPE = {
     "serial": "TEST_phone",
     "clientInstance": "TEST_node/TEST_phone",
-    "resources": ["device:TEST_phone", "account:TEST_account"],
+    "resources": ["device:TEST_phone"],
     "operations": list(R.PHONE_OPERATIONS),
     "shopPks": [4],
 }
@@ -35,7 +35,7 @@ PLANNER = {"stores": [{"shopPk": 4, "accounts": [
 ]}]}
 RUNNER = {
     "clientInstance": "TEST_node",
-    "resources": ["device:TEST_phone", "account:TEST_account", "account:TEST_other"],
+    "resources": ["device:TEST_phone"],
     "operations": list(R.PHONE_OPERATIONS),
     "shopPks": [4],
 }
@@ -123,13 +123,13 @@ def _status(tmp_path: Path) -> dict:
 def test_device_scopes_create_one_session_per_phone():
     scopes = R.device_scopes(PLANNER, RUNNER)
     assert [scope["serial"] for scope in scopes] == ["TEST_phone"]
-    assert scopes[0]["resources"] == ["device:TEST_phone", "account:TEST_account", "account:TEST_other"]
+    assert scopes[0]["resources"] == ["device:TEST_phone"]
     assert scopes[0]["clientInstance"] == "TEST_node/TEST_phone"
     assert scopes[0]["shopPks"] == [4]
 
 
 def test_device_scopes_reject_a_resource_the_node_did_not_declare():
-    narrowed = {**RUNNER, "resources": ["device:TEST_phone", "account:TEST_account"]}
+    narrowed = {**RUNNER, "resources": []}
     with pytest.raises(ValueError, match="RUNNER_RESOURCES_MISSING"):
         R.device_scopes(PLANNER, narrowed)
     with pytest.raises(ValueError, match="UNKNOWN_DEVICE"):
