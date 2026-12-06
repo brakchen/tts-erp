@@ -22,7 +22,7 @@ Usage:
 [CmdletBinding()]
 param(
     [ValidateSet('Check', 'DryRun', 'Apply', 'Uninstall')][string]$Mode = 'Check',
-    [string]$RepositoryRoot = (Join-Path $PSScriptRoot '../..'),
+    [string]$RepositoryRoot,
     [string]$BridgeDirectory,
     [string]$BridgeHost = '127.0.0.1',
     [int]$Port = 15038,
@@ -40,6 +40,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 if (-not $BridgeDirectory) {
+    if (-not $RepositoryRoot) { $RepositoryRoot = Join-Path $PSScriptRoot '../..' }
     $repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
     $BridgeDirectory = Join-Path $repo 'tools/device_bridge'
 }
@@ -87,7 +88,7 @@ function Install-PlatformTools {
         $zip = $PlatformToolsZip
         if (-not $zip) {
             $zip = Join-Path $tempRoot 'platform-tools.zip'
-            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip
+            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip -UseBasicParsing
         }
         $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $PlatformToolsSha256) { throw 'PLATFORM_TOOLS_CHECKSUM_MISMATCH' }
@@ -107,8 +108,9 @@ function Install-PlatformTools {
 
 function Read-SealedSecret([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    if (-not $IsWindows) { return $null }
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { return $null }
     try {
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
         $bytes = [System.IO.File]::ReadAllBytes($Path)
         $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
             $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)

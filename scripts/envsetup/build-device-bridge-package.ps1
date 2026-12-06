@@ -68,7 +68,7 @@ if (-not $SkipAdb) {
         $zip = $PlatformToolsZip
         if (-not $zip) {
             $zip = Join-Path $tempRoot 'platform-tools.zip'
-            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip
+            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip -UseBasicParsing
         }
         $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $PlatformToolsSha256) { throw 'PLATFORM_TOOLS_CHECKSUM_MISMATCH' }
@@ -110,17 +110,16 @@ param(
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
-$arguments = @(
-    '-NoProfile', '-File', (Join-Path $PSScriptRoot 'install-device-bridge.ps1'),
-    '-Mode', 'Apply',
-    '-BridgeDirectory', $PSScriptRoot,
-    '-AllowedOrigins', $AllowedOrigins
-)
-if ($BridgeSecret) { $arguments += @('-BridgeSecret', $BridgeSecret) }
-if ($ErpApiUrl) { $arguments += @('-ErpApiUrl', $ErpApiUrl) }
-if ($ErpApiKey) { $arguments += @('-ErpApiKey', $ErpApiKey) }
-if ($NoStart) { $arguments += '-NoStart' }
-& pwsh @arguments
+$arguments = @{
+    Mode = 'Apply'
+    BridgeDirectory = $PSScriptRoot
+    AllowedOrigins = $AllowedOrigins
+}
+if ($BridgeSecret) { $arguments.BridgeSecret = $BridgeSecret }
+if ($ErpApiUrl) { $arguments.ErpApiUrl = $ErpApiUrl }
+if ($ErpApiKey) { $arguments.ErpApiKey = $ErpApiKey }
+if ($NoStart) { $arguments.NoStart = $true }
+& (Join-Path $PSScriptRoot 'install-device-bridge.ps1') @arguments
 '@
 [IO.File]::WriteAllText((Join-Path $stage 'setup.ps1'), $setup, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -131,7 +130,7 @@ $quickstart = @"
 2. 安装手机 USB 驱动并开启 USB 调试；首次连接时在手机上允许调试授权。
 3. 右键 ``setup.ps1`` → “使用 PowerShell 运行”，或：
 
-   ``pwsh -NoProfile -File .\setup.ps1``
+   ``powershell -ExecutionPolicy Bypass -File .\setup.ps1``
 
    按提示输入：
    - ``DEVICE_BRIDGE_SECRET``：与 ERP 的 ``TTS_ERP_DEVICE_BRIDGE_SECRET`` 相同；
@@ -146,7 +145,7 @@ $quickstart = @"
 
 验证能正常启动后可删除明文 ``.env``。
 
-日志：``bridge.log``。卸载：``pwsh -File .\install-device-bridge.ps1 -Mode Uninstall -BridgeDirectory .``。
+日志：``bridge.log``。卸载：``powershell -ExecutionPolicy Bypass -File .\install-device-bridge.ps1 -Mode Uninstall -BridgeDirectory .``。
 
 platform-tools 与 scrcpy-server 的许可证见各自目录下的 NOTICE 文件。
 "@

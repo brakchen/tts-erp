@@ -65,7 +65,8 @@ pwsh -NoProfile -File scripts/envsetup/build-device-bridge-package.ps1 `
 ```
 
 产出 `dist/tts-device-bridge-<version>.zip`，包含 exe、scrcpy-server、固定版本 platform-tools、
-安装脚本、`.env.example` 和 `setup.ps1`。目标机解压后运行 `setup.ps1`，按提示输入
+安装脚本、`.env.example` 和 `setup.ps1`。目标机解压后运行 `setup.ps1`（Windows 自带 PowerShell 5.1 即可：
+`powershell -ExecutionPolicy Bypass -File .\setup.ps1`），按提示输入
 `DEVICE_BRIDGE_SECRET` 和可选的 `TTS_ERP_API_KEY` 即可：脚本会启动随包 ADB Server、
 写 `.env`、注册登录任务并检查 `/healthz`。
 

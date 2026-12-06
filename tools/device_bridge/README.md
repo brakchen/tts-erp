@@ -270,7 +270,8 @@ tts-device-bridge-<version>/
   .env.example / QUICKSTART.md / README.md
 ```
 
-目标机步骤：解压 → 右键 `setup.ps1` 用 PowerShell 运行（或 `pwsh -File .\setup.ps1`）→ 输入
+目标机步骤：解压 → 右键 `setup.ps1` 用 PowerShell 运行（或
+`powershell -ExecutionPolicy Bypass -File .\setup.ps1`；Windows 自带 PowerShell 5.1 即可）→ 输入
 `DEVICE_BRIDGE_SECRET`（与 ERP 相同）和可选的 `TTS_ERP_API_KEY`。脚本会启动随包 ADB Server、
 写 `.env`、注册登录任务并检查 `/healthz`。目标机不需要 Go/Node。
 
