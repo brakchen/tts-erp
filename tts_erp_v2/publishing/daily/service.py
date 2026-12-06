@@ -434,6 +434,20 @@ def advance_batch(session: Session, batch_id, *, wait: bool = True) -> bool:
     return True
 
 
+def sweep_active_batches(session: Session, *, limit: int = 20) -> int:
+    """Advance batches nobody is polling.
+
+    Lease expiry, cutoff cancellation and closeout only happen inside
+    ``_advance``. Without a periodic caller they wait for the next device poll,
+    so a fleet that stops overnight leaves phones "executing" and batches open.
+    """
+    ids = list(session.scalars(select(DailyBatch.id).where(
+        DailyBatch.phase.not_in(["complete", "partial"]),
+        DailyBatch.deleted_at.is_(None),
+    ).order_by(DailyBatch.business_date, DailyBatch.id).limit(limit)))
+    return sum(1 for batch_id in ids if advance_batch(session, batch_id, wait=False))
+
+
 def _advance(session: Session, batch: DailyBatch) -> None:
     """Persist automatic recovery rounds and downstream actions, never execute I/O."""
     if batch.phase in {"complete", "partial"} or batch.deleted_at is not None:

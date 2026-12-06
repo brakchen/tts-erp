@@ -394,11 +394,21 @@ def run_worker(factory, *, once=False, health_file=None, stop=None, sender=send_
         "notificationStatus": None}
     write_health(health_file, state)
     exit_code = 0
+    last_sweep = 0.0
     while not stop.is_set():
         try:
+            # Lease expiry/cutoff/closeout need a caller even when every phone
+            # stopped; this worker is the always-on one.
+            cycle_now = time.monotonic()
+            run_sweep = cycle_now - last_sweep >= 30
+            if run_sweep:
+                last_sweep = cycle_now
             with factory() as session, session.begin():
                 schedule_reminders(session)
                 expand_pending(session)
+                if run_sweep:
+                    from .service import sweep_active_batches
+                    sweep_active_batches(session)
             deadline = time.monotonic() + 5
             for _ in range(50):
                 if stop.is_set() or time.monotonic() >= deadline:
