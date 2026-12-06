@@ -21,11 +21,9 @@ server {
     ssl_certificate     /etc/letsencrypt/live/devices.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/devices.example.com/privkey.pem;
 
-    # First gate: replace with the operator/office static networks.
-    # If operators use dynamic addresses, put this host behind a VPN or an
-    # identity-aware proxy instead of opening it to 0.0.0.0/0.
-    allow 203.0.113.0/24;
-    deny all;
+    # Access control is the ERP-issued HMAC token verified by the bridge.
+    # Do not add a visitor-IP allowlist here unless the egress is stable;
+    # optional extra gates belong in a VPN or identity-aware proxy.
 
     access_log off;
 

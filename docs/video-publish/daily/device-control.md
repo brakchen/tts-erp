@@ -12,7 +12,7 @@ ERP 页面（每日发布 / 设备绑定）
 浏览器 Tango 客户端（@yume-chan/adb / adb-scrcpy / WebCodecs）
   │  wss://devices.daqiangplatform.com/bridge?token=...
   ▼
-生产机 Nginx（TLS + IP 限制）→ frps → frpc
+生产机 Nginx（TLS + WebSocket）→ frps → frpc
   ▼
 Windows 主机 tools/device_bridge（只转发 ADB Server 字节）
   │  127.0.0.1:5037
@@ -114,7 +114,7 @@ WebCodecs 只在安全上下文可用（`https://` 或 `localhost`），所以�
 浏览器
   │ HTTPS/WSS 443
   ▼
-生产机 Nginx（TLS、WebSocket、IP 限制）
+生产机 Nginx（TLS、WebSocket）
   │ http://127.0.0.1:6010
   ▼
 frps:6010（TCP proxy）→ frpc → Windows 桥接 127.0.0.1:15038
@@ -186,7 +186,6 @@ Start-ScheduledTask -TaskName TtsErpFrpc -TaskPath '\TtsErp\'
 
 - `server_name`
 - 证书路径
-- `allow`/`deny` 的运营网络（示例必须替换）
 - `proxy_pass http://127.0.0.1:6010;`
 
 关键点：
@@ -208,14 +207,14 @@ nginx -t
 systemctl reload nginx
 ```
 
-生产当前按操作者出口和生产机自测地址配置 `allow`；实际值见生产机 `/etc/nginx/sites-available/device-bridge`。操作者出口变化时更新白名单并 reload；不要放开到 `0.0.0.0/0`。
+### 5. 访问控制
 
-### 5. 访问限制
+公网入口不绑定访问者 IP（出口 IP 会变化）：
 
-公网子域名的两道门：
-
-1. **Nginx 网络限制**：`allow` 运营/办公固定出口，`deny all`。如果操作者 IP 不固定，改用 VPN、Tailscale 或身份感知代理，不要裸奔。
-2. **ERP 令牌**：`/bridge` 和 `/scrcpy-server` 都要求 ERP 签发的 120 秒 HMAC 令牌；`/healthz` 是唯一的无令牌探针。
+1. **ERP 令牌**：`/bridge` 和 `/scrcpy-server` 都要求 ERP 签发的 120 秒 HMAC 令牌；`/healthz` 是唯一无令牌探针。
+2. **Origin 校验**：桥接校验 WebSocket `Origin` 必须精确匹配 `DEVICE_BRIDGE_ALLOWED_ORIGINS`，浏览器跨站不能直接调用。
+3. **日志**：Nginx `access_log off`，避免 `?token=` 进入日志。
+4. 如需额外网络门禁，可选 VPN 或身份感知代理；不要依赖会变化的访问者 IP 白名单。
 
 ### 6. 配置桥接允许来源
 
@@ -237,7 +236,7 @@ DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
 
 1. 每台主机一个独立公网子域名，例如 `devices-2.daqiangplatform.com`。
 2. 每台主机 frpc 使用不同的 `remotePort`（6011、6012…），并加入 frps `allowPorts`。
-3. 每台主机各自的 Nginx server block、证书和 IP 限制。
+3. 每台主机各自的 Nginx server block 和证书。
 4. ERP 侧按设备序列号选择对应桥接地址。当前代码尚未实现这个映射，扩展点是在 `device_control.issue_session` 里按 `deviceSerial` 读取 `serial → bridge URL` 配置后再签发令牌；在此之前，ERP 只会连默认 `TTS_ERP_DEVICE_BRIDGE_URL` 对应的那台主机。
 
 因此当前可用的部署形态是：
@@ -255,7 +254,7 @@ DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
 4. 按该机器的子域名/端口配置 frpc 与 Nginx，并更新 frps `allowPorts`。
 5. 在 ERP 设备绑定页登记该机器的手机序列号。
 
-每台桥接都必须只绑定 `127.0.0.1`，且公网入口要有 IP/身份门禁；令牌持有者在有效期内可以访问所连 ADB Server 上的设备。
+每台桥接都必须只绑定 `127.0.0.1`，公网入口由 HMAC 令牌 + Origin 校验保护；令牌持有者在有效期内可以访问所连 ADB Server 上的设备。
 
 ## 允许操控的条件
 
@@ -271,7 +270,7 @@ ERP 在签发令牌前检查：
 
 - 令牌是 HMAC 签名，不写入数据库；ERP 访问日志不应记录请求体。
 - `?token=` 不应出现在 Nginx access log；示例关闭该 server 的访问日志。
-- 桥接服务转发的是原始 ADB Server 会话，令牌持有者理论上可以操作该 ADB Server 上的其他设备。只向 admin/readwrite 操作者发放令牌，并保持桥接在私有网络/IP 门禁之后。
+- 桥接服务转发的是原始 ADB Server 会话，令牌持有者理论上可以操作该 ADB Server 上的其他设备。只向 admin/readwrite 操作者发放令牌，并保持桥接仅监听 `127.0.0.1`；公网入口由 HMAC 令牌 + Origin 校验保护。
 - 不把 ADB 密钥、令牌、`.env` 或设备账号写入仓库、聊天记录或截图。
 - 不在公网直接暴露 `15038`；只暴露 Nginx 的 443。frps 的 TCP 远端端口 6010 由防火墙保持仅本机可用。
 
@@ -291,7 +290,7 @@ ERP 在签发令牌前检查：
 | --- | --- |
 | “未配置设备桥接服务” | ERP 的 `TTS_ERP_DEVICE_BRIDGE_URL` / `SECRET` |
 | 401 / 令牌无效 | 两端 `DEVICE_BRIDGE_SECRET` 是否一致；令牌是否超过 120 秒 |
-| 403 / 连接被拒 | `DEVICE_BRIDGE_ALLOWED_ORIGINS` 是否精确包含 ERP 来源；Nginx `allow` 是否放行当前出口 IP |
+| 403 / 连接被拒 | `DEVICE_BRIDGE_ALLOWED_ORIGINS` 是否精确包含 ERP 来源；访问者 IP 不再受白名单限制 |
 | 502 / 504 | frpc 是否在线、`remotePort` 是否在 frps `allowPorts`、Nginx `proxy_pass` 是否指向 6010、WebSocket Upgrade 头是否设置 |
 | “连接主机桥接服务失败” | 本机 `/healthz`、frpc 日志、Nginx 错误日志、任务是否 Running |
 | 设备列表为空 / `unauthorized` | 任务账户的 ADB 授权、USB 连接、`adb devices`；换用户会换密钥 |
