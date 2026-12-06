@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import sys
 import uuid
 from datetime import date, datetime
@@ -421,7 +420,7 @@ def get_coverage_endpoint(
 def post_dumps(
     request: Request,
     body_bytes: bytes = Depends(_raw_body),
-    sess: Session = Depends(get_session),  # noqa: B008
+    sess: Session = Depends(get_session),
 ) -> JSONResponse:
     """v4 结构化 rows 写入协议。
 
@@ -1150,7 +1149,8 @@ def post_plugin_logs(
 # SPU 实际 ROI 看板 + 钻取面板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
 
-from tts_erp_v2.analytics.spu_roi import (  # noqa: E402,F401 — re-export
+from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
+from tts_erp_v2.analytics.spu_roi import (  # noqa: F401 — re-export
     drilldown_router,
     roi_router,
 )

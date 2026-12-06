@@ -24,6 +24,7 @@ _READONLY_PREFIXES = (
     "/v2/fx/",
     "/v2/sync/",
     "/v2/pages/",
+    "/v2/bi/",
     "/v2/spu-images/",
     "/v2/analytics/spu-roi/",
     "/v2/analytics/spu-profit-deterioration",

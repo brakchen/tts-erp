@@ -1,0 +1,62 @@
+import type { DecimalText } from './contracts';
+
+const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** Presentation-only: backend owns the decimal value and its precision. */
+export function formatMoney(value: DecimalText): string {
+  const number = toNumber(value);
+  return number === null ? '—' : `¥${money.format(number)}`;
+}
+
+export function formatInteger(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? '—' : integer.format(value);
+}
+
+export function formatCompact(value: DecimalText): string {
+  const number = toNumber(value);
+  return number === null ? '—' : compact.format(number);
+}
+
+/** Server ratio (0–1) rendered as a percentage; null stays honest. */
+export function formatPercent(value: DecimalText): string {
+  const number = toNumber(value);
+  return number === null ? '—' : `${money.format(number * 100)}%`;
+}
+
+export function formatRoi(value: DecimalText): string {
+  const number = toNumber(value);
+  return number === null ? '—' : number.toFixed(2);
+}
+
+export interface DisplayChange {
+  /** Presentation-only change versus the previous equal-length window. */
+  text: string;
+  direction: 'up' | 'down' | 'flat';
+}
+
+export function displayChange(current: DecimalText, previous: DecimalText): DisplayChange | null {
+  const currentValue = toNumber(current);
+  const previousValue = toNumber(previous);
+  if (currentValue === null || previousValue === null) return null;
+  if (previousValue === 0) return null;
+  const ratio = (currentValue - previousValue) / Math.abs(previousValue);
+  const direction = ratio > 0.0005 ? 'up' : ratio < -0.0005 ? 'down' : 'flat';
+  return { text: `${ratio > 0 ? '+' : ''}${(ratio * 100).toFixed(1)}%`, direction };
+}
+
+export function toNumber(value: DecimalText): number | null {
+  if (value === null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+export function formatDateRange(start: string, end: string): string {
+  return `${start} — ${end}`;
+}
+
+export function timezoneLabel(timezone: string, source: string): string {
+  if (source === 'all-shops-utc') return '全部店铺 · UTC 日界';
+  return `店铺本地 · ${timezone}`;
+}

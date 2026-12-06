@@ -148,6 +148,9 @@ def _build_routes(app: FastAPI) -> None:
     # 读 plugin.ad_* 表；URL 保持 /v2/analytics/ 前缀与 sync 端点同域。
     # 模块 tts_erp_v2/analytics/spu_roi.py 名称同理为历史残留。
     app.include_router(analytics.roi_router)
+    # 经营驾驶舱聚合读模型（GET /v2/bi/cockpit, readonly）——
+    # 窗口汇总/Top SPU 复用 spu_profitability 引擎，日趋势读 commerce + plugin.ad_daily。
+    app.include_router(analytics.cockpit_router)
     # SPU ROI 钻取面板四端点（D6 拍板：每 tab 一懒加载端点）
     app.include_router(analytics.drilldown_router)
     app.include_router(spu_deterioration_alert.router)
