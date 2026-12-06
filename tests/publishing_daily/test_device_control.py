@@ -213,7 +213,7 @@ def test_busy_automation_can_be_force_taken_over(
     configured(monkeypatch)
     binding(db_session, serial)
     db_session.add(DailyResourceLease(
-        resource_key=f"device:{serial}", state="leased", generation=1,
+        resource_key=f"device:{serial}", state="leased",
     ))
     db_session.commit()
     with client(db_session) as browser:
