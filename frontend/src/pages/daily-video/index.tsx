@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Label, ListBox, Modal, Select, Table, buttonVariants } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
+import DeviceControlDialog, { type DeviceControlTarget } from '../../shared/device-control/DeviceControlDialog';
 import type { PageProps } from '../../shared/contracts';
 import { pathFor } from '../../shared/api/paths';
 import { useOperationToast } from '../../shared/operation-toast';
@@ -28,6 +29,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
   const [selectedBatch, setSelectedBatch] = useState<string | null>(null);
   const [selectedHold, setSelectedHold] = useState<string | null>(() => new URLSearchParams(window.location.search).get('incidentId'));
   const [handoff, setHandoff] = useState<Hold>();
+  const [control, setControl] = useState<{ target: DeviceControlTarget; title: string }>();
   const command = useDailyCommand(root);
   const notify = useOperationToast();
   const refresh = () => setRevision((value) => value + 1);
@@ -109,7 +111,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <ReadError name="人工待办" error={holds.error} />
       {holds.loading && !holds.data && <p role="status">正在读取人工待办…</p>}
       {holds.data && <>{holds.data.items.length === 0 && <p>当前没有需要人工处理的待办。</p>}
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">{holds.data.items.map((hold) => <HoldCard key={hold.incidentId} hold={hold} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={(row) => setSelectedHold(row.incidentId)} />)}</div>
+        <div className="grid min-w-0 gap-4 xl:grid-cols-2">{holds.data.items.map((hold) => <HoldCard key={hold.incidentId} hold={hold} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={(row) => setSelectedHold(row.incidentId)} onControl={canWrite ? (row) => setControl({ target: { incidentId: row.incidentId }, title: `${row.deviceLabel} 远程操控` }) : undefined} />)}</div>
         <Pagination name="人工待办" {...holds} />
       </>}
     </section>
@@ -140,7 +142,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       {resources.loading && !resources.data && <p role="status">正在读取设备状态…</p>}
       {resources.data && <>{resources.data.items.length === 0 && <p>暂无设备记录。</p>}<div className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">{resources.data.items.map((resource) => <article key={resource.resourceId} className="space-y-3 rounded-lg border border-default p-4"><h3 className="font-semibold">{resource.label}</h3><Facts items={[
         ['设备标识', resource.deviceSerialMasked], ['状态', resource.statusLabel], ['当前任务', resource.activeTaskLabel], ['暂停或等待原因', resource.pauseReason], ['设备收尾', resource.closeoutStatusLabel], ['最近心跳', resource.lastHeartbeatAt], ['执行者最近在线', resource.lastExecutorSeenAt],
-      ]} /></article>)}</div><Pagination name="设备" {...resources} /></>}
+      ]} />{canWrite && <Button size="sm" variant="secondary" onPress={() => setControl({ target: { resourceId: resource.resourceId }, title: `${resource.label} 远程操控` })}>远程操控</Button>}</article>)}</div><Pagination name="设备" {...resources} /></>}
     </section>
 
     <Modal.Backdrop isOpen={selectedBatch !== null} onOpenChange={(open) => { if (!open) setSelectedBatch(null); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
@@ -164,7 +166,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <Modal.CloseTrigger aria-label="关闭人工待办" /><Modal.Header><Modal.Heading>人工待办详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-4"><ReadError name="人工待办详情" error={holdDetail.error} />
         {holdDetail.loading && !holdDetail.data && <p role="status">正在读取人工待办…</p>}
         {holdDetail.data && holdDetail.data.incidentId !== selectedHold && <p role="alert">待办身份不匹配，请重新查询。</p>}
-        {holdDetail.data && holdDetail.data.incidentId === selectedHold && <HoldCard hold={holdDetail.data} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={() => refresh()} />}
+        {holdDetail.data && holdDetail.data.incidentId === selectedHold && <HoldCard hold={holdDetail.data} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={() => refresh()} onControl={canWrite ? (row) => setControl({ target: { incidentId: row.incidentId }, title: `${row.deviceLabel} 远程操控` }) : undefined} />}
       </Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
 
     <Modal.Backdrop isOpen={handoff !== undefined} onOpenChange={(open) => { if (!open && !command.pending) setHandoff(undefined); }}><Modal.Container size="sm"><Modal.Dialog>
@@ -172,6 +174,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
         {command.failure?.needsCheck && <p role="status">本次请求结果待核对。关闭此窗口后，使用页面“查询当前事实”，不要重复提交。</p>}
       </Modal.Body><Modal.Footer><Button variant="secondary" isDisabled={command.pending} onPress={() => setHandoff(undefined)}>暂不交还</Button><Button isDisabled={command.blocked || !canWrite} onPress={() => { if (handoff) void actHold(handoff, 'request_recheck'); }}>确认交还并请求检查</Button></Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
+    <DeviceControlDialog rootPath={root} open={control !== undefined} target={control?.target} title={control?.title} onClose={() => setControl(undefined)} />
   </div>;
 }
 

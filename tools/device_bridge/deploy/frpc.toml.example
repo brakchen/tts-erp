@@ -1,0 +1,20 @@
+# Merge this proxy into the Windows host's existing frpc config.
+# frps must allow the remote port below (production uses 6010; 6000-6009 are
+# already occupied by Nginx/frps on the API server).
+#
+# Nginx terminates TLS/WebSocket and proxies to 127.0.0.1:<remotePort>.
+# Do not expose the remote port publicly; frps/firewall must keep it local.
+#
+# Do not put the real frp token in Git.
+
+serverAddr = "<frps-host>"
+serverPort = 7000
+auth.method = "token"
+auth.token = "<frp-token>"
+
+[[proxies]]
+name = "device-bridge"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 15038
+remotePort = 6010

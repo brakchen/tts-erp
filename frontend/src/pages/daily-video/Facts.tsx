@@ -30,8 +30,8 @@ export function Pagination({ name, hasPrevious, hasNext, loading, blocked, previ
 }) {
   return <nav aria-label={`${name}分页`} className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" isDisabled={!hasPrevious || loading || blocked} onPress={previous}>上一页</Button><Button variant="secondary" size="sm" isDisabled={!hasNext || loading || blocked} onPress={next}>下一页</Button></nav>;
 }
-export function HoldCard({ hold, disabled, onAction, onDetail }: {
-  hold: Hold; disabled: boolean; onAction: (hold: Hold, action: 'ack' | 'request_recheck') => void; onDetail: (hold: Hold) => void;
+export function HoldCard({ hold, disabled, onAction, onDetail, onControl }: {
+  hold: Hold; disabled: boolean; onAction: (hold: Hold, action: 'ack' | 'request_recheck') => void; onDetail: (hold: Hold) => void; onControl?: (hold: Hold) => void;
 }) {
   return <article aria-label={`${hold.deviceLabel}人工待办`} className="space-y-3 rounded-lg border border-warning p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{hold.deviceLabel} · {hold.statusLabel}</h3><span className="text-sm">{hold.deviceSerialMasked}</span></div>
@@ -45,6 +45,7 @@ export function HoldCard({ hold, disabled, onAction, onDetail }: {
     <div className="flex flex-wrap gap-2">
       {hold.allowedActions.includes('ack') && <Button variant="secondary" isDisabled={disabled} onPress={() => onAction(hold, 'ack')}>我来处理</Button>}
       {hold.allowedActions.includes('request_recheck') && <Button isDisabled={disabled} onPress={() => onAction(hold, 'request_recheck')}>已处理，请检查</Button>}
+      {onControl && <Button variant="secondary" isDisabled={disabled} onPress={() => onControl(hold)}>远程操控</Button>}
       <Button variant="tertiary" onPress={() => onDetail(hold)}>查看待办详情</Button>
     </div>
   </article>;

@@ -1,0 +1,410 @@
+import { Alert, Button, Spinner } from '@heroui/react';
+import { AdbServerClient, type Adb } from '@yume-chan/adb';
+import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy';
+import {
+  AndroidKeyCode,
+  AndroidKeyEventAction,
+  AndroidMotionEventAction,
+  AndroidMotionEventButton,
+  ScrcpyInstanceId,
+  ScrcpyPointerId,
+  type ScrcpyControlMessageWriter,
+} from '@yume-chan/scrcpy';
+import {
+  BitmapVideoFrameRenderer,
+  WebCodecsVideoDecoder,
+  WebGLVideoFrameRenderer,
+} from '@yume-chan/scrcpy-decoder-webcodecs';
+import { ReadableStream as TangoReadableStream, WritableStream as TangoWritableStream } from '@yume-chan/stream-extra';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { ApiError, requestJson } from '../api/client';
+import { errorCopy } from '../api/error-copy';
+import {
+  WebSocketServerConnector,
+  decodeDeviceControlSession,
+  deviceBridgeUrl,
+  scrcpyServerUrl,
+  type DeviceControlSession,
+} from './websocket-adb';
+
+export type DeviceControlTarget =
+  | { incidentId: string }
+  | { resourceId: string }
+  | { deviceSerial: string };
+
+interface Props {
+  rootPath: string;
+  open: boolean;
+  target?: DeviceControlTarget;
+  title?: string;
+  /** Pre-issued session for tests or hosts that already obtained a token. */
+  sessionOverride?: DeviceControlSession;
+  onClose: () => void;
+}
+
+type Phase = 'idle' | 'authorizing' | 'connecting' | 'streaming' | 'error';
+type ScrcpyClient = AdbScrcpyClient<AdbScrcpyOptionsLatest<boolean>>;
+type VideoStream = NonNullable<Awaited<ScrcpyClient['videoStream']>>;
+
+interface Runtime {
+  connector: WebSocketServerConnector;
+  adb: Adb;
+  scrcpy: ScrcpyClient;
+  video: VideoStream;
+  decoder: WebCodecsVideoDecoder;
+  controller: ScrcpyControlMessageWriter;
+}
+
+const SERVER_PATH = '/data/local/tmp/tts-scrcpy-server-v3.3.3';
+const PHASE_LABEL: Record<Phase, string> = {
+  idle: '准备中…',
+  authorizing: '正在申请操控权限…',
+  connecting: '正在连接设备…',
+  streaming: '已连接',
+  error: '连接失败',
+};
+
+function targetKey(target?: DeviceControlTarget): string {
+  if (!target) return '';
+  if ('incidentId' in target) return `i:${target.incidentId}`;
+  if ('resourceId' in target) return `r:${target.resourceId}`;
+  return `d:${target.deviceSerial}`;
+}
+
+function controlError(error: unknown): string {
+  if (error instanceof ApiError) {
+    const detail = error.detail;
+    const code = typeof detail === 'object' && detail !== null && !Array.isArray(detail)
+      ? (detail as Record<string, unknown>).code
+      : undefined;
+    switch (code) {
+      case 'DEVICE_BRIDGE_NOT_CONFIGURED':
+        return '未配置设备桥接服务。请设置 TTS_ERP_DEVICE_BRIDGE_URL 与 TTS_ERP_DEVICE_BRIDGE_SECRET。';
+      case 'DEVICE_BUSY':
+        return '设备正在执行自动任务，请等任务结束后再操控。';
+      case 'DEVICE_NOT_BOUND':
+        return '设备未绑定到店铺，请先在设备绑定管理中登记。';
+      case 'DEVICE_DISABLED':
+        return '设备已停用，请先在设备绑定管理中启用。';
+      case 'DEVICE_CONTROL_NOT_AVAILABLE':
+        return '该人工待办已处理，或当前设备不允许远程操控。';
+      case 'DEVICE_SERIAL_INVALID':
+        return '设备序列号无效。';
+      case 'DEVICE_NOT_FOUND':
+        return '设备不存在或当前不可用。';
+      default:
+        return errorCopy(error);
+    }
+  }
+  if (error instanceof Error) return error.message;
+  return '远程操控连接失败';
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+async function fetchServer(session: DeviceControlSession, signal: AbortSignal): Promise<Uint8Array> {
+  const response = await fetch(scrcpyServerUrl(session.bridgeUrl, session.token), { signal });
+  if (!response.ok) {
+    throw new Error(response.status === 503
+      ? '主机桥接服务未安装 scrcpy-server，请先运行 npm run fetch-server。'
+      : `读取 scrcpy-server 失败（HTTP ${response.status}）。`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function dispose(runtime: Runtime | undefined): Promise<void> {
+  if (!runtime) return;
+  try {
+    await runtime.scrcpy.close();
+  } catch {
+    // Best-effort cleanup.
+  }
+  try {
+    runtime.decoder.dispose();
+  } catch {
+    // Best-effort cleanup.
+  }
+  try {
+    await runtime.adb.close();
+  } catch {
+    // Best-effort cleanup.
+  }
+  runtime.connector.close();
+}
+
+export default function DeviceControlDialog({ rootPath, open, target, title, sessionOverride, onClose }: Props) {
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [error, setError] = useState<string>();
+  const [session, setSession] = useState<DeviceControlSession>();
+  const [text, setText] = useState('');
+  const runtime = useRef<Runtime | undefined>(undefined);
+  const viewport = useRef<HTMLDivElement | null>(null);
+  const key = targetKey(target);
+
+  useEffect(() => {
+    if (!open || !target) return;
+    const abort = new AbortController();
+    let here = true;
+    setPhase('authorizing');
+    setError(undefined);
+    setSession(undefined);
+
+    async function connect() {
+      const current = sessionOverride ?? decodeDeviceControlSession((await requestJson<unknown>(
+        rootPath,
+        '/v2/daily-video/device-control/session',
+        { method: 'POST', body: JSON.stringify(target), signal: abort.signal },
+      )).data);
+      if (!here) return;
+      setSession(current);
+      setPhase('connecting');
+
+      const connector = new WebSocketServerConnector(
+        deviceBridgeUrl(current.bridgeUrl, current.token),
+      );
+      const client = new AdbServerClient(connector);
+      let adb: Adb | undefined;
+      let scrcpy: ScrcpyClient | undefined;
+      let cleaned = false;
+      const cleanupLocal = async () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (scrcpy) {
+          try { await scrcpy.close(); } catch { /* best effort */ }
+        }
+        if (adb) {
+          try { await adb.close(); } catch { /* best effort */ }
+        }
+        connector.close();
+      };
+      try {
+        adb = await client.createAdb({ serial: current.deviceSerial });
+        if (!here) { await cleanupLocal(); return; }
+        const server = await fetchServer(current, abort.signal);
+        await AdbScrcpyClient.pushServer(
+          adb,
+          new TangoReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(server);
+              controller.close();
+            },
+          }),
+          SERVER_PATH,
+        );
+        if (!here) { await cleanupLocal(); return; }
+        const options = new AdbScrcpyOptionsLatest<boolean>({
+          audio: false,
+          control: true,
+          maxSize: 1024,
+          videoBitRate: 4_000_000,
+          maxFps: 30,
+          scid: ScrcpyInstanceId.random(),
+          tunnelForward: true,
+        });
+        scrcpy = await AdbScrcpyClient.start(adb, SERVER_PATH, options);
+        void scrcpy.output.pipeTo(new TangoWritableStream<string>({
+          write() {
+            // Drain scrcpy server logs; they are diagnostic only.
+          },
+        })).catch(() => undefined);
+        if (!here) { await cleanupLocal(); return; }
+        const video = await scrcpy.videoStream;
+        if (!here) { await cleanupLocal(); return; }
+        if (!video) throw new Error('设备没有返回视频流。');
+        const controller = scrcpy.controller;
+        if (!controller) throw new Error('scrcpy 控制通道未建立。');
+        if (!WebCodecsVideoDecoder.isSupported) throw new Error('当前浏览器不支持 WebCodecs，请使用 Chrome 或 Edge。');
+
+        const canvas = document.createElement('canvas');
+        canvas.style.width = '100%';
+        canvas.style.height = '100%';
+        canvas.style.objectFit = 'contain';
+        canvas.style.display = 'block';
+        canvas.style.touchAction = 'none';
+        const renderer = WebGLVideoFrameRenderer.isSupported
+          ? new WebGLVideoFrameRenderer(canvas)
+          : new BitmapVideoFrameRenderer(canvas);
+        const decoder = new WebCodecsVideoDecoder({ codec: video.metadata.codec, renderer });
+        runtime.current = { connector, adb, scrcpy, video, decoder, controller };
+        cleaned = true;
+        viewport.current?.replaceChildren(canvas);
+        void video.stream.pipeTo(decoder.writable).then(() => {
+          if (here) {
+            setPhase('error');
+            setError('设备视频流已断开，请关闭后重试。');
+          }
+        }).catch((reason: unknown) => {
+          if (here) {
+            setPhase('error');
+            setError(reason instanceof Error ? reason.message : '视频流中断。');
+          }
+        });
+        setPhase('streaming');
+      } catch (reason) {
+        await cleanupLocal();
+        throw reason;
+      }
+    }
+
+    void connect().catch((reason: unknown) => {
+      if (here && !abort.signal.aborted) {
+        setPhase('error');
+        setError(controlError(reason));
+      }
+    });
+
+    return () => {
+      here = false;
+      abort.abort();
+      const current = runtime.current;
+      runtime.current = undefined;
+      void dispose(current);
+    };
+  }, [key, open, rootPath, sessionOverride]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const node = viewport.current;
+    if (!node) return undefined;
+    const wheel = (event: WheelEvent) => {
+      const active = runtime.current;
+      if (!active) return;
+      const point = mapPoint(active, node, event.clientX, event.clientY);
+      if (!point) return;
+      event.preventDefault();
+      void active.controller.injectScroll({
+        videoWidth: point.width,
+        videoHeight: point.height,
+        pointerX: point.x,
+        pointerY: point.y,
+        scrollX: -event.deltaX / 100,
+        scrollY: -event.deltaY / 100,
+        buttons: 0,
+      }).catch(() => undefined);
+    };
+    node.addEventListener('wheel', wheel, { passive: false });
+    return () => node.removeEventListener('wheel', wheel);
+  }, [open]);
+
+  if (!open) return null;
+
+  function pointOf(event: ReactPointerEvent<HTMLDivElement>) {
+    const current = runtime.current;
+    return current ? mapPoint(current, event.currentTarget, event.clientX, event.clientY) : undefined;
+  }
+
+  function touch(action: AndroidMotionEventAction, event: ReactPointerEvent<HTMLDivElement>) {
+    const current = runtime.current;
+    const point = pointOf(event);
+    if (!current || !point) return;
+    event.preventDefault();
+    const pointerId = event.pointerType === 'mouse' ? ScrcpyPointerId.Finger : BigInt(event.pointerId);
+    void current.controller.injectTouch({
+      action,
+      pointerId,
+      videoWidth: point.width,
+      videoHeight: point.height,
+      pointerX: point.x,
+      pointerY: point.y,
+      pressure: event.pressure || 1,
+      actionButton: AndroidMotionEventButton.Primary,
+      buttons: event.buttons,
+    }).catch(() => undefined);
+  }
+
+  function press(keyCode: AndroidKeyCode) {
+    const current = runtime.current;
+    if (!current) return;
+    void current.controller.injectKeyCode({
+      action: AndroidKeyEventAction.Down,
+      keyCode,
+      metaState: 0,
+      repeat: 0,
+    }).then(() => current.controller.injectKeyCode({
+      action: AndroidKeyEventAction.Up,
+      keyCode,
+      metaState: 0,
+      repeat: 0,
+    })).catch(() => undefined);
+  }
+
+  function back() {
+    const current = runtime.current;
+    if (!current) return;
+    void current.controller.backOrScreenOn(AndroidKeyEventAction.Down)
+      .then(() => current.controller.backOrScreenOn(AndroidKeyEventAction.Up))
+      .catch(() => undefined);
+  }
+
+  function sendText() {
+    const current = runtime.current;
+    const value = text.trim();
+    if (!current || !value) return;
+    void current.controller.injectText(value).then(() => setText('')).catch(() => undefined);
+  }
+
+  return <div className="fixed inset-0 z-50 flex min-h-0 flex-col gap-2 bg-black/95 p-3 text-white" role="dialog" aria-modal="true" aria-label={title ?? '远程操控设备'}>
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-lg font-semibold">{title ?? '远程操控设备'}</h2>
+      {session && <span className="text-sm text-white/70">{session.deviceSerial} · {session.mode === 'hold' ? '人工处理' : '空闲设备'}</span>}
+      <span className="text-sm text-white/60">{PHASE_LABEL[phase]}</span>
+      <div className="ml-auto flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={back}>返回</Button>
+        <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.AndroidHome)}>主页</Button>
+        <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.Enter)}>回车</Button>
+        <Button size="sm" variant="danger" onPress={onClose}>关闭</Button>
+      </div>
+    </div>
+    {error && <Alert status="danger"><Alert.Content><Alert.Title>无法操控设备</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
+    <div
+      ref={viewport}
+      className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-lg bg-black"
+      onContextMenu={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        touch(AndroidMotionEventAction.Down, event);
+      }}
+      onPointerMove={(event) => touch(event.buttons === 0 ? AndroidMotionEventAction.HoverMove : AndroidMotionEventAction.Move, event)}
+      onPointerUp={(event) => touch(AndroidMotionEventAction.Up, event)}
+      onPointerCancel={(event) => touch(AndroidMotionEventAction.Up, event)}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
+      }}
+    />
+    {phase !== 'streaming' && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); sendText(); } }}
+        placeholder="输入文字后发送到手机当前输入框"
+        aria-label="发送文字到手机"
+        maxLength={500}
+      />
+      <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming' || !text.trim()} onPress={sendText}>发送文字</Button>
+      <span className="text-xs text-white/50">触控直接操作画面；返回/主页/回车在工具栏。</span>
+    </div>
+  </div>;
+}
+
+function mapPoint(runtime: Runtime, node: HTMLDivElement, clientX: number, clientY: number) {
+  const width = runtime.video.width;
+  const height = runtime.video.height;
+  if (!width || !height) return undefined;
+  const rect = node.getBoundingClientRect();
+  if (!rect.width || !rect.height) return undefined;
+  const scale = Math.min(rect.width / width, rect.height / height);
+  const displayWidth = width * scale;
+  const displayHeight = height * scale;
+  const left = rect.left + (rect.width - displayWidth) / 2;
+  const top = rect.top + (rect.height - displayHeight) / 2;
+  return {
+    x: clamp((clientX - left) / displayWidth, 0, 1) * width,
+    y: clamp((clientY - top) / displayHeight, 0, 1) * height,
+    width,
+    height,
+  };
+}

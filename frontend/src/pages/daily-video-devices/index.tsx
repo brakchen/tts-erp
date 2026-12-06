@@ -1,4 +1,5 @@
 import { displayShopName } from '../../shared/shop-name';
+import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
 import PageIntro from '../../shared/PageIntro';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Chip, FieldError, Input, Label, ListBox, Modal, Select, Table, TextField } from '@heroui/react';
@@ -33,12 +34,14 @@ function validate(draft: Draft, editing: boolean): Record<string, string> {
 
 export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
+  const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
   const [refresh, setRefresh] = useState(0);
   const [list, setList] = useState<{ loading: boolean; items?: DeviceBinding[]; error?: string }>({ loading: true });
   const [shops, setShops] = useState<{ loading: boolean; options?: ShopOption[]; error?: string }>({ loading: true });
   const [shopFilter, setShopFilter] = useState('all');
   const [dialog, setDialog] = useState<Dialog>();
   const [toggle, setToggle] = useState<DeviceBinding>();
+  const [control, setControl] = useState<{ deviceSerial: string; title: string }>();
   const [pending, setPending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dialogError, setDialogError] = useState<string>();
@@ -196,6 +199,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       </Select>
     </div>
     {!canWrite && <p className="erp-table-meta">当前为只读权限，绑定的新增、调整与启停需要写入权限。</p>}
+    {canWrite && !canControl && <p className="erp-table-meta">远程操控需要「每日发布」页面权限，请联系管理员授权。</p>}
     {shops.error && <Alert status="warning"><Alert.Content><Alert.Title>店铺列表读取失败</Alert.Title><Alert.Description>{shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。</Alert.Description></Alert.Content></Alert>}
     <section aria-label="设备绑定列表" aria-busy={list.loading}>
       {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => setRefresh((value) => value + 1)}>重试</Button></Alert.Content></Alert>}
@@ -208,6 +212,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" isDisabled={!canWrite || !canControl || pending || !binding.enabled} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
           <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
           <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
         </div></Table.Cell>
@@ -234,6 +239,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Button variant={toggle?.enabled ? 'danger' : 'primary'} isDisabled={pending} onPress={() => { void confirmToggle(); }}>{pending ? '提交中…' : toggle?.enabled ? '确认停用' : '确认启用'}</Button>
       </Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
+    <DeviceControlDialog rootPath={bootstrap.rootPath} open={control !== undefined} target={control ? { deviceSerial: control.deviceSerial } : undefined} title={control?.title} onClose={() => setControl(undefined)} />
   </div>;
 }
 
