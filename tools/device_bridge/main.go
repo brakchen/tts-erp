@@ -69,6 +69,7 @@ func main() {
 	}
 	logger.Printf("device bridge listening on http://%s", listener.Addr())
 	logger.Printf("ADB server target %s", net.JoinHostPort(cfg.ADBHost, strconv.Itoa(cfg.ADBPort)))
+	startPresenceReporter(cfg, logger)
 	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Fatalf("serve: %v", err)
 	}

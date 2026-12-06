@@ -140,6 +140,29 @@ class DailyDeviceControlLease(Base):
     forced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class DailyDevicePresence(Base):
+    """Last ADB presence reported by a host-side bridge for one device."""
+
+    __tablename__ = "daily_device_presence"
+    __table_args__ = (
+        CheckConstraint(
+            "adb_state IN ('device','offline','unauthorized','unknown')",
+            name="daily_device_presence_state_check",
+        ),
+        CheckConstraint(
+            "device_serial ~ '^[A-Za-z0-9]{4,64}$'",
+            name="daily_device_presence_serial_check",
+        ),
+        {"schema": "publishing"},
+    )
+    device_serial: Mapped[str] = mapped_column(Text, primary_key=True)
+    adb_state: Mapped[str] = mapped_column(Text, nullable=False)
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 class DailyExecutionSession(Base):
     __tablename__ = "daily_execution_sessions"
     __table_args__ = (UniqueConstraint("actor", "request_id", name="uq_daily_session_request"), {"schema": "publishing"})

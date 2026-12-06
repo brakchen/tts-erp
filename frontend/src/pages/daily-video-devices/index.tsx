@@ -23,6 +23,13 @@ function localTime(value: string) {
   return Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN') : value;
 }
 
+function PresenceChip({ binding }: { binding: DeviceBinding }) {
+  if (binding.online) return <Chip size="sm" variant="soft" color="success">在线</Chip>;
+  if (binding.adbState === 'unauthorized') return <Chip size="sm" variant="soft" color="warning">未授权</Chip>;
+  if (binding.adbState) return <Chip size="sm" variant="soft" color="default">离线</Chip>;
+  return <Chip size="sm" variant="soft" color="default">未知</Chip>;
+}
+
 function validate(draft: Draft, editing: boolean): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!editing && !SERIAL_PATTERN.test(draft.deviceSerial.trim())) errors.deviceSerial = '4–64 位字母或数字';
@@ -52,7 +59,10 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
           <p className="erp-table-meta break-words">{binding.machineLabel}</p>
         </div>
       </div>
-      <Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip>
+        <PresenceChip binding={binding} />
+      </div>
     </div>
     <dl className="grid grid-cols-1 gap-3 text-sm">
       <div className="min-w-0"><dt className="text-xs text-muted">设备序列号</dt><dd className="erp-table-id break-all">{binding.deviceSerial}</dd></div>
@@ -107,6 +117,13 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       });
     return () => controller.abort();
   }, [bootstrap.rootPath, refresh]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') setRefresh((value) => value + 1);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     requestJson<unknown>(bootstrap.rootPath, '/v2/commerce/channel-accounts?platform=tiktok&view=management&limit=200', { signal: controller.signal })
@@ -301,7 +318,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         </div>
         <div className="hidden md:block">
           <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="设备绑定表格"><Table.Content aria-label="设备绑定列表" className="erp-table-content"><Table.Header className="erp-table-head">
-        {['选择', '机号', '设备序列号', '店铺', '状态', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'}>{name === '选择'
+        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'}>{name === '选择'
           ? <Checkbox slot={null} aria-label="选择全部设备绑定" isSelected={items.length > 0 && selectedRows.length === items.length}
               onChange={(checked) => setSelected(checked ? items.map((binding) => binding.deviceSerial) : [])}>
               <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
@@ -318,6 +335,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell"><p className="erp-table-id">{binding.deviceSerial}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="font-medium">{shopName(binding.shopPk)}</p><p className="erp-table-meta">shopPk {binding.shopPk}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip></Table.Cell>
+        <Table.Cell className="erp-table-cell"><PresenceChip binding={binding} /></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" isDisabled={!canWrite || !canControl || pending || !binding.enabled} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>

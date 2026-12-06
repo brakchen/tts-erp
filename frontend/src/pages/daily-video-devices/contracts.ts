@@ -6,6 +6,10 @@ export interface DeviceBinding {
   enabled: boolean;
   rowVersion: number;
   updatedAt: string;
+  /** Bridge-reported presence; absent on upsert responses. */
+  online?: boolean;
+  adbState?: string | null;
+  lastSeenAt?: string | null;
 }
 
 /** Minimal shop projection for binding options; the shops page owns the full shape. */
@@ -32,6 +36,9 @@ export function decodeBinding(value: unknown): DeviceBinding {
     deviceSerial: value.deviceSerial, shopPk: value.shopPk, machineLabel: value.machineLabel,
     machineIndex: value.machineIndex, enabled: value.enabled,
     rowVersion: value.rowVersion as number, updatedAt: value.updatedAt,
+    online: value.online === true,
+    adbState: typeof value.adbState === 'string' ? value.adbState : null,
+    lastSeenAt: typeof value.lastSeenAt === 'string' ? value.lastSeenAt : null,
   };
 }
 
