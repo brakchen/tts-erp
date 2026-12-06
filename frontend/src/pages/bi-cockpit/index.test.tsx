@@ -9,7 +9,7 @@ vi.mock('./ShopComparison', () => ({
   default: ({ shops, onSelect }: { shops: { shop_pk: number; account_name: string | null }[]; onSelect: (shopPk: number) => void }) =>
     shops.length === 0
       ? <p>当前范围暂无店铺经营数据</p>
-      : <button type="button" onClick={() => onSelect(shops[0].shop_pk)}>切换到 {shops[0].account_name}</button>,
+      : <div>{shops.map((shop) => <button key={shop.shop_pk} type="button" onClick={() => onSelect(shop.shop_pk)}>切换到 {shop.account_name}</button>)}</div>,
 }));
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', releaseId: 'TEST', navigation: [] } };
@@ -67,7 +67,7 @@ describe('business cockpit page', () => {
     expect(within(screen.getByRole('region', { name: '净利' })).getByText('¥120.50')).toBeVisible();
     expect(within(screen.getByRole('region', { name: '真实 ROI' })).getByText('1.50')).toBeVisible();
     expect(within(screen.getByRole('region', { name: '订单数' })).getByText('12')).toBeVisible();
-    expect(screen.getByRole('button', { name: '切换到 测试店铺' })).toBeVisible();
+    expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.getByText('12 / 4,299')).toBeVisible();
 
     const link = screen.getByRole('link', { name: '测试商品' });
@@ -97,6 +97,26 @@ describe('business cockpit page', () => {
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     const gmv = await screen.findByRole('region', { name: 'GMV' });
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+  });
+
+  it('shows shop comparison only when more than one shop is in scope', async () => {
+    const twoShops = {
+      ...payload,
+      shops: [
+        payload.shops[0],
+        { ...payload.shops[0], shop_pk: 2, shop_id: 'TEST_SHOP_2', account_name: '第二店铺' },
+      ],
+    };
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(twoShops) : responses(url)));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    expect(await screen.findByText('店铺对比')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '切换到 第二店铺' }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('shop_pk=2'))).toBe(true);
+    });
+    await waitFor(() => expect(screen.queryByText('店铺对比')).toBeNull());
   });
 
   it('applies an explicit start and end date', async () => {
