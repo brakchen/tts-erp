@@ -141,3 +141,39 @@ body .button:not(.button--icon-only, .erp-metric-hint, :has(> img)) {
   line-height: var(--erp-control-line-height);
 }
 input[type=date]::-webkit-datetime-edit { font-family: inherit; }
+
+/* Daily-video device bindings: stacked labels and full-width controls on phones. */
+@media (max-width: 767px) {
+  .erp-shell .erp-main .erp-device-filters [data-slot=select]:has(> [data-slot=label]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .erp-shell .erp-main .erp-device-filters [data-slot=select]:has(> [data-slot=label]) > [data-slot=label] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .erp-shell .erp-main .erp-device-filters [data-slot=select]:has(> [data-slot=label]) > [data-slot=select-trigger] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .erp-device-form.erp-device-form :is([data-slot=textfield], [data-slot=select]):has(> :is(label, [data-slot=label])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .erp-device-form.erp-device-form :is([data-slot=textfield], [data-slot=select]):has(> :is(label, [data-slot=label])) > :is(label, [data-slot=label]) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .erp-device-form.erp-device-form :is([data-slot=textfield], [data-slot=select]):has(> :is(label, [data-slot=label])) > :is(input, [data-slot=select-trigger]) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .erp-device-form.erp-device-form :is([data-slot=textfield], [data-slot=select]):has(> :is(label, [data-slot=label])) > :is([slot=description], [slot=errorMessage], [data-slot=field-error], [data-slot=description]) {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 767px) {
+  .erp-shell .erp-main .erp-intro-actions:has(.erp-device-intro-actions),
+  .erp-device-intro-actions {
+    width: 100%;
+  }
+}

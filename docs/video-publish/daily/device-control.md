@@ -256,15 +256,19 @@ DEVICE_BRIDGE_ALLOWED_ORIGINS=https://chen.daqiangplatform.com
 
 每台桥接都必须只绑定 `127.0.0.1`，公网入口由 HMAC 令牌 + Origin 校验保护；令牌持有者在有效期内可以访问所连 ADB Server 上的设备。
 
-## 允许操控的条件
+## 并发控制与强抢
 
-ERP 在签发令牌前检查：
+ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 90 秒，前端每 20 秒心跳续期），并与自动发布共用同一个设备槽 advisory lock：
 
 - 设备已在“设备绑定”中登记且启用；
-- 设备空闲，或存在该设备的 captcha 人工待办；
-- 设备正在执行自动动作且没有人工待办时返回 `DEVICE_BUSY`，避免人工操作打断发布。
+- 另一个**人工会话**正在操控 → `DEVICE_CONTROL_OCCUPIED`；页面提示后可选择“强行抢占”；
+- 设备正在执行**自动发布任务或旧手动发布任务** → `DEVICE_BUSY`；页面同样允许“强行抢占”，但会提示可能与当前任务冲突，可能造成失败或结果未知；
+- 存在该设备的 captcha 人工待办 → 允许直接进入，不需要抢占；
+- 强抢会生成新的 `sessionId/generation`，旧人工会话的心跳返回 `DEVICE_CONTROL_PREEMPTED`；如果桥接支持，还会立即通过 `/sessions/close` 关闭旧 WebSocket（close code 4001），旧页面显示“设备已被其他会话接管”。
 
-令牌有效期 120 秒，只用于建立连接；已建立的 WebSocket 不因令牌过期而断开。
+自动发布任务不是通过远程 WebSocket 运行的，所以强抢不会“关闭”自动任务进程；它只会取得人工控制租约，后续自动领取会看到 `MANUAL_DEVICE_BUSY`。已经在跑的自动任务可能继续操作手机，人工操作会与其冲突。
+
+令牌有效期 120 秒，只用于建立连接；已建立的 WebSocket 不因令牌过期而断开。人工控制租约到期后，新会话可以获取；旧连接由心跳或桥接关闭。
 
 ## 安全边界
 
@@ -282,7 +286,8 @@ ERP 在签发令牌前检查：
 4. 用令牌通过 `wss://devices.daqiangplatform.com/bridge` 发送 `host:devices`，应返回两台手机（验证 TLS、Nginx、frp、桥接、ADB 全链路）。
 5. ERP 每日发布页对待办点“远程操控”，确认画面、触控、返回/主页/回车、文字发送可用。此步要求生产 API/前端已经部署本功能代码；生产仍是旧 SHA 时先走正常发布流程。
 6. 关闭窗口后确认 `adb shell pidof com.genymobile.scrcpy.Server` 没有残留进程。
-7. 设备正在执行自动动作时点击“远程操控”，应看到“设备正在执行自动任务”。
+7. 设备正在执行自动动作时点击“远程操控”，应看到“设备正在执行自动任务”，并提供“强行抢占”；抢占后确认自动任务仍在运行、页面有冲突提示。
+8. 用两个浏览器/两个账号连接同一台手机：第二个应看到“设备已被另一个会话操控”；强行抢占后第一个画面立即断开或在一个心跳周期内提示“设备已被其他会话接管”。
 
 ## 常见故障
 
@@ -299,6 +304,10 @@ ERP 在签发令牌前检查：
 | `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.mjs`；`Apply` 会尝试清理匹配进程 |
 | 任务不启动 | 用户未登录、Node 路径失效、任务历史；`Get-ScheduledTaskInfo` 查看 `LastTaskResult` |
 | 关闭后手机仍被占用 | 检查 scrcpy 进程；必要时 `adb shell pkill -f com.genymobile.scrcpy.Server` |
+| `DEVICE_CONTROL_OCCUPIED` | 另一个会话持有 90 秒人工租约；等待其过期，或点“强行抢占” |
+| `DEVICE_CONTROL_PREEMPTED` | 当前会话已被其他会话抢占；关闭后重新进入 |
+| 强抢后旧画面未立即断开 | 桥接需为新版本且 `/sessions/close` 可达；旧页面会在下一次心跳（≤20 秒）关闭，检查桥接日志/Nginx |
+| 自动任务与人工操作互相干扰 | 强抢只取得人工租约，不会停止已运行的 uiautomator2 任务；需要先停自动任务或接受冲突 |
 
 ## 升级与回退
 

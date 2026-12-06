@@ -6,7 +6,10 @@ const valid = {
   token: 'payload.signature',
   expiresAt: '2026-12-06T12:00:00+00:00',
   deviceSerial: '2d1a8b73',
+  sessionId: '123e4567-e89b-12d3-a456-426614174000',
+  generation: 1,
   mode: 'hold',
+  automationBusy: false,
 };
 
 describe('device control session', () => {

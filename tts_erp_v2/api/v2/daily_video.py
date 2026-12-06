@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
-from tts_erp_v2.publishing.daily import read_model, service
+from tts_erp_v2.publishing.daily import device_control, read_model, service
 from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError, canonical_hash
 from tts_erp_v2.publishing.daily.repository import (
     add_event,
@@ -273,8 +273,25 @@ def device_binding(serial: str, body: Payload, request: Request, session: Sessio
 
 @router.post("/device-control/session")
 def device_control_session(body: Payload, request: Request, session: SessionDep):
-    """Mint a short-lived token for the host-side ADB bridge."""
-    return call(session, request, "device_control_session", body)
+    """Acquire a TTL-bound control lease and mint a host-side bridge token."""
+    result = call(session, request, "device_control_session", body, write=True)
+    kick = result.pop("_kick", None)
+    if kick:
+        # Best effort after commit; heartbeat also invalidates the old session.
+        device_control.kick_previous_sessions(kick["serial"], kick["exceptSid"])
+    return result
+
+
+@router.post("/device-control/session/{session_id}/heartbeat")
+def device_control_heartbeat(session_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "device_control_heartbeat",
+                {**body, "sessionId": session_id}, write=True)
+
+
+@router.post("/device-control/session/{session_id}/release")
+def device_control_release(session_id: str, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "device_control_release",
+                {**body, "sessionId": session_id}, write=True)
 
 
 @router.post("/executor-grants")
