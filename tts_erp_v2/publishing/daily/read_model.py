@@ -7,8 +7,15 @@ from pathlib import PurePosixPath
 from sqlalchemy import Text, cast, func, or_, select
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyEvent, DailyExecutionSession, DailyHold,
-    DailyNotification, DailyResourceLease, DailyStorePlan, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyEvent,
+    DailyExecutionSession,
+    DailyHold,
+    DailyNotification,
+    DailyResourceLease,
+    DailyStorePlan,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.domain import DailyError, identifier, iso
@@ -158,19 +165,38 @@ def holds(session, actor, *, status=None, cursor=None, limit=50):
 
 
 def resources(session, actor):
+    rows = list(session.scalars(select(DailyResourceLease).where(
+        DailyResourceLease.resource_key.like("device:%")).order_by(DailyResourceLease.resource_key)))
+    if not rows:
+        return page(session, [])
+    # Bulk loads: one query per dependency instead of three per device. The
+    # per-row shape turned a hundred phones into minutes of round trips.
+    action_ids = [row.action_id for row in rows if row.action_id]
+    session_ids = [row.execution_session_id for row in rows if row.execution_session_id]
+    actions = {row.id: row for row in session.scalars(
+        select(DailyAction).where(DailyAction.id.in_(action_ids)))} if action_ids else {}
+    owners = {row.id: row for row in session.scalars(
+        select(DailyExecutionSession).where(DailyExecutionSession.id.in_(session_ids)))} if session_ids else {}
+    serials = [row.resource_key.removeprefix("device:") for row in rows]
+    holds = list(session.scalars(select(DailyHold).where(
+        or_(DailyHold.scope_type == "global",
+            DailyHold.scope_key.in_(serials + [row.resource_key for row in rows])),
+        DailyHold.status != "resolved")))
+    by_key = {}
+    for hold in holds:
+        by_key.setdefault(hold.scope_key, hold)
+    global_hold = next((hold for hold in holds if hold.scope_type == "global"), None)
     items = []
-    for row in session.scalars(select(DailyResourceLease).where(
-            DailyResourceLease.resource_key.like("device:%")).order_by(DailyResourceLease.resource_key)):
+    for row in rows:
         serial = row.resource_key.removeprefix("device:")
-        action = session.get(DailyAction, row.action_id) if row.action_id else None
-        executor = session.get(DailyExecutionSession, row.execution_session_id) if row.execution_session_id else None
-        blocking = session.scalar(select(DailyHold).where(or_(DailyHold.scope_type == "global", DailyHold.scope_key.in_([serial, row.resource_key])),
-            DailyHold.status != "resolved").limit(1))
+        action = actions.get(row.action_id) if row.action_id else None
+        owner = owners.get(row.execution_session_id) if row.execution_session_id else None
+        blocking = by_key.get(serial) or by_key.get(row.resource_key) or global_hold
         items.append({"resourceId": hashlib.sha256(row.resource_key.encode()).hexdigest()[:24],
             "label": mask(serial), "deviceSerialMasked": mask(serial), "statusLabel": label(row.state),
             "pauseReason": label(blocking.kind) if blocking else None,
             "activeTaskLabel": action.operation if action else None, "closeoutStatusLabel": "以批次收尾核验为准",
-            "lastExecutorSeenAt": iso(executor.last_seen_at) if executor else None})
+            "lastExecutorSeenAt": iso(owner.last_seen_at) if owner else None})
     return page(session, items)
 
 
