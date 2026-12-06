@@ -13,7 +13,10 @@ from sqlalchemy import func, select
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2 import daily_video as api
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyStorePlan, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyStorePlan,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.domain import DailyError
@@ -23,7 +26,7 @@ ACTOR = "TEST_void_actor"
 
 
 def batch(db, **changes):
-    values = dict(workflow_key=f"TEST_workflow_{uuid4()}", business_date=date(2026, 11, 30),
+    values = dict(workflow_key=f"TEST_workflow_{uuid4()}", business_date=date(2026, 11, 30),  # noqa: C408
         policy_version="v1", created_by=ACTOR)
     row = DailyBatch(**{**values, **changes})
     db.add(row)
@@ -32,7 +35,7 @@ def batch(db, **changes):
 
 
 def action(db, parent, **changes):
-    values = dict(batch_id=parent.id, logical_key=f"TEST_action_{uuid4()}", operation="precheck_device",
+    values = dict(batch_id=parent.id, logical_key=f"TEST_action_{uuid4()}", operation="precheck_device",  # noqa: C408
         shop_pk=4, device_serial="TEST_serial", resources=["device:TEST_serial"],
         input={"note": "TEST_private"}, input_hash="a" * 64, status="queued")
     row = DailyAction(**{**values, **changes})
@@ -46,8 +49,8 @@ def video(db, parent, **changes):
         snapshot={"shopLabel": "TEST_shop"}, original_count=1)
     db.add(plan)
     db.flush()
-    values = dict(batch_id=parent.id, plan_id=plan.id, shop_pk=4, publication_key=f"TEST_pub_{uuid4()}",
-        device_serial="TEST_serial", account_id="TEST_account", product_id="TEST_product", snapshot={})
+    values = dict(batch_id=parent.id, plan_id=plan.id, shop_pk=4, publication_key=f"TEST_pub_{uuid4()}",  # noqa: C408
+        device_serial="TEST_serial", product_id="TEST_product", snapshot={})
     row = DailyVideoTask(**{**values, **changes})
     db.add(row)
     db.flush()

@@ -189,7 +189,6 @@ def videos(session, actor, batch_id, *, cursor=None, limit=50):
         DailyVideoTask.batch_id == identifier(batch_id)), DailyVideoTask, cursor, limit)
     return page(session, [{"videoId": str(v.id), "productId": v.product_id,
         "filename": PurePosixPath(v.snapshot.get("relativePath", "").replace("\\", "/")).name,
-        "accountLabel": v.snapshot.get("accountName") or v.account_id,
         "deviceLabel": mask(v.device_serial), "stageLabel": label(v.publish_status),
         "submissionStatusLabel": "已提交" if v.submitted_at else "尚未确认提交",
         "platformStatusLabel": label(v.publish_status), "linkStatusLabel": label(v.link_status),
@@ -224,7 +223,6 @@ def hold(session, actor, incident_id):
     serial = row.scope_key.removeprefix("device:") if row.scope_type == "device" else ""
     return {"incidentId": str(row.id), "batchId": str(row.batch_id) if row.batch_id else "global",
             "rowVersion": row.version, "deviceLabel": mask(serial), "deviceSerialMasked": mask(serial),
-            "accountLabel": row.facts.get("accountName") or row.facts.get("accountId"),
             "reasonLabel": label(row.facts.get("reasonCode") or row.kind), "status": row.status, "statusLabel": label(row.status),
             "detectedAt": iso(row.created_at), "acknowledgedAt": event_time("human.acknowledged"),
             "recheckRequestedAt": event_time("human.recheck_requested"),

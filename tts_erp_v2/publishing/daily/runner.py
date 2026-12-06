@@ -55,25 +55,22 @@ def device_scopes(planner: dict[str, Any], runner: dict[str, Any], *, only: list
     configuration only declares the printable superset. Every derived scope must
     be a subset of it, so a misconfigured node fails before it registers.
     """
-    accounts: dict[str, set[str]] = {}
-    shops: dict[str, set[int]] = {}
+    devices: dict[str, set[int]] = {}
     for store in planner.get("stores", []):
         shop = store["shopPk"]
         for account in store.get("accounts", []):
             if account.get("enabled", True) is False:
                 continue
-            serial = account["deviceSerial"]
-            accounts.setdefault(serial, set()).add(account["accountId"])
-            shops.setdefault(serial, set()).add(shop)
-    if not accounts:
+            devices.setdefault(account["deviceSerial"], set()).add(shop)
+    if not devices:
         raise ValueError("EMPTY_DEVICE_SCOPE")
     if only:
-        unknown = sorted(set(only) - set(accounts))
+        unknown = sorted(set(only) - set(devices))
         if unknown:
             raise ValueError("UNKNOWN_DEVICE:" + ",".join(unknown))
         serials = list(dict.fromkeys(only))
     else:
-        serials = sorted(accounts)
+        serials = sorted(devices)
     granted = set(runner.get("resources", []))
     granted_shops = set(runner.get("shopPks", []))
     if not set(PHONE_OPERATIONS) <= set(runner.get("operations", [])):
@@ -81,18 +78,18 @@ def device_scopes(planner: dict[str, Any], runner: dict[str, Any], *, only: list
     instance = str(runner.get("clientInstance") or "daily-node")
     scopes = []
     for serial in serials:
-        resources = [f"device:{serial}"] + [f"account:{account}" for account in sorted(accounts[serial])]
+        resources = [f"device:{serial}"]
         missing = sorted(set(resources) - granted)
         if missing:
             raise ValueError("RUNNER_RESOURCES_MISSING")
-        if not shops[serial] <= granted_shops:
+        if not devices[serial] <= granted_shops:
             raise ValueError("RUNNER_SHOPS_MISSING")
         scopes.append({
             "serial": serial,
             "clientInstance": f"{instance}/{serial}",
             "resources": resources,
             "operations": list(PHONE_OPERATIONS),
-            "shopPks": sorted(shops[serial]),
+            "shopPks": sorted(devices[serial]),
         })
     return scopes
 

@@ -72,7 +72,7 @@ class DailyVideoTask(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "publication_key", name="uq_daily_video_intent"),
         CheckConstraint("recovery_round BETWEEN 0 AND 3", name="daily_video_round_check"),
-        Index("uq_daily_platform_publication", "account_id", "platform_video_id", unique=True, postgresql_where=text("platform_video_id IS NOT NULL")),
+        Index("uq_daily_platform_publication", "platform_video_id", unique=True, postgresql_where=text("platform_video_id IS NOT NULL")),
         {"schema": "publishing"},
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -81,7 +81,6 @@ class DailyVideoTask(Base):
     shop_pk: Mapped[int] = mapped_column(BigInteger, nullable=False)
     publication_key: Mapped[str] = mapped_column(Text, nullable=False)
     device_serial: Mapped[str] = mapped_column(Text, nullable=False)
-    account_id: Mapped[str] = mapped_column(Text, nullable=False)
     product_id: Mapped[str] = mapped_column(Text, nullable=False)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     publish_status: Mapped[str] = mapped_column(Text, nullable=False, default="planned")

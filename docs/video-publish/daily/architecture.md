@@ -16,13 +16,13 @@
 
 ## 真相源与协议
 
-同一 `workflowKey + businessDate` 只有一个根批次。某店先提交、之后提交其他店时，在尚未领取动作之前并入同一根批次；开始执行后范围冻结。同一店的清单、视频身份、账号分配、商品、文案、文件 hash 不随补发改变。截止或跨日不创建新的“待发副本”。
+同一 `workflowKey + businessDate` 只有一个根批次。某店先提交、之后提交其他店时，在尚未领取动作之前并入同一根批次；开始执行后范围冻结。同一店的清单、视频身份、设备分配、商品、文案、文件 hash 不随补发改变。截止或跨日不创建新的“待发副本”。
 
 发布提交和平台核实分开；挂链创建和读回核实分开；音乐质量和收尾分开。异常/未完成项保持在分母。三轮补发预算写入原批次/设备的恢复记录，仅针对有明确未提交证据的缺项。租约到期不是手机空闲证明；未知提交只进入核验。
 
 挂链与发布可以彻底解耦：批次创建时传 `linkEnabled=false`，发布侧在视频全部落定后直接给各机派 `closeout_device`，不再等浏览器节点的 link/audit，也不进入 `linking` 阶段；终态仍按已发布子集判定 `complete`/`partial`。默认 `linkEnabled=true` 保持历史行为。`linkEnabled` 进入 manifest 规范化结果与 `manifestHash`，只在首次建批时生效。
 
-首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、账号、提交窗口和唯一候选建立作品归属。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
+首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案；只读作品池用精确标识、提交窗口和唯一候选建立作品归属（标识是逐视频随机标记，账号不作为身份维度）。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
 
 明确未提交且补发预算耗尽/已过截止的缺项不会阻止成功子集挂链。全批发布进入确定终态后，仅核实已发布子集的链接，再核实全部设备收尾；有缺口最终是 `partial`，没有缺口才是 `complete`。结果未知、仍在途或有 hold 时不能用“部分完成”跳过恢复。
 
@@ -37,7 +37,7 @@
 | 层 | 保护 | 机制 |
 |---|---|---|
 | 动作 | 一条动作只属于一个会话 | 条件 `UPDATE ... WHERE status='queued'` + `uq_daily_session_active_slot` 唯一索引；冲突方换下一个候选 |
-| 资源 | 一台设备/一个账号同一时刻一个动作 | 逐 key 条件 `UPDATE ... WHERE state='idle'`，按 key 排序避免交叉加锁；设备槽用 `pg_try_advisory_xact_lock` |
+| 资源 | 一台设备同一时刻一个动作 | 逐 key 条件 `UPDATE ... WHERE state='idle'`，按 key 排序避免交叉加锁；设备槽用 `pg_try_advisory_xact_lock` |
 | 批次 | 阶段推进 | 批次级 advisory lock（`daily:batch:<id>`），`_expire` 与 `_advance` 都在其内 |
 
 一次领取最多扫描 32 个候选，全部输给并发时返回 `CLAIM_CONTENTION` 与 `retryAfterSeconds=1`，客户端立即重领。
@@ -90,7 +90,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 `publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑与退役（`enabled=false`）都走版本化 upsert，不物理删除，变更写 `device.binding_changed` 事件；已冻结批次的 snapshot 不受换绑影响。
 
-准入是 fail-closed：`plans/preview` 与 `batches` 建批前校验 `accountsSnapshot` 每个 `deviceSerial` 必须已绑定、启用且属于本 `shopPk`（`DEVICE_NOT_BOUND_TO_SHOP`）；`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
+准入是 fail-closed：`plans/preview` 与 `batches` 建批前校验每条视频的 `deviceSerial` 必须已绑定、启用且属于本 `shopPk`（`DEVICE_NOT_BOUND_TO_SHOP`）；`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑与停用/启用都调用同一组 `/device-bindings` API，停用即解绑。
 
 ## 通知进程
 

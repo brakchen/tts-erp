@@ -35,25 +35,6 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
         if isinstance(shop, bool) or not isinstance(shop, int) or shop <= 0 or shop in shops:
             raise DailyError("INVALID_OR_DUPLICATE_SHOP", 422)
         shops.add(shop)
-        accounts = raw.get("accountsSnapshot")
-        if not isinstance(accounts, list) or not accounts:
-            raise DailyError("ACCOUNTS_SNAPSHOT_REQUIRED", 422)
-        by_account: dict[str, dict] = {}
-        for account in accounts:
-            if not isinstance(account, dict):
-                raise DailyError("INVALID_ACCOUNT", 422)
-            aid = require_text(account, "accountId")
-            serial = require_text(account, "deviceSerial")
-            if aid in by_account:
-                raise DailyError("DUPLICATE_ACCOUNT_IDENTITY", 422)
-            by_account[aid] = {"accountId": aid, "deviceSerial": serial, "accountName": account.get("accountName", aid)}
-            if account.get("platformAccountId"):
-                by_account[aid]["platformAccountId"] = require_text(account, "platformAccountId")
-        if bindings is not None:
-            for account in by_account.values():
-                bound = bindings.get(account["deviceSerial"])
-                if bound is None or not bound[1] or bound[0] != shop:
-                    raise DailyError("DEVICE_NOT_BOUND_TO_SHOP", 422)
         raw_videos = raw.get("videos")
         if not isinstance(raw_videos, list) or not raw_videos or len(raw_videos) > 10000:
             raise DailyError("VIDEOS_REQUIRED_NOT_UNKNOWN_ZERO", 422)
@@ -61,12 +42,12 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
         keys: set[str] = set()
         sources: set[tuple[str, str]] = set()
         media: set[tuple[str, str, str, int]] = set()
-        product_accounts: dict[str, str] = {}
+        product_devices: dict[str, str] = {}
         for video in raw_videos:
             if not isinstance(video, dict):
                 raise DailyError("INVALID_VIDEO", 422)
             out = {key: require_text(video, key, max_length=10000 if key == "caption" else 1000) for key in (
-                "publicationKey", "sourceId", "relativePath", "sha256", "productId", "caption", "accountId", "deviceSerial",
+                "publicationKey", "sourceId", "relativePath", "sha256", "productId", "caption", "deviceSerial",
             )}
             if out["publicationKey"] in keys:
                 raise DailyError("DUPLICATE_PUBLICATION_KEY", 422)
@@ -84,13 +65,14 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
                 raise DailyError("INVALID_VIDEO_SIZE", 422)
             if isinstance(index, bool) or not isinstance(index, int) or index < 0:
                 raise DailyError("INVALID_VIDEO_INDEX", 422)
-            account = by_account.get(out["accountId"])
-            if account is None or account["deviceSerial"] != out["deviceSerial"]:
-                raise DailyError("VIDEO_ACCOUNT_NOT_IN_FROZEN_ROSTER", 422)
-            prior = product_accounts.setdefault(out["productId"], out["accountId"])
-            if prior != out["accountId"]:
-                raise DailyError("PRODUCT_SPLIT_ACROSS_ACCOUNTS", 422)
-            out.update(relativePath=path, sha256=out["sha256"].lower(), sizeBytes=size, videoIndex=index, accountName=account["accountName"])
+            if bindings is not None:
+                bound = bindings.get(out["deviceSerial"])
+                if bound is None or not bound[1] or bound[0] != shop:
+                    raise DailyError("DEVICE_NOT_BOUND_TO_SHOP", 422)
+            prior = product_devices.setdefault(out["productId"], out["deviceSerial"])
+            if prior != out["deviceSerial"]:
+                raise DailyError("PRODUCT_SPLIT_ACROSS_DEVICES", 422)
+            out.update(relativePath=path, sha256=out["sha256"].lower(), sizeBytes=size, videoIndex=index)
             try:
                 marker = "#tkd" + UUID(out["publicationKey"]).hex
             except ValueError as exc:
@@ -103,10 +85,8 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
                 raise DailyError("DUPLICATE_PUBLICATION_MARKER", 422)
             out["publicationMarker"] = marker
             out["sourceCaption"] = video.get("sourceCaption", out["caption"].replace(marker, "").strip())
-            if account.get("platformAccountId"):
-                out["platformAccountId"] = account["platformAccountId"]
             source_key = (out["sourceId"], path)
-            media_key = (out["accountId"], out["sha256"], out["productId"], index)
+            media_key = (out["deviceSerial"], out["sha256"], out["productId"], index)
             if source_key in sources or media_key in media:
                 raise DailyError("DUPLICATE_MEDIA_INTENT", 422)
             sources.add(source_key)
@@ -114,7 +94,6 @@ def normalize_manifest(params: dict, bindings: dict[str, tuple[int, bool]] | Non
             videos.append(out)
         normalized.append({
             "shopPk": shop,
-            "accountsSnapshot": sorted(by_account.values(), key=lambda x: (x["deviceSerial"], x["accountId"])),
             "videos": sorted(videos, key=lambda x: x["publicationKey"]),
         })
     link_enabled = params.get("linkEnabled", True)

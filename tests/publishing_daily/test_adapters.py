@@ -5,8 +5,19 @@ from types import SimpleNamespace
 import pytest
 
 from tts_erp_v2.publishing.daily.adapters import bridge
-from tts_erp_v2.publishing.daily.adapters.phone_controls import CaptchaStop, closeout, human_identity, publication_observation, restore_editor, screen_settings
-from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError, UncertainEffect
+from tts_erp_v2.publishing.daily.adapters.phone_controls import (
+    CaptchaStop,
+    closeout,
+    human_identity,
+    publication_observation,
+    restore_editor,
+    screen_settings,
+)
+from tts_erp_v2.publishing.daily.execution_client import (
+    DurableJournal,
+    ExecutionError,
+    UncertainEffect,
+)
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
 
@@ -57,7 +68,7 @@ def test_completed_child_replays_receipt_but_new_generation_can_run(tmp_path, mo
 
 
 def test_resource_lock_rejects_other_live_holder(tmp_path):
-    with bridge.resource_lock(tmp_path, "device:d"):
+    with bridge.resource_lock(tmp_path, "device:d"):  # noqa: SIM117
         with pytest.raises(ExecutionError, match="LOCAL_RESOURCE_BUSY"):
             with bridge.resource_lock(tmp_path, "device:d"):
                 pytest.fail("second holder")
@@ -139,7 +150,7 @@ def test_music_sheet_cleanup_preserves_captcha_scene():
 
 def test_restore_editor_treats_requires_auth_read_as_captcha():
     def boom():
-        raise Exception("auth")
+        raise Exception("auth")  # noqa: TRY002
     def failing_root():
         error = Exception("TikTok requires account authentication")
         error.requires_auth = True
@@ -158,7 +169,10 @@ def test_restore_editor_treats_requires_auth_read_as_captcha():
 
 def test_auth_challenge_detection_matches_legacy_words():
     import xml.etree.ElementTree as ET
-    from tts_erp_v2.publishing.daily.adapters.phone_controls import tree_has_auth_challenge
+
+    from tts_erp_v2.publishing.daily.adapters.phone_controls import (
+        tree_has_auth_challenge,
+    )
     challenged = ET.fromstring('<node text=""><node content-desc="身份验证"/></node>')
     normal = ET.fromstring('<node text="For You"><node content-desc="Profile"/></node>')
     assert tree_has_auth_challenge(challenged) is True
@@ -191,12 +205,10 @@ def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evi
     assert wrong_account["verdict"] == "inconclusive" and wrong_account["noInFlight"] is False
 
 
-def test_human_identity_uses_one_observed_account_and_server_inflight_proof():
-    payload = {"accountsSnapshot": [{"accountId": "a", "accountName": "first"},
-                                     {"accountId": "b", "accountName": "second"}], "noInFlight": True}
-    assert human_identity(payload, {"@second"})["accountId"] == "b"
-    assert human_identity(payload, {"@first", "@second"})["noInFlight"] is False
-    assert human_identity({**payload, "noInFlight": False}, {"@second"})["noInFlight"] is False
+def test_human_identity_needs_only_the_inflight_proof():
+    payload = {"noInFlight": True}
+    assert human_identity(payload, set())["noInFlight"] is True
+    assert human_identity({**payload, "noInFlight": False}, set())["noInFlight"] is False
 
 
 def test_node_platform_store_identity_and_pagination_without_browser():
@@ -234,7 +246,7 @@ if (missingTotal.scanComplete) throw new Error('missing metadata accepted');
 const write = JSON.parse(await platform('create_once',{itemId:'1',productId:'p',identity:{}},fakeBundle('201')));
 if (write.error!=='PLATFORM_RESULT_UNKNOWN' || globalThis.writes!==1) throw new Error('write was retried');
 """
-    result = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=10)  # noqa: PLW1510
     assert result.returncode == 0, result.stderr
 
 
@@ -244,6 +256,7 @@ def test_owned_process_tree_stops_grandchild(tmp_path):
     import subprocess
     import sys
     import time
+
     from tts_erp_v2.publishing.daily.adapters.process_tree import ProcessTree
 
     marker = tmp_path / "grandchild-finished"
