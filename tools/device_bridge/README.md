@@ -289,6 +289,22 @@ Get-ScheduledTaskInfo -TaskName TtsErpDeviceBridge -TaskPath '\TtsErp\'
 adb devices
 ```
 
+### 端口占用、进程退出与网络中断
+
+| 场景 | 桥接行为 | 恢复方式 |
+| --- | --- | --- |
+| 启动时端口被占用 | `net.Listen` 失败，日志只写 `listen: listen tcp ... bind: ...`，进程以退出码 1 结束（不会误报 listening） | 计划任务在 1 分钟后重启（最多 999 次）；占用释放后自动恢复。手动运行时直接退出，需要自己重跑 |
+| 进程崩溃/被结束 | 无进程内自愈逻辑 | 同上，由计划任务重启 |
+| ADB Server 未启动 | 每个 WebSocket 连接先拨号（5 秒超时），失败返回 HTTP `502`，日志 `adb connect failed`；不排队、不在连接内重试 | 启动 `adb start-server` / `adb devices` 后，用户重新点“远程操控”；下一次连接会重新拨号 |
+| 手机掉线 / `unauthorized` | ADB 侧报错或关闭连接，桥接随即关闭该 WebSocket | 恢复 USB 与授权后重新连接 |
+| 浏览器与桥接之间断网 | 桥接读到 WS 关闭后立即关闭对应 ADB 连接；不做自动重连 | 前端提示“设备视频流已断开，请关闭后重试”。ERP 控制租约靠 20 秒心跳续期，断网超过 90 秒后租约过期，其他会话可接管 |
+| frpc 与 frps 断线 | 桥接无感知（它只监听本机） | frpc 自带重连；计划任务每分钟兜底重启；生产机 `6010` 恢复监听后入口自动可用 |
+| ERP 调 `/sessions/close` 失败 | 服务端 3 秒超时、best-effort、只记 warning，不重试 | 旧会话在下一次心跳收到 `409 DEVICE_CONTROL_PREEMPTED` 后自行关闭 |
+
+桥接是**服务端**：它不主动连接 ERP，也没有“重连服务器”的循环。需要重连的是两层——
+frpc（隧道）和浏览器（WebSocket）。当前浏览器端不做自动重连，网络恢复后需要重新打开远程操控；
+若需要自动恢复，应在前端实现带退避的重连，并复用原 `sid/generation` 或重新申请租约。
+
 ### 故障对照
 
 | 现象 | 原因与处理 |
