@@ -43,6 +43,7 @@ $bridgeScript = Join-Path $bridge 'src/bridge.mjs'
 $envFile = Join-Path $bridge '.env'
 $packageJson = Join-Path $bridge 'package.json'
 $packageLock = Join-Path $bridge 'package-lock.json'
+$launcher = Join-Path $bridge 'scripts/hidden-launch.vbs'
 $serverFile = Join-Path $bridge 'assets/scrcpy-server-v3.3.3'
 $taskPath = $TaskPath
 if (-not $taskPath.StartsWith('\')) { $taskPath = '\' + $taskPath }
@@ -138,6 +139,7 @@ function Stop-BridgeProcess {
 
 if (-not (Test-Path -LiteralPath $bridgeScript -PathType Leaf)) { throw 'BRIDGE_SCRIPT_MISSING' }
 if (-not (Test-Path -LiteralPath $packageJson -PathType Leaf)) { throw 'BRIDGE_PACKAGE_MISSING' }
+if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'BRIDGE_LAUNCHER_MISSING' }
 
 $node = Resolve-NodePath $NodePath
 $nodeVersion = (& $node -p 'process.versions.node').Trim()
@@ -271,7 +273,10 @@ if ($task) {
     Stop-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
 }
 Stop-BridgeProcess
-$action = New-ScheduledTaskAction -Execute $node -Argument "--env-file=.env `"$bridgeScript`"" -WorkingDirectory $bridge
+$action = New-ScheduledTaskAction `
+    -Execute (Join-Path $env:SystemRoot 'System32\wscript.exe') `
+    -Argument "//B `"$launcher`" `"$node`" `"--env-file=.env`" `"$bridgeScript`"" `
+    -WorkingDirectory $bridge
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userName
 $principal = New-ScheduledTaskPrincipal -UserId $userName -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet `
