@@ -22,7 +22,7 @@ Usage:
 [CmdletBinding()]
 param(
     [ValidateSet('Check', 'DryRun', 'Apply', 'Uninstall')][string]$Mode = 'Check',
-    [string]$RepositoryRoot = (Join-Path $PSScriptRoot '../..'),
+    [string]$RepositoryRoot,
     [string]$BridgeDirectory,
     [string]$BridgeHost = '127.0.0.1',
     [int]$Port = 15038,
@@ -30,6 +30,8 @@ param(
     [string]$BridgeSecret,
     [string]$ErpApiUrl,
     [string]$ErpApiKey,
+    [switch]$BundleAdb,
+    [string]$PlatformToolsZip,
     [string]$TaskName = 'TtsErpDeviceBridge',
     [string]$TaskPath = '\TtsErp\',
     [switch]$NoStart
@@ -37,14 +39,20 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 if (-not $BridgeDirectory) {
+    if (-not $RepositoryRoot) { $RepositoryRoot = Join-Path $PSScriptRoot '../..' }
+    $repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
     $BridgeDirectory = Join-Path $repo 'tools/device_bridge'
 }
 $bridge = (Resolve-Path -LiteralPath $BridgeDirectory).Path
 $bridgeExe = Join-Path $bridge 'bridge.exe'
 $envFile = Join-Path $bridge '.env'
+$sealedFile = Join-Path $bridge '.env.enc'
 $serverFile = Join-Path $bridge 'assets/scrcpy-server-v3.3.3'
+$platformTools = Join-Path $bridge 'platform-tools'
+$PlatformToolsVersion = '37.0.3'
+$PlatformToolsUrl = 'https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip'
+$PlatformToolsSha256 = '89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d'
 $taskPath = $TaskPath
 if (-not $taskPath.StartsWith('\')) { $taskPath = '\' + $taskPath }
 if (-not $taskPath.EndsWith('\')) { $taskPath += '\' }
@@ -64,6 +72,58 @@ function Invoke-BridgeBuild {
     } finally {
         Pop-Location
     }
+}
+
+function Install-PlatformTools {
+    $adb = Join-Path $platformTools 'adb.exe'
+    $properties = Join-Path $platformTools 'source.properties'
+    if ((Test-Path -LiteralPath $adb -PathType Leaf) -and (Test-Path -LiteralPath $properties -PathType Leaf)) {
+        $revision = (Get-Content -LiteralPath $properties | Where-Object { $_ -like 'Pkg.Revision=*' }) -replace '^Pkg.Revision=', ''
+        if ($revision.Trim() -eq $PlatformToolsVersion) { return }
+    }
+
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("tts-platform-tools-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    try {
+        $zip = $PlatformToolsZip
+        if (-not $zip) {
+            $zip = Join-Path $tempRoot 'platform-tools.zip'
+            Invoke-WebRequest -Uri $PlatformToolsUrl -OutFile $zip -UseBasicParsing
+        }
+        $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $PlatformToolsSha256) { throw 'PLATFORM_TOOLS_CHECKSUM_MISMATCH' }
+
+        Expand-Archive -LiteralPath $zip -DestinationPath $tempRoot -Force
+        New-Item -ItemType Directory -Path $platformTools -Force | Out-Null
+        foreach ($name in 'adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll', 'NOTICE.txt', 'source.properties', 'libwinpthread-1.dll') {
+            $source = Join-Path $tempRoot "platform-tools/$name"
+            if (Test-Path -LiteralPath $source -PathType Leaf) {
+                Copy-Item -LiteralPath $source -Destination (Join-Path $platformTools $name) -Force
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Read-SealedSecret([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { return $null }
+    try {
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $text = [System.Text.Encoding]::UTF8.GetString($plain)
+        foreach ($line in ($text -split "`r?`n")) {
+            if ($line -match '^DEVICE_BRIDGE_SECRET=(.*)$') {
+                return $Matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    } catch {
+        return $null
+    }
+    return $null
 }
 
 function Read-EnvFile([string]$Path) {
@@ -141,7 +201,10 @@ function Stop-BridgeProcess {
     Start-Sleep -Milliseconds 300
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $bridge 'main.go') -PathType Leaf)) { throw 'BRIDGE_SOURCE_MISSING' }
+if (-not (Test-Path -LiteralPath $bridgeExe -PathType Leaf) -and
+    -not (Test-Path -LiteralPath (Join-Path $bridge 'main.go') -PathType Leaf)) {
+    throw 'BRIDGE_BINARY_MISSING'
+}
 
 $go = Get-GoCommand
 $bridgeExePresent = Test-Path -LiteralPath $bridgeExe -PathType Leaf
@@ -160,6 +223,7 @@ $existing = Read-EnvFile $envFile
 $secret = $BridgeSecret
 if (-not $secret) { $secret = $env:TTS_ERP_DEVICE_BRIDGE_SECRET }
 if (-not $secret -and $existing.Contains('DEVICE_BRIDGE_SECRET')) { $secret = $existing['DEVICE_BRIDGE_SECRET'] }
+if (-not $secret) { $secret = Read-SealedSecret $sealedFile }
 if (-not $secret -and $Mode -eq 'Apply') {
     $secure = Read-Host -AsSecureString 'DEVICE_BRIDGE_SECRET (at least 32 characters)'
     $secret = (New-Object System.Net.NetworkCredential('', $secure)).Password
@@ -203,6 +267,9 @@ $plan = [ordered]@{
     secretPresent = $secretPresent
     secretLengthOk = [bool]$secretLengthOk
     scrcpyServerPresent = $serverPresent
+    bundleAdb = [bool]$BundleAdb
+    sealedConfigPresent = Test-Path -LiteralPath $sealedFile -PathType Leaf
+    platformToolsPresent = Test-Path -LiteralPath (Join-Path $platformTools 'adb.exe') -PathType Leaf
     taskName = $TaskName
     taskPath = $taskPath
     taskPresent = [bool]$task
@@ -212,6 +279,7 @@ $plan = [ordered]@{
     actions = @(
         'Build bridge.exe with Go when it is missing (windowsgui, no console window)',
         'Run bridge.exe -fetch-server (scrcpy-server 3.3.3 SHA-256)',
+        'Download and verify platform-tools when -BundleAdb is set',
         'Write tools/device_bridge/.env with current-user/SYSTEM/Administrators ACL',
         "Register scheduled task $taskPath$TaskName at logon for $userName",
         'Start the task unless -NoStart is set'
@@ -249,6 +317,9 @@ if ($Mode -eq 'Check') {
     exit 0
 }
 
+if (Test-Path -LiteralPath $sealedFile -PathType Leaf) {
+    throw 'SEALED_CONFIG_PRESENT: delete .env.enc before re-running Apply, or keep using the sealed config'
+}
 if (-not $secretLengthOk) { throw 'BRIDGE_SECRET_MISSING_OR_SHORT_32' }
 
 if (-not $bridgeExePresent) {
@@ -257,13 +328,11 @@ if (-not $bridgeExePresent) {
     if (-not $bridgeExePresent) { throw 'BRIDGE_BUILD_FAILED' }
 }
 
-Push-Location -LiteralPath $bridge
-try {
-    & $bridgeExe '-fetch-server'
-    if ($LASTEXITCODE -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
-} finally {
-    Pop-Location
-}
+if ($BundleAdb) { Install-PlatformTools }
+
+$fetch = Start-Process -FilePath $bridgeExe -ArgumentList '-fetch-server' `
+    -WorkingDirectory $bridge -Wait -PassThru -NoNewWindow
+if ($fetch.ExitCode -ne 0) { throw 'SCRCPY_SERVER_FETCH_FAILED' }
 
 Write-EnvFile $envFile $values
 

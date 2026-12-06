@@ -21,7 +21,16 @@ import (
 func main() {
 	console := flag.Bool("console", false, "also write logs to stdout/stderr")
 	fetch := flag.Bool("fetch-server", false, "download and verify the pinned scrcpy-server asset")
+	seal := flag.Bool("seal", false, "encrypt .env into .env.enc with Windows DPAPI")
 	flag.Parse()
+
+	if *seal {
+		if err := sealEnv(); err != nil {
+			fmt.Fprintln(os.Stderr, "seal:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if *fetch {
 		target := defaultScrcpyPath()
@@ -30,6 +39,11 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	if err := loadSealedEnv(); err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(2)
 	}
 
 	cfg, err := loadConfig()
@@ -69,6 +83,7 @@ func main() {
 	}
 	logger.Printf("device bridge listening on http://%s", listener.Addr())
 	logger.Printf("ADB server target %s", net.JoinHostPort(cfg.ADBHost, strconv.Itoa(cfg.ADBPort)))
+	ensureADBServer(cfg, logger)
 	startPresenceReporter(cfg, logger)
 	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Fatalf("serve: %v", err)
