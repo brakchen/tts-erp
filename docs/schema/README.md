@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、103 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、111 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0092_supplier_identity`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0097_daily_device_control_lease`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0078）
+## 3. 数据结构索引（截至 migration 0097）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -61,7 +61,7 @@
 `cases`（售后单：`RETURN_AND_REFUND` / `REFUND_ONLY` / `CANCELLATION` + 状态机）、
 `case_lines`（退货件数 / 退款额；行级金额可能缺失，缺失不造数）。
 
-### plugin —— Chrome 扩展采集与探活（21 表）
+### plugin —— Chrome 扩展采集与探活（28 表）
 盈利对比的历史观察读取复用 `ad_daily.idx_ad_daily_coverage`；
 `ad_raw_log.ix_ad_raw_log_empty_observation` 覆盖 seller/endpoint/kind/day 筛选及
 advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非空的行，不索引正文。
@@ -77,6 +77,10 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 它与日级消耗表分开，不按本轮缺失推断删除，也不参与金额计算。
 `monitor_health` 以 Seller Center 店铺身份为主键，只保留探活当前状态及故障/恢复通知闩锁，
 不保存历史事件或增加实例表；四字段协议见 [`../plugins/monitor/04-health-reporting-requirements.md`](../plugins/monitor/04-health-reporting-requirements.md)。
+
+增量采集域：`alibaba_orders / alibaba_order_details / alibaba_refunds` 保存 1688 采购与退款采集，
+`buy_assistant_suppliers / buy_assistant_supplier_logs / buy_assistant_refunds` 保存采购助手供应商台账与退款，
+`ad_coverage_daily` 保存广告覆盖率的日级物化结果。
 
 ### miaoshou —— 妙手采购采集（8 表）
 `packages / package_items / package_gift_items`（包裹）、`purchase_prices`（采购价）、
@@ -113,15 +117,17 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 （见 [`docs/design/user-account-authz-design.md`](../design/user-account-authz-design.md)、
 [`docs/design/api-key-auth-design.md`](../design/api-key-auth-design.md)）。
 
-### publishing —— TikTok 视频发布（15 表）
+### publishing —— TikTok 视频发布（17 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
 `video_publish_attempts` 是 append-only Artemis publish/verify 审计记录，关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
+`video_publish_confirmations` 保存人工“确认已发布”的审计事实（操作者与请求身份、数据库时间、幂等 requestId）；
 `worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。契约见
 [`docs/design/tiktok-video-publish.md`](../design/tiktok-video-publish.md)。
 
-每日工作流另有 12 张表，与上述手工任务合同分开：`daily_batches / daily_store_plans / daily_video_tasks` 保存每日根批次、冻结店铺计划与逐视频身份；
-`daily_executor_grants / daily_execution_sessions / daily_actions / daily_resource_leases` 保存执行授权、会话、动作及共享资源占用；
-`daily_holds / daily_events / daily_commands / daily_recovery_rounds / daily_notifications` 保存持久阻塞、证据事件、幂等命令、补发预算及通知 outbox。
+每日工作流另有 13 张表，与上述手工任务合同分开：`daily_batches / daily_video_tasks` 保存每日根批次与逐视频身份；
+`daily_device_bindings` 保存设备绑定，`daily_executor_grants / daily_execution_sessions / daily_actions / daily_resource_leases` 保存执行授权、会话、动作及共享资源占用；
+`daily_holds / daily_events / daily_event_outbox / daily_commands / daily_notifications` 保存持久阻塞、证据事件、事件 outbox、幂等命令及通知 outbox；
+`daily_device_control_leases` 保存浏览器远程操控的单设备人工租约（TTL、generation、强抢来源）。
 人工验证码复查、未知提交核验和跨日恢复都延续原台账。详见[每日控制合同](../video-publish/daily/architecture.md)。
 
 ### analytics —— 派生分析物化结果（1 表）
