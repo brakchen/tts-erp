@@ -121,10 +121,15 @@ CREATE SCHEMA security;
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             NEW.updated_at = now();
+
             RETURN NEW;
+
         END;
+
         $$;
 
 
@@ -133,10 +138,15 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_configs_updated_at() RETURN
 CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             NEW.updated_at = now();
+
             RETURN NEW;
+
         END;
+
         $$;
 
 
@@ -145,10 +155,15 @@ CREATE OR REPLACE FUNCTION public.fn_touch_intercept_sync_cursors_updated_at() R
 CREATE OR REPLACE FUNCTION public.fn_touch_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
 BEGIN
+
   NEW.updated_at := clock_timestamp();
+
   RETURN NEW;
+
 END;
+
 $$;
 
 
@@ -157,25 +172,45 @@ $$;
 CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identity() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         BEGIN
+
             IF NEW.task_id IS DISTINCT FROM OLD.task_id
+
                OR NEW.sequence_no IS DISTINCT FROM OLD.sequence_no
+
                OR NEW.kind IS DISTINCT FROM OLD.kind
+
                OR NEW.related_attempt_id IS DISTINCT FROM OLD.related_attempt_id
+
                OR NEW.artemis_session_id IS DISTINCT FROM OLD.artemis_session_id
+
                OR NEW.prompt_version IS DISTINCT FROM OLD.prompt_version
+
                OR NEW.prompt_snapshot IS DISTINCT FROM OLD.prompt_snapshot
+
                OR NEW.device_serial IS DISTINCT FROM OLD.device_serial
+
                OR NEW.device_path IS DISTINCT FROM OLD.device_path
+
                OR NEW.target_app_package IS DISTINCT FROM OLD.target_app_package
+
                OR NEW.artemis_profile IS DISTINCT FROM OLD.artemis_profile
+
                OR NEW.artemis_verification_level IS DISTINCT FROM OLD.artemis_verification_level THEN
+
                 RAISE EXCEPTION
+
                     'video publish attempt identity fields are immutable'
+
                     USING ERRCODE = '23514';
+
             END IF;
+
             RETURN NEW;
+
         END
+
         $$;
 
 
@@ -184,23 +219,41 @@ CREATE OR REPLACE FUNCTION publishing.fn_immutable_video_publish_attempt_identit
 CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+
         DECLARE related_task_id bigint;
+
         DECLARE related_kind text;
+
         BEGIN
+
             IF NEW.kind = 'verify' THEN
+
                 SELECT task_id, kind INTO related_task_id, related_kind
+
                 FROM publishing.video_publish_attempts
+
                 WHERE id = NEW.related_attempt_id;
+
                 IF related_task_id IS NULL
+
                    OR related_task_id <> NEW.task_id
+
                    OR related_kind <> 'publish' THEN
+
                     RAISE EXCEPTION
+
                         'verify related attempt must reference a publish attempt in the same task'
+
                         USING ERRCODE = '23514';
+
                 END IF;
+
             END IF;
+
             RETURN NEW;
+
         END
+
         $$;
 
 
@@ -1819,11 +1872,6 @@ CREATE TABLE IF NOT EXISTS plugin.buy_assistant_suppliers (
     id bigint NOT NULL,
     seller_user_id text,
     seller_member_id text NOT NULL,
-    seller_identity text GENERATED ALWAYS AS (
-        CASE
-            WHEN (seller_user_id IS NOT NULL) THEN ('user:'::text || seller_user_id)
-            ELSE ('member:'::text || seller_member_id)
-        END) STORED NOT NULL,
     shop_name text NOT NULL,
     last_offer_id text,
     zhil_rate text NOT NULL,
@@ -1831,6 +1879,11 @@ CREATE TABLE IF NOT EXISTS plugin.buy_assistant_suppliers (
     created_by text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    seller_identity text GENERATED ALWAYS AS (
+CASE
+    WHEN (seller_user_id IS NOT NULL) THEN ('user:'::text || seller_user_id)
+    ELSE ('member:'::text || seller_member_id)
+END) STORED NOT NULL,
     CONSTRAINT ck_buy_assistant_suppliers_shop_name_length CHECK (((length(shop_name) >= 1) AND (length(shop_name) <= 128))),
     CONSTRAINT ck_buy_assistant_suppliers_user_digits CHECK ((seller_user_id ~ '^[0-9]+$'::text))
 );
@@ -2508,7 +2561,7 @@ CREATE TABLE IF NOT EXISTS publishing.daily_actions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
-    CONSTRAINT daily_action_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'leased'::text, 'inflight'::text, 'settled'::text, 'blocked'::text, 'orphaned'::text, 'cancelled'::text])))
+    CONSTRAINT daily_action_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'leased'::text, 'settled'::text, 'blocked'::text, 'orphaned'::text, 'cancelled'::text])))
 );
 
 
@@ -2522,13 +2575,12 @@ CREATE TABLE IF NOT EXISTS publishing.daily_batches (
     policy_version text NOT NULL,
     policy jsonb NOT NULL,
     phase text NOT NULL,
-    revision integer NOT NULL,
     row_version integer NOT NULL,
     control_version integer NOT NULL,
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    CONSTRAINT daily_batch_phase_check CHECK ((phase = ANY (ARRAY['planned'::text, 'publishing'::text, 'linking'::text, 'complete'::text, 'partial'::text])))
+    CONSTRAINT daily_batch_phase_check CHECK ((phase = ANY (ARRAY['planned'::text, 'publishing'::text, 'complete'::text])))
 );
 
 
@@ -2562,7 +2614,24 @@ CREATE TABLE IF NOT EXISTS publishing.daily_device_bindings (
 );
 
 
--- Name: daily_events; Type: TABLE; Schema: publishing; Owner: -
+-- Name: daily_device_control_leases; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_device_control_leases (
+    device_serial text NOT NULL,
+    session_id uuid NOT NULL,
+    holder_actor text NOT NULL,
+    generation integer DEFAULT 1 NOT NULL,
+    acquired_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    heartbeat_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    forced_from_session_id uuid,
+    forced_at timestamp with time zone,
+    CONSTRAINT daily_device_control_generation_check CHECK ((generation >= 1)),
+    CONSTRAINT daily_device_control_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text))
+);
+
+
+-- Name: daily_event_outbox; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_event_outbox (
     id bigint NOT NULL,
@@ -2573,12 +2642,26 @@ CREATE TABLE IF NOT EXISTS publishing.daily_event_outbox (
     sequence integer,
     kind text NOT NULL,
     actor text NOT NULL,
-    payload jsonb NOT NULL,
-    notification_state text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    notification_state text DEFAULT 'none'::text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     published_at timestamp with time zone
 );
 
+
+-- Name: daily_event_outbox_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
+
+ALTER TABLE publishing.daily_event_outbox ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME publishing.daily_event_outbox_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: daily_events; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_events (
     id bigint NOT NULL,
@@ -2684,42 +2767,15 @@ CREATE TABLE IF NOT EXISTS publishing.daily_notifications (
 );
 
 
--- Name: daily_recovery_rounds; Type: TABLE; Schema: publishing; Owner: -
-
-CREATE TABLE IF NOT EXISTS publishing.daily_recovery_rounds (
-    id uuid NOT NULL,
-    batch_id uuid NOT NULL,
-    device_serial text NOT NULL,
-    round_no integer NOT NULL,
-    video_ids jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT daily_recovery_round_check CHECK (((round_no >= 1) AND (round_no <= 3)))
-);
-
-
 -- Name: daily_resource_leases; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_resource_leases (
     resource_key text NOT NULL,
     action_id uuid,
     execution_session_id uuid,
-    generation integer NOT NULL,
     state text NOT NULL,
     lease_expires_at timestamp with time zone,
     CONSTRAINT daily_resource_state_check CHECK ((state = ANY (ARRAY['idle'::text, 'leased'::text, 'quarantined'::text])))
-);
-
-
--- Name: daily_store_plans; Type: TABLE; Schema: publishing; Owner: -
-
-CREATE TABLE IF NOT EXISTS publishing.daily_store_plans (
-    id uuid NOT NULL,
-    batch_id uuid NOT NULL,
-    shop_pk bigint NOT NULL,
-    manifest_hash text NOT NULL,
-    snapshot jsonb NOT NULL,
-    original_count integer NOT NULL,
-    revision integer NOT NULL
 );
 
 
@@ -2728,21 +2784,18 @@ CREATE TABLE IF NOT EXISTS publishing.daily_store_plans (
 CREATE TABLE IF NOT EXISTS publishing.daily_video_tasks (
     id uuid NOT NULL,
     batch_id uuid NOT NULL,
-    plan_id uuid NOT NULL,
     shop_pk bigint NOT NULL,
-    publication_key text NOT NULL,
     device_serial text NOT NULL,
-    account_id text NOT NULL,
     product_id text NOT NULL,
     snapshot jsonb NOT NULL,
     publish_status text NOT NULL,
-    link_status text NOT NULL,
     music_status text NOT NULL,
     recovery_round integer NOT NULL,
     platform_video_id text,
     submitted_at timestamp with time zone,
     verified_at timestamp with time zone,
     last_error text,
+    video_hash text,
     CONSTRAINT daily_video_round_check CHECK (((recovery_round >= 0) AND (recovery_round <= 3)))
 );
 
@@ -4124,6 +4177,18 @@ ALTER TABLE ONLY publishing.daily_device_bindings
     ADD CONSTRAINT daily_device_bindings_pkey PRIMARY KEY (device_serial);
 
 
+-- Name: daily_device_control_leases daily_device_control_leases_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_control_leases
+    ADD CONSTRAINT daily_device_control_leases_pkey PRIMARY KEY (device_serial);
+
+
+-- Name: daily_event_outbox daily_event_outbox_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_event_outbox
+    ADD CONSTRAINT daily_event_outbox_pkey PRIMARY KEY (id);
+
+
 -- Name: daily_events daily_events_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_events
@@ -4154,22 +4219,10 @@ ALTER TABLE ONLY publishing.daily_notifications
     ADD CONSTRAINT daily_notifications_pkey PRIMARY KEY (id);
 
 
--- Name: daily_recovery_rounds daily_recovery_rounds_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_recovery_rounds
-    ADD CONSTRAINT daily_recovery_rounds_pkey PRIMARY KEY (id);
-
-
 -- Name: daily_resource_leases daily_resource_leases_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_pkey PRIMARY KEY (resource_key);
-
-
--- Name: daily_store_plans daily_store_plans_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_store_plans
-    ADD CONSTRAINT daily_store_plans_pkey PRIMARY KEY (id);
 
 
 -- Name: daily_video_tasks daily_video_tasks_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -4196,10 +4249,22 @@ ALTER TABLE ONLY publishing.daily_device_bindings
     ADD CONSTRAINT uq_daily_device_binding_machine UNIQUE (shop_pk, machine_index);
 
 
+-- Name: daily_device_control_leases uq_daily_device_control_session; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_control_leases
+    ADD CONSTRAINT uq_daily_device_control_session UNIQUE (session_id);
+
+
 -- Name: daily_events uq_daily_event_key; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_events
     ADD CONSTRAINT uq_daily_event_key UNIQUE (event_key);
+
+
+-- Name: daily_event_outbox uq_daily_event_outbox_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_event_outbox
+    ADD CONSTRAINT uq_daily_event_outbox_key UNIQUE (event_key);
 
 
 -- Name: daily_events uq_daily_event_sequence; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -4214,28 +4279,10 @@ ALTER TABLE ONLY publishing.daily_notifications
     ADD CONSTRAINT uq_daily_notification_dedupe UNIQUE (dedupe_key);
 
 
--- Name: daily_recovery_rounds uq_daily_recovery_round; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_recovery_rounds
-    ADD CONSTRAINT uq_daily_recovery_round UNIQUE (batch_id, device_serial, round_no);
-
-
 -- Name: daily_execution_sessions uq_daily_session_request; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_execution_sessions
     ADD CONSTRAINT uq_daily_session_request UNIQUE (actor, request_id);
-
-
--- Name: daily_store_plans uq_daily_store_plan; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_store_plans
-    ADD CONSTRAINT uq_daily_store_plan UNIQUE (batch_id, shop_pk);
-
-
--- Name: daily_video_tasks uq_daily_video_intent; Type: CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_video_tasks
-    ADD CONSTRAINT uq_daily_video_intent UNIQUE (plan_id, publication_key);
 
 
 -- Name: video_publish_attempts uq_video_publish_attempt_task_seq; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -4997,11 +5044,6 @@ CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_supplier ON plugin.buy
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_suppliers_shop_name ON plugin.buy_assistant_suppliers USING btree (shop_name);
 
 
--- Name: uq_buy_assistant_suppliers_identity; Type: INDEX; Schema: plugin; Owner: -
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_buy_assistant_suppliers_identity ON plugin.buy_assistant_suppliers USING btree (seller_identity);
-
-
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_order_details_shop ON plugin.order_details USING btree (shop_id);
@@ -5037,6 +5079,11 @@ CREATE INDEX IF NOT EXISTS ix_settlements_shop ON plugin.settlements USING btree
 CREATE INDEX IF NOT EXISTS ix_shipments_order ON plugin.shipments USING btree (shop_id, order_id);
 
 
+-- Name: uq_buy_assistant_suppliers_identity; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_buy_assistant_suppliers_identity ON plugin.buy_assistant_suppliers USING btree (seller_identity);
+
+
 -- Name: ix_manual_costs_channel_product_valid; Type: INDEX; Schema: procurement; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_manual_costs_channel_product_valid ON procurement.manual_product_costs USING btree (spu_pk, valid_from);
@@ -5070,6 +5117,26 @@ CREATE INDEX IF NOT EXISTS ix_spu_images_product_status ON procurement.spu_image
 -- Name: uq_manual_costs_one_open; Type: INDEX; Schema: procurement; Owner: -
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_manual_costs_one_open ON procurement.manual_product_costs USING btree (spu_pk) WHERE (valid_to IS NULL);
+
+
+-- Name: ix_daily_actions_lease; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_actions_lease ON publishing.daily_actions USING btree (lease_expires_at) WHERE (status = ANY (ARRAY['leased'::text, 'inflight'::text]));
+
+
+-- Name: ix_daily_actions_queued; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_actions_queued ON publishing.daily_actions USING btree (created_at, id) WHERE (status = 'queued'::text);
+
+
+-- Name: ix_daily_device_control_expires_at; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_device_control_expires_at ON publishing.daily_device_control_leases USING btree (expires_at);
+
+
+-- Name: ix_daily_event_outbox_pending; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_event_outbox_pending ON publishing.daily_event_outbox USING btree (id) WHERE (published_at IS NULL);
 
 
 -- Name: ix_publishing_daily_actions_batch_id; Type: INDEX; Schema: publishing; Owner: -
@@ -5119,12 +5186,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_batch_day ON publishing.daily_batches
 
 -- Name: uq_daily_platform_publication; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_platform_publication ON publishing.daily_video_tasks USING btree (account_id, platform_video_id) WHERE (platform_video_id IS NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_platform_publication ON publishing.daily_video_tasks USING btree (platform_video_id) WHERE (platform_video_id IS NOT NULL);
 
 
 -- Name: uq_daily_session_active_slot; Type: INDEX; Schema: publishing; Owner: -
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_session_active_slot ON publishing.daily_actions USING btree (execution_session_id) WHERE (status = ANY (ARRAY['leased'::text, 'inflight'::text]));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_session_active_slot ON publishing.daily_actions USING btree (execution_session_id) WHERE ((status = 'leased'::text) AND (operation <> 'publish_device'::text));
+
+
+-- Name: uq_daily_video_hash; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_daily_video_hash ON publishing.daily_video_tasks USING btree (batch_id, shop_pk, video_hash) WHERE (video_hash IS NOT NULL);
 
 
 -- Name: uq_video_publish_confirm_once; Type: INDEX; Schema: publishing; Owner: -
@@ -5966,6 +6038,24 @@ ALTER TABLE ONLY publishing.daily_device_bindings
     ADD CONSTRAINT daily_device_bindings_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
 
 
+-- Name: daily_event_outbox daily_event_outbox_action_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_event_outbox
+    ADD CONSTRAINT daily_event_outbox_action_id_fkey FOREIGN KEY (action_id) REFERENCES publishing.daily_actions(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_event_outbox daily_event_outbox_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_event_outbox
+    ADD CONSTRAINT daily_event_outbox_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_event_outbox daily_event_outbox_incident_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_event_outbox
+    ADD CONSTRAINT daily_event_outbox_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES publishing.daily_holds(id) ON DELETE RESTRICT;
+
+
 -- Name: daily_events daily_events_action_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_events
@@ -6014,12 +6104,6 @@ ALTER TABLE ONLY publishing.daily_notifications
     ADD CONSTRAINT daily_notifications_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES publishing.daily_holds(id) ON DELETE RESTRICT;
 
 
--- Name: daily_recovery_rounds daily_recovery_rounds_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_recovery_rounds
-    ADD CONSTRAINT daily_recovery_rounds_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
-
-
 -- Name: daily_resource_leases daily_resource_leases_action_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_resource_leases
@@ -6032,22 +6116,10 @@ ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_execution_session_id_fkey FOREIGN KEY (execution_session_id) REFERENCES publishing.daily_execution_sessions(id) ON DELETE RESTRICT;
 
 
--- Name: daily_store_plans daily_store_plans_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_store_plans
-    ADD CONSTRAINT daily_store_plans_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
-
-
 -- Name: daily_video_tasks daily_video_tasks_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_video_tasks
     ADD CONSTRAINT daily_video_tasks_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
-
-
--- Name: daily_video_tasks daily_video_tasks_plan_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
-
-ALTER TABLE ONLY publishing.daily_video_tasks
-    ADD CONSTRAINT daily_video_tasks_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES publishing.daily_store_plans(id) ON DELETE RESTRICT;
 
 
 -- Name: video_publish_confirmations fk_video_publish_confirmation_task_id; Type: FK CONSTRAINT; Schema: publishing; Owner: -
