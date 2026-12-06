@@ -109,3 +109,7 @@ exclude = ["plugins"]
 # also has existing broad Exception handlers. CI ruffs the whole file
 # once it is touched; do not refactor signatures just to satisfy B008.
 "tts_erp_v2/api/v2/intercept.py" = ["B008", "BLE001"]
+# Same reason: the Chrome-extension ingest handlers keep legacy
+# ``Query(...)/Depends(...)`` defaults. New modules use ``Annotated``; this
+# file is only linted when it is touched.
+"tts_erp_v2/api/v2/analytics.py" = ["B008"]
