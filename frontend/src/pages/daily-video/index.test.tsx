@@ -32,7 +32,7 @@ afterEach(() => { toastQueue.clear(); vi.useRealTimers(); vi.unstubAllGlobals();
 describe('daily video workflow', () => {
   it('keeps submission, platform, music and closeout facts separate and never totals a page', async () => {
     const fetcher = reads(); const user = userEvent.setup(); show();
-    expect(await screen.findByRole('heading', { name: '每日视频发布与挂链' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: '每日视频发布' })).toBeVisible();
     expect(await screen.findByText('等待处理')).toBeVisible();
     await user.click(await screen.findByRole('button', { name: `查看批次 ${batch.batchId}` }));
     const panel = await screen.findByRole('dialog', { name: '批次详情' });

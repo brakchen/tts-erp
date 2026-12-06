@@ -93,7 +93,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
   }
 
   return <div className="erp-page">
-    <PageIntro eyebrow="DAILY VIDEO" title="每日视频发布与挂链" description="查看每日批次、处理手机验证码，跟进发布、挂链与设备收尾。" />
+    <PageIntro eyebrow="DAILY VIDEO" title="每日视频发布" description="查看每日批次、处理手机验证码，跟进发布与设备收尾。" />
     <div className="flex flex-wrap items-end gap-3">
       <Select className="w-48" value={auto ? 'on' : 'off'} onChange={(key) => { if (typeof key === 'string') toggleRefresh(key); }}><Label>自动刷新</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="on" textValue="开（每5秒）">开（每5秒）</ListBox.Item><ListBox.Item id="off" textValue="关">关</ListBox.Item></ListBox></Select.Popover></Select>
       <Button variant="secondary" isDisabled={readBlocked} onPress={refresh}>立即刷新</Button>
