@@ -21,7 +21,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -404,11 +404,11 @@ def _fx_error(request: Request):
 @router.get("/cockpit")
 def get_cockpit(
     request: Request,
-    session: Session = Depends(get_session),  # noqa: B008
-    shop_pk: int | None = Query(default=None, ge=1),
-    preset: Literal["7d", "30d", "90d"] = Query(default="30d"),
-    start_date: date | None = Query(default=None),
-    end_date: date | None = Query(default=None),
+    session: Annotated[Session, Depends(get_session)],
+    shop_pk: Annotated[int | None, Query(ge=1)] = None,
+    preset: Annotated[Literal["7d", "30d", "90d"], Query()] = "30d",
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
 ) -> Any:
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:

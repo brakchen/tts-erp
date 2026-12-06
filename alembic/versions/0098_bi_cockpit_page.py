@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from sqlalchemy import text
+
 from alembic import op
 
 revision = "0098_bi_cockpit_page"
