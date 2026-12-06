@@ -154,7 +154,7 @@ Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上�
 | TikTok `105005 Access denied` | 在 Partner Center 检查 app scope 和店铺授权。 |
 | TikTok `36009004 PageSize is required` | 核对 Request Body 字段和 [分页实测](../reference/tiktok-open-api-pagination.md)。 |
 | `?shop_id=` 没有过滤 | 从 `GET /v2/commerce/channel-accounts` 查内部 `shop_pk`。 |
-| PostgreSQL 连接失败 | 先确认 HP desk 的 PostgreSQL 容器和 frpc，再核对生产机的 frps 与数据库隧道。 |
+| PostgreSQL 连接失败 | 应用对新建连接有 3 次重试（间隔 0.5s/1.5s）和 5s 建连超时。若日志持续出现 `database connect attempt` 或 `server closed the connection unexpectedly`，检查云库安全组/白名单、生产机到云库的网络，以及 `/opt/tts-erp/.env` 的 `TTS_ERP_DB_URL`。HP desk 的本地 `postgres` 容器只承载测试库，不再承载生产数据。 |
 | 同步数据未更新 | 查看生产机的 Worker journal 和 `integration.sync_jobs` 的近期结果。 |
 
 当前端点见 [外部 API](../api/external-api.md)，数据库结构见 [schema 索引](../schema/README.md)。

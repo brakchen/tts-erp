@@ -6,14 +6,17 @@ Does NOT mutate the existing public.* schema or the legacy tables.
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.dialects.postgresql import TIMESTAMP
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Dialect, Engine
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 # Schemas we manage. Alembic uses these to create schemas before table create.
@@ -50,6 +53,8 @@ class Base(DeclarativeBase):
     }
 
 
+log = logging.getLogger("tts_erp_v2.db.base")
+
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
@@ -60,13 +65,13 @@ _SessionLocal: sessionmaker[Session] | None = None
 # SQLAlchemy 8 线程 139 qps < 单线程 371 qps = GIL 后池锁排队）。
 #
 # 决策：
-# - pool_pre_ping=False：去掉每请求一次往返。残余风险（review Finding-1
-#   修正表述）：PG 容器重启瞬间**所有**池连接全死（recycle=300 只按创建时
-#   长静默换新，不预检 <300s 的连接）→ 每条死连接在 checkout 后第一次
-#   execute 才暴露，恰好一次失败/连接（API+sync 两池合计至多 ~pool size 个
-#   请求），随后该连接被池判死丢弃并重建，数分钟内自愈；有客户端重试兜底。
-#   若未来要彻底消除：只对 sync-worker 进程开 pool_pre_ping=True（它对
-#   故障代价最高），API 保持 off。
+# - pool_pre_ping=False：去掉每 checkout 一次往返。2026-12-06 生产实测：
+#   生产机到云库 RTT 约 129ms，且每个 with session.begin() 都会 checkout
+#   一次连接；订单/物流逐行事务若开 pre_ping，每行会多一次 SELECT 往返。
+#   新建连接偶发被对端关闭（日志停在 psycopg connect 阶段）改由
+#   _connect_with_retry 重试 3 次（0.5s/1.5s）处理；单次建连 5s 超时 +
+#   TCP keepalive 降低瞬时断连概率。持续超过约 17s 的网络中断仍会失败，
+#   由 job 级 2 次重试和 sync_jobs 审计兜底。
 # - size 10 / overflow 20（单进程 30）：API + sync-worker 两进程各 30 = 60，
 #   PG max_connections=100 留 40 头；09-05 那种 15 连接被占满的耗尽点后移。
 # - pool_timeout 10s（原 30s）：真到耗尽时快速失败（503/错误），不再让请求
@@ -75,6 +80,52 @@ POOL_SIZE = 10
 POOL_MAX_OVERFLOW = 20
 POOL_TIMEOUT_S = 10.0
 POOL_RECYCLE_S = 300
+
+# 建连重试：只覆盖偶发的 connect 阶段断开，不改变池内连接复用策略。
+CONNECT_ATTEMPTS = 3
+CONNECT_BACKOFF_S = (0.5, 1.5)
+CONNECT_TIMEOUT_S = 5
+CONNECT_KEEPALIVE_ARGS: dict[str, int] = {
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 3,
+}
+
+
+def _connect_with_retry(
+    dialect: Dialect,
+    connection_record: Any,
+    cargs: list[Any],
+    cparams: dict[str, Any],
+) -> DBAPIConnection:
+    """Open a DBAPI connection, retrying transient connect failures.
+
+    ``do_connect`` receives the merged ``connect_args`` and returning a
+    connection bypasses SQLAlchemy's default connect, so the pool creator and
+    URL parsing stay untouched. Only ``OperationalError`` is retried;
+    programming and data errors propagate immediately.
+    """
+    last_error: Exception | None = None
+    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+        try:
+            return dialect.dbapi.connect(*cargs, **cparams)
+        except dialect.dbapi.OperationalError as exc:
+            last_error = exc
+            if attempt == CONNECT_ATTEMPTS:
+                break
+            delay = CONNECT_BACKOFF_S[min(attempt - 1, len(CONNECT_BACKOFF_S) - 1)]
+            log.warning(
+                "database connect attempt %d/%d failed (%s); retrying in %.1fs",
+                attempt,
+                CONNECT_ATTEMPTS,
+                type(exc).__name__,
+                delay,
+            )
+            time.sleep(delay)
+    if last_error is None:  # pragma: no cover - the loop always raises first
+        raise RuntimeError("connect retry exhausted without an error")
+    raise last_error
 
 
 def _resolve_db_url() -> str:
@@ -92,7 +143,7 @@ def get_engine(url: str | None = None, *, echo: bool = False) -> Engine:
     global _engine
     target = url or _resolve_db_url()
     if _engine is None or _engine.url.render_as_string(hide_password=False) != target:
-        _engine = create_engine(
+        engine = create_engine(
             target,
             echo=echo,
             future=True,
@@ -103,7 +154,13 @@ def get_engine(url: str | None = None, *, echo: bool = False) -> Engine:
             pool_size=POOL_SIZE,
             max_overflow=POOL_MAX_OVERFLOW,
             pool_timeout=POOL_TIMEOUT_S,
+            connect_args={
+                "connect_timeout": CONNECT_TIMEOUT_S,
+                **CONNECT_KEEPALIVE_ARGS,
+            },
         )
+        event.listen(engine, "do_connect", _connect_with_retry)
+        _engine = engine
     return _engine
 
 
