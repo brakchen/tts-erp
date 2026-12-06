@@ -38,7 +38,7 @@
 | `rilldata/rill` | 3,023 | 2021-12 | 2026-12-06 | 面向文件/数仓 + DuckDB，不适合直接挂业务库 |
 | `frappe/insights` | 1,054 | 2022-06 | 2026-12-04 | 技术栈接近（React），但绑定 Frappe 框架 |
 
-**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Legend`/`Tooltip`/`CanvasRenderer` 控制包体。日趋势在同图叠加 GMV、广告花费（左轴 CNY）与订单数（右轴），点击图例可隐藏或显示单条曲线。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
+**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Legend`/`Tooltip`/`CanvasRenderer` 控制包体。日趋势在同图叠加 GMV、净利、广告花费（左轴 CNY）与订单数（右轴），点击图例可隐藏或显示单条曲线；净利为逐日重算值，不包含预计利润。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
 
 ## 3. 接口契约
 
@@ -65,7 +65,7 @@
     "refund_rate": "...", "spu_count": 0
   },
   "previous": { "gmv": "...", "order_count": 0, "ad_spend": "..." },
-  "series": [{ "date": "2026-11-07", "gmv": "...", "order_count": 0, "ad_spend": "..." }],
+  "series": [{ "date": "2026-11-07", "gmv": "...", "order_count": 0, "ad_spend": "...", "net_profit": "..." }],
   "shops": [{ "shop_pk": 1, "shop_id": "...", "account_name": "...", "shop_alias": null,
               "region": "VN", "gmv": "...", "order_count": 0, "ad_spend": "..." }],
   "top_spus": [{ "spu_pk": 1, "spu_id": "...", "title": "...", "shop_pk": 1,
@@ -84,6 +84,7 @@
 | 日 GMV | `commerce.sales_orders` + `commerce.sales_order_lines` | paid 状态订单（`PAID_SALES_ORDER_STATUSES`）的 `quantity × unit_price`，VND → CNY |
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
+| 日净利 | 利润引擎按日聚合（`read_daily_net_profit`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎 |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
 | 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |

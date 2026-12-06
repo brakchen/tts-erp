@@ -37,6 +37,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     consistent_read_snapshot,
     conversion_rates,
+    read_daily_net_profit_in_snapshot,
     read_overview,
     reporting_timezone,
 )
@@ -264,6 +265,7 @@ def _daily_series(
     window: _Window,
     order_rows: list[dict[str, Any]],
     ad_rows: list[dict[str, Any]],
+    profit_by_day: dict[date, Decimal],
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
 ) -> list[dict[str, Any]]:
@@ -287,6 +289,7 @@ def _daily_series(
             "gmv": _money(gmv_by_day[day] / vnd_per_cny),
             "order_count": orders_by_day[day],
             "ad_spend": _money(spend_by_day[day] * usd_cny),
+            "net_profit": _money(profit_by_day.get(day, Decimal(0))),
         }
         for day in days
     ]
@@ -412,9 +415,10 @@ def get_cockpit(
 ) -> Any:
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:
-        with consistent_read_snapshot(session):
+        with consistent_read_snapshot(session) as calculated_at:
             return _cockpit_payload(
                 session,
+                calculated_at=calculated_at,
                 shop_pk=shop_pk,
                 preset=preset,
                 start_date=start_date,
@@ -429,6 +433,7 @@ def get_cockpit(
 def _cockpit_payload(
     session: Session,
     *,
+    calculated_at: datetime,
     shop_pk: int | None,
     preset: str,
     start_date: date | None,
@@ -491,6 +496,10 @@ def _cockpit_payload(
         offset=0,
     )
     overview = read_overview(session, scope=scope, view=view)
+    daily_profit = read_daily_net_profit_in_snapshot(
+        session, scope=scope, calculated_at=calculated_at
+    )
+    profit_by_day = {item.day: item.net_profit_cny for item in daily_profit}
 
     return {
         "range": {
@@ -526,6 +535,7 @@ def _cockpit_payload(
             window=window,
             order_rows=order_rows,
             ad_rows=ad_rows,
+            profit_by_day=profit_by_day,
             usd_cny=usd_cny,
             vnd_per_cny=vnd_per_cny,
         ),

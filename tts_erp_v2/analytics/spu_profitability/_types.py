@@ -538,6 +538,12 @@ class ProfitabilityTotals:
 
 
 @dataclass(frozen=True, slots=True)
+class DailyNetProfit:
+    day: date
+    net_profit_cny: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int

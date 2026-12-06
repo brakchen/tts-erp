@@ -13,6 +13,7 @@ echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, Canvas
 
 const SERIES = [
   { key: 'gmv', label: 'GMV', axis: 0, money: true },
+  { key: 'net_profit', label: '净利', axis: 0, money: true },
   { key: 'ad_spend', label: '广告花费', axis: 0, money: true },
   { key: 'order_count', label: '订单数', axis: 1, money: false },
 ] as const;
@@ -23,7 +24,7 @@ export default function CockpitTrend({ rows }: { rows: CockpitSeriesPoint[] }) {
     const colors = chartColors();
     return {
       animation: false,
-      color: [colors.accent, '#f59e0b', '#10b981'],
+      color: [colors.accent, '#8b5cf6', '#f59e0b', '#10b981'],
       grid: { left: 8, right: 8, top: 44, bottom: 8, containLabel: true },
       legend: {
         top: 0,
@@ -78,7 +79,9 @@ export default function CockpitTrend({ rows }: { rows: CockpitSeriesPoint[] }) {
         showSymbol: false,
         emphasis: { focus: 'series' },
         lineStyle: { width: 2 },
-        data: rows.map((row) => (series.key === 'order_count' ? row.order_count : toNumber(series.key === 'gmv' ? row.gmv : row.ad_spend))),
+        data: rows.map((row) => (series.key === 'order_count'
+          ? row.order_count
+          : toNumber(series.key === 'gmv' ? row.gmv : series.key === 'net_profit' ? row.net_profit : row.ad_spend))),
       })),
     };
   }, [rows]);
