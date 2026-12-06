@@ -36,7 +36,8 @@
 
 注意：
 
-- 清单里**没有账号**。一台机登录的就是它所属店铺的账号，由运营保证；不要试图在清单里补账号。
+- 清单（manifest）里**没有账号**。一台机登录的就是它所属店铺的账号，由运营保证；不要试图在清单里补账号。
+- planner 配置里的 `accounts` 块现在只用来声明 `deviceSerial`；`accountId` / `accountName` 会被忽略（兼容旧配置保留）。
 - 同店同日重复 submit 是幂等的；`FROZEN_PLAN_CONFLICT` 说明计划变了，停下来报告，不要重建。
 - 记录 `batchId` 和 `manifestHash`，后面每档都用它。
 
