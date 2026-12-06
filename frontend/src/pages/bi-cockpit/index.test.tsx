@@ -90,7 +90,7 @@ describe('business cockpit page', () => {
     expect(await screen.findByText('经营数据加载失败')).toBeVisible();
     expect(screen.getByText(/HTTP 500/)).toBeVisible();
     const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/cockpit'));
-    expect(cockpitCall).toContain('preset=30d');
+    expect(cockpitCall).toContain('preset=7d');
 
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     const gmv = await screen.findByRole('region', { name: 'GMV' });

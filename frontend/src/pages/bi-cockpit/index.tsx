@@ -26,11 +26,10 @@ import {
   toNumber,
 } from './format';
 
-type Preset = '7d' | '30d' | '90d';
+type Preset = '7d' | '90d';
 
 const PRESETS: { id: Preset; label: string }[] = [
   { id: '7d', label: '近 7 天' },
-  { id: '30d', label: '近 30 天' },
   { id: '90d', label: '近 90 天' },
 ];
 
@@ -47,9 +46,9 @@ function readFailure(error: unknown): string {
 }
 
 export default function BiCockpit({ bootstrap }: PageProps) {
-  const [preset, setPreset] = useState<Preset>('30d');
+  const [preset, setPreset] = useState<Preset>('7d');
   const [rangeMode, setRangeMode] = useState<'preset' | 'custom'>('preset');
-  const [appliedRange, setAppliedRange] = useState<{ preset: Preset } | { start: string; end: string }>({ preset: '30d' });
+  const [appliedRange, setAppliedRange] = useState<{ preset: Preset } | { start: string; end: string }>({ preset: '7d' });
   const [draftRange, setDraftRange] = useState({ start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
