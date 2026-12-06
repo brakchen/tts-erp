@@ -50,7 +50,8 @@ def test_marker_match_rejects_bad_time_and_prefix_substrings():
     row = {"caption": f"TEST {marker}", "username": "TEST_account", "platformAccountId": "TEST_uid", "createdAt": now.isoformat(), "platformVideoId": "TEST_post"}
     assert match_platform_candidates([row], snapshot, now, now) == [row]
     # The marker is the identity; a different account on the same phone is not rejected.
-    assert match_platform_candidates([{**row, "username": "TEST_wrong"}], snapshot, now, now) == [row]
+    other_account = {**row, "username": "TEST_wrong"}
+    assert match_platform_candidates([other_account], snapshot, now, now) == [other_account]
     for change in ({"caption": marker + "bad"}, {"createdAt": (now - timedelta(days=1)).isoformat()}):
         assert match_platform_candidates([{**row, **change}], snapshot, now, now) == []
     assert match_platform_candidates([row], {"accountName": "TEST_account"}, now, now) == []
