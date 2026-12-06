@@ -9,7 +9,10 @@ ADB Server bytes; it does not parse ADB or scrcpy packets.
 ## Install on Windows (recommended)
 
 The repository installer handles dependencies, scrcpy-server, `.env` ACL and a
-logon scheduled task:
+logon scheduled task. The task launches node through
+`scripts/hidden-launch.vbs` (window style 0), so logging in does not open a
+terminal window; the launcher waits for node and propagates its exit code, so
+Task Scheduler's restart-on-failure still applies.
 
 ```powershell
 $env:TTS_ERP_DEVICE_BRIDGE_SECRET = '<same as ERP>'

@@ -72,10 +72,12 @@ pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
 ### 计划任务
 
 - 任务名：`\TtsErp\TtsErpDeviceBridge`。
-- 触发：当前用户登录时；操作：`node.exe --env-file=.env src/bridge.mjs`。
+- 触发：当前用户登录时；操作：`wscript.exe //B scripts/hidden-launch.vbs node.exe --env-file=.env src/bridge.mjs`。
+  经 `scripts/hidden-launch.vbs`（窗口样式 0）启动，登录时不会弹出终端窗口；启动器等待 node 退出并透传退出码，任务失败重启仍然生效。
 - 以当前用户运行，因此能看到该用户 `%USERPROFILE%\.android\adbkey` 下已授权的 ADB 密钥。
 - 设置：开机/登录可用即启动、失败每分钟重试、无执行时限、忽略重复实例。
 - 机器重启后**必须有人登录该用户**，任务才会启动。若需要无人登录也运行，需要改用服务账户/服务包装器，并把 ADB 密钥放到该账户；不要直接用 LocalSystem 而不验证 `adb devices`。
+- 注意：任务现在持有的是 `wscript.exe`（启动器），`Stop-ScheduledTask` 只会结束启动器。停止后确认 `Get-NetTCPConnection -LocalPort 15038 -State Listen` 为空；若仍有 node 进程，按命令行匹配 `bridge.mjs` 结束它（安装器 `Apply`/`Uninstall` 会自动做这一步）。
 - 查看状态：
 
 ```powershell
@@ -164,12 +166,13 @@ Windows 主机尚未安装 frpc 时：
 1. 下载与 frps 相同版本（0.52.3）的 Windows amd64 包，解压 `frpc.exe` 到例如 `C:\Users\<user>\frp`。
 2. 以 `deploy/frpc.toml.example` 为模板创建 `frpc.toml`，填 `serverAddr`、`serverPort`、`auth.token`、`remotePort`。
 3. 用 `icacls` 把 `frpc.toml` 限制为当前用户/SYSTEM/Administrators。
-4. 注册登录计划任务（示例）：
+4. 注册登录计划任务（示例）。把 `tools/device_bridge/scripts/hidden-launch.vbs` 复制到 frp 目录，经它启动可避免登录时弹出终端窗口：
 
 ```powershell
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute 'C:\Users\<user>\frp\frpc.exe' `
-  -Argument '-c "C:\Users\<user>\frp\frpc.toml"' -WorkingDirectory 'C:\Users\<user>\frp'
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" `
+  -Argument '//B "C:\Users\<user>\frp\hidden-launch.vbs" "C:\Users\<user>\frp\frpc.exe" "-c" "C:\Users\<user>\frp\frpc.toml"' `
+  -WorkingDirectory 'C:\Users\<user>\frp'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
