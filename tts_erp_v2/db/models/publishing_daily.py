@@ -135,6 +135,27 @@ class DailyDeviceBinding(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class DailyDeviceControlLease(Base):
+    """One active browser-control holder per device; TTL-bound, not an action lease."""
+    __tablename__ = "daily_device_control_leases"
+    __table_args__ = (
+        UniqueConstraint("session_id", name="uq_daily_device_control_session"),
+        CheckConstraint("generation >= 1", name="daily_device_control_generation_check"),
+        CheckConstraint("device_serial ~ '^[A-Za-z0-9]{4,64}$'", name="daily_device_control_serial_check"),
+        Index("ix_daily_device_control_expires_at", "expires_at"),
+        {"schema": "publishing"},
+    )
+    device_serial: Mapped[str] = mapped_column(Text, primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    holder_actor: Mapped[str] = mapped_column(Text, nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()"))
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    forced_from_session_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    forced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class DailyExecutionSession(Base):
     __tablename__ = "daily_execution_sessions"
     __table_args__ = (UniqueConstraint("actor", "request_id", name="uq_daily_session_request"), {"schema": "publishing"})

@@ -6,7 +6,10 @@ export interface DeviceControlSession {
   token: string;
   expiresAt: string;
   deviceSerial: string;
+  sessionId: string;
+  generation: number;
   mode: 'hold' | 'idle';
+  automationBusy?: boolean;
 }
 
 const SERIAL = /^[A-Za-z0-9]{4,64}$/;
@@ -18,7 +21,12 @@ export function decodeDeviceControlSession(raw: unknown): DeviceControlSession {
   const token = typeof row.token === 'string' ? row.token : '';
   const expiresAt = typeof row.expiresAt === 'string' ? row.expiresAt : '';
   const deviceSerial = typeof row.deviceSerial === 'string' ? row.deviceSerial : '';
-  if (!/^https?:\/\//.test(bridgeUrl) || !token || !SERIAL.test(deviceSerial) || !expiresAt) {
+  const sessionId = typeof row.sessionId === 'string' ? row.sessionId : '';
+  const generation = typeof row.generation === 'number' && Number.isSafeInteger(row.generation) && row.generation > 0
+    ? row.generation : 0;
+  if (!/^https?:\/\//.test(bridgeUrl) || !token || !SERIAL.test(deviceSerial) || !expiresAt
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)
+      || !generation) {
     throw new Error('设备操控会话格式无效');
   }
   return {
@@ -26,7 +34,10 @@ export function decodeDeviceControlSession(raw: unknown): DeviceControlSession {
     token,
     expiresAt,
     deviceSerial,
+    sessionId,
+    generation,
     mode: row.mode === 'hold' ? 'hold' : 'idle',
+    automationBusy: row.automationBusy === true,
   };
 }
 
@@ -52,9 +63,11 @@ export function scrcpyServerUrl(base: string, token: string): string {
 export class WebSocketServerConnector implements AdbServerClient.ServerConnector {
   readonly #url: string;
   readonly #connections = new Set<WebSocket>();
+  readonly #onPreempted: (() => void) | undefined;
 
-  constructor(url: string) {
+  constructor(url: string, onPreempted?: () => void) {
     this.#url = url;
+    this.#onPreempted = onPreempted;
   }
 
   async connect(): Promise<AdbServerClient.ServerConnection> {
@@ -89,8 +102,9 @@ export class WebSocketServerConnector implements AdbServerClient.ServerConnector
         // The readable side may already be closed.
       }
     };
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       this.#connections.delete(socket);
+      if (event.code === 4001) this.#onPreempted?.();
       try {
         controller?.close();
       } catch {

@@ -115,7 +115,11 @@ def test_device_control_session_is_scoped_to_the_device(db_session: Session, mon
     assert body["deviceSerial"] == serial
     assert body["bridgeUrl"] == "https://devices.example.com"
     assert body["mode"] == "idle"
+    assert body["generation"] == 1
+    assert body["sessionId"]
     payload, _ = decode_token(body["token"])
+    assert payload["sid"] == body["sessionId"]
+    assert payload["generation"] == 1
     assert payload["v"] == 1
     assert payload["aud"] == "tts-erp-device-bridge"
     assert payload["serial"] == serial
@@ -144,7 +148,7 @@ def test_captcha_hold_allows_control_of_a_busy_device(db_session: Session, monke
         resource_key=f"device:{serial}", state="leased", generation=1,
     ))
     hold = DailyHold(
-        kind="captcha", scope_type="device", scope_key=f"device:{serial}",
+        kind="captcha", scope_type="device", scope_key=serial,
         status="awaiting_human", version=1, created_by="TEST", facts={},
     )
     db_session.add(hold)
@@ -154,3 +158,67 @@ def test_captcha_hold_allows_control_of_a_busy_device(db_session: Session, monke
     assert result.status_code == 200
     assert result.json()["deviceSerial"] == serial
     assert result.json()["mode"] == "hold"
+
+
+def test_second_session_is_occupied_and_force_takeover_replaces_it(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    monkeypatch.setattr(api.device_control, "kick_previous_sessions", lambda *a, **k: True)
+
+    with client(db_session) as browser:
+        first = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+        assert first.status_code == 200
+        first_body = first.json()
+
+        occupied = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+        assert occupied.status_code == 409
+        assert occupied.json()["detail"]["code"] == "DEVICE_CONTROL_OCCUPIED"
+
+        forced = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial, "force": True})
+        assert forced.status_code == 200
+        forced_body = forced.json()
+        assert forced_body["generation"] == first_body["generation"] + 1
+        assert forced_body["sessionId"] != first_body["sessionId"]
+
+        old_heartbeat = browser.post(
+            f"/v2/daily-video/device-control/session/{first_body['sessionId']}/heartbeat",
+            json={"deviceSerial": serial, "generation": first_body["generation"], "requestId": str(uuid4())},
+        )
+        assert old_heartbeat.status_code == 409
+        assert old_heartbeat.json()["detail"]["code"] == "DEVICE_CONTROL_PREEMPTED"
+
+        heartbeat = browser.post(
+            f"/v2/daily-video/device-control/session/{forced_body['sessionId']}/heartbeat",
+            json={"deviceSerial": serial, "generation": forced_body["generation"], "requestId": str(uuid4())},
+        )
+        assert heartbeat.status_code == 200
+
+        released = browser.post(
+            f"/v2/daily-video/device-control/session/{forced_body['sessionId']}/release",
+            json={"deviceSerial": serial, "generation": forced_body["generation"], "requestId": str(uuid4())},
+        )
+        assert released.status_code == 200
+        assert released.json() == {"released": True}
+
+
+def test_busy_automation_can_be_force_taken_over(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serial = "TESTDC" + uuid4().hex[:8].upper()
+    configured(monkeypatch)
+    binding(db_session, serial)
+    db_session.add(DailyResourceLease(
+        resource_key=f"device:{serial}", state="leased", generation=1,
+    ))
+    db_session.flush()
+    with client(db_session) as browser:
+        busy = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+        assert busy.status_code == 409
+        assert busy.json()["detail"]["code"] == "DEVICE_BUSY"
+        forced = browser.post("/v2/daily-video/device-control/session",
+                              json={"deviceSerial": serial, "force": True})
+        assert forced.status_code == 200
+        assert forced.json()["automationBusy"] is True

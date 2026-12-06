@@ -32,6 +32,34 @@ function validate(draft: Draft, editing: boolean): Record<string, string> {
   return errors;
 }
 
+function DeviceBindingCard({ binding, canWrite, canControl, pending, shopName, onControl, onEdit, onToggle }: {
+  binding: DeviceBinding; canWrite: boolean; canControl: boolean; pending: boolean;
+  shopName: (shopPk: number) => string;
+  onControl: (binding: DeviceBinding) => void;
+  onEdit: (binding: DeviceBinding) => void;
+  onToggle: (binding: DeviceBinding) => void;
+}) {
+  return <article aria-label={`${binding.machineIndex} 号机 ${binding.machineLabel}`} className="min-w-0 space-y-4 rounded-xl border border-default p-4">
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="erp-table-primary">{binding.machineIndex} 号机</p>
+        <p className="erp-table-meta break-words">{binding.machineLabel}</p>
+      </div>
+      <Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip>
+    </div>
+    <dl className="grid grid-cols-1 gap-3 text-sm">
+      <div className="min-w-0"><dt className="text-xs text-muted">设备序列号</dt><dd className="erp-table-id break-all">{binding.deviceSerial}</dd></div>
+      <div className="min-w-0"><dt className="text-xs text-muted">店铺</dt><dd className="break-words">{shopName(binding.shopPk)}<span className="erp-table-meta"> · shopPk {binding.shopPk}</span></dd></div>
+      <div className="min-w-0"><dt className="text-xs text-muted">最近更新</dt><dd className="erp-table-meta">{localTime(binding.updatedAt)}</dd></div>
+    </dl>
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || !canControl || pending || !binding.enabled} onPress={() => onControl(binding)}>远程操控</Button>
+      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onEdit(binding)}>编辑</Button>
+      <Button variant={binding.enabled ? 'danger' : 'secondary'} className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
+    </div>
+  </article>;
+}
+
 export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
@@ -185,11 +213,13 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
 
   return <div className="erp-page">
     <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计。">
-      <Button variant="secondary" className="h-11" isDisabled={list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
-      <Button className="h-11" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
+      <div className="erp-device-intro-actions flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+        <Button variant="secondary" className="h-11 w-full sm:w-auto" isDisabled={list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
+        <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
+      </div>
     </PageIntro>
-    <div className="erp-filters">
-      <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-72 max-w-full">
+    <div className="erp-filters erp-device-filters">
+      <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-full max-w-full sm:w-72">
         <Label>店铺筛选</Label>
         <Select.Trigger className="h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
         <Select.Popover><ListBox>
@@ -203,7 +233,16 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     {shops.error && <Alert status="warning"><Alert.Content><Alert.Title>店铺列表读取失败</Alert.Title><Alert.Description>{shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。</Alert.Description></Alert.Content></Alert>}
     <section aria-label="设备绑定列表" aria-busy={list.loading}>
       {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => setRefresh((value) => value + 1)}>重试</Button></Alert.Content></Alert>}
-      {list.items && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="设备绑定表格"><Table.Content aria-label="设备绑定列表" className="erp-table-content"><Table.Header className="erp-table-head">
+      {list.loading && <p role="status">正在读取设备绑定…</p>}
+      {list.items && <>
+        <div className="grid gap-3 md:hidden">
+          {items.length === 0 && <p className="erp-table-empty">暂无设备绑定。点击「新增绑定」登记发布设备。</p>}
+          {items.map((binding) => <DeviceBindingCard key={binding.deviceSerial} binding={binding} canWrite={canWrite} canControl={canControl} pending={pending} shopName={shopName}
+            onControl={(row) => setControl({ deviceSerial: row.deviceSerial, title: `${row.machineIndex} 号机 ${row.machineLabel} 远程操控` })}
+            onEdit={openEdit} onToggle={openToggle} />)}
+        </div>
+        <div className="hidden md:block">
+          <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="设备绑定表格"><Table.Content aria-label="设备绑定列表" className="erp-table-content"><Table.Header className="erp-table-head">
         {['机号', '设备序列号', '店铺', '状态', '最近更新', '操作'].map((name, index) => <Table.Column className="erp-table-column" key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
       </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无设备绑定。点击右上角「新增绑定」登记发布设备。</div>}>{items.map((binding) => <Table.Row className="erp-table-row" key={binding.deviceSerial} id={binding.deviceSerial}>
         <Table.Cell className="erp-table-cell"><p className="erp-table-primary">{binding.machineIndex} 号机</p><p className="erp-table-meta">{binding.machineLabel}</p></Table.Cell>
@@ -216,7 +255,9 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
           <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
           <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
         </div></Table.Cell>
-      </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
+      </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>
+        </div>
+      </>}
     </section>
     <Modal.Backdrop isOpen={dialog !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭绑定表单" isDisabled={pending} />
@@ -261,7 +302,7 @@ function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel
     onFieldEdit(field);
     setDraft((previous) => ({ ...previous, [field]: value }));
   };
-  return <form aria-label="设备绑定表单" className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) onSubmit(draft); }}>
+  return <form aria-label="设备绑定表单" className="erp-device-form space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) onSubmit(draft); }}>
     {error && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
     <TextField className="min-w-0" name="deviceSerial" value={draft.deviceSerial} isRequired isReadOnly={editing !== undefined} isDisabled={pending} isInvalid={Boolean(errors.deviceSerial)} onChange={(value) => edit('deviceSerial', value)}>
       <Label>{fieldLabels.deviceSerial}</Label>

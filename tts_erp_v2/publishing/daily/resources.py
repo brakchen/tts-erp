@@ -1,7 +1,12 @@
 """Shared admission check for legacy manual publishing and daily task workers."""
 from sqlalchemy import or_, select
 
-from tts_erp_v2.db.models.publishing_daily import DailyHold, DailyResourceLease
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyDeviceControlLease,
+    DailyHold,
+    DailyResourceLease,
+)
+from tts_erp_v2.publishing.daily.repository import database_now
 
 
 def device_blocked(session, serial: str) -> bool:
@@ -12,6 +17,12 @@ def device_blocked(session, serial: str) -> bool:
     """
     resource = session.get(DailyResourceLease, "device:" + serial)
     if resource and resource.state != "idle":
+        return True
+    now = database_now(session)
+    if session.scalar(select(DailyDeviceControlLease.device_serial).where(
+        DailyDeviceControlLease.device_serial == serial,
+        DailyDeviceControlLease.expires_at > now,
+    )) is not None:
         return True
     return session.scalar(select(DailyHold.id).where(
         DailyHold.status != "resolved",

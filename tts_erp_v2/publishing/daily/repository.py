@@ -25,6 +25,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyBatch,
     DailyCommand,
     DailyDeviceBinding,
+    DailyDeviceControlLease,
     DailyEvent,
     DailyEventOutbox,
     DailyExecutionSession,
@@ -159,7 +160,7 @@ def device_binding_map(session: Session) -> dict[str, tuple[int, bool]]:
     return {serial: (shop_pk, enabled) for serial, shop_pk, enabled in rows}
 
 
-def manual_device_busy(session: Session, serial: str) -> bool:
+def manual_task_busy(session: Session, serial: str) -> bool:
     """Expired manual leases do not prove a physical operation has stopped."""
     query = select(VideoPublishTask.id).where(
         VideoPublishTask.target_device_serial == serial,
@@ -172,6 +173,20 @@ def manual_device_busy(session: Session, serial: str) -> bool:
         ).exists(),
     ).limit(1)
     return session.scalar(query) is not None
+
+
+def active_device_control(session: Session, serial: str) -> DailyDeviceControlLease | None:
+    """Return the unexpired browser-control holder for this device, if any."""
+    now = database_now(session)
+    return session.scalar(select(DailyDeviceControlLease).where(
+        DailyDeviceControlLease.device_serial == serial,
+        DailyDeviceControlLease.expires_at > now,
+    ))
+
+
+def manual_device_busy(session: Session, serial: str) -> bool:
+    """Legacy manual publishing or an active browser-control session owns it."""
+    return manual_task_busy(session, serial) or active_device_control(session, serial) is not None
 
 
 def holds_for_action(session: Session, action: DailyAction) -> list[DailyHold]:

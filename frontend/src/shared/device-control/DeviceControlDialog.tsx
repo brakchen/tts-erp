@@ -42,7 +42,8 @@ interface Props {
   onClose: () => void;
 }
 
-type Phase = 'idle' | 'authorizing' | 'connecting' | 'streaming' | 'error';
+type Phase = 'idle' | 'authorizing' | 'connecting' | 'occupied' | 'streaming' | 'error';
+interface Occupied { code: 'DEVICE_CONTROL_OCCUPIED' | 'DEVICE_BUSY' }
 type ScrcpyClient = AdbScrcpyClient<AdbScrcpyOptionsLatest<boolean>>;
 type VideoStream = NonNullable<Awaited<ScrcpyClient['videoStream']>>;
 
@@ -60,6 +61,7 @@ const PHASE_LABEL: Record<Phase, string> = {
   idle: '准备中…',
   authorizing: '正在申请操控权限…',
   connecting: '正在连接设备…',
+  occupied: '设备已被占用',
   streaming: '已连接',
   error: '连接失败',
 };
@@ -71,12 +73,17 @@ function targetKey(target?: DeviceControlTarget): string {
   return `d:${target.deviceSerial}`;
 }
 
+function apiErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const detail = error.detail;
+  return typeof detail === 'object' && detail !== null && !Array.isArray(detail)
+    ? (detail as Record<string, unknown>).code as string | undefined
+    : undefined;
+}
+
 function controlError(error: unknown): string {
   if (error instanceof ApiError) {
-    const detail = error.detail;
-    const code = typeof detail === 'object' && detail !== null && !Array.isArray(detail)
-      ? (detail as Record<string, unknown>).code
-      : undefined;
+    const code = apiErrorCode(error);
     switch (code) {
       case 'DEVICE_BRIDGE_NOT_CONFIGURED':
         return '未配置设备桥接服务。请设置 TTS_ERP_DEVICE_BRIDGE_URL 与 TTS_ERP_DEVICE_BRIDGE_SECRET。';
@@ -138,31 +145,75 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
   const [session, setSession] = useState<DeviceControlSession>();
+  const [occupied, setOccupied] = useState<Occupied>();
+  const [attempt, setAttempt] = useState<{ force: boolean; nonce: number; key: string }>({ force: false, nonce: 0, key: '' });
   const [text, setText] = useState('');
   const runtime = useRef<Runtime | undefined>(undefined);
   const viewport = useRef<HTMLDivElement | null>(null);
+  const preempted = useRef(false);
   const key = targetKey(target);
+
+  useEffect(() => {
+    if (open) return;
+    setAttempt({ force: false, nonce: 0, key: '' });
+    setOccupied(undefined);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !target) return;
     const abort = new AbortController();
     let here = true;
+    let acquired: DeviceControlSession | undefined;
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    const force = attempt.key === key ? attempt.force : false;
+    preempted.current = false;
     setPhase('authorizing');
     setError(undefined);
     setSession(undefined);
+    setOccupied(undefined);
 
     async function connect() {
-      const current = sessionOverride ?? decodeDeviceControlSession((await requestJson<unknown>(
-        rootPath,
-        '/v2/daily-video/device-control/session',
-        { method: 'POST', body: JSON.stringify(target), signal: abort.signal },
-      )).data);
+      let current: DeviceControlSession;
+      if (sessionOverride) {
+        current = sessionOverride;
+      } else {
+        try {
+          const response = await requestJson<unknown>(
+            rootPath,
+            '/v2/daily-video/device-control/session',
+            { method: 'POST', body: JSON.stringify({ ...target, force }), signal: abort.signal },
+          );
+          current = decodeDeviceControlSession(response.data);
+        } catch (reason) {
+          if (reason instanceof ApiError) {
+            const code = apiErrorCode(reason);
+            if (code === 'DEVICE_CONTROL_OCCUPIED' || code === 'DEVICE_BUSY') {
+              if (here) {
+                setPhase('occupied');
+                setOccupied({ code });
+              }
+              return;
+            }
+          }
+          throw reason;
+        }
+      }
       if (!here) return;
+      acquired = current;
       setSession(current);
       setPhase('connecting');
 
       const connector = new WebSocketServerConnector(
         deviceBridgeUrl(current.bridgeUrl, current.token),
+        () => {
+          if (!here || preempted.current) return;
+          preempted.current = true;
+          setPhase('error');
+          setError('设备已被其他会话接管');
+          const active = runtime.current;
+          runtime.current = undefined;
+          void dispose(active);
+        },
       );
       const client = new AdbServerClient(connector);
       let adb: Adb | undefined;
@@ -231,17 +282,37 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         cleaned = true;
         viewport.current?.replaceChildren(canvas);
         void video.stream.pipeTo(decoder.writable).then(() => {
-          if (here) {
+          if (here && !preempted.current) {
             setPhase('error');
             setError('设备视频流已断开，请关闭后重试。');
           }
         }).catch((reason: unknown) => {
-          if (here) {
+          if (here && !preempted.current) {
             setPhase('error');
             setError(reason instanceof Error ? reason.message : '视频流中断。');
           }
         });
         setPhase('streaming');
+        heartbeatTimer = setInterval(() => {
+          void requestJson(rootPath, `/v2/daily-video/device-control/session/${encodeURIComponent(current.sessionId)}/heartbeat`, {
+            method: 'POST',
+            body: JSON.stringify({
+              deviceSerial: current.deviceSerial,
+              generation: current.generation,
+              requestId: crypto.randomUUID(),
+            }),
+          }).catch((reason: unknown) => {
+            if (!here || preempted.current) return;
+            if (reason instanceof ApiError && reason.status === 409) {
+              preempted.current = true;
+              setPhase('error');
+              setError('设备已被其他会话接管');
+              const active = runtime.current;
+              runtime.current = undefined;
+              void dispose(active);
+            }
+          });
+        }, 20_000);
       } catch (reason) {
         await cleanupLocal();
         throw reason;
@@ -258,11 +329,22 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     return () => {
       here = false;
       abort.abort();
-      const current = runtime.current;
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (acquired) {
+        void requestJson(rootPath, `/v2/daily-video/device-control/session/${encodeURIComponent(acquired.sessionId)}/release`, {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceSerial: acquired.deviceSerial,
+            generation: acquired.generation,
+            requestId: crypto.randomUUID(),
+          }),
+        }).catch(() => undefined);
+      }
+      const active = runtime.current;
       runtime.current = undefined;
-      void dispose(current);
+      void dispose(active);
     };
-  }, [key, open, rootPath, sessionOverride]);
+  }, [attempt, key, open, rootPath, sessionOverride]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -345,6 +427,13 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     void current.controller.injectText(value).then(() => setText('')).catch(() => undefined);
   }
 
+  function forceTakeover() {
+    setOccupied(undefined);
+    setError(undefined);
+    setPhase('authorizing');
+    setAttempt({ force: true, nonce: Date.now(), key });
+  }
+
   return <div className="fixed inset-0 z-50 flex min-h-0 flex-col gap-2 bg-black/95 p-3 text-white" role="dialog" aria-modal="true" aria-label={title ?? '远程操控设备'}>
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold">{title ?? '远程操控设备'}</h2>
@@ -357,7 +446,18 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         <Button size="sm" variant="danger" onPress={onClose}>关闭</Button>
       </div>
     </div>
+    {session?.automationBusy && <p className="rounded-md border border-amber-400/50 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">设备上的自动任务可能仍在执行，人工操作可能与其冲突。</p>}
     {error && <Alert status="danger"><Alert.Content><Alert.Title>无法操控设备</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
+    {phase === 'occupied' && occupied && <div role="alert" className="rounded-lg border border-amber-400/60 bg-amber-400/10 p-4 text-sm">
+      <p className="font-semibold">{occupied.code === 'DEVICE_CONTROL_OCCUPIED' ? '设备正在被另一个会话操控' : '设备正在执行自动任务'}</p>
+      <p className="mt-2 text-white/75">{occupied.code === 'DEVICE_CONTROL_OCCUPIED'
+        ? '强行抢占会关闭对方当前的连接。'
+        : '强行抢占可能与当前自动任务冲突，导致任务失败或结果未知。'}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onPress={onClose}>取消</Button>
+        <Button size="sm" variant="danger" onPress={forceTakeover}>强行抢占</Button>
+      </div>
+    </div>}
     <div
       ref={viewport}
       className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-lg bg-black"
@@ -373,7 +473,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
       }}
     />
-    {phase !== 'streaming' && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
+    {(phase === 'authorizing' || phase === 'connecting') && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
     <div className="flex flex-wrap items-center gap-2">
       <input
         className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"

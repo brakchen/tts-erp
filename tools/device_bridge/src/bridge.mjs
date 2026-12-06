@@ -44,7 +44,7 @@ function tokenFrom(request, url) {
   return header.startsWith("Bearer ") ? header.slice(7) : "";
 }
 
-function verifyToken(raw) {
+function decodeSignedToken(raw) {
   if (!raw) return undefined;
   const parts = raw.split(".");
   if (parts.length !== 2) return undefined;
@@ -64,13 +64,39 @@ function verifyToken(raw) {
   } catch {
     return undefined;
   }
-  if (payload?.v !== 1 || payload?.aud !== "tts-erp-device-bridge") {
-    return undefined;
-  }
+  if (payload?.v !== 1) return undefined;
   if (typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now()) {
     return undefined;
   }
   return payload;
+}
+
+function verifyToken(raw) {
+  const payload = decodeSignedToken(raw);
+  return payload?.aud === "tts-erp-device-bridge" ? payload : undefined;
+}
+
+function verifyAdminToken(raw) {
+  const payload = decodeSignedToken(raw);
+  return payload?.aud === "tts-erp-device-bridge-admin" &&
+    payload?.scope === "close-session"
+    ? payload
+    : undefined;
+}
+
+async function readJsonBody(request, limit = 8192) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) return undefined;
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 function applyCors(request, response) {
@@ -80,7 +106,24 @@ function applyCors(request, response) {
   }
   response.setHeader("Vary", "Origin");
   response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-  response.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+}
+
+const sessions = new Map();
+
+function registerSession(payload, ws) {
+  if (!payload?.sid || !payload?.serial) return;
+  const sid = String(payload.sid);
+  let entry = sessions.get(sid);
+  if (!entry) {
+    entry = { serial: String(payload.serial), sockets: new Set() };
+    sessions.set(sid, entry);
+  }
+  entry.sockets.add(ws);
+  ws.on("close", () => {
+    entry.sockets.delete(ws);
+    if (entry.sockets.size === 0) sessions.delete(sid);
+  });
 }
 
 const server = createServer(async (request, response) => {
@@ -114,6 +157,40 @@ const server = createServer(async (request, response) => {
     } catch {
       response.writeHead(503).end("scrcpy server binary is not installed");
     }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/sessions/close") {
+    const header = request.headers.authorization ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+    if (!verifyAdminToken(token)) {
+      response.writeHead(401).end("Unauthorized");
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (
+      !body ||
+      typeof body.serial !== "string" ||
+      typeof body.exceptSid !== "string"
+    ) {
+      response.writeHead(400).end("Bad Request");
+      return;
+    }
+    let closed = 0;
+    for (const [sid, entry] of sessions) {
+      if (entry.serial !== body.serial || sid === body.exceptSid) continue;
+      for (const ws of entry.sockets) {
+        try {
+          ws.close(4001, "control preempted");
+          closed += 1;
+        } catch {
+          // Already closing.
+        }
+      }
+      sessions.delete(sid);
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ closed }));
     return;
   }
 
@@ -201,7 +278,8 @@ server.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
-  if (!verifyToken(tokenFrom(request, url))) {
+  const payload = verifyToken(tokenFrom(request, url));
+  if (!payload) {
     socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
     socket.destroy();
     return;
@@ -212,7 +290,10 @@ server.on("upgrade", (request, socket, head) => {
   let upgraded = false;
   adb.once("connect", () => {
     upgraded = true;
-    sockets.handleUpgrade(request, socket, head, (ws) => relay(ws, adb));
+    sockets.handleUpgrade(request, socket, head, (ws) => {
+      registerSession(payload, ws);
+      relay(ws, adb);
+    });
   });
   adb.once("error", () => {
     if (!upgraded) {

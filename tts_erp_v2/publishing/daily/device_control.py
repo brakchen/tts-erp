@@ -1,8 +1,9 @@
 """Short-lived browser control sessions for bound Android devices.
 
-The ERP authorizes one device and signs a short-lived token. The host-side
-ADB bridge verifies that token; ADB and scrcpy traffic never pass through the
-ERP server. See ``tools/device_bridge/README.md``.
+The ERP authorizes one device, records a TTL-bound human control lease, and
+signs a short-lived token. The host-side ADB bridge verifies that token and
+closes superseded sessions on force takeover. ADB and scrcpy traffic never
+pass through the ERP server. See ``tools/device_bridge/README.md``.
 """
 
 from __future__ import annotations
@@ -11,25 +12,39 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
-from uuid import UUID
+from urllib.request import Request, urlopen
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
     DailyDeviceBinding,
+    DailyDeviceControlLease,
     DailyHold,
     DailyResourceLease,
 )
 from tts_erp_v2.publishing.daily.domain import DailyError
+from tts_erp_v2.publishing.daily.repository import (
+    database_now,
+    manual_task_busy,
+    queue_event,
+)
+from tts_erp_v2.publishing.repository import _lock_device_slot
+
+logger = logging.getLogger(__name__)
 
 _SERIAL = re.compile(r"[A-Za-z0-9]{4,64}")
 _TOKEN_TTL = timedelta(seconds=120)
+_CONTROL_TTL = timedelta(seconds=90)
+_KICK_TTL = timedelta(seconds=30)
 _AUDIENCE = "tts-erp-device-bridge"
+_ADMIN_AUDIENCE = "tts-erp-device-bridge-admin"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -80,8 +95,6 @@ def _from_resource(session: Session, resource_id: str) -> str:
         select(DailyResourceLease).where(DailyResourceLease.resource_key.like("device:%"))
     ):
         if hashlib.sha256(lease.resource_key.encode()).hexdigest()[:24] == resource_id:
-            if lease.state != "idle":
-                raise DailyError("DEVICE_BUSY", 409)
             return lease.resource_key.removeprefix("device:")
     raise DailyError("DEVICE_NOT_FOUND", 404)
 
@@ -102,20 +115,21 @@ def _target(session: Session, params: dict) -> tuple[str, str]:
     return _from_resource(session, resource if isinstance(resource, str) else ""), "resource"
 
 
-def _guard(session: Session, serial: str, source: str) -> str | None:
-    """Return the active captcha hold id when it is the reason we allow control."""
-    hold = session.scalar(select(DailyHold).where(
+def _active_hold(session: Session, serial: str) -> DailyHold | None:
+    return session.scalar(select(DailyHold).where(
         DailyHold.kind == "captcha",
         DailyHold.scope_type == "device",
-        DailyHold.scope_key == f"device:{serial}",
+        DailyHold.scope_key.in_([serial, f"device:{serial}"]),
         DailyHold.status != "resolved",
     ))
+
+
+def _automation_busy(session: Session, serial: str, hold: DailyHold | None) -> bool:
+    """Automated/manual publishing still owns the phone; a captcha hold is the human path."""
+    if manual_task_busy(session, serial):
+        return True
     lease = session.get(DailyResourceLease, f"device:{serial}")
-    if lease is not None and lease.state != "idle" and hold is None:
-        raise DailyError("DEVICE_BUSY", 409)
-    if source == "resource" and (lease is None or lease.state != "idle"):
-        raise DailyError("DEVICE_BUSY", 409)
-    return str(hold.id) if hold is not None else None
+    return bool(lease is not None and lease.state != "idle" and hold is None)
 
 
 def _sign(secret: str, payload: dict) -> str:
@@ -128,25 +142,170 @@ def _sign(secret: str, payload: dict) -> str:
     return f"{body}.{signature}"
 
 
-def issue_session(session: Session, actor: str, params: dict) -> dict:
-    base, secret = _config()
-    serial, source = _target(session, params)
-    _binding(session, serial)
-    hold_id = _guard(session, serial, source)
-    now = datetime.now(UTC)
-    expires_at = now + _TOKEN_TTL
-    token = _sign(secret, {
+def _issue_token(secret: str, *, actor: str, serial: str, sid: UUID,
+                 generation: int, now) -> str:
+    return _sign(secret, {
         "v": 1,
         "aud": _AUDIENCE,
         "sub": actor,
         "serial": serial,
+        "sid": str(sid),
+        "generation": generation,
         "iat": int(now.timestamp()),
-        "exp": int(expires_at.timestamp()),
+        "exp": int((now + _TOKEN_TTL).timestamp()),
     })
+
+
+def issue_session(session: Session, actor: str, params: dict) -> dict:
+    base, secret = _config()
+    serial, source = _target(session, params)
+    _binding(session, serial)
+    force = params.get("force", False)
+    if type(force) is not bool:
+        raise DailyError("INVALID_FORCE", 422)
+
+    # Same per-device advisory slot as automated claim/cleanup. It serializes
+    # this short transaction; the persisted control row then blocks later claims.
+    _lock_device_slot(session, serial)
+    now = database_now(session)
+    hold = _active_hold(session, serial)
+    automation_busy = _automation_busy(session, serial, hold)
+    existing = session.get(DailyDeviceControlLease, serial)
+    active_existing = existing is not None and existing.expires_at > now
+    previous_sid = existing.session_id if existing is not None else None
+
+    if active_existing and not force:
+        raise DailyError("DEVICE_CONTROL_OCCUPIED", 409)
+    # A captcha hold is already the human path; an in-flight automated action
+    # may coexist with it, so it does not require force.
+    if automation_busy and not force and hold is None:
+        raise DailyError("DEVICE_BUSY", 409)
+
+    sid = uuid4()
+    generation = existing.generation + 1 if existing is not None else 1
+    expires_at = now + _CONTROL_TTL
+    if existing is None:
+        existing = DailyDeviceControlLease(
+            device_serial=serial, session_id=sid, holder_actor=actor,
+            generation=generation, acquired_at=now, heartbeat_at=now,
+            expires_at=expires_at,
+        )
+        session.add(existing)
+    else:
+        existing.session_id = sid
+        existing.holder_actor = actor
+        existing.generation = generation
+        existing.acquired_at = now
+        existing.heartbeat_at = now
+        existing.expires_at = expires_at
+        if force and active_existing and previous_sid is not None:
+            existing.forced_from_session_id = previous_sid
+            existing.forced_at = now
+        else:
+            existing.forced_from_session_id = None
+            existing.forced_at = None
+    session.flush()
+
+    queue_event(
+        session, actor=actor,
+        kind="device.control_forced" if force and active_existing else "device.control_acquired",
+        payload={
+            "deviceSerial": serial,
+            "sessionId": str(sid),
+            "generation": generation,
+            "forcedFrom": str(previous_sid) if force and active_existing and previous_sid else None,
+            "automationBusy": bool(automation_busy and hold is None),
+            "mode": "hold" if hold is not None or source == "incident" else "idle",
+        },
+    )
+
+    token = _issue_token(secret, actor=actor, serial=serial, sid=sid,
+                         generation=generation, now=now)
     return {
         "bridgeUrl": base,
         "token": token,
         "expiresAt": expires_at.isoformat(),
         "deviceSerial": serial,
-        "mode": "hold" if hold_id or source == "incident" else "idle",
+        "sessionId": str(sid),
+        "generation": generation,
+        "mode": "hold" if hold is not None or source == "incident" else "idle",
+        "automationBusy": bool(automation_busy and hold is None),
+        # Internal: the HTTP route pops this and asks the bridge to close old
+        # sockets after the transaction commits.
+        "_kick": {"serial": serial, "exceptSid": str(sid)} if previous_sid is not None else None,
     }
+
+
+def heartbeat(session: Session, actor: str, params: dict) -> dict:
+    serial = params.get("deviceSerial")
+    session_id = params.get("sessionId")
+    generation = params.get("generation")
+    if not isinstance(serial, str) or not _SERIAL.fullmatch(serial):
+        raise DailyError("DEVICE_SERIAL_INVALID", 422)
+    if not isinstance(session_id, str) or type(generation) is not int:
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
+    lease = session.get(DailyDeviceControlLease, serial)
+    if (
+        lease is None
+        or str(lease.session_id) != session_id
+        or lease.generation != generation
+        or lease.holder_actor != actor
+    ):
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
+    now = database_now(session)
+    lease.heartbeat_at = now
+    lease.expires_at = now + _CONTROL_TTL
+    return {
+        "sessionId": str(lease.session_id),
+        "generation": lease.generation,
+        "deviceSerial": serial,
+        "expiresAt": lease.expires_at.isoformat(),
+    }
+
+
+def release(session: Session, actor: str, params: dict) -> dict:
+    serial = params.get("deviceSerial")
+    session_id = params.get("sessionId")
+    if not isinstance(serial, str) or not _SERIAL.fullmatch(serial):
+        raise DailyError("DEVICE_SERIAL_INVALID", 422)
+    if not isinstance(session_id, str):
+        return {"released": False}
+    lease = session.get(DailyDeviceControlLease, serial)
+    if lease is None or str(lease.session_id) != session_id or lease.holder_actor != actor:
+        return {"released": False}
+    session.delete(lease)
+    queue_event(
+        session, actor=actor, kind="device.control_released",
+        payload={"deviceSerial": serial, "sessionId": str(lease.session_id)},
+    )
+    return {"released": True}
+
+
+def kick_previous_sessions(serial: str, except_sid: str) -> bool:
+    """Best-effort bridge call; heartbeat still invalidates the old session."""
+    try:
+        base, secret = _config()
+        now = datetime.now(UTC)
+        token = _sign(secret, {
+            "v": 1,
+            "aud": _ADMIN_AUDIENCE,
+            "scope": "close-session",
+            "serial": serial,
+            "exceptSid": except_sid,
+            "exp": int((now + _KICK_TTL).timestamp()),
+        })
+        request = Request(
+            f"{base}/sessions/close",
+            data=json.dumps({"serial": serial, "exceptSid": except_sid}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urlopen(request, timeout=3) as response:
+            response.read()
+        return True
+    except Exception as error:  # noqa: BLE001 - kick is best-effort; heartbeat is the fallback
+        logger.warning("device control bridge kick failed: %s", type(error).__name__)
+        return False
