@@ -98,7 +98,89 @@ def batches(session, actor, *, status=None, cursor=None, limit=50):
     elif status:
         raise DailyError("INVALID_BATCH_FILTER", 422)
     rows, next_cursor = rows_page(session, query, DailyBatch, cursor, limit)
-    return page(session, [batch(session, actor, str(row.id)) for row in rows], next_cursor)
+    return page(session, _batch_items(session, rows), next_cursor)
+
+
+def _batch_items(session, rows):
+    """List projection in a fixed number of queries.
+
+    The per-batch detail projection loads videos, plans, closeouts and holds one
+    batch at a time; on a slow control-plane link that is minutes for a full
+    list. Every dependency is bulk-loaded here instead.
+    """
+    if not rows:
+        return []
+    ids = [row.id for row in rows]
+    videos: dict = {}
+    for batch_id, shop_pk, serial, publish, link, submitted, music in session.execute(select(
+            DailyVideoTask.batch_id, DailyVideoTask.shop_pk, DailyVideoTask.device_serial,
+            DailyVideoTask.publish_status, DailyVideoTask.link_status, DailyVideoTask.submitted_at,
+            DailyVideoTask.music_status).where(DailyVideoTask.batch_id.in_(ids))):
+        videos.setdefault(batch_id, []).append((shop_pk, serial, publish, link, submitted, music))
+    plans: dict = {}
+    for batch_id, plan_id, shop_pk, digest, count, revision, snapshot in session.execute(select(
+            DailyStorePlan.batch_id, DailyStorePlan.id, DailyStorePlan.shop_pk,
+            DailyStorePlan.manifest_hash, DailyStorePlan.original_count,
+            DailyStorePlan.revision, DailyStorePlan.snapshot).where(DailyStorePlan.batch_id.in_(ids))):
+        plans.setdefault(batch_id, []).append((plan_id, shop_pk, digest, count, revision, snapshot))
+    closeouts: dict = {}
+    for batch_id, serial, status, result in session.execute(select(
+            DailyAction.batch_id, DailyAction.device_serial, DailyAction.status,
+            DailyAction.result).where(
+            DailyAction.batch_id.in_(ids), DailyAction.operation == "closeout_device")):
+        closeouts.setdefault(batch_id, []).append((serial, status, result))
+    holds = list(session.scalars(select(DailyHold).where(DailyHold.status != "resolved")))
+    stamp = now(session)
+    items = []
+    for row in rows:
+        batch_videos = videos.get(row.id, [])
+        serials = {item[1] for item in batch_videos}
+        shops = {str(item[0]) for item in batch_videos}
+        terminal = row.phase in {"complete", "partial"}
+        relevant = [h for h in holds if h.scope_type == "global" or h.batch_id == row.id
+                    or (h.scope_type == "device" and h.scope_key in serials)
+                    or (h.scope_type == "shop" and h.scope_key in shops)]
+        if terminal:
+            relevant = [h for h in relevant if h.batch_id == row.id]
+        counts = {
+            "planned": len(batch_videos),
+            "submittedUnconfirmed": sum(1 for item in batch_videos if item[2] == "submitted_unconfirmed"),
+            "publishedVerified": sum(1 for item in batch_videos if item[2] == "published_verified"),
+            "linkedVerified": sum(1 for item in batch_videos if item[3] == "linked_verified"),
+            "failedUnsubmitted": sum(1 for item in batch_videos if item[2] == "failed_unsubmitted"),
+            "blocked": sum(1 for item in batch_videos if item[2] == "blocked" or (
+                not terminal and any(h.scope_type in {"batch", "global"} or h.scope_key == item[1]
+                                     or h.scope_key == str(item[0]) for h in relevant))),
+            "unknown": sum(1 for item in batch_videos if item[2] == "unknown" or item[3] == "unknown"),
+        }
+        counts.update(submitted=sum(1 for item in batch_videos if item[4] is not None),
+                      musicExceptions=sum(1 for item in batch_videos if item[5] == "failed"),
+                      musicUnknown=sum(1 for item in batch_videos if item[5] == "unknown"))
+        batch_plans = plans.get(row.id, [])
+        closed = {serial for serial, status, result in closeouts.get(row.id, [])
+                  if status == "settled" and result and result.get("outcome") == "closed_out"}
+        closeout = "complete" if serials and serials <= closed else "pending"
+        paused = not terminal and any(h.kind == "user_pause" for h in relevant)
+        status = "voided" if row.deleted_at is not None else "paused" if paused else row.phase
+        allowed = ["report"] if terminal or row.deleted_at is not None else ["report", "reconcile"] + (
+            ["resume"] if any(h.kind == "user_pause" and h.batch_id == row.id for h in relevant) else [])
+        items.append({
+            "batchId": str(row.id), "workflowKey": row.workflow_key,
+            "businessDate": row.business_date.isoformat(), "timezone": row.timezone,
+            "phase": row.phase, "policyVersion": row.policy_version, "planRevision": row.revision,
+            "rowVersion": row.row_version, "controlVersion": row.control_version, "counts": counts,
+            "deletedAt": iso(row.deleted_at), "holds": [service._hold_wire(h) for h in relevant],
+            "allowedActions": allowed,
+            "storePlans": [{"planId": str(plan_id), "shopPk": shop_pk, "manifestHash": digest,
+                            "originalCount": count, "revision": revision}
+                           for plan_id, shop_pk, digest, count, revision, _ in batch_plans],
+            "status": status, "statusLabel": label(status), "stageLabel": label(row.phase),
+            "storeLabels": [str(snapshot.get("shopName") or snapshot.get("shopLabel") or f"店铺 {shop_pk}")
+                            for _, shop_pk, _, _, _, snapshot in batch_plans],
+            "closeout": {"status": closeout, "label": "收尾已核实" if closeout == "complete" else "收尾待核实"},
+            "updatedAt": stamp, "nextActionAt": None, "serverTime": stamp,
+        })
+    return items
 
 
 def videos(session, actor, batch_id, *, cursor=None, limit=50):
