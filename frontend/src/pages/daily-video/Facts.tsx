@@ -9,7 +9,7 @@ export function Facts({ items }: { items: [string, string | number | null | unde
 }
 const countLabels: [keyof Counts, string][] = [
   ['planned', '计划视频'], ['submitted', '已提交'], ['submittedUnconfirmed', '提交待确认'],
-  ['publishedVerified', '平台已确认'], ['linkedVerified', '挂链已确认'], ['failedUnsubmitted', '未提交失败'],
+  ['publishedVerified', '平台已确认'], ['failedUnsubmitted', '未提交失败'],
   ['blocked', '受阻'], ['unknown', '结果未知'], ['musicExceptions', '音乐异常'], ['musicUnknown', '音乐待确认'],
 ];
 export function CountFacts({ counts }: { counts: Counts }) {
@@ -22,7 +22,7 @@ export function BatchFacts({ batch }: { batch: Batch }) {
     ['下一步时间', batch.nextActionAt], ['最近更新', batch.updatedAt],
   ]} /><CountFacts counts={batch.counts} /><p className="text-sm text-muted">已提交表示进行过提交尝试；平台确认、商品挂链和音乐结果分别记录。</p>
     <details><summary>批次记录</summary><Facts items={[
-      ['批次编号', batch.batchId], ['规则版本', batch.policyVersion], ['计划版本', batch.planRevision],
+      ['批次编号', batch.batchId], ['规则版本', batch.policyVersion],
     ]} /></details></div>;
 }
 export function Pagination({ name, hasPrevious, hasNext, loading, blocked, previous, next }: {

@@ -10,7 +10,11 @@ import httpx
 import pytest
 
 from tts_erp_v2.publishing.daily.execution_client import (
-    DurableJournal, ExecutionClient, ExecutionError, UncertainEffect, input_hash,
+    DurableJournal,
+    ExecutionClient,
+    ExecutionError,
+    UncertainEffect,
+    input_hash,
 )
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
@@ -254,36 +258,4 @@ def test_success_evidence_is_durable_hash_checked_and_exportable(tmp_path):
         data["evidence"][exported["sha256"]]["receipt"]["facts"]["deviceReady"] = False
     with pytest.raises(ExecutionError, match="EVIDENCE_UNAVAILABLE_OR_CHANGED"):
         api.journal.export_evidence(reference)
-    api.close()
-
-
-def test_manifest_submit_lost_response_uses_same_request_id_and_normalized_body(tmp_path):
-    calls = []
-    def server(request):
-        calls.append(json.loads(request.content))
-        assert request.url.path == "/tts/v2/daily-video/batches"
-        if len(calls) == 1:
-            raise httpx.ReadTimeout("lost response", request=request)
-        return httpx.Response(200, json={"batchId": "batch"})
-    api = client(tmp_path, server)
-    preview = {"businessDate": "2026-11-29", "storePlans": [], "manifestHash": "server-hash",
-               "serverTime": "not part of manifest", "plannedCount": 20, "requestId": "old-preview-id"}
-    with pytest.raises(ExecutionError):
-        api.submit(preview, request_key="create-batch")
-    assert api.submit(preview, request_key="create-batch") == {"batchId": "batch"}
-    assert calls[0] == calls[1]
-    assert "serverTime" not in calls[0] and "plannedCount" not in calls[0]
-    assert calls[0]["requestId"] != "old-preview-id"
-    api.close()
-
-
-def test_preview_client_path_is_registered_in_actual_api_router(tmp_path):
-    from tts_erp_v2.api.v2.daily_video import router
-    preview_route = next(route for route in router.routes if route.name == "preview")
-    def server(request):
-        assert request.url.path.removeprefix("/tts") == preview_route.path
-        assert request.method in preview_route.methods
-        return httpx.Response(200, json={"manifestHash": "normalized"})
-    api = client(tmp_path, server)
-    assert api.preview({"businessDate": "2026-11-29", "storePlans": []}, request_key="preview") == {"manifestHash": "normalized"}
     api.close()

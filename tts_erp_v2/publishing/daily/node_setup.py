@@ -21,10 +21,9 @@ from urllib.parse import urlsplit
 
 OPERATIONS = {
     "publish_device", "precheck_device", "publish_one", "verify_submission",
-    "scan_link_candidates", "link_one", "verify_link", "audit_batch",
     "closeout_device", "verify_human_resolution",
 }
-PHONE_OPERATIONS = OPERATIONS - {"scan_link_candidates", "link_one", "verify_link", "audit_batch"}
+PHONE_OPERATIONS = set(OPERATIONS)
 SECRET_KEYS = {"token", "sessiontoken", "authorization", "apikey", "password", "secret", "credential"}
 WINDOWS = os.name == "nt"
 

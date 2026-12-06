@@ -15,7 +15,6 @@ from tts_erp_v2.api.v2 import daily_video as api
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
-    DailyStorePlan,
     DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import service
@@ -45,12 +44,8 @@ def action(db, parent, **changes):
 
 
 def video(db, parent, **changes):
-    plan = DailyStorePlan(batch_id=parent.id, shop_pk=4, manifest_hash="b" * 64,
-        snapshot={"shopLabel": "TEST_shop"}, original_count=1)
-    db.add(plan)
-    db.flush()
-    values = dict(batch_id=parent.id, plan_id=plan.id, shop_pk=4, publication_key=f"TEST_pub_{uuid4()}",  # noqa: C408
-        device_serial="TEST_serial", product_id="TEST_product", snapshot={})
+    values = {"batch_id": parent.id, "shop_pk": 4,
+              "device_serial": "TEST_serial", "product_id": "TEST_product", "snapshot": {}}
     row = DailyVideoTask(**{**values, **changes})
     db.add(row)
     db.flush()

@@ -113,16 +113,6 @@ def identity(request: Request):
     return {"actor": actor(request), "protocolVersion": "1"}
 
 
-@router.post("/plans/preview")
-def preview(body: Payload, request: Request, session: SessionDep):
-    """Legacy frozen-plan preview; new publishers declare videos as they send."""
-    if body.get("workflowKey", "daily-video") != "daily-video":
-        raise HTTPException(422, {"code": "UNSUPPORTED_WORKFLOW"})
-    if body.get("policyVersion", "v1") != "v1":
-        raise HTTPException(422, {"code": "UNSUPPORTED_POLICY_VERSION"})
-    return call(session, request, "preview_plan", body)
-
-
 @router.post("/batches")
 def create_batch(body: Payload, request: Request, session: SessionDep):
     """Ensure the day's root batch; publishing hosts register videos as they go."""

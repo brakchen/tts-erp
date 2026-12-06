@@ -6,13 +6,17 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigRevision
-from tts_erp_v2.db.models.publishing_daily import DailyEvent, DailyHold, DailyNotification
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyEvent,
+    DailyHold,
+    DailyNotification,
+)
 from tts_erp_v2.publishing.daily import feishu_notification as feishu
-from tts_erp_v2.publishing.daily import notifications as notices
 from tts_erp_v2.publishing.daily import notification_transport as transport
+from tts_erp_v2.publishing.daily import notifications as notices
 from tts_erp_v2.runtime_config.repository import upsert_secret
 
 pytestmark = [pytest.mark.domain_api]
@@ -66,7 +70,7 @@ def test_failed_delivery_survives_restart_without_releasing_hold(setup):
     assert notices.deliver_one(factory, sender=unavailable)
     with factory() as s, s.begin():
         row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
-        assert (row.status, row.attempt_count) == ("retrying", 1)
+        assert (row.status, row.attempt_count) == ("pending", 1)
         row.next_attempt_at = s.scalar(select(func.clock_timestamp())) - timedelta(seconds=1)
     assert notices.deliver_one(factory, sender=lambda *args: sent.append(args[3]) or 200)
     with factory() as s:
@@ -196,7 +200,7 @@ def test_notification_status_exposes_backlog_without_secrets(setup):
 
 @pytest.mark.parametrize("hold_status,acknowledged_by", [
     ("resolved", None), ("resolution_check_requested", None),
-    ("acknowledged", "TEST_human"), ("awaiting_human", "TEST_human"),
+    ("awaiting_human", "TEST_human"),
 ])
 def test_handled_incident_retires_failure_alert_without_changing_history(setup, hold_status, acknowledged_by):
     factory, hold_id, _ = setup
@@ -218,7 +222,7 @@ def test_handled_incident_retires_failure_alert_without_changing_history(setup, 
 
 @pytest.mark.parametrize("new_status,other_channel,retires", [
     ("delivered", False, True), ("suppressed", False, True),
-    ("retrying", False, False), ("delivered", True, False),
+    ("pending", False, False), ("delivered", True, False),
 ])
 def test_failure_alert_requires_later_same_incident_channel_recovery(setup, new_status, other_channel, retires):
     factory, hold_id, _ = setup
@@ -349,7 +353,7 @@ def test_feishu_business_failure_retries_same_event_without_clearing_hold(setup)
     assert notices.deliver_one(factory, feishu_sender=rejected)
     with factory() as s, s.begin():
         row = s.scalar(select(DailyNotification).where(DailyNotification.incident_id == hold_id))
-        assert row.status == "retrying" and row.attempt_count == 1 and row.last_error == "FEISHU_RATE_LIMITED"
+        assert row.status == "pending" and row.attempt_count == 1 and row.last_error == "FEISHU_RATE_LIMITED"
         now = s.scalar(select(func.clock_timestamp()))
         row.next_attempt_at = now - timedelta(seconds=1)
         row.last_attempt_at = now - timedelta(seconds=2)

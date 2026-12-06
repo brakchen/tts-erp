@@ -3,21 +3,33 @@
     "batchId": "00000000-0000-4000-8000-000000000001",
     "businessDate": "2026-11-29",
     "timezone": "Asia/Shanghai",
-    "storeLabels": ["TEST_4店"],
+    "storeLabels": [
+      "TEST_4店"
+    ],
     "rowVersion": 7,
     "status": "awaiting_human",
     "statusLabel": "待人工处理",
     "stageLabel": "验证码待处理",
     "policyVersion": "v1",
-    "planRevision": 1,
     "counts": {
-      "planned": 30, "submitted": 20, "submittedUnconfirmed": 5,
-      "publishedVerified": 15, "linkedVerified": 9,
-      "failedUnsubmitted": 1, "blocked": 9, "unknown": 0,
-      "musicExceptions": 2, "musicUnknown": 5
+      "planned": 30,
+      "submitted": 20,
+      "submittedUnconfirmed": 5,
+      "publishedVerified": 15,
+      "failedUnsubmitted": 1,
+      "blocked": 9,
+      "unknown": 0,
+      "musicExceptions": 2,
+      "musicUnknown": 5,
+      "sending": 0
     },
-    "closeout": {"status": "pending", "label": "尚未收尾"},
-    "allowedActions": ["pause"],
+    "closeout": {
+      "status": "pending",
+      "label": "尚未收尾"
+    },
+    "allowedActions": [
+      "pause"
+    ],
     "updatedAt": "2026-11-29T09:00:00Z",
     "nextActionAt": null
   },
@@ -35,10 +47,16 @@
     "recheckRequestedAt": null,
     "lastExecutorSeenAt": "2026-11-29T09:00:00Z",
     "notification": {
-      "status": "retrying", "statusLabel": "通知重试中",
-      "lastAttemptAt": "2026-11-29T09:00:00Z", "nextAttemptAt": "2026-11-29T09:01:00Z", "lastSuccessAt": null
+      "status": "pending",
+      "statusLabel": "等待处理",
+      "lastAttemptAt": "2026-11-29T09:00:00Z",
+      "nextAttemptAt": "2026-11-29T09:01:00Z",
+      "lastSuccessAt": null
     },
-    "allowedActions": ["ack", "request_recheck"]
+    "allowedActions": [
+      "ack",
+      "request_recheck"
+    ]
   },
   "resource": {
     "resourceId": "TEST_device_1",
@@ -59,10 +77,13 @@
     "stageLabel": "等待平台核验",
     "submissionStatusLabel": "已提交",
     "platformStatusLabel": "待确认",
-    "linkStatusLabel": "尚未挂链",
     "musicStatusLabel": "原声回落",
     "reasonLabel": "已提交，继续核验，不重复投稿",
     "lastEvidenceAt": "2026-11-29T08:58:00Z"
   },
-  "page": {"items": [], "nextCursor": null, "serverTime": "2026-11-29T09:00:00Z"}
+  "page": {
+    "items": [],
+    "nextCursor": null,
+    "serverTime": "2026-11-29T09:00:00Z"
+  }
 }

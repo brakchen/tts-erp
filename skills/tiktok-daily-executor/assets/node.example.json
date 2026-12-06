@@ -2,26 +2,43 @@
   "erpUrl": "https://erp.example.invalid/tts",
   "planner": {
     "policyVersion": "v1",
-    "stores": [{
-      "shopPk": 9004,
-      "sources": [{
-        "sourceId": "TEST-store4-old-{businessDate}",
-        "directory": "D:/REPLACE_ME/materials/shop4/old/{businessDate}",
-        "allowedRoot": "D:/REPLACE_ME/materials/shop4"
-      }],
-      "accounts": [{
-        "accountId": "TEST-account-stable-id",
-        "accountName": "TEST_shop_username",
-        "deviceSerial": "TEST-hardware-serial",
-        "enabled": true
-      }]
-    }]
+    "stores": [
+      {
+        "shopPk": 9004,
+        "sources": [
+          {
+            "sourceId": "TEST-store4-old-{businessDate}",
+            "directory": "D:/REPLACE_ME/materials/shop4/old/{businessDate}",
+            "allowedRoot": "D:/REPLACE_ME/materials/shop4"
+          }
+        ],
+        "accounts": [
+          {
+            "accountId": "TEST-account-stable-id",
+            "accountName": "TEST_shop_username",
+            "deviceSerial": "TEST-hardware-serial",
+            "enabled": true
+          }
+        ]
+      }
+    ]
   },
   "runner": {
     "clientInstance": "TEST-windows-daily-01",
-    "resources": ["device:TEST-hardware-serial", "account:TEST-account-stable-id", "browser:shop:9004", "link:global"],
-    "shopPks": [9004],
-    "operations": ["publish_device", "precheck_device", "publish_one", "verify_submission", "closeout_device", "verify_human_resolution"]
+    "resources": [
+      "device:TEST-hardware-serial"
+    ],
+    "shopPks": [
+      9004
+    ],
+    "operations": [
+      "publish_device",
+      "precheck_device",
+      "publish_one",
+      "verify_submission",
+      "closeout_device",
+      "verify_human_resolution"
+    ]
   },
   "adapter": {
     "allowExecution": false,
@@ -29,9 +46,16 @@
     "actionTimeoutSeconds": 900,
     "legacyPhoneRoot": "D:/REPLACE_ME/reviewed-phone-tree",
     "legacyPhoneHashes": {},
-    "sources": {"TEST-store4-old-{businessDate}": "D:/REPLACE_ME/materials/shop4/old/{businessDate}"},
+    "sources": {
+      "TEST-store4-old-{businessDate}": "D:/REPLACE_ME/materials/shop4/old/{businessDate}"
+    },
     "nodeExecutable": "C:/REPLACE_ME/node.exe",
     "ziniaoExecutable": "C:/REPLACE_ME/ziniao-cli.exe",
-    "stores": {"9004": {"storeId": "TEST-ziniao-store-id", "expectedName": "TEST-shop-name"}}
+    "stores": {
+      "9004": {
+        "storeId": "TEST-ziniao-store-id",
+        "expectedName": "TEST-shop-name"
+      }
+    }
   }
 }

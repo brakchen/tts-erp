@@ -99,13 +99,3 @@ def test_foreign_publication_marker_in_source_is_rejected(tmp_path):
         stream.write("\n#tkd" + "a" * 32)
     with pytest.raises(ValueError, match="CAPTION_PUBLICATION_MARKER_CONFLICT"):
         build_store_plan(4, DAY, [Source("old", root, tmp_path)], ["d"])
-
-
-def test_generated_manifest_is_accepted_by_real_server_normalizer(tmp_path):
-    from tts_erp_v2.publishing.daily.planner import normalize_manifest
-    root = tmp_path / DAY
-    material(root, "100")
-    plan = build_store_plan(4, DAY, [Source("old", root, tmp_path)], ["d"])
-    normalized = normalize_manifest(build_manifest(DAY, [plan]))
-    assert normalized["storePlans"][0]["videos"][0]["publicationMarker"] == plan["videos"][0]["publicationMarker"]
-    assert normalize_manifest(normalized) == normalized

@@ -64,10 +64,6 @@ def main(argv: list[str] | None = None) -> int:
     bundle.add_argument("--attachments", help="JSON object with attachments list; explicitly selected operator images")
     verify_bundle = commands.add_parser("verify-evidence", help="verify a local evidence ZIP without API access or extraction")
     verify_bundle.add_argument("--archive", type=Path, required=True)
-    for name in ("preview", "submit"):
-        command = commands.add_parser(name)
-        command.add_argument("--manifest", required=True, help="manifest JSON; submit the normalized preview response")
-        command.add_argument("--key", required=True, help="stable request key; reuse after response loss")
     register = commands.add_parser("register")
     register.add_argument("--config", required=True)
     register.add_argument("--key", required=True, help="stable request key; reuse after a lost response")
@@ -133,9 +129,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ExecutionError("JOURNAL_REQUIRED")
             journal = DurableJournal(args.journal)
             client = ExecutionClient(os.environ["TTS_ERP_URL"], os.environ["TTS_ERP_EXECUTOR_TOKEN"], journal)
-            if args.command in {"preview", "submit"}:
-                result = getattr(client, args.command)(_read(args.manifest), request_key=args.key)
-            elif args.command == "register":
+            if args.command == "register":
                 settings = _read(args.config)
                 result = client.register(request_key=args.key,
                     clientInstance=settings["clientInstance"], protocolVersion="1",

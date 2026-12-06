@@ -203,7 +203,7 @@ def own_action(session: Session, actor: str, params: dict, *, allow_ended: bool 
     action, batch = action_get(session, params.get("actionId"), for_update=for_update)
     if action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration"):
         raise DailyError("ACTION_OWNER_MISMATCH", 403)
-    if not allow_ended and (action.status not in {"leased", "inflight"} or action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):
+    if not allow_ended and (action.status != "leased" or action.lease_expires_at is None or action.lease_expires_at <= database_now(session)):
         raise DailyError("LEASE_LOST")
     return action, batch, owner
 

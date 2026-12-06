@@ -30,10 +30,10 @@ beforeEach(() => { localStorage.setItem('tts-erp.daily-video.refresh', 'off'); w
 afterEach(() => { toastQueue.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('daily video workflow', () => {
-  it('keeps submission, platform, link, music and closeout facts separate and never totals a page', async () => {
+  it('keeps submission, platform, music and closeout facts separate and never totals a page', async () => {
     const fetcher = reads(); const user = userEvent.setup(); show();
     expect(await screen.findByRole('heading', { name: '每日视频发布与挂链' })).toBeVisible();
-    expect(await screen.findByText('通知重试中')).toBeVisible();
+    expect(await screen.findByText('等待处理')).toBeVisible();
     await user.click(await screen.findByRole('button', { name: `查看批次 ${batch.batchId}` }));
     const panel = await screen.findByRole('dialog', { name: '批次详情' });
     const metrics = await within(panel).findByLabelText('服务端批次统计');
@@ -45,7 +45,6 @@ describe('daily video workflow', () => {
     expect(within(videos).getByText('TEST_video.mp4')).toBeVisible();
     expect(within(videos).getByText('已提交')).toBeVisible();
     expect(within(videos).getByText('待确认')).toBeVisible();
-    expect(within(videos).getByText('尚未挂链')).toBeVisible();
     expect(within(videos).getByText('原声回落')).toBeVisible();
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
   });
@@ -139,8 +138,8 @@ describe('daily video workflow', () => {
     expect(await screen.findByText('2026-11-28')).toBeVisible();
     expect(fetcher.mock.calls.some(([url]) => url.endsWith(`/batches?${new URLSearchParams({ cursor })}`))).toBe(true);
     await user.click(screen.getByRole('button', { name: /批次状态/ }));
-    await user.click(screen.getByRole('option', { name: '挂链中' }));
-    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/batches?status=linking'))).toBe(true));
+    await user.click(screen.getByRole('option', { name: '发布中' }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/batches?status=publishing'))).toBe(true));
     expect(within(screen.getByRole('navigation', { name: '每日批次分页' })).getByRole('button', { name: '上一页' })).toBeDisabled();
   });
 
@@ -163,7 +162,7 @@ describe('daily video workflow', () => {
 describe('daily projection contracts', () => {
   it('preserves long decimal counts and requires all independent outcomes', () => {
     expect(decodeBatch({ ...batch, counts: { ...batch.counts, planned: '9007199254740993' } }).counts.planned).toBe('9007199254740993');
-    expect(() => decodeBatch({ ...batch, counts: { ...batch.counts, linkedVerified: null } })).toThrow();
+    expect(() => decodeBatch({ ...batch, counts: { ...batch.counts, sending: null } })).toThrow();
     expect(() => decodeBatch({ ...batch, counts: { ...batch.counts, submitted: -1 } })).toThrow();
     expect(decodeBatch(batch).policyVersion).toBe('v1');
   });

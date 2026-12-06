@@ -36,7 +36,7 @@ class DailyBatch(Base):
     __table_args__ = (
         Index("uq_daily_batch_day", "workflow_key", "business_date", unique=True,
               postgresql_where=text("deleted_at IS NULL")),
-        CheckConstraint("phase IN ('planned','publishing','linking','complete','partial')", name="daily_batch_phase_check"),
+        CheckConstraint("phase IN ('planned','publishing','complete')", name="daily_batch_phase_check"),
         {"schema": "publishing"},
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -46,7 +46,6 @@ class DailyBatch(Base):
     policy_version: Mapped[str] = mapped_column(Text, nullable=False)
     policy: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     phase: Mapped[str] = mapped_column(Text, nullable=False, default="planned")
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     control_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_by: Mapped[str] = mapped_column(Text, nullable=False)
@@ -55,22 +54,9 @@ class DailyBatch(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class DailyStorePlan(Base):
-    __tablename__ = "daily_store_plans"
-    __table_args__ = (UniqueConstraint("batch_id", "shop_pk", name="uq_daily_store_plan"), {"schema": "publishing"})
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    batch_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"), nullable=False)
-    shop_pk: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    manifest_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    original_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-
-
 class DailyVideoTask(Base):
     __tablename__ = "daily_video_tasks"
     __table_args__ = (
-        UniqueConstraint("plan_id", "publication_key", name="uq_daily_video_intent"),
         CheckConstraint("recovery_round BETWEEN 0 AND 3", name="daily_video_round_check"),
         Index("uq_daily_platform_publication", "platform_video_id", unique=True, postgresql_where=text("platform_video_id IS NOT NULL")),
         Index("uq_daily_video_hash", "batch_id", "shop_pk", "video_hash", unique=True,
@@ -79,21 +65,14 @@ class DailyVideoTask(Base):
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     batch_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"), nullable=False, index=True)
-    # Legacy frozen-plan lineage. New rows are registered by the publisher at
-    # send time and carry no plan.
-    plan_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_store_plans.id", ondelete="RESTRICT"))
     shop_pk: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    publication_key: Mapped[str] = mapped_column(Text, nullable=False)
     device_serial: Mapped[str] = mapped_column(Text, nullable=False)
     product_id: Mapped[str] = mapped_column(Text, nullable=False)
     # Declared by the publishing host before the upload starts; this is the
     # dedupe identity, not a planned scope.
     video_hash: Mapped[str | None] = mapped_column(Text)
-    video_path: Mapped[str | None] = mapped_column(Text)
-    publication_marker: Mapped[str | None] = mapped_column(Text)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    publish_status: Mapped[str] = mapped_column(Text, nullable=False, default="planned")
-    link_status: Mapped[str] = mapped_column(Text, nullable=False, default="not_started")
+    publish_status: Mapped[str] = mapped_column(Text, nullable=False, default="sending")
     music_status: Mapped[str] = mapped_column(Text, nullable=False, default="unknown")
     recovery_round: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     platform_video_id: Mapped[str | None] = mapped_column(Text)
@@ -156,8 +135,9 @@ class DailyAction(Base):
     __tablename__ = "daily_actions"
     __table_args__ = (
         UniqueConstraint("logical_key", name="uq_daily_action_logical"),
-        CheckConstraint("status IN ('queued','leased','inflight','settled','blocked','orphaned','cancelled')", name="daily_action_status_check"),
-        Index("uq_daily_session_active_slot", "execution_session_id", unique=True, postgresql_where=text("status IN ('leased','inflight')")),
+        CheckConstraint("status IN ('queued','leased','settled','blocked','orphaned','cancelled')", name="daily_action_status_check"),
+        Index("uq_daily_session_active_slot", "execution_session_id", unique=True,
+              postgresql_where=text("status = 'leased' AND operation <> 'publish_device'")),
         {"schema": "publishing"},
     )
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -190,7 +170,6 @@ class DailyResourceLease(Base):
     resource_key: Mapped[str] = mapped_column(Text, primary_key=True)
     action_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_actions.id", ondelete="RESTRICT"))
     execution_session_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_execution_sessions.id", ondelete="RESTRICT"))
-    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     state: Mapped[str] = mapped_column(Text, nullable=False, default="idle")
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -281,21 +260,6 @@ class DailyCommand(Base):
     response: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
-class DailyRecoveryRound(Base):
-    __tablename__ = "daily_recovery_rounds"
-    __table_args__ = (
-        UniqueConstraint("batch_id", "device_serial", "round_no", name="uq_daily_recovery_round"),
-        CheckConstraint("round_no BETWEEN 1 AND 3", name="daily_recovery_round_check"),
-        {"schema": "publishing"},
-    )
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    batch_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"), nullable=False)
-    device_serial: Mapped[str] = mapped_column(Text, nullable=False)
-    round_no: Mapped[int] = mapped_column(Integer, nullable=False)
-    video_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-
-
 class DailyNotification(Base):
     __tablename__ = "daily_notifications"
     __table_args__ = (UniqueConstraint("dedupe_key", name="uq_daily_notification_dedupe"), {"schema": "publishing"})
@@ -319,7 +283,7 @@ class DailyNotification(Base):
 
 
 DAILY_TABLES = tuple(cls.__table__ for cls in (
-    DailyBatch, DailyStorePlan, DailyVideoTask, DailyExecutorGrant,
+    DailyBatch, DailyVideoTask, DailyExecutorGrant,
     DailyDeviceBinding, DailyExecutionSession, DailyAction, DailyResourceLease, DailyHold,
-    DailyEvent, DailyCommand, DailyRecoveryRound, DailyNotification,
+    DailyEvent, DailyCommand, DailyNotification,
 ))

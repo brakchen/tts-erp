@@ -1,14 +1,14 @@
 /** Daily workflow projections. Counts, labels and allowed actions are server decisions. */
 export type Count = number | string;
 export interface Counts {
-  planned: Count; submitted: Count; submittedUnconfirmed: Count; publishedVerified: Count;
-  linkedVerified: Count; failedUnsubmitted: Count; blocked: Count; unknown: Count;
+  planned: Count; sending: Count; submitted: Count; submittedUnconfirmed: Count; publishedVerified: Count;
+  failedUnsubmitted: Count; blocked: Count; unknown: Count;
   musicExceptions: Count; musicUnknown: Count;
 }
 export interface Batch {
   batchId: string; businessDate: string; timezone: string; storeLabels: string[];
   rowVersion: Count; status: string; statusLabel: string; stageLabel: string;
-  policyVersion: string; planRevision: Count; counts: Counts;
+  policyVersion: string; counts: Counts;
   closeout: { status: string; label: string }; allowedActions: string[];
   updatedAt: string; nextActionAt: string | null;
 }
@@ -31,7 +31,7 @@ export interface Resource {
 export interface Video {
   videoId: string; productId: string; filename: string;
   deviceLabel: string; stageLabel: string; submissionStatusLabel: string;
-  platformStatusLabel: string; linkStatusLabel: string; musicStatusLabel: string;
+  platformStatusLabel: string; musicStatusLabel: string;
   reasonLabel: string | null; lastEvidenceAt: string | null;
 }
 export interface Page<T> { items: T[]; nextCursor: string | null; serverTime: string }
@@ -45,15 +45,15 @@ const count = (value: unknown): Count => (typeof value === 'number' && Number.is
 const array = <T,>(value: unknown, decode: (item: unknown) => T): T[] => Array.isArray(value) ? value.map(decode) : invalid();
 function counts(value: unknown): Counts {
   const row = object(value);
-  return { planned: count(row.planned), submitted: count(row.submitted), submittedUnconfirmed: count(row.submittedUnconfirmed),
-    publishedVerified: count(row.publishedVerified), linkedVerified: count(row.linkedVerified), failedUnsubmitted: count(row.failedUnsubmitted),
+  return { planned: count(row.planned), sending: count(row.sending), submitted: count(row.submitted), submittedUnconfirmed: count(row.submittedUnconfirmed),
+    publishedVerified: count(row.publishedVerified), failedUnsubmitted: count(row.failedUnsubmitted),
     blocked: count(row.blocked), unknown: count(row.unknown), musicExceptions: count(row.musicExceptions), musicUnknown: count(row.musicUnknown) };
 }
 export function decodeBatch(value: unknown): Batch {
   const row = object(value); const closeout = object(row.closeout);
   return { batchId: identity(row.batchId), businessDate: text(row.businessDate), timezone: text(row.timezone), storeLabels: array(row.storeLabels, text),
     rowVersion: count(row.rowVersion), status: text(row.status), statusLabel: text(row.statusLabel), stageLabel: text(row.stageLabel),
-    policyVersion: text(row.policyVersion), planRevision: count(row.planRevision), counts: counts(row.counts),
+    policyVersion: text(row.policyVersion), counts: counts(row.counts),
     closeout: { status: text(closeout.status), label: text(closeout.label) }, allowedActions: array(row.allowedActions, text),
     updatedAt: text(row.updatedAt), nextActionAt: nullable(row.nextActionAt) };
 }
@@ -76,7 +76,7 @@ export function decodeVideo(value: unknown): Video {
   const row = object(value);
   return { videoId: identity(row.videoId), productId: text(row.productId), filename: text(row.filename),
     deviceLabel: text(row.deviceLabel), stageLabel: text(row.stageLabel), submissionStatusLabel: text(row.submissionStatusLabel),
-    platformStatusLabel: text(row.platformStatusLabel), linkStatusLabel: text(row.linkStatusLabel), musicStatusLabel: text(row.musicStatusLabel),
+    platformStatusLabel: text(row.platformStatusLabel), musicStatusLabel: text(row.musicStatusLabel),
     reasonLabel: nullable(row.reasonLabel), lastEvidenceAt: nullable(row.lastEvidenceAt) };
 }
 function page<T>(value: unknown, decode: (item: unknown) => T): Page<T> {
