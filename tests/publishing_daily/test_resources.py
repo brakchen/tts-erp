@@ -23,7 +23,7 @@ def test_captcha_hold_survives_idle_resource_and_acknowledgement(db_session):
     serial = "TEST_captcha_manual_phone"
     db_session.add(DailyResourceLease(resource_key="device:" + serial, state="idle"))
     hold = DailyHold(kind="captcha", scope_type="device", scope_key=serial,
-                     created_by="TEST_actor", status="acknowledged")
+                     created_by="TEST_actor", status="awaiting_human", acknowledged_by="TEST_actor")
     db_session.add(hold)
     db_session.flush()
     assert device_blocked(db_session, serial)

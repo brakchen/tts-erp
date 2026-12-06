@@ -82,5 +82,3 @@ def validate_step(operation: str, step_id: str, input_hash: str, expected_hash: 
         raise DailyError("STEP_NOT_ALLOWED")
     if input_hash != expected_hash:
         raise DailyError("INPUT_SNAPSHOT_MISMATCH")
-
-
