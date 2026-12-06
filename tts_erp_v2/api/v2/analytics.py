@@ -1154,3 +1154,7 @@ from tts_erp_v2.analytics.spu_roi import (  # noqa: E402,F401 — re-export
     drilldown_router,
     roi_router,
 )
+
+from tts_erp_v2.analytics.cockpit import (  # noqa: E402,F401 — re-export
+    router as cockpit_router,
+)

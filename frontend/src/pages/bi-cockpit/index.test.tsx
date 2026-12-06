@@ -1,0 +1,91 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PageProps } from '../../shared/contracts';
+import BiCockpit from './index';
+
+vi.mock('uplot-react', () => ({ default: () => null }));
+
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', releaseId: 'TEST', navigation: [] } };
+
+const payload = {
+  range: {
+    start: '2026-11-01', end: '2026-11-30', days: 30, preset: '30d',
+    timezone: 'Asia/Ho_Chi_Minh', timezone_source: 'shop',
+    previous_start: '2026-10-02', previous_end: '2026-10-31',
+  },
+  scope: { shop_pk: 1, shop_count: 1 },
+  currency: { display: 'CNY', usd_cny: '6.7', vnd_cny: '3900', as_of: '2026-11-30T00:00:00+00:00' },
+  totals: {
+    gmv: '1000.0000', sales: '1100.0000', net_revenue: '900.0000', net_profit: '120.5000',
+    ad_spend: '80.0000', roi_real: '1.5000', order_count: 12, refund_rate: '0.0200', spu_count: 1,
+  },
+  previous: { gmv: '800.0000', order_count: 10, ad_spend: '100.0000' },
+  series: [
+    { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000' },
+    { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000' },
+  ],
+  shops: [
+    { shop_pk: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', gmv: '1000.0000', order_count: 12, ad_spend: '80.0000' },
+  ],
+  top_spus: [
+    { spu_pk: 9, spu_id: 'SPU-9', title: '测试商品', shop_pk: 1, shop_id: 'TEST_SHOP', shop_name: '测试店铺', net_profit: '120.5000', gmv: '500.0000', ad_spend: '20.0000', roi_real: '1.5000', refund_rate: '0.0100', order_count: 3 },
+  ],
+};
+
+function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function responses(url: string) {
+  if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
+  if (url.endsWith('/v2/reporting/coverage')) return json({ total_spus: 4299, missing_cost_spus: 12 });
+  if (url.endsWith('/v2/sync/status')) return json({ server_time: '2026-12-01T00:00:00Z', jobs: [
+    { job_name: 'TEST_job', severity: 'crit', last_status: 'failed' },
+    { job_name: 'TEST_ok', severity: 'ok', last_status: 'succeeded' },
+  ] });
+  if (url.includes('/v2/bi/cockpit')) return json(payload);
+  throw new Error(`Unexpected request ${url}`);
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('business cockpit page', () => {
+  it('renders server totals, shop split, top SPU link and data quality without client finance math', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    const gmv = await screen.findByRole('region', { name: 'GMV' });
+    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '净利' })).getByText('¥120.50')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '真实 ROI' })).getByText('1.50')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '订单数' })).getByText('12')).toBeVisible();
+    expect(screen.getByRole('button', { name: '切换到 测试店铺' })).toBeVisible();
+    expect(screen.getByText('12 / 4,299')).toBeVisible();
+
+    const link = screen.getByRole('link', { name: '测试商品' });
+    expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-01&w_end=2026-11-30');
+    expect(screen.getByRole('img', { name: /GMV（CNY）趋势/ })).toBeVisible();
+  });
+
+  it('requests the default preset and shows an actionable error with retry', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!url.includes('/v2/bi/cockpit')) return responses(url);
+      calls += 1;
+      return calls === 1 ? json({ detail: 'TEST upstream failure' }, 500) : json(payload);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    expect(await screen.findByText('经营数据加载失败')).toBeVisible();
+    expect(screen.getByText(/HTTP 500/)).toBeVisible();
+    const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/cockpit'));
+    expect(cockpitCall).toContain('preset=30d');
+
+    await userEvent.click(screen.getByRole('button', { name: '重试' }));
+    const gmv = await screen.findByRole('region', { name: 'GMV' });
+    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+  });
+});

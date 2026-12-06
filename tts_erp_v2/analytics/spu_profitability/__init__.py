@@ -6,6 +6,8 @@ Public interface:
 * :func:`read_evidence` reads drilldown rows without computing financial results.
 * :func:`explain_spu` recomputes one SPU and its evidence in one new consistent
   snapshot.
+* :func:`conversion_rates` exposes the read snapshot's USD→CNY and VND-per-CNY
+  rates for readers that aggregate the same facts outside the row engine.
 
 PostgreSQL queries, normalization, v10 formulas, and fallback disclosure remain
 behind this seam.  HTTP adapters must not reach into private implementation files.
@@ -107,6 +109,7 @@ __all__ = [
     "SpuProfitability",
     "SpuSelection",
     "consistent_read_snapshot",
+    "conversion_rates",
     "count_orders_in_snapshot",
     "explain_spu",
     "is_price_sort_field",
@@ -169,6 +172,12 @@ def _read_overview_in_snapshot(
 def reporting_timezone(session: Session, *, shop_pk: int) -> tzinfo:
     """Resolve the canonical shop-local reporting calendar."""
     return _implementation._shop_reporting_timezone(session, shop_pk=shop_pk)
+
+
+def conversion_rates(session: Session) -> tuple[Decimal, Decimal]:
+    """Return ``(usd_cny, vnd_per_cny)`` from the mandatory FX snapshot."""
+    return _implementation._resolve_conversion_rates(session)
+
 
 
 def read_overview_in_snapshot(

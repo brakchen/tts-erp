@@ -25,6 +25,7 @@ class PageDef:
 # 顺序 = 侧边栏渲染顺序（分组内自上而下）。
 PAGES: tuple[PageDef, ...] = (
     PageDef("dashboard", "台", "控制台", "总览"),
+    PageDef("bi-cockpit", "舱", "经营驾驶舱", "经营分析"),
     PageDef("focused-spus", "关", "重点关注 SPU", "经营分析"),
     PageDef("spu-roi", "益", "SPU ROI", "经营分析"),
     PageDef("spu-profit-deterioration", "警", "利润劣化告警", "经营分析"),
@@ -108,7 +109,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "viewer": (
         "readonly",
-        ("dashboard", "focused-spus", "spu-roi", "ad-daily", "intercept-stats"),
+        ("dashboard", "bi-cockpit", "focused-spus", "spu-roi", "ad-daily", "intercept-stats"),
     ),
 }
 

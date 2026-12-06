@@ -5,6 +5,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   dashboard: () => import('../pages/dashboard'),
   'spu-roi': () => import('../pages/spu-profitability'),
   'focused-spus': () => import('../pages/spu-profitability'),
+  'bi-cockpit': () => import('../pages/bi-cockpit'),
   'intercept-stats': () => import('../pages/intercept-stats'),
   'buy-assistant-refunds': () => import('../pages/buy-assistant-refunds'),
   shops: () => import('../pages/shops'),

@@ -323,6 +323,12 @@ def manual_costs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse
 
 
 
+@router.get("/bi-cockpit", response_class=HTMLResponse)
+def bi_cockpit_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
+  """经营驾驶舱；窗口汇总、日趋势与店铺拆分均由 /v2/bi/cockpit 服务端计算。"""
+  return frontend_pages.render_frontend_page(request, "bi-cockpit")
+
+
 @router.get("/dashboard", response_class=HTMLResponse)
 def dashboard_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """主页仪表板 — 快速导航 + 店铺概览 + 数据摘要。
