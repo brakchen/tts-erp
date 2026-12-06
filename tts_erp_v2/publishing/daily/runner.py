@@ -341,7 +341,12 @@ class DeviceRunner:
         for spec in store.get("sources", []):
             base = Path(spec["directory"])
             dated = base if re.sub(r"[-_.]", "", base.name) == day.replace("-", "") else base / day
+            if not dated.is_dir():
+                # A category without a folder for this day contributes nothing.
+                continue
             sources.append(Source(spec["sourceId"], dated, Path(spec.get("allowedRoot") or base)))
+        if not sources:
+            return []
         try:
             plan = build_store_plan(shop, day, sources, devices)
         except ValueError as error:
