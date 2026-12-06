@@ -1,54 +1,311 @@
-# tts-erp device bridge
+# tts-erp device bridge（Go 版）
 
-Authenticated WebSocket relay between the ERP browser client and the local ADB
-Server. The browser uses [Tango](https://github.com/yume-chan/ya-webadb)
-(`@yume-chan/adb`, `@yume-chan/adb-scrcpy`, WebCodecs) to list devices, stream
-scrcpy video and inject touch/keyboard input. This process only forwards raw
-ADB Server bytes; it does not parse ADB or scrcpy packets.
+浏览器远程操控手机时使用的**本机桥接进程**。它把 ERP 页面（Tango / WebCodecs）与
+Windows 主机上的 ADB Server 连起来：
 
-The bridge is a single Go executable. It needs no Node.js runtime and, built
-with `-H=windowsgui`, opens no console window.
-
-## Install on Windows (recommended)
-
-The repository installer builds `bridge.exe` when Go is available (or reuses an
-existing binary), fetches the pinned scrcpy-server, writes `.env` with a
-private ACL and registers a logon scheduled task:
-
-```powershell
-$env:TTS_ERP_DEVICE_BRIDGE_SECRET = '<same as ERP>'
-pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Check
-pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
-  -AllowedOrigins 'https://chen.daqiangplatform.com'
+```
+浏览器
+  │  HTTPS/WSS 443（Nginx 终止 TLS、转发 WebSocket）
+  ▼
+生产机 Nginx  ──►  frps :6010
+                      ▲
+                      │ frp TCP 隧道
+                      │
+Windows 主机 frpc ────┘
+  │  127.0.0.1:15038
+  ▼
+bridge.exe  ──原始字节──►  127.0.0.1:5037  ADB Server  ──►  USB 手机
 ```
 
-See [每日发布设备：浏览器远程操控](../../docs/video-publish/daily/device-control.md)
-for multi-machine deployment, the frp + Nginx public subdomain recipe and
-troubleshooting. Sample configs live in `deploy/`.
+桥接**不解析 ADB，也不解析 scrcpy 包**：它只做 WebSocket ↔ TCP 的字节转发、
+HMAC 令牌校验、scrcpy-server 下发，以及强抢时的旧连接关闭。设备画面、触控协议
+全部由浏览器端的 Tango 实现。
 
-## Manual quick start
+> 2026-12 起桥接由 Node.js 改写为 Go 单文件可执行程序，运行时不依赖 Node。
+> 旧的 `src/bridge.mjs`、`package.json`、`scripts/fetch-scrcpy-server.mjs` 已删除，
+> 可从 Git 历史（PR #78 之前）查阅。
+
+---
+
+## 1. 源码位置与目录结构
+
+仓库内（也是本文档所在目录）：
+
+```
+tools/device_bridge/
+├── go.mod / go.sum          # 模块依赖：gorilla/websocket、joho/godotenv
+├── main.go                  # 入口：flags、http.Server、信号退出
+├── config.go                # 环境变量/.env、默认值、文件日志与轮转
+├── token.go                 # HMAC-SHA256 令牌校验、Bearer/query 取 token
+├── sessions.go              # sid→serial 会话表、4001 强抢关闭
+├── relay.go                 # WS↔ADB 字节转发、背压、关闭前排空
+├── server.go                # 路由、CORS、WebSocket upgrade、端点实现
+├── fetch_server.go          # `-fetch-server`：下载并校验 scrcpy-server
+├── bridge_test.go           # 单元测试 + 可选真实 ADB 冒烟
+├── scripts/hidden-launch.vbs# 通用无窗口启动器（仅 frpc 示例使用）
+├── deploy/                  # frpc.toml / Nginx 配置样例
+├── assets/                  # scrcpy-server 3.3.3（gitignore，运行时下载）
+├── .env                     # 本机配置（gitignore，含密钥）
+├── bridge.exe               # 构建产物（gitignore）
+└── bridge.log               # 运行日志（gitignore）
+```
+
+本机（Windows 宿主机）的实际路径：
+
+- 源码：`E:\tts-erp\tools\device_bridge\`
+- 运行文件：`E:\tts-erp\tools\device_bridge\bridge.exe`
+- 配置：`E:\tts-erp\tools\device_bridge\.env`
+- 日志：`E:\tts-erp\tools\device_bridge\bridge.log`
+- 计划任务：`\TtsErp\TtsErpDeviceBridge`，工作目录为上面的目录
+
+代码采用单包 `main` 的平铺布局：这是一个单命令、约 700 行的小程序，拆
+`cmd/`、`internal/` 只会增加跳转成本；如果后续要新增子命令或复用内部包，再拆分。
+
+---
+
+## 2. 构建与运行
+
+要求 Go **1.24+**（`go.mod` 声明，CI 用 `setup-go` 读取该文件）。
 
 ```powershell
 cd tools/device_bridge
+
+# 生产构建：GUI 子系统，双击/计划任务启动都不会出现终端窗口
 go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
-.\bridge.exe -fetch-server      # downloads scrcpy-server 3.3.3 and verifies SHA-256
-cp .env.example .env            # then set DEVICE_BRIDGE_SECRET (same as ERP)
-.\bridge.exe -console           # -console mirrors the file log to stderr
+
+# 首次准备 scrcpy-server（下载 → 校验 SHA-256 → 写 assets/）
+.\bridge.exe -fetch-server
+
+# 手动排障运行：-console 同时把日志写到 stderr
+.\bridge.exe -console
 ```
 
-Default endpoint: `http://127.0.0.1:15038`. Logs go to `bridge.log` next to the
-executable; `-console` also writes to stderr for manual debugging.
+说明：
 
-- `GET /healthz` — liveness.
-- `WS /bridge?token=<HMAC token>` — raw ADB Server relay. Tokens carry `sid`/`serial`/`generation` so the bridge can group one browser session's sockets.
-- `GET /scrcpy-server?token=<HMAC token>` — pinned scrcpy-server binary.
-- `POST /sessions/close` — ERP-only admin call; `Authorization: Bearer <admin HMAC>`; body `{serial, exceptSid}`; closes superseded sockets with code `4001`. The old frontend also detects heartbeat `409`.
+- `-H=windowsgui` 让进程不附带控制台；因此日志**始终**写 `bridge.log`
+  （启动时若单文件已超过 5 MiB，会轮转为 `bridge.log.1`，只保留一份历史）。
+- `DEVICE_BRIDGE_LOG` 可覆盖日志路径。
+- 没有 Go 的机器可以直接复制 `bridge.exe`；运行不需要 Go、Node 或 Python。
+- 启动后默认监听 `127.0.0.1:15038`，可通过 `DEVICE_BRIDGE_HOST/PORT` 调整。
 
-The ERP signs the token. See
-[每日发布设备：浏览器远程操控](../../docs/video-publish/daily/device-control.md)
-for the token contract, HTTPS/WSS entry, security boundary and troubleshooting.
+---
 
-## Tests
+## 3. 配置项
+
+启动时加载：环境变量优先；其次工作目录的 `.env`；最后尝试 `bridge.exe` 同目录的 `.env`。
+`.env` 不覆盖已存在的环境变量。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DEVICE_BRIDGE_HOST` | `127.0.0.1` | 监听地址。**公网部署也必须保持 127.0.0.1**，由 frp/Nginx 暴露 |
+| `DEVICE_BRIDGE_PORT` | `15038` | 监听端口，1–65535 |
+| `DEVICE_BRIDGE_SECRET` | 无（必填） | 与 ERP `TTS_ERP_DEVICE_BRIDGE_SECRET` 相同，至少 32 字符 |
+| `DEVICE_BRIDGE_ALLOWED_ORIGINS` | `https://chen.daqiangplatform.com,http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的浏览器 Origin 允许列表；请求不带 Origin 时放行（非浏览器客户端） |
+| `DEVICE_BRIDGE_SCRCPY_SERVER` | `<exe目录>/assets/scrcpy-server-v3.3.3` | scrcpy-server 路径；安装器写绝对路径 |
+| `ADB_SERVER_HOST` | `127.0.0.1` | 本机 ADB Server 地址 |
+| `ADB_SERVER_PORT` | `5037` | 本机 ADB Server 端口 |
+| `DEVICE_BRIDGE_LOG` | `<exe目录>/bridge.log` | 日志文件路径 |
+
+`DEVICE_BRIDGE_SECRET` 低于 32 字符时进程拒绝启动；端口非法同样拒绝启动。
+
+---
+
+## 4. 端点契约
+
+所有响应都带 CORS 头：`Vary: Origin`、`Access-Control-Allow-Headers: Authorization, Content-Type`、
+`Access-Control-Allow-Methods: GET, POST, OPTIONS`；Origin 命中允许列表时回写
+`Access-Control-Allow-Origin`。`OPTIONS` 恒返回 `204`。
+
+### `GET /healthz`
+
+无需鉴权，返回 `200 {"status":"ok","service":"tts-erp-device-bridge"}`。安装器与监控用它判断存活。
+
+### `WS /bridge?token=<HMAC>`
+
+浏览器与 ADB Server 的原始字节通道。
+
+- 令牌：query `token`，或 `Authorization: Bearer <token>`；
+- Origin：请求带 Origin 且不在允许列表 → `403`；不带 Origin（脚本/测试）→ 放行；
+- 先连接 ADB Server，再完成 upgrade：ADB 不可达 → `502`，不会出现“握手成功马上断开”；
+- 帧：只转发二进制帧，文本帧忽略；单帧上限 8 MiB；
+- 关闭：ADB 端 EOF 时先把已读数据写回浏览器（最多 1 秒排空）再正常关闭，避免
+  frp/Nginx 截断最后一段响应（`host:devices` 曾出现截断）；浏览器关闭时立即断开 ADB；
+- 强抢：ERP 调用 `/sessions/close` 后，旧连接收到 close code **4001**、reason `control preempted`。
+
+### `GET /scrcpy-server?token=<HMAC>`
+
+下发固定版本的 scrcpy-server，`Content-Type: application/octet-stream`、`Cache-Control: no-store`。
+令牌无效 `401`；文件缺失 `503`（用 `bridge.exe -fetch-server` 补齐）。
+当前固定 **3.3.3**，SHA-256
+`7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0`。
+
+### `POST /sessions/close`
+
+仅供 ERP 服务端在被强抢后调用。
+
+```http
+POST /sessions/close
+Authorization: Bearer <admin-token>
+Content-Type: application/json
+
+{"serial": "73d44fe9", "exceptSid": "<新会话 sid>"}
+```
+
+- 只认 `Authorization`，不认 query；
+- 关闭该 `serial` 下除 `exceptSid` 之外的所有 WebSocket，每个 socket close code `4001`；
+- 成功 `200 {"closed": <关闭数量>}`；令牌无效 `401`；body 非 JSON/字段类型不对/超过 8 KiB → `400`；
+- 这是 best-effort：桥接不可达时 ERP 依赖旧会话心跳 `409 DEVICE_CONTROL_PREEMPTED` 兜底。
+
+---
+
+## 5. 令牌格式
+
+ERP（Python）签发，桥接只校验。算法与 `tts_erp_v2/publishing/daily/device_control.py::_sign` 一致：
+
+```
+body = base64url( json(payload, separators=(",", ":"), sort_keys=True) )   # 无 = 填充
+sig  = base64url( HMAC-SHA256(secret, body) )                             # 无 = 填充
+token = body + "." + sig
+```
+
+校验步骤：签名常量时间比较 → JSON 解析 → `v == 1` → `aud` 匹配 →（管理员）`scope` 匹配 →
+`exp > now`。任何一步失败都按无效令牌处理，不区分原因。
+
+普通控制令牌 payload：
+
+| 字段 | 说明 |
+| --- | --- |
+| `v` | 固定 `1` |
+| `aud` | 固定 `tts-erp-device-bridge` |
+| `sub` | 操作者标识（仅审计，桥接不校验） |
+| `serial` | 手机序列号，用于强抢分组 |
+| `sid` | ERP 控制会话 UUID，同一会话的所有 socket 共享 |
+| `generation` | 租约代数，仅随令牌透传 |
+| `iat` / `exp` | Unix 秒；有效期由 ERP 决定（当前 120 秒） |
+
+管理员关闭令牌 payload：`aud=tts-erp-device-bridge-admin`、`scope=close-session`，
+带 `serial`、`exceptSid`，有效期 30 秒。
+
+> 令牌等价于“该 ADB Server 的原始访问权”，不是单设备权限。只通过 HTTPS 入口传递，
+> 桥接自身不记录 token 或请求体。
+
+---
+
+## 6. 会话与并发
+
+- 内存表：`sid → { serial, sockets }`。同一 `sid` 的多个 WebSocket 会一起被强抢关闭。
+- 连接关闭时自动从表里移除；表为空时删除该 `sid`。
+- **单写者**：同一台手机的人工互斥由 ERP 的 `daily_device_control_leases` 保证
+  （TTL 90 秒、20 秒心跳、`generation` 递增）。桥接只负责“已知需要强抢时尽快断开旧连接”。
+- 桥接重启会丢失内存会话表，但所有旧 socket 也会随进程退出断开；ERP 侧租约仍以心跳为准。
+
+---
+
+## 7. 转发与背压
+
+- WebSocket → ADB：二进制帧直接写 TCP；ADB 写失败即断开。
+- ADB → WebSocket：读入 32 KiB 分块，最多排队 128 块（约 4 MiB）。队列满时停止读
+  ADB，TCP 反压回传给 ADB Server，内存不会无限增长（与旧 Node 版 4 MiB 阈值一致）。
+- 写 WebSocket 有 30 秒 deadline，慢客户端不会无限占住连接。
+- 连接 ADB 有 5 秒超时。
+
+---
+
+## 8. 安全边界
+
+- 监听地址默认 `127.0.0.1`；**不要**直接监听公网。公网入口用 frp + Nginx TLS，
+  按需叠加 IP/身份白名单。
+- Origin 允许列表是浏览器侧的第二道闸，不替代令牌。
+- `.env` 权限由安装器收紧为当前用户 / `SYSTEM` / `Administrators`。
+- 管理员令牌与普通令牌共用密钥，但 audience 与 scope 分离，且有效期很短。
+- 日志不含 token、请求体和密钥。
+
+---
+
+## 9. Windows 部署
+
+### 9.1 安装器
+
+`scripts/envsetup/install-device-bridge.ps1`（在仓库根目录执行）：
+
+```powershell
+$env:TTS_ERP_DEVICE_BRIDGE_SECRET = '<与 ERP 相同>'
+
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Check
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode DryRun
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Apply `
+  -AllowedOrigins 'https://chen.daqiangplatform.com'
+pwsh -NoProfile -File scripts/envsetup/install-device-bridge.ps1 -Mode Uninstall
+```
+
+| Mode | 行为 |
+| --- | --- |
+| `Check` | 只读检查 `bridge.exe`、scrcpy-server、密钥；不满足时退出码 2，`reasonCode` 说明原因 |
+| `DryRun` | 输出计划（含 `buildNeeded`），不构建、不写文件、不注册任务 |
+| `Apply` | 缺少 exe 时用 Go 构建 → `bridge.exe -fetch-server` → 写 `.env` 并设 ACL → 注册登录任务并启动 → 校验 `/healthz` |
+| `Uninstall` | 停止并删除任务、结束本目录的 `bridge.exe`；保留 `.env`、exe、asset |
+
+未传 `-BridgeSecret` 时依次使用 `$env:TTS_ERP_DEVICE_BRIDGE_SECRET`、已有 `.env`、交互式提示。
+
+### 9.2 计划任务
+
+- 名称/路径：`\TtsErp\TtsErpDeviceBridge`；触发：当前用户登录时；
+- 操作：直接运行 `bridge.exe`，工作目录 `tools/device_bridge`；
+- Windows GUI 子系统 → **不弹终端**；
+- 失败每分钟重试，最多 999 次；无执行时限；忽略重复实例；
+- 以当前用户运行，才能看到该用户 `%USERPROFILE%\.android\adbkey` 下已授权的 ADB 密钥；
+- 机器重启后需要该用户登录才会启动。若要求“开机即启、无需登录”，改用 Windows 服务
+  （WinSW/NSSM，需管理员），并验证服务账户能看到 `adb devices`，不要直接拿 LocalSystem 上线。
+
+### 9.3 公网入口
+
+参考 [每日发布设备：浏览器远程操控](../../docs/video-publish/daily/device-control.md)：
+
+- 生产机 Nginx 提供 `devices.<域名>` 的 HTTPS/WSS；
+- `proxy_pass http://127.0.0.1:6010`（frps 的 remotePort）；
+- 本机 frpc 把 `127.0.0.1:15038` 映射到生产机；样例见 `deploy/frpc.toml.example`；
+- 多台 Windows 主机使用不同 `remotePort` 与子域名；同一台主机可接多台手机。
+
+---
+
+## 10. 运维与排障
+
+### 日志
+
+```powershell
+Get-Content tools/device_bridge/bridge.log -Tail 50
+# 连接/关闭、sessions/close 数量、ADB 连接失败都会记录（不含 token）
+```
+
+启动时若 `bridge.log` 超过 5 MiB，会轮转为 `bridge.log.1`（只保留一份历史）。
+
+### 常用检查
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:15038/healthz
+Get-NetTCPConnection -LocalPort 15038 -State Listen
+Get-ScheduledTask -TaskName TtsErpDeviceBridge -TaskPath '\TtsErp\' | Select TaskName,State
+Get-ScheduledTaskInfo -TaskName TtsErpDeviceBridge -TaskPath '\TtsErp\'
+adb devices
+```
+
+### 故障对照
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| `/bridge` 握手 `401` | token 过期/签名不符/aud 不对；检查 ERP 与桥接的 `DEVICE_BRIDGE_SECRET` 是否一致、两端时钟 |
+| `/bridge` 握手 `403` | 浏览器 Origin 不在 `DEVICE_BRIDGE_ALLOWED_ORIGINS`；补上精确 origin（含 scheme/端口） |
+| `/bridge` 握手 `502` | ADB Server 未运行或端口不对；执行 `adb start-server`、`adb devices`，核对 `ADB_SERVER_PORT` |
+| `/scrcpy-server` `503` | 资产缺失或被移动；运行 `bridge.exe -fetch-server` |
+| 端口占用 / `EADDRINUSE` | 已有桥接或手动进程占用 15038；先 `-Mode Uninstall`，或按监听 PID 结束 |
+| 设备列表为空 / `unauthorized` | 手机未授权调试、USB 线/驱动问题；计划任务用户与 `adbkey` 所属用户不一致 |
+| 登录后仍有终端窗口 | 旧任务仍指向 `node.exe`/`wscript`；重新 `Apply` 覆盖任务，或检查任务 `Actions.Execute` |
+| 强抢后旧画面未立即断开 | 桥接不可达或版本过旧；旧页面会在下一次心跳（≤20 秒）收到 `409` 关闭 |
+| 任务不启动 | 用户未登录、`bridge.exe` 被移动/删除；查看 `LastTaskResult` 与 `bridge.log` |
+
+---
+
+## 11. 测试
 
 ```powershell
 cd tools/device_bridge
@@ -56,28 +313,39 @@ go vet ./...
 go test ./...
 ```
 
-`TTS_TEST_REAL_ADB=1 go test -run TestRealADBRelay` additionally probes the
-local ADB Server on `127.0.0.1:5037` (read-only `host:devices`).
+覆盖：healthz、令牌签名/过期/受众、Origin 拒绝与放行、字节回显、强抢 `4001` 且保留当前会话、
+管理员鉴权、超长 body、默认配置与短密钥拒绝。
 
-## Upstream and licenses
+可选真实 ADB 冒烟（只读 `host:devices`）：
 
-- Relay shape follows Tango Bridge (`tango-adb/bridge-rs`, MIT),
-  <https://github.com/tango-adb/bridge-rs>.
-- `github.com/gorilla/websocket` 1.5.3 (BSD-2-Clause),
-  <https://github.com/gorilla/websocket>.
-- `github.com/joho/godotenv` 1.5.1 (MIT),
-  <https://github.com/joho/godotenv>.
-- scrcpy server 3.3.3: Apache-2.0,
-  <https://github.com/Genymobile/scrcpy/releases/tag/v3.3.3>.
+```powershell
+$env:TTS_TEST_REAL_ADB = '1'
+go test -run TestRealADBRelay -v ./...
+```
 
-## Security
+CI 在 `.github/workflows/ci.yml` 的 `bridge` job 中执行 `go vet`、`go test` 和
+`GOOS=windows GOARCH=amd64` 交叉构建。
 
-- Keep the listener on `127.0.0.1`; expose it through the frp + Nginx HTTPS
-  subdomain (or Tailscale Serve) with an IP/identity gate.
-- `DEVICE_BRIDGE_ALLOWED_ORIGINS` must include the exact ERP origin.
-- A token grants raw ADB Server access, not just one device. Issue it only to
-  admin/readwrite operators and keep the bridge on a private network.
-- The admin close token uses the same secret with `aud=tts-erp-device-bridge-admin`
-  and `scope=close-session`; it is short-lived and best-effort.
-- Do not log `?token=`. The bridge itself logs neither the token nor request
-  bodies.
+---
+
+## 12. 升级与回滚
+
+- 升级：拉取新代码后重新 `Apply`（Go 可用时会重建 exe，否则复用现有 `bridge.exe`）。
+- 只换二进制：停止任务 → 覆盖 `bridge.exe` → 启动任务；协议不变时 ERP 无需改动。
+- 回滚：切回旧 checkout 后重新 `Apply`；`Uninstall` 不会删除 `.env`、exe 和 asset。
+- scrcpy-server 版本必须与前端 `@yume-chan/adb-scrcpy` 匹配（当前 3.3.3）。升级时要同时改
+  `fetch_server.go` 中的版本和 SHA-256。
+
+---
+
+## 13. 上游与许可证
+
+- 转发形态参考 Tango Bridge（`tango-adb/bridge-rs`，MIT）：
+  <https://github.com/tango-adb/bridge-rs>
+- `github.com/gorilla/websocket` 1.5.3（BSD-2-Clause）：
+  <https://github.com/gorilla/websocket>
+- `github.com/joho/godotenv` 1.5.1（MIT）：
+  <https://github.com/joho/godotenv>
+- scrcpy server 3.3.3（Apache-2.0）：
+  <https://github.com/Genymobile/scrcpy/releases/tag/v3.3.3>
+- 浏览器端 Tango / ya-webadb（MIT）：<https://github.com/yume-chan/ya-webadb>
