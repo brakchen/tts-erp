@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from uuid import UUID, uuid4
@@ -15,17 +15,27 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing import VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyCommand, DailyEvent, DailyExecutionSession,
-    DailyExecutorGrant, DailyHold, DailyNotification, DailyRecoveryRound,
-    DailyResourceLease, DailyStorePlan, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyCommand,
+    DailyDeviceBinding,
+    DailyEvent,
+    DailyExecutionSession,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyNotification,
+    DailyRecoveryRound,
+    DailyResourceLease,
+    DailyStorePlan,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import service as S
-from tts_erp_v2.publishing.daily.domain import DailyError, OPERATIONS
+from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError
 
 pytestmark = [pytest.mark.domain_publishing]
 
 
-def _manifest(*, shop=4, serial="TEST_phone", count=1, workflow=None):
+def _manifest(*, shop=4, serial="TESTPHONE", count=1, workflow=None):
     account = f"TEST_account_{shop}"
     return {"requestId": str(uuid4()), "workflowKey": workflow or f"TEST_workflow_{uuid4()}", "businessDate": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(), "storePlans": [{"shopPk": shop,
         "accountsSnapshot": [{"accountId": account, "accountName": account, "deviceSerial": serial}],
@@ -33,12 +43,19 @@ def _manifest(*, shop=4, serial="TEST_phone", count=1, workflow=None):
 
 
 def _setup(db, *, count=1):
+    # The binding check accepts hardware serials only, and the frozen plan is
+    # refused unless its phone is bound to the shop.
+    if db.get(DailyDeviceBinding, "TESTPHONE") is None:
+        db.add(DailyDeviceBinding(device_serial="TESTPHONE", shop_pk=4, machine_label="TEST-phone",
+                                  machine_index=1, enabled=True, version=1,
+                                  created_by="TEST", updated_by="TEST"))
+        db.flush()
     actor = f"TEST_actor_{uuid4()}"
     manifest = _manifest(count=count)
     result = S.create_batch(db, actor, manifest)
     batch = db.get(DailyBatch, UUID(result["batchId"]))
     batch.policy = {**batch.policy, "cutoff": "24:00", "linkWaitSeconds": 0}
-    db.add(DailyExecutorGrant(actor=actor, resources=["device:TEST_phone", "account:TEST_account_4", "browser:shop:4", "link:global"], operations=sorted(OPERATIONS), shop_pks=[4]))
+    db.add(DailyExecutorGrant(actor=actor, resources=["device:TESTPHONE", "account:TEST_account_4", "browser:shop:4", "link:global"], operations=sorted(OPERATIONS), shop_pks=[4]))
     db.flush()
     creds = _register(db, actor)
     return actor, batch, creds
@@ -46,7 +63,7 @@ def _setup(db, *, count=1):
 
 def _register(db, actor):
     token = uuid4().hex + uuid4().hex
-    result = S.register_execution_session(db, actor, {"requestId": str(uuid4()), "clientInstance": f"TEST_client_{uuid4()}", "protocolVersion": "1", "sessionToken": token, "resources": ["device:TEST_phone", "account:TEST_account_4", "browser:shop:4", "link:global"], "operations": sorted(OPERATIONS), "shopPks": [4]})
+    result = S.register_execution_session(db, actor, {"requestId": str(uuid4()), "clientInstance": f"TEST_client_{uuid4()}", "protocolVersion": "1", "sessionToken": token, "resources": ["device:TESTPHONE", "account:TEST_account_4", "browser:shop:4", "link:global"], "operations": sorted(OPERATIONS), "shopPks": [4]})
     return {"executionSessionId": result["executionSessionId"], "sessionToken": token}
 
 
@@ -119,7 +136,7 @@ def test_expired_claim_is_quarantined_not_silently_requeued(db_session):
     other = _register(db_session, actor)
     assert _claim(db_session, actor, other)["status"] == "wait"
     assert row.status == "orphaned"
-    resource = db_session.get(DailyResourceLease, "device:TEST_phone")
+    resource = db_session.get(DailyResourceLease, "device:TESTPHONE")
     assert resource.state == "quarantined"
     assert resource.action_id == row.id
 
@@ -187,7 +204,7 @@ def test_pause_blocks_step_and_captcha_resolution_keeps_pause(db_session):
 
 def test_manual_running_task_blocks_daily_device_even_after_lease_expiry(db_session):
     actor, _, creds = _setup(db_session)
-    manual = VideoPublishTask(public_id=uuid4(), client_request_id=uuid4(), caption="TEST_manual", original_filename="TEST.mp4", content_type="video/mp4", size_bytes=1, object_bucket="TEST_bucket", object_key=f"TEST/{uuid4()}", status="running", stage="waiting_artemis", target_device_serial="TEST_phone", target_app_package="com.tiktok", lease_owner="TEST_old", lease_expires_at=datetime.now(UTC) - timedelta(seconds=30), cleanup_intent="none", device_cleanup_status="not_started", spool_cleanup_status="not_started", object_cleanup_status="not_started")
+    manual = VideoPublishTask(public_id=uuid4(), client_request_id=uuid4(), caption="TEST_manual", original_filename="TEST.mp4", content_type="video/mp4", size_bytes=1, object_bucket="TEST_bucket", object_key=f"TEST/{uuid4()}", status="running", stage="waiting_artemis", target_device_serial="TESTPHONE", target_app_package="com.tiktok", lease_owner="TEST_old", lease_expires_at=datetime.now(UTC) - timedelta(seconds=30), cleanup_intent="none", device_cleanup_status="not_started", spool_cleanup_status="not_started", object_cleanup_status="not_started")
     db_session.add(manual)
     db_session.flush()
     assert _claim(db_session, actor, creds)["status"] == "wait"
@@ -299,7 +316,7 @@ def test_pause_does_not_change_frozen_plan_revision(db_session):
 def _committed_race_fixture(engine):
     suffix = uuid4().hex
     actor = f"TEST_race_{suffix}"
-    serial = f"TEST_phone_{suffix}"
+    serial = "TESTR" + suffix[:16]
     account = f"TEST_account_{suffix}"
     manifest = _manifest(serial=serial)
     store = manifest["storePlans"][0]
@@ -307,6 +324,10 @@ def _committed_race_fixture(engine):
     store["videos"][0]["accountId"] = account
     resources = [f"device:{serial}", f"account:{account}"]
     with Session(engine, expire_on_commit=False) as db:
+        db.add(DailyDeviceBinding(device_serial=serial, shop_pk=4, machine_label="TEST-race",
+                                  machine_index=2, enabled=True, version=1,
+                                  created_by="TEST", updated_by="TEST"))
+        db.flush()
         batch = S.create_batch(db, actor, manifest)
         db.add(DailyExecutorGrant(actor=actor, resources=resources, operations=["precheck_device", "publish_one"], shop_pks=[4]))
         db.flush()
@@ -321,6 +342,8 @@ def _committed_race_fixture(engine):
 
 def _cleanup_race(engine, actor, batch_id, resources, manual_id=None):
     with Session(engine) as db:
+        db.execute(delete(DailyDeviceBinding).where(DailyDeviceBinding.device_serial.in_(
+            [resource.split(":", 1)[1] for resource in resources if resource.startswith("device:")])))
         event_ids = select(DailyEvent.id).where(DailyEvent.batch_id == batch_id)
         db.execute(delete(DailyNotification).where(DailyNotification.event_id.in_(event_ids)))
         db.execute(delete(DailyEvent).where(DailyEvent.batch_id == batch_id))
@@ -396,7 +419,7 @@ def test_platform_receipt_releases_only_a_proven_stopped_upload(db_session, exec
     _permit(db_session, actor, creds, scan, "read")
     row = {"platformVideoId": f"TEST_post_{uuid4()}", "username": "TEST_account_4", "caption": publish["input"]["caption"], "createdAt": datetime.now(UTC).isoformat()}
     _finish(db_session, actor, creds, scan, "candidates_observed", {"scanComplete": True, "rows": [row]})
-    lease = db_session.get(DailyResourceLease, "device:TEST_phone")
+    lease = db_session.get(DailyResourceLease, "device:TESTPHONE")
     assert lease.state == ("idle" if executor_stopped else "quarantined")
     assert _claim(db_session, actor, creds)["status"] == ("action" if executor_stopped else "wait")
 
@@ -425,7 +448,7 @@ def _closeout(db, actor, creds):
 
 
 def test_exhausted_gap_does_not_prevent_successful_subset_linking(db_session):
-    actor, batch, creds = _setup(db_session, count=2)
+    actor, _batch, creds = _setup(db_session, count=2)
     _precheck(db_session, actor, creds)
     published = _claim(db_session, actor, creds)["action"]
     _permit(db_session, actor, creds, published, "submit")
@@ -479,7 +502,7 @@ def test_future_batch_is_not_cancelled_before_its_business_date(db_session):
     assert db_session.scalar(select(DailyVideoTask.publish_status).where(DailyVideoTask.batch_id == batch.id)) == "planned"
 
 
-@pytest.mark.parametrize("scope,key", [("global", "all"), ("shop", "4"), ("device", "TEST_phone")])
+@pytest.mark.parametrize("scope,key", [("global", "all"), ("shop", "4"), ("device", "TESTPHONE")])
 def test_scope_pause_survives_other_scope_resume(db_session, scope, key):
     actor, batch, creds = _setup(db_session)
     S.pause_scope(db_session, "TEST_operator", {"requestId": str(uuid4()), "scopeType": scope, "scopeKey": key})
@@ -566,7 +589,7 @@ def test_uncertain_failed_human_check_needs_reconciliation_before_new_check(db_s
     first = _claim(db_session, actor, creds)["action"]
     _permit(db_session, actor, creds, first, "human_resolution")
     _finish(db_session, actor, creds, first, "unknown", {"noInFlight": False, "executorStopped": False})
-    assert db_session.get(DailyResourceLease, "device:TEST_phone").state == "quarantined"
+    assert db_session.get(DailyResourceLease, "device:TESTPHONE").state == "quarantined"
     assert db_session.get(DailyAction, UUID(first["actionId"])).status == "blocked"
     S.request_recheck(db_session, "TEST_operator", {"requestId": str(uuid4()), "incidentId": incident["incidentId"], "controlReturned": True})
     assert _claim(db_session, actor, creds)["status"] == "wait"
@@ -603,7 +626,7 @@ def test_scan_supersedes_only_stopped_unoccupied_failed_phone_observation(db_ses
         assert observed.status == "blocked"
         assert _claim(db_session, actor, creds)["status"] == "wait"
         if not no_in_flight:
-            assert db_session.get(DailyResourceLease, "device:TEST_phone").state == "quarantined"
+            assert db_session.get(DailyResourceLease, "device:TESTPHONE").state == "quarantined"
         S.reconcile_action(db_session, "TEST_operator", {"requestId": str(uuid4()), "actionId": verify["actionId"], "facts": {"executorStopped": True, "noInFlight": True, "controlReturned": True}, "evidenceRefs": ["TEST_operator_observed_stop"]})
         assert observed.status == "cancelled"
         assert _link_audit_and_closeout(db_session, actor, creds)["batch"]["phase"] == "complete"
