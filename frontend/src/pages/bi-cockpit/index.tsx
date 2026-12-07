@@ -44,6 +44,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [draftRange, setDraftRange] = useState({ start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
+  const [draftShopPk, setDraftShopPk] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [payload, setPayload] = useState<CockpitPayload>();
   const [shops, setShops] = useState<ShopOption[]>([]);
@@ -149,22 +150,26 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   }, [optionsError]);
   useEffect(() => {
     if (!retryBlocked) return;
-    const id = toast.warning('服务端冷却中', { description: '冷却结束后可重试，期间刷新操作暂不生效。', timeout: 0 });
+    const id = toast.warning('服务端冷却中', { description: '冷却结束后可重试，期间查询操作暂不生效。', timeout: 0 });
     return () => { toast.close(id); };
   }, [retryBlocked]);
   useEffect(() => {
     if (!dateError) return;
-    const id = toast.warning(dateError, { description: '输入已保留，修正日期后重新应用。', timeout: 0 });
+    const id = toast.warning(dateError, { description: '输入已保留，修正日期后点击查询。', timeout: 0 });
     return () => { toast.close(id); };
   }, [dateError]);
 
-  const applyCustomRange = () => {
+  // 店铺与日期都只改草稿，点「查询」才统一提交并发起请求。
+  const runQuery = () => {
+    if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
     if (draftRange.start && draftRange.end && draftRange.start > draftRange.end) {
       setDateError('开始日期不能晚于结束日期');
       return;
     }
     setDateError('');
     setAppliedRange({ start: draftRange.start, end: draftRange.end });
+    setShopPk(draftShopPk);
+    setRefresh((value) => value + 1);
   };
 
   const spuWindowQuery = `&w_start=${appliedRange?.start ?? ''}&w_end=${appliedRange?.end ?? ''}`;
@@ -185,19 +190,19 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Select
             className="min-w-56"
             aria-label="店铺"
-            value={`shop:${shopPk ?? 'all'}`}
+            value={`shop:${draftShopPk ?? 'all'}`}
             onChange={(key) => {
               if (typeof key !== 'string') return;
-              if (key === 'shop:all') { setShopPk(null); return; }
+              if (key === 'shop:all') { setDraftShopPk(null); return; }
               const value = Number(key.slice(5));
-              if (Number.isSafeInteger(value) && value > 0) setShopPk(value);
+              if (Number.isSafeInteger(value) && value > 0) setDraftShopPk(value);
             }}
           >
             <Label>店铺</Label>
             <Select.Trigger className="h-11 w-full"><Select.Value /><Select.Indicator /></Select.Trigger>
             <Select.Popover><ListBox>
               <ListBox.Item id="shop:all" textValue="全部店铺">全部店铺</ListBox.Item>
-              {shopPk !== null && !shops.some((shop) => shop.id === shopPk) && <ListBox.Item id={`shop:${shopPk}`} textValue={`店铺 ${shopPk}`}>{`店铺 ${shopPk}`}</ListBox.Item>}
+              {draftShopPk !== null && !shops.some((shop) => shop.id === draftShopPk) && <ListBox.Item id={`shop:${draftShopPk}`} textValue={`店铺 ${draftShopPk}`}>{`店铺 ${draftShopPk}`}</ListBox.Item>}
               {shops.map((shop) => {
                 const label = `${displayShopName(shop, shop.shop_id)} · ${shop.region ?? '?'}`;
                 return <ListBox.Item key={shop.id} id={`shop:${shop.id}`} textValue={label}>{label}</ListBox.Item>;
@@ -212,8 +217,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             <Label>结束日期</Label>
             <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => setDraftRange((value) => ({ ...value, end: event.target.value }))} />
           </TextField>
-          <Button variant="secondary" onPress={applyCustomRange}>应用</Button>
-          <Button variant="secondary" isDisabled={retryBlocked} onPress={retry}>刷新</Button>
+          <Button isDisabled={retryBlocked} onPress={runQuery}>查询</Button>
           <p className="ml-auto text-sm text-muted">
             {payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
           </p>
@@ -252,10 +256,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         {showShopComparison && <Card>
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">店铺对比</Card.Title>
-            <Card.Description>{`全部店铺（${payload.scope.shop_count}）· 点击切换单店`}</Card.Description>
+            <Card.Description>{`全部店铺（${payload.scope.shop_count}）· 点击选择店铺，点查询后生效`}</Card.Description>
           </Card.Header>
           <Card.Content>
-            <ShopComparison shops={payload.shops} onSelect={setShopPk} />
+            <ShopComparison shops={payload.shops} onSelect={setDraftShopPk} />
           </Card.Content>
         </Card>}
 

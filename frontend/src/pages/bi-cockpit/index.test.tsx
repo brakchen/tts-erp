@@ -127,7 +127,7 @@ describe('business cockpit page', () => {
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
   });
 
-  it('shows shop comparison only when more than one shop is in scope', async () => {
+  it('shows shop comparison only when more than one shop is in scope, and stages the picked shop until 查询', async () => {
     const twoShops = {
       ...payload,
       shops: [
@@ -140,27 +140,38 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     expect(await screen.findByText('店铺对比')).toBeVisible();
+    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+
     await userEvent.click(screen.getByRole('button', { name: '切换到 第二店铺' }));
+    // 只改草稿，不发请求。
+    expect(cockpitReads()).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('shop_pk=2'))).toBe(true);
+      expect(cockpitReads().some((url) => url.includes('shop_pk=2'))).toBe(true);
     });
     await waitFor(() => expect(screen.queryByText('店铺对比')).toBeNull());
   });
 
-  it('applies an explicit start and end date', async () => {
+  it('applies an explicit start and end date only after 查询', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
+    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
-    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+    // 修改日期不触发查询。
+    expect(cockpitReads()).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
 
     await waitFor(() => {
-      const urls = fetchMock.mock.calls.map(([url]) => String(url));
-      expect(urls.some((url) => url.includes('start_date=2026-11-05') && url.includes('end_date=2026-11-10'))).toBe(true);
+      expect(cockpitReads().some((url) => url.includes('start_date=2026-11-05') && url.includes('end_date=2026-11-10'))).toBe(true);
     });
+    // 一次点击只发一次经营数据请求。
+    expect(cockpitReads()).toHaveLength(2);
     expect(screen.getByRole('link', { name: '测试商品' })).toHaveAttribute(
       'href',
       '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-05&w_end=2026-11-10',
@@ -174,7 +185,7 @@ describe('business cockpit page', () => {
     await screen.findByRole('region', { name: 'GMV' });
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
-    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
 
     await waitFor(() => {
       const urls = fetchMock.mock.calls.map(([url]) => String(url));
@@ -208,7 +219,7 @@ describe('business cockpit page', () => {
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-10' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-05' } });
-    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
 
     // 校验提醒走 toast，字段只保留标红。
     expect(await screen.findByText('开始日期不能晚于结束日期')).toBeVisible();
@@ -278,5 +289,31 @@ describe('business cockpit page', () => {
     await screen.findByRole('region', { name: 'GMV' });
     expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
     expect(screen.queryByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeNull();
+  });
+
+  it('exposes a single 查询 action instead of separate apply and refresh buttons', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+
+    expect(screen.getAllByRole('button', { name: '查询' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '应用' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '刷新' })).toBeNull();
+  });
+
+  it('re-queries the applied conditions when 查询 is clicked without changes', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+    expect(cockpitReads()).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(cockpitReads()).toHaveLength(2));
+    const latest = cockpitReads()[1];
+    expect(latest).not.toContain('start_date=');
+    expect(latest).not.toContain('shop_pk=');
   });
 });
