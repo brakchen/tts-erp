@@ -5,6 +5,12 @@ import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
 
 vi.mock('./CockpitTrend', () => ({ default: () => <div role="img" aria-label="趋势图占位" /> }));
+vi.mock('./CockpitRoiTrend', () => ({
+  default: ({ rows }: { rows: { date: string }[] }) =>
+    rows.length === 0
+      ? <p>当前范围暂无每日数据</p>
+      : <div role="img" aria-label={`ROI 趋势图占位：${rows.map((row) => row.date).join('、')}`} />,
+}));
 vi.mock('./ShopComparison', () => ({
   default: ({ shops, onSelect }: { shops: { shop_pk: number; account_name: string | null }[]; onSelect: (shopPk: number) => void }) =>
     shops.length === 0
@@ -184,5 +190,34 @@ describe('business cockpit page', () => {
 
     expect(screen.getByText('开始日期不能晚于结束日期')).toBeVisible();
     expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it('renders the four ROI trend card from the payload series without extra requests', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
+    expect(screen.getByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeVisible();
+    expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
+    expect(urls.every((url) => url.includes('/v2/bi/cockpit')
+      || url.includes('/v2/commerce/channel-accounts')
+      || url.includes('/v2/reporting/coverage')
+      || url.includes('/v2/sync/status'))).toBe(true);
+  });
+
+  it('shows the daily empty state when the range has no rows', async () => {
+    const empty = { ...payload, series: [] };
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(empty) : responses(url)));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
+    expect(screen.queryByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeNull();
   });
 });

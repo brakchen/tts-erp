@@ -6,6 +6,7 @@ import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/clien
 import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
 import CockpitTrend from './CockpitTrend';
+import CockpitRoiTrend from './CockpitRoiTrend';
 import ShopComparison from './ShopComparison';
 import {
   decodeCockpit,
@@ -207,6 +208,14 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
         </Card.Header>
         <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
+          <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
+          <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
+        </Card.Header>
+        <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
       </Card>
 
       <div className={`grid gap-4${showShopComparison ? ' xl:grid-cols-2' : ''}`}>
