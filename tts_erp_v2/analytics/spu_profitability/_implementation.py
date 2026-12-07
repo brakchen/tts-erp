@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
@@ -1451,6 +1451,8 @@ _SQL_SHOP_FEE_TABLE_EXISTS = text(
 #: 期未跑时不应继续用陈旧费率估算未结算净额。
 MAX_ESTIMATE_AGE_DAYS = 7
 
+# 覆盖窗口（最早/最晚经营日）。两个分支用 UNION ALL：外层只取 min(d)/max(d)，
+# 两者都对重复值不敏感，去重只会多付一次排序/哈希，min/max 结果完全一致。
 _SQL_ROI_DATA_WINDOW = text(
     """
     WITH croppable AS (
@@ -1460,7 +1462,7 @@ _SQL_ROI_DATA_WINDOW = text(
         WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
           AND (CAST(:shop_pk AS bigint) IS NULL
                OR so.shop_pk = CAST(:shop_pk AS bigint))
-        UNION
+        UNION ALL
         SELECT (coalesce(so.order_time, so.paid_at)
                 AT TIME ZONE :reporting_timezone)::date AS d
         FROM after_sales.cases c
@@ -1735,10 +1737,20 @@ def _resolve_fx_basis(sess: Session) -> FxBasis:
     )
 
 
+def _vnd_per_cny(fx: FxBasis) -> Decimal:
+    """VND per CNY of one FX snapshot.
+
+    Same expression (and therefore the same Decimal) as the second element of
+    :func:`_resolve_conversion_rates`, so a caller that already resolved the
+    snapshot can reuse it without reading the FX tables again.
+    """
+    return fx.usd_vnd / fx.usd_cny
+
+
 def _resolve_conversion_rates(sess: Session) -> tuple[Decimal, Decimal]:
     """Return exact USD→CNY and VND-per-CNY rates from one snapshot."""
     basis = _resolve_fx_basis(sess)
-    return basis.usd_cny, basis.usd_vnd / basis.usd_cny
+    return basis.usd_cny, _vnd_per_cny(basis)
 
 
 def _row_int(value: Any) -> int:
@@ -3477,13 +3489,13 @@ def _query_spu_roi(
 
 
 def _detail_order_gmvs(
-    sess: Session, order_pks: list[int], spu_pk: int
+    rows: Iterable[Mapping[str, Any]],
 ) -> dict[int, tuple[Decimal, Decimal]]:
-    if not order_pks:
-        return {}
-    rows = sess.execute(
-        _SQL_DETAIL_ORDER_GMV, {"order_pks": order_pks, "spu_pk": spu_pk}
-    ).mappings()
+    """Whole-order and SPU-line GMV of the read orders.
+
+    Takes the already-read rows so the caller can fetch them inside a batch
+    with the other order-scoped reads instead of one round trip each.
+    """
     return {
         int(row["order_pk"]): (
             Decimal(row["order_gmv_vnd"]),
@@ -3494,12 +3506,29 @@ def _detail_order_gmvs(
 
 
 def _detail_orders(
-    sess: Session, spu_pk: int, w_start: date | None, w_end: date | None
+    sess: Session,
+    spu_pk: int,
+    w_start: date | None,
+    w_end: date | None,
+    *,
+    reporting_timezone: tzinfo | None = None,
+    fx: FxBasis | None = None,
+    spu_id: str | None = None,
 ) -> dict:
+    """The drill-down orders of one SPU.
+
+    ``reporting_timezone``, ``fx`` and ``spu_id`` let a caller that already
+    resolved them in the same read snapshot pass them in; the reader resolves
+    them itself when they are not supplied.
+    """
     timezone = (
-        _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-        if w_start is not None or w_end is not None
-        else UTC
+        reporting_timezone
+        if reporting_timezone is not None
+        else (
+            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
+            if w_start is not None or w_end is not None
+            else UTC
+        )
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -3522,40 +3551,57 @@ def _detail_orders(
         .all()
     )
     truncated = len(rows) >= _ORDERS_MAX
-    _, vnd_per_cny = _resolve_conversion_rates(sess)
+    if fx is not None:
+        vnd_per_cny = _vnd_per_cny(fx)
+    else:
+        _, vnd_per_cny = _resolve_conversion_rates(sess)
     order_pks = sorted({int(row["order_pk"]) for row in rows})
-    order_gmvs = _detail_order_gmvs(sess, order_pks, spu_pk)
-    refund_params = {
-        "order_pks": order_pks,
-        "st0": _CASE_COMPLETED_STATUSES[0],
-        "st1": _CASE_COMPLETED_STATUSES[1],
-    }
-    completed_refunds = {
-        int(row["order_pk"]): Decimal(row["refund_amount"])
-        for row in sess.execute(_SQL_DETAIL_STRICT_REFUNDS, refund_params).mappings()
-    } if order_pks else {}
-    settled_refunds = {
-        int(row["order_pk"]): Decimal(row["refund_amount"])
-        for row in sess.execute(
-            _SQL_DETAIL_SETTLED_REFUNDS, {"order_pks": order_pks}
-        ).mappings()
-    } if order_pks else {}
     shipment_pks = sorted(
         {int(row["shipment_pk"]) for row in rows if row["shipment_pk"]}
     )
-    tracking_by_shipment: dict[int, list[dict]] = {}
+    # The order-scoped follow-up reads depend on the keys of the rows above,
+    # never on each other: one batch keeps their statement order and replaces
+    # four serial round trips with one.
+    dependent: dict[str, ReadQuery] = {}
+    if order_pks:
+        dependent["order_gmv"] = ReadQuery(
+            _SQL_DETAIL_ORDER_GMV,
+            {"order_pks": order_pks, "spu_pk": spu_pk},
+        )
+        dependent["strict_refunds"] = ReadQuery(
+            _SQL_DETAIL_STRICT_REFUNDS,
+            {
+                "order_pks": order_pks,
+                "st0": _CASE_COMPLETED_STATUSES[0],
+                "st1": _CASE_COMPLETED_STATUSES[1],
+            },
+        )
+        dependent["settled_refunds"] = ReadQuery(
+            _SQL_DETAIL_SETTLED_REFUNDS, {"order_pks": order_pks}
+        )
     if shipment_pks:
-        tracking_rows = sess.execute(
+        dependent["tracking"] = ReadQuery(
             _SQL_DETAIL_TRACKING, {"shipment_pks": shipment_pks}
-        ).mappings()
-        for tracking_row in tracking_rows:
-            tracking_by_shipment.setdefault(int(tracking_row["shipment_id"]), []).append(
-                {
-                    "action_code": _row_int(tracking_row["action_code"]),
-                    "desc": tracking_row["description"],
-                    "event_at": tracking_row["event_at"],
-                }
-            )
+        )
+    dependent_rows = _query_reader.read_batch(sess, dependent)
+    order_gmvs = _detail_order_gmvs(dependent_rows.get("order_gmv", []))
+    completed_refunds = {
+        int(row["order_pk"]): Decimal(row["refund_amount"])
+        for row in dependent_rows.get("strict_refunds", [])
+    }
+    settled_refunds = {
+        int(row["order_pk"]): Decimal(row["refund_amount"])
+        for row in dependent_rows.get("settled_refunds", [])
+    }
+    tracking_by_shipment: dict[int, list[dict]] = {}
+    for tracking_row in dependent_rows.get("tracking", []):
+        tracking_by_shipment.setdefault(int(tracking_row["shipment_id"]), []).append(
+            {
+                "action_code": _row_int(tracking_row["action_code"]),
+                "desc": tracking_row["description"],
+                "event_at": tracking_row["event_at"],
+            }
+        )
     orders: list[dict] = []
     for r in rows:
         order_pk = int(r["order_pk"])
@@ -3635,10 +3681,11 @@ def _detail_orders(
             }
         )
 
-    spu_id = sess.execute(
-        text("SELECT spu_id FROM commerce.products_spu WHERE id = :pk"),
-        {"pk": spu_pk},
-    ).scalar()
+    if spu_id is None:
+        spu_id = sess.execute(
+            text("SELECT spu_id FROM commerce.products_spu WHERE id = :pk"),
+            {"pk": spu_pk},
+        ).scalar()
     return {
         "spu_pk": spu_pk,
         "spu_id": spu_id,
@@ -3653,12 +3700,27 @@ def _detail_orders(
 
 
 def _detail_settlements(
-    sess: Session, spu_pk: int, w_start: date | None, w_end: date | None
+    sess: Session,
+    spu_pk: int,
+    w_start: date | None,
+    w_end: date | None,
+    *,
+    reporting_timezone: tzinfo | None = None,
+    fx: FxBasis | None = None,
 ) -> dict:
+    """The drill-down settlement components of one SPU.
+
+    ``reporting_timezone`` and ``fx`` let a caller that already resolved them
+    in the same read snapshot pass them in.
+    """
     timezone = (
-        _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-        if w_start is not None or w_end is not None
-        else UTC
+        reporting_timezone
+        if reporting_timezone is not None
+        else (
+            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
+            if w_start is not None or w_end is not None
+            else UTC
+        )
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -3669,26 +3731,37 @@ def _detail_settlements(
         .mappings()
         .all()
     )
-    _, vnd_per_cny = _resolve_conversion_rates(sess)
-    order_gmvs = _detail_order_gmvs(
-        sess, sorted({int(row["order_pk"]) for row in rows}), spu_pk
-    )
+    if fx is not None:
+        vnd_per_cny = _vnd_per_cny(fx)
+    else:
+        _, vnd_per_cny = _resolve_conversion_rates(sess)
+    order_pks = sorted({int(row["order_pk"]) for row in rows})
     txn_pks = sorted({int(row["txn_pk"]) for row in rows})
-    components_by_transaction: dict[int, list[dict]] = {}
+    # Both follow-up reads only depend on the keys of the rows above, so one
+    # batch replaces two serial round trips without reordering the statements.
+    dependent: dict[str, ReadQuery] = {}
+    if order_pks:
+        dependent["order_gmv"] = ReadQuery(
+            _SQL_DETAIL_ORDER_GMV,
+            {"order_pks": order_pks, "spu_pk": spu_pk},
+        )
     if txn_pks:
-        component_rows = sess.execute(
+        dependent["components"] = ReadQuery(
             _SQL_DETAIL_SETTLE_COMPONENTS, {"txn_pks": txn_pks}
-        ).mappings()
-        for component in component_rows:
-            components_by_transaction.setdefault(
-                int(component["transaction_id"]), []
-            ).append(
-                {
-                    "code": component["component_code"],
-                    "amount_vnd": Decimal(component["amount"]),
-                    "amount": Decimal(component["amount"]) / vnd_per_cny,
-                }
-            )
+        )
+    dependent_rows = _query_reader.read_batch(sess, dependent)
+    order_gmvs = _detail_order_gmvs(dependent_rows.get("order_gmv", []))
+    components_by_transaction: dict[int, list[dict]] = {}
+    for component in dependent_rows.get("components", []):
+        components_by_transaction.setdefault(
+            int(component["transaction_id"]), []
+        ).append(
+            {
+                "code": component["component_code"],
+                "amount_vnd": Decimal(component["amount"]),
+                "amount": Decimal(component["amount"]) / vnd_per_cny,
+            }
+        )
     settlements: list[dict] = []
     for r in rows:
         order_pk = int(r["order_pk"])
@@ -3720,12 +3793,27 @@ def _detail_settlements(
 
 
 def _detail_cases(
-    sess: Session, spu_pk: int, w_start: date | None, w_end: date | None
+    sess: Session,
+    spu_pk: int,
+    w_start: date | None,
+    w_end: date | None,
+    *,
+    reporting_timezone: tzinfo | None = None,
+    fx: FxBasis | None = None,
 ) -> dict:
+    """The drill-down after-sales cases of one SPU.
+
+    ``reporting_timezone`` and ``fx`` let a caller that already resolved them
+    in the same read snapshot pass them in.
+    """
     timezone = (
-        _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-        if w_start is not None or w_end is not None
-        else UTC
+        reporting_timezone
+        if reporting_timezone is not None
+        else (
+            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
+            if w_start is not None or w_end is not None
+            else UTC
+        )
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -3742,7 +3830,10 @@ def _detail_cases(
         .mappings()
         .all()
     )
-    _, vnd_per_cny = _resolve_conversion_rates(sess)
+    if fx is not None:
+        vnd_per_cny = _vnd_per_cny(fx)
+    else:
+        _, vnd_per_cny = _resolve_conversion_rates(sess)
     cases: list[dict] = []
     for r in rows:
         refund_amount_cny = (
@@ -3776,8 +3867,18 @@ def _detail_cases(
 
 
 def _detail_ads(
-    sess: Session, spu_pk: int, w_start: date | None, w_end: date | None
+    sess: Session,
+    spu_pk: int,
+    w_start: date | None,
+    w_end: date | None,
+    *,
+    fx: FxBasis | None = None,
 ) -> dict:
+    """The drill-down campaign rows of one SPU.
+
+    ``fx`` lets a caller that already resolved the snapshot in the same read
+    pass it in.
+    """
     ad_start, ad_end = _ad_window_dates(w_start, w_end)
     rows = (
         sess.execute(
@@ -3787,7 +3888,10 @@ def _detail_ads(
         .mappings()
         .all()
     )
-    fx_usd_cny, _ = _resolve_conversion_rates(sess)
+    if fx is not None:
+        fx_usd_cny = fx.usd_cny
+    else:
+        fx_usd_cny, _ = _resolve_conversion_rates(sess)
     ads: list[dict] = []
     for r in rows:
         ads.append(
