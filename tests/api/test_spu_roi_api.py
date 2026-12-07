@@ -3442,9 +3442,9 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     assert response.status_code == 200, response.text
     body = response.json()
     expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
-    # 宽集合 = 同店铺、窗口内有活动的全部 SPU:10 个状态 SPU 里只有 IDLE
-    # 没有下单 → 9 个 SPU 有活动、9 张已付款单。下架白名单不收窄它。
-    wide_row_count = 9
+    # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
+    # 10 个状态 SPU 全部计入 row_count;只有 9 张已付款单。下架白名单不收窄它。
+    wide_row_count = 10
     wide_total_orders = 9
     if include_all:
         expected.add("IDLE")

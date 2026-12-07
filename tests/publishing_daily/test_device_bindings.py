@@ -236,6 +236,23 @@ def test_deleted_device_cannot_open_remote_control(db_session: Session) -> None:
     assert error.value.code == "DEVICE_NOT_BOUND"
 
 
+def test_binding_rows_carry_the_shop_alias(db_session: Session) -> None:
+    shop(db_session)
+    with client(db_session) as browser:
+        without_alias = create(browser, "TESTDEVA", index=1)
+        db_session.execute(text(
+            "UPDATE commerce.shops SET shop_alias = :alias WHERE id = :id"
+        ), {"alias": "TEST-4店-North", "id": SHOP_PK})
+        db_session.flush()
+        with_alias = create(browser, "TESTDEVB", index=2)
+
+    assert without_alias["shopAlias"] is None
+    assert with_alias["shopAlias"] == "TEST-4店-North"
+    # 列表按店铺当前别名读取，不是写入时的快照。
+    listed = client(db_session).get(BASE).json()["items"]
+    assert [item["shopAlias"] for item in listed] == ["TEST-4店-North", "TEST-4店-North"]
+
+
 def test_list_filters_still_apply_after_soft_delete(db_session: Session) -> None:
     shop(db_session)
     with client(db_session) as browser:

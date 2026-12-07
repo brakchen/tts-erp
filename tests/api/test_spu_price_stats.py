@@ -1692,8 +1692,9 @@ def test_price_stats_match_focused_and_exact_spu_scope(
     assert focused["items"][0]["priceStats"] == whole_a["priceStats"]
     assert exact["items"][0]["priceStats"] == whole_a["priceStats"]
     assert focused["totals"]["priceStats"] == exact["totals"]["priceStats"]
-    # focused totals 只聚合已应用 SPU 范围，不复制整店 totals
-    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 1
+    # 大盘 totals 不受目录过滤影响：focused / spu_ids 的 totals 与整店一致。
+    assert focused["totals"]["priceStats"] == whole["totals"]["priceStats"]
+    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
     assert whole["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
 
 

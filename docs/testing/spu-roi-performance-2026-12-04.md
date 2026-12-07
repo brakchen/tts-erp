@@ -57,11 +57,12 @@ canonical_price_observations 显式 MATERIALIZED，排名只计算一次；
 | 基础解析 | 授权、店铺时区、FX、费率、selection → selected_pks/seller IDs/时间边界 | 保留校验、错误优先级和单一快照；有前后依赖的读取不能同时发送 |
 | 事实读取 | 已解析的选择与时间边界 → 广告、投放状态、销售、状态、退款、projection、成本、原生价格分桶、metadata | 参数齐备后大部分独立，可分组批量发送；价格 Decimal 换算等待原生结果与同一 FX/成本 basis |
 | 当前计算 | 上述事实 → 每 SPU 当前值、活动范围、scope_plain | 继续使用既有公式；不按分页裁剪 totals |
-| 大盘计数 | spu_pks_in_scope → 全局 distinct order/refund counts | 依赖活动范围；不能不加区分地提前按全部 catalog SPU 计算 |
+| 大盘计数 | 宽集合（授权范围内全部 SPU，不受目录过滤）→ 全局 distinct order/refund counts | 2026-12-08 用户拍板：不再按活动范围裁剪；非 active 的 SPU 同样有真实订单与广告花费 |
 | 最终计算 | 当前值、预测样本、去重计数 → totals、排序、分页、payload | 内存计算；仍使用统一 Decimal、calculated_at 和独立成熟样本窗口 |
 
-projection scope counts 只依赖完整 selected_pks，可以在事实批次提前读取；
-当前 order/refund scope counts 依赖 scope_plain，仍需要后一个读取阶段。
+projection scope counts 与 order/refund scope counts 现在都只依赖宽集合，
+与查询窗口的行集合无关；totals 的金额字段与计数同口径，
+也按宽集合加总（明细行范围不变；row_count 统计宽集合的 SPU 数）。
 
 ### 3.2 同一快照的只读对照
 

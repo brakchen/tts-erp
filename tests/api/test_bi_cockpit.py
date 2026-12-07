@@ -558,11 +558,12 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
     headers = {"X-API-Key": readonly_key}
     points: dict[str, dict] = {}
     bodies: dict[str, dict] = {}
-    # 每天的大盘 SPU 数与订单数:已停用 SPU 只在它有销售的那天进大盘。
+    # 每天的大盘 SPU 数与订单数:大盘 SPU 数按店铺全部 SPU 计(不按活动裁剪),
     days = (
+    # 订单数仍随当天有单的 SPU 变化。
         (date(2026, 9, 1), 2, 2),
-        (date(2026, 9, 2), 1, 1),
-        (date(2026, 9, 3), 1, 1),
+        (date(2026, 9, 2), 2, 1),
+        (date(2026, 9, 3), 2, 1),
     )
     for day, expected_spus, expected_orders in days:
         cockpit = api_client.get(

@@ -602,6 +602,104 @@ class DailyProfitAndRoi:
 
 
 @dataclass(frozen=True, slots=True)
+class SpuDailyFacts:
+    """One (shop, SPU, day) slice of the additive profitability facts.
+
+    Every amount stays in its native currency (VND for sales and refunds, USD
+    for ad spend) and every count stays an integer: no CNY conversion and no
+    formula output belongs here.  The v10 formula is linear in these inputs,
+    so summing the days of one SPU rebuilds the window-level inputs.
+
+    The four `has_*` flags record whether the matching fact source produced
+    a row for this (shop, SPU, day) pair.  A zero amount is not the same as
+    "no activity": the window path decides row membership by the presence of
+    an ad / sales / row-status / refund fact, not by a non-zero value.
+    """
+
+    shop_pk: int
+    spu_pk: int
+    report_day: date
+    spend_usd: Decimal
+    ad_gmv_usd: Decimal
+    ad_orders: int
+    order_count: int
+    settled_order_count: int
+    cancelled_orders: int
+    domestic_cancelled_orders: int
+    overseas_cancelled_orders: int
+    units_sold: int
+    strict_full_loss_cancelled_qty: int
+    strict_full_loss_qty: int
+    strict_full_loss_order_count: int
+    refund_order_count: int
+    refund_only_qty: int
+    refund_return_qty: int
+    refund_cancelled_qty: int
+    refund_cancelled_missing_lines: int
+    sales_vnd: Decimal
+    settled_net_vnd: Decimal
+    settled_sales_vnd: Decimal
+    unsettled_sales_vnd: Decimal
+    confirmed_unsettled_refund_vnd: Decimal
+    refund_only_vnd: Decimal
+    refund_return_vnd: Decimal
+    refund_cancelled_vnd: Decimal
+    cancelled_sales_vnd: Decimal
+    has_ad_facts: bool
+    has_sales_facts: bool
+    has_row_status_facts: bool
+    has_refund_facts: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ShopDailyScopeCounts:
+    """One (shop, day) slice of the scope-level distinct counts.
+
+    These are the globally deduplicated order facts the cockpit totals use:
+    an order that carries lines of several SPUs is counted once per shop and
+    day, never once per SPU.
+    """
+
+    shop_pk: int
+    report_day: date
+    order_count: int
+    cancelled_order_count: int
+    domestic_cancelled_order_count: int
+    overseas_cancelled_order_count: int
+    refund_order_count: int
+    current_strict_full_loss_order_count: int
+    gmv_vnd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SpuFormulaConstants:
+    """Per-SPU constants that do not vary across the days of one window."""
+
+    spu_pk: int
+    shop_pk: int
+    unit_cost_cny: Decimal
+    cost_source: str
+    unsettled_fee_rate: Decimal
+    fee_source: str
+
+
+@dataclass(frozen=True, slots=True)
+class FormulaConstants:
+    """FX basis and per-SPU constants resolved by the engine for one snapshot."""
+
+    fx: FxBasis
+    by_spu: tuple[SpuFormulaConstants, ...]
+
+    def for_spu(self, spu_pk: int) -> SpuFormulaConstants | None:
+        """Return the constants of one SPU, or ``None`` when it has none."""
+
+        for entry in self.by_spu:
+            if entry.spu_pk == spu_pk:
+                return entry
+        return None
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int
