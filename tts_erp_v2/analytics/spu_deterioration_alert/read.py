@@ -198,39 +198,31 @@ def build_materialized_rows(
                 continue
             products = [row.id for row in product_rows]
             product_spu_ids = tuple(row.spu_id for row in product_rows)
+            # compare_windows is a pure function of the anchor date, so both
+            # window maps are built once per shop instead of once per window
+            # size. The cache keys and the read order stay the same.
+            fast_windows = compare_windows(anchor)
+            confirmation_windows = compare_windows(anchor, confirmation=True)
             cache: dict[tuple[date, date], dict[int, Any]] = {}
-            for pair in compare_windows(anchor).values():
-                for start, end in (
-                    (pair.current_start, pair.current_end),
-                    (pair.previous_start, pair.previous_end),
-                ):
-                    if (start, end) not in cache:
-                        cache[(start, end)] = _window_items(
-                            session,
-                            shop_pk=shop.id,
-                            selected_spu_ids=product_spu_ids,
-                            start=start,
-                            end=end,
-                            calculated_at=calculated_at,
-                        )
-            for pair in compare_windows(anchor, confirmation=True).values():
-                for start, end in (
-                    (pair.current_start, pair.current_end),
-                    (pair.previous_start, pair.previous_end),
-                ):
-                    if (start, end) not in cache:
-                        cache[(start, end)] = _window_items(
-                            session,
-                            shop_pk=shop.id,
-                            selected_spu_ids=product_spu_ids,
-                            start=start,
-                            end=end,
-                            calculated_at=calculated_at,
-                        )
+            for windows in (fast_windows, confirmation_windows):
+                for pair in windows.values():
+                    for start, end in (
+                        (pair.current_start, pair.current_end),
+                        (pair.previous_start, pair.previous_end),
+                    ):
+                        if (start, end) not in cache:
+                            cache[(start, end)] = _window_items(
+                                session,
+                                shop_pk=shop.id,
+                                selected_spu_ids=product_spu_ids,
+                                start=start,
+                                end=end,
+                                calculated_at=calculated_at,
+                            )
             for days in (1, 3, 7):
                 for layer, windows in (
-                    ("fast", compare_windows(anchor)),
-                    ("confirmation", compare_windows(anchor, confirmation=True)),
+                    ("fast", fast_windows),
+                    ("confirmation", confirmation_windows),
                 ):
                     pair = windows[days]
                     threshold = (
@@ -368,22 +360,22 @@ def read_alerts(
     ):
         raise RuntimeError("materialized alert configuration basis is stale")
 
-    statement = select(SpuDeteriorationAlert).where(
+    conditions = [
         SpuDeteriorationAlert.shop_pk == shop_pk,
         SpuDeteriorationAlert.anchor_date == anchor_date,
-    )
+    ]
     if spu_pks:
-        statement = statement.where(SpuDeteriorationAlert.spu_pk.in_(spu_pks))
+        conditions.append(SpuDeteriorationAlert.spu_pk.in_(spu_pks))
     if window_days:
-        statement = statement.where(SpuDeteriorationAlert.window_days.in_(window_days))
+        conditions.append(SpuDeteriorationAlert.window_days.in_(window_days))
     if layer is not None:
-        statement = statement.where(SpuDeteriorationAlert.layer == layer)
+        conditions.append(SpuDeteriorationAlert.layer == layer)
     if severity is not None:
-        statement = statement.where(SpuDeteriorationAlert.severity == severity)
+        conditions.append(SpuDeteriorationAlert.severity == severity)
     if states:
-        statement = statement.where(SpuDeteriorationAlert.state.in_(states))
+        conditions.append(SpuDeteriorationAlert.state.in_(states))
     if sample != "all":
-        statement = statement.where(SpuDeteriorationAlert.sample_status == sample)
+        conditions.append(SpuDeteriorationAlert.sample_status == sample)
     if activity == "recent" and not spu_pks:
         # SPU 级展示过滤“近 14 天出单大于 3 单”（owner 2026-10-07 拍板，由 >=1
         # 收紧为 >3）：fast 7d 行的 previous+current 正好覆盖最近 14 天（fast
@@ -398,21 +390,32 @@ def read_alerts(
             and row.layer == "fast"
             and (row.previous_order_count or 0) + (row.current_order_count or 0) > 3
         }
-        statement = statement.where(SpuDeteriorationAlert.spu_pk.in_(active_spu_pks))
-    filtered_rows = (
+        conditions.append(SpuDeteriorationAlert.spu_pk.in_(active_spu_pks))
+    # Paging happens in SQL: only the requested page is materialised, and the
+    # denominator is a COUNT over the very same predicate.
+    filtered_total = int(
         session.execute(
-            statement.order_by(
+            select(func.count()).select_from(SpuDeteriorationAlert).where(*conditions)
+        ).scalar_one()
+    )
+    page_rows = (
+        session.execute(
+            select(SpuDeteriorationAlert)
+            .where(*conditions)
+            .order_by(
                 SpuDeteriorationAlert.spu_pk,
                 SpuDeteriorationAlert.window_days,
                 SpuDeteriorationAlert.layer,
             )
+            .limit(limit)
+            .offset(offset)
         )
         .scalars()
         .all()
     )
     return AlertReadResult(
-        list(filtered_rows[offset : offset + limit]),
-        len(filtered_rows),
+        list(page_rows),
+        filtered_total,
         len(basis_rows),
         list(basis_rows),
         config,

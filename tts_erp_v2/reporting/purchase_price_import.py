@@ -100,7 +100,10 @@ def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
     total_rows = blank_rows = 0
     for cost_row in rows:
         total_rows += 1
-        if cost_row.amount is None or not normalized(cost_row.amount):
+        # normalized() is pure, so one call per row feeds both the blank check
+        # and the Decimal conversion below.
+        amount_text = normalized(cost_row.amount)
+        if cost_row.amount is None or not amount_text:
             blank_rows += 1
             continue
         spu_id = normalized(cost_row.spu_id)
@@ -120,7 +123,7 @@ def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
         try:
             if cost_row.amount_kind in ("f", "e", "b"):
                 raise InvalidOperation
-            amount = Decimal(normalized(cost_row.amount))
+            amount = Decimal(amount_text)
             if not amount.is_finite() or amount <= 0 or amount >= Decimal("1e16"):
                 raise InvalidOperation
             sample.total += amount
@@ -227,8 +230,12 @@ def preview_cost_import(session: Session, content: bytes, parsed: ParsedCosts) -
             select(ChannelProduct.id, ChannelProduct.spu_id, ChannelProduct.shop_pk,
                    ChannelProduct.title, ChannelAccount.account_name, ChannelAccount.shop_alias)
             .join(ChannelAccount, ChannelAccount.id == ChannelProduct.shop_pk)
-            .where(ChannelProduct.spu_id.in_(spu_ids), ChannelAccount.platform == "tiktok",
-                   text(authorized_shop_clause()))
+            # One array parameter instead of up to MAX_PRODUCTS expanded
+            # bind values; the membership test itself is unchanged.
+            .where(text("ChannelProduct.spu_id = ANY(CAST(:spu_ids AS text[]))"),
+                   ChannelAccount.platform == "tiktok",
+                   text(authorized_shop_clause())),
+            {"spu_ids": spu_ids},
         ).all()
         for row in rows:
             candidates[row.spu_id].append(row)

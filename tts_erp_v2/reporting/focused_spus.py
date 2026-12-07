@@ -12,6 +12,7 @@ from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 _MAX_PATCH_IDS = 500
@@ -102,33 +103,35 @@ _SQL_TOTAL = text(
     "SELECT count(*)::int FROM reporting.focused_spus "
     "WHERE shop_pk = :shop_pk AND active IS TRUE"
 )
-_SQL_MATCHED_TOTAL = text(
+# One statement serves both the filtered count and the requested page.
+# `matched` is referenced twice, so PostgreSQL materialises the catalogue join
+# and the ILIKE scan once instead of repeating them for count and page. The
+# LEFT JOIN keeps one row carrying `matched_total` even when the page is
+# empty; its page columns are NULL and the reader skips that row.
+_SQL_MATCHED_PAGE = text(
     """
-    SELECT count(*)::int
-    FROM reporting.focused_spus fs
-    JOIN commerce.products_spu cp
-      ON cp.shop_pk = fs.shop_pk AND cp.spu_id = fs.spu_id
-    WHERE fs.shop_pk = :shop_pk
-      AND fs.active IS TRUE
-      AND (CAST(:q AS text) IS NULL
-           OR fs.spu_id ILIKE '%' || CAST(:q AS text) || '%'
-           OR coalesce(cp.title, '') ILIKE '%' || CAST(:q AS text) || '%')
-    """
-)
-_SQL_LIST = text(
-    """
-    SELECT cp.id AS spu_pk, fs.spu_id, cp.title, cp.status,
-           fs.created_at, fs.updated_at
-    FROM reporting.focused_spus fs
-    JOIN commerce.products_spu cp
-      ON cp.shop_pk = fs.shop_pk AND cp.spu_id = fs.spu_id
-    WHERE fs.shop_pk = :shop_pk
-      AND fs.active IS TRUE
-      AND (CAST(:q AS text) IS NULL
-           OR fs.spu_id ILIKE '%' || CAST(:q AS text) || '%'
-           OR coalesce(cp.title, '') ILIKE '%' || CAST(:q AS text) || '%')
-    ORDER BY fs.updated_at DESC, fs.spu_id ASC
-    LIMIT :limit OFFSET :offset
+    WITH matched AS (
+        SELECT cp.id AS spu_pk, fs.spu_id, cp.title, cp.status,
+               fs.created_at, fs.updated_at
+        FROM reporting.focused_spus fs
+        JOIN commerce.products_spu cp
+          ON cp.shop_pk = fs.shop_pk AND cp.spu_id = fs.spu_id
+        WHERE fs.shop_pk = :shop_pk
+          AND fs.active IS TRUE
+          AND (CAST(:q AS text) IS NULL
+               OR fs.spu_id ILIKE '%' || CAST(:q AS text) || '%'
+               OR coalesce(cp.title, '') ILIKE '%' || CAST(:q AS text) || '%')
+    ), page AS (
+        SELECT spu_pk, spu_id, title, status, created_at, updated_at
+        FROM matched
+        ORDER BY updated_at DESC, spu_id ASC
+        LIMIT :limit OFFSET :offset
+    )
+    SELECT c.matched_total, p.spu_pk, p.spu_id, p.title, p.status,
+           p.created_at, p.updated_at
+    FROM (SELECT count(*)::int AS matched_total FROM matched) c
+    LEFT JOIN page p ON TRUE
+    ORDER BY p.updated_at DESC, p.spu_id ASC
     """
 )
 _SQL_REMOVE = text(
@@ -187,8 +190,10 @@ def list_focused_spus(
         "offset": query.offset,
     }
     total = int(session.execute(_SQL_TOTAL, params).scalar_one())
-    matched_total = int(session.execute(_SQL_MATCHED_TOTAL, params).scalar_one())
-    rows = session.execute(_SQL_LIST, params).mappings().all()
+    rows = session.execute(_SQL_MATCHED_PAGE, params).mappings().all()
+    # Every returned row carries the same filtered count; the placeholder row
+    # of an empty page carries it alone.
+    matched_total = int(rows[0]["matched_total"]) if rows else 0
     return FocusedSpuPage(
         shop_pk=shop_pk,
         items=tuple(
@@ -201,6 +206,7 @@ def list_focused_spus(
                 updated_at=row["updated_at"],
             )
             for row in rows
+            if row["spu_pk"] is not None
         ),
         total=total,
         matched_total=matched_total,
