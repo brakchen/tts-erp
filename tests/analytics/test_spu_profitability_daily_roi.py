@@ -16,14 +16,18 @@ from tts_erp_v2.analytics.spu_profitability import (
     DailyNetProfit,
     DailyRoi,
     ProfitScope,
+    RowView,
     read_daily_net_profit_in_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
     read_daily_roi_in_snapshot,
+    read_overview_in_snapshot,
 )
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
     calculate,
 )
+from tts_erp_v2.analytics.spu_profitability._types import FxBasis
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -292,3 +296,136 @@ def test_daily_projection_sql_shares_the_window_strict_full_loss_definition() ->
     assert definition in scope_counts
     # 两条 SQL 共用同一个投影 CTE 链，定义不会各写一套。
     assert impl._SQL_ROI_PROJECTION_BODY in impl._SQL_ROI_PROJECTION_DAILY.text
+
+class _EmptyCatalogSession:
+    """A session whose catalog query returns no SPU row."""
+
+    def execute(self, statement, params=None):
+        return _EmptyCatalogRows()
+
+
+class _EmptyCatalogRows:
+    def mappings(self):
+        return self
+
+    def all(self):
+        return []
+
+
+def _fx_basis() -> FxBasis:
+    return FxBasis(
+        snapshot_id=1,
+        usd_cny=USD_CNY,
+        cny_usd=Decimal(1) / USD_CNY,
+        usd_vnd=USD_VND,
+        as_of=datetime(2026, 9, 4, tzinfo=UTC),
+    )
+
+
+def test_empty_spu_selection_returns_no_daily_rows(monkeypatch) -> None:
+    """空选择必须返回空元组，不能抛错（驾驶舱端点会 500）。"""
+    monkeypatch.setattr(impl, "_resolve_fx_basis", lambda sess: _fx_basis())
+    monkeypatch.setattr(
+        impl, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
+    )
+
+    scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
+    calculated_at = datetime(2026, 9, 4, tzinfo=UTC)
+
+    profit = read_daily_net_profit_in_snapshot(
+        _EmptyCatalogSession(), scope=scope, calculated_at=calculated_at
+    )
+    roi = read_daily_roi_in_snapshot(
+        _EmptyCatalogSession(), scope=scope, calculated_at=calculated_at
+    )
+    combined = read_daily_profit_and_roi_in_snapshot(
+        _EmptyCatalogSession(), scope=scope, calculated_at=calculated_at
+    )
+
+    assert profit == ()
+    assert roi == ()
+    assert combined.net_profit == ()
+    assert combined.roi == ()
+
+
+def test_combined_reader_fetches_the_daily_facts_once(monkeypatch) -> None:
+    """合并读者一次取数拿到两份结果；单用途读者给同一批结果。"""
+    facts = _facts()
+    calls: list[ProfitScope] = []
+
+    def _fake_read_facts(sess, *, scope, calculated_at):
+        calls.append(scope)
+        return facts
+
+    monkeypatch.setattr(impl, "_read_daily_facts", _fake_read_facts)
+
+    scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
+    calculated_at = datetime(2026, 9, 4, tzinfo=UTC)
+
+    combined = read_daily_profit_and_roi_in_snapshot(
+        None, scope=scope, calculated_at=calculated_at
+    )
+
+    # 一次取数，两份结果。
+    assert len(calls) == 1
+    assert combined.net_profit == (
+        DailyNetProfit(day=DAY_1, net_profit_cny=Decimal(17000)),
+        DailyNetProfit(day=DAY_2, net_profit_cny=Decimal(4950)),
+        DailyNetProfit(day=DAY_3, net_profit_cny=Decimal(880)),
+    )
+    assert [row.day for row in combined.roi] == [DAY_1, DAY_2, DAY_3]
+    assert combined.roi[0].roi_real == Decimal(190)
+
+    assert (
+        read_daily_net_profit_in_snapshot(
+            None, scope=scope, calculated_at=calculated_at
+        )
+        == combined.net_profit
+    )
+    assert (
+        read_daily_roi_in_snapshot(
+            None, scope=scope, calculated_at=calculated_at
+        )
+        == combined.roi
+    )
+
+
+def test_daily_and_window_readers_select_the_same_catalog_for_one_scope(
+    monkeypatch,
+) -> None:
+    """按天读与窗口读必须对同一 scope 选同一批 SPU。"""
+    scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
+    captured: dict[str, object] = {}
+
+    def _fake_query_spu_roi(session, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(impl, "_query_spu_roi", _fake_query_spu_roi)
+
+    read_overview_in_snapshot(
+        None,
+        scope=scope,
+        view=RowView(),
+        calculated_at=datetime(2026, 9, 4, tzinfo=UTC),
+    )
+
+    window_active_only = captured["active_only"]
+    daily_active_only, _ = impl._scope_catalog_flags(scope)
+
+    assert window_active_only is daily_active_only
+
+    window_query = impl.selected_spu_query(
+        selection=scope.effective_selection,
+        shop_pk=scope.shop_pk,
+        catalog_search=None,
+        active_only=window_active_only,
+    )
+    daily_query = impl.selected_spu_query(
+        selection=scope.effective_selection,
+        shop_pk=scope.shop_pk,
+        catalog_search=None,
+        active_only=daily_active_only,
+    )
+    assert window_query.statement == daily_query.statement
+    assert window_query.params == daily_query.params

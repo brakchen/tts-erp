@@ -52,6 +52,7 @@ from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
+    DailyProfitAndRoi,
     DailyRoi,
     FormulaStatus,
     FxBasis,
@@ -3609,6 +3610,38 @@ class _DailyAggregates:
     roi_by_day: tuple[DailyRoi, ...]
 
 
+def _scope_catalog_flags(
+    scope: ProfitScope,
+    *,
+    listed_only: bool = False,
+    delisted_only: bool = False,
+    legacy_include_all: bool | None = None,
+) -> tuple[bool, bool]:
+    """Return ``(active_only, include_without_activity)`` for one scope.
+
+    The window read and the daily read share this one computation, so both
+    select the same SPU set for the same scope.  The daily read uses the
+    default view: no listed-only, no delisted-only, no legacy include-all.
+    """
+    active_only = (
+        not delisted_only
+        and (
+            listed_only
+            or (
+                legacy_include_all
+                if legacy_include_all is not None
+                else not scope.include_inactive
+            )
+        )
+    )
+    include_without_activity = (
+        legacy_include_all
+        if legacy_include_all is not None
+        else scope.include_inactive
+    )
+    return active_only, include_without_activity
+
+
 def _read_daily_facts(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime
 ) -> _DailyFacts | None:
@@ -3632,11 +3665,12 @@ def _read_daily_facts(
         scope.start_date, scope.end_date, reporting_tz
     )
 
+    active_only, _ = _scope_catalog_flags(scope)
     selection_query = selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
-        active_only=not scope.include_inactive,
+        active_only=active_only,
     )
     catalog = (
         sess.execute(selection_query.statement, selection_query.params)
@@ -3645,7 +3679,7 @@ def _read_daily_facts(
     )
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     if not selected_pks:
-        return ()
+        return None
     seller_ids = sorted(
         {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
     )
@@ -3870,6 +3904,31 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
     )
 
 
+def _daily_profit_rows(aggregates: _DailyAggregates) -> tuple[DailyNetProfit, ...]:
+    """The daily net profit rows of one aggregation, in day order."""
+    return tuple(
+        DailyNetProfit(day=day, net_profit_cny=aggregates.profit_by_day[day])
+        for day in sorted(aggregates.profit_by_day)
+    )
+
+
+def _read_daily_profit_and_roi(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> DailyProfitAndRoi:
+    """One daily facts fetch and one formula pass for both daily products.
+
+    Only days with fact rows are returned; the caller fills the gaps.
+    """
+    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
+    if facts is None:
+        return DailyProfitAndRoi(net_profit=(), roi=())
+    aggregates = _daily_aggregates(facts)
+    return DailyProfitAndRoi(
+        net_profit=_daily_profit_rows(aggregates),
+        roi=aggregates.roi_by_day,
+    )
+
+
 def _read_daily_net_profit(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime
 ) -> tuple[DailyNetProfit, ...]:
@@ -3878,24 +3937,15 @@ def _read_daily_net_profit(
     The daily ROI reads the same facts through the same formula call, so the
     daily net profit and the daily ROI can never drift apart.
     """
-    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
-    if facts is None:
-        return ()
-    profit_by_day = _daily_aggregates(facts).profit_by_day
-    return tuple(
-        DailyNetProfit(day=day, net_profit_cny=profit_by_day[day])
-        for day in sorted(profit_by_day)
-    )
+    return _read_daily_profit_and_roi(
+        sess, scope=scope, calculated_at=calculated_at
+    ).net_profit
 
 
 def _read_daily_roi(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime
 ) -> tuple[DailyRoi, ...]:
-    """The four daily ROI ratios, from the same facts as the daily net profit.
-
-    Only days with fact rows are returned; the caller fills the gaps.
-    """
-    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
-    if facts is None:
-        return ()
-    return _daily_aggregates(facts).roi_by_day
+    """The four daily ROI ratios, from the same facts as the daily net profit."""
+    return _read_daily_profit_and_roi(
+        sess, scope=scope, calculated_at=calculated_at
+    ).roi

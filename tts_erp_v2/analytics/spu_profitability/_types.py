@@ -555,6 +555,18 @@ class DailyRoi:
 
 
 @dataclass(frozen=True, slots=True)
+class DailyProfitAndRoi:
+    """Daily net profit and daily ROI from one shared daily read.
+
+    Both products come from one facts fetch and one formula pass, so a caller
+    that needs both never pays for the daily fact queries twice.
+    """
+
+    net_profit: tuple[DailyNetProfit, ...]
+    roi: tuple[DailyRoi, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int
