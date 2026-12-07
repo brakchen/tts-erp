@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Render/check/install the independent bi-cockpit pre-aggregation units.
 
 Adapted from scripts/envsetup/install-daily-notifications.py: same render /
