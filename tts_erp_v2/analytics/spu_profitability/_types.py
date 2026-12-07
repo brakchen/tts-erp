@@ -156,12 +156,19 @@ class ProfitScope:
 
     ``spu_ids`` remains as a compatibility constructor field for existing typed
     callers. New callers should pass one explicit ``selection``.
+
+    ``include_inactive`` drops the catalog status filter, so DEACTIVATE /
+    DELETED rows stay in the selection.  ``include_without_activity`` keeps the
+    catalog rows that have no fact inside the window.  The two are separate
+    because the stable endpoint's ``include_all`` parameter means the latter
+    only -- it never widens the catalog to deactivated SPUs.
     """
 
     shop_pk: int | None
     start_date: date | None = None
     end_date: date | None = None
     include_inactive: bool = False
+    include_without_activity: bool = False
     spu_ids: tuple[str, ...] | None = None
     selection: SpuSelection | None = None
 
@@ -541,6 +548,57 @@ class ProfitabilityTotals:
 class DailyNetProfit:
     day: date
     net_profit_cny: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class DailyRoi:
+    """One day's four ROI ratios, aggregated from that day's facts."""
+
+    day: date
+    roi_real: Decimal | None
+    roi_breakeven: Decimal | None
+    ad_system_actual_roi: Decimal | None
+    ad_system_breakeven_roi: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class DailyRoiComponents:
+    """One day's ROI numerators and denominators, already summed over SPUs.
+
+    The four daily ROI ratios are quotients of these components, so the
+    components are the addable unit: sum them across shops first, then
+    divide.  Storing ratios instead would force a cross-shop average of
+    ratios, which weighs a one-piece SPU like a hundred-piece one.
+    """
+
+    day: date
+    #: net revenue minus the strict full-loss cost (roi_real numerator)
+    nc_prime_cny: Decimal
+    #: ad spend in CNY (roi_real / ad_system_actual_roi denominator)
+    spend_cny: Decimal
+    #: kept COGS, truncated per (SPU, day) before it was summed
+    cogs_kept_cny: Decimal
+    #: ad-attributed GMV in CNY (ad_system_* numerator)
+    ad_gmv_cny: Decimal
+    #: ad-system breakeven spend ceiling in CNY (net revenue minus all COGS)
+    ad_max_spend_cny: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class DailyProfitAndRoi:
+    """Daily net profit and daily ROI from one shared daily read.
+
+    Both products come from one facts fetch and one formula pass, so a caller
+    that needs both never pays for the daily fact queries twice.
+
+    ``components`` carries the same day's ROI numerators and denominators, so a
+    caller that stores them can re-derive the ratios later without re-reading
+    the facts.
+    """
+
+    net_profit: tuple[DailyNetProfit, ...]
+    roi: tuple[DailyRoi, ...]
+    components: tuple[DailyRoiComponents, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

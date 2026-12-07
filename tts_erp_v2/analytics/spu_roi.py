@@ -606,7 +606,10 @@ def _scope(
             shop_pk=shop_pk,
             start_date=w_start,
             end_date=w_end,
-            include_inactive=include_all,
+            # ``include_all`` only adds the catalog rows without activity; the
+            # catalog stays ACTIVATE-only, the same SPU set the cockpit reads.
+            include_inactive=False,
+            include_without_activity=include_all,
             spu_ids=spu_ids,
             selection=FocusedSelection() if focused else None,
         )

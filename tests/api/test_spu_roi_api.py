@@ -2334,10 +2334,9 @@ def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
     finally:
         event.remove(db_engine, "before_cursor_execute", count_query)
     # b8a64dc5 在时区和目录读取各加一条固定授权 SELECT，独立限制以拦住授权 N+1。
-    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测），
-    # 另加一条全状态目录读取（totals 的计数与金额按店铺内全部状态的 SPU 计算）。
+    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测）。
     assert auth_query_count <= 2, (query_count, auth_query_count)
-    assert query_count - auth_query_count <= 32, (query_count, auth_query_count)
+    assert query_count - auth_query_count <= 31, (query_count, auth_query_count)
     narrowed = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
@@ -2485,7 +2484,9 @@ def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> No
 
     assert result.items == ()
     assert result.total == 0
-    assert result.totals.row_count == 0
+    # 明细不回退到全部 SPU;totals 是店铺级大盘口径(宽集合不受 selection 收窄),
+    # 店里唯一那个有活动的 SPU 仍然计入 totals。
+    assert result.totals.row_count == 1
 
 
 def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
@@ -2589,8 +2590,13 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     assert body["total"] == 2, body["items"]
     row_sum_orders = sum(i["order_count"] for i in body["items"])
     assert row_sum_orders == 2  # X、Y 行各计 1
+    # 参照读：整店一次、全授权范围一次，用来锁定「目录过滤不收窄 totals」。
+    whole_shop = api_client.get(
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+    ).json()
+    whole_scope = api_client.get("/v2/analytics/spu-roi", headers=h).json()
     t = body["totals"]
-    assert t["row_count"] == 2
+    assert t["row_count"] == whole_scope["totals"]["row_count"]
     assert t["order_count"] == 1, "跨 SPU 订单在 totals 应全局去重"
     assert t["cancelled_order_count"] == 1
     assert t["total_orders"] == 2
@@ -2623,7 +2629,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     ).json()
     assert filtered["total"] == 1
     assert filtered["items"][0]["spu_id"] == "TEST_ROI_SPU_X"
-    assert filtered["totals"]["row_count"] == 2
+    assert filtered["totals"]["row_count"] == whole_shop["totals"]["row_count"]
     assert filtered["totals"]["order_count"] == 1
 
     # 精确 SPU scope 必须同时约束 items 与大盘；中文/英文逗号、空格、重复值
@@ -2643,7 +2649,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         "TEST_ROI_SPU_Y",
     }
     assert selected_body["total"] == 2
-    assert selected_body["totals"]["row_count"] == 2
+    assert selected_body["totals"]["row_count"] == whole_shop["totals"]["row_count"]
     assert selected_body["totals"]["order_count"] == 1
     assert selected_body["totals"]["cancelled_order_count"] == 1
 
@@ -2658,10 +2664,12 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         "TEST_ROI_SPU_X"
     ]
     assert only_x_body["total"] == 1
-    assert only_x_body["totals"]["row_count"] == 1
+    # 大盘 totals 是宽集合:spu_ids 不收窄它,row_count 与整店读取一致
+    # (含没有活动的 X_EXTRA);金额仍只来自有活动的 X/Y。
+    assert only_x_body["totals"]["row_count"] == whole_shop["totals"]["row_count"]
     assert only_x_body["totals"]["order_count"] == 1
     assert only_x_body["totals"]["cancelled_order_count"] == 1
-    assert only_x_body["totals"]["gmv"] == cny4_from_usd("15")
+    assert only_x_body["totals"]["gmv"] == cny4_from_usd("30")
 
     options = api_client.get(
         "/v2/commerce/channel-product-options",
@@ -3257,21 +3265,21 @@ def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
 def test_spu_roi_include_all_filters_non_active_status(
     api_client, readonly_key, db_engine
 ):
-    """§5.1-7 include_all = 全部 ACTIVE SPU:DEACTIVATE 状态不进行范围。
+    """§5.1-7 目录状态只取 ACTIVE:DEACTIVATE 状态不进行范围。
 
-    默认(不含 include_all)仍按"有活动"返回(不按状态裁剪),include_all
-    目录查询加 status ILIKE 'activate' 后 DEACTIVATE 目录行被排除。
+    默认请求与驾驶舱同口径,只返回目录状态 ACTIVE 且有活动的 SPU;
+    include_all=true 补上无活动的 ACTIVE 目录行,仍然不含 DEACTIVATE。
     """
     with Session(db_engine) as sess:
         _seed(sess, _seed_status_mix)
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    # 默认:有活动的 ACTIVATE + DEACTIVATE 都在(状态不参与默认行范围)
+    # 默认:只含 ACTIVE 且有活动的行(已停用 SPU 不计入)
     r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
     body = r.json()
-    assert body["total"] == 2
+    assert body["total"] == 1
     by_id = {i["spu_id"] for i in body["items"]}
-    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_ON"}
+    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON"}
 
     # include_all=true:只含 ACTIVE 状态(含无活动),DEACTIVATE 一律排除
     r2 = api_client.get(
@@ -3285,6 +3293,71 @@ def test_spu_roi_include_all_filters_non_active_status(
     assert by_id2 == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_ACTIVE_IDLE"}
     assert "TEST_ROI_SPU_DEACTIVE_ON" not in by_id2
     assert "TEST_ROI_SPU_DEACTIVE_IDLE" not in by_id2
+
+
+def test_spu_roi_default_excludes_deactivated_spu_with_sales(
+    api_client, readonly_key, db_engine
+):
+    """默认请求不再计入目录状态非 activate 的 SPU(与驾驶舱同口径)。
+
+    店铺里有一个已停用但窗口内仍有销售的 SPU:默认请求不计入它;
+    大盘 totals 是另一套口径:同一店铺、窗口内有活动的全部 SPU(停用的那个也算),
+    所以 totals 的 row_count / total_orders 是 2,与明细行数 1 无关。
+    include_all=true 是"全部 ACTIVE 目录行"(补上无活动行),仍不含已停用 SPU。
+    """
+    seller = "TEST_SELLER_ALIGNED"
+
+    def _seed_aligned(sess):
+        shop_pk = _seed_shop(sess, seller)
+        active_pk = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_ALIGNED_ACTIVE")
+        deactivated_pk = _seed_spu(
+            sess, shop_pk, "TEST_ROI_SPU_ALIGNED_DEACTIVE", status="DEACTIVATE"
+        )
+        for suffix, spu_pk in (
+            ("ACTIVE", active_pk),
+            ("DEACTIVE", deactivated_pk),
+        ):
+            _seed_order_line(
+                sess,
+                shop_pk=shop_pk,
+                spu_pk=spu_pk,
+                order_id=f"TEST_ORDER_ALIGNED_{suffix}",
+                status=PAID_ORDER_STATUS,
+                line_ext=f"TEST_LINE_ALIGNED_{suffix}",
+                qty="1",
+                unit_price="263300",
+                paid=True,
+            )
+        return shop_pk
+
+    with Session(db_engine) as sess:
+        shop_pk = _seed(sess, _seed_aligned)
+
+    h = {"Authorization": f"Bearer {readonly_key}"}
+    default = api_client.get(
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+    )
+    assert default.status_code == 200, default.text
+    body = default.json()
+    assert {i["spu_id"] for i in body["items"]} == {"TEST_ROI_SPU_ALIGNED_ACTIVE"}
+    # 大盘 totals 用宽集合:同店铺、窗口内有活动的全部 SPU(两个 SPU 各有一张已付款单)
+    # → 2 个 SPU、2 张单;与明细行数(1)无关。
+    assert body["totals"]["row_count"] == 2
+    assert body["totals"]["total_orders"] == 2
+
+    every = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"shop_pk": shop_pk, "include_all": "true"},
+    )
+    assert every.status_code == 200, every.text
+    every_body = every.json()
+    assert {i["spu_id"] for i in every_body["items"]} == {
+        "TEST_ROI_SPU_ALIGNED_ACTIVE"
+    }
+    # include_all 不改大盘口径:仍是宽集合的 2 个 SPU、2 张单。
+    assert every_body["totals"]["row_count"] == 2
+    assert every_body["totals"]["total_orders"] == 2
 
 
 def test_spu_roi_listed_only_filters_status_without_include_all(
@@ -3328,7 +3401,12 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
 def test_spu_roi_delisted_only_filters_catalog_and_totals(
     api_client, readonly_key, db_engine, include_all, selection
 ):
-    """下架白名单在分页前限定明细、汇总，并与无活动/精确/关注范围相交。"""
+    """下架白名单在分页前只限定明细行;汇总是宽集合口径。
+
+    下架白名单不再收窄 totals:totals 用同店铺、窗口内有活动的全部 SPU,与
+    无活动/精确/关注范围的选择无关。种子 10 个状态 SPU 里只有 IDLE 没有
+    下单 → 宽集合 9 个 SPU、9 张单。
+    """
     statuses = {
         "DEACTIVATE": "DEACTIVATE", "DELETED": "DELETED",
         "SUSPENDED": "SUSPENDED", "ARCHIVED": "ARCHIVED",
@@ -3369,17 +3447,18 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     assert response.status_code == 200, response.text
     body = response.json()
     expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
+    # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
+    # 10 个状态 SPU 全部计入 row_count;只有 9 张已付款单。下架白名单不收窄它。
+    wide_row_count = 10
+    wide_total_orders = 9
     if include_all:
         expected.add("IDLE")
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
     assert body["total"] == len(expected)
-    # 大盘计数覆盖店铺内全部状态的 SPU(不分目录状态、不按下架白名单裁剪),
-    # 显式选择(exact/focused)仍然只算自己那批 SPU;行范围仍按下架白名单。
-    counted = set(statuses) if selection == "activity" else selected
-    expected_orders = len({suffix for suffix in counted if suffix != "IDLE"})
-    assert body["totals"]["total_orders"] == expected_orders
+    assert body["totals"]["row_count"] == wide_row_count
+    assert body["totals"]["total_orders"] == wide_total_orders
     page = api_client.get(
         "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}
     )

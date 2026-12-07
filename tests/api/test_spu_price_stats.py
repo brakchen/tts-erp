@@ -937,8 +937,10 @@ def test_price_stats_coverage_isolation_is_per_spu(api_client, readonly_key, db_
     assert totals_coverage["unknownGiftQuantity"] == 0
 
 
-def test_price_stats_empty_scope_returns_null_not_zero(api_client, readonly_key, db_engine):
-    """空选择（focused 无成员）→ 完整 envelope + 六指标 no_samples/null。"""
+def test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals(
+    api_client, readonly_key, db_engine
+):
+    """空选择（focused 无成员）→ 明细为空，totals 仍是整店口径。"""
     with Session(db_engine) as sess:
         shop = _seed_shop(sess, "TEST_PRICE_SHOP_EMPTY")
         spu = _seed_spu(sess, shop, "TEST_PRICE_SPU_EMPTY")
@@ -956,22 +958,13 @@ def test_price_stats_empty_scope_returns_null_not_zero(api_client, readonly_key,
     body = _get(
         api_client, readonly_key, shop_pk=shop_pk, scope="focused", w_start=DAY, w_end=DAY
     )
+    whole = _get(api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY)
+    # 明细是空选择，不回退到整店。
     assert body["items"] == []
     assert body["total"] == 0
-    for metric in ("purchase", "originalSale", "paid"):
-        stats = body["totals"]["priceStats"][metric]
-        assert stats["mean"] is None
-        assert stats["median"] is None
-        assert stats["eligibleQuantity"] == 0
-        assert stats["observedQuantity"] == 0
-        assert stats["coverageRatio"] is None
-        assert stats["status"] == "no_samples"
-        assert stats["source"] == "none"
-        assert stats["estimated"] is False
-    coverage = body["totals"]["priceCoverage"]
-    assert coverage["eligibleLineCount"] == 0
-    assert coverage["eligibleQuantity"] == 0
-    assert list(coverage.values()) == [0] * len(coverage)
+    # totals 不受目录过滤影响：与整店读取逐字段一致。
+    assert body["totals"]["priceStats"] == whole["totals"]["priceStats"]
+    assert body["totals"]["priceCoverage"] == whole["totals"]["priceCoverage"]
     assert body["meta"]["priceSort"] is None
     assert body["meta"]["priceCurrency"] == "CNY"
 
@@ -1692,8 +1685,9 @@ def test_price_stats_match_focused_and_exact_spu_scope(
     assert focused["items"][0]["priceStats"] == whole_a["priceStats"]
     assert exact["items"][0]["priceStats"] == whole_a["priceStats"]
     assert focused["totals"]["priceStats"] == exact["totals"]["priceStats"]
-    # focused totals 只聚合已应用 SPU 范围，不复制整店 totals
-    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 1
+    # 大盘 totals 不受目录过滤影响：focused / spu_ids 的 totals 与整店一致。
+    assert focused["totals"]["priceStats"] == whole["totals"]["priceStats"]
+    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
     assert whole["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
 
 

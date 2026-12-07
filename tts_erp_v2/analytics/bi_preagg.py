@@ -30,8 +30,12 @@ scripts/envsetup/install-bi-preagg.py。本模块不改调度器，也不改任�
 
 口径
 ----
-* 净利唯一 owner 仍是 analytics.spu_profitability：逐日净利走公共接口
-  read_daily_net_profit_in_snapshot，本模块不写第二套公式。
+* 净利与按天 ROI 的唯一 owner 仍是 analytics.spu_profitability：逐日净利与
+  ROI 的分子分母走公共接口 read_daily_profit_and_roi_in_snapshot（同一次取数、
+  同一套公式），本模块不写第二套公式。
+* 四个按天 ROI 落库的是**分子分母分量**，不是比值：比值不能跨店相加，读侧
+  必须先对分量求和再相除。分量全为 0 时读侧按引擎的无解条件产出 null，写入侧
+  不塞 0 伪造有解。
 * GMV / 订单数 / 广告花费的取数语义与 tts_erp_v2.analytics.cockpit 一致：
   已付款订单、quantity * unit_price、产品级广告端点的 mixed_real_cost；
   日界按店铺本地时区，广告 day 与驾驶舱一样不做时区换算。
@@ -60,7 +64,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     ReportingTimezoneUnavailable,
     consistent_read_snapshot,
     conversion_rates,
-    read_daily_net_profit_in_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
     reporting_timezone,
 )
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
@@ -71,7 +75,7 @@ log = logging.getLogger("tts_erp_v2.analytics.bi_preagg")
 #: 指标表（alembic 0101_bi_shop_daily）。
 TABLE = "analytics.bi_shop_daily"
 #: 口径版本；读侧据此判断快照是否可用。
-CALCULATION_VERSION = "bi-preagg-v1"
+CALCULATION_VERSION = "bi-preagg-v2"
 #: 重算窗口（天，含今天）。方案决策：30 天。
 DEFAULT_WINDOW_DAYS = 30
 #: 一次性回填允许的最大窗口（10 年）。回填只跑一次，之后由 30 天滚动窗口维护。
@@ -135,10 +139,14 @@ _DELETE_SQL = (
 _INSERT_SQL = f"""
 INSERT INTO {TABLE} (
     shop_pk, report_day, gmv_vnd, order_count, ad_spend_usd, net_profit_cny,
-    usd_cny, vnd_per_cny, has_activity, calculation_version, calculated_at
+    usd_cny, vnd_per_cny, has_activity, calculation_version, calculated_at,
+    roi_nc_prime_cny, roi_spend_cny, roi_cogs_kept_cny, roi_ad_gmv_cny,
+    roi_ad_max_spend_cny
 ) VALUES (
     :shop_pk, :report_day, :gmv_vnd, :order_count, :ad_spend_usd, :net_profit_cny,
-    :usd_cny, :vnd_per_cny, :has_activity, :calculation_version, :calculated_at
+    :usd_cny, :vnd_per_cny, :has_activity, :calculation_version, :calculated_at,
+    :roi_nc_prime_cny, :roi_spend_cny, :roi_cogs_kept_cny, :roi_ad_gmv_cny,
+    :roi_ad_max_spend_cny
 )
 """
 
@@ -154,6 +162,15 @@ class ShopDayRow:
     ad_spend_usd: Decimal
     net_profit_cny: Decimal
     has_activity: bool
+    # The four daily ROI ratios are quotients of these components, so the
+    # components are stored instead of the ratios: a reader that sums them
+    # across shops and divides afterwards gets the same ratio the engine
+    # would compute for that shop set on that day.
+    roi_nc_prime_cny: Decimal
+    roi_spend_cny: Decimal
+    roi_cogs_kept_cny: Decimal
+    roi_ad_gmv_cny: Decimal
+    roi_ad_max_spend_cny: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,14 +228,19 @@ def _shop_day_rows(
     calculated_at: datetime,
 ) -> tuple[ShopDayRow, ...]:
     """Recompute one shop day rows inside the caller read snapshot."""
-    profit = {
-        item.day: item.net_profit_cny
-        for item in read_daily_net_profit_in_snapshot(
-            session,
-            scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
-            calculated_at=calculated_at,
-        )
-    }
+    # One engine daily read serves both the daily net profit and the daily
+    # ROI components: the facts query runs once, not twice.
+    daily = read_daily_profit_and_roi_in_snapshot(
+        session,
+        scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
+        calculated_at=calculated_at,
+    )
+    profit = {item.day: item.net_profit_cny for item in daily.net_profit}
+    nc_prime = {item.day: item.nc_prime_cny for item in daily.components}
+    roi_spend = {item.day: item.spend_cny for item in daily.components}
+    roi_cogs_kept = {item.day: item.cogs_kept_cny for item in daily.components}
+    roi_ad_gmv = {item.day: item.ad_gmv_cny for item in daily.components}
+    roi_ad_max_spend = {item.day: item.ad_max_spend_cny for item in daily.components}
     orders = (
         session.execute(
             text(_ORDERS_SQL),
@@ -264,6 +286,11 @@ def _shop_day_rows(
             ad_spend_usd=spend.get(day, Decimal(0)),
             net_profit_cny=profit.get(day, Decimal(0)),
             has_activity=day in active,
+            roi_nc_prime_cny=nc_prime.get(day, Decimal(0)),
+            roi_spend_cny=roi_spend.get(day, Decimal(0)),
+            roi_cogs_kept_cny=roi_cogs_kept.get(day, Decimal(0)),
+            roi_ad_gmv_cny=roi_ad_gmv.get(day, Decimal(0)),
+            roi_ad_max_spend_cny=roi_ad_max_spend.get(day, Decimal(0)),
         )
         for day in days
     )
@@ -347,6 +374,11 @@ def _insert_rows(
                 "has_activity": row.has_activity,
                 "calculation_version": CALCULATION_VERSION,
                 "calculated_at": plan.calculated_at,
+                "roi_nc_prime_cny": row.roi_nc_prime_cny,
+                "roi_spend_cny": row.roi_spend_cny,
+                "roi_cogs_kept_cny": row.roi_cogs_kept_cny,
+                "roi_ad_gmv_cny": row.roi_ad_gmv_cny,
+                "roi_ad_max_spend_cny": row.roi_ad_max_spend_cny,
             }
             for row in rows
         ],

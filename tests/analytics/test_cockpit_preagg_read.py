@@ -171,6 +171,86 @@ def _payload(
         )
 
 
+# 驾驶舱 series 每点的四个按天 ROI（字段名与格式由前端契约锁定）。
+_ROI_KEYS = (
+    "roi_real",
+    "roi_breakeven",
+    "ad_system_actual_roi",
+    "ad_system_breakeven_roi",
+)
+
+
+def _assert_same_ratio(served: str | None, engine: str | None) -> None:
+    """同一个 ROI：要么都是 null，要么 4 位小数相等。"""
+    if served is None or engine is None:
+        assert served is None and engine is None
+        return
+    assert abs(Decimal(served) - Decimal(engine)) <= Decimal("0.0001")
+
+
+
+
+def _authorized_shop_pks(env: dict) -> list[int]:
+    """夹具里被授权的店铺：读侧只对授权店铺求和。"""
+    return [env["shop_pk"], env["idle_pk"]]
+
+
+def _stored_day(
+    db_engine: Engine, shop_pks: list[int], day: date
+) -> dict[str, Decimal]:
+    """指标表里这一天、这些店铺的分量与净利合计。
+
+    只统计授权店铺：读侧只对授权店铺求和，全表求和会在共享测试库里残留别的
+    店铺的行时误报（口径与同文件的 _stored_shop_day 对齐）。
+    """
+    with Session(db_engine) as session:
+        row = session.execute(
+            text(
+                "SELECT coalesce(sum(net_profit_cny), 0) AS net_profit, "
+                "coalesce(sum(roi_nc_prime_cny), 0) AS nc_prime, "
+                "coalesce(sum(roi_spend_cny), 0) AS spend, "
+                "coalesce(sum(roi_cogs_kept_cny), 0) AS cogs_kept, "
+                "coalesce(sum(roi_ad_gmv_cny), 0) AS ad_gmv, "
+                "coalesce(sum(roi_ad_max_spend_cny), 0) AS ad_max_spend "
+                "FROM analytics.bi_shop_daily "
+                "WHERE shop_pk = ANY(CAST(:shops AS bigint[])) "
+                "AND report_day = :day"
+            ),
+            {"shops": shop_pks, "day": day},
+        ).mappings().one()
+    return {key: Decimal(value) for key, value in row.items()}
+
+
+def _stored_shop_day(
+    db_engine: Engine, shop_pk: int, day: date
+) -> dict[str, Decimal]:
+    """指标表里某店某天的 ROI 分量。"""
+    with Session(db_engine) as session:
+        row = session.execute(
+            text(
+                "SELECT coalesce(roi_nc_prime_cny, 0) AS nc_prime_cny, "
+                "coalesce(roi_spend_cny, 0) AS spend_cny, "
+                "coalesce(roi_cogs_kept_cny, 0) AS cogs_kept_cny, "
+                "coalesce(roi_ad_gmv_cny, 0) AS ad_gmv_cny, "
+                "coalesce(roi_ad_max_spend_cny, 0) AS ad_max_spend_cny "
+                "FROM analytics.bi_shop_daily "
+                "WHERE shop_pk = :shop AND report_day = :day"
+            ),
+            {"shop": shop_pk, "day": day},
+        ).mappings().one()
+    return {key: Decimal(value) for key, value in row.items()}
+
+
+def _expected_roi(stored: dict[str, Decimal], day: date):
+    """用指标行的分量重算四个 ROI（与读侧同一个 helper）。"""
+    return cockpit_mod._roi_from_components(
+        day=day,
+        nc_prime_cny=stored["nc_prime_cny"],
+        spend_cny=stored["spend_cny"],
+        cogs_kept_cny=stored["cogs_kept_cny"],
+        ad_gmv_cny=stored["ad_gmv_cny"],
+        ad_max_spend_cny=stored["ad_max_spend_cny"],
+    )
 def _assert_facts_match(served: dict, engine_payload: dict) -> None:
     assert served["range"] == engine_payload["range"]
     assert served["scope"] == engine_payload["scope"]
@@ -188,6 +268,8 @@ def _assert_facts_match(served: dict, engine_payload: dict) -> None:
             assert abs(
                 Decimal(served_point[key]) - Decimal(engine_point[key])
             ) <= Decimal("0.0001")
+        for key in _ROI_KEYS:
+            _assert_same_ratio(served_point[key], engine_point[key])
 
 
 def test_preagg_serves_facts_and_matches_the_engine_path(
@@ -354,3 +436,96 @@ def test_zero_filled_rows_do_not_widen_the_open_window_or_list_idle_shops(
     assert engine_payload["range"]["start"] == "2026-10-05"
     assert engine_payload["range"]["end"] == "2026-10-06"
     assert [shop["shop_pk"] for shop in engine_payload["shops"]] == [env["shop_pk"]]
+
+def test_preagg_series_roi_and_net_profit_come_from_the_same_metric_rows(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """预聚合路径：net_profit 与四个 ROI 出自同一批指标行（同一日界）。"""
+    with Session(db_engine) as session:
+        _seed_order_at(
+            session,
+            shop_pk=env["shop_pk"],
+            spu_pk=env["spu_pk"],
+            key="a",
+            at=MORNING_AT,
+        )
+        _seed_ad(session, seller=SELLER, day=DAY_A)
+        session.commit()
+
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    served = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
+    assert served["data_source"] == "preagg"
+    for point in served["series"]:
+        day = date.fromisoformat(point["date"])
+        stored = _stored_day(db_engine, _authorized_shop_pks(env), day)
+        expected = cockpit_mod._roi_from_components(
+            day=day,
+            nc_prime_cny=stored["nc_prime"],
+            spend_cny=stored["spend"],
+            cogs_kept_cny=stored["cogs_kept"],
+            ad_gmv_cny=stored["ad_gmv"],
+            ad_max_spend_cny=stored["ad_max_spend"],
+        )
+        # 净利与四个 ROI 出自同一批指标行，所以是同一个日界。
+        assert point["net_profit"] == cockpit_mod._money(stored["net_profit"])
+        assert point["roi_real"] == cockpit_mod._money(expected.roi_real)
+        assert point["roi_breakeven"] == cockpit_mod._money(expected.roi_breakeven)
+        assert point["ad_system_actual_roi"] == cockpit_mod._money(
+            expected.ad_system_actual_roi
+        )
+        assert point["ad_system_breakeven_roi"] == cockpit_mod._money(
+            expected.ad_system_breakeven_roi
+        )
+        # 没有广告消耗的一天四个 ROI 都是 null。
+        if stored["spend"] == 0:
+            assert point["roi_real"] is None
+            assert point["roi_breakeven"] is None
+            assert point["ad_system_actual_roi"] is None
+
+
+def test_all_shops_roi_sums_the_components_across_shops(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """全店口径：四个 ROI 先对分量求和再相除，不是各店比值的平均。"""
+    with Session(db_engine) as session:
+        spu_b = _seed_spu(session, shop_pk=env["idle_pk"])
+        _seed_order_at(
+            session,
+            shop_pk=env["shop_pk"],
+            spu_pk=env["spu_pk"],
+            key="a",
+            at=MORNING_AT,
+            quantity=1,
+        )
+        _seed_order_at(
+            session,
+            shop_pk=env["idle_pk"],
+            spu_pk=spu_b,
+            key="b",
+            at=MORNING_AT,
+            quantity=10,
+        )
+        _seed_ad(session, seller=SELLER, day=DAY_A, spend="10")
+        _seed_ad(session, seller=IDLE_SELLER, day=DAY_A, spend="30")
+        session.commit()
+
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    served = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
+    assert served["data_source"] == "preagg"
+    point = {item["date"]: item for item in served["series"]}[DAY_A.isoformat()]
+    stored = _stored_day(db_engine, _authorized_shop_pks(env), DAY_A)
+    assert stored["spend"] != 0
+
+    # 先求和再相除。
+    assert point["roi_real"] == cockpit_mod._money(stored["nc_prime"] / stored["spend"])
+
+    # 不是各店比值的平均。
+    shop_roi = _expected_roi(_stored_shop_day(db_engine, env["shop_pk"], DAY_A), DAY_A)
+    other_roi = _expected_roi(_stored_shop_day(db_engine, env["idle_pk"], DAY_A), DAY_A)
+    assert shop_roi.roi_real != other_roi.roi_real
+    average = (shop_roi.roi_real + other_roi.roi_real) / Decimal(2)
+    assert point["roi_real"] != cockpit_mod._money(average)

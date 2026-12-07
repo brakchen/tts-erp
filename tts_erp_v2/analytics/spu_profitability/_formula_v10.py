@@ -601,6 +601,45 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
     )
 
 
+def daily_roi_ratios(
+    *,
+    nc_prime_cny: Decimal,
+    spend_cny: Decimal,
+    cogs_kept_cny: Decimal,
+    ad_gmv_cny: Decimal,
+    ad_max_spend_cny: Decimal,
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """The four daily ROI ratios of one aggregated day, from its components.
+
+    The ratios are quotients of the components, so the components are the
+    addable unit: sum them across shops first, then divide.  Averaging
+    per-shop ratios would weigh a one-piece SPU like a hundred-piece one.
+
+    This is the single owner of the arithmetic *and* of the "no solution"
+    conditions, so the engine's daily read and a reader that re-derives the
+    ratios from stored components cannot drift apart.
+    """
+    roi_real = None
+    if spend_cny != 0:
+        roi_real = nc_prime_cny / spend_cny
+    breakeven_denom = nc_prime_cny - cogs_kept_cny
+    roi_breakeven = None
+    if spend_cny != 0 and breakeven_denom > 0:
+        roi_breakeven = nc_prime_cny / breakeven_denom
+    ad_system_actual_roi = None
+    if spend_cny != 0:
+        ad_system_actual_roi = ad_gmv_cny / spend_cny
+    ad_system_breakeven_roi = None
+    if ad_max_spend_cny > 0 and ad_gmv_cny > 0:
+        ad_system_breakeven_roi = ad_gmv_cny / ad_max_spend_cny
+    return (
+        roi_real,
+        roi_breakeven,
+        ad_system_actual_roi,
+        ad_system_breakeven_roi,
+    )
+
+
 def calculate(inputs: FormulaInput) -> FormulaOutput:
     """Calculate one SPU in CNY using the canonical v10 profitability rubric."""
 
@@ -653,10 +692,9 @@ def calculate(inputs: FormulaInput) -> FormulaOutput:
         roi_breakeven = (net_revenue_cny - strict_full_loss_cost_cny) / breakeven_denom
 
     cpa_cny = spend_cny / Decimal(inputs.ad_orders) if inputs.ad_orders else None
-    # ROI 无币种；直接使用同源广告 USD 可避免两次 Decimal 换算引入尾差。
-    ad_system_actual_roi = (
-        inputs.ad_gmv_usd / inputs.spend_usd if inputs.spend_usd != 0 else None
-    )
+    # 广告系统实际 ROI 统一用 CNY 基数：分子分母同为 CNY 金额，
+    # 与投影路径、窗口 totals、按天口径保持同一口径。
+    ad_system_actual_roi = ad_gmv_cny / spend_cny if spend_cny != 0 else None
 
     # 广告后台口径使用广告归因 GMV 作为分子。当前系统尚未结构化录入
     # 退货运费、提现费、汇兑损失、包装耗材等结算外成本，因此这里给出的

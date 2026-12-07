@@ -764,11 +764,12 @@ def test_shop_daily_scope_counts_sum_to_the_window_scope_counts(
 def test_daily_facts_reproduce_the_scope_row_count(
     db_engine, daily_shop
 ) -> None:
-    """The daily facts reproduce which SPUs keep a row, and the row count.
+    """The daily facts reproduce which SPUs keep a row.
 
     A SPU keeps its row when it has an ad, sales, row-status or refund fact
     or at least one strict full-loss order.  SPU C is in the catalog without
-    any activity, so it never produces a row.
+    any activity, so it never produces a row.  totals.row_count no longer
+    follows that row rule: it counts every SPU of the wide set.
     """
 
     shop_pk, spus = daily_shop
@@ -788,8 +789,8 @@ def test_daily_facts_reproduce_the_scope_row_count(
     assert spus["c"] in catalog_pks
     rows = scope_rows(catalog_pks, facts, include_without_activity=False)
     assert rows == (spus["a"], spus["b"])
-    assert len(rows) == overview.totals.row_count
-    assert overview.totals.row_count == 2
+    # totals.row_count 按宽集合统计（不按活动范围裁剪）：店铺内全部 SPU。
+    assert overview.totals.row_count == 4
 
 
 def test_scope_queries_use_the_all_status_catalog_selection(
@@ -893,7 +894,7 @@ def test_non_active_spu_orders_are_in_the_totals_but_not_in_the_rows(
     assert spus["d"] not in {item.spu_pk for item in overview.items}
     assert spus["d"] in {item.spu_pk for item in whole_catalog.items}
     assert overview.total == 2
-    assert overview.totals.row_count == 2
+    assert overview.totals.row_count == 4
     assert overview.totals.order_count == 4
     assert overview.totals.cancelled_order_count == 3
     assert overview.totals.domestic_cancelled_order_count == 3

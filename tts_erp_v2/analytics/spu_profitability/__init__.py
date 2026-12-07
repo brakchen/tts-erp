@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.analytics.spu_profitability import _implementation
 from tts_erp_v2.analytics.spu_profitability._evidence import read_evidence
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
+    daily_roi_ratios,
     scope_rows,
     spu_enters_scope,
     sum_spu_daily_facts,
@@ -50,6 +51,9 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     REFUND_RATE_ALERT_THRESHOLD,
     ActivitySelection,
     DailyNetProfit,
+    DailyProfitAndRoi,
+    DailyRoi,
+    DailyRoiComponents,
     EvidenceKind,
     EvidenceRequest,
     ExactIdsSelection,
@@ -93,6 +97,9 @@ __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
     "ActivitySelection",
     "DailyNetProfit",
+    "DailyProfitAndRoi",
+    "DailyRoi",
+    "DailyRoiComponents",
     "EvidenceKind",
     "EvidenceRequest",
     "ExactIdsSelection",
@@ -132,11 +139,14 @@ __all__ = [
     "consistent_read_snapshot",
     "conversion_rates",
     "count_orders_in_snapshot",
+    "daily_roi_ratios",
     "explain_spu",
     "is_price_sort_field",
     "missing_completed_refund_amounts_in_snapshot",
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
+    "read_daily_profit_and_roi_in_snapshot",
+    "read_daily_roi_in_snapshot",
     "read_evidence",
     "read_formula_constants_in_snapshot",
     "read_overview",
@@ -160,31 +170,22 @@ def _read_overview_in_snapshot(
     fee_rate: Decimal | None = None,
     listed_only: bool = False,
     delisted_only: bool = False,
-    legacy_include_all: bool | None = None,
     projection_lookback_days: int = 30,
+    wide_totals: bool = True,
 ) -> ProfitabilityOverview:
+    active_only, include_without_activity = _implementation._scope_catalog_flags(
+        scope,
+        listed_only=listed_only,
+        delisted_only=delisted_only,
+    )
     return _implementation._query_spu_roi(
         session,
         q=view.search or None,
         shop_pk=scope.shop_pk,
         selection=scope.effective_selection,
-        active_only=(
-            not delisted_only
-            and (
-                listed_only
-                or (
-                    legacy_include_all
-                    if legacy_include_all is not None
-                    else not scope.include_inactive
-                )
-            )
-        ),
+        active_only=active_only,
         delisted_only=delisted_only,
-        include_without_activity=(
-            legacy_include_all
-            if legacy_include_all is not None
-            else scope.include_inactive
-        ),
+        include_without_activity=include_without_activity,
         sort_field=view.sort.value,
         ascending=view.direction is SortDirection.ASC,
         limit=view.limit,
@@ -195,6 +196,7 @@ def _read_overview_in_snapshot(
         w_start=scope.start_date,
         w_end=scope.end_date,
         projection_lookback_days=projection_lookback_days,
+        wide_totals=wide_totals,
     )
 
 
@@ -215,10 +217,15 @@ def read_overview_in_snapshot(
     scope: ProfitScope,
     view: RowView,
     calculated_at: datetime,
+    wide_totals: bool = True,
 ) -> ProfitabilityOverview:
     """Compose reads inside ``consistent_read_snapshot`` with its shared timestamp."""
     return _read_overview_in_snapshot(
-        session, scope=scope, view=view, calculated_at=calculated_at
+        session,
+        scope=scope,
+        view=view,
+        calculated_at=calculated_at,
+        wide_totals=wide_totals,
     )
 
 
@@ -349,6 +356,39 @@ def read_daily_net_profit(
         return read_daily_net_profit_in_snapshot(
             session, scope=scope, calculated_at=calculated_at
         )
+
+
+def read_daily_roi_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> tuple[DailyRoi, ...]:
+    """Daily ROI ratios inside the caller's read snapshot.
+
+    The four ratios come from the same facts and the same formula call as
+    ``read_daily_net_profit_in_snapshot``, so the daily series and the daily
+    net profit can never drift apart.  Only days with fact rows are returned.
+    """
+    return _implementation._read_daily_roi(
+        session, scope=scope, calculated_at=calculated_at
+    )
+
+
+def read_daily_profit_and_roi_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> DailyProfitAndRoi:
+    """Daily net profit and daily ROI from one shared daily read.
+
+    One facts fetch and one formula pass produce both products, so a caller
+    that needs both never pays for the daily fact queries twice.
+    """
+    return _implementation._read_daily_profit_and_roi(
+        session, scope=scope, calculated_at=calculated_at
+    )
 
 
 def read_spu_daily_facts_in_snapshot(

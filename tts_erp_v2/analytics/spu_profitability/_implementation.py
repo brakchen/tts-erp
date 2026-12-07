@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
@@ -31,6 +32,7 @@ from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     calculate,
     calculate_order_metrics,
     calculate_projection,
+    daily_roi_ratios,
 )
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceStatsBasis,
@@ -48,9 +50,15 @@ from tts_erp_v2.analytics.spu_profitability._projection import (
     projection_warning_codes,
 )
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
-from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
+from tts_erp_v2.analytics.spu_profitability._selection import (
+    selected_spu_query,
+    wide_spu_query,
+)
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
+    DailyProfitAndRoi,
+    DailyRoi,
+    DailyRoiComponents,
     FormulaConstants,
     FormulaStatus,
     FxBasis,
@@ -1101,7 +1109,12 @@ _SQL_ROI_PROJECTION_DAILY = text(
                AS current_strict_full_loss_order_count,
            coalesce(sum(confirmed_full_loss_qty) FILTER (
                WHERE is_current_window), 0)
-               AS current_strict_full_loss_qty
+               AS current_strict_full_loss_qty,
+           -- 与窗口 _SQL_ROI_PROJECTION_SCOPE_COUNTS.current_strict_full_loss_qty
+           -- 定义完全相同（同一 _SQL_ROI_PROJECTION_BODY / line_facts）。
+           coalesce(sum(confirmed_full_loss_qty) FILTER (
+               WHERE is_current_window), 0)
+               AS strict_full_loss_qty
     FROM line_facts
     GROUP BY spu_pk, report_day
     """
@@ -2274,6 +2287,7 @@ def _query_spu_roi(
     w_start: date | None = None,
     w_end: date | None = None,
     projection_lookback_days: int = 30,
+    wide_totals: bool = True,
 ) -> ProfitabilityOverview:
     # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
@@ -2296,14 +2310,13 @@ def _query_spu_roi(
             active_only=active_only,
             delisted_only=delisted_only,
         ),
-        # 大盘（totals）用的目录：不带 active 过滤，把店铺内所有状态的 SPU
-        # 都算进来。非 active 的 SPU 同样有真实订单与广告花费，不能因为不在
-        # 行范围里就少算；计数与金额都按这个集合算。
-        "counting_catalog": selected_spu_query(
-            selection=selection,
-            shop_pk=shop_pk,
-            catalog_search=None,
-            active_only=False,
+        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
+        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
+        # 内部批量调用方只消费明细行，可以关掉它让事实查询保持批次边界。
+        **(
+            {"wide_catalog": wide_spu_query(shop_pk=shop_pk, only_spu_pk=only_spu_pk)}
+            if wide_totals
+            else {}
         ),
     }
     if shop_pk is not None:
@@ -2371,23 +2384,21 @@ def _query_spu_roi(
     cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
+    # 大盘集合的目录行：同一 shop_pk、同一授权范围，不带状态/spu_ids/focused/q
+    # 过滤。授权是安全边界，不是目录过滤，所以它同样约束大盘集合。
+    wide_cats = preflight["wide_catalog"] if wide_totals else cats
 
-    # 大盘集合：scope 选择关系里的全部 SPU（不分目录状态）。行范围仍只由
-    # catalog 决定，行数与 row_count 不变；totals 的计数与金额都按这个集合算。
-    counting_cats = [
-        cat
-        for cat in preflight["counting_catalog"]
-        if only_spu_pk is None or int(cat["spu_pk"]) == only_spu_pk
-    ]
-    counting_pks = [int(cat["spu_pk"]) for cat in counting_cats]
-    display_pks = [int(cat["spu_pk"]) for cat in cats]
-    display_pk_set = set(display_pks)
-
-    # Resolve the counting relation once, then push it into every expensive fact
+    # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
-    selected_pks = counting_pks
+    # 明细集合（目录过滤后）与大盘集合（授权范围内全部 SPU）共用同一次事实取数：
+    # 取数范围是两者并集，之后用两套筛选分别得到明细行与大盘行。
+    detail_pks = {int(cat["spu_pk"]) for cat in cats}  # pi-lens-ignore: no-try-except
+    selected_pks = sorted(
+        detail_pks | {int(cat["spu_pk"]) for cat in wide_cats}  # pi-lens-ignore: no-try-except
+    )
     selected_seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in counting_cats if cat.get("shop_id")}
+        {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
+        | {str(cat["shop_id"]) for cat in wide_cats if cat.get("shop_id")}
     )
     common_fact_params = {
         "selected_pks": selected_pks,
@@ -2453,7 +2464,7 @@ def _query_spu_roi(
     price_request = (
         PriceStatsRequest(
             shop_pk=shop_pk,
-            selected_spu_pks=tuple(display_pks),
+            selected_spu_pks=tuple(selected_pks),
             window_start_utc=ws_dt,
             window_end_exclusive_utc=we_dt,
         )
@@ -2467,7 +2478,7 @@ def _query_spu_roi(
     # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
     # meta 共用同一份结果，避免两处各自推导出不一致口径。
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in counting_cats:
+    for cat in [*cats, *wide_cats]:
         spk = cat["shop_pk"]
         if spk in shop_fee:
             continue
@@ -2542,14 +2553,17 @@ def _query_spu_roi(
         else None
     )
 
-    # 事实行覆盖 counting_pks（全部状态）；明细行在循环结束后按 catalog 取子集。
     all_rows: list[dict] = []
     current_by_spu: dict[int, FormulaOutput] = {}
     total_spend = Decimal(0)
     total_net_revenue_cny = Decimal(0)
     total_strict_full_loss_cost = Decimal(0)
+    # 大盘集合 = 宽集合里的全部 SPU（目录过滤与活动范围都不影响它）。
+    # 大盘口径（row_count 与 scope 计数）覆盖宽集合里的全部 SPU；建行仍只针对
+    # 有活动的 SPU，避免为无活动 SPU 白算公式与投影。
+    wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
 
-    for cat in counting_cats:
+    for cat in wide_cats:
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
@@ -2657,13 +2671,16 @@ def _query_spu_roi(
             )
         )
         current_by_spu[pk] = formula
-        if (
-            not include_without_activity
-            and ad is None
-            and sales is None
-            and refund_map.get(pk) is None
-            and rs is None
-            and strict_full_loss_order_count == 0
+        has_activity = (
+            ad is not None
+            or sales is not None
+            or refund_map.get(pk) is not None
+            or rs is not None
+            or strict_full_loss_order_count != 0
+        )
+        # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
+        if not has_activity and not (
+            include_without_activity and pk in detail_pks
         ):
             continue
 
@@ -3154,21 +3171,22 @@ def _query_spu_roi(
                 ),
             }
         )
-        total_spend += spend_cny
-        total_net_revenue_cny += net_revenue_cny
-        total_strict_full_loss_cost += strict_full_loss_cost_cny
+        if has_activity:
+            total_spend += spend_cny
+            total_net_revenue_cny += net_revenue_cny
+            total_strict_full_loss_cost += strict_full_loss_cost_cny
 
-    # 明细行仍只由 catalog 决定（行范围、row_count 不变）；totals 用全部状态
-    # 的事实行。
-    plain = [row for row in all_rows if row["spu_pk"] in display_pk_set]
-
-    # 盈利大盘按完整 scope 计算；搜索只改变明细行，不改变 totals。
-    scope_plain = plain
+    # 明细行 = 目录过滤后的集合（无活动的行仍受旧开关约束）；大盘行 = 宽集合
+    # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
+    detail_rows = [row for row in all_rows if int(row["spu_pk"]) in detail_pks]
+    wide_rows = [row for row in all_rows if int(row["spu_pk"]) in wide_pks]
+    # 搜索只改变明细行，不改变大盘 totals。
+    listing_rows = detail_rows
     if q and shop_pk is not None:
         needle = q.casefold()
-        plain = [
+        listing_rows = [
             row
-            for row in scope_plain
+            for row in detail_rows
             if needle in str(row["spu_id"] or "").casefold()
             or needle in str(row["title"] or "").casefold()
         ]
@@ -3185,24 +3203,22 @@ def _query_spu_roi(
         tie = -r["spend"] if ascending else r["spend"]
         return (False, primary, tie, int(r["spu_pk"]))
 
-    plain.sort(key=_key)
+    listing_rows.sort(key=_key)
 
-    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）。金额与大盘计数
-    # 同口径：按 counting_pks 的事实行（all_rows）加总，不受明细行筛选影响。
+    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
+    # 大盘口径按大盘集合（wide_rows）加总，与明细行数无关。
     money_total: dict[str, Decimal] = {
-        "spend": sum((r["spend"] for r in all_rows), Decimal(0)),
-        "sales": sum((r["sales"] for r in all_rows), Decimal(0)),
-        "effective_sales": sum((r["effective_sales"] for r in all_rows), Decimal(0)),
+        "spend": sum((r["spend"] for r in wide_rows), Decimal(0)),
+        "sales": sum((r["sales"] for r in wide_rows), Decimal(0)),
+        "effective_sales": sum((r["effective_sales"] for r in wide_rows), Decimal(0)),
         "refund_net_amount": sum(
-            (r["refund_net_amount"] for r in all_rows), Decimal(0)
+            (r["refund_net_amount"] for r in wide_rows), Decimal(0)
         ),
-        "strict_full_loss_cost": sum(
-            (r["strict_full_loss_cost"] for r in all_rows), Decimal(0)
-        ),
-        "net_profit": sum((r["net_profit"] for r in all_rows), Decimal(0)),
-        "gmv_ad": sum((r["gmv_ad"] for r in all_rows), Decimal(0)),
-        "net_revenue": sum((r["net_revenue"] for r in all_rows), Decimal(0)),
-        "cogs_total": sum((r["cogs_total"] for r in all_rows), Decimal(0)),
+        "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in wide_rows), Decimal(0)),
+        "net_profit": sum((r["net_profit"] for r in wide_rows), Decimal(0)),
+        "gmv_ad": sum((r["gmv_ad"] for r in wide_rows), Decimal(0)),
+        "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
+        "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
     # 整体实际 ROI = ΣNC′ / Σspend（全 CNY）。领域层保留 Decimal。
     overall_roi: Decimal | None = None
@@ -3221,12 +3237,7 @@ def _query_spu_roi(
     if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
-    # 大盘计数按 scope 选择关系里的全部 SPU 计算（不分目录状态，也不按有行
-    # 的 SPU 子集裁剪）：非 active 的 SPU 同样有真实订单，不能因为不在行
-    # 范围里就少算；日预聚合任务也无法预先知道查询窗口的行集合，按这个
-    # 集合计算才能让每天的 distinct 计数与窗口无关、可直接相加。
-    # row_count 仍按进入 scope 的行数计算（scope_plain）；金额字段按 all_rows
-    # 加总，与这里的计数同口径。
+    spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3249,10 +3260,10 @@ def _query_spu_roi(
             },
         ),
     }
-    if counting_pks:
+    if spu_pks_in_scope:
         scope_params = {
             "paid_statuses": paid_statuses,
-            "pks": counting_pks,
+            "pks": spu_pks_in_scope,
             "st0": st0,
             "st1": st1,
             "ac": _TRACK_ACTION_CODE_OVERSEAS,
@@ -3261,9 +3272,9 @@ def _query_spu_roi(
         }
         scope_queries["orders"] = ReadQuery(_SQL_ROI_ORDER_SCOPE, scope_params)
         scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
+    if selected_pks:
         scope_queries["projection"] = ReadQuery(
-            _SQL_ROI_PROJECTION_SCOPE_COUNTS,
-            {**projection_params, "selected_pks": counting_pks},
+            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
         )
     scope_facts = _query_reader.read_batch(sess, scope_queries)
     scope_row = next(iter(scope_facts.get("orders", [])), None)
@@ -3287,17 +3298,17 @@ def _query_spu_roi(
     )
 
     # 从行级数据聚合：全损件数、COGS_kept（件数口径，用于 strict_full_loss_cost/roi）
-    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in all_rows), 0)
+    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in wide_rows), 0)
     total_full_loss_cancelled_qty = sum(
-        (r["strict_full_loss_cancelled_qty"] for r in all_rows), 0
+        (r["strict_full_loss_cancelled_qty"] for r in wide_rows), 0
     )
     total_cogs_kept = sum(
-        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in all_rows), Decimal(0)
+        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in wide_rows), Decimal(0)
     )
 
     projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
-        cats=counting_cats,
+        cats=wide_cats,
         current_by_spu=current_by_spu,
         shop_fee=shop_fee,
         vnd_per_cny=vnd_per_cny,
@@ -3328,7 +3339,8 @@ def _query_spu_roi(
         overall_breakeven = overall_nc_prime / breakeven_denom
 
     totals = ProfitabilityTotals(
-        row_count=len(scope_plain),
+        # row_count 是大盘集合的 SPU 数；它与明细行数（total）允许不相等。
+        row_count=len(wide_pks),
         order_count=eff_orders,
         cancelled_order_count=cancelled_orders_total,
         total_orders=dashboard_orders.total_orders,
@@ -3367,16 +3379,16 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts["unattributed"]), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in all_rows):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in detail_rows):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in all_rows):
+    if any(row["settled_order_count"] < row["order_count"] for row in detail_rows):
         warnings.append("unsettled_orders_estimated")
     if any(
         row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
-        for row in all_rows
+        for row in detail_rows
     ):
         warnings.append("projection_insufficient_sample")
-    if any(row["unsettled_order_count"] > 0 for row in all_rows):
+    if any(row["unsettled_order_count"] > 0 for row in detail_rows):
         warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -3448,11 +3460,11 @@ def _query_spu_roi(
         projection=projection_basis,
     )
 
-    page = plain[offset : offset + limit]
+    page = listing_rows[offset : offset + limit]
     items = tuple(SpuProfitability(**row) for row in page)
     return ProfitabilityOverview(
         items=items,
-        total=len(plain),
+        total=len(listing_rows),
         totals=totals,
         basis=basis,
         price_stats=price_stats,
@@ -3801,16 +3813,78 @@ def _detail_ads(
     }
 
 
-def _read_daily_net_profit(
+@dataclass(frozen=True, slots=True)
+class _DailyFacts:
+    """Every fact the daily read needs, resolved to plain values.
+
+    The daily net profit and the daily ROI share this one fetch and this one
+    formula call, so the two can never drift apart.
+    """
+
+    usd_cny: Decimal
+    usd_vnd: Decimal
+    unit_cost_by_spu: Mapping[int, Decimal]
+    fee_rate_by_spu: Mapping[int, Decimal]
+    sales_rows: tuple[Mapping[str, Any], ...]
+    ad_rows: tuple[Mapping[str, Any], ...]
+    full_loss_rows: tuple[Mapping[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _DailyAggregates:
+    """Per-day net profit plus the four daily ROI ratios of the same facts.
+
+    ``components_by_day`` keeps the numerators and denominators the ratios
+    were built from, so a caller can store them and re-derive the ratios
+    later (sum the components across shops first, then divide).
+    """
+
+    profit_by_day: Mapping[date, Decimal]
+    roi_by_day: tuple[DailyRoi, ...]
+    components_by_day: Mapping[date, DailyRoiComponents]
+
+
+def _scope_catalog_flags(
+    scope: ProfitScope,
+    *,
+    listed_only: bool = False,
+    delisted_only: bool = False,
+) -> tuple[bool, bool]:
+    """Return ``(active_only, include_without_activity)`` for one scope.
+
+    These flags drive the *listing* catalog of the window read only.  The
+    daily read and the window totals use the wide set instead, so they no
+    longer share this computation with the listing.
+
+    ``include_inactive`` is the only switch that drops the catalog status
+    filter, and a scope that keeps the deactivated rows also keeps the rows
+    without activity.  ``include_without_activity`` is separate: the stable
+    endpoint's ``include_all`` parameter adds the catalog rows without
+    activity and keeps the ACTIVE-only catalog, so the two never travel
+    together.
+    """
+    active_only = not delisted_only and (listed_only or not scope.include_inactive)
+    include_without_activity = (
+        scope.include_inactive or scope.include_without_activity
+    )
+    return active_only, include_without_activity
+
+
+def _read_daily_facts(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime
-) -> tuple[DailyNetProfit, ...]:
-    """Daily net profit by order-day attribution using the canonical v10 formula.
+) -> _DailyFacts | None:
+    """Read every fact the daily read needs; ``None`` when the scope is empty.
 
     Each daily bucket reuses the same fact definitions as ``_query_spu_roi``
     (paid-order sales, shipment allocation, confirmed refunds, strict
     full-loss cancellations and product-level ad spend). Because the formula
     is linear in those sums and the per-SPU cost / per-shop fee constants do
     not depend on the window, the daily values add up to the window total.
+
+    The daily read uses the wide set: every authorized SPU of the scope,
+    regardless of directory status, ``spu_ids`` or ``focused``.  That is
+    the same set the window totals use, so the daily ROI and the cockpit
+    totals of one window can never drift apart.
     """
     fx_basis = _resolve_fx_basis(sess)
     usd_cny = fx_basis.usd_cny
@@ -3824,12 +3898,8 @@ def _read_daily_net_profit(
         scope.start_date, scope.end_date, reporting_tz
     )
 
-    selection_query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=not scope.include_inactive,
-    )
+    # 大盘集合：同店铺、同授权范围，不带任何目录过滤（与窗口 totals 同一集合）。
+    selection_query = wide_spu_query(shop_pk=scope.shop_pk)
     catalog = (
         sess.execute(selection_query.statement, selection_query.params)
         .mappings()
@@ -3837,7 +3907,7 @@ def _read_daily_net_profit(
     )
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     if not selected_pks:
-        return ()
+        return None
     seller_ids = sorted(
         {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
     )
@@ -3921,40 +3991,75 @@ def _read_daily_net_profit(
         .all()
     )
 
+    return _DailyFacts(
+        usd_cny=usd_cny,
+        usd_vnd=usd_vnd,
+        unit_cost_by_spu={
+            spu_pk: cost for spu_pk, (cost, _source) in cost_map.items()
+        },
+        fee_rate_by_spu={
+            spu_pk: shop_fee[shop_pk].fee_rate
+            for spu_pk, shop_pk in shop_by_spu.items()
+        },
+        sales_rows=tuple(sales_rows),
+        ad_rows=tuple(ad_rows),
+        full_loss_rows=tuple(full_loss_rows),
+    )
+
+
+def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
+    """Aggregate the daily facts into per-day net profit and the four ROI.
+
+    Every ratio follows the window ``totals`` rule: sum the numerators and the
+    denominators over the day's SPUs first, then divide.  Averaging the
+    per-SPU ratios would weigh a one-piece SPU like a hundred-piece one.
+    ``cogs_kept`` is truncated per (SPU, day) before it is summed, so a single
+    day matches the window value of that same day.
+    """
     sales_by: dict[tuple[int, date], Mapping[str, Any]] = {
-        (int(row["spu_pk"]), row["report_day"]): row for row in sales_rows
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.sales_rows
     }
     spend_by: dict[tuple[int, date], Decimal] = defaultdict(Decimal)
-    for row in ad_rows:
-        spend_by[(int(row["spu_pk"]), row["report_day"])] += Decimal(
-            row["spend_usd"] or 0
+    ad_gmv_by: dict[tuple[int, date], Decimal] = defaultdict(Decimal)
+    ad_orders_by: dict[tuple[int, date], int] = defaultdict(int)
+    for row in facts.ad_rows:
+        key = (int(row["spu_pk"]), row["report_day"])
+        spend_by[key] += Decimal(row["spend_usd"] or 0)
+        ad_gmv_by[key] += Decimal(row["ad_gmv_usd"] or 0)
+        ad_orders_by[key] += _row_int(row["ad_orders"])
+    full_loss_by: dict[tuple[int, date], tuple[int, int]] = {}
+    for row in facts.full_loss_rows:
+        full_loss_by[(int(row["spu_pk"]), row["report_day"])] = (
+            _row_int(row["full_loss_cancelled_qty"]),
+            _row_int(row["strict_full_loss_qty"]),
         )
-    full_loss_by: dict[tuple[int, date], int] = {
-        (int(row["spu_pk"]), row["report_day"]): _row_int(
-            row["full_loss_cancelled_qty"]
-        )
-        for row in full_loss_rows
-    }
 
     profit_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    nc_prime_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    spend_cny_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    cogs_kept_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_gmv_cny_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    max_ad_spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
     for spu_pk, day in set(sales_by) | set(spend_by) | set(full_loss_by):
         sales = sales_by.get((spu_pk, day), {})
-        unit_cost = cost_map.get(spu_pk, (K1_DEFAULT_CNY, "DEFAULT_K1"))[0]
-        fee_rate = shop_fee[shop_by_spu[spu_pk]].fee_rate
+        unit_cost = facts.unit_cost_by_spu.get(spu_pk, K1_DEFAULT_CNY)
+        fee_rate = facts.fee_rate_by_spu[spu_pk]
+        cancelled_qty, strict_full_loss_qty = full_loss_by.get(
+            (spu_pk, day), (0, 0)
+        )
         output = calculate(
             FormulaInput(
                 spend_usd=spend_by.get((spu_pk, day), Decimal(0)),
-                ad_gmv_usd=Decimal(0),
-                ad_orders=0,
+                ad_gmv_usd=ad_gmv_by.get((spu_pk, day), Decimal(0)),
+                ad_orders=ad_orders_by.get((spu_pk, day), 0),
                 order_count=_row_int(sales.get("order_count")),
                 cancelled_orders=0,
                 domestic_cancelled_orders=0,
                 overseas_cancelled_orders=0,
                 units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(
-                    full_loss_by.get((spu_pk, day))
-                ),
-                strict_full_loss_qty=0,
+                strict_full_loss_cancelled_qty=cancelled_qty,
+                strict_full_loss_qty=strict_full_loss_qty,
                 strict_full_loss_order_count=0,
                 refund_order_count=0,
                 refund_only_qty=0,
@@ -3975,18 +4080,114 @@ def _read_daily_net_profit(
                 refund_cancelled_vnd=Decimal(0),
                 cancelled_sales_vnd=Decimal(0),
                 unit_cost_cny=unit_cost,
-                usd_cny=usd_cny,
-                usd_vnd=usd_vnd,
+                usd_cny=facts.usd_cny,
+                usd_vnd=facts.usd_vnd,
                 unsettled_fee_rate=fee_rate,
             )
         )
         profit_by_day[day] += output.net_profit_cny
+        nc_prime_by_day[day] += (
+            output.net_revenue_cny - output.strict_full_loss_cost_cny
+        )
+        spend_cny_by_day[day] += output.spend_cny
+        cogs_kept_by_day[day] += output.cogs_kept_cny
+        ad_gmv_cny_by_day[day] += output.ad_gmv_cny
+        max_ad_spend_by_day[day] += output.ad_system_max_ad_spend_cny
 
-    return tuple(
-        DailyNetProfit(day=day, net_profit_cny=profit_by_day[day])
-        for day in sorted(profit_by_day)
+    components_by_day: dict[date, DailyRoiComponents] = {}
+    roi_by_day: list[DailyRoi] = []
+    for day in sorted(profit_by_day):
+        spend_cny = spend_cny_by_day[day]
+        nc_prime = nc_prime_by_day[day]
+        cogs_kept = cogs_kept_by_day[day]
+        ad_gmv_cny = ad_gmv_cny_by_day[day]
+        max_ad_spend = max_ad_spend_by_day[day]
+        (
+            roi_real,
+            roi_breakeven,
+            ad_system_actual_roi,
+            ad_system_breakeven_roi,
+        ) = daily_roi_ratios(
+            nc_prime_cny=nc_prime,
+            spend_cny=spend_cny,
+            cogs_kept_cny=cogs_kept,
+            ad_gmv_cny=ad_gmv_cny,
+            ad_max_spend_cny=max_ad_spend,
+        )
+        components_by_day[day] = DailyRoiComponents(
+            day=day,
+            nc_prime_cny=nc_prime,
+            spend_cny=spend_cny,
+            cogs_kept_cny=cogs_kept,
+            ad_gmv_cny=ad_gmv_cny,
+            ad_max_spend_cny=max_ad_spend,
+        )
+        roi_by_day.append(
+            DailyRoi(
+                day=day,
+                roi_real=roi_real,
+                roi_breakeven=roi_breakeven,
+                ad_system_actual_roi=ad_system_actual_roi,
+                ad_system_breakeven_roi=ad_system_breakeven_roi,
+            )
+        )
+
+    return _DailyAggregates(
+        profit_by_day=dict(profit_by_day),
+        roi_by_day=tuple(roi_by_day),
+        components_by_day=components_by_day,
     )
 
+
+def _daily_profit_rows(aggregates: _DailyAggregates) -> tuple[DailyNetProfit, ...]:
+    """The daily net profit rows of one aggregation, in day order."""
+    return tuple(
+        DailyNetProfit(day=day, net_profit_cny=aggregates.profit_by_day[day])
+        for day in sorted(aggregates.profit_by_day)
+    )
+
+
+def _read_daily_profit_and_roi(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> DailyProfitAndRoi:
+    """One daily facts fetch and one formula pass for both daily products.
+
+    Only days with fact rows are returned; the caller fills the gaps.
+    """
+    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
+    if facts is None:
+        return DailyProfitAndRoi(net_profit=(), roi=())
+    aggregates = _daily_aggregates(facts)
+    return DailyProfitAndRoi(
+        net_profit=_daily_profit_rows(aggregates),
+        roi=aggregates.roi_by_day,
+        components=tuple(
+            aggregates.components_by_day[day]
+            for day in sorted(aggregates.components_by_day)
+        ),
+    )
+
+
+def _read_daily_net_profit(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[DailyNetProfit, ...]:
+    """Daily net profit by order-day attribution using the canonical v10 formula.
+
+    The daily ROI reads the same facts through the same formula call, so the
+    daily net profit and the daily ROI can never drift apart.
+    """
+    return _read_daily_profit_and_roi(
+        sess, scope=scope, calculated_at=calculated_at
+    ).net_profit
+
+
+def _read_daily_roi(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[DailyRoi, ...]:
+    """The four daily ROI ratios, from the same facts as the daily net profit."""
+    return _read_daily_profit_and_roi(
+        sess, scope=scope, calculated_at=calculated_at
+    ).roi
 
 # ═════════════════════════════════════════════════════════════════════
 # 日维度事实读取（cockpit 日预聚合表的取数侧）

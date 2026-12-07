@@ -165,6 +165,7 @@ def _window(
                 selection=ExactIdsSelection(tuple(product.spu_id for product in batch)),
             ),
             view=RowView(limit=100),
+            wide_totals=False,
             calculated_at=calculated_at,
         )
         items.update({item.spu_pk: item for item in overview.items})

@@ -69,6 +69,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `alembic/versions/0101_bi_shop_daily.py` | 建 `analytics.bi_shop_daily`（含 `has_activity`）与 `(report_day)` 索引 |
+| `alembic/versions/0102_bi_shop_daily_roi.py` | 给同一张表追加按天四个 ROI 的五个分子分母分量列（见第 10 节） |
 | `tts_erp_v2/analytics/bi_preagg.py` | 预聚合作业 + `python -m` 一次性入口；窗口内**每天一行（零填充）** |
 | `tts_erp_v2/analytics/cockpit.py` | 读侧：`series` / `shops` / `previous` 读指标表，覆盖不全或快照过旧整窗回退 |
 | `scripts/systemd/tts-erp-bi-preagg.{service,timer}` | `Type=oneshot` + `OnCalendar=*:0/10` + `Persistent=true` |
@@ -87,7 +88,8 @@
   各店本地日界，响应 `timezone_source=all-shops-shop-local`。`totals` / `top_spus` 仍由
   引擎现算（全店 UTC），过渡期两者在窗口边界日可能相差少量金额，见
   `docs/design/bi-cockpit.md` §5。
-- **不引入第二套公式**：净利仍走 `read_daily_net_profit_in_snapshot`，GMV / 订单数 /
+- **不引入第二套公式**：净利与按天 ROI 走同一次引擎日读
+  （`read_daily_profit_and_roi_in_snapshot`），GMV / 订单数 /
   广告花费的取数语义与驾驶舱事实 SQL 一致。
 - 作业不改调度器、不注册进 `sync_worker.registry`、不改任何既有作业。
 
@@ -150,3 +152,56 @@ old = 已部署全店 UTC 日界；new = 按本 PR 读侧语义模拟的各店�
 - previous 窗口（30 天窗口对应 2026-10-08..11-06）：GMV 104,782.87 → 104,870.07（+87.21，+0.08%），订单数与广告花费不变。
 - 原因：新口径的「D 日」是 D-1 17:00Z 至 D 17:00Z，订单与净利在相邻两天之间搬 7 小时；全历史覆盖同一段绝对时间，所以总额与店铺分布不变，有界窗口只差首尾各 7 小时。
 - 过渡期：`totals` / `top_spus` 仍由引擎现算（全店 UTC）。默认视图下汇总一致；有界窗口下 KPI 卡与趋势求和可能相差窗口边界那 7 小时的少量金额。PR2 补 `bi_spu_daily` 后统一到各店本地日界。
+## 10. 按天四个 ROI 的分子分母分量（2026-12-08）
+
+### 10.1 问题
+
+指标表按**各店本地日界**落库（`timezone_source = "all-shops-shop-local"`），
+而利润引擎的按天读在全店口径下用 **UTC 日界**。第 9 节的对账已经量化了同一笔
+订单在两套日历下的差异（单日净利最大差 `2,038.68 → 1,460.96`）。
+
+合入 PR #106 后，驾驶舱读侧在预聚合可用时用 `preagg.profit_by_day` 覆盖日净利，
+不再调引擎日读；但按天四个 ROI 当时只能从引擎读，于是同一行的 `net_profit` 与
+四个 ROI 用了两套日历，**每天 24 小时里错配 14 小时**。
+
+### 10.2 做法
+
+比值不能跨店相加，所以表里存**分子分母分量**，读侧跨店先求和再相除：
+
+| 列 | 含义 | 参与的 ROI |
+| --- | --- | --- |
+| `roi_nc_prime_cny` | 净收入 − 严格全损成本 | `roi_real` / `roi_breakeven` 分子 |
+| `roi_spend_cny` | 广告消耗（CNY） | `roi_real` / `ad_system_actual_roi` 分母 |
+| `roi_cogs_kept_cny` | 保留货本（逐 SPU 天截断后求和） | `roi_breakeven` 分母项 |
+| `roi_ad_gmv_cny` | 广告归因 GMV（CNY） | `ad_system_*` 分子 |
+| `roi_ad_max_spend_cny` | 广告保本可用消耗（净收入 − 全部货本） | `ad_system_breakeven_roi` 分母 |
+
+- 写入侧本来就调引擎日读，换成合并读取器 `read_daily_profit_and_roi_in_snapshot`
+  后**净增事实查询为 0**（同一次取数、同一套公式）。
+- 分子分母的定义与「无解条件」只有一个 owner：
+  `tts_erp_v2/analytics/spu_profitability/_formula_v10.py` 的 `daily_roi_ratios()`，
+  引擎按天聚合与驾驶舱读侧都调它。
+- 分量为 0 时读侧仍产出 `null`，写入侧不塞 0 伪造有解。
+- 两条路径都正确：预聚合可用时 `net_profit` 与四个 ROI 都来自指标表；回退时两者
+  都来自同一次引擎日读。不会出现一个走预聚合、一个走引擎的混合。
+- 单店视图（`shop_pk` 指定）日界本来就一致，行为不变。
+
+### 10.3 口径版本升版的后果
+
+`CALCULATION_VERSION` 从 `bi-preagg-v1` 升到 `bi-preagg-v2`：
+
+- 读侧任一行版本不符即**整窗回退**引擎（`cockpit.py` 的 `_preagg_rows`）；
+- 滚动作业只重算最近 30 天（`DEFAULT_WINDOW_DAYS = 30`），30 天以外的历史行会一直
+  回退，直到人工回填 `python -m tts_erp_v2.analytics.bi_preagg --days 3660`；
+- **生产实测（只读，`db=tts_erp`）：`analytics.bi_shop_daily` 存在但 0 行，
+  `tts-erp-bi-preagg.timer` inactive / not-found。** 即当前 `data_source` 恒为
+  `engine`，本次升版**没有存量行失效、不需要回填**。
+
+### 10.4 验证
+
+- `tests/analytics/test_bi_preagg_roi_components.py`（不连数据库）：引擎分量、
+  读侧重算、跨店先求和再相除（并断言不等于各店比值的平均）、写入侧只调一次引擎
+  日读、写入侧 SQL 与参数带上全部分量列。
+- `tests/analytics/test_bi_preagg.py`：落库的分量 == 引擎当日值（逐字段）。
+- `tests/analytics/test_cockpit_preagg_read.py`：逐字段对比补上四个 ROI 键；
+  新增「`net_profit` 与四个 ROI 出自同一批指标行」与「全店跨店先求和再相除」。

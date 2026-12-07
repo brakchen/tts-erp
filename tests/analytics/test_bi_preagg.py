@@ -33,7 +33,8 @@ from tts_erp_v2.analytics import bi_preagg
 from tts_erp_v2.analytics.cockpit import _ad_rows, _order_rows
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
-    read_daily_net_profit,
+    consistent_read_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
     reporting_timezone,
 )
 from tts_erp_v2.analytics.spu_profitability import _snapshot as profitability_snapshot
@@ -63,27 +64,50 @@ def _freeze_clock(monkeypatch):
     monkeypatch.setattr(profitability_snapshot, "datetime", _FrozenDateTime)
 
 
+# 按天四个 ROI 的分子分母分量列（0102 追加）。
+_ROI_COMPONENT_COLUMNS = (
+    "roi_nc_prime_cny",
+    "roi_spend_cny",
+    "roi_cogs_kept_cny",
+    "roi_ad_gmv_cny",
+    "roi_ad_max_spend_cny",
+)
+
+
+def _apply_migration(connection, filename: str) -> None:
+    """Apply one alembic revision file in place."""
+    migration_path = Path(__file__).parents[2] / "alembic" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(
+        f"bi_preagg_migration_{filename}", migration_path
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    migration.__dict__["op"] = Operations(MigrationContext.configure(connection))
+    migration.upgrade()
+
+
 def _ensure_preagg_migration(db_engine: Engine) -> None:
-    """Apply 0101 in place when the cloned template predates it."""
+    """Apply 0101 / 0102 in place when the cloned template predates them."""
     with db_engine.connect() as connection:
         # pi-lens-ignore: python-sql-injection
         database = connection.execute(text("SELECT current_database()")).scalar_one()
         assert database.startswith("tts_erp_test_")
         assert database != "tts_erp_test_template"
-        if inspect(connection).has_table("bi_shop_daily", schema="analytics"):
-            return
+        has_table = inspect(connection).has_table("bi_shop_daily", schema="analytics")
+        if has_table:
+            existing = {
+                column["name"]
+                for column in inspect(connection).get_columns(
+                    "bi_shop_daily", schema="analytics"
+                )
+            }
+            if all(column in existing for column in _ROI_COMPONENT_COLUMNS):
+                return
     with db_engine.begin() as connection:
-        migration_path = (
-            Path(__file__).parents[2] / "alembic/versions/0101_bi_shop_daily.py"
-        )
-        spec = importlib.util.spec_from_file_location(
-            "bi_preagg_migration_test", migration_path
-        )
-        assert spec is not None and spec.loader is not None
-        migration = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(migration)
-        migration.__dict__["op"] = Operations(MigrationContext.configure(connection))
-        migration.upgrade()
+        if not has_table:
+            _apply_migration(connection, "0101_bi_shop_daily.py")
+        _apply_migration(connection, "0102_bi_shop_daily_roi.py")
 
 
 def _seed_fx(db_engine: Engine) -> None:
@@ -264,7 +288,9 @@ def _stored_rows(db_engine: Engine, shop_pk: int) -> list[tuple]:
         rows = session.execute(
             text(
                 "SELECT report_day, gmv_vnd, order_count, ad_spend_usd, net_profit_cny, "
-                "has_activity FROM analytics.bi_shop_daily "
+                "has_activity, roi_nc_prime_cny, roi_spend_cny, roi_cogs_kept_cny, "
+                "roi_ad_gmv_cny, roi_ad_max_spend_cny "
+                "FROM analytics.bi_shop_daily "
                 "WHERE shop_pk = :shop ORDER BY report_day"
             ),
             {"shop": shop_pk},
@@ -277,6 +303,11 @@ def _stored_rows(db_engine: Engine, shop_pk: int) -> list[tuple]:
                 Decimal(row["ad_spend_usd"]),
                 Decimal(row["net_profit_cny"]),
                 bool(row["has_activity"]),
+                Decimal(row["roi_nc_prime_cny"]),
+                Decimal(row["roi_spend_cny"]),
+                Decimal(row["roi_cogs_kept_cny"]),
+                Decimal(row["roi_ad_gmv_cny"]),
+                Decimal(row["roi_ad_max_spend_cny"]),
             )
             for row in rows
         ]
@@ -295,13 +326,14 @@ def _expected_rows(db_engine: Engine, shop_pk: int) -> list[tuple]:
             FROZEN_NOW.astimezone(zone).date(), bi_preagg.DEFAULT_WINDOW_DAYS
         )
         session.rollback()
-        profit = {
-            item.day: item.net_profit_cny
-            for item in read_daily_net_profit(
+        with consistent_read_snapshot(session) as calculated_at:
+            daily = read_daily_profit_and_roi_in_snapshot(
                 session,
                 scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
+                calculated_at=calculated_at,
             )
-        }
+        profit = {item.day: item.net_profit_cny for item in daily.net_profit}
+        components = {item.day: item for item in daily.components}
         orders = _order_rows(
             session,
             zone=zone,
@@ -333,6 +365,11 @@ def _expected_rows(db_engine: Engine, shop_pk: int) -> list[tuple]:
             spend.get(day, _ZERO),
             _money(profit.get(day, Decimal(0))),
             day in active,
+            _money(components[day].nc_prime_cny) if day in components else _ZERO,
+            _money(components[day].spend_cny) if day in components else _ZERO,
+            _money(components[day].cogs_kept_cny) if day in components else _ZERO,
+            _money(components[day].ad_gmv_cny) if day in components else _ZERO,
+            _money(components[day].ad_max_spend_cny) if day in components else _ZERO,
         )
         for day in days
     ]
