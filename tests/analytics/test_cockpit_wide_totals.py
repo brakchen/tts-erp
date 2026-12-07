@@ -482,8 +482,10 @@ def test_the_search_text_narrows_the_rows_but_not_the_totals(session):
 def test_the_listing_catalog_keeps_its_status_filter(session):
     """明细的目录读仍然按状态过滤，大盘目录读不带任何目录过滤。
 
-    断言的是 SQL 文本而不是 params：``wide_spu_query`` 把参数写死，
-    断言 params 等于按构造恒真。口径写在 SQL 里，所以要断言 SQL。
+    口径写在 SQL 文本里，所以主要断言 SQL：只查 params 的**键集合**是
+    按构造恒真的（``wide_spu_query`` 的参数键固定为 ``shop_pk`` /
+    ``only_spu_pk``），查不出「目录谓词被加回宽集合」。参数**值**仍然
+    来自调用方，所以另外断言引擎确实把 scope 的 ``shop_pk`` 绑进去了。
     """
     read_overview_in_snapshot(
         session,
@@ -511,3 +513,5 @@ def test_the_listing_catalog_keeps_its_status_filter(session):
     assert authorized_shop_clause("s") in wide_sql
     assert ":shop_pk" in wide_sql
     assert ":only_spu_pk" in wide_sql
+    # 参数值来自调用方：引擎必须把 scope 的店铺绑进宽集合查询。
+    assert preflight["wide_catalog"].params["shop_pk"] == SHOP_PK
