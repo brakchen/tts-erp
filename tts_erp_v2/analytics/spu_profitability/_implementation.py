@@ -32,6 +32,7 @@ from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     calculate,
     calculate_order_metrics,
     calculate_projection,
+    daily_roi_ratios,
 )
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceStatsBasis,
@@ -57,6 +58,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
     DailyProfitAndRoi,
     DailyRoi,
+    DailyRoiComponents,
     FormulaStatus,
     FxBasis,
     FxRateUnavailable,
@@ -3635,10 +3637,16 @@ class _DailyFacts:
 
 @dataclass(frozen=True, slots=True)
 class _DailyAggregates:
-    """Per-day net profit plus the four daily ROI ratios of the same facts."""
+    """Per-day net profit plus the four daily ROI ratios of the same facts.
+
+    ``components_by_day`` keeps the numerators and denominators the ratios
+    were built from, so a caller can store them and re-derive the ratios
+    later (sum the components across shops first, then divide).
+    """
 
     profit_by_day: Mapping[date, Decimal]
     roi_by_day: tuple[DailyRoi, ...]
+    components_by_day: Mapping[date, DailyRoiComponents]
 
 
 def _scope_catalog_flags(
@@ -3891,6 +3899,7 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
         ad_gmv_cny_by_day[day] += output.ad_gmv_cny
         max_ad_spend_by_day[day] += output.ad_system_max_ad_spend_cny
 
+    components_by_day: dict[date, DailyRoiComponents] = {}
     roi_by_day: list[DailyRoi] = []
     for day in sorted(profit_by_day):
         spend_cny = spend_cny_by_day[day]
@@ -3898,21 +3907,26 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
         cogs_kept = cogs_kept_by_day[day]
         ad_gmv_cny = ad_gmv_cny_by_day[day]
         max_ad_spend = max_ad_spend_by_day[day]
-
-        roi_real = None
-        if spend_cny != 0:
-            roi_real = nc_prime / spend_cny
-        breakeven_denom = nc_prime - cogs_kept
-        roi_breakeven = None
-        if spend_cny != 0 and breakeven_denom > 0:
-            roi_breakeven = nc_prime / breakeven_denom
-        ad_system_actual_roi = None
-        if spend_cny != 0:
-            ad_system_actual_roi = ad_gmv_cny / spend_cny
-        ad_system_breakeven_roi = None
-        if max_ad_spend > 0 and ad_gmv_cny > 0:
-            ad_system_breakeven_roi = ad_gmv_cny / max_ad_spend
-
+        (
+            roi_real,
+            roi_breakeven,
+            ad_system_actual_roi,
+            ad_system_breakeven_roi,
+        ) = daily_roi_ratios(
+            nc_prime_cny=nc_prime,
+            spend_cny=spend_cny,
+            cogs_kept_cny=cogs_kept,
+            ad_gmv_cny=ad_gmv_cny,
+            ad_max_spend_cny=max_ad_spend,
+        )
+        components_by_day[day] = DailyRoiComponents(
+            day=day,
+            nc_prime_cny=nc_prime,
+            spend_cny=spend_cny,
+            cogs_kept_cny=cogs_kept,
+            ad_gmv_cny=ad_gmv_cny,
+            ad_max_spend_cny=max_ad_spend,
+        )
         roi_by_day.append(
             DailyRoi(
                 day=day,
@@ -3926,6 +3940,7 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
     return _DailyAggregates(
         profit_by_day=dict(profit_by_day),
         roi_by_day=tuple(roi_by_day),
+        components_by_day=components_by_day,
     )
 
 
@@ -3951,6 +3966,10 @@ def _read_daily_profit_and_roi(
     return DailyProfitAndRoi(
         net_profit=_daily_profit_rows(aggregates),
         roi=aggregates.roi_by_day,
+        components=tuple(
+            aggregates.components_by_day[day]
+            for day in sorted(aggregates.components_by_day)
+        ),
     )
 
 

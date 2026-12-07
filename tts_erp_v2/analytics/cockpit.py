@@ -12,8 +12,11 @@ One read-only endpoint feeds the cockpit page:
   the window or its snapshot is stale, from one facts query over
   ``commerce.sales_orders`` / ``commerce.sales_order_lines`` plus
   ``plugin.ad_daily``;
-* every daily point carries the four daily ROI ratios, read by the engine in
-  the same daily read as the daily net profit.
+* every daily point carries the four daily ROI ratios.  They always come from
+  the same source as that point's net profit: the pre-aggregation table when
+  it covers the window (the table stores the ROI numerators and denominators,
+  the reader sums them across shops and divides afterwards), the engine's one
+  daily read otherwise.  A point never mixes the two.
 
 No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -48,6 +52,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     consistent_read_snapshot,
     conversion_rates,
+    daily_roi_ratios,
     read_daily_profit_and_roi_in_snapshot,
     read_overview,
     reporting_timezone,
@@ -131,7 +136,33 @@ ORDER BY s.id
 _PREAGG_FRESHNESS = timedelta(minutes=30)
 _PREAGG_RECENT_DAYS = 31
 
-_PREAGG_TABLE_SQL = "SELECT to_regclass('analytics.bi_shop_daily') IS NOT NULL"
+# 读侧 SQL 直接 select 迁移 0102 新增的五个分量列。表存在但列缺失时（例如某个
+# 环境跳过了 0102 就上了新代码），_preagg_rows 会抛 UndefinedColumn 把接口打成
+# 500；所以「表 + 五个列都在」是走预聚合的前提，缺列就整窗回退引擎。
+_PREAGG_ROI_COMPONENT_COLUMNS = (
+    "roi_nc_prime_cny",
+    "roi_spend_cny",
+    "roi_cogs_kept_cny",
+    "roi_ad_gmv_cny",
+    "roi_ad_max_spend_cny",
+)
+
+# 一次往返同时判表与列：to_regclass 在表不存在时返回 NULL（不抛错）；列的
+# 存在性走 pg_class / pg_namespace / pg_attribute 的目录索引，比
+# information_schema.columns 的视图 join 便宜。表不存在时子查询返回 0 行，count 为 0。
+_PREAGG_TABLE_SQL = """
+SELECT to_regclass('analytics.bi_shop_daily') IS NOT NULL AS table_exists,
+       (SELECT count(*)
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+         WHERE n.nspname = 'analytics'
+           AND c.relname = 'bi_shop_daily'
+           AND a.attnum > 0
+           AND NOT a.attisdropped
+           AND CAST(a.attname AS text) = ANY(CAST(:component_columns AS text[]))
+       ) AS component_columns
+"""
 
 _PREAGG_FRESHNESS_SQL = """
 SELECT count(*) AS shop_count, min(latest) AS oldest_latest
@@ -161,7 +192,12 @@ SELECT shop_pk,
        net_profit_cny,
        has_activity,
        calculation_version,
-       calculated_at
+       calculated_at,
+       roi_nc_prime_cny,
+       roi_spend_cny,
+       roi_cogs_kept_cny,
+       roi_ad_gmv_cny,
+       roi_ad_max_spend_cny
 FROM analytics.bi_shop_daily
 WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
   AND report_day >= CAST(:start AS date)
@@ -180,10 +216,43 @@ def _preagg_read_enabled() -> bool:
     }
 
 
+# 目录查询的进程内缓存：表结构只随迁移变化（部署流水线重启前跑 alembic upgrade
+# head），每个请求都发一遍目录查询没有必要。缓存 60 秒，稳态请求零额外 SQL。
+# 只缓存「就绪」这一种结果：不就绪时不缓存，所以迁移补上列之后下一个请求立刻
+# 生效（也不给测试里临时建表的场景留陈旧状态）。
+_PREAGG_SCHEMA_CACHE_TTL_SECONDS = 60.0
+_preagg_schema_cache: tuple[float, bool] | None = None
+
+
 def _preagg_table_ready(session: Session) -> bool:
+    """表与 0102 的五个分量列都在，才允许走预聚合读路径。
+
+    缺列时返回 False（整窗回退引擎），而不是让 _preagg_rows 抛
+    UndefinedColumn 把接口打成 500。
+    """
+    global _preagg_schema_cache
     if not _preagg_read_enabled():
         return False
-    return bool(session.execute(text(_PREAGG_TABLE_SQL)).scalar_one())
+    cached = _preagg_schema_cache
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _PREAGG_SCHEMA_CACHE_TTL_SECONDS:
+        return cached[1]
+    row = (
+        session.execute(
+            text(_PREAGG_TABLE_SQL),
+            {"component_columns": list(_PREAGG_ROI_COMPONENT_COLUMNS)},
+        )
+        .mappings()
+        .one()
+    )
+    ready = bool(row["table_exists"]) and int(row["component_columns"] or 0) == len(
+        _PREAGG_ROI_COMPONENT_COLUMNS
+    )
+    if ready:
+        _preagg_schema_cache = (now, True)
+    else:
+        _preagg_schema_cache = None
+    return ready
 
 
 def _preagg_shops_fresh(
@@ -274,6 +343,7 @@ class _PreaggFacts:
     order_rows: list[dict[str, Any]]
     ad_rows: list[dict[str, Any]]
     profit_by_day: dict[date, Decimal]
+    roi_by_day: dict[date, DailyRoi]
     active_shop_pks: frozenset[int]
     previous_facts: dict[str, Any] | None
     previous_start: date | None
@@ -326,14 +396,37 @@ def _preagg_facts(
         previous_end = previous.end
 
     profit_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    nc_prime_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    cogs_kept_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_gmv_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_max_spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
     for row in rows:
-        profit_by_day[row["report_day"]] += _as_decimal(row["net_profit_cny"])
+        day = row["report_day"]
+        profit_by_day[day] += _as_decimal(row["net_profit_cny"])
+        nc_prime_by_day[day] += _as_decimal(row["roi_nc_prime_cny"])
+        spend_by_day[day] += _as_decimal(row["roi_spend_cny"])
+        cogs_kept_by_day[day] += _as_decimal(row["roi_cogs_kept_cny"])
+        ad_gmv_by_day[day] += _as_decimal(row["roi_ad_gmv_cny"])
+        ad_max_spend_by_day[day] += _as_decimal(row["roi_ad_max_spend_cny"])
+    # 跨店先对分量求和再相除；不对各店比值求平均。
+    roi_by_day: dict[date, DailyRoi] = {}
+    for day in sorted(profit_by_day):
+        roi_by_day[day] = _roi_from_components(
+            day=day,
+            nc_prime_cny=nc_prime_by_day[day],
+            spend_cny=spend_by_day[day],
+            cogs_kept_cny=cogs_kept_by_day[day],
+            ad_gmv_cny=ad_gmv_by_day[day],
+            ad_max_spend_cny=ad_max_spend_by_day[day],
+        )
     return _PreaggFacts(
         start=start,
         end=end,
         order_rows=_preagg_order_rows(rows),
         ad_rows=_preagg_ad_rows(rows),
         profit_by_day=dict(profit_by_day),
+        roi_by_day=roi_by_day,
         active_shop_pks=frozenset(
             int(row["shop_pk"]) for row in rows if row["has_activity"]
         ),
@@ -392,6 +485,43 @@ def _money(value: Decimal | None) -> str | None:
     if value is None:
         return None
     return format(value.quantize(_MONEY_Q, rounding=ROUND_HALF_UP), "f")
+
+
+def _roi_from_components(
+    *,
+    day: date,
+    nc_prime_cny: Decimal,
+    spend_cny: Decimal,
+    cogs_kept_cny: Decimal,
+    ad_gmv_cny: Decimal,
+    ad_max_spend_cny: Decimal,
+) -> DailyRoi:
+    """One day's four ROI ratios from that day's summed components.
+
+    The metric table stores the numerators and denominators, not the
+    ratios: a ratio cannot be summed across shops, but its components
+    can.  The reader sums them first and divides afterwards, using the
+    same helper as the engine, so the two paths cannot drift apart.
+    """
+    (
+        roi_real,
+        roi_breakeven,
+        ad_system_actual_roi,
+        ad_system_breakeven_roi,
+    ) = daily_roi_ratios(
+        nc_prime_cny=nc_prime_cny,
+        spend_cny=spend_cny,
+        cogs_kept_cny=cogs_kept_cny,
+        ad_gmv_cny=ad_gmv_cny,
+        ad_max_spend_cny=ad_max_spend_cny,
+    )
+    return DailyRoi(
+        day=day,
+        roi_real=roi_real,
+        roi_breakeven=roi_breakeven,
+        ad_system_actual_roi=ad_system_actual_roi,
+        ad_system_breakeven_roi=ad_system_breakeven_roi,
+    )
 
 
 def _roi_payload(roi: DailyRoi | None) -> dict[str, str | None]:
@@ -758,15 +888,17 @@ def _cockpit_payload(
 
     overview = read_overview(session, scope=scope, view=view)
 
-    # One daily read serves both products: the daily facts are fetched once.
-    daily = read_daily_profit_and_roi_in_snapshot(
-        session, scope=scope, calculated_at=calculated_at
-    )
-    roi_by_day = {item.day: item for item in daily.roi}
     if preagg is not None:
+        # 预聚合可用时：net_profit 与四个 ROI 都来自指标表，同一套各店本地日界。
         profit_by_day = preagg.profit_by_day
+        roi_by_day = preagg.roi_by_day
     else:
+        # 回退时：两者都来自同一次引擎日读；一个走预聚合、一个走引擎的混合不允许。
+        daily = read_daily_profit_and_roi_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
+        )
         profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
+        roi_by_day = {item.day: item for item in daily.roi}
 
     effective_start: date | None
     effective_end: date | None
