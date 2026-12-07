@@ -87,9 +87,20 @@ def drain_events(session: Session, *, limit: int = 200) -> int:
 _DEVICE_SERIAL_RE = re.compile(r"[A-Za-z0-9]{4,64}")
 
 
-def _binding_wire(row: DailyDeviceBinding) -> dict:
+def _shop_aliases(session: Session, shop_pks: set[int]) -> dict[int, str | None]:
+    """Read every binding's shop alias in one query; an absent shop is absent here."""
+    if not shop_pks:
+        return {}
+    rows = session.execute(
+        select(ChannelAccount.id, ChannelAccount.shop_alias).where(ChannelAccount.id.in_(shop_pks))
+    ).all()
+    return {shop_pk: alias for shop_pk, alias in rows}
+
+
+def _binding_wire(row: DailyDeviceBinding, shop_alias: str | None = None) -> dict:
     return {
         "deviceSerial": row.device_serial, "shopPk": row.shop_pk,
+        "shopAlias": shop_alias,
         "machineLabel": row.machine_label, "machineIndex": row.machine_index,
         "enabled": row.enabled, "rowVersion": row.version,
         "updatedAt": iso(row.updated_at),
@@ -106,11 +117,12 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
             raise DailyError("INVALID_SHOP", 422)
         query = query.where(DailyDeviceBinding.shop_pk == shop)
     rows = list(session.scalars(query))
+    aliases = _shop_aliases(session, {row.shop_pk for row in rows})
     now = database_now(session)
     presence = presence_for(session, [row.device_serial for row in rows])
     items = []
     for row in rows:
-        item = _binding_wire(row)
+        item = _binding_wire(row, aliases.get(row.shop_pk))
         item.update(presence_wire(presence.get(row.device_serial), now=now))
         items.append(item)
     return {"items": items, **_time(session)}
@@ -156,7 +168,9 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
         if taken is not None:
             raise DailyError("MACHINE_INDEX_TAKEN")
         revived = row is not None and row.deleted_at is not None
-        previous = None if row is None or revived else _binding_wire(row)
+        prior_shop = row.shop_pk if row is not None else None
+        aliases = _shop_aliases(session, {value for value in (shop, prior_shop) if value is not None})
+        previous = None if row is None or revived else _binding_wire(row, aliases.get(prior_shop))
         if row is None:
             row = DailyDeviceBinding(
                 device_serial=serial, shop_pk=shop, machine_label=label,
@@ -170,7 +184,7 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
             row.enabled, row.updated_by = enabled, actor
         row.version += 1
         session.flush()
-        current = _binding_wire(row)
+        current = _binding_wire(row, aliases.get(shop))
         event = {
             "deviceSerial": serial, "version": row.version,
             "previous": previous, "current": current,
