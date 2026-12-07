@@ -484,5 +484,3 @@ def test_insert_sql_and_parameters_carry_every_component() -> None:
     assert captured[0]["roi_cogs_kept_cny"] == Decimal(3)
     assert captured[0]["roi_ad_gmv_cny"] == Decimal(4)
     assert captured[0]["roi_ad_max_spend_cny"] == Decimal(5)
-
-

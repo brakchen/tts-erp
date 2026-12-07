@@ -529,4 +529,3 @@ def test_all_shops_roi_sums_the_components_across_shops(
     assert shop_roi.roi_real != other_roi.roi_real
     average = (shop_roi.roi_real + other_roi.roi_real) / Decimal(2)
     assert point["roi_real"] != cockpit_mod._money(average)
-
