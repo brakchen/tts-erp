@@ -1,0 +1,169 @@
+# 经营驾驶舱：趋势图双轴缩放 + 四个 ROI 按天折线图
+
+> 页面：`/v2/pages/bi-cockpit` · 接口：`GET /v2/bi/cockpit` · 权限点：`page:bi-cockpit`
+> 关联：`docs/design/bi-cockpit.md`（现行口径与契约）。本文只描述本次增量的设计与口径差异。
+
+## 1. 目标与非目标
+
+**目标**
+
+1. 「每日趋势」图的日期轴与金额轴都支持手动缩放，日期范围拉大时也能细看某几天、某个金额区间。服务端已移除 preset 与 366 天上限（`f6f4b9c5`），起止日期可单边给出、两端都不传即全历史，缩放的必要性更高。
+2. 新增一张按天的四个 ROI 折线图：实际 ROI、实际保本 ROI、广告系统实际 ROI、广告系统保本 ROI，四条线画在同一张图里，同样支持双轴缩放。
+
+**非目标**
+
+- 不在前端计算任何财务值；四个 ROI 仍由利润引擎（`tts_erp_v2.analytics.spu_profitability`）计算，驾驶舱只做序列化。
+- 不改 `read_daily_net_profit` 的现有行为与返回类型，不影响现有调用方与测试。
+- 不改窗口汇总（`totals`）、店铺对比、净利前 10 SPU 的口径。
+- 不做阈值告警、不做投放建议。
+
+## 2. 需求一：每日趋势图双轴缩放
+
+### 2.1 现状
+
+`frontend/src/pages/bi-cockpit/CockpitTrend.tsx`：
+
+- `echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])`，没有注册 `DataZoomComponent`。
+- option 在组件内 `useMemo` 里内联构造，测试无法直接断言。
+- 固定 `height: 300`；`xAxis` 为 `type: 'category'`，标签是 `MM-DD`；左轴金额（GMV / 净利 / 广告花费），右轴订单数。
+
+### 2.2 改动
+
+**注册组件**：`echarts.use([...])` 增加 `DataZoomComponent`（`echarts/components`）。ECharts 6.1.0 的按需注册里 `DataZoomComponent` 同时覆盖 `inside` 与 `slider` 两种类型；实现时在 `npm ci` 后用 `tsc --noEmit` 与页面实测确认。
+
+**缩放配置**（日期轴 + 金额轴）：
+
+| 轴 | 配置 | 交互 |
+| --- | --- | --- |
+| 日期轴（x） | `{ type: 'inside', xAxisIndex: 0 }` | 滚轮缩放、拖拽平移 |
+| 日期轴（x） | `{ type: 'slider', xAxisIndex: 0 }` | 底部滑块，两端手柄可手动拖 |
+| 金额轴（左 y） | `{ type: 'inside', yAxisIndex: 0, filterMode: 'none' }` | 在图上滚轮缩放金额范围 |
+| 金额轴（左 y） | `{ type: 'slider', yAxisIndex: 0, orient: 'vertical', filterMode: 'none' }` | 纵向滑块，手柄可手动拖 |
+
+- `filterMode: 'none'`：超出金额范围的点只被裁剪，不从数据里剔除，曲线不断线。实现时实测确认 ECharts 6 的实际行为；若出现断线或右轴被连带过滤，退到 `weakFilter` 并在本文记录结论。
+- 订单数轴（右 y，`yAxisIndex: 1`）不参与缩放，保持自动刻度。两个轴量纲不同（CNY vs 单量），联动缩放会互相误导。
+- `xAxis.axisLabel` 增加 `hideOverlap: true`，范围拉到全历史（上千天）时标签不再重叠。
+
+**可测试性**：把 option 构造抽成纯函数 `buildTrendOption(rows)`（同目录新文件 `trend-option.ts`），组件只负责渲染。缩放配置抽成共享常量/函数（`chart-zoom.ts`），趋势图与 ROI 图共用，避免两份配置漂移。
+
+**文案**：`Card.Description` 与 `aria-label` 补一句缩放说明（"滚轮或拖动滑块可缩放日期与金额范围"）。
+
+## 3. 需求二：四个 ROI 按天折线图
+
+### 3.1 口径（`_formula_v10.py:498-521`）
+
+| ROI | 公式 | 无解条件（返回 `null`） |
+| --- | --- | --- |
+| 实际 ROI `roi_real` | (净收入 − 严格全损成本) ÷ 广告消耗 | Σ广告消耗 = 0 |
+| 实际保本 ROI `roi_breakeven` | (净收入 − 严格全损成本) ÷ ((净收入 − 严格全损成本) − 保留货本) | Σ广告消耗 = 0 或 分母 ≤ 0 |
+| 广告系统实际 ROI `ad_system_actual_roi` | 广告归因 GMV ÷ 广告消耗 | Σ广告消耗 = 0 |
+| 广告系统保本 ROI `ad_system_breakeven_roi` | 广告归因 GMV ÷ (净收入 − 全部货本) | 分母 ≤ 0 或 Σ归因 GMV ≤ 0 |
+
+聚合规则与窗口 `totals` 同构（`_implementation.py:2979-2994`）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
+
+- 保留货本 `cogs_kept` 是**逐 (SPU, 天) 先 `max(全部货本 − 严格全损成本, 0)` 再求和**，不能在求和之后做截断，否则与窗口口径不一致。
+- 广告系统实际 ROI 的分子分母同为 USD，与窗口 `totals`（同币种相除）一致。
+
+### 3.2 后端改动（利润引擎内）
+
+**现状问题**：`_implementation.py::_read_daily_net_profit` 已对每个 (SPU, 天) 调用完整 v10 `calculate()`，但只保留 `net_profit_cny`；`_SQL_ROI_AD_DAILY` 已经查出 `ad_gmv_usd`，却以 `ad_gmv_usd=Decimal(0)` 传入 `FormulaInput`，导致按天的广告系统 ROI 无法得到。
+
+**改法**
+
+1. 把真实 `ad_gmv_usd`（及 `ad_orders`）从 `_SQL_ROI_AD_DAILY` 结果传入 `FormulaInput`。
+2. 在同一个 per-(SPU, 天) 循环里，除了 `net_profit_cny`，额外累计四个 ROI 的分子与分母：
+   - `net_revenue_cny`、`strict_full_loss_cost_cny`、`cogs_kept_cny`、`spend_cny`（或 `spend_usd`）、`ad_gmv_cny`（或 `ad_gmv_usd`）、`ad_system_max_ad_spend_cny`。
+3. 按天汇总后按 3.1 的公式与无解条件相除，得到四个 ROI。
+4. 新增公开读函数 `read_daily_roi_in_snapshot(session, *, scope, calculated_at) -> tuple[DailyRoi, ...]`，并在 `__init__.py` 导出；新增 `DailyRoi` dataclass（`_types.py`）：
+
+   ```python
+   @dataclass(frozen=True, slots=True)
+   class DailyRoi:
+       day: date
+       roi_real: Decimal | None
+       roi_breakeven: Decimal | None
+       ad_system_actual_roi: Decimal | None
+       ad_system_breakeven_roi: Decimal | None
+   ```
+
+5. `read_daily_net_profit` / `read_daily_net_profit_in_snapshot` / `DailyNetProfit` **保持原样**（驾驶舱日净利继续用它）。两个函数共用同一段取数与公式调用，避免口径分叉。
+
+**无数据日**：日读只返回有事实行的日期。驾驶舱按**有效窗口**的完整日期列表补齐（`cockpit.py` 的 `effective_start` / `effective_end`：未给的边界取事实最小/最大日），缺的日子四个 ROI 为 `null`，与现有 `series` 每天都有点的行为一致。
+
+### 3.3 接口契约增量
+
+`GET /v2/bi/cockpit` 响应 `series` 每点新增四个字段（其余字段与语义不变，向后兼容）：
+
+```json
+{ "date": "2026-11-07", "gmv": "...", "order_count": 0, "ad_spend": "...", "net_profit": "...",
+  "roi_real": "2.3456", "roi_breakeven": "3.1200",
+  "ad_system_actual_roi": "1.9800", "ad_system_breakeven_roi": null }
+```
+
+- 四个 ROI 为 4 位小数字符串或 `null`，沿用该接口"金额与比率一律 4 位小数字符串、`null` 表示无样本"的约定；序列化复用 `cockpit.py` 的 `_money()`。
+- 不新增查询参数、不改日期窗口口径（保持"起止可单边、两端都不传即全历史、无跨度上限、仅 `start_date > end_date` 返 422"）、不改权限与时区口径。
+- 全历史窗口下 `series` 点数可达上千；ROI 图复用同一份 `series`，不额外发请求。
+
+### 3.4 口径差异（必须在页面与文档标注）
+
+按天桶与窗口桶的事实集不完全相同，现有日读把以下输入固定为 0：`strict_full_loss_qty`、`refund_only_qty`、`refund_return_qty` 及相关金额。
+
+⇒ **按天 ROI 的分子里不含严格全损成本**，按天 ROI 与窗口 `totals` 的 ROI 不会完全相等；逐日净利相加等于窗口净利这一性质**不适用于**四个按天 ROI。
+
+处理方式：
+
+- 页面在 ROI 图下方写明"按天 ROI 不含严格全损成本，与上方指标卡的窗口 ROI 口径不同"。
+- 广告系统保本 ROI 是"已知成本下限"估算，沿用现有 `≈` 标记。
+- `docs/design/bi-cockpit.md` 的指标口径表补两行（按天四个 ROI 的来源与差异）。
+
+### 3.5 前端
+
+- `contracts.ts`：`CockpitSeriesPoint` 与 `decodeSeriesPoint` 增加四个字段，复用现有 `decimalText` 校验（接受 4 位小数字符串 / 有限数字 / `null`，否则抛"数据格式不符合约定"）。
+- 新增 `CockpitRoiTrend.tsx`：一张折线图四条线，**共用一个纵轴**（ROI 是无单位比值，四个可直接比较）；图例可点击隐藏/显示；tooltip 显示 4 位小数，`ad_system_breakeven_roi` 带 `≈`；缩放配置与趋势图共用（日期轴 + 纵轴，同 `chart-zoom.ts`）。
+- option 同样抽成纯函数 `buildRoiOption(rows)`，便于 vitest 断言。
+- `index.tsx`：在「每日趋势」卡片下方新增一张卡片「四个 ROI 每日趋势」，数据直接用 `payload.series`，不额外发请求。
+
+## 4. 验证
+
+**后端**
+
+- `tests/api/test_bi_cockpit.py`：
+  - `series` 每点含四个 ROI 字段；值为 4 位小数字符串或 `null`；
+  - 无广告消耗的日子四个 ROI 为 `null`（或对应无解条件成立时为 `null`）；
+  - 原有 totals / 日净利 / 店铺汇总断言不变。
+- 引擎侧单测：构造两天的假事实，断言按天 ROI 等于"Σ分子 ÷ Σ分母"，并断言 `cogs_kept` 是逐 SPU 截断后求和；断言 `read_daily_net_profit` 返回值与改动前一致。
+
+**前端**
+
+- vitest：`buildTrendOption` 与 `buildRoiOption` 的 `dataZoom` 同时包含 x 轴与左 y 轴两组（inside + slider），`filterMode: 'none'`；ROI 图渲染四条 series；`decodeSeriesPoint` 对四个新字段的合法/非法输入分别通过/抛错。
+
+**手工**
+
+- 同一店铺同一窗口：把趋势图与 ROI 图都放大到某几天，核对 tooltip 数值与未缩放时一致；金额轴放大后曲线不断线、右轴订单数不被连带过滤。
+- 日期范围拉到 90 天与全历史（两端都不填）：x 轴标签不重叠，滑块可拖到单日。
+- 页面新增字段不影响「净利前 10 SPU」深链与错误重试。
+
+## 5. 涉及文件
+
+| 文件 | 改动 |
+| --- | --- |
+| `tts_erp_v2/analytics/spu_profitability/_types.py` | 新增 `DailyRoi` |
+| `tts_erp_v2/analytics/spu_profitability/_implementation.py` | 日读传入真实 `ad_gmv_usd`；累计分子分母；新增按天 ROI 计算 |
+| `tts_erp_v2/analytics/spu_profitability/__init__.py` | 导出 `DailyRoi` 与 `read_daily_roi_in_snapshot` |
+| `tts_erp_v2/analytics/cockpit.py` | `series` 每点序列化四个 ROI |
+| `frontend/src/pages/bi-cockpit/CockpitTrend.tsx` | 注册 `DataZoomComponent`；双轴缩放；改用纯函数 option |
+| `frontend/src/pages/bi-cockpit/trend-option.ts`（新） | `buildTrendOption` |
+| `frontend/src/pages/bi-cockpit/chart-zoom.ts`（新） | 共享缩放配置 |
+| `frontend/src/pages/bi-cockpit/CockpitRoiTrend.tsx`（新） | 四个 ROI 折线图 |
+| `frontend/src/pages/bi-cockpit/roi-option.ts`（新） | `buildRoiOption` |
+| `frontend/src/pages/bi-cockpit/contracts.ts` | 四个 ROI 字段与解码 |
+| `frontend/src/pages/bi-cockpit/index.tsx` | 新增 ROI 卡片与口径说明 |
+| `docs/design/bi-cockpit.md` | 接口契约示例与口径表补充 |
+| `tests/api/test_bi_cockpit.py` + 前端测试 | 见第 4 节 |
+
+## 6. 风险
+
+- **金额轴缩放行为**：ECharts 6 对 `yAxisIndex` + `filterMode: 'none'` 的实际渲染行为需实测；若不满足"曲线不断、右轴不受影响"，退到 `weakFilter` 并在本文记录。
+- **按天口径偏差**：见 3.4。属已知口径差异，不是计算错误；页面必须标注，避免与指标卡数字对不上时被误判为 bug。
+- **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加，不新增 SQL、不需要额外索引。全历史窗口下 `series` 点数可达上千，前端只多画一张图，不新增请求。
+- **回滚**：接口为新增字段，前端为新增卡片与缩放配置；回滚只需还原前端组件与后端序列化，引擎改动可独立保留。
