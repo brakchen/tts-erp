@@ -90,8 +90,10 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     (tmp_path / "materials/2026-11-30").mkdir(parents=True)
     legacy = tmp_path / "legacy"
     legacy.mkdir()
-    for name in ("run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"):
+    for name in sorted(node_setup.PHONE_MODULES):
         (legacy / name).write_bytes(b"raise RuntimeError('must not import legacy modules')\n")
+    (legacy / "phone_api.py").write_text(
+        "API_VERSION = 1\nraise RuntimeError('must not import legacy modules')\n", encoding="utf-8")
     for name in ("node.exe", "ziniao.exe", "ziniao.cmd", "run.js"):
         (tmp_path / name).write_text("TEST fixture; never executed")
     monkeypatch.setattr(node_setup, "WINDOWS", True)
@@ -106,6 +108,29 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     del config["adapter"]["ziniaoExecutable"]
     config["adapter"]["ziniaoNodeScript"] = str(tmp_path / "run.js")
     assert node_setup.check(config, "2026-11-30")["ok"]
+    # A tree that speaks another contract must be refused by the check, not by
+    # the first phone action.
+    (legacy / "phone_api.py").write_text("API_VERSION = 2\n", encoding="utf-8")
+    mismatch = node_setup.check(config, "2026-11-30")
+    assert not mismatch["ok"]
+    assert [item for item in mismatch["checks"] if item["name"] == "phoneApiVersion"] == [
+        {"name": "phoneApiVersion", "ok": False, "detail": "2"}]
+
+
+def test_check_reports_a_phone_tree_that_is_missing_an_imported_module(tmp_path, monkeypatch):
+    config = config_for(tmp_path)
+    (tmp_path / "materials/2026-11-30").mkdir(parents=True)
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    for name in sorted(node_setup.PHONE_MODULES - {"device_identity.py"}):
+        (legacy / name).write_text("TEST fixture; never imported\n", encoding="utf-8")
+    (legacy / "phone_api.py").write_text("API_VERSION = 1\n", encoding="utf-8")
+    monkeypatch.setattr(node_setup, "WINDOWS", True)
+    monkeypatch.setattr(node_setup.importlib.metadata, "version", lambda name: "3.7.0" if name == "uiautomator2" else "1.0")
+    monkeypatch.setattr(node_setup.shutil, "which", lambda _: "TEST-adb")
+    result = node_setup.check(config, "2026-11-30")
+    assert not result["ok"]
+    assert next(item for item in result["checks"] if item["name"] == "legacyPhoneModules")["ok"] is False
 
 
 def test_skill_package_installs_with_all_references_and_rejects_overwrite(tmp_path):

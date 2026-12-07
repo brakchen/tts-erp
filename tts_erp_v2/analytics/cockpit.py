@@ -5,20 +5,27 @@ One read-only endpoint feeds the cockpit page:
 * window totals and the top-profit SPUs come from the canonical SPU
   profitability engine (``read_overview``), so the numbers reconcile with
   ``/v2/analytics/spu-roi`` for the same shop and window;
-* the daily series and the previous-window comparison come from one facts
-  query over ``commerce.sales_orders`` / ``commerce.sales_order_lines`` plus
-  ``plugin.ad_daily``, converted with the same FX snapshot the engine uses;
+* the daily series, the shop split and the previous-window comparison come
+  either from the shop-day pre-aggregation table
+  (``analytics.bi_shop_daily``, written by the independent systemd timer job
+  ``tts_erp_v2.analytics.bi_preagg``) or, when that table does not fully cover
+  the window or its snapshot is stale, from one facts query over
+  ``commerce.sales_orders`` / ``commerce.sales_order_lines`` plus
+  ``plugin.ad_daily``;
 * every daily point carries the four daily ROI ratios, read by the engine in
   the same daily read as the daily net profit.
 
 No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
-net profit / ROI stay owned by the profitability engine.
+net profit / ROI stay owned by the profitability engine. The pre-aggregated
+rows carry the engine's own daily net profit; this module only re-aggregates
+them and converts native amounts with the response FX snapshot.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -30,6 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics import bi_preagg
 from tts_erp_v2.analytics.spu_profitability import (
     DailyRoi,
     FxRateUnavailable,
@@ -114,6 +122,249 @@ WHERE {authorized}
   {shop_filter}
 ORDER BY s.id
 """
+
+# ── 店铺日级预聚合读路径（analytics.bi_shop_daily） ─────────────────────────
+# 写入方是 tts_erp_v2.analytics.bi_preagg（独立 systemd timer）。窗口内每天
+# 一行，所以「某店某天没有行」只表示这一段没被作业覆盖过，读侧据此整窗回退
+# 现算；has_activity 用来推导「不传日期 = 全部历史」的有效起止日，并保持
+# shops 只列出窗口内有业务的店铺。totals / top_spus 仍由利润引擎现算。
+_PREAGG_FRESHNESS = timedelta(minutes=30)
+_PREAGG_RECENT_DAYS = 31
+
+_PREAGG_TABLE_SQL = "SELECT to_regclass('analytics.bi_shop_daily') IS NOT NULL"
+
+_PREAGG_FRESHNESS_SQL = """
+SELECT count(*) AS shop_count, min(latest) AS oldest_latest
+FROM (
+    SELECT shop_pk, max(calculated_at) AS latest
+    FROM analytics.bi_shop_daily
+    WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
+      AND report_day >= CAST(:recent_start AS date)
+    GROUP BY shop_pk
+) recent
+"""
+
+_PREAGG_ACTIVE_BOUNDS_SQL = """
+SELECT min(report_day) AS first_active, max(report_day) AS last_active
+FROM analytics.bi_shop_daily
+WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
+  AND has_activity
+  {window_filter}
+"""
+
+_PREAGG_ROWS_SQL = """
+SELECT shop_pk,
+       report_day,
+       gmv_vnd,
+       order_count,
+       ad_spend_usd,
+       net_profit_cny,
+       has_activity,
+       calculation_version,
+       calculated_at
+FROM analytics.bi_shop_daily
+WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
+  AND report_day >= CAST(:start AS date)
+  AND report_day <= CAST(:end AS date)
+ORDER BY report_day, shop_pk
+"""
+
+
+def _preagg_read_enabled() -> bool:
+    """Kill switch: ``TTS_ERP_BI_PREAGG_READ=0`` forces the engine-only path."""
+    return os.environ.get("TTS_ERP_BI_PREAGG_READ", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def _preagg_table_ready(session: Session) -> bool:
+    if not _preagg_read_enabled():
+        return False
+    return bool(session.execute(text(_PREAGG_TABLE_SQL)).scalar_one())
+
+
+def _preagg_shops_fresh(
+    session: Session, *, shop_pks: list[int], now: datetime
+) -> bool:
+    """Every authorized shop must have a recent successful job run."""
+    row = (
+        session.execute(
+            text(_PREAGG_FRESHNESS_SQL),
+            {
+                "shop_pks": shop_pks,
+                "recent_start": (now - timedelta(days=_PREAGG_RECENT_DAYS)).date(),
+            },
+        )
+        .mappings()
+        .one()
+    )
+    if int(row["shop_count"]) != len(shop_pks):
+        return False
+    oldest = row["oldest_latest"]
+    return oldest is not None and oldest >= now - _PREAGG_FRESHNESS
+
+
+def _preagg_effective_window(
+    session: Session,
+    *,
+    shop_pks: list[int],
+    start_date: date | None,
+    end_date: date | None,
+) -> tuple[date, date] | None:
+    """Bounded requests keep their window; open ends follow the active days."""
+    if start_date is not None and end_date is not None:
+        return start_date, end_date
+    conditions: list[str] = []
+    params: dict[str, Any] = {"shop_pks": shop_pks}
+    if start_date is not None:
+        conditions.append("AND report_day >= CAST(:start AS date)")
+        params["start"] = start_date
+    if end_date is not None:
+        conditions.append("AND report_day <= CAST(:end AS date)")
+        params["end"] = end_date
+    row = (
+        session.execute(
+            text(
+                _PREAGG_ACTIVE_BOUNDS_SQL.format(
+                    window_filter="\n  ".join(conditions)
+                )
+            ),
+            params,
+        )
+        .mappings()
+        .one()
+    )
+    first_active = row["first_active"]
+    last_active = row["last_active"]
+    if first_active is None or last_active is None:
+        return None
+    return start_date or first_active, end_date or last_active
+
+
+def _preagg_rows(
+    session: Session, *, shop_pks: list[int], start: date, end: date
+) -> list[dict[str, Any]] | None:
+    """Rows for every shop x day in ``[start, end]``; ``None`` when not covered."""
+    rows = [
+        dict(row)
+        for row in session.execute(
+            text(_PREAGG_ROWS_SQL),
+            {"shop_pks": shop_pks, "start": start, "end": end},
+        ).mappings()
+    ]
+    days = (end - start).days + 1
+    if len(rows) != len(shop_pks) * days:
+        return None
+    if any(
+        row["calculation_version"] != bi_preagg.CALCULATION_VERSION for row in rows
+    ):
+        return None
+    return rows
+
+
+@dataclass(frozen=True, slots=True)
+class _PreaggFacts:
+    """Pre-aggregated replacement for the facts queries of one window."""
+
+    start: date
+    end: date
+    order_rows: list[dict[str, Any]]
+    ad_rows: list[dict[str, Any]]
+    profit_by_day: dict[date, Decimal]
+    active_shop_pks: frozenset[int]
+    previous_facts: dict[str, Any] | None
+    previous_start: date | None
+    previous_end: date | None
+    calculated_at: datetime
+
+
+def _preagg_facts(
+    session: Session,
+    *,
+    shop_pks: list[int],
+    start_date: date | None,
+    end_date: date | None,
+    now: datetime,
+    usd_cny: Decimal,
+    vnd_per_cny: Decimal,
+) -> _PreaggFacts | None:
+    """Read one window from ``bi_shop_daily``; ``None`` means fall back."""
+    if not _preagg_shops_fresh(session, shop_pks=shop_pks, now=now):
+        return None
+    window = _preagg_effective_window(
+        session, shop_pks=shop_pks, start_date=start_date, end_date=end_date
+    )
+    if window is None:
+        return None
+    start, end = window
+    rows = _preagg_rows(session, shop_pks=shop_pks, start=start, end=end)
+    if rows is None:
+        return None
+
+    previous_facts: dict[str, Any] | None = None
+    previous_start: date | None = None
+    previous_end: date | None = None
+    if start_date is not None and end_date is not None:
+        previous = _Window(
+            start=start, end=end, zone=UTC, zone_name="UTC"
+        ).previous()
+        previous_rows = _preagg_rows(
+            session, shop_pks=shop_pks, start=previous.start, end=previous.end
+        )
+        if previous_rows is None:
+            return None
+        previous_facts = _window_facts(
+            _preagg_order_rows(previous_rows),
+            _preagg_ad_rows(previous_rows),
+            usd_cny=usd_cny,
+            vnd_per_cny=vnd_per_cny,
+        )
+        previous_start = previous.start
+        previous_end = previous.end
+
+    profit_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    for row in rows:
+        profit_by_day[row["report_day"]] += _as_decimal(row["net_profit_cny"])
+    return _PreaggFacts(
+        start=start,
+        end=end,
+        order_rows=_preagg_order_rows(rows),
+        ad_rows=_preagg_ad_rows(rows),
+        profit_by_day=dict(profit_by_day),
+        active_shop_pks=frozenset(
+            int(row["shop_pk"]) for row in rows if row["has_activity"]
+        ),
+        previous_facts=previous_facts,
+        previous_start=previous_start,
+        previous_end=previous_end,
+        calculated_at=max(row["calculated_at"] for row in rows),
+    )
+
+
+def _preagg_order_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "shop_pk": int(row["shop_pk"]),
+            "report_day": row["report_day"],
+            "gmv_vnd": row["gmv_vnd"],
+            "order_count": int(row["order_count"] or 0),
+        }
+        for row in rows
+    ]
+
+
+def _preagg_ad_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "shop_pk": int(row["shop_pk"]),
+            "report_day": row["report_day"],
+            "spend_usd": row["ad_spend_usd"],
+        }
+        for row in rows
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -462,16 +713,6 @@ def _cockpit_payload(
         "authorized": authorized,
         "shop_filter": shop_filter,
     }
-    order_rows = _order_rows(
-        session,
-        zone=zone,
-        zone_name=zone_name,
-        start=start_date,
-        end=end_date,
-        **fact_kwargs,
-    )
-    ad_rows = _ad_rows(session, start=start_date, end=end_date, **fact_kwargs)
-
     scope = ProfitScope(
         shop_pk=shop_pk,
         start_date=start_date,
@@ -483,25 +724,67 @@ def _cockpit_payload(
         limit=_TOP_SPU_LIMIT,
         offset=0,
     )
+
+    # 店铺日级预聚合可用时，series / shops / previous 读指标表；窗口覆盖不全或
+    # 快照过旧就整窗回退现算，不做「部分预聚合 + 部分现算」的混合。
+    shop_pks = [int(shop["shop_pk"]) for shop in shop_meta]
+    preagg = (
+        _preagg_facts(
+            session,
+            shop_pks=shop_pks,
+            start_date=start_date,
+            end_date=end_date,
+            now=calculated_at,
+            usd_cny=usd_cny,
+            vnd_per_cny=vnd_per_cny,
+        )
+        if shop_pks and _preagg_table_ready(session)
+        else None
+    )
+
+    if preagg is not None:
+        order_rows = preagg.order_rows
+        ad_rows = preagg.ad_rows
+    else:
+        order_rows = _order_rows(
+            session,
+            zone=zone,
+            zone_name=zone_name,
+            start=start_date,
+            end=end_date,
+            **fact_kwargs,
+        )
+        ad_rows = _ad_rows(session, start=start_date, end=end_date, **fact_kwargs)
+
     overview = read_overview(session, scope=scope, view=view)
+
     # One daily read serves both products: the daily facts are fetched once.
     daily = read_daily_profit_and_roi_in_snapshot(
         session, scope=scope, calculated_at=calculated_at
     )
-    profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
     roi_by_day = {item.day: item for item in daily.roi}
+    if preagg is not None:
+        profit_by_day = preagg.profit_by_day
+    else:
+        profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
 
-    fact_days = [row["report_day"] for row in order_rows]
-    fact_days += [row["report_day"] for row in ad_rows]
-    fact_days += list(profit_by_day)
-    effective_start = (
-        start_date
-        if start_date is not None
-        else (min(fact_days) if fact_days else None)
-    )
-    effective_end = (
-        end_date if end_date is not None else (max(fact_days) if fact_days else None)
-    )
+    effective_start: date | None
+    effective_end: date | None
+    if preagg is not None:
+        effective_start = preagg.start
+        effective_end = preagg.end
+    else:
+        fact_days = [row["report_day"] for row in order_rows]
+        fact_days += [row["report_day"] for row in ad_rows]
+        fact_days += list(profit_by_day)
+        effective_start = (
+            start_date
+            if start_date is not None
+            else (min(fact_days) if fact_days else None)
+        )
+        effective_end = (
+            end_date if end_date is not None else (max(fact_days) if fact_days else None)
+        )
 
     previous_facts: dict[str, Any] | None = None
     previous_start: date | None = None
@@ -510,26 +793,31 @@ def _cockpit_payload(
         previous = _Window(
             start=start_date, end=end_date, zone=zone, zone_name=zone_name
         ).previous()
-        previous_facts = _window_facts(
-            _order_rows(
-                session,
-                zone=zone,
-                zone_name=zone_name,
-                start=previous.start,
-                end=previous.end,
-                **fact_kwargs,
-            ),
-            _ad_rows(
-                session,
-                start=previous.start,
-                end=previous.end,
-                **fact_kwargs,
-            ),
-            usd_cny=usd_cny,
-            vnd_per_cny=vnd_per_cny,
-        )
-        previous_start = previous.start
-        previous_end = previous.end
+        if preagg is not None:
+            previous_facts = preagg.previous_facts
+            previous_start = preagg.previous_start
+            previous_end = preagg.previous_end
+        else:
+            previous_facts = _window_facts(
+                _order_rows(
+                    session,
+                    zone=zone,
+                    zone_name=zone_name,
+                    start=previous.start,
+                    end=previous.end,
+                    **fact_kwargs,
+                ),
+                _ad_rows(
+                    session,
+                    start=previous.start,
+                    end=previous.end,
+                    **fact_kwargs,
+                ),
+                usd_cny=usd_cny,
+                vnd_per_cny=vnd_per_cny,
+            )
+            previous_start = previous.start
+            previous_end = previous.end
 
     days = 0
     series: list[dict[str, Any]] = []
@@ -552,6 +840,24 @@ def _cockpit_payload(
             vnd_per_cny=vnd_per_cny,
         )
 
+    if shop_pk is not None:
+        timezone_source = "shop"
+    elif preagg is not None:
+        # 全店口径：指标表按各店本地日界落库（AGENTS.md §4），不再是 UTC 日界。
+        timezone_source = "all-shops-shop-local"
+        zone_name = "shop-local"
+    else:
+        timezone_source = "all-shops-utc"
+    breakdown_meta = (
+        [
+            shop
+            for shop in shop_meta
+            if int(shop["shop_pk"]) in preagg.active_shop_pks
+        ]
+        if preagg is not None
+        else shop_meta
+    )
+
     return {
         "range": {
             "start": effective_start.isoformat() if effective_start else None,
@@ -559,7 +865,7 @@ def _cockpit_payload(
             "days": days,
             "preset": "custom" if (start_date is not None or end_date is not None) else "all",
             "timezone": zone_name,
-            "timezone_source": "shop" if shop_pk is not None else "all-shops-utc",
+            "timezone_source": timezone_source,
             "previous_start": previous_start.isoformat() if previous_start else None,
             "previous_end": previous_end.isoformat() if previous_end else None,
         },
@@ -579,7 +885,7 @@ def _cockpit_payload(
         "previous": previous_facts,
         "series": series,
         "shops": _shops_breakdown(
-            shop_meta=shop_meta,
+            shop_meta=breakdown_meta,
             order_rows=order_rows,
             ad_rows=ad_rows,
             usd_cny=usd_cny,
@@ -588,5 +894,14 @@ def _cockpit_payload(
         "top_spus": _top_spus_payload(
             overview.items,
             {str(shop["shop_id"]): int(shop["shop_pk"]) for shop in shop_meta},
+        ),
+        "data_source": "preagg" if preagg is not None else "engine",
+        "snapshot": (
+            {
+                "calculated_at": preagg.calculated_at.isoformat(),
+                "calculation_version": bi_preagg.CALCULATION_VERSION,
+            }
+            if preagg is not None
+            else None
         ),
     }

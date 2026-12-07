@@ -64,7 +64,7 @@
 聚合规则与窗口 `totals` 同构（`_implementation.py:2979-2994`）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
 
 - 保留货本 `cogs_kept` 是**逐 (SPU, 天) 先 `max(全部货本 − 严格全损成本, 0)` 再求和**，不能在求和之后做截断，否则与窗口口径不一致。
-- 广告系统实际 ROI 的分子分母同为 USD，与窗口 `totals`（同币种相除）一致。
+- 广告系统实际 ROI **四处口径统一为 CNY ÷ CNY**：逐 SPU 公式（`_formula_v10.py` 的 `calculate()`，取 `ad_gmv_cny / spend_cny`）、投影路径、窗口 `totals`（`money_total["gmv_ad"] / money_total["spend"]`）、按天口径。逐 SPU 公式原先用 USD ÷ USD——与 `totals` 同为同币种相除、数学上等价，但 Decimal 在乘积超过 28 位有效数字时末位可能差 1——现已统一为 CNY 基数，与 `totals` 逐项精确相等。
 
 ### 3.2 后端改动（利润引擎内）
 
@@ -114,13 +114,15 @@
 
 ### 3.4 口径一致性（硬要求）
 
-按天 ROI 必须与 `/v2/analytics/spu-roi` 同店铺、同窗口 `totals` 的四个 ROI **口径一致**：同样的事实定义、同样的公式、同样的"先汇总分子分母再相除"。不允许为了省事把某个输入传 0。
+按天 ROI 必须与**驾驶舱同窗口 `totals`** 的四个 ROI **口径一致**：同样的事实定义、同样的公式、同样的"先汇总分子分母再相除"。不允许为了省事把某个输入传 0。
 
 - 四个 ROI 用到的输入，按天必须全部取真实值：`net_revenue`（已结算 + 未结算估算，含已确认未结算退款）、`units_sold`、`strict_full_loss_cancelled_qty`、`strict_full_loss_qty`、`spend`、`ad_gmv`。
 - 退款拆分字段（`refund_only_*` / `refund_return_*`）不参与这四个 ROI 的公式（只影响有效销售与退款率），按天不需要补。
-- **验收判据**：任取一天 d，按天 ROI(d) 必须等于**驾驶舱同窗口 `totals`** 的四个 ROI，逐项精确相等（Decimal 比较，不放宽容差）。`/v2/analytics/spu-roi` 的默认请求已对齐到驾驶舱的同一 SPU 集合（同样只取目录状态 `activate` 的 SPU），因此与该接口同日的 `totals` 也逐项相等。测试至少覆盖三类日子：有广告消耗、无广告消耗（四个 ROI 为 `null`）、有严格全损。
+- **验收判据**：任取一天 d，按天 ROI(d) 必须等于**驾驶舱同窗口 `totals`** 的四个 ROI，逐项精确相等（Decimal 比较，不放宽容差）；并且等于 `/v2/analytics/spu-roi?shop_pk=…&w_start=d&w_end=d` 的 `totals` 四个 ROI。测试至少覆盖三类日子：有广告消耗、无广告消耗（四个 ROI 为 `null`）、有严格全损。
+
+**大盘与明细的 SPU 集合（硬要求）**：`totals` **完全不受任何目录过滤影响**——它的 SPU 集合是同一 `shop_pk`、同一授权范围内、窗口内有活动的全部 SPU，不限 `products_spu.status`，也不受 `spu_ids` / `scope=focused` / `q` / `include_all` / `listed_only` / `delisted_only` 收窄。目录过滤只作用于明细（`items` 与 `total`）。因此：明细加总**不保证**等于 `totals`；`total`（明细行数）与 `totals.row_count`（大盘 SPU 数）允许不相等——这是设计意图，不要"修"成相等。驾驶舱 `totals` 与按天 ROI 用同一个宽集合；授权仍然是大盘的硬边界。
 - 页面**不**标注"口径不同"；广告系统保本 ROI 仍按现有约定带 `≈`（已知成本下限估算）。
-- `docs/design/bi-cockpit.md` 的指标口径表补两行：按天四个 ROI 的来源，以及"与 spu-roi 同窗口 totals 一致"。
+- `docs/design/bi-cockpit.md` 的指标口径表补两行：按天四个 ROI 的来源，以及"与驾驶舱同窗口 `totals` 一致"。
 
 **已知数学性质（不是口径差异）**：保本 ROI 分母里的保留货本 `max(全部货本 − 全损成本, 0)` 是逐 SPU 截断。按天按 (SPU, 天) 截断、窗口按 SPU 截断，所以**单日与 spu-roi 完全一致**；把多天的按天分子分母相加时，在某天出现负值的 SPU 上会与窗口值有细微出入。保持逐 (SPU, 天) 截断，不改成"汇总后再截断"——后者会让单日值与 spu-roi 单日不一致，违背上面的验收判据。生产数据里这种 SPU-天是否存在、差额多大，见 3.6 的实测。
 
@@ -183,7 +185,7 @@ PROBE_DAYS=3650 ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
   - `series` 每点含四个 ROI 字段；值为 4 位小数字符串或 `null`；
   - 无广告消耗的日子四个 ROI 为 `null`（或对应无解条件成立时为 `null`）；
   - 原有 totals / 日净利 / 店铺汇总断言不变。
-- 口径一致性测试（硬要求）：选三类日子（有广告消耗 / 无广告消耗 / 有严格全损），断言按天四个 ROI 与 `/v2/analytics/spu-roi` 同店铺同日 `totals` 逐项精确相等（Decimal 比较，不放宽容差）。
+- 口径一致性测试（硬要求）：选三类日子（有广告消耗 / 无广告消耗 / 有严格全损），断言按天四个 ROI 与**驾驶舱同窗口 `totals`** 逐项精确相等（Decimal 比较，不放宽容差），并断言与 `/v2/analytics/spu-roi` 同店铺同日 `totals` 也逐项相等；测试数据要含一个「已停用但当日仍有销售」的 SPU，断言它计入两侧 `totals` 而不出现在默认明细里。
 - 引擎侧单测（`tests/analytics/test_spu_profitability_formula.py` 或同目录新文件）：构造两天的假事实，断言按天 ROI 等于"Σ分子 ÷ Σ分母"，并断言 `cogs_kept` 是逐 SPU 截断后求和；**回归不变量**：同一 scope 下 `read_daily_net_profit` 的逐日值与改动前完全相等（证明传入真实 `ad_gmv_usd` 不影响日净利）。
 
 **前端**
@@ -226,6 +228,6 @@ PROBE_DAYS=3650 ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
 ## 6. 风险
 
 - **金额轴缩放行为**：ECharts 6 对 `yAxisIndex` + `filterMode: 'none'` 的实际渲染行为需实测；若不满足"曲线不断、右轴不受影响"，退到 `weakFilter` 并在本文记录。
-- **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与 spu-roi 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。生产实测当前差额为 0（3.6），但这不改变性质本身。
-- **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加，不新增 SQL、不需要额外索引。全历史窗口下 `series` 点数可达上千，前端只多画一张图，不新增请求。
+- **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与驾驶舱 `totals` 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。生产实测当前差额为 0（3.6），但这不改变性质本身。
+- **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加。**不新增查询语句、不需要额外索引**——唯一的 SQL 改动是给已有的按天投影 SQL（`_SQL_ROI_PROJECTION_DAILY`）的 SELECT 补一列 `strict_full_loss_qty`，仍复用同一个 `_SQL_ROI_PROJECTION_BODY` 与同一张 `line_facts` 扫描。按天净利与按天 ROI 必须共用一次取数，驾驶舱不得为同一窗口把日事实 SQL 跑两遍。全历史窗口下 `series` 点数随数据增长可达上千（当前实测约 150，见 3.6），前端只多画一张图，不新增请求。
 - **回滚**：接口为新增字段，前端为新增卡片与缩放配置；回滚只需还原前端组件与后端序列化，引擎改动可独立保留。

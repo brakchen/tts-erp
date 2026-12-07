@@ -185,14 +185,32 @@ def test_read_tree_maps_requires_auth_to_captcha_flag():
         error = Exception("TikTok requires account authentication")
         error.requires_auth = True
         raise error
-    tree, captcha = read_tree(SimpleNamespace(_root=failing_root))
+    tree, captcha = read_tree(SimpleNamespace(tree=failing_root))
     assert tree is None and captcha is True
     import xml.etree.ElementTree as ET
     ok = ET.fromstring('<node text="For You"/>')
-    again, captcha = read_tree(SimpleNamespace(_root=lambda: ok))
+    again, captcha = read_tree(SimpleNamespace(tree=lambda: ok))
     assert again is ok and captcha is False
     with pytest.raises(Exception, match="boom"):
-        read_tree(SimpleNamespace(_root=lambda: (_ for _ in ()).throw(Exception("boom"))))
+        read_tree(SimpleNamespace(tree=lambda: (_ for _ in ()).throw(Exception("boom"))))
+
+
+def test_child_refuses_a_phone_tree_that_speaks_another_contract(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    tree = tmp_path / "phone"
+    tree.mkdir()
+    (tree / "phone_api.py").write_text("API_VERSION = 2\n", encoding="utf-8")
+    request = {"operation": "precheck_device", "input": {"deviceSerial": "TEST-phone"},
+               "config": {"legacyPhoneRoot": str(tree), "lockDirectory": str(tmp_path / "locks")}}
+    result = subprocess.run([sys.executable, "-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"],
+                            check=False, input=json.dumps(request) + "\n",
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    assert "PHONE_API_VERSION_MISMATCH" in result.stderr
+    assert result.stdout == ""
 
 
 def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evidence():
