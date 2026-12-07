@@ -454,6 +454,45 @@ def calculate_projection(inputs: ProjectionInput) -> ProjectionOutput:
     )
 
 
+def daily_roi_ratios(
+    *,
+    nc_prime_cny: Decimal,
+    spend_cny: Decimal,
+    cogs_kept_cny: Decimal,
+    ad_gmv_cny: Decimal,
+    ad_max_spend_cny: Decimal,
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """The four daily ROI ratios of one aggregated day, from its components.
+
+    The ratios are quotients of the components, so the components are the
+    addable unit: sum them across shops first, then divide.  Averaging
+    per-shop ratios would weigh a one-piece SPU like a hundred-piece one.
+
+    This is the single owner of the arithmetic *and* of the "no solution"
+    conditions, so the engine's daily read and a reader that re-derives the
+    ratios from stored components cannot drift apart.
+    """
+    roi_real = None
+    if spend_cny != 0:
+        roi_real = nc_prime_cny / spend_cny
+    breakeven_denom = nc_prime_cny - cogs_kept_cny
+    roi_breakeven = None
+    if spend_cny != 0 and breakeven_denom > 0:
+        roi_breakeven = nc_prime_cny / breakeven_denom
+    ad_system_actual_roi = None
+    if spend_cny != 0:
+        ad_system_actual_roi = ad_gmv_cny / spend_cny
+    ad_system_breakeven_roi = None
+    if ad_max_spend_cny > 0 and ad_gmv_cny > 0:
+        ad_system_breakeven_roi = ad_gmv_cny / ad_max_spend_cny
+    return (
+        roi_real,
+        roi_breakeven,
+        ad_system_actual_roi,
+        ad_system_breakeven_roi,
+    )
+
+
 def calculate(inputs: FormulaInput) -> FormulaOutput:
     """Calculate one SPU in CNY using the canonical v10 profitability rubric."""
 

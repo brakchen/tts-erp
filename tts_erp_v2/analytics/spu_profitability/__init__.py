@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation
 from tts_erp_v2.analytics.spu_profitability._evidence import read_evidence
+from tts_erp_v2.analytics.spu_profitability._formula_v10 import daily_roi_ratios
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceCoverage,
     PriceCoverageStatus,
@@ -41,6 +42,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
     DailyProfitAndRoi,
     DailyRoi,
+    DailyRoiComponents,
     EvidenceKind,
     EvidenceRequest,
     ExactIdsSelection,
@@ -82,6 +84,7 @@ __all__ = [
     "DailyNetProfit",
     "DailyProfitAndRoi",
     "DailyRoi",
+    "DailyRoiComponents",
     "EvidenceKind",
     "EvidenceRequest",
     "ExactIdsSelection",
@@ -117,6 +120,7 @@ __all__ = [
     "consistent_read_snapshot",
     "conversion_rates",
     "count_orders_in_snapshot",
+    "daily_roi_ratios",
     "explain_spu",
     "is_price_sort_field",
     "missing_completed_refund_amounts_in_snapshot",

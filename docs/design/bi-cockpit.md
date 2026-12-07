@@ -78,7 +78,7 @@
                  "shop_id": "...", "shop_name": "...", "net_profit": "...", "gmv": "...",
                  "ad_spend": "...", "roi_real": "...", "refund_rate": "...", "order_count": 0 }],
   "data_source": "preagg",
-  "snapshot": { "calculated_at": "...", "calculation_version": "bi-preagg-v1" }
+  "snapshot": { "calculated_at": "...", "calculation_version": "bi-preagg-v2" }
 }
 ```
 
@@ -100,7 +100,7 @@
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
 | 日净利 | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
-| 按天四个 ROI（`roi_real` / `roi_breakeven` / `ad_system_actual_roi` / `ad_system_breakeven_roi`） | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot` / `read_daily_roi_in_snapshot`） | 与日净利同一次取数、同一套 v10 公式：先按天汇总分子分母再相除，不对各 SPU 的 ROI 求平均；无广告消耗或分母 ≤ 0 时为 `null`；驾驶舱只做序列化，不重算 |
+| 按天四个 ROI（`roi_real` / `roi_breakeven` / `ad_system_actual_roi` / `ad_system_breakeven_roi`） | `data_source=preagg` 时读 `analytics.bi_shop_daily` 的分子分母分量；`data_source=engine` 时读利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 与同一行的 `net_profit` 同源同日界：先按天汇总分子分母再相除（跨店先对分量求和），不对各 SPU / 各店的 ROI 求平均；无广告消耗或分母 ≤ 0 时为 `null`；驾驶舱只做序列化，不重算 |
 | 按天四个 ROI 与窗口 `totals` 一致 | 同上 | 任取一天 d，按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。跨天相加不等于窗口值（保留货本逐 SPU 截断），属预期 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
@@ -129,6 +129,16 @@ PostgreSQL 回滚，不留半成品。
   基准，汇率变动只影响最近 30 天（重算窗口内）。
 - 数值按 `NUMERIC(24, 6)` 落库，与引擎现算值在 6 位小数上取整；响应仍按 4 位小数
   输出。
+- 按天四个 ROI 落库的是**分子分母分量**，不是比值（迁移 `0102`）：`roi_nc_prime_cny`
+  （净收入 − 严格全损成本）、`roi_spend_cny`（广告消耗）、`roi_cogs_kept_cny`
+  （保留货本，逐 SPU 天截断后求和）、`roi_ad_gmv_cny`（广告归因 GMV）、
+  `roi_ad_max_spend_cny`（广告保本可用消耗 = 净收入 − 全部货本）。比值不能跨店相加，
+  读侧先对分量求和再相除，于是四个 ROI 与同一行的 `net_profit` 是同一个日界。
+  分量为 0 时读侧按引擎的无解条件产出 `null`，写入侧不塞 0 伪造有解。
+- 口径版本 `bi-preagg-v1` → `bi-preagg-v2`：读侧任一行版本不符即整窗回退现算。滚动作业
+  只重算最近 30 天，30 天以外的历史行会一直回退，直到人工回填
+  （`python -m tts_erp_v2.analytics.bi_preagg --days 3660`）。生产指标表当前 0 行、
+  `tts-erp-bi-preagg.timer` 未安装，本次升版**没有存量行失效、不需要回填**。
 - `TTS_ERP_BI_PREAGG_READ=0` 是回滚开关：强制走纯现算路径，指标表保留。
 
 ## 5. 时区
@@ -136,7 +146,7 @@ PostgreSQL 回滚，不留半成品。
 - **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。预聚合与现算两条路径口径一致。
 - **全部店铺**：`data_source=engine` 时沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面标注“全部店铺 · UTC 日界”。`data_source=preagg` 时按**各店本地日界**（指标表只存各店本地一套日界，全店聚合时把各店本地日行直接相加），响应 `timezone_source=all-shops-shop-local`、`timezone=shop-local`，页面标注“全部店铺 · 各店本地日界”。这与 AGENTS.md §4「报表日期按店铺本地时区分组」一致。
 - 不猜测：单店永远是店铺本地；全店只有上面两种明确标注的口径，不存在第三种。
-- **过渡状态**：`data_source=preagg` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 仍由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。补齐 SPU 日级指标（`bi_spu_daily`）后 `totals` / `top_spus` 才会切到同一日界。
+- **过渡状态**：`data_source=preagg` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 仍由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。补齐 SPU 日级指标（`bi_spu_daily`）后 `totals` / `top_spus` 才会切到同一日界。`series` 内部的 `net_profit` 与四个按天 ROI 已经是同源同日界（预聚合时都来自指标表，回退时都来自同一次引擎日读），不存在「净利走本地日界、ROI 走 UTC 日界」的混合。
 - 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。预聚合路径用 `has_activity` 推导同样的起止日，零填充行不会把区间撑大。
 
 ## 6. 权限与页面

@@ -562,15 +562,43 @@ class DailyRoi:
 
 
 @dataclass(frozen=True, slots=True)
+class DailyRoiComponents:
+    """One day's ROI numerators and denominators, already summed over SPUs.
+
+    The four daily ROI ratios are quotients of these components, so the
+    components are the addable unit: sum them across shops first, then
+    divide.  Storing ratios instead would force a cross-shop average of
+    ratios, which weighs a one-piece SPU like a hundred-piece one.
+    """
+
+    day: date
+    #: net revenue minus the strict full-loss cost (roi_real numerator)
+    nc_prime_cny: Decimal
+    #: ad spend in CNY (roi_real / ad_system_actual_roi denominator)
+    spend_cny: Decimal
+    #: kept COGS, truncated per (SPU, day) before it was summed
+    cogs_kept_cny: Decimal
+    #: ad-attributed GMV in CNY (ad_system_* numerator)
+    ad_gmv_cny: Decimal
+    #: ad-system breakeven spend ceiling in CNY (net revenue minus all COGS)
+    ad_max_spend_cny: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class DailyProfitAndRoi:
     """Daily net profit and daily ROI from one shared daily read.
 
     Both products come from one facts fetch and one formula pass, so a caller
     that needs both never pays for the daily fact queries twice.
+
+    ``components`` carries the same day's ROI numerators and denominators, so a
+    caller that stores them can re-derive the ratios later without re-reading
+    the facts.
     """
 
     net_profit: tuple[DailyNetProfit, ...]
     roi: tuple[DailyRoi, ...]
+    components: tuple[DailyRoiComponents, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

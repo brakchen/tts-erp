@@ -12,8 +12,11 @@ One read-only endpoint feeds the cockpit page:
   the window or its snapshot is stale, from one facts query over
   ``commerce.sales_orders`` / ``commerce.sales_order_lines`` plus
   ``plugin.ad_daily``;
-* every daily point carries the four daily ROI ratios, read by the engine in
-  the same daily read as the daily net profit.
+* every daily point carries the four daily ROI ratios.  They always come from
+  the same source as that point's net profit: the pre-aggregation table when
+  it covers the window (the table stores the ROI numerators and denominators,
+  the reader sums them across shops and divides afterwards), the engine's one
+  daily read otherwise.  A point never mixes the two.
 
 No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
@@ -48,6 +51,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     consistent_read_snapshot,
     conversion_rates,
+    daily_roi_ratios,
     read_daily_profit_and_roi_in_snapshot,
     read_overview,
     reporting_timezone,
@@ -161,7 +165,12 @@ SELECT shop_pk,
        net_profit_cny,
        has_activity,
        calculation_version,
-       calculated_at
+       calculated_at,
+       roi_nc_prime_cny,
+       roi_spend_cny,
+       roi_cogs_kept_cny,
+       roi_ad_gmv_cny,
+       roi_ad_max_spend_cny
 FROM analytics.bi_shop_daily
 WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
   AND report_day >= CAST(:start AS date)
@@ -274,6 +283,7 @@ class _PreaggFacts:
     order_rows: list[dict[str, Any]]
     ad_rows: list[dict[str, Any]]
     profit_by_day: dict[date, Decimal]
+    roi_by_day: dict[date, DailyRoi]
     active_shop_pks: frozenset[int]
     previous_facts: dict[str, Any] | None
     previous_start: date | None
@@ -326,14 +336,37 @@ def _preagg_facts(
         previous_end = previous.end
 
     profit_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    nc_prime_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    cogs_kept_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_gmv_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_max_spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
     for row in rows:
-        profit_by_day[row["report_day"]] += _as_decimal(row["net_profit_cny"])
+        day = row["report_day"]
+        profit_by_day[day] += _as_decimal(row["net_profit_cny"])
+        nc_prime_by_day[day] += _as_decimal(row["roi_nc_prime_cny"])
+        spend_by_day[day] += _as_decimal(row["roi_spend_cny"])
+        cogs_kept_by_day[day] += _as_decimal(row["roi_cogs_kept_cny"])
+        ad_gmv_by_day[day] += _as_decimal(row["roi_ad_gmv_cny"])
+        ad_max_spend_by_day[day] += _as_decimal(row["roi_ad_max_spend_cny"])
+    # 跨店先对分量求和再相除；不对各店比值求平均。
+    roi_by_day: dict[date, DailyRoi] = {}
+    for day in sorted(profit_by_day):
+        roi_by_day[day] = _roi_from_components(
+            day=day,
+            nc_prime_cny=nc_prime_by_day[day],
+            spend_cny=spend_by_day[day],
+            cogs_kept_cny=cogs_kept_by_day[day],
+            ad_gmv_cny=ad_gmv_by_day[day],
+            ad_max_spend_cny=ad_max_spend_by_day[day],
+        )
     return _PreaggFacts(
         start=start,
         end=end,
         order_rows=_preagg_order_rows(rows),
         ad_rows=_preagg_ad_rows(rows),
         profit_by_day=dict(profit_by_day),
+        roi_by_day=roi_by_day,
         active_shop_pks=frozenset(
             int(row["shop_pk"]) for row in rows if row["has_activity"]
         ),
@@ -392,6 +425,43 @@ def _money(value: Decimal | None) -> str | None:
     if value is None:
         return None
     return format(value.quantize(_MONEY_Q, rounding=ROUND_HALF_UP), "f")
+
+
+def _roi_from_components(
+    *,
+    day: date,
+    nc_prime_cny: Decimal,
+    spend_cny: Decimal,
+    cogs_kept_cny: Decimal,
+    ad_gmv_cny: Decimal,
+    ad_max_spend_cny: Decimal,
+) -> DailyRoi:
+    """One day's four ROI ratios from that day's summed components.
+
+    The metric table stores the numerators and denominators, not the
+    ratios: a ratio cannot be summed across shops, but its components
+    can.  The reader sums them first and divides afterwards, using the
+    same helper as the engine, so the two paths cannot drift apart.
+    """
+    (
+        roi_real,
+        roi_breakeven,
+        ad_system_actual_roi,
+        ad_system_breakeven_roi,
+    ) = daily_roi_ratios(
+        nc_prime_cny=nc_prime_cny,
+        spend_cny=spend_cny,
+        cogs_kept_cny=cogs_kept_cny,
+        ad_gmv_cny=ad_gmv_cny,
+        ad_max_spend_cny=ad_max_spend_cny,
+    )
+    return DailyRoi(
+        day=day,
+        roi_real=roi_real,
+        roi_breakeven=roi_breakeven,
+        ad_system_actual_roi=ad_system_actual_roi,
+        ad_system_breakeven_roi=ad_system_breakeven_roi,
+    )
 
 
 def _roi_payload(roi: DailyRoi | None) -> dict[str, str | None]:
@@ -758,15 +828,17 @@ def _cockpit_payload(
 
     overview = read_overview(session, scope=scope, view=view)
 
-    # One daily read serves both products: the daily facts are fetched once.
-    daily = read_daily_profit_and_roi_in_snapshot(
-        session, scope=scope, calculated_at=calculated_at
-    )
-    roi_by_day = {item.day: item for item in daily.roi}
     if preagg is not None:
+        # 预聚合可用时：net_profit 与四个 ROI 都来自指标表，同一套各店本地日界。
         profit_by_day = preagg.profit_by_day
+        roi_by_day = preagg.roi_by_day
     else:
+        # 回退时：两者都来自同一次引擎日读；一个走预聚合、一个走引擎的混合不允许。
+        daily = read_daily_profit_and_roi_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
+        )
         profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
+        roi_by_day = {item.day: item for item in daily.roi}
 
     effective_start: date | None
     effective_end: date | None
