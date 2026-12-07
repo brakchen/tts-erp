@@ -119,7 +119,14 @@ def _role_pages(role: str) -> tuple[str, ...]:
 
 
 def _rule_for(path: str) -> RoutePageRule:
-    return next(rule for rule in MAPPED_RULES if rule.path == path)
+    """该路径的基础规则（不带 query 收窄）。
+
+    角色对照针对「普通读取」：同一路径的 view/scope 变体由
+    tests/access/test_page_api_query_rules.py 单独覆盖，这里不能误取。
+    """
+    return next(
+        rule for rule in MAPPED_RULES if rule.path == path and not rule.query
+    )
 
 
 @pytest.mark.parametrize(

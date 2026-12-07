@@ -456,7 +456,8 @@ def test_profit_scope_windows_and_totals_match_fresh_sql(
 ) -> None:
     """The profitability read keeps its scope, windows and server decisions."""
     facts = financial_facts
-    with session_client(clone, "viewer") as client:
+    # 页面门默认 enforce：PROFIT 需要 page:spu-profit-deterioration，viewer 没有。
+    with session_client(clone, "operator") as client:
         body = _profit(clone, client, shop_pk=facts.own_shop_pk)
         meta = body["meta"]
         assert meta["shopPk"] == facts.own_shop_pk
@@ -540,7 +541,8 @@ def test_profit_scope_selection_and_rejections(
 ) -> None:
     """Exact ids, activity, invalid input and a shop without a region."""
     facts = financial_facts
-    with session_client(clone, "viewer") as client:
+    # 页面门默认 enforce：PROFIT 需要 page:spu-profit-deterioration，viewer 没有。
+    with session_client(clone, "operator") as client:
         for invalid in ({"window_days": 5}, {"activity": "bad"}):
             _status(
                 clone, client, PROFIT, {"shop_pk": facts.own_shop_pk, **invalid}, 422
