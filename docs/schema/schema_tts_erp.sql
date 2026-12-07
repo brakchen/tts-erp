@@ -266,6 +266,28 @@ ALTER TABLE after_sales.cases ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 );
 
 
+-- Name: bi_shop_daily; Type: TABLE; Schema: analytics; Owner: -
+
+CREATE TABLE IF NOT EXISTS analytics.bi_shop_daily (
+    shop_pk bigint NOT NULL,
+    report_day date NOT NULL,
+    gmv_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    order_count integer DEFAULT 0 NOT NULL,
+    ad_spend_usd numeric(24,6) DEFAULT 0 NOT NULL,
+    net_profit_cny numeric(24,6) DEFAULT 0 NOT NULL,
+    usd_cny numeric(24,12) NOT NULL,
+    vnd_per_cny numeric(24,12) NOT NULL,
+    has_activity boolean DEFAULT false NOT NULL,
+    calculation_version text NOT NULL,
+    calculated_at timestamp with time zone NOT NULL,
+    roi_nc_prime_cny numeric(24,6) DEFAULT 0 NOT NULL,
+    roi_spend_cny numeric(24,6) DEFAULT 0 NOT NULL,
+    roi_cogs_kept_cny numeric(24,6) DEFAULT 0 NOT NULL,
+    roi_ad_gmv_cny numeric(24,6) DEFAULT 0 NOT NULL,
+    roi_ad_max_spend_cny numeric(24,6) DEFAULT 0 NOT NULL
+);
+
+
 -- Name: spu_deterioration_alerts; Type: TABLE; Schema: analytics; Owner: -
 
 CREATE TABLE IF NOT EXISTS analytics.spu_deterioration_alerts (
@@ -2579,6 +2601,18 @@ CREATE TABLE IF NOT EXISTS publishing.daily_device_control_leases (
 );
 
 
+-- Name: daily_device_presence; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_device_presence (
+    device_serial text NOT NULL,
+    adb_state text NOT NULL,
+    reported_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT daily_device_presence_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text)),
+    CONSTRAINT daily_device_presence_state_check CHECK ((adb_state = ANY (ARRAY['device'::text, 'offline'::text, 'unauthorized'::text, 'unknown'::text])))
+);
+
+
 -- Name: daily_event_outbox; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_event_outbox (
@@ -3337,6 +3371,12 @@ ALTER TABLE ONLY after_sales.case_lines
 
 ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT uq_cases_account_ext UNIQUE (shop_pk, external_case_id);
+
+
+-- Name: bi_shop_daily pk_bi_shop_daily; Type: CONSTRAINT; Schema: analytics; Owner: -
+
+ALTER TABLE ONLY analytics.bi_shop_daily
+    ADD CONSTRAINT pk_bi_shop_daily PRIMARY KEY (shop_pk, report_day);
 
 
 -- Name: spu_deterioration_alerts spu_deterioration_alerts_pkey; Type: CONSTRAINT; Schema: analytics; Owner: -
@@ -4131,6 +4171,12 @@ ALTER TABLE ONLY publishing.daily_device_control_leases
     ADD CONSTRAINT daily_device_control_leases_pkey PRIMARY KEY (device_serial);
 
 
+-- Name: daily_device_presence daily_device_presence_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_device_presence
+    ADD CONSTRAINT daily_device_presence_pkey PRIMARY KEY (device_serial);
+
+
 -- Name: daily_event_outbox daily_event_outbox_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_event_outbox
@@ -4504,6 +4550,11 @@ CREATE INDEX IF NOT EXISTS ix_cases_case_type_status ON after_sales.cases USING 
 -- Name: ix_cases_sales_order; Type: INDEX; Schema: after_sales; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_cases_sales_order ON after_sales.cases USING btree (order_pk);
+
+
+-- Name: ix_bi_shop_daily_report_day; Type: INDEX; Schema: analytics; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_bi_shop_daily_report_day ON analytics.bi_shop_daily USING btree (report_day);
 
 
 -- Name: ix_spu_deterioration_alert_latest; Type: INDEX; Schema: analytics; Owner: -

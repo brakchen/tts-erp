@@ -4,6 +4,7 @@
 Run:
     python3 scripts/regen_schema.py --db-url postgresql://postgres@localhost/tts_erp_test_template
     TTS_ERP_DB_URL=URL python3 scripts/regen_schema.py   # 环境变量覆盖
+    PG_DUMP=/path/to/pg_dump python3 scripts/regen_schema.py   # pg_dump 不在 PATH 时
 
 库 URL 解析优先级：`--db-url` > 环境变量 `TTS_ERP_DB_URL` > `.env` 文件。
 
@@ -15,7 +16,8 @@ Run:
 
 What it does:
   1. Runs `pg_dump --schema-only --no-owner --no-privileges
-     --no-tablespaces --no-comments` against the `tts_erp` database.
+     --no-tablespaces --no-comments` on the host (no docker),
+     connecting with the URL above.
   2. Cleans the dump:
        - Strips `\\restrict ...` security token (NOT for source control)
        - Keeps CREATE SEQUENCE / ALTER SEQUENCE (pg_dump decomposes
@@ -47,6 +49,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
@@ -73,17 +76,22 @@ def _redact(url: str) -> str:
 
 
 def _pg_dump(db_url: str) -> str:
-    """Run pg_dump with safe options and return the cleaned dump."""
+    """Run pg_dump with safe options and return the cleaned dump.
+
+    pg_dump runs on the host (no docker indirection): it must be on PATH, or
+    point ``PG_DUMP`` at the binary.
+    """
+    dsn, password = _libpq_dsn(db_url)
+    env = os.environ.copy()
+    if password:
+        # Never pass the password on the command line: it would show up in the
+        # process list. libpq reads it from PGPASSWORD.
+        env["PGPASSWORD"] = password
     raw = subprocess.check_output(
         [
-            "docker",
-            "exec",
-            "postgres",
-            "pg_dump",
-            "-U",
-            "postgres",
-            "-d",
-            _resolve_db_name(db_url),
+            os.environ.get("PG_DUMP", "pg_dump"),
+            "--dbname",
+            dsn,
             "--schema-only",
             "--no-owner",
             "--no-privileges",
@@ -91,17 +99,44 @@ def _pg_dump(db_url: str) -> str:
             "--no-comments",
         ],
         stderr=subprocess.STDOUT,
-        text=True,
+        env=env,
     )
-    return _clean(raw)
+    return _clean(_normalize_newlines(raw.decode("utf-8")))
 
 
-def _resolve_db_name(db_url: str) -> str:
-    """postgresql://...:5432/tts_erp → tts_erp. Raises if missing."""
-    last = db_url.rstrip("/").rsplit("/", 1)[-1]
-    if not last or "?" in last:
-        raise RuntimeError(f"could not extract db name from {db_url!r}")
-    return last
+def _normalize_newlines(dump: str) -> str:
+    """Collapse CR / CRLF runs into plain LF.
+
+    A host pg_dump on Windows writes \r\r\n for function bodies whose source
+    already carries \r\n, which would otherwise add a blank line after every
+    statement in the snapshot. The committed snapshot is LF-normalized, so the
+    dump has to be too — otherwise every regen from Windows emits pure noise.
+    """
+    return re.sub(r"\r+\n", "\n", dump).replace("\r", "\n")
+
+
+def _libpq_dsn(db_url: str) -> tuple[str, str | None]:
+    """SQLAlchemy URL -> (libpq DSN without password, password or None).
+
+    pg_dump speaks libpq, so ``postgresql+psycopg://`` has to lose the driver
+    suffix. The password is stripped from the DSN and returned separately so
+    the caller hands it to libpq through PGPASSWORD instead of argv.
+    """
+    parts = urlsplit(db_url)
+    if not parts.scheme.startswith("postgresql"):
+        raise RuntimeError(f"not a PostgreSQL URL: {_redact(db_url)}")
+    if not parts.path.strip("/"):
+        raise RuntimeError(f"could not extract db name from {_redact(db_url)!r}")
+    netloc = ""
+    if parts.username:
+        netloc += quote(unquote(parts.username), safe="") + "@"
+    if parts.hostname:
+        netloc += parts.hostname
+        if parts.port:
+            netloc += f":{parts.port}"
+    dsn = urlunsplit(("postgresql", netloc, parts.path, parts.query, ""))
+    password = unquote(parts.password) if parts.password else None
+    return dsn, password
 
 
 def _clean(dump: str) -> str:
