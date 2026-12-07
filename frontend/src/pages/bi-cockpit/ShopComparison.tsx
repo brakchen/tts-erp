@@ -14,7 +14,7 @@ echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const VISIBLE_LIMIT = 12;
 
-/** Horizontal GMV bars; clicking a bar applies that shop to the whole cockpit. */
+/** Horizontal GMV bars; clicking a bar stages that shop, and the page queries once 查询 is pressed. */
 export default function ShopComparison({ shops, onSelect }: { shops: CockpitShopRow[]; onSelect: (shopPk: number) => void }) {
   const visible = useMemo(() => shops.slice(0, VISIBLE_LIMIT), [shops]);
   const option = useMemo<EChartsOption>(() => {
