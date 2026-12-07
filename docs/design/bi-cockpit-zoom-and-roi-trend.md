@@ -64,7 +64,7 @@
 聚合规则与窗口 `totals` 同构（`_implementation.py:2979-2994`）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
 
 - 保留货本 `cogs_kept` 是**逐 (SPU, 天) 先 `max(全部货本 − 严格全损成本, 0)` 再求和**，不能在求和之后做截断，否则与窗口口径不一致。
-- 广告系统实际 ROI 按天汇总时**分子分母都用 CNY**（`ad_gmv_cny` ÷ `spend_cny`），与窗口 `totals` 的算法一致（`totals` 取 `money_total["gmv_ad"] / money_total["spend"]`，同为 CNY ÷ CNY）。逐 SPU 公式内部用的是 USD ÷ USD（`_formula_v10.py:510`），但 `totals` 并不取逐 SPU 的值，而是重新汇总后相除；按天口径必须跟 `totals` 走，否则做不到 3.4 要求的「与 `spu-roi` 单日 `totals` 逐项精确相等」。
+- 广告系统实际 ROI **四处口径统一为 CNY ÷ CNY**：逐 SPU 公式（`_formula_v10.py` 的 `calculate()`，取 `ad_gmv_cny / spend_cny`）、投影路径、窗口 `totals`（`money_total["gmv_ad"] / money_total["spend"]`）、按天口径。逐 SPU 公式原先用 USD ÷ USD——与 `totals` 同为同币种相除、数学上等价，但 Decimal 在乘积超过 28 位有效数字时末位可能差 1——现已统一为 CNY 基数，与 `totals` 逐项精确相等。
 
 ### 3.2 后端改动（利润引擎内）
 
