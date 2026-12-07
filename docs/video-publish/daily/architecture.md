@@ -91,7 +91,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 `publishing.daily_device_bindings` 是店铺↔店机绑定的服务端权威表：`device_serial` 只接受硬件序列号（`ro.serialno`），不接受设备恰好应答的网络地址；一店多机（`shop_pk + machine_index` 唯一），一台设备同一时刻只绑定一个店铺。换绑、停用（`enabled=false`）与批量删除都走版本化写入，不物理删除：删除写 `deleted_at` 并同时置 `enabled=false`，行与审计保留，但立即退出列表、准入与机号占用（唯一性改为 `WHERE deleted_at IS NULL` 的部分唯一索引），每行写 `device.binding_deleted` 事件；同一序列号之后再次 PUT 会复活该行（`expectedVersion: 0` 视为新建，`version` 继续递增）。换绑与删除都不影响已冻结批次的 snapshot。
 
-准入是 fail-closed：领取时只为本会话声明、且已绑定启用的 `device:<serial>` 建当天工作；发布前占位要求视频的 `deviceSerial` 与租约设备一致（`DEVICE_IDENTITY_MISMATCH`）。`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑、停用/启用与批量软删除都调用同一组 `/device-bindings` API，停用即解绑。
+准入是 fail-closed：领取时只为本会话声明、且已绑定启用的 `device:<serial>` 建当天工作；发布前占位要求视频的 `deviceSerial` 与租约设备一致（`DEVICE_IDENTITY_MISMATCH`）。`POST /executor-grants` 校验 `device:<serial>` 资源的绑定店铺属于 `shopPks`（`GRANT_SCOPE_INCONSISTENT`）。绑定表为空即全部拒绝，上线顺序必须是先建表、录入绑定，再依赖该校验。节点侧不再自维护绑定真相源；`node_setup` 与旧执行器的本地素材目录标记校验保留，绑定数据以后端为准。绑定行附带店铺别名 `shopAlias`（`commerce.shops.shop_alias`），节点侧的素材目录标记校验据此解析店号，不再维护本地序列号↔店铺表；别名解析不出店号时该校验拒绝执行。日常维护走"设备绑定"管理页（`/v2/pages/daily-video-devices`，权限点 `page:daily-video-devices`）：列表、新增、改绑、停用/启用与批量软删除都调用同一组 `/device-bindings` API，停用即解绑。
 
 ## 通知进程
 
