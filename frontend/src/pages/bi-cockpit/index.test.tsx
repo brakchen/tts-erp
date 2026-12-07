@@ -60,6 +60,25 @@ function responses(url: string) {
   throw new Error(`Unexpected request ${url}`);
 }
 
+// The ROI card is required to sit directly below the daily trend card, so the
+// assertion has to look at the DOM order and not only at the presence.
+function commonContainer(a: HTMLElement, b: HTMLElement): HTMLElement {
+  let node: HTMLElement | null = a;
+  while (node && !node.contains(b)) {
+    node = node.parentElement;
+  }
+  if (!node) throw new Error('the two chart cards are not in the same tree');
+  return node;
+}
+
+function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
+  let current: HTMLElement = node;
+  while (current.parentElement && current.parentElement !== container) {
+    current = current.parentElement;
+  }
+  return current;
+}
+
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('business cockpit page', () => {
@@ -208,6 +227,22 @@ describe('business cockpit page', () => {
       || url.includes('/v2/commerce/channel-accounts')
       || url.includes('/v2/reporting/coverage')
       || url.includes('/v2/sync/status'))).toBe(true);
+  });
+
+  it('keeps the ROI trend card directly below the daily trend card', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    const trend = screen.getByRole('heading', { name: '每日趋势' });
+    const roi = screen.getByRole('heading', { name: '四个 ROI 每日趋势' });
+
+    // Same container plus an immediate sibling: a swap or an inserted card fails.
+    const container = commonContainer(trend, roi);
+    const trendCard = childIn(trend, container);
+    const roiCard = childIn(roi, container);
+    expect(roiCard.previousElementSibling).toBe(trendCard);
   });
 
   it('shows the daily empty state when the range has no rows', async () => {

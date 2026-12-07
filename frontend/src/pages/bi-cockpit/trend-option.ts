@@ -1,8 +1,8 @@
 import type { EChartsOption } from 'echarts';
 import * as echarts from 'echarts/core';
 import type { CockpitSeriesPoint } from './contracts';
-import { buildZoomOptions } from './chart-zoom';
-import { chartColors } from './chart-theme';
+import { buildZoomOptions, CHART_GRID } from './chart-zoom';
+import { chartColors, chartSeriesColors } from './chart-theme';
 import { formatCompact, formatInteger, formatMoney, toNumber } from './format';
 
 const SERIES = [
@@ -17,8 +17,8 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
   const colors = chartColors();
   return {
     animation: false,
-    color: [colors.accent, '#8b5cf6', '#f59e0b', '#10b981'],
-    grid: { left: 8, right: 8, top: 44, bottom: 8, containLabel: true },
+    color: chartSeriesColors(),
+    grid: { ...CHART_GRID },
     legend: {
       top: 0,
       left: 0,

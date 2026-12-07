@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CockpitTrend from './CockpitTrend';
 import { buildTrendOption } from './trend-option';
+import { CHART_GRID } from './chart-zoom';
+import { chartSeriesColors } from './chart-theme';
 
 const probe = vi.hoisted(() => ({ option: undefined as Record<string, unknown> | undefined }));
 vi.mock('echarts-for-react/lib/core', () => ({
@@ -21,6 +23,8 @@ const rows = [
 ];
 
 type TrendOptionShape = {
+  color: string[];
+  grid: { left: number; right: number; top: number; bottom: number; containLabel: boolean };
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
   legend: { data: string[]; selectedMode: boolean };
   series: { name: string; type: string; yAxisIndex: number; data: (number | null)[] }[];
@@ -50,6 +54,16 @@ describe('cockpit trend chart', () => {
     expect(option.dataZoom[2]).toMatchObject({ type: 'inside', yAxisIndex: 0, filterMode: 'none' });
     expect(option.dataZoom[3]).toMatchObject({ type: 'slider', yAxisIndex: 0, orient: 'vertical', filterMode: 'none' });
     expect(option.dataZoom.some((zoom) => zoom.yAxisIndex === 1)).toBe(false);
+  });
+
+  it('reserves grid space for the zoom sliders instead of letting them cover the axis labels', () => {
+    const option = buildTrendOption(rows) as unknown as TrendOptionShape;
+    expect(option.grid).toEqual(CHART_GRID);
+  });
+
+  it('paints the series with the shared chart palette', () => {
+    const option = buildTrendOption(rows) as unknown as TrendOptionShape;
+    expect(option.color).toEqual(chartSeriesColors());
   });
 
   it('hides overlapping date labels when the range grows', () => {

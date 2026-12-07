@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import CockpitRoiTrend from './CockpitRoiTrend';
 import { buildRoiOption } from './roi-option';
 import { buildTrendOption } from './trend-option';
+import { CHART_GRID } from './chart-zoom';
+import { chartSeriesColors } from './chart-theme';
 
 const probe = vi.hoisted(() => ({ option: undefined as Record<string, unknown> | undefined }));
 vi.mock('echarts-for-react/lib/core', () => ({
@@ -24,6 +26,8 @@ const rows = [
 type TooltipParam = { name?: string; seriesName?: string; value?: number | null; marker?: string };
 
 type RoiOptionShape = {
+  color: string[];
+  grid: { left: number; right: number; top: number; bottom: number; containLabel: boolean };
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
   yAxis: { type?: string };
   legend: { data: string[]; selectedMode: boolean };
@@ -59,6 +63,15 @@ describe('cockpit ROI trend chart', () => {
     expect(roi.dataZoom[1]).toMatchObject({ type: 'slider', xAxisIndex: 0 });
     expect(roi.dataZoom[2]).toMatchObject({ type: 'inside', yAxisIndex: 0, filterMode: 'none' });
     expect(roi.dataZoom[3]).toMatchObject({ type: 'slider', yAxisIndex: 0, orient: 'vertical', filterMode: 'none' });
+  });
+
+  it('shares the trend chart grid insets and series palette', () => {
+    const roi = buildRoiOption(rows) as unknown as RoiOptionShape;
+    const trend = buildTrendOption(rows) as unknown as RoiOptionShape;
+    expect(roi.grid).toEqual(CHART_GRID);
+    expect(roi.grid).toEqual(trend.grid);
+    expect(roi.color).toEqual(chartSeriesColors());
+    expect(roi.color).toEqual(trend.color);
   });
 
   it('marks the ad-system breakeven ROI as an estimate and shows four decimals in the tooltip', () => {
