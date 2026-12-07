@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """Static /v2 route inventory (AST only, no FastAPI import).
 
 Why this exists
