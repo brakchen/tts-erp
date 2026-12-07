@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -91,6 +92,35 @@ def restore_editor(ui: Any, challenge: Callable[..., Any], nodes: Callable[..., 
             ui._click(close[0])
             pause(1.5)
     return not nodes(read(), "g1z")
+
+
+def legacy_adb(identity: Any) -> Callable[..., tuple[int, str]]:
+    """Adapt the phone tree's device identity to the `(code, output)` adb contract.
+
+    `serial` is the phone's identity (ro.serialno). A wireless phone answers on a
+    DHCP address, so the address is resolved per call and refreshed once when a
+    command fails. Output is decoded as UTF-8 with replacement so a device message
+    never raises.
+    """
+    def adb(serial: str, args: list[str], timeout: int = 30) -> tuple[int, str]:
+        target = identity.live_serial(serial)
+        for attempt in (1, 2):
+            try:
+                result = subprocess.run(
+                    [identity.adb_path(), "-s", target, *args],
+                    check=False, capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                return 1, str(error)
+            output = (result.stdout or "") + (result.stderr or "")
+            if result.returncode == 0 or attempt == 2:
+                return result.returncode, output
+            refreshed = identity.live_serial(serial, force=True)
+            if refreshed == target:
+                return result.returncode, output
+            target = refreshed
+        return 1, ""
+    return adb
 
 
 def screen_settings(adb: Callable[..., Any], serial: str) -> dict[str, str]:

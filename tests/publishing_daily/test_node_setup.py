@@ -90,7 +90,7 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     (tmp_path / "materials/2026-11-30").mkdir(parents=True)
     legacy = tmp_path / "legacy"
     legacy.mkdir()
-    for name in ("run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"):
+    for name in ("run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "device_identity.py"):
         (legacy / name).write_bytes(b"raise RuntimeError('must not import legacy modules')\n")
     for name in ("node.exe", "ziniao.exe", "ziniao.cmd", "run.js"):
         (tmp_path / name).write_text("TEST fixture; never executed")

@@ -205,7 +205,7 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
     if operations & PHONE_OPERATIONS:
         root = Path(adapter["legacyPhoneRoot"]).resolve()
         present = {p.name for p in root.glob("*.py") if p.is_file()}
-        required = {"run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"}
+        required = {"run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "device_identity.py"}
         record("legacyPhoneModules", required <= present, "files inspected without importing")
         record("adbOnPath", bool(shutil.which("adb")), "PATH lookup only; no device probe")
         record("windowsPhoneHost", WINDOWS, os.name)

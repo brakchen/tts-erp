@@ -4,11 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from tts_erp_v2.publishing.daily.adapters import bridge
+from tts_erp_v2.publishing.daily.adapters import bridge, phone_controls
 from tts_erp_v2.publishing.daily.adapters.phone_controls import (
     CaptchaStop,
     closeout,
     human_identity,
+    legacy_adb,
     publication_observation,
     restore_editor,
     screen_settings,
@@ -93,6 +94,69 @@ def test_executor_stopped_fact_requires_a_consistent_finished_child(tmp_path, mo
             bridge._run_child(ctx, {})
     else:
         assert bridge._run_child(ctx, {})["facts"]["executorStopped"] is True
+
+
+class _Identity:
+    def __init__(self, address="10.0.0.1:5555", refreshed=None):
+        self.address, self.refreshed = address, refreshed
+        self.resolved = []
+
+    def adb_path(self):
+        return "TEST-adb"
+
+    def live_serial(self, serial, force=False):
+        self.resolved.append((serial, force))
+        return self.refreshed if force and self.refreshed else self.address
+
+
+def test_legacy_adb_resolves_the_address_and_returns_code_with_combined_output(monkeypatch):
+    seen = {}
+
+    def run(command, **kwargs):
+        seen["command"], seen["kwargs"] = command, kwargs
+        return SimpleNamespace(returncode=0, stdout="out", stderr="err")
+
+    monkeypatch.setattr(phone_controls.subprocess, "run", run)
+    identity = _Identity()
+    assert legacy_adb(identity)("TEST-serial", ["shell", "true"]) == (0, "outerr")
+    assert seen["command"] == ["TEST-adb", "-s", "10.0.0.1:5555", "shell", "true"]
+    assert seen["kwargs"]["encoding"] == "utf-8" and seen["kwargs"]["errors"] == "replace"
+    assert seen["kwargs"]["timeout"] == 30
+    assert identity.resolved == [("TEST-serial", False)]
+
+
+def test_legacy_adb_retries_once_when_the_address_changed(monkeypatch):
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=1 if len(commands) == 1 else 0, stdout="", stderr="boom")
+
+    monkeypatch.setattr(phone_controls.subprocess, "run", run)
+    identity = _Identity(refreshed="10.0.0.2:5555")
+    assert legacy_adb(identity)("TEST-serial", ["shell", "true"]) == (0, "boom")
+    assert [command[2] for command in commands] == ["10.0.0.1:5555", "10.0.0.2:5555"]
+    assert identity.resolved == [("TEST-serial", False), ("TEST-serial", True)]
+
+
+def test_legacy_adb_keeps_the_failure_when_the_address_did_not_change(monkeypatch):
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=1, stdout="", stderr="boom")
+
+    monkeypatch.setattr(phone_controls.subprocess, "run", run)
+    assert legacy_adb(_Identity())("TEST-serial", ["shell", "true"]) == (1, "boom")
+    assert len(commands) == 1
+
+
+def test_legacy_adb_reports_an_unusable_binary_as_a_failed_command(monkeypatch):
+    def run(command, **kwargs):
+        raise OSError("no adb")
+
+    monkeypatch.setattr(phone_controls.subprocess, "run", run)
+    assert legacy_adb(_Identity())("TEST-serial", ["shell", "true"]) == (1, "no adb")
 
 
 def test_screen_capture_does_not_treat_failed_read_as_null():

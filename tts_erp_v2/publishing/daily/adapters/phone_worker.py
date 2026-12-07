@@ -18,6 +18,7 @@ from .phone_controls import (
     closeout,
     human_identity,
     is_auth_challenge_error,
+    legacy_adb,
     publication_observation,
     restore_editor,
     screen_settings,
@@ -72,7 +73,8 @@ def main() -> int:
     with contextlib.redirect_stdout(sys.stderr):
         adapter = importlib.import_module("run_tk_post_win")
         pipeline = importlib.import_module("publish_pipeline")
-        controls = importlib.import_module("tk_daily_publish")
+        identity = importlib.import_module("device_identity")
+        adb = legacy_adb(identity)
         adapter.install()
         # Legacy music verification uses a finally that dismisses its sheet.
         # Guard this actual cleanup exit in the isolated child, never its source.
@@ -159,7 +161,7 @@ def main() -> int:
                     # A logged-out account blocks the legacy roster navigation
                     # entirely; report it for human re-login instead of crashing.
                     shot_dir = config.get("screenshotDirectory") or Path(config["lockDirectory"]).parent / "screenshots"
-                    screenshot = capture_screenshot(controls.adb, serial, shot_dir)
+                    screenshot = capture_screenshot(adb, serial, shot_dir)
                     return {**facts, "captchaDetected": True, "accountLoggedOut": True,
                             "deviceReady": False, "noInFlight": True,
                             "reasonCode": "ACCOUNT_LOGGED_OUT",
@@ -167,7 +169,7 @@ def main() -> int:
                 if operation == "precheck_device":
                     # The phone is the identity: ready means on screen, awake and
                     # not on a challenge page. Account history is not checked.
-                    originals = screen_settings(controls.adb, serial)
+                    originals = screen_settings(adb, serial)
                     return {**facts, "deviceReady": True, "screenOriginals": originals, "reasonCode": None}
                 # A hold-resolution check must not navigate, switch, or close a
                 # scene. Only accept the expected username already in this tree.
@@ -182,9 +184,9 @@ def main() -> int:
                 _, captcha = read_tree(adapter._ui_factory(serial=serial))
                 if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
-                sleep_key = getattr(controls, "inject_keyevent", None) or (
-                    lambda s, key: controls.adb(s, ["shell", "input", "keyevent", key]))
-                return {**facts, **closeout(controls.adb, serial, payload.get("screenOriginals"), sleep_key)}
+                def sleep_key(device: str, key: str) -> tuple[int, str]:
+                    return adb(device, ["shell", "input", "keyevent", key])
+                return {**facts, **closeout(adb, serial, payload.get("screenOriginals"), sleep_key)}
             observed = step("closeout", finish_phone)
             complete = all(observed.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff"))
             result = {"outcome": "closed_out" if complete else "unknown", "facts": observed}
