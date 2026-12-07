@@ -16,7 +16,7 @@ const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', 
 
 const payload = {
   range: {
-    start: '2026-11-01', end: '2026-11-30', days: 30, preset: '30d',
+    start: '2026-11-01', end: '2026-11-30', days: 30, preset: 'custom',
     timezone: 'Asia/Ho_Chi_Minh', timezone_source: 'shop',
     previous_start: '2026-10-02', previous_end: '2026-10-31',
   },
@@ -71,13 +71,13 @@ describe('business cockpit page', () => {
     expect(screen.getByText('12 / 4,299')).toBeVisible();
 
     const link = screen.getByRole('link', { name: '测试商品' });
-    expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-01&w_end=2026-11-30');
+    expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=&w_end=');
     expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
-    expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-01');
-    expect(screen.getByLabelText('结束日期')).toHaveValue('2026-11-30');
+    expect(screen.getByLabelText('开始日期')).toHaveValue('');
+    expect(screen.getByLabelText('结束日期')).toHaveValue('');
   });
 
-  it('requests the server default range and shows an actionable error with retry', async () => {
+  it('requests the unrestricted range by default and shows an actionable error with retry', async () => {
     let calls = 0;
     const fetchMock = vi.fn(async (url: string) => {
       if (!url.includes('/v2/bi/cockpit')) return responses(url);
@@ -133,6 +133,42 @@ describe('business cockpit page', () => {
       const urls = fetchMock.mock.calls.map(([url]) => String(url));
       expect(urls.some((url) => url.includes('start_date=2026-11-05') && url.includes('end_date=2026-11-10'))).toBe(true);
     });
+    expect(screen.getByRole('link', { name: '测试商品' })).toHaveAttribute(
+      'href',
+      '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-05&w_end=2026-11-10',
+    );
+  });
+
+  it('applies a half-open range with only a start date', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
+    await userEvent.click(screen.getByRole('button', { name: '应用' }));
+
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([url]) => String(url));
+      expect(urls.some((url) => url.includes('start_date=2026-11-05') && !url.includes('end_date='))).toBe(true);
+    });
+  });
+
+  it('renders an unrestricted payload without previous-period comparisons', async () => {
+    const unrestricted = {
+      ...payload,
+      range: { ...payload.range, start: null, end: null, days: 0, preset: 'all', previous_start: null, previous_end: null },
+      previous: null,
+      series: [],
+    };
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(unrestricted) : responses(url)));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    const gmv = await screen.findByRole('region', { name: 'GMV' });
+    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+    expect(within(gmv).queryByText(/（展示值）/)).toBeNull();
+    expect(screen.getAllByText(/不限/).length).toBeGreaterThan(0);
   });
 
   it('rejects a reversed date range before sending a request', async () => {

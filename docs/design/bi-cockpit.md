@@ -1,7 +1,7 @@
 # 经营驾驶舱（BI Cockpit）
 
 > 页面：`/v2/pages/bi-cockpit` · 接口：`GET /v2/bi/cockpit` · 权限点：`page:bi-cockpit`
-> 数据口径的最后更新：2026-12-06。
+> 数据口径的最后更新：2026-12-07。
 
 ## 1. 目标与非目标
 
@@ -42,18 +42,22 @@
 
 ## 3. 接口契约
 
-`GET /v2/bi/cockpit?shop_pk=<int>&preset=7d|30d|90d&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+`GET /v2/bi/cockpit?shop_pk=<int>&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
 
 - `shop_pk` 可省略：全部店铺。
-- `start_date` 与 `end_date` 必须同时出现；跨度 ≤ 366 天；否则 422。
-- API 默认 `preset=30d`；页面首次加载不传预设或日期，直接使用该默认 30 天范围，日期框随后展示实际起止。
-- 页面不提供时间范围下拉；调整开始/结束日期后点“应用”提交，跨度 ≤366 天由前后端同时校验。
+- 时间窗口完全以前端传入的日期为准，与 `/v2/analytics/spu-roi` 的 `w_start` / `w_end` 同一口径：`start_date` 与 `end_date` 各自可选、可只给一端；两端都不传即全历史。
+- 服务端**没有**默认窗口（不再有 `preset=7d|30d|90d`，也没有默认 30 天），**没有**跨度上限（不再有 366 天限制）；只有 `start_date > end_date` 返回 422。
+- 页面首次加载不传日期，直接读全历史；日期框不随后端响应回填，只反映用户输入。调整开始/结束日期后点“应用”提交；清空两端再点“应用”即回到全历史。
+- 页面不提供时间范围下拉。
+- `range.preset`：任一端传入为 `custom`，两端都不传为 `all`。
+- `range.start` / `range.end`：实际生效范围。请求缺省的那一端用本次事实数据的最早/最晚日补齐；完全没有数据时为 `null`，`days` 为 0、`series` 为空数组。
+- `previous`（上一周期）只在 `start_date` 与 `end_date` **同时**给出时计算，此时 `previous_start` / `previous_end` 为前一等长窗口；半开或全历史时 `previous` 与两个 previous 日期均为 `null`，页面不显示涨跌。
 - 响应为裸 JSON（与 `/v2/analytics/spu-roi` 一致），不含 4 字段 envelope。
 
 ```json
 {
   "range": {
-    "start": "2026-11-07", "end": "2026-12-06", "days": 30, "preset": "30d",
+    "start": "2026-11-07", "end": "2026-12-06", "days": 30, "preset": "custom",
     "timezone": "Asia/Ho_Chi_Minh", "timezone_source": "shop",
     "previous_start": "2026-10-08", "previous_end": "2026-11-06"
   },
@@ -85,7 +89,7 @@
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
 | 日净利 | 利润引擎按日聚合（`read_daily_net_profit`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
-| 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎 |
+| 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
 | 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |
 
@@ -95,9 +99,10 @@
 
 ## 5. 时区
 
-- **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释，默认终点 T-1。
+- **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。
 - **全部店铺**：沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面明确标注“全部店铺 · UTC 日界”。
 - 不猜测、不混用：两种口径不会在同一响应里混合。
+- 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。
 
 ## 6. 权限与页面
 
@@ -108,6 +113,6 @@
 
 ## 7. 验证
 
-- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店 UTC、参数校验、页面路由。
+- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店 UTC、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由。
 - `frontend/src/pages/bi-cockpit/*.test.ts(x)`：服务端数值直接展示、Top SPU 深链、错误重试、展示差值边界。
 - 手工：同一店铺同一窗口，驾驶舱 KPI 与 `/v2/pages/spu-roi` 的 totals 一致。

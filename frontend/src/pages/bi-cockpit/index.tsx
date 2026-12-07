@@ -96,8 +96,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     const controller = new AbortController();
     const params = new URLSearchParams();
     if (appliedRange !== null) {
-      params.set('start_date', appliedRange.start);
-      params.set('end_date', appliedRange.end);
+      if (appliedRange.start) params.set('start_date', appliedRange.start);
+      if (appliedRange.end) params.set('end_date', appliedRange.end);
     }
     if (shopPk !== null) params.set('shop_pk', String(shopPk));
     const query = params.toString();
@@ -108,7 +108,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         const decoded = decodeCockpit(data);
         if (current) {
           setPayload(decoded);
-          setDraftRange({ start: decoded.range.start, end: decoded.range.end });
           setLoading(false);
         }
       })
@@ -123,17 +122,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   }, [bootstrap.rootPath, appliedRange, shopPk, refresh, blockReads]);
 
   const applyCustomRange = () => {
-    if (!draftRange.start || !draftRange.end) {
-      setDateError('请选择开始和结束日期');
-      return;
-    }
-    if (draftRange.start > draftRange.end) {
+    if (draftRange.start && draftRange.end && draftRange.start > draftRange.end) {
       setDateError('开始日期不能晚于结束日期');
-      return;
-    }
-    const span = (Date.parse(draftRange.end) - Date.parse(draftRange.start)) / 86_400_000 + 1;
-    if (span > 366) {
-      setDateError('时间范围不能超过 366 天');
       return;
     }
     setDateError('');
@@ -141,6 +131,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   };
 
   const retry = () => { if (!retryBlocked) setRefresh((value) => value + 1); };
+  const spuWindowQuery = `&w_start=${appliedRange?.start ?? ''}&w_end=${appliedRange?.end ?? ''}`;
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
@@ -202,12 +193,12 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     {payload && totals && <>
       {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <MetricCard label="GMV" value={formatMoney(totals.gmv)} hint="已付款订单行金额，CNY" change={displayChange(totals.gmv, payload.previous.gmv)} />
+        <MetricCard label="GMV" value={formatMoney(totals.gmv)} hint="已付款订单行金额，CNY" change={displayChange(totals.gmv, payload.previous?.gmv ?? null)} />
         <MetricCard label="净收入" value={formatMoney(totals.net_revenue)} hint="结算净额 + 未结算净额估算" />
         <MetricCard label="净利" value={formatMoney(totals.net_profit)} hint="净收入 − 货本 − 广告消耗" tone={(toNumber(totals.net_profit) ?? 0) < 0 ? 'danger' : undefined} />
-        <MetricCard label="广告花费" value={formatMoney(totals.ad_spend)} hint="产品维度广告消耗，CNY" change={displayChange(totals.ad_spend, payload.previous.ad_spend)} />
+        <MetricCard label="广告花费" value={formatMoney(totals.ad_spend)} hint="产品维度广告消耗，CNY" change={displayChange(totals.ad_spend, payload.previous?.ad_spend ?? null)} />
         <MetricCard label="真实 ROI" value={formatRoi(totals.roi_real)} hint="已结算口径；无样本显示 —" />
-        <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), String(payload.previous.order_count))} />
+        <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), payload.previous ? String(payload.previous.order_count) : null)} />
       </div>
 
       <Card>
@@ -252,7 +243,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
                       {payload.top_spus.map((spu) => <Table.Row className="erp-table-row" key={spu.spu_pk} id={spu.spu_pk}>
                         <Table.Cell className="erp-table-cell">
                           {spu.shop_pk !== null && spu.spu_id
-                            ? <Link href={pathFor(bootstrap.rootPath, `/v2/pages/spu-roi?shop_pk=${spu.shop_pk}&spu_ids=${encodeURIComponent(spu.spu_id)}&w_start=${payload.range.start}&w_end=${payload.range.end}`)}>
+                            ? <Link href={pathFor(bootstrap.rootPath, `/v2/pages/spu-roi?shop_pk=${spu.shop_pk}&spu_ids=${encodeURIComponent(spu.spu_id)}${spuWindowQuery}`)}>
                               <span className="block max-w-64 break-words">{spu.title ?? spu.spu_id}</span>
                             </Link>
                             : <span className="block max-w-64 break-words">{spu.title ?? spu.spu_id ?? '—'}</span>}

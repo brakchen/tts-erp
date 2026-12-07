@@ -4,14 +4,14 @@ import { decodeShopAlias } from '../../shared/shop-name';
 export type DecimalText = string | null;
 
 export interface CockpitRange {
-  start: string;
-  end: string;
+  start: string | null;
+  end: string | null;
   days: number;
   preset: string;
   timezone: string;
   timezone_source: string;
-  previous_start: string;
-  previous_end: string;
+  previous_start: string | null;
+  previous_end: string | null;
 }
 
 export interface CockpitTotals {
@@ -71,7 +71,7 @@ export interface CockpitPayload {
   scope: { shop_pk: number | null; shop_count: number };
   currency: { display: string; usd_cny: string; vnd_cny: string; as_of: string };
   totals: CockpitTotals;
-  previous: CockpitPrevious;
+  previous: CockpitPrevious | null;
   series: CockpitSeriesPoint[];
   shops: CockpitShopRow[];
   top_spus: CockpitSpuRow[];
@@ -126,14 +126,14 @@ function identity(value: unknown): number {
 function decodeRange(value: unknown): CockpitRange {
   const row = object(value);
   return {
-    start: text(row.start),
-    end: text(row.end),
+    start: nullableText(row.start),
+    end: nullableText(row.end),
     days: count(row.days),
     preset: text(row.preset),
     timezone: text(row.timezone),
     timezone_source: text(row.timezone_source),
-    previous_start: text(row.previous_start),
-    previous_end: text(row.previous_end),
+    previous_start: nullableText(row.previous_start),
+    previous_end: nullableText(row.previous_end),
   };
 }
 
@@ -195,11 +195,20 @@ function decodeSpuRow(value: unknown): CockpitSpuRow {
   };
 }
 
+function decodePrevious(value: unknown): CockpitPrevious | null {
+  if (value === null || value === undefined) return null;
+  const row = object(value);
+  return {
+    gmv: decimalText(row.gmv),
+    order_count: count(row.order_count),
+    ad_spend: decimalText(row.ad_spend),
+  };
+}
+
 export function decodeCockpit(value: unknown): CockpitPayload {
   const row = object(value);
   const scope = object(row.scope);
   const currency = object(row.currency);
-  const previous = object(row.previous);
   return {
     range: decodeRange(row.range),
     scope: {
@@ -213,11 +222,7 @@ export function decodeCockpit(value: unknown): CockpitPayload {
       as_of: text(currency.as_of),
     },
     totals: decodeTotals(row.totals),
-    previous: {
-      gmv: decimalText(previous.gmv),
-      order_count: count(previous.order_count),
-      ad_spend: decimalText(previous.ad_spend),
-    },
+    previous: decodePrevious(row.previous),
     series: array(row.series, decodeSeriesPoint),
     shops: array(row.shops, decodeShopRow),
     top_spus: array(row.top_spus, decodeSpuRow),

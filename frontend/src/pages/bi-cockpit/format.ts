@@ -52,8 +52,8 @@ export function toNumber(value: DecimalText): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-export function formatDateRange(start: string, end: string): string {
-  return `${start} — ${end}`;
+export function formatDateRange(start: string | null, end: string | null): string {
+  return start !== null && end !== null ? `${start} — ${end}` : '不限';
 }
 
 export function timezoneLabel(timezone: string, source: string): string {

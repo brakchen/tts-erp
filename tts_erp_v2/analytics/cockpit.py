@@ -21,7 +21,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -50,8 +50,6 @@ log = logging.getLogger("tts_erp_v2.analytics.cockpit")
 
 router = APIRouter(prefix="/v2/bi", tags=["bi"])
 
-_PRESET_DAYS: dict[str, int] = {"7d": 7, "30d": 30, "90d": 90}
-_MAX_RANGE_DAYS = 366
 # Same product-level endpoint the profitability engine reads; campaign change
 # logs must not be summed into spend or it double-counts.
 _AD_DAILY_ENDPOINT = "/oec_ads/shopping/v1/oec/stat/post_product_list"
@@ -67,8 +65,7 @@ WITH paid_orders AS (
     FROM commerce.sales_orders so
     JOIN commerce.shops s ON s.id = so.shop_pk
     WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-      AND coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz)
-      AND coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz)
+      {window_filter}
       AND {authorized}
       {shop_filter}
 ),
@@ -96,8 +93,7 @@ FROM plugin.ad_daily d
 JOIN commerce.shops s
   ON s.platform = 'tiktok' AND s.shop_id = d.seller_id
 WHERE d.endpoint = :endpoint
-  AND d.day >= CAST(:ad_start AS date)
-  AND d.day < CAST(:ad_end AS date)
+  {window_filter}
   AND {authorized}
   {shop_filter}
 GROUP BY s.id, d.day
@@ -128,13 +124,6 @@ class _Window:
     def days(self) -> int:
         return (self.end - self.start).days + 1
 
-    def utc_bounds(self) -> tuple[datetime, datetime]:
-        start = datetime.combine(self.start, datetime.min.time(), tzinfo=self.zone)
-        end = datetime.combine(
-            self.end + timedelta(days=1), datetime.min.time(), tzinfo=self.zone
-        )
-        return start.astimezone(UTC), end.astimezone(UTC)
-
     def previous(self) -> _Window:
         end = self.start - timedelta(days=1)
         return _Window(
@@ -155,52 +144,14 @@ def _as_decimal(value: Any) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value or 0))
 
 
-def _resolve_window(
-    session: Session,
-    *,
-    shop_pk: int | None,
-    preset: str,
-    start_date: date | None,
-    end_date: date | None,
-) -> _Window:
+def _reporting_zone(session: Session, *, shop_pk: int | None) -> tuple[tzinfo, str]:
     if shop_pk is None:
-        zone: tzinfo = UTC
-        zone_name = "UTC"
-    else:
-        try:
-            zone = reporting_timezone(session, shop_pk=shop_pk)
-        except ReportingTimezoneUnavailable as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        zone_name = zone.key if isinstance(zone, ZoneInfo) else str(zone)
-
-    if (start_date is None) != (end_date is None):
-        raise HTTPException(
-            status_code=422, detail="start_date and end_date must be provided together"
-        )
-    if start_date is not None and end_date is not None:
-        if start_date > end_date:
-            raise HTTPException(
-                status_code=422, detail="start_date must be <= end_date"
-            )
-        span = (end_date - start_date).days + 1
-        if span > _MAX_RANGE_DAYS:
-            raise HTTPException(
-                status_code=422,
-                detail=f"date range must be <= {_MAX_RANGE_DAYS} days",
-            )
-        return _Window(
-            start=start_date, end=end_date, zone=zone, zone_name=zone_name
-        )
-
-    days = _PRESET_DAYS[preset]
-    today = datetime.now(tz=zone).date()
-    end = today - timedelta(days=1)
-    return _Window(
-        start=end - timedelta(days=days - 1),
-        end=end,
-        zone=zone,
-        zone_name=zone_name,
-    )
+        return UTC, "UTC"
+    try:
+        zone = reporting_timezone(session, shop_pk=shop_pk)
+    except ReportingTimezoneUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return zone, zone.key if isinstance(zone, ZoneInfo) else str(zone)
 
 
 def _shop_rows(
@@ -217,22 +168,43 @@ def _shop_rows(
 def _order_rows(
     session: Session,
     *,
-    window: _Window,
+    zone: tzinfo,
+    zone_name: str,
+    start: date | None,
+    end: date | None,
     shop_pk: int | None,
     authorized: str,
     shop_filter: str,
 ) -> list[dict[str, Any]]:
-    ws, we = window.utc_bounds()
+    conditions: list[str] = []
     params: dict[str, Any] = {
-        "tz": window.zone_name,
+        "tz": zone_name,
         "paid_statuses": sorted(PAID_SALES_ORDER_STATUSES),
-        "ws": ws,
-        "we": we,
     }
+    if start is not None:
+        conditions.append(
+            "AND coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz)"
+        )
+        params["ws"] = datetime.combine(
+            start, datetime.min.time(), tzinfo=zone
+        ).astimezone(UTC)
+    if end is not None:
+        conditions.append(
+            "AND coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz)"
+        )
+        params["we"] = datetime.combine(
+            end + timedelta(days=1), datetime.min.time(), tzinfo=zone
+        ).astimezone(UTC)
     if shop_pk is not None:
         params["shop_pk"] = shop_pk
     rows = session.execute(
-        text(_ORDERS_SQL.format(authorized=authorized, shop_filter=shop_filter)),
+        text(
+            _ORDERS_SQL.format(
+                authorized=authorized,
+                shop_filter=shop_filter,
+                window_filter="\n      ".join(conditions),
+            )
+        ),
         params,
     ).mappings()
     return [dict(row) for row in rows]
@@ -241,20 +213,30 @@ def _order_rows(
 def _ad_rows(
     session: Session,
     *,
-    window: _Window,
+    start: date | None,
+    end: date | None,
     shop_pk: int | None,
     authorized: str,
     shop_filter: str,
 ) -> list[dict[str, Any]]:
-    params: dict[str, Any] = {
-        "endpoint": _AD_DAILY_ENDPOINT,
-        "ad_start": window.start,
-        "ad_end": window.end + timedelta(days=1),
-    }
+    conditions: list[str] = []
+    params: dict[str, Any] = {"endpoint": _AD_DAILY_ENDPOINT}
+    if start is not None:
+        conditions.append("AND d.day >= CAST(:ad_start AS date)")
+        params["ad_start"] = start
+    if end is not None:
+        conditions.append("AND d.day < CAST(:ad_end AS date)")
+        params["ad_end"] = end + timedelta(days=1)
     if shop_pk is not None:
         params["shop_pk"] = shop_pk
     rows = session.execute(
-        text(_AD_SQL.format(authorized=authorized, shop_filter=shop_filter)),
+        text(
+            _AD_SQL.format(
+                authorized=authorized,
+                shop_filter=shop_filter,
+                window_filter="\n  ".join(conditions),
+            )
+        ),
         params,
     ).mappings()
     return [dict(row) for row in rows]
@@ -409,7 +391,6 @@ def get_cockpit(
     request: Request,
     session: Annotated[Session, Depends(get_session)],
     shop_pk: Annotated[int | None, Query(ge=1)] = None,
-    preset: Annotated[Literal["7d", "30d", "90d"], Query()] = "30d",
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
 ) -> Any:
@@ -420,7 +401,6 @@ def get_cockpit(
                 session,
                 calculated_at=calculated_at,
                 shop_pk=shop_pk,
-                preset=preset,
                 start_date=start_date,
                 end_date=end_date,
             )
@@ -435,59 +415,40 @@ def _cockpit_payload(
     *,
     calculated_at: datetime,
     shop_pk: int | None,
-    preset: str,
     start_date: date | None,
     end_date: date | None,
 ) -> Any:
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be <= end_date")
     authorized = authorized_shop_clause("s")
     shop_filter = "AND s.id = :shop_pk" if shop_pk is not None else ""
     shop_meta = _shop_rows(session, shop_pk=shop_pk, authorized=authorized)
     if shop_pk is not None and not shop_meta:
         raise HTTPException(status_code=404, detail="shop not found or not authorized")
-    window = _resolve_window(
-        session,
-        shop_pk=shop_pk,
-        preset=preset,
-        start_date=start_date,
-        end_date=end_date,
-    )
-    previous = window.previous()
+    zone, zone_name = _reporting_zone(session, shop_pk=shop_pk)
+    bounded = start_date is not None and end_date is not None
 
     usd_cny, vnd_per_cny = conversion_rates(session)
 
+    fact_kwargs = {
+        "shop_pk": shop_pk,
+        "authorized": authorized,
+        "shop_filter": shop_filter,
+    }
     order_rows = _order_rows(
         session,
-        window=window,
-        shop_pk=shop_pk,
-        authorized=authorized,
-        shop_filter=shop_filter,
+        zone=zone,
+        zone_name=zone_name,
+        start=start_date,
+        end=end_date,
+        **fact_kwargs,
     )
-    ad_rows = _ad_rows(
-        session,
-        window=window,
-        shop_pk=shop_pk,
-        authorized=authorized,
-        shop_filter=shop_filter,
-    )
-    previous_order_rows = _order_rows(
-        session,
-        window=previous,
-        shop_pk=shop_pk,
-        authorized=authorized,
-        shop_filter=shop_filter,
-    )
-    previous_ad_rows = _ad_rows(
-        session,
-        window=previous,
-        shop_pk=shop_pk,
-        authorized=authorized,
-        shop_filter=shop_filter,
-    )
+    ad_rows = _ad_rows(session, start=start_date, end=end_date, **fact_kwargs)
 
     scope = ProfitScope(
         shop_pk=shop_pk,
-        start_date=window.start,
-        end_date=window.end,
+        start_date=start_date,
+        end_date=end_date,
     )
     view = RowView(
         sort=SortField.NET_PROFIT,
@@ -501,16 +462,76 @@ def _cockpit_payload(
     )
     profit_by_day = {item.day: item.net_profit_cny for item in daily_profit}
 
+    fact_days = [row["report_day"] for row in order_rows]
+    fact_days += [row["report_day"] for row in ad_rows]
+    fact_days += list(profit_by_day)
+    effective_start = (
+        start_date
+        if start_date is not None
+        else (min(fact_days) if fact_days else None)
+    )
+    effective_end = (
+        end_date if end_date is not None else (max(fact_days) if fact_days else None)
+    )
+
+    previous_facts: dict[str, Any] | None = None
+    previous_start: date | None = None
+    previous_end: date | None = None
+    if bounded:
+        previous = _Window(
+            start=start_date, end=end_date, zone=zone, zone_name=zone_name
+        ).previous()
+        previous_facts = _window_facts(
+            _order_rows(
+                session,
+                zone=zone,
+                zone_name=zone_name,
+                start=previous.start,
+                end=previous.end,
+                **fact_kwargs,
+            ),
+            _ad_rows(
+                session,
+                start=previous.start,
+                end=previous.end,
+                **fact_kwargs,
+            ),
+            usd_cny=usd_cny,
+            vnd_per_cny=vnd_per_cny,
+        )
+        previous_start = previous.start
+        previous_end = previous.end
+
+    days = 0
+    series: list[dict[str, Any]] = []
+    if (
+        effective_start is not None
+        and effective_end is not None
+        and effective_start <= effective_end
+    ):
+        effective = _Window(
+            start=effective_start, end=effective_end, zone=zone, zone_name=zone_name
+        )
+        days = effective.days
+        series = _daily_series(
+            window=effective,
+            order_rows=order_rows,
+            ad_rows=ad_rows,
+            profit_by_day=profit_by_day,
+            usd_cny=usd_cny,
+            vnd_per_cny=vnd_per_cny,
+        )
+
     return {
         "range": {
-            "start": window.start.isoformat(),
-            "end": window.end.isoformat(),
-            "days": window.days,
-            "preset": preset if start_date is None else "custom",
-            "timezone": window.zone_name,
+            "start": effective_start.isoformat() if effective_start else None,
+            "end": effective_end.isoformat() if effective_end else None,
+            "days": days,
+            "preset": "custom" if (start_date is not None or end_date is not None) else "all",
+            "timezone": zone_name,
             "timezone_source": "shop" if shop_pk is not None else "all-shops-utc",
-            "previous_start": previous.start.isoformat(),
-            "previous_end": previous.end.isoformat(),
+            "previous_start": previous_start.isoformat() if previous_start else None,
+            "previous_end": previous_end.isoformat() if previous_end else None,
         },
         "scope": {"shop_pk": shop_pk, "shop_count": len(shop_meta)},
         "currency": {
@@ -525,20 +546,8 @@ def _cockpit_payload(
             "as_of": overview.basis.fx.as_of.isoformat(),
         },
         "totals": _totals_payload(overview.totals),
-        "previous": _window_facts(
-            previous_order_rows,
-            previous_ad_rows,
-            usd_cny=usd_cny,
-            vnd_per_cny=vnd_per_cny,
-        ),
-        "series": _daily_series(
-            window=window,
-            order_rows=order_rows,
-            ad_rows=ad_rows,
-            profit_by_day=profit_by_day,
-            usd_cny=usd_cny,
-            vnd_per_cny=vnd_per_cny,
-        ),
+        "previous": previous_facts,
+        "series": series,
         "shops": _shops_breakdown(
             shop_meta=shop_meta,
             order_rows=order_rows,
