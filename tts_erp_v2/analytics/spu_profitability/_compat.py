@@ -39,6 +39,5 @@ def read_legacy_overview(
             fee_rate=fee_rate,
             listed_only=listed_only,
             delisted_only=delisted_only,
-            legacy_include_all=scope.include_inactive,
             projection_lookback_days=projection_lookback_days,
         )

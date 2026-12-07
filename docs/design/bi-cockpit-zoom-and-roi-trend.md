@@ -118,7 +118,7 @@
 
 - 四个 ROI 用到的输入，按天必须全部取真实值：`net_revenue`（已结算 + 未结算估算，含已确认未结算退款）、`units_sold`、`strict_full_loss_cancelled_qty`、`strict_full_loss_qty`、`spend`、`ad_gmv`。
 - 退款拆分字段（`refund_only_*` / `refund_return_*`）不参与这四个 ROI 的公式（只影响有效销售与退款率），按天不需要补。
-- **验收判据**：任取一天 d，按天 ROI(d) 必须等于 `/v2/analytics/spu-roi?shop_pk=…&w_start=d&w_end=d` 的 `totals` 四个 ROI，逐项精确相等（Decimal 比较，不放宽容差）。测试至少覆盖三类日子：有广告消耗、无广告消耗（四个 ROI 为 `null`）、有严格全损。
+- **验收判据**：任取一天 d，按天 ROI(d) 必须等于**驾驶舱同窗口 `totals`** 的四个 ROI，逐项精确相等（Decimal 比较，不放宽容差）。`/v2/analytics/spu-roi` 的默认请求已对齐到驾驶舱的同一 SPU 集合（同样只取目录状态 `activate` 的 SPU），因此与该接口同日的 `totals` 也逐项相等。测试至少覆盖三类日子：有广告消耗、无广告消耗（四个 ROI 为 `null`）、有严格全损。
 - 页面**不**标注"口径不同"；广告系统保本 ROI 仍按现有约定带 `≈`（已知成本下限估算）。
 - `docs/design/bi-cockpit.md` 的指标口径表补两行：按天四个 ROI 的来源，以及"与 spu-roi 同窗口 totals 一致"。
 

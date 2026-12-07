@@ -141,14 +141,12 @@ def _read_overview_in_snapshot(
     fee_rate: Decimal | None = None,
     listed_only: bool = False,
     delisted_only: bool = False,
-    legacy_include_all: bool | None = None,
     projection_lookback_days: int = 30,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _implementation._scope_catalog_flags(
         scope,
         listed_only=listed_only,
         delisted_only=delisted_only,
-        legacy_include_all=legacy_include_all,
     )
     return _implementation._query_spu_roi(
         session,

@@ -34,6 +34,13 @@ def money(value: Decimal) -> str:
     return format(value.quantize(Q4, rounding=ROUND_HALF_UP), "f")
 
 
+def same_number(left: str | None, right: str | None) -> bool:
+    """两个接口的金额/比率都是 4 位小数字符串,按 Decimal 精确比较。"""
+    if left is None or right is None:
+        return left is None and right is None
+    return Decimal(left) == Decimal(right)
+
+
 @pytest.fixture(autouse=True)
 def _wipe_cockpit_rows(db_engine, _isolate_state):
     _wipe(db_engine)
@@ -104,25 +111,27 @@ def _seed_fx(db_engine) -> None:
             )
 
 
-def _seed_shop(session: Session) -> int:
+def _seed_shop(session: Session, *, seller: str = SELLER) -> int:
     shop = ChannelAccount(
-        platform="tiktok", shop_id=SELLER, account_name="TEST 驾驶舱店铺", region="VN"
+        platform="tiktok", shop_id=seller, account_name="TEST 驾驶舱店铺", region="VN"
     )
     session.add(shop)
     session.flush()
-    authorize_test_shop(session, shop.id, SELLER)
+    authorize_test_shop(session, shop.id, seller)
     return shop.id
 
 
-def _seed_spu(session: Session, shop_pk: int) -> int:
+def _seed_spu(
+    session: Session, shop_pk: int, *, spu_id: str = SPU_ID, status: str = "ACTIVATE"
+) -> int:
     return session.execute(
         text(
             "INSERT INTO commerce.products_spu "
             "(shop_pk, spu_id, title, status, main_image_url) "
-            "VALUES (:shop, :spu, 'TEST 驾驶舱 SPU', 'ACTIVATE', 'https://img.test/x.png') "
+            "VALUES (:shop, :spu, 'TEST 驾驶舱 SPU', :status, 'https://img.test/x.png') "
             "RETURNING id"
         ),
-        {"shop": shop_pk, "spu": SPU_ID},
+        {"shop": shop_pk, "spu": spu_id, "status": status},
     ).scalar_one()
 
 
@@ -161,7 +170,14 @@ def _seed_order(
     )
 
 
-def _seed_ad(session: Session, *, day: date, spend: str) -> None:
+def _seed_ad(
+    session: Session,
+    *,
+    day: date,
+    spend: str,
+    seller: str = SELLER,
+    product: str = SPU_ID,
+) -> None:
     session.execute(
         text(
             "INSERT INTO plugin.ad_daily ("
@@ -175,9 +191,9 @@ def _seed_ad(session: Session, *, day: date, spend: str) -> None:
             " mixed_real_cost = EXCLUDED.mixed_real_cost, updated_at = now()"
         ),
         {
-            "seller": SELLER,
+            "seller": seller,
             "campaign": f"TEST_CAMPAIGN_{day.isoformat()}",
-            "product": SPU_ID,
+            "product": product,
             "day": day,
             "spend": spend,
             "gmv": spend,
@@ -426,6 +442,92 @@ def test_cockpit_without_dates_covers_full_history(api_client, readonly_key, see
         "2026-09-01",
     ]
     assert payload["totals"]["order_count"] == 2
+
+
+def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
+    api_client, readonly_key, db_engine
+):
+    """驾驶舱与 spu-roi 默认请求必须选出同一批 SPU。
+
+    店铺里有一个已停用(目录状态非 activate)但当日仍有销售的 SPU:默认请求
+    与驾驶舱都不计入它,两边的 totals 逐项精确相等。
+    """
+    _seed_fx(db_engine)
+    seller = "TEST_COCKPIT_ALIGNED"
+    active_spu = "TEST_COCKPIT_ALIGNED_ACTIVE"
+    deactivated_spu = "TEST_COCKPIT_ALIGNED_DEACTIVATED"
+    with Session(db_engine) as session:
+        shop_pk = _seed_shop(session, seller=seller)
+        active_pk = _seed_spu(session, shop_pk, spu_id=active_spu)
+        deactivated_pk = _seed_spu(
+            session, shop_pk, spu_id=deactivated_spu, status="DEACTIVATE"
+        )
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=active_pk,
+            order_id="TEST_COCKPIT_ALIGNED_ORDER_ACTIVE",
+            at=datetime(2026, 9, 1, 8, 0, tzinfo=UTC),
+            qty="2",
+            unit_price="500000",
+        )
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=deactivated_pk,
+            order_id="TEST_COCKPIT_ALIGNED_ORDER_DEACTIVATED",
+            at=datetime(2026, 9, 1, 8, 0, tzinfo=UTC),
+            qty="1",
+            unit_price="500000",
+        )
+        _seed_ad(
+            session,
+            day=date(2026, 9, 1),
+            spend="10",
+            seller=seller,
+            product=active_spu,
+        )
+        session.commit()
+
+    cockpit = api_client.get(
+        "/v2/bi/cockpit",
+        params={
+            "shop_pk": shop_pk,
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-01",
+        },
+        headers={"X-API-Key": readonly_key},
+    )
+    assert cockpit.status_code == 200, cockpit.text
+    cockpit_totals = cockpit.json()["totals"]
+
+    roi = api_client.get(
+        "/v2/analytics/spu-roi",
+        params={
+            "shop_pk": shop_pk,
+            "w_start": "2026-09-01",
+            "w_end": "2026-09-01",
+        },
+        headers={"X-API-Key": readonly_key},
+    )
+    assert roi.status_code == 200, roi.text
+    roi_body = roi.json()
+    roi_totals = roi_body["totals"]
+
+    # 已停用的 SPU 不进两边的行范围(spu-roi 默认请求已对齐驾驶舱)
+    assert {item["spu_id"] for item in roi_body["items"]} == {active_spu}
+    assert cockpit_totals["spu_count"] == 1
+    assert cockpit_totals["order_count"] == 1
+
+    assert same_number(cockpit_totals["gmv"], roi_totals["gmv"])
+    assert same_number(cockpit_totals["sales"], roi_totals["sales"])
+    assert same_number(cockpit_totals["net_revenue"], roi_totals["net_revenue"])
+    assert same_number(cockpit_totals["net_profit"], roi_totals["net_profit"])
+    assert same_number(cockpit_totals["ad_spend"], roi_totals["spend"])
+    assert same_number(cockpit_totals["roi_real"], roi_totals["roi_real"])
+    assert same_number(cockpit_totals["refund_rate"], roi_totals["refund_rate"])
+    assert cockpit_totals["order_count"] == roi_totals["order_count"]
+    assert cockpit_totals["spu_count"] == roi_totals["row_count"]
 
 
 def test_cockpit_page_renders_through_the_react_renderer(api_client, readonly_key, release):

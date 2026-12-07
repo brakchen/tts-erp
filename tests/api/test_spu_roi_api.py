@@ -3256,21 +3256,21 @@ def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
 def test_spu_roi_include_all_filters_non_active_status(
     api_client, readonly_key, db_engine
 ):
-    """§5.1-7 include_all = 全部 ACTIVE SPU:DEACTIVATE 状态不进行范围。
+    """§5.1-7 目录状态只取 ACTIVE:DEACTIVATE 状态不进行范围。
 
-    默认(不含 include_all)仍按"有活动"返回(不按状态裁剪),include_all
-    目录查询加 status ILIKE 'activate' 后 DEACTIVATE 目录行被排除。
+    默认请求与驾驶舱同口径,只返回目录状态 ACTIVE 且有活动的 SPU;
+    include_all=true 补上无活动的 ACTIVE 目录行,仍然不含 DEACTIVATE。
     """
     with Session(db_engine) as sess:
         _seed(sess, _seed_status_mix)
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    # 默认:有活动的 ACTIVATE + DEACTIVATE 都在(状态不参与默认行范围)
+    # 默认:只含 ACTIVE 且有活动的行(已停用 SPU 不计入)
     r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
     body = r.json()
-    assert body["total"] == 2
+    assert body["total"] == 1
     by_id = {i["spu_id"] for i in body["items"]}
-    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_ON"}
+    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON"}
 
     # include_all=true:只含 ACTIVE 状态(含无活动),DEACTIVATE 一律排除
     r2 = api_client.get(
@@ -3284,6 +3284,66 @@ def test_spu_roi_include_all_filters_non_active_status(
     assert by_id2 == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_ACTIVE_IDLE"}
     assert "TEST_ROI_SPU_DEACTIVE_ON" not in by_id2
     assert "TEST_ROI_SPU_DEACTIVE_IDLE" not in by_id2
+
+
+def test_spu_roi_default_excludes_deactivated_spu_with_sales(
+    api_client, readonly_key, db_engine
+):
+    """默认请求不再计入目录状态非 activate 的 SPU(与驾驶舱同口径)。
+
+    店铺里有一个已停用但窗口内仍有销售的 SPU:默认请求不计入它;
+    include_all=true 是"全部 ACTIVE 目录行"(补上无活动行),仍不含已停用 SPU。
+    """
+    seller = "TEST_SELLER_ALIGNED"
+
+    def _seed_aligned(sess):
+        shop_pk = _seed_shop(sess, seller)
+        active_pk = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_ALIGNED_ACTIVE")
+        deactivated_pk = _seed_spu(
+            sess, shop_pk, "TEST_ROI_SPU_ALIGNED_DEACTIVE", status="DEACTIVATE"
+        )
+        for suffix, spu_pk in (
+            ("ACTIVE", active_pk),
+            ("DEACTIVE", deactivated_pk),
+        ):
+            _seed_order_line(
+                sess,
+                shop_pk=shop_pk,
+                spu_pk=spu_pk,
+                order_id=f"TEST_ORDER_ALIGNED_{suffix}",
+                status=PAID_ORDER_STATUS,
+                line_ext=f"TEST_LINE_ALIGNED_{suffix}",
+                qty="1",
+                unit_price="263300",
+                paid=True,
+            )
+        return shop_pk
+
+    with Session(db_engine) as sess:
+        shop_pk = _seed(sess, _seed_aligned)
+
+    h = {"Authorization": f"Bearer {readonly_key}"}
+    default = api_client.get(
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+    )
+    assert default.status_code == 200, default.text
+    body = default.json()
+    assert {i["spu_id"] for i in body["items"]} == {"TEST_ROI_SPU_ALIGNED_ACTIVE"}
+    assert body["totals"]["row_count"] == 1
+    assert body["totals"]["total_orders"] == 1
+
+    every = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"shop_pk": shop_pk, "include_all": "true"},
+    )
+    assert every.status_code == 200, every.text
+    every_body = every.json()
+    assert {i["spu_id"] for i in every_body["items"]} == {
+        "TEST_ROI_SPU_ALIGNED_ACTIVE"
+    }
+    assert every_body["totals"]["row_count"] == 1
+    assert every_body["totals"]["total_orders"] == 1
 
 
 def test_spu_roi_listed_only_filters_status_without_include_all(

@@ -156,12 +156,19 @@ class ProfitScope:
 
     ``spu_ids`` remains as a compatibility constructor field for existing typed
     callers. New callers should pass one explicit ``selection``.
+
+    ``include_inactive`` drops the catalog status filter, so DEACTIVATE /
+    DELETED rows stay in the selection.  ``include_without_activity`` keeps the
+    catalog rows that have no fact inside the window.  The two are separate
+    because the stable endpoint's ``include_all`` parameter means the latter
+    only -- it never widens the catalog to deactivated SPUs.
     """
 
     shop_pk: int | None
     start_date: date | None = None
     end_date: date | None = None
     include_inactive: bool = False
+    include_without_activity: bool = False
     spu_ids: tuple[str, ...] | None = None
     selection: SpuSelection | None = None
 

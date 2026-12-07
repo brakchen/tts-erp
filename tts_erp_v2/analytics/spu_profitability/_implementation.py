@@ -3615,29 +3615,24 @@ def _scope_catalog_flags(
     *,
     listed_only: bool = False,
     delisted_only: bool = False,
-    legacy_include_all: bool | None = None,
 ) -> tuple[bool, bool]:
     """Return ``(active_only, include_without_activity)`` for one scope.
 
     The window read and the daily read share this one computation, so both
     select the same SPU set for the same scope.  The daily read uses the
-    default view: no listed-only, no delisted-only, no legacy include-all.
+    default view: no listed-only, no delisted-only, and the scope's own
+    flags.
+
+    ``include_inactive`` is the only switch that drops the catalog status
+    filter, and a scope that keeps the deactivated rows also keeps the rows
+    without activity.  ``include_without_activity`` is separate: the stable
+    endpoint's ``include_all`` parameter adds the catalog rows without
+    activity and keeps the ACTIVE-only catalog, so the two never travel
+    together.
     """
-    active_only = (
-        not delisted_only
-        and (
-            listed_only
-            or (
-                legacy_include_all
-                if legacy_include_all is not None
-                else not scope.include_inactive
-            )
-        )
-    )
+    active_only = not delisted_only and (listed_only or not scope.include_inactive)
     include_without_activity = (
-        legacy_include_all
-        if legacy_include_all is not None
-        else scope.include_inactive
+        scope.include_inactive or scope.include_without_activity
     )
     return active_only, include_without_activity
 
