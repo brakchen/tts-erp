@@ -597,8 +597,13 @@ def test_daily_facts_sum_to_the_window_facts_field_by_field(
     assert a["refund_only_qty"] == 1
     assert a["refund_cancelled_qty"] == 2
     assert a["refund_cancelled_missing_lines"] == 1
-    assert a["strict_full_loss_qty"] == 1
-    assert a["strict_full_loss_order_count"] == 1
+    # Strict full loss = completed and (returned to seller, or delivered /
+    # arrived overseas with a refund that covers the whole order GMV).  The
+    # refunded order A2 is DELIVERED and its completed case refunds 263300,
+    # which is its whole order GMV, so it counts next to the returned-to-
+    # seller order A4.  Only A4 is CANCELLED, so the cancelled quantity stays 1.
+    assert a["strict_full_loss_qty"] == 2
+    assert a["strict_full_loss_order_count"] == 2
     assert a["strict_full_loss_cancelled_qty"] == 1
 
     b = sums[spus["b"]]
@@ -745,7 +750,9 @@ def test_shop_daily_scope_counts_sum_to_the_window_scope_counts(
     assert totals["domestic_cancelled_order_count"] == 3
     assert totals["overseas_cancelled_order_count"] == 0
     assert totals["refund_order_count"] == 2
-    assert totals["current_strict_full_loss_order_count"] == 1
+    # A2 and A4 of SPU A plus D1, the delivered and fully refunded order of
+    # the non-active SPU D that the all-status selection keeps.
+    assert totals["current_strict_full_loss_order_count"] == 3
     assert totals["gmv_vnd"] == Decimal(4081150)
     assert {row.report_day for row in daily} == {
         date(2026, 9, 1),
