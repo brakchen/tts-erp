@@ -2334,9 +2334,10 @@ def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
     finally:
         event.remove(db_engine, "before_cursor_execute", count_query)
     # b8a64dc5 在时区和目录读取各加一条固定授权 SELECT，独立限制以拦住授权 N+1。
-    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测）。
+    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测），
+    # 另加一条全状态目录读取（totals 的计数与金额按店铺内全部状态的 SPU 计算）。
     assert auth_query_count <= 2, (query_count, auth_query_count)
-    assert query_count - auth_query_count <= 31, (query_count, auth_query_count)
+    assert query_count - auth_query_count <= 32, (query_count, auth_query_count)
     narrowed = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,

@@ -788,15 +788,15 @@ def test_daily_facts_reproduce_the_scope_row_count(
 def test_scope_queries_use_the_all_status_catalog_selection(
     db_engine, daily_shop, monkeypatch
 ) -> None:
-    """Pin: the scope counts are defined over every SPU of the shop.
+    """Pin: the totals are defined over every SPU of the shop.
 
-    The scope-level distinct counts cover every SPU of the scope's shop(s)
-    regardless of the catalog status, because non-active SPUs carry real
-    orders.  They must not fall back to the subset of SPUs that produced a
-    row (the row-activity rule) nor to the active-only catalog.  The
-    row-level batch keeps the active catalog, so the rows and the row count
-    stay unchanged.  This test fails if the scope queries are ever built with
-    a smaller SPU set.
+    The scope-level distinct counts and the money totals cover every SPU of
+    the scope's shop(s) regardless of the catalog status, because non-active
+    SPUs carry real orders and ad spend.  They must not fall back to the
+    subset of SPUs that produced a row (the row-activity rule) nor to the
+    active-only catalog.  The rows and the row count stay the active
+    catalog's.  This test fails if the totals are ever built with a smaller
+    SPU set.
     """
 
     shop_pk, spus = daily_shop
@@ -826,11 +826,11 @@ def test_scope_queries_use_the_all_status_catalog_selection(
     assert spus["d"] not in active_pks
     assert set(active_pks) < set(all_status_pks)
 
-    # The window path: the row batch keeps the active catalog, the scope
-    # batch counts every SPU of the shop.
+    # The window path: the fact batch and the scope batch both cover every
+    # SPU of the shop; the rows are filtered back to the active catalog.
     fact_batch = next(batch for batch in captured if "ads" in batch)
     scope_batch = next(batch for batch in captured if "orders" in batch)
-    assert list(fact_batch["projection"].params["selected_pks"]) == active_pks
+    assert list(fact_batch["projection"].params["selected_pks"]) == all_status_pks
     assert (
         list(scope_batch["projection"].params["selected_pks"]) == all_status_pks
     )
@@ -854,11 +854,12 @@ def test_scope_queries_use_the_all_status_catalog_selection(
 def test_non_active_spu_orders_are_in_the_totals_but_not_in_the_rows(
     db_engine, daily_shop
 ) -> None:
-    """A non-active SPU has no row, but its orders count in the totals.
+    """A non-active SPU has no row, but its orders and money count in the totals.
 
-    Non-active SPUs carry real orders.  The rows and the row count stay the
-    active catalog's, while the scope-level distinct counts cover every SPU
-    of the shop regardless of the catalog status.
+    Non-active SPUs carry real orders and ad spend.  The rows and the row
+    count stay the active catalog's, while the scope-level distinct counts
+    and the money totals cover every SPU of the shop regardless of the
+    catalog status.
     """
 
     shop_pk, spus = daily_shop
@@ -870,8 +871,20 @@ def test_non_active_spu_orders_are_in_the_totals_but_not_in_the_rows(
             view=RowView(limit=500),
             calculated_at=_CALCULATED_AT,
         )
+        whole_catalog = read_overview_in_snapshot(
+            session,
+            scope=ProfitScope(
+                shop_pk=shop_pk,
+                start_date=_START,
+                end_date=_END,
+                include_inactive=True,
+            ),
+            view=RowView(limit=500),
+            calculated_at=_CALCULATED_AT,
+        )
 
     assert spus["d"] not in {item.spu_pk for item in overview.items}
+    assert spus["d"] in {item.spu_pk for item in whole_catalog.items}
     assert overview.total == 2
     assert overview.totals.row_count == 2
     assert overview.totals.order_count == 4
@@ -886,6 +899,22 @@ def test_non_active_spu_orders_are_in_the_totals_but_not_in_the_rows(
     assert (
         overview.totals.gmv.quantize(_Q4, rounding=ROUND_HALF_UP) == expected_gmv
     )
+    # 金额与计数同口径：totals 的金额等于全目录（全部状态）口径的金额。
+    for field in (
+        "spend",
+        "sales",
+        "effective_sales",
+        "refund_net_amount",
+        "strict_full_loss_cost",
+        "net_revenue",
+        "cogs_total",
+        "net_profit",
+        "gmv",
+    ):
+        assert getattr(overview.totals, field) == getattr(
+            whole_catalog.totals, field
+        ), field
+    assert overview.totals.order_count == whole_catalog.totals.order_count
 
 
 def test_read_overview_totals_and_daily_net_profit_are_unchanged(
@@ -950,3 +979,46 @@ def test_read_overview_totals_and_daily_net_profit_are_unchanged(
     assert daily_profit[0].net_profit_cny.quantize(
         _Q4, rounding=ROUND_HALF_UP
     ) == expected
+
+
+def test_daily_readers_and_row_rule_keep_the_whole_catalog(
+    db_engine, daily_shop
+) -> None:
+    """The daily readers and the row rule keep every catalog SPU when asked.
+
+    ``include_inactive`` reads the whole catalog regardless of status and
+    ``include_without_activity`` keeps the SPUs that have no fact at all, so
+    one pre-aggregation job can serve every reader.  The user fee override
+    reaches the formula constants unchanged.
+    """
+
+    shop_pk, spus = daily_shop
+    scope = ProfitScope(
+        shop_pk=shop_pk,
+        start_date=_START,
+        end_date=_END,
+        include_inactive=True,
+    )
+    with Session(db_engine) as session:
+        facts = read_spu_daily_facts_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT
+        )
+        constants = read_formula_constants_in_snapshot(
+            session,
+            scope=scope,
+            calculated_at=_CALCULATED_AT,
+            fee_rate=Decimal("0.25"),
+        )
+
+    fact_pks = {fact.spu_pk for fact in facts}
+    assert spus["d"] in fact_pks
+    assert spus["c"] not in fact_pks
+    catalog_pks = (spus["a"], spus["b"], spus["c"], spus["d"])
+    assert scope_rows(
+        catalog_pks, facts, include_without_activity=True
+    ) == catalog_pks
+    assert {entry.spu_pk for entry in constants.by_spu} == set(catalog_pks)
+    assert {entry.fee_source for entry in constants.by_spu} == {"user_override"}
+    assert {entry.unsettled_fee_rate for entry in constants.by_spu} == {
+        Decimal("0.25")
+    }

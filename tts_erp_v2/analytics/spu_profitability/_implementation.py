@@ -2296,8 +2296,9 @@ def _query_spu_roi(
             active_only=active_only,
             delisted_only=delisted_only,
         ),
-        # 大盘计数用的目录：不带 active 过滤，把店铺内所有状态的 SPU 都算进来。
-        # 非 active 的 SPU 同样有真实订单，不能因为不在行范围里就少算。
+        # 大盘（totals）用的目录：不带 active 过滤，把店铺内所有状态的 SPU
+        # 都算进来。非 active 的 SPU 同样有真实订单与广告花费，不能因为不在
+        # 行范围里就少算；计数与金额都按这个集合算。
         "counting_catalog": selected_spu_query(
             selection=selection,
             shop_pk=shop_pk,
@@ -2371,19 +2372,22 @@ def _query_spu_roi(
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
 
-    # 大盘计数集合：scope 选择关系里的全部 SPU（不分目录状态）。行范围仍只
-    # 由 active 目录产生，行数与 row_count 不变。
-    counting_pks = [
-        int(cat["spu_pk"])
+    # 大盘集合：scope 选择关系里的全部 SPU（不分目录状态）。行范围仍只由
+    # catalog 决定，行数与 row_count 不变；totals 的计数与金额都按这个集合算。
+    counting_cats = [
+        cat
         for cat in preflight["counting_catalog"]
         if only_spu_pk is None or int(cat["spu_pk"]) == only_spu_pk
     ]
+    counting_pks = [int(cat["spu_pk"]) for cat in counting_cats]
+    display_pks = [int(cat["spu_pk"]) for cat in cats]
+    display_pk_set = set(display_pks)
 
-    # Resolve the selected relation once, then push it into every expensive fact
+    # Resolve the counting relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
-    selected_pks = [int(cat["spu_pk"]) for cat in cats]  # pi-lens-ignore: no-try-except
+    selected_pks = counting_pks
     selected_seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
+        {str(cat["shop_id"]) for cat in counting_cats if cat.get("shop_id")}
     )
     common_fact_params = {
         "selected_pks": selected_pks,
@@ -2449,7 +2453,7 @@ def _query_spu_roi(
     price_request = (
         PriceStatsRequest(
             shop_pk=shop_pk,
-            selected_spu_pks=tuple(selected_pks),
+            selected_spu_pks=tuple(display_pks),
             window_start_utc=ws_dt,
             window_end_exclusive_utc=we_dt,
         )
@@ -2463,7 +2467,7 @@ def _query_spu_roi(
     # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
     # meta 共用同一份结果，避免两处各自推导出不一致口径。
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in cats:
+    for cat in counting_cats:
         spk = cat["shop_pk"]
         if spk in shop_fee:
             continue
@@ -2538,13 +2542,14 @@ def _query_spu_roi(
         else None
     )
 
-    plain: list[dict] = []
+    # 事实行覆盖 counting_pks（全部状态）；明细行在循环结束后按 catalog 取子集。
+    all_rows: list[dict] = []
     current_by_spu: dict[int, FormulaOutput] = {}
     total_spend = Decimal(0)
     total_net_revenue_cny = Decimal(0)
     total_strict_full_loss_cost = Decimal(0)
 
-    for cat in cats:
+    for cat in counting_cats:
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
@@ -2959,7 +2964,7 @@ def _query_spu_roi(
             )
         )
 
-        plain.append(
+        all_rows.append(
             {
                 "spu_pk": pk,
                 "spu_id": cat["spu_id"],
@@ -3153,6 +3158,10 @@ def _query_spu_roi(
         total_net_revenue_cny += net_revenue_cny
         total_strict_full_loss_cost += strict_full_loss_cost_cny
 
+    # 明细行仍只由 catalog 决定（行范围、row_count 不变）；totals 用全部状态
+    # 的事实行。
+    plain = [row for row in all_rows if row["spu_pk"] in display_pk_set]
+
     # 盈利大盘按完整 scope 计算；搜索只改变明细行，不改变 totals。
     scope_plain = plain
     if q and shop_pk is not None:
@@ -3178,19 +3187,22 @@ def _query_spu_roi(
 
     plain.sort(key=_key)
 
-    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
+    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）。金额与大盘计数
+    # 同口径：按 counting_pks 的事实行（all_rows）加总，不受明细行筛选影响。
     money_total: dict[str, Decimal] = {
-        "spend": sum((r["spend"] for r in scope_plain), Decimal(0)),
-        "sales": sum((r["sales"] for r in scope_plain), Decimal(0)),
-        "effective_sales": sum((r["effective_sales"] for r in scope_plain), Decimal(0)),
+        "spend": sum((r["spend"] for r in all_rows), Decimal(0)),
+        "sales": sum((r["sales"] for r in all_rows), Decimal(0)),
+        "effective_sales": sum((r["effective_sales"] for r in all_rows), Decimal(0)),
         "refund_net_amount": sum(
-            (r["refund_net_amount"] for r in scope_plain), Decimal(0)
+            (r["refund_net_amount"] for r in all_rows), Decimal(0)
         ),
-        "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in scope_plain), Decimal(0)),
-        "net_profit": sum((r["net_profit"] for r in scope_plain), Decimal(0)),
-        "gmv_ad": sum((r["gmv_ad"] for r in scope_plain), Decimal(0)),
-        "net_revenue": sum((r["net_revenue"] for r in scope_plain), Decimal(0)),
-        "cogs_total": sum((r["cogs_total"] for r in scope_plain), Decimal(0)),
+        "strict_full_loss_cost": sum(
+            (r["strict_full_loss_cost"] for r in all_rows), Decimal(0)
+        ),
+        "net_profit": sum((r["net_profit"] for r in all_rows), Decimal(0)),
+        "gmv_ad": sum((r["gmv_ad"] for r in all_rows), Decimal(0)),
+        "net_revenue": sum((r["net_revenue"] for r in all_rows), Decimal(0)),
+        "cogs_total": sum((r["cogs_total"] for r in all_rows), Decimal(0)),
     }
     # 整体实际 ROI = ΣNC′ / Σspend（全 CNY）。领域层保留 Decimal。
     overall_roi: Decimal | None = None
@@ -3213,7 +3225,8 @@ def _query_spu_roi(
     # 的 SPU 子集裁剪）：非 active 的 SPU 同样有真实订单，不能因为不在行
     # 范围里就少算；日预聚合任务也无法预先知道查询窗口的行集合，按这个
     # 集合计算才能让每天的 distinct 计数与窗口无关、可直接相加。
-    # row_count 仍按进入 scope 的行数计算（scope_plain）。
+    # row_count 仍按进入 scope 的行数计算（scope_plain）；金额字段按 all_rows
+    # 加总，与这里的计数同口径。
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3274,17 +3287,17 @@ def _query_spu_roi(
     )
 
     # 从行级数据聚合：全损件数、COGS_kept（件数口径，用于 strict_full_loss_cost/roi）
-    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in scope_plain), 0)
+    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in all_rows), 0)
     total_full_loss_cancelled_qty = sum(
-        (r["strict_full_loss_cancelled_qty"] for r in scope_plain), 0
+        (r["strict_full_loss_cancelled_qty"] for r in all_rows), 0
     )
     total_cogs_kept = sum(
-        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in scope_plain), Decimal(0)
+        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in all_rows), Decimal(0)
     )
 
     projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
-        cats=cats,
+        cats=counting_cats,
         current_by_spu=current_by_spu,
         shop_fee=shop_fee,
         vnd_per_cny=vnd_per_cny,
@@ -3354,16 +3367,16 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts["unattributed"]), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in scope_plain):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in all_rows):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in scope_plain):
+    if any(row["settled_order_count"] < row["order_count"] for row in all_rows):
         warnings.append("unsettled_orders_estimated")
     if any(
         row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
-        for row in scope_plain
+        for row in all_rows
     ):
         warnings.append("projection_insufficient_sample")
-    if any(row["unsettled_order_count"] > 0 for row in scope_plain):
+    if any(row["unsettled_order_count"] > 0 for row in all_rows):
         warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -4382,6 +4395,7 @@ def _read_formula_constants(
     cost_map = _resolve_costs_batch(sess, selected_pks)
     estimates = _load_shop_fee_estimates(sess)
     fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fee_by_shop: dict[int, ShopFeeRateEntry] = {}
     entries: list[SpuFormulaConstants] = []
     for cat in catalog:
         spu_pk = int(cat["spu_pk"])
@@ -4389,13 +4403,16 @@ def _read_formula_constants(
         unit_cost, cost_source = cost_map.get(
             spu_pk, (K1_DEFAULT_CNY, "DEFAULT_K1")
         )
-        fee_entry = _resolve_shop_fee(
-            shop_pk,
-            shop_name=cat["shop_name"],
-            override_rate=fee_rate,
-            estimates=estimates,
-            fresh_before=fresh_before,
-        )
+        fee_entry = fee_by_shop.get(shop_pk)
+        if fee_entry is None:
+            fee_entry = _resolve_shop_fee(
+                shop_pk,
+                shop_name=cat["shop_name"],
+                override_rate=fee_rate,
+                estimates=estimates,
+                fresh_before=fresh_before,
+            )
+            fee_by_shop[shop_pk] = fee_entry
         entries.append(
             SpuFormulaConstants(
                 spu_pk=spu_pk,
