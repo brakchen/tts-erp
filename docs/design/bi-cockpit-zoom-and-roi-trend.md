@@ -48,6 +48,8 @@
 
 **文案**：`Card.Description` 与 `aria-label` 补一句缩放说明（"滚轮或拖动滑块可缩放日期与金额范围"）。
 
+**空态**：`series` 为空数组时（没有任何事实、`effective_start` / `effective_end` 为空）不渲染 ECharts，显示一句"当前范围暂无每日数据"，避免出现空坐标系。趋势图与 ROI 图行为一致。
+
 ## 3. 需求二：四个 ROI 按天折线图
 
 ### 3.1 口径（`_formula_v10.py:498-521`）
@@ -88,6 +90,8 @@
 
 5. `read_daily_net_profit` / `read_daily_net_profit_in_snapshot` / `DailyNetProfit` **保持原样**（驾驶舱日净利继续用它）。两个函数共用同一段取数与公式调用，避免口径分叉。
 
+**不变量（必须成立并被测试锁住）**：传入真实 `ad_gmv_usd` / `ad_orders` 不改变日净利。依据是公式里 `net_profit = 净收入 − 全部货本 − 广告消耗`，`ad_gmv` 只进 `ad_system_*` 与 `cpa`（`_formula_v10.py:496-521`）。实现时用一条回归测试断言：同一 scope 下改动前后 `read_daily_net_profit` 的逐日值完全相等。
+
 **无数据日**：日读只返回有事实行的日期。驾驶舱按**有效窗口**的完整日期列表补齐（`cockpit.py` 的 `effective_start` / `effective_end`：未给的边界取事实最小/最大日），缺的日子四个 ROI 为 `null`，与现有 `series` 每天都有点的行为一致。
 
 ### 3.3 接口契约增量
@@ -118,7 +122,8 @@
 
 ### 3.5 前端
 
-- `contracts.ts`：`CockpitSeriesPoint` 与 `decodeSeriesPoint` 增加四个字段，复用现有 `decimalText` 校验（接受 4 位小数字符串 / 有限数字 / `null`，否则抛"数据格式不符合约定"）。
+- `contracts.ts`：`CockpitSeriesPoint` 与 `decodeSeriesPoint` 增加四个**必填**字段，复用现有 `decimalText` 校验（接受 4 位小数字符串 / 有限数字 / `null`，否则抛"数据格式不符合约定"）。
+- **解码保持严格**：缺字段同样抛错，不做"缺字段按 `null`"的宽松处理。理由：后端与前端在同一个 PR 上线，不存在前端先于后端的窗口；宽松解码会把后端漏字段的回归静默吞掉。代价是所有 `series` 夹具必须同步补四个字段（见第 5 节）。
 - 新增 `CockpitRoiTrend.tsx`：一张折线图四条线，**共用一个纵轴**（ROI 是无单位比值，四个可直接比较）；图例可点击隐藏/显示；tooltip 显示 4 位小数，`ad_system_breakeven_roi` 带 `≈`；缩放配置与趋势图共用（日期轴 + 纵轴，同 `chart-zoom.ts`）。
 - option 同样抽成纯函数 `buildRoiOption(rows)`，便于 vitest 断言。
 - `index.tsx`：在「每日趋势」卡片下方新增一张卡片「四个 ROI 每日趋势」，数据直接用 `payload.series`，不额外发请求。
@@ -131,11 +136,14 @@
   - `series` 每点含四个 ROI 字段；值为 4 位小数字符串或 `null`；
   - 无广告消耗的日子四个 ROI 为 `null`（或对应无解条件成立时为 `null`）；
   - 原有 totals / 日净利 / 店铺汇总断言不变。
-- 引擎侧单测：构造两天的假事实，断言按天 ROI 等于"Σ分子 ÷ Σ分母"，并断言 `cogs_kept` 是逐 SPU 截断后求和；断言 `read_daily_net_profit` 返回值与改动前一致。
+- 引擎侧单测（`tests/analytics/test_spu_profitability_formula.py` 或同目录新文件）：构造两天的假事实，断言按天 ROI 等于"Σ分子 ÷ Σ分母"，并断言 `cogs_kept` 是逐 SPU 截断后求和；**回归不变量**：同一 scope 下 `read_daily_net_profit` 的逐日值与改动前完全相等（证明传入真实 `ad_gmv_usd` 不影响日净利）。
 
 **前端**
 
-- vitest：`buildTrendOption` 与 `buildRoiOption` 的 `dataZoom` 同时包含 x 轴与左 y 轴两组（inside + slider），`filterMode: 'none'`；ROI 图渲染四条 series；`decodeSeriesPoint` 对四个新字段的合法/非法输入分别通过/抛错。
+- vitest：`buildTrendOption` 与 `buildRoiOption` 的 `dataZoom` 同时包含 x 轴与左 y 轴两组（inside + slider），`filterMode: 'none'`；ROI 图渲染四条 series；`decodeSeriesPoint` 对四个新字段的合法/非法输入分别通过/抛错（含"缺字段"必须抛错）。
+- `CockpitTrend.test.tsx` 的 `vi.mock('echarts/components', ...)` 必须补 `DataZoomComponent: {}`，否则 Vitest 报 `No "DataZoomComponent" export is defined on the mock`；该文件的 `rows` 字面量与 `index.test.tsx` 的 `series` 夹具都要补四个 ROI 字段，否则 `tsc --noEmit` 与严格解码都会失败。
+- 空态：`series: []` 时两张图不渲染 ECharts，显示空态文案。
+- 现有断言（趋势图四条 series、x 轴 `MM-DD` 标签、图例可切换）保持不变。
 
 **手工**
 
@@ -159,7 +167,11 @@
 | `frontend/src/pages/bi-cockpit/contracts.ts` | 四个 ROI 字段与解码 |
 | `frontend/src/pages/bi-cockpit/index.tsx` | 新增 ROI 卡片与口径说明 |
 | `docs/design/bi-cockpit.md` | 接口契约示例与口径表补充 |
-| `tests/api/test_bi_cockpit.py` + 前端测试 | 见第 4 节 |
+| `frontend/src/pages/bi-cockpit/CockpitTrend.test.tsx` | mock 补 `DataZoomComponent: {}`；`rows` 夹具补四个 ROI 字段；缩放断言 |
+| `frontend/src/pages/bi-cockpit/index.test.tsx` | `series` 夹具补四个 ROI 字段；ROI 卡片与空态断言 |
+| `frontend/src/pages/bi-cockpit/CockpitRoiTrend.test.tsx`（新） | 四条 series、缩放、`≈` 标记、空态 |
+| `tests/api/test_bi_cockpit.py` | 见第 4 节 |
+| `tests/analytics/test_spu_profitability_formula.py`（或同目录新文件） | 按天 ROI 聚合、`cogs_kept` 截断、`read_daily_net_profit` 不变量 |
 
 ## 6. 风险
 
