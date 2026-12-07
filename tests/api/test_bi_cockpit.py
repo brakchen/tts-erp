@@ -8,9 +8,8 @@ all-shops timezone split, and the request validation.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -367,40 +366,66 @@ def test_cockpit_all_shops_uses_the_engine_utc_window(api_client, readonly_key, 
     assert payload["series"][0]["order_count"] == 1
 
 
-def test_cockpit_rejects_incomplete_or_oversized_windows(api_client, readonly_key, seeded):
+def test_cockpit_accepts_open_and_long_windows(api_client, readonly_key, seeded):
     headers = {"X-API-Key": readonly_key}
-    missing_end = api_client.get(
-        "/v2/bi/cockpit", params={"start_date": "2026-09-01"}, headers=headers
+    half_open = api_client.get(
+        "/v2/bi/cockpit",
+        params={"shop_pk": seeded["shop_pk"], "start_date": "2026-09-01"},
+        headers=headers,
     )
-    assert missing_end.status_code == 422
+    assert half_open.status_code == 200, half_open.text
+    half_open_payload = half_open.json()
+    assert half_open_payload["range"]["preset"] == "custom"
+    assert half_open_payload["range"]["start"] == "2026-09-01"
+    assert half_open_payload["range"]["end"] == "2026-09-01"
+    assert half_open_payload["previous"] is None
+    assert half_open_payload["totals"]["order_count"] == 1
+
+    oversized = api_client.get(
+        "/v2/bi/cockpit",
+        params={
+            "shop_pk": seeded["shop_pk"],
+            "start_date": "2024-01-01",
+            "end_date": "2026-09-01",
+        },
+        headers=headers,
+    )
+    assert oversized.status_code == 200, oversized.text
+    oversized_payload = oversized.json()
+    assert oversized_payload["range"]["days"] == (
+        date(2026, 9, 1) - date(2024, 1, 1)
+    ).days + 1
+    assert oversized_payload["totals"]["order_count"] == 2
+
     reversed_window = api_client.get(
         "/v2/bi/cockpit",
         params={"start_date": "2026-09-02", "end_date": "2026-09-01"},
         headers=headers,
     )
     assert reversed_window.status_code == 422
-    oversized = api_client.get(
-        "/v2/bi/cockpit",
-        params={"start_date": "2024-01-01", "end_date": "2026-09-01"},
-        headers=headers,
-    )
-    assert oversized.status_code == 422
     assert api_client.get("/v2/bi/cockpit").status_code == 401
 
 
-def test_cockpit_defaults_to_shop_local_t_minus_one(api_client, readonly_key, seeded):
+def test_cockpit_without_dates_covers_full_history(api_client, readonly_key, seeded):
     response = api_client.get(
         "/v2/bi/cockpit",
-        params={"shop_pk": seeded["shop_pk"], "preset": "7d"},
+        params={"shop_pk": seeded["shop_pk"]},
         headers={"X-API-Key": readonly_key},
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    zone = ZoneInfo("Asia/Ho_Chi_Minh")
-    today = datetime.now(tz=zone).date()
-    assert payload["range"]["end"] == (today - timedelta(days=1)).isoformat()
-    assert payload["range"]["days"] == 7
-    assert len(payload["series"]) == 7
+    assert payload["range"]["preset"] == "all"
+    assert payload["range"]["start"] == "2026-08-31"
+    assert payload["range"]["end"] == "2026-09-01"
+    assert payload["range"]["days"] == 2
+    assert payload["range"]["previous_start"] is None
+    assert payload["range"]["previous_end"] is None
+    assert payload["previous"] is None
+    assert [point["date"] for point in payload["series"]] == [
+        "2026-08-31",
+        "2026-09-01",
+    ]
+    assert payload["totals"]["order_count"] == 2
 
 
 def test_cockpit_page_renders_through_the_react_renderer(api_client, readonly_key, release):
