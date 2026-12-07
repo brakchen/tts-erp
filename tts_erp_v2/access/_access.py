@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 from typing import Literal
 
 from anyio.to_thread import run_sync
@@ -15,9 +18,10 @@ from tts_erp_v2.access._types import (
     AccessRequest,
     AuthMode,
     Credential,
+    PageGateMode,
     UserCredential,
 )
-from tts_erp_v2.accounts.pages import required_page_permissions
+from tts_erp_v2.accounts.route_pages import page_requirement
 from tts_erp_v2.accounts.service import authenticate_session_cookie
 
 _MISSING_CREDENTIAL = (
@@ -46,13 +50,60 @@ def _grant(
     )
 
 
+def page_gate_mode() -> PageGateMode:
+    """Read the independent page-gate switch (default: enforce).
+
+    Production default is enforce (2026-12-07 decision: no shadow week), so
+    the gates added in P1 deny immediately. TTS_ERP_PAGE_GATE_MODE=shadow is
+    kept as the emergency rollback switch: new gates stop denying and only
+    emit page_gate_shadow / would_deny records. Hot-read per request, but the
+    process has to be restarted for a new value to be observed (same contract
+    as TTS_ERP_AUTH_MODE). Invalid values fail closed to enforce.
+    """
+
+    raw = os.environ.get("TTS_ERP_PAGE_GATE_MODE", PageGateMode.ENFORCE.value)
+    try:
+        return PageGateMode(raw.strip().lower())
+    except ValueError:
+        sys.stderr.write(
+            f"[page-gate] invalid TTS_ERP_PAGE_GATE_MODE={raw!r}; "
+            "failing closed as enforce\n"
+        )
+        return PageGateMode.ENFORCE
+
+
+def _log_page_gate_shadow(
+    request: AccessRequest, credential: UserCredential, pages: tuple[str, ...]
+) -> None:
+    """Structured would-deny record for the P1 page gate (方案 §4.5)."""
+
+    sys.stderr.write(
+        json.dumps(
+            {
+                "event": "page_gate_shadow",
+                "would_deny": 403,
+                "method": request.method.upper(),
+                "path": request.route_path,
+                "user": credential.username,
+                "user_id": credential.user_id,
+                "pages": list(pages),
+                "granted_pages": sorted(credential.pages),
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+
+
 async def evaluate_access(
     request: AccessRequest,
     *,
     mode: AuthMode,
+    page_gate: PageGateMode | None = None,
 ) -> AccessDecision:
     """Evaluate one canonical request and return a rendering-neutral decision."""
 
+    gate = page_gate if page_gate is not None else page_gate_mode()
     needed = required_role(request.method, request.route_path)
     if mode is AuthMode.OFF:
         return AccessDecision(
@@ -114,14 +165,22 @@ async def evaluate_access(
         detail = f"requires {needed.value}"
     else:
         # 页面权限只约束 session user。API key 不持有 page permission。
-        needed_pages = required_page_permissions(request.route_path)
+        requirement = page_requirement(
+            request.method, request.route_path, request.query
+        )
         if (
-            needed_pages
+            requirement is not None
+            and requirement.pages
             and isinstance(credential, UserCredential)
-            and not any(page in credential.pages for page in needed_pages)
+            and not any(page in credential.pages for page in requirement.pages)
         ):
-            denied_status = 403
-            detail = f"requires {' or '.join(needed_pages)}"
+            detail = f"requires {' or '.join(requirement.pages)}"
+            # 影子模式只覆盖本阶段新增的门；复刻既有门（legacy_parity）始终强制，
+            # 否则 P1 会静默放宽生产上已经在生效的页面授权。
+            if requirement.new_gate and gate is PageGateMode.SHADOW:
+                _log_page_gate_shadow(request, credential, requirement.pages)
+            else:
+                denied_status = 403
 
     if denied_status is None:
         return AccessDecision(

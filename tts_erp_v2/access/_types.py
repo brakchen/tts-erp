@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
 
@@ -46,6 +47,20 @@ class AuthMode(StrEnum):
     ENFORCE = "enforce"
 
 
+class PageGateMode(StrEnum):
+    """P1 页面门开关（方案 §4.5）。
+
+    刻意与 :class:`AuthMode` 分开：复用 auth mode 会连带关掉鉴权本身。
+    只作用于本阶段**新增**的页面门；复刻既有门（legacy_parity）的规则始终强制。
+
+    默认 `ENFORCE`（2026-12-07 拍板：不要影子期）；`SHADOW` 保留为紧急回退开关
+    （新增门放行 + would_deny 日志），非法值 fail-closed 为 `ENFORCE`。
+    """
+
+    SHADOW = "shadow"
+    ENFORCE = "enforce"
+
+
 class AccessEffect(StrEnum):
     ALLOW = "allow"
     SHADOW_ALLOW = "shadow_allow"
@@ -64,6 +79,8 @@ class AccessRequest:
     session_cookie: str | None = None
     bearer_key: str | None = None
     api_key: str | None = None
+    # 页面门的 query 变体需要（view=management / scope=focused 等）。
+    query: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

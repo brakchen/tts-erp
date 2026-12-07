@@ -1,6 +1,7 @@
 """Public interface for deployment-path and access decisions."""
 
 from tts_erp_v2.access._access import evaluate_access as evaluate_access
+from tts_erp_v2.access._access import page_gate_mode as page_gate_mode
 from tts_erp_v2.access._credentials import authenticate_hash as authenticate_hash
 from tts_erp_v2.access._credentials import authenticate_key as authenticate_key
 from tts_erp_v2.access._credentials import (
@@ -18,6 +19,7 @@ from tts_erp_v2.access._types import (
     CanonicalPath,
     Credential,
     DeploymentPathInput,
+    PageGateMode,
     Role,
     UserCredential,
 )
@@ -31,6 +33,7 @@ __all__ = [
     "CanonicalPath",
     "Credential",
     "DeploymentPathInput",
+    "PageGateMode",
     "Role",
     "UserCredential",
     "authenticate_hash",
@@ -39,5 +42,6 @@ __all__ = [
     "clear_credential_cache",
     "evaluate_access",
     "hash_key",
+    "page_gate_mode",
     "required_role",
 ]
