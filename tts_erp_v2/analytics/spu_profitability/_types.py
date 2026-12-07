@@ -544,6 +544,17 @@ class DailyNetProfit:
 
 
 @dataclass(frozen=True, slots=True)
+class DailyRoi:
+    """One day's four ROI ratios, aggregated from that day's facts."""
+
+    day: date
+    roi_real: Decimal | None
+    roi_breakeven: Decimal | None
+    ad_system_actual_roi: Decimal | None
+    ad_system_breakeven_roi: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int

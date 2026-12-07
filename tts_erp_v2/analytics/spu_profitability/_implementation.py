@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
@@ -51,6 +52,7 @@ from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
+    DailyRoi,
     FormulaStatus,
     FxBasis,
     FxRateUnavailable,
@@ -1071,7 +1073,12 @@ _SQL_ROI_PROJECTION_DAILY = text(
            (order_at AT TIME ZONE :reporting_timezone)::date AS report_day,
            coalesce(sum(confirmed_full_loss_qty) FILTER (
                WHERE is_current_window AND status = 'CANCELLED'), 0)
-               AS full_loss_cancelled_qty
+               AS full_loss_cancelled_qty,
+           -- 与窗口 _SQL_ROI_PROJECTION_SCOPE_COUNTS.current_strict_full_loss_qty
+           -- 定义完全相同（同一 _SQL_ROI_PROJECTION_BODY / line_facts）。
+           coalesce(sum(confirmed_full_loss_qty) FILTER (
+               WHERE is_current_window), 0)
+               AS strict_full_loss_qty
     FROM line_facts
     GROUP BY spu_pk, report_day
     """
@@ -3577,10 +3584,35 @@ def _detail_ads(
     }
 
 
-def _read_daily_net_profit(
+@dataclass(frozen=True, slots=True)
+class _DailyFacts:
+    """Every fact the daily read needs, resolved to plain values.
+
+    The daily net profit and the daily ROI share this one fetch and this one
+    formula call, so the two can never drift apart.
+    """
+
+    usd_cny: Decimal
+    usd_vnd: Decimal
+    unit_cost_by_spu: Mapping[int, Decimal]
+    fee_rate_by_spu: Mapping[int, Decimal]
+    sales_rows: tuple[Mapping[str, Any], ...]
+    ad_rows: tuple[Mapping[str, Any], ...]
+    full_loss_rows: tuple[Mapping[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _DailyAggregates:
+    """Per-day net profit plus the four daily ROI ratios of the same facts."""
+
+    profit_by_day: Mapping[date, Decimal]
+    roi_by_day: tuple[DailyRoi, ...]
+
+
+def _read_daily_facts(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime
-) -> tuple[DailyNetProfit, ...]:
-    """Daily net profit by order-day attribution using the canonical v10 formula.
+) -> _DailyFacts | None:
+    """Read every fact the daily read needs; ``None`` when the scope is empty.
 
     Each daily bucket reuses the same fact definitions as ``_query_spu_roi``
     (paid-order sales, shipment allocation, confirmed refunds, strict
@@ -3697,40 +3729,75 @@ def _read_daily_net_profit(
         .all()
     )
 
+    return _DailyFacts(
+        usd_cny=usd_cny,
+        usd_vnd=usd_vnd,
+        unit_cost_by_spu={
+            spu_pk: cost for spu_pk, (cost, _source) in cost_map.items()
+        },
+        fee_rate_by_spu={
+            spu_pk: shop_fee[shop_pk].fee_rate
+            for spu_pk, shop_pk in shop_by_spu.items()
+        },
+        sales_rows=tuple(sales_rows),
+        ad_rows=tuple(ad_rows),
+        full_loss_rows=tuple(full_loss_rows),
+    )
+
+
+def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
+    """Aggregate the daily facts into per-day net profit and the four ROI.
+
+    Every ratio follows the window ``totals`` rule: sum the numerators and the
+    denominators over the day's SPUs first, then divide.  Averaging the
+    per-SPU ratios would weigh a one-piece SPU like a hundred-piece one.
+    ``cogs_kept`` is truncated per (SPU, day) before it is summed, so a single
+    day matches the window value of that same day.
+    """
     sales_by: dict[tuple[int, date], Mapping[str, Any]] = {
-        (int(row["spu_pk"]), row["report_day"]): row for row in sales_rows
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.sales_rows
     }
     spend_by: dict[tuple[int, date], Decimal] = defaultdict(Decimal)
-    for row in ad_rows:
-        spend_by[(int(row["spu_pk"]), row["report_day"])] += Decimal(
-            row["spend_usd"] or 0
+    ad_gmv_by: dict[tuple[int, date], Decimal] = defaultdict(Decimal)
+    ad_orders_by: dict[tuple[int, date], int] = defaultdict(int)
+    for row in facts.ad_rows:
+        key = (int(row["spu_pk"]), row["report_day"])
+        spend_by[key] += Decimal(row["spend_usd"] or 0)
+        ad_gmv_by[key] += Decimal(row["ad_gmv_usd"] or 0)
+        ad_orders_by[key] += _row_int(row["ad_orders"])
+    full_loss_by: dict[tuple[int, date], tuple[int, int]] = {}
+    for row in facts.full_loss_rows:
+        full_loss_by[(int(row["spu_pk"]), row["report_day"])] = (
+            _row_int(row["full_loss_cancelled_qty"]),
+            _row_int(row["strict_full_loss_qty"]),
         )
-    full_loss_by: dict[tuple[int, date], int] = {
-        (int(row["spu_pk"]), row["report_day"]): _row_int(
-            row["full_loss_cancelled_qty"]
-        )
-        for row in full_loss_rows
-    }
 
     profit_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    nc_prime_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    spend_cny_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    cogs_kept_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    ad_gmv_cny_by_day: dict[date, Decimal] = defaultdict(Decimal)
+    max_ad_spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
     for spu_pk, day in set(sales_by) | set(spend_by) | set(full_loss_by):
         sales = sales_by.get((spu_pk, day), {})
-        unit_cost = cost_map.get(spu_pk, (K1_DEFAULT_CNY, "DEFAULT_K1"))[0]
-        fee_rate = shop_fee[shop_by_spu[spu_pk]].fee_rate
+        unit_cost = facts.unit_cost_by_spu.get(spu_pk, K1_DEFAULT_CNY)
+        fee_rate = facts.fee_rate_by_spu[spu_pk]
+        cancelled_qty, strict_full_loss_qty = full_loss_by.get(
+            (spu_pk, day), (0, 0)
+        )
         output = calculate(
             FormulaInput(
                 spend_usd=spend_by.get((spu_pk, day), Decimal(0)),
-                ad_gmv_usd=Decimal(0),
-                ad_orders=0,
+                ad_gmv_usd=ad_gmv_by.get((spu_pk, day), Decimal(0)),
+                ad_orders=ad_orders_by.get((spu_pk, day), 0),
                 order_count=_row_int(sales.get("order_count")),
                 cancelled_orders=0,
                 domestic_cancelled_orders=0,
                 overseas_cancelled_orders=0,
                 units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(
-                    full_loss_by.get((spu_pk, day))
-                ),
-                strict_full_loss_qty=0,
+                strict_full_loss_cancelled_qty=cancelled_qty,
+                strict_full_loss_qty=strict_full_loss_qty,
                 strict_full_loss_order_count=0,
                 refund_order_count=0,
                 refund_only_qty=0,
@@ -3751,14 +3818,84 @@ def _read_daily_net_profit(
                 refund_cancelled_vnd=Decimal(0),
                 cancelled_sales_vnd=Decimal(0),
                 unit_cost_cny=unit_cost,
-                usd_cny=usd_cny,
-                usd_vnd=usd_vnd,
+                usd_cny=facts.usd_cny,
+                usd_vnd=facts.usd_vnd,
                 unsettled_fee_rate=fee_rate,
             )
         )
         profit_by_day[day] += output.net_profit_cny
+        nc_prime_by_day[day] += (
+            output.net_revenue_cny - output.strict_full_loss_cost_cny
+        )
+        spend_cny_by_day[day] += output.spend_cny
+        cogs_kept_by_day[day] += output.cogs_kept_cny
+        ad_gmv_cny_by_day[day] += output.ad_gmv_cny
+        max_ad_spend_by_day[day] += output.ad_system_max_ad_spend_cny
 
+    roi_by_day: list[DailyRoi] = []
+    for day in sorted(profit_by_day):
+        spend_cny = spend_cny_by_day[day]
+        nc_prime = nc_prime_by_day[day]
+        cogs_kept = cogs_kept_by_day[day]
+        ad_gmv_cny = ad_gmv_cny_by_day[day]
+        max_ad_spend = max_ad_spend_by_day[day]
+
+        roi_real = None
+        if spend_cny != 0:
+            roi_real = nc_prime / spend_cny
+        breakeven_denom = nc_prime - cogs_kept
+        roi_breakeven = None
+        if spend_cny != 0 and breakeven_denom > 0:
+            roi_breakeven = nc_prime / breakeven_denom
+        ad_system_actual_roi = None
+        if spend_cny != 0:
+            ad_system_actual_roi = ad_gmv_cny / spend_cny
+        ad_system_breakeven_roi = None
+        if max_ad_spend > 0 and ad_gmv_cny > 0:
+            ad_system_breakeven_roi = ad_gmv_cny / max_ad_spend
+
+        roi_by_day.append(
+            DailyRoi(
+                day=day,
+                roi_real=roi_real,
+                roi_breakeven=roi_breakeven,
+                ad_system_actual_roi=ad_system_actual_roi,
+                ad_system_breakeven_roi=ad_system_breakeven_roi,
+            )
+        )
+
+    return _DailyAggregates(
+        profit_by_day=dict(profit_by_day),
+        roi_by_day=tuple(roi_by_day),
+    )
+
+
+def _read_daily_net_profit(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[DailyNetProfit, ...]:
+    """Daily net profit by order-day attribution using the canonical v10 formula.
+
+    The daily ROI reads the same facts through the same formula call, so the
+    daily net profit and the daily ROI can never drift apart.
+    """
+    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
+    if facts is None:
+        return ()
+    profit_by_day = _daily_aggregates(facts).profit_by_day
     return tuple(
         DailyNetProfit(day=day, net_profit_cny=profit_by_day[day])
         for day in sorted(profit_by_day)
     )
+
+
+def _read_daily_roi(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[DailyRoi, ...]:
+    """The four daily ROI ratios, from the same facts as the daily net profit.
+
+    Only days with fact rows are returned; the caller fills the gaps.
+    """
+    facts = _read_daily_facts(sess, scope=scope, calculated_at=calculated_at)
+    if facts is None:
+        return ()
+    return _daily_aggregates(facts).roi_by_day

@@ -39,6 +39,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     REFUND_RATE_ALERT_THRESHOLD,
     ActivitySelection,
     DailyNetProfit,
+    DailyRoi,
     EvidenceKind,
     EvidenceRequest,
     ExactIdsSelection,
@@ -78,6 +79,7 @@ __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
     "ActivitySelection",
     "DailyNetProfit",
+    "DailyRoi",
     "EvidenceKind",
     "EvidenceRequest",
     "ExactIdsSelection",
@@ -118,6 +120,7 @@ __all__ = [
     "missing_completed_refund_amounts_in_snapshot",
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
+    "read_daily_roi_in_snapshot",
     "read_evidence",
     "read_overview",
     "read_overview_in_snapshot",
@@ -324,6 +327,23 @@ def read_daily_net_profit(
         return read_daily_net_profit_in_snapshot(
             session, scope=scope, calculated_at=calculated_at
         )
+
+
+def read_daily_roi_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> tuple[DailyRoi, ...]:
+    """Daily ROI ratios inside the caller's read snapshot.
+
+    The four ratios come from the same facts and the same formula call as
+    ``read_daily_net_profit_in_snapshot``, so the daily series and the daily
+    net profit can never drift apart.  Only days with fact rows are returned.
+    """
+    return _implementation._read_daily_roi(
+        session, scope=scope, calculated_at=calculated_at
+    )
 
 
 def _typed_evidence_rows(
