@@ -45,7 +45,6 @@
     "lockDirectory": "D:/REPLACE_ME/private-node/locks",
     "actionTimeoutSeconds": 900,
     "legacyPhoneRoot": "D:/REPLACE_ME/reviewed-phone-tree",
-    "legacyPhoneHashes": {},
     "sources": {
       "TEST-store4-old-{businessDate}": "D:/REPLACE_ME/materials/shop4/old/{businessDate}"
     },

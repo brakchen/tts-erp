@@ -14,7 +14,7 @@ from typing import Any
 from .adapters import execute
 from .evidence_archive import archive, export_receipt, verify
 from .execution_client import DurableJournal, ExecutionClient, ExecutionError
-from .manifest import Source, build_manifest, build_store_plan, file_hash
+from .manifest import Source, build_manifest, build_store_plan
 
 
 def _read(path: str) -> dict[str, Any]:
@@ -53,8 +53,6 @@ def main(argv: list[str] | None = None) -> int:
     manifest.add_argument("--config", required=True)
     manifest.add_argument("--date", required=True)
     manifest.add_argument("--request-id")
-    pins = commands.add_parser("pin-phone", help="print hashes for an operator-reviewed legacy phone tree")
-    pins.add_argument("--root", type=Path, required=True)
     evidence = commands.add_parser("export-evidence", help="export an actual hash-checked observation from the local journal")
     evidence.add_argument("--ref", required=True)
     bundle = commands.add_parser("archive-evidence", help="archive selected receipts and hash-checked images; never export the journal")
@@ -90,9 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     client: ExecutionClient | None = None
     try:
-        if args.command == "pin-phone":
-            result = {p.name: file_hash(p) for p in sorted(args.root.resolve(strict=True).glob("*.py"))}
-        elif args.command == "verify-evidence":
+        if args.command == "verify-evidence":
             result = verify(args.archive)
         elif args.command in {"export-evidence", "archive-evidence"}:
             if args.journal is None:
