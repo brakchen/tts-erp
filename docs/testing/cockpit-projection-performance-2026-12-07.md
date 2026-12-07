@@ -78,7 +78,31 @@ EXISTS（`is_delivery_terminal` / `is_terminal_full_loss` / `is_overseas_arrived
 文本，断言 4 个中间 CTE 保持 `MATERIALIZED`、`line_facts` 与
 `completed_case_orders` 保持内联。不连数据库，不设毫秒门槛。
 
-## 5. 验证状态
+## 5. 交付记录
 
-见本文件末尾「交付记录」。正式交付结论以 PR 的 `lint`、`frontend`、`backend`
-三项 CI 为准；本地未对生产库运行 pytest。
+PR #95，merge commit `d045d36f3840adda4b80017d41362dd0e8ffdf79`。
+CI 的 `lint`、`frontend`、`backend (0)(1)(2)`、`backend_plan`、`bridge` 全部通过；
+`deploy.yml` 在 master CI 绿灯后自动发布成功（无审批门）。
+
+部署后生产只读验证（`default_transaction_read_only=on`、语句超时 60 秒、
+锁超时 1 秒，未做任何写入、未重启服务）：
+
+| 检查项 | 结果 |
+| --- | --- |
+| 三条投影 SQL 的 4 个中间 CTE 均为 `MATERIALIZED` | 是 |
+| `line_facts` / `completed_case_orders` 保持内联 | 是 |
+
+部署后端到端耗时（生产实际代码，无内存改写）：
+
+| 场景 | 修复前 | 诊断进程内存改写 | 部署后实测 |
+| --- | ---: | ---: | ---: |
+| 全店 30 天 | 24.8 s | 3.1 s | 3.8 s |
+| 全店 90 天 | 26.3 s | 4.5 s | 4.6 s |
+| 全店 全历史 160 天 | 27.9 s | 4.9 s | 6.1 s |
+| 单店 30 天 | 0.83 s | 0.72 s | 0.77 s |
+
+部署后数值略高于诊断进程：诊断是单条预热连接，生产是运行中的服务，存在并发与
+缓存状态差异。结论不变——全店仍需 3.8–6.1 秒，500ms 目标要靠阶段二（日级指标层）
+达成；单店 30 天已在 1 秒以内。
+
+正式交付结论以 CI 三项 job 与生产只读验证为准；没有在生产库运行 pytest。
