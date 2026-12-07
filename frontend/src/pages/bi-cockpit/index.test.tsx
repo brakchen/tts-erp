@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
@@ -19,6 +20,8 @@ vi.mock('./ShopComparison', () => ({
 }));
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', releaseId: 'TEST', navigation: [] } };
+// 页面自身不挂 Toast.Provider（由 AppShell 挂），测试渲染时补挂并在用例后清空队列。
+const Cockpit = (properties: PageProps) => <><BiCockpit {...properties} /><Toast.Provider /></>;
 
 const payload = {
   range: {
@@ -79,13 +82,13 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
   return current;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 describe('business cockpit page', () => {
   it('renders server totals, shop split, top SPU link and data quality without client finance math', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     const gmv = await screen.findByRole('region', { name: 'GMV' });
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
@@ -110,7 +113,7 @@ describe('business cockpit page', () => {
       return calls === 1 ? json({ detail: 'TEST upstream failure' }, 500) : json(payload);
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     expect(await screen.findByText('经营数据加载失败')).toBeVisible();
     expect(screen.getByText(/HTTP 500/)).toBeVisible();
@@ -134,7 +137,7 @@ describe('business cockpit page', () => {
     };
     const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(twoShops) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     expect(await screen.findByText('店铺对比')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: '切换到 第二店铺' }));
@@ -147,7 +150,7 @@ describe('business cockpit page', () => {
   it('applies an explicit start and end date', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
@@ -167,7 +170,7 @@ describe('business cockpit page', () => {
   it('applies a half-open range with only a start date', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
@@ -188,7 +191,7 @@ describe('business cockpit page', () => {
     };
     const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(unrestricted) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     const gmv = await screen.findByRole('region', { name: 'GMV' });
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
@@ -199,7 +202,7 @@ describe('business cockpit page', () => {
   it('rejects a reversed date range before sending a request', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
     const before = fetchMock.mock.calls.length;
 
@@ -207,14 +210,35 @@ describe('business cockpit page', () => {
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-05' } });
     await userEvent.click(screen.getByRole('button', { name: '应用' }));
 
-    expect(screen.getByText('开始日期不能晚于结束日期')).toBeVisible();
+    // 校验提醒走 toast，字段只保留标红。
+    expect(await screen.findByText('开始日期不能晚于结束日期')).toBeVisible();
+    expect(screen.getByLabelText('开始日期')).toHaveAttribute('aria-invalid', 'true');
     expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it('shows a loading toast while the cockpit computes and closes it once data arrives', async () => {
+    let finish!: () => void;
+    const fetchMock = vi.fn((url: string) => {
+      if (!url.includes('/v2/bi/cockpit')) return Promise.resolve(responses(url));
+      return new Promise<Response>((resolve) => { finish = () => { resolve(json(payload)); }; });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+
+    await waitFor(() => expect(screen.getByText('正在加载经营数据')).toBeVisible());
+    expect(screen.getByText('正在按当前筛选条件计算经营指标，请稍候…')).toBeVisible();
+    // 页面内不再保留内联加载文案。
+    expect(screen.queryByText('经营数据加载中…')).toBeNull();
+
+    await act(async () => { finish(); });
+    await screen.findByRole('region', { name: 'GMV' });
+    await waitFor(() => expect(screen.queryByText('正在加载经营数据')).toBeNull());
   });
 
   it('renders the four ROI trend card from the payload series without extra requests', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     await screen.findByRole('region', { name: 'GMV' });
     expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
@@ -232,7 +256,7 @@ describe('business cockpit page', () => {
   it('keeps the ROI trend card directly below the daily trend card', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     await screen.findByRole('region', { name: 'GMV' });
     const trend = screen.getByRole('heading', { name: '每日趋势' });
@@ -249,7 +273,7 @@ describe('business cockpit page', () => {
     const empty = { ...payload, series: [] };
     const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(empty) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
-    render(<BiCockpit {...props} />);
+    render(<Cockpit {...props} />);
 
     await screen.findByRole('region', { name: 'GMV' });
     expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
