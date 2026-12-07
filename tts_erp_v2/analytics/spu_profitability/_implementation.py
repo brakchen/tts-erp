@@ -49,7 +49,10 @@ from tts_erp_v2.analytics.spu_profitability._projection import (
     projection_warning_codes,
 )
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
-from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
+from tts_erp_v2.analytics.spu_profitability._selection import (
+    selected_spu_query,
+    wide_spu_query,
+)
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
     DailyProfitAndRoi,
@@ -2113,6 +2116,11 @@ def _query_spu_roi(
             active_only=active_only,
             delisted_only=delisted_only,
         ),
+        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
+        "wide_catalog": wide_spu_query(
+            shop_pk=shop_pk,
+            only_spu_pk=only_spu_pk,
+        ),
     }
     if shop_pk is not None:
         preflight_queries["price_table"] = price_stats_capability_query()
@@ -2179,12 +2187,21 @@ def _query_spu_roi(
     cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
+    # 大盘集合的目录行：同一 shop_pk、同一授权范围，不带状态/spu_ids/focused/q
+    # 过滤。授权是安全边界，不是目录过滤，所以它同样约束大盘集合。
+    wide_cats = preflight["wide_catalog"]
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
-    selected_pks = [int(cat["spu_pk"]) for cat in cats]  # pi-lens-ignore: no-try-except
+    # 明细集合（目录过滤后）与大盘集合（授权范围内全部 SPU）共用同一次事实取数：
+    # 取数范围是两者并集，之后用两套筛选分别得到明细行与大盘行。
+    detail_pks = {int(cat["spu_pk"]) for cat in cats}  # pi-lens-ignore: no-try-except
+    selected_pks = sorted(
+        detail_pks | {int(cat["spu_pk"]) for cat in wide_cats}  # pi-lens-ignore: no-try-except
+    )
     selected_seller_ids = sorted(
         {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
+        | {str(cat["shop_id"]) for cat in wide_cats if cat.get("shop_id")}
     )
     common_fact_params = {
         "selected_pks": selected_pks,
@@ -2264,7 +2281,7 @@ def _query_spu_roi(
     # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
     # meta 共用同一份结果，避免两处各自推导出不一致口径。
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in cats:
+    for cat in [*cats, *wide_cats]:
         spk = cat["shop_pk"]
         if spk in shop_fee:
             continue
@@ -2339,13 +2356,15 @@ def _query_spu_roi(
         else None
     )
 
-    plain: list[dict] = []
+    all_rows: list[dict] = []
     current_by_spu: dict[int, FormulaOutput] = {}
     total_spend = Decimal(0)
     total_net_revenue_cny = Decimal(0)
     total_strict_full_loss_cost = Decimal(0)
+    # 大盘集合 = 宽集合里窗口内有活动的 SPU（目录过滤不影响它）。
+    wide_active_pks: set[int] = set()
 
-    for cat in cats:
+    for cat in wide_cats:
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
@@ -2453,15 +2472,20 @@ def _query_spu_roi(
             )
         )
         current_by_spu[pk] = formula
-        if (
-            not include_without_activity
-            and ad is None
-            and sales is None
-            and refund_map.get(pk) is None
-            and rs is None
-            and strict_full_loss_order_count == 0
+        has_activity = (
+            ad is not None
+            or sales is not None
+            or refund_map.get(pk) is not None
+            or rs is not None
+            or strict_full_loss_order_count != 0
+        )
+        # 明细集合保留“无活动也进目录行”的旧开关；大盘集合只算有活动的 SPU。
+        if not has_activity and not (
+            include_without_activity and pk in detail_pks
         ):
             continue
+        if has_activity:
+            wide_active_pks.add(pk)
 
         projection_basis_order_count = (
             _row_int(projection_facts["projection_basis_order_count"])
@@ -2760,7 +2784,7 @@ def _query_spu_roi(
             )
         )
 
-        plain.append(
+        all_rows.append(
             {
                 "spu_pk": pk,
                 "spu_id": cat["spu_id"],
@@ -2950,17 +2974,22 @@ def _query_spu_roi(
                 ),
             }
         )
-        total_spend += spend_cny
-        total_net_revenue_cny += net_revenue_cny
-        total_strict_full_loss_cost += strict_full_loss_cost_cny
+        if has_activity:
+            total_spend += spend_cny
+            total_net_revenue_cny += net_revenue_cny
+            total_strict_full_loss_cost += strict_full_loss_cost_cny
 
-    # 盈利大盘按完整 scope 计算；搜索只改变明细行，不改变 totals。
-    scope_plain = plain
+    # 明细行 = 目录过滤后的集合；大盘行 = 宽集合里窗口内有活动的 SPU。
+    # 目录过滤（状态/spu_ids/focused/q/include_all）只改明细，不改大盘 totals。
+    detail_rows = [row for row in all_rows if int(row["spu_pk"]) in detail_pks]
+    wide_rows = [row for row in all_rows if int(row["spu_pk"]) in wide_active_pks]
+    # 搜索只改变明细行，不改变大盘 totals。
+    listing_rows = detail_rows
     if q and shop_pk is not None:
         needle = q.casefold()
-        plain = [
+        listing_rows = [
             row
-            for row in scope_plain
+            for row in detail_rows
             if needle in str(row["spu_id"] or "").casefold()
             or needle in str(row["title"] or "").casefold()
         ]
@@ -2977,21 +3006,22 @@ def _query_spu_roi(
         tie = -r["spend"] if ascending else r["spend"]
         return (False, primary, tie, int(r["spu_pk"]))
 
-    plain.sort(key=_key)
+    listing_rows.sort(key=_key)
 
     # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
+    # 大盘口径按大盘集合（wide_rows）加总，与明细行数无关。
     money_total: dict[str, Decimal] = {
-        "spend": sum((r["spend"] for r in scope_plain), Decimal(0)),
-        "sales": sum((r["sales"] for r in scope_plain), Decimal(0)),
-        "effective_sales": sum((r["effective_sales"] for r in scope_plain), Decimal(0)),
+        "spend": sum((r["spend"] for r in wide_rows), Decimal(0)),
+        "sales": sum((r["sales"] for r in wide_rows), Decimal(0)),
+        "effective_sales": sum((r["effective_sales"] for r in wide_rows), Decimal(0)),
         "refund_net_amount": sum(
-            (r["refund_net_amount"] for r in scope_plain), Decimal(0)
+            (r["refund_net_amount"] for r in wide_rows), Decimal(0)
         ),
-        "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in scope_plain), Decimal(0)),
-        "net_profit": sum((r["net_profit"] for r in scope_plain), Decimal(0)),
-        "gmv_ad": sum((r["gmv_ad"] for r in scope_plain), Decimal(0)),
-        "net_revenue": sum((r["net_revenue"] for r in scope_plain), Decimal(0)),
-        "cogs_total": sum((r["cogs_total"] for r in scope_plain), Decimal(0)),
+        "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in wide_rows), Decimal(0)),
+        "net_profit": sum((r["net_profit"] for r in wide_rows), Decimal(0)),
+        "gmv_ad": sum((r["gmv_ad"] for r in wide_rows), Decimal(0)),
+        "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
+        "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
     # 整体实际 ROI = ΣNC′ / Σspend（全 CNY）。领域层保留 Decimal。
     overall_roi: Decimal | None = None
@@ -3010,7 +3040,7 @@ def _query_spu_roi(
     if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
-    spu_pks_in_scope = [r["spu_pk"] for r in scope_plain]
+    spu_pks_in_scope = [r["spu_pk"] for r in wide_rows]
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3071,17 +3101,17 @@ def _query_spu_roi(
     )
 
     # 从行级数据聚合：全损件数、COGS_kept（件数口径，用于 strict_full_loss_cost/roi）
-    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in scope_plain), 0)
+    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in wide_rows), 0)
     total_full_loss_cancelled_qty = sum(
-        (r["strict_full_loss_cancelled_qty"] for r in scope_plain), 0
+        (r["strict_full_loss_cancelled_qty"] for r in wide_rows), 0
     )
     total_cogs_kept = sum(
-        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in scope_plain), Decimal(0)
+        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in wide_rows), Decimal(0)
     )
 
     projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
-        cats=cats,
+        cats=wide_cats,
         current_by_spu=current_by_spu,
         shop_fee=shop_fee,
         vnd_per_cny=vnd_per_cny,
@@ -3112,7 +3142,8 @@ def _query_spu_roi(
         overall_breakeven = overall_nc_prime / breakeven_denom
 
     totals = ProfitabilityTotals(
-        row_count=len(scope_plain),
+        # row_count 是大盘集合的 SPU 数；它与明细行数（total）允许不相等。
+        row_count=len(wide_rows),
         order_count=eff_orders,
         cancelled_order_count=cancelled_orders_total,
         total_orders=dashboard_orders.total_orders,
@@ -3151,16 +3182,16 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts["unattributed"]), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in scope_plain):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in detail_rows):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in scope_plain):
+    if any(row["settled_order_count"] < row["order_count"] for row in detail_rows):
         warnings.append("unsettled_orders_estimated")
     if any(
         row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
-        for row in scope_plain
+        for row in detail_rows
     ):
         warnings.append("projection_insufficient_sample")
-    if any(row["unsettled_order_count"] > 0 for row in scope_plain):
+    if any(row["unsettled_order_count"] > 0 for row in detail_rows):
         warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -3232,11 +3263,11 @@ def _query_spu_roi(
         projection=projection_basis,
     )
 
-    page = plain[offset : offset + limit]
+    page = listing_rows[offset : offset + limit]
     items = tuple(SpuProfitability(**row) for row in page)
     return ProfitabilityOverview(
         items=items,
-        total=len(plain),
+        total=len(listing_rows),
         totals=totals,
         basis=basis,
         price_stats=price_stats,
@@ -3618,10 +3649,9 @@ def _scope_catalog_flags(
 ) -> tuple[bool, bool]:
     """Return ``(active_only, include_without_activity)`` for one scope.
 
-    The window read and the daily read share this one computation, so both
-    select the same SPU set for the same scope.  The daily read uses the
-    default view: no listed-only, no delisted-only, and the scope's own
-    flags.
+    These flags drive the *listing* catalog of the window read only.  The
+    daily read and the window totals use the wide set instead, so they no
+    longer share this computation with the listing.
 
     ``include_inactive`` is the only switch that drops the catalog status
     filter, and a scope that keeps the deactivated rows also keeps the rows
@@ -3647,6 +3677,11 @@ def _read_daily_facts(
     full-loss cancellations and product-level ad spend). Because the formula
     is linear in those sums and the per-SPU cost / per-shop fee constants do
     not depend on the window, the daily values add up to the window total.
+
+    The daily read uses the wide set: every authorized SPU of the scope,
+    regardless of directory status, ``spu_ids`` or ``focused``.  That is
+    the same set the window totals use, so the daily ROI and the cockpit
+    totals of one window can never drift apart.
     """
     fx_basis = _resolve_fx_basis(sess)
     usd_cny = fx_basis.usd_cny
@@ -3660,13 +3695,8 @@ def _read_daily_facts(
         scope.start_date, scope.end_date, reporting_tz
     )
 
-    active_only, _ = _scope_catalog_flags(scope)
-    selection_query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=active_only,
-    )
+    # 大盘集合：同店铺、同授权范围，不带任何目录过滤（与窗口 totals 同一集合）。
+    selection_query = wide_spu_query(shop_pk=scope.shop_pk)
     catalog = (
         sess.execute(selection_query.statement, selection_query.params)
         .mappings()

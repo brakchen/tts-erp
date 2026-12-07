@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 
 from tts_erp_v2.analytics.spu_profitability import (
     DailyNetProfit,
@@ -27,7 +28,7 @@ from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
     calculate,
 )
-from tts_erp_v2.analytics.spu_profitability._types import FxBasis
+from tts_erp_v2.analytics.spu_profitability._types import FxBasis, ShopFeeRateEntry
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -312,6 +313,37 @@ class _EmptyCatalogRows:
         return []
 
 
+class _CatalogSession:
+    """A session whose catalog query returns one catalog row."""
+
+    def execute(self, statement, params=None):
+        return _CatalogRows(statement)
+
+
+class _CatalogRows:
+    def __init__(self, statement) -> None:
+        self._statement = statement
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        if str(self._statement) != "SELECT 1":
+            return []
+        return [
+            {
+                "spu_pk": 101,
+                "shop_pk": 1,
+                "spu_id": "SPU-A",
+                "title": "spu a",
+                "status": "activate",
+                "main_image_url": None,
+                "shop_id": "SELLER",
+                "shop_name": "Shop",
+            }
+        ]
+
+
 def _fx_basis() -> FxBasis:
     return FxBasis(
         snapshot_id=1,
@@ -390,42 +422,48 @@ def test_combined_reader_fetches_the_daily_facts_once(monkeypatch) -> None:
     )
 
 
-def test_daily_and_window_readers_select_the_same_catalog_for_one_scope(
+def test_the_daily_read_uses_the_wide_catalog_not_the_listing_catalog(
     monkeypatch,
 ) -> None:
-    """按天读与窗口读必须对同一 scope 选同一批 SPU。"""
+    """按天读必须读大盘集合，不能读明细目录。
+
+    明细目录带状态/spu_ids/focused/q 过滤；大盘目录只带店铺与授权范围，两者
+    因此选出不同的 SPU 集合。
+    """
     scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
-    captured: dict[str, object] = {}
+    used: list[str] = []
 
-    def _fake_query_spu_roi(session, **kwargs):
-        captured.update(kwargs)
-        return None
+    def _fake_wide(*, shop_pk, only_spu_pk=None):
+        used.append("wide")
+        return impl.ReadQuery(
+            text("SELECT 1"),
+            {"shop_pk": shop_pk, "only_spu_pk": only_spu_pk},
+        )
 
-    monkeypatch.setattr(impl, "_query_spu_roi", _fake_query_spu_roi)
+    def _boom(**kwargs):
+        raise AssertionError("the daily read must not use the listing catalog")
 
-    read_overview_in_snapshot(
-        None,
+    monkeypatch.setattr(impl, "wide_spu_query", _fake_wide)
+    monkeypatch.setattr(impl, "selected_spu_query", _boom)
+    monkeypatch.setattr(impl, "_resolve_fx_basis", lambda sess: _fx_basis())
+    monkeypatch.setattr(
+        impl, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
+    )
+    monkeypatch.setattr(impl, "_load_shop_fee_estimates", lambda sess: {})
+    monkeypatch.setattr(impl, "_resolve_costs_batch", lambda sess, pks: {})
+    monkeypatch.setattr(
+        impl,
+        "_resolve_shop_fee",
+        lambda shop_pk, **kwargs: ShopFeeRateEntry(
+            shop_pk=shop_pk, shop_name=None, fee_rate=Decimal(0), source="shop_estimate"
+        ),
+    )
+
+    facts = impl._read_daily_facts(
+        _CatalogSession(),
         scope=scope,
-        view=RowView(),
         calculated_at=datetime(2026, 9, 4, tzinfo=UTC),
     )
 
-    window_active_only = captured["active_only"]
-    daily_active_only, _ = impl._scope_catalog_flags(scope)
-
-    assert window_active_only is daily_active_only
-
-    window_query = impl.selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=window_active_only,
-    )
-    daily_query = impl.selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=daily_active_only,
-    )
-    assert window_query.statement == daily_query.statement
-    assert window_query.params == daily_query.params
+    assert facts is not None
+    assert used == ["wide"]

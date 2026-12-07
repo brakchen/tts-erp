@@ -52,6 +52,42 @@ _SQL_SELECTED_CATALOG = text(
 )
 
 
+_SQL_WIDE_CATALOG = text(
+    """
+    SELECT cp.id AS spu_pk, cp.shop_pk, cp.spu_id, cp.title, cp.status,
+           cp.main_image_url, s.shop_id,
+           COALESCE(NULLIF(s.shop_alias, ''), s.account_name) AS shop_name
+    FROM commerce.products_spu cp
+    LEFT JOIN commerce.shops s ON s.id = cp.shop_pk
+    WHERE """
+    + authorized_shop_clause("s")
+    + """
+      AND (CAST(:shop_pk AS bigint) IS NULL
+           OR cp.shop_pk = CAST(:shop_pk AS bigint))
+      AND (CAST(:only_spu_pk AS bigint) IS NULL
+           OR cp.id = CAST(:only_spu_pk AS bigint))
+    ORDER BY cp.id
+    """
+)
+
+
+def wide_spu_query(
+    *, shop_pk: int | None, only_spu_pk: int | None = None
+) -> ReadQuery:
+    """Build the authorization-scoped catalog read of the wide (大盘) set.
+
+    The wide set drops every catalog filter -- directory status, ``spu_ids``,
+    ``focused`` membership and the search text -- but keeps the authorization
+    clause and the shop scope.  Authorization is a security boundary, not a
+    catalog filter, so it constrains the wide set exactly as it constrains the
+    listing set.
+    """
+    return ReadQuery(
+        _SQL_WIDE_CATALOG,
+        {"shop_pk": shop_pk, "only_spu_pk": only_spu_pk},
+    )
+
+
 def selected_spu_query(
     *,
     selection: SpuSelection,
