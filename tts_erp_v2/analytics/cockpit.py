@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -135,7 +136,33 @@ ORDER BY s.id
 _PREAGG_FRESHNESS = timedelta(minutes=30)
 _PREAGG_RECENT_DAYS = 31
 
-_PREAGG_TABLE_SQL = "SELECT to_regclass('analytics.bi_shop_daily') IS NOT NULL"
+# 读侧 SQL 直接 select 迁移 0102 新增的五个分量列。表存在但列缺失时（例如某个
+# 环境跳过了 0102 就上了新代码），_preagg_rows 会抛 UndefinedColumn 把接口打成
+# 500；所以「表 + 五个列都在」是走预聚合的前提，缺列就整窗回退引擎。
+_PREAGG_ROI_COMPONENT_COLUMNS = (
+    "roi_nc_prime_cny",
+    "roi_spend_cny",
+    "roi_cogs_kept_cny",
+    "roi_ad_gmv_cny",
+    "roi_ad_max_spend_cny",
+)
+
+# 一次往返同时判表与列：to_regclass 在表不存在时返回 NULL（不抛错）；列的
+# 存在性走 pg_class / pg_namespace / pg_attribute 的目录索引，比
+# information_schema.columns 的视图 join 便宜。表不存在时子查询返回 0 行，count 为 0。
+_PREAGG_TABLE_SQL = """
+SELECT to_regclass('analytics.bi_shop_daily') IS NOT NULL AS table_exists,
+       (SELECT count(*)
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+         WHERE n.nspname = 'analytics'
+           AND c.relname = 'bi_shop_daily'
+           AND a.attnum > 0
+           AND NOT a.attisdropped
+           AND CAST(a.attname AS text) = ANY(CAST(:component_columns AS text[]))
+       ) AS component_columns
+"""
 
 _PREAGG_FRESHNESS_SQL = """
 SELECT count(*) AS shop_count, min(latest) AS oldest_latest
@@ -189,10 +216,43 @@ def _preagg_read_enabled() -> bool:
     }
 
 
+# 目录查询的进程内缓存：表结构只随迁移变化（部署流水线重启前跑 alembic upgrade
+# head），每个请求都发一遍目录查询没有必要。缓存 60 秒，稳态请求零额外 SQL。
+# 只缓存「就绪」这一种结果：不就绪时不缓存，所以迁移补上列之后下一个请求立刻
+# 生效（也不给测试里临时建表的场景留陈旧状态）。
+_PREAGG_SCHEMA_CACHE_TTL_SECONDS = 60.0
+_preagg_schema_cache: tuple[float, bool] | None = None
+
+
 def _preagg_table_ready(session: Session) -> bool:
+    """表与 0102 的五个分量列都在，才允许走预聚合读路径。
+
+    缺列时返回 False（整窗回退引擎），而不是让 _preagg_rows 抛
+    UndefinedColumn 把接口打成 500。
+    """
+    global _preagg_schema_cache
     if not _preagg_read_enabled():
         return False
-    return bool(session.execute(text(_PREAGG_TABLE_SQL)).scalar_one())
+    cached = _preagg_schema_cache
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _PREAGG_SCHEMA_CACHE_TTL_SECONDS:
+        return cached[1]
+    row = (
+        session.execute(
+            text(_PREAGG_TABLE_SQL),
+            {"component_columns": list(_PREAGG_ROI_COMPONENT_COLUMNS)},
+        )
+        .mappings()
+        .one()
+    )
+    ready = bool(row["table_exists"]) and int(row["component_columns"] or 0) == len(
+        _PREAGG_ROI_COMPONENT_COLUMNS
+    )
+    if ready:
+        _preagg_schema_cache = (now, True)
+    else:
+        _preagg_schema_cache = None
+    return ready
 
 
 def _preagg_shops_fresh(

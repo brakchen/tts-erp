@@ -23,6 +23,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     DailyProfitAndRoi,
     DailyRoi,
     DailyRoiComponents,
+    ProfitScope,
 )
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 
@@ -302,6 +303,51 @@ def test_reader_keeps_none_when_the_denominator_has_no_solution() -> None:
     assert reader.ad_system_actual_roi is None
     assert reader.ad_system_breakeven_roi is None
 
+
+def test_reader_keeps_roi_breakeven_none_when_its_denominator_is_not_positive() -> None:
+    """保本分母（nc_prime − cogs_kept）≤ 0：roi_breakeven 为 null。
+
+    读侧路径：其余三个 ROI 各自按自己的条件判定，不因为保本无解而一起变 null。
+    """
+    reader = _reader_roi(
+        DailyRoiComponents(
+            day=DAY,
+            nc_prime_cny=Decimal(100),
+            spend_cny=Decimal(50),
+            cogs_kept_cny=Decimal(100),
+            ad_gmv_cny=Decimal(200),
+            ad_max_spend_cny=Decimal(100),
+        )
+    )
+    # spend > 0：roi_real 与 ad_system_actual_roi 有解。
+    assert reader.roi_real == Decimal(2)
+    assert reader.ad_system_actual_roi == Decimal(4)
+    # nc_prime − cogs_kept = 0，不大于 0：保本无解。
+    assert reader.roi_breakeven is None
+    # ad_max_spend > 0 且 ad_gmv > 0：广告保本有解。
+    assert reader.ad_system_breakeven_roi == Decimal(2)
+
+
+def test_reader_keeps_ad_system_breakeven_none_when_the_ad_gmv_is_zero() -> None:
+    """ad_gmv = 0：ad_system_breakeven_roi 为 null。
+
+    读侧路径：ad_max_spend > 0 也不够，归因 GMV 为 0 时广告保本比值无解。
+    """
+    reader = _reader_roi(
+        DailyRoiComponents(
+            day=DAY,
+            nc_prime_cny=Decimal(100),
+            spend_cny=Decimal(50),
+            cogs_kept_cny=Decimal(10),
+            ad_gmv_cny=Decimal(0),
+            ad_max_spend_cny=Decimal(100),
+        )
+    )
+    assert reader.roi_real == Decimal(2)
+    assert reader.roi_breakeven == Decimal(100) / Decimal(90)
+    assert reader.ad_system_actual_roi == Decimal(0)
+    assert reader.ad_system_breakeven_roi is None
+
 def test_write_side_reads_the_engine_daily_exactly_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -327,9 +373,37 @@ def test_write_side_reads_the_engine_daily_exactly_once(
         calculated_at=NOW,
     )
     assert len(calls) == 1
-    # 写入侧不再有「只读净利」的单产品接口，所以不会有第二次日事实查询。
-    assert not hasattr(bi_preagg, "read_daily_net_profit_in_snapshot")
-    assert not hasattr(bi_preagg, "read_daily_roi_in_snapshot")
+    # 「净增事实查询 0」是不变量，不是「某个模块属性不存在」：引擎侧的共用取数
+    # 由 test_the_daily_readers_share_one_facts_fetch 锁住。
+
+
+def test_the_daily_readers_share_one_facts_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """引擎侧不变量：净利日读与 ROI 日读共用一次事实取数。
+
+    「净增事实查询 0」是行为不变式——多要一个产品不多发一条事实 SQL。用
+    「模块属性不存在」去证明它测的是对象缺失，不是行为（将来为别的用途重新
+    import 就会误报）。
+    """
+    fetches: list[object] = []
+
+    def fake_facts(sess, *, scope, calculated_at):
+        fetches.append(scope)
+        return _shop_a()
+
+    monkeypatch.setattr(impl, "_read_daily_facts", fake_facts)
+    scope = ProfitScope(shop_pk=1, start_date=DAY, end_date=NEXT_DAY)
+    session = _StubSession()
+
+    net_profit = impl._read_daily_net_profit(session, scope=scope, calculated_at=NOW)
+    assert len(fetches) == 1
+
+    both = impl._read_daily_profit_and_roi(session, scope=scope, calculated_at=NOW)
+    # 多要四个 ROI 没有多发事实 SQL：还是一次取数。
+    assert len(fetches) == 2
+    # 净利日读转发到同一个读取器，两边的净利是同一份。
+    assert net_profit == both.net_profit
 
 
 def test_write_side_stores_the_engine_components_on_the_row(

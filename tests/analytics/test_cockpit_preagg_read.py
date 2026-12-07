@@ -190,8 +190,19 @@ def _assert_same_ratio(served: str | None, engine: str | None) -> None:
 
 
 
-def _stored_day(db_engine: Engine, day: date) -> dict[str, Decimal]:
-    """指标表里这一天所有店铺的分量与净利合计。"""
+def _authorized_shop_pks(env: dict) -> list[int]:
+    """夹具里被授权的店铺：读侧只对授权店铺求和。"""
+    return [env["shop_pk"], env["idle_pk"]]
+
+
+def _stored_day(
+    db_engine: Engine, shop_pks: list[int], day: date
+) -> dict[str, Decimal]:
+    """指标表里这一天、这些店铺的分量与净利合计。
+
+    只统计授权店铺：读侧只对授权店铺求和，全表求和会在共享测试库里残留别的
+    店铺的行时误报（口径与同文件的 _stored_shop_day 对齐）。
+    """
     with Session(db_engine) as session:
         row = session.execute(
             text(
@@ -201,9 +212,11 @@ def _stored_day(db_engine: Engine, day: date) -> dict[str, Decimal]:
                 "coalesce(sum(roi_cogs_kept_cny), 0) AS cogs_kept, "
                 "coalesce(sum(roi_ad_gmv_cny), 0) AS ad_gmv, "
                 "coalesce(sum(roi_ad_max_spend_cny), 0) AS ad_max_spend "
-                "FROM analytics.bi_shop_daily WHERE report_day = :day"
+                "FROM analytics.bi_shop_daily "
+                "WHERE shop_pk = ANY(CAST(:shops AS bigint[])) "
+                "AND report_day = :day"
             ),
-            {"day": day},
+            {"shops": shop_pks, "day": day},
         ).mappings().one()
     return {key: Decimal(value) for key, value in row.items()}
 
@@ -446,7 +459,7 @@ def test_preagg_series_roi_and_net_profit_come_from_the_same_metric_rows(
     assert served["data_source"] == "preagg"
     for point in served["series"]:
         day = date.fromisoformat(point["date"])
-        stored = _stored_day(db_engine, day)
+        stored = _stored_day(db_engine, _authorized_shop_pks(env), day)
         expected = cockpit_mod._roi_from_components(
             day=day,
             nc_prime_cny=stored["nc_prime"],
@@ -504,7 +517,7 @@ def test_all_shops_roi_sums_the_components_across_shops(
     served = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
     assert served["data_source"] == "preagg"
     point = {item["date"]: item for item in served["series"]}[DAY_A.isoformat()]
-    stored = _stored_day(db_engine, DAY_A)
+    stored = _stored_day(db_engine, _authorized_shop_pks(env), DAY_A)
     assert stored["spend"] != 0
 
     # 先求和再相除。

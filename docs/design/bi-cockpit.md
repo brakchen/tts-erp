@@ -101,7 +101,7 @@
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
 | 日净利 | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
 | 按天四个 ROI（`roi_real` / `roi_breakeven` / `ad_system_actual_roi` / `ad_system_breakeven_roi`） | `data_source=preagg` 时读 `analytics.bi_shop_daily` 的分子分母分量；`data_source=engine` 时读利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 与同一行的 `net_profit` 同源同日界：先按天汇总分子分母再相除（跨店先对分量求和），不对各 SPU / 各店的 ROI 求平均；无广告消耗或分母 ≤ 0 时为 `null`；驾驶舱只做序列化，不重算 |
-| 按天四个 ROI 与窗口 `totals` 一致 | 同上 | 任取一天 d，按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。跨天相加不等于窗口值（保留货本逐 SPU 截断），属预期 |
+| 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 只在 `data_source=engine` 且窗口是单日（`start_date=end_date=d`）时成立：按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。多日窗口的窗口 `totals` 不等于其中任一天，跨天相加也不等于窗口值（保留货本逐 SPU 截断），属预期。`data_source=preagg` 时这一行不成立：按天 ROI 走各店本地日界，而窗口 `totals` 由引擎现算、走引擎的 UTC 日界（全店口径），两者日界不同；单店时两者日界一致，但预聚合的 ROI 来自落库分量（`NUMERIC(24, 6)`），也不保证与引擎现算逐位相等 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
 | 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |
@@ -127,6 +127,11 @@ PostgreSQL 回滚，不留半成品。
 - GMV / 广告花费存原生金额，读侧用响应里的单一汇率换算；`net_profit_cny` 是引擎
   输出的 CNY，无法还原，所以行上记了当轮汇率。30 天外的历史行保留写入时的汇率
   基准，汇率变动只影响最近 30 天（重算窗口内）。
+- **汇率时点差**：预聚合路径下 ROI 的分母（`roi_spend_cny`）用的是**写入时汇率**下的
+  CNY，而同一行展示的 `series.ad_spend` 是读时用当前快照汇率换算存储的 USD 金额。
+  两者在汇率发生变动的窗口内不相等，于是拿 `net_profit / ad_spend` 复算不出
+  `roi_real`。这是 `0101` 的既有设计（30 天外的历史行保留写入时的汇率基准），不是
+  按天 ROI 引入的；按天 ROI 现在落在同一行上更容易被质疑，所以在这里写清楚。
 - 数值按 `NUMERIC(24, 6)` 落库，与引擎现算值在 6 位小数上取整；响应仍按 4 位小数
   输出。
 - 按天四个 ROI 落库的是**分子分母分量**，不是比值（迁移 `0102`）：`roi_nc_prime_cny`
