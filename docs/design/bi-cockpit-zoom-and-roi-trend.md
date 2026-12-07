@@ -110,7 +110,7 @@
 
 - 四个 ROI 为 4 位小数字符串或 `null`，沿用该接口"金额与比率一律 4 位小数字符串、`null` 表示无样本"的约定；序列化复用 `cockpit.py` 的 `_money()`。
 - 不新增查询参数、不改日期窗口口径（保持"起止可单边、两端都不传即全历史、无跨度上限、仅 `start_date > end_date` 返 422"）、不改权限与时区口径。
-- 全历史窗口下 `series` 点数可达上千；ROI 图复用同一份 `series`，不额外发请求。
+- 全历史窗口下 `series` 点数可达上千（生产实测当前约 150，见 3.6）；ROI 图复用同一份 `series`，不额外发请求。
 
 ### 3.4 口径一致性（硬要求）
 
@@ -122,7 +122,7 @@
 - 页面**不**标注"口径不同"；广告系统保本 ROI 仍按现有约定带 `≈`（已知成本下限估算）。
 - `docs/design/bi-cockpit.md` 的指标口径表补两行：按天四个 ROI 的来源，以及"与 spu-roi 同窗口 totals 一致"。
 
-**已知数学性质（不是口径差异）**：保本 ROI 分母里的保留货本 `max(全部货本 − 全损成本, 0)` 是逐 SPU 截断。按天按 (SPU, 天) 截断、窗口按 SPU 截断，所以**单日与 spu-roi 完全一致**；把多天的按天分子分母相加时，在某天出现负值的 SPU 上会与窗口值有细微出入。保持逐 (SPU, 天) 截断，不改成"汇总后再截断"——后者会让单日值与 spu-roi 单日不一致，违背上面的验收判据。
+**已知数学性质（不是口径差异）**：保本 ROI 分母里的保留货本 `max(全部货本 − 全损成本, 0)` 是逐 SPU 截断。按天按 (SPU, 天) 截断、窗口按 SPU 截断，所以**单日与 spu-roi 完全一致**；把多天的按天分子分母相加时，在某天出现负值的 SPU 上会与窗口值有细微出入。保持逐 (SPU, 天) 截断，不改成"汇总后再截断"——后者会让单日值与 spu-roi 单日不一致，违背上面的验收判据。生产数据里这种 SPU-天是否存在、差额多大，见 3.6 的实测。
 
 ### 3.5 前端
 
@@ -131,6 +131,49 @@
 - 新增 `CockpitRoiTrend.tsx`：一张折线图四条线，**共用一个纵轴**（ROI 是无单位比值，四个可直接比较）；图例可点击隐藏/显示；tooltip 显示 4 位小数，`ad_system_breakeven_roi` 带 `≈`；缩放配置与趋势图共用（日期轴 + 纵轴，同 `chart-zoom.ts`）。
 - option 同样抽成纯函数 `buildRoiOption(rows)`，便于 vitest 断言。
 - `index.tsx`：在「每日趋势」卡片下方新增一张卡片「四个 ROI 每日趋势」，数据直接用 `payload.series`，不额外发请求。
+
+### 3.6 生产实测（2026-12-07，只读）
+
+3.4 的"已知数学性质"在生产数据上到底会不会发生，用两个只读探针量过一遍。脚本已入库：
+
+- `scripts/probe_cockpit_kept_cogs.py`：量化逐 (SPU, 天) 截断与逐 SPU 窗口截断的差额。判定只用件数——单位成本是每 SPU 常数，所以 `全部货本 < 全损成本` 等价于 `units_sold + fl_cancelled_qty < fl_qty`。SQL 直接复用引擎的 `_SQL_ROI_PROJECTION_BODY` 与 `_SQL_ROI_SALES_DAILY`，定义不与引擎漂移。
+- `scripts/probe_cockpit_data_range.py`：量「全历史」窗口在生产库上的实际边界。
+
+两个脚本都只发 SELECT，并在事务上 `SET default_transaction_read_only = on`；不写任何表，不打印连接串或凭据。输出首行带 `db=`（`current_database()`）。
+
+**复现**（生产机 `/opt/tts-erp`，`EnvironmentFile=/opt/tts-erp/.env`）：
+
+```bash
+cd /opt/tts-erp && set -a && . ./.env && set +a
+./.venv/bin/python scripts/probe_cockpit_data_range.py
+PROBE_DAYS=365  ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
+PROBE_DAYS=3650 ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
+```
+
+**结果**（`db=tts_erp`，全店铺、`reporting_timezone=UTC`、窗口止于昨天）：
+
+| 项 | 365 天窗口（2025-12-07~2026-12-06） | 3650 天窗口（2016-12-09~2026-12-06） |
+| --- | --- | --- |
+| `selected_spus` / `sellers` | 779 / 6 | 779 / 6 |
+| `sales_rows` / `projection_rows` | 1651 / 2020 | 1651 / 2020 |
+| `spu_day_pairs` / `pairs_with_full_loss` | 2020 / 550 | 2020 / 550 |
+| **`VIOLATIONS(cogs_all < full_loss_cost)`** | **0** | **0** |
+| **`kept_cogs_gap_spus` / `kept_cogs_gap_cny`** | **0 / 0** | **0 / 0** |
+
+数据边界（`probe_cockpit_data_range.py`）：
+
+| 项 | 值 |
+| --- | --- |
+| `orders` | 5905（`first=2026-07-14 12:03:07+00:00`，`last=2026-12-07 13:31:55+00:00`） |
+| `ad_daily_rows` | 161064（`first_day=2026-07-01`，`last_day=2026-12-06`） |
+| `products_spu` | 1020 |
+
+**结论**
+
+1. 生产数据里**不存在**「某天全部货本 < 全损成本」的 (SPU, 天)：550 个有严格全损的 (SPU, 天) 全部满足 `units_sold + fl_cancelled_qty >= fl_qty`。因此逐 (SPU, 天) 截断与逐 SPU 窗口截断在当前数据上**完全等价**（差额 0 个 SPU、0 元），按天分子分母跨天相加等于窗口值。
+2. 两个窗口（365 天 / 3650 天）结果一致，因为订单事实最早只到 2026-07-14，更早的窗口没有事实行。
+3. **不要把结论 1 当成可以不写测试的理由**：这是当前数据的状态，不是口径保证。数据继续积累后可能出现负值 (SPU, 天)，第 4 节的"逐 (SPU, 天) 截断"单测仍必须写。
+4. 「全历史」在生产上目前约 5 个月（订单 2026-07-14 起、广告 2026-07-01 起），日序列点数约 150 量级，不是上千。3.3 与第 6 节里"可达上千"是按数据增长后的上限估的，不是实测值。
 
 ## 4. 验证
 
@@ -177,10 +220,12 @@
 | `frontend/src/pages/bi-cockpit/CockpitRoiTrend.test.tsx`（新） | 四条 series、缩放、`≈` 标记、空态 |
 | `tests/api/test_bi_cockpit.py` | 见第 4 节 |
 | `tests/analytics/test_spu_profitability_formula.py`（或同目录新文件） | 按天 ROI 聚合、`cogs_kept` 截断、`read_daily_net_profit` 不变量 |
+| `scripts/probe_cockpit_kept_cogs.py`（新） | 只读量化逐 (SPU, 天) 截断与窗口截断的差额（见 3.6） |
+| `scripts/probe_cockpit_data_range.py`（新） | 只读量全历史窗口的实际数据边界（见 3.6） |
 
 ## 6. 风险
 
 - **金额轴缩放行为**：ECharts 6 对 `yAxisIndex` + `filterMode: 'none'` 的实际渲染行为需实测；若不满足"曲线不断、右轴不受影响"，退到 `weakFilter` 并在本文记录。
-- **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与 spu-roi 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。
+- **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与 spu-roi 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。生产实测当前差额为 0（3.6），但这不改变性质本身。
 - **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加，不新增 SQL、不需要额外索引。全历史窗口下 `series` 点数可达上千，前端只多画一张图，不新增请求。
 - **回滚**：接口为新增字段，前端为新增卡片与缩放配置；回滚只需还原前端组件与后端序列化，引擎改动可独立保留。
