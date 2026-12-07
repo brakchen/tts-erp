@@ -2334,9 +2334,10 @@ def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
     finally:
         event.remove(db_engine, "before_cursor_execute", count_query)
     # b8a64dc5 在时区和目录读取各加一条固定授权 SELECT，独立限制以拦住授权 N+1。
-    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测）。
+    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测），
+    # 另加一条全状态目录读取（totals 的计数与金额按店铺内全部状态的 SPU 计算）。
     assert auth_query_count <= 2, (query_count, auth_query_count)
-    assert query_count - auth_query_count <= 31, (query_count, auth_query_count)
+    assert query_count - auth_query_count <= 32, (query_count, auth_query_count)
     narrowed = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
@@ -3368,13 +3369,16 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     assert response.status_code == 200, response.text
     body = response.json()
     expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
-    expected_orders = len(expected)
     if include_all:
         expected.add("IDLE")
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
     assert body["total"] == len(expected)
+    # 大盘计数覆盖店铺内全部状态的 SPU(不分目录状态、不按下架白名单裁剪),
+    # 显式选择(exact/focused)仍然只算自己那批 SPU;行范围仍按下架白名单。
+    counted = set(statuses) if selection == "activity" else selected
+    expected_orders = len({suffix for suffix in counted if suffix != "IDLE"})
     assert body["totals"]["total_orders"] == expected_orders
     page = api_client.get(
         "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}

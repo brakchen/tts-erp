@@ -8,6 +8,12 @@ Public interface:
   snapshot.
 * :func:`conversion_rates` exposes the read snapshot's USD→CNY and VND-per-CNY
   rates for readers that aggregate the same facts outside the row engine.
+* :func:`read_spu_daily_facts_in_snapshot` returns the additive facts of one
+  scope split by (shop, SPU, day).
+* :func:`read_shop_daily_scope_counts_in_snapshot` returns the scope-level
+  distinct counts of one scope split by (shop, day).
+* :func:`read_formula_constants_in_snapshot` resolves the per-SPU constants
+  with the engine's own cost, fee and FX resolvers.
 
 PostgreSQL queries, normalization, v10 formulas, and fallback disclosure remain
 behind this seam.  HTTP adapters must not reach into private implementation files.
@@ -24,6 +30,11 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation
 from tts_erp_v2.analytics.spu_profitability._evidence import read_evidence
+from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
+    scope_rows,
+    spu_enters_scope,
+    sum_spu_daily_facts,
+)
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceCoverage,
     PriceCoverageStatus,
@@ -43,6 +54,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     EvidenceRequest,
     ExactIdsSelection,
     FocusedSelection,
+    FormulaConstants,
     FormulaStatus,
     FxBasis,
     FxRateUnavailable,
@@ -56,10 +68,13 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProjectionBasis,
     ReportingTimezoneUnavailable,
     RowView,
+    ShopDailyScopeCounts,
     SnapshotIsolationUnavailable,
     SortDirection,
     SortField,
+    SpuDailyFacts,
     SpuEvidenceRead,
+    SpuFormulaConstants,
     SpuNotFound,
     SpuProfitability,
     SpuProfitExplanation,
@@ -82,6 +97,7 @@ __all__ = [
     "EvidenceRequest",
     "ExactIdsSelection",
     "FocusedSelection",
+    "FormulaConstants",
     "FormulaStatus",
     "FxBasis",
     "FxRateUnavailable",
@@ -101,10 +117,13 @@ __all__ = [
     "ProjectionPolicy",
     "ReportingTimezoneUnavailable",
     "RowView",
+    "ShopDailyScopeCounts",
     "SnapshotIsolationUnavailable",
     "SortDirection",
     "SortField",
+    "SpuDailyFacts",
     "SpuEvidenceRead",
+    "SpuFormulaConstants",
     "SpuNotFound",
     "SpuPriceStats",
     "SpuProfitExplanation",
@@ -119,9 +138,15 @@ __all__ = [
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
     "read_evidence",
+    "read_formula_constants_in_snapshot",
     "read_overview",
     "read_overview_in_snapshot",
+    "read_shop_daily_scope_counts_in_snapshot",
+    "read_spu_daily_facts_in_snapshot",
     "reporting_timezone",
+    "scope_rows",
+    "spu_enters_scope",
+    "sum_spu_daily_facts",
 ]
 
 
@@ -324,6 +349,63 @@ def read_daily_net_profit(
         return read_daily_net_profit_in_snapshot(
             session, scope=scope, calculated_at=calculated_at
         )
+
+
+def read_spu_daily_facts_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> tuple[SpuDailyFacts, ...]:
+    """Read the additive facts of one scope, split by (shop, SPU, day).
+
+    The same catalog selection, window bounds, ad window and projection
+    policy the window path uses, so one scope yields the same days on both
+    paths.  Summing the days of one SPU with :func:`sum_spu_daily_facts`
+    rebuilds its window-level formula input; the engine still owns the
+    formula.
+    """
+    return _implementation._read_spu_daily_facts(
+        session, scope=scope, calculated_at=calculated_at
+    )
+
+
+def read_shop_daily_scope_counts_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+) -> tuple[ShopDailyScopeCounts, ...]:
+    """Read the scope-level distinct counts of one scope, split by (shop, day).
+
+    The counts follow the window path's own definition: every SPU of the
+    scope's shop(s) regardless of the catalog status, not the subset of SPUs
+    that produced a row.  The daily counts do not depend on the query
+    window's row set and add up across the days of a window.
+    """
+    return _implementation._read_shop_daily_scope_counts(
+        session, scope=scope, calculated_at=calculated_at
+    )
+
+
+def read_formula_constants_in_snapshot(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+    fee_rate: Decimal | None = None,
+) -> FormulaConstants:
+    """Resolve the per-SPU formula constants of one scope with the engine's own code.
+
+    The unit cost, the shop fee rate and the FX rates come from the shared
+    engine resolvers, so a later read side never re-implements them.
+    """
+    return _implementation._read_formula_constants(
+        session,
+        scope=scope,
+        calculated_at=calculated_at,
+        fee_rate=fee_rate,
+    )
 
 
 def _typed_evidence_rows(

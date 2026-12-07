@@ -51,6 +51,7 @@ from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._selection import selected_spu_query
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
+    FormulaConstants,
     FormulaStatus,
     FxBasis,
     FxRateUnavailable,
@@ -61,8 +62,11 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProjectionBasis,
     ProjectionStatus,
     ReportingTimezoneUnavailable,
+    ShopDailyScopeCounts,
     ShopFeeRateEntry,
     ShopFeeRateEstimate,
+    SpuDailyFacts,
+    SpuFormulaConstants,
     SpuProfitability,
     SpuSelection,
 )
@@ -1063,6 +1067,26 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
     """
 )
 
+# 投影 scope 统计（日维度）
+# 与 _SQL_ROI_PROJECTION_SCOPE_COUNTS 同源同口径，只把归属日与店铺切出来：
+# 归属日取 line_facts.order_at（= coalesce(so.order_time, so.paid_at)，与
+# is_current_window 的窗口过滤同一个时间戳），店铺取该 SPU 所属店铺。一单
+# 只落进一天，按天求和等于窗口口径的全局 distinct 计数。
+_SQL_ROI_PROJECTION_SCOPE_COUNTS_DAILY = text(
+    _SQL_ROI_PROJECTION_BODY
+    + """
+    SELECT spu.shop_pk,
+           (line_facts.order_at AT TIME ZONE :reporting_timezone)::date AS report_day,
+           count(DISTINCT line_facts.order_pk) FILTER (
+               WHERE line_facts.is_current_window
+                 AND line_facts.is_completed_full_loss)
+               AS current_strict_full_loss_order_count
+    FROM line_facts
+    JOIN commerce.products_spu spu ON spu.id = line_facts.spu_pk
+    GROUP BY spu.shop_pk, report_day
+    """
+)
+
 _SQL_ROI_PROJECTION = text(_SQL_ROI_PROJECTION_BODY + _SQL_ROI_PROJECTION_TAIL)
 _SQL_ROI_PROJECTION_DAILY = text(
     _SQL_ROI_PROJECTION_BODY
@@ -1071,7 +1095,13 @@ _SQL_ROI_PROJECTION_DAILY = text(
            (order_at AT TIME ZONE :reporting_timezone)::date AS report_day,
            coalesce(sum(confirmed_full_loss_qty) FILTER (
                WHERE is_current_window AND status = 'CANCELLED'), 0)
-               AS full_loss_cancelled_qty
+               AS full_loss_cancelled_qty,
+           count(DISTINCT order_pk) FILTER (
+               WHERE is_current_window AND is_completed_full_loss)
+               AS current_strict_full_loss_order_count,
+           coalesce(sum(confirmed_full_loss_qty) FILTER (
+               WHERE is_current_window), 0)
+               AS current_strict_full_loss_qty
     FROM line_facts
     GROUP BY spu_pk, report_day
     """
@@ -1119,6 +1149,53 @@ _SQL_ROI_ROW_STATUS = text(
     """
 )
 
+# 主表 SQL ── 行级取消/退货订单统计（日维度）
+# 与 _SQL_ROI_ROW_STATUS 同一事实口径，只多切一个归属日：窗口过滤和归属日
+# 都用同一个时间戳 coalesce(so.order_time, so.paid_at)，所以一单只落进一天，
+# 按天求和不会把 distinct 订单重复计数。窗口版不带 :reporting_timezone，
+# 日维度版需要它把 UTC 时间戳落到店铺本地日。
+_SQL_ROI_ROW_STATUS_DAILY = text(
+    """
+    SELECT sl.spu_pk,
+           (coalesce(so.order_time, so.paid_at)
+               AT TIME ZONE :reporting_timezone)::date          AS report_day,
+           count(DISTINCT so.id) FILTER (
+               WHERE so.status = 'CANCELLED')                              AS cancelled_order_count,
+           count(DISTINCT so.id) FILTER (
+               WHERE so.status = 'CANCELLED'
+                 AND NOT EXISTS (SELECT 1 FROM fulfillment.shipments sh
+                                 JOIN fulfillment.tracking_events te
+                                   ON te.shipment_id = sh.id AND te.action_code = :ac
+                                 WHERE sh.order_pk = so.id))                AS domestic_cancelled_order_count,
+           count(DISTINCT so.id) FILTER (
+               WHERE so.status = 'CANCELLED'
+                 AND EXISTS (SELECT 1 FROM fulfillment.shipments sh
+                             JOIN fulfillment.tracking_events te
+                               ON te.shipment_id = sh.id AND te.action_code = :ac
+                             WHERE sh.order_pk = so.id))                    AS overseas_cancelled_order_count,
+           coalesce(sum(sl.quantity * sl.unit_price) FILTER (
+               WHERE so.status = 'CANCELLED'), 0)                          AS cancelled_sales,
+           count(DISTINCT so.id) FILTER (
+               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+                 AND EXISTS (SELECT 1 FROM after_sales.cases c2
+                             JOIN after_sales.case_lines cl2 ON cl2.case_id = c2.id
+                             WHERE c2.order_pk = so.id
+                               AND cl2.sales_order_line_id = sl.id
+                               AND c2.status IN (:st0, :st1)
+                               AND c2.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND'))) AS refund_order_count
+    FROM commerce.sales_order_lines sl
+    JOIN commerce.sales_orders so ON so.id = sl.order_pk
+    WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
+      AND (so.status = ANY(CAST(:paid_statuses AS text[]))
+           OR so.status = 'CANCELLED')
+      AND (CAST(:ws AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
+      AND (CAST(:we AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    GROUP BY sl.spu_pk, report_day
+    """
+)
+
 # 主表 SQL ── 退款拆分（窗口跟随原订单，退款发生时间只作明细展示）
 _SQL_ROI_REFUNDS = text(
     """
@@ -1160,6 +1237,51 @@ _SQL_ROI_REFUNDS = text(
     """
 )
 
+# 主表 SQL ── 退款拆分（日维度；窗口跟随原订单）
+# 与 _SQL_ROI_REFUNDS 同一事实口径，只多切一个归属日：归属日与窗口过滤用
+# 同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天。
+_SQL_ROI_REFUNDS_DAILY = text(
+    """
+    SELECT sl.spu_pk,
+           (coalesce(so.order_time, so.paid_at)
+               AT TIME ZONE :reporting_timezone)::date          AS report_day,
+           coalesce(sum(cl.quantity)       FILTER (
+               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_qty,
+           coalesce(sum(cl.refund_amount)  FILTER (
+               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_amount,
+           coalesce(sum(cl.quantity)       FILTER (
+               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_qty,
+           coalesce(sum(cl.refund_amount)  FILTER (
+               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_amount,
+           coalesce(sum(cl.quantity)       FILTER (
+               WHERE so.status = 'CANCELLED'
+                 AND c.case_type IN ('CANCELLATION', 'CANCEL')), 0) AS refund_cancelled_qty,
+           coalesce(sum(cl.refund_amount)  FILTER (
+               WHERE so.status = 'CANCELLED'
+                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
+                 AND cl.refund_amount IS NOT NULL), 0)      AS refund_cancelled_amount,
+           count(*)                         FILTER (
+               WHERE so.status = 'CANCELLED'
+                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
+                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines
+    FROM after_sales.cases c
+    JOIN after_sales.case_lines cl ON cl.case_id = c.id
+    JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
+    JOIN commerce.sales_orders so ON so.id = c.order_pk
+    WHERE c.status IN (:st0, :st1)
+      AND sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
+      AND (CAST(:ws AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
+      AND (CAST(:we AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    GROUP BY sl.spu_pk, report_day
+    """
+)
+
 # 主表 SQL ── 跨 SPU 范围退款订单数（全局 distinct refunded orders）
 _SQL_ROI_REFUND_SCOPE = text(
     """
@@ -1177,6 +1299,33 @@ _SQL_ROI_REFUND_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    """
+)
+
+# 主表 SQL ── 跨 SPU 范围退款订单数（日维度；全局 distinct refunded orders）
+# 与 _SQL_ROI_REFUND_SCOPE 同一事实口径，只多切一个归属日：归属日与窗口过滤
+# 用同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天，按天
+# 求和等于窗口口径的全局 distinct。
+_SQL_ROI_REFUND_SCOPE_DAILY = text(
+    """
+    SELECT so.shop_pk,
+           (coalesce(so.order_time, so.paid_at)
+               AT TIME ZONE :reporting_timezone)::date          AS report_day,
+           count(DISTINCT so.id)::int AS refund_order_count
+    FROM commerce.sales_order_lines sl
+    JOIN commerce.sales_orders so ON so.id = sl.order_pk
+    JOIN after_sales.case_lines cl ON cl.sales_order_line_id = sl.id
+    JOIN after_sales.cases c ON c.id = cl.case_id
+    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
+      AND so.status = ANY(CAST(:paid_statuses AS text[]))
+      AND c.status IN (:st0, :st1)
+      AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
+      /* 退款跟随原订单归属：跨日售后仍回到订单时间窗口。 */
+      AND (CAST(:ws AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
+      AND (CAST(:we AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    GROUP BY so.shop_pk, report_day
     """
 )
 
@@ -1212,6 +1361,48 @@ _SQL_ROI_ORDER_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    """
+)
+
+# 主表 SQL ── 跨 SPU 范围 distinct（日维度；order_count/cancelled/total/GMV）
+# 与 _SQL_ROI_ORDER_SCOPE 同一事实口径，只多切归属日与店铺：归属日与窗口
+# 过滤用同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天，
+# 按天求和等于窗口口径的全局 distinct。
+_SQL_ROI_ORDER_SCOPE_DAILY = text(
+    """
+    SELECT
+      so.shop_pk,
+      (coalesce(so.order_time, so.paid_at)
+          AT TIME ZONE :reporting_timezone)::date                AS report_day,
+      count(DISTINCT so.id) FILTER (
+          WHERE so.status = ANY(CAST(:paid_statuses AS text[])))        AS order_count,
+      count(DISTINCT so.id) FILTER (
+          WHERE so.status = 'CANCELLED')                                AS cancelled_order_count,
+      count(DISTINCT so.id) FILTER (
+          WHERE so.status = 'CANCELLED'
+            AND NOT EXISTS (SELECT 1 FROM fulfillment.shipments sh
+                            JOIN fulfillment.tracking_events te
+                              ON te.shipment_id = sh.id AND te.action_code = :ac
+                            WHERE sh.order_pk = so.id))                  AS domestic_cancelled_order_count,
+      count(DISTINCT so.id) FILTER (
+          WHERE so.status = 'CANCELLED'
+            AND EXISTS (SELECT 1 FROM fulfillment.shipments sh
+                        JOIN fulfillment.tracking_events te
+                          ON te.shipment_id = sh.id AND te.action_code = :ac
+                        WHERE sh.order_pk = so.id))                      AS overseas_cancelled_order_count,
+      coalesce(sum(sl.quantity * sl.unit_price) FILTER (
+          WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
+             OR so.status = 'CANCELLED'), 0)                            AS gmv_vnd
+    FROM commerce.sales_order_lines sl
+    JOIN commerce.sales_orders so ON so.id = sl.order_pk
+    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
+      AND (so.status = ANY(CAST(:paid_statuses AS text[]))
+           OR so.status = 'CANCELLED')
+      AND (CAST(:ws AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
+      AND (CAST(:we AS timestamptz) IS NULL
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+    GROUP BY so.shop_pk, report_day
     """
 )
 
@@ -2105,6 +2296,15 @@ def _query_spu_roi(
             active_only=active_only,
             delisted_only=delisted_only,
         ),
+        # 大盘（totals）用的目录：不带 active 过滤，把店铺内所有状态的 SPU
+        # 都算进来。非 active 的 SPU 同样有真实订单与广告花费，不能因为不在
+        # 行范围里就少算；计数与金额都按这个集合算。
+        "counting_catalog": selected_spu_query(
+            selection=selection,
+            shop_pk=shop_pk,
+            catalog_search=None,
+            active_only=False,
+        ),
     }
     if shop_pk is not None:
         preflight_queries["price_table"] = price_stats_capability_query()
@@ -2172,11 +2372,22 @@ def _query_spu_roi(
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
 
-    # Resolve the selected relation once, then push it into every expensive fact
+    # 大盘集合：scope 选择关系里的全部 SPU（不分目录状态）。行范围仍只由
+    # catalog 决定，行数与 row_count 不变；totals 的计数与金额都按这个集合算。
+    counting_cats = [
+        cat
+        for cat in preflight["counting_catalog"]
+        if only_spu_pk is None or int(cat["spu_pk"]) == only_spu_pk
+    ]
+    counting_pks = [int(cat["spu_pk"]) for cat in counting_cats]
+    display_pks = [int(cat["spu_pk"]) for cat in cats]
+    display_pk_set = set(display_pks)
+
+    # Resolve the counting relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
-    selected_pks = [int(cat["spu_pk"]) for cat in cats]  # pi-lens-ignore: no-try-except
+    selected_pks = counting_pks
     selected_seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
+        {str(cat["shop_id"]) for cat in counting_cats if cat.get("shop_id")}
     )
     common_fact_params = {
         "selected_pks": selected_pks,
@@ -2242,7 +2453,7 @@ def _query_spu_roi(
     price_request = (
         PriceStatsRequest(
             shop_pk=shop_pk,
-            selected_spu_pks=tuple(selected_pks),
+            selected_spu_pks=tuple(display_pks),
             window_start_utc=ws_dt,
             window_end_exclusive_utc=we_dt,
         )
@@ -2256,7 +2467,7 @@ def _query_spu_roi(
     # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
     # meta 共用同一份结果，避免两处各自推导出不一致口径。
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in cats:
+    for cat in counting_cats:
         spk = cat["shop_pk"]
         if spk in shop_fee:
             continue
@@ -2331,13 +2542,14 @@ def _query_spu_roi(
         else None
     )
 
-    plain: list[dict] = []
+    # 事实行覆盖 counting_pks（全部状态）；明细行在循环结束后按 catalog 取子集。
+    all_rows: list[dict] = []
     current_by_spu: dict[int, FormulaOutput] = {}
     total_spend = Decimal(0)
     total_net_revenue_cny = Decimal(0)
     total_strict_full_loss_cost = Decimal(0)
 
-    for cat in cats:
+    for cat in counting_cats:
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
@@ -2752,7 +2964,7 @@ def _query_spu_roi(
             )
         )
 
-        plain.append(
+        all_rows.append(
             {
                 "spu_pk": pk,
                 "spu_id": cat["spu_id"],
@@ -2946,6 +3158,10 @@ def _query_spu_roi(
         total_net_revenue_cny += net_revenue_cny
         total_strict_full_loss_cost += strict_full_loss_cost_cny
 
+    # 明细行仍只由 catalog 决定（行范围、row_count 不变）；totals 用全部状态
+    # 的事实行。
+    plain = [row for row in all_rows if row["spu_pk"] in display_pk_set]
+
     # 盈利大盘按完整 scope 计算；搜索只改变明细行，不改变 totals。
     scope_plain = plain
     if q and shop_pk is not None:
@@ -2971,19 +3187,22 @@ def _query_spu_roi(
 
     plain.sort(key=_key)
 
-    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
+    # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）。金额与大盘计数
+    # 同口径：按 counting_pks 的事实行（all_rows）加总，不受明细行筛选影响。
     money_total: dict[str, Decimal] = {
-        "spend": sum((r["spend"] for r in scope_plain), Decimal(0)),
-        "sales": sum((r["sales"] for r in scope_plain), Decimal(0)),
-        "effective_sales": sum((r["effective_sales"] for r in scope_plain), Decimal(0)),
+        "spend": sum((r["spend"] for r in all_rows), Decimal(0)),
+        "sales": sum((r["sales"] for r in all_rows), Decimal(0)),
+        "effective_sales": sum((r["effective_sales"] for r in all_rows), Decimal(0)),
         "refund_net_amount": sum(
-            (r["refund_net_amount"] for r in scope_plain), Decimal(0)
+            (r["refund_net_amount"] for r in all_rows), Decimal(0)
         ),
-        "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in scope_plain), Decimal(0)),
-        "net_profit": sum((r["net_profit"] for r in scope_plain), Decimal(0)),
-        "gmv_ad": sum((r["gmv_ad"] for r in scope_plain), Decimal(0)),
-        "net_revenue": sum((r["net_revenue"] for r in scope_plain), Decimal(0)),
-        "cogs_total": sum((r["cogs_total"] for r in scope_plain), Decimal(0)),
+        "strict_full_loss_cost": sum(
+            (r["strict_full_loss_cost"] for r in all_rows), Decimal(0)
+        ),
+        "net_profit": sum((r["net_profit"] for r in all_rows), Decimal(0)),
+        "gmv_ad": sum((r["gmv_ad"] for r in all_rows), Decimal(0)),
+        "net_revenue": sum((r["net_revenue"] for r in all_rows), Decimal(0)),
+        "cogs_total": sum((r["cogs_total"] for r in all_rows), Decimal(0)),
     }
     # 整体实际 ROI = ΣNC′ / Σspend（全 CNY）。领域层保留 Decimal。
     overall_roi: Decimal | None = None
@@ -3002,7 +3221,12 @@ def _query_spu_roi(
     if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
-    spu_pks_in_scope = [r["spu_pk"] for r in scope_plain]
+    # 大盘计数按 scope 选择关系里的全部 SPU 计算（不分目录状态，也不按有行
+    # 的 SPU 子集裁剪）：非 active 的 SPU 同样有真实订单，不能因为不在行
+    # 范围里就少算；日预聚合任务也无法预先知道查询窗口的行集合，按这个
+    # 集合计算才能让每天的 distinct 计数与窗口无关、可直接相加。
+    # row_count 仍按进入 scope 的行数计算（scope_plain）；金额字段按 all_rows
+    # 加总，与这里的计数同口径。
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3025,10 +3249,10 @@ def _query_spu_roi(
             },
         ),
     }
-    if spu_pks_in_scope:
+    if counting_pks:
         scope_params = {
             "paid_statuses": paid_statuses,
-            "pks": spu_pks_in_scope,
+            "pks": counting_pks,
             "st0": st0,
             "st1": st1,
             "ac": _TRACK_ACTION_CODE_OVERSEAS,
@@ -3037,9 +3261,9 @@ def _query_spu_roi(
         }
         scope_queries["orders"] = ReadQuery(_SQL_ROI_ORDER_SCOPE, scope_params)
         scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
-    if selected_pks:
         scope_queries["projection"] = ReadQuery(
-            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
+            _SQL_ROI_PROJECTION_SCOPE_COUNTS,
+            {**projection_params, "selected_pks": counting_pks},
         )
     scope_facts = _query_reader.read_batch(sess, scope_queries)
     scope_row = next(iter(scope_facts.get("orders", [])), None)
@@ -3063,17 +3287,17 @@ def _query_spu_roi(
     )
 
     # 从行级数据聚合：全损件数、COGS_kept（件数口径，用于 strict_full_loss_cost/roi）
-    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in scope_plain), 0)
+    total_full_loss_qty = sum((r["strict_full_loss_qty"] for r in all_rows), 0)
     total_full_loss_cancelled_qty = sum(
-        (r["strict_full_loss_cancelled_qty"] for r in scope_plain), 0
+        (r["strict_full_loss_cancelled_qty"] for r in all_rows), 0
     )
     total_cogs_kept = sum(
-        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in scope_plain), Decimal(0)
+        (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in all_rows), Decimal(0)
     )
 
     projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
-        cats=cats,
+        cats=counting_cats,
         current_by_spu=current_by_spu,
         shop_fee=shop_fee,
         vnd_per_cny=vnd_per_cny,
@@ -3143,16 +3367,16 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts["unattributed"]), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in scope_plain):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in all_rows):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in scope_plain):
+    if any(row["settled_order_count"] < row["order_count"] for row in all_rows):
         warnings.append("unsettled_orders_estimated")
     if any(
         row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
-        for row in scope_plain
+        for row in all_rows
     ):
         warnings.append("projection_insufficient_sample")
-    if any(row["unsettled_order_count"] > 0 for row in scope_plain):
+    if any(row["unsettled_order_count"] > 0 for row in all_rows):
         warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -3762,3 +3986,441 @@ def _read_daily_net_profit(
         DailyNetProfit(day=day, net_profit_cny=profit_by_day[day])
         for day in sorted(profit_by_day)
     )
+
+
+# ═════════════════════════════════════════════════════════════════════
+# 日维度事实读取（cockpit 日预聚合表的取数侧）
+#
+# 引擎仍然是公式的唯一所有者：这里只输出可加总的原生事实（日维度），
+# 读取侧把同一 SPU 的日事实求和后仍调用本模块的 calculate()。
+# ═════════════════════════════════════════════════════════════════════
+
+
+def _scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
+    """Resolve the reporting calendar the window path uses for one scope.
+
+    A cross-shop legacy read has no single shop calendar and keeps UTC, the
+    same compatibility choice the window path makes.  A shop whose region
+    cannot be resolved fails exactly like the window path fails it, unless no
+    date window is requested at all.
+    """
+
+    if scope.shop_pk is None:
+        return UTC
+    try:
+        return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
+    except ReportingTimezoneUnavailable:
+        if scope.start_date is not None or scope.end_date is not None:
+            raise
+        return UTC
+
+
+def _daily_scope_catalog(
+    sess: Session, scope: ProfitScope
+) -> list[Mapping[str, Any]]:
+    """Read the same authorized catalog the window path reads for one scope."""
+
+    query = selected_spu_query(
+        selection=scope.effective_selection,
+        shop_pk=scope.shop_pk,
+        catalog_search=None,
+        active_only=not scope.include_inactive,
+    )
+    return list(sess.execute(query.statement, query.params).mappings())
+
+
+def _counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
+    """Read the SPU set the scope-level counts are defined over.
+
+    Every SPU of the scope's shop(s) regardless of the catalog status: the
+    non-active SPUs carry real orders, and a day pre-aggregation job cannot
+    know the query window's row set in advance.  The selection relation of
+    the scope still applies, so an exact or focused scope counts only its
+    own SPUs.
+    """
+
+    query = selected_spu_query(
+        selection=scope.effective_selection,
+        shop_pk=scope.shop_pk,
+        catalog_search=None,
+        active_only=False,
+    )
+    return [
+        int(cat["spu_pk"])
+        for cat in sess.execute(query.statement, query.params).mappings()
+    ]
+
+
+def _daily_projection_params(
+    *,
+    selected_pks: list[int],
+    reporting_tz: tzinfo,
+    ws_dt: datetime | None,
+    we_dt: datetime | None,
+    body_ws_dt: datetime | None,
+    body_we_dt: datetime | None,
+    calculated_at: datetime,
+) -> dict[str, Any]:
+    """Build the projection parameters the daily facts and counts share.
+
+    The current window, the projection sample and the projection target are
+    the ones the window path derives, so both paths classify the same orders.
+    The body window bounds the orders the projection chain even looks at: the
+    window path reads every order of the selected SPUs and marks the current
+    ones, the daily path reads only the current ones.  Both select the same
+    current-window orders.
+    """
+
+    st0, st1 = _CASE_COMPLETED_STATUSES
+    projection_policy = ProjectionPolicy(lookback_days=30)
+    projection_window = projection_policy.window(calculated_at, reporting_tz)
+    sample_start, sample_end = _window_dates(
+        projection_window.sample_start,
+        projection_window.sample_end,
+        reporting_tz,
+    )
+    _, as_of_end = _window_dates(
+        projection_window.as_of, projection_window.as_of, reporting_tz
+    )
+    return {
+        "selected_pks": selected_pks,
+        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
+        "st0": st0,
+        "st1": st1,
+        "ws": body_ws_dt,
+        "we": body_we_dt,
+        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
+        "projection_sample_start": sample_start,
+        "projection_sample_end": sample_end,
+        "projection_as_of_end": as_of_end,
+        "projection_target_start": ws_dt,
+        "projection_target_end": we_dt,
+        "current_start": ws_dt,
+        "current_end": we_dt,
+        "delivery_terminal_order_statuses": list(
+            _DELIVERY_TERMINAL_ORDER_STATUSES
+        ),
+        "delivery_terminal_shipment_statuses": list(
+            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
+        ),
+        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
+        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
+        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+    }
+
+
+def _read_spu_daily_facts(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[SpuDailyFacts, ...]:
+    """Read the additive facts of one scope, split by (shop, SPU, day).
+
+    The catalog selection, the window bounds, the ad window and the projection
+    policy are the ones the window path uses, so one scope yields the same
+    days on both paths.  Every amount keeps its native currency and every
+    count stays an integer: no CNY conversion and no formula output happens
+    here.
+
+    Orders without an order_time and without a paid_at have no attributable
+    day and are left out; they can only appear in a window that is unbounded
+    on both sides.
+    """
+
+    reporting_tz = _scope_reporting_timezone(sess, scope)
+    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
+    catalog = _daily_scope_catalog(sess, scope)
+    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
+    if not selected_pks:
+        return ()
+    shop_by_spu = {int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog}
+    seller_ids = sorted(
+        {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
+    )
+    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
+    common = {
+        "selected_pks": selected_pks,
+        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
+        "st0": _CASE_COMPLETED_STATUSES[0],
+        "st1": _CASE_COMPLETED_STATUSES[1],
+        "ws": ws_dt,
+        "we": we_dt,
+        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
+    }
+    projection_params = _daily_projection_params(
+        selected_pks=selected_pks,
+        reporting_tz=reporting_tz,
+        ws_dt=ws_dt,
+        we_dt=we_dt,
+        body_ws_dt=ws_dt,
+        body_we_dt=we_dt,
+        calculated_at=calculated_at,
+    )
+    facts = _query_reader.read_batch(
+        sess,
+        {
+            "ads": ReadQuery(
+                _SQL_ROI_AD_DAILY,
+                {
+                    "selected_pks": selected_pks,
+                    "selected_seller_ids": seller_ids,
+                    "ad_start": ad_start,
+                    "ad_end": ad_end,
+                },
+            ),
+            "sales": ReadQuery(_SQL_ROI_SALES_DAILY, common),
+            "row_status": ReadQuery(
+                _SQL_ROI_ROW_STATUS_DAILY,
+                {**common, "ac": _TRACK_ACTION_CODE_OVERSEAS},
+            ),
+            "refunds": ReadQuery(_SQL_ROI_REFUNDS_DAILY, common),
+            "projection": ReadQuery(_SQL_ROI_PROJECTION_DAILY, projection_params),
+        },
+    )
+    ads_by = {
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.get("ads", [])
+    }
+    sales_by = {
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.get("sales", [])
+    }
+    row_status_by = {
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.get("row_status", [])
+    }
+    refunds_by = {
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.get("refunds", [])
+    }
+    full_loss_by = {
+        (int(row["spu_pk"]), row["report_day"]): row
+        for row in facts.get("projection", [])
+    }
+    rows: list[SpuDailyFacts] = []
+    for spu_pk, day in sorted(
+        set(ads_by)
+        | set(sales_by)
+        | set(row_status_by)
+        | set(refunds_by)
+        | set(full_loss_by)
+    ):
+        if day is None:
+            continue
+        ad = ads_by.get((spu_pk, day), {})
+        sales = sales_by.get((spu_pk, day), {})
+        row_status = row_status_by.get((spu_pk, day), {})
+        refund = refunds_by.get((spu_pk, day), {})
+        full_loss = full_loss_by.get((spu_pk, day), {})
+        rows.append(
+            SpuDailyFacts(
+                shop_pk=shop_by_spu[spu_pk],
+                spu_pk=spu_pk,
+                report_day=day,
+                spend_usd=Decimal(ad.get("spend_usd") or 0),
+                ad_gmv_usd=Decimal(ad.get("ad_gmv_usd") or 0),
+                ad_orders=_row_int(ad.get("ad_orders")),
+                order_count=_row_int(sales.get("order_count")),
+                settled_order_count=_row_int(sales.get("settled_order_count")),
+                cancelled_orders=_row_int(
+                    row_status.get("cancelled_order_count")
+                ),
+                domestic_cancelled_orders=_row_int(
+                    row_status.get("domestic_cancelled_order_count")
+                ),
+                overseas_cancelled_orders=_row_int(
+                    row_status.get("overseas_cancelled_order_count")
+                ),
+                units_sold=_row_int(sales.get("units_sold")),
+                strict_full_loss_cancelled_qty=_row_int(
+                    full_loss.get("full_loss_cancelled_qty")
+                ),
+                strict_full_loss_qty=_row_int(
+                    full_loss.get("current_strict_full_loss_qty")
+                ),
+                strict_full_loss_order_count=_row_int(
+                    full_loss.get("current_strict_full_loss_order_count")
+                ),
+                refund_order_count=_row_int(row_status.get("refund_order_count")),
+                refund_only_qty=_row_int(refund.get("refund_only_qty")),
+                refund_return_qty=_row_int(refund.get("refund_return_qty")),
+                refund_cancelled_qty=_row_int(refund.get("refund_cancelled_qty")),
+                refund_cancelled_missing_lines=_row_int(
+                    refund.get("refund_cancelled_missing_lines")
+                ),
+                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
+                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
+                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
+                unsettled_sales_vnd=Decimal(
+                    sales.get("unsettled_sales_vnd") or 0
+                ),
+                confirmed_unsettled_refund_vnd=Decimal(
+                    sales.get("confirmed_unsettled_refund_vnd") or 0
+                ),
+                refund_only_vnd=Decimal(refund.get("refund_only_amount") or 0),
+                refund_return_vnd=Decimal(
+                    refund.get("refund_return_amount") or 0
+                ),
+                refund_cancelled_vnd=Decimal(
+                    refund.get("refund_cancelled_amount") or 0
+                ),
+                cancelled_sales_vnd=Decimal(
+                    row_status.get("cancelled_sales") or 0
+                ),
+                has_ad_facts=(spu_pk, day) in ads_by,
+                has_sales_facts=(spu_pk, day) in sales_by,
+                has_row_status_facts=(spu_pk, day) in row_status_by,
+                has_refund_facts=(spu_pk, day) in refunds_by,
+            )
+        )
+    return tuple(rows)
+
+
+def _read_shop_daily_scope_counts(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+) -> tuple[ShopDailyScopeCounts, ...]:
+    """Read the scope-level distinct counts of one scope, split by (shop, day).
+
+    The counts follow the window path's own definition: every SPU of the
+    scope's shop(s) regardless of the catalog status, not the subset of SPUs
+    that produced a row.  The daily counts therefore do not depend on the
+    query window's row set and add up across the days of a window.
+    """
+
+    reporting_tz = _scope_reporting_timezone(sess, scope)
+    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
+    counting_pks = _counting_scope_pks(sess, scope)
+    if not counting_pks:
+        return ()
+
+    common = {
+        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
+        "st0": _CASE_COMPLETED_STATUSES[0],
+        "st1": _CASE_COMPLETED_STATUSES[1],
+        "ws": ws_dt,
+        "we": we_dt,
+        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
+    }
+    scope_params = {**common, "pks": counting_pks, "ac": _TRACK_ACTION_CODE_OVERSEAS}
+    projection_params = _daily_projection_params(
+        selected_pks=counting_pks,
+        reporting_tz=reporting_tz,
+        ws_dt=ws_dt,
+        we_dt=we_dt,
+        body_ws_dt=ws_dt,
+        body_we_dt=we_dt,
+        calculated_at=calculated_at,
+    )
+    facts = _query_reader.read_batch(
+        sess,
+        {
+            "orders": ReadQuery(_SQL_ROI_ORDER_SCOPE_DAILY, scope_params),
+            "refunds": ReadQuery(_SQL_ROI_REFUND_SCOPE_DAILY, scope_params),
+            "projection": ReadQuery(
+                _SQL_ROI_PROJECTION_SCOPE_COUNTS_DAILY, projection_params
+            ),
+        },
+    )
+    buckets: dict[tuple[int, date], dict[str, Any]] = {}
+    for row in facts.get("orders", []):
+        key = (int(row["shop_pk"]), row["report_day"])
+        bucket = buckets.setdefault(key, {})
+        bucket["order_count"] = _row_int(row["order_count"])
+        bucket["cancelled_order_count"] = _row_int(
+            row["cancelled_order_count"]
+        )
+        bucket["domestic_cancelled_order_count"] = _row_int(
+            row["domestic_cancelled_order_count"]
+        )
+        bucket["overseas_cancelled_order_count"] = _row_int(
+            row["overseas_cancelled_order_count"]
+        )
+        bucket["gmv_vnd"] = Decimal(row["gmv_vnd"] or 0)
+    for row in facts.get("refunds", []):
+        key = (int(row["shop_pk"]), row["report_day"])
+        buckets.setdefault(key, {})["refund_order_count"] = _row_int(
+            row["refund_order_count"]
+        )
+    for row in facts.get("projection", []):
+        key = (int(row["shop_pk"]), row["report_day"])
+        buckets.setdefault(key, {})[
+            "current_strict_full_loss_order_count"
+        ] = _row_int(row["current_strict_full_loss_order_count"])
+    rows: list[ShopDailyScopeCounts] = []
+    for shop_pk, day in sorted(buckets):
+        if day is None:
+            continue
+        bucket = buckets[(shop_pk, day)]
+        rows.append(
+            ShopDailyScopeCounts(
+                shop_pk=shop_pk,
+                report_day=day,
+                order_count=_row_int(bucket.get("order_count")),
+                cancelled_order_count=_row_int(
+                    bucket.get("cancelled_order_count")
+                ),
+                domestic_cancelled_order_count=_row_int(
+                    bucket.get("domestic_cancelled_order_count")
+                ),
+                overseas_cancelled_order_count=_row_int(
+                    bucket.get("overseas_cancelled_order_count")
+                ),
+                refund_order_count=_row_int(bucket.get("refund_order_count")),
+                current_strict_full_loss_order_count=_row_int(
+                    bucket.get("current_strict_full_loss_order_count")
+                ),
+                gmv_vnd=Decimal(bucket.get("gmv_vnd") or 0),
+            )
+        )
+    return tuple(rows)
+
+
+def _read_formula_constants(
+    sess: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+    fee_rate: Decimal | None = None,
+) -> FormulaConstants:
+    """Resolve the per-SPU formula constants of one scope with the engine's own code.
+
+    The unit cost comes from the shared purchase-price resolver, the fee rate
+    from the shared shop-fee resolver and the FX rates from the shared FX
+    snapshot, so a later read side never re-implements any of them.
+    """
+
+    fx_basis = _resolve_fx_basis(sess)
+    catalog = _daily_scope_catalog(sess, scope)
+    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
+    if not selected_pks:
+        return FormulaConstants(fx=fx_basis, by_spu=())
+    cost_map = _resolve_costs_batch(sess, selected_pks)
+    estimates = _load_shop_fee_estimates(sess)
+    fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fee_by_shop: dict[int, ShopFeeRateEntry] = {}
+    entries: list[SpuFormulaConstants] = []
+    for cat in catalog:
+        spu_pk = int(cat["spu_pk"])
+        shop_pk = int(cat["shop_pk"])
+        unit_cost, cost_source = cost_map.get(
+            spu_pk, (K1_DEFAULT_CNY, "DEFAULT_K1")
+        )
+        fee_entry = fee_by_shop.get(shop_pk)
+        if fee_entry is None:
+            fee_entry = _resolve_shop_fee(
+                shop_pk,
+                shop_name=cat["shop_name"],
+                override_rate=fee_rate,
+                estimates=estimates,
+                fresh_before=fresh_before,
+            )
+            fee_by_shop[shop_pk] = fee_entry
+        entries.append(
+            SpuFormulaConstants(
+                spu_pk=spu_pk,
+                shop_pk=shop_pk,
+                unit_cost_cny=unit_cost,
+                cost_source=cost_source,
+                unsettled_fee_rate=fee_entry.fee_rate,
+                fee_source=fee_entry.source,
+            )
+        )
+    return FormulaConstants(fx=fx_basis, by_spu=tuple(entries))
