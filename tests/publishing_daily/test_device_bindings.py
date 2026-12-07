@@ -248,8 +248,9 @@ def test_binding_rows_carry_the_shop_alias(db_session: Session) -> None:
 
     assert without_alias["shopAlias"] is None
     assert with_alias["shopAlias"] == "TEST-4店-North"
+    # 列表按店铺当前别名读取，不是写入时的快照。
     listed = client(db_session).get(BASE).json()["items"]
-    assert [item["shopAlias"] for item in listed] == [None, "TEST-4店-North"]
+    assert [item["shopAlias"] for item in listed] == ["TEST-4店-North", "TEST-4店-North"]
 
 
 def test_list_filters_still_apply_after_soft_delete(db_session: Session) -> None:
