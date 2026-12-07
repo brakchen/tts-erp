@@ -52,6 +52,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
@@ -363,28 +364,44 @@ def _write_plan(session: Session, plan: PreaggPlan) -> int:
     return written
 
 
-def _try_lock(session: Session) -> bool:
-    locked = session.execute(
+def _lock_connection(session: Session) -> tuple[Connection, bool]:
+    """One connection dedicated to the advisory lock.
+
+    会话级 advisory lock 只属于拿锁的那条连接，而一次 run 里 session 自己的连接并不
+    稳定：consistent_read_snapshot 要开只读 repeatable-read 事务，_write_plan 要开
+    读写事务，中间还可能把连接还回池子。经 session 拿锁、解锁就可能落在两条不同的
+    连接上——解锁的那条其实没持锁，原连接带着锁回到池里，下一轮 run 抢锁失败被跳过。
+    """
+    bind = session.get_bind()
+    if isinstance(bind, Engine):
+        return bind.connect(), True
+    return bind, False
+
+
+def _try_lock(connection: Connection) -> bool:
+    locked = connection.execute(
         text("SELECT pg_try_advisory_lock(:key)"), {"key": LOCK_KEY}
     ).scalar_one()
-    # 会话级锁跨事务保留；结束隐式事务，consistent_read_snapshot 才能自己开只读事务。
-    session.rollback()
+    # 会话级锁跨事务保留；结束这条连接的隐式事务。
+    connection.rollback()
     return bool(locked)
 
 
-def _unlock(session: Session) -> None:
+def _unlock(connection: Connection) -> None:
     try:
-        session.execute(
+        released = connection.execute(
             text("SELECT pg_advisory_unlock(:key)"), {"key": LOCK_KEY}
-        )
-        session.rollback()
+        ).scalar_one()
+        connection.rollback()
     except Exception:  # noqa: BLE001 - 解锁失败不能盖掉主流程异常
         log.warning("bi pre-aggregation lock release failed; dropping the connection")
-        session.rollback()
         try:
-            session.invalidate()
+            connection.invalidate()
         except Exception:  # noqa: BLE001 - 连接已不可用时忽略
             log.warning("bi pre-aggregation connection invalidate failed")
+        return
+    if not released:
+        log.warning("bi pre-aggregation advisory lock was not held by this connection")
 
 
 def run(
@@ -396,14 +413,19 @@ def run(
     """Recompute and replace the last days days for every authorized shop."""
     moment = now or datetime.now(UTC)
     with session_factory() as session:
-        if not _try_lock(session):
-            log.info("bi pre-aggregation skipped: another run holds the lock")
-            return PreaggResult(skipped=True, shops=0, rows=0, skipped_shops=())
+        lock_connection, owned = _lock_connection(session)
         try:
-            plan = _read_plan(session, days=days, now=moment)
-            written = _write_plan(session, plan)
+            if not _try_lock(lock_connection):
+                log.info("bi pre-aggregation skipped: another run holds the lock")
+                return PreaggResult(skipped=True, shops=0, rows=0, skipped_shops=())
+            try:
+                plan = _read_plan(session, days=days, now=moment)
+                written = _write_plan(session, plan)
+            finally:
+                _unlock(lock_connection)
         finally:
-            _unlock(session)
+            if owned:
+                lock_connection.close()
     return PreaggResult(
         skipped=False,
         shops=len(plan.windows),
