@@ -17,6 +17,13 @@ from sqlalchemy.orm import Session
 
 from tests._job_invocation import authorize_test_shop
 from tests.api.test_frontend_pages import _bootstrap
+from tts_erp_v2.analytics.spu_profitability import (
+    ProfitScope,
+    RowView,
+    consistent_read_snapshot,
+    read_daily_roi_in_snapshot,
+    read_overview_in_snapshot,
+)
 from tts_erp_v2.db.models import ChannelAccount
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -35,10 +42,98 @@ def money(value: Decimal) -> str:
 
 
 def same_number(left: str | None, right: str | None) -> bool:
-    """两个接口的金额/比率都是 4 位小数字符串,按 Decimal 精确比较。"""
+    """两个接口的金额都是 4 位小数字符串,按 Decimal 精确比较。"""
     if left is None or right is None:
         return left is None and right is None
     return Decimal(left) == Decimal(right)
+
+
+# 驾驶舱的四个按天 ROI 字段。
+ROI_FIELDS = (
+    "roi_real",
+    "roi_breakeven",
+    "ad_system_actual_roi",
+    "ad_system_breakeven_roi",
+)
+# spu-roi 的比率显示精度是 2 位小数,驾驶舱是 4 位小数。
+Q2 = Decimal("0.01")
+
+
+def m2(value: Decimal) -> str:
+    """spu-roi 的比率显示精度:2 位小数。"""
+    return format(value.quantize(Q2, rounding=ROUND_HALF_UP), "f")
+
+
+def same_ratio(left: str | None, right: str | None) -> bool:
+    """两个接口的比率显示精度不同(驾驶舱 4 位、spu-roi 2 位)。
+
+    同一个数在两边必然被舍入到不同位数,所以按 spu-roi 的显示精度比较,
+    不放宽容差;null 只与 null 相等。
+    """
+    if left is None or right is None:
+        return left is None and right is None
+    return Decimal(left).quantize(Q2, rounding=ROUND_HALF_UP) == Decimal(right)
+
+
+def _engine_daily_roi(
+    db_engine, *, shop_pk: int, day: date
+) -> dict[str, Decimal | None]:
+    """引擎按天 ROI 的原始值(Decimal 或 None)。
+
+    驾驶舱只做序列化,测试拿引擎读数当期望值,而不是拿接口响应当期望值。
+    """
+    scope = ProfitScope(shop_pk=shop_pk, start_date=day, end_date=day)
+    with (
+        Session(db_engine) as session,
+        consistent_read_snapshot(session) as calculated_at,
+    ):
+        rows = read_daily_roi_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
+        )
+    row = next((item for item in rows if item.day == day), None)
+    if row is None:
+        return {field: None for field in ROI_FIELDS}
+    return {
+        "roi_real": row.roi_real,
+        "roi_breakeven": row.roi_breakeven,
+        "ad_system_actual_roi": row.ad_system_actual_roi,
+        "ad_system_breakeven_roi": row.ad_system_breakeven_roi,
+    }
+
+
+def _engine_window_roi(
+    db_engine, *, shop_pk: int, day: date
+) -> dict[str, Decimal | None]:
+    """驾驶舱同窗口 totals 的四个 ROI(引擎窗口读的原始值)。
+
+    驾驶舱的窗口 totals 来自同一个引擎窗口读;按天 ROI 必须与它逐项相等。
+    """
+    scope = ProfitScope(shop_pk=shop_pk, start_date=day, end_date=day)
+    with (
+        Session(db_engine) as session,
+        consistent_read_snapshot(session) as calculated_at,
+    ):
+        overview = read_overview_in_snapshot(
+            session,
+            scope=scope,
+            view=RowView(limit=1),
+            calculated_at=calculated_at,
+        )
+    totals = overview.totals
+    return {
+        "roi_real": totals.roi_real,
+        "roi_breakeven": totals.roi_breakeven,
+        "ad_system_actual_roi": totals.ad_system_actual_roi,
+        "ad_system_breakeven_roi": totals.ad_system_breakeven_roi,
+    }
+
+
+def _roi_wire(values: dict[str, Decimal | None]) -> dict[str, str | None]:
+    """四个 ROI 按驾驶舱的 4 位小数约定序列化。"""
+    return {
+        field: (None if values[field] is None else money(values[field]))
+        for field in ROI_FIELDS
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -231,7 +326,9 @@ def seeded(db_engine):
     return {"shop_pk": shop_pk, "spu_pk": spu_pk}
 
 
-def test_cockpit_reconciles_totals_series_and_previous_window(api_client, readonly_key, seeded):
+def test_cockpit_reconciles_totals_series_and_previous_window(
+    api_client, readonly_key, seeded, db_engine
+):
     response = api_client.get(
         "/v2/bi/cockpit",
         params={
@@ -258,6 +355,11 @@ def test_cockpit_reconciles_totals_series_and_previous_window(api_client, readon
 
     expected_gmv = money(Decimal(1_000_000) / VND_PER_CNY)
     expected_spend = money(Decimal(10) * USD_CNY)
+    expected_roi = _roi_wire(
+        _engine_daily_roi(
+            db_engine, shop_pk=seeded["shop_pk"], day=date(2026, 9, 1)
+        )
+    )
     assert payload["series"] == [
         {
             "date": "2026-09-01",
@@ -265,8 +367,11 @@ def test_cockpit_reconciles_totals_series_and_previous_window(api_client, readon
             "order_count": 1,
             "ad_spend": expected_spend,
             "net_profit": payload["totals"]["net_profit"],
+            **expected_roi,
         }
     ]
+    # 单日窗口:按天 ROI 与驾驶舱同窗口 totals 一致。
+    assert payload["series"][0]["roi_real"] == payload["totals"]["roi_real"]
     assert payload["totals"]["gmv"] == expected_gmv
     assert payload["totals"]["ad_spend"] == expected_spend
     assert payload["totals"]["order_count"] == 1
@@ -367,6 +472,210 @@ def test_cockpit_daily_net_profit_includes_full_loss_cancellation(
     )
     assert money(total) == payload["totals"]["net_profit"]
 
+
+def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
+    api_client, readonly_key, db_engine
+):
+    """按天四个 ROI 与驾驶舱同窗口 totals、spu-roi 同店铺同日 totals 同口径。
+
+    覆盖三类日子:有广告消耗、无广告消耗(四个 ROI 全 null)、有严格全损。
+    店铺里还有一个已停用但当日仍有销售的 SPU:目录过滤只作用于明细行,
+    大盘 totals(驾驶舱与 spu-roi)都要把它算进去。
+    """
+    _seed_fx(db_engine)
+    seller = "TEST_COCKPIT_ROI"
+    spu_id = "TEST_COCKPIT_ROI_SPU"
+    deactivated_spu = "TEST_COCKPIT_ROI_DEACTIVATED"
+    with Session(db_engine) as session:
+        shop_pk = _seed_shop(session, seller=seller)
+        spu_pk = _seed_spu(session, shop_pk, spu_id=spu_id)
+        deactivated_pk = _seed_spu(
+            session, shop_pk, spu_id=deactivated_spu, status="DEACTIVATE"
+        )
+        # 有广告消耗的一天。
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_pk,
+            order_id="TEST_COCKPIT_ROI_ORDER_AD",
+            at=datetime(2026, 9, 1, 8, 0, tzinfo=UTC),
+            qty="2",
+            unit_price="500000",
+        )
+        _seed_ad(
+            session,
+            day=date(2026, 9, 1),
+            spend="10",
+            seller=seller,
+            product=spu_id,
+        )
+        # 已停用但当日仍有销售的 SPU:不进明细行,但进大盘 totals。
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=deactivated_pk,
+            order_id="TEST_COCKPIT_ROI_ORDER_DEACTIVATED",
+            at=datetime(2026, 9, 1, 8, 0, tzinfo=UTC),
+            qty="1",
+            unit_price="500000",
+        )
+        # 没有广告消耗的一天:四个 ROI 全部无解。
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_pk,
+            order_id="TEST_COCKPIT_ROI_ORDER_NO_AD",
+            at=datetime(2026, 9, 2, 8, 0, tzinfo=UTC),
+            qty="1",
+            unit_price="300000",
+        )
+        # 有严格全损的一天:全损成本进 ROI 分子。
+        _seed_order(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_pk,
+            order_id="TEST_COCKPIT_ROI_ORDER_FULL_LOSS",
+            at=datetime(2026, 9, 3, 8, 0, tzinfo=UTC),
+            qty="1",
+            unit_price="200000",
+        )
+        _seed_cancelled_full_loss(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_pk,
+            order_id="TEST_COCKPIT_ROI_FULL_LOSS",
+            at=datetime(2026, 9, 3, 8, 0, tzinfo=UTC),
+        )
+        _seed_ad(
+            session,
+            day=date(2026, 9, 3),
+            spend="5",
+            seller=seller,
+            product=spu_id,
+        )
+        session.commit()
+
+    headers = {"X-API-Key": readonly_key}
+    points: dict[str, dict] = {}
+    bodies: dict[str, dict] = {}
+    # 每天的大盘 SPU 数与订单数:已停用 SPU 只在它有销售的那天进大盘。
+    days = (
+        (date(2026, 9, 1), 2, 2),
+        (date(2026, 9, 2), 1, 1),
+        (date(2026, 9, 3), 1, 1),
+    )
+    for day, expected_spus, expected_orders in days:
+        cockpit = api_client.get(
+            "/v2/bi/cockpit",
+            params={
+                "shop_pk": shop_pk,
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+            headers=headers,
+        )
+        assert cockpit.status_code == 200, cockpit.text
+        payload = cockpit.json()
+        assert [point["date"] for point in payload["series"]] == [day.isoformat()]
+        point = payload["series"][0]
+        points[day.isoformat()] = point
+
+        roi = api_client.get(
+            "/v2/analytics/spu-roi",
+            params={
+                "shop_pk": shop_pk,
+                "w_start": day.isoformat(),
+                "w_end": day.isoformat(),
+            },
+            headers=headers,
+        )
+        assert roi.status_code == 200, roi.text
+        roi_body = roi.json()
+        roi_totals = roi_body["totals"]
+        bodies[day.isoformat()] = roi_body
+
+        # 口径一致:按天四个 ROI 与驾驶舱同窗口 totals 逐项精确相等。
+        daily_roi = _engine_daily_roi(db_engine, shop_pk=shop_pk, day=day)
+        window_roi = _engine_window_roi(db_engine, shop_pk=shop_pk, day=day)
+        for field in ROI_FIELDS:
+            assert daily_roi[field] == window_roi[field], field
+
+        # 驾驶舱只做序列化:四个 ROI 就是引擎按天结果的 4 位小数渲染。
+        expected_roi = _roi_wire(daily_roi)
+        for field in ROI_FIELDS:
+            assert point[field] == expected_roi[field], field
+        # 驾驶舱自己的同窗口 totals 与按天 ROI 一致。
+        assert point["roi_real"] == payload["totals"]["roi_real"]
+
+        # spu-roi 的同日 totals 是同一个数(它按 2 位小数显示)。
+        for field in ROI_FIELDS:
+            expected = window_roi[field]
+            assert roi_totals[field] == (
+                None if expected is None else m2(expected)
+            ), field
+        # 跨接口:按天四个 ROI 与 spu-roi 同店铺同日 totals 逐项相等。
+        for field in ROI_FIELDS:
+            assert same_ratio(point[field], roi_totals[field]), field
+
+        # 行集:目录过滤只作用于明细行,大盘 totals 两边都含已停用 SPU。
+        assert roi_body["total"] == 1
+        assert roi_totals["row_count"] == expected_spus
+        assert payload["totals"]["spu_count"] == expected_spus
+        assert payload["totals"]["order_count"] == expected_orders
+        assert roi_totals["order_count"] == expected_orders
+
+    # 明细行数与大盘 SPU 数可以不同:已停用 SPU 不进明细行,进大盘口径。
+    first = bodies["2026-09-01"]
+    assert first["total"] == 1
+    assert first["totals"]["row_count"] == 2
+    # 大盘 ROI 覆盖窗口内有活动的全部 SPU,不是明细行的加总。
+    assert Decimal(first["items"][0]["roi_real"]) != Decimal(
+        first["totals"]["roi_real"]
+    )
+
+    # 有广告消耗的那天:四个 ROI 都有值。
+    with_ad = points["2026-09-01"]
+    assert with_ad["roi_real"] is not None
+    assert with_ad["roi_breakeven"] is not None
+    assert with_ad["ad_system_actual_roi"] is not None
+    # 没有广告消耗的那天:四个 ROI 全是 null。
+    without_ad = points["2026-09-02"]
+    for field in ROI_FIELDS:
+        assert without_ad[field] is None
+    # 严格全损那天:保本 ROI 的分母不大于 0,按公式无解。
+    full_loss = points["2026-09-03"]
+    assert full_loss["roi_real"] is not None
+    assert full_loss["roi_breakeven"] is None
+
+
+def test_cockpit_daily_roi_is_null_on_a_day_without_facts(
+    api_client, readonly_key, seeded
+):
+    """没有事实的那天,驾驶舱照样给一个点,四个 ROI 全是 null。"""
+    response = api_client.get(
+        "/v2/bi/cockpit",
+        params={
+            "shop_pk": seeded["shop_pk"],
+            "start_date": "2026-08-30",
+            "end_date": "2026-09-01",
+        },
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert [point["date"] for point in payload["series"]] == [
+        "2026-08-30",
+        "2026-08-31",
+        "2026-09-01",
+    ]
+    gap = payload["series"][0]
+    assert gap["order_count"] == 0
+    assert gap["gmv"] == "0.0000"
+    assert gap["ad_spend"] == "0.0000"
+    assert gap["net_profit"] == "0.0000"
+    for field in ROI_FIELDS:
+        assert gap[field] is None
+
 def test_cockpit_all_shops_uses_the_engine_utc_window(api_client, readonly_key, seeded):
     response = api_client.get(
         "/v2/bi/cockpit",
@@ -447,10 +756,11 @@ def test_cockpit_without_dates_covers_full_history(api_client, readonly_key, see
 def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
     api_client, readonly_key, db_engine
 ):
-    """驾驶舱与 spu-roi 默认请求必须选出同一批 SPU。
+    """驾驶舱与 spu-roi 默认请求必须算出同一份大盘。
 
-    店铺里有一个已停用(目录状态非 activate)但当日仍有销售的 SPU:默认请求
-    与驾驶舱都不计入它,两边的 totals 逐项精确相等。
+    店铺里有一个已停用(目录状态非 activate)但当日仍有销售的 SPU:目录过滤
+    只作用于明细行,两边的明细都不显示它,但两边的 totals 都把它算进去,
+    totals 逐项精确相等。
     """
     _seed_fx(db_engine)
     seller = "TEST_COCKPIT_ALIGNED"
@@ -514,17 +824,20 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
     roi_body = roi.json()
     roi_totals = roi_body["totals"]
 
-    # 已停用的 SPU 不进两边的行范围(spu-roi 默认请求已对齐驾驶舱)
+    # 已停用的 SPU 不进两边的明细行(spu-roi 默认请求已对齐驾驶舱),
+    # 但大盘 totals 覆盖窗口内有活动的全部 SPU,两边都把它算进去。
     assert {item["spu_id"] for item in roi_body["items"]} == {active_spu}
-    assert cockpit_totals["spu_count"] == 1
-    assert cockpit_totals["order_count"] == 1
+    assert cockpit_totals["spu_count"] == 2
+    assert cockpit_totals["order_count"] == 2
 
     assert same_number(cockpit_totals["gmv"], roi_totals["gmv"])
     assert same_number(cockpit_totals["sales"], roi_totals["sales"])
     assert same_number(cockpit_totals["net_revenue"], roi_totals["net_revenue"])
     assert same_number(cockpit_totals["net_profit"], roi_totals["net_profit"])
     assert same_number(cockpit_totals["ad_spend"], roi_totals["spend"])
-    assert same_number(cockpit_totals["roi_real"], roi_totals["roi_real"])
+    # roi_real 的显示精度两个接口不同(驾驶舱 4 位、spu-roi 2 位),
+    # 同一个数在两边必然被舍入到不同位数。
+    assert same_ratio(cockpit_totals["roi_real"], roi_totals["roi_real"])
     assert same_number(cockpit_totals["refund_rate"], roi_totals["refund_rate"])
     assert cockpit_totals["order_count"] == roi_totals["order_count"]
     assert cockpit_totals["spu_count"] == roi_totals["row_count"]
