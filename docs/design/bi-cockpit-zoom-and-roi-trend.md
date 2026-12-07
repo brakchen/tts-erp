@@ -64,7 +64,7 @@
 聚合规则与窗口 `totals` 同构（`_implementation.py:2979-2994`）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
 
 - 保留货本 `cogs_kept` 是**逐 (SPU, 天) 先 `max(全部货本 − 严格全损成本, 0)` 再求和**，不能在求和之后做截断，否则与窗口口径不一致。
-- 广告系统实际 ROI 的分子分母同为 USD，与窗口 `totals`（同币种相除）一致。
+- 广告系统实际 ROI 按天汇总时**分子分母都用 CNY**（`ad_gmv_cny` ÷ `spend_cny`），与窗口 `totals` 的算法一致（`totals` 取 `money_total["gmv_ad"] / money_total["spend"]`，同为 CNY ÷ CNY）。逐 SPU 公式内部用的是 USD ÷ USD（`_formula_v10.py:510`），但 `totals` 并不取逐 SPU 的值，而是重新汇总后相除；按天口径必须跟 `totals` 走，否则做不到 3.4 要求的「与 `spu-roi` 单日 `totals` 逐项精确相等」。
 
 ### 3.2 后端改动（利润引擎内）
 
@@ -227,5 +227,5 @@ PROBE_DAYS=3650 ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
 
 - **金额轴缩放行为**：ECharts 6 对 `yAxisIndex` + `filterMode: 'none'` 的实际渲染行为需实测；若不满足"曲线不断、右轴不受影响"，退到 `weakFilter` 并在本文记录。
 - **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与 spu-roi 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。生产实测当前差额为 0（3.6），但这不改变性质本身。
-- **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加，不新增 SQL、不需要额外索引。全历史窗口下 `series` 点数可达上千，前端只多画一张图，不新增请求。
+- **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加。**不新增查询语句、不需要额外索引**——唯一的 SQL 改动是给已有的按天投影 SQL（`_SQL_ROI_PROJECTION_DAILY`）的 SELECT 补一列 `strict_full_loss_qty`，仍复用同一个 `_SQL_ROI_PROJECTION_BODY` 与同一张 `line_facts` 扫描。按天净利与按天 ROI 必须共用一次取数，驾驶舱不得为同一窗口把日事实 SQL 跑两遍。全历史窗口下 `series` 点数随数据增长可达上千（当前实测约 150，见 3.6），前端只多画一张图，不新增请求。
 - **回滚**：接口为新增字段，前端为新增卡片与缩放配置；回滚只需还原前端组件与后端序列化，引擎改动可独立保留。
