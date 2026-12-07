@@ -8,9 +8,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
-from typing import Any, Iterator
+from typing import Any
 
 import pytest
 
@@ -18,9 +19,9 @@ from tts_erp_v2.analytics import spu_roi as spu_roi_adapter
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
+    _compat,
     read_overview_in_snapshot,
 )
-from tts_erp_v2.analytics.spu_profitability import _compat
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
@@ -45,7 +46,6 @@ def catalog_calls(monkeypatch) -> list[dict[str, Any]]:
 
     def _fake_query_spu_roi(session, **kwargs):
         calls.append(kwargs)
-        return None
 
     monkeypatch.setattr(impl, "_query_spu_roi", _fake_query_spu_roi)
     monkeypatch.setattr(_compat, "consistent_read_snapshot", _fake_snapshot)

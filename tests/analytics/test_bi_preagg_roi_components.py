@@ -186,7 +186,7 @@ class _StubResult:
     def __init__(self, rows: list) -> None:
         self._rows = list(rows)
 
-    def mappings(self) -> "_StubResult":
+    def mappings(self) -> _StubResult:
         return self
 
     def all(self) -> list:

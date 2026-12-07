@@ -222,7 +222,7 @@ class _FakeRows:
     def __init__(self, rows: list[dict[str, Any]]):
         self._rows = [_Row(row) for row in rows]
 
-    def mappings(self) -> "_FakeRows":
+    def mappings(self) -> _FakeRows:
         return self
 
     def all(self) -> list[dict[str, Any]]:
