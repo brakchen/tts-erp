@@ -315,23 +315,31 @@ def _preagg_effective_window(
 
 def _preagg_rows(
     session: Session, *, shop_pks: list[int], start: date, end: date
-) -> list[dict[str, Any]] | None:
-    """Rows for every shop x day in ``[start, end]``; ``None`` when not covered."""
-    rows = [
+) -> list[dict[str, Any]]:
+    """Raw metric rows for ``[start, end]``; coverage is judged separately.
+
+    取数与覆盖判定分开，是因为相邻的两个窗口可以共用一次取数：合并读回的行按
+    report_day 切回各自窗口后，覆盖判定仍然逐窗口做。
+    """
+    return [
         dict(row)
         for row in session.execute(
             text(_PREAGG_ROWS_SQL),
             {"shop_pks": shop_pks, "start": start, "end": end},
         ).mappings()
     ]
+
+
+def _preagg_covers(
+    rows: list[dict[str, Any]], *, shop_pks: list[int], start: date, end: date
+) -> bool:
+    """Every shop x day of ``[start, end]`` is present and on this version."""
     days = (end - start).days + 1
     if len(rows) != len(shop_pks) * days:
-        return None
-    if any(
+        return False
+    return not any(
         row["calculation_version"] != bi_preagg.CALCULATION_VERSION for row in rows
-    ):
-        return None
-    return rows
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,21 +378,33 @@ def _preagg_facts(
     if window is None:
         return None
     start, end = window
-    rows = _preagg_rows(session, shop_pks=shop_pks, start=start, end=end)
-    if rows is None:
-        return None
 
-    previous_facts: dict[str, Any] | None = None
-    previous_start: date | None = None
-    previous_end: date | None = None
+    # 上一个窗口与当前窗口在日期上首尾相接（上窗口最后一天就是当前窗口的前一天），
+    # 所以一次查询就能覆盖两段：按 [previous.start, end] 取回后，按 report_day 切回
+    # 各自的窗口。覆盖判定仍然逐窗口做——任一段缺行或版本不符就整窗回退引擎。
+    previous: _Window | None = None
     if start_date is not None and end_date is not None:
         previous = _Window(
             start=start, end=end, zone=UTC, zone_name="UTC"
         ).previous()
-        previous_rows = _preagg_rows(
-            session, shop_pks=shop_pks, start=previous.start, end=previous.end
-        )
-        if previous_rows is None:
+    read_start = previous.start if previous is not None else start
+    all_rows = _preagg_rows(session, shop_pks=shop_pks, start=read_start, end=end)
+
+    previous_facts: dict[str, Any] | None = None
+    previous_start: date | None = None
+    previous_end: date | None = None
+    if previous is None:
+        rows = all_rows
+        if not _preagg_covers(rows, shop_pks=shop_pks, start=start, end=end):
+            return None
+    else:
+        rows = [row for row in all_rows if row["report_day"] >= start]
+        previous_rows = [row for row in all_rows if row["report_day"] < start]
+        if not _preagg_covers(rows, shop_pks=shop_pks, start=start, end=end):
+            return None
+        if not _preagg_covers(
+            previous_rows, shop_pks=shop_pks, start=previous.start, end=previous.end
+        ):
             return None
         previous_facts = _window_facts(
             _preagg_order_rows(previous_rows),
@@ -834,7 +854,15 @@ def _cockpit_payload(
     if shop_pk is not None and not shop_meta:
         raise HTTPException(status_code=404, detail="shop not found or not authorized")
     zone, zone_name = _reporting_zone(session, shop_pk=shop_pk)
-    bounded = start_date is not None and end_date is not None
+    # 上一个窗口与当前窗口首尾相接（上窗口最后一天 = 当前窗口的前一天），两条事实
+    # 查询各扫一遍连续区间就够：先按 [previous.start, end] 一次取完，再按 report_day
+    # 切回两个窗口。事实 SQL 的分组粒度是 (shop_pk, report_day)，与窗口边界对齐，
+    # 切出来的两组行与分两次查逐行相同。
+    previous_window: _Window | None = None
+    if start_date is not None and end_date is not None:
+        previous_window = _Window(
+            start=start_date, end=end_date, zone=zone, zone_name=zone_name
+        ).previous()
 
     usd_cny, vnd_per_cny = conversion_rates(session)
 
@@ -872,19 +900,42 @@ def _cockpit_payload(
         else None
     )
 
+    previous_order_rows: list[dict[str, Any]] = []
+    previous_ad_rows: list[dict[str, Any]] = []
     if preagg is not None:
         order_rows = preagg.order_rows
         ad_rows = preagg.ad_rows
     else:
-        order_rows = _order_rows(
+        # 当前窗口与上一个窗口合成一次取数，再按 report_day 切回两段。
+        fact_start = (
+            previous_window.start if previous_window is not None else start_date
+        )
+        fact_order_rows = _order_rows(
             session,
             zone=zone,
             zone_name=zone_name,
-            start=start_date,
+            start=fact_start,
             end=end_date,
             **fact_kwargs,
         )
-        ad_rows = _ad_rows(session, start=start_date, end=end_date, **fact_kwargs)
+        fact_ad_rows = _ad_rows(
+            session, start=fact_start, end=end_date, **fact_kwargs
+        )
+        if previous_window is None:
+            order_rows = fact_order_rows
+            ad_rows = fact_ad_rows
+        else:
+            boundary = previous_window.end
+            order_rows = [
+                row for row in fact_order_rows if row["report_day"] > boundary
+            ]
+            previous_order_rows = [
+                row for row in fact_order_rows if row["report_day"] <= boundary
+            ]
+            ad_rows = [row for row in fact_ad_rows if row["report_day"] > boundary]
+            previous_ad_rows = [
+                row for row in fact_ad_rows if row["report_day"] <= boundary
+            ]
 
     overview = read_overview(session, scope=scope, view=view)
 
@@ -921,35 +972,20 @@ def _cockpit_payload(
     previous_facts: dict[str, Any] | None = None
     previous_start: date | None = None
     previous_end: date | None = None
-    if bounded:
-        previous = _Window(
-            start=start_date, end=end_date, zone=zone, zone_name=zone_name
-        ).previous()
+    if previous_window is not None:
         if preagg is not None:
             previous_facts = preagg.previous_facts
             previous_start = preagg.previous_start
             previous_end = preagg.previous_end
         else:
             previous_facts = _window_facts(
-                _order_rows(
-                    session,
-                    zone=zone,
-                    zone_name=zone_name,
-                    start=previous.start,
-                    end=previous.end,
-                    **fact_kwargs,
-                ),
-                _ad_rows(
-                    session,
-                    start=previous.start,
-                    end=previous.end,
-                    **fact_kwargs,
-                ),
+                previous_order_rows,
+                previous_ad_rows,
                 usd_cny=usd_cny,
                 vnd_per_cny=vnd_per_cny,
             )
-            previous_start = previous.start
-            previous_end = previous.end
+            previous_start = previous_window.start
+            previous_end = previous_window.end
 
     days = 0
     series: list[dict[str, Any]] = []

@@ -623,8 +623,10 @@ def post_dumps(
     # v4 product dumps carry the canonical row set in dump.rows. Newer plugins
     # omit the duplicate response.data.table to stay below the 2 MB wire limit;
     # restore that table only at the raw-log archive boundary.
+    # 同一个 endpoint 后面还要再判一次，先算一次存起来。
+    product_level = is_product_level_endpoint(payload.dump.endpoint)
     stored_response_body = payload.dump.response
-    if is_product_level_endpoint(payload.dump.endpoint) and rows:
+    if product_level and rows:
         response_data = stored_response_body.get("body")
         if isinstance(response_data, dict) and isinstance(
             response_data.get("data"), dict
@@ -774,7 +776,7 @@ def post_dumps(
     if opt_logs_inserted > 0:
         resp_data["optLogsInserted"] = opt_logs_inserted
     resp_data["day"] = payload.dump.day.isoformat()  # type: ignore[union-attr]
-    if not is_product_level_endpoint(payload.dump.endpoint):
+    if not product_level:
         resp_data["status"] = "campaign_level"
 
     return JSONResponse(
