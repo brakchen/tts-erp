@@ -1,6 +1,6 @@
 """bi_shop_daily：追加按天四个 ROI 的分子分母分量（消除日界错位）。
 
-Revision ID: 0102_bi_shop_daily_roi_components
+Revision ID: 0102_bi_shop_daily_roi
 Revises: 0101_bi_shop_daily
 
 背景：
@@ -25,7 +25,7 @@ from sqlalchemy import text
 
 from alembic import op
 
-revision = "0102_bi_shop_daily_roi_components"
+revision = "0102_bi_shop_daily_roi"
 down_revision = "0101_bi_shop_daily"
 branch_labels = None
 depends_on = None

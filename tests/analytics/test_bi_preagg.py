@@ -107,7 +107,7 @@ def _ensure_preagg_migration(db_engine: Engine) -> None:
     with db_engine.begin() as connection:
         if not has_table:
             _apply_migration(connection, "0101_bi_shop_daily.py")
-        _apply_migration(connection, "0102_bi_shop_daily_roi_components.py")
+        _apply_migration(connection, "0102_bi_shop_daily_roi.py")
 
 
 def _seed_fx(db_engine: Engine) -> None:

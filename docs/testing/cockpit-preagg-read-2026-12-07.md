@@ -69,7 +69,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `alembic/versions/0101_bi_shop_daily.py` | 建 `analytics.bi_shop_daily`（含 `has_activity`）与 `(report_day)` 索引 |
-| `alembic/versions/0102_bi_shop_daily_roi_components.py` | 给同一张表追加按天四个 ROI 的五个分子分母分量列（见第 10 节） |
+| `alembic/versions/0102_bi_shop_daily_roi.py` | 给同一张表追加按天四个 ROI 的五个分子分母分量列（见第 10 节） |
 | `tts_erp_v2/analytics/bi_preagg.py` | 预聚合作业 + `python -m` 一次性入口；窗口内**每天一行（零填充）** |
 | `tts_erp_v2/analytics/cockpit.py` | 读侧：`series` / `shops` / `previous` 读指标表，覆盖不全或快照过旧整窗回退 |
 | `scripts/systemd/tts-erp-bi-preagg.{service,timer}` | `Type=oneshot` + `OnCalendar=*:0/10` + `Persistent=true` |
