@@ -506,10 +506,9 @@ def calculate(inputs: FormulaInput) -> FormulaOutput:
         roi_breakeven = (net_revenue_cny - strict_full_loss_cost_cny) / breakeven_denom
 
     cpa_cny = spend_cny / Decimal(inputs.ad_orders) if inputs.ad_orders else None
-    # ROI 无币种；直接使用同源广告 USD 可避免两次 Decimal 换算引入尾差。
-    ad_system_actual_roi = (
-        inputs.ad_gmv_usd / inputs.spend_usd if inputs.spend_usd != 0 else None
-    )
+    # 广告系统实际 ROI 统一用 CNY 基数：分子分母同为 CNY 金额，
+    # 与投影路径、窗口 totals、按天口径保持同一口径。
+    ad_system_actual_roi = ad_gmv_cny / spend_cny if spend_cny != 0 else None
 
     # 广告后台口径使用广告归因 GMV 作为分子。当前系统尚未结构化录入
     # 退货运费、提现费、汇兑损失、包装耗材等结算外成本，因此这里给出的

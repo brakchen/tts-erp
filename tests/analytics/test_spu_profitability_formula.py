@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -235,6 +235,26 @@ def test_v10_formula_uses_exact_snapshot_usd_cny_rate() -> None:
     assert result.spend_cny == Decimal(6_900_000)
     assert result.ad_gmv_cny == Decimal(13_800_000)
     assert result.ad_system_actual_roi == Decimal(2)
+
+
+def test_v10_formula_ad_system_actual_roi_uses_cny_base() -> None:
+    usd_cny = Decimal("7.123456789012345678901234567")
+    with localcontext() as context:
+        context.prec = 28
+        result = calculate(
+            _inputs(
+                spend_usd=Decimal(10),
+                ad_gmv_usd=Decimal(80),
+                usd_cny=usd_cny,
+            )
+        )
+
+        ad_gmv_cny = Decimal(80) * usd_cny
+        spend_cny = Decimal(10) * usd_cny
+        assert result.ad_system_actual_roi == ad_gmv_cny / spend_cny
+        assert result.roi_l0 == result.ad_system_actual_roi
+        # 该组金额与汇率下 USD÷USD 与 CNY÷CNY 的末位不同，可区分两种基数。
+        assert result.ad_system_actual_roi != Decimal(80) / Decimal(10)
 
 
 def test_v10_formula_marks_undefined_roi_without_ad_spend() -> None:
