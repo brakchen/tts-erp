@@ -1,0 +1,23 @@
+# Render with scripts/envsetup/install-bi-preagg.py; never start from API lifespan.
+# systemd.service / systemd.exec: https://www.freedesktop.org/software/systemd/man/latest/
+[Unit]
+Description=ttsERP bi-cockpit daily pre-aggregation (one-shot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@SERVICE_USER@
+WorkingDirectory=@REPO_ROOT@
+EnvironmentFile=@ENV_FILE@
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=@PYTHON@ -m tts_erp_v2.analytics.bi_preagg
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictSUIDSGID=true
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tts-erp-bi-preagg

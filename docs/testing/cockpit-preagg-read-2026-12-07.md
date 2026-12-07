@@ -1,0 +1,127 @@
+# 驾驶舱店铺日级预聚合读路径（2026-12-07）
+
+> 范围：`GET /v2/bi/cockpit` 的 `series` / `shops` / `previous` 改为读
+> `analytics.bi_shop_daily`；`totals` / `top_spus` 仍由利润引擎现算。
+> 测量全程生产只读（`default_transaction_read_only=on`、`statement_timeout=60s`、
+> `lock_timeout=1s`），未写入、未建表、未重启服务。
+
+## 1. 目标
+
+驾驶舱查询 500ms 内全部展示，最多不超过 1s。阶段一（投影 CTE 物化，PR #95）之后
+生产实测仍是全店 3.8–6.1 秒，所以必须把读路径搬到日级指标表上。
+
+## 2. 生产只读测量（MEASURE）
+
+脚本与原始输出：`F:/MiniMax Work Result/tts-erp-bi-cockpit/prod_measure_phase2_baseline.py`
+（同目录 `*_output.txt`、`prod_measure_readpath_plan.py`）。
+
+### 2.1 组件拆分（部署后的代码，全店 6 个授权店铺）
+
+| 场景 | 端到端 | `read_daily_net_profit_in_snapshot` | `read_overview` | 事实 SQL + 汇率 |
+| --- | ---: | ---: | ---: | ---: |
+| 全店 全历史（160 天） | 5805 ms | **4355 ms** | 1125 ms | ~320 ms |
+| 全店 30 天 | 3104 ms | **1957 ms** | 1028 ms | ~120 ms |
+| 单店 30 天 | 830 ms | 410 ms | 356 ms | ~65 ms |
+
+- `read_overview` 的 SQL 只有 3 个 `read_batch`（585 + 215 + 35 ms），其余是 Python。
+- 逐日净利那一步慢在 **Python 扇出**：全历史有 56,810 个「SPU × 天」键，每个键跑一次
+  `calculate()`，全历史共 46,313 次调用、2063 ms（30 天 19,785 次、843 ms）。
+- 结论：阶段一之后最大的瓶颈不是 `read_overview`，而是逐日净利。
+
+### 2.2 指标表会有多少行、作业要花多久
+
+| 项 | 全历史 | 最近 30 天 |
+| --- | ---: | ---: |
+| 销售键（SPU × 天） | 2,108（452 个 SPU） | 953（279） |
+| 广告键（SPU × 天） | 56,790（917） | 22,014（896） |
+| 两者并集（`bi_spu_daily` 规模） | 56,810 | 22,032 |
+| 店铺 × 天（`bi_shop_daily` 规模） | 412 | 156 |
+
+引擎逐日净利按店跑（`read_daily_net_profit_in_snapshot` 单店 scope）：
+
+| 窗口 | 6 店总耗时 | `calculate()` |
+| --- | ---: | ---: |
+| 30 天 | 2493 ms | 18,542 次 / 804 ms |
+| 全历史（一次性回填） | 5045 ms | 45,535 次 / 2040 ms |
+
+### 2.3 读路径聚合成本（服务端）
+
+用 `MATERIALIZED` CTE 造出与指标表同形状、同行数的结果集，再看外层聚合的节点耗时：
+
+| 读路径动作 | 行数 | 服务端耗时 |
+| --- | ---: | ---: |
+| 按 SPU 聚合（Top SPU / totals 需要的形状） | 56,790 → 917 | **约 59 ms**（外层 HashAggregate 260.1 − 200.7 ms） |
+| 按天聚合（日趋势） | 479 → 159 | 约 0.04 ms |
+| 源表扫描参考：`ad_daily` 按（店铺, 天）聚合 | 161,064 → 479 | 42–47 ms |
+
+## 3. 结论（IDENTIFY）
+
+1. **只做店铺日级表**：读侧不再调用逐日净利（−4355 ms）与事实 SQL，全历史预计
+   5805 ms → 约 1.4 s。`read_overview`（1125 ms）还在，**达不到 500ms**。
+2. **要到 500ms 必须补 SPU 日级**（`bi_spu_daily`）：`totals`（`sales` / `net_revenue` /
+   `roi_real` / `refund_rate` / `spu_count`）与 `top_spus` 都要 SPU 粒度。服务端聚合
+   5.7 万行约 60 ms，读路径整体预计 100–250 ms，可行。
+3. SPU 日级需要引擎补「按（SPU × 天）」的输出与几列日粒度成分（取消单 GMV、全状态
+   严格全损件数等），本 PR 不做。
+
+## 4. 实施（FIX）
+
+| 文件 | 作用 |
+| --- | --- |
+| `alembic/versions/0101_bi_shop_daily.py` | 建 `analytics.bi_shop_daily`（含 `has_activity`）与 `(report_day)` 索引 |
+| `tts_erp_v2/analytics/bi_preagg.py` | 预聚合作业 + `python -m` 一次性入口；窗口内**每天一行（零填充）** |
+| `tts_erp_v2/analytics/cockpit.py` | 读侧：`series` / `shops` / `previous` 读指标表，覆盖不全或快照过旧整窗回退 |
+| `scripts/systemd/tts-erp-bi-preagg.{service,timer}` | `Type=oneshot` + `OnCalendar=*:0/10` + `Persistent=true` |
+| `scripts/envsetup/install-bi-preagg.py` | 渲染 / 检查 / 原子安装两个单元；不 enable、不 start |
+| `frontend/src/pages/bi-cockpit/format.ts` | 新增 `all-shops-shop-local` 的日界文案 |
+
+要点：
+
+- **零填充**：`has_activity=false` 的日期也写行，于是「没有行」只可能表示没被作业覆盖过，
+  读侧可以据此回退，而不会把没算过的日子静默当成 0。`has_activity` 同时用来推导
+  「不传日期 = 全部历史」的有效起止日，并让 `shops` 只列出窗口内有业务的店铺。
+- **回退条件**（任一满足就整窗回退，不做混合）：请求窗口缺行；窗口内出现口径版本不符
+  的行；任一授权店铺最近 31 天内的 `calculated_at` 早于 30 分钟前；`TTS_ERP_BI_PREAGG_READ=0`；
+  指标表不存在。
+- **口径变更（已确认的决策 4）**：全店的 `series` / `shops` / `previous` 从 UTC 日界改为
+  各店本地日界，响应 `timezone_source=all-shops-shop-local`。`totals` / `top_spus` 仍由
+  引擎现算（全店 UTC），过渡期两者在窗口边界日可能相差少量金额，见
+  `docs/design/bi-cockpit.md` §5。
+- **不引入第二套公式**：净利仍走 `read_daily_net_profit_in_snapshot`，GMV / 订单数 /
+  广告花费的取数语义与驾驶舱事实 SQL 一致。
+- 作业不改调度器、不注册进 `sync_worker.registry`、不改任何既有作业。
+
+## 5. 验证（VERIFY）
+
+- 仓库测试（CI `backend` job）：`tests/analytics/test_bi_preagg.py`（与引擎 / 驾驶舱逐日
+  一致、零填充、中断不留半成品、并发被跳过、同窗口幂等、未注册进调度器）、
+  `tests/analytics/test_bi_preagg_install.py`（单元渲染、路径拒绝、dry-run、幂等安装）、
+  `tests/analytics/test_cockpit_preagg_read.py`（预聚合与现算逐字段一致、全店日界变更、
+  覆盖不全 / 快照过旧 / 开关关闭回退、零填充不撑大区间、不列出无业务店铺）。
+- 部署后生产只读复测：待合并部署并回填后补（记录在本文档第 8 节）。
+
+## 6. 护栏（GUARD）
+
+- 读侧每个响应带 `data_source`（`preagg` / `engine`）与 `snapshot`，出现非预期回退可直接
+  从响应判断，不用猜。
+- 覆盖度与新鲜度是**每次请求**都检查的硬条件，不依赖运维记得回填。
+- `TTS_ERP_BI_PREAGG_READ=0` 是回滚开关：强制纯现算，指标表保留。
+
+## 7. 运维步骤（人工执行，agent 不做）
+
+1. 部署流水线自动跑 `alembic upgrade head` 建表（agent 不手动执行生产迁移）。
+2. 应用机只读检查：`python3 scripts/envsetup/install-bi-preagg.py --repo /opt/tts-erp --env-file /opt/tts-erp/.env --service-user <user> --check`，再 `--dry-run` 复核。
+3. root 执行 `--install` 原子写入 `/etc/systemd/system/`（不 enable、不 start）。
+4. 一次性回填：`cd /opt/tts-erp && .venv/bin/python -m tts_erp_v2.analytics.bi_preagg --days 3660`
+   （窗口要覆盖全部历史；`--days` 上限 3660）。
+5. 启用定时器：`systemctl daemon-reload && systemctl enable --now tts-erp-bi-preagg.timer`。
+6. 回填完成前，读侧因覆盖度不足自动走现算，行为不变；回填完成后自动切到预聚合。
+
+## 8. 性能尝试台账
+
+| 想法 | 基线 → 结果 | 结论 | 原因 |
+| --- | --- | --- | --- |
+| 投影 SQL 中间 CTE 物化（阶段一，PR #95） | 全店 30 天 24.8 s → 3.8 s | 保留 | 单条查询 16.5 s → 0.2 s，payload 逐字段一致 |
+| 店铺日级预聚合 + 读侧（本 PR） | 全店全历史 5805 ms → 待部署后实测 | 待验证 | 去掉逐日净利 4355 ms 与事实 SQL；`read_overview` 仍在 |
+| SPU 日级预聚合 + `totals`/`top_spus` 读侧 | 未实施 | 下一步 | 服务端聚合 5.7 万行约 60 ms，是达成 500ms 的必要条件 |
+| Redis 缓存整包响应 | 未实施 | 暂不做 | 预聚合后读路径已是 4–5 条小查询；本机可用内存仅 376 MB |
