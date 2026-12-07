@@ -2287,6 +2287,7 @@ def _query_spu_roi(
     w_start: date | None = None,
     w_end: date | None = None,
     projection_lookback_days: int = 30,
+    wide_totals: bool = True,
 ) -> ProfitabilityOverview:
     # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
@@ -2310,9 +2311,12 @@ def _query_spu_roi(
             delisted_only=delisted_only,
         ),
         # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
-        "wide_catalog": wide_spu_query(
-            shop_pk=shop_pk,
-            only_spu_pk=only_spu_pk,
+        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
+        # 内部批量调用方只消费明细行，可以关掉它让事实查询保持批次边界。
+        **(
+            {"wide_catalog": wide_spu_query(shop_pk=shop_pk, only_spu_pk=only_spu_pk)}
+            if wide_totals
+            else {}
         ),
     }
     if shop_pk is not None:
@@ -2382,7 +2386,7 @@ def _query_spu_roi(
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
     # 大盘集合的目录行：同一 shop_pk、同一授权范围，不带状态/spu_ids/focused/q
     # 过滤。授权是安全边界，不是目录过滤，所以它同样约束大盘集合。
-    wide_cats = preflight["wide_catalog"]
+    wide_cats = preflight["wide_catalog"] if wide_totals else cats
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
@@ -2555,9 +2559,9 @@ def _query_spu_roi(
     total_net_revenue_cny = Decimal(0)
     total_strict_full_loss_cost = Decimal(0)
     # 大盘集合 = 宽集合里的全部 SPU（目录过滤与活动范围都不影响它）。
-    wide_pks: set[int] = set()
-    # 明细行仍只保留有活动的 SPU（除非 include_without_activity 打开）。
-    active_pks: set[int] = set()
+    # 大盘口径（row_count 与 scope 计数）覆盖宽集合里的全部 SPU；建行仍只针对
+    # 有活动的 SPU，避免为无活动 SPU 白算公式与投影。
+    wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
 
     for cat in wide_cats:
         pk = int(cat["spu_pk"])
@@ -2674,10 +2678,11 @@ def _query_spu_roi(
             or rs is not None
             or strict_full_loss_order_count != 0
         )
-        # 大盘集合不按活动范围裁剪；明细行是否保留无活动 SPU 仍由旧开关决定。
-        if has_activity:
-            active_pks.add(pk)
-        wide_pks.add(pk)
+        # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
+        if not has_activity and not (
+            include_without_activity and pk in detail_pks
+        ):
+            continue
 
         projection_basis_order_count = (
             _row_int(projection_facts["projection_basis_order_count"])
@@ -3173,12 +3178,7 @@ def _query_spu_roi(
 
     # 明细行 = 目录过滤后的集合（无活动的行仍受旧开关约束）；大盘行 = 宽集合
     # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
-    detail_rows = [
-        row
-        for row in all_rows
-        if int(row["spu_pk"]) in detail_pks
-        and (include_without_activity or int(row["spu_pk"]) in active_pks)
-    ]
+    detail_rows = [row for row in all_rows if int(row["spu_pk"]) in detail_pks]
     wide_rows = [row for row in all_rows if int(row["spu_pk"]) in wide_pks]
     # 搜索只改变明细行，不改变大盘 totals。
     listing_rows = detail_rows
@@ -3237,7 +3237,7 @@ def _query_spu_roi(
     if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
-    spu_pks_in_scope = [r["spu_pk"] for r in wide_rows]
+    spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3340,7 +3340,7 @@ def _query_spu_roi(
 
     totals = ProfitabilityTotals(
         # row_count 是大盘集合的 SPU 数；它与明细行数（total）允许不相等。
-        row_count=len(wide_rows),
+        row_count=len(wide_pks),
         order_count=eff_orders,
         cancelled_order_count=cancelled_orders_total,
         total_orders=dashboard_orders.total_orders,

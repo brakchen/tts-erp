@@ -10,7 +10,6 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 from tts_erp_v2.analytics.spu_deterioration_alert.config import (
     ALERT_CONFIG_KEY,
@@ -29,6 +28,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ExactIdsSelection,
     SortField,
 )
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.db.models import (
     ChannelAccount,
     ChannelProduct,
@@ -127,6 +127,7 @@ def _window_items(
             calculated_at=calculated_at,
             w_start=start,
             w_end=end,
+            wide_totals=False,
         )
         for item in sorted(overview.items, key=lambda item: item.spu_pk):
             items[item.spu_pk] = item

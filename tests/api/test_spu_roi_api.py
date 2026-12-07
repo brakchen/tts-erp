@@ -2591,7 +2591,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     row_sum_orders = sum(i["order_count"] for i in body["items"])
     assert row_sum_orders == 2  # X、Y 行各计 1
     t = body["totals"]
-    assert t["row_count"] == 2
+    assert t["row_count"] == 4
     assert t["order_count"] == 1, "跨 SPU 订单在 totals 应全局去重"
     assert t["cancelled_order_count"] == 1
     assert t["total_orders"] == 2
@@ -2624,7 +2624,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     ).json()
     assert filtered["total"] == 1
     assert filtered["items"][0]["spu_id"] == "TEST_ROI_SPU_X"
-    assert filtered["totals"]["row_count"] == 2
+    assert filtered["totals"]["row_count"] == 4
     assert filtered["totals"]["order_count"] == 1
 
     # 精确 SPU scope 必须同时约束 items 与大盘；中文/英文逗号、空格、重复值
@@ -2644,7 +2644,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         "TEST_ROI_SPU_Y",
     }
     assert selected_body["total"] == 2
-    assert selected_body["totals"]["row_count"] == 2
+    assert selected_body["totals"]["row_count"] == 4
     assert selected_body["totals"]["order_count"] == 1
     assert selected_body["totals"]["cancelled_order_count"] == 1
 
@@ -2659,9 +2659,9 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         "TEST_ROI_SPU_X"
     ]
     assert only_x_body["total"] == 1
-    # 大盘 totals 是宽集合:spu_ids 不收窄它,同店铺有活动的 X/Y 都进 totals
-    # (X_EXTRA 没有活动,不进)。GMV 同理是 X+Y 两行的原始金额。
-    assert only_x_body["totals"]["row_count"] == 2
+    # 大盘 totals 是宽集合:spu_ids 不收窄它,row_count 统计店铺内全部 SPU
+    # (含没有活动的 X_EXTRA);金额仍只来自有活动的 X/Y。
+    assert only_x_body["totals"]["row_count"] == 4
     assert only_x_body["totals"]["order_count"] == 1
     assert only_x_body["totals"]["cancelled_order_count"] == 1
     assert only_x_body["totals"]["gmv"] == cny4_from_usd("30")
