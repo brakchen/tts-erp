@@ -2484,7 +2484,9 @@ def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> No
 
     assert result.items == ()
     assert result.total == 0
-    assert result.totals.row_count == 0
+    # 明细不回退到全部 SPU;totals 是店铺级大盘口径(宽集合不受 selection 收窄),
+    # 店里唯一那个有活动的 SPU 仍然计入 totals。
+    assert result.totals.row_count == 1
 
 
 def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
@@ -2657,10 +2659,12 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         "TEST_ROI_SPU_X"
     ]
     assert only_x_body["total"] == 1
-    assert only_x_body["totals"]["row_count"] == 1
+    # 大盘 totals 是宽集合:spu_ids 不收窄它,同店铺有活动的 X/Y 都进 totals
+    # (X_EXTRA 没有活动,不进)。GMV 同理是 X+Y 两行的原始金额。
+    assert only_x_body["totals"]["row_count"] == 2
     assert only_x_body["totals"]["order_count"] == 1
     assert only_x_body["totals"]["cancelled_order_count"] == 1
-    assert only_x_body["totals"]["gmv"] == cny4_from_usd("15")
+    assert only_x_body["totals"]["gmv"] == cny4_from_usd("30")
 
     options = api_client.get(
         "/v2/commerce/channel-product-options",
@@ -3292,6 +3296,8 @@ def test_spu_roi_default_excludes_deactivated_spu_with_sales(
     """默认请求不再计入目录状态非 activate 的 SPU(与驾驶舱同口径)。
 
     店铺里有一个已停用但窗口内仍有销售的 SPU:默认请求不计入它;
+    大盘 totals 是另一套口径:同一店铺、窗口内有活动的全部 SPU(停用的那个也算),
+    所以 totals 的 row_count / total_orders 是 2,与明细行数 1 无关。
     include_all=true 是"全部 ACTIVE 目录行"(补上无活动行),仍不含已停用 SPU。
     """
     seller = "TEST_SELLER_ALIGNED"
@@ -3329,8 +3335,10 @@ def test_spu_roi_default_excludes_deactivated_spu_with_sales(
     assert default.status_code == 200, default.text
     body = default.json()
     assert {i["spu_id"] for i in body["items"]} == {"TEST_ROI_SPU_ALIGNED_ACTIVE"}
-    assert body["totals"]["row_count"] == 1
-    assert body["totals"]["total_orders"] == 1
+    # 大盘 totals 用宽集合:同店铺、窗口内有活动的全部 SPU(两个 SPU 各有一张已付款单)
+    # → 2 个 SPU、2 张单;与明细行数(1)无关。
+    assert body["totals"]["row_count"] == 2
+    assert body["totals"]["total_orders"] == 2
 
     every = api_client.get(
         "/v2/analytics/spu-roi",
@@ -3342,8 +3350,9 @@ def test_spu_roi_default_excludes_deactivated_spu_with_sales(
     assert {i["spu_id"] for i in every_body["items"]} == {
         "TEST_ROI_SPU_ALIGNED_ACTIVE"
     }
-    assert every_body["totals"]["row_count"] == 1
-    assert every_body["totals"]["total_orders"] == 1
+    # include_all 不改大盘口径:仍是宽集合的 2 个 SPU、2 张单。
+    assert every_body["totals"]["row_count"] == 2
+    assert every_body["totals"]["total_orders"] == 2
 
 
 def test_spu_roi_listed_only_filters_status_without_include_all(
@@ -3387,7 +3396,12 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
 def test_spu_roi_delisted_only_filters_catalog_and_totals(
     api_client, readonly_key, db_engine, include_all, selection
 ):
-    """下架白名单在分页前限定明细、汇总，并与无活动/精确/关注范围相交。"""
+    """下架白名单在分页前只限定明细行;汇总是宽集合口径。
+
+    下架白名单不再收窄 totals:totals 用同店铺、窗口内有活动的全部 SPU,与
+    无活动/精确/关注范围的选择无关。种子 10 个状态 SPU 里只有 IDLE 没有
+    下单 → 宽集合 9 个 SPU、9 张单。
+    """
     statuses = {
         "DEACTIVATE": "DEACTIVATE", "DELETED": "DELETED",
         "SUSPENDED": "SUSPENDED", "ARCHIVED": "ARCHIVED",
@@ -3428,14 +3442,18 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     assert response.status_code == 200, response.text
     body = response.json()
     expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
-    expected_orders = len(expected)
+    # 宽集合 = 同店铺、窗口内有活动的全部 SPU:10 个状态 SPU 里只有 IDLE
+    # 没有下单 → 9 个 SPU 有活动、9 张已付款单。下架白名单不收窄它。
+    wide_row_count = 9
+    wide_total_orders = 9
     if include_all:
         expected.add("IDLE")
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
     assert body["total"] == len(expected)
-    assert body["totals"]["total_orders"] == expected_orders
+    assert body["totals"]["row_count"] == wide_row_count
+    assert body["totals"]["total_orders"] == wide_total_orders
     page = api_client.get(
         "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}
     )

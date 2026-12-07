@@ -22,6 +22,7 @@ from tts_erp_v2.analytics.spu_profitability import (
 )
 from tts_erp_v2.analytics.spu_profitability import _compat
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -116,11 +117,31 @@ def test_default_request_and_cockpit_select_the_same_spu_set(catalog_calls):
     )
     assert window_active_only is endpoint["active_only"]
     assert window_without_activity is endpoint["include_without_activity"]
+    # 宽集合目录读：SQL 文本里没有目录过滤谓词，但保留授权与店铺范围。
+    # 断言 SQL 文本而不是 params —— wide_spu_query 把参数写死，断言 params
+    # 等于按构造恒真。
     wide_query = impl.wide_spu_query(shop_pk=endpoint_scope.shop_pk)
-    assert "active_only" not in wide_query.params
-    assert "spu_ids" not in wide_query.params
-    assert "q" not in wide_query.params
-    assert wide_query.params["shop_pk"] == endpoint_scope.shop_pk
+    wide_sql = str(wide_query.statement)
+    listing_sql = str(
+        impl.selected_spu_query(
+            selection=endpoint_scope.effective_selection,
+            shop_pk=endpoint_scope.shop_pk,
+            catalog_search=None,
+            active_only=bool(endpoint["active_only"]),
+        ).statement
+    )
+    for marker in (
+        ":q",
+        ":spu_ids",
+        ":focused_scope",
+        ":active_only",
+        ":delisted_only",
+    ):
+        assert marker in listing_sql, marker
+        assert marker not in wide_sql, marker
+    assert authorized_shop_clause("s") in wide_sql
+    assert ":shop_pk" in wide_sql
+    assert ":only_spu_pk" in wide_sql
 
 
 def test_listed_and_delisted_filters_keep_their_semantics(catalog_calls):

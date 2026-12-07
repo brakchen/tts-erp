@@ -26,6 +26,7 @@ from tts_erp_v2.analytics.spu_profitability import (
 )
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._types import FxBasis, ShopFeeRateEntry
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -479,7 +480,11 @@ def test_the_search_text_narrows_the_rows_but_not_the_totals(session):
     assert overview.totals.spend == WIDE_SPEND
 
 def test_the_listing_catalog_keeps_its_status_filter(session):
-    """明细的目录读仍然按状态过滤，大盘目录读不带任何目录过滤。"""
+    """明细的目录读仍然按状态过滤，大盘目录读不带任何目录过滤。
+
+    断言的是 SQL 文本而不是 params：``wide_spu_query`` 把参数写死，
+    断言 params 等于按构造恒真。口径写在 SQL 里，所以要断言 SQL。
+    """
     read_overview_in_snapshot(
         session,
         scope=_scope(),
@@ -488,6 +493,21 @@ def test_the_listing_catalog_keeps_its_status_filter(session):
     )
 
     preflight = session.batches[0]
-    assert preflight["catalog"].params["active_only"] is True
-    assert "active_only" not in preflight["wide_catalog"].params
-    assert preflight["wide_catalog"].params["shop_pk"] == SHOP_PK
+    listing_sql = str(preflight["catalog"].statement)
+    wide_sql = str(preflight["wide_catalog"].statement)
+
+    # 明细目录读带状态过滤。
+    assert ":active_only" in listing_sql
+    # 大盘目录读不带任何目录过滤：这 5 个谓词一个都不能出现。
+    for marker in (
+        ":q",
+        ":spu_ids",
+        ":focused_scope",
+        ":active_only",
+        ":delisted_only",
+    ):
+        assert marker not in wide_sql, marker
+    # 授权不是目录过滤：授权子句与店铺范围仍然在。
+    assert authorized_shop_clause("s") in wide_sql
+    assert ":shop_pk" in wide_sql
+    assert ":only_spu_pk" in wide_sql
