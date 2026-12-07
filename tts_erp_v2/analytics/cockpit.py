@@ -7,7 +7,9 @@ One read-only endpoint feeds the cockpit page:
   ``/v2/analytics/spu-roi`` for the same shop and window;
 * the daily series and the previous-window comparison come from one facts
   query over ``commerce.sales_orders`` / ``commerce.sales_order_lines`` plus
-  ``plugin.ad_daily``, converted with the same FX snapshot the engine uses.
+  ``plugin.ad_daily``, converted with the same FX snapshot the engine uses;
+* every daily point carries the four daily ROI ratios, read by the engine in
+  the same daily read as the daily net profit.
 
 No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
@@ -29,6 +31,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
+    DailyRoi,
     FxRateUnavailable,
     ProfitScope,
     ReportingTimezoneUnavailable,
@@ -37,7 +40,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     consistent_read_snapshot,
     conversion_rates,
-    read_daily_net_profit_in_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
     read_overview,
     reporting_timezone,
 )
@@ -138,6 +141,28 @@ def _money(value: Decimal | None) -> str | None:
     if value is None:
         return None
     return format(value.quantize(_MONEY_Q, rounding=ROUND_HALF_UP), "f")
+
+
+def _roi_payload(roi: DailyRoi | None) -> dict[str, str | None]:
+    """One day's four ROI ratios; a missing day means no sample.
+
+    The engine owns the ratios; the cockpit only serializes them with the
+    endpoint's money convention: four decimals, or ``null`` when the day has
+    no ad spend or the denominator has no solution.
+    """
+    if roi is None:
+        return {
+            "roi_real": None,
+            "roi_breakeven": None,
+            "ad_system_actual_roi": None,
+            "ad_system_breakeven_roi": None,
+        }
+    return {
+        "roi_real": _money(roi.roi_real),
+        "roi_breakeven": _money(roi.roi_breakeven),
+        "ad_system_actual_roi": _money(roi.ad_system_actual_roi),
+        "ad_system_breakeven_roi": _money(roi.ad_system_breakeven_roi),
+    }
 
 
 def _as_decimal(value: Any) -> Decimal:
@@ -248,6 +273,7 @@ def _daily_series(
     order_rows: list[dict[str, Any]],
     ad_rows: list[dict[str, Any]],
     profit_by_day: dict[date, Decimal],
+    roi_by_day: dict[date, DailyRoi],
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
 ) -> list[dict[str, Any]]:
@@ -272,6 +298,7 @@ def _daily_series(
             "order_count": orders_by_day[day],
             "ad_spend": _money(spend_by_day[day] * usd_cny),
             "net_profit": _money(profit_by_day.get(day, Decimal(0))),
+            **_roi_payload(roi_by_day.get(day)),
         }
         for day in days
     ]
@@ -457,10 +484,12 @@ def _cockpit_payload(
         offset=0,
     )
     overview = read_overview(session, scope=scope, view=view)
-    daily_profit = read_daily_net_profit_in_snapshot(
+    # One daily read serves both products: the daily facts are fetched once.
+    daily = read_daily_profit_and_roi_in_snapshot(
         session, scope=scope, calculated_at=calculated_at
     )
-    profit_by_day = {item.day: item.net_profit_cny for item in daily_profit}
+    profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
+    roi_by_day = {item.day: item for item in daily.roi}
 
     fact_days = [row["report_day"] for row in order_rows]
     fact_days += [row["report_day"] for row in ad_rows]
@@ -518,6 +547,7 @@ def _cockpit_payload(
             order_rows=order_rows,
             ad_rows=ad_rows,
             profit_by_day=profit_by_day,
+            roi_by_day=roi_by_day,
             usd_cny=usd_cny,
             vnd_per_cny=vnd_per_cny,
         )

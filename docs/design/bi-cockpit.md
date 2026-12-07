@@ -69,7 +69,9 @@
     "refund_rate": "...", "spu_count": 0
   },
   "previous": { "gmv": "...", "order_count": 0, "ad_spend": "..." },
-  "series": [{ "date": "2026-11-07", "gmv": "...", "order_count": 0, "ad_spend": "...", "net_profit": "..." }],
+  "series": [{ "date": "2026-11-07", "gmv": "...", "order_count": 0, "ad_spend": "...", "net_profit": "...",
+               "roi_real": "...", "roi_breakeven": "...",
+               "ad_system_actual_roi": "...", "ad_system_breakeven_roi": null }],
   "shops": [{ "shop_pk": 1, "shop_id": "...", "account_name": "...", "shop_alias": null,
               "region": "VN", "gmv": "...", "order_count": 0, "ad_spend": "..." }],
   "top_spus": [{ "spu_pk": 1, "spu_id": "...", "title": "...", "shop_pk": 1,
@@ -88,7 +90,9 @@
 | 日 GMV | `commerce.sales_orders` + `commerce.sales_order_lines` | paid 状态订单（`PAID_SALES_ORDER_STATUSES`）的 `quantity × unit_price`，VND → CNY |
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
-| 日净利 | 利润引擎按日聚合（`read_daily_net_profit`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
+| 日净利 | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
+| 按天四个 ROI（`roi_real` / `roi_breakeven` / `ad_system_actual_roi` / `ad_system_breakeven_roi`） | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot` / `read_daily_roi_in_snapshot`） | 与日净利同一次取数、同一套 v10 公式：先按天汇总分子分母再相除，不对各 SPU 的 ROI 求平均；无广告消耗或分母 ≤ 0 时为 `null`；驾驶舱只做序列化，不重算 |
+| 按天四个 ROI 与窗口 `totals` 一致 | 同上 | 任取一天 d，按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。跨天相加不等于窗口值（保留货本逐 SPU 截断），属预期 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
 | 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |
@@ -113,6 +117,6 @@
 
 ## 7. 验证
 
-- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店 UTC、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由。
+- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店 UTC、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由、按天四个 ROI（有广告消耗/无广告消耗/有严格全损三类日子）与同窗口 `totals` 及 `spu-roi` 同日 `totals` 一致、无事实的日期四个 ROI 补 `null`。
 - `frontend/src/pages/bi-cockpit/*.test.ts(x)`：服务端数值直接展示、Top SPU 深链、错误重试、展示差值边界。
 - 手工：同一店铺同一窗口，驾驶舱 KPI 与 `/v2/pages/spu-roi` 的 totals 一致。
