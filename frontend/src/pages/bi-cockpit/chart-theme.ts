@@ -25,5 +25,6 @@ export function chartColors(): ChartColors {
  * because the four series must stay distinguishable on both cards.
  */
 export function chartSeriesColors(): string[] {
-  return [chartColors().accent, '#8b5cf6', '#f59e0b', '#10b981'];
+  const colors = chartColors();
+  return [colors.accent, '#8b5cf6', '#f59e0b', '#10b981'];
 }

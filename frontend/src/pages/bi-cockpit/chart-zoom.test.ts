@@ -3,7 +3,7 @@ import { CHART_GRID } from './chart-zoom';
 
 // ECharts 6.1.0 dataZoom slider defaults (component/dataZoom/SliderZoomView).
 const BOTTOM_SLIDER_RESERVE = 30 /* track */ + 7 /* drag strip */ + 15 /* edge gap */;
-const RIGHT_SLIDER_RESERVE = 30 /* track */ + 15 /* edge gap */;
+const RIGHT_SLIDER_RESERVE = 30 /* track */ + 7 /* drag strip */ + 15 /* edge gap */;
 
 describe('cockpit chart grid insets', () => {
   it('keeps the date labels clear of the bottom zoom slider', () => {

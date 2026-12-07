@@ -16,7 +16,7 @@ import type { DataZoomComponentOption } from 'echarts/components';
  * - Vertical slider (money axis): ECharts lays it out against the right edge of
  *   the container (`right: defaultLocationEdgeGap`, width
  *   `DEFAULT_FILLER_SIZE`) and the drag strip sticks out 7px further left, so
- *   the slider starts 45px before the container's right edge. The order-count
+ *   the slider starts 52px before the container's right edge. The order-count
  *   axis labels live in that band.
  *
  * `grid.containLabel` keeps the axis labels inside the grid box, so left/right/
@@ -27,7 +27,7 @@ import type { DataZoomComponentOption } from 'echarts/components';
  * `frontend/node_modules` is not installed in this worktree, so the insets
  * still have to be confirmed on the real page.
  */
-export const CHART_GRID = { left: 8, right: 51, top: 44, bottom: 58, containLabel: true };
+export const CHART_GRID = { left: 8, right: 52, top: 44, bottom: 58, containLabel: true };
 
 /**
  * Shared zoom configuration for the cockpit charts.
