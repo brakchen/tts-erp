@@ -1,0 +1,14 @@
+# Render with scripts/envsetup/install-bi-preagg.py; activation stays manual.
+# systemd.timer: https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html
+[Unit]
+Description=Run ttsERP bi-cockpit pre-aggregation every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+RandomizedDelaySec=30
+AccuracySec=1m
+Unit=tts-erp-bi-preagg.service
+
+[Install]
+WantedBy=timers.target

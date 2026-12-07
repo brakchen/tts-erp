@@ -74,11 +74,20 @@
               "region": "VN", "gmv": "...", "order_count": 0, "ad_spend": "..." }],
   "top_spus": [{ "spu_pk": 1, "spu_id": "...", "title": "...", "shop_pk": 1,
                  "shop_id": "...", "shop_name": "...", "net_profit": "...", "gmv": "...",
-                 "ad_spend": "...", "roi_real": "...", "refund_rate": "...", "order_count": 0 }]
+                 "ad_spend": "...", "roi_real": "...", "refund_rate": "...", "order_count": 0 }],
+  "data_source": "preagg",
+  "snapshot": { "calculated_at": "...", "calculation_version": "bi-preagg-v1" }
 }
 ```
 
 金额与比率一律为 4 位小数字符串，`null` 表示无样本；前端只格式化，不重算。
+
+- `data_source`：`preagg` 表示 `series` / `shops` / `previous` 读自店铺日级指标表
+  `analytics.bi_shop_daily`；`engine` 表示这三段由事实 SQL 现算（指标表未覆盖该窗口、
+  快照超过 30 分钟未刷新，或 `TTS_ERP_BI_PREAGG_READ=0`）。`totals` 与 `top_spus`
+  两种情况下都由利润引擎现算。
+- `snapshot`：`data_source=preagg` 时给出本窗口指标行的最新 `calculated_at` 与口径
+  版本；`engine` 时为 `null`。
 
 ## 4. 指标口径与来源
 
@@ -97,12 +106,34 @@
 
 `ad_daily` 通过 `commerce.shops.shop_id = plugin.ad_daily.seller_id` 关联，所有事实查询都带 `authorized_shop_clause('s')`，与利润引擎的店铺授权口径一致。
 
+### 4.1 店铺日级预聚合（`analytics.bi_shop_daily`）
+
+`tts_erp_v2.analytics.bi_preagg` 由**独立 systemd timer**（`tts-erp-bi-preagg.timer`，
+每 10 分钟）触发，不注册进 `tts_erp_v2.sync_worker.registry`。它对每个授权店铺
+重算最近 30 天（含今天），窗口内**每天写一行**（没有业务数据的日期写零值、
+`has_activity=false`），写阶段是单事务（按店删窗口内旧行 + 插入），被中断时
+PostgreSQL 回滚，不留半成品。
+
+读侧规则：
+
+- 「某店某天没有行」只表示这一段没被作业覆盖过。请求窗口缺行、口径版本不符，
+  或任一授权店铺最近 31 天内的 `calculated_at` 早于 30 分钟前，就**整窗回退现算**，
+  不做「部分预聚合 + 部分现算」的混合。
+- 授权过滤仍在读侧做：读侧按 `authorized_shop_clause` 取店铺，再读这些店铺的指标行。
+- GMV / 广告花费存原生金额，读侧用响应里的单一汇率换算；`net_profit_cny` 是引擎
+  输出的 CNY，无法还原，所以行上记了当轮汇率。30 天外的历史行保留写入时的汇率
+  基准，汇率变动只影响最近 30 天（重算窗口内）。
+- 数值按 `NUMERIC(24, 6)` 落库，与引擎现算值在 6 位小数上取整；响应仍按 4 位小数
+  输出。
+- `TTS_ERP_BI_PREAGG_READ=0` 是回滚开关：强制走纯现算路径，指标表保留。
+
 ## 5. 时区
 
-- **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。
-- **全部店铺**：沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面明确标注“全部店铺 · UTC 日界”。
-- 不猜测、不混用：两种口径不会在同一响应里混合。
-- 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。
+- **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。预聚合与现算两条路径口径一致。
+- **全部店铺**：`data_source=engine` 时沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面标注“全部店铺 · UTC 日界”。`data_source=preagg` 时按**各店本地日界**（指标表只存各店本地一套日界，全店聚合时把各店本地日行直接相加），响应 `timezone_source=all-shops-shop-local`、`timezone=shop-local`，页面标注“全部店铺 · 各店本地日界”。这与 AGENTS.md §4「报表日期按店铺本地时区分组」一致。
+- 不猜测：单店永远是店铺本地；全店只有上面两种明确标注的口径，不存在第三种。
+- **过渡状态**：`data_source=preagg` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 仍由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。补齐 SPU 日级指标（`bi_spu_daily`）后 `totals` / `top_spus` 才会切到同一日界。
+- 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。预聚合路径用 `has_activity` 推导同样的起止日，零填充行不会把区间撑大。
 
 ## 6. 权限与页面
 

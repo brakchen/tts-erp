@@ -26,6 +26,10 @@ describe('cockpit display formatting', () => {
     expect(timezoneLabel('Asia/Ho_Chi_Minh', 'shop')).toContain('Asia/Ho_Chi_Minh');
   });
 
+  it('labels the pre-aggregated all-shops window as each shop local day', () => {
+    expect(timezoneLabel('shop-local', 'all-shops-shop-local')).toBe('全部店铺 · 各店本地日界');
+  });
+
   it('rejects a malformed payload instead of rendering partial numbers', () => {
     expect(() => decodeCockpit({})).toThrow('数据格式不符合约定');
     expect(() => decodeCockpit({ range: {}, scope: {}, currency: {}, totals: {}, previous: {}, series: [], shops: [], top_spus: [] })).toThrow();
