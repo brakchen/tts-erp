@@ -26,6 +26,16 @@ OPERATIONS = {
 PHONE_OPERATIONS = set(OPERATIONS)
 SECRET_KEYS = {"token", "sessiontoken", "authorization", "apikey", "password", "secret", "credential"}
 WINDOWS = os.name == "nt"
+# The phone tree's only external entry, and every module that entry imports.
+# A tree missing one of these passes no check and fails at the first phone
+# action instead, so the names are inspected without importing anything.
+PHONE_API_VERSION = 1
+PHONE_MODULES = {
+    "phone_api.py", "run_tk_post_win.py", "publish_pipeline.py", "device_identity.py",
+    "device_profiles.py", "device_selection.py", "tiktok_cli.py", "tiktok_ui.py",
+    "tk_account.py", "tk_verify.py", "human_actions.py", "erp_control.py",
+    "batch_outcome.py", "batch_plan.py", "store_routes.py", "check_freecat.py",
+}
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -205,8 +215,12 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
     if operations & PHONE_OPERATIONS:
         root = Path(adapter["legacyPhoneRoot"]).resolve()
         present = {p.name for p in root.glob("*.py") if p.is_file()}
-        required = {"run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"}
-        record("legacyPhoneModules", required <= present, "files inspected without importing")
+        record("legacyPhoneModules", PHONE_MODULES <= present, "files inspected without importing")
+        api = root / "phone_api.py"
+        declared = (re.search(r"^API_VERSION\s*=\s*(\d+)\s*$", api.read_text(encoding="utf-8"), re.MULTILINE)
+                    if api.is_file() else None)
+        record("phoneApiVersion", declared is not None and int(declared.group(1)) == PHONE_API_VERSION,
+               declared.group(1) if declared else "API_VERSION not declared")
         record("adbOnPath", bool(shutil.which("adb")), "PATH lookup only; no device probe")
         record("windowsPhoneHost", WINDOWS, os.name)
     record("lockDirectoryAbsolute", Path(adapter["lockDirectory"]).is_absolute())

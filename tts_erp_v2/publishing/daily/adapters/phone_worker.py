@@ -25,15 +25,20 @@ from .phone_controls import (
     tree_has_logged_out,
 )
 
+# The contract version this child is written against. A phone tree that
+# declares anything else is refused before the first step, instead of failing
+# at the moment a phone is tapped.
+PHONE_API_VERSION = 1
 
-def read_tree(ui: Any) -> tuple[Any, bool]:
+
+def read_tree(phone: Any) -> tuple[Any, bool]:
     """Read the UI tree and report an authentication challenge.
 
-    Pinned legacy builds raise ``requires_auth`` from ``_root``; older builds
-    return the tree, so the returned tree is scanned with the same words.
+    Pinned legacy builds raise ``requires_auth`` from the tree read; older
+    builds return the tree, so the returned tree is scanned with the same words.
     """
     try:
-        tree = ui._root()
+        tree = phone.tree()
     except Exception as error:
         if is_auth_challenge_error(error):
             return None, True
@@ -66,28 +71,29 @@ def main() -> int:
         if ack.get("continue") is not True:
             raise RuntimeError("STOP_AT_CHECKPOINT")
         return result
-    # Fixed module names in the configured phone tree. No API-supplied code.
+    # Fixed module name in the configured phone tree. No API-supplied code.
     root = Path(config["legacyPhoneRoot"]).resolve(strict=True)
     sys.path.insert(0, str(root))
     with contextlib.redirect_stdout(sys.stderr):
-        adapter = importlib.import_module("run_tk_post_win")
-        pipeline = importlib.import_module("publish_pipeline")
-        controls = importlib.import_module("tk_daily_publish")
-        adapter.install()
+        # phone_api is the phone tree's only external entry: it owns the adapter
+        # installation, the device profile, the live address of a wireless phone
+        # and the two checkpoints. Nothing else in that tree is imported here.
+        phone_api = importlib.import_module("phone_api")
+        if phone_api.API_VERSION != PHONE_API_VERSION:
+            raise RuntimeError("PHONE_API_VERSION_MISMATCH")
         # Legacy music verification uses a finally that dismisses its sheet.
         # Guard this actual cleanup exit in the isolated child, never its source.
-        adapter._restore_editor = lambda ui: restore_editor(ui, tree_has_auth_challenge, adapter.nodes)
+        phone_api.configure(
+            restore_editor=lambda ui, nodes: restore_editor(ui, tree_has_auth_challenge, nodes))
         serial = payload["deviceSerial"]
-        name, profile = adapter.device_profiles.resolve_profile(serial=serial)
-        adapter.set_active_profile(name, profile)
-        adapter.set_expected_account(None)
+        phone = phone_api.open_phone(serial)
+        adb = phone_api.adb
         facts = {k: payload[k] for k in ("deviceSerial", "productId") if k in payload}
         def observe() -> dict[str, Any]:
             run_id = payload.get("runId") or facts.get("runId")
             if not run_id:
                 return {**facts, "verdict": "inconclusive", "reasonCode": "RUN_ID_REQUIRED"}
-            code, report = pipeline._run(["verify", "--run-id", run_id, "--serial", serial])
-            state = report.get("run", {})
+            code, state = phone.verify(run_id)
             return {**facts, "runId": run_id, "legacyCode": code,
                     **publication_observation(state, None, code)}
         if operation == "publish_one":
@@ -97,47 +103,41 @@ def main() -> int:
                 raise RuntimeError("MATERIAL_HASH_CHANGED")
             remote = "erp_" + hashlib.sha256(payload["publicationKey"].encode()).hexdigest()[:32] + ".mp4"
             def prepare() -> dict[str, Any]:
-                ui = adapter._ui_factory(serial=serial)
-                _, captcha = read_tree(ui)
+                _, captcha = read_tree(phone)
                 if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
-                pipeline.push_videos(serial, [{"path": video, "remote_name": remote}])
-                media = pipeline.media_ids(serial).get(remote)
+                phone.push_video(video, remote)
+                media = phone.media_id(remote)
                 if not media or not media.get("media_id"):
                     raise RuntimeError("MEDIA_NOT_VISIBLE")
-                code, report = pipeline._run(["prepare", "--serial", serial, "--video-id", str(media["media_id"]),
-                                             "--caption", payload["caption"]])
-                state = report.get("run", {})
+                code, state = phone.prepare(media["media_id"], payload["caption"])
                 if code != 0 or not state.get("run_id"):
-                    _, captcha = read_tree(ui)
+                    _, captcha = read_tree(phone)
                     if captcha:
                         return {**facts, "captchaDetected": True, "noInFlight": True}
                     raise RuntimeError("PREPARE_NOT_CONFIRMED")
                 return {**facts, "runId": state["run_id"], "prepared": True}
             facts.update(step("prepare", prepare))
-            # The legacy CLI records its submission marker BEFORE click_publish.
-            # Replace only that call in this isolated process with a grant checkpoint.
-            original = adapter.tiktok_ui.TikTokUI.click_publish
-            def click(ui: Any, state: dict[str, Any], folder: Path) -> Any:
+            run_id = facts["runId"]
+            # The phone tree records its submission marker BEFORE it clicks
+            # publish, so this grant checkpoint is the only place that click runs.
+            def before_submit(perform: Callable[[], Any]) -> Any:
                 def once() -> dict[str, Any]:
-                    original(ui, state, folder)
-                    return {**facts, "submissionAttempted": True, "runId": state["run_id"]}
+                    perform()
+                    return {**facts, "submissionAttempted": True, "runId": run_id}
                 return step("submit", once)
-            adapter.tiktok_ui.TikTokUI.click_publish = click
-            original_verify = adapter.tiktok_ui.TikTokUI.verify
-            def verify(ui: Any, state: dict[str, Any], folder: Path) -> dict[str, Any]:
+            def before_observe(perform: Callable[[], Any]) -> Any:
                 def inspect_published() -> dict[str, Any]:
                     try:
-                        return original_verify(ui, state, folder)
+                        return perform()
                     except Exception:
-                        _, captcha = read_tree(ui)
+                        _, captcha = read_tree(phone)
                         if captcha:
                             return {**facts, "captchaDetected": True, "noInFlight": False}
                         raise
                 return step("observe", inspect_published)
-            adapter.tiktok_ui.TikTokUI.verify = verify
-            code, report = pipeline._run(["publish", "--run-id", facts["runId"], "--serial", serial])
-            state = report.get("run", {})
+            code, state = phone.publish(run_id, before_submit=before_submit,
+                                        before_observe=before_observe)
             facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
             facts.update(publication_observation(state, None, code))
             # A UI receipt without a platform ID cannot establish exact platform identity.
@@ -149,8 +149,7 @@ def main() -> int:
             result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
         elif operation in {"precheck_device", "verify_human_resolution"}:
             def inspect() -> dict[str, Any]:
-                ui = adapter._ui_factory(serial=serial)
-                tree, captcha = read_tree(ui)
+                tree, captcha = read_tree(phone)
                 if captcha:
                     return {**facts, "captchaDetected": True, "deviceReady": False,
                             "noInFlight": True,
@@ -159,7 +158,7 @@ def main() -> int:
                     # A logged-out account blocks the legacy roster navigation
                     # entirely; report it for human re-login instead of crashing.
                     shot_dir = config.get("screenshotDirectory") or Path(config["lockDirectory"]).parent / "screenshots"
-                    screenshot = capture_screenshot(controls.adb, serial, shot_dir)
+                    screenshot = capture_screenshot(adb, serial, shot_dir)
                     return {**facts, "captchaDetected": True, "accountLoggedOut": True,
                             "deviceReady": False, "noInFlight": True,
                             "reasonCode": "ACCOUNT_LOGGED_OUT",
@@ -167,7 +166,7 @@ def main() -> int:
                 if operation == "precheck_device":
                     # The phone is the identity: ready means on screen, awake and
                     # not on a challenge page. Account history is not checked.
-                    originals = screen_settings(controls.adb, serial)
+                    originals = screen_settings(adb, serial)
                     return {**facts, "deviceReady": True, "screenOriginals": originals, "reasonCode": None}
                 # A hold-resolution check must not navigate, switch, or close a
                 # scene. Only accept the expected username already in this tree.
@@ -179,12 +178,11 @@ def main() -> int:
                       "facts": observed, "reasonCode": observed.get("reasonCode")}
         elif operation == "closeout_device":
             def finish_phone() -> dict[str, Any]:
-                _, captcha = read_tree(adapter._ui_factory(serial=serial))
+                _, captcha = read_tree(phone)
                 if captcha:
                     return {**facts, "captchaDetected": True, "noInFlight": True}
-                sleep_key = getattr(controls, "inject_keyevent", None) or (
-                    lambda s, key: controls.adb(s, ["shell", "input", "keyevent", key]))
-                return {**facts, **closeout(controls.adb, serial, payload.get("screenOriginals"), sleep_key)}
+                return {**facts, **closeout(adb, serial, payload.get("screenOriginals"),
+                                            lambda s, key: adb(s, ["shell", "input", "keyevent", key]))}
             observed = step("closeout", finish_phone)
             complete = all(observed.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff"))
             result = {"outcome": "closed_out" if complete else "unknown", "facts": observed}
