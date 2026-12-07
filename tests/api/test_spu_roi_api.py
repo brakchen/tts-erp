@@ -3368,13 +3368,16 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     assert response.status_code == 200, response.text
     body = response.json()
     expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
-    expected_orders = len(expected)
     if include_all:
         expected.add("IDLE")
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
     assert body["total"] == len(expected)
+    # 大盘计数覆盖店铺内全部状态的 SPU(不分目录状态、不按下架白名单裁剪),
+    # 显式选择(exact/focused)仍然只算自己那批 SPU;行范围仍按下架白名单。
+    counted = set(statuses) if selection == "activity" else selected
+    expected_orders = len({suffix for suffix in counted if suffix != "IDLE"})
     assert body["totals"]["total_orders"] == expected_orders
     page = api_client.get(
         "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}

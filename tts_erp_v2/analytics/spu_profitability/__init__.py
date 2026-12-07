@@ -378,8 +378,9 @@ def read_shop_daily_scope_counts_in_snapshot(
 ) -> tuple[ShopDailyScopeCounts, ...]:
     """Read the scope-level distinct counts of one scope, split by (shop, day).
 
-    The counts follow the window path's own scope SQL over the scope's
-    catalog selection, so the daily counts do not depend on the query
+    The counts follow the window path's own definition: every SPU of the
+    scope's shop(s) regardless of the catalog status, not the subset of SPUs
+    that produced a row.  The daily counts do not depend on the query
     window's row set and add up across the days of a window.
     """
     return _implementation._read_shop_daily_scope_counts(

@@ -2296,6 +2296,14 @@ def _query_spu_roi(
             active_only=active_only,
             delisted_only=delisted_only,
         ),
+        # 大盘计数用的目录：不带 active 过滤，把店铺内所有状态的 SPU 都算进来。
+        # 非 active 的 SPU 同样有真实订单，不能因为不在行范围里就少算。
+        "counting_catalog": selected_spu_query(
+            selection=selection,
+            shop_pk=shop_pk,
+            catalog_search=None,
+            active_only=False,
+        ),
     }
     if shop_pk is not None:
         preflight_queries["price_table"] = price_stats_capability_query()
@@ -2362,6 +2370,14 @@ def _query_spu_roi(
     cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
+
+    # 大盘计数集合：scope 选择关系里的全部 SPU（不分目录状态）。行范围仍只
+    # 由 active 目录产生，行数与 row_count 不变。
+    counting_pks = [
+        int(cat["spu_pk"])
+        for cat in preflight["counting_catalog"]
+        if only_spu_pk is None or int(cat["spu_pk"]) == only_spu_pk
+    ]
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
@@ -3193,7 +3209,11 @@ def _query_spu_roi(
     if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
         ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
 
-    spu_pks_in_scope = [r["spu_pk"] for r in scope_plain]
+    # 大盘计数按 scope 选择关系里的全部 SPU 计算（不分目录状态，也不按有行
+    # 的 SPU 子集裁剪）：非 active 的 SPU 同样有真实订单，不能因为不在行
+    # 范围里就少算；日预聚合任务也无法预先知道查询窗口的行集合，按这个
+    # 集合计算才能让每天的 distinct 计数与窗口无关、可直接相加。
+    # row_count 仍按进入 scope 的行数计算（scope_plain）。
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
         "data_window": ReadQuery(
@@ -3216,10 +3236,10 @@ def _query_spu_roi(
             },
         ),
     }
-    if spu_pks_in_scope:
+    if counting_pks:
         scope_params = {
             "paid_statuses": paid_statuses,
-            "pks": spu_pks_in_scope,
+            "pks": counting_pks,
             "st0": st0,
             "st1": st1,
             "ac": _TRACK_ACTION_CODE_OVERSEAS,
@@ -3228,9 +3248,9 @@ def _query_spu_roi(
         }
         scope_queries["orders"] = ReadQuery(_SQL_ROI_ORDER_SCOPE, scope_params)
         scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
-    if selected_pks:
         scope_queries["projection"] = ReadQuery(
-            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
+            _SQL_ROI_PROJECTION_SCOPE_COUNTS,
+            {**projection_params, "selected_pks": counting_pks},
         )
     scope_facts = _query_reader.read_batch(sess, scope_queries)
     scope_row = next(iter(scope_facts.get("orders", [])), None)
@@ -3996,6 +4016,28 @@ def _daily_scope_catalog(
     return list(sess.execute(query.statement, query.params).mappings())
 
 
+def _counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
+    """Read the SPU set the scope-level counts are defined over.
+
+    Every SPU of the scope's shop(s) regardless of the catalog status: the
+    non-active SPUs carry real orders, and a day pre-aggregation job cannot
+    know the query window's row set in advance.  The selection relation of
+    the scope still applies, so an exact or focused scope counts only its
+    own SPUs.
+    """
+
+    query = selected_spu_query(
+        selection=scope.effective_selection,
+        shop_pk=scope.shop_pk,
+        catalog_search=None,
+        active_only=False,
+    )
+    return [
+        int(cat["spu_pk"])
+        for cat in sess.execute(query.statement, query.params).mappings()
+    ]
+
+
 def _daily_projection_params(
     *,
     selected_pks: list[int],
@@ -4224,17 +4266,16 @@ def _read_shop_daily_scope_counts(
 ) -> tuple[ShopDailyScopeCounts, ...]:
     """Read the scope-level distinct counts of one scope, split by (shop, day).
 
-    The counts follow the window path's own definition: the catalog selection
-    of the scope, not the subset of SPUs that produced a row.  The daily
-    counts therefore do not depend on the query window's row set and add up
-    across the days of a window.
+    The counts follow the window path's own definition: every SPU of the
+    scope's shop(s) regardless of the catalog status, not the subset of SPUs
+    that produced a row.  The daily counts therefore do not depend on the
+    query window's row set and add up across the days of a window.
     """
 
     reporting_tz = _scope_reporting_timezone(sess, scope)
     ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    catalog = _daily_scope_catalog(sess, scope)
-    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
-    if not selected_pks:
+    counting_pks = _counting_scope_pks(sess, scope)
+    if not counting_pks:
         return ()
 
     common = {
@@ -4245,9 +4286,9 @@ def _read_shop_daily_scope_counts(
         "we": we_dt,
         "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
     }
-    scope_params = {**common, "pks": selected_pks, "ac": _TRACK_ACTION_CODE_OVERSEAS}
+    scope_params = {**common, "pks": counting_pks, "ac": _TRACK_ACTION_CODE_OVERSEAS}
     projection_params = _daily_projection_params(
-        selected_pks=selected_pks,
+        selected_pks=counting_pks,
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,
         we_dt=we_dt,

@@ -49,6 +49,7 @@ _SELLER = "TEST_DAILY_SELLER"
 _SPU_A = "TEST_DAILY_SPU_A"
 _SPU_B = "TEST_DAILY_SPU_B"
 _SPU_C = "TEST_DAILY_SPU_C"
+_SPU_D = "TEST_DAILY_SPU_D"
 _START = date(2026, 9, 1)
 _END = date(2026, 9, 3)
 # The projection window rolls with calculated_at; the frozen clock keeps the
@@ -201,13 +202,14 @@ def _seed_returned_to_seller(session, order_pk: int, label: str) -> None:
 
 @pytest.fixture
 def daily_shop(db_engine) -> tuple[int, dict[str, int]]:
-    """One shop with three SPUs over three local days.
+    """One shop with four SPUs over three local days.
 
     SPU A carries ad spend, a settled order, a refunded order, a cancelled
     order and a terminal full loss across three days.  SPU B shares the
     settled order with SPU A (cross-SPU distinct counts) and owns an order
     on the third day.  SPU C is in the catalog without any activity, so it
-    never produces a row.
+    never produces a row.  SPU D is not active (DELETED), so it never
+    produces a row either, but its orders still count in the scope totals.
     """
 
     with Session(db_engine) as session:
@@ -215,6 +217,7 @@ def daily_shop(db_engine) -> tuple[int, dict[str, int]]:
         spu_a = seeds._seed_spu(session, shop_pk, _SPU_A)
         spu_b = seeds._seed_spu(session, shop_pk, _SPU_B)
         spu_c = seeds._seed_spu(session, shop_pk, _SPU_C)
+        spu_d = seeds._seed_spu(session, shop_pk, _SPU_D, status="DELETED")
 
         seeds._seed_ad_dump(
             session,
@@ -370,8 +373,51 @@ def daily_shop(db_engine) -> tuple[int, dict[str, int]]:
             order_iso="2026-09-03T09:00:00+00:00",
         )
 
+        order_d1 = seeds._seed_order_line(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_d,
+            order_id="TEST_DAILY_ORDER_D1",
+            status="DELIVERED",
+            line_ext="TEST_DAILY_LINE_D1",
+            qty="1",
+            unit_price="263300",
+            paid=True,
+            paid_iso="2026-09-02T08:00:00+00:00",
+            order_iso="2026-09-02T08:00:00+00:00",
+        )
+        seeds._seed_case(
+            session,
+            shop_pk=shop_pk,
+            order_pk=order_d1,
+            ext_case="TEST_DAILY_CASE_D1",
+            case_type="REFUND_ONLY",
+            status="RETURN_OR_REFUND_REQUEST_COMPLETE",
+            lines=[
+                (
+                    _line_id(session, "TEST_DAILY_LINE_D1"),
+                    "TEST_DAILY_CLINE_D1",
+                    "1",
+                    "263300",
+                )
+            ],
+        )
+        seeds._seed_order_line(
+            session,
+            shop_pk=shop_pk,
+            spu_pk=spu_d,
+            order_id="TEST_DAILY_ORDER_D2",
+            status="CANCELLED",
+            line_ext="TEST_DAILY_LINE_D2",
+            qty="1",
+            unit_price="131650",
+            paid=True,
+            paid_iso="2026-09-03T08:00:00+00:00",
+            order_iso="2026-09-03T08:00:00+00:00",
+        )
+
         session.commit()
-    return shop_pk, {"a": spu_a, "b": spu_b, "c": spu_c}
+    return shop_pk, {"a": spu_a, "b": spu_b, "c": spu_c, "d": spu_d}
 
 
 def _scope_for(shop_pk: int) -> ProfitScope:
@@ -455,7 +501,7 @@ def _window_scope_facts(
     ws_dt, we_dt = impl._window_dates(
         scope.start_date, scope.end_date, reporting_tz
     )
-    selected_pks = _catalog_pks(session, scope)
+    selected_pks = impl._counting_scope_pks(session, scope)
     scope_params = {
         "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
         "pks": selected_pks,
@@ -636,8 +682,8 @@ def test_shop_daily_scope_counts_sum_to_the_window_scope_counts(
 ) -> None:
     """The daily scope counts add up to the window scope counts.
 
-    Both sides are defined over the scope catalog selection, so the daily
-    counts do not depend on which SPUs produced a row.
+    Both sides are defined over the same all-status catalog selection, so the
+    daily counts do not depend on which SPUs produced a row.
     """
 
     shop_pk, _ = daily_shop
@@ -694,12 +740,13 @@ def test_shop_daily_scope_counts_sum_to_the_window_scope_counts(
         == window["projection"]["current_strict_full_loss_order_count"]
     )
 
-    assert totals["order_count"] == 3
-    assert totals["cancelled_order_count"] == 2
-    assert totals["domestic_cancelled_order_count"] == 2
-    assert totals["refund_order_count"] == 1
+    assert totals["order_count"] == 4
+    assert totals["cancelled_order_count"] == 3
+    assert totals["domestic_cancelled_order_count"] == 3
+    assert totals["overseas_cancelled_order_count"] == 0
+    assert totals["refund_order_count"] == 2
     assert totals["current_strict_full_loss_order_count"] == 1
-    assert totals["gmv_vnd"] == Decimal(3686200)
+    assert totals["gmv_vnd"] == Decimal(4081150)
     assert {row.report_day for row in daily} == {
         date(2026, 9, 1),
         date(2026, 9, 2),
@@ -738,16 +785,18 @@ def test_daily_facts_reproduce_the_scope_row_count(
     assert overview.totals.row_count == 2
 
 
-def test_daily_scope_counts_use_the_catalog_selection_not_the_row_subset(
+def test_scope_queries_use_the_all_status_catalog_selection(
     db_engine, daily_shop, monkeypatch
 ) -> None:
-    """Pin: the daily scope counts are defined over the catalog selection.
+    """Pin: the scope counts are defined over every SPU of the shop.
 
-    A day pre-aggregation job cannot know the query window's row set, so the
-    daily scope counts must be built over the scope's catalog selection and
-    never over the subset of SPUs that produced a row.  SPU C is in the
-    catalog without any activity, so it never produces a row: it still has to
-    be part of the counting set.
+    The scope-level distinct counts cover every SPU of the scope's shop(s)
+    regardless of the catalog status, because non-active SPUs carry real
+    orders.  They must not fall back to the subset of SPUs that produced a
+    row (the row-activity rule) nor to the active-only catalog.  The
+    row-level batch keeps the active catalog, so the rows and the row count
+    stay unchanged.  This test fails if the scope queries are ever built with
+    a smaller SPU set.
     """
 
     shop_pk, spus = daily_shop
@@ -761,19 +810,82 @@ def test_daily_scope_counts_use_the_catalog_selection_not_the_row_subset(
 
     monkeypatch.setattr(impl._query_reader, "read_batch", _capture)
     with Session(db_engine) as session:
+        read_overview_in_snapshot(
+            session,
+            scope=scope,
+            view=RowView(limit=500),
+            calculated_at=_CALCULATED_AT,
+        )
         read_shop_daily_scope_counts_in_snapshot(
             session, scope=scope, calculated_at=_CALCULATED_AT
         )
-        catalog_pks = _catalog_pks(session, scope)
+        active_pks = _catalog_pks(session, scope)
+        all_status_pks = impl._counting_scope_pks(session, scope)
 
-    assert spus["c"] in catalog_pks
-    assert len(captured) == 1
-    batch = captured[0]
-    scope_queries = [query for query in batch.values() if "pks" in query.params]
-    assert len(scope_queries) == 2
+    assert spus["d"] in all_status_pks
+    assert spus["d"] not in active_pks
+    assert set(active_pks) < set(all_status_pks)
+
+    # The window path: the row batch keeps the active catalog, the scope
+    # batch counts every SPU of the shop.
+    fact_batch = next(batch for batch in captured if "ads" in batch)
+    scope_batch = next(batch for batch in captured if "orders" in batch)
+    assert list(fact_batch["projection"].params["selected_pks"]) == active_pks
+    assert (
+        list(scope_batch["projection"].params["selected_pks"]) == all_status_pks
+    )
+
+    # The daily scope counts use the same all-status selection.
+    daily_batch = captured[-1]
+    assert list(daily_batch["projection"].params["selected_pks"]) == all_status_pks
+
+    scope_queries = [
+        query
+        for batch in captured
+        for query in batch.values()
+        if "pks" in query.params
+    ]
+    assert len(scope_queries) == 4
     for query in scope_queries:
-        assert list(query.params["pks"]) == catalog_pks
-    assert list(batch["projection"].params["selected_pks"]) == catalog_pks
+        assert list(query.params["pks"]) == all_status_pks
+        assert list(query.params["pks"]) != active_pks
+
+
+def test_non_active_spu_orders_are_in_the_totals_but_not_in_the_rows(
+    db_engine, daily_shop
+) -> None:
+    """A non-active SPU has no row, but its orders count in the totals.
+
+    Non-active SPUs carry real orders.  The rows and the row count stay the
+    active catalog's, while the scope-level distinct counts cover every SPU
+    of the shop regardless of the catalog status.
+    """
+
+    shop_pk, spus = daily_shop
+    scope = _scope_for(shop_pk)
+    with Session(db_engine) as session:
+        overview = read_overview_in_snapshot(
+            session,
+            scope=scope,
+            view=RowView(limit=500),
+            calculated_at=_CALCULATED_AT,
+        )
+
+    assert spus["d"] not in {item.spu_pk for item in overview.items}
+    assert overview.total == 2
+    assert overview.totals.row_count == 2
+    assert overview.totals.order_count == 4
+    assert overview.totals.cancelled_order_count == 3
+    assert overview.totals.domestic_cancelled_order_count == 3
+    assert overview.totals.overseas_cancelled_order_count == 0
+    assert overview.totals.refund_order_count == 2
+    assert overview.totals.total_orders == 7
+    expected_gmv = (
+        Decimal(4081150) * Decimal("6.7686473") / Decimal(26330)
+    ).quantize(_Q4, rounding=ROUND_HALF_UP)
+    assert (
+        overview.totals.gmv.quantize(_Q4, rounding=ROUND_HALF_UP) == expected_gmv
+    )
 
 
 def test_read_overview_totals_and_daily_net_profit_are_unchanged(
