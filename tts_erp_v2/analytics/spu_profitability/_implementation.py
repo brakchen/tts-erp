@@ -388,6 +388,13 @@ _SQL_ROI_SALES_DAILY = text(
     """
 )
 
+# 预计利润投影 ── 中间 CTE 链 order_facts → exposed_orders → completed_orders
+# → classified_orders 每层只被引用一次，PostgreSQL 会内联它们，把 order_facts
+# 里的相关 EXISTS 在每个引用点重新展开（生产只读实测：184 个 SubPlan 节点、
+# 62 次 fulfillment.shipments 全表扫）。显式 MATERIALIZED 让整条链只算一次，
+# 单条查询 16,485 ms → 199 ms，payload 逐字段一致。line_facts 保持不物化
+# （多物化一层实测 216 ms，无收益）。依据见
+# docs/testing/cockpit-projection-performance-2026-12-07.md。
 _SQL_ROI_PROJECTION_BODY = """
     WITH selected_orders AS (
         SELECT DISTINCT order_pk
@@ -435,7 +442,7 @@ _SQL_ROI_PROJECTION_BODY = """
           )
         GROUP BY c.order_pk
     ),
-    order_facts AS (
+    order_facts AS MATERIALIZED (
         SELECT so.id AS order_pk,
                so.status,
                coalesce(so.order_time, so.paid_at) AS order_at,
@@ -528,13 +535,13 @@ _SQL_ROI_PROJECTION_BODY = """
           AND (CAST(:we AS timestamptz) IS NULL
                OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
     ),
-    exposed_orders AS (
+    exposed_orders AS MATERIALIZED (
         SELECT order_facts.*,
                (is_delivery_terminal OR is_overseas_arrived)
                    AS is_overseas_exposed
         FROM order_facts
     ),
-    completed_orders AS (
+    completed_orders AS MATERIALIZED (
         SELECT exposed_orders.*,
                (
                    (is_paid AND (
@@ -549,7 +556,7 @@ _SQL_ROI_PROJECTION_BODY = """
                ) AS is_completed
         FROM exposed_orders
     ),
-    classified_orders AS (
+    classified_orders AS MATERIALIZED (
         SELECT completed_orders.*,
                (
                    is_completed
@@ -766,6 +773,8 @@ _SQL_ROI_PROJECTION_TAIL = """
     GROUP BY spu_pk
     """
 
+# 独立抄写的一份投影 SQL（不是复用 _SQL_ROI_PROJECTION_BODY），同样需要物化
+# 中间 CTE 链；漏改这一处会让 scope 批次继续走内联计划。
 _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
     """
     WITH selected_orders AS (
@@ -813,7 +822,7 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
           )
         GROUP BY c.order_pk
     ),
-    order_facts AS (
+    order_facts AS MATERIALIZED (
         SELECT so.id AS order_pk,
                so.status,
                coalesce(so.order_time, so.paid_at) AS order_at,
@@ -905,13 +914,13 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
           AND (CAST(:we AS timestamptz) IS NULL
                OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
     ),
-    exposed_orders AS (
+    exposed_orders AS MATERIALIZED (
         SELECT order_facts.*,
                (is_delivery_terminal OR is_overseas_arrived)
                    AS is_overseas_exposed
         FROM order_facts
     ),
-    completed_orders AS (
+    completed_orders AS MATERIALIZED (
         SELECT exposed_orders.*,
                (
                    (is_paid AND (
@@ -926,7 +935,7 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
                ) AS is_completed
         FROM exposed_orders
     ),
-    classified_orders AS (
+    classified_orders AS MATERIALIZED (
         SELECT completed_orders.*,
                (
                    is_completed
