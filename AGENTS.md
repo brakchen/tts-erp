@@ -121,6 +121,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
   - `lint`:ruff、`scripts/check_undefined_names.py tts_erp_v2`(生产树必须为零)、gitleaks 密钥扫描(配置 `.gitleaks.toml`)。
   - `frontend`:`npm ci` → `tsc --noEmit` → Vitest → `scripts/build_frontend.sh`。
   - `backend`:postgres:18 service 容器 + `scripts/test_baseline.sh` 基线门禁。PR 跑 `--scope auto --base origin/master`,master 跑 `--scope fast --base HEAD`。`backend-plan` 作业决定分片:master 全量或选择命中 `backend_all`(schema/核心基建变更)时拆 3 个并行分片(`backend (0..2)`,按 `sha256(nodeid) % 3` 确定性分配,frontend 用例固定在 0 号分片),小范围 PR 保持单作业。
+- **纯 `docs/` 改动不触发 CI**:`ci.yml` 对 `pull_request` 与 `push` 都设了 `paths-ignore: docs/**`;一次提交/PR 的变更全部落在 `docs/` 下时流水线不运行,PR 可直接合并,合并到 master 也不会触发 `deploy.yml`。已知取舍(2026-12-07 用户确认接受):`docs/schema/*.sql` 的改动不再触发模板刷新与 `backend_all` 门禁;被测试断言的文档(如 `docs/design/tiktok-video-publish.md`、`docs/guides/*.md`)改坏后要到下一次含代码改动的 CI 才暴露;纯文档提交不再过 gitleaks。
 - **`deploy.yml`**(`workflow_run: ci 绿灯` + `workflow_dispatch`):master CI 通过后**自动发布生产,无审批门**;任一服务健康校验失败自动回滚到之前记录的部署版本;也可手动触发部署/回滚到任意 SHA。部署历史通过 GitHub Environment `production` 记录。
 - 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前跑 `alembic upgrade head`,失败即中止不重启;回滚部署(旧 SHA)不跑迁移也不做 downgrade。agent 仍不得手动执行生产迁移。
 
@@ -133,6 +134,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 1. 从当前 `origin/master` 建任务分支,推送后开 PR 到 `master`。
 2. PR 的完成定义(Definition of done):
    - CI 三个 job 全绿(`backend` 即正式基线门禁,不允许引入新的稳定失败);
+   - 例外:变更全部落在 `docs/` 下时不触发 CI,可直接合并(见 §5);
    - 受影响的契约与运维文档已同步更新;
    - 确认没有混入密钥、生产数据、无关 WIP 或他人文件。
 3. 合并到 master 即触发自动部署;需要回到旧版本时,用 `deploy.yml` 手动触发并填入旧 SHA(或 re-run 历史成功部署)。
@@ -142,6 +144,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 ### 6.1 验证门禁
 
 - 正式质量与发布门禁是 GitHub Actions 的 `lint`、`frontend`、`backend` 三个 job；交付结论以 CI 结果为准。
+- 例外:变更全部落在 `docs/` 下时不触发 CI,PR 可直接合并(见 §5);这类改动不受上述门禁约束,包括 `docs/schema/*.sql` 与被测试断言的文档。
 - PR 必须通过对应 checks；合并到 master 后由 `deploy.yml` 自动发布。
 - 测试规则细节：`docs/guides/agent-testing.md`。
 

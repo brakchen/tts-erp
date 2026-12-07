@@ -1,10 +1,22 @@
 name: ci
 
+# 触发范围:PR(目标 master)与所有分支 push。
+# paths-ignore:当一次提交/PR 的变更**全部**落在 docs/ 下时,本流水线不运行,
+# 因此纯文档改动可以直接合并;合并到 master 后也不会触发 deploy(deploy 依赖 ci 的 workflow_run)。
+# 已知取舍(2026-12-07 用户确认接受):
+#   - docs/schema/*.sql 的改动不再触发模板刷新与 backend_all 门禁;
+#   - 被测试断言的文档(如 docs/design/tiktok-video-publish.md、docs/guides/*.md)改坏后,
+#     要到下一次含代码改动的 CI 才会暴露;
+#   - 纯文档提交不再过 gitleaks 密钥扫描。
 on:
   pull_request:
     branches: [master]
+    paths-ignore:
+      - 'docs/**'
   # 所有分支 push 都跑 CI,让特性分支在开 PR 前就有信号;部署只由 master 触发。
   push:
+    paths-ignore:
+      - 'docs/**'
 
 # 同一分支的新提交取代旧的 PR 检查;master 上的检查跑完(供部署链参考)。
 concurrency:
