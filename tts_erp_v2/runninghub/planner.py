@@ -241,8 +241,14 @@ def create_batch(
 
 
 def batch_summary(session: Session, batch: GenerationBatch) -> dict:
+    # Only the columns this summary reads; the full job rows also carry the
+    # identity / seed columns that no summary field uses.
     jobs = list(
-        session.scalars(select(GenerationJob).where(GenerationJob.batch_id == batch.id))
+        session.execute(
+            select(GenerationJob.id, GenerationJob.status, GenerationJob.inputs).where(
+                GenerationJob.batch_id == batch.id
+            )
+        ).all()
     )
     counts: dict[str, int] = {}
     groups: dict[str, dict] = {}
@@ -269,12 +275,18 @@ def batch_summary(session: Session, batch: GenerationBatch) -> dict:
             or inputs["archivePath"] < preview_job.inputs["archivePath"]
         ):
             preview_job = job
+    # The attempt rows also carry receipt / asset_hashes / resolution blobs
+    # that this summary never reads.
     attempts = list(
-        session.scalars(
-            select(GenerationAttempt)
+        session.execute(
+            select(
+                GenerationAttempt.reserved,
+                GenerationAttempt.task_id,
+                GenerationAttempt.usage,
+            )
             .join(GenerationJob, GenerationJob.id == GenerationAttempt.job_id)
             .where(GenerationJob.batch_id == batch.id)
-        )
+        ).all()
     )
     # One row per unique cloud taskId; top-level usage is authoritative if present.
     totals: dict[str, Decimal] = {}

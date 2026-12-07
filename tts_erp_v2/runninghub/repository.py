@@ -84,8 +84,12 @@ def reserve(session: Session, job_id: str, quota_id: str, limit: int) -> str | N
 
 def recover_and_claim(session: Session) -> str | None:
     now = session.scalar(select(func.now()))
-    candidates = session.scalars(
-        select(GenerationAttempt)
+    # The owning job row comes from the same statement: the previous
+    # per-candidate session.get issued one extra SELECT per candidate
+    # (up to 20 per claim round). The join condition, the locked rows and
+    # the candidate set are unchanged.
+    candidates = session.execute(
+        select(GenerationAttempt, GenerationJob)
         .join(GenerationJob, GenerationJob.current_attempt_id == GenerationAttempt.id)
         .where(
             or_(
@@ -110,9 +114,8 @@ def recover_and_claim(session: Session) -> str | None:
         .order_by(GenerationAttempt.created_at)
         .with_for_update(of=GenerationJob, skip_locked=True)
         .limit(20)
-    )
-    for attempt in candidates:
-        job = session.get(GenerationJob, attempt.job_id)
+    ).all()
+    for attempt, job in candidates:
         if job.status == "SUBMITTING":
             job.status, job.error = (
                 "SUBMISSION_UNKNOWN",

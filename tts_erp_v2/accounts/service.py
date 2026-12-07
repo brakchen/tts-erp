@@ -104,18 +104,27 @@ def _build_context(
 ) -> UserContext:
     pages: set[str] = set()
     api_tier = "readonly"
-    for role_code in role_codes:
-        row = session.get(Role, role_code)
-        if row is None:
-            continue
-        if PERM_TIERS.get(row.api_tier, 1) > PERM_TIERS.get(api_tier, 1):
-            api_tier = row.api_tier
-        codes = session.execute(
-            select(RolePermission.permission_code).where(
-                RolePermission.role_code == role_code
+    if role_codes:
+        # One statement for the roles plus one for their permission codes.
+        # The previous per-role session.get + permission lookup issued 2N
+        # statements for a user holding N roles.
+        role_rows = session.execute(
+            select(Role).where(Role.code.in_(role_codes))
+        ).scalars().all()
+        # A permission row can only belong to an existing role, but the
+        # filter keeps the result identical even if that invariant is broken.
+        existing_codes = {row.code for row in role_rows}
+        for role_code, permission_code in session.execute(
+            select(RolePermission.role_code, RolePermission.permission_code).where(
+                RolePermission.role_code.in_(role_codes)
             )
-        ).scalars()
-        pages.update(codes)
+        ):
+            if role_code in existing_codes:
+                pages.add(permission_code)
+        # The tier is a maximum, so the iteration order cannot change it.
+        for row in role_rows:
+            if PERM_TIERS.get(row.api_tier, 1) > PERM_TIERS.get(api_tier, 1):
+                api_tier = row.api_tier
     return UserContext(
         user_id=user.id,
         username=user.username,
@@ -294,32 +303,52 @@ def update_user(
 
 
 def list_users(session: Session) -> list[dict]:
-    rows = session.execute(select(User).order_by(User.username)).scalars().all()
+    # Only the displayed columns are read, so the argon2 password hash is
+    # not pulled off disk for every row.
+    rows = session.execute(
+        select(
+            User.id,
+            User.username,
+            User.display_name,
+            User.status,
+            User.last_login_at,
+        ).order_by(User.username)
+    ).all()
+    user_ids = [row.id for row in rows]
+    roles_by_user: dict[int, list[str]] = {}
+    session_counts: dict[int, int] = {}
+    if user_ids:
+        # One grouped statement per aggregate instead of two per user.
+        # Ordering by (user_id, role_code) reproduces the per-user index
+        # scan order the previous per-user query returned.
+        for user_id, role_code in session.execute(
+            select(UserRole.user_id, UserRole.role_code)
+            .where(UserRole.user_id.in_(user_ids))
+            .order_by(UserRole.user_id, UserRole.role_code)
+        ):
+            roles_by_user.setdefault(user_id, []).append(role_code)
+        now = datetime.now(UTC)
+        for user_id, count in session.execute(
+            select(UserSession.user_id, func.count())
+            .where(
+                UserSession.user_id.in_(user_ids),
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
+            .group_by(UserSession.user_id)
+        ):
+            session_counts[user_id] = int(count)
     result = []
     for user in rows:
-        roles = list(
-            session.execute(
-                select(UserRole.role_code).where(UserRole.user_id == user.id)
-            ).scalars()
-        )
-        active_sessions = session.execute(
-            select(func.count())
-            .select_from(UserSession)
-            .where(
-                UserSession.user_id == user.id,
-                UserSession.revoked_at.is_(None),
-                UserSession.expires_at > datetime.now(UTC),
-            )
-        ).scalar_one()
         result.append(
             {
                 "id": user.id,
                 "username": user.username,
                 "displayName": user.display_name,
                 "status": user.status,
-                "roles": roles,
+                "roles": roles_by_user.get(user.id, []),
                 "lastLoginAt": user.last_login_at,
-                "activeSessions": int(active_sessions),
+                "activeSessions": session_counts.get(user.id, 0),
             }
         )
     return result
@@ -387,20 +416,25 @@ def revoke_session_for_user(
 # ── 角色管理 ────────────────────────────────────────────────────────
 def list_roles(session: Session) -> list[dict]:
     rows = session.execute(select(Role).order_by(Role.code)).scalars().all()
+    codes = [role.code for role in rows]
+    permissions_by_role: dict[str, list[str]] = {}
+    user_counts: dict[str, int] = {}
+    if codes:
+        # One grouped statement per aggregate instead of two per role.
+        for role_code, permission_code in session.execute(
+            select(RolePermission.role_code, RolePermission.permission_code).where(
+                RolePermission.role_code.in_(codes)
+            )
+        ):
+            permissions_by_role.setdefault(role_code, []).append(permission_code)
+        for role_code, count in session.execute(
+            select(UserRole.role_code, func.count())
+            .where(UserRole.role_code.in_(codes))
+            .group_by(UserRole.role_code)
+        ):
+            user_counts[role_code] = int(count)
     result = []
     for role in rows:
-        perms = sorted(
-            session.execute(
-                select(RolePermission.permission_code).where(
-                    RolePermission.role_code == role.code
-                )
-            ).scalars()
-        )
-        user_count = session.execute(
-            select(func.count())
-            .select_from(UserRole)
-            .where(UserRole.role_code == role.code)
-        ).scalar_one()
         result.append(
             {
                 "code": role.code,
@@ -408,8 +442,8 @@ def list_roles(session: Session) -> list[dict]:
                 "description": role.description,
                 "apiTier": role.api_tier,
                 "isBuiltin": role.is_builtin,
-                "permissions": perms,
-                "userCount": int(user_count),
+                "permissions": sorted(permissions_by_role.get(role.code, [])),
+                "userCount": user_counts.get(role.code, 0),
             }
         )
     return result
@@ -554,8 +588,14 @@ def _get_user(session: Session, user_id: int) -> User:
 
 
 def _assert_roles_exist(session: Session, roles: list[str]) -> None:
+    if not roles:
+        return
+    # One existence lookup instead of one session.get per requested role.
+    existing = set(
+        session.execute(select(Role.code).where(Role.code.in_(roles))).scalars()
+    )
     for role_code in roles:
-        if session.get(Role, role_code) is None:
+        if role_code not in existing:
             raise AccountError(f"角色不存在: {role_code}")
 
 

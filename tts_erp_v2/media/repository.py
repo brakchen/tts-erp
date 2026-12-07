@@ -167,6 +167,24 @@ def get_asset(
     )
 
 
+def get_assets(
+    session: Session, asset_ids: list[int], *, include_portrait: bool = False
+) -> dict[int, MediaAsset]:
+    """Return the live assets for the given ids keyed by id, in one query.
+
+    Same filters as get_asset(); ids without a live row are simply absent
+    from the mapping.
+    """
+    if not asset_ids:
+        return {}
+    rows = session.scalars(
+        _asset_base_query(include_portrait=include_portrait).where(
+            MediaAsset.id.in_(asset_ids)
+        )
+    ).all()
+    return {asset.id: asset for asset in rows}
+
+
 def record_upload_verification(
     session: Session, asset_id: int, failure_reason: str | None
 ) -> MediaAsset | None:
@@ -433,6 +451,36 @@ def asset_ids_for_digital_human(
     return list(dict.fromkeys([*rows, *packed]))
 
 
+def asset_ids_for_digital_humans(
+    session: Session, digital_human_ids: list[int]
+) -> dict[int, list[int]]:
+    """Return live asset ids per persona, in one query.
+
+    Same rows, filters and per-persona ordering (creation time, then link
+    id) as asset_ids_for_digital_human(); personas without links map to an
+    empty list.
+    """
+    if not digital_human_ids:
+        return {}
+    result: dict[int, list[int]] = {human_id: [] for human_id in digital_human_ids}
+    rows = session.execute(
+        select(DigitalHumanAsset.digital_human_id, DigitalHumanAsset.asset_id)
+        .join(MediaAsset, MediaAsset.id == DigitalHumanAsset.asset_id)
+        .where(
+            DigitalHumanAsset.digital_human_id.in_(digital_human_ids),
+            MediaAsset.deleted_at.is_(None),
+        )
+        .order_by(
+            DigitalHumanAsset.digital_human_id,
+            DigitalHumanAsset.created_at,
+            DigitalHumanAsset.id,
+        )
+    ).all()
+    for human_id, asset_id in rows:
+        result[human_id].append(asset_id)
+    return result
+
+
 def digital_humans_for_asset(session: Session, asset_id: int) -> list[DigitalHuman]:
     """Return the live personas that reference an asset, including archived ones."""
     references = _asset_references([asset_id])
@@ -687,10 +735,12 @@ __all__ = [
     "DeleteAssetError",
     "LinkAssetError",
     "asset_ids_for_digital_human",
+    "asset_ids_for_digital_humans",
     "create_asset",
     "create_digital_human",
     "digital_humans_for_asset",
     "get_asset",
+    "get_assets",
     "get_digital_human",
     "link_asset_to_digital_human",
     "list_asset_tags",

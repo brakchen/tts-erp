@@ -291,16 +291,17 @@ def _asset_with_preview(
     return _asset_out(asset, *_asset_preview(asset), usage_count=usage_count)
 
 
-def _human_out(
-    session: Session, human: DigitalHuman, asset_ids: list[int] | None = None
+def _human_out_with(
+    session: Session,
+    human: DigitalHuman,
+    *,
+    asset_ids: list[int] | None,
+    portrait: MediaAsset | None,
 ) -> DigitalHumanOut:
+    """Render one persona from rows that are already loaded."""
     portrait_url = None
-    if human.portrait_asset_id is not None:
-        photo = repository.get_asset(
-            session, human.portrait_asset_id, include_portrait=True
-        )
-        if photo is not None:
-            portrait_url, _ = _asset_preview(photo)
+    if portrait is not None:
+        portrait_url, _ = _asset_preview(portrait)
     return DigitalHumanOut(
         digital_human_id=human.id,
         name=human.name,
@@ -312,6 +313,53 @@ def _human_out(
         else repository.asset_ids_for_digital_human(session, human.id),
         portrait_url=portrait_url,
     )
+
+
+def _human_out(
+    session: Session, human: DigitalHuman, asset_ids: list[int] | None = None
+) -> DigitalHumanOut:
+    return _human_out_with(
+        session,
+        human,
+        asset_ids=asset_ids,
+        portrait=(
+            repository.get_asset(session, human.portrait_asset_id, include_portrait=True)
+            if human.portrait_asset_id is not None
+            else None
+        ),
+    )
+
+
+def _human_outs(
+    session: Session, humans: Sequence[DigitalHuman]
+) -> list[DigitalHumanOut]:
+    """Render many personas with two queries instead of two per persona.
+
+    Same rows and same per-persona asset ordering as the single-persona
+    helper; only the number of round-trips changes.
+    """
+    if not humans:
+        return []
+    portrait_ids = {
+        human.portrait_asset_id for human in humans if human.portrait_asset_id is not None
+    }
+    portraits = repository.get_assets(session, sorted(portrait_ids), include_portrait=True)
+    asset_ids_by_human = repository.asset_ids_for_digital_humans(
+        session, [human.id for human in humans]
+    )
+    return [
+        _human_out_with(
+            session,
+            human,
+            asset_ids=asset_ids_by_human.get(human.id, []),
+            portrait=(
+                portraits.get(human.portrait_asset_id)
+                if human.portrait_asset_id is not None
+                else None
+            ),
+        )
+        for human in humans
+    ]
 
 
 def _after(cursor: str | None, offset: int) -> tuple[datetime, int] | None:
@@ -655,7 +703,7 @@ def list_digital_humans(
         recent=cursor is not None,
         after=_after(cursor, offset),
     )
-    items = [_human_out(sess, human) for human in humans[:limit]]
+    items = _human_outs(sess, humans[:limit])
     if cursor is None:
         return items
     return DigitalHumanPageOut(
@@ -719,9 +767,11 @@ def get_digital_human(
     if not include_assets:
         return DigitalHumanDetailOut(**_human_out(sess, human, asset_ids).model_dump())
     usage_counts = repository.usage_counts_for_assets(sess, asset_ids)
+    # One query for every referenced asset instead of one per asset id.
+    assets_by_id = repository.get_assets(sess, asset_ids)
     assets: list[AssetOut] = []
     for asset_id in asset_ids:
-        asset = repository.get_asset(sess, asset_id)
+        asset = assets_by_id.get(asset_id)
         if asset is None:
             continue
         assets.append(_asset_with_preview(asset, usage_count=usage_counts[asset.id]))
