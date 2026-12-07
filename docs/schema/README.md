@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、111 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、113 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0099_daily_device_soft_delete`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0102_bi_shop_daily_roi`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0099）
+## 3. 数据结构索引（截至 migration 0102）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -117,7 +117,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 （见 [`docs/design/user-account-authz-design.md`](../design/user-account-authz-design.md)、
 [`docs/design/api-key-auth-design.md`](../design/api-key-auth-design.md)）。
 
-### publishing —— TikTok 视频发布（17 表）
+### publishing —— TikTok 视频发布（18 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
 `video_publish_attempts` 是 append-only Artemis publish/verify 审计记录，关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
 `video_publish_confirmations` 保存人工“确认已发布”的审计事实（操作者与请求身份、数据库时间、幂等 requestId）；
@@ -129,12 +129,14 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `daily_holds / daily_events / daily_event_outbox / daily_commands / daily_notifications` 保存持久阻塞、证据事件、事件 outbox、幂等命令及通知 outbox；
 `daily_device_control_leases` 保存浏览器远程操控的单设备人工租约（TTL、generation、强抢来源）。
 人工验证码复查、未知提交核验和跨日恢复都延续原台账。详见[每日控制合同](../video-publish/daily/architecture.md)。
+`daily_device_presence` 是桥接上报的设备在线状态：每台设备一行，只保留最近一次 ADB 观察（`adb_state` 取 device/offline/unauthorized/unknown），是否在线由 `reported_at` 的新鲜度判断，不做历史留存，也不参与每日发布状态机。
 
-### analytics —— 派生分析物化结果（1 表）
+### analytics —— 派生分析物化结果（2 表）
 `spu_deterioration_alerts`：SPU 利润劣化预警的物化决策快照，shop × SPU × anchor_date × window_days × layer 唯一，
 含 severity/state、样本充分性与生效配置版本留证；由 sync-worker 的 `spu_deterioration_alert` job 每日物化，API 只读。
 （历史 analytics 4 张僵尸表 0007 drop、0024 并入 plugin；0068 重建该 schema。）
 契约见 [`docs/design/spu-profit-deterioration-alert.md`](../design/spu-profit-deterioration-alert.md)。
+`bi_shop_daily`：经营驾驶舱的店铺日级预聚合指标，主键 `(shop_pk, report_day)`，另有 `report_day` 索引。作业对窗口内每一天都写一行（没有业务数据的日期写零值），`has_activity` 记录当天是否真的有订单/广告/净利，读侧据此推导有效起止日；`calculation_version` 是口径版本，读侧任一行版本不符即整窗回退利润引擎。0102 追加五个按天 ROI 的分子分母分量列（`roi_nc_prime_cny` / `roi_spend_cny` / `roi_cogs_kept_cny` / `roi_ad_gmv_cny` / `roi_ad_max_spend_cny`）：比值不能跨店相加，读侧先跨店求和再相除。写入方是 `tts_erp_v2.analytics.bi_preagg`（独立 systemd timer，不进 sync_worker 调度器），`shop_pk` 不加外键。契约见 [`docs/design/bi-cockpit.md`](../design/bi-cockpit.md)。
 
 ### media —— 媒体资产库、素材包与数字人（6 表）
 `media_assets` 保存图片和视频元数据与对象存储绑定。`is_portrait` 标记形象照，普通素材查询排除这些记录；
