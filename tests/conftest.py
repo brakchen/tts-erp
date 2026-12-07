@@ -87,12 +87,20 @@ _load_env()
 #   and the env-fallback app pair below only applies to that exact id.
 # - ``TIKTOK_APP_KEY`` / ``TIKTOK_APP_SECRET``: the authorize 200 path
 #   resolves an App pair for the env service_id (DB pair wins otherwise).
+# - ``TTS_ERP_PAGE_GATE_MODE``: production default is ``enforce``
+#   (2026-12-07), but this suite was written when data endpoints had no page
+#   gate, so session-user tests would start seeing 403. Pin ``shadow`` here
+#   to keep the legacy suite on pre-P1 behaviour; the enforce semantics are
+#   covered by ``tests/access/*`` (explicit ``page_gate=PageGateMode.ENFORCE``)
+#   and the production default itself is pinned by
+#   ``tests/access/test_page_gate_mode.py``.
 #
 # ``setdefault`` keeps real values winning: ``.env`` (loaded above) or
 # an explicitly exported variable still overrides these, so the main
 # checkout's behaviour is unchanged.
 _TEST_ENV_DEFAULTS = {
     "TTS_ERP_AUTH_MODE": "enforce",
+    "TTS_ERP_PAGE_GATE_MODE": "shadow",
     "TTS_ERP_FERNET_KEY": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
     "TIKTOK_SERVICE_ID": "test_service_api_1",
     "TIKTOK_APP_KEY": "test_app_key_api",

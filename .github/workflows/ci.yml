@@ -87,6 +87,23 @@ jobs:
       - name: 前端构建
         run: bash scripts/build_frontend.sh
 
+      # P0 体积基线（方案 §9）：给 P2/P3 的收益对照留一份可复跑的数字。
+      # 只报告不阻断：continue-on-error + 脚本找不到产物时也返回 0。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: 前端产物体积基线(只报告,不阻断)
+        continue-on-error: true
+        run: |
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            python scripts/frontend_size_baseline.py \
+              --json frontend-size-baseline.json \
+              --markdown "$GITHUB_STEP_SUMMARY"
+          else
+            python scripts/frontend_size_baseline.py --json frontend-size-baseline.json
+          fi
+
   # 设备桥接是独立的 Go 程序（tools/device_bridge），单独门禁 vet/test/交叉构建。
   bridge:
     runs-on: ubuntu-latest

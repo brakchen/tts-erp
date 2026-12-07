@@ -149,9 +149,12 @@ route-relative path and therefore also covers `/tts/docs` deployments.
 - `401 invalid, disabled or expired api key` — credential not recognised
 - `403 requires <role>` — key recognised but lacks the role for this path
 - `403 requires page:<id>` — session user lacks the page permission point
-  (page routes, `/v2/video-publish*` → `page:video-publish`, and the
-  `/v2/users*` / `/v2/roles*` APIs, which map to `page:users`); API-key
-  credentials are not subject to page permission points
+  (page routes, `/v2/video-publish*` → `page:video-publish`, the
+  `/v2/users*` / `/v2/roles*` APIs, which map to `page:users`, and — since
+  P1 — every data endpoint mapped in
+  `tts_erp_v2/accounts/route_pages.py`); shared endpoints list every
+  consuming page as **any-of**, so holding one listed point is enough;
+  API-key credentials are not subject to page permission points
 
 The mode is set by env `TTS_ERP_AUTH_MODE=off|shadow|enforce`. In
 `enforce` (production default since 2026-08-20) the service returns the
@@ -160,6 +163,17 @@ rejected; `off` bypasses middleware and handler role gates entirely
 (development only). Invalid mode values are logged and fail closed as `enforce`.
 Enforced 401/403 requests, including browser 302 attempts, consume the shared
 denied-request rate-limit budget before response presentation is selected.
+
+The P1 page gate (route → page-permission mapping in
+`tts_erp_v2/accounts/route_pages.py`) has its **own** switch:
+`TTS_ERP_PAGE_GATE_MODE=enforce|shadow`. Production default is `enforce`
+(2026-12-07); `shadow` is the emergency rollback that stops denying and only
+writes `page_gate_shadow` / `would_deny` records to stderr; invalid values
+fail closed as `enforce`. The switch needs a process restart to be observed.
+It only covers the gates added in P1 and only applies to session users — the
+pre-existing page gates (`/v2/pages/*`, `/v2/users*`, `/v2/roles*`,
+`/v2/video-publish*`, `/v2/daily-video*`, `/v2/runninghub*`) stay enforced
+regardless of the switch.
 
 ## Browser session login
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from urllib.parse import parse_qsl
 
 from tts_erp_v2.access import (
     AccessEffect,
@@ -95,6 +96,18 @@ def _prefix_of(key: str | None) -> str:
     return key[:16] if key else "-"
 
 
+def _query_params(scope: dict) -> dict[str, str]:
+    """First value per key; the page gate only needs presence + value."""
+
+    raw = scope.get("query_string", b"")
+    if not raw:
+        return {}
+    params: dict[str, str] = {}
+    for key, value in parse_qsl(raw.decode("latin-1"), keep_blank_values=True):
+        params.setdefault(key, value)
+    return params
+
+
 def _deny_response(
     status: int, message: str, *, accepts_html: bool = False, root_path: str = ""
 ) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
@@ -161,6 +174,7 @@ class AuthMiddleware:
                 ),
                 bearer_key=bearer_key,
                 api_key=api_key,
+                query=_query_params(scope),
             ),
             mode=_auth_mode(),
         )

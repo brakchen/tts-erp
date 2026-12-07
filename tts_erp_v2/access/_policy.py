@@ -61,6 +61,8 @@ _READONLY_EXACT = {
     "/v2/intercept/requests/stats",
     "/v2/oauth/tiktok/onboard",
     "/v2/oauth/tiktok/authorize",
+    # P2 上线的 bootstrap 接口（方案 §3.5）：只读；页面门侧由 route_pages 显式豁免。
+    "/v2/frontend/bootstrap",
     # 改自己的密码：任何登录用户可调（handler 自校验会话 cookie，
     # API key 凭据无会话 → 401）；不落入默认 ADMIN。
     "/v2/auth/change-password",
@@ -100,7 +102,13 @@ def required_role(method: str, route_path: str) -> Role | None:
         if path.startswith(("/v2/daily-video/executor-grants", "/v2/daily-video/controls")):
             return Role.READWRITE
         return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
-    if normalized_method == "POST" and path.startswith("/v2/video-publish/tasks"):
+    # 写操作一律 readwrite（含 PATCH .../settings）。P1 前只有 POST 是 readwrite，
+    # PATCH 落回 READONLY；页面门一收紧反而会暴露写操作（方案 §4.3 B）。
+    if path.startswith("/v2/video-publish/tasks") and normalized_method not in {
+        "GET",
+        "HEAD",
+        "OPTIONS",
+    }:
         return Role.READWRITE
     if path == "/v2/video-publish/config" or path.startswith("/v2/video-publish/tasks"):
         return Role.READONLY
@@ -126,6 +134,9 @@ def required_role(method: str, route_path: str) -> Role | None:
         if normalized_method != "GET" and (path.endswith(("/config", "/account", "/workflow/check", "/resolve", "/dispatch/resume"))):
             return Role.READWRITE
         return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
+    # 显式化用户/角色管理档位，避免依赖「未知路径默认 READWRITE」（方案 §4.3 B）。
+    if path.startswith(("/v2/users", "/v2/roles")):
+        return Role.READWRITE
     if path in _READONLY_EXACT or path.startswith(_READONLY_PREFIXES):
         return Role.READONLY
     return Role.READWRITE
