@@ -110,12 +110,17 @@ def test_default_request_and_cockpit_select_the_same_spu_set(catalog_calls):
     assert _catalog_query(endpoint_scope, endpoint) == _catalog_query(
         cockpit_scope, cockpit
     )
-    # 按天读用同一个 scope,取同一批 SPU
-    daily_active_only, daily_without_activity = impl._scope_catalog_flags(
+    # 明细目录按目录状态过滤;大盘集合(窗口 totals 与按天读)不带任何目录过滤。
+    window_active_only, window_without_activity = impl._scope_catalog_flags(
         endpoint_scope
     )
-    assert daily_active_only is endpoint["active_only"]
-    assert daily_without_activity is endpoint["include_without_activity"]
+    assert window_active_only is endpoint["active_only"]
+    assert window_without_activity is endpoint["include_without_activity"]
+    wide_query = impl.wide_spu_query(shop_pk=endpoint_scope.shop_pk)
+    assert "active_only" not in wide_query.params
+    assert "spu_ids" not in wide_query.params
+    assert "q" not in wide_query.params
+    assert wide_query.params["shop_pk"] == endpoint_scope.shop_pk
 
 
 def test_listed_and_delisted_filters_keep_their_semantics(catalog_calls):
