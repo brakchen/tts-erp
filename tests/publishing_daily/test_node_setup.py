@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -23,7 +22,7 @@ def config_for(root: Path) -> dict:
                    "resources": ["device:TEST-phone"]},
         "adapter": {"allowExecution": False, "lockDirectory": str(root / "locks"),
                     "sources": {"TEST-shop4-{businessDate}": source}, "legacyPhoneRoot": str(root / "legacy"),
-                    "legacyPhoneHashes": {}, "nodeExecutable": str(root / "node.exe"),
+                    "nodeExecutable": str(root / "node.exe"),
                     "ziniaoExecutable": str(root / "ziniao.exe"),
                     "stores": {"4": {"storeId": "TEST-store", "expectedName": "TEST-shop"}}}}
 
@@ -92,9 +91,7 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     for name in ("run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"):
-        content = b"raise RuntimeError('must not import legacy modules')\n"
-        (legacy / name).write_bytes(content)
-        config["adapter"]["legacyPhoneHashes"][name] = hashlib.sha256(content).hexdigest()
+        (legacy / name).write_bytes(b"raise RuntimeError('must not import legacy modules')\n")
     for name in ("node.exe", "ziniao.exe", "ziniao.cmd", "run.js"):
         (tmp_path / name).write_text("TEST fixture; never executed")
     monkeypatch.setattr(node_setup, "WINDOWS", True)

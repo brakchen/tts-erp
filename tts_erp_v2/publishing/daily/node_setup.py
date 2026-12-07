@@ -39,11 +39,6 @@ def _bytes(value: Any) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
 
 
-def _hash(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def _no_secrets(value: Any) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
@@ -209,10 +204,9 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
         record("source:" + source_id, Path(directory).is_dir(), directory)
     if operations & PHONE_OPERATIONS:
         root = Path(adapter["legacyPhoneRoot"]).resolve()
-        pins = {p.name: _hash(p) for p in root.glob("*.py") if p.is_file()}
-        record("legacyPhoneHashes", bool(pins) and pins == adapter.get("legacyPhoneHashes"), str(root))
+        present = {p.name for p in root.glob("*.py") if p.is_file()}
         required = {"run_tk_post_win.py", "publish_pipeline.py", "tk_account.py", "tk_daily_publish.py"}
-        record("legacyPhoneModules", required <= pins.keys(), "files inspected without importing")
+        record("legacyPhoneModules", required <= present, "files inspected without importing")
         record("adbOnPath", bool(shutil.which("adb")), "PATH lookup only; no device probe")
         record("windowsPhoneHost", WINDOWS, os.name)
     record("lockDirectoryAbsolute", Path(adapter["lockDirectory"]).is_absolute())

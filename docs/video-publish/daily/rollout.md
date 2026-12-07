@@ -6,7 +6,7 @@
 
 1. 固定仓库提交和 frontend build；在唯一[隔离入口](../../guides/agent-testing.md)验证所选版本，保留结果。确认目标单 head 是 `0079_daily_ads_merge`，覆盖既有 `0078_ad_campaign_status` 与每日发布链。
 2. 备份生产数据库并记录回退应用版本。迁移为 additive，不能通过 downgrade 删除每日台账；生产迁移由部署流水线在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`），服务重启同链路完成，见[部署手册](../../ops/tts-erp.md)。
-3. 准备 Windows 私有 venv、完整 skill 包、node 配置、固定版本手机树及工具路径，步骤见 [skill-integration.md](skill-integration.md#windows-节点准备)。记录素材 sourceId→目录映射、审核哈希、账号 identity、设备与浏览器资源，不在记录里保存 token。
+3. 准备 Windows 私有 venv、完整 skill 包、node 配置、固定版本手机树及工具路径，步骤见 [skill-integration.md](skill-integration.md#windows-节点准备)。记录素材 sourceId→目录映射、账号 identity、设备与浏览器资源，不在记录里保存 token。
 4. 先进行本地配置检查、manifest 和系统原生进程树诊断。`scripts/probe_daily_video_process_tree.py` 只验证所属测试子进程的管理，不调用 ERP/ADB/店铺。通过本地诊断不代表手机 UI、平台读取或真实投稿已经验证。
 5. 人工部署后运行[只读预检](operations.md#只读健康检查与预检)，明确阈值与迁移目标。按本轮需要决定是否 `--require-notifications`；没有选定真实渠道时记录“待配置”，不要伪造投递成功。
 
