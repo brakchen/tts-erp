@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Chip, Input, Label, ListBox, Link, Select, Table, TextField } from '@heroui/react';
+import { Alert, Button, Card, Chip, Input, Label, ListBox, Link, Select, Table, TextField, toast } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
 import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -54,6 +54,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [optionsError, setOptionsError] = useState('');
   const cooldown = useRef<{ deadline: number; cancel?: () => void } | undefined>(undefined);
   const [retryBlocked, setRetryBlocked] = useState(false);
+  const [optionsRevision, setOptionsRevision] = useState(0);
 
   const blockReads = useCallback((failure: unknown) => {
     const seconds = failure instanceof ApiError ? (failure.retryAfter ?? 0) : 0;
@@ -68,14 +69,19 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   }, []);
   useEffect(() => () => cooldown.current?.cancel?.(), []);
 
+  const retry = useCallback(() => {
+    if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
+    setRefresh((value) => value + 1);
+  }, []);
+
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
     requestJson<unknown>(bootstrap.rootPath, '/v2/commerce/channel-accounts?limit=500', { signal: controller.signal })
       .then(({ data }) => { if (current) { setShops(decodeShopOptions(data)); setOptionsError(''); } })
-      .catch((failure: unknown) => { if (current) setOptionsError(`店铺筛选：${readFailure(failure)}`); });
+      .catch((failure: unknown) => { if (current) setOptionsError(readFailure(failure)); });
     return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath]);
+  }, [bootstrap.rootPath, optionsRevision]);
 
   useEffect(() => {
     let current = true;
@@ -122,6 +128,36 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, appliedRange, shopPk, refresh, blockReads]);
 
+  // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再保留内联提示文案；
+  // 重试入口放在 toast 的 action 上。空结果、数据占位（—）等内容展示仍内联。
+  useEffect(() => {
+    if (!loading) return;
+    const id = toast('正在加载经营数据', { description: '正在按当前筛选条件计算经营指标，请稍候…', isLoading: true, timeout: 0 });
+    return () => { toast.close(id); };
+  }, [loading]);
+  useEffect(() => {
+    if (!error) return;
+    let id = '';
+    id = toast.danger('经营数据加载失败', { description: error, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); retry(); } } });
+    return () => { toast.close(id); };
+  }, [error, retry]);
+  useEffect(() => {
+    if (!optionsError) return;
+    let id = '';
+    id = toast.danger('店铺筛选读取失败', { description: optionsError, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); setOptionsRevision((value) => value + 1); } } });
+    return () => { toast.close(id); };
+  }, [optionsError]);
+  useEffect(() => {
+    if (!retryBlocked) return;
+    const id = toast.warning('服务端冷却中', { description: '冷却结束后可重试，期间刷新操作暂不生效。', timeout: 0 });
+    return () => { toast.close(id); };
+  }, [retryBlocked]);
+  useEffect(() => {
+    if (!dateError) return;
+    const id = toast.warning(dateError, { description: '输入已保留，修正日期后重新应用。', timeout: 0 });
+    return () => { toast.close(id); };
+  }, [dateError]);
+
   const applyCustomRange = () => {
     if (draftRange.start && draftRange.end && draftRange.start > draftRange.end) {
       setDateError('开始日期不能晚于结束日期');
@@ -131,7 +167,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setAppliedRange({ start: draftRange.start, end: draftRange.end });
   };
 
-  const retry = () => { if (!retryBlocked) setRefresh((value) => value + 1); };
   const spuWindowQuery = `&w_start=${appliedRange?.start ?? ''}&w_end=${appliedRange?.end ?? ''}`;
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
@@ -183,13 +218,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             {payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
           </p>
         </div>
-        {dateError && <p className="mt-3 text-sm text-danger" role="alert">{dateError}</p>}
-        {optionsError && <p className="mt-3 text-sm text-danger" role="alert">{optionsError}</p>}
       </Card.Content>
     </Card>
-
-    {loading && <p role="status">经营数据加载中…</p>}
-    {error && <Alert status="danger"><Alert.Content><Alert.Title>经营数据加载失败</Alert.Title><Alert.Description>{error}</Alert.Description><Button isDisabled={retryBlocked} onPress={retry}>重试</Button></Alert.Content></Alert>}
 
     {payload && totals && <>
       {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
