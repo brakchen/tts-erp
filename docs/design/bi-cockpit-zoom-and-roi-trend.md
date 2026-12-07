@@ -1,7 +1,7 @@
 # 经营驾驶舱：趋势图双轴缩放 + 四个 ROI 按天折线图
 
 > 页面：`/v2/pages/bi-cockpit` · 接口：`GET /v2/bi/cockpit` · 权限点：`page:bi-cockpit`
-> 关联：`docs/design/bi-cockpit.md`（现行口径与契约）。本文只描述本次增量的设计与口径差异。
+> 关联：`docs/design/bi-cockpit.md`（现行口径与契约）。本文只描述本次增量的设计、口径一致性与验证。
 
 ## 1. 目标与非目标
 
@@ -68,15 +68,19 @@
 
 ### 3.2 后端改动（利润引擎内）
 
-**现状问题**：`_implementation.py::_read_daily_net_profit` 已对每个 (SPU, 天) 调用完整 v10 `calculate()`，但只保留 `net_profit_cny`；`_SQL_ROI_AD_DAILY` 已经查出 `ad_gmv_usd`，却以 `ad_gmv_usd=Decimal(0)` 传入 `FormulaInput`，导致按天的广告系统 ROI 无法得到。
+**现状问题**：`_implementation.py::_read_daily_net_profit` 已对每个 (SPU, 天) 调用完整 v10 `calculate()`，但只保留 `net_profit_cny`；并且有两个输入被硬传 0：
+
+- `_SQL_ROI_AD_DAILY` 已经查出 `ad_gmv_usd`，却以 `ad_gmv_usd=Decimal(0)` 传入 `FormulaInput`，导致按天的广告系统 ROI 无法得到；
+- `strict_full_loss_qty=0`（`:3733`），导致按天 ROI 的分子缺严格全损成本，与窗口口径不一致。
 
 **改法**
 
 1. 把真实 `ad_gmv_usd`（及 `ad_orders`）从 `_SQL_ROI_AD_DAILY` 结果传入 `FormulaInput`。
-2. 在同一个 per-(SPU, 天) 循环里，除了 `net_profit_cny`，额外累计四个 ROI 的分子与分母：
+2. 在 `_SQL_ROI_PROJECTION_DAILY` 的 SELECT 里补一列 `coalesce(sum(confirmed_full_loss_qty) FILTER (WHERE is_current_window), 0)`，按 `(spu_pk, report_day)` 分组，把真实 `strict_full_loss_qty` 传入 `FormulaInput`。该列与窗口 `_SQL_ROI_PROJECTION_SCOPE_COUNTS` 的 `current_strict_full_loss_qty` **定义完全相同**——两条 SQL 共用同一个 `_SQL_ROI_PROJECTION_BODY`（同一套 CTE、`line_facts`、`is_current_window`），定义不会漂移。
+3. 在同一个 per-(SPU, 天) 循环里，除了 `net_profit_cny`，额外累计四个 ROI 的分子与分母：
    - `net_revenue_cny`、`strict_full_loss_cost_cny`、`cogs_kept_cny`、`spend_cny`（或 `spend_usd`）、`ad_gmv_cny`（或 `ad_gmv_usd`）、`ad_system_max_ad_spend_cny`。
-3. 按天汇总后按 3.1 的公式与无解条件相除，得到四个 ROI。
-4. 新增公开读函数 `read_daily_roi_in_snapshot(session, *, scope, calculated_at) -> tuple[DailyRoi, ...]`，并在 `__init__.py` 导出；新增 `DailyRoi` dataclass（`_types.py`）：
+4. 按天汇总后按 3.1 的公式与无解条件相除，得到四个 ROI。
+5. 新增公开读函数 `read_daily_roi_in_snapshot(session, *, scope, calculated_at) -> tuple[DailyRoi, ...]`，并在 `__init__.py` 导出；新增 `DailyRoi` dataclass（`_types.py`）：
 
    ```python
    @dataclass(frozen=True, slots=True)
@@ -88,9 +92,9 @@
        ad_system_breakeven_roi: Decimal | None
    ```
 
-5. `read_daily_net_profit` / `read_daily_net_profit_in_snapshot` / `DailyNetProfit` **保持原样**（驾驶舱日净利继续用它）。两个函数共用同一段取数与公式调用，避免口径分叉。
+6. `read_daily_net_profit` / `read_daily_net_profit_in_snapshot` / `DailyNetProfit` **保持原样**（驾驶舱日净利继续用它）。两个函数共用同一段取数与公式调用，避免口径分叉。
 
-**不变量（必须成立并被测试锁住）**：传入真实 `ad_gmv_usd` / `ad_orders` 不改变日净利。依据是公式里 `net_profit = 净收入 − 全部货本 − 广告消耗`，`ad_gmv` 只进 `ad_system_*` 与 `cpa`（`_formula_v10.py:496-521`）。实现时用一条回归测试断言：同一 scope 下改动前后 `read_daily_net_profit` 的逐日值完全相等。
+**不变量（必须成立并被测试锁住）**：传入真实 `ad_gmv_usd` / `ad_orders` / `strict_full_loss_qty` 不改变日净利。依据是公式里 `net_profit = 净收入 − 全部货本 − 广告消耗`，其中全部货本 = 售出件 + 取消全损件；`ad_gmv` 只进 `ad_system_*` 与 `cpa`，`strict_full_loss_qty` 只进 `strict_full_loss_cost_cny`（进 ROI 与 `cogs_kept`，不进 `net_profit`）（`_formula_v10.py:489-521`）。实现时用一条回归测试断言：同一 scope 下改动前后 `read_daily_net_profit` 的逐日值完全相等。
 
 **无数据日**：日读只返回有事实行的日期。驾驶舱按**有效窗口**的完整日期列表补齐（`cockpit.py` 的 `effective_start` / `effective_end`：未给的边界取事实最小/最大日），缺的日子四个 ROI 为 `null`，与现有 `series` 每天都有点的行为一致。
 
@@ -108,17 +112,17 @@
 - 不新增查询参数、不改日期窗口口径（保持"起止可单边、两端都不传即全历史、无跨度上限、仅 `start_date > end_date` 返 422"）、不改权限与时区口径。
 - 全历史窗口下 `series` 点数可达上千；ROI 图复用同一份 `series`，不额外发请求。
 
-### 3.4 口径差异（必须在页面与文档标注）
+### 3.4 口径一致性（硬要求）
 
-按天桶与窗口桶的事实集不完全相同，现有日读把以下输入固定为 0：`strict_full_loss_qty`、`refund_only_qty`、`refund_return_qty` 及相关金额。
+按天 ROI 必须与 `/v2/analytics/spu-roi` 同店铺、同窗口 `totals` 的四个 ROI **口径一致**：同样的事实定义、同样的公式、同样的"先汇总分子分母再相除"。不允许为了省事把某个输入传 0。
 
-⇒ **按天 ROI 的分子里不含严格全损成本**，按天 ROI 与窗口 `totals` 的 ROI 不会完全相等；逐日净利相加等于窗口净利这一性质**不适用于**四个按天 ROI。
+- 四个 ROI 用到的输入，按天必须全部取真实值：`net_revenue`（已结算 + 未结算估算，含已确认未结算退款）、`units_sold`、`strict_full_loss_cancelled_qty`、`strict_full_loss_qty`、`spend`、`ad_gmv`。
+- 退款拆分字段（`refund_only_*` / `refund_return_*`）不参与这四个 ROI 的公式（只影响有效销售与退款率），按天不需要补。
+- **验收判据**：任取一天 d，按天 ROI(d) 必须等于 `/v2/analytics/spu-roi?shop_pk=…&w_start=d&w_end=d` 的 `totals` 四个 ROI，逐项精确相等（Decimal 比较，不放宽容差）。测试至少覆盖三类日子：有广告消耗、无广告消耗（四个 ROI 为 `null`）、有严格全损。
+- 页面**不**标注"口径不同"；广告系统保本 ROI 仍按现有约定带 `≈`（已知成本下限估算）。
+- `docs/design/bi-cockpit.md` 的指标口径表补两行：按天四个 ROI 的来源，以及"与 spu-roi 同窗口 totals 一致"。
 
-处理方式：
-
-- 页面在 ROI 图下方写明"按天 ROI 不含严格全损成本，与上方指标卡的窗口 ROI 口径不同"。
-- 广告系统保本 ROI 是"已知成本下限"估算，沿用现有 `≈` 标记。
-- `docs/design/bi-cockpit.md` 的指标口径表补两行（按天四个 ROI 的来源与差异）。
+**已知数学性质（不是口径差异）**：保本 ROI 分母里的保留货本 `max(全部货本 − 全损成本, 0)` 是逐 SPU 截断。按天按 (SPU, 天) 截断、窗口按 SPU 截断，所以**单日与 spu-roi 完全一致**；把多天的按天分子分母相加时，在某天出现负值的 SPU 上会与窗口值有细微出入。保持逐 (SPU, 天) 截断，不改成"汇总后再截断"——后者会让单日值与 spu-roi 单日不一致，违背上面的验收判据。
 
 ### 3.5 前端
 
@@ -136,6 +140,7 @@
   - `series` 每点含四个 ROI 字段；值为 4 位小数字符串或 `null`；
   - 无广告消耗的日子四个 ROI 为 `null`（或对应无解条件成立时为 `null`）；
   - 原有 totals / 日净利 / 店铺汇总断言不变。
+- 口径一致性测试（硬要求）：选三类日子（有广告消耗 / 无广告消耗 / 有严格全损），断言按天四个 ROI 与 `/v2/analytics/spu-roi` 同店铺同日 `totals` 逐项精确相等（Decimal 比较，不放宽容差）。
 - 引擎侧单测（`tests/analytics/test_spu_profitability_formula.py` 或同目录新文件）：构造两天的假事实，断言按天 ROI 等于"Σ分子 ÷ Σ分母"，并断言 `cogs_kept` 是逐 SPU 截断后求和；**回归不变量**：同一 scope 下 `read_daily_net_profit` 的逐日值与改动前完全相等（证明传入真实 `ad_gmv_usd` 不影响日净利）。
 
 **前端**
@@ -165,7 +170,7 @@
 | `frontend/src/pages/bi-cockpit/CockpitRoiTrend.tsx`（新） | 四个 ROI 折线图 |
 | `frontend/src/pages/bi-cockpit/roi-option.ts`（新） | `buildRoiOption` |
 | `frontend/src/pages/bi-cockpit/contracts.ts` | 四个 ROI 字段与解码 |
-| `frontend/src/pages/bi-cockpit/index.tsx` | 新增 ROI 卡片与口径说明 |
+| `frontend/src/pages/bi-cockpit/index.tsx` | 新增 ROI 卡片（不写口径差异说明） |
 | `docs/design/bi-cockpit.md` | 接口契约示例与口径表补充 |
 | `frontend/src/pages/bi-cockpit/CockpitTrend.test.tsx` | mock 补 `DataZoomComponent: {}`；`rows` 夹具补四个 ROI 字段；缩放断言 |
 | `frontend/src/pages/bi-cockpit/index.test.tsx` | `series` 夹具补四个 ROI 字段；ROI 卡片与空态断言 |
@@ -176,6 +181,6 @@
 ## 6. 风险
 
 - **金额轴缩放行为**：ECharts 6 对 `yAxisIndex` + `filterMode: 'none'` 的实际渲染行为需实测；若不满足"曲线不断、右轴不受影响"，退到 `weakFilter` 并在本文记录。
-- **按天口径偏差**：见 3.4。属已知口径差异，不是计算错误；页面必须标注，避免与指标卡数字对不上时被误判为 bug。
+- **跨天相加不等于窗口**：见 3.4 的已知数学性质（`cogs_kept` 逐 SPU 截断）。单日与 spu-roi 一致是硬要求；跨天相加不保证等于窗口值，属预期行为，不要当成 bug 修。
 - **性能**：日读已按 (SPU, 天) 跑公式，本次只多留几个 Decimal 累加，不新增 SQL、不需要额外索引。全历史窗口下 `series` 点数可达上千，前端只多画一张图，不新增请求。
 - **回滚**：接口为新增字段，前端为新增卡片与缩放配置；回滚只需还原前端组件与后端序列化，引擎改动可独立保留。
