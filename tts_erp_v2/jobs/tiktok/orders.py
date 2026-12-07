@@ -331,9 +331,16 @@ def _upsert_sales_order(
         index_elements=["shop_pk", "order_id"],
         set_=update_cols,
         where=freshness,
-    )
-    session.execute(stmt)
-    row = session.execute(
+    ).returning(SalesOrder)
+    row = session.execute(stmt).first()
+    if row is not None:
+        # Fresh observation: the row was inserted or updated, so the row
+        # handed back by RETURNING IS the persisted row.
+        return row[0]
+    # Stale observation: the DO UPDATE's WHERE clause did not match, so
+    # the stored row was left untouched and RETURNING yields no row. Read
+    # the untouched row back, exactly like before.
+    return session.execute(
         select(SalesOrder)
         .where(
             SalesOrder.shop_pk == shop_pk,
@@ -341,7 +348,6 @@ def _upsert_sales_order(
         )
         .execution_options(populate_existing=True)
     ).scalar_one()
-    return row
 
 
 def _upsert_sales_order_line(
@@ -359,18 +365,15 @@ def _upsert_sales_order_line(
     stmt = pg_insert(SalesOrderLine).values(**insert_values)
     update_cols = {k: insert_values[k] for k in fields}
     update_cols["raw_record_id"] = raw_record_id
+    # RETURNING replaces the read-back SELECT: this upsert always touches
+    # exactly one row (INSERT or DO UPDATE, no WHERE clause), so the row it
+    # returns is the row the SELECT used to read back.
     stmt = stmt.on_conflict_do_update(
         index_elements=["order_pk", "external_line_id"],
         set_=update_cols,
-    )
-    session.execute(stmt)
-    row = session.execute(
-        select(SalesOrderLine).where(
-            SalesOrderLine.order_pk == order_pk,
-            SalesOrderLine.external_line_id == fields["external_line_id"],
-        )
-    ).scalar_one()
-    return row
+    ).returning(SalesOrderLine)
+    row = session.execute(stmt).first()
+    return row[0]
 
 
 # ─── Page walk ────────────────────────────────────────────────────

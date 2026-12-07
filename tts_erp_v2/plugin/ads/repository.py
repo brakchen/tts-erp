@@ -425,15 +425,17 @@ def upsert_daily_rows(
     first_product_id = rows[0]["product_id"] if rows else None
     inserted = 0
 
+    # The metrics are still normalized per row (row_index matters), but the
+    # rows are written with ONE executemany call instead of one round trip
+    # per row.
+    row_params: list[dict[str, Any]] = []
     for row_index, row in enumerate(rows):
         product_id = row["product_id"]
         metrics = normalize_ad_metrics(row, row_index=row_index)
 
         metrics_extra = {k: v for k, v in row.items() if k not in _CORE_METRIC_KEYS}
 
-        # pi-lens-ignore: python-sql-injection
-        result = sess.execute(
-            text(SQL_UPSERT_DAILY_ROW),
+        row_params.append(
             {
                 "seller_id": seller_id,
                 "advertiser_id": advertiser_id,
@@ -444,10 +446,16 @@ def upsert_daily_rows(
                 **metrics,
                 "metrics_extra": json.dumps(metrics_extra, ensure_ascii=False),
                 "created_at": created_at,
-            },
+            }
         )
-        if result.rowcount > 0:
-            inserted += 1
+    if row_params:
+        # pi-lens-ignore: python-sql-injection
+        sess.execute(text(SQL_UPSERT_DAILY_ROW), row_params)
+        # Every row is an accepted insert-or-update: ON CONFLICT DO UPDATE
+        # always touches exactly one row, so the accepted-row count is the
+        # number of input rows - the same number the per-row
+        # "rowcount > 0" check produced.
+        inserted = len(row_params)
 
     # INSERT ad_raw_log
     # pi-lens-ignore: python-sql-injection
@@ -518,15 +526,17 @@ def upsert_today_rows(
     first_product_id = rows[0]["product_id"] if rows else None
     inserted = 0
 
+    # The metrics are still normalized per row (row_index matters), but the
+    # rows are written with ONE executemany call instead of one round trip
+    # per row.
+    row_params: list[dict[str, Any]] = []
     for row_index, row in enumerate(rows):
         product_id = row["product_id"]
         metrics = normalize_ad_metrics(row, row_index=row_index)
 
         metrics_extra = {k: v for k, v in row.items() if k not in _CORE_METRIC_KEYS}
 
-        # pi-lens-ignore: python-sql-injection
-        sess.execute(
-            text(SQL_UPSERT_TODAY_ROW),
+        row_params.append(
             {
                 "seller_id": seller_id,
                 "advertiser_id": advertiser_id,
@@ -537,9 +547,13 @@ def upsert_today_rows(
                 **metrics,
                 "metrics_extra": json.dumps(metrics_extra, ensure_ascii=False),
                 "created_at": created_at,
-            },
+            }
         )
-        inserted += 1
+    if row_params:
+        # pi-lens-ignore: python-sql-injection
+        sess.execute(text(SQL_UPSERT_TODAY_ROW), row_params)
+        # One accepted row per input row, like the per-row upsert counted.
+        inserted = len(row_params)
 
     # INSERT ad_raw_log
     # pi-lens-ignore: python-sql-injection
@@ -570,10 +584,11 @@ def upsert_today_rows(
 def insert_plugin_logs(sess: Session, *, logs: list[dict[str, Any]]) -> int:
     """批量写入插件日志，返回 inserted 数。"""
     inserted = 0
+    # One executemany call instead of one round trip per log line; the
+    # INSERT has no conflict target, so every row is appended as before.
+    log_params: list[dict[str, Any]] = []
     for log in logs:
-        # pi-lens-ignore: python-sql-injection
-        sess.execute(
-            text(SQL_INSERT_PLUGIN_LOG),
+        log_params.append(
             {
                 "seller_id": log["seller_id"],
                 "advertiser_id": log["advertiser_id"],
@@ -583,9 +598,12 @@ def insert_plugin_logs(sess: Session, *, logs: list[dict[str, Any]]) -> int:
                 "message": log["message"],
                 "context": json.dumps(log.get("context", {}), ensure_ascii=False),
                 "occurred_at": log["occurred_at"],
-            },
+            }
         )
-        inserted += 1
+    if log_params:
+        # pi-lens-ignore: python-sql-injection
+        sess.execute(text(SQL_INSERT_PLUGIN_LOG), log_params)
+        inserted = len(log_params)
     sess.commit()
     return inserted
 

@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
@@ -241,6 +242,65 @@ def upsert_price_observation(
     return result.first() is not None
 
 
+def record_price_issues(
+    session: Session,
+    *,
+    issues: list[tuple[str, dict[str, Any] | None]],
+    shop_pk: int,
+    order_pk: int,
+    external_line_id: str,
+) -> None:
+    """Use the existing safe issue table without retaining buyer payloads.
+
+    Same contract as :func:`record_price_issue`, applied to several issue
+    types of ONE price line at once. The per-issue lookup is merged into a
+    single SELECT over `issue_type IN (...)`: the issue types are
+    disjoint, so every type still resolves to at most one unresolved row,
+    and more than one is the same fail-loud case the single-issue path
+    hits.
+    """
+    if not issues:
+        return
+    external_id = f"{shop_pk}:{order_pk}:{external_line_id}"
+    # The same issue type twice -> the later details win, exactly like two
+    # consecutive record_price_issue() calls (the second one finds the row
+    # the first one added and overwrites its details).
+    wanted: dict[str, dict[str, Any] | None] = {}
+    for issue_type, details in issues:
+        wanted[issue_type] = details
+    existing_rows = (
+        session.execute(
+            select(SyncIssue)
+            .where(SyncIssue.job_name == "tiktok.order_prices")
+            .where(SyncIssue.issue_type.in_(list(wanted)))
+            .where(SyncIssue.external_id == external_id)
+            .where(SyncIssue.resolved_at.is_(None))
+        )
+        .scalars()
+        .all()
+    )
+    by_type: dict[str, SyncIssue] = {}
+    for row in existing_rows:
+        if row.issue_type in by_type:
+            raise MultipleResultsFound(
+                "Multiple rows found for tiktok.order_prices sync issue lookup"
+            )
+        by_type[row.issue_type] = row
+    for issue_type, details in wanted.items():
+        existing = by_type.get(issue_type)
+        if existing is not None:
+            existing.details = details or {}
+            continue
+        session.add(
+            SyncIssue(
+                job_name="tiktok.order_prices",
+                issue_type=issue_type,
+                external_id=external_id,
+                details=details or {},
+            )
+        )
+
+
 def record_price_issue(
     session: Session,
     *,
@@ -251,24 +311,12 @@ def record_price_issue(
     details: dict[str, Any] | None = None,
 ) -> None:
     """Use the existing safe issue table without retaining buyer payloads."""
-    external_id = f"{shop_pk}:{order_pk}:{external_line_id}"
-    existing = session.execute(
-        select(SyncIssue)
-        .where(SyncIssue.job_name == "tiktok.order_prices")
-        .where(SyncIssue.issue_type == issue_type)
-        .where(SyncIssue.external_id == external_id)
-        .where(SyncIssue.resolved_at.is_(None))
-    ).scalar_one_or_none()
-    if existing is not None:
-        existing.details = details or {}
-        return
-    session.add(
-        SyncIssue(
-            job_name="tiktok.order_prices",
-            issue_type=issue_type,
-            external_id=external_id,
-            details=details or {},
-        )
+    record_price_issues(
+        session,
+        issues=[(issue_type, details)],
+        shop_pk=shop_pk,
+        order_pk=order_pk,
+        external_line_id=external_line_id,
     )
 
 
@@ -302,24 +350,44 @@ def persist_price_observation(
         parent_currency=parent_currency,
         spu_pk=spu_pk,
     )
+    # All issue types of this line are looked up with ONE query instead
+    # of one SELECT per issue type (up to 6 round trips per order line).
+    issues: list[tuple[str, dict[str, Any] | None]] = []
     if source_order_version_at is None:
-        record_price_issue(session, issue_type="MISSING_SOURCE_VERSION", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id)
+        issues.append(("MISSING_SOURCE_VERSION", None))
     if observation.gift_status == UNKNOWN:
-        record_price_issue(session, issue_type="UNKNOWN_GIFT_SIGNAL", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id)
+        issues.append(("UNKNOWN_GIFT_SIGNAL", None))
     if observation.quantity_status not in {OBSERVED, DEFAULT_ONE_PER_LINE}:
-        record_price_issue(session, issue_type="INVALID_QUANTITY", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id, details={"status": observation.quantity_status})
+        issues.append(("INVALID_QUANTITY", {"status": observation.quantity_status}))
     if observation.original_price_status != OBSERVED:
-        record_price_issue(session, issue_type="MISSING_OR_INVALID_ORIGINAL_PRICE", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id, details={"status": observation.original_price_status})
+        issues.append(("MISSING_OR_INVALID_ORIGINAL_PRICE", {"status": observation.original_price_status}))
     if observation.paid_price_status != OBSERVED:
-        record_price_issue(session, issue_type="MISSING_OR_INVALID_PAID_PRICE", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id, details={"status": observation.paid_price_status})
+        issues.append(("MISSING_OR_INVALID_PAID_PRICE", {"status": observation.paid_price_status}))
     if observation.original_price_status == INVALID_CURRENCY or observation.paid_price_status == INVALID_CURRENCY:
-        record_price_issue(session, issue_type="INVALID_CURRENCY", shop_pk=shop_pk, order_pk=order_pk, external_line_id=external_line_id)
+        issues.append(("INVALID_CURRENCY", None))
+    record_price_issues(
+        session,
+        issues=issues,
+        shop_pk=shop_pk,
+        order_pk=order_pk,
+        external_line_id=external_line_id,
+    )
     upsert_price_observation(session, observation)
     return observation
 
 
 __all__ = [
-    "DEFAULT_ONE_PER_LINE", "GIFT", "INVALID_CURRENCY", "MISSING", "NOT_GIFT",
-    "OBSERVED", "PriceLineObservation", "normalize_price_line", "payload_hash",
-    "record_price_issue", "persist_price_observation", "upsert_price_observation",
+    "DEFAULT_ONE_PER_LINE",
+    "GIFT",
+    "INVALID_CURRENCY",
+    "MISSING",
+    "NOT_GIFT",
+    "OBSERVED",
+    "PriceLineObservation",
+    "normalize_price_line",
+    "payload_hash",
+    "persist_price_observation",
+    "record_price_issue",
+    "record_price_issues",
+    "upsert_price_observation",
 ]

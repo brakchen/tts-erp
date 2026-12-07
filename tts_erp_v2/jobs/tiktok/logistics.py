@@ -157,21 +157,19 @@ def _upsert_shipment(
     # create_all test DBs may not. Always stamp updated_at so "oldest
     # update first" selection cannot starve newer orders.
     update_cols["updated_at"] = now
-    session.execute(
+    # RETURNING replaces the read-back SELECT: this upsert always touches
+    # exactly one row (INSERT or DO UPDATE, no WHERE clause), so the id it
+    # returns is the id the SELECT used to read back.
+    stmt = (
         pg_insert(Shipment)
         .values(**insert_values)
         .on_conflict_do_update(
             index_elements=["order_pk", "external_package_id"],
             set_=update_cols,
         )
+        .returning(Shipment.id)
     )
-    row = session.execute(
-        select(Shipment).where(
-            Shipment.order_pk == order_pk,
-            Shipment.external_package_id == fields["external_package_id"],
-        )
-    ).scalar_one()
-    return row.id
+    return session.execute(stmt).scalar_one()
 
 
 def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:

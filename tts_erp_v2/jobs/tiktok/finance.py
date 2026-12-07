@@ -378,46 +378,39 @@ def _upsert_payout(
     }
     update_cols = {k: insert_values[k] for k in fields}
     update_cols["raw_record_id"] = raw_record_id
-    session.execute(
+    # RETURNING replaces the read-back SELECT: this upsert always touches
+    # exactly one row (INSERT or DO UPDATE, no WHERE clause), so the id
+    # returned by the statement is the id the SELECT used to read back.
+    stmt = (
         pg_insert(Payout)
         .values(**insert_values)
         .on_conflict_do_update(
             index_elements=["shop_pk", "external_payout_id"],
             set_=update_cols,
         )
+        .returning(Payout.id)
     )
-    row = session.execute(
-        select(Payout).where(
-            Payout.shop_pk == account_id,
-            Payout.external_payout_id == fields["external_payout_id"],
-        )
-    ).scalar_one()
-    return row.id
+    return session.execute(stmt).scalar_one()
 
 
 def _upsert_statement(session, *, fields: dict, raw_record_id: int) -> int:
     insert_values = {**fields, "raw_record_id": raw_record_id}
     update_cols = {k: insert_values[k] for k in fields if k != "payout_id"}
     update_cols["raw_record_id"] = raw_record_id
-    session.execute(
+    # V3 §14.3：冲突键改 external_statement_id（上游全局唯一）。
+    # 原 (payout_id, external_statement_id) 复合键在 payout_id=NULL
+    # 的新分支上不匹配（NULL 集合 distinct），会报表层 `no unique or
+    # exclusion constraint matching` 报错。
+    stmt = (
         pg_insert(SettlementStatement)
         .values(**insert_values)
-        # V3 §14.3：冲突键改 external_statement_id（上游全局唯一）。
-        # 原 (payout_id, external_statement_id) 复合键在 payout_id=NULL
-        # 的新分支上不匹配（NULL 集合 distinct），会报表层 `no unique or
-        # exclusion constraint matching` 报错。
         .on_conflict_do_update(
             index_elements=["external_statement_id"],
             set_=update_cols,
         )
+        .returning(SettlementStatement.id)
     )
-    row = session.execute(
-        select(SettlementStatement).where(
-            SettlementStatement.external_statement_id
-            == fields["external_statement_id"],
-        )
-    ).scalar_one()
-    return row.id
+    return session.execute(stmt).scalar_one()
 
 
 def _upsert_transaction(
@@ -430,22 +423,16 @@ def _upsert_transaction(
     }
     update_cols = {k: insert_values[k] for k in fields}
     update_cols["raw_record_id"] = raw_record_id
-    session.execute(
+    stmt = (
         pg_insert(SettlementTransaction)
         .values(**insert_values)
         .on_conflict_do_update(
             index_elements=["settlement_statement_id", "external_transaction_id"],
             set_=update_cols,
         )
+        .returning(SettlementTransaction.id)
     )
-    row = session.execute(
-        select(SettlementTransaction).where(
-            SettlementTransaction.settlement_statement_id == stmt_id,
-            SettlementTransaction.external_transaction_id
-            == fields["external_transaction_id"],
-        )
-    ).scalar_one()
-    return row.id
+    return session.execute(stmt).scalar_one()
 
 
 def _store_raw(
@@ -523,8 +510,13 @@ def _write_components(
     convention shared with the archived migrate_finance.py and with
     ``db/models/finance.py``. ``source_order`` keeps the upstream field
     index for traceability.
+
+    Perf: the present components are written with ONE multi-values INSERT
+    instead of one statement per upstream column (54 columns -> 1 round
+    trip per transaction).
     """
-    written = failed = 0
+    failed = 0
+    values: list[dict[str, Any]] = []
     for source_order, col in enumerate(_COMPONENT_COLUMNS):
         amount = _to_decimal(raw.get(col))
         # 2026-09-07（spu-roi-v7-refactor §3.5）：显式 0 落库，仅缺失跳过
@@ -546,26 +538,36 @@ def _write_components(
                 )
             )
             continue
+        values.append(
+            {
+                "transaction_id": transaction_id,
+                "component_code": code,
+                "amount": amount,
+                "currency": currency,
+                "source_order": source_order,
+            }
+        )
+    if values:
+        # One multi-values INSERT instead of one statement per upstream
+        # column. The conflict key stays (transaction_id, component_code)
+        # and every row of the batch carries a distinct component_code, so
+        # two rows can never hit the same key (PostgreSQL would refuse
+        # "ON CONFLICT DO UPDATE command cannot affect row a second
+        # time"). The overwritten column set stays {amount, currency,
+        # source_order}; the values now come from the batch's own EXCLUDED
+        # row instead of the Python-side literal.
+        insert_stmt = pg_insert(SettlementComponent).values(values)
         session.execute(
-            pg_insert(SettlementComponent)
-            .values(
-                transaction_id=transaction_id,
-                component_code=code,
-                amount=amount,
-                currency=currency,
-                source_order=source_order,
-            )
-            .on_conflict_do_update(
+            insert_stmt.on_conflict_do_update(
                 index_elements=["transaction_id", "component_code"],
                 set_={
-                    "amount": amount,
-                    "currency": currency,
-                    "source_order": source_order,
+                    "amount": insert_stmt.excluded.amount,
+                    "currency": insert_stmt.excluded.currency,
+                    "source_order": insert_stmt.excluded.source_order,
                 },
             )
         )
-        written += 1
-    return written, failed
+    return len(values), failed
 
 
 # ─── Sub-job: payouts ──────────────────────────────────────────────
