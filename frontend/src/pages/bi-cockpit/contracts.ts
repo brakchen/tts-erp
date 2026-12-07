@@ -38,6 +38,10 @@ export interface CockpitSeriesPoint {
   order_count: number;
   ad_spend: DecimalText;
   net_profit: DecimalText;
+  roi_real: DecimalText;
+  roi_breakeven: DecimalText;
+  ad_system_actual_roi: DecimalText;
+  ad_system_breakeven_roi: DecimalText;
 }
 
 export interface CockpitShopRow {
@@ -112,6 +116,10 @@ function decimalText(value: unknown): DecimalText {
         ? String(value)
         : invalid();
 }
+/** Strict sibling of decimalText: a missing field breaks the contract, it is not a null sample. */
+function requiredDecimalText(value: unknown): DecimalText {
+  return value === undefined ? invalid() : decimalText(value);
+}
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     ? value
@@ -152,7 +160,7 @@ function decodeTotals(value: unknown): CockpitTotals {
   };
 }
 
-function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
+export function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
   const row = object(value);
   return {
     date: text(row.date),
@@ -160,6 +168,10 @@ function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
     order_count: count(row.order_count),
     ad_spend: decimalText(row.ad_spend),
     net_profit: decimalText(row.net_profit),
+    roi_real: requiredDecimalText(row.roi_real),
+    roi_breakeven: requiredDecimalText(row.roi_breakeven),
+    ad_system_actual_roi: requiredDecimalText(row.ad_system_actual_roi),
+    ad_system_breakeven_roi: requiredDecimalText(row.ad_system_breakeven_roi),
   };
 }
 

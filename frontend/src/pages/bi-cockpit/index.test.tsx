@@ -5,6 +5,12 @@ import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
 
 vi.mock('./CockpitTrend', () => ({ default: () => <div role="img" aria-label="趋势图占位" /> }));
+vi.mock('./CockpitRoiTrend', () => ({
+  default: ({ rows }: { rows: { date: string }[] }) =>
+    rows.length === 0
+      ? <p>当前范围暂无每日数据</p>
+      : <div role="img" aria-label={`ROI 趋势图占位：${rows.map((row) => row.date).join('、')}`} />,
+}));
 vi.mock('./ShopComparison', () => ({
   default: ({ shops, onSelect }: { shops: { shop_pk: number; account_name: string | null }[]; onSelect: (shopPk: number) => void }) =>
     shops.length === 0
@@ -28,8 +34,8 @@ const payload = {
   },
   previous: { gmv: '800.0000', order_count: 10, ad_spend: '100.0000' },
   series: [
-    { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '20.0000' },
-    { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '15.0000' },
+    { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '20.0000', roi_real: '2.5000', roi_breakeven: '3.1000', ad_system_actual_roi: '2.0000', ad_system_breakeven_roi: null },
+    { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '15.0000', roi_real: '1.6667', roi_breakeven: '2.4000', ad_system_actual_roi: '1.5000', ad_system_breakeven_roi: '1.9000' },
   ],
   shops: [
     { shop_pk: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', gmv: '1000.0000', order_count: 12, ad_spend: '80.0000' },
@@ -52,6 +58,25 @@ function responses(url: string) {
   ] });
   if (url.includes('/v2/bi/cockpit')) return json(payload);
   throw new Error(`Unexpected request ${url}`);
+}
+
+// The ROI card is required to sit directly below the daily trend card, so the
+// assertion has to look at the DOM order and not only at the presence.
+function commonContainer(a: HTMLElement, b: HTMLElement): HTMLElement {
+  let node: HTMLElement | null = a;
+  while (node && !node.contains(b)) {
+    node = node.parentElement;
+  }
+  if (!node) throw new Error('the two chart cards are not in the same tree');
+  return node;
+}
+
+function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
+  let current: HTMLElement = node;
+  while (current.parentElement && current.parentElement !== container) {
+    current = current.parentElement;
+  }
+  return current;
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -184,5 +209,50 @@ describe('business cockpit page', () => {
 
     expect(screen.getByText('开始日期不能晚于结束日期')).toBeVisible();
     expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it('renders the four ROI trend card from the payload series without extra requests', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
+    expect(screen.getByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeVisible();
+    expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
+    expect(urls.every((url) => url.includes('/v2/bi/cockpit')
+      || url.includes('/v2/commerce/channel-accounts')
+      || url.includes('/v2/reporting/coverage')
+      || url.includes('/v2/sync/status'))).toBe(true);
+  });
+
+  it('keeps the ROI trend card directly below the daily trend card', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    const trend = screen.getByRole('heading', { name: '每日趋势' });
+    const roi = screen.getByRole('heading', { name: '四个 ROI 每日趋势' });
+
+    // Same container plus an immediate sibling: a swap or an inserted card fails.
+    const container = commonContainer(trend, roi);
+    const trendCard = childIn(trend, container);
+    const roiCard = childIn(roi, container);
+    expect(roiCard.previousElementSibling).toBe(trendCard);
+  });
+
+  it('shows the daily empty state when the range has no rows', async () => {
+    const empty = { ...payload, series: [] };
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(empty) : responses(url)));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BiCockpit {...props} />);
+
+    await screen.findByRole('region', { name: 'GMV' });
+    expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
+    expect(screen.queryByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeNull();
   });
 });
