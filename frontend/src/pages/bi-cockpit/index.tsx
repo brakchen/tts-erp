@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Chip, Input, Label, ListBox, Link, Select, Table, TextField, toast } from '@heroui/react';
+import { Alert, Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
 import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
-import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
 import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
-import ShopComparison from './ShopComparison';
 import {
   decodeCockpit,
   decodeCoverage,
@@ -172,17 +170,15 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setRefresh((value) => value + 1);
   };
 
-  const spuWindowQuery = `&w_start=${appliedRange?.start ?? ''}&w_end=${appliedRange?.end ?? ''}`;
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
-  const showShopComparison = shopPk === null && (payload?.shops.length ?? 0) > 1;
 
   return <div className="erp-page space-y-4">
     <PageIntro
       eyebrow="BUSINESS COCKPIT"
       title="经营驾驶舱"
-      description="全局 GMV、净利、广告与店铺对比；金额与口径由服务端计算，切换店铺可看单店利润。"
+      description="全局 GMV、净利、广告与每日趋势；金额与口径由服务端计算，切换店铺可看单店利润。"
     />
     <Card>
       <Card.Content>
@@ -252,59 +248,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
       </Card>
 
-      <div className={`grid gap-4${showShopComparison ? ' xl:grid-cols-2' : ''}`}>
-        {showShopComparison && <Card>
-          <Card.Header>
-            <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">店铺对比</Card.Title>
-            <Card.Description>{`全部店铺（${payload.scope.shop_count}）· 点击选择店铺，点查询后生效`}</Card.Description>
-          </Card.Header>
-          <Card.Content>
-            <ShopComparison shops={payload.shops} onSelect={setDraftShopPk} />
-          </Card.Content>
-        </Card>}
-
-        <Card>
-          <Card.Header>
-            <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">净利前 10 SPU</Card.Title>
-            <Card.Description>{currencyLabel(payload.currency.display)} · 点击进入 SPU ROI 详情</Card.Description>
-          </Card.Header>
-          <Card.Content>
-            {payload.top_spus.length === 0
-              ? <p>当前范围暂无 SPU 利润数据</p>
-              : <Table variant="secondary" className="erp-table erp-compact-table">
-                <Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="净利前 10 SPU 横向滚动区域" tabIndex={0}>
-                  <Table.Content aria-label="净利前 10 SPU" className="min-w-[36rem] erp-table-content">
-                    <Table.Header className="erp-table-head">
-                      <Table.Column className="erp-table-column" isRowHeader>SPU</Table.Column>
-                      <Table.Column className="erp-table-column">店铺</Table.Column>
-                      <Table.Column className="erp-table-column">净利</Table.Column>
-                      <Table.Column className="erp-table-column">GMV</Table.Column>
-                      <Table.Column className="erp-table-column">ROI</Table.Column>
-                      <Table.Column className="erp-table-column">订单</Table.Column>
-                    </Table.Header>
-                    <Table.Body className="erp-table-body">
-                      {payload.top_spus.map((spu) => <Table.Row className="erp-table-row" key={spu.spu_pk} id={spu.spu_pk}>
-                        <Table.Cell className="erp-table-cell">
-                          {spu.shop_pk !== null && spu.spu_id
-                            ? <Link href={pathFor(bootstrap.rootPath, `/v2/pages/spu-roi?shop_pk=${spu.shop_pk}&spu_ids=${encodeURIComponent(spu.spu_id)}${spuWindowQuery}`)}>
-                              <span className="block max-w-64 break-words">{spu.title ?? spu.spu_id}</span>
-                            </Link>
-                            : <span className="block max-w-64 break-words">{spu.title ?? spu.spu_id ?? '—'}</span>}
-                        </Table.Cell>
-                        <Table.Cell className="erp-table-cell">{spu.shop_name ?? spu.shop_id ?? '—'}</Table.Cell>
-                        <Table.Cell className="erp-table-cell tabular-nums">{formatMoney(spu.net_profit)}</Table.Cell>
-                        <Table.Cell className="erp-table-cell tabular-nums">{formatMoney(spu.gmv)}</Table.Cell>
-                        <Table.Cell className="erp-table-cell tabular-nums">{formatRoi(spu.roi_real)}</Table.Cell>
-                        <Table.Cell className="erp-table-cell tabular-nums">{formatInteger(spu.order_count)}</Table.Cell>
-                      </Table.Row>)}
-                    </Table.Body>
-                  </Table.Content>
-                </Table.ScrollContainer>
-              </Table>}
-          </Card.Content>
-        </Card>
-      </div>
-
       <Card>
         <Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据质量</Card.Title></Card.Header>
         <Card.Content>
@@ -329,10 +272,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       </Card>
     </>}
   </div>;
-}
-
-function currencyLabel(display: string): string {
-  return display === 'CNY' ? '金额单位 CNY' : `金额单位 ${display}`;
 }
 
 function MetricCard({ label, value, hint, change, tone }: {

@@ -151,8 +151,6 @@ def _build_routes(app: FastAPI) -> None:
     # 经营驾驶舱聚合读模型（GET /v2/bi/cockpit, readonly）——
     # 窗口汇总/Top SPU 复用 spu_profitability 引擎，日趋势读 commerce + plugin.ad_daily。
     app.include_router(analytics.cockpit_router)
-    # SPU ROI 钻取面板四端点（D6 拍板：每 tab 一懒加载端点）
-    app.include_router(analytics.drilldown_router)
     app.include_router(spu_deterioration_alert.router)
     # sync-worker 周期作业同步状态（GET /v2/sync/status, readonly）——
     # dashboard「数据同步状态」卡片数据源，只读 integration.sync_jobs。

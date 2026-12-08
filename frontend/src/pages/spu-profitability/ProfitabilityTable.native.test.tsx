@@ -17,17 +17,17 @@ it('原生表格仅复选框改变勾选，翻页返回可恢复，表头全选�
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);
   window.eval(readFileSync('../tts_erp_v2/static/vendor/tabulator.min.js', 'utf8'));
   expect(window.Tabulator).toBeDefined();
-  const drill = vi.fn();
   function Harness({ rows }: { rows: ProfitRow[] }) {
     const [selected, setSelected] = useState<string[]>([]);
-    return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button><ProfitabilityTable root="" rows={rows} sort="roi_real" order="desc" prices={false} meta={{}} selectedKey={null} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={() => {}} onDrill={drill} onZoom={() => {}} /></>;
+    return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button><ProfitabilityTable root="" rows={rows} sort="roi_real" order="desc" prices={false} meta={{}} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={() => {}} onZoom={() => {}} /></>;
   }
   const view = render(<Harness rows={[first]} />);
   const rowInput = () => view.container.querySelector<HTMLInputElement>('.tabulator-row input[type=checkbox]');
   await waitFor(() => expect(rowInput()).not.toBeNull());
-  await act(async () => { fireEvent.click(view.container.querySelector('.erp-profit-detail-trigger')!); });
+  // 商品标题不再是展开详情的按钮：点击不改变勾选，也不产生详情行。
+  await act(async () => { fireEvent.click(view.container.querySelector('.erp-profit-title')!); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('');
-  expect(drill).toHaveBeenCalledWith(expect.objectContaining({ spu_id: 'TEST_FIRST' }), expect.any(HTMLElement));
+  expect(view.container.querySelector('.op-drill-row')).toBeNull();
   await act(async () => { fireEvent.click(rowInput()!); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_FIRST');
   view.rerender(<Harness rows={[second]} />);

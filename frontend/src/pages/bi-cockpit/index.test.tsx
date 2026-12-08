@@ -12,12 +12,6 @@ vi.mock('./CockpitRoiTrend', () => ({
       ? <p>当前范围暂无每日数据</p>
       : <div role="img" aria-label={`ROI 趋势图占位：${rows.map((row) => row.date).join('、')}`} />,
 }));
-vi.mock('./ShopComparison', () => ({
-  default: ({ shops, onSelect }: { shops: { shop_pk: number; account_name: string | null }[]; onSelect: (shopPk: number) => void }) =>
-    shops.length === 0
-      ? <p>当前范围暂无店铺经营数据</p>
-      : <div>{shops.map((shop) => <button key={shop.shop_pk} type="button" onClick={() => onSelect(shop.shop_pk)}>切换到 {shop.account_name}</button>)}</div>,
-}));
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', releaseId: 'TEST', navigation: [] } };
 // 页面自身不挂 Toast.Provider（由 AppShell 挂），测试渲染时补挂并在用例后清空队列。
@@ -85,7 +79,7 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 describe('business cockpit page', () => {
-  it('renders server totals, shop split, top SPU link and data quality without client finance math', async () => {
+  it('renders server totals, trends and data quality without client finance math', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
@@ -96,10 +90,10 @@ describe('business cockpit page', () => {
     expect(within(screen.getByRole('region', { name: '真实 ROI' })).getByText('1.50')).toBeVisible();
     expect(within(screen.getByRole('region', { name: '订单数' })).getByText('12')).toBeVisible();
     expect(screen.queryByText('店铺对比')).toBeNull();
+    expect(screen.queryByText('净利前 10 SPU')).toBeNull();
+    expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
     expect(screen.getByText('12 / 4,299')).toBeVisible();
 
-    const link = screen.getByRole('link', { name: '测试商品' });
-    expect(link).toHaveAttribute('href', '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=&w_end=');
     expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
@@ -127,7 +121,7 @@ describe('business cockpit page', () => {
     expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
   });
 
-  it('shows shop comparison only when more than one shop is in scope, and stages the picked shop until 查询', async () => {
+  it('keeps the removed shop comparison and top SPU cards out of the page with several shops in scope', async () => {
     const twoShops = {
       ...payload,
       shops: [
@@ -139,18 +133,10 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    expect(await screen.findByText('店铺对比')).toBeVisible();
-    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
-
-    await userEvent.click(screen.getByRole('button', { name: '切换到 第二店铺' }));
-    // 只改草稿，不发请求。
-    expect(cockpitReads()).toHaveLength(1);
-
-    await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => {
-      expect(cockpitReads().some((url) => url.includes('shop_pk=2'))).toBe(true);
-    });
-    await waitFor(() => expect(screen.queryByText('店铺对比')).toBeNull());
+    await screen.findByRole('region', { name: 'GMV' });
+    expect(screen.queryByText('店铺对比')).toBeNull();
+    expect(screen.queryByText('净利前 10 SPU')).toBeNull();
+    expect(screen.queryByRole('button', { name: '切换到 第二店铺' })).toBeNull();
   });
 
   it('applies an explicit start and end date only after 查询', async () => {
@@ -172,10 +158,6 @@ describe('business cockpit page', () => {
     });
     // 一次点击只发一次经营数据请求。
     expect(cockpitReads()).toHaveLength(2);
-    expect(screen.getByRole('link', { name: '测试商品' })).toHaveAttribute(
-      'href',
-      '/tts/v2/pages/spu-roi?shop_pk=1&spu_ids=SPU-9&w_start=2026-11-05&w_end=2026-11-10',
-    );
   });
 
   it('applies a half-open range with only a start date', async () => {

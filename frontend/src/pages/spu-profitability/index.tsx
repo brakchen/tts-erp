@@ -11,7 +11,6 @@ import { useRead } from './useRead';
 import Selection from './Selection';
 import { FeeFacts, PriceSummary, Summary } from './Summary';
 import { ProfitabilityTable, sortLabel } from './ProfitabilityTable';
-import DrillDetails from './DrillDetails';
 import { buildSpuIdWorkbook, downloadFile, spuIdFileName } from './exportIds';
 import './profitability.css';
 
@@ -27,9 +26,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const dateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(dateTimer.current), []);
   const [revision, setRevision] = useState(0); const [more, setMore] = useState(false); const [feeDismissed, setFeeDismissed] = useState(false);
-  const [shopRevision, setShopRevision] = useState(0); const detailFence = useRef(0);
+  const [shopRevision, setShopRevision] = useState(0);
   const selectionFence = useRef(0);
-  const [focusedCount, setFocusedCount] = useState<number | null>(null); const [drill, setDrill] = useState<{ row: ProfitRow; host: HTMLElement }>();
+  const [focusedCount, setFocusedCount] = useState<number | null>(null);
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
   // 勾选只在页面层持有：表格分页/换排序会重置已加载行，但用户选中的产品 ID 跨页累积。
   const [pickedIds, setPickedIds] = useState<string[]>([]); const [exporting, setExporting] = useState(false);
@@ -37,7 +36,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
   const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
-  const cache = useRef(new Map<string, RecordValue>());
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
   const shop = shops.data?.find((row) => row.id === query.shopPk);
   const today = shop ? reportingDate(new Date(), shop.region) : null;
@@ -50,7 +48,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const path = shop && !unknownZone && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
   const overview = useRead(root, path, decodeOverview, revision);
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
-  const enums = useRead(root, '/v2/config/enum-map', record);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再
   // 保留内联提示文案；需要重试的入口放在 toast 的 action 上。空结果等内容占位仍内联。
@@ -107,11 +104,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     setDateStart(yesterday); setDateEnd(yesterday);
   }, [today, shop?.id, focused, query.datesTouched]);
   useEffect(() => { if (data) setPriceCapability(Boolean(data.totals.priceStats || data.items.some((row) => row.priceStats))); }, [data]);
-  useEffect(() => { cache.current.clear(); setDrill(undefined); }, [root, path, revision]);
   const focusedChanged = useCallback((count: number | null) => { setFocusedCount(count); if (count !== null) setQuery((old) => old.offset === 0 ? old : { ...old, offset: 0 }); setRevision((value) => value + 1); }, []);
   function update(patch: Partial<Query>) {
     if (blocked) return;
-    setDrill(undefined); cache.current.clear();
     setQuery((old) => ({ ...old, ...patch, offset: patch.offset ?? 0 }));
   }
   function changeShop(id: string) {
@@ -137,8 +132,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   function preset(start: string, end: string) {
     setDateStart(start); setDateEnd(end); flushDates(start, end);
   }
-  const closeDrill = useCallback(() => { setDrill(undefined); }, []);
-  const receiveDrill = useCallback((row: ProfitRow | null, host: HTMLElement | null) => { setDrill(row && host ? { row, host } : undefined); }, []);
   const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
   const presetOptions = datePresets(today);
   const filterBar = <section className="erp-panel erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
@@ -195,7 +188,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     {filterBar}
     <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
-      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selectedKey={drill?.row.spu_pk ?? null} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onDrill={receiveDrill} onZoom={setImage} />
+      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />
@@ -207,7 +200,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       {Array.isArray(meta.warnings) && meta.warnings.length > 0 && <div><h3 className="font-medium">数据提示</h3><ul className="list-inside list-disc">{meta.warnings.map((warning, index) => <li key={index}>{typeof warning === 'string' ? warning : text(optionalRecord(warning).message ?? optionalRecord(warning).detail ?? optionalRecord(warning).code)}</li>)}</ul></div>}
       <p>当前指标与预计结果均使用服务端计算值；分页和排序不改变汇总范围。预测样本窗口独立于经营日期。</p>
     </Disclosure.Body></Disclosure.Content></Disclosure>}
-    {drill && createPortal(<DrillDetails key={drill.row.spu_pk} root={root} row={drill.row} meta={meta} enums={enums.data ?? {}} start={query.wStart} end={query.wEnd} cache={cache.current} fence={detailFence} onClose={closeDrill} />, drill.host)}
     <Modal.Backdrop isOpen={Boolean(image)} onOpenChange={(open) => { if (!open) setImage(undefined); }}><Modal.Container size="lg"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header><Modal.Body>{image && <img src={image} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" />}</Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
     <Modal.Backdrop isOpen={Boolean(shops.data && !shop)} isDismissable={false}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>请选择店铺</Modal.Heading></Modal.Header><Modal.Body><p>{query.shopPk ? '原店铺不可用，请重新选择。' : '请先选择当前经营店铺。'}</p><div id="shop-modal-list" className="max-h-[50vh] space-y-2 overflow-y-auto">{shops.data?.length ? shops.data.map((row) => <Button className="h-auto w-full justify-start py-3 whitespace-normal" key={row.id} variant="secondary" onPress={() => changeShop(row.id)}><span className="min-w-0 break-words text-left">{displayShopName(row, row.shop_id)}<span className="block break-all text-xs">{row.shop_id}</span></span></Button>) : <p>暂无可用店铺。</p>}</div></Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;

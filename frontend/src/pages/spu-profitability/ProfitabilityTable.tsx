@@ -36,20 +36,18 @@ export const columns = [
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
 export function sortLabel(field: string): string { const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
-export function ProfitabilityTable({ root, rows, sort, order, prices, meta, selectedKey, selected, onSelect, onSort, onDrill, onZoom }: {
+export function ProfitabilityTable({ root, rows, sort, order, prices, meta, selected, onSelect, onSort, onZoom }: {
   root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean;
-  meta: RecordValue; selectedKey: string | null; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
-  onSort: (sort: string, order: 'asc' | 'desc') => void;
-  onDrill: (row: ProfitRow | null, host: HTMLElement | null) => void; onZoom: (url: string) => void;
+  meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
+  onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 }) {
   const notify = useOperationToast();
-  const host = useRef<HTMLDivElement>(null); const table = useRef<Table | undefined>(undefined); const open = useRef<{ key: string; host: HTMLElement; opener: HTMLElement | null } | undefined>(undefined);
+  const host = useRef<HTMLDivElement>(null); const table = useRef<Table | undefined>(undefined);
   const suppress = useRef(false); const [ready, setReady] = useState(false); const [failed, setFailed] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const state = useRef({ rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onDrill, onZoom }); state.current = { rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onDrill, onZoom };
+  const state = useRef({ rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onZoom }); state.current = { rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onZoom };
   // 勾选状态由页面持有（跨翻页累积），表格只负责把当前已加载行的勾选与它对齐。
   const syncSelection = useRef<() => void>(() => {});
-  function close() { state.current.onDrill(null, null); open.current?.opener?.setAttribute('aria-expanded', 'false'); open.current?.host.remove(); open.current = undefined; }
   const frozenWidth = (width: number) => width < 600 ? Math.max(100, Math.min(160, width - 156)) : 280;
   useEffect(() => {
     let current = true; let dispose = () => {}; const element = host.current!; const handled = new WeakSet<Event>();
@@ -61,9 +59,9 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
         const row = cell.getData(); const wrap = document.createElement('div'); wrap.className = 'erp-profit-product';
         if (row.main_image_url) { const zoom = document.createElement('button'); zoom.type = 'button'; zoom.dataset.zoom = row.main_image_url; zoom.setAttribute('aria-label', `放大图片 ${row.spu_id}`); const image = document.createElement('img'); image.src = row.main_image_url; image.alt = ''; image.width = 48; image.height = 48; image.onerror = () => { image.hidden = true; zoom.textContent = '无主图'; }; zoom.append(image); wrap.append(zoom); }
         else { const missing = document.createElement('span'); missing.className = 'erp-profit-no-image'; missing.textContent = '无主图'; wrap.append(missing); }
-        const facts = document.createElement('div'); facts.className = 'erp-profit-product-facts'; const label = document.createElement('button'); label.type = 'button'; label.className = 'erp-profit-detail-trigger'; label.setAttribute('aria-label', `查看商品盈利详情 ${row.spu_id}`); label.setAttribute('aria-expanded', 'false'); label.setAttribute('aria-controls', `spu-drill-${row.spu_pk}`); label.textContent = row.title ?? row.spu_id; label.title = label.textContent; label.setAttribute('aria-description', label.textContent);
+        const facts = document.createElement('div'); facts.className = 'erp-profit-product-facts'; const label = document.createElement('span'); label.className = 'erp-profit-title'; label.textContent = row.title ?? row.spu_id; label.title = label.textContent;
         const id = document.createElement('span'); id.className = 'erp-table-id'; id.textContent = row.spu_id;
-        // 单行复制：只复制服务端返回的 spu_id 原文，不发请求；阻止冒泡以免同时展开盈利查证。
+        // 单行复制：只复制服务端返回的 spu_id 原文，不发请求；阻止冒泡以免触发行点击。
         const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'erp-copy-id'; copy.textContent = '复制'; copy.dataset.copy = row.spu_id; copy.setAttribute('aria-label', `复制商品 ID ${row.spu_id}`);
         copy.addEventListener('click', (event) => { event.stopPropagation(); void copyId(row.spu_id); });
         const idRow = document.createElement('div'); idRow.className = 'erp-profit-id-row'; idRow.append(id, copy); facts.append(idRow);
@@ -74,7 +72,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       };
       const formatter = (cell: Cell) => { const row = cell.getData(); const field = cell.getField(); const output = document.createElement('span'); if (field === 'net_profit' && row.profit_status === 'loss') output.className = 'text-danger'; output.textContent = field === 'cancel_rate' || field === 'strict_full_loss_rate' ? displayPercent(cell.getValue()) : `${field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && cell.getValue() != null ? '≈' : ''}${displayValue(cell.getValue())}`; return output; };
       const instance = new Tabulator(element, {
-        // 原生复选框负责勾选；普通行点击仍只打开盈利查证，不顺带改变导出集合。
+        // 原生复选框负责勾选；普通行点击只处理主图放大，不改变导出集合。
         selectableRows: 'highlight',
         columns: [{ title: '', field: 'pick', width: 44, minWidth: 44, maxWidth: 44, frozen: true, headerSort: false, resizable: false, hozAlign: 'center', headerHozAlign: 'center', formatter: 'rowSelection', titleFormatter: 'rowSelection' }, { title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
           ...columns.map(([title, field]) => ({ title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter })),
@@ -97,13 +95,11 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       instance.on('rowSelected', (row: Row) => { if (!syncing) state.current.onSelect(row.getData().spu_id, true); });
       instance.on('rowDeselected', (row: Row) => { if (!syncing) state.current.onSelect(row.getData().spu_id, false); });
       instance.on('tableBuilt', () => { if (current) { setReady(true); applySelection(); } });
-      instance.on('rowClick', (event: Event, row: Row) => {
+      instance.on('rowClick', (event: Event) => {
         if (handled.has(event)) return; handled.add(event);
         if (event.target instanceof Element && event.target.closest('[tabulator-field="pick"]')) return;
         const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-zoom]') : null;
-        if (target) { state.current.onZoom(target.dataset.zoom!); return; }
-        const item = row.getData(); const same = open.current?.key === item.spu_pk; close(); if (same) return;
-        const detail = document.createElement('div'); detail.id = `spu-drill-${item.spu_pk}`; detail.className = 'op-drill-row erp-profit-drill'; detail.style.width = `${element.clientWidth}px`; row.getElement().after(detail); const opener = row.getElement().querySelector<HTMLElement>('.erp-profit-detail-trigger'); opener?.setAttribute('aria-expanded', 'true'); open.current = { key: item.spu_pk, host: detail, opener }; state.current.onDrill(item, detail);
+        if (target) state.current.onZoom(target.dataset.zoom!);
       });
       instance.on('dataSorting', (sorters: { field: string; dir: string }[]) => {
         if (suppress.current) return; const sorter = sorters[0]; if (!sorter) return;
@@ -116,15 +112,14 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
       function keyboard(event: KeyboardEvent) { if (event.key !== 'Enter' && event.key !== ' ') return; const target = event.target instanceof Element ? event.target : null; if (target?.closest('input, button')) return; if (target?.closest('.tabulator-col[tabulator-field]')) { event.preventDefault(); (target.closest('.tabulator-col') as HTMLElement).click(); } }
       instance.on('renderComplete', () => { for (const column of element.querySelectorAll<HTMLElement>('.tabulator-col[tabulator-field]')) { if (!['spu_id', 'pick'].includes(column.getAttribute('tabulator-field') ?? '')) { column.tabIndex = 0; column.setAttribute('role', 'columnheader'); } } });
       let width = frozenWidth(element.clientWidth);
-      const resize = new ResizeObserver(() => { if (open.current) open.current.host.style.width = `${element.clientWidth}px`; const next = frozenWidth(element.clientWidth); if (next !== width) { width = next; void instance.updateColumnDefinition('spu_id', { width: next }).catch(() => {}); } }); resize.observe(element);
+      const resize = new ResizeObserver(() => { const next = frozenWidth(element.clientWidth); if (next !== width) { width = next; void instance.updateColumnDefinition('spu_id', { width: next }).catch(() => {}); } }); resize.observe(element);
       dispose = () => { resize.disconnect(); element.removeEventListener('keydown', keyboard); };
     }).catch((error: unknown) => { if (current) setFailed(error instanceof Error ? error.message : '表格加载失败'); });
-    return () => { current = false; syncSelection.current = () => {}; dispose(); close(); table.current?.destroy(); table.current = undefined; setReady(false); };
+    return () => { current = false; syncSelection.current = () => {}; dispose(); table.current?.destroy(); table.current = undefined; setReady(false); };
   }, [root, attempt]);
-  useEffect(() => { if (selectedKey === null && open.current) { const previous = open.current; previous.opener?.setAttribute('aria-expanded', 'false'); previous.host.remove(); open.current = undefined; if (previous.opener?.isConnected) previous.opener.focus(); } }, [selectedKey]);
   useEffect(() => {
     if (!ready || !table.current) return;
-    close(); const instance = table.current;
+    const instance = table.current;
     suppress.current = true;
     let field = sort; for (const [, metric, prefix] of priceGroups) for (const kind of ['mean', 'median']) if (sort === prefix + (kind === 'mean' ? 'Mean' : 'Median')) field = `priceStats.${metric}.${kind}`;
     instance.setSort(field === 'roi_real' ? [] : [{ column: field, dir: order }]); suppress.current = false;

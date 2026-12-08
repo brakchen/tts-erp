@@ -1148,11 +1148,8 @@ def post_plugin_logs(
 
 
 # ═════════════════════════════════════════════════════════════════════
-# SPU 实际 ROI 看板 + 钻取面板（D6/D7/D8，2026-09-07）
+# SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
 
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
-from tts_erp_v2.analytics.spu_roi import (  # noqa: F401 — re-export
-    drilldown_router,
-    roi_router,
-)
+from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export

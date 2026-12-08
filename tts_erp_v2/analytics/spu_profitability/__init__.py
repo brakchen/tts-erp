@@ -3,7 +3,6 @@
 Public interface:
 
 * :func:`read_overview` returns SPU rows and globally deduplicated overview totals.
-* :func:`read_evidence` reads drilldown rows without computing financial results.
 * :func:`explain_spu` recomputes one SPU and its evidence in one new consistent
   snapshot.
 * :func:`conversion_rates` exposes the read snapshot's USD→CNY and VND-per-CNY
@@ -29,7 +28,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation
-from tts_erp_v2.analytics.spu_profitability._evidence import read_evidence
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     daily_roi_ratios,
     scope_rows,
@@ -77,7 +75,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SortDirection,
     SortField,
     SpuDailyFacts,
-    SpuEvidenceRead,
     SpuFormulaConstants,
     SpuNotFound,
     SpuProfitability,
@@ -129,7 +126,6 @@ __all__ = [
     "SortDirection",
     "SortField",
     "SpuDailyFacts",
-    "SpuEvidenceRead",
     "SpuFormulaConstants",
     "SpuNotFound",
     "SpuPriceStats",
@@ -147,7 +143,6 @@ __all__ = [
     "read_daily_net_profit_in_snapshot",
     "read_daily_profit_and_roi_in_snapshot",
     "read_daily_roi_in_snapshot",
-    "read_evidence",
     "read_formula_constants_in_snapshot",
     "read_overview",
     "read_overview_in_snapshot",

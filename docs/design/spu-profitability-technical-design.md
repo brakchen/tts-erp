@@ -7,6 +7,8 @@
 > 本文是页面、HTTP adapter、领域 module、查询和部署的技术事实；业务口径、公式、日期边界、字段业务含义和验收口径的唯一权威仍是 [`../business/spu-profitability.md`](../business/spu-profitability.md)。本文只引用该文，不复制公式。30/90 独立预测、basis metadata 和竞态保护是当前代码行为；当前全损字段统一采用严格口径。
 >
 > 代码基线：`tts_erp_v2.analytics.spu_profitability`、`tts_erp_v2.analytics.spu_roi`、`frontend/src/pages/spu-profitability/`，以及当前测试。所有路径均相对仓库根。
+>
+> **2026-12-08 行内盈利查证面板已删除：** 四个钻取端点（`GET /v2/analytics/spu-roi/{spu_pk}/{orders|settlements|cases|ads}`）、领域 `read_evidence()` 与 `SpuEvidenceRead`、前端 `DrillDetails.tsx` 及对应测试均已删除，两个页面点击商品行不再展开详情。`explain_spu()` 与 `_detail_*` 明细 SQL 保留，目前只有测试使用。本文 §2.1 第 8 步、§3.4、§5.1/§5.2/§5.3、§6.5 及各处「钻取 / 钻取缓存 / evidence tab」描述随之失效，仅作历史记录，不得据此恢复实现。
 
 ## 1. 权威边界、目标与非目标
 
@@ -24,7 +26,7 @@
 
 1. 在同一个只读 `REPEATABLE READ` 快照中产生明细行、大盘、费率、成本、汇率和证据基准。
 2. 将页面经营窗口与预测样本窗口彻底分离：经营日期约束当前事实、预测对象和预计最终指标；`projection_lookback_days=30|90` 仅控制独立成熟样本和风险率。
-3. 提供 `/v2/analytics/spu-roi`、四个钻取 URL 和严格全损字段的 adapter；新领域代码不依赖 HTTP 字符串。
+3. 提供 `/v2/analytics/spu-roi` 和严格全损字段的 adapter；新领域代码不依赖 HTTP 字符串。（四个钻取 URL 已于 2026-12-08 删除）
 4. 前端只请求、格式化和呈现服务端结果，不复制阈值、状态判定或业务公式。
 5. 保持订单级全局去重、分页稳定、选择范围一致和可观测的降级说明。
 
@@ -47,7 +49,7 @@
 | 预测行字段 | `SpuProfitability` 与 wire row 仍包含大量 projection 字段 | 页面预测展示只读取 `totals`/`meta.projection` |
 | 当前未结算收入 | 已按经营窗口聚合未结算销售与已确认退款 | 已交付：只扣同一经营窗口内未结算订单的已确认退款；未来损失仅进 projection |
 | 全损判定 | 当前与预测均要求 paid/payment evidence，且有终局 80101 或海外暴露后的最终全额退款 | 已交付；UNPAID/ON_HOLD 取消单不得因 80101 stray event 进入严格样本，paid-then-cancelled 可进入 |
-| 快照时间 | overview 共享 `basis.calculated_at`；detail payload 当前自行取 `datetime.now(UTC)` | `explain_spu()` 的结果、四路 evidence 和 basis 共享同一 `calculated_at` |
+| 快照时间 | overview 共享 `basis.calculated_at`；detail payload 已随钻取端点删除 | `explain_spu()` 的结果、evidence 和 basis 共享同一 `calculated_at` |
 | API 文档 | external-api 混有详细盈利契约及 archive 引用 | external-api 仅保留导航、鉴权和稳定性索引，详细契约集中到本文 |
 
 projection 样本 rates/basis 与经营窗口目标在同一快照内聚合，预计最终 totals 使用当前窗口基线。
@@ -63,7 +65,7 @@ projection 样本 rates/basis 与经营窗口目标在同一快照内聚合，�
 5. 用户选择经营日期起止日。默认页面 profile 是 `t-1`，但自动填入的覆盖日期不算用户主动选择；日期只改变当前事实和证据。已交付的 30/90 日预测切换只改变大盘预测，保留经营日期。
 6. 用户展开“更多”，可填写本次请求费率覆写或勾选“含无活动”；覆写不持久化，含无活动只控制活动目录行集合。
 7. 用户点击列头排序、分页或每页条数。排序和分页只改变 `items`；`totals` 始终是完整业务范围。
-8. 用户点击任意 SPU 行展开 accordion：利润构成不请求；订单·物流、结算、售后、广告 tab 首次激活时懒加载，并按 `(spu_pk, tab, 窗口)` 缓存。
+8. （2026-12-08 起）页面不再提供行内盈利查证面板：点击商品行不会展开详情，也不发任何钻取请求。
 9. 页面以页头同步灯、费率来源、汇率时间、估算标识和后端 warning 帮助用户判断结果是否新鲜、完整或降级。错误可通过重试，不以 200 空结果伪装成功。
 
 ### 2.2 桌面布局
@@ -195,8 +197,7 @@ HTML page route (api/v2/pages.py)
   -> template + static profile
 browser kernel
   -> GET /v2/analytics/spu-roi (legacy wire adapter: tts_erp_v2.analytics.spu_roi)
-  -> GET /v2/analytics/spu-roi/{spu_pk}/{orders|settlements|cases|ads}
-  -> tts_erp_v2.analytics.spu_profitability.read_overview/read_evidence
+  -> tts_erp_v2.analytics.spu_profitability.read_overview
   -> _snapshot + _implementation + _selection + _formula_v10
   -> SQLAlchemy Session -> PostgreSQL schemas
 ```
@@ -207,7 +208,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 
 当前 route 是同步 `def`，通过同步 SQLAlchemy Session 读取 PostgreSQL，不可在 async handler 中直接调用同步 DB。若未来 route 改 async，必须把整段同步领域调用放在线程池/同步 worker 边界，不能在事件循环中做 psycopg 查询。
 
-`consistent_read_snapshot()` 在首次查询前建立只读 `REPEATABLE READ`；若 caller 已有事务，则必须已是 `read_only=on` 且 `repeatable read`，否则抛 `SnapshotIsolationUnavailable`。`calculated_at=datetime.now(UTC)` 在快照入口产生并向下传递。`explain_spu()` 与 `read_evidence()` 均使用外层快照时间生成返回 metadata，不透传 `_detail_*` 的历史内部 metadata。
+`consistent_read_snapshot()` 在首次查询前建立只读 `REPEATABLE READ`；若 caller 已有事务，则必须已是 `read_only=on` 且 `repeatable read`，否则抛 `SnapshotIsolationUnavailable`。`calculated_at=datetime.now(UTC)` 在快照入口产生并向下传递。`explain_spu()` 使用外层快照时间生成返回 metadata，不透传 `_detail_*` 的历史内部 metadata。
 
 ### 5.3 查询流程
 
@@ -220,9 +221,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 7. 计算当前值和 projection 分开：独立 30/90 天成熟样本得到风险率；同一 `w_start/w_end` 约束当前事实和待预测风险池，预计最终值按“当前值 + 未来损益调整”计算。
 8. 领域返回 Decimal、date、datetime、Enum；adapter 产生 `{items,total,totals,meta}`，前端只渲染。
 9. `explain_spu` 在一个新快照中重算目标 SPU 与所选 evidence，结果和 evidence 共用 `calculated_at`、FX basis 和 rubric version。
-10. 四个 HTTP 钻取端点使用 `read_evidence(session, spu_pk, evidence, start_date, end_date)`，返回独立的 `SpuEvidenceRead`。它在同一只读快照中校验 FX、有日期时的店铺时区和授权目录，再读取所需 evidence；目录按内部 SPU 主键限定。无活动或非 active 商品仍可钻取，不读取成本、费率、价格统计或重算当前/预测 ROI。完整 `explain_spu` 的金融结果契约保留。
-
-钻取日期允许仅提供开始或结束；逆序日期先返回 422。FX 缺失先于目录和时区错误返回 503；有效 FX 下未知/未授权 SPU 返回 404，未知地区在有日期时返回 422（含广告钻取），无日期可读取。返回字段、金额精度、`v10`、快照时间、币种、订单 window/截断标记和广告 note 均沿用原 HTTP 契约。`tests/api/test_spu_roi_evidence.py` 通过完整 explanation 对照、异常组合和 SQL/计算预算验证这些边界。
+10. （2026-12-08 起）四个 HTTP 钻取端点、`read_evidence()` 与 `SpuEvidenceRead` 已删除；`explain_spu()` 的金融结果契约与 `_detail_*` 明细 SQL 保留，仅测试使用。
 
 请求内复用与批量读取约束：
 
@@ -368,7 +367,9 @@ X-API-Key: ttserp_ro_...
 
 `projection_lookback_days=30|90` 只改变成熟样本、风险率和由此产生的未来损益调整；`w_start/w_end` 同时约束当前事实、evidence、预测对象和预计最终 totals。adapter 返回行级诊断字段，产品预测展示读取 totals。
 
-### 6.5 四个钻取端点
+### 6.5 四个钻取端点（已于 2026-12-08 删除，以下仅作历史记录）
+
+> 四个端点与 `read_evidence()` 已删除，本节契约不再有效，不得据此恢复实现；`explain_spu()` 与 `_detail_*` 明细 SQL 保留，仅测试使用。
 
 四个 endpoint 都是 readonly、`spu_pk` 必须是正整数，`w_start/w_end` 与主表相同；未知 SPU 404，参数错误 422，认证失败 401/403，汇率缺失 503。浏览器首次激活请求，主表 scope 变化清 cache。下列 JSON 类型规则适用于四端点：所有 Decimal 均序列化为 JSON **字符串**；money（包括 `amount_vnd`）固定 4 位小数字符串；`share_ratio` 固定 4 位字符串；其他 ratio 按 adapter 的 ratio serializer 为 2 位字符串；int 为 JSON 整数，bool 为 JSON 布尔值，date 为 ISO `YYYY-MM-DD` 字符串，datetime 为 ISO-8601 字符串（当前响应带 UTC offset），nullable 字段明确写 `null`。未知枚举/状态原始代码原样透传。
 
@@ -457,7 +458,7 @@ Cookie: tts_erp_session=v2....
 Accept: text/html
 ```
 
-成功为 `200 text/html`，页面标题为“SPU 实际 ROI · tts-erp”，包含 `#shop-switcher`、`#summaries`、`#toolbar`、`#rows`、钻取模板和 `spu-profitability-page.js`。`GET /v2/pages/focused-spus` 同样返回 `200 text/html`，profile 为 `focused-spus`；无 cookie 为 `302 /v2/auth/login?next=/v2/pages/spu-roi`，已登录但缺页面权限为 403 HTML。页面端点只负责 shell，数据仍由主端点提供。
+成功为 `200 text/html`，页面标题为“SPU 实际 ROI · tts-erp”，包含 `#shop-switcher`、`#summaries`、`#toolbar`、`#rows` 和 `spu-profitability-page.js`。`GET /v2/pages/focused-spus` 同样返回 `200 text/html`，profile 为 `focused-spus`；无 cookie 为 `302 /v2/auth/login?next=/v2/pages/spu-roi`，已登录但缺页面权限为 403 HTML。页面端点只负责 shell，数据仍由主端点提供。
 
 页面初始化的辅助只读请求示例：
 
@@ -679,7 +680,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 类别 | 代码值 | 中文含义 | 来源/未知处理 |
 | --- | --- | --- | --- |
 | selection | `activity`（`ActivitySelection`）、`exact_ids`、`focused` | 活动范围、精确 SPU、重点关注 | Python 类型；未知 selection 422 |
-| evidence | `orders`、`settlements`、`cases`、`ads` | 订单物流、结算、售后、广告 | `EvidenceKind`；未知 tab 不发请求 |
+| evidence | `orders`、`settlements`、`cases`、`ads` | 订单物流、结算、售后、广告（2026-12-08 起无 HTTP 端点，仅 `explain_spu` 使用） | `EvidenceKind` |
 | sort | `roi_real`,`spend`,`ad_system_actual_roi`,`ad_system_breakeven_roi`,`refund_rate`,`refund_rate_qty`,`cancel_rate`,`net_profit`,`sales`,`effective_sales`,`gmv_sales`,`ad_count`,`gmv_ad`,`order_count`,`total_orders`,`effective_order_count`,`cancelled_order_count`,`units_sold`,`refund_net_amount`,`strict_full_loss_cost`,`roi_breakeven`,`strict_full_loss_rate`,`purchasePriceMean`,`purchasePriceMedian`,`originalSalePriceMean`,`originalSalePriceMedian`,`paidPriceMean`,`paidPriceMedian` | 对应后端排序字段 | `SortField` 当前全集；末尾六个是件数加权价格列标识（null 双向沉底，无 `shop_pk` 时省略价格字段并忽略该排序），契约见 [`spu-price-statistics.md`](spu-price-statistics.md) §4.4 / [`../api/external-api.md`](../api/external-api.md)；未知 422 |
 | order | `asc`,`desc` | 升序、降序 | `SortDirection`；目标未知 422 |
 | formula status | `calculated`,`estimated_known_costs` | 已覆盖成本、已知成本下限估算 | `FormulaStatus`；未知 raw code + warning |
@@ -753,7 +754,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 
 1. 先停止继续发布并保留服务日志、版本和响应样本。
 2. 回退代码到上一已验证版本，执行 `bash restart.sh`；不删除数据库事实，不执行自动生产 migration。
-3. 验证 `/healthz`、登录、主表、四路钻取和非盈利导航；确认旧客户端仍读到稳定字段。
+3. 验证 `/healthz`、登录、主表和非盈利导航；确认旧客户端仍读到稳定字段。
 4. 若问题只在静态资源，回退对应 JS/CSS 版本并清页面缓存；若 API 契约问题，按发布手册回退对应版本并复核字段契约。
 5. 数据库 schema 回滚由人工按项目 migration/备份规程执行，本方案不提供 destructive 命令。
 

@@ -2067,20 +2067,6 @@ def test_paid_cancelled_returned_order_is_strict_full_loss_sample(
     assert item["strict_full_loss_qty"] == 3
     assert item["strict_full_loss_cancelled_qty"] == 2
 
-    orders_response = api_client.get(
-        f"/v2/analytics/spu-roi/{item['spu_pk']}/orders",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    assert orders_response.status_code == 200, orders_response.text
-    by_order = {
-        row["order_id"]: row["strict_full_loss"]
-        for row in orders_response.json()["orders"]
-    }
-    assert by_order["TEST_ORDER_TERMINAL_RETURNED"] is True
-    assert by_order["TEST_ORDER_DELIVERED_FULL_REFUND"] is True
-    assert by_order["TEST_ORDER_OVERSEAS_CANCEL_FULL_REFUND"] is True
-    assert by_order["TEST_ORDER_DOMESTIC_CANCEL_FULL_REFUND"] is False
-
 
 def test_projection_excludes_unpaid_cancelled_returned_order_from_strict_sample(
     api_client, readonly_key, db_engine
@@ -2201,12 +2187,6 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
     assert item["projection_completed_full_loss_order_count"] == baseline[
         "projection_completed_full_loss_order_count"
     ] + 1
-    orders = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/orders", headers=headers
-    ).json()["orders"]
-    assert next(row for row in orders if row["order_id"] == "TEST_COD_OVERSEAS_TERMINAL")[
-        "strict_full_loss"
-    ] is True
 
 
 def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
@@ -2826,7 +2806,7 @@ def test_profitability_order_evidence_attributes_refund_to_own_spu_line(
 
 
 def test_profitability_settlement_evidence_uses_order_window(
-    api_client, readonly_key, db_engine
+    db_engine
 ) -> None:
     with Session(db_engine) as session:
         spu_pk = _seed_scenario_a(session)
@@ -2887,21 +2867,9 @@ def test_profitability_settlement_evidence_uses_order_window(
     assert component["amount_vnd"] == Decimal("1.0000")
     assert component["amount"] == Decimal("1.0000") / (USD_VND / USD_CNY)
 
-    response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/settlements",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"w_start": "2026-09-01", "w_end": "2026-09-01"},
-    )
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["meta"]["currency"]["display"] == "CNY"
-    wire_component = payload["settlements"][0]["components"][0]
-    assert wire_component["amount_vnd"] == "1.0000"
-    assert wire_component["amount"] == m4(Decimal(1) / (USD_VND / USD_CNY))
-
 
 def test_profitability_settlement_share_includes_unattributed_order_lines(
-    api_client, readonly_key, db_engine
+    db_engine
 ) -> None:
     with Session(db_engine) as session:
         spu_pk = _seed_scenario_a(session)
@@ -2957,17 +2925,6 @@ def test_profitability_settlement_share_includes_unattributed_order_lines(
     assert explanation.result.settled_net == Decimal(1316500) / (USD_VND / USD_CNY)
     settlement = explanation.evidence.rows[EvidenceKind.SETTLEMENTS][0]
     assert settlement["share_ratio"] == Decimal("0.5")
-
-    response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/orders",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["meta"]["currency"]["display"] == "CNY"
-    order = next(row for row in payload["orders"] if row["order_id"] == "TEST_ORDER_A1")
-    assert order["line_gmv"] == cny4_from_usd("100")
-    assert order["settled_net_share"] == cny4_from_usd("50")
 
 
 def _seed_cod_and_unpaid_cancelled(sess) -> int:
@@ -3481,9 +3438,9 @@ def test_spu_roi_rejects_conflicting_listing_filters(api_client, readonly_key):
 def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     api_client, readonly_key, db_engine
 ):
-    """退款金额、件数、订单数和钻取明细统一跟随原订单时间归属。"""
+    """退款金额、件数、订单数统一跟随原订单时间归属。"""
     with Session(db_engine) as sess:
-        spu_pk = _seed(sess, _seed_window_spu)
+        _seed(sess, _seed_window_spu)
         win_shop_pk = sess.execute(
             text("SELECT id FROM commerce.shops WHERE shop_id = 'TEST_SELLER_WIN'")
         ).scalar_one()
@@ -3554,35 +3511,6 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     assert item3["refund_return_qty"] == 1
     assert item3["refund_return_amount"] == cny4_from_usd("20")
     assert item3["strict_full_loss_qty"] == 0
-
-    orders_response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/orders",
-        headers=h,
-        params=order_day,
-    )
-    assert orders_response.status_code == 200, orders_response.text
-    orders = orders_response.json()["orders"]
-    assert [order["order_id"] for order in orders] == ["TEST_ORDER_W1"]
-    assert orders[0]["paid_at"].startswith("2026-09-10")
-
-    settlements_response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/settlements",
-        headers=h,
-        params=order_day,
-    )
-    assert settlements_response.status_code == 200, settlements_response.text
-    settlements = settlements_response.json()["settlements"]
-    assert [settlement["order_id"] for settlement in settlements] == [
-        "TEST_ORDER_W1"
-    ]
-
-    cases = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/cases",
-        headers=h,
-        params=order_day,
-    ).json()["cases"]
-    assert [case["case_id"] for case in cases] == ["TEST_CASE_W1"]
-    assert cases[0]["updated_at"].startswith("2026-09-10")
 
     # 退款发生日 9 月 10 日没有订单，不能单独把退款计入该日。
     refund_day = api_client.get(
@@ -3677,17 +3605,6 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
     )
     assert response.status_code == 200, response.text
     assert response.json()["totals"]["total_orders"] == 2
-
-    detail = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/orders",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"w_start": local_day.isoformat(), "w_end": local_day.isoformat()},
-    )
-    assert detail.status_code == 200, detail.text
-    assert {row["order_id"] for row in detail.json()["orders"]} == {
-        "TEST_ORDER_LOCAL_DAY_AT_START",
-        "TEST_ORDER_LOCAL_DAY_BEFORE_END",
-    }
 
 
 def test_spu_roi_rejects_date_window_for_ambiguous_shop_region(
@@ -4476,13 +4393,12 @@ def test_spu_roi_page_uses_bootstrap_responsive_layout(api_client, readonly_key)
     body, _ = _spu_react_document(api_client, readonly_key)
     page = _react_profitability_source("index.tsx")
     css = _react_profitability_source("profitability.css")
-    details = _react_profitability_source("DrillDetails.tsx")
     table = _react_profitability_source("ProfitabilityTable.tsx")
     assert "erp-page" in page and "erp-panel" in page
     assert "flex flex-wrap" in page and "@media (max-width: 767px)" in css
-    assert "minmax(0, 1fr)" in css and 'className="erp-table-scroll"' in details
+    assert "minmax(0, 1fr)" in css
     assert "frozen: true" in table and "variableHeight: true" in table
-    assert "bootstrap.min" not in body and "row-cols-" not in page + details
+    assert "bootstrap.min" not in body and "row-cols-" not in page
     assert "column.hide()" in table and "key?.startsWith('priceStats.')" in table
 
 
@@ -4511,7 +4427,7 @@ def test_spu_roi_mobile_sticky_product_cells_use_opaque_backgrounds():
         assert "transparent" not in match[1] and "rgba(" not in match[1]
     assert "inset 3px 0 var(--danger)" in css
     assert "frozen: true" in table and "ResizeObserver" in table
-    assert ".erp-profit-detail-trigger" in css and "overflow-wrap: anywhere" in css
+    assert ".erp-profit-title" in css and "overflow-wrap: anywhere" in css
 
 
 def test_spu_roi_dashboard_metrics_are_never_truncated():
@@ -4528,39 +4444,16 @@ def test_spu_roi_dashboard_metrics_are_never_truncated():
 
 
 def test_spu_roi_drill_summary_matches_actual_dashboard_metrics():
-    """Totals and row details share current-metric definitions and explanations."""
+    """Totals share the dashboard current-metric definitions and explanations."""
     expected = {"总单量": "total_orders", "广告消耗": "spend", "有效单量": "effective_order_count", "有效销售": "effective_sales", "退款数": "refund_order_count", "退款率": "refund_rate", "严格全损单": "strict_full_loss_order_count", "严格全损率": "strict_full_loss_rate", "国内取消量": "domestic_cancelled_order_count", "国内取消率": "cancel_rate", "净利润": "net_profit", "实际ROI": "roi_real", "实际保本ROI": "roi_breakeven", "广告实际ROI": "ad_system_actual_roi", "广告保本ROI": "ad_system_breakeven_roi"}
     assert {label: field for label, field, _ in _react_profitability_metrics("currentMetrics")} == expected
     summary = _react_profitability_source("Summary.tsx")
-    details = _react_profitability_source("DrillDetails.tsx")
     assert "metrics = currentMetrics" in summary
-    assert "<Metrics values={data.totals}" in summary and "<Metrics values={row} meta={meta}" in details
-    assert "metrics={projectedMetrics}" not in details
+    assert "<Metrics values={data.totals}" in summary
     assert "presentation.summary_hints" in summary and "metricHints[field]" in summary
     assert "查看" in summary and "口径" in summary and "aria-label=" in summary
 
 
-def test_spu_roi_pnl_cogs_rows_show_qty_times_unit_cost():
-    details = _react_profitability_source("DrillDetails.tsx")
-    assert "货本 · 售出件" in details and "货本 · 严格全损取消件" in details
-    assert "件 × " in details
-    assert "displayValue(row.units_sold)" in details and "displayValue(row.strict_full_loss_cancelled_qty)" in details
-    assert "displayValue(row.unit_cost_used)" in details
-    assert "row.units_sold != null && row.unit_cost_used != null" in details
-    assert "row.strict_full_loss_cancelled_qty != null && row.unit_cost_used != null" in details
-    assert "displayValue(row[field])" in details
-    assert "* row.unit_cost_used" not in details
-
-
-def test_spu_roi_settlements_tab_uses_chinese_headers_and_status():
-    details = _react_profitability_source("DrillDetails.tsx")
-    for label in ("结算金额 CNY", "对账单时间", "订单状态", "本 SPU 占单比"):
-        assert label in details
-    assert "本 SPU 行金额 ÷ 整单金额" in details and "与给平台分摊多少钱无关" in details
-    assert "分摊比" not in details
-    assert "tr('order_status', item.status)" in details
-    assert "已取消 / 冲销" in details and "无入账" in details
-    assert "displayPercent(item.share_ratio)" in details
 
 
 def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
@@ -4602,7 +4495,7 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
         return spu_pk
 
     with Session(db_engine) as sess:
-        spu_pk = _seed(sess, scenario)
+        _seed(sess, scenario)
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
@@ -4620,12 +4513,7 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
     # 已结算样本必须包含它（projection_basis 口径）
     assert item["projection_basis_order_count"] == 1
 
-    # 钻取 /orders 同口径：该单显示已结算
-    r2 = api_client.get(f"/v2/analytics/spu-roi/{spu_pk}/orders", headers=h)
-    assert r2.status_code == 200, r2.text
-    rows = r2.json()["orders"]
-    assert len(rows) == 1
-    assert rows[0]["is_settled"] is True
+
 
 
 def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
@@ -4755,9 +4643,6 @@ def test_spu_roi_drill_summary_excludes_projection_metrics():
     projected_fields = {field for _, field, _ in projected}
     assert current_fields.isdisjoint(projected_fields)
     assert not any(field.startswith(("projection", "projected")) for field in current_fields)
-    details = _react_profitability_source("DrillDetails.tsx")
-    assert "<Metrics values={row}" in details
-    assert "metrics={projectedMetrics}" not in details and "projection_status" not in details
     summary = _react_profitability_source("Summary.tsx")
     assert 'id="sum-projection-status"' not in summary
     assert "'sum-projected-net-profit'" in summary and "metrics={projectedMetrics.filter(" in summary
@@ -4834,31 +4719,27 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
 def test_spu_roi_js_review_fixes_present():
     page = _react_profitability_source("index.tsx")
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    details = _react_profitability_source("DrillDetails.tsx")
     summary = _react_profitability_source("Summary.tsx")
     for foreign in ("loadMe", "ops-identity", "btn-logout", "ROI_HARD_LOSS", "PASS_LINE", "REFUND_RATE_ALERT"):
-        assert foreign not in page + table + details + summary
+        assert foreign not in page + table + summary
     # Badge retirement did not remove the server-owned loss state or cost warning.
     assert "row.profit_status === 'loss'" in table
     assert "row.uses_default_unit_cost === true" in table
     for retired_flag in ("row.refund_rate_alert", "row.has_unsettled_orders"):
         assert retired_flag not in table
-    assert "instance.on('rowClick'" in table and "createPortal(<DrillDetails" in page
-    assert "if (tab === 'pnl') return" in details
-    assert "cache.get(key)" in details and "requestJson<unknown>(root, path" in details
+    assert "instance.on('rowClick'" in table
     assert "values[field]" in summary and "'roi_real', 'sum-roi'" in summary
     assert "coverage_first_day" in page and "query.datesTouched" in page
 
 
 def test_spu_roi_frontend_only_displays_backend_profitability():
     page = _react_profitability_source("index.tsx")
-    details = _react_profitability_source("DrillDetails.tsx")
     summary = _react_profitability_source("Summary.tsx")
     read = _react_profitability_source("useRead.ts")
     contracts = _react_profitability_source("contracts.ts")
-    source = page + details + summary
+    source = page + summary
     assert "totals: record(r.totals), meta: record(r.meta)" in contracts
-    assert "values[field]" in summary and "displayValue(row[field])" in details
+    assert "values[field]" in summary
     assert "error.code === 'FX_RATE_UNAVAILABLE'" in read
     assert "汇率数据缺失，无法计算结果" in read
     assert "setState({ key, error: message, loading: false" in read
@@ -4867,7 +4748,7 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
     assert "optionalRecord(meta.fx).as_of_at" in page
     assert "shop_estimate: '实测'" in summary
-    assert "presentation.pnl_hints" in details
+    assert "presentation.pnl_hints" in summary
     for financial_formula in ("netRevenue - settledNet", "* unitCost", "* row.unit_cost_used", "ad_system_max_ad_spend", "0.308", "DEFAULT_K1", "ROI_HARD_LOSS", "settledCount > 0"):
         assert financial_formula not in source
 
@@ -4880,7 +4761,8 @@ def test_spu_roi_js_shop_switch_listener_before_early_return():
     assert "Boolean(shops.data && !shop)" in page and "onPress={() => changeShop(row.id)}" in page
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
     assert "shopPk: id, spuIds: []" in page and "query.datesTouched" in page
-    assert "'/v2/config/enum-map'" in page
+    # 枚举映射请求只服务已删除的行内盈利查证面板，页面不再发起。
+    assert "'/v2/config/enum-map'" not in page
     assert "shopRevision" in page and "店铺读取失败" in page
     assert "shops.loading || blocked" in page
     for obsolete in ("REDIRECT_COUNTDOWN_SEC", "秒后自动返回首页", "showToast"):
@@ -5004,22 +4886,6 @@ def test_spu_roi_rejects_malformed_fx_snapshot_as_unavailable(
     assert response.json()["code"] == "FX_RATE_UNAVAILABLE"
 
 
-# ─── D7/D6 钻取面板(行内 accordion + tab 懒加载)──────────────────────────────
-
-
-def test_spu_roi_page_drilldown_template_present(api_client, readonly_key):
-    """React owns one inline detail component and five lazy evidence panels."""
-    _spu_react_document(api_client, readonly_key)
-    page = _react_profitability_source("index.tsx")
-    details = _react_profitability_source("DrillDetails.tsx")
-    table = _react_profitability_source("ProfitabilityTable.tsx")
-    assert "createPortal(<DrillDetails" in page and "row.getElement().after(detail)" in table
-    for tab, label in (("pnl", "利润构成"), ("orders", "订单·物流"), ("settlements", "结算"), ("cases", "售后"), ("ads", "广告")):
-        assert f"['{tab}', '{label}']" in details
-    assert "<Tabs.List " in details and "<Tabs.Panel " in details
-    assert "has_unsettled_orders === true" in details
-    assert "presentation.unsettled_alert_message" in details and "onPress={onClose}" in details
-
 
 def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     _spu_react_document(api_client, readonly_key)
@@ -5035,7 +4901,6 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
 
 # ═════════════════════════════════════════════════════════════════════
 # §3.5 D2 零值落库 + D4 全损 38301 + D5/COGS_kept 防御钳位 + 成本层穿透
-# + §6.3 钻取端点契约（review 后续补测）
 # ═════════════════════════════════════════════════════════════════════
 
 
@@ -5099,39 +4964,6 @@ def test_spu_roi_without_purchase_price_uses_default(api_client, readonly_key, d
     assert Decimal(item["unit_cost_used"]) == K1_CNY
 
 
-def test_spu_roi_drilldown_requires_auth(api_client):
-    """钻取端点 readonly 鉴权（与主表一致：401 无 key）。"""
-    for tab in ("orders", "settlements", "cases", "ads"):
-        assert api_client.get(f"/v2/analytics/spu-roi/1/{tab}").status_code == 401
-
-
-def test_spu_roi_case_and_ad_drill_money_use_cny(
-    api_client, readonly_key, db_engine
-):
-    with Session(db_engine) as sess:
-        spu_pk = _seed(sess, _seed_scenario_a)
-
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    cases_response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/cases",
-        headers=headers,
-    )
-    assert cases_response.status_code == 200, cases_response.text
-    cases_payload = cases_response.json()
-    assert cases_payload["meta"]["currency"]["display"] == "CNY"
-    refund_case = next(
-        row for row in cases_payload["cases"] if row["case_id"] == "TEST_CASE_A1"
-    )
-    assert refund_case["refund_amount"] == cny4_from_usd("20")
-
-    ads_response = api_client.get(
-        f"/v2/analytics/spu-roi/{spu_pk}/ads",
-        headers=headers,
-    )
-    assert ads_response.status_code == 200, ads_response.text
-    ads_payload = ads_response.json()
-    assert ads_payload["meta"]["currency"]["display"] == "CNY"
-    assert ads_payload["ads"][0]["spend"] == cny4_from_usd("10")
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -5324,24 +5156,6 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
     assert item["refund_only_qty"] == 1
     assert item["refund_net_amount"] == cny4_from_usd("20")
 
-
-def test_spu_roi_drill_orders_strict_full_loss_flag(api_client, readonly_key, db_engine):
-    """钻取 orders 使用与主表相同的严格全损判定。"""
-    with Session(db_engine) as sess:
-        spu_pk = _seed(sess, _seed_strict_exclusion_scenario)
-
-    h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get(f"/v2/analytics/spu-roi/{spu_pk}/orders", headers=h)
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["meta"]["rubric_version"] == "v10"
-    by_id = {o["order_id"]: o for o in body["orders"]}
-    assert by_id["TEST_ORDER_V9_1"]["strict_full_loss"] is False  # 部分退款
-    assert by_id["TEST_ORDER_V9_2"]["strict_full_loss"] is False  # 无全额退款或终局事件
-    assert by_id["TEST_ORDER_V9_3"]["strict_full_loss"] is False  # 国内取消 ≠ 全损
-    assert all("full_loss" not in order for order in body["orders"])
-    assert by_id["TEST_ORDER_V9_2"]["arrived_overseas"] is True
-    assert by_id["TEST_ORDER_V9_3"]["arrived_overseas"] is False
 
 
 def test_spu_roi_all_date_preset_clears_both_bounds():

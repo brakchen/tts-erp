@@ -55,7 +55,6 @@ SHIPMENT_STUB_TESTS = (
     "tests/jobs_tiktok",
     "tests/analytics",
     "tests/api/test_spu_roi_api.py",
-    "tests/api/test_spu_roi_evidence.py",
     "tests/api/test_spu_roi_query_efficiency.py",
     "tests/sync_worker/test_transaction_boundaries.py",
 )
@@ -117,7 +116,6 @@ OAUTH_TESTS = (
 PROFITABILITY_SELECTION = "tts_erp_v2/analytics/spu_profitability/_selection.py"
 PROFITABILITY_TESTS = (
     "tests/analytics",
-    "tests/api/test_spu_roi_evidence.py",
     "tests/api/test_spu_roi_query_scope.py",
     "tests/api/test_spu_roi_query_efficiency.py",
     "tests/sync_worker/test_spu_deterioration_alert_job.py",

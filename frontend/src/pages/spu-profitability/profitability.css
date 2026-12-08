@@ -114,7 +114,7 @@
 .erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
 .erp-profit-product > button { flex: 0 0 48px; }
-.erp-profit-detail-trigger { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
+.erp-profit-title { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
 .erp-profit-no-image { flex: 0 0 48px; color: var(--muted); font-size: 11px; }
 .erp-profit-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .erp-profit-flags span { border: 1px solid var(--rule); border-radius: 4px; padding: 1px 4px; font-size: 11px; }
@@ -123,16 +123,12 @@
 .erp-profit-flags span[data-flag=loss] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--rule)); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .erp-spu-pending { color: var(--warn); font-size: 12px; }
 .erp-spu-apply-pending { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 65%, transparent); }
-.erp-profit-drill { position: sticky; left: 0; white-space: normal; padding: 12px; min-width: 0; max-width: 100%; background: var(--paper); }
-.erp-profit-drill .erp-panel { border-radius: 10px; }
-.erp-profit-evidence { min-width: 680px; }
 [data-page-profile] summary { cursor: pointer; color: var(--ink-soft); }
 @media (max-width: 767px) {
   .erp-profit-dates { width: 100%; }
   .erp-profit-dates > label { flex: 0 1 176px; max-width: 100%; }
   .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .erp-profit-metrics dd { font-size: 19px; }
-  .erp-profit-drill { padding: 6px; }
   .erp-profit-product { gap: 6px; }
   .erp-profit-product img { width: 32px; height: 32px; }
   .erp-profit-product > button, .erp-profit-no-image { flex-basis: 32px; }
