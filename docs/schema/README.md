@@ -25,10 +25,6 @@
    ```
    落后于 head 的库（例如旧的 `tts_erp_v3_test`）会把旧结构写进文档，不要用。
    实例级扩展（如 `pg_stat_statements`）属容器配置，不在快照范围内。
-
-   > ⚠️ **快照当前落后于 head**：`schema_tts_erp.sql` 仍由 `0102_bi_shop_daily_roi` 的库生成，
-   > 缺 `0103_perf_query_indexes` 的 13 条索引定义（0103 只 `CREATE INDEX`，不改任何表/列，
-   > 所以 §3 的表与字段说明不受影响）。按上面第 1 条重新生成即可消除这段提示。
 3. **结构变化要同步人读索引**（下表 §3）：新表/新列的业务含义写进对应 schema 段落；
    口径类含义写进 [`docs/business/`](../business/)，枚举值写进 [`docs/reference/enums/`](../reference/enums/)。
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，

@@ -4552,6 +4552,11 @@ CREATE INDEX IF NOT EXISTS ix_cases_case_type_status ON after_sales.cases USING 
 CREATE INDEX IF NOT EXISTS ix_cases_sales_order ON after_sales.cases USING btree (order_pk);
 
 
+-- Name: ix_cases_shop_status; Type: INDEX; Schema: after_sales; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_cases_shop_status ON after_sales.cases USING btree (shop_pk, status);
+
+
 -- Name: ix_bi_shop_daily_report_day; Type: INDEX; Schema: analytics; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_bi_shop_daily_report_day ON analytics.bi_shop_daily USING btree (report_day);
@@ -4572,9 +4577,19 @@ CREATE INDEX IF NOT EXISTS ix_spu_deterioration_alert_severity ON analytics.spu_
 CREATE INDEX IF NOT EXISTS ix_spu_deterioration_alert_shop ON analytics.spu_deterioration_alerts USING btree (shop_pk, anchor_date);
 
 
+-- Name: ix_spu_deterioration_alert_shop_date_spu; Type: INDEX; Schema: analytics; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_spu_deterioration_alert_shop_date_spu ON analytics.spu_deterioration_alerts USING btree (shop_pk, anchor_date, spu_pk);
+
+
 -- Name: ix_channel_accounts_status; Type: INDEX; Schema: commerce; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_channel_accounts_status ON commerce.shops USING btree (status);
+
+
+-- Name: ix_channel_products_shop_id; Type: INDEX; Schema: commerce; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_channel_products_shop_id ON commerce.products_spu USING btree (shop_pk, id);
 
 
 -- Name: ix_channel_products_status; Type: INDEX; Schema: commerce; Owner: -
@@ -4602,9 +4617,19 @@ CREATE INDEX IF NOT EXISTS ix_sales_order_lines_channel_variant ON commerce.sale
 CREATE INDEX IF NOT EXISTS ix_sales_order_lines_spu_order ON commerce.sales_order_lines USING btree (spu_pk, order_pk) INCLUDE (id, quantity, unit_price);
 
 
+-- Name: ix_sales_orders_coalesce_order_time_paid_at; Type: INDEX; Schema: commerce; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_sales_orders_coalesce_order_time_paid_at ON commerce.sales_orders USING btree (COALESCE(order_time, paid_at));
+
+
 -- Name: ix_sales_orders_paid_at; Type: INDEX; Schema: commerce; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_sales_orders_paid_at ON commerce.sales_orders USING btree (paid_at);
+
+
+-- Name: ix_sales_orders_shop_status; Type: INDEX; Schema: commerce; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_sales_orders_shop_status ON commerce.sales_orders USING btree (shop_pk, status);
 
 
 -- Name: ix_sales_orders_status; Type: INDEX; Schema: commerce; Owner: -
@@ -4727,6 +4752,11 @@ CREATE INDEX IF NOT EXISTS ix_raw_records_captured_at ON integration.raw_records
 CREATE INDEX IF NOT EXISTS ix_raw_records_endpoint_account ON integration.raw_records USING btree (endpoint, credential_id);
 
 
+-- Name: ix_raw_records_endpoint_external_hash; Type: INDEX; Schema: integration; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_raw_records_endpoint_external_hash ON integration.raw_records USING btree (endpoint, external_id, payload_hash);
+
+
 -- Name: ix_raw_records_external_id; Type: INDEX; Schema: integration; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_raw_records_external_id ON integration.raw_records USING btree (external_id);
@@ -4737,14 +4767,34 @@ CREATE INDEX IF NOT EXISTS ix_raw_records_external_id ON integration.raw_records
 CREATE INDEX IF NOT EXISTS ix_sync_issues_job_resolved ON integration.sync_issues USING btree (job_name, resolved_at);
 
 
+-- Name: ix_sync_issues_unresolved_job_type_external; Type: INDEX; Schema: integration; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_sync_issues_unresolved_job_type_external ON integration.sync_issues USING btree (job_name, issue_type, external_id) WHERE (resolved_at IS NULL);
+
+
+-- Name: ix_sync_jobs_extra_shop_id; Type: INDEX; Schema: integration; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_sync_jobs_extra_shop_id ON integration.sync_jobs USING btree (((extra ->> 'shop_id'::text)));
+
+
 -- Name: ix_sync_jobs_name_started; Type: INDEX; Schema: integration; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_sync_jobs_name_started ON integration.sync_jobs USING btree (job_name, started_at);
 
 
+-- Name: ix_tiktok_app_credentials_shop_service_revision; Type: INDEX; Schema: integration; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_tiktok_app_credentials_shop_service_revision ON integration.tiktok_app_credentials USING btree (shop_pk, service_id, revision);
+
+
 -- Name: ix_digital_human_assets_asset; Type: INDEX; Schema: media; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_digital_human_assets_asset ON media.digital_human_assets USING btree (asset_id);
+
+
+-- Name: ix_digital_human_assets_human_created_id; Type: INDEX; Schema: media; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_digital_human_assets_human_created_id ON media.digital_human_assets USING btree (digital_human_id, created_at, id);
 
 
 -- Name: ix_digital_human_packs_pack; Type: INDEX; Schema: media; Owner: -
@@ -4830,6 +4880,11 @@ CREATE INDEX IF NOT EXISTS ix_miaoshou_packages_status ON miaoshou.packages USIN
 -- Name: ix_miaoshou_purchase_price_shop; Type: INDEX; Schema: miaoshou; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_miaoshou_purchase_price_shop ON miaoshou.purchase_prices USING btree (shop_pk);
+
+
+-- Name: ix_miaoshou_purchase_price_shop_spu_source_at; Type: INDEX; Schema: miaoshou; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_miaoshou_purchase_price_shop_spu_source_at ON miaoshou.purchase_prices USING btree (shop_pk, spu_id, source_purchase_at DESC) WHERE ((resolution_status = 'matched_shop'::text) AND (currency = 'CNY'::text) AND (unit_cost > (0)::numeric) AND (source_purchase_at IS NOT NULL));
 
 
 -- Name: ix_miaoshou_purchase_price_source_at; Type: INDEX; Schema: miaoshou; Owner: -
@@ -4965,6 +5020,16 @@ CREATE INDEX IF NOT EXISTS idx_plugin_logs_seller_time ON plugin.plugin_logs USI
 -- Name: ix_ad_daily_roi_seller_product_day; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_ad_daily_roi_seller_product_day ON plugin.ad_daily USING btree (seller_id, product_id, day) INCLUDE (campaign_id, mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value) WHERE (endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'::text);
+
+
+-- Name: ix_ad_daily_seller_endpoint_campaign_advertiser_product; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_ad_daily_seller_endpoint_campaign_advertiser_product ON plugin.ad_daily USING btree (seller_id, endpoint, campaign_id, advertiser_id, product_id);
+
+
+-- Name: ix_ad_daily_seller_endpoint_day; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_ad_daily_seller_endpoint_day ON plugin.ad_daily USING btree (seller_id, endpoint, day);
 
 
 -- Name: ix_ad_raw_log_empty_observation; Type: INDEX; Schema: plugin; Owner: -
