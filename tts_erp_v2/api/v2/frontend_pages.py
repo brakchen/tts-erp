@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,9 @@ class _Assets:
     entry: str
     css: tuple[str, ...]
     preloads: tuple[str, ...]
+    # Page id -> that page's own chunk closure, already prefixed for serving.
+    # Empty for a release published before the build step wrote pages.json.
+    page_chunks: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _json_object(path: Path) -> dict[str, Any]:
@@ -74,6 +78,38 @@ def _string_list(record: dict[str, Any], key: str) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
         raise ValueError("Invalid manifest list")
     return value
+
+
+def _page_chunk_map(release_root: Path) -> dict[str, tuple[str, ...]]:
+    """Read the page chunk closure written by the frontend packaging step.
+
+    A release published before that file existed stays renderable: the absent
+    file is an empty map, not a failure. A present but malformed file fails
+    closed, so a broken package never serves a half-preloaded document.
+    """
+    path = release_root / "pages.json"
+    if not path.exists():
+        return {}
+    document = _json_object(path)
+    pages = document.get("pages")
+    if not isinstance(pages, dict):
+        raise TypeError("Invalid frontend page chunk map")
+    chunks: dict[str, tuple[str, ...]] = {}
+    for page_id, names in pages.items():
+        if not isinstance(page_id, str):
+            raise TypeError("Invalid frontend page id")
+        if not page_id:
+            raise ValueError("Invalid frontend page id")
+        if not isinstance(names, list) or any(
+            not isinstance(name, str) for name in names
+        ):
+            raise TypeError("Invalid frontend page chunk list")
+        for name in names:
+            if not name.endswith((".js", ".mjs")):
+                raise ValueError("Invalid frontend page chunk")
+            _asset_path(release_root, name)
+        chunks[page_id] = tuple(names)
+    return chunks
 
 
 def _production_assets(root_path: str) -> _Assets:
@@ -136,7 +172,16 @@ def _production_assets(root_path: str) -> _Assets:
             preloads.append(prefix + record["file"])
         # Only eagerly imported chunks are linked. Vite loads lazy CSS itself.
         pending.extend(reversed(_string_list(record, "imports")))
-    return _Assets(release_id, prefix + entry["file"], tuple(css), tuple(preloads))
+    # The current page's chunk is a lazy import of the entry, so the browser
+    # would only learn about it after the entry bundle has executed. The
+    # packaged closure lets the server link it right away.
+    page_chunks = {
+        page_id: tuple(prefix + name for name in names)
+        for page_id, names in _page_chunk_map(release_root).items()
+    }
+    return _Assets(
+        release_id, prefix + entry["file"], tuple(css), tuple(preloads), page_chunks
+    )
 
 
 def _development_origin(value: str) -> str:
@@ -225,7 +270,7 @@ def render_frontend_page(
     }
     if public_login:
         bootstrap["loginNextPath"] = login_next_path
-    return _render_document(bootstrap, assets, origin)
+    return _render_document(bootstrap, assets, origin, page_id=page_id)
 
 
 def _load_assets(root_path: str) -> tuple[_Assets, str | None]:
@@ -239,6 +284,7 @@ def _load_assets(root_path: str) -> tuple[_Assets, str | None]:
 def _render_document(
     bootstrap: dict[str, Any], assets: _Assets, origin: str | None, *,
     status_code: int = 200, initial_content: str | None = None,
+    page_id: str | None = None,
 ) -> HTMLResponse:
     # initial_content is generated only by our escaped structured-message renderer.
     # It is never accepted from HTTP input or placed into React as raw HTML.
@@ -254,6 +300,15 @@ def _render_document(
         f'<link rel="modulepreload" href="{escape(href, quote=True)}">'
         for href in assets.preloads
     )
+    # The page's own chunk closure is a lazy import of the entry, so it is not
+    # in the eager preload list. Link it here, once, to break the request
+    # waterfall the entry bundle would otherwise create.
+    preloaded = set(assets.preloads)
+    for href in assets.page_chunks.get(page_id or "", ()):
+        if href in preloaded:
+            continue
+        preloaded.add(href)
+        links.append(f'<link rel="modulepreload" href="{escape(href, quote=True)}">')
     development = ""
     if origin is not None:
         # Official @vitejs/plugin-react backend integration preamble. Keep before entry.
@@ -319,7 +374,7 @@ def _auxiliary_document(
         "pageData": data,
     }
     return _render_document(bootstrap, assets, origin, status_code=status_code,
-        initial_content=initial_content)
+        initial_content=initial_content, page_id=page_id)
 
 
 def render_oauth_onboard_page(request: Request) -> HTMLResponse:

@@ -1,7 +1,7 @@
 import 'vite/modulepreload-polyfill';
 import './styles.css';
-import { Alert, Button, Spinner, buttonVariants } from '@heroui/react';
-import { Component, Suspense, lazy, type ReactNode } from 'react';
+import { Alert, Button, buttonVariants } from '@heroui/react';
+import { Component, Suspense, lazy, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import AppShell from './app/AppShell';
 import SessionActions from './app/SessionActions';
@@ -9,6 +9,7 @@ import { pageLoader } from './app/page-loader';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
 import type { PageProps } from './shared/contracts';
+import PageSkeleton from './shared/PageSkeleton';
 import { setUnauthorizedHandler } from './shared/api/client';
 import { pathFor } from './shared/api/paths';
 
@@ -51,6 +52,16 @@ class RenderBoundary extends Component<{children: ReactNode; fallback?: ReactNod
   render() { return this.state.failed ? this.props.fallback ?? <StartupFailure /> : this.props.children; }
 }
 
+/** The status region stays mounted outside Suspense so the loading announcement
+ * is never lost when the fallback is replaced by the resolved page. */
+function PageRegion({ children }: { children: ReactNode }) {
+  const [pending, setPending] = useState(false);
+  return <>
+    <p role="status" className="sr-only">{pending ? '正在加载页面…' : ''}</p>
+    <Suspense fallback={<PageSkeleton onPending={setPending} />}>{children}</Suspense>
+  </>;
+}
+
 const mount = document.getElementById('frontend-root') ?? document.body.appendChild(document.createElement('main'));
 const root = createRoot(mount);
 try {
@@ -75,9 +86,7 @@ try {
   import.meta.hot?.dispose(() => { disposeUnauthorized(); root.unmount(); });
   document.title = `${title} · tts-erp`;
   root.render(<RenderBoundary fallback={bootstrap.pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}><AppShell bootstrap={bootstrap} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
-    <Suspense fallback={<div role="status" className="flex items-center gap-3"><Spinner />加载页面…</div>}>
-      <Page bootstrap={bootstrap} />
-    </Suspense>
+    <PageRegion><Page bootstrap={bootstrap} /></PageRegion>
   </AppShell></RenderBoundary>);
 } catch {
   root.render(<StartupFailure />);

@@ -14,3 +14,9 @@
   --font-serif: var(--serif);
   --font-mono: var(--mono);
 }
+/* Same-origin full page navigations use the browser's cross-document view
+ * transition. Browsers without support ignore the rule, and a user who asks
+ * for reduced motion keeps the plain swap. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}

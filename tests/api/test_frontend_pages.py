@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -73,6 +74,95 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
     # P6: no served document may reference a retired per-page script.
     for retired in RETIRED_PAGE_SCRIPTS:
         assert retired not in body
+
+
+def _page_chunks_path(release) -> Path:
+    """The packaged page chunk map inside the current release directory."""
+    return release[0] / "TEST_release" / "pages.json"
+
+
+def _write_page_chunks(release, pages: dict[str, list[str]]) -> None:
+    """Write the page chunk map the frontend packaging step publishes."""
+    _page_chunks_path(release).write_text(json.dumps({"pages": pages}))
+
+
+def test_page_chunk_closure_is_preloaded_for_the_current_page_only(release):
+    (release[0] / "TEST_release" / "assets" / "bi-cockpit.js").write_text(
+        "/* TEST_asset */"
+    )
+    _write_page_chunks(release, {
+        "dashboard": ["assets/dashboard.js", "assets/shared.js"],
+        "bi-cockpit": ["assets/bi-cockpit.js"],
+    })
+    body = bytes(
+        frontend_pages.render_frontend_page(_request(), "dashboard").body
+    ).decode()
+    # The lazy page chunk is linked by the server instead of being discovered
+    # by the browser only after the entry bundle has executed.
+    assert (
+        'rel="modulepreload" href="/static/frontend/TEST_release/assets/dashboard.js"'
+        in body
+    )
+    # A chunk the entry already preloads eagerly must not be linked twice.
+    assert body.count(
+        'href="/static/frontend/TEST_release/assets/shared.js"'
+    ) == 1
+    # Another page's chunk belongs to that page's own document.
+    assert "assets/bi-cockpit.js" not in body
+
+
+def test_release_without_page_chunk_map_still_renders_without_page_preload(release):
+    assert not _page_chunks_path(release).exists()
+    response = frontend_pages.render_frontend_page(_request(), "dashboard")
+    assert response.status_code == 200
+    body = bytes(response.body).decode()
+    assert 'rel="modulepreload"' in body
+    # A release published before the packaging step wrote pages.json stays usable.
+    assert "assets/dashboard.js" not in body
+
+
+def test_page_without_a_chunk_entry_gets_no_extra_preload(release):
+    _write_page_chunks(release, {"dashboard": ["assets/dashboard.js"]})
+    body = bytes(
+        frontend_pages.render_frontend_page(_request(), "bi-cockpit").body
+    ).decode()
+    assert "assets/dashboard.js" not in body
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "[]",
+        "{",
+        '{"pages": []}',
+        '{"pages": {"dashboard": "assets/dashboard.js"}}',
+        '{"pages": {"dashboard": ["../outside.js"]}}',
+        '{"pages": {"dashboard": ["assets/dashboard.css"]}}',
+        '{"pages": {"dashboard": ["assets/missing.js"]}}',
+    ],
+)
+def test_broken_page_chunk_map_fails_closed(release, document):
+    _page_chunks_path(release).write_text(document)
+    before = (release[0] / "release.json").read_text()
+    with pytest.raises(HTTPException) as error:
+        frontend_pages.render_frontend_page(_request(), "dashboard")
+    assert error.value.status_code == 503
+    assert error.value.headers is not None
+    assert error.value.headers["Cache-Control"] == "private, no-store"
+    # A broken package never replaces the active release pointer.
+    assert (release[0] / "release.json").read_text() == before
+    assert json.loads(before)["releaseId"] == "TEST_release"
+
+
+def test_auxiliary_result_document_never_preloads_a_page_chunk(release):
+    _write_page_chunks(release, {"dashboard": ["assets/dashboard.js"]})
+    response = frontend_pages.render_message_page(
+        "", title="TEST_result", message="TEST_done", tone="default", status_code=403
+    )
+    body = bytes(response.body).decode()
+    assert response.status_code == 403
+    # The message page has no chunk of its own.
+    assert "assets/dashboard.js" not in body
 
 
 @pytest.mark.parametrize("mode,role,bypass,expected", [
