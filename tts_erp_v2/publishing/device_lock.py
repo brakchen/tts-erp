@@ -13,7 +13,6 @@ import zlib
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-
 # First key of the per-device publish/cleanup advisory lock. It keeps the historic
 # single-slot namespace so this lock can never collide with another lock in the
 # database; the second key is the device serial's CRC.
