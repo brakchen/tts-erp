@@ -230,6 +230,12 @@ class DeviceRunner:
         handled = 0
         for action_id, record in actions:
             action = record.get("action") or {}
+            owner = action.get("deviceSerial") or (action.get("input") or {}).get("deviceSerial")
+            if owner and owner != self.serial:
+                # One journal holds every phone's actions on this host. Only
+                # this phone's own leftovers may be settled here; finishing
+                # another phone's leased action would end work still running.
+                continue
             generation = action.get("ownerGeneration")
             session_id = record.get("sessionId")
             if not session_id or f"{action_id}:{generation}:finish" in requests:
