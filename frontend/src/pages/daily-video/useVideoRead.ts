@@ -65,7 +65,7 @@ export function useVideoRead<T>(root: string, path: string | null, decode: (valu
         const message = error instanceof ApiError ? error.status === 403 ? '无权读取（HTTP 403），这不是空列表。'
           : error.status === 401 ? '会话已失效（HTTP 401），请重新登录。'
           : error.status === 404 ? '当前记录不存在（HTTP 404）。' : `读取失败（HTTP ${error.status}），请明确刷新重试。`
-          : error instanceof Error && error.message === '视频发布响应格式错误' ? error.message : '读取未完成，请明确刷新重试。';
+          : error instanceof Error && error.message === '每日任务响应格式错误' ? error.message : '读取未完成，请明确刷新重试。';
         setState({ key, error: message, loading: false });
         // Authorization failures and cooldowns never turn into background replay loops.
         if (error instanceof ApiError && [401, 403, 429].includes(error.status)) allowPoll = false;

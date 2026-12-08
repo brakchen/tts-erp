@@ -31,7 +31,6 @@ _READONLY_PREFIXES = (
     "/v2/tiktok-shop/",
     "/v2/intercept/configs",
     "/v2/intercept/requests",
-    "/v2/video-publish/",
 )
 
 _READWRITE_EXACT = {
@@ -101,16 +100,6 @@ def required_role(method: str, route_path: str) -> Role | None:
         if path.startswith(("/v2/daily-video/executor-grants", "/v2/daily-video/controls")):
             return Role.READWRITE
         return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
-    # 写操作一律 readwrite（含 PATCH .../settings）。P1 前只有 POST 是 readwrite，
-    # PATCH 落回 READONLY；页面门一收紧反而会暴露写操作（方案 §4.3 B）。
-    if path.startswith("/v2/video-publish/tasks") and normalized_method not in {
-        "GET",
-        "HEAD",
-        "OPTIONS",
-    }:
-        return Role.READWRITE
-    if path == "/v2/video-publish/config" or path.startswith("/v2/video-publish/tasks"):
-        return Role.READONLY
     if normalized_method == "POST" and path in _READWRITE_EXACT:
         return Role.READWRITE
     if path.startswith(_READWRITE_PREFIXES):

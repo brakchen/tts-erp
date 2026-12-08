@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0102_bi_shop_daily_roi`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0103_perf_query_indexes`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0102）
+## 3. 数据结构索引（截至 migration 0103）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -119,12 +119,12 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 
 ### publishing —— TikTok 视频发布（18 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
-`video_publish_attempts` 是 append-only Artemis publish/verify 审计记录，关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
+`video_publish_attempts` 是 append-only publish/verify 审计记录（保留历史 Artemis 提交身份字段），关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
 `video_publish_confirmations` 保存人工“确认已发布”的审计事实（操作者与请求身份、数据库时间、幂等 requestId）；
-`worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。契约见
-[`docs/design/tiktok-video-publish.md`](../design/tiktok-video-publish.md)。
+`worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。手工单条视频发布子系统已下线，这四张表结构保留，仅承载既有审计事实；表结构见
+[`schema_tts_erp.sql`](schema_tts_erp.sql)。
 
-每日工作流另有 13 张表，与上述手工任务合同分开：`daily_batches / daily_video_tasks` 保存每日根批次与逐视频身份；
+每日工作流另有 14 张表，与上述历史手工任务表分开：`daily_batches / daily_video_tasks` 保存每日根批次与逐视频身份；
 `daily_device_bindings` 保存设备绑定（`deleted_at` 软删除：行保留审计，退出列表、准入和机号占用），`daily_executor_grants / daily_execution_sessions / daily_actions / daily_resource_leases` 保存执行授权、会话、动作及共享资源占用；
 `daily_holds / daily_events / daily_event_outbox / daily_commands / daily_notifications` 保存持久阻塞、证据事件、事件 outbox、幂等命令及通知 outbox；
 `daily_device_control_leases` 保存浏览器远程操控的单设备人工租约（TTL、generation、强抢来源）。

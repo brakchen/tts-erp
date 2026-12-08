@@ -734,7 +734,7 @@ it('waits for delayed tag candidates before saving a pending tag', async () => {
       for (const target of [button('添加标签'), button(submit)]) {
         let completed = false;
         const click = disabledUser.click(target).then(() => { completed = true; });
-        // As in video-publish's clickWithFakeTimers: RTL's trailing 0ms drain
+        // As in spu-profitability's clickWithFakeTimers: RTL's trailing 0ms drain
         // only auto-advances in Jest; Sinon moves nested 0ms timers to 1ms.
         await vi.advanceTimersByTimeAsync(0);
         if (!completed) await vi.advanceTimersByTimeAsync(1);

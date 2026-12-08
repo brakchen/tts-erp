@@ -39,7 +39,6 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
     PageDef("buy-assistant-refunds", "退", "退款记录", "数据工具"),
-    PageDef("video-publish", "发", "视频发布", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
@@ -105,7 +104,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "video-publish", "daily-video"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video"}),
     ),
     "viewer": (
         "readonly",
@@ -128,7 +127,6 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "users": "readwrite",
     "intercept-configs": "readwrite",
     "intercept-requests": "readwrite",
-    "video-publish": "readwrite",
     "daily-video": "readwrite",
     "daily-video-devices": "readwrite",
     "media-assets": "readwrite",
@@ -142,7 +140,6 @@ def required_page_permission(route_path: str) -> str | None:
 
     - ``/v2/pages/<id>``   → ``page:<id>``
     - ``/v2/users*`` ``/v2/roles*`` → ``page:users``（用户管理页的配套 API）
-    - ``/v2/video-publish*`` → ``page:video-publish``（会话用户的发布 API）
     - ``/v2/daily-video/device-bindings*`` → ``page:daily-video-devices``（设备绑定管理）
     - 其余数据 API → None：由会话的 api_tier 走既有路由角色矩阵兜底。
     """
@@ -156,8 +153,6 @@ def required_page_permission(route_path: str) -> str | None:
         return f"page:{page_id}"
     if path.startswith(("/v2/users", "/v2/roles")):
         return "page:users"
-    if path.startswith("/v2/video-publish"):
-        return "page:video-publish"
     if path.startswith("/v2/daily-video/device-bindings"):
         return "page:daily-video-devices"
     if path.startswith("/v2/daily-video/"):

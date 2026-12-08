@@ -252,29 +252,19 @@ def test_installer_does_not_enable_itself_without_explicit_profile(monkeypatch):
 def test_fixed_profile_only_replaces_collaborators_and_restores_on_shutdown(
     current, monkeypatch
 ):
-    import asyncio
-
-    from fastapi import Request
     from fastapi.testclient import TestClient
 
     from tests.support.frontend_test_collaborators import install
-    from tts_erp_v2.api.v2 import admin, video_publish
-    from tts_erp_v2.publishing.artemis_client import (
-        ArtemisClient,
-        ArtemisTransportError,
-    )
+    from tts_erp_v2.api.deps import get_session
+    from tts_erp_v2.api.v2 import admin
 
     monkeypatch.setenv(PROFILE_ENV, PROFILE)
     original_job = MagicMock(side_effect=AssertionError("Real job must never run"))
-    original_device = MagicMock(
-        side_effect=AssertionError("Real device must never run")
-    )
     monkeypatch.setattr(admin, "run_scheduled_job_once", original_job)
-    monkeypatch.setattr(ArtemisClient, "_request", original_device)
     from starlette.applications import Starlette
     from starlette.routing import Mount
 
-    original_db = video_publish.get_session
+    original_db = get_session
     inner_events = []
 
     @asynccontextmanager
@@ -294,40 +284,21 @@ def test_fixed_profile_only_replaces_collaborators_and_restores_on_shutdown(
     with TestClient(outer):
         assert inner_events == []
         assert admin.run_scheduled_job_once is not original_job
-        assert ArtemisClient._request is not original_device
-        assert video_publish.get_session is original_db
+        assert get_session is original_db
         assert app.dependency_overrides[object] is preserved_dependency
-        assert set(app.dependency_overrides) == {object, video_publish.get_store}
+        # The retired upload route held the only store dependency this profile
+        # could override, so the installer adds none of its own.
+        assert set(app.dependency_overrides) == {object}
         admin.run_scheduled_job_once("TEST_job", shop_id="TEST_shop")
         state = app.state.frontend_test_collaborators
         assert state.jobs == [("TEST_job", "TEST_shop")]
-        device = ArtemisClient("http://127.0.0.1:9")
-        devices = asyncio.run(device.list_devices())
-        assert [row.get("serial") for row in devices] == ["TEST_device"]
-        with pytest.raises(ArtemisTransportError):
-            asyncio.run(device._request("POST", "/api/execute"))
-        request = Request(
-            {
-                "type": "http",
-                "scheme": "http",
-                "server": ("127.0.0.1", 12345),
-                "path": "/tts/v2/video-publish/tasks",
-                "headers": [(b"host", b"127.0.0.1:12345")],
-            }
-        )
-        wrong_authority = Request(
-            {**request.scope, "headers": [(b"host", b"127.0.0.1:12346")]}
-        )
-        with pytest.raises(ValueError, match="^TEST_UPLOAD_ORIGIN_REFUSED$"):
-            app.dependency_overrides[video_publish.get_store](wrong_authority)
-        store = app.dependency_overrides[video_publish.get_store](request)
-        assert store.bucket == "TEST_video"
+        # The loopback receiver stays owned by the profile, but the retired
+        # upload route no longer hands out its capability paths.
+        assert state.store.bucket == "TEST_video"
         assert app.state.frontend_test_collaborators is state
     assert admin.run_scheduled_job_once is original_job
-    assert ArtemisClient._request is original_device
     assert app.dependency_overrides == {object: preserved_dependency}
     original_job.assert_not_called()
-    original_device.assert_not_called()
     assert inner_events == []  # Opt-in must not start unrelated production hooks.
 
 
@@ -469,12 +440,11 @@ def test_activated_collaborators_recheck_binding_before_any_request(
 
 @pytest.mark.parametrize("prefix", ["", "/tts"])
 def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, prefix):
-    from datetime import UTC, datetime
-    from urllib.parse import urlsplit
+    from datetime import date, timedelta
     from uuid import UUID, uuid4
 
     import httpx
-    from sqlalchemy import create_engine, select
+    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from tests.support.frontend_p2_accounts import seed_accounts
@@ -483,11 +453,14 @@ def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, pr
         require_data_probe,
         seed_and_check_canary,
     )
-    from tts_erp_v2.db.models.publishing import PublishWorkerHeartbeat, VideoPublishTask
+    from tts_erp_v2.db.models.publishing_daily import DailyBatch
     from tts_erp_v2.sync_worker.registry import JOBS
 
     value, binding = current
     marker = "TEST_hook_" + uuid4().hex
+    # A private business day per run: the daily batch is keyed by day and the
+    # two prefixes share one clone database.
+    business_day = date(2026, 1, 1) + timedelta(days=int(marker[-8:], 16) % 3650)
     with live.live_api_server(value, collaborators=True) as child:
         probe = seed_and_check_canary(child, prefix=prefix)
         account = next(row for row in seed_accounts(probe) if row.role_code == "admin")
@@ -495,20 +468,6 @@ def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, pr
         engine = create_engine(value)
         try:
             factory = sessionmaker(bind=engine, expire_on_commit=False)
-            with checked_session(binding, engine, factory) as session:
-                child.require_live()
-                session.add(
-                    PublishWorkerHeartbeat(
-                        instance_id=marker,
-                        hostname="TEST_host",
-                        pid=12345,
-                        status="ready",
-                        device_status="ready",
-                        started_at=datetime.now(UTC),
-                        heartbeat_at=datetime.now(UTC),
-                    )
-                )
-                session.commit()
 
             def owned(response, status):
                 child.require_live()
@@ -526,7 +485,7 @@ def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, pr
             with httpx.Client(
                 base_url=child.base, trust_env=False, timeout=5
             ) as client:
-                owned(client.get(prefix + "/v2/video-publish/devices"), 401)
+                owned(client.get(prefix + "/v2/daily-video/batches"), 401)
                 owned(
                     client.post(
                         prefix + "/v2/auth/login",
@@ -539,59 +498,25 @@ def test_opted_in_real_clone_keeps_auth_sql_and_owned_child_identity(current, pr
                 )
                 me = owned(client.get(prefix + "/v2/auth/me"), 200).json()
                 assert me["authenticated"] and me["username"] == account.username
-                devices = owned(
-                    client.get(prefix + "/v2/video-publish/devices"), 200
-                ).json()
-                assert [row["serial"] for row in devices["devices"]] == ["TEST_device"]
-                content = b"TEST_video_bytes"
-                payload = {
-                    "clientRequestId": str(uuid4()),
-                    "filename": "TEST_video.mp4",
-                    "contentType": "video/mp4",
-                    "sizeBytes": len(content),
-                    "caption": marker,
-                }
-                owned(
-                    client.post(prefix + "/v2/video-publish/tasks", json=payload), 403
-                )
-                ticket = owned(
+                # The daily chain is the retained publishing path: the child must
+                # write a real row that this test can read back.
+                batch = owned(
                     client.post(
-                        prefix + "/v2/video-publish/tasks",
-                        json=payload,
-                        headers={"X-Requested-With": "tts-erp"},
-                    ),
-                    201,
-                ).json()
-                target = urlsplit(ticket["upload"]["url"])
-                assert target.scheme == "http" and target.hostname == "127.0.0.1"
-                assert target.port and target.port != child.port
-                # Separate HTTP client: no ERP cookie/auth propagation to storage.
-                with httpx.Client(trust_env=False, timeout=5) as upload:
-                    result = upload.put(
-                        ticket["upload"]["url"],
-                        content=content,
-                        headers={"Content-Type": "video/mp4", "Origin": child.base},
-                    )
-                    assert result.status_code == 200
-                confirmed = owned(
-                    client.post(
-                        prefix
-                        + f"/v2/video-publish/tasks/{ticket['taskId']}/confirm-upload",
-                        json={"rowVersion": ticket["rowVersion"]},
+                        prefix + "/v2/daily-video/batches",
+                        json={
+                            "businessDate": business_day.isoformat(),
+                            "requestId": marker,
+                        },
                         headers={"X-Requested-With": "tts-erp"},
                     ),
                     200,
                 ).json()
-                assert confirmed["stage"] == "queued"
                 with checked_session(binding, engine, factory) as session:
-                    row = session.scalar(
-                        select(VideoPublishTask).where(
-                            VideoPublishTask.public_id == UUID(ticket["taskId"]),
-                            VideoPublishTask.caption == marker,
-                            VideoPublishTask.created_by_user_id == account.user_pk,
-                        )
-                    )
-                    assert row is not None and row.stage == "queued" and row.object_etag
+                    row = session.get(DailyBatch, UUID(batch["batchId"]))
+                    assert row is not None
+                    assert row.workflow_key == "daily-video"
+                    assert row.business_date == business_day
+                    assert row.created_by == f"user:{account.user_pk}"
                 job = next(name for name, spec in JOBS.items() if not spec.is_tiktok)
                 owned(
                     client.post(

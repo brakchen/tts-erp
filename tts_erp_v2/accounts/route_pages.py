@@ -520,15 +520,6 @@ RULES: tuple[RoutePageRule, ...] = (
         "角色编辑 / 删除（复刻 P1 前页面门）",
         legacy_parity=True,
     ),
-    # ── /v2/video-publish ─────────────────────────────────────────────
-    RoutePageRule(
-        ALL_METHODS,
-        "/v2/video-publish/",
-        (),
-        _codes("video-publish"),
-        "视频发布全族（复刻 P1 前页面门）",
-        legacy_parity=True,
-    ),
     # ── /v2/daily-video ───────────────────────────────────────────────
     RoutePageRule(
         ALL_METHODS,

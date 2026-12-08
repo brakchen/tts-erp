@@ -20,7 +20,7 @@
 ### 1.2 v1 非目标
 
 - AI 生成（RunningHub / 换装视频）与本库的对接。
-- 与 TikTok 视频发布流水线的联动（`publishing.video_publish_tasks` 仍独立可用）。
+- 与 TikTok 视频发布流水线的联动（该流水线已于 2026-12-08 下线；`publishing.video_publish_tasks` 表仅由 alembic 迁移保留，无对应 ORM 模型与 API）。
 - 服务端缩略图 / 转码（无 ffmpeg）。
 - 资产去重、版本管理、CDN、配额。
 

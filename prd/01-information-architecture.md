@@ -1,6 +1,6 @@
 # 信息架构、导航、权限与关键流程
 
-运营入口只有一套工作台 `/v2/pages/*`（服务端页面 + React 水合）。侧栏 18 页的文案、分组、顺序和可见性以 `tts_erp_v2/accounts/pages.py` 的 `PAGES` 与 `BUILTIN_ROLES` 为准。登录、授权说明和结果页是同一套前端的辅助页，无侧栏。
+运营入口只有一套工作台 `/v2/pages/*`（服务端页面 + React 水合）。侧栏 17 页的文案、分组、顺序和可见性以 `tts_erp_v2/accounts/pages.py` 的 `PAGES` 与 `BUILTIN_ROLES` 为准。登录、授权说明和结果页是同一套前端的辅助页，无侧栏。
 
 本方案包的默认描述范围是这套运营工作台。五款 Chrome 插件（广告、订单、拦截、监控、妙手捕获）作为已有采集或执行能力，在本文实体与流程中附件说明，不为插件自身界面单独出原型。插件在工作台已露出的部分（拦截三页、广告日明细、店铺插件发现、运行配置承载的监控策略等）仍按工作台页面描述。
 
@@ -36,7 +36,6 @@ flowchart TB
       IC[拦截配置]
       IR[拦截记录]
       IS[拦截统计]
-      V[视频发布]
     end
     subgraph g5 [内容资产]
       MA[资产管理]
@@ -53,7 +52,6 @@ flowchart TB
   F -.->|共用盈利模块| R
   MA --> DH
   DH --> RH
-  RH --> V
 ```
 
 没有根路径 `/` 的专用首页；日常入口是登录后的控制台。生产公网需带部署前缀（文档常见 `/tts`）。
@@ -80,7 +78,6 @@ flowchart TB
 | 数据工具 | 拦截配置 | intercept-configs | `/v2/pages/intercept-configs` |
 | 数据工具 | 拦截记录 | intercept-requests | `/v2/pages/intercept-requests` |
 | 数据工具 | 拦截统计 | intercept-stats | `/v2/pages/intercept-stats` |
-| 数据工具 | 视频发布 | video-publish | `/v2/pages/video-publish` |
 | 内容资产 | 资产管理 | media-assets | `/v2/pages/media-assets` |
 | 内容资产 | 数字人 | digital-humans | `/v2/pages/digital-humans` |
 | 内容资产 | 换装视频 | runninghub | `/v2/pages/runninghub` |
@@ -116,7 +113,6 @@ flowchart TB
 | 拦截配置 | 是 | 是 | 否 | **含 GET/导出均需 readwrite** | 维护规则 |
 | 拦截记录 | 是 | 是 | 否 | 见策略；预置只读无此页 | 以查询详情为主 |
 | 拦截统计 | 是 | 是 | 是 | — | 只读 |
-| 视频发布 | 是 | **否**（需另授 page:video-publish） | 否 | 绑定页面权限 | 会发到 TikTok 内容侧 |
 | 资产管理 | 是 | 是 | 否 | — | 写入需 readwrite |
 | 数字人 | 是 | 是 | 否 | — | 写入需 readwrite |
 | 换装视频 | 是 | 是 | 否 | 绑定 page:runninghub | 生成计费；工作流 / 账户类需 admin |
@@ -141,7 +137,7 @@ flowchart LR
 
 插件落库的 Chrome 订单域表与官方同步进入的 commerce / fulfillment / after_sales / finance 是两套来源，共同服务分析，**不**在工作台呈现为两套订单中心。
 
-内容侧：媒体资产 → 素材包 → 数字人档案 → 换装批次；以及独立的视频发布任务与设备。
+内容侧：媒体资产 → 素材包 → 数字人档案 → 换装批次。
 
 账号侧：用户、角色、会话；另有独立 API key 与运行配置 / 加密凭证、枚举映射、同步任务记录。
 
@@ -231,11 +227,9 @@ flowchart LR
   A[资产管理：上传图/视频 组包] --> B[数字人档案：形象与素材包]
   B --> C[换装视频：选服装与模板]
   C --> D[确认 RunningHub 费用后出片]
-  D --> E[视频发布：入队 设备执行 核验]
-  E --> F[发布到 TikTok 内容侧]
 ```
 
-各步受页面权限和读写档位约束。预置运营默认不能进视频发布页。监控插件按规则在 Seller Center 会话关广告计划，属于另一条外部写路径，不经过本流程。
+各步受页面权限和读写档位约束。监控插件按规则在 Seller Center 会话关广告计划，属于另一条外部写路径，不经过本流程。
 
 ### 5.7 权限治理
 
