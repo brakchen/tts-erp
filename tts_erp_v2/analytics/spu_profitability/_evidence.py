@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -44,8 +45,11 @@ def read_evidence(
         # FX failure historically precedes missing/unauthorized SPU and timezone
         # failures, including evidence sources whose current rows are empty.
         fx = _implementation._resolve_fx_basis(session)
+        # One reporting calendar for the whole request: the readers below would
+        # each resolve the same SPU shop region again.
+        reporting_timezone = UTC
         if start_date is not None or end_date is not None:
-            _implementation._shop_reporting_timezone(
+            reporting_timezone = _implementation._shop_reporting_timezone(
                 session, shop_pk=None, only_spu_pk=spu_pk
             )
         catalog = resolve_selected_spus(
@@ -59,15 +63,31 @@ def read_evidence(
         if not catalog:
             raise SpuNotFound(f"spu_pk {spu_pk} not found in profitability scope")
 
+        # The FX snapshot, the reporting calendar and the SPU identity are
+        # already resolved in this snapshot: hand them to the readers instead
+        # of letting every reader ask the database for them again.
+        shared: dict[str, Any] = {
+            "reporting_timezone": reporting_timezone,
+            "fx": fx,
+        }
         readers = {
-            EvidenceKind.ORDERS: _implementation._detail_orders,
-            EvidenceKind.SETTLEMENTS: _implementation._detail_settlements,
-            EvidenceKind.CASES: _implementation._detail_cases,
-            EvidenceKind.ADS: _implementation._detail_ads,
+            EvidenceKind.ORDERS: (
+                _implementation._detail_orders,
+                {**shared, "spu_id": catalog[0]["spu_id"]},
+            ),
+            EvidenceKind.SETTLEMENTS: (
+                _implementation._detail_settlements,
+                shared,
+            ),
+            EvidenceKind.CASES: (_implementation._detail_cases, shared),
+            EvidenceKind.ADS: (_implementation._detail_ads, {"fx": fx}),
         }
         rows = {}
         for kind in evidence.kinds:
-            payload = readers[kind](session, spu_pk, start_date, end_date)
+            reader, reader_kwargs = readers[kind]
+            payload = reader(
+                session, spu_pk, start_date, end_date, **reader_kwargs
+            )
             rows[kind] = tuple(dict(row) for row in payload.get(kind.value, []))
         return SpuEvidenceRead(
             spu_pk=spu_pk,

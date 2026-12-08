@@ -486,8 +486,12 @@ def _window_facts(
         .mappings()
         .all(),
     }
+    # The merged projection statement groups by GROUPING SETS ((spu_pk), ()),
+    # so it also returns one all-scope row with spu_pk IS NULL. Production skips
+    # that row when it builds the per-SPU map (see impl._projection_scope_counts);
+    # the window facts compared here are the per-SPU rows only.
     return {
-        name: {int(row["spu_pk"]): row for row in values}
+        name: {int(row["spu_pk"]): row for row in values if row["spu_pk"] is not None}
         for name, values in rows.items()
     }
 
@@ -839,9 +843,10 @@ def test_scope_queries_use_the_all_status_catalog_selection(
     fact_batch = next(batch for batch in captured if "ads" in batch)
     scope_batch = next(batch for batch in captured if "orders" in batch)
     assert list(fact_batch["projection"].params["selected_pks"]) == all_status_pks
-    assert (
-        list(scope_batch["projection"].params["selected_pks"]) == all_status_pks
-    )
+    # The projection chain is merged: the scope counters come from the same
+    # statement as the per-SPU rows, so the scope batch no longer carries a
+    # second projection statement.
+    assert "projection" not in scope_batch
 
     # The daily scope counts use the same all-status selection.
     daily_batch = captured[-1]

@@ -21,7 +21,7 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 
 from __future__ import annotations
 
-from datetime import date, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -455,6 +455,12 @@ def _typed_evidence_rows(
     return tuple(dict(row) for row in payload.get(kind.value, []))
 
 
+#: Evidence kinds whose reader needs the shop reporting calendar.
+_TIMEZONE_EVIDENCE_KINDS = frozenset(
+    {EvidenceKind.ORDERS, EvidenceKind.SETTLEMENTS, EvidenceKind.CASES}
+)
+
+
 def explain_spu(
     session: Session,
     *,
@@ -477,19 +483,43 @@ def explain_spu(
         if not overview.items:
             raise SpuNotFound(f"spu_pk {spu_pk} not found in profitability scope")
 
+        # The overview already resolved the FX snapshot, the SPU identity and
+        # (for a dated scope) the reporting calendar in this same snapshot, so
+        # the readers reuse them instead of asking the database again.
+        reporting_timezone = UTC
+        if (
+            scope.start_date is not None or scope.end_date is not None
+        ) and any(
+            kind in _TIMEZONE_EVIDENCE_KINDS for kind in evidence.kinds
+        ):
+            reporting_timezone = _implementation._shop_reporting_timezone(
+                session, shop_pk=None, only_spu_pk=spu_pk
+            )
+        shared: dict[str, Any] = {
+            "reporting_timezone": reporting_timezone,
+            "fx": overview.basis.fx,
+        }
         readers = {
-            EvidenceKind.ORDERS: _implementation._detail_orders,
-            EvidenceKind.SETTLEMENTS: _implementation._detail_settlements,
-            EvidenceKind.CASES: _implementation._detail_cases,
-            EvidenceKind.ADS: _implementation._detail_ads,
+            EvidenceKind.ORDERS: (
+                _implementation._detail_orders,
+                {**shared, "spu_id": overview.items[0].spu_id},
+            ),
+            EvidenceKind.SETTLEMENTS: (
+                _implementation._detail_settlements,
+                shared,
+            ),
+            EvidenceKind.CASES: (_implementation._detail_cases, shared),
+            EvidenceKind.ADS: (_implementation._detail_ads, {"fx": overview.basis.fx}),
         }
         rows = {}
         for kind in evidence.kinds:
-            payload = readers[kind](
+            reader, reader_kwargs = readers[kind]
+            payload = reader(
                 session,
                 spu_pk,
                 scope.start_date,
                 scope.end_date,
+                **reader_kwargs,
             )
             rows[kind] = _typed_evidence_rows(kind, payload)
         return SpuProfitExplanation(
