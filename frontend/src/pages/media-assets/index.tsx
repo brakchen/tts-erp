@@ -3,7 +3,7 @@ import { Button, Checkbox, Chip, Input, Label, Modal, TextArea, TextField } from
 import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap, PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
-import { useRouter } from '../../app/router';
+import { navigateTo } from '../../app/router';
 import AssetCard from './AssetCard';
 import AssetReferences from './AssetReferences';
 import { CursorTail, useCursorFeed } from './CursorFeed';
@@ -114,7 +114,6 @@ export default function MediaAssets({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const notify = useOperationToast();
-  const router = useRouter();
   const [filters, setFilters] = useState(emptyFilters);
   const [applied, setApplied] = useState(emptyFilters);
   const [revision, setRevision] = useState(0);
@@ -140,7 +139,7 @@ export default function MediaAssets({ bootstrap }: PageProps) {
   function closeView() {
     const fromHuman = new URLSearchParams(window.location.search).get('fromHuman');
     const link = fromHuman && /^[1-9]\d*$/.test(fromHuman) && recordLink(bootstrap, 'digital-humans', 'human', fromHuman);
-    if (link) router.navigate(link);
+    if (link) navigateTo(link);
     else select(null);
   }
   function changeTab(next: AssetTab) {

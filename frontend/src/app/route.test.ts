@@ -96,7 +96,7 @@ describe('shouldInterceptClick', () => {
   });
 
   it('rejects a click whose default was already handled', () => {
-    const event = new MouseEvent('click');
+    const event = new MouseEvent('click', { cancelable: true });
     event.preventDefault();
     expect(shouldInterceptClick(event)).toBe(false);
   });

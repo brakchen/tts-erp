@@ -27,6 +27,17 @@ export const nativeNavigation = {
   },
 };
 
+let activeNavigate: ((href: string) => void) | undefined;
+
+/**
+ * Navigate through the mounted client router, or leave through the browser when a
+ * page renders without one (standalone page tests and embedded views).
+ */
+export function navigateTo(href: string): void {
+  if (activeNavigate) activeNavigate(href);
+  else nativeNavigation.assign(href);
+}
+
 interface RouterState {
   pageId: string;
   pathname: string;
@@ -117,6 +128,11 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
     swap({ pageId, pathname: url.pathname, search: url.search });
   }, [bootstrap, swap]);
 
+  useEffect(() => {
+    activeNavigate = navigate;
+    return () => { if (activeNavigate === navigate) activeNavigate = undefined; };
+  }, [navigate]);
+
   const prefetch = useCallback((href: string) => {
     const url = resolveHref(href);
     if (!url) return;
@@ -176,14 +192,16 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
       const href = anchor.getAttribute('href');
       if (href) prefetch(href);
     };
-    document.addEventListener('click', onClick);
+    // The capture phase is required: a press handler such as HeroUI's Link stops
+    // click propagation, so a bubbling listener never sees a sidebar click.
+    document.addEventListener('click', onClick, true);
     // pointerenter does not bubble, so the capture phase sees every entry.
     document.addEventListener('pointerenter', onPrefetch, true);
-    document.addEventListener('focusin', onPrefetch);
+    document.addEventListener('focusin', onPrefetch, true);
     return () => {
-      document.removeEventListener('click', onClick);
+      document.removeEventListener('click', onClick, true);
       document.removeEventListener('pointerenter', onPrefetch, true);
-      document.removeEventListener('focusin', onPrefetch);
+      document.removeEventListener('focusin', onPrefetch, true);
     };
   }, [bootstrap, navigate, prefetch]);
 
