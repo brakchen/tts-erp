@@ -21,8 +21,6 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
     REFUND_RATE_ALERT_THRESHOLD,
-    EvidenceKind,
-    EvidenceRequest,
     FocusedSelection,
     FxRateUnavailable,
     PriceCoverage,
@@ -35,11 +33,8 @@ from tts_erp_v2.analytics.spu_profitability import (
     RowView,
     SortDirection,
     SortField,
-    SpuEvidenceRead,
-    SpuNotFound,
     SpuPriceStats,
     is_price_sort_field,
-    read_evidence,
 )
 from tts_erp_v2.analytics.spu_profitability._compat import read_legacy_overview
 from tts_erp_v2.api.deps import get_session
@@ -724,112 +719,3 @@ def list_spu_roi(
         fee_value,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
     )
-
-
-drilldown_router = APIRouter(prefix="/v2/analytics/spu-roi", tags=["analytics"])
-
-
-def _evidence_payload(
-    result: SpuEvidenceRead, kind: EvidenceKind, scope: ProfitScope
-) -> dict:
-    rows = result.evidence.rows.get(kind, ())
-    payload = {
-        "spu_pk": result.spu_pk,
-        kind.value: [_wire_value(kind.value, dict(row)) for row in rows],
-        "meta": {
-            "rubric_version": result.rubric_version,
-            "computed_at": result.calculated_at.isoformat(),
-            "currency": {
-                "display": result.display_currency,
-                "native": {"ad": "USD", "sales_refund": "VND", "cost": "CNY"},
-            },
-        },
-    }
-    if kind is EvidenceKind.ORDERS:
-        payload.update(
-            {
-                "spu_id": result.spu_id,
-                "window": {
-                    "w_start": scope.start_date.isoformat()
-                    if scope.start_date
-                    else None,
-                    "w_end": scope.end_date.isoformat() if scope.end_date else None,
-                },
-            }
-        )
-        payload["meta"]["orders_truncated"] = len(rows) >= 500
-    if kind is EvidenceKind.ADS:
-        payload["meta"]["note"] = "广告域与日期窗口同语义裁剪"
-    return payload
-
-
-def _read_evidence(
-    request: Request,
-    sess: Session,
-    spu_pk: int,
-    kind: EvidenceKind,
-    w_start: date | None,
-    w_end: date | None,
-) -> dict | JSONResponse:
-    scope = _scope(None, True, w_start, w_end)
-    try:
-        result = read_evidence(
-            sess,
-            spu_pk=spu_pk,
-            evidence=EvidenceRequest(frozenset({kind})),
-            start_date=scope.start_date,
-            end_date=scope.end_date,
-        )
-    except FxRateUnavailable:
-        return _fx_error(request)
-    except ReportingTimezoneUnavailable as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except SpuNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _evidence_payload(result, kind, scope)
-
-
-@drilldown_router.get("/{spu_pk:int}/orders")
-def list_orders(
-    request: Request,
-    spu_pk: int,
-    sess: Session = Depends(get_session),  # noqa: B008
-    w_start: date | None = Query(default=None),  # noqa: B008
-    w_end: date | None = Query(default=None),  # noqa: B008
-) -> Any:
-    return _read_evidence(request, sess, spu_pk, EvidenceKind.ORDERS, w_start, w_end)
-
-
-@drilldown_router.get("/{spu_pk:int}/settlements")
-def list_settlements(
-    request: Request,
-    spu_pk: int,
-    sess: Session = Depends(get_session),  # noqa: B008
-    w_start: date | None = Query(default=None),  # noqa: B008
-    w_end: date | None = Query(default=None),  # noqa: B008
-) -> Any:
-    return _read_evidence(
-        request, sess, spu_pk, EvidenceKind.SETTLEMENTS, w_start, w_end
-    )
-
-
-@drilldown_router.get("/{spu_pk:int}/cases")
-def list_cases(
-    request: Request,
-    spu_pk: int,
-    sess: Session = Depends(get_session),  # noqa: B008
-    w_start: date | None = Query(default=None),  # noqa: B008
-    w_end: date | None = Query(default=None),  # noqa: B008
-) -> Any:
-    return _read_evidence(request, sess, spu_pk, EvidenceKind.CASES, w_start, w_end)
-
-
-@drilldown_router.get("/{spu_pk:int}/ads")
-def list_ads(
-    request: Request,
-    spu_pk: int,
-    sess: Session = Depends(get_session),  # noqa: B008
-    w_start: date | None = Query(default=None),  # noqa: B008
-    w_end: date | None = Query(default=None),  # noqa: B008
-) -> Any:
-    return _read_evidence(request, sess, spu_pk, EvidenceKind.ADS, w_start, w_end)

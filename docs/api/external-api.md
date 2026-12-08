@@ -629,15 +629,11 @@ separate work items — same proxy + router pattern.
 
 ### Analytics — SPU 盈利导航 (`/v2/analytics/spu-roi*`)
 
-SPU 盈利主端点和四个懒加载钻取端点是稳定的 readonly API。完整的当前实现、目标契约、字段矩阵、示例、页面交互、快照、预测隔离和验收要求集中在 [`docs/design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式和日期口径唯一来源是 [`docs/business/spu-profitability.md`](../business/spu-profitability.md)。本节只保留全局导航，避免在 API 总览中维护第二套盈利契约。
+SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四个懒加载钻取端点已于 2026-12-08 删除）。完整的当前实现、目标契约、字段矩阵、示例、页面交互、快照、预测隔离和验收要求集中在 [`docs/design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式和日期口径唯一来源是 [`docs/business/spu-profitability.md`](../business/spu-profitability.md)。本节只保留全局导航，避免在 API 总览中维护第二套盈利契约。
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
 | `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。`listed_only=true` 只返回目录状态 ACTIVATE（已上架）的 SPU，与 `include_all` 解耦。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接复用 ad_daily product 维度，per-campaign 状态解释唯一出口为 `campaign_status_view` |
-| `GET /v2/analytics/spu-roi/{spu_pk}/orders` | readonly | 订单与物流证据 |
-| `GET /v2/analytics/spu-roi/{spu_pk}/settlements` | readonly | 结算组件证据 |
-| `GET /v2/analytics/spu-roi/{spu_pk}/cases` | readonly | 售后证据 |
-| `GET /v2/analytics/spu-roi/{spu_pk}/ads` | readonly | 广告证据 |
 | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
 | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
 

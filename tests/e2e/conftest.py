@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -173,23 +172,13 @@ def first_sales_order() -> dict[str, Any]:
     return body[0]
 
 
-@pytest.fixture()
-def first_spu_roi_item() -> dict[str, Any]:
-    """live 库第一个 SPU-ROI 行（钻取链式用例的数据锚点）。"""
-    status, body = request_json("GET", "/v2/analytics/spu-roi?limit=1")
-    assert status == 200, body
-    items = body.get("items") if isinstance(body, dict) else None
-    if not items:
-        pytest.skip("live 库暂无 SPU-ROI 数据，跳过钻取链式用例")
-    return items[0]
-
 
 # ── 浏览器渲染冒烟（live 层）────────────────────────────────────────
 #
 # 断言片段与 Renderer 的单一来源是 tests/render_support.py（browser 层共用）；
 # 本层只负责「打真服务 + 真 key」：base_url() + service_key()。
 
-from render_support import (  # noqa: E402
+from render_support import (
     PAGE_SLUGS,
     Renderer,
     normalize_stack,
@@ -198,12 +187,12 @@ from render_support import (  # noqa: E402
 
 __all__ = [
     "PAGE_SLUGS",
-    "request_json",
-    "request_no_redirect",
     "base_url",
-    "service_key",
     "normalize_stack",
     "page_path",
+    "request_json",
+    "request_no_redirect",
+    "service_key",
 ]
 
 
@@ -219,7 +208,7 @@ def renderer():
     pw = sync_playwright().start()
     try:
         browser = pw.chromium.launch(headless=True)
-    except Exception as exc:  # pragma: no cover - 环境相关
+    except Exception as exc:  # noqa: BLE001
         pw.stop()
         pytest.skip(f"chromium 启动失败: {exc}")
     instance = Renderer(browser, base_url(), key=service_key())

@@ -307,13 +307,6 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         READ_METHODS,
-        "/v2/analytics/spu-roi/",
-        (),
-        _SPU_ROI_PAGES,
-        "SPU ROI 四 tab 钻取（ads / cases / orders / settlements）",
-    ),
-    RoutePageRule(
-        READ_METHODS,
         "/v2/analytics/spu-profit-deterioration",
         (),
         _codes("spu-profit-deterioration"),

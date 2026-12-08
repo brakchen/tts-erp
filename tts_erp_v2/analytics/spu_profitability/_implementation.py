@@ -126,7 +126,7 @@ _TRACK_ACTION_CODE_DELIVERED = 50101  # "Your package was delivered!"
 _DELIVERY_TERMINAL_ORDER_STATUSES = ("DELIVERED", "COMPLETED")
 _DELIVERY_TERMINAL_SHIPMENT_STATUSES = ("DELIVERED",)
 
-# 钻取面板 orders 上限（D6 拍板）
+# 明细 orders 上限（D6 拍板；原行内钻取面板已删除，仅 explain_spu 使用）
 _ORDERS_MAX = 500
 
 # Keep aligned with the single-timezone region whitelist documented in
@@ -1509,7 +1509,7 @@ _SQL_ROI_UNATTRIBUTED = text(
 )
 
 # ═════════════════════════════════════════════════════════════════════
-# 钻取面板 SQL（§6.3）
+# 明细 SQL（§6.3；原行内钻取面板已删除，仅 explain_spu 使用）
 # ═════════════════════════════════════════════════════════════════════
 
 # /orders — 单 SPU 窗口内订单 + 物流 + tracking
@@ -3529,7 +3529,7 @@ def _query_spu_roi(
 
 
 # ═════════════════════════════════════════════════════════════════════
-# 钻取面板查询（§6.3）
+# 明细查询（§6.3；原行内钻取面板已删除，仅 explain_spu 使用）
 # ═════════════════════════════════════════════════════════════════════
 
 

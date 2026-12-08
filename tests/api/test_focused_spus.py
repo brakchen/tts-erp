@@ -88,7 +88,6 @@ def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key
     summary = (directory / "Summary.tsx").read_text(encoding="utf-8")
     page = (directory / "index.tsx").read_text(encoding="utf-8")
     table = (directory / "ProfitabilityTable.tsx").read_text(encoding="utf-8")
-    drill = (directory / "DrillDetails.tsx").read_text(encoding="utf-8")
     expected = (
         "sum-total-orders", "sum-spend", "sum-orders", "sum-sales",
         "sum-refund-count", "sum-refund-rate", "sum-loss-qty", "sum-loss-rate",
@@ -105,11 +104,10 @@ def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key
         assert f"'{hook}'" in summary, hook
     for hook in ("summaries", "fee-card"):
         assert f'id="{hook}"' in summary
-    for component in ("<Summary ", "<FeeFacts ", "<PriceSummary ", "<ProfitabilityTable ", "<DrillDetails "):
+    for component in ("<Summary ", "<FeeFacts ", "<PriceSummary ", "<ProfitabilityTable "):
         assert component in page
     assert 'id="rows"' in table and 'id="filter-limit"' in page
     assert '<OffsetPagination label="SPU ROI 分页"' in page
-    assert "<Metrics values={row}" in drill
     for retired in ("sum-unresolved-qty", "sum-projected-terminal-loss-qty"):
         assert retired not in summary and retired not in page
 

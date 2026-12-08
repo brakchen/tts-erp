@@ -30,7 +30,7 @@ const base: ProfitRow = { spu_pk: '101', spu_id: 'TEST_SPU', title: 'TEST 商品
 
 async function mount(props: { onSelect?: (spuId: string, selected: boolean) => void } = {}) {
   await act(async () => {
-    render(<ProfitabilityTable root="" rows={[]} sort="roi_real" order="desc" prices={false} meta={{}} selectedKey={null} selected={[]} onSelect={props.onSelect ?? (() => {})} onSort={() => {}} onDrill={() => {}} onZoom={() => {}} />);
+    render(<ProfitabilityTable root="" rows={[]} sort="roi_real" order="desc" prices={false} meta={{}} selected={[]} onSelect={props.onSelect ?? (() => {})} onSort={() => {}} onZoom={() => {}} />);
   });
 }
 

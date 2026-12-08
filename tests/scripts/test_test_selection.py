@@ -169,7 +169,6 @@ def test_shipment_stub_selection_keeps_all_writers_and_financial_readers(
     plan = select([path])
     assert set(selection_module.SHIPMENT_STUB_TESTS) == set(plan.backend)
     assert "tests/jobs_tiktok" in plan.backend
-    assert "tests/api/test_spu_roi_evidence.py" in plan.backend
     assert "tests/api/test_spu_roi_query_efficiency.py" in plan.backend
     assert {
         "tests/analytics",
