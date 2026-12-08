@@ -557,8 +557,17 @@ def jobs(
     offset: int = Query(0, ge=0),
 ) -> dict:
     _batch(session, batch_id)
-    rows = session.scalars(
-        select(GenerationJob)
+    # Only the columns _job_out reads.
+    rows = session.execute(
+        select(
+            GenerationJob.id,
+            GenerationJob.batch_id,
+            GenerationJob.status,
+            GenerationJob.error,
+            GenerationJob.seed,
+            GenerationJob.inputs,
+            GenerationJob.current_attempt_id,
+        )
         .where(GenerationJob.batch_id == batch_id)
         .order_by(
             GenerationJob.inputs["imageId"].astext,
@@ -568,11 +577,11 @@ def jobs(
         )
         .limit(limit)
         .offset(offset)
-    )
+    ).all()
     return {"items": [_job_out(job) for job in rows]}
 
 
-def _job_out(job: GenerationJob) -> dict:
+def _job_out(job: Any) -> dict:
     return {
         "id": job.id,
         "batchId": job.batch_id,
@@ -610,11 +619,25 @@ def _lock_batch_job(
 @router.get("/jobs/{job_id}")
 def job_detail(job_id: str, session: SessionDep) -> dict:
     job = _job(session, job_id)
-    attempts = session.scalars(
-        select(GenerationAttempt)
+    # Only the columns the attempt payload reads.
+    attempts = session.execute(
+        select(
+            GenerationAttempt.id,
+            GenerationAttempt.number,
+            GenerationAttempt.task_id,
+            GenerationAttempt.cloud_status,
+            GenerationAttempt.reserved,
+            GenerationAttempt.request_hash,
+            GenerationAttempt.asset_hashes,
+            GenerationAttempt.receipt,
+            GenerationAttempt.usage,
+            GenerationAttempt.error,
+            GenerationAttempt.last_polled_at,
+            GenerationAttempt.resolution,
+        )
         .where(GenerationAttempt.job_id == job.id)
         .order_by(GenerationAttempt.number)
-    )
+    ).all()
     return {
         **_job_out(job),
         "attempts": [
@@ -735,11 +758,17 @@ def retry(job_id: str, session: SessionDep) -> dict:
 @router.get("/jobs/{job_id}/artifacts")
 def artifacts(job_id: str, session: SessionDep) -> dict:
     job = _job(session, job_id)
-    rows = session.scalars(
-        select(GenerationArtifact).where(
-            GenerationArtifact.attempt_id == job.current_attempt_id
-        )
-    )
+    # Only the columns the artifact payload reads.
+    rows = session.execute(
+        select(
+            GenerationArtifact.id,
+            GenerationArtifact.kind,
+            GenerationArtifact.spec,
+            GenerationArtifact.sha256,
+            GenerationArtifact.bucket,
+            GenerationArtifact.object_key,
+        ).where(GenerationArtifact.attempt_id == job.current_attempt_id)
+    ).all()
     store = get_store()
     return {
         "items": [

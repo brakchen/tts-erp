@@ -111,8 +111,24 @@ class Worker:
                     )
                 )
                 checked_quotas: set[str] = set()
+                # One statement for the batches of every candidate instead of
+                # one session.get per candidate. The candidate query and the
+                # iteration order are untouched, and the ORM lookup returns
+                # the same identity-map instances the session.get did.
+                batches_by_id: dict[str, GenerationBatch] = {}
+                if candidates:
+                    batches_by_id = {
+                        row.id: row
+                        for row in session.scalars(
+                            select(GenerationBatch).where(
+                                GenerationBatch.id.in_(
+                                    {job.batch_id for job in candidates}
+                                )
+                            )
+                        ).all()
+                    }
                 for job in sorted(candidates, key=lambda item: item.created_at):
-                    batch = session.get(GenerationBatch, job.batch_id)
+                    batch = batches_by_id.get(job.batch_id)
                     try:
                         key = (
                             load_runninghub_api_key(
