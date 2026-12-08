@@ -92,10 +92,15 @@ def _cleanup(db_engine: Engine, *shop_pks: int) -> None:
     with db_engine.begin() as connection:
         for shop_pk in shop_pks:
             # pi-lens-ignore: python-sql-injection
-            connection.execute(
-                text("DELETE FROM analytics.bi_shop_daily WHERE shop_pk = :shop"),
-                {"shop": shop_pk},
-            )
+            for table in (
+                "analytics.bi_shop_daily",
+                "analytics.bi_spu_daily",
+                "analytics.bi_scope_daily",
+            ):
+                connection.execute(
+                    text(f"DELETE FROM {table} WHERE shop_pk = :shop"),
+                    {"shop": shop_pk},
+                )
         for seller in (SELLER, IDLE_SELLER):
             # pi-lens-ignore: python-sql-injection
             connection.execute(
@@ -529,3 +534,129 @@ def test_all_shops_roi_sums_the_components_across_shops(
     assert shop_roi.roi_real != other_roi.roi_real
     average = (shop_roi.roi_real + other_roi.roi_real) / Decimal(2)
     assert point["roi_real"] != cockpit_mod._money(average)
+
+
+def _seed_single_order(db_engine: Engine, env: dict) -> None:
+    """One paid order on the first day of the window."""
+    with Session(db_engine) as session:
+        _seed_order_at(
+            session,
+            shop_pk=env["shop_pk"],
+            spu_pk=env["spu_pk"],
+            key="spu",
+            at=MORNING_AT,
+        )
+        _seed_ad(session, seller=SELLER, day=DAY_A)
+        session.commit()
+
+
+def test_totals_and_top_spus_match_the_engine_path(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """预聚合可用时 totals / top_spus 与引擎现算逐字段一致。
+
+    集合语义：totals 覆盖宽集合（全部状态），top_spus 只来自在售集合——与
+    窗口 read_overview 完全一致。
+    """
+
+    _seed_single_order(db_engine, env)
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    served = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert served["totals_source"] == "preagg"
+
+    # 引擎现算路径：关掉预聚合开关（整窗回退，不混合）。
+    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    engine = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert engine["totals_source"] == "engine"
+
+    assert served["totals"] == engine["totals"]
+    assert served["top_spus"] == engine["top_spus"]
+    assert served["totals"]["spu_count"] == engine["totals"]["spu_count"]
+
+
+def test_spu_preagg_falls_back_when_the_scope_table_has_a_hole(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """覆盖不全（缺行）时整窗回退引擎，结果与预聚合路径逐字段一致。"""
+
+    _seed_single_order(db_engine, env)
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    baseline = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert baseline["totals_source"] == "preagg"
+
+    with db_engine.begin() as connection:
+        # pi-lens-ignore: python-sql-injection
+        connection.execute(
+            text(
+                "DELETE FROM analytics.bi_scope_daily "
+                "WHERE shop_pk = :shop AND report_day = :day"
+            ),
+            {"shop": env["shop_pk"], "day": DAY_B},
+        )
+
+    broken = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert broken["totals_source"] == "engine"
+    assert broken["totals"] == baseline["totals"]
+    assert broken["top_spus"] == baseline["top_spus"]
+
+
+def test_spu_preagg_falls_back_when_the_scope_version_is_out_of_date(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """版本不符时整窗回退引擎。"""
+
+    _seed_single_order(db_engine, env)
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    with db_engine.begin() as connection:
+        # pi-lens-ignore: python-sql-injection
+        connection.execute(
+            text(
+                "UPDATE analytics.bi_scope_daily SET calculation_version = "
+                "'bi-scope-preagg-v0' WHERE shop_pk = :shop"
+            ),
+            {"shop": env["shop_pk"]},
+        )
+
+    stale = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert stale["totals_source"] == "engine"
+
+
+def test_spu_preagg_falls_back_when_the_snapshot_is_too_old(
+    db_engine: Engine, env: dict, monkeypatch
+) -> None:
+    """快照过旧（超过 30 分钟）时整窗回退引擎。"""
+
+    _seed_single_order(db_engine, env)
+    _freeze(monkeypatch, FROZEN_NOW)
+    assert _run_job(db_engine).skipped is False
+
+    with db_engine.begin() as connection:
+        # pi-lens-ignore: python-sql-injection
+        connection.execute(
+            text(
+                "UPDATE analytics.bi_scope_daily SET calculated_at = "
+                "calculated_at - interval '2 hours' WHERE shop_pk = :shop"
+            ),
+            {"shop": env["shop_pk"]},
+        )
+
+    stale = _payload(
+        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
+    )
+    assert stale["totals_source"] == "engine"

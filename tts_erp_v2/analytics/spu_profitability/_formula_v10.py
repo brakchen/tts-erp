@@ -180,6 +180,93 @@ class OrderMetrics:
     cancel_rate: Decimal | None
 
 
+@dataclass(frozen=True, slots=True)
+class SpuDailySums:
+    """One SPU's window-level sums of its daily additive facts.
+
+    The v10 formula is linear in these inputs, so the window value of one SPU
+    is the sum of its daily values.  The sums are therefore the unit the
+    daily pre-aggregation table stores: one row per (shop, SPU, day), summed
+    by the database before the formula runs.
+
+    Every amount keeps its native currency (VND for sales and refunds, USD
+    for ad spend) and every count stays an integer; the per-SPU unit cost and
+    the per-shop fee rate are not day-scoped and are not part of the sums.
+    """
+
+    spend_usd: Decimal
+    ad_gmv_usd: Decimal
+    ad_orders: int
+    order_count: int
+    settled_order_count: int
+    cancelled_orders: int
+    domestic_cancelled_orders: int
+    overseas_cancelled_orders: int
+    units_sold: int
+    strict_full_loss_cancelled_qty: int
+    strict_full_loss_qty: int
+    strict_full_loss_order_count: int
+    refund_order_count: int
+    refund_only_qty: int
+    refund_return_qty: int
+    refund_cancelled_qty: int
+    refund_cancelled_missing_lines: int
+    sales_vnd: Decimal
+    settled_net_vnd: Decimal
+    settled_sales_vnd: Decimal
+    unsettled_sales_vnd: Decimal
+    confirmed_unsettled_refund_vnd: Decimal
+    refund_only_vnd: Decimal
+    refund_return_vnd: Decimal
+    refund_cancelled_vnd: Decimal
+    cancelled_sales_vnd: Decimal
+
+
+def formula_input_from_sums(
+    sums: SpuDailySums,
+    *,
+    constants: SpuFormulaConstants,
+    fx: FxBasis,
+) -> FormulaInput:
+    """The window-level formula input of one SPU, from its summed daily facts.
+
+    One owner for the mapping from summed facts to formula inputs: the
+    engine's own sum_spu_daily_facts and a reader that sums the daily
+    pre-aggregation rows in SQL both go through here, so the two cannot
+    drift apart.
+    """
+
+    return FormulaInput(
+        spend_usd=sums.spend_usd,
+        ad_gmv_usd=sums.ad_gmv_usd,
+        ad_orders=sums.ad_orders,
+        order_count=sums.order_count,
+        cancelled_orders=sums.cancelled_orders,
+        domestic_cancelled_orders=sums.domestic_cancelled_orders,
+        overseas_cancelled_orders=sums.overseas_cancelled_orders,
+        units_sold=sums.units_sold,
+        strict_full_loss_cancelled_qty=sums.strict_full_loss_cancelled_qty,
+        strict_full_loss_qty=sums.strict_full_loss_qty,
+        strict_full_loss_order_count=sums.strict_full_loss_order_count,
+        refund_order_count=sums.refund_order_count,
+        refund_only_qty=sums.refund_only_qty,
+        refund_return_qty=sums.refund_return_qty,
+        sales_vnd=sums.sales_vnd,
+        settled_net_vnd=sums.settled_net_vnd,
+        settled_sales_vnd=sums.settled_sales_vnd,
+        unsettled_sales_vnd=sums.unsettled_sales_vnd,
+        confirmed_unsettled_refund_vnd=sums.confirmed_unsettled_refund_vnd,
+        refund_only_vnd=sums.refund_only_vnd,
+        refund_return_vnd=sums.refund_return_vnd,
+        refund_cancelled_vnd=sums.refund_cancelled_vnd,
+        cancelled_sales_vnd=sums.cancelled_sales_vnd,
+        unit_cost_cny=constants.unit_cost_cny,
+        usd_cny=fx.usd_cny,
+        usd_vnd=fx.usd_vnd,
+        unsettled_fee_rate=constants.unsettled_fee_rate,
+    )
+
+
 def sum_spu_daily_facts(
     facts: Iterable[SpuDailyFacts],
     *,
@@ -199,6 +286,7 @@ def sum_spu_daily_facts(
     ad_gmv_usd = Decimal(0)
     ad_orders = 0
     order_count = 0
+    settled_order_count = 0
     cancelled_orders = 0
     domestic_cancelled_orders = 0
     overseas_cancelled_orders = 0
@@ -209,6 +297,8 @@ def sum_spu_daily_facts(
     refund_order_count = 0
     refund_only_qty = 0
     refund_return_qty = 0
+    refund_cancelled_qty = 0
+    refund_cancelled_missing_lines = 0
     sales_vnd = Decimal(0)
     settled_net_vnd = Decimal(0)
     settled_sales_vnd = Decimal(0)
@@ -224,6 +314,7 @@ def sum_spu_daily_facts(
         ad_gmv_usd += fact.ad_gmv_usd
         ad_orders += fact.ad_orders
         order_count += fact.order_count
+        settled_order_count += fact.settled_order_count
         cancelled_orders += fact.cancelled_orders
         domestic_cancelled_orders += fact.domestic_cancelled_orders
         overseas_cancelled_orders += fact.overseas_cancelled_orders
@@ -234,6 +325,8 @@ def sum_spu_daily_facts(
         refund_order_count += fact.refund_order_count
         refund_only_qty += fact.refund_only_qty
         refund_return_qty += fact.refund_return_qty
+        refund_cancelled_qty += fact.refund_cancelled_qty
+        refund_cancelled_missing_lines += fact.refund_cancelled_missing_lines
         sales_vnd += fact.sales_vnd
         settled_net_vnd += fact.settled_net_vnd
         settled_sales_vnd += fact.settled_sales_vnd
@@ -244,34 +337,37 @@ def sum_spu_daily_facts(
         refund_cancelled_vnd += fact.refund_cancelled_vnd
         cancelled_sales_vnd += fact.cancelled_sales_vnd
 
-    return FormulaInput(
-        spend_usd=spend_usd,
-        ad_gmv_usd=ad_gmv_usd,
-        ad_orders=ad_orders,
-        order_count=order_count,
-        cancelled_orders=cancelled_orders,
-        domestic_cancelled_orders=domestic_cancelled_orders,
-        overseas_cancelled_orders=overseas_cancelled_orders,
-        units_sold=units_sold,
-        strict_full_loss_cancelled_qty=strict_full_loss_cancelled_qty,
-        strict_full_loss_qty=strict_full_loss_qty,
-        strict_full_loss_order_count=strict_full_loss_order_count,
-        refund_order_count=refund_order_count,
-        refund_only_qty=refund_only_qty,
-        refund_return_qty=refund_return_qty,
-        sales_vnd=sales_vnd,
-        settled_net_vnd=settled_net_vnd,
-        settled_sales_vnd=settled_sales_vnd,
-        unsettled_sales_vnd=unsettled_sales_vnd,
-        confirmed_unsettled_refund_vnd=confirmed_unsettled_refund_vnd,
-        refund_only_vnd=refund_only_vnd,
-        refund_return_vnd=refund_return_vnd,
-        refund_cancelled_vnd=refund_cancelled_vnd,
-        cancelled_sales_vnd=cancelled_sales_vnd,
-        unit_cost_cny=constants.unit_cost_cny,
-        usd_cny=fx.usd_cny,
-        usd_vnd=fx.usd_vnd,
-        unsettled_fee_rate=constants.unsettled_fee_rate,
+    return formula_input_from_sums(
+        SpuDailySums(
+            spend_usd=spend_usd,
+            ad_gmv_usd=ad_gmv_usd,
+            ad_orders=ad_orders,
+            order_count=order_count,
+            settled_order_count=settled_order_count,
+            cancelled_orders=cancelled_orders,
+            domestic_cancelled_orders=domestic_cancelled_orders,
+            overseas_cancelled_orders=overseas_cancelled_orders,
+            units_sold=units_sold,
+            strict_full_loss_cancelled_qty=strict_full_loss_cancelled_qty,
+            strict_full_loss_qty=strict_full_loss_qty,
+            strict_full_loss_order_count=strict_full_loss_order_count,
+            refund_order_count=refund_order_count,
+            refund_only_qty=refund_only_qty,
+            refund_return_qty=refund_return_qty,
+            refund_cancelled_qty=refund_cancelled_qty,
+            refund_cancelled_missing_lines=refund_cancelled_missing_lines,
+            sales_vnd=sales_vnd,
+            settled_net_vnd=settled_net_vnd,
+            settled_sales_vnd=settled_sales_vnd,
+            unsettled_sales_vnd=unsettled_sales_vnd,
+            confirmed_unsettled_refund_vnd=confirmed_unsettled_refund_vnd,
+            refund_only_vnd=refund_only_vnd,
+            refund_return_vnd=refund_return_vnd,
+            refund_cancelled_vnd=refund_cancelled_vnd,
+            cancelled_sales_vnd=cancelled_sales_vnd,
+        ),
+        constants=constants,
+        fx=fx,
     )
 
 
@@ -637,6 +733,70 @@ def daily_roi_ratios(
         roi_breakeven,
         ad_system_actual_roi,
         ad_system_breakeven_roi,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeOverallRatios:
+    """The scope-level ratios and the two ad-spend capacities of one scope.
+
+    The same shape as the window totals: the ratios are quotients of the
+    summed components, so the components are summed across SPUs and shops
+    first and divided afterwards.
+    """
+
+    roi_real: Decimal | None
+    roi_breakeven: Decimal | None
+    ad_system_actual_roi: Decimal | None
+    ad_system_breakeven_roi: Decimal | None
+    ad_system_max_ad_spend_cny: Decimal
+    ad_system_remaining_ad_spend_capacity_cny: Decimal
+
+
+def scope_overall_ratios(
+    *,
+    net_revenue_cny: Decimal,
+    strict_full_loss_cost_cny: Decimal,
+    spend_cny: Decimal,
+    cogs_kept_cny: Decimal,
+    cogs_total_cny: Decimal,
+    gmv_ad_cny: Decimal,
+) -> ScopeOverallRatios:
+    """The scope-level ratios of one aggregation scope, from its components.
+
+    Same inputs, same arithmetic and the same "no solution" conditions as the
+    window totals: the ratios are quotients of the summed components, so the
+    components are summed across SPUs and shops first and divided afterwards.
+
+    This is the single owner of the arithmetic, so the engine's window read
+    and a reader that re-derives the ratios from stored components cannot
+    drift apart.  The four ratios come from daily_roi_ratios, so the scope
+    path and the daily path share one set of conditions.
+    """
+
+    nc_prime_cny = net_revenue_cny - strict_full_loss_cost_cny
+    ad_system_max_ad_spend_cny = net_revenue_cny - cogs_total_cny
+    (
+        roi_real,
+        roi_breakeven,
+        ad_system_actual_roi,
+        ad_system_breakeven_roi,
+    ) = daily_roi_ratios(
+        nc_prime_cny=nc_prime_cny,
+        spend_cny=spend_cny,
+        cogs_kept_cny=cogs_kept_cny,
+        ad_gmv_cny=gmv_ad_cny,
+        ad_max_spend_cny=ad_system_max_ad_spend_cny,
+    )
+    return ScopeOverallRatios(
+        roi_real=roi_real,
+        roi_breakeven=roi_breakeven,
+        ad_system_actual_roi=ad_system_actual_roi,
+        ad_system_breakeven_roi=ad_system_breakeven_roi,
+        ad_system_max_ad_spend_cny=ad_system_max_ad_spend_cny,
+        ad_system_remaining_ad_spend_capacity_cny=(
+            ad_system_max_ad_spend_cny - spend_cny
+        ),
     )
 
 

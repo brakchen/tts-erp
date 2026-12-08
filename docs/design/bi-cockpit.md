@@ -86,8 +86,11 @@
 
 - `data_source`：`preagg` 表示 `series` / `shops` / `previous` 读自店铺日级指标表
   `analytics.bi_shop_daily`；`engine` 表示这三段由事实 SQL 现算（指标表未覆盖该窗口、
-  快照超过 30 分钟未刷新，或 `TTS_ERP_BI_PREAGG_READ=0`）。`totals` 与 `top_spus`
-  两种情况下都由利润引擎现算。
+  快照超过 30 分钟未刷新，或 `TTS_ERP_BI_PREAGG_READ=0`）。
+- `totals_source`：`preagg` 表示 `totals` 与 `top_spus` 读自 SPU / scope 日级预聚合表
+  `analytics.bi_spu_daily` / `analytics.bi_scope_daily`；`engine` 表示这两段由利润引擎
+  现算（覆盖不全、版本不符、快照过旧，或 `TTS_ERP_BI_PREAGG_READ=0`）。两者不混合：
+  一个窗口要么整窗走预聚合，要么整窗走引擎。
 - `snapshot`：`data_source=preagg` 时给出本窗口指标行的最新 `calculated_at` 与口径
   版本；`engine` 时为 `null`。
 
@@ -95,7 +98,7 @@
 
 | 指标 | 来源 | 口径 |
 | --- | --- | --- |
-| 窗口汇总、净收入、净利、真实 ROI、退款率、Top SPU | `tts_erp_v2.analytics.spu_profitability.read_overview` | 与 `/v2/analytics/spu-roi` 完全同源；`totals` 覆盖完整 scope，不受 `limit` 影响 |
+| 窗口汇总、净收入、净利、真实 ROI、退款率、Top SPU | `totals_source=preagg` 时读 `analytics.bi_spu_daily` + `analytics.bi_scope_daily`；否则 `tts_erp_v2.analytics.spu_profitability.read_overview` | 与 `/v2/analytics/spu-roi` 完全同源；`totals` 覆盖完整 scope（宽集合：全部状态，不受目录过滤影响），不受 `limit` 影响；`top_spus` 只来自明细集合（在售），与 `overview.items` 同口径 |
 | 日 GMV | `commerce.sales_orders` + `commerce.sales_order_lines` | paid 状态订单（`PAID_SALES_ORDER_STATUSES`）的 `quantity × unit_price`，VND → CNY |
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
@@ -151,7 +154,7 @@ PostgreSQL 回滚，不留半成品。
 - **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。预聚合与现算两条路径口径一致。
 - **全部店铺**：`data_source=engine` 时沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面标注“全部店铺 · UTC 日界”。`data_source=preagg` 时按**各店本地日界**（指标表只存各店本地一套日界，全店聚合时把各店本地日行直接相加），响应 `timezone_source=all-shops-shop-local`、`timezone=shop-local`，页面标注“全部店铺 · 各店本地日界”。这与 AGENTS.md §4「报表日期按店铺本地时区分组」一致。
 - 不猜测：单店永远是店铺本地；全店只有上面两种明确标注的口径，不存在第三种。
-- **过渡状态**：`data_source=preagg` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 仍由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。补齐 SPU 日级指标（`bi_spu_daily`）后 `totals` / `top_spus` 才会切到同一日界。`series` 内部的 `net_profit` 与四个按天 ROI 已经是同源同日界（预聚合时都来自指标表，回退时都来自同一次引擎日读），不存在「净利走本地日界、ROI 走 UTC 日界」的混合。
+- **过渡状态**：`data_source=preagg` 且 `totals_source=engine` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。SPU 日级指标（`bi_spu_daily`）就位并回填后，`totals_source` 变为 `preagg`，`totals` / `top_spus` 与 `series` 一起切到同一日界。`series` 内部的 `net_profit` 与四个按天 ROI 已经是同源同日界（预聚合时都来自指标表，回退时都来自同一次引擎日读），不存在「净利走本地日界、ROI 走 UTC 日界」的混合。
 - 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。预聚合路径用 `has_activity` 推导同样的起止日，零填充行不会把区间撑大。
 
 ## 6. 权限与页面

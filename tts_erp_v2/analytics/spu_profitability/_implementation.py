@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
@@ -33,6 +33,7 @@ from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     calculate_order_metrics,
     calculate_projection,
     daily_roi_ratios,
+    scope_overall_ratios,
 )
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceStatsBasis,
@@ -3280,23 +3281,6 @@ def _query_spu_roi(
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
-    # 整体实际 ROI = ΣNC′ / Σspend（全 CNY）。领域层保留 Decimal。
-    overall_roi: Decimal | None = None
-    if total_spend != 0:
-        overall_nc_prime = total_net_revenue_cny - total_strict_full_loss_cost
-        overall_roi = overall_nc_prime / total_spend
-
-    ad_system_actual_roi: Decimal | None = None
-    if money_total["spend"] != 0:
-        ad_system_actual_roi = money_total["gmv_ad"] / money_total["spend"]
-    ad_system_max_ad_spend = money_total["net_revenue"] - money_total["cogs_total"]
-    ad_system_remaining_ad_spend_capacity = (
-        ad_system_max_ad_spend - money_total["spend"]
-    )
-    ad_system_breakeven_roi: Decimal | None = None
-    if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0:
-        ad_system_breakeven_roi = money_total["gmv_ad"] / ad_system_max_ad_spend
-
     spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
@@ -3388,12 +3372,24 @@ def _query_spu_roi(
     # 有效销售额可按 SPU 行加总；订单数量必须使用上面的全局去重事实。
     effective_sales_total = money_total["effective_sales"]
 
-    # 整体保本 ROI = NC' / (NC' - COGS_kept)
-    overall_nc_prime = total_net_revenue_cny - total_strict_full_loss_cost
-    overall_breakeven: Decimal | None = None
-    breakeven_denom = overall_nc_prime - total_cogs_kept
-    if total_spend != 0 and breakeven_denom > 0:
-        overall_breakeven = overall_nc_prime / breakeven_denom
+    # 大盘口径的比率：唯一 owner 是公共纯函数 scope_overall_ratios。窗口 totals
+    # 与预聚合读侧走同一套输入与同一套无解条件，两条路径不会漂移。
+    overall_ratios = scope_overall_ratios(
+        net_revenue_cny=total_net_revenue_cny,
+        strict_full_loss_cost_cny=total_strict_full_loss_cost,
+        spend_cny=total_spend,
+        cogs_kept_cny=total_cogs_kept,
+        cogs_total_cny=money_total["cogs_total"],
+        gmv_ad_cny=money_total["gmv_ad"],
+    )
+    overall_roi = overall_ratios.roi_real
+    overall_breakeven = overall_ratios.roi_breakeven
+    ad_system_actual_roi = overall_ratios.ad_system_actual_roi
+    ad_system_breakeven_roi = overall_ratios.ad_system_breakeven_roi
+    ad_system_max_ad_spend = overall_ratios.ad_system_max_ad_spend_cny
+    ad_system_remaining_ad_spend_capacity = (
+        overall_ratios.ad_system_remaining_ad_spend_capacity_cny
+    )
 
     totals = ProfitabilityTotals(
         # row_count 是大盘集合的 SPU 数；它与明细行数（total）允许不相等。
@@ -4379,6 +4375,42 @@ def _daily_scope_catalog(
     return list(sess.execute(query.statement, query.params).mappings())
 
 
+def _wide_scope_catalog(
+    sess: Session, scope: ProfitScope
+) -> list[Mapping[str, Any]]:
+    """Read the wide (大盘) catalog of one scope: no directory filter.
+
+    Same shop and same authorization as the listing catalog, but every
+    catalog filter (status, spu_ids, focused membership, search text) is
+    dropped.  The window totals use exactly this set, so the daily facts
+    of a scope must be able to cover it.
+    """
+
+    query = wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
+    return list(sess.execute(query.statement, query.params).mappings())
+
+
+def read_wide_catalog(
+    sess: Session, *, shop_pk: int | None
+) -> tuple[Mapping[str, Any], ...]:
+    """The wide (大盘) catalog of one shop scope, for readers that need it.
+
+    Authorization is a security boundary, not a catalog filter, so it
+    constrains this set exactly as it constrains the listing set.
+    """
+
+    query = wide_spu_query(shop_pk=shop_pk, only_spu_pk=None)
+    return tuple(sess.execute(query.statement, query.params).mappings())
+
+
+def read_daily_scope_catalog(
+    sess: Session, *, scope: ProfitScope
+) -> tuple[Mapping[str, Any], ...]:
+    """The listing catalog the daily read uses for one scope."""
+
+    return tuple(_daily_scope_catalog(sess, scope))
+
+
 def _counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
     """Read the SPU set the scope-level counts are defined over.
 
@@ -4460,7 +4492,12 @@ def _daily_projection_params(
 
 
 def _read_spu_daily_facts(
-    sess: Session, *, scope: ProfitScope, calculated_at: datetime
+    sess: Session,
+    *,
+    scope: ProfitScope,
+    calculated_at: datetime,
+    wide: bool = False,
+    catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[SpuDailyFacts, ...]:
     """Read the additive facts of one scope, split by (shop, SPU, day).
 
@@ -4470,6 +4507,12 @@ def _read_spu_daily_facts(
     count stays an integer: no CNY conversion and no formula output happens
     here.
 
+    wide=True swaps the listing catalog for the wide (大盘) catalog: same
+    shop and same authorization, but no directory filter.  The window
+    totals are summed over that wide set, so a pre-aggregation job must
+    read the wide set or its totals would miss the non-active SPUs that
+    still carry orders.
+
     Orders without an order_time and without a paid_at have no attributable
     day and are left out; they can only appear in a window that is unbounded
     on both sides.
@@ -4477,7 +4520,12 @@ def _read_spu_daily_facts(
 
     reporting_tz = _scope_reporting_timezone(sess, scope)
     ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    catalog = _daily_scope_catalog(sess, scope)
+    if catalog is None:
+        catalog = (
+            _wide_scope_catalog(sess, scope)
+            if wide
+            else _daily_scope_catalog(sess, scope)
+        )
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     if not selected_pks:
         return ()
@@ -4729,6 +4777,8 @@ def _read_formula_constants(
     scope: ProfitScope,
     calculated_at: datetime,
     fee_rate: Decimal | None = None,
+    wide: bool = False,
+    catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> FormulaConstants:
     """Resolve the per-SPU formula constants of one scope with the engine's own code.
 
@@ -4738,7 +4788,12 @@ def _read_formula_constants(
     """
 
     fx_basis = _resolve_fx_basis(sess)
-    catalog = _daily_scope_catalog(sess, scope)
+    if catalog is None:
+        catalog = (
+            _wide_scope_catalog(sess, scope)
+            if wide
+            else _daily_scope_catalog(sess, scope)
+        )
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     if not selected_pks:
         return FormulaConstants(fx=fx_basis, by_spu=())
