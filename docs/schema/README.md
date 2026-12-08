@@ -19,18 +19,22 @@
    ```
    `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
    `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0102_bi_shop_daily_roi`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0103_perf_query_indexes`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
    落后于 head 的库（例如旧的 `tts_erp_v3_test`）会把旧结构写进文档，不要用。
    实例级扩展（如 `pg_stat_statements`）属容器配置，不在快照范围内。
+
+   > ⚠️ **快照当前落后于 head**：`schema_tts_erp.sql` 仍由 `0102_bi_shop_daily_roi` 的库生成，
+   > 缺 `0103_perf_query_indexes` 的 13 条索引定义（0103 只 `CREATE INDEX`，不改任何表/列，
+   > 所以 §3 的表与字段说明不受影响）。按上面第 1 条重新生成即可消除这段提示。
 3. **结构变化要同步人读索引**（下表 §3）：新表/新列的业务含义写进对应 schema 段落；
    口径类含义写进 [`docs/business/`](../business/)，枚举值写进 [`docs/reference/enums/`](../reference/enums/)。
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0102）
+## 3. 数据结构索引（截至 migration 0103）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
