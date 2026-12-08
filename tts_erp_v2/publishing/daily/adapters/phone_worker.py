@@ -99,7 +99,7 @@ def main() -> int:
             """
             try:
                 tree, captcha = read_tree(phone)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - any read failure cannot prove idleness
                 return {"noInFlight": False,
                         "idleReason": f"TREE_UNREADABLE:{type(error).__name__}"}
             if captcha:
@@ -117,7 +117,7 @@ def main() -> int:
                         "reasonCode": "RUN_ID_REQUIRED", **idle}
             try:
                 code, state = phone.verify(run_id)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
                 # A missing submission marker, a dead run directory or a legacy
                 # crash all mean the post cannot be judged. The device still can.
                 return {**facts, "runId": run_id, "verdict": "inconclusive",
@@ -125,8 +125,8 @@ def main() -> int:
                         "verifyError": f"{type(error).__name__}: {error}", **idle}
             observation = publication_observation(state, None, code)
             return {**facts, "runId": run_id, "legacyCode": code, **observation,
-                    **{**idle,
-                       "noInFlight": bool(observation["noInFlight"] or idle["noInFlight"])}}
+                    **idle,
+                    "noInFlight": bool(observation["noInFlight"] or idle["noInFlight"])}
         if operation == "publish_one":
             source = Path(config["sources"][payload["sourceId"]])
             video = contained_file(source, payload["relativePath"])
