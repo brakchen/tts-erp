@@ -1,13 +1,21 @@
+import { useEffect } from 'react';
+
 /** Shared loading placeholder for the lazy page boundary.
  *
  * Presentation only: no request, no business rule and no page-specific branch.
  * The shape mirrors a typical page (title area, metric blocks, table) so the
  * Suspense fallback reads as the incoming page instead of one spinner line.
- * The loading state is carried by the status role and its accessible name,
- * never by colour or motion alone; no visible loading sentence is rendered.
+ * The loading state is announced by the persistent status region that the
+ * caller keeps outside Suspense: a busy live region here would be deferred and
+ * then removed with the fallback before assistive technology announces it.
  */
-export default function PageSkeleton() {
-  return <div className="erp-page" role="status" aria-busy="true" aria-label="页面加载中" data-page-skeleton>
+export default function PageSkeleton({ onPending }: { onPending?: (pending: boolean) => void } = {}) {
+  useEffect(() => {
+    onPending?.(true);
+    return () => { onPending?.(false); };
+  }, [onPending]);
+
+  return <div className="erp-page" data-page-skeleton>
     <section className="erp-intro" aria-hidden="true">
       <div className="erp-skeleton-intro">
         <span className="erp-skeleton erp-skeleton-eyebrow" />
