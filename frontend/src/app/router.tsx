@@ -146,8 +146,7 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
       if (fallbackRef.current?.()) {
         // The browser already moved the URL. Put it back so a cancelled prompt
         // leaves the guarded page intact, then leave through the browser.
-        const current = stateRef.current;
-        window.history.pushState(null, '', `${current.pathname}${current.search}`);
+        window.history.pushState(null, '', `${state.pathname}${state.search}`);
         nativeNavigation.assign(`${pathname}${search}`);
         return;
       }
@@ -155,7 +154,7 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [bootstrap, swap]);
+  }, [bootstrap, state, swap]);
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
