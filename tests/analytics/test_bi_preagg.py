@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -35,6 +36,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     consistent_read_snapshot,
     read_daily_profit_and_roi_in_snapshot,
+    read_spu_daily_facts_in_snapshot,
     reporting_timezone,
 )
 from tts_erp_v2.analytics.spu_profitability import _snapshot as profitability_snapshot
@@ -88,13 +90,16 @@ def _apply_migration(connection, filename: str) -> None:
 
 
 def _ensure_preagg_migration(db_engine: Engine) -> None:
-    """Apply 0101 / 0102 in place when the cloned template predates them."""
+    """Apply 0101 / 0102 / 0104 in place when the template predates them."""
     with db_engine.connect() as connection:
         # pi-lens-ignore: python-sql-injection
         database = connection.execute(text("SELECT current_database()")).scalar_one()
         assert database.startswith("tts_erp_test_")
         assert database != "tts_erp_test_template"
         has_table = inspect(connection).has_table("bi_shop_daily", schema="analytics")
+        has_spu_table = inspect(connection).has_table(
+            "bi_spu_daily", schema="analytics"
+        )
         if has_table:
             existing = {
                 column["name"]
@@ -102,12 +107,16 @@ def _ensure_preagg_migration(db_engine: Engine) -> None:
                     "bi_shop_daily", schema="analytics"
                 )
             }
-            if all(column in existing for column in _ROI_COMPONENT_COLUMNS):
+            if (
+                all(column in existing for column in _ROI_COMPONENT_COLUMNS)
+                and has_spu_table
+            ):
                 return
     with db_engine.begin() as connection:
         if not has_table:
             _apply_migration(connection, "0101_bi_shop_daily.py")
         _apply_migration(connection, "0102_bi_shop_daily_roi.py")
+        _apply_migration(connection, "0104_bi_spu_daily.py")
 
 
 def _seed_fx(db_engine: Engine) -> None:
@@ -222,10 +231,15 @@ def _cleanup(db_engine: Engine, *shop_pks: int) -> None:
     with db_engine.begin() as connection:
         for shop_pk in shop_pks:
             # pi-lens-ignore: python-sql-injection
-            connection.execute(
-                text("DELETE FROM analytics.bi_shop_daily WHERE shop_pk = :shop"),
-                {"shop": shop_pk},
-            )
+            for table in (
+                "analytics.bi_shop_daily",
+                "analytics.bi_spu_daily",
+                "analytics.bi_scope_daily",
+            ):
+                connection.execute(
+                    text(f"DELETE FROM {table} WHERE shop_pk = :shop"),
+                    {"shop": shop_pk},
+                )
         for seller in (SELLER, STRAY_SELLER):
             # pi-lens-ignore: python-sql-injection
             connection.execute(
@@ -520,3 +534,231 @@ def test_rerun_over_the_same_window_is_idempotent(
     assert second_run.skipped is False
     assert _stored_rows(db_engine, shop_pk) == first
     assert first == _expected_rows(db_engine, shop_pk)
+
+
+
+def _stored_spu_rows(db_engine: Engine, shop_pk: int) -> list[dict]:
+    """The stored (shop, SPU, day) rows of the SPU daily table."""
+    with Session(db_engine) as session:
+        # pi-lens-ignore: python-sql-injection
+        rows = session.execute(
+            text(
+                "SELECT spu_pk, report_day, spend_usd, ad_gmv_usd, ad_orders, "
+                "order_count, settled_order_count, cancelled_orders, "
+                "domestic_cancelled_orders, overseas_cancelled_orders, "
+                "units_sold, strict_full_loss_cancelled_qty, "
+                "strict_full_loss_qty, strict_full_loss_order_count, "
+                "refund_order_count, refund_only_qty, refund_return_qty, "
+                "refund_cancelled_qty, refund_cancelled_missing_lines, "
+                "sales_vnd, settled_net_vnd, settled_sales_vnd, "
+                "unsettled_sales_vnd, confirmed_unsettled_refund_vnd, "
+                "refund_only_vnd, refund_return_vnd, refund_cancelled_vnd, "
+                "cancelled_sales_vnd, has_ad_facts, has_sales_facts, "
+                "has_row_status_facts, has_refund_facts, calculation_version "
+                "FROM analytics.bi_spu_daily "
+                "WHERE shop_pk = :shop ORDER BY report_day, spu_pk"
+            ),
+            {"shop": shop_pk},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+
+def _stored_scope_rows(db_engine: Engine, shop_pk: int) -> list[dict]:
+    """The stored (shop, day) rows of the scope daily table."""
+    with Session(db_engine) as session:
+        # pi-lens-ignore: python-sql-injection
+        rows = session.execute(
+            text(
+                "SELECT report_day, order_count, cancelled_order_count, "
+                "domestic_cancelled_order_count, "
+                "overseas_cancelled_order_count, refund_order_count, "
+                "current_strict_full_loss_order_count, gmv_vnd, "
+                "has_activity, calculation_version "
+                "FROM analytics.bi_scope_daily "
+                "WHERE shop_pk = :shop ORDER BY report_day"
+            ),
+            {"shop": shop_pk},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+
+def test_job_writes_the_spu_and_scope_tables(
+    db_engine: Engine, preagg_env: tuple[int, int]
+) -> None:
+    """一次作业回填三张表：SPU 日级事实与 scope 日级计数。
+
+    SPU 日级事实只存有事实的 (店, SPU, 天)；scope 日级计数窗口内每店每天一行
+    （零填充），它同时是两张新表的覆盖度标记。
+    """
+
+    shop_pk, _stray_pk = preagg_env
+    _ensure_preagg_migration(db_engine)
+    result = bi_preagg.run(
+        _factory(db_engine), days=bi_preagg.DEFAULT_WINDOW_DAYS, now=FROZEN_NOW
+    )
+    assert result.skipped is False
+
+    spu_rows = _stored_spu_rows(db_engine, shop_pk)
+    assert spu_rows
+    assert all(
+        row["calculation_version"] == bi_preagg.SPU_CALCULATION_VERSION
+        for row in spu_rows
+    )
+    # 只存有事实的天：没有事实的 (SPU, 天) 不落行。
+    assert {row["report_day"] for row in spu_rows} == set(SEED_DAYS)
+
+    scope_rows = _stored_scope_rows(db_engine, shop_pk)
+    # 零填充：窗口内每天一行。
+    assert len(scope_rows) == bi_preagg.DEFAULT_WINDOW_DAYS
+    assert [row["report_day"] for row in scope_rows] == [
+        scope_rows[0]["report_day"] + timedelta(days=offset)
+        for offset in range(bi_preagg.DEFAULT_WINDOW_DAYS)
+    ]
+    assert all(
+        row["calculation_version"] == bi_preagg.SPU_CALCULATION_VERSION
+        for row in scope_rows
+    )
+    active = [row for row in scope_rows if row["has_activity"]]
+    assert [row["report_day"] for row in active] == sorted(SEED_DAYS)
+    assert all(row["order_count"] == 1 for row in active)
+    inactive = [row for row in scope_rows if not row["has_activity"]]
+    assert inactive
+    assert all(
+        row["order_count"] == 0 and Decimal(row["gmv_vnd"]) == _ZERO
+        for row in inactive
+    )
+
+
+def test_stored_spu_facts_match_the_engine_day_values(
+    db_engine: Engine, preagg_env: tuple[int, int]
+) -> None:
+    """落库值 == 引擎当日值（逐字段）。"""
+
+    shop_pk, _stray_pk = preagg_env
+    _ensure_preagg_migration(db_engine)
+    bi_preagg.run(
+        _factory(db_engine), days=bi_preagg.DEFAULT_WINDOW_DAYS, now=FROZEN_NOW
+    )
+    with Session(db_engine) as session:
+        zone = reporting_timezone(session, shop_pk=shop_pk)
+        start, end = bi_preagg.window(
+            FROZEN_NOW.astimezone(zone).date(), bi_preagg.DEFAULT_WINDOW_DAYS
+        )
+        session.rollback()
+        with consistent_read_snapshot(session) as calculated_at:
+            facts = read_spu_daily_facts_in_snapshot(
+                session,
+                scope=ProfitScope(
+                    shop_pk=shop_pk, start_date=start, end_date=end
+                ),
+                calculated_at=calculated_at,
+                wide=True,
+            )
+
+    stored = {
+        (row["spu_pk"], row["report_day"]): row
+        for row in _stored_spu_rows(db_engine, shop_pk)
+    }
+    assert facts
+    assert len(stored) == len(facts)
+    for fact in facts:
+        row = stored[(fact.spu_pk, fact.report_day)]
+        assert row["spend_usd"] == _money(fact.spend_usd)
+        assert row["ad_gmv_usd"] == _money(fact.ad_gmv_usd)
+        assert row["sales_vnd"] == _money(fact.sales_vnd)
+        assert row["settled_net_vnd"] == _money(fact.settled_net_vnd)
+        assert row["refund_only_vnd"] == _money(fact.refund_only_vnd)
+        assert row["cancelled_sales_vnd"] == _money(fact.cancelled_sales_vnd)
+        assert row["ad_orders"] == fact.ad_orders
+        assert row["order_count"] == fact.order_count
+        assert row["settled_order_count"] == fact.settled_order_count
+        assert row["cancelled_orders"] == fact.cancelled_orders
+        assert row["units_sold"] == fact.units_sold
+        assert row["refund_order_count"] == fact.refund_order_count
+        assert row["has_ad_facts"] is fact.has_ad_facts
+        assert row["has_sales_facts"] is fact.has_sales_facts
+        assert row["has_row_status_facts"] is fact.has_row_status_facts
+        assert row["has_refund_facts"] is fact.has_refund_facts
+
+
+def test_stale_version_days_are_recomputed_by_the_job(
+    db_engine: Engine, preagg_env: tuple[int, int]
+) -> None:
+    """版本不符的旧行由作业自己重算掉——不需要手工 DELETE。
+
+    生产实测：bi_shop_daily 里有 6 行 bi-preagg-v1 的旧版本行，落在窗口到不了的
+    2016-11-30；滚动窗口永远碰不到它，也就没有任何合规路径能清掉它。作业按
+    「版本不符的那些天」重算（有上限、幂等），不依赖窗口边界。
+    """
+
+    shop_pk, _stray_pk = preagg_env
+    _ensure_preagg_migration(db_engine)
+    stale_day = date(2016, 11, 30)
+    with db_engine.begin() as connection:
+        # pi-lens-ignore: python-sql-injection
+        connection.execute(
+            text(
+                "INSERT INTO analytics.bi_shop_daily (shop_pk, report_day, "
+                "gmv_vnd, order_count, ad_spend_usd, net_profit_cny, usd_cny, "
+                "vnd_per_cny, has_activity, calculation_version, calculated_at, "
+                "roi_nc_prime_cny, roi_spend_cny, roi_cogs_kept_cny, "
+                "roi_ad_gmv_cny, roi_ad_max_spend_cny) "
+                "VALUES (:shop, :day, 0, 0, 0, 0, 1, 1, false, "
+                "'bi-preagg-v1', now(), 0, 0, 0, 0, 0)"
+            ),
+            {"shop": shop_pk, "day": stale_day},
+        )
+
+    result = bi_preagg.run(
+        _factory(db_engine), days=bi_preagg.DEFAULT_WINDOW_DAYS, now=FROZEN_NOW
+    )
+    assert result.skipped is False
+    assert result.stale_days >= 1
+    with Session(db_engine) as session:
+        # pi-lens-ignore: python-sql-injection
+        version = session.execute(
+            text(
+                "SELECT calculation_version FROM analytics.bi_shop_daily "
+                "WHERE shop_pk = :shop AND report_day = :day"
+            ),
+            {"shop": shop_pk, "day": stale_day},
+        ).scalar_one()
+    assert version == bi_preagg.CALCULATION_VERSION
+
+    # 幂等：下一轮没有版本不符的行可修了。
+    again = bi_preagg.run(
+        _factory(db_engine), days=bi_preagg.DEFAULT_WINDOW_DAYS, now=FROZEN_NOW
+    )
+    assert again.stale_days == 0
+
+
+def test_main_reports_a_diagnosable_failure(monkeypatch, capsys) -> None:
+    """失败时 journal 里能定位到阶段、店铺与日期，且不带连接串与凭据。"""
+
+    def boom(*args, **kwargs):
+        context = kwargs.get("context")
+        if context is not None:
+            context.stage = "read"
+            context.shop_pk = 7
+            context.start = date(2026, 10, 1)
+            context.end = date(2026, 10, 6)
+        raise RuntimeError("boom at postgresql://user:secret@db/app")
+
+    monkeypatch.setattr(bi_preagg, "run", boom)
+    exit_code = bi_preagg.main([])
+    assert exit_code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["event"] == "bi_preagg"
+    assert payload["status"] == "failed"
+    assert payload["error"] == "RuntimeError"
+    assert payload["stage"] == "read"
+    assert payload["shopPk"] == 7
+    assert payload["windowStart"] == "2026-10-01"
+    assert payload["windowEnd"] == "2026-10-06"
+    assert "boom" in payload["message"]
+    assert "Traceback" in payload["traceback"]
+    # 连接串与凭据不进 journal。
+    assert "postgresql://" not in payload["message"]
+    assert "postgresql://" not in payload["traceback"]
+    assert "secret" not in payload["message"]
+    assert "secret" not in payload["traceback"]

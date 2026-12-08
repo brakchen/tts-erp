@@ -1035,3 +1035,96 @@ def test_daily_readers_and_row_rule_keep_the_whole_catalog(
     assert {entry.unsettled_fee_rate for entry in constants.by_spu} == {
         Decimal("0.25")
     }
+
+
+def test_wide_daily_facts_and_constants_cover_non_active_spus(
+    db_engine, daily_shop
+) -> None:
+    """宽集合（大盘）口径覆盖非在售 SPU；默认口径（明细集合）不变。
+
+    窗口 totals 是宽集合求和（row_count 含 DELETED 的 SPU）：若日级事实只覆盖
+    在售集合，非在售但仍有订单的 SPU 就会从 totals 里漏掉。
+    """
+
+    shop_pk, spus = daily_shop
+    scope = _scope_for(shop_pk)
+    with Session(db_engine) as session:
+        listed = read_spu_daily_facts_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT
+        )
+        wide = read_spu_daily_facts_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT, wide=True
+        )
+        listed_constants = read_formula_constants_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT
+        )
+        wide_constants = read_formula_constants_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT, wide=True
+        )
+
+    listed_pks = {fact.spu_pk for fact in listed}
+    wide_pks = {fact.spu_pk for fact in wide}
+    # 默认口径仍然只覆盖明细集合（在售）。
+    assert spus["d"] not in listed_pks
+    assert listed_constants.for_spu(spus["d"]) is None
+    # 宽集合覆盖非在售 SPU：它有订单，因此有事实，也有自己的成本与费率常量。
+    assert spus["d"] in wide_pks
+    assert wide_constants.for_spu(spus["d"]) is not None
+    # 宽集合是明细集合的超集。
+    assert listed_pks <= wide_pks
+
+
+def test_wide_daily_facts_rebuild_the_window_totals_of_non_active_spus(
+    db_engine, daily_shop
+) -> None:
+    """宽集合的日级事实求和后，窗口 totals 与引擎现算逐字段相等。
+
+    这一条是 PR2b 的口径护栏：作业按宽集合落库，读侧才能重建出与窗口
+    read_overview 相同的 totals（含非在售 SPU 的金额）。
+    """
+
+    shop_pk, spus = daily_shop
+    scope = _scope_for(shop_pk)
+    with Session(db_engine) as session:
+        wide = read_spu_daily_facts_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT, wide=True
+        )
+        constants = read_formula_constants_in_snapshot(
+            session, scope=scope, calculated_at=_CALCULATED_AT, wide=True
+        )
+        overview = read_overview_in_snapshot(
+            session,
+            scope=scope,
+            view=RowView(limit=500),
+            calculated_at=_CALCULATED_AT,
+        )
+
+    by_spu: dict[int, list] = defaultdict(list)
+    for fact in wide:
+        by_spu[fact.spu_pk].append(fact)
+    totals = {
+        "spend": Decimal(0),
+        "sales": Decimal(0),
+        "net_revenue": Decimal(0),
+        "net_profit": Decimal(0),
+    }
+    for spu_pk, facts in by_spu.items():
+        entry = constants.for_spu(spu_pk)
+        assert entry is not None
+        output = calculate(
+            sum_spu_daily_facts(facts, constants=entry, fx=constants.fx)
+        )
+        totals["spend"] += output.spend_cny
+        totals["sales"] += output.sales_cny
+        totals["net_revenue"] += output.net_revenue_cny
+        totals["net_profit"] += output.net_profit_cny
+
+    # 宽集合包含非在售 SPU：它的金额进了 totals。
+    assert spus["d"] in by_spu
+    for field, expected in (
+        ("spend", overview.totals.spend),
+        ("sales", overview.totals.sales),
+        ("net_revenue", overview.totals.net_revenue),
+        ("net_profit", overview.totals.net_profit),
+    ):
+        assert totals[field] == expected, field

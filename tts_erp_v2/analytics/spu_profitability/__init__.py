@@ -20,6 +20,7 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
@@ -29,7 +30,13 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
+    ScopeOverallRatios,
+    SpuDailySums,
+    calculate,
+    calculate_order_metrics,
     daily_roi_ratios,
+    formula_input_from_sums,
+    scope_overall_ratios,
     scope_rows,
     spu_enters_scope,
     sum_spu_daily_facts,
@@ -121,34 +128,42 @@ __all__ = [
     "ProjectionPolicy",
     "ReportingTimezoneUnavailable",
     "RowView",
+    "ScopeOverallRatios",
     "ShopDailyScopeCounts",
     "SnapshotIsolationUnavailable",
     "SortDirection",
     "SortField",
     "SpuDailyFacts",
+    "SpuDailySums",
     "SpuFormulaConstants",
     "SpuNotFound",
     "SpuPriceStats",
     "SpuProfitExplanation",
     "SpuProfitability",
     "SpuSelection",
+    "calculate",
+    "calculate_order_metrics",
     "consistent_read_snapshot",
     "conversion_rates",
     "count_orders_in_snapshot",
     "daily_roi_ratios",
     "explain_spu",
+    "formula_input_from_sums",
     "is_price_sort_field",
     "missing_completed_refund_amounts_in_snapshot",
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
     "read_daily_profit_and_roi_in_snapshot",
     "read_daily_roi_in_snapshot",
+    "read_daily_scope_catalog_in_snapshot",
     "read_formula_constants_in_snapshot",
     "read_overview",
     "read_overview_in_snapshot",
     "read_shop_daily_scope_counts_in_snapshot",
     "read_spu_daily_facts_in_snapshot",
+    "read_wide_catalog_in_snapshot",
     "reporting_timezone",
+    "scope_overall_ratios",
     "scope_rows",
     "spu_enters_scope",
     "sum_spu_daily_facts",
@@ -391,6 +406,8 @@ def read_spu_daily_facts_in_snapshot(
     *,
     scope: ProfitScope,
     calculated_at: datetime,
+    wide: bool = False,
+    catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[SpuDailyFacts, ...]:
     """Read the additive facts of one scope, split by (shop, SPU, day).
 
@@ -399,9 +416,19 @@ def read_spu_daily_facts_in_snapshot(
     paths.  Summing the days of one SPU with :func:`sum_spu_daily_facts`
     rebuilds its window-level formula input; the engine still owns the
     formula.
+
+    wide=True swaps the listing catalog for the wide (大盘) catalog, which
+    is the set the window totals are summed over.  A pre-aggregation job
+    must use it, or its totals would miss the non-active SPUs that still
+    carry orders.  catalog lets a caller that already read the catalog
+    reuse it instead of asking the database again.
     """
     return _implementation._read_spu_daily_facts(
-        session, scope=scope, calculated_at=calculated_at
+        session,
+        scope=scope,
+        calculated_at=calculated_at,
+        wide=wide,
+        catalog=catalog,
     )
 
 
@@ -429,18 +456,47 @@ def read_formula_constants_in_snapshot(
     scope: ProfitScope,
     calculated_at: datetime,
     fee_rate: Decimal | None = None,
+    wide: bool = False,
+    catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> FormulaConstants:
     """Resolve the per-SPU formula constants of one scope with the engine's own code.
 
     The unit cost, the shop fee rate and the FX rates come from the shared
     engine resolvers, so a later read side never re-implements them.
+
+    wide=True resolves the constants of the wide (大盘) catalog, the set
+    the window totals are summed over.  catalog lets a caller that already
+    read the catalog reuse it instead of asking the database again.
     """
     return _implementation._read_formula_constants(
         session,
         scope=scope,
         calculated_at=calculated_at,
         fee_rate=fee_rate,
+        wide=wide,
+        catalog=catalog,
     )
+
+
+def read_wide_catalog_in_snapshot(
+    session: Session, *, shop_pk: int | None
+) -> tuple[Mapping[str, Any], ...]:
+    """The wide (大盘) catalog of one shop scope.
+
+    Same shop and same authorization as the listing catalog, but every
+    catalog filter (status, spu_ids, focused membership, search text) is
+    dropped.  The window totals are summed over exactly this set, so a
+    reader that rebuilds them from pre-aggregated facts needs this set.
+    """
+    return _implementation.read_wide_catalog(session, shop_pk=shop_pk)
+
+
+def read_daily_scope_catalog_in_snapshot(
+    session: Session, *, scope: ProfitScope
+) -> tuple[Mapping[str, Any], ...]:
+    """The listing catalog the daily read uses for one scope."""
+
+    return _implementation.read_daily_scope_catalog(session, scope=scope)
 
 
 def _typed_evidence_rows(
