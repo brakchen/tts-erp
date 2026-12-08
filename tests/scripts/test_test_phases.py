@@ -8,6 +8,7 @@ import signal
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -391,7 +392,10 @@ def test_phase_timeout_terminates_wrapper_and_reports_timeout(tmp_path, monkeypa
     # check that trips the timeout.
     ticks = iter([0.0, 10.0, 20.0, phases.PHASE_TIMEOUT_SECONDS - 10, phases.PHASE_TIMEOUT_SECONDS + 10])
     monkeypatch.setattr(phases, "owned_process", owner)
-    monkeypatch.setattr(phases.time, "monotonic", lambda: next(ticks))
+    # 假时钟必须只作用于 _test_phases 模块:替换全局 time.monotonic 会让
+    # tests/support/test_runtime.py 的进度插件在同一测试期间拿到耗尽的迭代器,
+    # 触发 StopIteration 并让整个 pytest 会话 INTERNALERROR。
+    monkeypatch.setattr(phases, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
     monkeypatch.setattr(os, "killpg", lambda pid, signum: signals.append((pid, signum)))
     assert phases._execute(["TEST_command"], {}, "backend", log, progress) == phases.PHASE_TIMEOUT_EXIT_CODE
     assert signals == [(process.pid, signal.SIGINT)]
