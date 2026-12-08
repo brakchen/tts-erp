@@ -49,7 +49,7 @@ import argparse
 import json
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -60,6 +60,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
+    DailyProfitAndRoi,
     ProfitScope,
     ReportingTimezoneUnavailable,
     consistent_read_snapshot,
@@ -92,13 +93,16 @@ WHERE {authorized}
 ORDER BY s.id
 """
 
-# 与 cockpit._ORDERS_SQL 同语义；单店查询不需要授权 join（店铺已在 _SHOPS_SQL 过滤）。
+# 与 cockpit._ORDERS_SQL 同语义；不需要授权 join（店铺已在 _SHOPS_SQL 过滤）。
+# 一次查询覆盖同一时区的一组店铺：分组粒度是 (shop_pk, report_day)，与单店查询
+# 的 (report_day) 分组在单个店铺上完全等价。
 _ORDERS_SQL = """
 WITH paid_orders AS (
     SELECT so.id AS order_pk,
+           so.shop_pk,
            (coalesce(so.order_time, so.paid_at) AT TIME ZONE :tz)::date AS report_day
     FROM commerce.sales_orders so
-    WHERE so.shop_pk = :shop_pk
+    WHERE so.shop_pk = ANY(CAST(:shop_pks AS bigint[]))
       AND so.status = ANY(CAST(:paid_statuses AS text[]))
       AND coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz)
       AND coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz)
@@ -109,26 +113,30 @@ order_gmv AS (
     JOIN paid_orders paid ON paid.order_pk = sl.order_pk
     GROUP BY sl.order_pk
 )
-SELECT paid.report_day,
+SELECT paid.shop_pk,
+       paid.report_day,
        count(DISTINCT paid.order_pk) AS order_count,
        coalesce(sum(order_gmv.gmv_vnd), 0) AS gmv_vnd
 FROM paid_orders paid
 LEFT JOIN order_gmv ON order_gmv.order_pk = paid.order_pk
-GROUP BY paid.report_day
-ORDER BY paid.report_day
+GROUP BY paid.shop_pk, paid.report_day
+ORDER BY paid.shop_pk, paid.report_day
 """
 
 # 与 cockpit._AD_SQL 同语义；广告 day 不做时区换算。
+# 一次查询覆盖同一时区的一组店铺：分组粒度是 (seller_id, day)，与单店查询的
+# (day) 分组在单个 seller 上完全等价。
 _AD_SQL = """
-SELECT d.day AS report_day,
+SELECT d.seller_id,
+       d.day AS report_day,
        coalesce(sum(d.mixed_real_cost), 0) AS spend_usd
 FROM plugin.ad_daily d
-WHERE d.seller_id = :seller_id
+WHERE d.seller_id = ANY(CAST(:seller_ids AS text[]))
   AND d.endpoint = :endpoint
   AND d.day >= CAST(:ad_start AS date)
   AND d.day < CAST(:ad_end AS date)
-GROUP BY d.day
-ORDER BY d.day
+GROUP BY d.seller_id, d.day
+ORDER BY d.seller_id, d.day
 """
 
 _DELETE_SQL = (
@@ -216,36 +224,50 @@ def _zone_name(zone: Any) -> str:
     return zone.key if isinstance(zone, ZoneInfo) else str(zone)
 
 
-def _shop_day_rows(
-    session: Session,
-    *,
-    shop_pk: int,
-    seller_id: str,
-    platform: str,
-    zone: Any,
-    start: date,
-    end: date,
-    calculated_at: datetime,
-) -> tuple[ShopDayRow, ...]:
-    """Recompute one shop day rows inside the caller read snapshot."""
-    # One engine daily read serves both the daily net profit and the daily
-    # ROI components: the facts query runs once, not twice.
-    daily = read_daily_profit_and_roi_in_snapshot(
-        session,
-        scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
-        calculated_at=calculated_at,
-    )
-    profit = {item.day: item.net_profit_cny for item in daily.net_profit}
-    nc_prime = {item.day: item.nc_prime_cny for item in daily.components}
-    roi_spend = {item.day: item.spend_cny for item in daily.components}
-    roi_cogs_kept = {item.day: item.cogs_kept_cny for item in daily.components}
-    roi_ad_gmv = {item.day: item.ad_gmv_cny for item in daily.components}
-    roi_ad_max_spend = {item.day: item.ad_max_spend_cny for item in daily.components}
-    orders = (
-        session.execute(
+@dataclass(frozen=True, slots=True)
+class _ResolvedShop:
+    """一个店铺的上报窗口与取数参数。"""
+
+    shop_pk: int
+    seller_id: str
+    platform: str
+    zone: Any
+    start: date
+    end: date
+
+
+@dataclass(slots=True)
+class _ShopFacts:
+    """一个店铺的订单与广告事实（按本地日）。"""
+
+    gmv: dict[date, Decimal] = field(default_factory=dict)
+    order_count: dict[date, int] = field(default_factory=dict)
+    spend_usd: dict[date, Decimal] = field(default_factory=dict)
+
+
+def _shop_facts(
+    session: Session, shops: Sequence[_ResolvedShop]
+) -> dict[int, _ShopFacts]:
+    """取订单与广告事实：同一上报表时区的店铺合并成一条 SQL。
+
+    同一时区的店铺共享时区与窗口，所以它们的订单查询（同一个 :tz、同一对时间
+    边界）与广告查询（同一个日期区间）可以各用一条 SQL 取完，再按店铺拆开。
+    拆开后的每个店铺分组与它单独查询时的分组逐行相同：订单按 (shop_pk, report_day)
+    分组，广告按 (seller_id, day) 分组，两者的分组粒度都比窗口边界细。
+    """
+    facts = {item.shop_pk: _ShopFacts() for item in shops}
+    groups: dict[str, list[_ResolvedShop]] = {}
+    for item in shops:
+        groups.setdefault(_zone_name(item.zone), []).append(item)
+    for group in groups.values():
+        first = group[0]
+        zone = first.zone
+        start = first.start
+        end = first.end
+        for row in session.execute(
             text(_ORDERS_SQL),
             {
-                "shop_pk": shop_pk,
+                "shop_pks": [item.shop_pk for item in group],
                 "tz": _zone_name(zone),
                 "paid_statuses": sorted(PAID_SALES_ORDER_STATUSES),
                 "ws": datetime.combine(start, datetime.min.time(), tzinfo=zone)
@@ -254,27 +276,55 @@ def _shop_day_rows(
                     end + timedelta(days=1), datetime.min.time(), tzinfo=zone
                 ).astimezone(UTC),
             },
-        )
-        .mappings()
-        .all()
-    )
-    ads: list[Any] = []
-    if platform == "tiktok":
-        ads = list(
-            session.execute(
-                text(_AD_SQL),
-                {
-                    "seller_id": seller_id,
-                    "endpoint": _AD_DAILY_ENDPOINT,
-                    "ad_start": start,
-                    "ad_end": end + timedelta(days=1),
-                },
-            ).mappings()
-        )
+        ).mappings():
+            shop_facts = facts[row["shop_pk"]]
+            day = row["report_day"]
+            shop_facts.gmv[day] = Decimal(row["gmv_vnd"] or 0)
+            shop_facts.order_count[day] = int(row["order_count"] or 0)
+        # 只有 tiktok 店铺有产品级广告；seller_id 在 tiktok 店铺之间唯一。
+        seller_to_shop = {
+            item.seller_id: item.shop_pk
+            for item in group
+            if item.platform == "tiktok"
+        }
+        if not seller_to_shop:
+            continue
+        for row in session.execute(
+            text(_AD_SQL),
+            {
+                "seller_ids": sorted(seller_to_shop),
+                "endpoint": _AD_DAILY_ENDPOINT,
+                "ad_start": start,
+                "ad_end": end + timedelta(days=1),
+            },
+        ).mappings():
+            shop_pk = seller_to_shop.get(row["seller_id"])
+            if shop_pk is None:
+                continue
+            facts[shop_pk].spend_usd[row["report_day"]] = Decimal(
+                row["spend_usd"] or 0
+            )
+    return facts
 
-    gmv = {row["report_day"]: Decimal(row["gmv_vnd"] or 0) for row in orders}
-    count = {row["report_day"]: int(row["order_count"] or 0) for row in orders}
-    spend = {row["report_day"]: Decimal(row["spend_usd"] or 0) for row in ads}
+
+def _build_shop_rows(
+    *,
+    shop_pk: int,
+    start: date,
+    end: date,
+    daily: DailyProfitAndRoi,
+    facts: _ShopFacts,
+) -> tuple[ShopDayRow, ...]:
+    """把引擎日读与事实行合成窗口内的零填充日行。"""
+    profit = {item.day: item.net_profit_cny for item in daily.net_profit}
+    nc_prime = {item.day: item.nc_prime_cny for item in daily.components}
+    roi_spend = {item.day: item.spend_cny for item in daily.components}
+    roi_cogs_kept = {item.day: item.cogs_kept_cny for item in daily.components}
+    roi_ad_gmv = {item.day: item.ad_gmv_cny for item in daily.components}
+    roi_ad_max_spend = {item.day: item.ad_max_spend_cny for item in daily.components}
+    gmv = facts.gmv
+    count = facts.order_count
+    spend = facts.spend_usd
     active = set(gmv) | set(count) | set(spend) | set(profit)
     days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
     return tuple(
@@ -296,6 +346,43 @@ def _shop_day_rows(
     )
 
 
+def _shop_day_rows(
+    session: Session,
+    *,
+    shop_pk: int,
+    seller_id: str,
+    platform: str,
+    zone: Any,
+    start: date,
+    end: date,
+    calculated_at: datetime,
+) -> tuple[ShopDayRow, ...]:
+    """Recompute one shop day rows inside the caller read snapshot."""
+    # One engine daily read serves both the daily net profit and the daily
+    # ROI components: the facts query runs once, not twice.
+    daily = read_daily_profit_and_roi_in_snapshot(
+        session,
+        scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
+        calculated_at=calculated_at,
+    )
+    facts = _shop_facts(
+        session,
+        [
+            _ResolvedShop(
+                shop_pk=shop_pk,
+                seller_id=seller_id,
+                platform=platform,
+                zone=zone,
+                start=start,
+                end=end,
+            )
+        ],
+    )[shop_pk]
+    return _build_shop_rows(
+        shop_pk=shop_pk, start=start, end=end, daily=daily, facts=facts
+    )
+
+
 def _read_plan(session: Session, *, days: int, now: datetime) -> PreaggPlan:
     """Read every authorized shop window in one read-only snapshot."""
     with consistent_read_snapshot(session) as calculated_at:
@@ -307,7 +394,7 @@ def _read_plan(session: Session, *, days: int, now: datetime) -> PreaggPlan:
             .mappings()
             .all()
         )
-        windows: list[ShopWindow] = []
+        resolved: list[_ResolvedShop] = []
         skipped: list[int] = []
         for shop in shops:
             shop_pk = int(shop["shop_pk"])
@@ -319,18 +406,42 @@ def _read_plan(session: Session, *, days: int, now: datetime) -> PreaggPlan:
                 skipped.append(shop_pk)
                 continue
             start, end = window(now.astimezone(zone).date(), days)
-            rows = _shop_day_rows(
+            resolved.append(
+                _ResolvedShop(
+                    shop_pk=shop_pk,
+                    seller_id=str(shop["shop_id"]),
+                    platform=str(shop["platform"]),
+                    zone=zone,
+                    start=start,
+                    end=end,
+                )
+            )
+        # 订单与广告事实按时区分组合并取数：原来每店两条 SQL，现在每个时区两条。
+        facts = _shop_facts(session, resolved)
+        windows: list[ShopWindow] = []
+        for item in resolved:
+            # One engine daily read serves both the daily net profit and the
+            # daily ROI components: the facts query runs once, not twice.
+            daily = read_daily_profit_and_roi_in_snapshot(
                 session,
-                shop_pk=shop_pk,
-                seller_id=str(shop["shop_id"]),
-                platform=str(shop["platform"]),
-                zone=zone,
-                start=start,
-                end=end,
+                scope=ProfitScope(
+                    shop_pk=item.shop_pk, start_date=item.start, end_date=item.end
+                ),
                 calculated_at=calculated_at,
             )
             windows.append(
-                ShopWindow(shop_pk=shop_pk, start=start, end=end, rows=rows)
+                ShopWindow(
+                    shop_pk=item.shop_pk,
+                    start=item.start,
+                    end=item.end,
+                    rows=_build_shop_rows(
+                        shop_pk=item.shop_pk,
+                        start=item.start,
+                        end=item.end,
+                        daily=daily,
+                        facts=facts[item.shop_pk],
+                    ),
+                )
             )
     # 结束只读事务，写阶段才能开自己的读写事务。
     session.rollback()
