@@ -92,11 +92,30 @@ function resolveHref(href: string): URL | undefined {
 }
 
 const depthKey = 'erpHistoryDepth';
+const routerEntryKey = 'erpRouterEntry';
+const pageEntryKey = 'erpPageEntry';
 let depth = 0;
 let tracking = false;
+/** Who created the entry this document currently sits on. */
+let currentOwnership: { router: boolean; page: boolean } = { router: false, page: false };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function ownershipOf(state: unknown): { router: boolean; page: boolean } {
+  return {
+    router: isRecord(state) && state[routerEntryKey] === true,
+    page: isRecord(state) && state[pageEntryKey] === true,
+  };
+}
+
+/**
+ * Push a history entry the page owns. Traversals to and from it stay with the page,
+ * which keeps its own position bookkeeping and its own guards.
+ */
+export function pushPageEntry(data: Record<string, unknown>, url: string | URL): void {
+  window.history.pushState({ ...data, [routerEntryKey]: false, [pageEntryKey]: true }, '', url);
 }
 
 /**
@@ -112,12 +131,18 @@ function installHistoryTracking(): void {
   const replace = history.replaceState.bind(history);
   history.pushState = (data, unused, url) => {
     depth += 1;
-    push({ ...(isRecord(data) ? data : {}), [depthKey]: depth }, unused, url);
+    const next = { ...(isRecord(data) ? data : {}), [depthKey]: depth };
+    currentOwnership = ownershipOf(next);
+    push(next, unused, url);
   };
   history.replaceState = (data, unused, url) => {
-    replace({ ...(isRecord(data) ? data : {}), [depthKey]: depth }, unused, url);
+    const next = { ...(isRecord(data) ? data : {}), [depthKey]: depth };
+    currentOwnership = ownershipOf(next);
+    replace(next, unused, url);
   };
-  replace({ ...(isRecord(history.state) ? history.state : {}), [depthKey]: depth }, '', window.location.href);
+  const initial = { ...(isRecord(history.state) ? history.state : {}), [depthKey]: depth };
+  currentOwnership = ownershipOf(initial);
+  replace(initial, '', window.location.href);
 }
 
 function readDepth(state: unknown): number | undefined {
@@ -169,7 +194,7 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
     }
     const current = currentLocation();
     if (url.pathname === current.pathname && url.search === current.search) return;
-    window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    window.history.pushState({ [routerEntryKey]: true }, '', `${url.pathname}${url.search}${url.hash}`);
     // A new render identity even when the target matches the router's own snapshot:
     // a page may have changed the live query since the last swap.
     swap({ pageId, pathname: url.pathname, search: url.search }, true);
@@ -203,6 +228,9 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
       const popped = readDepth(event.state);
       const delta = popped === undefined ? undefined : popped - depth;
       if (popped !== undefined) depth = popped;
+      const leaving = currentOwnership;
+      const target = ownershipOf(event.state);
+      currentOwnership = target;
       const pending = replay.current;
       if (pending) {
         replay.current = undefined;
@@ -218,8 +246,12 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
         window.location.reload();
         return;
       }
-      if (pageId === state.pageId) {
-        // In-page traversal: the page owns its own history and its own guards.
+      // A page-owned entry keeps its own history and its own guards. A router-owned
+      // entry is a real navigation even inside one page: the guard decides, and the
+      // page remounts so it reads the restored URL again.
+      const pageOwned = leaving.page || target.page;
+      const routerOwned = leaving.router || target.router;
+      if (pageId === state.pageId && (pageOwned || !routerOwned)) {
         swap({ pageId, pathname, search }, false);
         return;
       }

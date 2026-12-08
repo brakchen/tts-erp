@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { toast } from '@heroui/react';
+import { pushPageEntry } from '../../app/router';
 
 const positionKey = 'runtimeConfigPosition';
 const selectedKey = () => new URLSearchParams(window.location.search).get('configKey');
@@ -40,6 +41,6 @@ export function useConfigLocation(options: {
     if (key === selectedKey()) return;
     if (key) url.searchParams.set('configKey', key); else url.searchParams.delete('configKey');
     current.current += 1;
-    window.history.pushState({ ...window.history.state, [positionKey]: current.current }, '', url);
+    pushPageEntry({ ...window.history.state, [positionKey]: current.current }, url);
   };
 }

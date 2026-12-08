@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrontendBootstrap } from '../shared/contracts';
-import { nativeNavigation, RouterProvider, useClientRouter, useRouter, type ClientRouter, type ClientRouterOptions } from './router';
+import { nativeNavigation, pushPageEntry, RouterProvider, useClientRouter, useRouter, type ClientRouter, type ClientRouterOptions } from './router';
 
 const loadPage = vi.hoisted(() => vi.fn((pageId: string) => Promise.resolve({ default: () => null })));
 vi.mock('./page-loader', () => ({ pageLoader: (pageId: string) => () => loadPage(pageId) }));
@@ -21,6 +21,11 @@ const bootstrap: FrontendBootstrap = {
 const current: { router?: ClientRouter } = {};
 const created: HTMLAnchorElement[] = [];
 let suppressNavigation: ((event: Event) => void) | undefined;
+/**
+ * The browser's own replaceState, captured before the router wraps it. A traversal
+ * moves the URL without calling it, so a test emulates one with this.
+ */
+const nativeReplaceState = window.history.replaceState.bind(window.history);
 
 function Consumer() {
   const value = useRouter();
@@ -115,7 +120,7 @@ describe('client router', () => {
     mountProvider();
     const pushState = vi.spyOn(window.history, 'pushState');
     act(() => { current.router?.navigate('/tts/v2/pages/shops'); });
-    expect(pushState).toHaveBeenCalledWith(null, '', '/tts/v2/pages/shops');
+    expect(pushState).toHaveBeenCalledWith({ erpRouterEntry: true }, '', '/tts/v2/pages/shops');
     expect(current.router?.pageId).toBe('shops');
     expect(current.router?.locationKey).toBe('/tts/v2/pages/shops');
     expect(window.location.pathname).toBe('/tts/v2/pages/shops');
@@ -177,7 +182,7 @@ describe('client router', () => {
     const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     act(() => {
       // The visitor pressed Back: the browser lands on the entry this document left behind.
-      window.history.replaceState(dashboard, '', '/tts/v2/pages/dashboard');
+      nativeReplaceState(dashboard, '', '/tts/v2/pages/dashboard');
       window.dispatchEvent(new PopStateEvent('popstate', { state: dashboard }));
     });
     // Undo the traversal with history instead of pushing, so the entry that owns the
@@ -201,6 +206,63 @@ describe('client router', () => {
     expect(current.router?.renderKey).toBe(before);
     expect(assign).not.toHaveBeenCalled();
     expect(window.location.search).toBe('?view=all');
+  });
+
+  it('guards a traversal away from a router-owned entry inside one page', () => {
+    const assign = vi.spyOn(nativeNavigation, 'assign').mockImplementation(() => {});
+    let unsaved = false;
+    mountHook({ fallback: () => unsaved });
+    const dashboard = window.history.state;
+    act(() => { current.router?.navigate('/tts/v2/pages/dashboard?view=all'); });
+    unsaved = true;
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    act(() => {
+      nativeReplaceState(dashboard, '', '/tts/v2/pages/dashboard');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: dashboard }));
+    });
+    // The section switch went through the router, so Back is a navigation the guard owns.
+    expect(go).toHaveBeenCalledWith(1);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('remounts for a traversal away from a router-owned entry inside one page', () => {
+    mountHook();
+    const dashboard = window.history.state;
+    act(() => { current.router?.navigate('/tts/v2/pages/dashboard?view=all'); });
+    const before = current.router?.renderKey ?? 0;
+    act(() => {
+      nativeReplaceState(dashboard, '', '/tts/v2/pages/dashboard');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: dashboard }));
+    });
+    expect(current.router?.renderKey).toBe(before + 1);
+    expect(current.router?.locationKey).toBe('/tts/v2/pages/dashboard');
+  });
+
+  it('leaves a page-owned traversal to the page on both sides', () => {
+    const assign = vi.spyOn(nativeNavigation, 'assign').mockImplementation(() => {});
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    let unsaved = false;
+    mountHook({ fallback: () => unsaved });
+    act(() => { current.router?.navigate('/tts/v2/pages/dashboard?view=all'); });
+    const routerEntry = window.history.state;
+    act(() => { pushPageEntry({ page: 'TEST_page' }, '/tts/v2/pages/dashboard?view=all&configKey=1'); });
+    const pageEntry = window.history.state;
+    const before = current.router?.renderKey ?? 0;
+    unsaved = true;
+    act(() => {
+      nativeReplaceState(routerEntry, '', '/tts/v2/pages/dashboard?view=all');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: routerEntry }));
+    });
+    expect(go).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(current.router?.renderKey).toBe(before);
+    act(() => {
+      nativeReplaceState(pageEntry, '', '/tts/v2/pages/dashboard?view=all&configKey=1');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: pageEntry }));
+    });
+    expect(go).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(current.router?.renderKey).toBe(before);
   });
 
   it('remounts for a navigation whose target matches the stale router snapshot', () => {
