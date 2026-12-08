@@ -12,6 +12,11 @@ Revises: 0102_bi_shop_daily_roi
 （沿用 0051 / 0091 的仓库既有做法）：不锁写、不阻塞线上读写；downgrade 用
 `DROP INDEX CONCURRENTLY IF EXISTS`。
 
+INVALID 索引自愈（沿用 0091 的做法）：并发构建失败会留下 INVALID 索引，而
+`IF NOT EXISTS` 在部署重试时会静默保留它——迁移会被记为已应用，但 planner 永远
+不会选中该索引。所以每条 CREATE 之前先查 `pg_index.indisvalid`，命中 False 就先
+`DROP INDEX CONCURRENTLY` 再重建。
+
 红线（AGENTS.md §3）：
 
 - **不含任何 UNIQUE 索引 / 唯一约束**。生产上可能存在同一 SPU 的多条有效人工
@@ -104,9 +109,8 @@ Revises: 0102_bi_shop_daily_roi
 部署注意：
 
 - 索引由部署流水线在重启前自动执行 `alembic upgrade head`，agent 不手动跑迁移。
-- `CREATE INDEX CONCURRENTLY` 在并发构建失败时会留下 INVALID 索引；本迁移按仓库
-  既有做法（0051）只用 `IF NOT EXISTS`，不会自动清理 INVALID 索引。若部署重试后
-  索引仍不被 planner 选中，先查 `pg_index.indisvalid`。
+- 迁移失败会让部署流水线中止（不重启服务）；修掉原因后重跑即可，已建好的索引
+  会被 `IF NOT EXISTS` 跳过，INVALID 的那些由上面的自愈逻辑先删后建。
 """
 
 from __future__ import annotations
@@ -122,106 +126,137 @@ down_revision: str | None = "0102_bi_shop_daily_roi"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-
-_INDEX_SQL = (
-    # 1. 驾驶舱 / 预聚合的按天广告消耗：seller_id + endpoint 常量 + day 区间。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ad_daily_seller_endpoint_day
-    ON plugin.ad_daily (seller_id, endpoint, day)
-    """,
-    # 2. SPU ROI 广告现状：SELECT DISTINCT 四个维度的 index-only scan 列集合。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ad_daily_seller_endpoint_campaign_advertiser_product
-    ON plugin.ad_daily (seller_id, endpoint, campaign_id, advertiser_id, product_id)
-    """,
-    # 3. 窗口归属时间戳：coalesce 阻断了 ix_sales_orders_paid_at。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sales_orders_coalesce_order_time_paid_at
-    ON commerce.sales_orders ((coalesce(order_time, paid_at)))
-    """,
-    # 4. 单店已支付订单：shop_pk + status。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sales_orders_shop_status
-    ON commerce.sales_orders (shop_pk, status)
-    """,
-    # 5. 单店售后单：shop_pk + status。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_cases_shop_status
-    ON after_sales.cases (shop_pk, status)
-    """,
-    # 6. 授权目录扫描：shop_pk 过滤 + id 序。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_channel_products_shop_id
-    ON commerce.products_spu (shop_pk, id)
-    """,
-    # 7. raw_records 去重：endpoint + external_id + payload_hash 三列等值。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_raw_records_endpoint_external_hash
-    ON integration.raw_records (endpoint, external_id, payload_hash)
-    """,
-    # 8. sync_issues 去重：只索引未解决态。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sync_issues_unresolved_job_type_external
-    ON integration.sync_issues (job_name, issue_type, external_id)
-    WHERE resolved_at IS NULL
-    """,
-    # 9. 授权子句的内层 EXISTS：命中 (shop_pk, service_id) 并取 revision。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_tiktok_app_credentials_shop_service_revision
-    ON integration.tiktok_app_credentials (shop_pk, service_id, revision)
-    """,
-    # 10. 采购价 dense_rank：按店+SPU 取最近一条（仅有效匹配的人民币正成本）。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_miaoshou_purchase_price_shop_spu_source_at
-    ON miaoshou.purchase_prices (shop_pk, spu_id, source_purchase_at DESC)
-    WHERE resolution_status = 'matched_shop'
-      AND currency = 'CNY'
-      AND unit_cost > 0
-      AND source_purchase_at IS NOT NULL
-    """,
-    # 11. sync_jobs 按店归因：JSONB 提取表达式索引。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sync_jobs_extra_shop_id
-    ON integration.sync_jobs ((extra->>'shop_id'))
-    """,
-    # 12. 预警快照读取：shop_pk + anchor_date 过滤，spu_pk 排序。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_spu_deterioration_alert_shop_date_spu
-    ON analytics.spu_deterioration_alerts (shop_pk, anchor_date, spu_pk)
-    """,
-    # 13. 数字人素材链接：digital_human_id 过滤 + (created_at, id) 排序。
-    """
-    CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_digital_human_assets_human_created_id
-    ON media.digital_human_assets (digital_human_id, created_at, id)
-    """,
+#: (全限定索引名, CREATE 语句)。名字同时用于 downgrade 的 DROP 与 INVALID 自愈。
+_INDEXES: tuple[tuple[str, str], ...] = (
+    (
+        "plugin.ix_ad_daily_seller_endpoint_day",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_ad_daily_seller_endpoint_day
+        ON plugin.ad_daily (seller_id, endpoint, day)
+        """,
+    ),
+    (
+        "plugin.ix_ad_daily_seller_endpoint_campaign_advertiser_product",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS
+            ix_ad_daily_seller_endpoint_campaign_advertiser_product
+        ON plugin.ad_daily (seller_id, endpoint, campaign_id, advertiser_id, product_id)
+        """,
+    ),
+    (
+        "commerce.ix_sales_orders_coalesce_order_time_paid_at",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sales_orders_coalesce_order_time_paid_at
+        ON commerce.sales_orders ((coalesce(order_time, paid_at)))
+        """,
+    ),
+    (
+        "commerce.ix_sales_orders_shop_status",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sales_orders_shop_status
+        ON commerce.sales_orders (shop_pk, status)
+        """,
+    ),
+    (
+        "after_sales.ix_cases_shop_status",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_cases_shop_status
+        ON after_sales.cases (shop_pk, status)
+        """,
+    ),
+    (
+        "commerce.ix_channel_products_shop_id",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_channel_products_shop_id
+        ON commerce.products_spu (shop_pk, id)
+        """,
+    ),
+    (
+        "integration.ix_raw_records_endpoint_external_hash",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_raw_records_endpoint_external_hash
+        ON integration.raw_records (endpoint, external_id, payload_hash)
+        """,
+    ),
+    (
+        "integration.ix_sync_issues_unresolved_job_type_external",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS
+            ix_sync_issues_unresolved_job_type_external
+        ON integration.sync_issues (job_name, issue_type, external_id)
+        WHERE resolved_at IS NULL
+        """,
+    ),
+    (
+        "integration.ix_tiktok_app_credentials_shop_service_revision",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS
+            ix_tiktok_app_credentials_shop_service_revision
+        ON integration.tiktok_app_credentials (shop_pk, service_id, revision)
+        """,
+    ),
+    (
+        "miaoshou.ix_miaoshou_purchase_price_shop_spu_source_at",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS
+            ix_miaoshou_purchase_price_shop_spu_source_at
+        ON miaoshou.purchase_prices (shop_pk, spu_id, source_purchase_at DESC)
+        WHERE resolution_status = 'matched_shop'
+          AND currency = 'CNY'
+          AND unit_cost > 0
+          AND source_purchase_at IS NOT NULL
+        """,
+    ),
+    (
+        "integration.ix_sync_jobs_extra_shop_id",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_sync_jobs_extra_shop_id
+        ON integration.sync_jobs ((extra->>'shop_id'))
+        """,
+    ),
+    (
+        "analytics.ix_spu_deterioration_alert_shop_date_spu",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_spu_deterioration_alert_shop_date_spu
+        ON analytics.spu_deterioration_alerts (shop_pk, anchor_date, spu_pk)
+        """,
+    ),
+    (
+        "media.ix_digital_human_assets_human_created_id",
+        """
+        CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_digital_human_assets_human_created_id
+        ON media.digital_human_assets (digital_human_id, created_at, id)
+        """,
+    ),
 )
 
-_DROP_SQL = (
-    "DROP INDEX CONCURRENTLY IF EXISTS plugin.ix_ad_daily_seller_endpoint_day",
-    "DROP INDEX CONCURRENTLY IF EXISTS plugin.ix_ad_daily_seller_endpoint_campaign_advertiser_product",
-    "DROP INDEX CONCURRENTLY IF EXISTS commerce.ix_sales_orders_coalesce_order_time_paid_at",
-    "DROP INDEX CONCURRENTLY IF EXISTS commerce.ix_sales_orders_shop_status",
-    "DROP INDEX CONCURRENTLY IF EXISTS after_sales.ix_cases_shop_status",
-    "DROP INDEX CONCURRENTLY IF EXISTS commerce.ix_channel_products_shop_id",
-    "DROP INDEX CONCURRENTLY IF EXISTS integration.ix_raw_records_endpoint_external_hash",
-    "DROP INDEX CONCURRENTLY IF EXISTS integration.ix_sync_issues_unresolved_job_type_external",
-    "DROP INDEX CONCURRENTLY IF EXISTS integration.ix_tiktok_app_credentials_shop_service_revision",
-    "DROP INDEX CONCURRENTLY IF EXISTS miaoshou.ix_miaoshou_purchase_price_shop_spu_source_at",
-    "DROP INDEX CONCURRENTLY IF EXISTS integration.ix_sync_jobs_extra_shop_id",
-    "DROP INDEX CONCURRENTLY IF EXISTS analytics.ix_spu_deterioration_alert_shop_date_spu",
-    "DROP INDEX CONCURRENTLY IF EXISTS media.ix_digital_human_assets_human_created_id",
+_VALIDITY_SQL = (
+    "SELECT indisvalid FROM pg_index "
+    "WHERE indexrelid = to_regclass(:index_name)"
 )
 
 
 def upgrade() -> None:
     ctx = op.get_context()
     with ctx.autocommit_block():
-        for statement in _INDEX_SQL:
-            op.execute(text(statement))
+        for index_name, create_sql in _INDEXES:
+            if not ctx.as_sql:
+                valid = (
+                    op.get_bind()
+                    .execute(text(_VALIDITY_SQL), {"index_name": index_name})
+                    .scalar_one_or_none()
+                )
+                # 一次失败的并发构建会留下 INVALID 索引；只靠 IF NOT EXISTS
+                # 部署重试时会静默保留它，planner 永远不会选中。
+                if valid is False:
+                    op.execute(
+                        text(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}")
+                    )
+            op.execute(text(create_sql))
 
 
 def downgrade() -> None:
     ctx = op.get_context()
     with ctx.autocommit_block():
-        for statement in _DROP_SQL:
-            op.execute(text(statement))
+        for index_name, _create_sql in _INDEXES:
+            op.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}"))
