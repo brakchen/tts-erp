@@ -33,6 +33,12 @@ from tests.support.owned_process import owned_process
 
 HEARTBEAT_SECONDS = 20
 CLEANUP_GRACE_SECONDS = 30
+# A hung phase must fail fast with its retained log instead of burning the whole
+# job timeout. Observed phases finish in 2-5 minutes (frontend worst case ~260s,
+# including the 240s frontend build budget), so 720s keeps real headroom while
+# turning a hang into a fast, diagnosable failure.
+PHASE_TIMEOUT_SECONDS = 720
+PHASE_TIMEOUT_EXIT_CODE = 124
 
 
 def _shard_spec() -> tuple[int, int]:
@@ -69,12 +75,20 @@ def _heartbeat(phase: str, progress: Path, log: Path, started: float) -> None:
 
 def _execute(args: list[str], env: dict[str, str], phase: str, log: Path, progress: Path) -> int:
     started = time.monotonic()
+    deadline = started + PHASE_TIMEOUT_SECONDS
     with log.open("w", encoding="utf-8") as output, owned_process(
         args, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
     ) as process:
         try:
             while True:
                 _heartbeat(phase, progress, log, started)
+                if time.monotonic() >= deadline:
+                    print(
+                        f"[test-phase] {phase} exceeded {PHASE_TIMEOUT_SECONDS}s; "
+                        f"terminating wrapper log={log}",
+                        flush=True,
+                    )
+                    break
                 try:
                     return process.wait(timeout=HEARTBEAT_SECONDS)
                 except subprocess.TimeoutExpired:
@@ -91,6 +105,10 @@ def _execute(args: list[str], env: dict[str, str], phase: str, log: Path, progre
                         break
                     except subprocess.TimeoutExpired:
                         _heartbeat(phase, progress, log, started)
+        # Only reachable through the timeout break: the wrapper was terminated
+        # without a terminal result, so the caller must treat it as an
+        # infrastructure failure instead of a test outcome.
+        return PHASE_TIMEOUT_EXIT_CODE
 
 
 def _strings(value: Any) -> bool:
@@ -318,7 +336,8 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
                     print(f"FAILED {node}", flush=True)
             # A missing report means the wrapper/collection never established
             # usable execution evidence. Cleanup failure is always terminal.
-            if (not _valid_report(value, phase, sharded=sharded) or result["exitCode"] in {70, 130, 143}
+            if (not _valid_report(value, phase, sharded=sharded)
+                    or result["exitCode"] in {70, PHASE_TIMEOUT_EXIT_CODE, 130, 143}
                     or fingerprint is None
                     or (template_fingerprint is not None and fingerprint != template_fingerprint)):
                 break
