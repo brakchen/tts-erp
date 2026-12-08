@@ -782,11 +782,16 @@ _SQL_ROI_PROJECTION_TAIL = """
                  AND is_paid AND NOT is_settled AND status <> 'CANCELLED'), 0)
                AS unresolved_unsettled_sales_vnd
     FROM line_facts
-    GROUP BY spu_pk
+    -- GROUPING SETS：同一份 line_facts 一次聚合出 per-SPU 行（spu_pk 非空）
+    -- 和一行全范围行（spu_pk 为空）。scope 计数因此与 per-SPU 投影同源同快照，
+    -- 不再需要第二条重算整条 CTE 链的独立语句。
+    GROUP BY GROUPING SETS ((spu_pk), ())
     """
 
-# 独立抄写的一份投影 SQL（不是复用 _SQL_ROI_PROJECTION_BODY），同样需要物化
-# 中间 CTE 链；漏改这一处会让 scope 批次继续走内联计划。
+# scope 计数的口径参考副本（同一 CTE 链 + 同一组计数表达式，独立于合并语句的
+# 尾部聚合）。生产路径不再单独发送这条语句：scope 计数改由 _SQL_ROI_PROJECTION
+# 的全范围行给出，见 _projection_scope_counts。保留它是为了给回归对比和物化
+# 守卫一个独立参照。
 _SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
     """
     WITH selected_orders AS (
@@ -1982,6 +1987,46 @@ def _costs_from_prices(
 # ═════════════════════════════════════════════════════════════════════
 
 
+#: 合并投影语句的全范围行（spu_pk 为空）提供的 scope 计数列。
+#: 与旧 _SQL_ROI_PROJECTION_SCOPE_COUNTS 的输出列逐条同名同义，顺序即旧顺序；
+#: 只暴露这些列，合并前后消费者的键集合与取值类型完全一致。
+_PROJECTION_SCOPE_COUNT_COLUMNS = (
+    "projection_basis_order_count",
+    "projection_terminal_basis_order_count",
+    "projection_terminal_full_loss_order_count",
+    "projection_completed_basis_order_count",
+    "projection_completed_full_loss_order_count",
+    "projection_delivered_basis_order_count",
+    "projection_delivered_full_loss_order_count",
+    "current_strict_full_loss_order_count",
+    "current_strict_full_loss_qty",
+    "current_strict_full_loss_cancelled_qty",
+    "unsettled_order_count",
+    "full_loss_exposure_unsettled_order_count",
+    "confirmed_unsettled_full_loss_order_count",
+    "confirmed_full_loss_exposure_order_count",
+    "unresolved_unsettled_order_count",
+    "unresolved_full_loss_exposure_order_count",
+)
+
+
+def _projection_scope_counts(
+    rows: Iterable[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """Pick the all-scope row out of the merged projection read.
+
+    ``_SQL_ROI_PROJECTION`` groups by ``GROUPING SETS ((spu_pk), ())``: the
+    per-SPU rows keep their SPU and the all-scope row has ``spu_pk IS NULL``.
+    That row carries the same counters the old standalone scope-counts
+    statement produced, so only the columns that statement exposed are
+    returned and the consumer sees the same keys, values and types as before.
+    """
+    for row in rows:
+        if row["spu_pk"] is None:
+            return {name: row[name] for name in _PROJECTION_SCOPE_COUNT_COLUMNS}
+    return None
+
+
 def _projection_scope_aggregate(
     *,
     cats: list[dict[str, Any]],
@@ -2546,6 +2591,9 @@ def _query_spu_roi(
     projection_map = {
         int(r["spu_pk"]): r for r in projection_rows if r["spu_pk"] is not None
     }  # pi-lens-ignore: no-try-except
+    # 合并后的投影语句同时给出 per-SPU 行和一行全范围行（spu_pk 为空）；
+    # scope 计数就是那一行，per-SPU 口径与全局口径因此来自同一次读取。
+    projection_scope_counts_row = _projection_scope_counts(projection_rows)
 
     cost_map = _costs_from_prices(
         purchase_prices_from_rows(facts.get("costs", [])), selected_pks
@@ -3284,10 +3332,8 @@ def _query_spu_roi(
         }
         scope_queries["orders"] = ReadQuery(_SQL_ROI_ORDER_SCOPE, scope_params)
         scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
-    if selected_pks:
-        scope_queries["projection"] = ReadQuery(
-            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
-        )
+    # scope 计数不再单独发一条投影语句：它已经由事实批次里的合并投影语句
+    # 一次算出（见 _projection_scope_counts）。
     scope_facts = _query_reader.read_batch(sess, scope_queries)
     scope_row = next(iter(scope_facts.get("orders", [])), None)
     eff_orders = _row_int(scope_row["order_count"]) if scope_row else 0
@@ -3318,7 +3364,6 @@ def _query_spu_roi(
         (current_by_spu[r["spu_pk"]].cogs_kept_cny for r in wide_rows), Decimal(0)
     )
 
-    projection_scope_counts_row = next(iter(scope_facts.get("projection", [])), None)
     projection_totals_source = _projection_scope_aggregate(
         cats=wide_cats,
         current_by_spu=current_by_spu,

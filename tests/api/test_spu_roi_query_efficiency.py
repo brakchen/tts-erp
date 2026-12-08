@@ -30,7 +30,6 @@ _FACT_QUERIES = (
     "_SQL_ROI_ROW_STATUS",
     "_SQL_ROI_REFUNDS",
     "_SQL_ROI_PROJECTION",
-    "_SQL_ROI_PROJECTION_SCOPE_COUNTS",
     "_SQL_ROI_ORDER_SCOPE",
     "_SQL_ROI_REFUND_SCOPE",
 )
@@ -143,8 +142,11 @@ def test_overview_reads_each_fact_once_without_losing_historical_sample(
     _assert_scope(data, selected_pks)
     counts = Counter(name for name, _ in calls if name in _FACT_QUERIES)
     assert counts == Counter({name: 1 for name in _FACT_QUERIES}), counts
+    # scope 计数与 per-SPU 投影现在由同一条合并语句一次算出（totals 的 scope
+    # 计数取这条语句的全范围行），所以这条语句的选择集合必须覆盖全部范围内
+    # 的 SPU，且它只发一次。
     params = next(
-        params for name, params in calls if name == "_SQL_ROI_PROJECTION_SCOPE_COUNTS"
+        params for name, params in calls if name == "_SQL_ROI_PROJECTION"
     )
     assert set(params["selected_pks"]) == set(selected_pks)
 
@@ -193,8 +195,10 @@ def test_overview_collects_catalog_cost_and_prices_in_three_batches(
     _overview(api_client, readonly_key, shop_pk)
     assert len(batches) == 3
     assert {"catalog", "fee_table", "price_table", "region"} <= batches[0]
-    assert {"sales", "costs", "prices", "fees"} <= batches[1]
-    assert {"orders", "refunds", "projection"} <= batches[2]
+    assert {"sales", "costs", "prices", "fees", "projection"} <= batches[1]
+    assert {"orders", "refunds"} <= batches[2]
+    # 合并后 scope 计数不再单独发一条投影语句。
+    assert "projection" not in batches[2]
 
 
 def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
