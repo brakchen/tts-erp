@@ -93,15 +93,17 @@ def _page_chunk_map(release_root: Path) -> dict[str, tuple[str, ...]]:
     document = _json_object(path)
     pages = document.get("pages")
     if not isinstance(pages, dict):
-        raise ValueError("Invalid frontend page chunk map")
+        raise TypeError("Invalid frontend page chunk map")
     chunks: dict[str, tuple[str, ...]] = {}
     for page_id, names in pages.items():
-        if not isinstance(page_id, str) or not page_id:
+        if not isinstance(page_id, str):
+            raise TypeError("Invalid frontend page id")
+        if not page_id:
             raise ValueError("Invalid frontend page id")
         if not isinstance(names, list) or any(
             not isinstance(name, str) for name in names
         ):
-            raise ValueError("Invalid frontend page chunk list")
+            raise TypeError("Invalid frontend page chunk list")
         for name in names:
             if not name.endswith((".js", ".mjs")):
                 raise ValueError("Invalid frontend page chunk")
