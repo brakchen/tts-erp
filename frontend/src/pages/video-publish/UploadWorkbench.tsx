@@ -6,6 +6,7 @@ import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { decodeDetail, decodeDevices, decodeList, decodeTask, decodeTicket, requireIsolatedUploadOrigin, UploadOriginError, uploadOriginConfigurationHelp, type Config, type Device, type Task } from './contracts';
 import { Facts } from './TaskFacts';
 import { useOperationToast } from '../../shared/operation-toast';
+import { useLeaveGuard } from '../../shared/leave-guard';
 import type { VideoCommand } from './useVideoCommand';
 
 interface CapturedUpload { file: File; caption: string; deviceSerial: string; deviceLabel: string; clientRequestId: string }
@@ -35,11 +36,7 @@ export default function UploadWorkbench({ root, config, canTaskWrite, command, r
     const url = URL.createObjectURL(confirmation.file); setConfirmationPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [confirmation]);
-  useEffect(() => {
-    if (!uploading) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', beforeUnload); return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [uploading]);
+  useLeaveGuard(uploading);
   const canWrite = task ? canTaskWrite : config?.canWrite === true;
   const locked = command.pending || uploading;
   const valid = Boolean(file && config && file.size > 0 && BigInt(file.size) <= BigInt(config.maxVideoBytes) && caption.trim()

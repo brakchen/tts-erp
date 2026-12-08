@@ -1,4 +1,5 @@
-import { useEffect, useReducer } from 'react';
+import { useReducer } from 'react';
+import { useLeaveGuard } from '../../shared/leave-guard';
 import type { Detail, Review } from './contracts';
 import { stringifyRuntime } from './json';
 
@@ -40,11 +41,6 @@ function reducer(state: State, action: Action): State {
 export function useConfigWorkflow(externalDirty: boolean) {
   const [state, dispatch] = useReducer(reducer, initial);
   const dirty = (state.view === 'edit' || state.view === 'review') && (state.text !== state.savedText || Boolean(state.comment));
-  useEffect(() => {
-    if (!dirty && !externalDirty) return;
-    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty, externalDirty]);
+  useLeaveGuard(dirty || externalDirty);
   return { state, dispatch, dirty };
 }

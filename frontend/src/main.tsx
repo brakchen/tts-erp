@@ -1,15 +1,17 @@
 import 'vite/modulepreload-polyfill';
 import './styles.css';
 import { Alert, Button, buttonVariants } from '@heroui/react';
-import { Component, Suspense, lazy, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import AppShell from './app/AppShell';
 import SessionActions from './app/SessionActions';
 import { pageLoader } from './app/page-loader';
+import { RouterProvider, useRouter } from './app/router';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
-import type { PageProps } from './shared/contracts';
+import type { FrontendBootstrap, PageProps } from './shared/contracts';
 import PageSkeleton from './shared/PageSkeleton';
+import { hasPendingLeave } from './shared/leave-guard';
 import { setUnauthorizedHandler } from './shared/api/client';
 import { pathFor } from './shared/api/paths';
 
@@ -62,6 +64,65 @@ function PageRegion({ children }: { children: ReactNode }) {
   </>;
 }
 
+/** One lazy component per page id, so switching back reuses the same module. */
+const lazyPages = new Map<string, ComponentType<PageProps>>();
+
+function lazyPage(pageId: string): ComponentType<PageProps> {
+  const cached = lazyPages.get(pageId);
+  if (cached) return cached;
+  const component = lazy(pageLoader(pageId));
+  lazyPages.set(pageId, component);
+  return component;
+}
+
+/** The server owns the label; the client only follows the current page id. */
+function pageTitle(bootstrap: FrontendBootstrap, pageId: string): string | undefined {
+  if (pageId === 'login') return '登录';
+  const data = bootstrap.pageData;
+  if (data?.kind === 'message') return data.title;
+  if (data?.kind === 'oauth-onboard') return '新店接入授权';
+  return bootstrap.navigation.find((item) => item.id === pageId)?.label;
+}
+
+function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
+  const router = useRouter();
+  const pageId = router.pageId;
+  const locationKey = router.locationKey;
+  // The visible page id follows the route; the rest of the bootstrap stays server-owned.
+  const derived = useMemo(() => ({ ...bootstrap, pageId }), [bootstrap, pageId]);
+  const fullscreen = pageId === 'login' || pageId === 'message' || pageId === 'oauth-onboard';
+  const title = pageTitle(bootstrap, pageId);
+  const Page = useMemo<ComponentType<PageProps>>(() => {
+    if (pageId === 'message') return MessagePage;
+    try {
+      return lazyPage(pageId);
+    } catch {
+      return StartupFailure;
+    }
+  }, [pageId]);
+  const rendered = useRef(locationKey);
+
+  useEffect(() => {
+    if (!title) return;
+    document.title = `${title} · tts-erp`;
+    // A new location starts at the top; the first render keeps the server page.
+    if (rendered.current !== locationKey) {
+      rendered.current = locationKey;
+      window.scrollTo(0, 0);
+    }
+  }, [title, locationKey]);
+
+  if (!title) return <StartupFailure />;
+
+  return (
+    <RenderBoundary fallback={pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}>
+      <AppShell bootstrap={derived} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
+        <PageRegion><Page key={locationKey} bootstrap={derived} /></PageRegion>
+      </AppShell>
+    </RenderBoundary>
+  );
+}
+
 const mount = document.getElementById('frontend-root') ?? document.body.appendChild(document.createElement('main'));
 const root = createRoot(mount);
 try {
@@ -69,13 +130,10 @@ try {
   const publicLogin = bootstrap.pageId === 'login';
   const auxiliary = bootstrap.pageId === 'message' || bootstrap.pageId === 'oauth-onboard';
   const fullscreen = publicLogin || auxiliary;
-  const title = publicLogin ? '登录' : bootstrap.pageData?.kind === 'message' ? bootstrap.pageData.title
-    : bootstrap.pageData?.kind === 'oauth-onboard' ? '新店接入授权'
-    : bootstrap.navigation.find((item) => item.id === bootstrap.pageId)?.label;
+  const title = pageTitle(bootstrap, bootstrap.pageId);
   if (!title) throw new Error('当前页面不在服务端导航目录中');
   // A completed callback/403 result is in the entry bundle. A failed lazy chunk
   // must never clear it or suggest refreshing an already-consumed callback.
-  const Page = bootstrap.pageId === 'message' ? MessagePage : lazy(pageLoader(bootstrap.pageId));
   let redirecting = false;
   const disposeUnauthorized = setUnauthorizedHandler(() => {
     if (fullscreen || redirecting) return;
@@ -85,9 +143,7 @@ try {
   });
   import.meta.hot?.dispose(() => { disposeUnauthorized(); root.unmount(); });
   document.title = `${title} · tts-erp`;
-  root.render(<RenderBoundary fallback={bootstrap.pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}><AppShell bootstrap={bootstrap} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
-    <PageRegion><Page bootstrap={bootstrap} /></PageRegion>
-  </AppShell></RenderBoundary>);
+  root.render(<RouterProvider bootstrap={bootstrap} options={{ fallback: () => hasPendingLeave() }}><App bootstrap={bootstrap} /></RouterProvider>);
 } catch {
   root.render(<StartupFailure />);
 }

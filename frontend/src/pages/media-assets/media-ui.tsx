@@ -102,14 +102,7 @@ export function useMediaAction() {
   return { pending, error, uncertain, clearError: () => { setError(''); setUncertain(false); }, run };
 }
 
-export function useLeaveGuard(protect: boolean) {
-  useEffect(() => {
-    if (!protect) return;
-    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [protect]);
-}
+export { useLeaveGuard } from '../../shared/leave-guard';
 
 export function useRecordSelection(parameter: string) {
   const [selected, setSelected] = useState(() => {
