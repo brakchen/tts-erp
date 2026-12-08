@@ -180,7 +180,6 @@ API_CONTRACTS = {
             "tests/api/test_frontend_remaining_cookie_writes.py",
         ),
     ),
-    "video_publish": (("video-publish",), ("tests/publishing/test_http_contracts.py",)),
     "reporting": (
         ("dashboard", "manual-costs"),
         (
@@ -379,16 +378,6 @@ def _classify(selection: Selection, path: str) -> str:
         _frontend_all(selection)
         selection.checks.append(path)
         return "changed frontend test"
-    if path == "tts_erp_v2/static/css/video-publish.css":
-        _page(selection, "video-publish")
-        selection.checks.extend(
-            (
-                STYLE_TOKENS,
-                "tests/publishing/test_contracts.py::test_publish_responsive_accessibility_contract_uses_existing_css",
-                "tests/publishing/test_contracts.py::test_publish_confirm_dialog_layout_and_copy_match_design_spec",
-            )
-        )
-        return "legacy video-publish stylesheet and accessibility contract"
     if path.startswith(
         (
             "frontend/",

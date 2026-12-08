@@ -266,7 +266,7 @@ html .uplot { font-family: var(--sans); }
  * 单一 owner：表面、遮罩、标题层级、底部动作行。页面模板不得再内联这些规则
  * （见本文件头部约定），页面只保留自己特有的内部排版。
  * 2026-10-06 从 shops.html 的内联 <style> 迁入（取值逐条照搬，渲染不变），
- * video-publish 的确认框从此与店铺凭证框共用一套外观。 */
+ * 各页面的确认框从此与店铺凭证框共用一套外观。 */
 .op-dialog {
   width: min(520px, calc(100vw - 32px));
   border: 1px solid var(--rule);

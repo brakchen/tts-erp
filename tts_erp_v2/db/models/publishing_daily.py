@@ -1,4 +1,4 @@
-"""Daily publication ledger. Manual Artemis tasks retain their own contract.
+"""Daily publication ledger.
 
 All identifiers exposed to executors are opaque UUIDs. JSON snapshots are replaced,
 never mutated in place, and service writes run in the caller's transaction.

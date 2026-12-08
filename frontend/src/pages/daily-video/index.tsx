@@ -5,7 +5,7 @@ import DeviceControlDialog, { type DeviceControlTarget } from '../../shared/devi
 import type { PageProps } from '../../shared/contracts';
 import { pathFor } from '../../shared/api/paths';
 import { useOperationToast } from '../../shared/operation-toast';
-import { useVideoRead } from '../video-publish/useVideoRead';
+import { useVideoRead } from './useVideoRead';
 import { BatchFacts, Facts, HoldCard, Pagination, ReadError } from './Facts';
 import { decodeBatch, decodeBatches, decodeHold, decodeHolds, decodeResources, decodeVideos, type Batch, type Hold } from './contracts';
 import { useDailyCommand } from './useDailyCommand';

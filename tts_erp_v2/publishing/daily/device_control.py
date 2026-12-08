@@ -35,7 +35,7 @@ from tts_erp_v2.publishing.daily.repository import (
     manual_task_busy,
     queue_event,
 )
-from tts_erp_v2.publishing.repository import _lock_device_slot
+from tts_erp_v2.publishing.device_lock import _lock_device_slot
 
 logger = logging.getLogger(__name__)
 

@@ -136,10 +136,8 @@ def _rule_for(path: str) -> RoutePageRule:
         ("viewer", "/v2/users", False),
         ("viewer", "/v2/media/", False),
         ("operator", "/v2/media/", True),
-        ("operator", "/v2/video-publish/", False),
         ("operator", "/v2/users", False),
         ("admin", "/v2/users", True),
-        ("admin", "/v2/video-publish/", True),
     ],
 )
 def test_builtin_roles_reach_the_expected_data_rules(

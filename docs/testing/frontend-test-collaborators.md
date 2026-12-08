@@ -1,6 +1,6 @@
 # 受限前端协作者测试接点
 
-本接点只属于 `tests/`。它用于在**本轮官方隔离 clone**内验证真实 API/鉴权/SQL，并将同步任务执行、视频存储和设备访问隔离为受控替身。不是生产接口、运行开关、真实发布成功证明，也不是新的数据库/provenance owner。
+本接点只属于 `tests/`。它用于在**本轮官方隔离 clone**内验证真实 API/鉴权/SQL，并将同步任务执行隔离为受控替身，同时启动一个受控 loopback 对象存储实例。不是生产接口、运行开关、真实发布成功证明，也不是新的数据库/provenance owner。
 
 ## 启用方式与唯一入口
 
@@ -20,15 +20,14 @@ with live_api_server(value, collaborators=True) as child:
 - 唯一 uvicorn factory 仍是 `tests.support.frontend_p2_live:create_app`。原 run proof、父进程 PID/start、真实 Engine/Session、私有 attestation、HTTP nonce、持有的 Popen liveness、enforce/no-dotenv 校验不删除、不替换。安装后和替身真正激活后再次复用原 `validate_application`。
 - `runner`、`conftest`、绑定/proof 格式、鉴权、会话、生产 middleware、业务 API 和数据库 schema 均不修改。任何生产形状、旧 proof 或错误绑定依然拒绝。
 
-## 三类替身
+## 两类替身
 
 | 协作者 | 行为 | 不代表什么 |
 | --- | --- | --- |
 | `admin.run_scheduled_job_once` | 只在子进程内记录 `(job_name, shop_id)`；原 API 的权限、CSRF、任务/店铺校验不变 | 不运行同步，不伪造成功/失败的业务事实，不证明真实作业完成 |
-| 视频 `get_store` 依赖 | 独立 loopback HTTP receiver、受控 PUT/OPTIONS、内存对象元数据/版本，支持真实 API 的上传确认 | 不访问 MinIO，不运行发布 Worker，不保存上传载荷，不证明真实对象存储/生产上传可用 |
-| `ArtemisClient._request` | 只返回固定 `TEST_device` 的设备读取；其他设备操作明确拒绝 | 不连接真实 Artemis/设备，不执行发布/验证/清理命令 |
+| 受控 loopback 对象存储实例（`ControlledObjectStore`） | 独立 loopback HTTP receiver、受控 PUT/OPTIONS、内存对象元数据/版本；只暴露在 `app.state.frontend_test_collaborators` 上 | 不访问 MinIO，不保存上传载荷，不证明真实对象存储/生产上传可用；手工视频发布下线后已无生产端点签发它的能力 URL，因此不再作为依赖覆盖注入 |
 
-仅对上述协作者及其 TEST 配置作生命周期内替换。现有依赖 overrides、模块函数、环境值在结束时恢复；不替换 `get_session`、DB getters、角色/认证、业务状态机或任务目录。
+仅对上述协作者及其 TEST 配置作生命周期内替换。模块函数与环境值在结束时恢复；本接点不再注入任何 dependency override（手工视频发布的 `get_store` 覆盖已随该子系统下线删除）。不替换 `get_session`、DB getters、角色/认证、业务状态机或任务目录。
 
 worker heartbeat、角色、任务等事实仍由调用方经原 checked Session 明确创建 TEST 夹具。本接点不自动插入“Worker 就绪”或其他业务事实。
 
@@ -68,9 +67,9 @@ TTS_ERP_TEST_TEMPLATE_DB=tts_erp_test_monitor_health_template bash scripts/test_
 1. 接点/环境拒绝、默认序列、安装顺序、错误绑定及失败不签发证明。
 2. 外层挂载实际生命周期、替身恢复、原应用 startup 不被额外调用。
 3. loopback 实际 PUT/预检、精确 origin、拒绝 ERP 凭证、对象元数据。
-4. 独占 clone 冷启真实子进程，root 和 `/tts` 的真实 TEST 登录/CSRF、设备替身、创建任务、受控上传、真实 SQL 上传确认/独立读取、同步入口 no-op、真实登出，逐响应验证原 nonce/attestation。
+4. 独占 clone 冷启真实子进程，root 和 `/tts` 的真实 TEST 登录/CSRF、在每日发布链路上创建批次（`POST /v2/daily-video/batches`）并用 checked session 独立回读真实 SQL 行、同步入口 no-op、真实登出，逐响应验证原 nonce/attestation。
 
-第 4 层使用独立 HTTP client 上传，**不是浏览器 cookie/CORS/媒体进度验收**。剩余页面的 native、截图、完整业务操作、精确 master 和运行发布仍需各自的证据；本接点绿色不能代替它们。
+第 4 层不再包含受控上传（手工视频发布下线后已无对应生产端点）。剩余页面的 native、截图、完整业务操作、精确 master 和运行发布仍需各自的证据；本接点绿色不能代替它们。
 
 ## 浏览器层退役后的边界
 

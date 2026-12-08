@@ -10,6 +10,7 @@ from sqlalchemy import MetaData
 
 from tts_erp_v2.db.base import Base
 from tts_erp_v2.db.models import publishing_daily as publishing_daily
+from tts_erp_v2.db.models import publishing_legacy as publishing_legacy
 from tts_erp_v2.db.models import runninghub as runninghub
 from tts_erp_v2.db.models.after_sales import (
     Case,
@@ -99,11 +100,6 @@ from tts_erp_v2.db.models.procurement import (
     ProcurementAccount,
     ProcurementProduct,
 )
-from tts_erp_v2.db.models.publishing import (
-    PublishWorkerHeartbeat,
-    VideoPublishAttempt,
-    VideoPublishTask,
-)
 from tts_erp_v2.db.models.reporting import (
     FocusedSpu,
     ShopFeeRateEstimate,
@@ -158,7 +154,6 @@ __all__ = [
     "PluginLog",
     "ProcurementAccount",
     "ProcurementProduct",
-    "PublishWorkerHeartbeat",
     "RawRecord",
     "RuntimeConfigItem",
     "RuntimeConfigRevision",
@@ -176,8 +171,6 @@ __all__ = [
     "SyncJob",
     "TikTokAppCredential",
     "TrackingEvent",
-    "VideoPublishAttempt",
-    "VideoPublishTask",
 ]
 
 

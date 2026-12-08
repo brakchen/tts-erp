@@ -447,12 +447,6 @@ def sync_jobs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "sync-jobs")
 
 
-@router.get("/video-publish", response_class=HTMLResponse)
-def video_publish_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """Serial TikTok video publishing workbench."""
-  return frontend_pages.render_frontend_page(request, "video-publish")
-
-
 @router.get("/daily-video", response_class=HTMLResponse)
 def daily_video_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "daily-video")

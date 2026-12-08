@@ -19,7 +19,6 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.models.publishing import VideoPublishAttempt, VideoPublishTask
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
@@ -33,13 +32,14 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyHold,
     DailyResourceLease,
 )
+from tts_erp_v2.db.models.publishing_legacy import VideoPublishAttempt, VideoPublishTask
 from tts_erp_v2.publishing.daily.domain import (
     DailyError,
     canonical_hash,
     identifier,
     require_text,
 )
-from tts_erp_v2.publishing.repository import _lock_device_slot, try_lock_device_slot
+from tts_erp_v2.publishing.device_lock import _lock_device_slot, try_lock_device_slot
 
 
 def database_now(session: Session) -> datetime:

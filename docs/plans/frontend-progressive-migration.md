@@ -99,6 +99,8 @@
 按原契约保留，未新增店铺写 API。逐条实施记录见
 [剩余控制台页面迁移实施计划](../archive/frontend-remaining-implementation.md)。
 
+**2026-12-08 Artemis 下线更新：手工视频发布子系统整体下线。** `video-publish` 页面（`frontend/src/pages/video-publish/`）、`tts_erp_v2/static/css/video-publish.css` 与 `/v2/video-publish*` API 已删除，原来直接读取 `video-publish.css` 的契约测试随 `tests/publishing/**` 一并删除。本节关于 `video-publish` 的迁移记录是历史事实，不再代表现状；`daily-video` 每日发布链路不受影响。
+
 ## 3. 路径比较与推荐
 
 | 路径 | 收益 | 成本/风险 | 决策 |
@@ -216,6 +218,7 @@ frontend/
   `/auth/me` 没有 cookie 而对合法的非 cookie 页面访问制造登录死循环。
 - 前端菜单可见性不是授权：原页面权限、api_tier、例如 sync-jobs 的 readwrite handler gate，以及
   users/video-publish 的专属 API 权限都保持。会话吊销以后端下一次请求结果为准，不用缓存授权兜底。
+- **2026-12-08 Artemis 下线更新**：`video-publish` 页面与 `/v2/video-publish*` API 已删除，`page:video-publish` 权限点随之失效；上面「专属 API 权限都保持」的条款只对仍然存在的页面（`users` 等）继续适用。
 
 ### 5.3 根路径、登录和资产
 
@@ -302,8 +305,8 @@ loopback Vite client/entry 获得 HMR。React 插件需要的 Fast Refresh pream
 | P2 普通页面与首个写闭环 | `intercept-stats`、`shops`、`enum-map`；完成普通页面与隔离写闭环后直接交付 | P1 通过；统计图表原生/第三方缺口有结论 | 原有效查询/写能力、只读禁用、字段校验、CSRF、失败输入保留、无重复提交均验证 | **已完成。** `frontend/src/pages/intercept-stats/`、`shops/`、`enum-map/` 均有真实实现；写闭环经隔离 clone 实测（双前缀、三内置角色、真实提交后独立读回与恢复路径），记录见 [P2 实现计划](frontend-p2-implementation.md)。 |
 | P3 运维与高权限页 | `sync-jobs`、`users`、`intercept-configs`、`runtime-configs` | 对应 owner 可交接；权限和专业编辑器行为清单确认 | api_tier/页面权限不退化；配置编辑/脱敏/确认无损；专业控件归属明确 | **已完成。** `frontend/src/pages/sync-jobs/`、`users/`、`intercept-configs/`、`runtime-configs/` 均有真实实现；迁移时的浏览器用例已于 2026-11-29 随本地回归层退役；`structured` 配置编辑归属 `vanilla-jsoneditor`。 |
 | P4 复杂经营分析 | `ad-daily`、`manual-costs`，以及一起迁移的 `spu-roi`/`focused-spus` | 表格/选择器能力验证完成，盈利口径不变 | 列/排序/筛选/钻取/精度/图片/编辑与返回定位验证；不复制盈利页面内核 | **已完成。** `frontend/src/pages/ad-daily/`、`manual-costs/`；`spu-roi` 与 `focused-spus` 迁入**共享模块** `frontend/src/pages/spu-profitability/`（`page-loader.ts` 两个 pageId 指向同一模块，未复制盈利页面内核）。Tabulator 作为窄适配由该模块 `ProfitabilityTable.tsx` 复用，仍在 `tts_erp_v2/static/vendor/`。 |
-| P5 独立专题尾部 | `spu-profit-deterioration`、`video-publish`，以及视情况最后迁移的登录展示 | 需求与实现冲突已由 owner 解决；相应专题交接 | 仅迁移确认后的有效契约，权限/状态/确认/恢复不变；登录安全不变 | **已完成。** `frontend/src/pages/spu-profit-deterioration/`、`video-publish/`、`login/`；登录走 React renderer（`auth.py` 的 `MIGRATED_PAGE_IDS` 分支），`/v2/auth/me` 会话契约未变。 |
-| P6 退役与收口 | 删除已迁移页面的旧模板/脚本/样式与无消费者的 vendor、旧 renderer/迁移集合 | 所有目标页完成并通过必要验收；消费者清单为空，不等待回退期 | 新页面只有一套骨架/客户端；无旧资源引用，无永久兼容分支，文档和测试入口完成更新 | **实施完成，已合入 `master`（`cec49a02`）。** ①路由收敛：`api/v2/pages.py` 14 处 + `api/v2/ad_daily.py` 1 处双路分支收敛为单一 `render_frontend_page`，`_render_page` 零调用。②旧资产删除：12 个旧 Jinja 模板 + 12 个旧页面脚本、ad-daily 内联旧页面 HTML 全部删除。③测试侧退役：19 个测试文件里只对旧实现成立的断言已清除；新增 `tests/api/test_retired_frontend_assets.py`（7 条结构性断言，红→绿双向验证）与 `tests/support/retired_frontend_assets.py`（退役名单常量）。④旧 CSS 清理：4 个已无引用的页面样式表删除（`ad-daily` / `runtime-configs` / `sync-jobs` / `spu-profit-deterioration`），`video-publish.css` 因有活契约测试而保留。⑤vendor 清理：uPlot / JSONEditor / Tom Select 的 vendored 副本删除（9 个文件），React 侧改用 npm 依赖；**保留** `bootstrap.min.css`（`auth.py` 回落登录页）与 `tabulator.min.js` / `tabulator.min.css`（`ProfitabilityTable.tsx` 直接 import）。⑥`console.js` 保留——仍挂在 `app.py` 的 public static mount 上，且 `tests/api/test_manual_costs_page_v2.py` 有 20 余处源码级断言；**不是遗漏**。 |
+| P5 独立专题尾部 | `spu-profit-deterioration`、`video-publish`，以及视情况最后迁移的登录展示 | 需求与实现冲突已由 owner 解决；相应专题交接 | 仅迁移确认后的有效契约，权限/状态/确认/恢复不变；登录安全不变 | **已完成。** `frontend/src/pages/spu-profit-deterioration/`、`video-publish/`、`login/`；登录走 React renderer（`auth.py` 的 `MIGRATED_PAGE_IDS` 分支），`/v2/auth/me` 会话契约未变（`video-publish/` 已于 2026-12-08 随 Artemis 下线删除）。 |
+| P6 退役与收口 | 删除已迁移页面的旧模板/脚本/样式与无消费者的 vendor、旧 renderer/迁移集合 | 所有目标页完成并通过必要验收；消费者清单为空，不等待回退期 | 新页面只有一套骨架/客户端；无旧资源引用，无永久兼容分支，文档和测试入口完成更新 | **实施完成，已合入 `master`（`cec49a02`）。** ①路由收敛：`api/v2/pages.py` 14 处 + `api/v2/ad_daily.py` 1 处双路分支收敛为单一 `render_frontend_page`，`_render_page` 零调用。②旧资产删除：12 个旧 Jinja 模板 + 12 个旧页面脚本、ad-daily 内联旧页面 HTML 全部删除。③测试侧退役：19 个测试文件里只对旧实现成立的断言已清除；新增 `tests/api/test_retired_frontend_assets.py`（7 条结构性断言，红→绿双向验证）与 `tests/support/retired_frontend_assets.py`（退役名单常量）。④旧 CSS 清理：4 个已无引用的页面样式表删除（`ad-daily` / `runtime-configs` / `sync-jobs` / `spu-profit-deterioration`），`video-publish.css` 因有活契约测试而保留（该 CSS 已于 2026-12-08 随 Artemis 下线删除）。⑤vendor 清理：uPlot / JSONEditor / Tom Select 的 vendored 副本删除（9 个文件），React 侧改用 npm 依赖；**保留** `bootstrap.min.css`（`auth.py` 回落登录页）与 `tabulator.min.js` / `tabulator.min.css`（`ProfitabilityTable.tsx` 直接 import）。⑥`console.js` 保留——仍挂在 `app.py` 的 public static mount 上，且 `tests/api/test_manual_costs_page_v2.py` 有 20 余处源码级断言；**不是遗漏**。 |
 
 **批次表与实际注册表的两处差异（2026-11-08 更正）：**
 
@@ -463,4 +466,4 @@ lane-registry 全前驱记录重新核对当前 owner。本文描述未来修改
    `test_sync_jobs_css_has_mobile_card_layout_and_disabled_cursor` 一起退役——
    那个测试断言的是旧页面的 `.jobs-table` 移动端卡片布局，而 React 版用的是共享的
    `erp-table` 系列类名，不加载这份 CSS。
-   `video-publish.css` **保留**（`tests/publishing/test_contracts.py` 有活契约测试直接读它）。
+   `video-publish.css` **保留**（`tests/publishing/test_contracts.py` 有活契约测试直接读它）。**2026-12-08 Artemis 下线更新：该 CSS 与 `tests/publishing/**` 已一并删除，此保留结论当时成立、现已失效。**
