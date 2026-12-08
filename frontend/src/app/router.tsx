@@ -6,6 +6,8 @@ import { isInterceptableAnchor, pageIdFromPathname, shouldInterceptClick } from 
 export interface ClientRouter {
   pageId: string;
   locationKey: string;
+  /** Changes on every accepted page swap; the page remounts when it changes. */
+  renderKey: number;
   navigate(href: string): void;
   prefetch(href: string): void;
 }
@@ -42,6 +44,7 @@ interface RouterState {
   pageId: string;
   pathname: string;
   search: string;
+  renderKey: number;
 }
 
 const RouterContext = createContext<ClientRouter | undefined>(undefined);
@@ -88,6 +91,39 @@ function resolveHref(href: string): URL | undefined {
   }
 }
 
+const depthKey = 'erpHistoryDepth';
+let depth = 0;
+let tracking = false;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Tag every entry this document creates with a depth, so a traversal can be undone
+ * with history.go(). Restoring with pushState would discard the forward branch and
+ * the entry that owns the unsaved work.
+ */
+function installHistoryTracking(): void {
+  if (tracking) return;
+  tracking = true;
+  const history = window.history;
+  const push = history.pushState.bind(history);
+  const replace = history.replaceState.bind(history);
+  history.pushState = (data, unused, url) => {
+    depth += 1;
+    push({ ...(isRecord(data) ? data : {}), [depthKey]: depth }, unused, url);
+  };
+  history.replaceState = (data, unused, url) => {
+    replace({ ...(isRecord(data) ? data : {}), [depthKey]: depth }, unused, url);
+  };
+  replace({ ...(isRecord(history.state) ? history.state : {}), [depthKey]: depth }, '', window.location.href);
+}
+
+function readDepth(state: unknown): number | undefined {
+  return isRecord(state) && Number.isSafeInteger(state[depthKey]) ? (state[depthKey] as number) : undefined;
+}
+
 /**
  * Client-side navigation over the server-rendered navigation catalog.
  *
@@ -95,18 +131,27 @@ function resolveHref(href: string): URL | undefined {
  * catalog the server already approved for this session.
  */
 export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRouterOptions): ClientRouter {
+  // Runs before a child effect can create a history entry.
+  installHistoryTracking();
   const [state, setState] = useState<RouterState>(() => ({
     pageId: bootstrap.pageId,
     pathname: window.location.pathname,
     search: window.location.search,
+    renderKey: 0,
   }));
   const fallbackRef = useRef(options?.fallback);
   const prefetched = useRef(new Map<string, Promise<unknown>>());
+  const replay = useRef<{ href: string; depth: number } | undefined>(undefined);
 
   useEffect(() => { fallbackRef.current = options?.fallback; }, [options?.fallback]);
 
-  const swap = useCallback((next: RouterState) => {
-    applySwap(() => setState(next));
+  /** remount=false follows an in-page traversal the page itself owns. */
+  const swap = useCallback((next: { pageId: string; pathname: string; search: string }, remount: boolean) => {
+    const apply = () => setState((previous) => ({
+      ...next,
+      renderKey: remount ? previous.renderKey + 1 : previous.renderKey,
+    }));
+    if (remount) applySwap(apply); else apply();
   }, []);
 
   const navigate = useCallback((href: string) => {
@@ -125,7 +170,9 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
     const current = currentLocation();
     if (url.pathname === current.pathname && url.search === current.search) return;
     window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    swap({ pageId, pathname: url.pathname, search: url.search });
+    // A new render identity even when the target matches the router's own snapshot:
+    // a page may have changed the live query since the last swap.
+    swap({ pageId, pathname: url.pathname, search: url.search }, true);
   }, [bootstrap, swap]);
 
   useEffect(() => {
@@ -150,27 +197,49 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
   }, [bootstrap]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (event: PopStateEvent) => {
       const pathname = window.location.pathname;
       const search = window.location.search;
+      const popped = readDepth(event.state);
+      const delta = popped === undefined ? undefined : popped - depth;
+      if (popped !== undefined) depth = popped;
+      const pending = replay.current;
+      if (pending) {
+        replay.current = undefined;
+        if (popped === pending.depth) {
+          // The restore traversal landed: now ask the browser to leave.
+          nativeNavigation.assign(pending.href);
+          return;
+        }
+      }
       const pageId = pageIdFromPathname(bootstrap, pathname);
       if (!pageId) {
         // The server owns unknown targets (permission, redirect or legacy page).
         window.location.reload();
         return;
       }
-      if (fallbackRef.current?.()) {
-        // The browser already moved the URL. Put it back so a cancelled prompt
-        // leaves the guarded page intact, then leave through the browser.
-        window.history.pushState(null, '', `${state.pathname}${state.search}`);
-        nativeNavigation.assign(`${pathname}${search}`);
+      if (pageId === state.pageId) {
+        // In-page traversal: the page owns its own history and its own guards.
+        swap({ pageId, pathname, search }, false);
         return;
       }
-      swap({ pageId, pathname, search });
+      if (fallbackRef.current?.()) {
+        const href = `${pathname}${search}`;
+        if (delta && popped !== undefined) {
+          // Undo the traversal with history, keeping the forward branch and the
+          // entry that owns the unsaved work, then leave through the browser.
+          replay.current = { href, depth: popped - delta };
+          window.history.go(-delta);
+          return;
+        }
+        nativeNavigation.assign(href);
+        return;
+      }
+      swap({ pageId, pathname, search }, true);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [bootstrap, state, swap]);
+  }, [bootstrap, state.pageId, swap]);
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
@@ -208,9 +277,10 @@ export function useClientRouter(bootstrap: FrontendBootstrap, options?: ClientRo
   return useMemo<ClientRouter>(() => ({
     pageId: state.pageId,
     locationKey: `${state.pathname}${state.search}`,
+    renderKey: state.renderKey,
     navigate,
     prefetch,
-  }), [state.pageId, state.pathname, state.search, navigate, prefetch]);
+  }), [state.pageId, state.pathname, state.search, state.renderKey, navigate, prefetch]);
 }
 
 export function RouterProvider({ bootstrap, children, options }: { bootstrap: FrontendBootstrap; children: ReactNode; options?: ClientRouterOptions }): ReactElement {

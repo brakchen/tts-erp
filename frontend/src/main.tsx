@@ -87,7 +87,7 @@ function pageTitle(bootstrap: FrontendBootstrap, pageId: string): string | undef
 function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
   const router = useRouter();
   const pageId = router.pageId;
-  const locationKey = router.locationKey;
+  const renderKey = router.renderKey;
   // The visible page id follows the route; the rest of the bootstrap stays server-owned.
   const derived = useMemo(() => ({ ...bootstrap, pageId }), [bootstrap, pageId]);
   const fullscreen = pageId === 'login' || pageId === 'message' || pageId === 'oauth-onboard';
@@ -100,24 +100,24 @@ function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
       return StartupFailure;
     }
   }, [pageId]);
-  const rendered = useRef(locationKey);
+  const rendered = useRef(renderKey);
 
   useEffect(() => {
     if (!title) return;
     document.title = `${title} · tts-erp`;
     // A new location starts at the top; the first render keeps the server page.
-    if (rendered.current !== locationKey) {
-      rendered.current = locationKey;
+    if (rendered.current !== renderKey) {
+      rendered.current = renderKey;
       window.scrollTo(0, 0);
     }
-  }, [title, locationKey]);
+  }, [title, renderKey]);
 
   if (!title) return <StartupFailure />;
 
   return (
     <RenderBoundary fallback={pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}>
       <AppShell bootstrap={derived} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
-        <PageRegion><Page key={locationKey} bootstrap={derived} /></PageRegion>
+        <PageRegion><Page key={renderKey} bootstrap={derived} /></PageRegion>
       </AppShell>
     </RenderBoundary>
   );

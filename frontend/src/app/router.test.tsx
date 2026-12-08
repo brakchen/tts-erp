@@ -166,15 +166,42 @@ describe('client router', () => {
     expect(current.router?.locationKey).toBe('/tts/v2/pages/shops');
   });
 
-  it('keeps a guarded page on history navigation and leaves through the browser', () => {
+  it('restores a guarded traversal with history and then leaves through the browser', () => {
     const assign = vi.spyOn(nativeNavigation, 'assign').mockImplementation(() => {});
     mountHook({ fallback: () => true });
+    const guarded = window.history.state;
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     act(() => {
       window.history.pushState(null, '', '/tts/v2/pages/shops');
-      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
     });
+    expect(go).toHaveBeenCalledWith(-1);
+    expect(assign).not.toHaveBeenCalled();
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: guarded })); });
     expect(assign).toHaveBeenCalledWith('/tts/v2/pages/shops');
     expect(current.router?.pageId).toBe('dashboard');
-    expect(window.location.pathname).toBe('/tts/v2/pages/dashboard');
+  });
+
+  it('leaves an in-page traversal to the page and never remounts it', () => {
+    const assign = vi.spyOn(nativeNavigation, 'assign').mockImplementation(() => {});
+    mountHook({ fallback: () => true });
+    const before = current.router?.renderKey;
+    act(() => {
+      window.history.pushState(null, '', '/tts/v2/pages/dashboard?view=all');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    });
+    expect(current.router?.pageId).toBe('dashboard');
+    expect(current.router?.renderKey).toBe(before);
+    expect(assign).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?view=all');
+  });
+
+  it('remounts for a navigation whose target matches the stale router snapshot', () => {
+    mountProvider();
+    const before = current.router?.renderKey ?? 0;
+    act(() => { window.history.replaceState(window.history.state, '', '/tts/v2/pages/dashboard?view=all'); });
+    act(() => { current.router?.navigate('/tts/v2/pages/dashboard'); });
+    expect(current.router?.renderKey).toBe(before + 1);
+    expect(window.location.search).toBe('');
   });
 });
