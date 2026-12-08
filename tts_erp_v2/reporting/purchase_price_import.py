@@ -100,7 +100,10 @@ def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
     total_rows = blank_rows = 0
     for cost_row in rows:
         total_rows += 1
-        if cost_row.amount is None or not normalized(cost_row.amount):
+        # normalized() is pure, so one call per row feeds both the blank check
+        # and the Decimal conversion below.
+        amount_text = normalized(cost_row.amount)
+        if cost_row.amount is None or not amount_text:
             blank_rows += 1
             continue
         spu_id = normalized(cost_row.spu_id)
@@ -120,7 +123,7 @@ def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
         try:
             if cost_row.amount_kind in ("f", "e", "b"):
                 raise InvalidOperation
-            amount = Decimal(normalized(cost_row.amount))
+            amount = Decimal(amount_text)
             if not amount.is_finite() or amount <= 0 or amount >= Decimal("1e16"):
                 raise InvalidOperation
             sample.total += amount

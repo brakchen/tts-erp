@@ -126,20 +126,15 @@ def _recent_scope(
         .group_by(AdDaily.product_id)
     ).all()
     spend = {pid: Decimal(str(value)) for pid, value in spend_rows if value is not None}
-    return [
-        product
-        for product in products
+    recent_scope = []
+    for product in products:
+        lifetime_orders, recent_orders = counts.get(product.id, (0, 0))
         if (
-            (
-                counts.get(product.id, (0, 0))[0] >= 3
-                and counts.get(product.id, (0, 0))[1] > 0
-            )
-            or (
-                counts.get(product.id, (0, 0))[1] == 0
-                and spend.get(product.spu_id, 0) > 0
-            )
-        )
-    ]
+            (lifetime_orders >= 3 and recent_orders > 0)
+            or (recent_orders == 0 and spend.get(product.spu_id, 0) > 0)
+        ):
+            recent_scope.append(product)
+    return recent_scope
 
 
 def _window(

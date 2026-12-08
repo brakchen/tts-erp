@@ -42,38 +42,34 @@ router.include_router(
 )
 
 _AUTHORIZED_SHOPS = "SELECT id FROM commerce.shops WHERE " + authorized_shop_clause()
-_AUTHORIZED_PRODUCTS = (
-    "SELECT id FROM commerce.products_spu WHERE shop_pk IN (" + _AUTHORIZED_SHOPS + ")"
-)
 
 
 # --- SQL constants (module-level, no interpolation) -----------------------
 
+# One scan of the authorized catalogue replaces four independent aggregate
+# scans; two of them repeated the LATERAL purchase-price join over the whole
+# catalogue. The product counters use count(DISTINCT cp.id) because the
+# manual-cost join may repeat one product row, while the two price-dependent
+# counters keep count(*) so a product with several active manual rows is
+# counted exactly as the previous subqueries counted its joined rows.
 SQL_COVERAGE_REPORT = (
     "SELECT "
-    "(SELECT COUNT(*) FROM commerce.products_spu WHERE id IN ("
-    + _AUTHORIZED_PRODUCTS
-    + ")) AS total_spus, "
+    "count(DISTINCT cp.id) AS total_spus, "
     # (2026-09-01) status is free-text — TikTok sync stores 'ACTIVATE'
     # (uppercase) but tests / docs / earlier code expected lowercase
     # 'active'. Use ILIKE so the aggregate matches either case.
-    "(SELECT COUNT(*) FROM commerce.products_spu "
-    "WHERE status ILIKE 'activate' AND id IN ("
-    + _AUTHORIZED_PRODUCTS
-    + ")) AS active_spus, "
-    "(SELECT COUNT(*) FROM commerce.products_spu cp "
-    + PURCHASE_PRICE_JOINS
-    + "WHERE cp.id IN ("
-    + _AUTHORIZED_PRODUCTS
-    + ") AND "
+    "count(DISTINCT cp.id) FILTER (WHERE cp.status ILIKE 'activate') AS active_spus, "
+    "count(*) FILTER (WHERE "
     + PURCHASE_PRICE_AMOUNT
     + " IS NOT NULL) AS costed_spus, "
-    "(SELECT COUNT(*) FROM commerce.products_spu cp "
+    "count(*) FILTER (WHERE cp.status ILIKE 'activate' AND "
+    + PURCHASE_PRICE_AMOUNT
+    + " IS NULL) AS missing_cost_spus "
+    "FROM commerce.products_spu cp "
     + PURCHASE_PRICE_JOINS
-    + "WHERE cp.status ILIKE 'activate' AND cp.shop_pk IN ("
+    + "WHERE cp.shop_pk IN ("
     + _AUTHORIZED_SHOPS
-    + ") "
-    "AND " + PURCHASE_PRICE_AMOUNT + " IS NULL) AS missing_cost_spus"
+    + ")"
 )
 SQL_RESOLVE_CHANNEL_PRODUCT = (
     "SELECT id FROM commerce.products_spu WHERE spu_id = :ext_id AND shop_pk IN ("

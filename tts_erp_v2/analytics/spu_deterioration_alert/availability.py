@@ -235,24 +235,29 @@ def unresolved_source_jobs(
     their domain facts actually depend on the missing input; a job-level issue
     does not identify an affected SPU, order period or required money field.
     """
-    jobs = []
+    names = sorted(job_names)
+    if not names:
+        return []
     # PostgreSQL returns NULL for absent keys and non-object JSON. Treat these
     # as unattributed issues rather than loading blobs or calling dict.get().
     attributed_shop = SyncIssue.details["shop_id"].astext
-    for name in sorted(job_names):
-        issue_id = session.scalar(
-            select(SyncIssue.id)
+    # One round trip for every requested job name instead of one per name.
+    # The LIMIT cannot truncate the result: job_name is restricted to
+    # `names`, so at most len(names) distinct names can match.
+    unresolved = set(
+        session.scalars(
+            select(SyncIssue.job_name)
             .where(
-                SyncIssue.job_name == name,
+                SyncIssue.job_name.in_(names),
                 SyncIssue.resolved_at.is_(None),
                 SyncIssue.issue_type != "STALE_OBSERVATION_SKIPPED",
                 or_(attributed_shop.is_(None), attributed_shop == shop.shop_id),
             )
-            .limit(1)
-        )
-        if issue_id is not None:
-            jobs.append(name)
-    return jobs
+            .distinct()
+            .limit(len(names))
+        ).all()
+    )
+    return [name for name in names if name in unresolved]
 
 
 def order_limitations(
