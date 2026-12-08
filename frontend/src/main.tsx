@@ -1,6 +1,6 @@
 import 'vite/modulepreload-polyfill';
 import './styles.css';
-import { Alert, Button, Spinner, buttonVariants } from '@heroui/react';
+import { Alert, Button, buttonVariants } from '@heroui/react';
 import { Component, Suspense, lazy, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import AppShell from './app/AppShell';
@@ -9,6 +9,7 @@ import { pageLoader } from './app/page-loader';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
 import type { PageProps } from './shared/contracts';
+import PageSkeleton from './shared/PageSkeleton';
 import { setUnauthorizedHandler } from './shared/api/client';
 import { pathFor } from './shared/api/paths';
 
@@ -75,7 +76,7 @@ try {
   import.meta.hot?.dispose(() => { disposeUnauthorized(); root.unmount(); });
   document.title = `${title} · tts-erp`;
   root.render(<RenderBoundary fallback={bootstrap.pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}><AppShell bootstrap={bootstrap} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
-    <Suspense fallback={<div role="status" className="flex items-center gap-3"><Spinner />加载页面…</div>}>
+    <Suspense fallback={<PageSkeleton />}>
       <Page bootstrap={bootstrap} />
     </Suspense>
   </AppShell></RenderBoundary>);

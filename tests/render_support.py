@@ -165,7 +165,7 @@ class Renderer:
             # AppShell precedes the lazy page. Wait for hydration, then for its
             # Suspense boundary; data/command success remains the case's oracle.
             page.locator("#frontend-root main").wait_for()
-            page.get_by_text("加载页面…", exact=True).wait_for(state="hidden")
+            page.locator("[data-page-skeleton]").wait_for(state="hidden")
         if self._key:
             # Deployed read-only E2E callers still inspect arbitrary live data.
             # Preserve their existing readiness until that separate suite has

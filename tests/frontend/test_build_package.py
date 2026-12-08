@@ -93,3 +93,57 @@ def test_package_validates_reachable_graph_before_selection(tmp_path: Path, brok
     else:
         assert result.returncode == 0, result.stderr
         assert (target / "release.json").read_text() != previous
+
+
+def test_package_writes_the_page_chunk_closure_per_page(tmp_path: Path) -> None:
+    source = tmp_path / "TEST_dist"
+    target = tmp_path / "TEST_published"
+    (source / ".vite").mkdir(parents=True)
+    (source / "assets").mkdir()
+    for name in ("main.js", "shared.js", "dashboard.js"):
+        (source / "assets" / name).write_text("TEST_asset")
+    manifest = {
+        "src/main.tsx": {
+            "isEntry": True,
+            "file": "assets/main.js",
+            "imports": ["_shared.js"],
+            "dynamicImports": ["src/pages/dashboard/index.tsx"],
+        },
+        "_shared.js": {"file": "assets/shared.js"},
+        "src/pages/dashboard/index.tsx": {
+            "file": "assets/dashboard.js",
+            "imports": ["_shared.js"],
+        },
+    }
+    (source / ".vite/manifest.json").write_text(json.dumps(manifest))
+    result = _package(source, target)
+    assert result.returncode == 0, result.stderr
+    release_id = json.loads((target / "release.json").read_text())["releaseId"]
+    pages = json.loads((target / release_id / "pages.json").read_text())["pages"]
+    # The page chunk plus its transitive static imports, never the entry bundle.
+    assert pages["dashboard"] == ["assets/dashboard.js", "assets/shared.js"]
+    assert "assets/main.js" not in pages["dashboard"]
+    report = json.loads(result.stdout)
+    assert report["releaseId"] == release_id
+    assert "dashboard" not in report["unresolvedPages"]
+
+
+def test_package_without_page_chunks_still_succeeds_and_reports_unresolved(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "TEST_dist"
+    target = tmp_path / "TEST_published"
+    (source / ".vite").mkdir(parents=True)
+    (source / "assets").mkdir()
+    (source / "assets/main.js").write_text("TEST_asset")
+    (source / ".vite/manifest.json").write_text(json.dumps({
+        "src/main.tsx": {"isEntry": True, "file": "assets/main.js"},
+    }))
+    result = _package(source, target)
+    assert result.returncode == 0, result.stderr
+    release_id = json.loads((target / "release.json").read_text())["releaseId"]
+    pages = json.loads((target / release_id / "pages.json").read_text())["pages"]
+    assert pages == {}
+    # A synthetic manifest without page chunks is reported, not rejected.
+    unresolved = json.loads(result.stdout)["unresolvedPages"]
+    assert "dashboard" in unresolved
