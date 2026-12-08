@@ -13,11 +13,9 @@
 # scope:   fast
 # master:  ffb645488e2ca34208f0f7b45a1c110165542d42
 # updated: 2026-12-01T07:49:02Z
-# count:   50
+# count:   48
 #
 # One normalized pytest test id per line. Sorted; no reason text.
-tests/publishing/test_final_v16_findings.py::test_architecture_inventory_is_derived_from_live_schema
-tests/publishing/test_final_v18_findings.py::test_generated_schema_and_architecture_cover_publishing_head
 tests/publishing_daily/test_api.py::test_readwrite_executor_grant_keeps_requested_scope_boundaries[operations-publish_one]
 tests/publishing_daily/test_api.py::test_readwrite_executor_grant_keeps_requested_scope_boundaries[resources-device:TEST_other]
 tests/publishing_daily/test_api.py::test_readwrite_executor_grant_keeps_requested_scope_boundaries[shopPks-5]

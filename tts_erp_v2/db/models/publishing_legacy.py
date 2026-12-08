@@ -1,4 +1,20 @@
-"""SQLAlchemy models for the TikTok video publishing workflow."""
+"""SQLAlchemy models for the retired manual video publishing tables.
+
+This module replaces the deleted ``tts_erp_v2/db/models/publishing.py``.
+It maps the retained legacy tables; the single-video publishing workflow
+itself is retired and lives no more.
+
+NEVER restore the old ``tts_erp_v2/db/models/publishing.py`` alongside this
+module. Both modules declare the same table names, so SQLAlchemy raises
+``InvalidRequestError`` on import ("Table `'publishing.video_publish_tasks' is
+already defined for this MetaData instance") and the application fails to
+start. This module is the single owner of these mappings.
+
+The tables are retained (and stay mapped here) for three reasons:
+the leftover rows stay queryable; the daily publishing chain can still
+tell whether a device is held by an old manual task; and a later
+alembic autogenerate never proposes dropping these tables.
+"""
 
 from __future__ import annotations
 

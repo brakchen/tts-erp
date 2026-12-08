@@ -287,7 +287,7 @@ def test_explicit_development_origin_injects_react_refresh(
 
 
 def test_activation_matches_implemented_candidate_pages():
-    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-stats", "shops", "ad-daily", "sync-jobs", "users", "runtime-configs", "spu-profit-deterioration", "manual-costs", "video-publish", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "bi-cockpit", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
+    assert frontend_pages.MIGRATED_PAGE_IDS == frozenset({"dashboard", "intercept-stats", "shops", "ad-daily", "sync-jobs", "users", "runtime-configs", "spu-profit-deterioration", "manual-costs", "daily-video", "daily-video-devices", "login", "spu-roi", "focused-spus", "bi-cockpit", "media-assets", "digital-humans", "runninghub", "buy-assistant-refunds"})
 
 
 @pytest.fixture

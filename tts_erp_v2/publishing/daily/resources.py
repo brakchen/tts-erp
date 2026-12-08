@@ -10,7 +10,7 @@ from tts_erp_v2.publishing.daily.repository import database_now
 
 
 def device_blocked(session, serial: str) -> bool:
-    """Caller holds publishing.repository._lock_device_slot before checking.
+    """Caller holds publishing.device_lock._lock_device_slot before checking.
 
     Expired leases remain occupied until reconciled. A human hold survives both
     process restarts and the worker relinquishing its lease.

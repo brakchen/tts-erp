@@ -28,7 +28,7 @@ from tts_erp_v2.api.deps import require_role_at_least
 MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
     "dashboard", "intercept-stats", "shops",
     "ad-daily", "sync-jobs", "users", "runtime-configs",
-    "spu-profit-deterioration", "manual-costs", "video-publish", "login",
+    "spu-profit-deterioration", "manual-costs", "login",
     "spu-roi", "focused-spus", "bi-cockpit",
     "media-assets", "digital-humans",
     "runninghub", "daily-video", "daily-video-devices", "buy-assistant-refunds",

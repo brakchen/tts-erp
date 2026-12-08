@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useVideoRead } from '../video-publish/useVideoRead';
+import { useVideoRead } from './useVideoRead';
 import type { Page } from './contracts';
 
 /** Cursor navigation displays one server-owned page; it never totals or merges business facts. */

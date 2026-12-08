@@ -6,10 +6,10 @@
 
 | 范围 | 实现 |
 |---|---|
-| 原有手动单条发布 | `publishing/` 原有 Artemis 工作流，人工确认、手动重试语义保留 |
+| 原有手动单条发布 | 已下线（原 `publishing/` 手工工作流）；相关表结构保留为历史审计事实 |
 | 每日控制 | 独立 `publishing.daily_*` 表和 `/v2/daily-video` 路由 |
 | 身份、角色、CSRF | 复用 `access`、`accounts`、`api.deps` |
-| 设备互斥 | 两个发布域共同持有原有设备事务 advisory lock，检查每日租约/hold 与手动 running/清理占用 |
+| 设备互斥 | 沿用原有设备事务 advisory lock；每日租约/hold 与设备占用在同一把锁下判定 |
 | 页面 | 复用 AppShell、HeroUI、读请求生命周期；写请求结果不确定时先查询原对象 |
 | 配置、秘密 | 复用运行配置发布版本和 `secret://` 引用；只有通知消费者经 token_service 解密 |
 | 手机、挂链 | 固定动作适配器与已有单视频操作，执行前输入校验和步骤许可；不开放任意 shell/JS API |

@@ -119,12 +119,12 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 
 ### publishing —— TikTok 视频发布（17 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
-`video_publish_attempts` 是 append-only Artemis publish/verify 审计记录，关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
+`video_publish_attempts` 是 append-only publish/verify 审计记录（保留历史 Artemis 提交身份字段），关系/session、Prompt、设备路径/序列号、app package、profile 与 verification level 构成不可变 submission identity；
 `video_publish_confirmations` 保存人工“确认已发布”的审计事实（操作者与请求身份、数据库时间、幂等 requestId）；
-`worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。契约见
-[`docs/design/tiktok-video-publish.md`](../design/tiktok-video-publish.md)。
+`worker_heartbeats` 保存发布 Worker 的受控 readiness 与设备探测状态。手工单条视频发布子系统已下线，这四张表结构保留，仅承载既有审计事实；表结构见
+[`schema_tts_erp.sql`](schema_tts_erp.sql)。
 
-每日工作流另有 13 张表，与上述手工任务合同分开：`daily_batches / daily_video_tasks` 保存每日根批次与逐视频身份；
+每日工作流另有 14 张表，与上述历史手工任务表分开：`daily_batches / daily_video_tasks` 保存每日根批次与逐视频身份；
 `daily_device_bindings` 保存设备绑定（`deleted_at` 软删除：行保留审计，退出列表、准入和机号占用），`daily_executor_grants / daily_execution_sessions / daily_actions / daily_resource_leases` 保存执行授权、会话、动作及共享资源占用；
 `daily_holds / daily_events / daily_event_outbox / daily_commands / daily_notifications` 保存持久阻塞、证据事件、事件 outbox、幂等命令及通知 outbox；
 `daily_device_control_leases` 保存浏览器远程操控的单设备人工租约（TTL、generation、强抢来源）。

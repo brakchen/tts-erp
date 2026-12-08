@@ -68,7 +68,6 @@ from tts_erp_v2.api.v2 import (
     sync_status,
     tiktok_shop,
     users,
-    video_publish,
 )
 from tts_erp_v2.api.v2 import config as config_router
 from tts_erp_v2.middleware.access_log import AccessLogMiddleware
@@ -112,7 +111,6 @@ def _build_routes(app: FastAPI) -> None:
     )  # TikTok seller OAuth onboarding (authorize + public callback)
     app.include_router(auth.router)  # browser login + session cookie
     app.include_router(users.router)  # 用户/角色管理 API（需 page:users）
-    app.include_router(video_publish.router)
     app.include_router(daily_video.router)
     # Operational endpoints (rate-limit hot-reload, etc.).
     # All paths under /v2/admin are gated to readwrite role both by the

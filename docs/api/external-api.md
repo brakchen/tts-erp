@@ -63,7 +63,6 @@ credential kinds:
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
-| TikTok video publish workflow | `GET /v2/pages/video-publish`, `GET /v2/video-publish/config`, `GET /v2/video-publish/tasks[/{id}]`, `POST /v2/video-publish/tasks`, upload-url, confirm, cancel, retry, replace-upload, verify, `/cleanup/retry`, `POST /v2/video-publish/tasks/{id}/confirm-published`, `PATCH /v2/video-publish/tasks/{id}/settings` | session: page:video-publish + readonly/readwrite action tier; API key: readwrite 即可; page-level scope (every task in the workspace) |
 | Browser login / logout / whoami | `GET\|POST /v2/auth/login`, `POST /v2/auth/logout`, `GET /v2/auth/me` | public |
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
@@ -116,8 +115,8 @@ Two credential families share one authorization layer
    登录、登出、会话管理见 [Browser session login](#browser-session-login)；
    设计基准 [`user-account-authz-design.md`](../design/user-account-authz-design.md)。
    会话用户的授权档位取其角色的 `api_tier`（`readonly|readwrite|admin`），
-   走**同一张路由角色矩阵**；页面路由以及视频发布 API 还要求对应的
-   `page:<id>` 权限点（视频发布为 `page:video-publish`）。
+   走**同一张路由角色矩阵**；页面路由以及页面级 API（如 `/v2/daily-video*`、
+   `/v2/runninghub*`）还要求对应的 `page:<id>` 权限点。
 2. **API key（程序化访问，不变）** — `Authorization: Bearer <key>` 或
    `X-API-Key: <key>`，两 header 形态：
 
@@ -149,9 +148,8 @@ route-relative path and therefore also covers `/tts/docs` deployments.
 - `401 invalid, disabled or expired api key` — credential not recognised
 - `403 requires <role>` — key recognised but lacks the role for this path
 - `403 requires page:<id>` — session user lacks the page permission point
-  (page routes, `/v2/video-publish*` → `page:video-publish`, the
-  `/v2/users*` / `/v2/roles*` APIs, which map to `page:users`, and — since
-  P1 — every data endpoint mapped in
+  (page routes, the `/v2/users*` / `/v2/roles*` APIs, which map to
+  `page:users`, and — since P1 — every data endpoint mapped in
   `tts_erp_v2/accounts/route_pages.py`); shared endpoints list every
   consuming page as **any-of**, so holding one listed point is enough;
   API-key credentials are not subject to page permission points
@@ -172,7 +170,7 @@ writes `page_gate_shadow` / `would_deny` records to stderr; invalid values
 fail closed as `enforce`. The switch needs a process restart to be observed.
 It only covers the gates added in P1 and only applies to session users — the
 pre-existing page gates (`/v2/pages/*`, `/v2/users*`, `/v2/roles*`,
-`/v2/video-publish*`, `/v2/daily-video*`, `/v2/runninghub*`) stay enforced
+`/v2/daily-video*`, `/v2/runninghub*`) stay enforced
 regardless of the switch.
 
 ## Browser session login
@@ -471,34 +469,6 @@ page:users"}`。API key 凭证（readwrite 档）也可调用，不受页面权�
 | `POST /v2/plugin/shops/discover` | **readwrite** | 登记当前绑定店铺；`sellerId` 即 `shop_id`，唯一键 upsert，仅补齐空名称/区域；需对应 seller scope。 |
 | `GET /v2/plugin/shops/{shop_id}` | **readwrite** | 返回本店插件采集所需元数据；允许未授权店铺，需对应 seller scope。 |
 | `PATCH /v2/admin/shops/{shop_pk}` | **readwrite** | 修改店铺别名（`shop_alias`，最多 200 字符，空白或 `null` 清除）、开店日期或本店 App 配置；平台名称和区域只读。App Key/Secret 成对更新，留空时保留旧值；Service 变更需有本店完整配置。 |
-
-### TikTok video publishing (`/v2/video-publish/*`)
-
-The browser workbench and API-key publishing clients store tasks through the same API in the `publishing` schema; both keep Artemis/ADB server-side. Authorization is **page-level**: `page:video-publish` plus the route's role tier grants read of every task and every legal action, and nothing is filtered by creator (`createdBy*` stays audit-only). This follows the confirmed design in [`../video-publish/02-technical-design.md`](../video-publish/02-technical-design.md) §9/§20. `POST /tasks` returns `201` for a new upload
-票据 and `200` for an owned idempotent replay with the same payload; idempotency keys stay owned by their creator (a replay under another principal's key is `404 TASK_NOT_FOUND` without
-metadata), while list/detail/state-changing operations are page-scoped. Cookie-authored
-mutations must send `X-Requested-With: tts-erp`; API-key clients are exempt from CSRF/page-permission checks and `/v2/video-publish/*` accepts **readwrite-tier API keys** like any other route. Session role/page-permission behavior is unchanged.
-
-| Endpoint | Role | Notes |
-| --- | --- | --- |
-| `GET /v2/pages/video-publish` | page:video-publish | Browser publishing workbench; page access follows the authenticated page permission. |
-| `GET /v2/video-publish/config` | readonly + page:video-publish | Limits, masked target, fresh Worker liveness, server-owned readiness (`ready|busy|offline|locked|unknown`) covering ADB/unlock, TikTok package, Artemis, MinIO, and active device cleanup; `canWrite`/`writeBlockReason` explain why queueing is blocked. There is no `maxPublishAttempts` (the publish budget is retired) and no diagnostics role gate. No credentials or signed URLs. API keys are exempt from page permission points. |
-| `GET /v2/video-publish/tasks/current` | readonly + page:video-publish | Page-visible current task **per device** (`tasks[]`, multi-device parallelism) plus filter-independent polling summary. API keys are exempt from page permission points. |
-| `GET /v2/video-publish/tasks` | readonly + page:video-publish | Page-scoped history (not filtered by creator); `status`, `limit`, and opaque `(created_at,id)` keyset `cursor` filters. Queued snapshots include `queuedAt`, device-ordered `queuePosition`, and status/stage labels. API keys are exempt from page permission points. |
-| `GET /v2/video-publish/tasks/{task_id}` | readonly + page:video-publish | Page-scoped detail; `paramsLockedAt` reports the permanent parameter freeze, `confirmation` reports the manual-confirmation audit (`null` for legacy auto-success rows, never fabricated). `includeDiagnostics=true` adds the redacted attempt dump for any page holder — there is no admin-only diagnostics gate. API keys are exempt from page permission points. |
-| `GET /v2/video-publish/metrics` | readonly + page:video-publish | Content-free **page-level global** gauges: tasks-by-status, attempts-by-kind/status, queue/running/review, cleanup `devicePending/deviceFailed/spoolPending/spoolFailed` (MinIO objects are retained and have no cleanup gauge), `currentStageAgeSeconds`, and Worker-heartbeat age; these snapshots are not monotonic counters or completed-stage histograms. Completed-stage duration is emitted as controlled `duration_ms` on `publish_transition`. No owner scoping and no admin-only aggregate. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks` | readwrite + page:video-publish | A genuinely new task requires a fresh ready Worker heartbeat or returns retryable `503 PUBLISH_WORKER_UNAVAILABLE`; owned idempotent retrieval/replay remains available without Worker readiness. Creation allocates a unique upload generation/key, persists expiry, and returns a short-lived PUT ticket. Presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points; readwrite-tier keys suffice. |
-| `POST /v2/video-publish/tasks/{task_id}/upload-url` | readwrite + page:video-publish | Without holding a task-row lock: claims this edit optimistically via a guarded `rowVersion` UPDATE (a concurrent editor receives structured 409), revalidates awaiting-upload/generation, signs, persists the monotonic maximum expiry and advances `rowVersion` before exposing the URL. A stage race returns structured 409 and discards the unreturned URL; presign failure is retryable `503 OBJECT_STORE_UNAVAILABLE`. API keys are exempt from page permission points; readwrite-tier keys suffice. |
-| `POST /v2/video-publish/tasks/{task_id}/replace-upload` | readwrite + page:video-publish | Reopens a `failed` task whose object was deleted so the operator can upload a replacement under a never-reused generation/key. MinIO objects are now retained forever, so no task can newly satisfy that precondition and the endpoint is factually dormant until a migration changes it (see [`../video-publish/03-implementation-plan.md`](../video-publish/03-implementation-plan.md) §遗留现状). API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/confirm-upload` | readwrite + page:video-publish | HEAD-verifies existence, exact size, explicit `video/mp4`, and stores the confirmed ETag. Worker download uses conditional `If-Match` against that exact single-part or multipart ETag, so replacement/missing objects fail before device staging or attempt creation. Storage transport failures are retryable 503, while missing/size/MIME/blank-ETag validation errors have distinct stable retryable codes and leave the task awaiting upload. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/cancel` | readwrite + page:video-publish | Allowed only while `paramsLockedAt` is null: a pending task goes straight to `cancelled/done`, a running pre-admission round sets the server-side `cancel_requested` flag (not part of the snapshot payload) and the Worker stops at the next stage boundary, and an in-flight admission returns `409 TASK_SUBMITTING`. An already-admitted task is refused with `409 TASK_ALREADY_SUBMITTED` and no Artemis stop is sent. Cancelling never deletes the MinIO object. API keys are exempt from page permission points; readwrite-tier keys suffice. |
-| `POST /v2/video-publish/tasks/{task_id}/retry` | readwrite + page:video-publish | Re-queues a `failed/done` task with no active attempt. There is **no attempt ceiling and no publish budget**; history attempts stay for display only. Returns the new `queuedAt`/`queuePosition`. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/verify` | readwrite + page:video-publish | Requests verification for an ambiguous result. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/cleanup/retry` | readwrite + page:video-publish | Retries eligible **device** and **spool** cleanup without changing business status. `object` is not a retryable resource any more: MinIO objects are retained forever. API keys are exempt from page permission points. |
-| `POST /v2/video-publish/tasks/{task_id}/confirm-published` | readwrite + page:video-publish | The only path to `succeeded`. One transaction locks the task, requires `status IN (needs_review,failed)` + `stage=done` + no active attempt, writes one `video_publish_confirmations` audit row (operator = authenticated principal, timestamp = database `now()`, never client-supplied), and flips the task to `succeeded`. The partial unique index on `(task_id) WHERE action='confirm_published' AND to_status='succeeded'` makes a repeat click or a concurrent second operator replay the first confirmation with `200` and identical facts instead of overwriting them. It touches neither the phone nor MinIO, and there is no undo endpoint. API keys are exempt from page permission points. |
-| `PATCH /v2/video-publish/tasks/{task_id}/settings` | readwrite + page:video-publish | Edits `prompt`, `deviceSerial`, and `appPackage` before submission only. Refused with `409 TASK_ALREADY_SUBMITTED` once `paramsLockedAt` is set (that refusal wins over every other check, so no partial write happens) and with `409 TASK_BUSY` while the task is running. Video and caption are not editable here; the server-appended mandatory safety clause is not in scope. API keys are exempt from page permission points. |
-
-Publishing errors use `code`, `message`, `retryable`, and `requestId`. Stateful 409 responses additionally include `rowVersion` and `allowedActions`; clients must redraw actions from that response rather than infer them locally. `attemptCount`/`publishAttemptCount` are append-only created publish-attempt counts and are **not** a retry budget: manual retries are unlimited and `retryBudgetUsed` is no longer emitted.
 
 ### SPU images (`/v2/spu-images/*`)
 

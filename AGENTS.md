@@ -30,7 +30,7 @@
 - Credentials must go through `tts_erp_v2.proxy.token_service`; never query legacy `oauth_tokens` or decrypt `integration.credentials` directly.
 - Do not reintroduce v1 `public.*` business tables or remove `public.fn_touch_updated_at()`.
 - Do not add store-writing TikTok endpoints. This repository is a read-oriented analytics system.
-  The authorized `publishing/daily` exception is the scoped daily video task ledger and pull-executor API (`/v2/daily-video`), including existing-video product links. It does not authorize general shop/order/product/refund writes. Manual Artemis confirmation and retry contracts remain separate. See `docs/video-publish/daily/architecture.md` before changing either workflow's device admission.
+  The authorized `publishing/daily` exception is the scoped daily video task ledger and pull-executor API (`/v2/daily-video`), including existing-video product links. It does not authorize general shop/order/product/refund writes. See `docs/video-publish/daily/architecture.md` before changing the daily workflow's device admission.
 - Do not change middleware registration order in `tts_erp_v2/app.py`.
 - Never use repository-wide destructive Git commands such as `git reset --hard`, `git checkout -- .`, or `git clean -f`.
 

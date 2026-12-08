@@ -35,8 +35,6 @@
       desc: "筛选请求记录，查看响应与处理详情，定位采集问题。" },
     { id: "intercept-stats", label: "拦截统计", group: "数据工具", href: "intercept-stats.html",
       desc: "查看请求趋势与分布，识别错误和异常变化。" },
-    { id: "video-publish", label: "视频发布", group: "数据工具", href: "video-publish.html",
-      desc: "查看设备与任务状态，管理发布队列并核对执行结果。" },
     { id: "media-assets", label: "资产管理", group: "内容资产", href: "media-assets.html",
       desc: "上传并整理图片与视频，维护公共素材包与标签。" },
     { id: "digital-humans", label: "数字人", group: "内容资产", href: "digital-humans.html",
@@ -52,7 +50,7 @@
     },
     operator: {
       code: "operator", name: "运营", displayName: "示例运营",
-      pages: PAGES.filter((p) => p.id !== "users" && p.id !== "video-publish").map((p) => p.id),
+      pages: PAGES.filter((p) => p.id !== "users").map((p) => p.id),
       write: true, admin: false
     },
     viewer: {

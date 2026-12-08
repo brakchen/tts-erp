@@ -6,8 +6,8 @@
 #   2. release worktree（$TTS_ERP_TEST_RELEASE_DIR，API 服务实际运行目录）
 #      checkout 到该 commit，并同步构建产物 tts_erp_v2/static/frontend/；
 #   3. 重启用户级 tts-erp.service（API）；
-#      若主 worktree HEAD 与部署 commit 一致，同时重启 tts-erp-sync / tts-erp-publish
-#      （这两个 worker 运行的是主 worktree 代码）；
+#      若主 worktree HEAD 与部署 commit 一致，同时重启 tts-erp-sync
+#      （该 worker 运行的是主 worktree 代码）；
 #   4. 本机只读校验：healthz + 登录页 + releaseId。
 #
 # 用法：
@@ -72,7 +72,7 @@ if [ "$DRY_RUN" = "1" ]; then
   2. release worktree $RELEASE_DIR checkout 到该 commit（当前 ${OLD_COMMIT:0:12}）
   3. 同步 tts_erp_v2/static/frontend/ 构建产物
   4. 重启 systemctl --user tts-erp.service
-  5. 主 worktree HEAD 与之一致时重启 tts-erp-sync / tts-erp-publish
+  5. 主 worktree HEAD 与之一致时重启 tts-erp-sync
   6. 校验 $ORIGIN 的 healthz / 登录页 / releaseId
   不执行：数据库迁移、.env/.venv/logs 修改
 EOF
@@ -120,16 +120,16 @@ systemctl --user is-active tts-erp.service | grep -q '^active$' \
 dl_wait_healthz "$ORIGIN" 60 \
   || dl_die "tts-erp.service 重启后 60 秒内 healthz 未就绪，请查 journalctl --user -u tts-erp -n 50"
 
-# sync / publish worker 运行的是主 worktree 代码
+# sync worker 运行的是主 worktree 代码
 MAIN_HEAD="$(git -C "$MAIN_DIR" rev-parse HEAD 2>/dev/null || true)"
 if [ "$MAIN_HEAD" = "$COMMIT" ]; then
-  dl_log "主 worktree HEAD 与部署 commit 一致，同步前端产物并重启 sync/publish worker …"
+  dl_log "主 worktree HEAD 与部署 commit 一致，同步前端产物并重启 sync worker …"
   rm -rf "$MAIN_DIR/tts_erp_v2/static/frontend"
   cp -a "$WT/tts_erp_v2/static/frontend" "$MAIN_DIR/tts_erp_v2/static/frontend"
-  systemctl --user restart tts-erp-sync.service tts-erp-publish.service
+  systemctl --user restart tts-erp-sync.service
 else
-  dl_warn "tts-erp-sync / tts-erp-publish 运行主 worktree 代码（HEAD ${MAIN_HEAD:0:12}），未随本次部署更新；"
-  dl_warn "如需让 worker 也运行 ${COMMIT:0:12}，请人工在主 worktree checkout 后重启这两个服务。"
+  dl_warn "tts-erp-sync 运行主 worktree 代码（HEAD ${MAIN_HEAD:0:12}），未随本次部署更新；"
+  dl_warn "如需让 worker 也运行 ${COMMIT:0:12}，请人工在主 worktree checkout 后重启该服务。"
 fi
 
 dl_verify "HP desk 测试环境" "$ORIGIN" "$RELEASE_ID" \
