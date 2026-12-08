@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Tabs } from '@heroui/react';
+import { navigateTo } from '../../app/router';
 import type { PageProps } from '../../shared/contracts';
 import { pathFor } from '../../shared/api/paths';
 import BusinessConfigs from './BusinessConfigs';
@@ -15,10 +16,10 @@ export default function RuntimeConfigs({ bootstrap }: PageProps) {
   if (!bootstrap.roleCapabilities?.readwrite || (!business && !intercept)) return <p>当前没有运行配置的读写权限，请联系管理员。</p>;
   function navigate(key: string) {
     if (blocked || key === selected) return;
-    // Document navigation uses the active editor's native beforeunload guard.
-    // Config/secret plaintext never enters the URL or browser storage.
+    // A pending edit hands the navigation back to the browser, which keeps its own
+    // beforeunload prompt. Config/secret plaintext never enters the URL or browser storage.
     const params = new URLSearchParams(); params.set('section', key);
-    window.location.assign(pathFor(bootstrap.rootPath, `/v2/pages/runtime-configs?${params}`));
+    navigateTo(pathFor(bootstrap.rootPath, `/v2/pages/runtime-configs?${params}`));
   }
   return <div className="erp-page">
     <Tabs selectedKey={selected} onSelectionChange={(key) => navigate(String(key))}>

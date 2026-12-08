@@ -20,3 +20,7 @@
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
 }
+/* HeroUI's base layer sets `view-transition-name: none` on :root, which removes the
+ * root snapshot. A transition then captures nothing and never animates. Restore the
+ * browser default so opted-in transitions have a root group to animate. */
+:root { view-transition-name: root; }

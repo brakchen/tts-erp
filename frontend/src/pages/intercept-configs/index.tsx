@@ -4,6 +4,7 @@ import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, T
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { commandFailure, type CommandFailure } from '../../shared/api/command-errors';
 import type { PageProps } from '../../shared/contracts';
+import { useLeaveGuard } from '../../shared/leave-guard';
 import { useOperationToast } from '../../shared/operation-toast';
 import ConfigForm, { type ConfigDraft } from './ConfigForm';
 import { batchBody, configDetail, configInput, configList, configRow, count, importInputs, labels, object, parseIdentityJson, type ConfigInput, type ConfigRow } from './contracts';
@@ -61,12 +62,7 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
   }, [bootstrap.rootPath, filters, offset, refresh, blockRead]);
   const needsCheck = recovery !== undefined && recovery.phase !== 'checked';
   useEffect(() => { onNavigationBlockedChange?.(pending || needsCheck); }, [pending, needsCheck, onNavigationBlockedChange]);
-  useEffect(() => {
-    if (!savedForm && !importText && !pending && !needsCheck) return;
-    const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  }, [savedForm, importText, pending, needsCheck]);
+  useLeaveGuard(Boolean(savedForm) || Boolean(importText) || pending || needsCheck);
   const disabled = !canWrite || pending || commandBlocked || needsCheck;
   function mayWrite() { return canWrite && !inFlight.current && performance.now() >= commandDeadline.current && (recoveryGate.current === 'none' || recoveryGate.current === 'checked'); }
   function open(target: Dialog) {
