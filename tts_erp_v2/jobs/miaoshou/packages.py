@@ -414,6 +414,10 @@ def _upsert_items(
     written = 0
     issues = 0
     active_ids: list[str] = []
+    # The whole item list is written with ONE multi-values INSERT (see
+    # below). Keyed by the external item id, so a repeated id keeps its
+    # last occurrence - exactly what the sequential upserts produced.
+    pending: dict[str, dict[str, Any]] = {}
     for item in items:
         if not isinstance(item, dict):
             issues += 1
@@ -458,18 +462,25 @@ def _upsert_items(
             "removed_at": None,
             "synced_at": datetime.now(UTC),
         }
-        stmt = pg_insert(MiaoshouPackageItem).values(**values)
+        pending[external_id] = values
+        written += 1
+    if pending:
+        # One multi-values INSERT instead of one statement per item. The
+        # conflict target (package_id, external_package_item_id) is
+        # overwritten with every other column, so the last occurrence of a
+        # repeated id wins - the same outcome the sequential upserts had.
+        insert_stmt = pg_insert(MiaoshouPackageItem).values(list(pending.values()))
+        update_columns = [
+            key
+            for key in next(iter(pending.values()))
+            if key not in ("package_id", "external_package_item_id")
+        ]
         session.execute(
-            stmt.on_conflict_do_update(
+            insert_stmt.on_conflict_do_update(
                 index_elements=["package_id", "external_package_item_id"],
-                set_={
-                    key: value
-                    for key, value in values.items()
-                    if key not in ("package_id", "external_package_item_id")
-                },
+                set_={key: insert_stmt.excluded[key] for key in update_columns},
             )
         )
-        written += 1
     stale = update(MiaoshouPackageItem).where(
         MiaoshouPackageItem.package_id == package_id,
         MiaoshouPackageItem.active.is_(True),
@@ -493,6 +504,10 @@ def _upsert_gifts(
     written = 0
     issues = 0
     active_ids: list[str] = []
+    # The whole gift list is written with ONE multi-values INSERT (see
+    # below). Keyed by the external gift id, so a repeated id keeps its
+    # last occurrence - exactly what the sequential upserts produced.
+    pending: dict[str, dict[str, Any]] = {}
     for gift in gifts:
         if not isinstance(gift, dict):
             issues += 1
@@ -527,18 +542,25 @@ def _upsert_gifts(
             "removed_at": None,
             "synced_at": datetime.now(UTC),
         }
-        stmt = pg_insert(MiaoshouPackageGiftItem).values(**values)
+        pending[external_id] = values
+        written += 1
+    if pending:
+        # One multi-values INSERT instead of one statement per gift. The
+        # conflict target (package_id, external_gift_item_id) is
+        # overwritten with every other column, so the last occurrence of a
+        # repeated id wins - the same outcome the sequential upserts had.
+        insert_stmt = pg_insert(MiaoshouPackageGiftItem).values(list(pending.values()))
+        update_columns = [
+            key
+            for key in next(iter(pending.values()))
+            if key not in ("package_id", "external_gift_item_id")
+        ]
         session.execute(
-            stmt.on_conflict_do_update(
+            insert_stmt.on_conflict_do_update(
                 index_elements=["package_id", "external_gift_item_id"],
-                set_={
-                    key: value
-                    for key, value in values.items()
-                    if key not in ("package_id", "external_gift_item_id")
-                },
+                set_={key: insert_stmt.excluded[key] for key in update_columns},
             )
         )
-        written += 1
     stale = update(MiaoshouPackageGiftItem).where(
         MiaoshouPackageGiftItem.package_id == package_id,
         MiaoshouPackageGiftItem.active.is_(True),
@@ -651,7 +673,9 @@ def sync_packages(
 ) -> dict[str, Any]:
     """Incrementally synchronize package list data into ``miaoshou.*``."""
     from tts_erp_v2.proxy.miaoshou.retry import (
-        PageResult, paginate_with_retry, raise_if_rate_limited_response,
+        PageResult,
+        paginate_with_retry,
+        raise_if_rate_limited_response,
     )
 
     with run_job(session, job_name=JOB_NAME) as job:

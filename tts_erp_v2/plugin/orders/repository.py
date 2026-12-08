@@ -181,6 +181,13 @@ _LOGISTICS_TERMINAL_TERMS = (
     "破损",
 )
 
+# Pre-computed once: the candidate term list is matched against every
+# logistics row, and the per-call `term.casefold()` was redone for each
+# of them.
+_LOGISTICS_TERMINAL_TERMS_CASEFOLD = frozenset(
+    term.casefold() for term in _LOGISTICS_TERMINAL_TERMS
+)
+
 _LOGISTICS_TERMINAL_CODES = frozenset({50101, 80101, 110101})
 
 
@@ -269,7 +276,7 @@ def _terminal_reason(
         if value is None:
             continue
         normalized = str(value).strip().casefold()
-        if normalized and any(normalized == term.casefold() for term in _LOGISTICS_TERMINAL_TERMS):
+        if normalized and normalized in _LOGISTICS_TERMINAL_TERMS_CASEFOLD:
             return str(value).strip()[:160]
     return None
 
