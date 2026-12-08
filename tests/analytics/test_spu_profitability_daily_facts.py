@@ -486,8 +486,12 @@ def _window_facts(
         .mappings()
         .all(),
     }
+    # The merged projection statement groups by GROUPING SETS ((spu_pk), ()),
+    # so it also returns one all-scope row with spu_pk IS NULL. Production skips
+    # that row when it builds the per-SPU map (see impl._projection_scope_counts);
+    # the window facts compared here are the per-SPU rows only.
     return {
-        name: {int(row["spu_pk"]): row for row in values}
+        name: {int(row["spu_pk"]): row for row in values if row["spu_pk"] is not None}
         for name, values in rows.items()
     }
 
