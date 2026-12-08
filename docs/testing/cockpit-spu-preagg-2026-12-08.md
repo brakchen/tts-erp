@@ -180,6 +180,9 @@ GROUP BY spu_pk
 - 纯函数（不连库）：`tests/analytics/test_spu_preagg_formula.py`
   ——`formula_input_from_sums` 与 `sum_spu_daily_facts` 等价；
   `scope_overall_ratios` 与窗口 totals 的算术与无解条件；与 `daily_roi_ratios` 一致。
+- 纯函数（不连库）：`tests/analytics/test_bi_preagg_sanitize.py`
+  ——journal 脱敏：连接串、`[parameters: ...]`、以及 password / secret / token /
+  api_key / authorization 的各种取值形态（含 `Bearer <token>`、引号成对的值）。
 - 带库：`tests/analytics/test_spu_profitability_daily_facts.py`
   ——宽集合日级事实与常量覆盖非在售 SPU，默认口径不变；宽集合求和重建的窗口 totals
   与引擎现算相等。
@@ -187,7 +190,9 @@ GROUP BY spu_pk
   ——作业写三张表；落库值 == 引擎当日值（逐字段）；零填充；旧版本日修复；失败输出。
 - 带库：`tests/analytics/test_cockpit_preagg_read.py`
   ——预聚合可用时 totals / top_spus 与引擎现算逐字段一致；缺行 / 版本不符 / 快照过旧 /
-  开关关闭时整窗回退且与现状一致。
+  开关关闭时整窗回退且与现状一致；跨店对拍（全店预聚合 totals = 各店单独走引擎之和，
+  ≠ 引擎全店 UTC 口径）；无界请求遇到无归属日的已付款订单时回退引擎、有界请求不受影响；
+  `totals_source=preagg` 时日界标签是 `all-shops-shop-local`。
 
 ## 6. 运维步骤（本次不执行）
 
@@ -202,5 +207,93 @@ GROUP BY spu_pk
    都整窗回退 `read_overview`，结果正确、速度不变。
 4. 回填后核对 `totals_source`：`preagg` 表示已切到预聚合，`engine` 表示仍回退。
 5. 回滚：`TTS_ERP_BI_PREAGG_READ=0` 强制走纯现算路径，指标表保留。
+6. **版本升级后**：必须人工跑一次全历史回填（同第 2 步的命令）。作业的旧版本日修复
+   每轮只修 64 个（店 × 天）且不补中间空洞，靠它自愈整表要跑很久，期间无界视图会
+   一直回退引擎。
 
 **生产回填与启用由人工/后续步骤执行，本次不做。**
+
+## 7. 独立审查后的修订（同一分支追加提交）
+
+本次修订**不改变预聚合的口径语义**，只修实现与文档里的错误表述、补守卫、补对拍。
+
+### 7.1 全店 totals 的日界：从 UTC 变成各店本地日（M2）
+
+**事实**：
+
+- 引擎的跨店路径按 UTC 日界（`_implementation.py` 的 `_scope_reporting_timezone`：
+  `scope.shop_pk is None` → UTC）；
+- 作业按**每店本地日**落库（`bi_preagg.py` 的 `_shop_spu_scope_rows` 传 `shop_pk`）；
+- 读侧 `GROUP BY spu_pk` 求和得到的是**各店本地日**合计。
+
+**后果**：切换后全店 `totals` / `top_spus` 的日界从 UTC 变成各店本地日，与 `series` /
+`shops` 一致；**单店口径不变**。
+
+**对拍基准**：预聚合的全店 totals 应等于**各店单独走引擎的结果之和**（店铺本地日），
+**不是**引擎全店（UTC）的结果。跨店对拍用例：
+`tests/analytics/test_cockpit_preagg_read.py::test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals`。
+
+生产实测（最近 30 天，全店，只读）：引擎全店（UTC 日界）1777 单 / GMV 454134.59 /
+净利 −53287.34；各店单独走引擎（店铺本地日）合计 1775 单 / GMV 453631.36 /
+净利 −53411.06。差 2 单、GMV 503.24、净利 123.72。
+
+`docs/design/bi-cockpit.md` 的「与 `/v2/analytics/spu-roi` 完全同源」在**全店**口径下
+已经不成立（那个接口仍走引擎、仍是 UTC 日界），已改写。
+
+### 7.2 无界请求的守卫（M3）
+
+**问题**：预聚合表按天分桶，天然装不下没有时间戳的订单；引擎在 `start_date is None`
+时日期谓词短路（`_implementation.py` 的 `CAST(:ws AS timestamptz) IS NULL OR ...`），
+会把这类订单算进 totals。今天差 0，但一旦出现这种订单，全店全历史视图的 totals 会
+静默少算，响应里也没有计数器能看出来。
+
+**做法**：
+
+- 只对**起始日无界**（`start_date is None`）的请求生效；有界请求不守这条（引擎同样
+  排除这类订单，两边一致）；
+- 走 SPU 预聚合 totals 之前查**一条** `EXISTS` 查询：授权店铺里是否存在
+  `status IN (PAID_SALES_ORDER_STATUSES)` 且 `order_time IS NULL AND paid_at IS NULL`
+  的订单（判据与引擎一致，读的是引擎那段 SQL 确认过的口径）；
+- 存在就按现有的整窗回退规则回退到 `read_overview`（引擎），**不做混合**。
+
+**后果**：守卫命中时该视图回到引擎现算，约 **1.0–1.3 s**（而不是预聚合的毫秒级）；
+结果正确，不会静默少算。生产只读实测：6 家店逐店对拍，引擎无界窗口 vs 引擎在有效
+边界内的有界窗口，`order_count` / `gmv` / `sales` / `net_revenue` / `net_profit` /
+`row_count` **全部 delta=0**——目前一家店都没有这种订单，所以这条守卫现在不会命中。
+
+用例：`tests/analytics/test_cockpit_preagg_read.py::test_unbounded_window_falls_back_when_a_paid_order_has_no_day`
+（无界 + 存在无归属日的已付款订单 → 回退引擎）与
+`::test_bounded_window_keeps_the_preagg_path_with_an_undated_paid_order`（有界 → 仍走预聚合）。
+
+### 7.3 其它修订
+
+- **B1**：`tests/analytics/test_spu_preagg_formula.py` 里对 `scope_overall_ratios` 的
+  期望写错了一处——`ad_system_breakeven_roi` 的无解条件是
+  `ad_max_spend > 0 and gmv_ad > 0`（与引擎窗口 totals 逐字一致），上限消耗为 0 时
+  **无解**（`None`），不是 2。改的是测试期望，实现没动。
+- **M4**：journal 脱敏的 `_SECRET_RE` 原来只吃 `\S+`，`Authorization: Bearer <token>`
+  会把 token 原样留在 journal 里，`password='p@ss w0rd'` 会残留尾部。现在引号成对的
+  值、带认证方案的值、JSON 形状的键值对都整段吃掉；新增纯函数用例
+  `tests/analytics/test_bi_preagg_sanitize.py`。
+- **M5**：`timezone_source` 原先只看店铺日级表，`totals_source=preagg` 时会把各店本地
+  日的 `totals` / `top_spus` 标成 `all-shops-utc`。现在标签同时看 `totals_source`。
+- **N3**：SPU 预聚合的版本判定原先用 `max(calculation_version)`，混版本时可能仍等于
+  当前版本而漏判；改成 `bool_and(calculation_version = :expected_version)`。
+- **N4**：旧版本日修复的删除按 `plan.tables` 循环，插入却是无条件的；改成对称守卫。
+- **N1**：`cockpit.py` 模块 docstring 里「window totals 和 top-profit SPUs 来自
+  `read_overview`」已过时，改成预聚合优先。
+
+### 7.4 版本升级后必须人工跑一次全历史回填（N5）
+
+作业的旧版本日修复每轮最多 `STALE_REPAIR_MAX_PAIRS = 64` 个（店 × 天），而且**只补
+被修的那一天、不补中间空洞**。如果将来 bump 了 `CALCULATION_VERSION`，整表行数会
+全部变旧（当前量级 21960 行），64 个一批要跑很久，期间无界视图会一直回退引擎
+（结果正确、只是慢）。
+
+**结论：版本升级后必须人工跑一次全历史回填**
+
+```bash
+python -m tts_erp_v2.analytics.bi_preagg --days 3660
+```
+
+自愈只用来兜小残渣，不能替代人工回填。

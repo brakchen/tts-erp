@@ -401,9 +401,18 @@ _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s'\"<>]+")
 #: SQLAlchemy 的参数回显整体丢弃：参数里可能有凭据。
 _PARAMS_RE = re.compile(r"\[parameters:[^\]]*\]")
 #: 形如 password=... / token: ... 的键值对。
+#: 值必须整段吃掉，否则凭据会残留在 journal 里。三种形态都要覆盖：引号成对的
+#: 值（值里可能有空格）、带认证方案的值（Authorization: Bearer <token>）、
+#: 以及不含空白的裸值。键后面的引号（JSON 形状的 "password": "..."）也一并吃掉。
 _SECRET_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)\b"
-    r"\s*[:=]\s*\S+"
+    r"['\"]?\s*[:=]\s*"
+    r"(?:"
+    r'"[^"]*"'                             # 双引号值（可能有空格）
+    r"|'[^']*'"                             # 单引号值（可能有空格）
+    r"|(?:bearer|basic|digest|token)\s+\S+"  # 认证方案 + 空格 + 凭据
+    r"|\S+"                                   # 裸值（不含空白）
+    r")"
 )
 #: 单条 journal 事件的 traceback 长度上限。
 _MAX_TRACEBACK_CHARS = 4000
@@ -1016,7 +1025,10 @@ def _rewrite_stale_day(
                 "report_day": rewrite.report_day,
             },
         )
-    _insert_rows(session, rewrite.shop_rows, plan=plan)
+    # 插入的守卫必须与上面的删除同形：表不存在时既不删也不插，否则会往一张
+    # 缺失的表里写（部署期迁移与新代码并存的窗口）。
+    if TABLE in plan.tables:
+        _insert_rows(session, rewrite.shop_rows, plan=plan)
     if SPU_TABLE in plan.tables:
         _insert_spu_rows(session, rewrite.spu_rows, plan=plan)
     if SCOPE_TABLE in plan.tables:

@@ -2,9 +2,11 @@
 
 One read-only endpoint feeds the cockpit page:
 
-* window totals and the top-profit SPUs come from the canonical SPU
-  profitability engine (``read_overview``), so the numbers reconcile with
-  ``/v2/analytics/spu-roi`` for the same shop and window;
+* window totals and the top-profit SPUs come from the SPU daily pre-aggregation
+  tables (``analytics.bi_spu_daily`` / ``analytics.bi_scope_daily``) when they
+  cover the window, are on the current version and their snapshot is fresh;
+  otherwise they come from the canonical SPU profitability engine
+  (``read_overview``).  One window never mixes the two sources;
 * the daily series, the shop split and the previous-window comparison come
   either from the shop-day pre-aggregation table
   (``analytics.bi_shop_daily``, written by the independent systemd timer job
@@ -549,6 +551,22 @@ WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))
 ORDER BY report_day, shop_pk
 """
 
+# 无界请求的守卫：授权店铺里有没有「已付款但 order_time 与 paid_at 双空」的订单。
+# 这种订单没有归属日，装不进按天分桶的预聚合表；引擎在起始日无界时的日期谓词
+# 短路（CAST(:ws AS timestamptz) IS NULL OR ...），却会把它们算进 totals，于是
+# 全店全历史视图会静默少算。判据与引擎一致：status 在 PAID_SALES_ORDER_
+# STATUSES 内（引擎的「已付款」口径），且两个时间戳都为空。
+_SPU_PREAGG_UNDATED_ORDERS_SQL = """
+SELECT EXISTS (
+    SELECT 1
+    FROM commerce.sales_orders so
+    WHERE so.shop_pk = ANY(CAST(:shop_pks AS bigint[]))
+      AND so.status = ANY(CAST(:paid_statuses AS text[]))
+      AND so.order_time IS NULL
+      AND so.paid_at IS NULL
+) AS has_undated_paid_orders
+"""
+
 # SPU 日级事实的可加列（与 bi_spu_daily 的列名一一对应）。读侧在数据库里
 # GROUP BY spu_pk 聚合，不把日级事实行拉回 Python。
 _SPU_PREAGG_SUM_COLUMNS = (
@@ -594,7 +612,9 @@ _SPU_PREAGG_SUMS_SQL = (
     + ",\n".join(f"       sum({column}) AS {column}" for column in _SPU_PREAGG_SUM_COLUMNS)
     + ",\n"
     + ",\n".join(f"       bool_or({column}) AS {column}" for column in _SPU_PREAGG_FLAG_COLUMNS)
-    + ",\n       max(calculation_version) AS calculation_version\n"
+    # 版本判定必须覆盖该 SPU 窗口内的每一行：max() 在混版本时可能仍等于当前
+    # 版本而漏判，bool_and 不会漏。
+    + ",\n       bool_and(calculation_version = CAST(:expected_version AS text)) AS version_ok\n"
     "FROM analytics.bi_spu_daily\n"
     "WHERE shop_pk = ANY(CAST(:shop_pks AS bigint[]))\n"
     "  AND report_day >= CAST(:start AS date)\n"
@@ -643,6 +663,27 @@ def _spu_preagg_fresh(
         return False
     oldest = row["oldest_latest"]
     return oldest is not None and oldest >= now - _PREAGG_FRESHNESS
+
+
+def _spu_preagg_has_undated_paid_orders(
+    session: Session, *, shop_pks: list[int]
+) -> bool:
+    """Whether an authorized shop holds a paid order with no attributable day.
+
+    The engine drops an order whose order_time and paid_at are both null as
+    soon as the window has a start, and keeps it when the start is unbounded.
+    The daily pre-aggregation table has no bucket for such an order, so an
+    unbounded request would silently under-count.  One EXISTS query answers
+    it; the read side then falls back to the engine instead of mixing the two.
+    """
+    row = session.execute(
+        text(_SPU_PREAGG_UNDATED_ORDERS_SQL),
+        {
+            "shop_pks": shop_pks,
+            "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
+        },
+    ).mappings().one()
+    return bool(row["has_undated_paid_orders"])
 
 
 def _spu_preagg_window(
@@ -739,7 +780,12 @@ def _spu_preagg_sums(
         dict(row)
         for row in session.execute(
             text(_SPU_PREAGG_SUMS_SQL),
-            {"shop_pks": shop_pks, "start": start, "end": end},
+            {
+                "shop_pks": shop_pks,
+                "start": start,
+                "end": end,
+                "expected_version": bi_preagg.SPU_CALCULATION_VERSION,
+            },
         ).mappings()
     ]
 
@@ -788,6 +834,12 @@ def _spu_preagg_overview(
     """
     if not _spu_preagg_fresh(session, shop_pks=shop_pks, now=now):
         return None
+    if start_date is None and _spu_preagg_has_undated_paid_orders(
+        session, shop_pks=shop_pks
+    ):
+        # 起始日无界：引擎会把「已付款但两个时间戳都为空」的订单算进 totals，
+        # 预聚合表按天分桶装不下它们。整窗回退引擎，不做混合。
+        return None
     if window is None:
         window = _spu_preagg_window(
             session, shop_pks=shop_pks, start_date=start_date, end_date=end_date
@@ -815,10 +867,9 @@ def _spu_preagg_overview(
     sums_rows = _spu_preagg_sums(
         session, shop_pks=shop_pks, start=start, end=end
     )
-    if any(
-        row["calculation_version"] != bi_preagg.SPU_CALCULATION_VERSION
-        for row in sums_rows
-    ):
+    # 混版本（同一 SPU 的窗口里既有当前版本又有旧版本）必须整窗回退；
+    # version_ok 是 bool_and 聚合，逐行判定，不会漏。
+    if any(not row["version_ok"] for row in sums_rows):
         return None
 
     catalog_by_spu = {int(cat["spu_pk"]): cat for cat in wide_catalog}
@@ -1545,9 +1596,14 @@ def _cockpit_payload(
             vnd_per_cny=vnd_per_cny,
         )
 
+    # 日界标签必须跟着实际口径走：totals / top_spus 来自 SPU 日级预聚合时是各店
+    # 本地日（作业按店落库），来自引擎的全店现算时是 UTC 日界。只看店铺日级
+    # preagg 会在「店铺日级不可用、SPU 预聚合可用」时把各店本地日的数字标成
+    # UTC。
+    totals_source = "preagg" if spu_preagg is not None else "engine"
     if shop_pk is not None:
         timezone_source = "shop"
-    elif preagg is not None:
+    elif preagg is not None or totals_source == "preagg":
         # 全店口径：指标表按各店本地日界落库（AGENTS.md §4），不再是 UTC 日界。
         timezone_source = "all-shops-shop-local"
         zone_name = "shop-local"
@@ -1599,7 +1655,7 @@ def _cockpit_payload(
         "top_spus": top_spus_payload,
         "data_source": "preagg" if preagg is not None else "engine",
         # totals / top_spus 的来源标记：预聚合可用时是 preagg，否则是引擎现算。
-        "totals_source": "preagg" if spu_preagg is not None else "engine",
+        "totals_source": totals_source,
         "snapshot": (
             {
                 "calculated_at": preagg.calculated_at.isoformat(),

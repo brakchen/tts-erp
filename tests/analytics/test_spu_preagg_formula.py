@@ -198,7 +198,11 @@ def test_scope_overall_ratios_keeps_the_no_solution_conditions() -> None:
     assert capped.roi_real == Decimal(2)
     assert capped.roi_breakeven is None
     assert capped.ad_system_actual_roi == Decimal(4)
-    assert capped.ad_system_breakeven_roi == Decimal(2)
+    # 广告保本上限消耗 = 净收入 - 全部货本 = 0，不大于 0：广告保本同样无解。
+    # （引擎的窗口 totals 用的是同一条判据，见 _implementation.py 的
+    #   `if ad_system_max_ad_spend > 0 and money_total["gmv_ad"] > 0`。）
+    assert capped.ad_system_max_ad_spend_cny == Decimal(0)
+    assert capped.ad_system_breakeven_roi is None
 
     # 归因 GMV 为 0：广告保本无解，即使上限消耗为正。
     no_gmv = scope_overall_ratios(
