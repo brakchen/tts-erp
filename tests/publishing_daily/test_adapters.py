@@ -33,6 +33,48 @@ def context(tmp_path, operation="publish_one", generation=1):
         scope=f"action:{generation}", client=SimpleNamespace(journal=DurableJournal(tmp_path / "journal.json")))
 
 
+class _Wire:
+    """A recording stand-in for ActionContext, so a scripted child can be driven."""
+
+    def __init__(self, tmp_path, operation="publish_one"):
+        self.action = {"operation": operation, "input": {"deviceSerial": "device", "command": "evil"}}
+        self.scope = "action:1"
+        self.client = SimpleNamespace(journal=DurableJournal(tmp_path / "journal.json"))
+        self.grants: list[str] = []
+        self.evidence_log: list[tuple[str, dict]] = []
+        self.events: list[tuple[str, dict]] = []
+
+    def check(self):
+        return None
+
+    def step(self, step_id, perform, irreversible=False):
+        self.grants.append(step_id)
+        return perform()
+
+    def event(self, kind, facts, event_key=None):
+        self.events.append((kind, facts))
+
+    def evidence(self, kind, facts):
+        self.evidence_log.append((kind, facts))
+
+
+class _SteppingClock:
+    """A monotonic clock that advances one second per reading."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        self.now += 1.0
+        return self.now
+
+
+def _scripted_child(monkeypatch, body):
+    """Replace the fixed child command with a stub that speaks the wire protocol."""
+    import sys
+    monkeypatch.setattr(bridge, "_command", lambda *_: [sys.executable, "-c", "import json, sys\n" + body])
+
+
 def test_dry_run_never_launches_child_or_writes_execution_intent(tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, "_run_child", lambda *_: pytest.fail("must not execute"))
     ctx = context(tmp_path)
@@ -84,7 +126,10 @@ def test_fixed_command_ignores_action_payload_and_rejects_unknown_operation():
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_executor_stopped_fact_requires_a_consistent_finished_child(tmp_path, monkeypatch, exit_code):
     import sys
-    script = "import sys,json; json.loads(sys.stdin.readline()); print(json.dumps({'type':'done','result':{'outcome':'blocked','facts':{}}}),flush=True); sys.exit(" + str(exit_code) + ")"
+    script = ("import sys,json; json.loads(sys.stdin.readline()); "
+              "print(json.dumps({'type':'ready','protocolVersion':1}),flush=True); "
+              "print(json.dumps({'type':'done','result':{'outcome':'blocked','facts':{}}}),flush=True); "
+              "sys.exit(" + str(exit_code) + ")")
     monkeypatch.setattr(bridge, "_command", lambda *_: [sys.executable, "-c", script])
     ctx = context(tmp_path)
     ctx.check = lambda: None
@@ -93,6 +138,117 @@ def test_executor_stopped_fact_requires_a_consistent_finished_child(tmp_path, mo
             bridge._run_child(ctx, {})
     else:
         assert bridge._run_child(ctx, {})["facts"]["executorStopped"] is True
+
+
+def test_child_that_never_announces_ready_is_refused(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'step', 'stepId': 'prepare'}), flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["reasonCode"] == "ADAPTER_HANDSHAKE_MISSING"
+    assert result["outcome"] == "unknown" and result["facts"]["noInFlight"] is True
+    assert ctx.grants == []
+
+
+def test_child_declaring_another_protocol_version_is_refused(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 99}), flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["reasonCode"] == "ADAPTER_PROTOCOL_VERSION_MISMATCH"
+    assert result["facts"]["childProtocolVersion"] == 99
+    assert result["facts"]["noInFlight"] is True and ctx.grants == []
+
+
+def test_crash_before_any_grant_is_reported_as_no_inflight(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n"
+        "print(json.dumps({'type': 'crash', 'stage': 'open_phone', "
+        "'errorType': 'RuntimeError', 'error': 'adb refused'}), flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["reasonCode"] == "ADAPTER_CRASHED"
+    assert result["facts"]["noInFlight"] is True and result["facts"]["grantedSteps"] == []
+    assert result["facts"]["stage"] == "open_phone"
+    assert result["facts"]["errorType"] == "RuntimeError" and "adb refused" in result["facts"]["error"]
+
+
+def test_crash_after_a_granted_step_stays_uncertain(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n"
+        "print(json.dumps({'type': 'step', 'stepId': 'prepare'}), flush=True)\n"
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'crash', 'stage': 'prepare', "
+        "'errorType': 'OSError', 'error': 'lost'}), flush=True)\n")
+    with pytest.raises(UncertainEffect, match="ADAPTER_CRASHED"):
+        bridge._run_child(ctx, {})
+    assert ctx.grants == ["prepare"]
+    assert ctx.evidence_log[0][0] == "adapter.protocol_violation"
+
+
+def test_step_result_that_is_not_an_object_is_refused(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n"
+        "print(json.dumps({'type': 'step', 'stepId': 'prepare'}), flush=True)\n"
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'step_result', 'stepId': 'prepare', 'result': 'oops'}), flush=True)\n")
+    with pytest.raises(UncertainEffect, match="ADAPTER_STEP_RESULT_INVALID"):
+        bridge._run_child(ctx, {})
+    assert ctx.evidence_log[0][1]["reason"] == "STEP_RESULT_NOT_OBJECT"
+
+
+def test_heartbeats_do_not_break_the_step_stream(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n"
+        "print(json.dumps({'type': 'heartbeat'}), flush=True)\n"
+        "print(json.dumps({'type': 'done', 'result': {'outcome': 'blocked', 'facts': {}}}), flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["facts"]["executorStopped"] is True
+
+
+def test_unparsable_child_output_is_reported_as_protocol_invalid(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print('not json at all', flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["reasonCode"] == "ADAPTER_PROTOCOL_INVALID"
+    assert "not json at all" in result["facts"]["raw"]
+    assert result["facts"]["noInFlight"] is True
+
+
+def test_child_that_dies_before_a_grant_proves_nothing_touched_the_phone(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    _scripted_child(monkeypatch,
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n")
+    result = bridge._run_child(ctx, {})
+    assert result["reasonCode"] == "ADAPTER_RESULT_MISSING"
+    assert result["outcome"] == "unknown" and result["facts"]["noInFlight"] is True
+    assert result["facts"]["grantedSteps"] == []
+
+
+def test_silent_child_past_the_limit_is_reported_unresponsive(tmp_path, monkeypatch):
+    ctx = _Wire(tmp_path)
+    monkeypatch.setattr(bridge, "time", _SteppingClock())
+    _scripted_child(monkeypatch,
+        "import time\n"
+        "json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'type': 'ready', 'protocolVersion': 1}), flush=True)\n"
+        "time.sleep(8)\n")
+    result = bridge._run_child(ctx, {"heartbeatTimeoutSeconds": 15})
+    assert result["reasonCode"] == "ADAPTER_UNRESPONSIVE"
+    assert result["facts"]["noInFlight"] is True
+    assert result["facts"]["silenceSeconds"] > 15
 
 
 def test_screen_capture_does_not_treat_failed_read_as_null():
@@ -204,13 +360,62 @@ def test_child_refuses_a_phone_tree_that_speaks_another_contract(tmp_path):
     tree.mkdir()
     (tree / "phone_api.py").write_text("API_VERSION = 2\n", encoding="utf-8")
     request = {"operation": "precheck_device", "input": {"deviceSerial": "TEST-phone"},
-               "config": {"legacyPhoneRoot": str(tree), "lockDirectory": str(tmp_path / "locks")}}
+               "config": {"legacyPhoneRoot": str(tree), "lockDirectory": str(tmp_path / "locks")},
+               "protocolVersion": 1}
     result = subprocess.run([sys.executable, "-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"],
                             check=False, input=json.dumps(request) + "\n",
                             capture_output=True, text=True, timeout=60)
     assert result.returncode != 0
-    assert "PHONE_API_VERSION_MISMATCH" in result.stderr
-    assert result.stdout == ""
+    crash = json.loads(result.stdout)
+    assert crash["type"] == "crash" and crash["stage"] == "phone_api"
+    assert crash["errorType"] == "RuntimeError" and "PHONE_API_VERSION_MISMATCH" in crash["error"]
+
+
+def test_child_refuses_a_bridge_that_speaks_another_protocol_version(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    tree = tmp_path / "phone"
+    tree.mkdir()
+    (tree / "phone_api.py").write_text("API_VERSION = 1\n", encoding="utf-8")
+    request = {"operation": "precheck_device", "input": {"deviceSerial": "TEST-phone"},
+               "config": {"legacyPhoneRoot": str(tree), "lockDirectory": str(tmp_path / "locks")},
+               "protocolVersion": 99}
+    result = subprocess.run([sys.executable, "-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"],
+                            check=False, input=json.dumps(request) + "\n",
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    crash = json.loads(result.stdout)
+    assert crash["type"] == "crash" and crash["stage"] == "request"
+    assert "BRIDGE_PROTOCOL_VERSION_MISMATCH" in crash["error"]
+
+
+def test_child_reports_where_it_crashed_instead_of_dying_silently(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    tree = tmp_path / "phone"
+    tree.mkdir()
+    (tree / "phone_api.py").write_text(
+        "API_VERSION = 1\n"
+        "def configure(**kwargs):\n"
+        "    return None\n"
+        "def adb(serial, args, timeout=30):\n"
+        "    return 0, ''\n"
+        "def open_phone(serial):\n"
+        "    raise RuntimeError('no device')\n", encoding="utf-8")
+    request = {"operation": "precheck_device", "input": {"deviceSerial": "TEST-phone"},
+               "config": {"legacyPhoneRoot": str(tree), "lockDirectory": str(tmp_path / "locks")},
+               "protocolVersion": 1}
+    result = subprocess.run([sys.executable, "-m", "tts_erp_v2.publishing.daily.adapters.phone_worker"],
+                            check=False, input=json.dumps(request) + "\n",
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    crash = json.loads(result.stdout)
+    assert crash["type"] == "crash" and crash["stage"] == "open_phone"
+    assert crash["errorType"] == "RuntimeError" and crash["error"] == "no device"
 
 
 def test_ui_receipt_preserves_missing_platform_identity_without_losing_music_evidence():
@@ -269,16 +474,44 @@ def _fake_phone_tree(tmp_path, tree_xml, verify_body):
     return tree
 
 
-def _drive_verify_submission(tmp_path, phone_tree):
-    """Run the real child through one verify_submission action."""
+def _read_until(child, kind, timeout=15.0):
+    """Read wire messages until one of the given type arrives; heartbeats interleave."""
     import json
+    import queue
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f"child sent no {kind} message within {timeout}s")
+        try:
+            line = child.lines.get(timeout=remaining)
+        except queue.Empty:
+            raise AssertionError(f"child sent no {kind} message within {timeout}s") from None
+        if line is None:
+            raise AssertionError(f"child closed its output before sending {kind}")
+        message = json.loads(line)
+        if message.get("type") == "heartbeat" and kind != "heartbeat":
+            continue
+        if message.get("type") != kind:
+            raise AssertionError(f"expected a {kind} message, got {message.get('type')!r}")
+        return message
+
+
+def _open_worker(tmp_path, phone_tree, config=None):
+    """Start the real child for one verify_submission action."""
+    import json
+    import queue
     import subprocess
     import sys
+    import threading
 
     request = {"operation": "verify_submission",
                "input": {"deviceSerial": "TEST-phone", "runId": "TEST-run"},
                "config": {"legacyPhoneRoot": str(phone_tree),
-                          "lockDirectory": str(tmp_path / "locks")}}
+                          "lockDirectory": str(tmp_path / "locks"), **(config or {})},
+               "protocolVersion": 1}
     child = subprocess.Popen([sys.executable, "-m",
                               "tts_erp_v2.publishing.daily.adapters.phone_worker"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -286,17 +519,57 @@ def _drive_verify_submission(tmp_path, phone_tree):
     assert child.stdin is not None and child.stdout is not None and child.stderr is not None
     child.stdin.write(json.dumps(request) + "\n")
     child.stdin.flush()
-    assert json.loads(child.stdout.readline()) == {"type": "step", "stepId": "observe"}
-    child.stdin.write(json.dumps({"allow": True, "stepId": "observe"}) + "\n")
-    child.stdin.flush()
-    observed = json.loads(child.stdout.readline())
-    assert observed["type"] == "step_result" and observed["stepId"] == "observe"
-    child.stdin.write(json.dumps({"continue": True}) + "\n")
-    child.stdin.flush()
-    done = json.loads(child.stdout.readline())
-    child.stdin.close()
-    child.wait(timeout=30)
+    # A child that never answers must fail the test, never hang it.
+    lines: queue.Queue[str | None] = queue.Queue()
+    def pump() -> None:
+        try:
+            for line in child.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    child.lines = lines
+    return child
+
+
+def _drive_verify_submission(tmp_path, phone_tree, config=None):
+    """Run the real child through one verify_submission action."""
+    import json
+
+    child = _open_worker(tmp_path, phone_tree, config)
+    try:
+        assert _read_until(child, "ready") == {"type": "ready", "protocolVersion": 1}
+        assert _read_until(child, "step") == {"type": "step", "stepId": "observe"}
+        child.stdin.write(json.dumps({"allow": True, "stepId": "observe"}) + "\n")
+        child.stdin.flush()
+        observed = _read_until(child, "step_result")
+        assert observed["stepId"] == "observe"
+        child.stdin.write(json.dumps({"continue": True}) + "\n")
+        child.stdin.flush()
+        done = _read_until(child, "done")
+    finally:
+        child.stdin.close()
+        child.wait(timeout=30)
     return observed["result"], done["result"]
+
+
+def test_child_heartbeats_while_it_waits_for_a_checkpoint(tmp_path):
+    """A child blocked on a permission must prove it is alive, not just quiet."""
+    import json
+
+    tree = _fake_phone_tree(tmp_path, IDLE_SCREEN, "return 0, {'verify_receipt': {'posted': False}}")
+    child = _open_worker(tmp_path, tree, {"heartbeatSeconds": 0.1})
+    try:
+        assert _read_until(child, "ready")["protocolVersion"] == 1
+        assert _read_until(child, "step")["stepId"] == "observe"
+        # Nothing can arrive here but a heartbeat: the child is blocked on stdin.
+        assert _read_until(child, "heartbeat")["type"] == "heartbeat"
+        child.stdin.write(json.dumps({"allow": True, "stepId": "observe"}) + "\n")
+        child.stdin.flush()
+        assert _read_until(child, "step_result")["stepId"] == "observe"
+    finally:
+        child.stdin.close()
+        child.wait(timeout=30)
 
 
 IDLE_SCREEN = '<hierarchy><node text="Profile" content-desc="Profile"/></hierarchy>'
