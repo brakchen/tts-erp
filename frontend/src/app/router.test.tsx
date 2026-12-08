@@ -168,18 +168,25 @@ describe('client router', () => {
 
   it('restores a guarded traversal with history and then leaves through the browser', () => {
     const assign = vi.spyOn(nativeNavigation, 'assign').mockImplementation(() => {});
-    mountHook({ fallback: () => true });
-    const guarded = window.history.state;
+    let unsaved = false;
+    mountHook({ fallback: () => unsaved });
+    const dashboard = window.history.state;
+    act(() => { current.router?.navigate('/tts/v2/pages/shops'); });
+    const shops = window.history.state;
+    unsaved = true;
     const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     act(() => {
-      window.history.pushState(null, '', '/tts/v2/pages/shops');
-      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      // The visitor pressed Back: the browser lands on the entry this document left behind.
+      window.history.replaceState(dashboard, '', '/tts/v2/pages/dashboard');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: dashboard }));
     });
-    expect(go).toHaveBeenCalledWith(-1);
+    // Undo the traversal with history instead of pushing, so the entry that owns the
+    // unsaved work and the forward branch both survive.
+    expect(go).toHaveBeenCalledWith(1);
     expect(assign).not.toHaveBeenCalled();
-    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: guarded })); });
-    expect(assign).toHaveBeenCalledWith('/tts/v2/pages/shops');
-    expect(current.router?.pageId).toBe('dashboard');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: shops })); });
+    expect(assign).toHaveBeenCalledWith('/tts/v2/pages/dashboard');
+    expect(current.router?.pageId).toBe('shops');
   });
 
   it('leaves an in-page traversal to the page and never remounts it', () => {
