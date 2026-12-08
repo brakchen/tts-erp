@@ -230,12 +230,8 @@ def preview_cost_import(session: Session, content: bytes, parsed: ParsedCosts) -
             select(ChannelProduct.id, ChannelProduct.spu_id, ChannelProduct.shop_pk,
                    ChannelProduct.title, ChannelAccount.account_name, ChannelAccount.shop_alias)
             .join(ChannelAccount, ChannelAccount.id == ChannelProduct.shop_pk)
-            # One array parameter instead of up to MAX_PRODUCTS expanded
-            # bind values; the membership test itself is unchanged.
-            .where(text("ChannelProduct.spu_id = ANY(CAST(:spu_ids AS text[]))"),
-                   ChannelAccount.platform == "tiktok",
-                   text(authorized_shop_clause())),
-            {"spu_ids": spu_ids},
+            .where(ChannelProduct.spu_id.in_(spu_ids), ChannelAccount.platform == "tiktok",
+                   text(authorized_shop_clause()))
         ).all()
         for row in rows:
             candidates[row.spu_id].append(row)
