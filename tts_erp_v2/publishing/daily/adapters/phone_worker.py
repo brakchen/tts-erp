@@ -23,6 +23,7 @@ from .phone_controls import (
     screen_settings,
     tree_has_auth_challenge,
     tree_has_logged_out,
+    tree_is_idle,
 )
 
 # The contract version this child is written against. A phone tree that
@@ -89,13 +90,43 @@ def main() -> int:
         phone = phone_api.open_phone(serial)
         adb = phone_api.adb
         facts = {k: payload[k] for k in ("deviceSerial", "productId") if k in payload}
+        def idle_observation() -> dict[str, Any]:
+            """Prove the phone itself carries no in-flight write.
+
+            This is a question about the device, not about the post: a run that
+            was never submitted still leaves the phone idle, and the server must
+            not quarantine a device forever because a post could not be found.
+            """
+            try:
+                tree, captcha = read_tree(phone)
+            except Exception as error:
+                return {"noInFlight": False,
+                        "idleReason": f"TREE_UNREADABLE:{type(error).__name__}"}
+            if captcha:
+                return {"noInFlight": False, "idleReason": "AUTH_CHALLENGE"}
+            if not tree_is_idle(tree):
+                return {"noInFlight": False, "idleReason": "SCENE_NOT_SETTLED"}
+            return {"noInFlight": True, "idleReason": None}
+
         def observe() -> dict[str, Any]:
             run_id = payload.get("runId") or facts.get("runId")
+            # Read the screen before the legacy verify navigates anywhere.
+            idle = idle_observation()
             if not run_id:
-                return {**facts, "verdict": "inconclusive", "reasonCode": "RUN_ID_REQUIRED"}
-            code, state = phone.verify(run_id)
-            return {**facts, "runId": run_id, "legacyCode": code,
-                    **publication_observation(state, None, code)}
+                return {**facts, "verdict": "inconclusive",
+                        "reasonCode": "RUN_ID_REQUIRED", **idle}
+            try:
+                code, state = phone.verify(run_id)
+            except Exception as error:
+                # A missing submission marker, a dead run directory or a legacy
+                # crash all mean the post cannot be judged. The device still can.
+                return {**facts, "runId": run_id, "verdict": "inconclusive",
+                        "reasonCode": "VERIFY_UNAVAILABLE",
+                        "verifyError": f"{type(error).__name__}: {error}", **idle}
+            observation = publication_observation(state, None, code)
+            return {**facts, "runId": run_id, "legacyCode": code, **observation,
+                    **{**idle,
+                       "noInFlight": bool(observation["noInFlight"] or idle["noInFlight"])}}
         if operation == "publish_one":
             source = Path(config["sources"][payload["sourceId"]])
             video = contained_file(source, payload["relativePath"])

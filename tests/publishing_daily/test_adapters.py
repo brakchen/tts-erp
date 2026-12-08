@@ -229,6 +229,114 @@ def test_human_identity_needs_only_the_inflight_proof():
     assert human_identity({**payload, "noInFlight": False}, set())["noInFlight"] is False
 
 
+def test_tree_is_idle_answers_about_the_phone_not_about_the_post():
+    import xml.etree.ElementTree as ET
+
+    from tts_erp_v2.publishing.daily.adapters.phone_controls import tree_is_idle
+    profile = ET.fromstring('<hierarchy><node text="Profile" content-desc="Profile"/>'
+                            '<node text="草稿: 1" content-desc=""/></hierarchy>')
+    assert tree_is_idle(profile) is True
+    composer = ET.fromstring('<hierarchy><node resource-id="com.zhiliaoapp.musically:id/h8e"/></hierarchy>')
+    assert tree_is_idle(composer) is False
+    uploading = ET.fromstring('<hierarchy><node text="正在上传"/></hierarchy>')
+    assert tree_is_idle(uploading) is False
+    challenged = ET.fromstring('<hierarchy><node content-desc="身份验证"/></hierarchy>')
+    assert tree_is_idle(challenged) is False
+    # An unread screen is never a proof of stillness.
+    assert tree_is_idle(None) is False
+
+
+def _fake_phone_tree(tmp_path, tree_xml, verify_body):
+    """Write a phone tree that speaks API_VERSION 1 with a scripted verify."""
+    tree = tmp_path / "phone"
+    tree.mkdir()
+    module = (
+        "import xml.etree.ElementTree as ET\n"
+        "API_VERSION = 1\n"
+        "def configure(**kwargs):\n"
+        "    return None\n"
+        "def adb(serial, args, timeout=30):\n"
+        "    return 0, ''\n"
+        "class _Phone:\n"
+        "    def tree(self):\n"
+        f"        return ET.fromstring({tree_xml!r})\n"
+        "    def verify(self, run_id):\n"
+        f"        {verify_body}\n"
+        "def open_phone(serial):\n"
+        "    return _Phone()\n"
+    )
+    (tree / "phone_api.py").write_text(module, encoding="utf-8")
+    return tree
+
+
+def _drive_verify_submission(tmp_path, phone_tree):
+    """Run the real child through one verify_submission action."""
+    import json
+    import subprocess
+    import sys
+
+    request = {"operation": "verify_submission",
+               "input": {"deviceSerial": "TEST-phone", "runId": "TEST-run"},
+               "config": {"legacyPhoneRoot": str(phone_tree),
+                          "lockDirectory": str(tmp_path / "locks")}}
+    child = subprocess.Popen([sys.executable, "-m",
+                              "tts_erp_v2.publishing.daily.adapters.phone_worker"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    assert child.stdin is not None and child.stdout is not None and child.stderr is not None
+    child.stdin.write(json.dumps(request) + "\n")
+    child.stdin.flush()
+    assert json.loads(child.stdout.readline()) == {"type": "step", "stepId": "observe"}
+    child.stdin.write(json.dumps({"allow": True, "stepId": "observe"}) + "\n")
+    child.stdin.flush()
+    observed = json.loads(child.stdout.readline())
+    assert observed["type"] == "step_result" and observed["stepId"] == "observe"
+    child.stdin.write(json.dumps({"continue": True}) + "\n")
+    child.stdin.flush()
+    done = json.loads(child.stdout.readline())
+    child.stdin.close()
+    child.wait(timeout=30)
+    return observed["result"], done["result"]
+
+
+IDLE_SCREEN = '<hierarchy><node text="Profile" content-desc="Profile"/></hierarchy>'
+COMPOSER_SCREEN = '<hierarchy><node resource-id="com.zhiliaoapp.musically:id/h8e"/></hierarchy>'
+
+
+def test_unverifiable_post_still_proves_an_idle_phone(tmp_path):
+    tree = _fake_phone_tree(tmp_path, IDLE_SCREEN,
+        "raise RuntimeError('Cannot verify publication without a submission attempt marker')")
+    facts, result = _drive_verify_submission(tmp_path, tree)
+    assert facts["verdict"] == "inconclusive"
+    assert facts["reasonCode"] == "VERIFY_UNAVAILABLE"
+    assert "submission attempt marker" in facts["verifyError"]
+    assert facts["noInFlight"] is True and facts["idleReason"] is None
+    assert result["outcome"] == "unknown" and result["facts"]["noInFlight"] is True
+
+
+def test_missing_post_on_an_idle_phone_is_not_a_quarantine(tmp_path):
+    tree = _fake_phone_tree(tmp_path, IDLE_SCREEN,
+        "return 0, {'verify_receipt': {'posted': False}}")
+    facts, result = _drive_verify_submission(tmp_path, tree)
+    assert facts["verdict"] == "inconclusive" and facts["noInFlight"] is True
+    assert result["outcome"] == "unknown"
+
+
+def test_open_composer_keeps_the_device_quarantined(tmp_path):
+    tree = _fake_phone_tree(tmp_path, COMPOSER_SCREEN,
+        "raise RuntimeError('Cannot verify publication without a submission attempt marker')")
+    facts, _ = _drive_verify_submission(tmp_path, tree)
+    assert facts["noInFlight"] is False and facts["idleReason"] == "SCENE_NOT_SETTLED"
+
+
+def test_publication_proof_is_never_downgraded_by_the_idle_check(tmp_path):
+    tree = _fake_phone_tree(tmp_path, COMPOSER_SCREEN,
+        "return 0, {'verify_receipt': {'posted': True, 'account': 'name'}}")
+    facts, result = _drive_verify_submission(tmp_path, tree)
+    assert facts["verdict"] == "published" and facts["noInFlight"] is True
+    assert result["outcome"] == "published_verified"
+
+
 def test_node_platform_store_identity_and_pagination_without_browser():
     import json
     import shutil
