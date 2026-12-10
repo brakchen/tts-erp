@@ -36,7 +36,7 @@ ACTIVE_PRODUCT_STATUSES: Final[frozenset[str]] = frozenset({ACTIVE_PRODUCT_STATU
 # "delisted" by every consumer (cost rebuild skips them, coverage
 # queries exclude them, missing-cost inventory excludes them).
 DELISTED_PRODUCT_STATUSES: Final[frozenset[str]] = frozenset(
-    {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED"}
+    {"DEACTIVATE", "SELLER_DEACTIVATED", "DELETED", "SUSPENDED", "ARCHIVED"}
 )
 
 

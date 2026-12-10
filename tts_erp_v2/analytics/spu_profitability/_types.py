@@ -160,8 +160,8 @@ class ProfitScope:
     ``include_inactive`` drops the catalog status filter, so DEACTIVATE /
     DELETED rows stay in the selection.  ``include_without_activity`` keeps the
     catalog rows that have no fact inside the window.  The two are separate
-    because the stable endpoint's ``include_all`` parameter means the latter
-    only -- it never widens the catalog to deactivated SPUs.
+    because the stable endpoint searches all statuses by default and its
+    ``include_all`` parameter controls only catalog rows without activity.
     """
 
     shop_pk: int | None
