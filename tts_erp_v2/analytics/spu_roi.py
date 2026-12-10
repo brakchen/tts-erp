@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
     REFUND_RATE_ALERT_THRESHOLD,
+    REPORTING_TIMEZONE,
     FocusedSelection,
     FxRateUnavailable,
     PriceCoverage,
@@ -361,7 +362,7 @@ def _meta_payload(
             "usd_cny": format(basis.fx.usd_cny, "f"),
             "cny_vnd": format(basis.fx.usd_vnd / basis.fx.usd_cny, "f"),
             "vnd_cny": format(basis.fx.usd_cny / basis.fx.usd_vnd, "f"),
-            "as_of": basis.fx.as_of.date().isoformat(),
+            "as_of": basis.fx.as_of.astimezone(REPORTING_TIMEZONE).date().isoformat(),
             "as_of_at": _iso_utc(basis.fx.as_of),
             "snapshot_id": basis.fx.snapshot_id,
             "source": "fx-cache",
@@ -388,6 +389,7 @@ def _meta_payload(
             "note": _FEE_NOTE,
         },
         "window": {
+            "timezone": REPORTING_TIMEZONE.key,
             "first_day": basis.ad_first_day.isoformat() if basis.ad_first_day else None,
             "last_day": basis.ad_last_day.isoformat() if basis.ad_last_day else None,
             "coverage_first_day": (
@@ -420,6 +422,7 @@ def _meta_payload(
             "native": {"ad": "USD", "sales_refund": "VND", "cost": "CNY"},
         },
         "projection": {
+            "timezone": REPORTING_TIMEZONE.key,
             "status": (
                 basis.projection.status.value
                 if basis.projection is not None

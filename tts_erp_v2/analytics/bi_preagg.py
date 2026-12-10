@@ -49,7 +49,7 @@ scripts/envsetup/install-bi-preagg.py。本模块不改调度器，也不改任�
   不塞 0 伪造有解。
 * GMV / 订单数 / 广告花费的取数语义与 tts_erp_v2.analytics.cockpit 一致：
   已付款订单、quantity * unit_price、产品级广告端点的 mixed_real_cost；
-  日界按店铺本地时区，广告 day 与驾驶舱一样不做时区换算。
+  日界统一按越南时间，广告 day 与驾驶舱一样作为报表日期标签使用。
 * 只物化驾驶舱可见的授权店铺（复用 authorized_shop_clause）。
 * 读侧只读本表的 series / shops / previous；窗口覆盖不全或快照过旧时回退现算。
 
@@ -110,10 +110,10 @@ SPU_TABLE = "analytics.bi_spu_daily"
 #: scope 级日级计数表（alembic 0104_bi_spu_daily）。
 SCOPE_TABLE = "analytics.bi_scope_daily"
 #: 口径版本；读侧据此判断快照是否可用。
-CALCULATION_VERSION = "bi-preagg-v2"
+CALCULATION_VERSION = "bi-preagg-v3-vietnam"
 #: SPU / scope 日级预聚合的口径版本；读侧据此判断快照是否可用。
 #: 与店铺日级的 CALCULATION_VERSION 分开：两张表的版本互不牵连。
-SPU_CALCULATION_VERSION = "bi-spu-preagg-v1"
+SPU_CALCULATION_VERSION = "bi-spu-preagg-v2-vietnam"
 #: 单轮旧版本日修复的上限（(店, 天) 对）。有界，避免每 10 分钟重算全历史。
 STALE_REPAIR_MAX_PAIRS = 64
 #: 重算窗口（天，含今天）。方案决策：30 天。

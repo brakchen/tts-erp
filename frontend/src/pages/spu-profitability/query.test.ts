@@ -28,9 +28,9 @@ describe('profitability page scope', () => {
     expect(readPreferences(profile)).not.toHaveProperty('feePercent');
     localStorage.removeItem(preferenceKey(profile));
   });
-  it('uses the shop calendar rather than the browser calendar', () => {
-    expect(reportingDate(new Date('2026-10-31T18:00:00Z'), 'VN')).toBe('2026-11-01');
-    expect(reportingDate(new Date(), 'US')).toBe(null);
+  it('uses Vietnam midnight independently of the browser and shop region', () => {
+    expect(reportingDate(new Date('2026-10-31T16:59:59Z'))).toBe('2026-10-31');
+    expect(reportingDate(new Date('2026-10-31T17:00:00Z'))).toBe('2026-11-01');
   });
   it('deduplicates pasted identifiers', () => {
     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);

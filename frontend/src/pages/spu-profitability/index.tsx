@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
-import { datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, reportingZone, shiftDay, type Profile, type Query } from './query';
+import { datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
 import { FeeFacts, Summary } from './Summary';
@@ -16,7 +16,7 @@ import './profitability.css';
 
 const emptyRows: ProfitRow[] = [];
 const emptyOverview = { items: emptyRows, total: 0, totals: {}, meta: {} };
-function displayTimestamp(value: unknown, region?: string | null): string { if (typeof value !== 'string') return '—'; const date = new Date(value); const zone = reportingZone(region); return Number.isNaN(date.getTime()) || !zone ? value : new Intl.DateTimeFormat('zh-CN', { timeZone: zone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date); }
+function displayTimestamp(value: unknown): string { if (typeof value !== 'string') return '—'; const date = new Date(value); const zone = REPORTING_TIME_ZONE; return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('zh-CN', { timeZone: zone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date); }
 function freshnessSources(value: RecordValue | undefined): RecordValue[] { return Array.isArray(value?.sources) ? value.sources.map((raw) => optionalRecord(raw)) : []; }
 function freshnessSourceLabel(source: RecordValue): string { return text(source.label ?? source.key); }
 function ProfitabilityContent({ bootstrap }: PageProps) {
@@ -38,14 +38,13 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
   const shop = shops.data?.find((row) => row.id === query.shopPk);
-  const today = shop ? reportingDate(new Date(), shop.region) : null;
-  const unknownZone = !focused && Boolean(shop) && !today;
+  const today = shop ? reportingDate(new Date()) : null;
   // Reflect inversion from the inputs being edited, not the committed query, so
   // the alert is immediate even while the debounced commit below is pending.
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
   const automaticDatesReady = focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
-  const path = shop && !unknownZone && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
+  const path = shop && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
   const overview = useRead(root, path, decodeOverview, revision);
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
@@ -78,11 +77,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     const id = toast.warning('起始日期不能晚于截止日期', { description: '输入已保留，修正日期后自动生效。', timeout: 0 });
     return () => { toast.close(id); };
   }, [dateInverted]);
-  useEffect(() => {
-    if (!unknownZone) return;
-    const id = toast.warning('当前店铺地区无法确定报表时区', { description: '请先补充受支持的地区。', timeout: 0 });
-    return () => { toast.close(id); };
-  }, [unknownZone]);
   const staleSources = useMemo(() => freshnessSources(freshness.data).filter((source) => source.stale_48h === true), [freshness.data]);
   const staleKey = staleSources.map((source) => `${String(source.key)}:${text(source.synced_at)}`).join('|');
   useEffect(() => {
@@ -135,6 +129,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
   const presetOptions = datePresets(today);
   const filterBar = <section className="erp-panel erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
+      <p className="erp-table-meta">越南时间（UTC+7）</p>
       <div className="erp-profit-toolbar">
       <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
@@ -153,12 +148,12 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-freshness-sources">{freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => {
         const source = optionalRecord(raw);
         const severity = ['ok', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown';
-        return <span className="erp-freshness-source" key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={text(source.synced_at)}>
+        return <span className="erp-freshness-source" key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={displayTimestamp(source.synced_at)}>
           <span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>{text(source.label ?? source.key)}</strong>{severity === 'crit' ? ' · 滞后' : ''}</span>
-          <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{displayTimestamp(source.synced_at, shop?.region)}</time>
+          <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{displayTimestamp(source.synced_at)}</time>
         </span>;
       }) : <span>—</span>}</div>
-      <div className="erp-profit-freshness-fx"><span className="erp-freshness-source" data-source="fx" data-severity="unknown"><span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>汇率快照</strong></span><time title={text(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at, shop?.region)}</time></span></div>
+      <div className="erp-profit-freshness-fx"><span className="erp-freshness-source" data-source="fx" data-severity="unknown"><span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>汇率快照</strong></span><time title={displayTimestamp(optionalRecord(meta.fx).as_of_at)}>{displayTimestamp(optionalRecord(meta.fx).as_of_at)}</time></span></div>
     </div>
   </section>;
   useEffect(() => { setPickedIds([]); }, [query.shopPk]);
@@ -177,7 +172,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     {focused && <Summary data={data ?? emptyOverview} dataPending={!data} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
-      reportingRegion={shop?.region} projectionControl={projectionControl}
+      projectionControl={projectionControl}
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
     />}
     {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
@@ -190,7 +185,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />
     </section>
     {focused && data && <Disclosure className="erp-panel"><Disclosure.Heading><Disclosure.Trigger>计算依据与数据说明<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="space-y-3"><dl className="grid gap-3 sm:grid-cols-2">{[
-      ['计算时间', meta.computed_at ?? meta.calculated_at ?? meta.calculatedAt], ['口径版本', meta.rubric_version], ['金额单位', optionalRecord(meta.currency).display ?? 'CNY'], ['经营日期', `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}（含截止日）`],
+      ['计算时间（越南时间）', displayTimestamp(meta.computed_at ?? meta.calculated_at ?? meta.calculatedAt)], ['口径版本', meta.rubric_version], ['金额单位', optionalRecord(meta.currency).display ?? 'CNY'], ['经营日期', `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}（含截止日）`],
       ['源数据覆盖', `${text(optionalRecord(meta.window).coverage_first_day)} ~ ${text(optionalRecord(meta.window).coverage_last_day)}`], ['汇率快照', optionalRecord(meta.fx).snapshot_id ?? optionalRecord(meta.priceFx).snapshotId], ['汇率时间', optionalRecord(meta.fx).as_of_at ?? optionalRecord(meta.fx).as_of], ['成本基准', optionalRecord(meta.priceCost).basisFingerprint],
     ].map(([label, value]) => <div key={String(label)}><dt className="erp-table-meta">{String(label)}</dt><dd className="break-all">{text(value)}</dd></div>)}</dl>
       {Array.isArray(meta.warnings) && meta.warnings.length > 0 && <div><h3 className="font-medium">数据提示</h3><ul className="list-inside list-disc">{meta.warnings.map((warning, index) => <li key={index}>{typeof warning === 'string' ? warning : text(optionalRecord(warning).message ?? optionalRecord(warning).detail ?? optionalRecord(warning).code)}</li>)}</ul></div>}

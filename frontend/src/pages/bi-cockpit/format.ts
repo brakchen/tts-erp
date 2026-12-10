@@ -57,6 +57,7 @@ export function formatDateRange(start: string | null, end: string | null): strin
 }
 
 export function timezoneLabel(timezone: string, source: string): string {
+  if (source === 'vietnam') return '越南时间（UTC+7）';
   if (source === 'all-shops-utc') return '全部店铺 · UTC 日界';
   if (source === 'all-shops-shop-local') return '全部店铺 · 各店本地日界';
   return `店铺本地 · ${timezone}`;

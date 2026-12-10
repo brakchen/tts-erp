@@ -81,7 +81,7 @@ it('groups the original server values into sales, costs and profit without deriv
 
 it('separates the reporting dates from the server sample and keeps the sample inside profit', () => {
   const data = { items: [], total: 0, totals: {}, meta: { projection: { calculated_at: '2026-11-25T18:00:00Z', sample_start: '2026-10-20', sample_end: '2026-11-18', lookback_days: 30, maturity_lag_days: 7 } } };
-  const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" reportingRegion="VN" projectionControl={<button>TEST 样本切换</button>} />);
+  const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" projectionControl={<button>TEST 样本切换</button>} />);
   const profit = screen.getByLabelText('利润');
   const sample = screen.getByRole('region', { name: '历史预测依据' });
   expect(profit).toContainElement(sample);
@@ -91,7 +91,7 @@ it('separates the reporting dates from the server sample and keeps the sample in
   expect(within(profit).getByRole('button', { name: 'TEST 样本切换' })).toBeInTheDocument();
   expect(within(sample).queryByRole('button', { name: 'TEST 样本切换' })).toBeNull();
   expect(within(sample).queryByText(/SPU 范围/)).toBeNull();
-  view.rerender(<Summary data={data} scope="2026-10-01 ~ 2026-10-31" reportingRegion="VN" />);
+  view.rerender(<Summary data={data} scope="2026-10-01 ~ 2026-10-31" />);
   expect(screen.getByText('2026-10-01 ~ 2026-10-31 · CNY')).toBeInTheDocument();
   expect(within(sample).getByText('2026-10-20 ~ 2026-11-18')).toBeVisible();
 });

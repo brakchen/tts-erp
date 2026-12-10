@@ -89,32 +89,19 @@
 
 页面通过 `w_start` / `w_end` 选择当前经营窗口：
 
-- 两端均为店铺当地日，`w_end` 包含当天；
+- 两端均为越南当地日（`Asia/Ho_Chi_Minh`，UTC+7），`w_end` 包含当天；单店、跨店以及店铺 region 缺失时均使用该固定口径；
 - SQL 边界转换为 `[start_local_midnight, end_plus_one_local_midnight)` 的 UTC 半开区间；
 - 订单、退款、全损、取消和关联证据统一按订单 `COALESCE(order_time, paid_at)` 归属；
 - 售后完成日、结算日和物流事件日不改变订单所属经营日；
-- 广告日表使用同一组本地日期，按 `[w_start, w_end + 1)` 过滤 `day`；
-- 店铺地区无法映射唯一 IANA 时区时，窗口查询必须失败，不得猜测时区。
-
-当前单时区映射：
-
-| region | IANA 时区 |
-| --- | --- |
-| VN | `Asia/Ho_Chi_Minh` |
-| TH | `Asia/Bangkok` |
-| SG | `Asia/Singapore` |
-| MY | `Asia/Kuala_Lumpur` |
-| PH | `Asia/Manila` |
-| CN | `Asia/Shanghai` |
-| JP | `Asia/Tokyo` |
-| KR | `Asia/Seoul` |
-| GB | `Europe/London` |
+- 广告日表使用同一组越南日期标签，按 `[w_start, w_end + 1)` 过滤 `day`；
+- 报表时区不再由店铺 region 决定，也不在跨店查询时回退 UTC。订单、取消、退款、全损、日级汇总、预测及关联页面展示共用越南日界；底层 UTC 存储与 `calculated_at` 时间戳不变。
+- 广告 `day` 是上游采集的日期标签；本次不移动或重写历史日级事实。
 
 ### 3.3 预测样本窗口
 
 设：
 
-- `A`：店铺当地时区的最新完整数据日，当前定义为计算日 `T` 的前一日，即 `A = T - 1`；
+- `A`：越南时区的最新完整数据日，当前定义为计算日 `T` 的前一日，即 `A = T - 1`；
 - `G`：成熟等待期，固定为 `7` 个完整自然日；
 - `D`：预测回看天数，只允许 `30` 或 `90`，默认 `30`。
 
@@ -575,7 +562,7 @@ projected_ad_system_breakeven_roi
 
 | 概念 | 来源 | 规则 |
 | --- | --- | --- |
-| 店铺 | `commerce.shops` | `shop_pk = id`；`region` 决定报表时区 |
+| 店铺 | `commerce.shops` | `shop_pk = id`；盈利报表固定使用越南时区，`region` 不改变日界 |
 | SPU | `commerce.products_spu` | `id = spu_pk`；`spu_id` 是平台编号 |
 | 商品行 | `commerce.sales_order_lines` | `order_pk`、`spu_pk`、`quantity`、`unit_price` |
 | 行 GMV | `quantity × unit_price` | 原生销售币种，VN 店为 VND |

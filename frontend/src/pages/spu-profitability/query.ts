@@ -4,7 +4,7 @@ export interface Query {
   listedOnly: boolean; delistedOnly: boolean; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
   projectionLookbackDays: 30 | 90;
 }
-const zones: Record<string, string> = { VN: 'Asia/Ho_Chi_Minh', TH: 'Asia/Bangkok', SG: 'Asia/Singapore', MY: 'Asia/Kuala_Lumpur', PH: 'Asia/Manila', CN: 'Asia/Shanghai', JP: 'Asia/Tokyo', KR: 'Asia/Seoul', GB: 'Europe/London' };
+export const REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 export const preferenceKey = (profile: Profile) => `tts-erp:${profile}:preferences:v1`;
 export function parseIds(raw: string): string[] { return [...new Set(raw.replaceAll('，', ',').split(/[\s,]+/).map((value) => value.trim()).filter(Boolean))]; }
 export function readPreferences(profile: Profile): Record<string, unknown> {
@@ -30,13 +30,11 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   };
 }
 export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
-export function reportingDate(now: Date, region: string | null | undefined): string | null {
-  const timeZone = reportingZone(region);
-  if (!timeZone) return null;
+export function reportingDate(now: Date): string {
+  const timeZone = REPORTING_TIME_ZONE;
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   return ['year', 'month', 'day'].map((kind) => parts.find((part) => part.type === kind)!.value).join('-');
 }
-export function reportingZone(region: string | null | undefined): string | undefined { return region ? zones[region.trim().toUpperCase()] : undefined; }
 export function datePresets(today: string | null): { id: string; label: string; start: string; end: string }[] {
   if (!today) return [];
   const end = shiftDay(today, -1);
