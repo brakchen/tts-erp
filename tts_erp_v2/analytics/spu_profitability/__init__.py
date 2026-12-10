@@ -42,6 +42,11 @@ from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     spu_enters_scope,
     sum_spu_daily_facts,
 )
+from tts_erp_v2.analytics.spu_profitability._listing import (
+    TABLE_SORT_FIELDS,
+    ProfitabilityListing,
+    read_listing_in_snapshot,
+)
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceCoverage,
     PriceCoverageStatus,
@@ -127,6 +132,7 @@ __all__ = [
     "ProfitabilityBasis",
     "ProfitabilityError",
     "ProfitabilityEvidence",
+    "ProfitabilityListing",
     "ProfitabilityOverview",
     "ProfitabilityTotals",
     "ProjectionBasis",
@@ -162,6 +168,7 @@ __all__ = [
     "read_daily_roi_in_snapshot",
     "read_daily_scope_catalog_in_snapshot",
     "read_formula_constants_in_snapshot",
+    "read_listing",
     "read_overview",
     "read_overview_in_snapshot",
     "read_shop_daily_profit_inputs_in_snapshot",
@@ -577,4 +584,22 @@ def explain_spu(
             result=overview.items[0],
             evidence=ProfitabilityEvidence.from_rows(rows),
             basis=overview.basis,
+        )
+
+
+def read_listing(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    view: RowView,
+    listed_only: bool = False,
+    delisted_only: bool = False,
+) -> ProfitabilityListing:
+    """Read only standard-table data, preserving scope-wide metric ordering."""
+    if view.sort.value not in TABLE_SORT_FIELDS:
+        raise ValueError("unsupported table sort")
+    with consistent_read_snapshot(session) as calculated_at:
+        return read_listing_in_snapshot(
+            session, scope=scope, view=view, calculated_at=calculated_at,
+            listed_only=listed_only, delisted_only=delisted_only,
         )

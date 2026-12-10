@@ -1119,6 +1119,16 @@ def test_price_stats_invariant_under_search_sort_and_pagination(
             w_end=DAY,
             **variant,
         )
+        compact = _get(
+            api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY,
+            view="table", **variant,
+        )
+        assert compact["total"] == body["total"]
+        assert [item["spu_pk"] for item in compact["items"]] == [item["spu_pk"] for item in body["items"]]
+        for item, full in zip(compact["items"], body["items"], strict=True):
+            for metric, fields in item["priceStats"].items():
+                assert fields == {key: full["priceStats"][metric][key] for key in fields}
+        assert "totals" not in compact
         assert body["totals"] == baseline["totals"], variant
         assert body["meta"]["priceFx"] == baseline["meta"]["priceFx"], variant
         # basisFingerprint/asOfAt 是 response-local（含 calculatedAt），跨请求可变；
