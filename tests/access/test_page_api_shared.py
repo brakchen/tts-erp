@@ -108,16 +108,17 @@ def test_holding_none_of_the_listed_pages_is_denied(
     assert decision.status == 403
 
 
-def test_channel_accounts_accept_the_eight_page_any_of(monkeypatch) -> None:
+def test_channel_accounts_accept_the_seven_page_any_of(monkeypatch) -> None:
     rule = next(
         item
         for item in MAPPED_RULES
         if item.path == "/v2/commerce/channel-accounts" and not item.query
     )
-    assert len(rule.pages) == 8
+    assert len(rule.pages) == 7
     for page in ("page:dashboard", "page:shops", "page:daily-video-devices"):
         assert _decide(rule, (page,), monkeypatch).effect is AccessEffect.ALLOW
     assert _decide(rule, ("page:users",), monkeypatch).effect is AccessEffect.DENY
+    assert _decide(rule, ("page:spu-profit-deterioration",), monkeypatch).effect is AccessEffect.DENY
 
 
 def test_device_control_accepts_both_daily_video_pages(monkeypatch) -> None:
