@@ -116,7 +116,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   function applyIds(ids: string[]) {
     if (blocked) return;
-    update({ spuIds: ids }); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
+    update({ spuIds: ids }); setRevision((value) => value + 1); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
   function commitDates(start: string, end: string) { update({ wStart: start, wEnd: end, datesTouched: true }); }
   // Typing a date range is one gesture; commit once after the input settles

@@ -368,6 +368,31 @@ it.each(['spu-roi', 'focused-spus'])('shows alias in the %s shop picker', async 
   expect(screen.getByRole('option', { name: `TEST_alias · ${shop.shop_id}` })).toBeVisible();
 }, 10_000);
 
+it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and displays fresh results for scope %s', async (scope) => {
+  componentScope.renderSummary = false;
+  history.replaceState(null, '', `/v2/pages/spu-roi?shop_pk=7&w_start=&w_end=${scope}`);
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  let refreshed = false;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?') && refreshed) {
+      calls.push({ url: String(input), init });
+      return Promise.resolve(response(payload('TEST_REFRESHED')));
+    }
+    return original(input, init);
+  });
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
+  expect(reads()).toHaveLength(1);
+  const initialUrl = reads()[0].url;
+  refreshed = true;
+  await userEvent.setup().click(screen.getByRole('button', { name: '查询' }));
+  await screen.findByText('TEST_REFRESHED');
+  expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
+  expect(reads()).toHaveLength(2);
+  expect(reads()[1].url).toBe(initialUrl);
+});
+
 it('flags unapplied standard SPU selections until 查询 applies them', async () => {
   componentScope.renderSummary = false;
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -380,6 +405,9 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
   expect(document.getElementById('btn-spu-apply')).toHaveClass('erp-spu-apply-pending');
   fireEvent.click(screen.getByRole('button', { name: '查询' }));
   await waitFor(() => expect(screen.queryByText('有未应用的 SPU 选择，点击查询生效')).toBeNull());
+  await waitFor(() => expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(2));
+  const latest = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
+  expect(new URL(latest.url, location.origin).searchParams.get('spu_ids')).toBe('TEST_NEW');
 });
 
 it('stacks each sync label above its timestamp without yellow or account scope text', async () => {
