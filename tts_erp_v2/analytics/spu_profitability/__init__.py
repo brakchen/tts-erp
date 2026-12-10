@@ -97,6 +97,9 @@ from tts_erp_v2.db.models import (
     SettlementTransaction,
 )
 
+read_daily_revenue_in_snapshot = _implementation.daily_revenue
+
+
 __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
     "ActivitySelection",
@@ -154,6 +157,7 @@ __all__ = [
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
     "read_daily_profit_and_roi_in_snapshot",
+    "read_daily_revenue_in_snapshot",
     "read_daily_roi_in_snapshot",
     "read_daily_scope_catalog_in_snapshot",
     "read_formula_constants_in_snapshot",
@@ -182,6 +186,7 @@ def _read_overview_in_snapshot(
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
     wide_totals: bool = True,
+    manual_costs_only: bool = False,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _implementation._scope_catalog_flags(
         scope,
@@ -207,6 +212,7 @@ def _read_overview_in_snapshot(
         w_end=scope.end_date,
         projection_lookback_days=projection_lookback_days,
         wide_totals=wide_totals,
+        manual_costs_only=manual_costs_only,
     )
 
 
@@ -228,6 +234,7 @@ def read_overview_in_snapshot(
     view: RowView,
     calculated_at: datetime,
     wide_totals: bool = True,
+    manual_costs_only: bool = False,
 ) -> ProfitabilityOverview:
     """Compose reads inside ``consistent_read_snapshot`` with its shared timestamp."""
     return _read_overview_in_snapshot(
@@ -236,6 +243,7 @@ def read_overview_in_snapshot(
         view=view,
         calculated_at=calculated_at,
         wide_totals=wide_totals,
+        manual_costs_only=manual_costs_only,
     )
 
 

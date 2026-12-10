@@ -1,0 +1,69 @@
+import { useEffect, useState } from 'react';
+import { Button, Card, toast } from '@heroui/react';
+import { ApiError, requestJson } from '../../shared/api/client';
+import ComparisonCharts from './ComparisonCharts';
+import { displayDifference, formatValue, metrics, presets, valueOf, type Comparison, type Metric, type Period } from './comparison';
+
+const columns = Object.keys(metrics) as Metric[];
+export default function ShopComparison({ rootPath }: { rootPath: string }) {
+  const [period, setPeriod] = useState<Period>('week');
+  const [metric, setMetric] = useState<Metric>('profit');
+  const [shop, setShop] = useState<number | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [data, setData] = useState<Comparison>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(undefined);
+    const loading = toast('正在读取店铺对比', { isLoading: true, timeout: 0 });
+    let failure: string | undefined;
+    requestJson<Comparison>(rootPath, '/v2/bi/shop-comparison?period=' + period, { signal: controller.signal })
+      .then(({ data: response }) => {
+        if (!Array.isArray(response.rows)) throw new Error('invalid response');
+        if (!controller.signal.aborted) setData(response);
+      }).catch((err: unknown) => {
+        if (!controller.signal.aborted) failure = toast.danger('店铺对比读取失败', {
+          description: err instanceof ApiError ? 'HTTP ' + err.status : '响应不可用',
+          timeout: 0, actionProps: { children: '重新读取', onPress: () => setRevision(v => v + 1) },
+        });
+      }).finally(() => toast.close(loading));
+    return () => { controller.abort(); toast.close(loading); if (failure) toast.close(failure); };
+  }, [rootPath, period, revision]);
+  const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
+  return <Card aria-label="店铺经营对比"><Card.Content className="min-w-0 gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><h2 className="text-lg font-semibold">店铺经营对比</h2>
+        <p className="text-xs text-muted">{data?.rangeLabel ?? '按店铺当地日历'} · 金额单位：元</p></div>
+      <div className="flex flex-wrap gap-1" aria-label="对比周期">
+        {(Object.keys(presets) as Period[]).map(p => <Button key={p} size="sm" variant={p === period ? 'primary' : 'ghost'}
+          aria-pressed={p === period} onPress={() => setPeriod(p)}>{presets[p]}</Button>)}
+      </div>
+    </div>
+    {data && !selected && <p>当前没有可展示的店铺</p>}
+    {data && selected && <>
+      <div className="max-w-full overflow-x-auto rounded-lg border border-default">
+        <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+          <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
+          <thead className="bg-default/40"><tr><th scope="col" className="px-2 text-left">店铺</th>
+            {columns.map(k => <th scope="col" key={k}><button type="button" aria-pressed={k === metric}
+              className={'w-full px-2 py-2 text-right ' + (metric === k ? 'text-accent' : '')}
+              onClick={() => setMetric(k)}>{metrics[k]}</button></th>)}</tr></thead>
+          <tbody>{data.rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
+            <th scope="row" className="max-w-36 truncate px-2 text-left" title={row.name}>{row.name}</th>
+            {columns.map(k => {
+              const n = valueOf(row.current[k]);
+              const delta = displayDifference(row, k);
+              return <td key={k} className={k === metric ? 'bg-accent/5' : ''}><button type="button"
+                aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
+                className={'w-full px-2 py-1 text-right ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
+                onClick={() => { setShop(row.shopPk); setMetric(k); }}>
+                <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                {metric === k && period !== 'all' && <small className="block text-xs text-muted">{formatValue(delta, k, true)}</small>}
+              </button></td>;
+            })}</tr>)}</tbody>
+        </table>
+      </div>
+      {selected.missingPrices > 0 && <p className="text-xs text-muted">{selected.name}有 {selected.missingPrices} 条订单明细缺少可确认的 SKU 采购成本，相关指标显示为 —。</p>}
+      <ComparisonCharts rows={data.rows} row={selected} metric={metric} all={period === 'all'} />
+    </>}
+  </Card.Content></Card>;
+}

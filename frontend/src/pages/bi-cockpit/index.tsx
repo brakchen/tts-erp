@@ -4,6 +4,7 @@ import PageIntro from '../../shared/PageIntro';
 import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
+import ShopComparison from './ShopComparison';
 import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
 import {
@@ -180,6 +181,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       title="经营驾驶舱"
       description="全局 GMV、净利、广告与每日趋势；金额与口径由服务端计算，切换店铺可看单店利润。"
     />
+    <ShopComparison rootPath={bootstrap.rootPath} />
     <Card>
       <Card.Content>
         <div className="flex flex-wrap items-end gap-3">

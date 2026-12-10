@@ -47,6 +47,7 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 }
 
 function responses(url: string) {
+  if (url.includes('/v2/bi/shop-comparison')) return json({ rows: [], rangeLabel: '按店铺当地日历' });
   if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
   if (url.endsWith('/v2/reporting/coverage')) return json({ total_spus: 4299, missing_cost_spus: 12 });
   if (url.endsWith('/v2/sync/status')) return json({ server_time: '2026-12-01T00:00:00Z', jobs: [
@@ -241,6 +242,7 @@ describe('business cockpit page', () => {
     const urls = fetchMock.mock.calls.map(([url]) => String(url));
     expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
     expect(urls.every((url) => url.includes('/v2/bi/cockpit')
+      || url.includes('/v2/bi/shop-comparison')
       || url.includes('/v2/commerce/channel-accounts')
       || url.includes('/v2/reporting/coverage')
       || url.includes('/v2/sync/status'))).toBe(true);

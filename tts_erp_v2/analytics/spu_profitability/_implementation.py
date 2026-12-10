@@ -1961,6 +1961,34 @@ def _resolve_shop_fee(
 # ═════════════════════════════════════════════════════════════════════
 
 
+def daily_revenue(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime, vnd_per_cny: Decimal,
+) -> dict[date | None, Decimal]:
+    """Sales-only daily buckets, including undated orders in an all-history read."""
+    from ._formula_v10 import unsettled_net
+
+    catalog = _wide_scope_catalog(sess, scope)
+    if not catalog or scope.shop_pk is None:
+        return {}
+    tz = _scope_reporting_timezone(sess, scope)
+    ws, we = _window_dates(scope.start_date, scope.end_date, tz)
+    fee = _resolve_shop_fee(
+        scope.shop_pk, shop_name=None, override_rate=None, estimates=_load_shop_fee_estimates(sess),
+        fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
+    ).fee_rate
+    params = {"selected_pks": [c["spu_pk"] for c in catalog], "ws": ws, "we": we,
+              "paid_statuses": list(PAID_SALES_ORDER_STATUSES), "st0": _CASE_COMPLETED_STATUSES[0],
+              "st1": _CASE_COMPLETED_STATUSES[1], "reporting_timezone": getattr(tz, "key", "UTC")}
+    result: dict[date | None, Decimal] = {}
+    for r in sess.execute(_SQL_ROI_SALES_DAILY, params).mappings():
+        net = Decimal(r["settled_net_vnd"] or 0) / vnd_per_cny + unsettled_net(
+            Decimal(r["unsettled_sales_vnd"] or 0), Decimal(r["confirmed_unsettled_refund_vnd"] or 0),
+            fee, vnd_per_cny)
+        day = r["report_day"]
+        result[day] = result.get(day, Decimal(0)) + net
+    return result
+
+
 def _resolve_costs_batch(
     sess: Session, spu_pks: list[int]
 ) -> dict[int, tuple[Decimal, str]]:
@@ -2346,6 +2374,7 @@ def _query_spu_roi(
     w_end: date | None = None,
     projection_lookback_days: int = 30,
     wide_totals: bool = True,
+    manual_costs_only: bool = False,
 ) -> ProfitabilityOverview:
     # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
@@ -2517,7 +2546,7 @@ def _query_spu_roi(
         )
     if selected_pks:
         fact_queries["costs"] = ReadQuery(
-            *effective_purchase_prices_query(selected_pks)
+            *effective_purchase_prices_query(selected_pks, manual_only=manual_costs_only)
         )
     price_request = (
         PriceStatsRequest(
