@@ -5,7 +5,7 @@ import type { ProfitRow } from './contracts';
 
 // 捕获传给 Tabulator 构造函数的 options，直接调用商品列 formatter 验证
 // flag 渲染,不模拟完整表格渲染。
-interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; formatter?: unknown; titleFormatter?: unknown }[] }
+interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; title?: string; formatter?: unknown; titleFormatter?: unknown }[] }
 let options: CapturedOptions | undefined;
 let handlers: Record<string, (...args: unknown[]) => void>;
 
@@ -41,6 +41,18 @@ function productCell(row: ProfitRow): HTMLElement {
 
 beforeEach(() => { options = undefined; (window as { Tabulator?: unknown }).Tabulator = FakeTabulator; });
 afterEach(() => { delete (window as { Tabulator?: unknown }).Tabulator; cleanup(); });
+
+it('有效单量之后显示单量有效率与全损率，百分比只格式化服务端结果', async () => {
+  await mount();
+  const countIndex = options!.columns.findIndex((column) => column.field === 'effective_order_count');
+  expect(options!.columns.slice(countIndex, countIndex + 3).map((column) => column.title)).toEqual(['有效单量', '单量有效率%', '全损率%']);
+  const column = options!.columns.find((item) => item.field === 'effective_order_rate')!;
+  const formatter = column.formatter as (cell: unknown) => HTMLElement;
+  for (const [value, expected] of [['0.5973', '59.73%'], ['0.0000', '0.00%'], ['1.0000', '100.00%'], [null, '—']]) {
+    const cell = formatter({ getData: () => ({ ...base, effective_order_count: 135, total_orders: 226 }), getValue: () => value, getField: () => 'effective_order_rate' });
+    expect(cell.textContent).toBe(expected);
+  }
+});
 
 it('ad_delivery.code=active 时展示投广中标签，已上架标签不受影响', async () => {
   await mount();

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
 
 describe('profitability page scope', () => {
+  it('restores effective order rate sorting and sends it to the backend', () => {
+    const q = initialQuery('spu-roi', '', { sort: 'effective_order_rate', order: 'desc' });
+    expect(q.sort).toBe('effective_order_rate');
+    expect(queryParams(q, false).get('sort')).toBe('effective_order_rate');
+    expect(queryParams(q, false).get('order')).toBe('desc');
+  });
   it('keeps explicit drill dates and exact business identities ahead of saved preferences', () => {
     const q = initialQuery('spu-roi', '?shop_pk=7&spu_ids=90071992547409931&w_start=2026-09-24&w_end=2026-09-30', { shopPk: '8', datesTouched: true, wStart: '2026-01-01', wEnd: '2026-02-01' });
     expect(q).toMatchObject({ shopPk: '7', spuIds: ['90071992547409931'], wStart: '2026-09-24', wEnd: '2026-09-30', datesTouched: true });

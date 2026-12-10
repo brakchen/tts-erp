@@ -116,11 +116,32 @@ def test_v10_order_metrics_use_one_shared_order_dimension_formula() -> None:
 
     assert metrics.total_orders == 10
     assert metrics.effective_order_count == 6
+    assert metrics.effective_order_rate == Decimal("0.6")
     assert metrics.refund_order_count == 2
     assert metrics.strict_full_loss_order_count == 3
     assert metrics.refund_rate == Decimal("0.2")
     assert metrics.strict_full_loss_rate == Decimal("0.3")
     assert metrics.cancel_rate == Decimal("0.1")
+
+
+@pytest.mark.parametrize(
+    ("paid", "cancelled", "refunded", "expected"),
+    [
+        (135, 91, 0, Decimal(135) / Decimal(226)),
+        (10, 0, 0, Decimal(1)),
+        (10, 0, 10, Decimal(0)),
+        (1, 2, 3, Decimal(0)),
+        (0, 0, 0, None),
+    ],
+)
+def test_effective_order_rate_uses_all_orders_and_handles_empty_scope(
+    paid: int, cancelled: int, refunded: int, expected: Decimal | None
+) -> None:
+    result = calculate(
+        _inputs(order_count=paid, cancelled_orders=cancelled, refund_order_count=refunded)
+    )
+
+    assert result.effective_order_rate == expected
 
 
 def test_v10_formula_keeps_exact_domain_decimals() -> None:

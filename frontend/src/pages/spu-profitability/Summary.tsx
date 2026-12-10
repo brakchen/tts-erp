@@ -67,7 +67,7 @@ function roiEstimatePrefix(field: string, values: RecordValue): string {
 }
 export const currentMetrics: [string, string, string, boolean?][] = [
   ['总单量', 'total_orders', 'sum-total-orders'], ['广告消耗', 'spend', 'sum-spend'], ['有效单量', 'effective_order_count', 'sum-orders'], ['有效销售', 'effective_sales', 'sum-sales'],
-  ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true], ['严格全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['严格全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
+  ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true], ['全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
   ['国内取消量', 'domestic_cancelled_order_count', 'sum-cancel-count'], ['国内取消率', 'cancel_rate', 'sum-cancel-rate', true], ['净利润', 'net_profit', 'sum-net-profit'], ['实际ROI', 'roi_real', 'sum-roi'],
   ['实际保本ROI', 'roi_breakeven', 'sum-roi-breakeven'], ['广告实际ROI', 'ad_system_actual_roi', 'sum-roi-ad-actual'], ['广告保本ROI', 'ad_system_breakeven_roi', 'sum-roi-ad'],
 ];
@@ -81,7 +81,7 @@ const projectedMetrics: [string, string, string, boolean?][] = [
 export const metricHints: Record<string, string> = {
   gmv: '服务端当前经营范围的 GMV，未扣退款。', cogs_total: '按各 SPU 当前采购单价计算，包含全部已确认全损货本，每件只计一次；汇总跟随经营范围，不受分页影响。', net_revenue: '服务端当前净收入汇总；未提供时显示 —，不由其他指标反推。', strict_full_loss_cost: '全部已确认全损货本，包含符合条件的海外取消全损；已包含在采购成本中，不再额外扣除。',
   total_orders: '所选店铺、SPU 范围与经营窗口内按订单去重的总单量。汇总不能由当前页 SPU 行相加。', spend: '当前经营窗口的广告消耗，服务端按同一汇率快照换算为 CNY。', effective_order_count: '有效销售订单数减去其中退款订单数，由服务端去重。', effective_sales: '有效销售订单 GMV 减去退款金额，统一 CNY。',
-  refund_order_count: '已完结退款关联的有效订单数，按订单去重。', refund_rate: '退款订单数占当前范围全部订单的比例；无有效分母显示 —。', strict_full_loss_order_count: '当前经营范围内符合终局物流全损，或海外暴露且最终全额退款的订单数。', strict_full_loss_rate: '严格全损订单数占当前范围全部订单的比例。',
+  refund_order_count: '已完结退款关联的有效订单数，按订单去重。', refund_rate: '退款订单数占当前范围全部订单的比例；无有效分母显示 —。', strict_full_loss_order_count: '当前经营范围内符合终局物流全损，或海外暴露且最终全额退款的订单数。', strict_full_loss_rate: '全损订单数占当前范围全部订单的比例。',
   domestic_cancelled_order_count: '国内取消订单数，排除已归入海外全损的取消订单。', cancel_rate: '国内取消订单数占全部订单的比例，海外取消不重复进入分子。', net_profit: '当前净收入减去货本与广告消耗；已结算使用实际到账，未结算估算由服务端标记。', roi_real: '实际 ROI 使用服务端净收入、全损成本与广告消耗计算，无广告消耗显示 —。', roi_breakeven: '服务端计算的净利润为零时 ROI 临界值；无可解分母时显示 —。',
   ad_system_actual_roi: '广告实际ROI = 广告归因GMV ÷ 广告实际消耗；无广告消耗显示 —。', ad_system_breakeven_roi: '广告保本ROI = 广告归因GMV ÷ 最大可承受广告费。≈ 表示已知成本下限估算，结算外必要成本尚未完整纳入；无解显示 —。',
   projection_status: '预测可用性由服务端决定，不因切换样本天数自动视为可用。', projection_delivered_basis_order_count: '独立成熟样本窗口内有送达/签收证据的已付款订单数，包含已结算和已送达未结算，与当前经营日期窗口分开。', projection_delivered_full_loss_order_count: '同一已送达样本中全损的订单数：终局物流全损、到达海外/送达后最终全额退款，或完结退货退款（RETURN_AND_REFUND）的订单。', delivered_full_loss_rate: '全损订单数（已送达全损+退货退款）占已送达样本订单数的比例。', unsettled_order_count: '当前经营范围内尚未结算的订单数。', delivered_unsettled_order_count: '未结算但已送达或已完成的订单，不再预测未来拒收或配送失败。', full_loss_exposure_unsettled_order_count: '当前经营范围内尚未送达、尚未确认终局全损的未结算风险订单。', projected_future_full_loss_qty: '服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。',
