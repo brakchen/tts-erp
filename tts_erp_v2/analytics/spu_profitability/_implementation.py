@@ -2013,13 +2013,22 @@ def _shop_daily_forecasts(
         key: 0 for key in (rows["projection"][0] if rows["projection"] else {})
         if key not in {"spu_pk", "report_day"}
     }
+    catalog_by_pk = {int(cat["spu_pk"]): cat for cat in catalog}
 
     # Only dates from the original sales/loss read are chart targets. Mature
     # sample-only dates outside that range must not extend the chart.
     for day, inputs in result.items():
+        # Zero-activity catalog entries add no current money or forecast
+        # targets. Keep the complete mature sample through the distinct scope
+        # counts below, without recalculating every catalog SPU for every day.
+        active_pks = (
+            sales_by_day[day].keys() | losses_by_day[day].keys()
+            | (projection_by_day[day].keys() - {None})
+        )
+        daily_catalog = [catalog_by_pk[pk] for pk in sorted(active_pks)]
         formulas = {}
         projection_map = {}
-        for cat in catalog:
+        for cat in daily_catalog:
             pk = int(cat["spu_pk"])
             sales = sales_by_day[day].get(pk, {})
             loss = losses_by_day[day].get(pk, {})
@@ -2049,7 +2058,7 @@ def _shop_daily_forecasts(
                     **sample_by_spu[pk],
                 }
         fields = _projection_scope_aggregate(
-            cats=catalog, current_by_spu=formulas,
+            cats=daily_catalog, current_by_spu=formulas,
             shop_fee={fee_entry.shop_pk: fee_entry}, vnd_per_cny=vnd_per_cny,
             projection_map=projection_map,
             projection_counts_row={**projection_by_day[day].get(None, {}), **sample_by_spu[None]},
