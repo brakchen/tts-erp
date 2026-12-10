@@ -61,6 +61,9 @@ def _wipe(db_engine) -> None:
             )
         )
         conn.execute(
+            text("DELETE FROM reporting.focused_spus WHERE spu_id LIKE 'TEST_FEEAPI_%'")
+        )
+        conn.execute(
             text("DELETE FROM commerce.products_spu WHERE spu_id LIKE 'TEST_FEEAPI_%'")
         )
         conn.execute(
@@ -201,7 +204,7 @@ def test_missing_estimate_falls_back_to_baseline(
     entry = fee["per_shop"][0]
     assert entry["source"] == "baseline"
     assert entry["fallback_reason"] == "no_estimate"
-    assert entry["estimate"] is not None
+    assert entry["estimate"] is None
     row = payload["items"][0]
     assert row["fee_source"] == "baseline"
     assert row["fee_rate_used"] == "0.3080"
