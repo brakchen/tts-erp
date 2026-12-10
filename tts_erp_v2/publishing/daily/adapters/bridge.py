@@ -26,6 +26,18 @@ STEPS = {
     "verify_human_resolution": {"human_resolution"},
 }
 
+#: Wire contract between this bridge and its private child. Bumping it refuses
+#: a mismatched pair before the first checkpoint, instead of failing mid-action.
+PROTOCOL_VERSION = 1
+
+
+class _ChildFailure(ExecutionError):
+    """The child died or broke the wire protocol; the caller classifies it."""
+
+    def __init__(self, code: str, detail: dict[str, Any]) -> None:
+        super().__init__(code)
+        self.detail = detail
+
 
 @contextmanager
 def resource_lock(directory: Path, resource: str) -> Iterator[None]:
@@ -98,6 +110,11 @@ def execute(context: ActionContext, config: dict[str, Any], *, dry_run: bool = T
         return result
 
 
+def _crash_detail(message: dict[str, Any], granted: list[str]) -> dict[str, Any]:
+    return {"stage": message.get("stage"), "errorType": message.get("errorType"),
+            "error": str(message.get("error", ""))[:500], "grantedSteps": list(granted)}
+
+
 def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]:
     operation = context.action["operation"]
     child = subprocess.Popen(_command(operation, config), stdin=subprocess.PIPE,
@@ -124,57 +141,108 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     deadline = time.monotonic() + min(float(config.get("actionTimeoutSeconds", 900)), 3600)
+    # A live child heartbeats; silence past this limit means it hung rather than
+    # died, and the executor must stop waiting for an action that never reports.
+    silence_limit = max(15.0, float(config.get("heartbeatTimeoutSeconds", 120)))
+    last_message_at = time.monotonic()
+    granted: list[str] = []
+
     def send(value: dict[str, Any]) -> None:
         assert child.stdin is not None
         child.stdin.write(json.dumps(value, ensure_ascii=False) + "\n")
         child.stdin.flush()
+
     def receive() -> dict[str, Any]:
+        nonlocal last_message_at
         while True:
             context.check()
-            if time.monotonic() >= deadline:
-                raise UncertainEffect("ADAPTER_TIMEOUT")
+            now = time.monotonic()
+            if now >= deadline:
+                raise _ChildFailure("ADAPTER_TIMEOUT", {"grantedSteps": list(granted)})
+            if now - last_message_at > silence_limit:
+                raise _ChildFailure("ADAPTER_UNRESPONSIVE",
+                                    {"silenceSeconds": round(now - last_message_at, 1),
+                                     "grantedSteps": list(granted)})
             try:
                 line = messages.get(timeout=0.2)
             except queue.Empty:
                 continue
             if line is None:
-                raise UncertainEffect("ADAPTER_RESULT_MISSING")
+                raise _ChildFailure("ADAPTER_RESULT_MISSING", {"grantedSteps": list(granted)})
             if len(line) > 4_000_000:
-                raise ExecutionError("ADAPTER_RESPONSE_TOO_LARGE")
+                raise _ChildFailure("ADAPTER_RESPONSE_TOO_LARGE", {})
             try:
                 value = json.loads(line)
             except ValueError as exc:
-                raise ExecutionError("ADAPTER_PROTOCOL_INVALID") from exc
+                raise _ChildFailure("ADAPTER_PROTOCOL_INVALID", {"raw": line[:2000]}) from exc
             if not isinstance(value, dict):
-                raise ExecutionError("ADAPTER_PROTOCOL_INVALID")
+                raise _ChildFailure("ADAPTER_PROTOCOL_INVALID", {"raw": line[:2000]})
+            last_message_at = time.monotonic()
+            if value.get("type") == "heartbeat":
+                continue
             return value
+
+    def report(failure: _ChildFailure) -> dict[str, Any]:
+        """Classify a broken child by how far it was allowed to get.
+
+        The child blocks on stdin for every checkpoint, so an attempt that never
+        received a grant provably never touched the phone. That is reportable
+        evidence, not an uncertain effect; anything past the first grant stays
+        unreconcilable exactly as before.
+        """
+        if granted:
+            context.evidence("adapter.protocol_violation",
+                             {"reasonCode": failure.code, **failure.detail})
+            raise UncertainEffect(failure.code)
+        return {"outcome": "unknown", "reasonCode": failure.code,
+                "facts": {"noInFlight": True, "grantedSteps": [], **failure.detail}}
+
     try:
-        send({"operation": operation, "input": context.action["input"], "config": config})
+        send({"operation": operation, "input": context.action["input"],
+              "config": config, "protocolVersion": PROTOCOL_VERSION})
+        hello = receive()
+        # A child that dies while opening the phone still names where it died.
+        if hello.get("type") == "crash":
+            raise _ChildFailure("ADAPTER_CRASHED", _crash_detail(hello, granted))
+        if hello.get("type") != "ready":
+            raise _ChildFailure("ADAPTER_HANDSHAKE_MISSING", {"raw": hello})
+        if hello.get("protocolVersion") != PROTOCOL_VERSION:
+            raise _ChildFailure("ADAPTER_PROTOCOL_VERSION_MISMATCH",
+                                {"childProtocolVersion": hello.get("protocolVersion")})
         seen: set[str] = set()
         while True:
             message = receive()
             if message.get("type") == "done":
                 result = message.get("result")
                 if not isinstance(result, dict) or not result.get("outcome"):
-                    raise ExecutionError("ADAPTER_RESULT_INVALID")
+                    raise _ChildFailure("ADAPTER_RESULT_INVALID", {"raw": message})
                 if child.wait(timeout=5) != 0:
                     raise UncertainEffect("ADAPTER_EXIT_RESULT_CONFLICT")
                 result["facts"] = {**result.get("facts", {}), "executorStopped": True}
                 return result
+            if message.get("type") == "crash":
+                raise _ChildFailure("ADAPTER_CRASHED", _crash_detail(message, granted))
             if message.get("type") != "step" or message.get("stepId") not in STEPS[operation]:
-                raise ExecutionError("ADAPTER_STEP_INVALID")
+                raise _ChildFailure("ADAPTER_STEP_INVALID", {"raw": message})
             step_id = message["stepId"]
             if step_id in seen:
-                raise UncertainEffect("ADAPTER_REPEATED_STEP")
+                raise _ChildFailure("ADAPTER_REPEATED_STEP", {"stepId": step_id})
             seen.add(step_id)
             def perform(step_id: str = step_id) -> dict[str, Any]:
+                # From here on the child may act on the phone; every later
+                # failure is an uncertain effect, never a safe report.
+                granted.append(step_id)
                 send({"allow": True, "stepId": step_id})
                 response = receive()
+                # A child that dies inside a granted step still names where it died.
+                if response.get("type") == "crash":
+                    raise _ChildFailure("ADAPTER_CRASHED", _crash_detail(response, granted))
                 if response.get("type") != "step_result" or response.get("stepId") != step_id:
-                    raise ExecutionError("ADAPTER_STEP_RESULT_INVALID")
+                    raise _ChildFailure("ADAPTER_STEP_RESULT_INVALID", {"raw": response})
                 result = response.get("result")
                 if not isinstance(result, dict):
-                    raise ExecutionError("ADAPTER_STEP_RESULT_INVALID")
+                    raise _ChildFailure("ADAPTER_STEP_RESULT_INVALID",
+                                        {"raw": response, "reason": "STEP_RESULT_NOT_OBJECT"})
                 return result
             result = context.step(step_id, perform, irreversible=step_id in {"submit", "create_once"})
             if step_id == "submit" and result.get("submissionAttempted"):
@@ -192,6 +260,8 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                         "reasonCode": result.get("reasonCode") or "CAPTCHA_REQUIRES_HUMAN", "facts": result}
             else:
                 send({"continue": True})
+    except _ChildFailure as failure:
+        return report(failure)
     finally:
         tree.close()
         child.stdin.close()

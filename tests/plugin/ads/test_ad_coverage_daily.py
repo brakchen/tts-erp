@@ -1,4 +1,4 @@
-"""plugin.ad_coverage_daily：解析语义、入库 upsert、防降级、回填、读路径切换。"""
+"""plugin.ad_coverage_daily：解析语义、入库 upsert、防降级、回填和固定瘦表读取。"""
 
 from __future__ import annotations
 
@@ -7,14 +7,12 @@ from datetime import UTC, date, datetime
 import pytest
 from sqlalchemy import text
 
+from tts_erp_v2.plugin.ads import repository
 from tts_erp_v2.plugin.ads.coverage import (
-    AD_COVERAGE_READ_SOURCE_ENV,
-    AD_COVERAGE_READ_SOURCE_TABLE,
     backfill_ad_coverage_daily_batch,
     extract_coverage_payload,
     upsert_ad_coverage_from_archive,
 )
-from tts_erp_v2.plugin.ads import repository
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -198,7 +196,7 @@ def test_extract_logs_key_exists_even_if_not_array():
     assert payload.expected_log_ids == []
 
 
-def test_empty_logs_array_counts_as_complete(db_session, monkeypatch):
+def test_empty_logs_array_counts_as_complete(db_session):
     upsert_ad_coverage_from_archive(
         db_session,
         seller_id=_SELLER,
@@ -214,15 +212,10 @@ def test_empty_logs_array_counts_as_complete(db_session, monkeypatch):
 
     days, total = _coverage(db_session)
     assert total == 1
-    assert days[_CAMPAIGN] == ["2026-09-08"]
-
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
-    days_t, total_t = _coverage(db_session)
-    assert total_t == 1
-    assert days_t[_CAMPAIGN] == ["2026-09-08"]
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
 
 
-def test_missing_or_null_log_id_is_not_complete(db_session, monkeypatch):
+def test_missing_or_null_log_id_is_not_complete(db_session):
     for label, body in (
         ("missing", _body_with_logs([_MISSING])),
         ("null", _body_with_logs([None])),
@@ -238,13 +231,12 @@ def test_missing_or_null_log_id_is_not_complete(db_session, monkeypatch):
             response_body=body,
         )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session)
     assert total == 0
     assert days == {}
 
 
-def test_logs_complete_only_when_all_ids_found(db_session, monkeypatch):
+def test_logs_complete_only_when_all_ids_found(db_session):
     body = _body_with_logs(["log-1", "log-2"])
     upsert_ad_coverage_from_archive(
         db_session,
@@ -257,7 +249,6 @@ def test_logs_complete_only_when_all_ids_found(db_session, monkeypatch):
         response_body=body,
     )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
 
     days, total = _coverage(db_session)
     assert total == 0
@@ -269,10 +260,10 @@ def test_logs_complete_only_when_all_ids_found(db_session, monkeypatch):
     _insert_opt_log(db_session, "log-2")
     days, total = _coverage(db_session)
     assert total == 1
-    assert days[_CAMPAIGN] == ["2026-09-08"]
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
 
 
-def test_legacy_table_without_logs_key_is_complete(db_session, monkeypatch):
+def test_legacy_table_without_logs_key_is_complete(db_session):
     upsert_ad_coverage_from_archive(
         db_session,
         seller_id=_SELLER,
@@ -284,13 +275,12 @@ def test_legacy_table_without_logs_key_is_complete(db_session, monkeypatch):
         response_body=_body_legacy_table(),
     )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session)
     assert total == 1
-    assert days[_CAMPAIGN] == ["2026-09-08"]
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
 
 
-def test_non_opt_log_endpoint_is_complete_without_logs(db_session, monkeypatch):
+def test_non_opt_log_endpoint_is_complete_without_logs(db_session):
     upsert_ad_coverage_from_archive(
         db_session,
         seller_id=_SELLER,
@@ -302,13 +292,12 @@ def test_non_opt_log_endpoint_is_complete_without_logs(db_session, monkeypatch):
         response_body={"data": {"foo": 1}},
     )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session, endpoint=_OTHER_EP)
     assert total == 1
     assert days[_CAMPAIGN] == ["2026-09-08"]
 
 
-def test_upsert_does_not_downgrade_passing_snapshot(db_session, monkeypatch):
+def test_upsert_does_not_downgrade_passing_snapshot(db_session):
     _insert_opt_log(db_session, "log-keep")
     upsert_ad_coverage_from_archive(
         db_session,
@@ -334,12 +323,12 @@ def test_upsert_does_not_downgrade_passing_snapshot(db_session, monkeypatch):
     db_session.commit()
     row = _fetch_coverage_row(db_session)
     assert list(row[4]) == ["log-keep"]
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session)
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
     assert total == 1
 
 
-def test_upsert_upgrades_when_new_snapshot_passes(db_session, monkeypatch):
+def test_upsert_upgrades_when_new_snapshot_passes(db_session):
     _insert_opt_log(db_session, "log-new")
     upsert_ad_coverage_from_archive(
         db_session,
@@ -365,8 +354,8 @@ def test_upsert_upgrades_when_new_snapshot_passes(db_session, monkeypatch):
     db_session.commit()
     row = _fetch_coverage_row(db_session)
     assert list(row[4]) == ["log-new"]
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session)
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
     assert total == 1
 
 
@@ -413,27 +402,16 @@ def test_archive_write_path_upserts_thin_table(db_session):
     assert list(row[4] or []) == []
 
 
-def test_default_read_stays_on_raw_until_flag(db_session, monkeypatch):
-    """未回填时默认仍读 ad_raw_log，避免切读漏算覆盖。"""
-    body = _body_with_logs([])
-    _insert_raw(db_session, response_body=body, request_id="TEST_cov_default_raw")
-    days, total = _coverage(db_session)
-    assert total == 1
-    assert days[_CAMPAIGN] == ["2026-09-08"]
-
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
-    days_t, total_t = _coverage(db_session)
-    assert total_t == 0
-    assert days_t == {}
+def test_backfill_makes_archived_coverage_available(db_session):
+    _insert_raw(db_session, response_body=_body_with_logs([]), request_id="TEST_cov_backfill")
+    assert _coverage(db_session) == ({}, 0)
 
     backfill_ad_coverage_daily_batch(db_session, after_id=0, batch_size=100)
     db_session.commit()
-    days_after, total_after = _coverage(db_session)
-    assert total_after == 1
-    assert days_after[_CAMPAIGN] == ["2026-09-08"]
+    assert _coverage(db_session) == ({_CAMPAIGN: [_DAY.isoformat()]}, 1)
 
 
-def test_backfill_is_idempotent_and_does_not_downgrade(db_session, monkeypatch):
+def test_backfill_is_idempotent_and_does_not_downgrade(db_session):
     _insert_opt_log(db_session, "log-keep")
     older = _insert_raw(
         db_session,
@@ -465,8 +443,8 @@ def test_backfill_is_idempotent_and_does_not_downgrade(db_session, monkeypatch):
     row = _fetch_coverage_row(db_session)
     assert list(row[4]) == ["log-keep"]
 
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session)
+    assert days[_CAMPAIGN] == [_DAY.isoformat()]
     assert total == 1
 
 
@@ -480,6 +458,7 @@ def test_backfill_skips_null_day(db_session):
     max_id, n = backfill_ad_coverage_daily_batch(db_session, after_id=0, batch_size=100)
     db_session.commit()
     assert n == 0
+    assert max_id == 0
     count = db_session.execute(
         text("SELECT count(*) FROM plugin.ad_coverage_daily WHERE seller_id = :s"),
         {"s": _SELLER},
@@ -487,7 +466,7 @@ def test_backfill_skips_null_day(db_session):
     assert count == 0
 
 
-def test_product_level_path_unchanged_when_table_flag_on(db_session, monkeypatch):
+def test_product_level_path_unchanged_when_table_flag_on(db_session):
     db_session.execute(
         text(
             """
@@ -502,13 +481,12 @@ def test_product_level_path_unchanged_when_table_flag_on(db_session, monkeypatch
         {"s": _SELLER, "a": _ADV, "c": _CAMPAIGN, "e": _PRODUCT_EP, "d": _DAY},
     )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session, endpoint=_PRODUCT_EP)
     assert total == 1
     assert days[_CAMPAIGN] == ["2026-09-08"]
 
 
-def test_table_read_supports_requested_campaign_ids(db_session, monkeypatch):
+def test_table_read_supports_requested_campaign_ids(db_session):
     for cid in ("camp-a", "camp-b"):
         upsert_ad_coverage_from_archive(
             db_session,
@@ -521,8 +499,23 @@ def test_table_read_supports_requested_campaign_ids(db_session, monkeypatch):
             response_body=_body_with_logs([]),
         )
     db_session.commit()
-    monkeypatch.setenv(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_TABLE)
     days, total = _coverage(db_session, campaign_ids=["camp-b", "camp-missing"])
     assert total == 2
     assert days["camp-b"] == ["2026-09-08"]
     assert days["camp-missing"] == []
+
+
+@pytest.mark.parametrize("source", [None, "ad_raw_log", "ad_coverage_daily", "invalid"])
+def test_campaign_coverage_never_falls_back_to_raw(db_session, monkeypatch, source):
+    if source is None:
+        monkeypatch.delenv("TTS_ERP_AD_COVERAGE_READ_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("TTS_ERP_AD_COVERAGE_READ_SOURCE", source)
+    _insert_raw(db_session, response_body=_body_with_logs([]))
+    assert _coverage(db_session) == ({}, 0)
+    upsert_ad_coverage_from_archive(
+        db_session, seller_id=_SELLER, advertiser_id=_ADV, endpoint=_OPT_EP,
+        campaign_id=_CAMPAIGN, kind="daily", day=_DAY,
+        response_body=_body_with_logs([]),
+    )
+    assert _coverage(db_session) == ({_CAMPAIGN: [_DAY.isoformat()]}, 1)

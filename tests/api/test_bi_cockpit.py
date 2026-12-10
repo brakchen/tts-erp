@@ -8,6 +8,7 @@ all-shops timezone split, and the request validation.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -145,6 +146,12 @@ def _wipe_cockpit_rows(db_engine, _isolate_state):
 
 def _wipe(db_engine) -> None:
     with db_engine.begin() as conn:
+        conn.execute(text(
+            "DELETE FROM finance.settlement_transactions WHERE external_transaction_id = 'TEST_COCKPIT_TRANSACTION'"
+        ))
+        conn.execute(text(
+            "DELETE FROM finance.settlement_statements WHERE external_statement_id = 'TEST_COCKPIT_STATEMENT'"
+        ))
         conn.execute(
             text(
                 "DELETE FROM fulfillment.tracking_events WHERE shipment_id IN ("
@@ -167,6 +174,9 @@ def _wipe(db_engine) -> None:
                 "  SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'))"
             )
         )
+        conn.execute(text(
+            "DELETE FROM commerce.products_sku WHERE sku_id = 'TEST_COCKPIT_SKU'"
+        ))
         conn.execute(
             text(
                 "DELETE FROM commerce.sales_orders WHERE shop_pk IN ("
@@ -587,6 +597,7 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
                 "shop_pk": shop_pk,
                 "w_start": day.isoformat(),
                 "w_end": day.isoformat(),
+                "listed_only": "true",
             },
             headers=headers,
         )
@@ -618,7 +629,7 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
         for field in ROI_FIELDS:
             assert same_ratio(point[field], roi_totals[field]), field
 
-        # 行集:目录过滤只作用于明细行,大盘 totals 两边都含已停用 SPU。
+        # 显式勾选已上架时只过滤明细，大盘 totals 两边仍含已停用 SPU。
         assert roi_body["total"] == 1
         assert roi_totals["row_count"] == expected_spus
         assert payload["totals"]["spu_count"] == expected_spus
@@ -759,9 +770,8 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
 ):
     """驾驶舱与 spu-roi 默认请求必须算出同一份大盘。
 
-    店铺里有一个已停用(目录状态非 activate)但当日仍有销售的 SPU:目录过滤
-    只作用于明细行,两边的明细都不显示它,但两边的 totals 都把它算进去,
-    totals 逐项精确相等。
+    店铺里有一个已停用但当日仍有销售的 SPU，SPU ROI 默认明细包含它；
+    驾驶舱与 SPU ROI 的 totals 均包含它，且逐项精确相等。
     """
     _seed_fx(db_engine)
     seller = "TEST_COCKPIT_ALIGNED"
@@ -825,9 +835,10 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
     roi_body = roi.json()
     roi_totals = roi_body["totals"]
 
-    # 已停用的 SPU 不进两边的明细行(spu-roi 默认请求已对齐驾驶舱),
-    # 但大盘 totals 覆盖窗口内有活动的全部 SPU,两边都把它算进去。
-    assert {item["spu_id"] for item in roi_body["items"]} == {active_spu}
+    # 默认 SPU 搜索不按状态裁剪，整店大盘仍覆盖有活动的全部 SPU。
+    assert {item["spu_id"] for item in roi_body["items"]} == {
+        active_spu, deactivated_spu
+    }
     assert cockpit_totals["spu_count"] == 2
     assert cockpit_totals["order_count"] == 2
 
@@ -850,3 +861,186 @@ def test_cockpit_page_renders_through_the_react_renderer(api_client, readonly_ke
     )
     assert response.status_code == 200, response.text
     assert _bootstrap(response.text)["pageId"] == "bi-cockpit"
+
+
+def test_comparison_prices_variants_by_parent_and_defaults_missing_price(db_engine, seeded):
+    from sqlalchemy import event
+
+    from tts_erp_v2.analytics.shop_comparison import read_matrix
+
+    observed = []
+
+    def capture(_conn, _cur, statement, *_args):
+        observed.append(statement)
+
+    pk = seeded["shop_pk"]
+    params = {"spu": seeded["spu_pk"]}
+    shops = [{"shop_pk": pk, "shop_id": SELLER, "shop_alias": "3店-TEST", "account_name": "TEST"}]
+    timestamp = datetime(2026, 9, 2, 8, tzinfo=UTC)
+    with Session(db_engine) as sess:
+        event.listen(sess.connection(), "before_cursor_execute", capture)
+        sku = sess.execute(text("INSERT INTO commerce.products_sku (spu_pk, sku_id) "
+                                "VALUES (:spu,'TEST_SKU') RETURNING id"), params).scalar_one()
+        sess.execute(text("UPDATE commerce.sales_order_lines SET sku_pk=:sku WHERE spu_pk=:spu"),
+                     {**params, "sku": sku})
+        blue = sess.execute(text("INSERT INTO commerce.products_sku (spu_pk, sku_id) "
+                                 "VALUES (:spu, 'TEST_BLUE') RETURNING id"), params).scalar_one()
+        sess.execute(text("INSERT INTO commerce.sales_order_lines "
+                          "(order_pk, external_line_id, sku_pk, spu_pk, quantity, unit_price, currency) "
+                          "SELECT id, 'TEST_BLUE_LINE', :sku, :spu, 1, 500000, 'VND' "
+                          "FROM commerce.sales_orders WHERE shop_pk=:shop "
+                          "AND order_id='TEST_COCKPIT_ORDER_CURRENT'"), {**params, "sku": blue, "shop": pk})
+        sess.execute(text("INSERT INTO procurement.manual_product_costs (spu_pk, unit_cost, currency) "
+                          "VALUES (:spu, 25, 'CNY')"), params)
+        result = read_matrix(sess, shops, "yesterday", timestamp)["rows"]
+        assert [r["shopPk"] for r in result] == [None, pk]
+        assert Decimal(result[0]["current"]["procurement"]) == Decimal(75)
+        assert Decimal(result[1]["previous"]["procurement"]) == Decimal(25)
+        assert result[1]["current"]["orders"] == "1"
+        assert Decimal(result[1]["days"][0]["values"]["profit"]) == Decimal(result[1]["current"]["profit"])
+        sess.execute(text("UPDATE procurement.manual_product_costs SET valid_to=now() WHERE spu_pk=:spu"), params)
+        missing = read_matrix(sess, shops, "yesterday", timestamp)["rows"][0]
+        assert missing["current"]["orders"] == "1"
+        assert Decimal(missing["current"]["procurement"]) == 120
+        assert Decimal(missing["previous"]["procurement"]) == 40
+        assert missing["missingPrices"] == missing["defaultPriceLines"] == 2
+        assert missing["previousDefaultPriceLines"] == 1
+        assert money(
+            Decimal(result[0]["current"]["profit"]) - Decimal(missing["current"]["profit"])
+        ) == money(Decimal(45))
+        assert not any("miaoshou.purchase_prices" in sql for sql in observed)
+
+
+@pytest.mark.parametrize("product_link", ["sku", "snapshot"])
+def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
+    api_client, readonly_key, db_engine, seeded, monkeypatch, product_link
+):
+    from tts_erp_v2.analytics import cockpit
+
+    @contextmanager
+    def snapshot_at_seed_date(session):
+        with consistent_read_snapshot(session):
+            yield datetime(2026, 9, 1, 9, tzinfo=UTC)
+
+    monkeypatch.setattr(cockpit, "consistent_read_snapshot", snapshot_at_seed_date)
+    with Session(db_engine) as session:
+        shop_pk, spu_pk = seeded["shop_pk"], seeded["spu_pk"]
+        session.execute(text("UPDATE commerce.shops SET shop_alias = '3店-TEST' WHERE id = :id"),
+                        {"id": shop_pk})
+        previous_spu = _seed_spu(session, shop_pk, spu_id="TEST_UNPRICED")
+        sku_pk = session.execute(text("INSERT INTO commerce.products_sku (spu_pk, sku_id) "
+                                      "VALUES (:spu, 'TEST_COCKPIT_SKU') RETURNING id"),
+                                 {"spu": spu_pk}).scalar_one()
+        session.execute(text("INSERT INTO procurement.manual_product_costs (spu_pk, unit_cost, currency) "
+                             "VALUES (:spu, 25, 'CNY')"), {"spu": spu_pk})
+        line_pk = session.execute(text("""
+            UPDATE commerce.sales_order_lines l
+            SET spu_pk = NULL, sku_pk = :sku, external_product_id_snapshot = :external_product
+            FROM commerce.sales_orders o
+            WHERE l.order_pk = o.id AND o.shop_pk = :shop AND o.order_id = 'TEST_COCKPIT_ORDER_CURRENT'
+            RETURNING l.id
+        """), {"shop": shop_pk, "sku": sku_pk if product_link == "sku" else None,
+               "external_product": SPU_ID if product_link == "snapshot" else None}).scalar_one()
+        session.execute(text("""
+            UPDATE commerce.sales_order_lines l SET spu_pk = :spu
+            FROM commerce.sales_orders o
+            WHERE l.order_pk = o.id AND o.shop_pk = :shop AND o.order_id = 'TEST_COCKPIT_ORDER_PREVIOUS'
+        """), {"shop": shop_pk, "spu": previous_spu})
+        settled_vnd = Decimal(500000)
+        session.execute(text("""
+            WITH statement AS (
+                INSERT INTO finance.settlement_statements (external_statement_id, statement_time, currency)
+                VALUES ('TEST_COCKPIT_STATEMENT', '2026-09-01T08:30:00Z', 'VND') RETURNING id
+            ), transaction AS (
+                INSERT INTO finance.settlement_transactions
+                    (settlement_statement_id, external_transaction_id, order_pk, transaction_time)
+                SELECT statement.id, 'TEST_COCKPIT_TRANSACTION', l.order_pk, '2026-09-01T08:30:00Z'
+                FROM statement CROSS JOIN commerce.sales_order_lines l WHERE l.id = :line
+                RETURNING id
+            )
+            INSERT INTO finance.settlement_components (transaction_id, component_code, amount, currency)
+            SELECT id, 'SETTLEMENT', :settled, 'VND' FROM transaction
+        """), {"line": line_pk, "settled": settled_vnd})
+        session.execute(text("""
+            INSERT INTO plugin.ad_today
+                (seller_id, advertiser_id, campaign_id, product_id, endpoint, day,
+                 mixed_real_cost, onsite_roi2_shopping_value, updated_at)
+            SELECT seller_id, advertiser_id, candidate.campaign_id, product_id, endpoint, day,
+                   candidate.spend, candidate.gmv, updated_at + interval '1 second'
+            FROM plugin.ad_daily
+            CROSS JOIN (VALUES ('TEST_CAMPAIGN_2026-09-01', 12, 60), ('TEST_LIVE_ONLY', 3, 15))
+                AS candidate(campaign_id, spend, gmv)
+            WHERE seller_id = :seller AND day = DATE '2026-09-01'
+        """), {"seller": SELLER})
+        session.commit()
+
+    def get_rows(period):
+        result = api_client.get("/v2/bi/shop-comparison", params={"period": period},
+                                headers={"X-API-Key": readonly_key})
+        assert result.status_code == 200, result.text
+        payload = result.json()
+        assert payload["defaultPurchaseUnitCost"] == "40"
+        return payload["rows"]
+
+    net_revenue = settled_vnd / VND_PER_CNY
+    spend = 15 * USD_CNY
+    totals = {
+        "gmv": Decimal(1000000) / VND_PER_CNY, "orders": 1, "ads": spend,
+        "adRoi": 5, "breakeven": 75 * USD_CNY / (net_revenue - 50),
+        "procurement": 50, "cost": 50 + spend,
+        "profit": net_revenue - 50 - spend, "forecast": net_revenue - 50 - spend,
+    }
+    for row in get_rows("today"):
+        for field, expected in totals.items():
+            assert money(Decimal(row["current"][field])) == money(Decimal(expected)), field
+        assert row["missingPrices"] == row["missingSales"] == row["previousMissingSales"] == 0
+        assert row["defaultPriceLines"] == 0
+        assert row["previousMissingPrices"] == row["previousDefaultPriceLines"] == 1
+        assert Decimal(row["previous"]["procurement"]) == 40
+        assert Decimal(row["previous"]["cost"]) == 40 + 5 * USD_CNY
+        assert row["previous"]["profit"] is not None
+        assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
+
+    for period in ("week", "month", "all"):
+        row = get_rows(period)[0]
+        assert row["current"]["orders"] == "2"
+        assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
+        assert row["missingPrices"] == row["defaultPriceLines"] == 1
+        assert Decimal(row["current"]["procurement"]) == 90
+        assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
+        assert row["current"]["profit"] is not None
+        assert row["current"]["forecast"] is not None
+        if period == "all":
+            assert row["previousDefaultPriceLines"] is row["previousMissingSales"] is None
+    assert get_rows("yesterday")[0]["current"]["orders"] == "1"
+
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.sales_order_lines SET unit_price = NULL WHERE id = :line"),
+                        {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["current"]["orders"] == "1"
+        assert Decimal(row["current"]["procurement"]) == 50
+        assert row["missingSales"] == 1
+        assert row["current"]["gmv"] is row["current"]["profit"] is None
+        assert row["current"]["forecast"] is row["current"]["breakeven"] is None
+
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.sales_order_lines SET quantity = NULL WHERE id = :line"),
+                        {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["missingSales"] == row["missingPrices"] == 1
+        assert row["defaultPriceLines"] == 0
+        assert row["current"]["procurement"] is row["current"]["cost"] is None
+
+    with Session(db_engine) as session:
+        session.execute(text("""
+            UPDATE commerce.sales_order_lines SET quantity = 2, unit_price = 500000,
+                sku_pk = NULL, external_product_id_snapshot = NULL WHERE id = :line
+        """), {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["unlinkedLines"] == row["defaultPriceLines"] == 1
+        assert Decimal(row["current"]["procurement"]) == 80
+        assert row["current"]["profit"] is row["current"]["forecast"] is None

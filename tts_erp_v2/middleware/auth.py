@@ -9,14 +9,12 @@ ordering live in :mod:`tts_erp_v2.access`.
 from __future__ import annotations
 
 import json
-import os
 import sys
 from urllib.parse import parse_qsl
 
 from tts_erp_v2.access import (
     AccessEffect,
     AccessRequest,
-    AuthMode,
     DeploymentPathInput,
     Role,
     authenticate_hash,
@@ -126,17 +124,6 @@ def _deny_response(
     return status, headers, body
 
 
-def _auth_mode() -> AuthMode:
-    raw = os.environ.get("TTS_ERP_AUTH_MODE", "off")
-    try:
-        return AuthMode(raw)
-    except ValueError:
-        sys.stderr.write(
-            f"[auth] invalid TTS_ERP_AUTH_MODE={raw!r}; failing closed as enforce\n"
-        )
-        return AuthMode.ENFORCE
-
-
 class AuthMiddleware:
     """Translate ASGI requests and typed access decisions."""
 
@@ -176,7 +163,6 @@ class AuthMiddleware:
                 api_key=api_key,
                 query=_query_params(scope),
             ),
-            mode=_auth_mode(),
         )
 
         grant = decision.grant
@@ -203,13 +189,7 @@ class AuthMiddleware:
             user_label_var.set(None)
 
         attempted_key = bearer_key or api_key
-        if decision.effect in {AccessEffect.ALLOW, AccessEffect.SHADOW_ALLOW}:
-            if decision.effect is AccessEffect.SHADOW_ALLOW:
-                sys.stderr.write(
-                    f"[auth-shadow] would-deny {decision.status} "
-                    f"{scope['method']} {scope['path']} from {client} "
-                    f"key_prefix={_prefix_of(attempted_key)}\n"
-                )
+        if decision.effect is AccessEffect.ALLOW:
             await self.app(scope, receive, send)
             return
 

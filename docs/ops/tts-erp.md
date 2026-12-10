@@ -140,6 +140,32 @@ Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上�
 通知服务由人工安装及启用，运行版本需与共享 schema 兼容；检查其健康文件和只读队列指标，
 不能用 API `/healthz` 代替通知服务检查。
 
+## 旧路径开关退役（2026-12-10）
+
+物流同步固定读取本店非终态运单，广告计划级覆盖固定读取
+`plugin.ad_coverage_daily`；商品级覆盖仍读取 `plugin.ad_daily`。
+鉴权与页面权限固定强制执行。没有新旧路径或 off/shadow 运行模式。
+历史归档、业务表及配置 revision 审计字段保留，本次无数据库迁移。
+BI 的 `TTS_ERP_BI_PREAGG_READ` 及自动现算回退保持原样。
+
+部署前，尚未完成切换的环境必须先用既有受保护工具回填运单和广告覆盖数据并核对结果。
+2026-12-10 生产只读核对：Worker 已走运单路径，广告已读瘦表，两类权限门均强制执行。
+这份现场记录不代替其他环境的数据准备或本次版本部署验收。
+
+随 API 与 Worker 的同版本发布清理无效配置：
+
+- `.env` 中的 `TTS_ERP_AUTH_MODE`、`TTS_ERP_PAGE_GATE_MODE`、
+  `TTS_ERP_AD_COVERAGE_READ_SOURCE`（若存在）；
+- Worker 的 `91-logistics-target-source.conf` 中
+  `TTS_ERP_LOGISTICS_TARGET_SOURCE` 和 `TTS_ERP_LOGISTICS_SHADOW_REPORT`。
+  若该文件只有这两项，可在部署时移除该专用 drop-in 并执行 daemon-reload；
+  若还有其他配置，只移除这两项。不要改 `90-release.conf` 的发布目录设置。
+
+新版本忽略上述遗留变量；清理配置文件本身不会改变运行中的进程。
+回退到退役前版本时，必须同时恢复旧版本依赖的配置（Worker 物流 `on`、
+API 广告 `ad_coverage_daily`、全局及页面鉴权 `enforce`），再按标准流程重启并核验。
+不要通过恢复 off/shadow 来回退权限。
+
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见

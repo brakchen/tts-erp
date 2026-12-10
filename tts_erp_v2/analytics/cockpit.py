@@ -44,7 +44,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics import bi_preagg
+from tts_erp_v2.analytics import bi_preagg, shop_comparison
 from tts_erp_v2.analytics.spu_profitability import (
     DailyRoi,
     FxRateUnavailable,
@@ -1370,6 +1370,23 @@ def _fx_error(request: Request):
         request_id=request_id(request),
         retryable=True,
     )
+
+
+@router.get("/shop-comparison")
+def get_shop_comparison(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    period: shop_comparison.Period = "week",
+) -> Any:
+    try:
+        with consistent_read_snapshot(session) as calculated_at:
+            shops = _shop_rows(session, shop_pk=None,
+                               authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}")
+            return shop_comparison.read_matrix(session, shops, period, calculated_at)
+    except FxRateUnavailable:
+        return _fx_error(request)
+    except ReportingTimezoneUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/cockpit")

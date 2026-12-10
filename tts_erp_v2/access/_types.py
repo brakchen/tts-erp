@@ -41,29 +41,8 @@ class Role(StrEnum):
         }[self]
 
 
-class AuthMode(StrEnum):
-    OFF = "off"
-    SHADOW = "shadow"
-    ENFORCE = "enforce"
-
-
-class PageGateMode(StrEnum):
-    """P1 页面门开关（方案 §4.5）。
-
-    刻意与 :class:`AuthMode` 分开：复用 auth mode 会连带关掉鉴权本身。
-    只作用于本阶段**新增**的页面门；复刻既有门（legacy_parity）的规则始终强制。
-
-    默认 `ENFORCE`（2026-12-07 拍板：不要影子期）；`SHADOW` 保留为紧急回退开关
-    （新增门放行 + would_deny 日志），非法值 fail-closed 为 `ENFORCE`。
-    """
-
-    SHADOW = "shadow"
-    ENFORCE = "enforce"
-
-
 class AccessEffect(StrEnum):
     ALLOW = "allow"
-    SHADOW_ALLOW = "shadow_allow"
     DENY = "deny"
     REDIRECT = "redirect"
     UNAVAILABLE = "unavailable"
@@ -109,17 +88,13 @@ class UserCredential:
 
 @dataclass(frozen=True, slots=True)
 class AccessGrant:
-    mode: AuthMode
     role: Role | None = None
     key_hash: str | None = None
     scopes: tuple[str, ...] = ()
     auth_method: Literal["cookie", "bearer"] | None = None
-    bypass: bool = False
     user: UserCredential | None = None  # 会话用户凭证（cookie 登录）；API key 为 None
 
     def allows(self, required: Role) -> bool:
-        if self.bypass:
-            return True
         return self.role is not None and self.role.level >= required.level
 
 

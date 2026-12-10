@@ -1,7 +1,6 @@
 """TDD tests for jobs.tiktok.logistics — tracking events for shipped orders.
 
-The job sources targets from ``integration.raw_records`` (the raw
-orders-search payloads) and pulls the per-order tracking list from
+The job sources targets from ``fulfillment.shipments`` and pulls the per-order tracking list from
 ``GET /fulfillment/202309/orders/{order_id}/tracking``. Response shape
 follows the legacy v1 contract:
 
@@ -94,6 +93,7 @@ def _seed_orders_raw_record(
     provider_id: str = "UPS",
     provider_name: str = "UPS",
     package_id: str | None = None,
+    seed_stub: bool = True,
 ) -> RawRecord:
     payload: dict[str, Any] = {
         "id": order_id,
@@ -110,6 +110,16 @@ def _seed_orders_raw_record(
     )
     session.add(rr)
     session.flush()
+    if seed_stub:
+        from tts_erp_v2.jobs.tiktok.shipment_stubs import maybe_upsert_shipment_stub
+
+        order = session.execute(
+            select(SalesOrder).where(SalesOrder.order_id == order_id)
+        ).scalar_one_or_none()
+        if order is not None:
+            maybe_upsert_shipment_stub(
+                session, order_pk=order.id, raw=payload, raw_record_id=rr.id,
+            )
     return rr
 
 
@@ -244,7 +254,7 @@ def test_select_tracking_targets_does_not_load_full_raw_record(db_session) -> No
     assert loaded == []
 
 
-def test_select_tracking_targets_backfill_does_not_read_unstubbed_payload(
+def test_select_tracking_targets_does_not_read_unstubbed_payload(
     db_session,
 ) -> None:
     """Shipped orders without a shipment row are not filled from raw payload."""
@@ -256,6 +266,7 @@ def test_select_tracking_targets_backfill_does_not_read_unstubbed_payload(
     old_order.shipped_at = datetime(2026, 10, 1, tzinfo=UTC)
     old_raw = _seed_orders_raw_record(
         db_session,
+        seed_stub=False,
         order_id="TEST_SO_L",
         tracking_number="TN_OLD",
         package_id="PKG_OLD",
@@ -263,15 +274,14 @@ def test_select_tracking_targets_backfill_does_not_read_unstubbed_payload(
     old_order.raw_record_id = old_raw.id
     db_session.flush()
 
-    backfill = logistics_job._select_tracking_targets_backfill(
+    backfill = logistics_job._select_tracking_targets(
         db_session, account_id=account.id, limit=100
     )
     assert backfill == []
 
 
 def test_logistics_synthesizes_package_id_from_order_id(db_session) -> None:
-    """When the order payload has no packages list, fall back to the
-    order_id as the synthetic external_package_id."""
+    """Tracking preserves the synthetic package ID written by order ingestion."""
     account = _make_account_with_order(db_session)
     _seed_orders_raw_record(
         db_session,
@@ -304,9 +314,8 @@ def test_logistics_synthesizes_package_id_from_order_id(db_session) -> None:
     assert shipment.tracking_number == "TN1"
 
 
-def test_logistics_unknown_order_writes_sync_issue(db_session) -> None:
-    """RawRecord references an order_id that has no matching
-    SalesOrder → UNKNOWN_ORDER issue, no Shipment written."""
+def test_logistics_ignores_raw_orders_without_a_sales_order(db_session) -> None:
+    """Raw-only unknown orders never become tracking targets."""
     account = _make_account_with_order(db_session)
     _seed_orders_raw_record(
         db_session,
@@ -322,10 +331,8 @@ def test_logistics_unknown_order_writes_sync_issue(db_session) -> None:
         inner=logistics_job.run,
         inner_kwargs={"proxy_call": proxy, "shop_id": account.shop_id},
     )
-    # There must be ≥1 failed row (the ghost order); the production DB
-    # may also contribute unrelated rows, so we assert on the issue +
-    # the absence of a Shipment for the ghost package specifically.
-    assert result.rows_failed >= 1
+    assert result.rows_failed == 0
+    assert proxy.calls == []
     ghost_issues = (
         db_session.execute(
             select(SyncIssue).where(
@@ -336,8 +343,7 @@ def test_logistics_unknown_order_writes_sync_issue(db_session) -> None:
         .scalars()
         .all()
     )
-    assert len(ghost_issues) == 1
-    assert ghost_issues[0].issue_type == "UNKNOWN_ORDER"
+    assert ghost_issues == []
     ghost_shipments = (
         db_session.execute(
             select(Shipment).where(Shipment.external_package_id == "PKG_GHOST")
@@ -385,8 +391,7 @@ def test_logistics_fetch_events_disabled_skips_tracking(db_session) -> None:
 
 
 def test_logistics_skips_orders_without_tracking_number(db_session) -> None:
-    """RawRecords whose payload lacks tracking_number are not selected
-    as targets — the per-order tracking call is pointless without a tn."""
+    """Orders without a shipment tracking number are not targets."""
     account = _make_account_with_order(db_session)
     _seed_orders_raw_record(
         db_session,
@@ -453,7 +458,7 @@ def test_logistics_excludes_terminal_status_orders(db_session) -> None:
         db_session,
         order_id="TEST_SO_DONE",
         tracking_number="TN_DONE",
-        package_id="PKG_DONE_RR",
+        package_id="PKG_DONE",
     )
     # Also seed a fresh, non-terminal order under the same shop.
     so_open = SalesOrder(
@@ -562,8 +567,7 @@ def test_logistics_excludes_other_shops_orders(db_session) -> None:
         inner=logistics_job.run,
         inner_kwargs={"proxy_call": proxy, "shop_id": own.shop_id},
     )
-    # The foreign order is not a target at all: no proxy call, no issue,
-    # no shipment, and it does not inflate rows_total.
+    # This shop never fetches or changes the other shop's shipment.
     assert not any("TEST_SO_OTHER" in path for _m, path in proxy.calls)
     issues = (
         db_session.execute(
@@ -583,7 +587,8 @@ def test_logistics_excludes_other_shops_orders(db_session) -> None:
         .scalars()
         .all()
     )
-    assert shipments == []
+    assert len(shipments) == 1
+    assert shipments[0].tracking_number == "TN_OTHER"
     assert all("TEST_SO_OTHER" not in t["order_id"] for t in [])  # sanity
 
 
@@ -621,16 +626,7 @@ def test_logistics_dedupes_duplicate_raw_records(db_session) -> None:
     assert len(shipments) == 1
 
 
-# ─── Target-source switch (default remains the old raw path) ──────
-
-
-def test_target_source_mode_defaults_to_off(monkeypatch) -> None:
-    monkeypatch.delenv(logistics_job.TARGET_SOURCE_ENV, raising=False)
-    assert logistics_job.resolve_target_source_mode() == "off"
-    monkeypatch.setenv(logistics_job.TARGET_SOURCE_ENV, "ON")
-    assert logistics_job.resolve_target_source_mode() == "on"
-    monkeypatch.setenv(logistics_job.TARGET_SOURCE_ENV, "nope")
-    assert logistics_job.resolve_target_source_mode() == "off"
+# ─── Shipment target selection ────────────────────────────────────
 
 
 def test_select_from_shipments_excludes_terminal_and_other_shops(
@@ -688,14 +684,14 @@ def test_select_from_shipments_excludes_terminal_and_other_shops(
     db_session.flush()
 
     targets = logistics_job._select_tracking_targets(
-        db_session, account_id=own.id, mode="on"
+        db_session, account_id=own.id
     )
     assert [t["order_id"] for t in targets] == ["TEST_SO_OPEN"]
     assert targets[0]["tracking_number"] == "TN_OPEN"
     assert targets[0]["external_package_id"] == "PKG_OPEN"
 
 
-def test_select_on_mode_does_not_read_payload_for_unstubbed_orders(db_session) -> None:
+def test_select_does_not_read_payload_for_unstubbed_orders(db_session) -> None:
     """on mode must not invent targets from raw when no shipment row exists."""
     account = _make_account_with_order(
         db_session, shop_id="TEST_TT_LOG_SHOP_BF", order_id="TEST_SO_BF"
@@ -706,6 +702,7 @@ def test_select_on_mode_does_not_read_payload_for_unstubbed_orders(db_session) -
     order.shipped_at = datetime(2026, 10, 1, tzinfo=UTC)
     raw = _seed_orders_raw_record(
         db_session,
+        seed_stub=False,
         order_id="TEST_SO_BF",
         tracking_number="TN_BF",
         package_id="PKG_BF",
@@ -714,134 +711,9 @@ def test_select_on_mode_does_not_read_payload_for_unstubbed_orders(db_session) -
     db_session.flush()
 
     targets = logistics_job._select_tracking_targets(
-        db_session, account_id=account.id, limit=1, mode="on"
+        db_session, account_id=account.id, limit=1
     )
     assert targets == []
-
-
-def test_shadow_mode_executes_old_path_and_reports_set_and_order_diffs(
-    db_session, tmp_path
-) -> None:
-    """New sort is shipment.updated_at asc; old sort is captured_at desc.
-
-    The executed list must remain the old one. Unknown raw orders and
-    unstubbed TNs appear only in the old list; a stale shipment outside
-    the recent raw window appears only in the new list.
-    """
-    account = _make_account_with_order(
-        db_session, shop_id="TEST_TT_LOG_SHOP_SHADOW", order_id="TEST_SO_A"
-    )
-    order_a = db_session.execute(
-        select(SalesOrder).where(SalesOrder.order_id == "TEST_SO_A")
-    ).scalar_one()
-    order_b = SalesOrder(shop_pk=account.id, order_id="TEST_SO_B", status="SHIPPED")
-    order_stale = SalesOrder(
-        shop_pk=account.id, order_id="TEST_SO_STALE", status="SHIPPED"
-    )
-    db_session.add_all([order_b, order_stale])
-    db_session.flush()
-
-    older = datetime(2026, 1, 1, tzinfo=UTC)
-    newer = datetime(2026, 6, 1, tzinfo=UTC)
-    ship_a = Shipment(
-        order_pk=order_a.id,
-        external_package_id="PKG_A",
-        tracking_number="TN_A",
-        status="IN_ORIGIN",
-        updated_at=newer,
-    )
-    ship_b = Shipment(
-        order_pk=order_b.id,
-        external_package_id="PKG_B",
-        tracking_number="TN_B",
-        status="IN_ORIGIN",
-        updated_at=older,
-    )
-    ship_stale = Shipment(
-        order_pk=order_stale.id,
-        external_package_id="PKG_STALE",
-        tracking_number="TN_STALE",
-        status="IN_ORIGIN",
-        updated_at=datetime(2025, 1, 1, tzinfo=UTC),
-    )
-    db_session.add_all([ship_a, ship_b, ship_stale])
-    db_session.flush()
-
-    raw_b = _seed_orders_raw_record(
-        db_session, order_id="TEST_SO_B", tracking_number="TN_B", package_id="PKG_B"
-    )
-    raw_a = _seed_orders_raw_record(
-        db_session, order_id="TEST_SO_A", tracking_number="TN_A", package_id="PKG_A"
-    )
-    raw_unknown = _seed_orders_raw_record(
-        db_session,
-        order_id="TEST_SO_UNKNOWN",
-        tracking_number="TN_UNKNOWN",
-        package_id="PKG_UNKNOWN",
-    )
-    raw_b.captured_at = datetime(2026, 11, 1, tzinfo=UTC)
-    raw_a.captured_at = datetime(2026, 11, 2, tzinfo=UTC)
-    raw_unknown.captured_at = datetime(2026, 11, 3, tzinfo=UTC)
-    db_session.flush()
-
-    report_path = tmp_path / "shadow.json"
-    targets = logistics_job._select_tracking_targets(
-        db_session,
-        account_id=account.id,
-        mode="shadow",
-        shadow_report_path=str(report_path),
-    )
-    # Old path: captured_at desc, so UNKNOWN then A then B. STALE has no
-    # recent raw row, so it is absent from the executed (old) list.
-    assert [t["order_id"] for t in targets] == [
-        "TEST_SO_UNKNOWN",
-        "TEST_SO_A",
-        "TEST_SO_B",
-    ]
-    report = logistics_job.get_last_shadow_report()
-    assert report is not None
-    assert report["only_in_old"] == ["TEST_SO_UNKNOWN"]
-    assert report["only_in_new"] == ["TEST_SO_STALE"]
-    # Common members: old order is A then B (captured_at desc); new order
-    # is B then A (updated_at asc, B older than A).
-    assert report["common_old_order"] == ["TEST_SO_A", "TEST_SO_B"]
-    assert report["common_new_order"] == ["TEST_SO_B", "TEST_SO_A"]
-    assert report["order_differs"] is True
-    assert report_path.is_file()
-    written = report_path.read_text(encoding="utf-8")
-    assert "TEST_SO_UNKNOWN" in written
-    assert "captured_at desc" in written
-
-
-def test_on_mode_does_not_scan_raw_main_path(db_session, monkeypatch) -> None:
-    """on must not execute the old raw_records main-path query."""
-    account = _make_account_with_order(
-        db_session, shop_id="TEST_TT_LOG_SHOP_ON_NORAW", order_id="TEST_SO_ON"
-    )
-    order = db_session.execute(
-        select(SalesOrder).where(SalesOrder.order_id == "TEST_SO_ON")
-    ).scalar_one()
-    db_session.add(
-        Shipment(
-            order_pk=order.id,
-            external_package_id="PKG_ON",
-            tracking_number="TN_ON",
-            status="IN_ORIGIN",
-        )
-    )
-    db_session.flush()
-    called = {"raw": 0}
-
-    def forbidden(*_args, **_kwargs):
-        called["raw"] += 1
-        raise AssertionError("raw main path must not run when mode is on")
-
-    monkeypatch.setattr(logistics_job, "_select_tracking_targets_from_raw", forbidden)
-    targets = logistics_job._select_tracking_targets(
-        db_session, account_id=account.id, mode="on"
-    )
-    assert called["raw"] == 0
-    assert [t["order_id"] for t in targets] == ["TEST_SO_ON"]
 
 
 def test_upsert_shipment_explicitly_touches_updated_at(db_session) -> None:
@@ -853,6 +725,7 @@ def test_upsert_shipment_explicitly_touches_updated_at(db_session) -> None:
     ).scalar_one()
     raw = _seed_orders_raw_record(
         db_session,
+        seed_stub=False,
         order_id="TEST_SO_TOUCH",
         tracking_number="TN_TOUCH",
         package_id="PKG_TOUCH",
@@ -895,6 +768,7 @@ def test_logistics_status_write_explicitly_touches_updated_at(
     ).scalar_one()
     _seed_orders_raw_record(
         db_session,
+        seed_stub=False,
         order_id="TEST_SO_STAMP",
         tracking_number="TN_STAMP",
         package_id="PKG_STAMP",
@@ -943,3 +817,65 @@ def test_logistics_status_write_explicitly_touches_updated_at(
     assert shipment.status == "DELIVERED"
     assert shipment.updated_at is not None
     assert shipment.updated_at > old
+
+
+@pytest.mark.parametrize("mode", [None, "off", "shadow", "on", "invalid"])
+def test_tracking_always_uses_shipments(db_session, monkeypatch, mode):
+    if mode is None:
+        monkeypatch.delenv("TTS_ERP_LOGISTICS_TARGET_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("TTS_ERP_LOGISTICS_TARGET_SOURCE", mode)
+    account = _make_account_with_order(db_session)
+    _seed_orders_raw_record(
+        db_session,
+        order_id="TEST_SO_L",
+        tracking_number="TEST_TN_RAW",
+        package_id="TEST_PKG_RAW",
+        seed_stub=False,
+    )
+    assert logistics_job._select_tracking_targets(db_session, account_id=account.id) == []
+    order = db_session.execute(
+        select(SalesOrder).where(SalesOrder.shop_pk == account.id)
+    ).scalar_one()
+    db_session.add(
+        Shipment(
+            order_pk=order.id,
+            external_package_id="TEST_PKG_NEW",
+            tracking_number="TEST_TN_NEW",
+        )
+    )
+    db_session.flush()
+    targets = logistics_job._select_tracking_targets(db_session, account_id=account.id)
+    assert [(t["external_package_id"], t["tracking_number"]) for t in targets] == [("TEST_PKG_NEW", "TEST_TN_NEW")]
+
+
+def test_targets_are_oldest_first_and_deduplicated_by_order(db_session):
+    account = _make_account_with_order(db_session, order_id="TEST_TARGET_NEWER")
+    older = SalesOrder(shop_pk=account.id, order_id="TEST_TARGET_OLDER", status="SHIPPED")
+    db_session.add(older)
+    db_session.flush()
+    newer = db_session.execute(
+        select(SalesOrder).where(SalesOrder.order_id == "TEST_TARGET_NEWER")
+    ).scalar_one()
+    db_session.add_all(
+        [
+            Shipment(
+                order_pk=newer.id, external_package_id="TEST_PKG_NEWER",
+                tracking_number="TEST_TN_NEWER", updated_at=datetime(2026, 12, 2, tzinfo=UTC),
+            ),
+            Shipment(
+                order_pk=older.id, external_package_id="TEST_PKG_OLDER",
+                tracking_number="TEST_TN_OLDER", updated_at=datetime(2026, 12, 1, tzinfo=UTC),
+            ),
+            Shipment(
+                order_pk=older.id, external_package_id="TEST_PKG_DUP",
+                tracking_number="TEST_TN_DUP", updated_at=datetime(2026, 12, 3, tzinfo=UTC),
+            ),
+        ]
+    )
+    db_session.flush()
+    targets = logistics_job._select_tracking_targets(db_session, account_id=account.id)
+    assert [target["order_id"] for target in targets] == ["TEST_TARGET_OLDER", "TEST_TARGET_NEWER"]
+    assert [target["external_package_id"] for target in targets] == ["TEST_PKG_OLDER", "TEST_PKG_NEWER"]
+    limited = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=1)
+    assert [target["order_id"] for target in limited] == ["TEST_TARGET_OLDER"]

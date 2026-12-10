@@ -104,8 +104,10 @@ def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key
         assert f"'{hook}'" in summary, hook
     for hook in ("summaries", "fee-card"):
         assert f'id="{hook}"' in summary
-    for component in ("<Summary ", "<FeeFacts ", "<PriceSummary ", "<ProfitabilityTable "):
+    for component in ("<Summary ", "<FeeFacts ", "<ProfitabilityTable "):
         assert component in page
+    assert "{focused && <Summary " in page
+    assert "PriceSummary" not in page and "PriceSummary" not in summary
     assert 'id="rows"' in table and 'id="filter-limit"' in page
     assert '<OffsetPagination label="SPU ROI 分页"' in page
     for retired in ("sum-unresolved-qty", "sum-projected-terminal-loss-qty"):

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Card, Disclosure, Modal, Table } from '@heroui/react';
+import { Button, Card, Disclosure, Modal } from '@heroui/react';
 import { optionalRecord, text, type Overview, type RecordValue } from './contracts';
 import { displayDecimal } from '../ad-daily/query';
 import { reportingDate } from './query';
@@ -173,7 +173,7 @@ function ProfitHelp({ data }: { data: Overview }) {
   </Modal.Root>;
 }
 
-export function Summary({ data, scope, dataPending, salesPrices, costPrices, feeFacts, projectionControl, reportingRegion }: { data: Overview; scope?: string; dataPending?: boolean; salesPrices?: ReactNode; costPrices?: ReactNode; feeFacts?: ReactNode; projectionControl?: ReactNode; reportingRegion?: string | null }) {
+export function Summary({ data, scope, dataPending, feeFacts, projectionControl, reportingRegion }: { data: Overview; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode; reportingRegion?: string | null }) {
   const projection = optionalRecord(data.meta.projection);
   const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
   const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt, reportingRegion) : null;
@@ -184,12 +184,11 @@ export function Summary({ data, scope, dataPending, salesPrices, costPrices, fee
       <Card aria-label="销售"><Card.Header><Card.Title>销售</Card.Title></Card.Header><Card.Content>
         <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} metrics={[[ 'GMV', 'gmv', 'sum-gmv' ]]} /></div>
         <Metrics values={data.totals} meta={data.meta} metrics={currentMetrics.filter((item) => ['total_orders', 'effective_order_count', 'refund_order_count', 'refund_rate', 'domestic_cancelled_order_count', 'cancel_rate'].includes(item[1]))} />
-        {salesPrices}
       </Card.Content></Card>
       <Card aria-label="成本"><Card.Header><Card.Title>成本</Card.Title></Card.Header><Card.Content>
         <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} missingNotes={dataPending ? undefined : { cogs_total: '未提供汇总；采购价为单件口径' }} metrics={[[ '采购成本', 'cogs_total', 'sum-purchase-cost' ]]} /></div>
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
-        {feeFacts}{costPrices}
+        {feeFacts}
       </Card.Content></Card>
       <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{projectionControl}<ProfitHelp data={data} /></div></Card.Header><Card.Content className="space-y-4">
         <ProfitHeadline data={data} showMissingNote={!dataPending} /><ProfitComparison data={data} />
@@ -203,17 +202,6 @@ export function Summary({ data, scope, dataPending, salesPrices, costPrices, fee
     </div>
   </section>;
 }
-const priceLabels: Record<string, string> = { purchase: '采购价', originalSale: '销售价', paid: '实付价' };
-
-export function PriceSummary({ data, supported, loading, error, kind }: { data?: Overview; supported: boolean | undefined; loading: boolean; error?: string; kind: 'sales' | 'purchase' }) {
-  const all = optionalRecord(data?.totals.priceStats);
-  const visiblePrices = Object.entries(priceLabels).filter(([metric]) => (metric === 'purchase') === (kind === 'purchase'));
-  return <section id={kind === 'sales' ? 'price-summary' : 'price-summary-purchase'} hidden={supported !== true} className="erp-overview-prices space-y-2" aria-label={kind === 'sales' ? '销售价格' : '采购价格'} aria-busy={loading}>
-    <span id={kind === 'sales' ? 'price-summary-status' : 'price-summary-purchase-status'} className="sr-only">{loading ? '加载中…' : error ? `加载失败 · ${error}` : '已加载'}</span>
-    <Table variant="secondary"><Table.ScrollContainer className="erp-table-scroll"><Table.Content aria-label={kind === 'sales' ? '销售价格统计' : '采购价格统计'} className="erp-table-content erp-price-summary-table"><Table.Header><Table.Column isRowHeader>价格</Table.Column><Table.Column>均价</Table.Column><Table.Column>中位数</Table.Column></Table.Header><Table.Body>{visiblePrices.map(([metric, label]) => { const value = optionalRecord(all[metric]); return <Table.Row key={metric} id={metric}><Table.Cell>{label}</Table.Cell>{['mean', 'median'].map((statistic) => <Table.Cell key={statistic} className="erp-table-number"><span id={`price-${metric}-${statistic}`}>{loading || error ? '—' : priceValue(value[statistic], metric === 'purchase' && value.estimated === true)}</span></Table.Cell>)}</Table.Row>; })}</Table.Body></Table.Content></Table.ScrollContainer></Table>
-  </section>;
-}
-
 export function FeeFacts({ fee, dismissed, onDismiss }: { fee: RecordValue; dismissed: boolean; onDismiss: () => void }) {
   const labels: Record<string, string> = { user_override: '覆写', shop_estimate: '实测', baseline: '基线', mixed: '混合' };
   return <section id="fee-card" hidden={dismissed || !fee.source} data-source={text(fee.source)} className="space-y-2" aria-label="本次费率依据"><div className="flex flex-wrap items-center gap-3"><span id="fee-card-rate">佣金率 {displayPercent(fee.rate)}</span><strong id="fee-card-source">{labels[String(fee.source)] ?? text(fee.source)}</strong>{fee.degraded === true && <span id="fee-card-fallback" title={text(fee.fallback_message)}>已回退基线</span>}<Button id="fee-card-close" size="sm" variant="ghost" aria-label="关闭费率提示" onPress={onDismiss}>关闭</Button></div>

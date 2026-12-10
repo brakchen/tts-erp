@@ -30,8 +30,6 @@
 .erp-profit-metrics > div { min-width: 0; border-left: 2px solid var(--rule); padding-left: 14px; }
 .erp-profit-metrics dt { color: var(--muted); font-size: 12px; }
 .erp-profit-metrics dd { margin-top: 6px; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.erp-price-summary-table th, .erp-price-summary-table td { padding: 12px; border-bottom: 1px solid var(--rule); }
-.erp-price-summary-table { min-width: 400px; }
 .erp-overview { min-width: 0; border-top: 3px solid var(--accent); padding-top: 16px; }
 .erp-overview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .erp-time-label { color: var(--accent); font-size: 12px; margin-bottom: 4px; }
@@ -64,10 +62,6 @@
 .erp-overview-missing { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
 .erp-overview-primary .erp-profit-metrics dd { font-size: 30px; font-weight: 600; }
 .erp-overview-primary { border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
-.erp-overview-prices { border-top: 1px solid var(--rule); padding-top: 6px; }
-.erp-overview .erp-price-summary-table { min-width: 0; width: 100%; table-layout: fixed; font-size: 12px; }
-.erp-overview .erp-price-summary-table th, .erp-overview .erp-price-summary-table td { padding: 4px 10px; overflow-wrap: anywhere; }
-.erp-overview .erp-price-summary-table th:nth-child(2), .erp-overview .erp-price-summary-table th:nth-child(3) { text-align: end; }
 .erp-overview-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
 .erp-overview-comparison > div { min-width: 0; }
 .erp-overview-comparison h4 { margin: 0 0 8px; color: var(--ink-soft); font-size: 13px; font-weight: 600; }

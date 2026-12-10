@@ -12,7 +12,11 @@ from tts_erp_v2.access import Role
 from tts_erp_v2.access._policy import required_role
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2 import daily_video as api
-from tts_erp_v2.db.models.publishing_daily import DailyExecutionSession
+from tts_erp_v2.db.models import ChannelAccount
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyDeviceBinding,
+    DailyExecutionSession,
+)
 
 pytestmark = [pytest.mark.domain_api]
 
@@ -86,16 +90,29 @@ def test_executor_grant_reads_and_controls_keep_role_and_payload_guards(
 
 
 @pytest.mark.parametrize("field,extra", [
-    ("resources", "device:TEST_other"),
+    ("resources", "device:TESTOTHER"),
     ("operations", "publish_one"),
-    ("shopPks", 5),
+    ("shopPks", None),
 ])
 def test_readwrite_executor_grant_keeps_requested_scope_boundaries(
-    db_session: Session, field: str, extra: str | int,
+    db_session: Session, field: str, extra: str | None,
 ) -> None:
     key_hash = "TEST_grant_" + uuid4().hex
     actor = "key:" + key_hash
-    scope = {"resources": ["device:TEST_granted"], "operations": ["precheck_device"], "shopPks": [4]}
+    shop = ChannelAccount(
+        platform="tiktok", shop_id="TEST_GRANT_" + uuid4().hex,
+        account_name="TEST executor grant", region="VN",
+    )
+    db_session.add(shop)
+    db_session.flush()
+    for index, serial in enumerate(("TESTGRANTED", "TESTOTHER"), start=1):
+        db_session.add(DailyDeviceBinding(
+            device_serial=serial, shop_pk=shop.id, machine_index=index,
+            machine_label=f"TEST machine {index}", enabled=True, version=1,
+            created_by="TEST", updated_by="TEST",
+        ))
+    db_session.commit()
+    scope = {"resources": ["device:TESTGRANTED"], "operations": ["precheck_device"], "shopPks": [shop.id]}
     registration = {
         **scope, "sessionToken": "TEST_token_" + uuid4().hex,
         "clientInstance": "TEST_client_" + uuid4().hex, "protocolVersion": "1",
@@ -109,11 +126,12 @@ def test_readwrite_executor_grant_keeps_requested_scope_boundaries(
         granted = browser.post("/v2/daily-video/executor-grants", json={
             **scope, "requestId": str(uuid4()), "expectedVersion": 0, "actor": actor,
         })
-        assert granted.status_code == 200
+        assert granted.status_code == 200, granted.text
         assert granted.json() == {"actor": actor, **scope, "enabled": True, "rowVersion": 1}
 
         denied = browser.post("/v2/daily-video/executor/sessions", json={
-            **registration, field: [*scope[field], extra], "requestId": str(uuid4()),
+            **registration, field: [*scope[field], shop.id + 1 if extra is None else extra],
+            "requestId": str(uuid4()),
         })
         assert denied.status_code == 403
         assert denied.json()["detail"]["code"] == "EXECUTOR_SCOPE_FORBIDDEN"

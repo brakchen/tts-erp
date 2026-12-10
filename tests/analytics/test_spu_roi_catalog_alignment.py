@@ -1,7 +1,7 @@
-"""spu-roi 接口与驾驶舱必须选出同一批 SPU。
+"""spu-roi 接口的状态与活动筛选独立，并复用盈利引擎的目录查询。
 
-两条读取路径的目录 SQL 逐字相同,差异只可能来自目录选择参数:驾驶舱走
-``read_overview_in_snapshot``,已上线接口走 ``read_legacy_overview``。这些用例
+接口与引擎共用目录 SQL：引擎走 ``read_overview_in_snapshot``，接口走
+``read_legacy_overview``。这些用例
 不连数据库:把 ``_query_spu_roi`` 换成假实现,捕获两条路径实际使用的目录参数
 与目录查询。
 """
@@ -76,28 +76,30 @@ def _catalog_query(scope: ProfitScope, flags: dict[str, Any]):
 
 
 def test_wire_include_all_maps_to_the_rows_without_activity(catalog_calls):
-    """include_all 只映射到"无活动也进目录行",不放开发目录状态过滤。"""
+    """include_all 只控制无活动目录行，默认搜索不限制商品状态。"""
     scope = spu_roi_adapter._scope(SHOP_PK, True, DAY_1, DAY_3)
-    assert scope.include_inactive is False
+    assert scope.include_inactive is True
     assert scope.include_without_activity is True
 
     flags = _endpoint_read(catalog_calls, scope)
-    assert flags["active_only"] is True
+    assert flags["active_only"] is False
     assert flags["include_without_activity"] is True
 
 
-def test_default_request_and_cockpit_select_the_same_spu_set(catalog_calls):
-    """默认请求的 SPU 集合必须与驾驶舱一致:同样只取目录状态 activate 的 SPU。"""
+def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(catalog_calls):
+    """默认请求与明确放开状态的引擎调用一致，仍按窗口活动裁剪。"""
     endpoint_scope = spu_roi_adapter._scope(SHOP_PK, False, DAY_1, DAY_3)
-    cockpit_scope = ProfitScope(shop_pk=SHOP_PK, start_date=DAY_1, end_date=DAY_3)
+    engine_scope = ProfitScope(
+        shop_pk=SHOP_PK, start_date=DAY_1, end_date=DAY_3, include_inactive=True
+    )
 
     endpoint = _endpoint_read(catalog_calls, endpoint_scope)
     read_overview_in_snapshot(
-        None, scope=cockpit_scope, view=RowView(), calculated_at=CALCULATED_AT
+        None, scope=engine_scope, view=RowView(), calculated_at=CALCULATED_AT
     )
-    cockpit = catalog_calls[-1]
+    engine = catalog_calls[-1]
 
-    assert endpoint["active_only"] is True
+    assert endpoint["active_only"] is False
     assert endpoint["include_without_activity"] is False
     for key in (
         "active_only",
@@ -106,12 +108,12 @@ def test_default_request_and_cockpit_select_the_same_spu_set(catalog_calls):
         "selection",
         "delisted_only",
     ):
-        assert endpoint[key] == cockpit[key]
+        assert endpoint[key] == engine[key]
     # 同一批 SPU:目录查询语句与参数逐字相同
     assert _catalog_query(endpoint_scope, endpoint) == _catalog_query(
-        cockpit_scope, cockpit
+        engine_scope, engine
     )
-    # 明细目录按目录状态过滤;大盘集合(窗口 totals 与按天读)不带任何目录过滤。
+    # 明细目录可显式按状态过滤;大盘集合不带任何目录过滤。
     window_active_only, window_without_activity = impl._scope_catalog_flags(
         endpoint_scope
     )
@@ -170,4 +172,20 @@ def test_include_inactive_scope_still_drops_the_status_filter(catalog_calls):
     )
     flags = catalog_calls[-1]
     assert flags["active_only"] is False
-    assert flags["include_without_activity"] is True
+    assert flags["include_without_activity"] is False
+
+
+@pytest.mark.parametrize("include_all", [False, True])
+@pytest.mark.parametrize("focused", [False, True])
+def test_status_neutral_scope_keeps_activity_and_selection_independent(
+    catalog_calls, include_all, focused
+):
+    scope = spu_roi_adapter._scope(
+        SHOP_PK, include_all, DAY_1, DAY_3,
+        None if focused else ("TEST_SELLER_DEACTIVATED",), focused=focused,
+    )
+    flags = _endpoint_read(catalog_calls, scope)
+    assert flags["active_only"] is False
+    assert flags["delisted_only"] is False
+    assert flags["include_without_activity"] is include_all
+    assert flags["selection"] == scope.effective_selection

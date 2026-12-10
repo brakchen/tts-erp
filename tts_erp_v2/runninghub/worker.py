@@ -41,11 +41,6 @@ from tts_erp_v2.runninghub.client import (
 from tts_erp_v2.runninghub.media import (
     MediaError,
     ObjectStore,
-    dry_run_video,
-    finalize,
-    is_main,
-    probe,
-    validate_image,
 )
 from tts_erp_v2.runninghub.repository import (
     STOPPING_BATCH_STATES,
@@ -194,7 +189,7 @@ class Worker:
             elif stage == "DOWNLOADING":
                 self._download(attempt_id, token, client)
             elif stage == "FINALIZING":
-                self._finalize(attempt_id, token)
+                self._archive_result(attempt_id, token)
         except Exception as error:  # noqa: BLE001 -- boundary retains uncertain paid writes and emits only fixed diagnostics
             # Any unclassified exception is a local failure, never evidence that create failed.
             with self.sessions() as session, session.begin():
@@ -283,12 +278,6 @@ class Worker:
         client: RunningHubClient | None,
     ) -> str:
         content_hash = self.store.fetch(source, path)
-        if name == "video":
-            probe(
-                path
-            )  # Fully decode/count reference frames before spending on generation.
-        else:
-            validate_image(path)
         with self.sessions() as session, session.begin():
             attempt = session.get(GenerationAttempt, attempt_id)
             attempt.asset_hashes = {**attempt.asset_hashes, name: content_hash}
@@ -695,40 +684,40 @@ class Worker:
                     ]
                     explicit = [r for r in videos if str(r.get("nodeId", "")) == "150"]
                     candidates = explicit or [r for r in videos if not r.get("nodeId")]
-                    if not candidates or len(candidates) > 10:
+                    if not candidates:
                         raise MediaError("MAIN_VIDEO_CANDIDATES_INVALID")
-                    valid: list[Path] = []
-                    for index, candidate in enumerate(candidates):
-                        self._renew(attempt_id, token)
-                        path = root / f"candidate-{index}.mp4"
-                        url = candidate.get("url") or candidate.get("fileUrl")
-                        if not isinstance(url, str):
-                            raise MediaError("RESULT_URL_MISSING")
-                        download(url, path)
-                        self._renew(attempt_id, token)
-                        if is_main(probe(path)):
-                            valid.append(path)
-                    if len(valid) != 1:
+                    if len(candidates) != 1:
                         raise MediaError("MAIN_VIDEO_AMBIGUOUS")
-                    raw = valid[0]
-                else:
+                    url = candidates[0].get("url") or candidates[0].get("fileUrl")
+                    if not isinstance(url, str):
+                        raise MediaError("RESULT_URL_MISSING")
                     raw = root / "raw.mp4"
-                    dry_run_video(raw)
+                    self._renew(attempt_id, token)
+                    download(url, raw)
+                else:
+                    with self.sessions() as session:
+                        source = session.get(GenerationJob, attempt.job_id).inputs[
+                            "video"
+                        ]
+                    raw = root / "raw.mp4"
+                    self.store.fetch(source, raw)
                 self._renew(attempt_id, token)
+                if raw.stat().st_size == 0:
+                    raise MediaError("EMPTY_VIDEO_RESULT")
                 stored = self.store.put(raw, f"attempts/{attempt_id}/raw-{token}.mp4")
-                raw_spec = probe(raw)
             with self.sessions() as session, session.begin():
                 state = owned(session, attempt_id, token)
                 if state:
                     if not existing:
-                        self._artifact(session, attempt_id, "raw", stored, raw_spec)
+                        self._artifact(session, attempt_id, "raw", stored, {})
                     state[1].status, state[0].lease_until, state[0].next_poll_at = (
                         "FINALIZING",
                         None,
                         None,
                     )
 
-    def _finalize(self, attempt_id: str, token: str) -> None:
+    def _archive_result(self, attempt_id: str, token: str) -> None:
+        """Register the persisted cloud result unchanged, including older raw artifacts."""
         with self.sessions() as session:
             raw_artifact = session.scalar(
                 select(GenerationArtifact).where(
@@ -736,17 +725,22 @@ class Worker:
                     GenerationArtifact.kind == "raw",
                 )
             )
+            if raw_artifact is None:
+                raise MediaError("RAW_ARTIFACT_MISSING")
+            stored = {
+                "bucket": raw_artifact.bucket,
+                "objectKey": raw_artifact.object_key,
+                "sha256": raw_artifact.sha256,
+            }
         with tempfile.TemporaryDirectory(
-            prefix="rh-final-", dir=os.environ.get("RUNNINGHUB_SPOOL_DIR")
+            prefix="rh-archive-", dir=os.environ.get("RUNNINGHUB_SPOOL_DIR")
         ) as directory:
-            raw, final = Path(directory) / "raw.mp4", Path(directory) / "final.mp4"
-            self.store.fetch_artifact(raw_artifact, raw)
-            spec = finalize(raw, final)
-            stored = self.store.put(final, f"attempts/{attempt_id}/final-{token}.mp4")
+            self.store.fetch_artifact(raw_artifact, Path(directory) / "raw.mp4")
+        self._renew(attempt_id, token)
         with self.sessions() as session, session.begin():
             state = owned(session, attempt_id, token)
             if state:
-                self._artifact(session, attempt_id, "final", stored, spec)
+                self._artifact(session, attempt_id, "final", stored, {})
                 state[1].status, state[1].error, state[0].lease_until = (
                     "SUCCEEDED",
                     None,

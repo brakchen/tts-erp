@@ -3219,49 +3219,40 @@ def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
     assert zero["cpa"] is None
 
 
-def test_spu_roi_include_all_filters_non_active_status(
+def test_spu_roi_include_all_keeps_all_statuses(
     api_client, readonly_key, db_engine
 ):
-    """§5.1-7 目录状态只取 ACTIVE:DEACTIVATE 状态不进行范围。
-
-    默认请求与驾驶舱同口径,只返回目录状态 ACTIVE 且有活动的 SPU;
-    include_all=true 补上无活动的 ACTIVE 目录行,仍然不含 DEACTIVATE。
-    """
+    """默认搜索覆盖所有状态，include_all 只控制无活动目录行。"""
     with Session(db_engine) as sess:
         _seed(sess, _seed_status_mix)
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    # 默认:只含 ACTIVE 且有活动的行(已停用 SPU 不计入)
+    # 默认:所有状态且有活动的行
     r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
     body = r.json()
-    assert body["total"] == 1
+    assert body["total"] == 2
     by_id = {i["spu_id"] for i in body["items"]}
-    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON"}
+    assert by_id == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_ON"}
 
-    # include_all=true:只含 ACTIVE 状态(含无活动),DEACTIVATE 一律排除
+    # include_all=true:所有状态，包含无活动行
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
         params={"q": Q, "include_all": "true"},
     )
     body2 = r2.json()
-    assert body2["total"] == 2
+    assert body2["total"] == 4
     by_id2 = {i["spu_id"] for i in body2["items"]}
-    assert by_id2 == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_ACTIVE_IDLE"}
-    assert "TEST_ROI_SPU_DEACTIVE_ON" not in by_id2
-    assert "TEST_ROI_SPU_DEACTIVE_IDLE" not in by_id2
+    assert by_id2 == {
+        "TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_ACTIVE_IDLE",
+        "TEST_ROI_SPU_DEACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_IDLE",
+    }
 
 
-def test_spu_roi_default_excludes_deactivated_spu_with_sales(
+def test_spu_roi_default_includes_deactivated_spu_with_sales(
     api_client, readonly_key, db_engine
 ):
-    """默认请求不再计入目录状态非 activate 的 SPU(与驾驶舱同口径)。
-
-    店铺里有一个已停用但窗口内仍有销售的 SPU:默认请求不计入它;
-    大盘 totals 是另一套口径:同一店铺、窗口内有活动的全部 SPU(停用的那个也算),
-    所以 totals 的 row_count / total_orders 是 2,与明细行数 1 无关。
-    include_all=true 是"全部 ACTIVE 目录行"(补上无活动行),仍不含已停用 SPU。
-    """
+    """默认明细包含有活动的下架商品，且不改变整店大盘汇总。"""
     seller = "TEST_SELLER_ALIGNED"
 
     def _seed_aligned(sess):
@@ -3296,9 +3287,11 @@ def test_spu_roi_default_excludes_deactivated_spu_with_sales(
     )
     assert default.status_code == 200, default.text
     body = default.json()
-    assert {i["spu_id"] for i in body["items"]} == {"TEST_ROI_SPU_ALIGNED_ACTIVE"}
+    assert {i["spu_id"] for i in body["items"]} == {
+        "TEST_ROI_SPU_ALIGNED_ACTIVE", "TEST_ROI_SPU_ALIGNED_DEACTIVE"
+    }
     # 大盘 totals 用宽集合:同店铺、窗口内有活动的全部 SPU(两个 SPU 各有一张已付款单)
-    # → 2 个 SPU、2 张单;与明细行数(1)无关。
+    # → 2 个 SPU、2 张单。
     assert body["totals"]["row_count"] == 2
     assert body["totals"]["total_orders"] == 2
 
@@ -3310,7 +3303,7 @@ def test_spu_roi_default_excludes_deactivated_spu_with_sales(
     assert every.status_code == 200, every.text
     every_body = every.json()
     assert {i["spu_id"] for i in every_body["items"]} == {
-        "TEST_ROI_SPU_ALIGNED_ACTIVE"
+        "TEST_ROI_SPU_ALIGNED_ACTIVE", "TEST_ROI_SPU_ALIGNED_DEACTIVE"
     }
     # include_all 不改大盘口径:仍是宽集合的 2 个 SPU、2 张单。
     assert every_body["totals"]["row_count"] == 2
@@ -3355,20 +3348,23 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
 
 @pytest.mark.parametrize("include_all", [False, True])
 @pytest.mark.parametrize("selection", ["activity", "exact", "focused"])
-def test_spu_roi_delisted_only_filters_catalog_and_totals(
-    api_client, readonly_key, db_engine, include_all, selection
+@pytest.mark.parametrize("listing", ["all", "listed", "delisted"])
+def test_spu_roi_status_filters_catalog_and_preserves_totals(
+    api_client, readonly_key, db_engine, include_all, selection, listing
 ):
-    """下架白名单在分页前只限定明细行;汇总是宽集合口径。
+    """只有明确选择状态时才按状态过滤，默认接受全部状态。
+
+    下架白名单在分页前只限定明细行;汇总是宽集合口径。
 
     下架白名单不再收窄 totals:totals 用同店铺、窗口内有活动的全部 SPU,与
-    无活动/精确/关注范围的选择无关。种子 10 个状态 SPU 里只有 IDLE 没有
-    下单 → 宽集合 9 个 SPU、9 张单。
+    无活动/精确/关注范围的选择无关。种子里只有 IDLE 没有下单。
     """
     statuses = {
         "DEACTIVATE": "DEACTIVATE", "DELETED": "DELETED",
         "SUSPENDED": "SUSPENDED", "ARCHIVED": "ARCHIVED",
         "LOWER": "deactivate", "ACTIVE": "ACTIVATE", "DRAFT": "DRAFT",
-        "UNKNOWN": "TEST_UNKNOWN", "NULL": None, "IDLE": "DEACTIVATE",
+        "UNKNOWN": "TEST_UNKNOWN", "NULL": None, "IDLE": "SELLER_DEACTIVATED",
+        "SELLER": "SELLER_DEACTIVATED", "SELLER_LOWER": "seller_deactivated",
     }
     selected = set(statuses) - {"ARCHIVED"} if selection != "activity" else set(statuses)
     with Session(db_engine) as sess:
@@ -3392,7 +3388,8 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
         sess.commit()
 
     params = {
-        "shop_pk": shop_pk, "delisted_only": "true",
+        "shop_pk": shop_pk, "listed_only": str(listing == "listed").lower(),
+        "delisted_only": str(listing == "delisted").lower(),
         "include_all": str(include_all).lower(),
     }
     if selection == "exact":
@@ -3403,13 +3400,21 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
     assert response.status_code == 200, response.text
     body = response.json()
-    expected = {"DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER"} & selected
+    if listing == "listed":
+        expected = {"ACTIVE"} & selected
+    elif listing == "delisted":
+        expected = {
+            "DEACTIVATE", "DELETED", "SUSPENDED", "ARCHIVED", "LOWER",
+            "SELLER", "SELLER_LOWER", "IDLE",
+        } & selected
+    else:
+        expected = set(selected)
+    if not include_all:
+        expected.discard("IDLE")
     # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
-    # 10 个状态 SPU 全部计入 row_count;只有 9 张已付款单。下架白名单不收窄它。
-    wide_row_count = 10
-    wide_total_orders = 9
-    if include_all:
-        expected.add("IDLE")
+    # 所有状态都计入 row_count，仅 IDLE 没有已付款单。状态筛选不收窄它。
+    wide_row_count = len(statuses)
+    wide_total_orders = len(statuses) - 1
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
@@ -3420,7 +3425,7 @@ def test_spu_roi_delisted_only_filters_catalog_and_totals(
         "/v2/analytics/spu-roi", headers=headers, params={**params, "limit": 1, "offset": 1}
     )
     assert page.status_code == 200, page.text
-    assert len(page.json()["items"]) == 1
+    assert len(page.json()["items"]) == min(1, max(0, len(expected) - 1))
     assert page.json()["total"] == body["total"]
     assert page.json()["totals"] == body["totals"]
 
@@ -4403,14 +4408,15 @@ def test_spu_roi_page_uses_bootstrap_responsive_layout(api_client, readonly_key)
 
 
 def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, readonly_key):
-    """HeroUI owns modal visibility; hidden price/fee panels have no display override."""
+    """HeroUI owns modal visibility and the focused fee panel retains native hiding."""
     body, _ = _spu_react_document(api_client, readonly_key)
     page = _react_profitability_source("index.tsx")
     summary = _react_profitability_source("Summary.tsx")
     css = _react_profitability_source("profitability.css")
     assert "<Modal.Backdrop isOpen={Boolean(shops.data && !shop)}" in page
     assert "<Modal.Backdrop isOpen={Boolean(image)}" in page
-    assert "hidden={supported !== true}" in summary
+    assert "PriceSummary" not in page
+    assert 'id="price-summary"' not in summary
     assert "hidden={dismissed || !fee.source}" in summary
     assert "d-flex" not in body + page
     for selector in ("#price-summary", "#fee-card"):

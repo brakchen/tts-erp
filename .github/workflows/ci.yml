@@ -258,30 +258,24 @@ jobs:
           cache-dependency-glob: pyproject.toml
 
       # 先探测再决定要不要碰 apt 网络。镜像(ubuntu-26.04)自带 PostgreSQL 18.7,
-      # psql/pg_dump 主版本够用就不装;ffmpeg/ffprobe 镜像不自带,缺失时
-      # tests/api/test_runninghub.py 等 12 个媒体测试会在 fixture setup 直接 ERROR。
+      # psql/pg_dump 主版本够用就不装;ffmpeg 已随 master 移除本地视频处理不再是
+      # 测试依赖(见 tests/fixtures/media/README.md),这里不再探测。
       # AWS runner 访问 Ubuntu 源偶发极慢(实测 14~30 分钟、零输出),因此探测命中时
       # 完全不走 apt;确实要装时用 sudo timeout 加硬上限并保留完整输出,快速失败。
-      - name: 探测系统工具
+      - name: 探测 PostgreSQL 客户端
         id: probe
         run: |
           set -uo pipefail
-          missing=()
           # service 容器是 postgres:18,pg_dump 主版本必须 >= 18 才允许 dump。
           pg_major="$(pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)"
           if [[ "$pg_major" =~ ^[0-9]+$ ]] && [ "$pg_major" -ge 18 ] && command -v psql >/dev/null 2>&1; then
             echo "镜像自带 PostgreSQL 客户端:$(psql --version)"
+            missing=''
           else
             echo "缺少可用的 PostgreSQL 客户端(pg_dump 主版本=${pg_major:-未知})"
-            missing+=(postgresql-client)
+            missing='postgresql-client'
           fi
-          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
-            echo "镜像自带 ffmpeg:$(ffmpeg -version | head -n 1)"
-          else
-            echo "缺少 ffmpeg/ffprobe"
-            missing+=(ffmpeg)
-          fi
-          echo "missing=${missing[*]:-}" >> "$GITHUB_OUTPUT"
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
 
       - name: 缓存 apt 包
         if: steps.probe.outputs.missing != ''
@@ -299,7 +293,6 @@ jobs:
           set -uo pipefail
           apt_opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
           echo "需要安装:${MISSING_PACKAGES}"
-          # shellcheck disable=SC2086 # MISSING_PACKAGES 是探测步骤给出的固定包名列表
           if ! sudo timeout 120 apt-get update "${apt_opts[@]}"; then
             echo 'apt-get update 失败或超过 120s:runner 到 Ubuntu 源不可用,快速失败' >&2
             exit 1

@@ -1558,6 +1558,7 @@ def _canonical_comparison_metric(db_engine, scope, period):
                 end_date=scope["anchor"]
                 - timedelta(days=0 if period == "current" else 7),
                 include_inactive=True,
+                include_without_activity=True,
                 selection=ExactIdsSelection(("TEST_COMPARE_0",)),
             ),
             view=RowView(limit=1),

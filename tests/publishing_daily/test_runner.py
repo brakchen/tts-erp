@@ -216,6 +216,23 @@ def test_recovery_skips_actions_already_seen_terminal(tmp_path):
     assert client.reconciles == []
 
 
+def test_recovery_never_settles_another_phone_s_action(tmp_path):
+    journal = DurableJournal(tmp_path / "journal.json")
+    action = _action()
+    action["deviceSerial"] = "TEST_other_phone"
+    with journal.transaction() as data:
+        data["actions"][action["actionId"]] = {"sessionId": "TEST_session", "action": action}
+    client = FakeClient(recovered={action["actionId"]: {"action": {**action, "status": "leased"}}})
+    device = R.DeviceRunner(
+        scope=SCOPE, client=client, journal=journal, adapter={"lockDirectory": str(tmp_path / "locks")},
+        status=R.DeviceStatus(tmp_path / "status", "TEST_phone"), lock_directory=tmp_path / "locks",
+    )
+    device.session_id = "TEST_session"
+    assert device.recover() == 0
+    assert client.contexts == []
+    assert client.reconciles == []
+
+
 def test_a_second_runner_for_the_same_phone_is_refused(tmp_path):
     holder = R._DeviceLock(tmp_path / "locks", "TEST_phone")
     assert holder.acquire() is True

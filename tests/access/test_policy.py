@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.access import (
     AccessEffect,
     AccessRequest,
-    AuthMode,
     Role,
     clear_credential_cache,
     evaluate_access,
@@ -68,7 +67,6 @@ def test_unknown_route_fails_closed_for_anonymous_request() -> None:
                     accepts_html=False,
                     client_ip="127.0.0.1",
                 ),
-                mode=AuthMode.ENFORCE,
             )
         )
     finally:
@@ -91,7 +89,6 @@ def test_bearer_principal_allows_readonly_route(readonly_key: str) -> None:
                 client_ip="127.0.0.1",
                 bearer_key=readonly_key,
             ),
-            mode=AuthMode.ENFORCE,
         )
     )
 
@@ -119,7 +116,6 @@ def test_auth_store_failure_is_unavailable_in_enforce(monkeypatch) -> None:
                 client_ip="127.0.0.1",
                 bearer_key="TEST_unavailable_key",
             ),
-            mode=AuthMode.ENFORCE,
         )
     )
 
@@ -128,36 +124,9 @@ def test_auth_store_failure_is_unavailable_in_enforce(monkeypatch) -> None:
     assert decision.detail == "auth store unavailable"
 
 
-def test_auth_store_failure_is_shadow_allow(monkeypatch) -> None:
-    from tts_erp_v2.access import _credentials
-
-    def _fail_lookup(_key_hash: str):
-        raise RuntimeError("TEST database unavailable")
-
-    clear_credential_cache()
-    monkeypatch.setattr(_credentials, "_db_lookup", _fail_lookup)
-
-    decision = asyncio.run(
-        evaluate_access(
-            AccessRequest(
-                method="GET",
-                route_path="/v2/commerce/sales-orders",
-                accepts_html=True,
-                client_ip="127.0.0.1",
-                bearer_key="TEST_unavailable_key",
-            ),
-            mode=AuthMode.SHADOW,
-        )
-    )
-
-    assert decision.effect is AccessEffect.SHADOW_ALLOW
-    assert decision.grant.bypass is True
-    assert decision.status == 503
-
-
-def test_bypass_grant_allows_handler_role_gate() -> None:
+def test_unauthenticated_grant_never_allows_handler_role_gate() -> None:
     from tts_erp_v2.access import AccessGrant
 
-    grant = AccessGrant(mode=AuthMode.OFF, bypass=True)
-
-    assert grant.allows(Role.ADMIN) is True
+    grant = AccessGrant()
+    assert not grant.allows(Role.READONLY)
+    assert not grant.allows(Role.ADMIN)

@@ -98,7 +98,6 @@ def factory(current, tmp_path, monkeypatch):
     parent = os.getppid()
     for name, text in {
         "TTS_ERP_DB_URL": value,
-        "TTS_ERP_AUTH_MODE": "enforce",
         "TTS_ERP_TEST_NO_DOTENV": "1",
         "TTS_ERP_FERNET_KEY": TEST_FERNET_KEY,
         live.LAUNCH: "a" * 64,

@@ -16,6 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import TextClause
 
+DEFAULT_PURCHASE_UNIT_COST_CNY = Decimal(40)
+
 PURCHASE_PRICE_JOIN = (
     "LEFT JOIN LATERAL ("
     "  SELECT min(unit_cost) AS unit_cost FROM ("
@@ -71,9 +73,15 @@ _SQL_EFFECTIVE_PURCHASE_PRICES = text(
 
 
 def effective_purchase_prices_query(
-    spu_pks: list[int],
+    spu_pks: list[int], *, manual_only: bool = False,
 ) -> tuple[TextClause, dict[str, Any]]:
     """Expose the source-owned query for same-snapshot batched reads."""
+    if manual_only:
+        return text(
+            "SELECT spu_pk, unit_cost, currency, id AS record_id "
+            "FROM procurement.manual_product_costs WHERE valid_to IS NULL "
+            "AND currency = 'CNY' AND unit_cost > 0 AND spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
+        ), {"spu_pks": spu_pks}
     return _SQL_EFFECTIVE_PURCHASE_PRICES, {"spu_pks": spu_pks}
 
 
@@ -103,6 +111,7 @@ def load_effective_purchase_prices(
 
 
 __all__ = [
+    "DEFAULT_PURCHASE_UNIT_COST_CNY",
     "PURCHASE_PRICE_AMOUNT",
     "PURCHASE_PRICE_CURRENCY",
     "PURCHASE_PRICE_JOINS",

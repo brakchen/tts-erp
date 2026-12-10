@@ -1,7 +1,8 @@
-"""Read-only material import, adapted from batch_plan/store_routes pure rules.
+"""Read-only material import, adapted from the phone tree's pure rules.
 
-No legacy module is imported: store_routes imports device discovery. Sources and
-account bindings are explicit snapshots; this module never probes a phone.
+No legacy module is imported: the phone tree's own modules probe devices.
+Sources and account bindings are explicit snapshots; this module never probes
+a phone.
 """
 
 from __future__ import annotations

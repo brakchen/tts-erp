@@ -9,7 +9,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from starlette.requests import Request
 
-from tts_erp_v2.access import AccessGrant, AuthMode, Role
+from tts_erp_v2.access import AccessGrant, Role
 from tts_erp_v2.api.v2 import admin, sync_status
 from tts_erp_v2.db import base
 from tts_erp_v2.db.models.integration import SyncJob
@@ -32,7 +32,7 @@ def _request(
             "headers": headers,
             "auth_method": method,
             "access_grant": AccessGrant(
-                mode=AuthMode.ENFORCE, role=Role(role), bypass=False
+                role=Role(role)
             ),
         }
     )

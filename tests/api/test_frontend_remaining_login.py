@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from tts_erp_v2.access import AccessGrant, AuthMode, Role
+from tts_erp_v2.access import AccessGrant, Role
 from tts_erp_v2.api.v2 import auth, frontend_pages
 from tts_erp_v2.db import base
 
@@ -65,7 +65,7 @@ def test_public_document_carries_canonical_target_without_business_authority(
 ):
     request = Request({"type": "http", "root_path": prefix})
     request.scope["access_grant"] = AccessGrant(
-        mode=AuthMode.ENFORCE, role=Role.ADMIN, bypass=False
+        role=Role.ADMIN
     )
     target = f"{prefix}/v2/pages/dashboard?source=TEST_login"
     response = frontend_pages.render_frontend_page(

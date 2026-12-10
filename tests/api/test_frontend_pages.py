@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from tests.support.retired_frontend_assets import RETIRED_PAGE_SCRIPTS
-from tts_erp_v2.access import AccessGrant, AuthMode, Role
+from tts_erp_v2.access import AccessGrant, Role
 from tts_erp_v2.access._context import user_pages_var
 from tts_erp_v2.accounts.models import Permission, RolePermission
 from tts_erp_v2.accounts.pages import navigation_pages
@@ -165,21 +165,19 @@ def test_auxiliary_result_document_never_preloads_a_page_chunk(release):
     assert "assets/dashboard.js" not in body
 
 
-@pytest.mark.parametrize("mode,role,bypass,expected", [
-    ("enforce", "readonly", False, {"readwrite": False, "admin": False}),
-    ("enforce", "readwrite", False, {"readwrite": True, "admin": False}),
-    ("enforce", "admin", False, {"readwrite": True, "admin": True}),
-    ("enforce", None, False, {"readwrite": False, "admin": False}),
-    ("off", None, True, {"readwrite": True, "admin": True}),
-    ("shadow", "readonly", True, {"readwrite": True, "admin": True}),
+@pytest.mark.parametrize("role,expected", [
+    ("readonly", {"readwrite": False, "admin": False}),
+    ("readwrite", {"readwrite": True, "admin": False}),
+    ("admin", {"readwrite": True, "admin": True}),
+    (None, {"readwrite": False, "admin": False}),
 ])
 def test_role_hints_use_canonical_grant_not_legacy_role_or_cookie_me(
-    release, mode, role, bypass, expected,
+    release, role, expected,
 ):
     request = _request()
     request.scope["api_key_role"] = "admin"  # Must not override a resolved readonly grant.
     request.scope["access_grant"] = AccessGrant(
-        mode=AuthMode(mode), role=Role(role) if role else None, bypass=bypass,
+        role=Role(role) if role else None,
     )
     response = frontend_pages.render_frontend_page(request, "dashboard")
     assert _bootstrap(bytes(response.body).decode())["roleCapabilities"] == expected

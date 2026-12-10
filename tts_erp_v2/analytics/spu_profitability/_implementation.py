@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.spu_profitability import _query_reader
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
@@ -93,6 +94,7 @@ from tts_erp_v2.plugin.ads.campaign_status import (
     spu_ad_delivery_view,
 )
 from tts_erp_v2.reporting.purchase_cost import (
+    DEFAULT_PURCHASE_UNIT_COST_CNY,
     PurchasePrice,
     effective_purchase_prices_query,
     load_effective_purchase_prices,
@@ -106,7 +108,7 @@ log = logging.getLogger(__name__)
 # ═════════════════════════════════════════════════════════════════════
 
 # K1 默认 = 40 CNY/件（D1 拍板：原 K1=30 作废；≈ $5.95/件 @0.148823）
-K1_DEFAULT_CNY = Decimal(40)
+K1_DEFAULT_CNY = DEFAULT_PURCHASE_UNIT_COST_CNY
 # 平台佣金基线 r̂（dashboard D10 2026-09-06 实测重定）
 # 2026-09-29 起为兜底值：reporting.shop_fee_rate_estimates 有当前口径实测行的
 # 店铺使用近 180 天费率；analytics.shop_fee_rate 每 24h 重算。无新鲜实测样本
@@ -1961,6 +1963,38 @@ def _resolve_shop_fee(
 # ═════════════════════════════════════════════════════════════════════
 
 
+_SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
+
+
+def daily_revenue(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime, vnd_per_cny: Decimal,
+) -> dict[date | None, Decimal]:
+    """Sales-only daily buckets, including undated orders in an all-history read."""
+    from ._formula_v10 import unsettled_net
+
+    catalog = _wide_scope_catalog(sess, scope)
+    if not catalog or scope.shop_pk is None:
+        return {}
+    tz = _scope_reporting_timezone(sess, scope)
+    ws, we = _window_dates(scope.start_date, scope.end_date, tz)
+    fee = _resolve_shop_fee(
+        scope.shop_pk, shop_name=None, override_rate=None, estimates=_load_shop_fee_estimates(sess),
+        fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
+    ).fee_rate
+    params = {"selected_pks": [c["spu_pk"] for c in catalog], "ws": ws, "we": we,
+              "resolved_shop_pk": scope.shop_pk,
+              "paid_statuses": list(PAID_SALES_ORDER_STATUSES), "st0": _CASE_COMPLETED_STATUSES[0],
+              "st1": _CASE_COMPLETED_STATUSES[1], "reporting_timezone": getattr(tz, "key", "UTC")}
+    result: dict[date | None, Decimal] = {}
+    for r in sess.execute(_SQL_SHOP_DAILY_REVENUE, params).mappings():
+        net = Decimal(r["settled_net_vnd"] or 0) / vnd_per_cny + unsettled_net(
+            Decimal(r["unsettled_sales_vnd"] or 0), Decimal(r["confirmed_unsettled_refund_vnd"] or 0),
+            fee, vnd_per_cny)
+        day = r["report_day"]
+        result[day] = result.get(day, Decimal(0)) + net
+    return result
+
+
 def _resolve_costs_batch(
     sess: Session, spu_pks: list[int]
 ) -> dict[int, tuple[Decimal, str]]:
@@ -2326,6 +2360,14 @@ def _projection_scope_aggregate(
     return fields_out
 
 
+_RESOLVED_SHOP_FACTS = {
+    "sales": with_resolved_shop_lines(_SQL_ROI_SALES),
+    "row_status": with_resolved_shop_lines(_SQL_ROI_ROW_STATUS),
+    "refunds": with_resolved_shop_lines(_SQL_ROI_REFUNDS),
+    "projection": with_resolved_shop_lines(_SQL_ROI_PROJECTION),
+}
+
+
 def _query_spu_roi(
     sess: Session,
     *,
@@ -2346,6 +2388,8 @@ def _query_spu_roi(
     w_end: date | None = None,
     projection_lookback_days: int = 30,
     wide_totals: bool = True,
+    manual_costs_only: bool = False,
+    resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
@@ -2510,6 +2554,14 @@ def _query_spu_roi(
         if selected_pks
         else {}
     )
+    if resolve_shop_lines:
+        if shop_pk is None:
+            raise ValueError("resolving order-line products requires a shop")
+        for name, statement in _RESOLVED_SHOP_FACTS.items():
+            if name in fact_queries:
+                fact_queries[name] = ReadQuery(
+                    statement, {**fact_queries[name].params, "resolved_shop_pk": shop_pk}
+                )
     if fee_table_available:
         fact_queries["fees"] = ReadQuery(
             _SQL_SHOP_FEE_RATES,
@@ -2517,7 +2569,7 @@ def _query_spu_roi(
         )
     if selected_pks:
         fact_queries["costs"] = ReadQuery(
-            *effective_purchase_prices_query(selected_pks)
+            *effective_purchase_prices_query(selected_pks, manual_only=manual_costs_only)
         )
     price_request = (
         PriceStatsRequest(
@@ -4001,18 +4053,12 @@ def _scope_catalog_flags(
     daily read and the window totals use the wide set instead, so they no
     longer share this computation with the listing.
 
-    ``include_inactive`` is the only switch that drops the catalog status
-    filter, and a scope that keeps the deactivated rows also keeps the rows
-    without activity.  ``include_without_activity`` is separate: the stable
-    endpoint's ``include_all`` parameter adds the catalog rows without
-    activity and keeps the ACTIVE-only catalog, so the two never travel
-    together.
+    Status and activity are independent: ``include_inactive`` drops the
+    implicit ACTIVATE filter, while explicit listing filters still apply.
+    Only ``include_without_activity`` adds catalog rows with no window facts.
     """
     active_only = not delisted_only and (listed_only or not scope.include_inactive)
-    include_without_activity = (
-        scope.include_inactive or scope.include_without_activity
-    )
-    return active_only, include_without_activity
+    return active_only, scope.include_without_activity
 
 
 def _read_daily_facts(

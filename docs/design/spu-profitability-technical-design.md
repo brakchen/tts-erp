@@ -243,10 +243,10 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 - `shop_pk` 是内部 `commerce.shops.id`，不接受 `shop_id` 作为盈利过滤。
 - `spu_ids` 是当前店铺的业务编号精确匹配；`scope=focused` 由 `reporting.focused_spus(active=true)` 在 DB 内解析。
 - `q` 只过滤行集合的 `spu_id`/标题展示；目标不改变 totals。当前 `_implementation` 的 catalog search 同时参与 selected catalog，开发时必须以测试锁定该语义并将 q 从业务 selection 中分离。
-- `include_all=false` 只含有广告∨有效销售∨退款的 active SPU；`true` 包含所有 ACTIVE 目录 SPU，仍排除 DEACTIVATE/DELETED 等非 active 状态。
-- `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架），与 `include_all` 解耦：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不改变既有行范围。
-- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，明细、总数、汇总和预测样本使用同一范围，并与店铺、精确 SPU / 关注范围相交。此时 `include_all=true` 包含无活动的下架 SPU，覆盖其旧的仅 ACTIVATE 限制；false 仍按活动裁剪明细。两个状态参数默认 false，同时为 true 返回 422。
-- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选恢复原范围。选择按页面独立保存，刷新后恢复。
+- 默认明细不按目录状态裁剪；精确 SPU、搜索和关注范围均可包含 ACTIVATE、SELLER_DEACTIVATED、DEACTIVATE、DELETED 及其他状态。`include_all=false` 仍只含窗口内有活动的 SPU；`true` 再包含无活动目录行。状态与活动两个维度独立。
+- `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架），与 `include_all` 解耦：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不限制状态。
+- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、SELLER_DEACTIVATED、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，与店铺、精确 SPU / 关注范围相交，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。`include_all=true` 包含无活动的下架 SPU；false 仍按活动裁剪明细。两个状态参数默认 false，同时为 true 返回 422。
+- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选时不限制商品状态。选择按页面独立保存，刷新后恢复。
 - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
 - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
 - 预测范围跟随店铺和已应用 exact/focused SPU scope；搜索、排序、分页不改变 prediction totals。
@@ -255,7 +255,7 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 
 ### 6.1 认证、公共前缀与请求约定
 
-所有盈利 JSON 和 HTML 均为 readonly：API key 使用 `Authorization: Bearer` 或 `X-API-Key`，浏览器使用 `tts_erp_session` cookie；生产 `TTS_ERP_AUTH_MODE=enforce`，角色顺序 `readonly < readwrite < admin`。HTML 页需要 `page:spu-roi` 或 `page:focused-spus` 页面权限（具体页面矩阵由 access 层维护）。
+所有盈利 JSON 和 HTML 均为 readonly：API key 使用 `Authorization: Bearer` 或 `X-API-Key`，浏览器使用 `tts_erp_session` cookie；服务固定强制鉴权，角色顺序 `readonly < readwrite < admin`。HTML 页需要 `page:spu-roi` 或 `page:focused-spus` 页面权限（具体页面矩阵由 access 层维护）。
 
 服务直连基址 `http://127.0.0.1:9877`；生产 gateway 为 HTTPS，浏览器通常位于 `/tts`，静态相对路径和 `TTS_ERP_EXTERNAL_PREFIX` 保持前缀。盈利 GET 不执行写入，不要求 CSRF header。默认滑动限流为每 API key/session 每 60 秒 100 次，由 `TTS_ERP_RATE_LIMIT_PER_MIN` 配置；anonymous public paths 不属于盈利 API。
 
@@ -738,7 +738,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 ### 9.1 入口和环境
 
 - Python 服务入口：`tts_erp_v2.app:app`，FastAPI/uvicorn，默认监听 `127.0.0.1:9877`。
-- API 读取仓库根 `.env` 的 `TTS_ERP_DB_URL`、`TTS_ERP_AUTH_MODE`、`TTS_ERP_EXTERNAL_PREFIX`、`TTS_ERP_RATE_LIMIT_PER_MIN`、会话相关环境；不要把 secret 写入本文、HTML 或日志。
+- API 读取仓库根 `.env` 的 `TTS_ERP_DB_URL`、`TTS_ERP_EXTERNAL_PREFIX`、`TTS_ERP_RATE_LIMIT_PER_MIN`、会话相关环境；不要把 secret 写入本文、HTML 或日志。
 - FX 上游 key 只由 sync-worker 的 `EXCHANGERATE_API_KEY` 使用；盈利 API 只读本地 fx cache，禁止请求路径直拨上游。
 - 静态文件来自 `tts_erp_v2/static`，模板来自 `tts_erp_v2/templates`；Bootstrap/Tom Select/Tabulator 自托管。
 

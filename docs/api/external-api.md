@@ -133,8 +133,7 @@ role (`ttserp_ro_…` readonly, `ttserp_rw_…` readwrite, `ttserp_admin_…`
 admin). Roles are linearly ordered `readonly < readwrite < admin`; the
 path classification lives in `tts_erp_v2.access` — unmatched paths default
 to **readwrite**. Handler-level mutation gates consume the same typed
-`AccessGrant`, so `off` and `shadow` semantics remain consistent through the
-handler.
+`AccessGrant`; middleware and handler role checks both enforce the resolved role.
 
 Public (API-key auth-exempt) paths: `/healthz`, `/endpoints`, `/openapi.json`,
 `/docs`, `/redoc`, `/docs/oauth2-redirect`, `/v2/auth/login`,
@@ -154,24 +153,17 @@ route-relative path and therefore also covers `/tts/docs` deployments.
   consuming page as **any-of**, so holding one listed point is enough;
   API-key credentials are not subject to page permission points
 
-The mode is set by env `TTS_ERP_AUTH_MODE=off|shadow|enforce`. In
-`enforce` (production default since 2026-08-20) the service returns the
-error; in `shadow` the would-deny is only logged and never redirected or
-rejected; `off` bypasses middleware and handler role gates entirely
-(development only). Invalid mode values are logged and fail closed as `enforce`.
+Authentication and page permissions are always enforced. The retired
+`TTS_ERP_AUTH_MODE` and `TTS_ERP_PAGE_GATE_MODE` variables are ignored, including
+`off` and `shadow`; they cannot bypass middleware or handler role checks.
+`/healthz` retains `auth_mode: "enforce"` as an observable compatibility field.
 Enforced 401/403 requests, including browser 302 attempts, consume the shared
 denied-request rate-limit budget before response presentation is selected.
 
-The P1 page gate (route → page-permission mapping in
-`tts_erp_v2/accounts/route_pages.py`) has its **own** switch:
-`TTS_ERP_PAGE_GATE_MODE=enforce|shadow`. Production default is `enforce`
-(2026-12-07); `shadow` is the emergency rollback that stops denying and only
-writes `page_gate_shadow` / `would_deny` records to stderr; invalid values
-fail closed as `enforce`. The switch needs a process restart to be observed.
-It only covers the gates added in P1 and only applies to session users — the
-pre-existing page gates (`/v2/pages/*`, `/v2/users*`, `/v2/roles*`,
-`/v2/daily-video*`, `/v2/runninghub*`) stay enforced
-regardless of the switch.
+Page permissions use the route mapping in `tts_erp_v2/accounts/route_pages.py`
+and the existing page-document permissions. All mapped gates are enforced for
+session users; shared endpoints accept any listed page permission. API-key
+credentials continue to use the independent role matrix, without user page gates.
 
 ## Browser session login
 
@@ -603,7 +595,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。`listed_only=true` 只返回目录状态 ACTIVATE（已上架）的 SPU，与 `include_all` 解耦。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接复用 ad_daily product 维度，per-campaign 状态解释唯一出口为 `campaign_status_view` |
+| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。`include_all` 独立控制是否包含无活动 SPU。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接复用 ad_daily product 维度，per-campaign 状态解释唯一出口为 `campaign_status_view` |
 | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
 | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
 
@@ -1419,3 +1411,19 @@ current price even when it comes from retained transaction history.
 - Existing history table names, page permission IDs and historical provenance
   tokens are storage/compatibility identifiers. Prices and history are preserved;
   this change requires no database migration.
+
+经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
+`period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；week/month
+分别为含今天的 7/30 日，上期为紧邻的等长自然日。今日为截至当前，上期包含完整自然日。
+返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
+3 店至 8 店店号开头的店铺。`current/previous` 为期间指标，`days/previousDays` 按日期排列。
+金额为人民币十进制字符串。采购单价取所属商品的当前人民币维护价，缺价的出单件数以
+`defaultPurchaseUnitCost`（默认 40 元/件）估算，纳入总成本、净利、预测净利和广告保本 ROI。
+全历史没有上期，无解的比率为 null。
+广告实时表与日表按店铺、广告账户、接口、计划、商品和日期去重，取更新时间最新的记录，同一时间优先日表。
+`defaultPriceLines` / `previousDefaultPriceLines` 为本期和上期使用默认采购价的明细条数。
+`missingPrices` / `previousMissingPrices` 仍记录缺采购价或件数的明细条数。
+没有件数时，采购成本和总成本为 null。
+`missingSales` / `previousMissingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
+预测净利、广告保本 ROI 为 null。`unlinkedLines` / `previousUnlinkedLines` 记录无法关联商品的明细，
+其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。全历史的上期计数为 null。

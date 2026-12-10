@@ -157,6 +157,7 @@ def _window(
                 start_date=start,
                 end_date=end,
                 include_inactive=True,
+                include_without_activity=True,
                 selection=ExactIdsSelection(tuple(product.spu_id for product in batch)),
             ),
             view=RowView(limit=100),

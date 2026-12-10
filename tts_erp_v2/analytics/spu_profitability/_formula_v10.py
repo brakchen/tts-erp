@@ -800,6 +800,11 @@ def scope_overall_ratios(
     )
 
 
+def unsettled_net(unsettled_sales_vnd: Decimal, confirmed_refund_vnd: Decimal,
+                  fee_rate: Decimal, vnd_per_cny: Decimal) -> Decimal:
+    return (unsettled_sales_vnd - confirmed_refund_vnd) * (1 - fee_rate) / vnd_per_cny
+
+
 def calculate(inputs: FormulaInput) -> FormulaOutput:
     """Calculate one SPU in CNY using the canonical v10 profitability rubric."""
 
@@ -826,11 +831,8 @@ def calculate(inputs: FormulaInput) -> FormulaOutput:
         refund_order_count=inputs.refund_order_count,
     )
 
-    unsettled_net_cny = (
-        (inputs.unsettled_sales_vnd - inputs.confirmed_unsettled_refund_vnd)
-        * (Decimal(1) - inputs.unsettled_fee_rate)
-        / vnd_per_cny
-    )
+    unsettled_net_cny = unsettled_net(inputs.unsettled_sales_vnd, inputs.confirmed_unsettled_refund_vnd,
+                                     inputs.unsettled_fee_rate, vnd_per_cny)
     net_revenue_cny = settled_net_cny + unsettled_net_cny
     cogs_sold_cny = Decimal(inputs.units_sold) * unit_cost_cny
     strict_full_loss_cancelled_cogs_cny = (

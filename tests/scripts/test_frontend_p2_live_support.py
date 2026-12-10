@@ -194,7 +194,8 @@ def test_child_environment_overwrites_stale_launch_and_contains_no_ambient_secre
     assert env["TTS_ERP_TEST_RUN_ID"] == binding.run_id
     assert env["TTS_ERP_TEST_RUN_PROOF"] == os.environ["TTS_ERP_TEST_RUN_PROOF"]
     assert env["TTS_ERP_TEST_P2_LAUNCH_NONCE"] == NONCE
-    assert env["TTS_ERP_AUTH_MODE"] == "enforce" and env["TTS_ERP_TEST_NO_DOTENV"] == "1"
+    assert "TTS_ERP_AUTH_MODE" not in env
+    assert env["TTS_ERP_TEST_NO_DOTENV"] == "1"
 
 
 def test_bad_factory_launch_refuses_before_engine_or_app_construction(monkeypatch):
@@ -215,7 +216,7 @@ def test_revoked_run_proof_cannot_reuse_a_previously_valid_receipt(receipt, monk
         verify(receipt)
 
 
-@pytest.mark.parametrize("field,value", [("TTS_ERP_DB_URL", "postgresql+psycopg://TEST_never_connect@127.0.0.1/tts_erp_prod"), ("TTS_ERP_AUTH_MODE", "off"), ("TTS_ERP_TEST_NO_DOTENV", "0"), ("TTS_ERP_TEST_P2_PARENT_PID", "1"), ("TTS_ERP_TEST_P2_PARENT_START", "1"), ("TTS_ERP_FERNET_KEY", "TEST_foreign_key")])
+@pytest.mark.parametrize("field,value", [("TTS_ERP_DB_URL", "postgresql+psycopg://TEST_never_connect@127.0.0.1/tts_erp_prod"), ("TTS_ERP_TEST_NO_DOTENV", "0"), ("TTS_ERP_TEST_P2_PARENT_PID", "1"), ("TTS_ERP_TEST_P2_PARENT_START", "1"), ("TTS_ERP_FERNET_KEY", "TEST_foreign_key")])
 def test_factory_environment_mismatch_fails_before_engine(tmp_path, current, monkeypatch, field, value):
     live = importlib.import_module(LIVE)
     from tests.support.spu_price_stats_live import TEST_FERNET_KEY
@@ -223,7 +224,7 @@ def test_factory_environment_mismatch_fails_before_engine(tmp_path, current, mon
 
     url, _ = current
     tmp_path.chmod(0o700)
-    for key, text in {"TTS_ERP_DB_URL": url, live.LAUNCH: NONCE, live.ATTESTATION: str(tmp_path / "TEST_new.json"), live.PARENT_PID: str(os.getppid()), live.PARENT_START: authority._process_state(os.getppid())[1], "TTS_ERP_AUTH_MODE": "enforce", "TTS_ERP_TEST_NO_DOTENV": "1", "TTS_ERP_FERNET_KEY": TEST_FERNET_KEY}.items():
+    for key, text in {"TTS_ERP_DB_URL": url, live.LAUNCH: NONCE, live.ATTESTATION: str(tmp_path / "TEST_new.json"), live.PARENT_PID: str(os.getppid()), live.PARENT_START: authority._process_state(os.getppid())[1], "TTS_ERP_TEST_NO_DOTENV": "1", "TTS_ERP_FERNET_KEY": TEST_FERNET_KEY}.items():
         monkeypatch.setenv(key, text)
     monkeypatch.setenv(field, value)
     get_engine = MagicMock()

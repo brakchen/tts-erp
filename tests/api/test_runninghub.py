@@ -1,11 +1,10 @@
-"""Offline HTTP, PostgreSQL races, restart recovery and real FFmpeg acceptance."""
+"""Offline HTTP, PostgreSQL races, restart recovery and original-video exports."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-import os
 import shutil
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -45,10 +44,7 @@ from tts_erp_v2.media.packs import create_pack
 from tts_erp_v2.runninghub.client import RemoteError, RunningHubClient
 from tts_erp_v2.runninghub.media import (
     MediaError,
-    _run,
     archive_path,
-    dry_run_video,
-    finalize,
     sha256,
 )
 from tts_erp_v2.runninghub.planner import (
@@ -195,12 +191,18 @@ def setup(db_engine):
                 VideoTemplate.id.in_([template.id, *data["extraTemplates"]])
             )
         )
-        session.execute(delete(DigitalHumanAsset).where(
-            DigitalHumanAsset.digital_human_id == human.id,
-            DigitalHumanAsset.asset_id.in_(asset_ids),
-        ))
+        session.execute(
+            delete(DigitalHumanAsset).where(
+                DigitalHumanAsset.digital_human_id == human.id,
+                DigitalHumanAsset.asset_id.in_(asset_ids),
+            )
+        )
         session.execute(delete(MediaPack).where(MediaPack.id.in_(data["extraPacks"])))
-        session.execute(delete(DigitalHuman).where(DigitalHuman.id == human.id, DigitalHuman.name == marker))
+        session.execute(
+            delete(DigitalHuman).where(
+                DigitalHuman.id == human.id, DigitalHuman.name == marker
+            )
+        )
         session.execute(delete(MediaAsset).where(MediaAsset.id.in_(asset_ids)))
         session.execute(delete(WorkflowVersion).where(WorkflowVersion.id == version.id))
 
@@ -357,52 +359,16 @@ class MemoryStore:
         return "https://example.com/TEST.mp4"
 
 
-@pytest.fixture(scope="module")
-def generated_media_sources(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path, str, str]:
-    """Generate immutable inputs once; every media test receives private copies."""
-    source_root = tmp_path_factory.mktemp("TEST_runninghub_media_sources")
-    ffmpeg = shutil.which("ffmpeg") or str(Path.home() / ".local/bin/ffmpeg")
-    ffprobe = shutil.which("ffprobe") or str(Path.home() / ".local/bin/ffprobe")
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("RUNNINGHUB_FFMPEG", ffmpeg)
-        dry_run_video(source_root / "TEST_reference.mp4")
-    _run(
-        [
-            ffmpeg,
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=s=16x16",
-            "-frames:v",
-            "1",
-            "-threads",
-            "1",
-            str(source_root / "TEST_image.png"),
-        ]
-    )
-    return source_root, ffmpeg, ffprobe
-
-
 @pytest.fixture()
 def memory_store(tmp_path: Path) -> MemoryStore:
     return MemoryStore(tmp_path)
 
 
 @pytest.fixture()
-def media_tools(
-    generated_media_sources: tuple[Path, str, str],
-    memory_store: MemoryStore,
-    monkeypatch: pytest.MonkeyPatch,
-) -> MemoryStore:
-    source_root, ffmpeg, ffprobe = generated_media_sources
-    monkeypatch.setenv("RUNNINGHUB_FFMPEG", ffmpeg)
-    monkeypatch.setenv("RUNNINGHUB_FFPROBE", ffprobe)
-    for name in ("TEST_reference.mp4", "TEST_image.png"):
-        shutil.copyfile(source_root / name, memory_store.root / name)
+def media_store(memory_store: MemoryStore) -> MemoryStore:
+    """Opaque bytes exercise storage and orchestration without media processing."""
+    (memory_store.root / "TEST_reference.mp4").write_bytes(b"TEST_original_video")
+    (memory_store.root / "TEST_image.png").write_bytes(b"TEST_original_image")
     return memory_store
 
 
@@ -418,12 +384,12 @@ def tick(worker, setup, count=1):
         worker.run_once()
 
 
-def test_dry_run_full_chain_produces_six_exact_finals_and_zip_plan(
-    setup, media_tools, monkeypatch
+def test_dry_run_full_chain_archives_six_originals_and_zip_plan(
+    setup, media_store, monkeypatch
 ):
     worker = Worker(
         setup["sessions"],
-        media_tools,
+        media_store,
         Mock(side_effect=AssertionError("must not call RunningHub")),
     )
     tick(worker, setup, 24)
@@ -447,16 +413,19 @@ def test_dry_run_full_chain_produces_six_exact_finals_and_zip_plan(
             )
             assert {a.kind for a in artifacts} == {"raw", "final"}
             final = next(a for a in artifacts if a.kind == "final")
-            assert final.spec == {
-                "width": 576,
-                "height": 1024,
-                "fps": "24",
-                "frames": 120,
-                "seconds": 5.0,
-                "audio": False,
-            }
+            raw = next(a for a in artifacts if a.kind == "raw")
+            assert final.object_key == raw.object_key
+            assert (
+                final.sha256
+                == raw.sha256
+                == sha256(media_store.root / "TEST_reference.mp4")
+            )
+            assert final.spec == {}
+            assert (
+                media_store.root / final.object_key
+            ).read_bytes() == b"TEST_original_video"
 
-    monkeypatch.setattr(api, "get_store", lambda: media_tools)
+    monkeypatch.setattr(api, "get_store", lambda: media_store)
     with setup["sessions"]() as session:
         response = api.export(setup["batch"], session)
         with zipfile.ZipFile(response.path) as exported:
@@ -470,7 +439,7 @@ def test_dry_run_full_chain_produces_six_exact_finals_and_zip_plan(
 
 
 def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
-    setup, media_tools, monkeypatch
+    setup, media_store, monkeypatch
 ):
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", "TEST_key_" + new_id())
     fake = Mock()
@@ -479,7 +448,7 @@ def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
     fake.create.side_effect = RemoteError("SUBMISSION_UNKNOWN", uncertain=True)
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda key: fake)
+    worker = Worker(setup["sessions"], media_store, lambda key: fake)
     tick(worker, setup, 2)
     assert fake.create.call_count == 1
     with setup["sessions"]() as session, session.begin():
@@ -502,16 +471,15 @@ def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
 
 
 def test_api_roles_idempotency_resolve_retry_and_export(
-    setup, memory_store, monkeypatch
+    readwrite_key, setup, memory_store, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     monkeypatch.setattr(api, "get_store", lambda: memory_store)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     rejected = client.put(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}
     )
@@ -561,32 +529,13 @@ def test_api_roles_idempotency_resolve_retry_and_export(
     )
 
 
-def test_mock_official_chain_selects_vertical_not_first_and_local_recovery(
-    setup, media_tools, monkeypatch
+def test_mock_official_chain_selects_main_node_and_storage_recovery(
+    setup, media_store, monkeypatch
 ):
     import tts_erp_v2.runninghub.worker as worker_module
 
     key = "TEST_RH_" + new_id()
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", key)
-    compare = media_tools.root / "TEST_compare.mp4"
-    _run(
-        [
-            os.environ["RUNNINGHUB_FFMPEG"],
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=gray:s=1024x576:r=24",
-            "-frames:v",
-            "124",
-            "-c:v",
-            "libx264",
-            "-threads",
-            "2",
-            str(compare),
-        ]
-    )
     counts = {"create": 0, "upload": 0}
 
     def handler(request):
@@ -626,10 +575,12 @@ def test_mock_official_chain_selects_vertical_not_first_and_local_recovery(
                 "results": [
                     {
                         "url": "https://result.example/compare?sig=TEST%2Fkeep",
+                        "nodeId": "188",
                         "outputType": "mp4",
                     },
                     {
                         "fileUrl": "https://result.example/main?sig=TEST%2Fkeep",
+                        "nodeId": "150",
                         "fileType": "mp4",
                     },
                 ],
@@ -637,18 +588,15 @@ def test_mock_official_chain_selects_vertical_not_first_and_local_recovery(
         )
 
     def candidate(url, destination):
-        assert "TEST%2Fkeep" in url
-        shutil.copyfile(
-            compare if "/compare?" in url else media_tools.root / "TEST_reference.mp4",
-            destination,
-        )
+        assert url == "https://result.example/main?sig=TEST%2Fkeep"
+        shutil.copyfile(media_store.root / "TEST_reference.mp4", destination)
 
     monkeypatch.setattr(worker_module, "download", candidate)
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
     worker = Worker(
         setup["sessions"],
-        media_tools,
+        media_store,
         lambda secret: RunningHubClient(secret, transport=httpx.MockTransport(handler)),
     )
     tick(worker, setup, 2)
@@ -671,61 +619,38 @@ def test_mock_official_chain_selects_vertical_not_first_and_local_recovery(
         job_id, attempt_id = job.id, job.current_attempt_id
     monkeypatch.setattr(worker_module, "download", candidate)
     tick(worker, setup)
-    # Raw is durable; a local encoder failure must also retain this attempt.
-    real_finalize = worker_module.finalize
+    with setup["sessions"]() as session:
+        assert session.get(GenerationJob, job_id).status == "FINALIZING"
+    fetch_artifact = media_store.fetch_artifact
     monkeypatch.setattr(
-        worker_module, "finalize", Mock(side_effect=MediaError("TEST_encoder"))
+        media_store, "fetch_artifact", Mock(side_effect=MediaError("TEST_storage"))
     )
     tick(worker, setup)
     with setup["sessions"]() as session, session.begin():
         job = session.get(GenerationJob, job_id)
         assert job.status == "FINALIZE_FAILED" and job.current_attempt_id == attempt_id
         job.status = "FINALIZING"
-    monkeypatch.setattr(worker_module, "finalize", real_finalize)
+    monkeypatch.setattr(media_store, "fetch_artifact", fetch_artifact)
     monkeypatch.delenv("RUNNINGHUB_TEST_API_KEY")
     tick(worker, setup)
     with setup["sessions"]() as session:
         assert session.get(GenerationJob, job_id).status == "SUCCEEDED"
+        final = session.scalar(
+            select(GenerationArtifact).where(
+                GenerationArtifact.attempt_id == attempt_id,
+                GenerationArtifact.kind == "final",
+            )
+        )
+        assert final.spec == {}
+        assert final.sha256 == sha256(media_store.root / "TEST_reference.mp4")
+        assert (
+            media_store.root / final.object_key
+        ).read_bytes() == b"TEST_original_video"
         assert (
             session.get(GenerationAttempt, attempt_id).task_id
             == "90071992547409931234567"
         )
     assert counts == {"create": 1, "upload": 2}
-
-
-def test_finalization_retains_optional_audio(media_tools):
-    source = media_tools.root / "TEST_audio.mp4"
-    _run(
-        [
-            os.environ["RUNNINGHUB_FFMPEG"],
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=s=576x1024:r=24",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440",
-            "-t",
-            "5.17",
-            "-c:v",
-            "libx264",
-            "-threads",
-            "2",
-            "-c:a",
-            "aac",
-            str(source),
-        ]
-    )
-    spec = finalize(source, media_tools.root / "TEST_audio_final.mp4")
-    assert (
-        spec["audio"]
-        and spec["frames"] == 120
-        and spec["fps"] == "24"
-        and abs(spec["seconds"] - 5) <= 0.05
-    )
 
 
 def test_download_does_not_leak_key_or_signed_url(tmp_path, monkeypatch, caplog):
@@ -755,7 +680,7 @@ def test_download_does_not_leak_key_or_signed_url(tmp_path, monkeypatch, caplog)
 
 
 def test_node_errors_keep_returned_task_id_and_unknown_status_holds_quota(
-    setup, media_tools, monkeypatch
+    setup, media_store, monkeypatch
 ):
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", "TEST_key")
     fake = Mock()
@@ -772,7 +697,7 @@ def test_node_errors_keep_returned_task_id_and_unknown_status_holds_quota(
     fake.query.return_value = {"status": "TEST_UNKNOWN_STATE"}
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda key: fake)
+    worker = Worker(setup["sessions"], media_store, lambda key: fake)
     tick(worker, setup, 2)
     with setup["sessions"]() as session:
         attempt = session.scalar(
@@ -787,14 +712,13 @@ def test_node_errors_keep_returned_task_id_and_unknown_status_holds_quota(
 
 
 def test_resolve_known_id_recover_and_new_attempt_only_after_terminal_failure(
-    setup, monkeypatch
+    readwrite_key, setup, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     with setup["sessions"]() as session, session.begin():
         quota_id = "TEST_resolution_" + new_id()
         attempt_id = reserve(session, setup["jobs"][0], quota_id, 5)
@@ -802,7 +726,7 @@ def test_resolve_known_id_recover_and_new_attempt_only_after_terminal_failure(
         attempt.lease_until = None
         session.get(GenerationJob, attempt.job_id).status = "SUBMISSION_UNKNOWN"
         session.get(GenerationBatch, setup["batch"]).status = "PAUSED"
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     path = "/v2/runninghub/jobs/" + setup["jobs"][0]
     assert client.post(path + "/retry").status_code == 409
     task_id = "TEST_resolved_" + new_id()
@@ -840,7 +764,6 @@ def test_readonly_and_readwrite_http_gates(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "enforce")
     client = TestClient(app)
     assert client.get("/v2/runninghub/config").status_code == 401
     assert (
@@ -887,25 +810,24 @@ def test_readonly_and_readwrite_http_gates(
 
 
 @pytest.fixture()
-def runninghub_api(monkeypatch):
+def runninghub_api(readwrite_key, monkeypatch):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
-    return TestClient(app)
+    return TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
 
 
 @pytest.mark.parametrize("clip_count", [1, 3])
 def test_first_clip_batch_uses_frozen_template_through_resume_and_zip(
     setup,
     runninghub_api,
-    media_tools,
+    media_store,
     monkeypatch,
     clip_count,
 ):
-    monkeypatch.setattr(api, "get_store", lambda: media_tools)
+    monkeypatch.setattr(api, "get_store", lambda: media_store)
     prefix = "/v2/runninghub"
     client = runninghub_api
     sessions = setup["sessions"]
@@ -915,11 +837,15 @@ def test_first_clip_batch_uses_frozen_template_through_resume_and_zip(
         ids = [clip["assetId"] for clip in original.clips[:clip_count]][::-1]
         asset_ids = list(map(int, ids))
         human_id = int(setup["human"])
-        session.execute(delete(DigitalHumanAsset).where(
-            DigitalHumanAsset.digital_human_id == human_id,
-            DigitalHumanAsset.asset_id.in_(asset_ids),
-        ))
-        pack = create_pack(session, setup["batch"] + "_pack", uuid4(), asset_ids, human_id)
+        session.execute(
+            delete(DigitalHumanAsset).where(
+                DigitalHumanAsset.digital_human_id == human_id,
+                DigitalHumanAsset.asset_id.in_(asset_ids),
+            )
+        )
+        pack = create_pack(
+            session, setup["batch"] + "_pack", uuid4(), asset_ids, human_id
+        )
         setup["extraPacks"].append(pack.id)
 
     def save_template(asset_ids):
@@ -980,7 +906,7 @@ def test_first_clip_batch_uses_frozen_template_through_resume_and_zip(
 
     worker = Worker(
         sessions,
-        media_tools,
+        media_store,
         Mock(side_effect=AssertionError("must not call RunningHub")),
     )
     assert all(worker.run_once() for _ in range(4))
@@ -1171,7 +1097,7 @@ def test_costs_are_decimal_unknown_separate_from_currency(setup):
 
 @pytest.mark.parametrize("code", [804, 813])
 def test_running_or_queued_code_without_task_id_is_not_retryable(
-    setup, media_tools, monkeypatch, code
+    setup, media_store, monkeypatch, code
 ):
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", "TEST_queued_" + new_id())
     fake = Mock()
@@ -1180,7 +1106,7 @@ def test_running_or_queued_code_without_task_id_is_not_retryable(
     fake.create.return_value = {"code": code, "data": None}
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda key: fake)
+    worker = Worker(setup["sessions"], media_store, lambda key: fake)
     tick(worker, setup, 2)
     with setup["sessions"]() as session:
         job = session.scalar(
@@ -1194,21 +1120,20 @@ def test_running_or_queued_code_without_task_id_is_not_retryable(
 
 
 def test_balance_rejection_pauses_credential_until_admin_resume(
-    setup, media_tools, monkeypatch
+    readwrite_key, setup, media_store, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     key = "TEST_balance_" + new_id()
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", key)
     monkeypatch.setenv("RUNNINGHUB_API_KEY", key)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     fake = Mock()
     fake.key = key
     fake.upload.return_value = "openapi/TEST_file"
     fake.create.return_value = {"code": 416, "msg": "TEST_insufficient_balance"}
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda secret: fake)
+    worker = Worker(setup["sessions"], media_store, lambda secret: fake)
     tick(worker, setup)
     with setup["sessions"]() as session, session.begin():
         attempt = session.scalar(
@@ -1230,7 +1155,7 @@ def test_balance_rejection_pauses_credential_until_admin_resume(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     assert client.get("/v2/runninghub/config").json()["dispatchPausedReason"]
     assert client.post("/v2/runninghub/dispatch/resume", json={}).status_code == 409
     assert (
@@ -1243,8 +1168,9 @@ def test_balance_rejection_pauses_credential_until_admin_resume(
         assert reserve(session, untouched, quota_id, 5)
 
 
+@pytest.mark.parametrize("node_id", [None, "150"])
 def test_ambiguous_main_candidates_fail_without_final_artifact(
-    setup, media_tools, monkeypatch
+    setup, media_store, monkeypatch, node_id
 ):
     import tts_erp_v2.runninghub.worker as worker_module
 
@@ -1259,20 +1185,26 @@ def test_ambiguous_main_candidates_fail_without_final_artifact(
     fake.query.return_value = {
         "status": "SUCCESS",
         "results": [
-            {"url": "https://result.example/TEST_1", "outputType": "mp4"},
-            {"url": "https://result.example/TEST_2", "outputType": "mp4"},
+            {
+                "url": "https://result.example/TEST_1",
+                "outputType": "mp4",
+                "nodeId": node_id,
+            },
+            {
+                "url": "https://result.example/TEST_2",
+                "outputType": "mp4",
+                "nodeId": node_id,
+            },
         ],
     }
     monkeypatch.setattr(
         worker_module,
         "download",
-        lambda url, target: shutil.copyfile(
-            media_tools.root / "TEST_reference.mp4", target
-        ),
+        Mock(side_effect=AssertionError("ambiguous outputs must not be downloaded")),
     )
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda key: fake)
+    worker = Worker(setup["sessions"], media_store, lambda key: fake)
     tick(worker, setup, 3)
     with setup["sessions"]() as session:
         job = session.scalar(
@@ -1335,7 +1267,7 @@ def test_full_account_does_not_starve_an_unrelated_batch(setup, monkeypatch):
 
 
 def test_download_query_keeps_additional_usage_without_double_counting(
-    setup, media_tools, monkeypatch
+    setup, media_store, monkeypatch
 ):
     import tts_erp_v2.runninghub.worker as worker_module
 
@@ -1362,12 +1294,12 @@ def test_download_query_keeps_additional_usage_without_double_counting(
         worker_module,
         "download",
         lambda url, target: shutil.copyfile(
-            media_tools.root / "TEST_reference.mp4", target
+            media_store.root / "TEST_reference.mp4", target
         ),
     )
     with setup["sessions"]() as session, session.begin():
         session.get(GenerationBatch, setup["batch"]).mode = "live"
-    worker = Worker(setup["sessions"], media_tools, lambda key: fake)
+    worker = Worker(setup["sessions"], media_store, lambda key: fake)
     tick(worker, setup, 3)
     with setup["sessions"]() as session:
         attempt = session.scalar(
