@@ -1,7 +1,7 @@
 """spu-roi 接口的状态与活动筛选独立，并复用盈利引擎的目录查询。
 
 接口与引擎共用目录 SQL：引擎走 ``read_overview_in_snapshot``，接口走
-``read_legacy_overview``。这些用例
+``read_overview``。这些用例
 不连数据库:把 ``_query_spu_roi`` 换成假实现,捕获两条路径实际使用的目录参数
 与目录查询。
 """
@@ -15,11 +15,12 @@ from typing import Any
 
 import pytest
 
+from tts_erp_v2.analytics import spu_profitability
 from tts_erp_v2.analytics import spu_roi as spu_roi_adapter
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
-    _compat,
+    read_overview,
     read_overview_in_snapshot,
 )
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
@@ -48,17 +49,16 @@ def catalog_calls(monkeypatch) -> list[dict[str, Any]]:
         calls.append(kwargs)
 
     monkeypatch.setattr(impl, "_query_spu_roi", _fake_query_spu_roi)
-    monkeypatch.setattr(_compat, "consistent_read_snapshot", _fake_snapshot)
+    monkeypatch.setattr(spu_profitability, "consistent_read_snapshot", _fake_snapshot)
     return calls
 
 
 def _endpoint_read(calls, scope, *, listed_only=False, delisted_only=False):
     """跑一次已上线接口的读取路径,返回它实际用的目录参数。"""
-    _compat.read_legacy_overview(
+    read_overview(
         None,
         scope=scope,
         view=RowView(),
-        fee_rate=None,
         listed_only=listed_only,
         delisted_only=delisted_only,
     )
@@ -75,20 +75,20 @@ def _catalog_query(scope: ProfitScope, flags: dict[str, Any]):
     return query.statement, query.params
 
 
-def test_wire_include_all_maps_to_the_rows_without_activity(catalog_calls):
-    """include_all 只控制无活动目录行，默认搜索不限制商品状态。"""
-    scope = spu_roi_adapter._scope(SHOP_PK, True, DAY_1, DAY_3)
+def test_wire_default_excludes_rows_without_activity(catalog_calls):
+    """默认活动范围排除无活动目录行，且不限制商品状态。"""
+    scope = spu_roi_adapter._scope(SHOP_PK, DAY_1, DAY_3)
     assert scope.include_inactive is True
-    assert scope.include_without_activity is True
+    assert scope.include_without_activity is False
 
     flags = _endpoint_read(catalog_calls, scope)
     assert flags["active_only"] is False
-    assert flags["include_without_activity"] is True
+    assert flags["include_without_activity"] is False
 
 
 def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(catalog_calls):
     """默认请求与明确放开状态的引擎调用一致，仍按窗口活动裁剪。"""
-    endpoint_scope = spu_roi_adapter._scope(SHOP_PK, False, DAY_1, DAY_3)
+    endpoint_scope = spu_roi_adapter._scope(SHOP_PK, DAY_1, DAY_3)
     engine_scope = ProfitScope(
         shop_pk=SHOP_PK, start_date=DAY_1, end_date=DAY_3, include_inactive=True
     )
@@ -148,7 +148,7 @@ def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(cat
 
 def test_listed_and_delisted_filters_keep_their_semantics(catalog_calls):
     """listed_only / delisted_only 的语义不变。"""
-    scope = spu_roi_adapter._scope(SHOP_PK, False, DAY_1, DAY_3)
+    scope = spu_roi_adapter._scope(SHOP_PK, DAY_1, DAY_3)
 
     listed = _endpoint_read(catalog_calls, scope, listed_only=True)
     assert listed["active_only"] is True
@@ -175,17 +175,16 @@ def test_include_inactive_scope_still_drops_the_status_filter(catalog_calls):
     assert flags["include_without_activity"] is False
 
 
-@pytest.mark.parametrize("include_all", [False, True])
 @pytest.mark.parametrize("focused", [False, True])
 def test_status_neutral_scope_keeps_activity_and_selection_independent(
-    catalog_calls, include_all, focused
+    catalog_calls, focused
 ):
     scope = spu_roi_adapter._scope(
-        SHOP_PK, include_all, DAY_1, DAY_3,
+        SHOP_PK, DAY_1, DAY_3,
         None if focused else ("TEST_SELLER_DEACTIVATED",), focused=focused,
     )
     flags = _endpoint_read(catalog_calls, scope)
     assert flags["active_only"] is False
     assert flags["delisted_only"] is False
-    assert flags["include_without_activity"] is include_all
+    assert flags["include_without_activity"] is True
     assert flags["selection"] == scope.effective_selection

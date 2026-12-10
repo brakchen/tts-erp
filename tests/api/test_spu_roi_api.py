@@ -11,8 +11,8 @@
    取消桶只进信息列不进净额(DEFAULT_K1 + MANUAL 两分支);
    UNPAID 等异常订单的已完结退款按 §4.2 rule 0 防御性进未归属
    (不进 refund_* 桶/行内金额,meta.unattributed_refund_lines +1);
-   fee_rate=NaN/Infinity 非有限值 / 超量级(如 1e9999999) → 422 不 500
-4. 行范围:无活动 SPU 默认排除、include_all=true 包含
+   已移除的 fee_rate 参数不影响自动费率解析
+4. 行范围:默认排除无活动 SPU；精确/关注选择保留无活动行
 5. totals(跨分页)与行加总一致;meta 字段齐全
 6. 页面 GET 200 text/html + 标题 + 静态资源引用 + 设计 token
 
@@ -1253,7 +1253,7 @@ def _seed_window_spu(sess) -> int:
 
 
 def _seed_status_mix(sess) -> None:
-    """include_all 行范围(§5.1-7):ACTIVATE vs DEACTIVATE 目录状态。
+    """活动行范围(§5.1-7):ACTIVATE vs DEACTIVATE 目录状态。
 
     - TEST_ROI_SPU_ACTIVE_ON / DEACTIVE_ON 各有有效销售单(有活动)
     - TEST_ROI_SPU_ACTIVE_IDLE / DEACTIVE_IDLE 仅目录行(无活动)
@@ -1938,7 +1938,11 @@ def test_projection_target_is_empty_when_reporting_window_has_no_activity(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
-        _seed_projection_scenario(sess)
+        spu_pk = _seed_projection_scenario(sess)
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
+            {"id": spu_pk},
+        ).scalar_one()
         sess.commit()
 
     headers = {"Authorization": f"Bearer {readonly_key}"}
@@ -1950,10 +1954,11 @@ def test_projection_target_is_empty_when_reporting_window_has_no_activity(
         "/v2/analytics/spu-roi",
         headers=headers,
         params={
-            **params,
+            "projection_lookback_days": 90,
             "w_start": "2027-01-01",
             "w_end": "2027-01-31",
-            "include_all": "true",
+            "shop_pk": shop_pk,
+            "spu_ids": "TEST_ROI_SPU_PROJECTION",
         },
     ).json()
 
@@ -3178,12 +3183,18 @@ def test_spu_roi_unpaid_order_refund_defensive_unattributed(
 # ─── 行范围(include_all)──────────────────────────────────────────────
 
 
-def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
+def test_spu_roi_exact_selection_keeps_idle_rows(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
-        _seed(sess, _seed_scenario_a)
-        inactive_pk = _seed(sess, _seed_inactive_spu)
+        spu_pk = _seed(sess, _seed_scenario_a)
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
+            {"id": spu_pk},
+        ).scalar_one()
+        inactive_pk = _seed(
+            sess, lambda session: _seed_spu(session, shop_pk, "TEST_ROI_SPU_INACTIVE")
+        )
 
     # 默认:无活动 SPU 不在行范围
     r = api_client.get(
@@ -3195,11 +3206,12 @@ def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
     assert body["total"] == 1
     assert [i["spu_id"] for i in body["items"]] == ["TEST_ROI_SPU_A"]
 
-    # include_all=true:全量目录行,无活动行金额全 0、ROI null
+    # 精确选择无活动商品：金额全 0、ROI null
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": Q, "include_all": "true"},
+        params={"shop_pk": shop_pk,
+                "spu_ids": "TEST_ROI_SPU_A,TEST_ROI_SPU_INACTIVE"},
     )
     body2 = r2.json()
     assert body2["total"] == 2
@@ -3219,10 +3231,10 @@ def test_spu_roi_excludes_inactive_by_default_includes_with_flag(
     assert zero["cpa"] is None
 
 
-def test_spu_roi_include_all_keeps_all_statuses(
+def test_spu_roi_retired_include_all_cannot_expand_activity_scope(
     api_client, readonly_key, db_engine
 ):
-    """默认搜索覆盖所有状态，include_all 只控制无活动目录行。"""
+    """默认搜索覆盖所有状态；已移除的 include_all 不能添加无活动目录行。"""
     with Session(db_engine) as sess:
         _seed(sess, _seed_status_mix)
 
@@ -3234,19 +3246,15 @@ def test_spu_roi_include_all_keeps_all_statuses(
     by_id = {i["spu_id"] for i in body["items"]}
     assert by_id == {"TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_ON"}
 
-    # include_all=true:所有状态，包含无活动行
+    # 旧参数不再拓宽默认活动范围
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
         params={"q": Q, "include_all": "true"},
     )
     body2 = r2.json()
-    assert body2["total"] == 4
-    by_id2 = {i["spu_id"] for i in body2["items"]}
-    assert by_id2 == {
-        "TEST_ROI_SPU_ACTIVE_ON", "TEST_ROI_SPU_ACTIVE_IDLE",
-        "TEST_ROI_SPU_DEACTIVE_ON", "TEST_ROI_SPU_DEACTIVE_IDLE",
-    }
+    assert body2["total"] == 2
+    assert {i["spu_id"] for i in body2["items"]} == by_id
 
 
 def test_spu_roi_default_includes_deactivated_spu_with_sales(
@@ -3310,14 +3318,10 @@ def test_spu_roi_default_includes_deactivated_spu_with_sales(
     assert every_body["totals"]["total_orders"] == 2
 
 
-def test_spu_roi_listed_only_filters_status_without_include_all(
+def test_spu_roi_listed_only_filters_active_rows(
     api_client, readonly_key, db_engine
 ):
-    """listed_only=true 独立限定已上架(ACTIVATE)目录状态,与 include_all 解耦。
-
-    默认行范围("有活动",不按状态裁剪)叠加 listed_only 后只剩 ACTIVATE 且
-    有活动的行;与 include_all 叠加时保持 include_all 的既有目录口径。
-    """
+    """listed_only=true 仅返回已上架且有活动的商品，旧参数不改变范围。"""
     with Session(db_engine) as sess:
         _seed(sess, _seed_status_mix)
 
@@ -3339,18 +3343,14 @@ def test_spu_roi_listed_only_filters_status_without_include_all(
     )
     assert r2.status_code == 200, r2.text
     body2 = r2.json()
-    assert body2["total"] == 2
-    assert {i["spu_id"] for i in body2["items"]} == {
-        "TEST_ROI_SPU_ACTIVE_ON",
-        "TEST_ROI_SPU_ACTIVE_IDLE",
-    }
+    assert body2["total"] == 1
+    assert {i["spu_id"] for i in body2["items"]} == {"TEST_ROI_SPU_ACTIVE_ON"}
 
 
-@pytest.mark.parametrize("include_all", [False, True])
 @pytest.mark.parametrize("selection", ["activity", "exact", "focused"])
 @pytest.mark.parametrize("listing", ["all", "listed", "delisted"])
 def test_spu_roi_status_filters_catalog_and_preserves_totals(
-    api_client, readonly_key, db_engine, include_all, selection, listing
+    api_client, readonly_key, db_engine, selection, listing
 ):
     """只有明确选择状态时才按状态过滤，默认接受全部状态。
 
@@ -3390,7 +3390,6 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
     params = {
         "shop_pk": shop_pk, "listed_only": str(listing == "listed").lower(),
         "delisted_only": str(listing == "delisted").lower(),
-        "include_all": str(include_all).lower(),
     }
     if selection == "exact":
         params["spu_ids"] = ",".join(f"TEST_ROI_DELISTED_{suffix}" for suffix in sorted(selected))
@@ -3409,7 +3408,7 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
         } & selected
     else:
         expected = set(selected)
-    if not include_all:
+    if selection == "activity":
         expected.discard("IDLE")
     # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
     # 所有状态都计入 row_count，仅 IDLE 没有已付款单。状态筛选不收窄它。
@@ -4060,7 +4059,7 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
         sess.commit()
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    # 未知 sort → 422;limit 超上限 → 422;非法 fee_rate → 422
+    # 未知 sort → 422;limit 超上限 → 422
     assert (
         api_client.get(
             "/v2/analytics/spu-roi", headers=h, params={"sort": "bogus"}
@@ -4073,32 +4072,18 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
         ).status_code
         == 422
     )
-    assert (
-        api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"fee_rate": "abc"}
-        ).status_code
-        == 422
-    )
-    # 非有限 Decimal(NaN/Infinity)比较不报错但会穿透到 quantize → 一律 422,不能 500
-    assert (
-        api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"fee_rate": "NaN"}
-        ).status_code
-        == 422
-    )
-    assert (
-        api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"fee_rate": "Infinity"}
-        ).status_code
-        == 422
-    )
-    # 有限但指数量级巨大(1e9999999)会穿透到乘法/_fmt_money quantize → 量级上限 422,不能 500
-    assert (
-        api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"fee_rate": "1e9999999"}
-        ).status_code
-        == 422
-    )
+    # 旧费率参数不再进入 Decimal 解析，也不能覆写店铺费率。
+    for value in ("abc", "NaN", "Infinity", "1e9999999"):
+        response = api_client.get(
+            "/v2/analytics/spu-roi", headers=h,
+            params={"shop_pk": shop_pk, "fee_rate": value},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["meta"]["fee"]["override"] is None
+    parameters = api_client.get("/openapi.json").json()["paths"][
+        "/v2/analytics/spu-roi"
+    ]["get"]["parameters"]
+    assert {"fee_rate", "include_all"}.isdisjoint(p["name"] for p in parameters)
     # 精确 SPU scope 必须有有效值、有界，且不能和展示层 q 混用。
     bad_spu_params = [
         {"spu_ids": ",，，"},
@@ -4255,7 +4240,7 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
     json.dumps(body)
 
 
-def test_spu_roi_fee_rate_override_meta(api_client, readonly_key, db_engine):
+def test_spu_roi_retired_fee_rate_uses_baseline(api_client, readonly_key, db_engine):
     with Session(db_engine) as sess:
         _seed(sess, _seed_scenario_a)
 
@@ -4267,14 +4252,14 @@ def test_spu_roi_fee_rate_override_meta(api_client, readonly_key, db_engine):
     body = r.json()
     assert body["total"] == 1
     meta = body["meta"]
-    assert meta["fee"]["source"] == "user_override"
-    assert meta["fee"]["rate"] == "0.2000"
-    assert meta["fee"]["override"] == "0.2000"
-    # fee_rate=0.20 + 无结算 + refund_rate=0.20；金额统一输出 CNY。
+    assert meta["fee"]["source"] == "baseline"
+    assert meta["fee"]["rate"] == "0.3080"
+    assert meta["fee"]["override"] is None
+    # 旧参数不再覆写基线 0.308；金额统一输出 CNY。
     item = body["items"][0]
-    assert item["platform_fee"] == cny4_from_usd("20")
+    assert item["platform_fee"] == cny4_from_usd("30.8")
     expected_net_profit = (
-        Decimal(2633000) / (USD_VND / USD_CNY) * Decimal("0.8") * Decimal("0.8")
+        Decimal(2633000) / (USD_VND / USD_CNY) * Decimal("0.692") * Decimal("0.8")
         - Decimal(5) * K1_CNY
         - Decimal(10) * USD_CNY
     )
@@ -4297,8 +4282,10 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     body, _ = _spu_react_document(api_client, readonly_key)
     page = _react_profitability_source("index.tsx")
     selection = _react_profitability_source("Selection.tsx")
-    for hook in ("shop-switcher", "shop-modal-list", "filter-w-start", "filter-w-end", "filter-projection-lookback-days", "filter-include-all", "btn-toolbar-more"):
+    for hook in ("shop-switcher", "shop-modal-list", "filter-w-start", "filter-w-end", "filter-projection-lookback-days"):
         assert f'id="{hook}"' in page, hook
+    for retired in ("filter-fee", "filter-include-all", "btn-toolbar-more", "toolbar-more"):
+        assert f'id="{retired}"' not in page
     assert "/v2/commerce/channel-accounts?platform=tiktok" in page
     assert "Boolean(shops.data && !shop)" in page and "请选择店铺" in page
     assert "onPress={() => changeShop(row.id)}" in page
@@ -4330,8 +4317,10 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     assert "params.has('shop_pk')" in query and "params.has('w_start')" in query
     assert "explicitDates ?" in query and "saved.datesTouched === true && datesValid" in query
     assert "text(saved.wStart) <= text(saved.wEnd)" in query
-    for field in ("shopPk", "wStart", "wEnd", "datesTouched", "includeAll", "limit", "sort", "order"):
+    for field in ("shopPk", "wStart", "wEnd", "datesTouched", "limit", "sort", "order"):
         assert field in query.split("export function persistQuery", 1)[1]
+    for retired in ("includeAll", "feePercent", "include_all", "fee_rate"):
+        assert retired not in query
     for region, zone in {"VN": "Asia/Ho_Chi_Minh", "TH": "Asia/Bangkok", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "PH": "Asia/Manila", "CN": "Asia/Shanghai", "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "GB": "Europe/London"}.items():
         assert f"{region}: '{zone}'" in query
     assert "new Intl.DateTimeFormat('en-CA', { timeZone" in query

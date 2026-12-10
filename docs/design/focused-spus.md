@@ -211,7 +211,6 @@ GET /v2/analytics/spu-roi
   &w_start=<可选>
   &w_end=<可选>
   &fee_rate=<可选>
-  &include_all=true
   &sort=<当前排序>
   &order=<当前方向>
   &limit=<分页>
@@ -252,9 +251,9 @@ FocusedSelection 的 implementation 必须：
 
 公式排序和完整 totals 仍可能要求对全部选中 SPU 执行 v10 公式。若未来规模导致不可接受，应在同一 profitability interface 背后优化 SQL/物化事实，而不是新增 focused 专用公式。
 
-#### D4.2 `include_all` 兼容约束
+#### D4.2 无活动关注商品
 
-现有 `include_all` wire 语义与内部 `include_inactive` 命名并不完全直观：当前 `include_all=true` 表示把没有活动的 ACTIVE 目录 SPU 纳入结果，并不等于展示所有下架状态。本功能只复用现有运行时语义，不顺手重命名或扩大状态范围；相关清理另开任务。
+2026-12-10 用户确认删除 `include_all` 请求参数及页面开关。关注范围固定保留已关注的无活动商品；默认活动范围继续排除无活动商品。费率统一使用店铺实测 / 基线，不再支持页面临时覆写。
 
 禁止在重点关注页前端重新计算金额、ROI、费率或汇总。
 
@@ -628,7 +627,7 @@ X-Requested-With: tts-erp
 4. focused membership 不可跨店。
 5. search/pagination 改变 items/total，但不改变 profitability totals。
 6. 相同排序值以 `spu_pk ASC` 最终稳定打破并列，offset pagination 不漂移。
-7. `include_all` 保持现有运行时语义，不因内部重构改变。
+7. 关注范围保留无活动商品，不再发送 `include_all`。
 8. 大范围 fixture 验证 selected relation 下推事实查询，并记录执行计划。
 
 ### 9.3 HTTP wire adapter

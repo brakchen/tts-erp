@@ -873,7 +873,7 @@ def test_price_stats_coverage_isolation_is_per_spu(api_client, readonly_key, db_
         shop_pk=shop_pk,
         w_start=DAY,
         w_end=DAY,
-        include_all="true",
+        spu_ids="TEST_PRICE_SPU_ISO_A,TEST_PRICE_SPU_ISO_B,TEST_PRICE_SPU_ISO_C",
     )
     items = _items(body)
     assert set(items) == {
@@ -1055,14 +1055,14 @@ def test_price_stats_follow_operating_window_by_order_time(
     ] == 4
     assert both["totals"]["priceStats"]["paid"]["mean"] == "26.5000"
 
-    # 窗口无事实 → 目录行仍在（include_all），但价格 no_samples
+    # 窗口无事实 → 精确选择的目录行仍在，但价格 no_samples
     empty = _get(
         api_client,
         readonly_key,
         shop_pk=shop_pk,
         w_start="2026-11-01",
         w_end="2026-11-02",
-        include_all="true",
+        spu_ids="TEST_PRICE_SPU_WINDOW",
     )
     assert _metric(_items(empty)["TEST_PRICE_SPU_WINDOW"], "paid")["mean"] is None
 

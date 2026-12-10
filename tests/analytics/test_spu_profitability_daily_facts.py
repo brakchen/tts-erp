@@ -1001,8 +1001,8 @@ def test_daily_readers_and_row_rule_keep_the_whole_catalog(
 
     ``include_inactive`` reads the whole catalog regardless of status and
     ``include_without_activity`` keeps the SPUs that have no fact at all, so
-    one pre-aggregation job can serve every reader.  The user fee override
-    reaches the formula constants unchanged.
+    one pre-aggregation job can serve every reader. Formula constants use
+    the shared measured-fee / baseline resolver.
     """
 
     shop_pk, spus = daily_shop
@@ -1020,7 +1020,6 @@ def test_daily_readers_and_row_rule_keep_the_whole_catalog(
             session,
             scope=scope,
             calculated_at=_CALCULATED_AT,
-            fee_rate=Decimal("0.25"),
         )
 
     fact_pks = {fact.spu_pk for fact in facts}
@@ -1031,9 +1030,9 @@ def test_daily_readers_and_row_rule_keep_the_whole_catalog(
         catalog_pks, facts, include_without_activity=True
     ) == catalog_pks
     assert {entry.spu_pk for entry in constants.by_spu} == set(catalog_pks)
-    assert {entry.fee_source for entry in constants.by_spu} == {"user_override"}
+    assert {entry.fee_source for entry in constants.by_spu} == {"baseline"}
     assert {entry.unsettled_fee_rate for entry in constants.by_spu} == {
-        Decimal("0.25")
+        seeds.FEE_BASELINE
     }
 
 

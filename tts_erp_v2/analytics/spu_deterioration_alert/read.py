@@ -123,7 +123,6 @@ def _window_items(
             ascending=True,
             limit=_FACT_BATCH_SIZE,
             offset=0,
-            fee_rate=None,
             calculated_at=calculated_at,
             w_start=start,
             w_end=end,

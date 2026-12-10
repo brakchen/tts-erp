@@ -160,8 +160,8 @@ class ProfitScope:
     ``include_inactive`` drops the catalog status filter, so DEACTIVATE /
     DELETED rows stay in the selection.  ``include_without_activity`` keeps the
     catalog rows that have no fact inside the window.  The two are separate
-    because the stable endpoint searches all statuses by default and its
-    ``include_all`` parameter controls only catalog rows without activity.
+    because the stable endpoint searches all statuses by default, while
+    explicit SPU / focused selections also keep catalog rows without activity.
     """
 
     shop_pk: int | None
@@ -259,8 +259,7 @@ class ShopFeeRateEstimate:
 class ShopFeeRateEntry:
     """一个店铺在本次计算中实际使用的平台抽成费率。
 
-    ``source`` ∈ {``user_override``（页面覆写）, ``shop_estimate``（店铺
-    实测快照）, ``baseline``（无可用或已过期的实测样本）}。
+    ``source`` ∈ {``shop_estimate``（店铺实测快照）, ``baseline``（无可用或已过期的实测样本）}。
 
     ``estimate`` 仅 ``shop_estimate`` 有值；``fallback_reason`` 仅
     ``baseline`` 有值（``no_estimate`` / ``stale_estimate``）。

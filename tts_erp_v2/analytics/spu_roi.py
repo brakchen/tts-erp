@@ -35,8 +35,8 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     SpuPriceStats,
     is_price_sort_field,
+    read_overview,
 )
-from tts_erp_v2.analytics.spu_profitability._compat import read_legacy_overview
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.query_params import parse_spu_ids
 from tts_erp_v2.api.v2._common import error_response, request_id
@@ -341,7 +341,7 @@ def _iso_utc(ts: datetime) -> str:
 
 
 def _meta_payload(
-    result, scope: ProfitScope, fee_rate: Decimal | None
+    result, scope: ProfitScope
 ) -> dict[str, Any]:
     basis = result.basis
     if scope.start_date is None and scope.end_date is None:
@@ -368,13 +368,10 @@ def _meta_payload(
         },
         "cost_assumption": _COST_ASSUMPTION,
         "fee": {
-            # Stable-contract compatibility: pre shop-estimate clients consume
-            # ``mode`` ∈ {override, baseline}.  Keep it as a deprecated alias;
-            # ``source`` carries the richer per-shop semantics.
-            "mode": ("override" if basis.fee_source == "user_override" else "baseline"),
+            "mode": "baseline",
             "source": basis.fee_source,
             "rate": _fmt_rate(basis.fee_rate),
-            "override": _fmt_rate(fee_rate) if fee_rate is not None else None,
+            "override": None,
             "degraded": any(entry.source == "baseline" for entry in basis.fee_per_shop),
             "fallback_message": _FEE_FALLBACK_MESSAGE,
             "per_shop": [
@@ -540,7 +537,7 @@ def _meta_payload(
 
 
 def _overview_payload(
-    result, scope: ProfitScope, fee_rate: Decimal | None, price_sort: str | None = None
+    result, scope: ProfitScope, price_sort: str | None = None
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
@@ -553,7 +550,7 @@ def _overview_payload(
                 payload["priceCoverage"] = _price_coverage_payload(stats.coverage)
         items.append(payload)
     totals = _totals_payload(result.totals)
-    meta = _meta_payload(result, scope, fee_rate)
+    meta = _meta_payload(result, scope)
     if price_stats is not None:
         totals["priceStats"] = _price_stats_payload(price_stats.totals)
         totals["priceCoverage"] = _price_coverage_payload(price_stats.totals.coverage)
@@ -566,30 +563,8 @@ def _overview_payload(
     }
 
 
-def _parse_fee_rate(raw: str | None) -> Decimal | None:
-    if raw is None or not raw.strip():
-        return None
-    try:
-        value = Decimal(raw.strip())
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422, detail="fee_rate must be a decimal"
-        ) from exc
-    if not value.is_finite():
-        raise HTTPException(status_code=422, detail="fee_rate must be a finite decimal")
-    if value.copy_abs() > Decimal("1e6"):
-        raise HTTPException(
-            status_code=422,
-            detail="fee_rate out of reasonable range (|fee_rate| <= 1e6)",
-        )
-    if value < 0:
-        raise HTTPException(status_code=422, detail="fee_rate must be >= 0")
-    return value
-
-
 def _scope(
     shop_pk,
-    include_all,
     w_start,
     w_end,
     spu_ids: tuple[str, ...] | None = None,
@@ -602,9 +577,9 @@ def _scope(
             start_date=w_start,
             end_date=w_end,
             # Status is unrestricted unless the caller explicitly requests
-            # listed_only / delisted_only; include_all controls activity only.
+            # listed_only / delisted_only. Explicit selections keep idle rows.
             include_inactive=True,
-            include_without_activity=include_all,
+            include_without_activity=focused or spu_ids is not None,
             spu_ids=spu_ids,
             selection=FocusedSelection() if focused else None,
         )
@@ -636,11 +611,9 @@ def list_spu_roi(
     order: str = Query(default="asc"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    include_all: bool = Query(default=False),
     listed_only: bool = Query(default=False),
     delisted_only: bool = Query(default=False),
     shop_pk: int | None = Query(default=None, ge=1),
-    fee_rate: str | None = Query(default=None, max_length=20),
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
@@ -660,7 +633,6 @@ def list_spu_roi(
         ProjectionPolicy(lookback_days=projection_lookback_days)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    fee_value = _parse_fee_rate(fee_rate)
     try:
         parsed_spu_ids = parse_spu_ids(spu_ids)
     except ValueError as exc:
@@ -678,7 +650,6 @@ def list_spu_roi(
         )
     profit_scope = _scope(
         shop_pk,
-        include_all,
         w_start,
         w_end,
         parsed_spu_ids,
@@ -692,11 +663,10 @@ def list_spu_roi(
         offset=offset,
     )
     try:
-        result = read_legacy_overview(
+        result = read_overview(
             sess,
             scope=profit_scope,
             view=view,
-            fee_rate=fee_value,
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
@@ -716,6 +686,5 @@ def list_spu_roi(
     return _overview_payload(
         result,
         profit_scope,
-        fee_value,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
     )

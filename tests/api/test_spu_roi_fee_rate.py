@@ -1,6 +1,6 @@
 """契约测试：店铺级平台抽成费率在 GET /v2/analytics/spu-roi 的落地。
 
-feature/shop-fee-rate —— 费率解析优先级 ``页面覆写 > 店铺实测 > 全局基线``：
+feature/shop-fee-rate —— 费率解析优先级 ``店铺实测 > 全局基线``：
 
 * ``reporting.shop_fee_rate_estimates`` 有**未过期**快照的店铺 →
   ``meta.fee.source="shop_estimate"``、行级 ``fee_source="shop_estimate"``、
@@ -9,7 +9,7 @@ feature/shop-fee-rate —— 费率解析优先级 ``页面覆写 > 店铺实测
 * 无快照 → ``baseline`` + ``fallback_reason="no_estimate"``。
 * 快照超过 ``MAX_ESTIMATE_AGE_DAYS`` → ``baseline`` +
   ``fallback_reason="stale_estimate"``。
-* ``?fee_rate=`` 覆写优先于一切 → ``user_override``。
+* 已移除的 ``fee_rate`` 请求参数不能覆写店铺实测费率。
 
 独立于 ``test_spu_roi_api.py``（该文件由其他 SPU-ROI lane 占用）。
 """
@@ -61,6 +61,9 @@ def _wipe(db_engine) -> None:
             )
         )
         conn.execute(
+            text("DELETE FROM reporting.focused_spus WHERE spu_id LIKE 'TEST_FEEAPI_%'")
+        )
+        conn.execute(
             text("DELETE FROM commerce.products_spu WHERE spu_id LIKE 'TEST_FEEAPI_%'")
         )
         conn.execute(
@@ -106,6 +109,11 @@ def _seed_shop_with_spu(db_engine, shop_id: str, spu_id: str) -> int:
             ),
             {"shop": shop_pk, "sid": spu_id, "title": f"{spu_id} 标题"},
         )
+        conn.execute(
+            text("INSERT INTO reporting.focused_spus (shop_pk, spu_id, active) "
+                 "VALUES (:shop, :sid, true)"),
+            {"shop": shop_pk, "sid": spu_id},
+        )
         with Session(bind=conn, join_transaction_mode="create_savepoint") as session:
             authorize_test_shop(session, shop_pk, shop_id)
             session.commit()
@@ -145,7 +153,7 @@ def _seed_estimate(
 def _get(api_client, key: str, **params) -> dict:
     resp = api_client.get(
         "/v2/analytics/spu-roi",
-        params={"include_all": "true", **params},
+        params={"scope": "focused", **params},
         headers={"X-API-Key": key},
     )
     assert resp.status_code == 200, resp.text
@@ -241,23 +249,23 @@ def test_stale_estimate_falls_back_to_baseline(
     assert row["fee_rate_used"] == "0.3080"
 
 
-def test_override_beats_shop_estimate(api_client, readonly_key, _fx, db_engine) -> None:
+def test_retired_override_cannot_replace_shop_estimate(api_client, readonly_key, _fx, db_engine) -> None:
     shop_pk = _seed_shop_with_spu(db_engine, "TEST_FEEAPI_C", "TEST_FEEAPI_SPU_C")
     _seed_estimate(db_engine, shop_pk, rate="0.3590")
 
     payload = _get(api_client, readonly_key, shop_pk=shop_pk, fee_rate="0.5")
 
     fee = payload["meta"]["fee"]
-    assert fee["mode"] == "override"
-    assert fee["source"] == "user_override"
-    assert fee["rate"] == "0.5000"
-    assert fee["override"] == "0.5000"
+    assert fee["mode"] == "baseline"
+    assert fee["source"] == "shop_estimate"
+    assert fee["rate"] == "0.3590"
+    assert fee["override"] is None
     entry = fee["per_shop"][0]
-    assert entry["source"] == "user_override"
-    assert entry["estimate"] is None
+    assert entry["source"] == "shop_estimate"
+    assert entry["estimate"] is not None
     row = payload["items"][0]
-    assert row["fee_source"] == "user_override"
-    assert row["fee_rate_used"] == "0.5000"
+    assert row["fee_source"] == "shop_estimate"
+    assert row["fee_rate_used"] == "0.3590"
 
 
 @pytest.mark.parametrize("shop_alias", ["TEST fee alias", "", None])

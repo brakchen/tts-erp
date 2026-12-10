@@ -10,6 +10,8 @@
 >
 > **2026-12-08 行内盈利查证面板已删除：** 四个钻取端点（`GET /v2/analytics/spu-roi/{spu_pk}/{orders|settlements|cases|ads}`）、领域 `read_evidence()` 与 `SpuEvidenceRead`、前端 `DrillDetails.tsx` 及对应测试均已删除，两个页面点击商品行不再展开详情。`explain_spu()` 与 `_detail_*` 明细 SQL 保留，目前只有测试使用。本文 §2.1 第 8 步、§3.4、§5.1/§5.2/§5.3、§6.5 及各处「钻取 / 钻取缓存 / evidence tab」描述随之失效，仅作历史记录，不得据此恢复实现。
 
+> **2026-12-10 筛选精简：** SPU ROI 移除快捷日期按钮；两页均删除临时费率和“含无活动”控件。接口删除 `fee_rate` / `include_all` 请求参数，旧参数按普通未知参数忽略，不再影响计算或行范围。移除费率覆写专用 `_compat.py`，直接复用 `read_overview()`；引擎不再支持手动费率覆写。
+
 ## 1. 权威边界、目标与非目标
 
 ### 1.1 文档职责
@@ -63,7 +65,7 @@ projection 样本 rates/basis 与经营窗口目标在同一快照内聚合，�
 3. 用户在页头“店铺”切换店铺；切换会取消旧请求、清空 SPU 草稿/钻取缓存并重新加载。
 4. 用户可在“SPU”多选中搜索、选择或粘贴逗号分隔的 SPU；“清空”只清草稿和已应用范围，“查询”才提交范围。精确 SPU 范围同时约束当前大盘和预测大盘。
 5. 用户选择经营日期起止日。默认页面 profile 是 `t-1`，但自动填入的覆盖日期不算用户主动选择；日期只改变当前事实和证据。已交付的 30/90 日预测切换只改变大盘预测，保留经营日期。
-6. 用户展开“更多”，可填写本次请求费率覆写或勾选“含无活动”；覆写不持久化，含无活动只控制活动目录行集合。
+6. 两页均不再提供临时费率和“含无活动”开关，删除空的“更多”入口。费率统一使用店铺实测 / 基线；默认按窗口活动裁剪，精确选择和关注范围保留无活动商品。
 7. 用户点击列头排序、分页或每页条数。排序和分页只改变 `items`；`totals` 始终是完整业务范围。
 8. （2026-12-08 起）页面不再提供行内盈利查证面板：点击商品行不会展开详情，也不发任何钻取请求。
 9. 页面以页头同步灯、费率来源、汇率时间、估算标识和后端 warning 帮助用户判断结果是否新鲜、完整或降级。错误可通过重试，不以 200 空结果伪装成功。
@@ -76,7 +78,7 @@ projection 样本 rates/basis 与经营窗口目标在同一快照内聚合，�
 2. 页头：`TikTok Shop · Analytics`、页面标题、店铺 select、当前操作员、广告/订单/物流/妙手/汇率五个新鲜度项。
 3. 费率事实条：来源、费率、实测估计摘要、基线降级说明、右侧“关闭费率提示”按钮。
 4. 大盘结余带：Bootstrap responsive grid，分为总览、有效、退款、全损、国内取消、利润、ROI、预测依据、未结算预测对象、预计十组区域。
-5. 工具栏：SPU 选择行；经营日期行；“更多”展开费率覆写和“含无活动”。
+5. 工具栏：SPU 选择行；经营日期行；不再提供“更多”筛选面板。
 6. 表格元信息（当前排序文案）和横向可滚动主表。
 7. 行内钻取 accordion。
 8. 分页：每页 `50/100/200`、页码提示、上一页/下一页/页码链接。
@@ -106,7 +108,7 @@ Bootstrap `container-fluid`、`row-cols-*` 和 `table-responsive` 负责断点�
 | 页头店铺 select `#shop-switcher` | “店铺” | 始终可用；change 调用 `selectShop()` | 加载时 disabled；空列表显示“无可用店铺”；401 回登录，加载失败显示错误并可重试 |
 | 操作员 `#ops-identity` | “当前操作员：`role` · 退出” | 点击“退出” POST `/v2/auth/logout` | 失败仍回登录；未知用户显示“登录” |
 | 同步灯 `#data-freshness` | 广告、订单、物流、妙手、汇率 | 店铺改变或定时刷新 `/v2/sync/freshness?shop_pk=` | `severity` 仅接受 `ok/warn/crit/unknown`；缺失/非法值按 unknown；时间缺失显示 `—`；错误显示“同步时间加载失败” |
-| 费率条 `#fee-card` | 实测/页面覆写/基线 | overview 成功后更新；关闭按钮仅隐藏本次页面生命周期 | `user_override`、`shop_estimate`、`baseline`、`mixed` 来源均渲染；基线显示降级说明；overview error 不显示旧费率冒充新结果 |
+| 费率条 `#fee-card` | 实测/基线 | overview 成功后更新；关闭按钮仅隐藏本次页面生命周期 | `shop_estimate`、`baseline`、`mixed` 来源均渲染；基线显示降级说明；overview error 不显示旧费率冒充新结果 |
 
 同步 endpoint 零上游外呼；`freshness` 的四个 `sources` 实际来源和红灯规则以 `docs/api/external-api.md` 的同步章节及 `tts_erp_v2/api/v2/sync_status.py` 为准。
 
@@ -137,9 +139,6 @@ Bootstrap `container-fluid`、`row-cols-*` 和 `table-responsive` 负责断点�
 | `#btn-spu-apply` | “查询” | 已选店铺、无 loading/校验、草稿与已应用集合不同时启用；click 应用 selection、清 q、offset=0、重拉 overview | 成功保留选择并更新 URL/local state；422 保留草稿、显示错误 |
 | 日期 `#filter-w-start/end` | 起始日期/截止日期 | 输入合法 `YYYY-MM-DD` 且 start≤end；change 设置 `datesTouched`、offset=0、重拉 | 空值=不限制；非法顺序显示错误；成功在 meta.window 回显；当前实现按店铺时区，未知 region 422 |
 | 预测样本切换 | “预测样本：30 天 / 90 天” | overview 成功后可用；只改变 `projection_lookback_days`、保留经营日期和行分页 | 30 默认；切换期间 disabled/loading；422 显示参数错误；响应竞态按 load version 丢弃旧结果 |
-| `#btn-toolbar-more` | “更多” | click 切换 `aria-expanded` 和 `#toolbar-more` | 面板展开/收起保持字段值 |
-| 费率 `#filter-fee` | “费率覆写”，placeholder“留空=实测” | 可输入非负有限 Decimal；随下一次 overview 请求发送 `fee_rate`，不持久化 | 非法/负值 422；成功在 meta.fee.override 回显 |
-| `#filter-include-all` | “含无活动” | change 重拉；控制 activity catalog 行，不改变业务 formula | 默认 false；空活动时 `items=[]` 但 totals 按 scope 返回 |
 | 表头列排序 | 现有列标题和箭头 | Tabulator headerSort 调整 `sort/order` 后服务端重拉；默认 `roi_real asc` | 排序 loading 不允许旧请求覆盖新请求；稳定次键由后端 `spend`、最终 `spu_pk ASC` |
 | 列开关 `details.op-colswitch`（由 kernel 生成） | “列”/各列 checkbox | change 调用 Tabulator `show/hide`，只改变本地可见列，不发请求 | profile 不允许未知 column id；键盘 Space/Enter 可切换；刷新后按 profile 默认恢复 |
 | 行展开 | 主表任意 SPU 行 | click/键盘 Enter 展开或收起；一次只保留一行；切换行先关闭旧 panel | loading/empty/error/partial/success 由 drill panel 显示；筛选变化强制收起 |
@@ -175,7 +174,7 @@ Bootstrap `container-fluid`、`row-cols-*` 和 `table-responsive` 负责断点�
 
 ### 4.2 状态模型
 
-`state` 当前实际包含：`q`、`spuIds`、`spuSelectionVersion`、`pendingSpuIds`、`spuResolveControllers`、`limit`、`includeAll`、`shopPk`、`shops`、`shopsByPk`、`shopRegion`、`reportingTimeZone`、`wStart`、`wEnd`、`datesTouched`、`projectionLookbackDays: 30|90`、`feeRate`、`openDrillRow`、`drillCache`、`table`、`sort`、`order`、`offset`、`loading`、`loadVersion`、`loadController`、`freshnessTimer`、`selectionQueryable`、`meta`、`enumMap`。该状态值纳入主请求参数和 stale 校验，并持久化为页面 local preference；日期切换重算当前与预计最终值，lookback 切换只改变样本驱动的预测调整。
+`state` 当前实际包含：`q`、`spuIds`、`spuSelectionVersion`、`pendingSpuIds`、`spuResolveControllers`、`limit`、`shopPk`、`shops`、`shopsByPk`、`shopRegion`、`reportingTimeZone`、`wStart`、`wEnd`、`datesTouched`、`projectionLookbackDays: 30|90`、`openDrillRow`、`drillCache`、`table`、`sort`、`order`、`offset`、`loading`、`loadVersion`、`loadController`、`freshnessTimer`、`selectionQueryable`、`meta`、`enumMap`。该状态值纳入主请求参数和 stale 校验，并持久化为页面 local preference；日期切换重算当前与预计最终值，lookback 切换只改变样本驱动的预测调整。
 
 每次主表请求生成不可复用的 `loadVersion` 和 `AbortController`；成功/失败回调先校验 version。AbortError 静默忽略，非 Abort 错误显示状态并保留可重试输入。请求参数只来自 state，q/分页/排序不改变 selection 或 totals。金额/日期格式化集中在 formatter，使用后端精度，不把 parseFloat 结果回传服务器。
 
@@ -216,7 +215,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 2. 校验互斥条件：`q` 与 `spu_ids` 不同传；精确/重点 scope 必须有 `shop_pk`；日期成对且 start≤end；SPU 不超过 100 个且单项≤128 字符；费率是有限非负 Decimal；projection days 只能 30/90。
 3. 领域解析店铺 region 为 IANA 单时区；未知/多时区 region 失败，不猜时区。经营窗口转为 `[local_start, local_end+1day)` UTC 半开区间。
 4. 在快照内解析 selection catalog，得到 selected SPU PK、seller IDs、商品维度和活动过滤。空 focused set 继续返回空 overview，不回退整店。
-5. 读取同一 FX snapshot、统一采购价（由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，再取已核实历史采购成交价；均缺失使用 K1）、店铺 fee-v2 快照/页面 override/0.308 baseline、广告、订单行、结算、售后、物流和同期统计。
+5. 读取同一 FX snapshot、统一采购价（由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，再取已核实历史采购成交价；均缺失使用 K1）、店铺 fee-v2 快照/0.308 baseline、广告、订单行、结算、售后、物流和同期统计。
 6. 订单行按 `spu_pk` 聚合金额/件数；订单事实用 `COUNT(DISTINCT order_pk)`。大盘先建立 selected scope 的完整订单关系，再做全局去重；绝不对分页行求和。
 7. 计算当前值和 projection 分开：独立 30/90 天成熟样本得到风险率；同一 `w_start/w_end` 约束当前事实和待预测风险池，预计最终值按“当前值 + 未来损益调整”计算。
 8. 领域返回 Decimal、date、datetime、Enum；adapter 产生 `{items,total,totals,meta}`，前端只渲染。
@@ -243,9 +242,9 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 - `shop_pk` 是内部 `commerce.shops.id`，不接受 `shop_id` 作为盈利过滤。
 - `spu_ids` 是当前店铺的业务编号精确匹配；`scope=focused` 由 `reporting.focused_spus(active=true)` 在 DB 内解析。
 - `q` 只过滤行集合的 `spu_id`/标题展示；目标不改变 totals。当前 `_implementation` 的 catalog search 同时参与 selected catalog，开发时必须以测试锁定该语义并将 q 从业务 selection 中分离。
-- 默认明细不按目录状态裁剪；精确 SPU、搜索和关注范围均可包含 ACTIVATE、SELLER_DEACTIVATED、DEACTIVATE、DELETED 及其他状态。`include_all=false` 仍只含窗口内有活动的 SPU；`true` 再包含无活动目录行。状态与活动两个维度独立。
-- `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架），与 `include_all` 解耦：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不限制状态。
-- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、SELLER_DEACTIVATED、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，与店铺、精确 SPU / 关注范围相交，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。`include_all=true` 包含无活动的下架 SPU；false 仍按活动裁剪明细。两个状态参数默认 false，同时为 true 返回 422。
+- 默认明细不按目录状态裁剪；精确 SPU、搜索和关注范围均可包含 ACTIVATE、SELLER_DEACTIVATED、DEACTIVATE、DELETED 及其他状态。默认活动范围只含窗口内有活动的 SPU；精确 `spu_ids` 与关注范围保留无活动目录行。状态与活动两个维度独立。
+- `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架）：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不限制状态。
+- `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、SELLER_DEACTIVATED、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，与店铺、精确 SPU / 关注范围相交，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。默认活动范围仍按活动裁剪明细；精确 / 关注范围保留无活动的下架商品。两个状态参数默认 false，同时为 true 返回 422。
 - 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选时不限制商品状态。选择按页面独立保存，刷新后恢复。
 - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
 - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
@@ -273,11 +272,9 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 | `sort` | SortField，默认 `roi_real` | 服务端排序 |
 | `order` | `asc|desc`，默认 `asc` | 非 desc 的值当前被 adapter 当 asc；目标应非法值 422 |
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
-| `include_all` | bool，默认 false | 活动目录范围 |
-| `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态，与 `include_all` 解耦 |
-| `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；可配合 `include_all` 包含无活动的下架商品 |
+| `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态 |
+| `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；精确 / 关注范围保留无活动商品 |
 | `shop_pk` | int≥1 | 内部店铺 PK |
-| `fee_rate` | string Decimal | 页面临时覆写；有限、非负 |
 | `w_start`/`w_end` | ISO date | 经营窗口；店铺当地日含结束日 |
 | `projection_lookback_days` | `30|90`，默认30 | 仅改变独立成熟样本与风险率，非法值 422；不复用 `w_start/w_end` |
 
@@ -669,7 +666,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 - `computed_at`：UTC datetime；目标 overview/result/evidence 共享快照时间。
 - `currency.display` 固定 `CNY`；`native.ad=USD`、`native.sales_refund=VND`、`native.cost=CNY`。
 - `fx`：`snapshot_id` int、`usd_cny/cny_usd/usd_vnd/cny_vnd/vnd_cny` Decimal 字符串、`as_of/as_of_at`、`source=fx-cache`。缺完整 snapshot 返回 503。
-- `fee`：`mode` 是旧 alias（override/baseline）；`source=user_override|shop_estimate|baseline|mixed`；`rate`/`override` 4 位；`degraded` bool；`fallback_message`；`per_shop[]` 的 `shop_pk/shop_name/rate/source/fallback_reason/estimate`。
+- `fee`：`mode` 保留旧 alias（固定 baseline），`override` 固定 null；`source=shop_estimate|baseline|mixed`；`rate` 4 位；`degraded` bool；`fallback_message`；`per_shop[]` 的 `shop_pk/shop_name/rate/source/fallback_reason/estimate`。
 - `window`：广告和 coverage 的首尾日期、窗口说明，并明确 `w_start/w_end` 的店铺本地解释。
 - `warnings[]`：当前代码实际可能有 `default_unit_cost_used`、`unsettled_orders_estimated`、projection warning；未知 warning 原样显示。
 - `presentation`：`rubric_label`、退款警戒阈值、默认成本/未结算提示、`pnl_hints`；`summary_hints.cogs_total/strict_full_loss_cost` 分别解释总采购成本及其中全部全损货本，区别于钻取的取消件货本说明；前端只显示。
@@ -687,7 +684,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | projection | `available`,`no_unsettled_orders`,`insufficient_sample` | 可预测、无未结算订单、样本不足 | `ProjectionStatus`；未知 raw code，不当 0 |
 | profit | `loss`,`profit`,`break_even` | 亏损、盈利、持平 | `_profit_status`；未知 raw code |
 | ROI | `negative`,`non_negative`,`unavailable` | 负、非负、无解 | `_roi_status`；null 为 unavailable |
-| fee source | `user_override`,`shop_estimate`,`baseline`,`mixed` | 页面覆写、店铺实测、全局基线、多店混合 | row 不出现 mixed；未知 raw code |
+| fee source | `shop_estimate`,`baseline`,`mixed` | 店铺实测、全局基线、多店混合 | row 不出现 mixed；未知 raw code |
 | cost source | `PURCHASE_PRICE`,`DEFAULT_K1` | 当前有效统一采购价、40 CNY/件默认 | 当前 ROI producer 输出；内部价格统计仍兼容历史 `MANUAL` 输入，见 [价格统计契约 §1.1](spu-price-statistics.md#11-authority-与名词)；未知 raw code并标数据异常 |
 | case type | `REFUND_ONLY`,`RETURN_AND_REFUND`,`CANCELLATION`,`CANCEL` | 仅退款、退货退款、取消 | business/source DB；未知不纳入计算但 evidence 原值显示 |
 | case completed | `RETURN_OR_REFUND_REQUEST_COMPLETE`,`CANCELLATION_REQUEST_COMPLETE` | 退货/退款完成、取消完成 | `_CASE_COMPLETED_STATUSES`；其他 status 非完成 |
@@ -727,7 +724,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 物流 | `fulfillment.shipments/tracking_events` | delivery/overseas/terminal evidence |
 | 广告 | `plugin.ad_daily` | `mixed_real_cost`、`onsite_roi2_shopping_value`、`onsite_roi2_shopping_sku`；按 endpoint 和 day 过滤 |
 | 成本 | `reporting.purchase_cost` 统一解析器 | 当前有效维护采购价优先，其次已核实历史成交价；缺失使用 40 CNY/件 |
-| 费率 | `reporting.shop_fee_rate_estimates` | 新鲜 `fee-v2` 实测；缺失/过期 0.308；页面覆写优先 |
+| 费率 | `reporting.shop_fee_rate_estimates` | 新鲜 `fee-v2` 实测；缺失/过期 0.308 |
 | 汇率 | `fx.exchange_rate_snapshots/exchange_rates` | 统一 snapshot；广告 USD、销售/退款 VND 转 CNY |
 | 重点 SPU | `reporting.focused_spus` | active membership；按店铺隔离 |
 

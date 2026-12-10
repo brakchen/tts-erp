@@ -91,7 +91,7 @@ def _seed_linked(sess: Session, *, campaign: str, product: str) -> None:
     )
 
 
-def _overview(api_client, key: str, shop_pk: int) -> dict:
+def _overview(api_client, key: str, shop_pk: int, *, spu_ids: str | None = None) -> dict:
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {key}"},
@@ -99,9 +99,7 @@ def _overview(api_client, key: str, shop_pk: int) -> dict:
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
-            # 无广告无销售的 SPU 不在默认活动 scope 内；含无活动 SPU 才能断言
-            # "无投放记录"兜底行。
-            "include_all": "true",
+            **({"spu_ids": spu_ids} if spu_ids else {}),
         },
     )
     assert response.status_code == 200, response.text
@@ -158,7 +156,12 @@ def test_spu_ad_delivery_states(api_client, readonly_key, db_engine):
         )
         sess.commit()
 
-    data = _overview(api_client, readonly_key, shop_pk)
+    # 精确选择保留无活动商品，以验证无投放记录的兜底行。
+    data = _overview(
+        api_client, readonly_key, shop_pk,
+        spu_ids=",".join(f"TEST_AD_DELIVERY_SPU_{suffix}" for suffix in
+                         ("ACTIVE", "PAUSED", "UNOBSERVED", "NONE", "STALE")),
+    )
     rows = {item["spu_pk"]: item for item in data["items"]}
 
     active = rows[spu_active]["ad_delivery"]

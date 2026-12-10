@@ -445,7 +445,6 @@ def test_full_api_payload_unchanged_and_price_population_read_once(
                 "spu_ids": spu_id,
                 "w_start": "2026-09-01",
                 "w_end": "2026-09-01",
-                "include_all": "true",
                 "sort": "paidPriceMean",
             },
         )
