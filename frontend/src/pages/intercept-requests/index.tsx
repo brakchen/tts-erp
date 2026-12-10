@@ -16,7 +16,7 @@ const pageSize = 100;
 export default function RequestRecords({ bootstrap, query, offset, refresh, requestId, onPage, onSelect, refreshRange }: Props) {
   const list = useCaptureRead(bootstrap.rootPath, `/v2/intercept/requests?${query}&limit=${pageSize}&offset=${offset}`, decodeRequests, '列表', refresh);
   const total = list.data?.total;
-  return <section id="records" tabIndex={-1} aria-label="拦截记录" aria-busy={list.loading} className="erp-panel min-w-0 space-y-3 scroll-mt-4">
+  return <section id="records" tabIndex={-1} aria-label="拦截记录" aria-busy={list.loading} className="min-w-0 space-y-3 scroll-mt-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">请求记录</h2><p aria-live="polite">{total == null ? '共 — 条' : `共 ${total.toLocaleString('en-US')} 条`}</p></div>
       <Button variant="secondary" isDisabled={list.loading || list.blocked} onPress={() => { if (!refreshRange?.()) list.retry(); }}>刷新记录</Button></div>
     {list.data ? <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="记录表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="拦截记录">

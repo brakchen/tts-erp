@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Card, toast } from '@heroui/react';
+import { Button, toast } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import ComparisonCharts from './ComparisonCharts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
@@ -65,7 +65,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     selected.defaultPriceLines && `本期 ${selected.defaultPriceLines} 条`,
     selected.previousDefaultPriceLines && `上期 ${selected.previousDefaultPriceLines} 条`,
   ].filter(Boolean) : [];
-  return <Card aria-label="店铺经营对比" className="min-w-0"><Card.Content className="min-w-0 gap-3">
+  return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-lg font-semibold">店铺经营对比</h1>
       <div className="flex flex-wrap gap-1" aria-label="对比周期">
@@ -76,7 +76,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     <div aria-busy={loading} className="grid min-w-0 gap-3">
       {loading ? <ComparisonSkeleton rowCount={data?.rows.length} /> : data && !selected && <p>当前没有可展示的店铺</p>}
       {!loading && data && selected && <>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-default">
+        <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
           <table ref={tableRef} className="w-full whitespace-nowrap text-right text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
@@ -103,5 +103,5 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
         <ComparisonCharts rows={data.rows} row={selected} metric={metric ?? 'profit'} all={period === 'all'} />
       </>}
     </div>
-  </Card.Content></Card>;
+  </section>;
 }

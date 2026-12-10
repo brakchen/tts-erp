@@ -44,7 +44,7 @@ export default function StatsOverview({ rootPath, query, refresh, drill, applied
       isDisabled={value === undefined || Object.entries(filter).some(([key, target]) => Boolean(appliedFilters[key as keyof Filters]) && appliedFilters[key as keyof Filters] !== target)}
       onPress={() => drill(filter)}>筛选{label}</Button>}</section>)}</div>
     <p className="text-sm text-muted" aria-label="今日请求（UTC）">今日请求（UTC）：{stats ? number(stats.today_requests) : '—'}；使用当前非日期筛选，不受所选日期范围限制。</p>
-    <div className="erp-panel min-w-0 space-y-3"><h3>每日请求（UTC）</h3>{stats ? stats.daily.length > 0 ? <DailyChart rows={stats.daily} /> : <p>暂无每日数据</p> : <p>—</p>}
+    <div className="min-w-0 space-y-3"><h3>每日请求（UTC）</h3>{stats ? stats.daily.length > 0 ? <DailyChart rows={stats.daily} /> : <p>暂无每日数据</p> : <p>—</p>}
       {stats && <details><summary className="cursor-pointer">每日明细与分布</summary><div className="mt-3 space-y-4">
         <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="每日请求横向滚动区域"><Table.Content aria-label="每日请求（UTC）" className="erp-table-content erp-compact-table">
           <Table.Header className="erp-table-head"><Table.Column isRowHeader className="erp-table-column">日期（UTC）</Table.Column><Table.Column className="erp-table-column">请求数</Table.Column></Table.Header>

@@ -48,7 +48,7 @@ export default function BuyAssistantRefunds({ bootstrap }: PageProps) {
     <p>按创建时间倒序，最多展示最近 5000 条。「自动记录」来自插件点「取消出货信息」。</p></div>
     {state.loading && <p role="status">加载退款记录中…</p>}
     {state.error && <Alert status="danger"><Alert.Content><Alert.Title>退款记录不可用</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>重试加载</Button></Alert.Content></Alert>}
-    {rows && <section className="erp-panel min-w-0 space-y-2"><h2>退款记录（{rows.length} 条）</h2>
+    {rows && <section className="min-w-0 space-y-2"><h2>退款记录（{rows.length} 条）</h2>
       <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="退款记录">
         <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>订单号</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">来源</Table.Column><Table.Column className="erp-table-column">创建者</Table.Column><Table.Column className="erp-table-column">创建时间</Table.Column><Table.Column className="erp-table-column">更新时间</Table.Column></Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无退款记录</div>}>{rows.map((row) => <Table.Row className="erp-table-row" key={row.orderNo} id={row.orderNo}>
