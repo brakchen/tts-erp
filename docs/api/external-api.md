@@ -1419,3 +1419,14 @@ current price even when it comes from retained transaction history.
 - Existing history table names, page permission IDs and historical provenance
   tokens are storage/compatibility identifiers. Prices and history are preserved;
   this change requires no database migration.
+
+经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
+`period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；week/month
+分别为含今天的 7/30 日，上期为紧邻的等长自然日。今日为截至当前，上期包含完整自然日。
+返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
+3 店至 8 店店号开头的店铺。`current/previous` 为期间指标，`days/previousDays` 按日期排列。
+金额为人民币十进制字符串；无解的比率、缺价影响的成本和利润均为 null。全历史没有上期。
+广告实时表与日表按店铺、广告账户、接口、计划、商品和日期去重，取更新时间最新的记录，同一时间优先日表。
+`missingPrices` / `previousMissingPrices` 分别记录本期和上期缺采购价或件数的明细条数。
+`missingSales` / `previousMissingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
+预测净利、广告保本 ROI 为 null。全历史的上期计数为 null。

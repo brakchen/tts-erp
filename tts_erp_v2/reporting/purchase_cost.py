@@ -71,9 +71,15 @@ _SQL_EFFECTIVE_PURCHASE_PRICES = text(
 
 
 def effective_purchase_prices_query(
-    spu_pks: list[int],
+    spu_pks: list[int], *, manual_only: bool = False,
 ) -> tuple[TextClause, dict[str, Any]]:
     """Expose the source-owned query for same-snapshot batched reads."""
+    if manual_only:
+        return text(
+            "SELECT spu_pk, unit_cost, currency, id AS record_id "
+            "FROM procurement.manual_product_costs WHERE valid_to IS NULL "
+            "AND currency = 'CNY' AND spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
+        ), {"spu_pks": spu_pks}
     return _SQL_EFFECTIVE_PURCHASE_PRICES, {"spu_pks": spu_pks}
 
 
