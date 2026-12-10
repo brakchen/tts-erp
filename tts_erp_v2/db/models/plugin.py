@@ -812,6 +812,8 @@ class BuyAssistantRefund(Base):
 # 点「支揽率」按钮后上报详情页 shopcard 数据，全站共享一份；
 # seller_identity 是稳定身份键（有数字 userId 用 user:<userId>，否则
 # member:<店铺登录名>），seller_member_id 是上报原始串（b2b 后缀可能变化）。
+# 支揽率数据 7 天有效：updated_at 超过 7 天未刷新的行由定时任务软删
+# （deleted_at 非空），插件重新上报同一身份时自动复活。
 class BuyAssistantSupplier(Base):
     __tablename__ = "buy_assistant_suppliers"
     __table_args__ = (
@@ -863,6 +865,7 @@ class BuyAssistantSupplier(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # ── buy_assistant_supplier_logs ─────────────────────────────────────

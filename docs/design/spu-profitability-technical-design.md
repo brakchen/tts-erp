@@ -137,7 +137,7 @@ Bootstrap `container-fluid`、`row-cols-*` 和 `table-responsive` 负责断点�
 | SPU 多选 `#filter-spu-ids` | “SPU”；placeholder“请选择 SPU（支持搜索或批量粘贴）” | 选中店铺后启用；Tom Select 搜索 `/v2/commerce/channel-product-options`；最多 100；逗号/中文逗号粘贴异步校验 | 校验时显示“正在校验 N 个”；不存在值显示反馈；AbortController 取消旧校验；成功后显示“已选择 N 个（待查询）” |
 | `#btn-spu-clear` | “清空” | 有草稿、已应用范围或校验任务且已选店铺时启用；取消校验并清 scope | 清空后 scope 为空，重新加载 activity；未选店铺 disabled |
 | `#btn-spu-apply` | “查询” | 已选店铺、无 loading/校验、草稿与已应用集合不同时启用；click 应用 selection、清 q、offset=0、重拉 overview | 成功保留选择并更新 URL/local state；422 保留草稿、显示错误 |
-| 日期 `#filter-w-start/end` | 起始日期/截止日期 | 输入合法 `YYYY-MM-DD` 且 start≤end；change 设置 `datesTouched`、offset=0、重拉 | 空值=不限制；非法顺序显示错误；成功在 meta.window 回显；当前实现按店铺时区，未知 region 422 |
+| 日期 `#filter-w-start/end` | 起始日期/截止日期 | 输入合法 `YYYY-MM-DD` 且 start≤end；change 设置 `datesTouched`、offset=0、重拉 | 空值=不限制；非法顺序显示错误；成功在 meta.window 回显；固定越南时区，跨店和未知 region 同样适用 |
 | 预测样本切换 | “预测样本：30 天 / 90 天” | overview 成功后可用；只改变 `projection_lookback_days`、保留经营日期和行分页 | 30 默认；切换期间 disabled/loading；422 显示参数错误；响应竞态按 load version 丢弃旧结果 |
 | 表头列排序 | 现有列标题和箭头 | Tabulator headerSort 调整 `sort/order` 后服务端重拉；默认 `roi_real asc` | 排序 loading 不允许旧请求覆盖新请求；稳定次键由后端 `spend`、最终 `spu_pk ASC` |
 | 列开关 `details.op-colswitch`（由 kernel 生成） | “列”/各列 checkbox | change 调用 Tabulator `show/hide`，只改变本地可见列，不发请求 | profile 不允许未知 column id；键盘 Space/Enter 可切换；刷新后按 profile 默认恢复 |
@@ -213,7 +213,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 
 1. adapter 解析 `shop_pk`、`spu_ids`、`scope=focused`、`q`、sort/order、limit/offset、日期、费率和目标 prediction days。
 2. 校验互斥条件：`q` 与 `spu_ids` 不同传；精确/重点 scope 必须有 `shop_pk`；日期成对且 start≤end；SPU 不超过 100 个且单项≤128 字符；费率是有限非负 Decimal；projection days 只能 30/90。
-3. 领域解析店铺 region 为 IANA 单时区；未知/多时区 region 失败，不猜时区。经营窗口转为 `[local_start, local_end+1day)` UTC 半开区间。
+3. 领域固定使用 `Asia/Ho_Chi_Minh`（UTC+7），不依赖店铺 region，跨店查询也沿用同一日界。经营窗口转为 `[vietnam_start, vietnam_end+1day)` UTC 半开区间。
 4. 在快照内解析 selection catalog，得到 selected SPU PK、seller IDs、商品维度和活动过滤。空 focused set 继续返回空 overview，不回退整店。
 5. 读取同一 FX snapshot、统一采购价（由 `tts_erp_v2/reporting/purchase_cost.py` 优先取当前有效维护值，再取已核实历史采购成交价；均缺失使用 K1）、店铺 fee-v2 快照/0.308 baseline、广告、订单行、结算、售后、物流和同期统计。
 6. 订单行按 `spu_pk` 聚合金额/件数；订单事实用 `COUNT(DISTINCT order_pk)`。大盘先建立 selected scope 的完整订单关系，再做全局去重；绝不对分页行求和。
@@ -715,7 +715,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 
 | 事实 | 实际表/字段 | 处理 |
 | --- | --- | --- |
-| 店铺 | `commerce.shops.id/shop_id/region/account_name` | `id=shop_pk`；region 映射时区 |
+| 店铺 | `commerce.shops.id/shop_id/region/account_name` | `id=shop_pk`；盈利报表时区固定为越南 |
 | SPU | `commerce.products_spu.id/spu_id/title/status/main_image_url` | 目录和展示 |
 | 商品行 | `commerce.sales_order_lines.order_pk/spu_pk/quantity/unit_price` | 行 GMV、件数、SPU scope |
 | 订单 | `commerce.sales_orders.status/order_time/paid_at` | `COALESCE(order_time,paid_at)` 归属 |
@@ -792,7 +792,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 领域 | 必须断言 |
 | --- | --- |
 | 参数 | shop/spu scope 互斥、q 规则、sort 全集、日期顺序、fee finite/non-negative、projection days 只接受 30/90 |
-| 时间 | shop local date 半开区间；经营日期改变当前、风险池和预计最终值，但不改变样本 basis/rate；样本 `[A-(D+6),A-7]` 的 30/90 选择；未知时区失败 |
+| 时间 | Vietnam local date 半开区间；经营日期改变当前、风险池和预计最终值，但不改变样本 basis/rate；样本 `[A-(D+6),A-7]` 的 30/90 选择；任何 shop region 均使用越南时区 |
 | scope | activity/exact/focused；空 focused 不回退；SPU 选择同时约束当前和 prediction；q/分页/排序不改变 totals |
 | 去重 | 多 SPU 同订单 totals 订单全局去重；金额按行；退款/取消/全损订单各按订单去重 |
 | 当前 | 已结算不再扣费；未结算只扣同一经营窗口内已确认且尚未反映的退款，不乘当前退款率或预测 `p`；0 ad/无解返回 null |
@@ -819,3 +819,8 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 7. **同步延迟造成跨请求差异**：这是允许的实时读取性质；只要求请求内 repeatable-read，不承诺跨请求强一致。
 
 方案完成条件是：业务文档无公式 diff；新技术文档内目标/当前标记清楚；external-api 不再承载盈利详细契约但保留导航；规范性活跃文档和当前代码注释不引用已删除的旧模块；`docs/archive/**` 与 `CHANGELOG.md` 的历史记录允许保留旧路径作为历史证据，且不构成当前事实源；链接和 diff 检查通过。
+
+
+### 越南统一日历（2026-12-10 用户确认）
+
+SPU ROI / 重点关注 SPU 及共享盈利查询、日级事实、汇总和预测统一使用 `Asia/Ho_Chi_Minh`。`meta.window.timezone` 和 `meta.projection.timezone` 显式声明该口径。页面默认昨日、计算日及同步/汇率时间展示不再随 shop region 或浏览器时区切换。UTC 时间戳仍保持原始瞬时时间，日期窗口在越南零点转成 UTC 半开边界。关联驾驶舱现算与日级预聚合共用该日历；预聚合计算版本升级，旧版本由原有覆盖校验回退现算及定时重算流程处理。

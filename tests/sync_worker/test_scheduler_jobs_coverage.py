@@ -72,12 +72,13 @@ EXPECTED_JOB_INTERVALS = {
     "fx.sync": 3600,
     "analytics.shop_fee_rate": 86400,
     "raw.cold_archive": 1800,
+    "buy_assistant.supplier_retention": 3600,
 }
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 9 system jobs."""
-    assert len(JOBS) == 15
+    """The registry contains 6 TikTok jobs and 10 system jobs."""
+    assert len(JOBS) == 16
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:

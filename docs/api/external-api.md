@@ -413,7 +413,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | --- | --- | --- |
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认店铺当地 T-1。 |
-| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**：开始/结束日期可单边或都不传，两端都不传即全历史。全部店铺时日界取决于数据源——`data_source=engine` 走利润引擎的 UTC 日界，`data_source=preagg` 走各店本地日界，页面会标注。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势（含逐日净利与**按天四个 ROI**）与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily` 及同一 v10 公式，预聚合可用时改读 `analytics.bi_shop_daily`。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。不提供自助查询构造。 |
+| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**：开始/结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势（含逐日净利与**按天四个 ROI**）与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily` 及同一 v10 公式，预聚合可用时改读 `analytics.bi_shop_daily`。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。不提供自助查询构造。 |
 | `GET /v2/pages/spu-profit-deterioration` | readonly + `page:spu-profit-deterioration` | 保留既有入口的 SPU 盈利表现对比。只读消费同名 analytics API；默认 7 天、辅助 3 天，店铺/精确内部 SPU/活动范围/日期/分页可恢复。显示两期盈利原值、展示变化、订单/广告消耗、无单投放事实和来源限制；旧结果可读，日期不得超过后台上限；详情进入同店业务 SPU 与明确经营日期。没有阈值、severity/state/sample/layer、告警数量或配置写操作。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
@@ -892,6 +892,13 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
 `plugin.buy_assistant_supplier_logs` 记录每次变更前后的快照
 （只有 `zhilRate` / `shopName` / `shopData` 变化才写日志，创建不写）。
 
+**数据 7 天有效**：支揽率是动态履约指标，过期数据会误导采购。`updated_at`
+（最后一次数据变化/上报时间，同值上报同样刷新）超过 7 天未刷新的记录由
+定时任务 `buy_assistant.supplier_retention`（每小时）软删（`deleted_at`
+标记）；GET 查询同时按 `updated_at` 保留期过滤，清扫间隙内已过期未清扫的
+记录也不返回。插件重新上报同一身份时自动复活并重新开始 7 天有效期。
+复活计入 POST 响应的 `updated`；值未变时不写变更日志。
+
 #### `GET /v2/buy-assistant/suppliers?names=…&names=…`
 
 按店铺名批量查询（重复参数，最多 200 个，去空去重）。响应 `data.records[]`：
@@ -940,6 +947,10 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
   `lastOfferId` / `sellerMemberId`，不记日志
 - 同一数字 `sellerUserId` 的 `b2b-...` 后缀变化时更新同一行（`seller_member_id`
   跟随最新上报，不记日志）
+- 过期被软删（`deleted_at` 非空）的记录重新上报时自动复活，计入 `updated`；
+  值未变不记日志
+- 每次接受的上报（含值未变的同值上报）都刷新 `updated_at`，保留期从最近
+  一次上报起算；同值上报仍计入 `unchanged`、不写日志
 
 ### Alibaba Sync (`/v2/alibaba-sync/*`)
 
@@ -1441,3 +1452,6 @@ current price even when it comes from retained transaction history.
 驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
 广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围
 相同的情况下，两块净利采用相同口径。调用方省略参数时保留原有接口口径。
+
+
+SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone`、`meta.projection.timezone` 声明 `Asia/Ho_Chi_Minh`。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。

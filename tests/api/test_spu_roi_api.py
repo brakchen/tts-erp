@@ -3558,8 +3558,12 @@ def test_spu_roi_ad_query_pushes_shop_scope_and_index_contract():
     assert "CONCURRENTLY IF NOT EXISTS" in migration
 
 
-def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key, db_engine):
-    """VN shop date filters include complete Ho Chi Minh calendar days."""
+@pytest.mark.parametrize("region", ["VN", "CN", "GB", "US", None])
+@pytest.mark.parametrize("single_shop", [False, True])
+def test_spu_roi_date_window_always_uses_vietnam_midnights(
+    api_client, readonly_key, db_engine, region, single_shop
+):
+    """Every region and cross-shop query uses complete Vietnam calendar days."""
     local_day = date(2026, 9, 1)
     start, end = profitability_impl._window_dates(
         local_day, local_day, ZoneInfo("Asia/Ho_Chi_Minh")
@@ -3575,7 +3579,7 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
     assert gb_end - gb_start == timedelta(hours=23)
 
     with Session(db_engine) as sess:
-        shop_pk = _seed_shop(sess, "TEST_SELLER_LOCAL_DAY")
+        shop_pk = _seed_shop(sess, "TEST_SELLER_LOCAL_DAY", region=region)
         spu_pk = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_LOCAL_DAY")
         for order_id, order_iso in (
             ("BEFORE", "2026-08-31T16:59:59+00:00"),
@@ -3601,7 +3605,7 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
-            "shop_pk": shop_pk,
+            **({"shop_pk": shop_pk} if single_shop else {}),
             "q": "TEST_ROI_SPU_LOCAL_DAY",
             "w_start": local_day.isoformat(),
             "w_end": local_day.isoformat(),
@@ -3609,9 +3613,11 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
     )
     assert response.status_code == 200, response.text
     assert response.json()["totals"]["total_orders"] == 2
+    assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert response.json()["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
-def test_spu_roi_rejects_date_window_for_ambiguous_shop_region(
+def test_spu_roi_date_window_accepts_a_shop_without_a_region_timezone(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
@@ -3628,8 +3634,8 @@ def test_spu_roi_rejects_date_window_for_ambiguous_shop_region(
             "w_end": "2026-09-01",
         },
     )
-    assert response.status_code == 422
-    assert "region=US" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
 def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
@@ -4321,16 +4327,16 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
         assert field in query.split("export function persistQuery", 1)[1]
     for retired in ("includeAll", "feePercent", "include_all", "fee_rate"):
         assert retired not in query
-    for region, zone in {"VN": "Asia/Ho_Chi_Minh", "TH": "Asia/Bangkok", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "PH": "Asia/Manila", "CN": "Asia/Shanghai", "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "GB": "Europe/London"}.items():
-        assert f"{region}: '{zone}'" in query
+    assert "REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh'" in query
     assert "new Intl.DateTimeFormat('en-CA', { timeZone" in query
-    assert "shop.region" in page and "shiftDay(today, -1)" in page
+    assert "reportingDate(new Date())" in page and "shiftDay(today, -1)" in page
     assert "query.datesTouched" in page and "wStart: yesterday, wEnd: yesterday" in page
     assert 'type="date"' in page and "data-date-preset={id}" in page
     assert "datePresets(today)" in page
     assert "option.start !== month.start || option.end !== month.end" in query
     assert "销售/退款起始日期（空 = 不限）" in page and "销售/退款截止日期（空 = 不限）" in page
-    assert "无法确定报表时区" in page and "!unknownZone" in page
+    assert "unknownZone" not in page and "reportingZone(" not in query
+    assert "越南时间（UTC+7）" in page
     assert "flatpickr" not in page + query and "bootstrap-datepicker" not in page + query
 
 

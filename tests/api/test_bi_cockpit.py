@@ -357,7 +357,7 @@ def test_cockpit_reconciles_totals_series_and_previous_window(
         "days": 1,
         "preset": "custom",
         "timezone": "Asia/Ho_Chi_Minh",
-        "timezone_source": "shop",
+        "timezone_source": "vietnam",
         "previous_start": "2026-08-31",
         "previous_end": "2026-08-31",
     }
@@ -746,7 +746,7 @@ def test_cockpit_daily_roi_is_null_on_a_day_without_facts(
     for field in ROI_FIELDS:
         assert gap[field] is None
 
-def test_cockpit_all_shops_uses_the_engine_utc_window(api_client, readonly_key, seeded):
+def test_cockpit_all_shops_uses_the_engine_vietnam_window(api_client, readonly_key, seeded):
     response = api_client.get(
         "/v2/bi/cockpit",
         params={"start_date": "2026-09-01", "end_date": "2026-09-01"},
@@ -754,8 +754,8 @@ def test_cockpit_all_shops_uses_the_engine_utc_window(api_client, readonly_key, 
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["range"]["timezone"] == "UTC"
-    assert payload["range"]["timezone_source"] == "all-shops-utc"
+    assert payload["range"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert payload["range"]["timezone_source"] == "vietnam"
     assert payload["scope"]["shop_pk"] is None
     assert payload["scope"]["shop_count"] == 1
     assert payload["series"][0]["order_count"] == 1

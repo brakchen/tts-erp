@@ -19,13 +19,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
     FormulaOutput,
@@ -71,7 +71,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitScope,
     ProjectionBasis,
     ProjectionStatus,
-    ReportingTimezoneUnavailable,
     ShopDailyScopeCounts,
     ShopFeeRateEntry,
     ShopFeeRateEstimate,
@@ -132,19 +131,7 @@ _DELIVERY_TERMINAL_SHIPMENT_STATUSES = ("DELIVERED",)
 # 明细 orders 上限（D6 拍板；原行内钻取面板已删除，仅 explain_spu 使用）
 _ORDERS_MAX = 500
 
-# Keep aligned with the single-timezone region whitelist documented in
-# docs/api/upstream-contract-shop-region-by-external.md §4 and the ROI UI.
-_REGION_TIME_ZONES = {
-    "VN": "Asia/Ho_Chi_Minh",
-    "TH": "Asia/Bangkok",
-    "SG": "Asia/Singapore",
-    "MY": "Asia/Kuala_Lumpur",
-    "PH": "Asia/Manila",
-    "CN": "Asia/Shanghai",
-    "JP": "Asia/Tokyo",
-    "KR": "Asia/Seoul",
-    "GB": "Europe/London",
-}
+
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -1780,78 +1767,18 @@ def _row_int(value: Any) -> int:
 
 
 def _shop_reporting_timezone(
-    sess: Session,
-    *,
-    shop_pk: int | None,
-    only_spu_pk: int | None = None,
+    sess: Session, *, shop_pk: int | None
 ) -> tzinfo:
-    """Resolve a store's report timezone; cross-shop legacy reads use UTC.
-
-    Date-only filters are interpreted in the shop's local calendar. When no
-    single shop can be identified (legacy cross-shop read), UTC remains the
-    explicit compatibility timezone rather than guessing one shop's region.
-    """
-    if shop_pk is None and only_spu_pk is None:
-        return UTC
-
+    """Use the Vietnam calendar for every scope, retaining shop authorization."""
     if shop_pk is not None:
         require_authorized_shop(sess, shop_pk=shop_pk)
-        row = sess.execute(
-            text("SELECT region FROM commerce.shops WHERE id = :shop_pk"),
-            {"shop_pk": shop_pk},
-        ).first()
-    else:
-        row = sess.execute(
-            text(
-                "SELECT s.region FROM commerce.products_spu p "
-                "JOIN commerce.shops s ON s.id = p.shop_pk WHERE p.id = :spu_pk AND "
-                + authorized_shop_clause("s")
-            ),
-            {"spu_pk": only_spu_pk},
-        ).first()
-
-    if row is None and shop_pk is None and only_spu_pk is not None:
-        # Preserve the normal 404 path for a nonexistent SPU; the caller will
-        # raise SpuNotFound after the profitability selection resolves empty.
-        return UTC
-
-    return _region_reporting_timezone(
-        row.region if row is not None else None,
-        shop_pk=shop_pk,
-        only_spu_pk=only_spu_pk,
-    )
-
-
-def _region_reporting_timezone(
-    region: object,
-    *,
-    shop_pk: int | None,
-    only_spu_pk: int | None,
-) -> tzinfo:
-    region = (
-        region.strip().upper() if isinstance(region, str) and region.strip() else None
-    )
-    zone_name = _REGION_TIME_ZONES.get(region) if region else None
-    if zone_name is None:
-        shop_label = (
-            f"shop_pk={shop_pk}" if shop_pk is not None else f"spu_pk={only_spu_pk}"
-        )
-        region_label = region or "missing"
-        raise ReportingTimezoneUnavailable(
-            f"cannot determine reporting timezone for {shop_label} (region={region_label})"
-        )
-    try:
-        return ZoneInfo(zone_name)
-    except ZoneInfoNotFoundError as exc:
-        raise ReportingTimezoneUnavailable(
-            f"IANA timezone {zone_name} for region {region} is unavailable"
-        ) from exc
+    return REPORTING_TIMEZONE
 
 
 def _window_dates(
     w_start: date | None,
     w_end: date | None,
-    reporting_timezone: tzinfo = UTC,
+    reporting_timezone: tzinfo = REPORTING_TIMEZONE,
 ) -> tuple[datetime | None, datetime | None]:
     """Convert inclusive local dates to half-open UTC timestamp bounds."""
     ws_dt = (
@@ -1992,7 +1919,8 @@ def shop_daily_profit_inputs(
     ws, we = _window_dates(scope.start_date, scope.end_date, reporting_tz)
     fee = _resolve_shop_fee(
         scope.shop_pk, shop_name=None, estimates=_load_shop_fee_estimates(sess),
-        fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
+        fresh_before=calculated_at.astimezone(REPORTING_TIMEZONE).date()
+        - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
     ).fee_rate
     selected_pks = [int(c["spu_pk"]) for c in catalog]
     params = _daily_projection_params(
@@ -2418,12 +2346,14 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
-    fee_fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fee_fresh_before = (
+        calculated_at.astimezone(REPORTING_TIMEZONE).date()
+        - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    )
     fx_basis = _resolve_fx_basis(sess)
     fx_usd_cny = fx_basis.usd_cny
     fx_usd_vnd = fx_basis.usd_vnd
     vnd_per_cny = fx_usd_vnd / fx_usd_cny
-    has_date_window = w_start is not None or w_end is not None
     catalog_q = q if shop_pk is None else None
     preflight_queries = {
         "fee_table": ReadQuery(_SQL_SHOP_FEE_TABLE_EXISTS, {}),
@@ -2445,40 +2375,27 @@ def _query_spu_roi(
     }
     if shop_pk is not None:
         preflight_queries["price_table"] = price_stats_capability_query()
-        preflight_queries["region"] = ReadQuery(
+        preflight_queries["shop"] = ReadQuery(
             text(
-                "SELECT s.region FROM commerce.shops s WHERE s.id = :shop_pk AND "
+                "SELECT s.id FROM commerce.shops s WHERE s.id = :shop_pk AND "
                 + authorized_shop_clause("s")
             ),
             {"shop_pk": shop_pk},
         )
     elif only_spu_pk is not None:
-        preflight_queries["region"] = ReadQuery(
+        preflight_queries["shop"] = ReadQuery(
             text(
-                "SELECT s.region FROM commerce.products_spu p "
+                "SELECT s.id FROM commerce.products_spu p "
                 "JOIN commerce.shops s ON s.id = p.shop_pk WHERE p.id = :spu_pk AND "
                 + authorized_shop_clause("s")
             ),
             {"spu_pk": only_spu_pk},
         )
     preflight = _query_reader.read_batch(sess, preflight_queries)
-    region_rows = preflight.get("region", [])
-    if shop_pk is not None and not region_rows:
-        # The region and catalog queries both use the canonical authorization
-        # relation. Preserve its 404 classification for missing/unauthorized shops.
+    shop_rows = preflight.get("shop", [])
+    if shop_pk is not None and not shop_rows:
         require_authorized_shop(sess, shop_pk=shop_pk)
-    try:
-        reporting_timezone = (
-            _region_reporting_timezone(
-                region_rows[0]["region"], shop_pk=shop_pk, only_spu_pk=only_spu_pk
-            )
-            if region_rows
-            else UTC
-        )
-    except ReportingTimezoneUnavailable:
-        if has_date_window:
-            raise
-        reporting_timezone = UTC
+    reporting_timezone = REPORTING_TIMEZONE
     fee_table_available = bool(next(iter(preflight["fee_table"][0].values())))
     price_table_available = shop_pk is not None and bool(
         next(iter(preflight["price_table"][0].values()))
@@ -3636,11 +3553,7 @@ def _detail_orders(
     timezone = (
         reporting_timezone
         if reporting_timezone is not None
-        else (
-            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-            if w_start is not None or w_end is not None
-            else UTC
-        )
+        else REPORTING_TIMEZONE
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -3828,11 +3741,7 @@ def _detail_settlements(
     timezone = (
         reporting_timezone
         if reporting_timezone is not None
-        else (
-            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-            if w_start is not None or w_end is not None
-            else UTC
-        )
+        else REPORTING_TIMEZONE
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -3921,11 +3830,7 @@ def _detail_cases(
     timezone = (
         reporting_timezone
         if reporting_timezone is not None
-        else (
-            _shop_reporting_timezone(sess, shop_pk=None, only_spu_pk=spu_pk)
-            if w_start is not None or w_end is not None
-            else UTC
-        )
+        else REPORTING_TIMEZONE
     )
     ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
     rows = (
@@ -4100,10 +4005,7 @@ def _read_daily_facts(
     usd_cny = fx_basis.usd_cny
     usd_vnd = fx_basis.usd_vnd
 
-    if scope.shop_pk is not None:
-        reporting_tz = _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
-    else:
-        reporting_tz = UTC
+    reporting_tz = _scope_reporting_timezone(sess, scope)
     ws_dt, we_dt = _window_dates(
         scope.start_date, scope.end_date, reporting_tz
     )
@@ -4127,7 +4029,10 @@ def _read_daily_facts(
     cost_map = _resolve_costs_batch(sess, selected_pks)
 
     estimates = _load_shop_fee_estimates(sess)
-    fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fresh_before = (
+        calculated_at.astimezone(REPORTING_TIMEZONE).date()
+        - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    )
     shop_fee: dict[int, ShopFeeRateEntry] = {}
     for cat in catalog:
         spk = int(cat["shop_pk"])
@@ -4407,22 +4312,8 @@ def _read_daily_roi(
 
 
 def _scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
-    """Resolve the reporting calendar the window path uses for one scope.
-
-    A cross-shop legacy read has no single shop calendar and keeps UTC, the
-    same compatibility choice the window path makes.  A shop whose region
-    cannot be resolved fails exactly like the window path fails it, unless no
-    date window is requested at all.
-    """
-
-    if scope.shop_pk is None:
-        return UTC
-    try:
-        return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
-    except ReportingTimezoneUnavailable:
-        if scope.start_date is not None or scope.end_date is not None:
-            raise
-        return UTC
+    """Share one Vietnam calendar across single-shop and cross-shop readers."""
+    return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
 
 
 def _daily_scope_catalog(
@@ -4862,7 +4753,10 @@ def _read_formula_constants(
         return FormulaConstants(fx=fx_basis, by_spu=())
     cost_map = _resolve_costs_batch(sess, selected_pks)
     estimates = _load_shop_fee_estimates(sess)
-    fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fresh_before = (
+        calculated_at.astimezone(REPORTING_TIMEZONE).date()
+        - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    )
     fee_by_shop: dict[int, ShopFeeRateEntry] = {}
     entries: list[SpuFormulaConstants] = []
     for cat in catalog:

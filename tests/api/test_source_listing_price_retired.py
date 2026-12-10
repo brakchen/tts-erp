@@ -57,7 +57,7 @@ def test_retired_collection_jobs_absent_from_management_list(api_client, readwri
     assert response.status_code == 200, response.text
     names = {job["job_name"] for job in response.json()["jobs"]}
     assert names.isdisjoint(RETIRED_JOBS)
-    assert len(names) == 15
+    assert len(names) == 16
 
 
 @pytest.mark.parametrize("job_name", RETIRED_JOBS)

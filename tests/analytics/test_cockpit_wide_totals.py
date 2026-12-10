@@ -295,8 +295,8 @@ def _rows_for_query(name: str, query: Any) -> list[dict[str, Any]]:
         return [{"exists": True}]
     if name == "price_table":
         return [{"exists": False}]
-    if name == "region":
-        return [{"region": "VN"}]
+    if name == "shop":
+        return [{"id": query.params["shop_pk"]}]
     if name == "catalog":
         return _filter_catalog(_catalog_rows(), dict(query.params), wide=False)
     if name == "wide_catalog":

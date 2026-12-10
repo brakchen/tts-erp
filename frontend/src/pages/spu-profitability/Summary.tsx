@@ -173,10 +173,10 @@ function ProfitHelp({ data }: { data: Overview }) {
   </Modal.Root>;
 }
 
-export function Summary({ data, scope, dataPending, feeFacts, projectionControl, reportingRegion }: { data: Overview; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode; reportingRegion?: string | null }) {
+export function Summary({ data, scope, dataPending, feeFacts, projectionControl }: { data: Overview; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
   const projection = optionalRecord(data.meta.projection);
   const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
-  const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt, reportingRegion) : null;
+  const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
   return <section id="summaries" className="erp-overview space-y-4" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading"><div><h2 className="erp-section-heading">经营概览</h2></div><span className="erp-report-range">{scope ?? '—'} · CNY</span></header>
     <div className="erp-overview-kpis"><Metrics values={data.totals} meta={data.meta} metrics={kpiMetrics} prefix="kpi-" /></div>

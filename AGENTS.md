@@ -92,7 +92,7 @@ cred = load_credentials(session, provider="tiktok", external_account_id=shop_id)
 
 - Production auth mode is `enforce`; roles are `readonly < readwrite < admin`.
 - Store timestamps as aware UTC using `datetime.now(UTC)`, never `datetime.utcnow()`.
-- Reporting dates are grouped by the shop's local timezone, not the UTC calendar day. Bridge nook currently uses Vietnam time (UTC+7).
+- SPU ROI and the shared profitability engine (single/cross-shop windows, daily aggregates and forecasts) use the fixed Vietnam calendar, `Asia/Ho_Chi_Minh` (UTC+7), regardless of shop region. Persist timestamps as UTC; other reporting domains retain their own documented calendars.
 
 ### Frontend calculation boundary — IMPORTANT
 

@@ -1853,6 +1853,7 @@ CASE
     WHEN (seller_user_id IS NOT NULL) THEN ('user:'::text || seller_user_id)
     ELSE ('member:'::text || seller_member_id)
 END) STORED NOT NULL,
+    deleted_at timestamp with time zone,
     CONSTRAINT ck_buy_assistant_suppliers_shop_name_length CHECK (((length(shop_name) >= 1) AND (length(shop_name) <= 128))),
     CONSTRAINT ck_buy_assistant_suppliers_user_digits CHECK ((seller_user_id ~ '^[0-9]+$'::text))
 );
@@ -5100,6 +5101,11 @@ CREATE INDEX IF NOT EXISTS ix_buy_assistant_supplier_logs_supplier ON plugin.buy
 -- Name: ix_buy_assistant_suppliers_shop_name; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_buy_assistant_suppliers_shop_name ON plugin.buy_assistant_suppliers USING btree (shop_name);
+
+
+-- Name: ix_buy_assistant_suppliers_stale; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_buy_assistant_suppliers_stale ON plugin.buy_assistant_suppliers USING btree (updated_at) WHERE (deleted_at IS NULL);
 
 
 -- Name: ix_order_details_shop; Type: INDEX; Schema: plugin; Owner: -

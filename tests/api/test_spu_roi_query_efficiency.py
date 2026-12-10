@@ -194,7 +194,7 @@ def test_overview_collects_catalog_cost_and_prices_in_three_batches(
     shop_pk, _ = selected_scope
     _overview(api_client, readonly_key, shop_pk)
     assert len(batches) == 3
-    assert {"catalog", "fee_table", "price_table", "region"} <= batches[0]
+    assert {"catalog", "fee_table", "price_table", "shop"} <= batches[0]
     assert {"sales", "costs", "prices", "fees", "projection"} <= batches[1]
     assert {"orders", "refunds"} <= batches[2]
     # 合并后 scope 计数不再单独发一条投影语句。

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, toast } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import ComparisonCharts from './ComparisonCharts';
@@ -16,10 +16,22 @@ function missingDetails(period: string, sales: number | null, unlinked: number |
 
 export default function ShopComparison({ rootPath }: { rootPath: string }) {
   const [period, setPeriod] = useState<Period>('week');
-  const [metric, setMetric] = useState<Metric>('profit');
+  const [metric, setMetric] = useState<Metric | null>(null);
   const [shop, setShop] = useState<number | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Comparison>();
+  useEffect(() => {
+    if (metric === null) return;
+    function clearSelection(event: MouseEvent) {
+      const button = event.target instanceof Element ? event.target.closest('button') : null;
+      if (button && tableRef.current?.contains(button)) return;
+      setMetric(null);
+      setShop(null);
+    }
+    document.addEventListener('click', clearSelection);
+    return () => document.removeEventListener('click', clearSelection);
+  }, [metric]);
   useEffect(() => {
     const controller = new AbortController();
     setData(undefined);
@@ -57,7 +69,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     {data && !selected && <p>当前没有可展示的店铺</p>}
     {data && selected && <>
       <div className="max-w-full overflow-x-auto rounded-lg border border-default">
-        <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+        <table ref={tableRef} className="w-full whitespace-nowrap text-right text-sm tabular-nums">
           <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
           <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
             {columns.map(k => <th scope="col" key={k}><button type="button" aria-pressed={k === metric}
@@ -80,7 +92,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
       </div>
       {estimated.length > 0 && <p className="text-xs text-muted">{selected.name} · {estimated.join('、')}明细按 {data.defaultPurchaseUnitCost} 元/件估算采购成本。</p>}
       {missing.length > 0 && <p className="text-xs text-muted">{selected.name}：{missing.join('，')}，受影响的指标和差额显示为 —。</p>}
-      <ComparisonCharts rows={data.rows} row={selected} metric={metric} all={period === 'all'} />
+      <ComparisonCharts rows={data.rows} row={selected} metric={metric ?? 'profit'} all={period === 'all'} />
     </>}
   </Card.Content></Card>;
 }
