@@ -4001,18 +4001,12 @@ def _scope_catalog_flags(
     daily read and the window totals use the wide set instead, so they no
     longer share this computation with the listing.
 
-    ``include_inactive`` is the only switch that drops the catalog status
-    filter, and a scope that keeps the deactivated rows also keeps the rows
-    without activity.  ``include_without_activity`` is separate: the stable
-    endpoint's ``include_all`` parameter adds the catalog rows without
-    activity and keeps the ACTIVE-only catalog, so the two never travel
-    together.
+    Status and activity are independent: ``include_inactive`` drops the
+    implicit ACTIVATE filter, while explicit listing filters still apply.
+    Only ``include_without_activity`` adds catalog rows with no window facts.
     """
     active_only = not delisted_only and (listed_only or not scope.include_inactive)
-    include_without_activity = (
-        scope.include_inactive or scope.include_without_activity
-    )
-    return active_only, include_without_activity
+    return active_only, scope.include_without_activity
 
 
 def _read_daily_facts(
