@@ -1,4 +1,4 @@
-"""Ad-daily and SPU profitability reads on the owned isolated child.
+"""Ad-daily reads on the owned isolated child.
 
 Real login, real SQL and real HTTP against the maintained fixed collaborator
 profile. The original ``clone``/``manual_cost_facts`` fixtures, the original
@@ -11,11 +11,10 @@ and it copies no financial formula: the backend owns every decision value.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -34,20 +33,15 @@ from tests.support.frontend_remaining_financial_facts import (
     _intents,
     _owned_candidates,
     _seeded_facts,
-    _set_region,
 )
 from tests.support.frontend_remaining_financial_facts import (
     financial_facts as facts_owner,
 )
-from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 from tts_erp_v2.db.models import (
     AdDaily,
     ChannelAccount,
     ChannelProduct,
-    SalesOrder,
-    SalesOrderLine,
 )
-from tts_erp_v2.db.models.fx import ExchangeRateSnapshot
 
 pytestmark = [pytest.mark.domain_frontend, pytest.mark.layer_integration]
 
@@ -59,7 +53,6 @@ del owned_clone, owned_facts, facts_owner
 
 AD_DAILY = "/v2/reporting/ad-daily"
 AD_OPTIONS = "/v2/reporting/ad-daily/options"
-PROFIT = "/v2/analytics/spu-profit-deterioration"
 SORT_KEYS = (
     "day",
     "shop",
@@ -71,17 +64,6 @@ SORT_KEYS = (
     "roi",
     "updated_at",
 )
-RETIRED_KEYS = {
-    "severity",
-    "state",
-    "sample",
-    "layer",
-    "sampleStatus",
-    "sample_status",
-    "confirmationStatus",
-    "confirmation_status",
-    "thresholds",
-}
 
 
 # --- independent SQL (fresh session, not the handler's rows) --------------
@@ -123,73 +105,11 @@ def _ad_range(clone: OwnedClone) -> tuple[date | None, date | None]:
         return row.min_day, row.max_day
 
 
-def _selected_fx(clone: OwnedClone) -> int:
-    """The snapshot id the rate loader selects: the newest USD snapshot."""
-    with checked_session(clone.child.binding, clone.engine, clone.factory) as session:
-        clone.child.require_live()
-        selected = session.scalar(
-            select(ExchangeRateSnapshot.id)
-            .where(ExchangeRateSnapshot.base_code == "USD")
-            .order_by(ExchangeRateSnapshot.id.desc())
-            .limit(1)
-        )
-        return int(selected or 0)
-
-
-def _order_counts(
-    clone: OwnedClone,
-    shop_pk: int,
-    spu_pks: tuple[int, ...],
-    window: dict[str, str],
-    zone: str,
-) -> tuple[dict[int, int], int]:
-    """Distinct paid orders per SPU and for the whole scope, in one window."""
-    start = datetime.combine(
-        date.fromisoformat(window["startDate"]), time.min, ZoneInfo(zone)
-    ).astimezone(UTC)
-    end = datetime.combine(
-        date.fromisoformat(window["endDate"]) + timedelta(days=1),
-        time.min,
-        ZoneInfo(zone),
-    ).astimezone(UTC)
-    scope = (
-        SalesOrder.shop_pk == shop_pk,
-        SalesOrder.status.in_(PAID_SALES_ORDER_STATUSES),
-        SalesOrderLine.spu_pk.in_(spu_pks),
-        func.coalesce(SalesOrder.order_time, SalesOrder.paid_at) >= start,
-        func.coalesce(SalesOrder.order_time, SalesOrder.paid_at) < end,
-    )
-    with checked_session(clone.child.binding, clone.engine, clone.factory) as session:
-        clone.child.require_live()
-        rows = session.execute(
-            select(SalesOrderLine.spu_pk, func.count(func.distinct(SalesOrder.id)))
-            .join(SalesOrder, SalesOrder.id == SalesOrderLine.order_pk)
-            .where(*scope)
-            .group_by(SalesOrderLine.spu_pk)
-        ).all()
-        total = session.scalar(
-            select(func.count(func.distinct(SalesOrder.id)))
-            .select_from(SalesOrder)
-            .join(SalesOrderLine, SalesOrderLine.order_pk == SalesOrder.id)
-            .where(*scope)
-        )
-        counts: dict[int, int] = {}
-        for row in rows:
-            counts[int(row[0] or 0)] = int(row[1] or 0)
-        return counts, int(total or 0)
-
-
 # --- HTTP helpers (real requests through the owned child) ----------------
 def _ad(clone: OwnedClone, client: httpx.Client, **params: Any) -> dict:
     """One real advertising read through the owned child."""
     query = {key: value for key, value in params.items() if value is not None}
     return owned(clone, client.get(clone.prefix + AD_DAILY, params=query), 200).json()
-
-
-def _profit(clone: OwnedClone, client: httpx.Client, **params: Any) -> dict:
-    """One real profitability read through the owned child."""
-    query = {key: value for key, value in params.items() if value is not None}
-    return owned(clone, client.get(clone.prefix + PROFIT, params=query), 200).json()
 
 
 def _status(
@@ -253,29 +173,6 @@ def _assert_server_order(
         expected_ids = session.scalars(statement).all()
         clone.child.require_live()
     assert [row["id"] for row in rows] == expected_ids
-
-
-def _keys(payload: Any) -> set[str]:
-    """Every key name in a payload."""
-    found: set[str] = set()
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            found.add(key)
-            found |= _keys(value)
-    elif isinstance(payload, list):
-        for value in payload:
-            found |= _keys(value)
-    return found
-
-
-def _is_wire_decimal(value: Any) -> bool:
-    """A wire decimal is a string with at most two decimals."""
-    if not isinstance(value, str):
-        return False
-    whole, _, fraction = value.partition(".")
-    if not whole.lstrip("-").isdigit():
-        return False
-    return fraction == "" or (fraction.isdigit() and len(fraction) <= 2)
 
 
 # --- cases ----------------------------------------------------------------
@@ -448,172 +345,6 @@ def test_ad_daily_rejects_invalid_filters_and_anonymous(
             _status(clone, client, AD_DAILY, params, 422)
     with clone.client() as anon:
         owned(clone, anon.get(clone.prefix + AD_DAILY), 401)
-
-
-def test_profit_scope_windows_and_totals_match_fresh_sql(
-    clone: OwnedClone,
-    financial_facts: Facts,
-) -> None:
-    """The profitability read keeps its scope, windows and server decisions."""
-    facts = financial_facts
-    # 页面门默认 enforce：PROFIT 需要 page:spu-profit-deterioration，viewer 没有。
-    with session_client(clone, "operator") as client:
-        body = _profit(clone, client, shop_pk=facts.own_shop_pk)
-        meta = body["meta"]
-        assert meta["shopPk"] == facts.own_shop_pk
-        assert meta["anchorDate"] == facts.anchor.isoformat()
-        assert meta["latestAvailableDate"] == facts.anchor.isoformat()
-        assert meta["dataAsOf"] == facts.anchor.isoformat()
-        assert meta["windowDays"] == 7
-        assert meta["periods"] == {
-            "previous": {
-                "startDate": (facts.anchor - timedelta(days=13)).isoformat(),
-                "endDate": (facts.anchor - timedelta(days=7)).isoformat(),
-            },
-            "current": {
-                "startDate": (facts.anchor - timedelta(days=6)).isoformat(),
-                "endDate": facts.anchor.isoformat(),
-            },
-        }
-        assert meta["reportingTimezone"] == "Asia/Ho_Chi_Minh"
-        assert meta["activityBypassed"] is False
-        assert meta["stale"] is True
-        assert meta["requestId"]
-        assert meta["coverage"]["status"] == "limited"
-        assert body["total"] == 4
-        assert body["totals"]["analysisSpuCount"] == 4
-        # The lifetime paid-order gate excludes the small-count SPU.
-        assert tuple(item["spuPk"] for item in body["items"]) == facts.scope_pks
-        # The rate loader must select this file's own complete USD snapshot.
-        assert _selected_fx(clone) == facts.fx_snapshot_id
-        zone = meta["reportingTimezone"]
-        for label in ("previous", "current"):
-            window = meta["periods"][label]
-            per_spu, scope = _order_counts(
-                clone, facts.own_shop_pk, facts.scope_pks, window, zone
-            )
-            assert body["totals"][label + "OrderCount"] == scope
-            for item in body["items"]:
-                assert item[label + "OrderCount"] == per_spu.get(item["spuPk"], 0)
-        # The zero-order SPU keeps the server's no-order-spend fact.
-        zero_item = next(
-            item for item in body["items"] if item["spuPk"] == facts.scope_pks[3]
-        )
-        assert zero_item["currentOrderCount"] == 0
-        assert zero_item["currentNoOrderAdSpend"] is True
-        for item in body["items"]:
-            for label in ("previous", "current"):
-                for field in ("SpendCny", "NetProfitCny", "Roi"):
-                    value = item[label + field]
-                    assert value is None or _is_wire_decimal(value)
-                    if value is not None and Decimal(value) == 0:
-                        assert value == "0"
-                assert item[label + "OrderCount"] is None or isinstance(
-                    item[label + "OrderCount"], int
-                )
-                assert item[label + "NoOrderAdSpend"] in (True, False, None)
-        assert not _keys(body) & RETIRED_KEYS
-        # A three-day window changes the periods, not the observed coverage.
-        three = _profit(clone, client, shop_pk=facts.own_shop_pk, window_days=3)
-        assert three["meta"]["windowDays"] == 3
-        assert three["total"] == 4
-        assert tuple(item["spuPk"] for item in three["items"]) == facts.scope_pks
-        assert three["meta"]["periods"] == {
-            "previous": {
-                "startDate": (facts.anchor - timedelta(days=5)).isoformat(),
-                "endDate": (facts.anchor - timedelta(days=3)).isoformat(),
-            },
-            "current": {
-                "startDate": (facts.anchor - timedelta(days=2)).isoformat(),
-                "endDate": facts.anchor.isoformat(),
-            },
-        }
-        assert three["meta"]["latestAvailableDate"] == meta["latestAvailableDate"]
-        assert (
-            three["meta"]["coverage"]["advertising"] == meta["coverage"]["advertising"]
-        )
-        assert {item["windowDays"] for item in three["items"]} == {3}
-
-
-def test_profit_scope_selection_and_rejections(
-    clone: OwnedClone,
-    financial_facts: Facts,
-) -> None:
-    """Exact ids, activity, invalid input and a shop without a region."""
-    facts = financial_facts
-    # 页面门默认 enforce：PROFIT 需要 page:spu-profit-deterioration，viewer 没有。
-    with session_client(clone, "operator") as client:
-        for invalid in ({"window_days": 5}, {"activity": "bad"}):
-            _status(
-                clone, client, PROFIT, {"shop_pk": facts.own_shop_pk, **invalid}, 422
-            )
-        exact = _profit(
-            clone, client, shop_pk=facts.own_shop_pk, spu_ids=facts.scope_pks[0]
-        )
-        assert exact["total"] == 1
-        assert exact["meta"]["activityBypassed"] is True
-        assert exact["items"][0]["spuPk"] == facts.scope_pks[0]
-        every = _profit(clone, client, shop_pk=facts.own_shop_pk, activity="all")
-        assert every["total"] == 5
-        _status(
-            clone,
-            client,
-            PROFIT,
-            {"shop_pk": facts.own_shop_pk, "spu_ids": 99999999},
-            422,
-        )
-        future = _status(
-            clone,
-            client,
-            PROFIT,
-            {
-                "shop_pk": facts.own_shop_pk,
-                "anchor_date": (facts.anchor + timedelta(days=5)).isoformat(),
-            },
-            422,
-        ).json()
-        assert future["detail"]["latestAvailableDate"] == facts.anchor.isoformat()
-        assert future["detail"]["requestId"]
-        _status(
-            clone,
-            client,
-            PROFIT,
-            {"shop_pk": facts.own_shop_pk, "anchor_date": "0001-01-01"},
-            422,
-        )
-        historical = _profit(
-            clone,
-            client,
-            shop_pk=facts.own_shop_pk,
-            activity="all",
-            anchor_date=(facts.anchor - timedelta(days=30)).isoformat(),
-        )
-        assert (
-            historical["meta"]["anchorDate"]
-            == (facts.anchor - timedelta(days=30)).isoformat()
-        )
-        _status(
-            clone,
-            client,
-            PROFIT,
-            {"shop_pk": facts.own_shop_pk, "severity": "high"},
-            422,
-        )
-        # Region is not a reporting-calendar gate: every scope uses Vietnam.
-        unmapped = _profit(clone, client, shop_pk=facts.noreg_shop_pk)
-        assert unmapped["total"] == 4
-        assert unmapped["meta"]["reportingTimezone"] == "Asia/Ho_Chi_Minh"
-        _set_region(clone, facts.noreg_shop_pk, facts.owned.marker, "VN")
-        readable = _profit(clone, client, shop_pk=facts.noreg_shop_pk)
-        assert readable["total"] == 4
-        assert readable["meta"]["reportingTimezone"] == unmapped["meta"]["reportingTimezone"]
-        assert readable["totals"] == unmapped["totals"]
-    with clone.client() as anon:
-        owned(
-            clone,
-            anon.get(clone.prefix + PROFIT, params={"shop_pk": facts.own_shop_pk}),
-            401,
-        )
 
 
 def test_setup_failure_cleanup_recovery(

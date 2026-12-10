@@ -55,8 +55,6 @@ credential kinds:
 | SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
 | 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总/Top SPU 复用 SPU 盈利引擎；日趋势读 `commerce` + `plugin.ad_daily`，日净利由同一 v10 公式按订单归属日重算（不含预计利润）；口径见 [`../design/bi-cockpit.md`](../design/bi-cockpit.md) |
 | 重点关注 SPU 页面 (HTML) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
-| SPU 盈利表现对比 | `GET /v2/analytics/spu-profit-deterioration` | readonly — 7 天主参考、3 天辅助；现行契约见本文同名章节及 [技术设计](../spu-profit-deterioration/02-technical-design.md) |
-| SPU 盈利表现对比页面 (HTML) | `GET /v2/pages/spu-profit-deterioration` | readonly (browser → 302 login)；保留既有页面入口与权限点，不再提供告警配置编辑 |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
@@ -416,7 +414,6 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认店铺当地 T-1。 |
 | `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**：开始/结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势（含逐日净利与**按天四个 ROI**）与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily` 及同一 v10 公式，预聚合可用时改读 `analytics.bi_shop_daily`。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。不提供自助查询构造。 |
-| `GET /v2/pages/spu-profit-deterioration` | readonly + `page:spu-profit-deterioration` | 保留既有入口的 SPU 盈利表现对比。只读消费同名 analytics API；默认 7 天、辅助 3 天，店铺/精确内部 SPU/活动范围/日期/分页可恢复。显示两期盈利原值、展示变化、订单/广告消耗、无单投放事实和来源限制；旧结果可读，日期不得超过后台上限；详情进入同店业务 SPU 与明确经营日期。没有阈值、severity/state/sample/layer、告警数量或配置写操作。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
@@ -609,55 +606,12 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 鉴权沿用本文件前文的 readonly 角色矩阵、API key/session 方式、限流和标准错误；盈利 GET 不写入数据。`/v2/analytics/sync/*` 是 Chrome 扩展 ingest 的另一组 readwrite+scope API，不属于盈利查询契约。
 
-### Analytics — SPU 盈利表现对比 (`/v2/analytics/spu-profit-deterioration`)
+### 已退役：SPU 利润劣化告警
 
-现行功能依据 [PRD v3](../spu-profit-deterioration/01-product-proposal.md)，字段依据
-[技术设计 §5](../spu-profit-deterioration/02-technical-design.md)。盈利由 canonical
-`analytics.spu_profitability` 在同一个只读一致性快照计算，浏览器仅做展示变化。
-本节替代旧物化告警契约；URL 与权限不变，但旧告警筛选/返回字段已退休。
-
-| 参数 | 规则 |
-| --- | --- |
-| `shop_pk` | 必填内部正整数店铺主键，不接受上游 shop_id |
-| `spu_ids` | 重复参数；1..100 个内部正整数SPU主键；精确调查绕过活动排除，不退回整店 |
-| `window_days` | 单一 `7`（默认）或 `3`；1/全部/多窗口返回422 |
-| `activity` | `recent`默认或`all`；recent以截至日近7天固定范围，普通累计至少3单且近期有单；近期零单正广告费例外保留 |
-| `anchor_date` | 店铺当地ISO日期；默认后台最新可用日；更晚日期422，不静默换日期；历史可读 |
-| `limit` / `offset` | 1..500（默认100）/ >=0；只影响列表 |
-
-`layer`、`severity`、`state`、`sample` 不再受支持，须明确拒绝而非静默忽略。
-
-响应 `{items,total,totals,meta}`：
-
-- `items` 每SPU一条：`shopPk`, `spuPk`, `spuId`, `windowDays`, `anchorDate`；
-  `previousRoi/currentRoi`, `previousNetProfitCny/currentNetProfitCny`,
-  `previousSpendCny/currentSpendCny` 为Decimal字符串或null；
-  `previousOrderCount/currentOrderCount` 为整数或null；
-  `previousNoOrderAdSpend/currentNoOrderAdSpend` 为服务端事实bool或null（未知不冒充零单）；
-  `previousRoiUnavailableReason/currentRoiUnavailableReason`, `warnings`, `basisCalculatedAt`；
-  `drilldown.pageUrl` 为同店业务SPU ID及经营日期的完整页面链接，API链接则遵循目标API的主键契约。
-- `totals`：`analysisSpuCount`, `previousOrderCount`, `currentOrderCount`, `unavailableReason`；
-  按完整已应用范围去重，不受分页影响。订单跨SPU全局COUNT DISTINCT，不相加行数。
-  不可用值为null并说明原因；`total`仅为分页记录数，无告警统计。
-- `meta`：`requestId`, `shopPk`, `anchorDate`, `latestAvailableDate`, `windowDays`,
-  `reportingTimezone`, `periods.current/previous.{startDate,endDate}`, `dataAsOf`,
-  `calculatedAt`, `stale`, `coverage`, `warnings`, `activityBypassed`, `scopeDescription`。
-  `dataAsOf`是实际数据日期，不用计算时间冒充更新；`coverage`披露多源观测、推定方法和具体限制，
-  不声称已经穷尽所有上游采集。必要来源缺失或已知事实缺口不能返回成功全零/空列表。
-
-ROI正、零、负数可计算时均保留；无解才null并解释。NULL/空白/未知订单状态不冒充零单或无单投放资格。
-已完成但未结算退款的必要金额缺失时，仅相关SPU/周期的ROI和净利润不可用，已知订单数、广告费和其他SPU/周期保留；
-已有有效SETTLEMENT（含零结算）的实际指标按canonical结算分支保留，不因不再需要的售后金额字段为空而遮盖。
-售后/结算通用同步诊断只在`meta.warnings`披露；未解决或未归属店铺的诊断记录本身不使所有SPU/期间盈利为空。
-具体必要事实缺失继续按实际影响范围限制指标，不能把已有估值描述为最终会计利润或完整采集认证。
-展示百分比仅上期>0且两期有值；展示差额/百分比不决定资格、事实标记、状态或总计。
-历史估值可随成本/汇率/已确认退款变化。
-
-2xx表示读取处理完成；401未认证、403无权限、422非法参数/日期、503必要来源或读取不可用。
-错误包含请求编号，日期越界错误包含`latestAvailableDate`。旧结果允许200并`stale=true`说明“数据未更新”，
-不会因旧告警任务disabled、旧配置版本或单纯过期而拒读；刷新不承诺同步/重算。
-
-旧告警job/config/物化表因独立消费者和生产迁移边界保留，不再控制本页或通过本页发布配置。
+2026-12-11 按用户要求删除菜单、页面、专用 API、比较与旧 evaluator/job/config 处理代码。
+`/v2/pages/spu-profit-deterioration` 与 `/v2/analytics/spu-profit-deterioration` 不再注册；
+已认证请求返回 404。SPU ROI 与经营驾驶舱继续使用统一盈利引擎。
+旧告警表、历史配置及权限记录保留，本次无数据库清理或删除迁移。
 
 ### Analytics Sync (`/v2/analytics/sync/*`)
 
@@ -1381,8 +1335,6 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/pages/manual-costs` | readonly | v2 (HTML — not a machine contract) |
 | `GET /v2/pages/spu-roi` | readonly | v2 (HTML — not a machine contract) |
 | `GET /v2/analytics/spu-roi` | readonly | stable 只读；实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)，业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
-| `GET /v2/analytics/spu-profit-deterioration` | readonly | v2只读7/3天盈利对比；当前契约见本文《Analytics — SPU 盈利表现对比》；旧告警字段/筛选退休，URL与权限保留 |
-| `GET /v2/pages/spu-profit-deterioration` | readonly | v2 (HTML — not a machine contract) |
 | `GET /v2/spu-images`, upload/confirm/delete | readonly / readwrite | v2 |
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |

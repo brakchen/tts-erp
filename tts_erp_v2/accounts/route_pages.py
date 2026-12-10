@@ -66,7 +66,6 @@ _CHANNEL_ACCOUNT_PAGES = _codes(
     "bi-cockpit",
     "spu-roi",
     "focused-spus",
-    "spu-profit-deterioration",
     "manual-costs",
     "shops",
     "daily-video-devices",
@@ -300,13 +299,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _SPU_ROI_PAGES,
         "SPU ROI 主表",
-    ),
-    RoutePageRule(
-        READ_METHODS,
-        "/v2/analytics/spu-profit-deterioration",
-        (),
-        _codes("spu-profit-deterioration"),
-        "利润劣化告警",
     ),
     # ── /v2/config ────────────────────────────────────────────────────
     RoutePageRule(

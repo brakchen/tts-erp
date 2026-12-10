@@ -13,7 +13,6 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'sync-jobs': () => import('../pages/sync-jobs'),
   users: () => import('../pages/users'),
   'runtime-configs': () => import('../pages/runtime-configs'),
-  'spu-profit-deterioration': () => import('../pages/spu-profit-deterioration'),
   'manual-costs': () => import('../pages/manual-costs'),
   'daily-video': () => import('../pages/daily-video'),
   'daily-video-devices': () => import('../pages/daily-video-devices'),

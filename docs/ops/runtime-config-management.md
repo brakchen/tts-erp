@@ -47,7 +47,7 @@
 - `GET /v2/config/runtime/snapshot` 只返回每个未归档配置项的**已发布默认 payload 与 version**，请求按 `subject` 区分的行为已移除（遗留 `subject` 查询参数被忽略）；ETag 只由版本映射生成。
 - `resolve_runtime_config()` / `select_payload()` 等通用 resolver 导出已删除，不恢复通用明文解密入口；受控业务消费者见下方 Secret 引用。
 - `config.runtime_config_items.draft_rollout` 已退出 ORM 和无调用者的草稿校验参数；已有物理列、默认值及历史数据保留，未新增删除列迁移。`config.runtime_config_revisions.rollout` 仍由历史审计和读取侧安全护栏使用，不能作为无消费者字段删除。新 revision 固定写 `[]`，不执行灰度行为。
-- 保留的读取侧护栏：`analytics.spu_profit_deterioration_alert.v1` 仍会拒绝带非空 rollout sidecar 的历史 revision（fail closed），不会把退役数据当成生效行为。
+- SPU 利润劣化告警已于 2026-12-11 退役；旧配置记录保留，但不再有专用运行时消费者或校验分支。
 
 ## Secret 引用
 
@@ -59,7 +59,7 @@
 
 ## 服务端使用
 
-服务端按 `config_key` + `published_version` 直接读取已发布 revision（例如 `tts_erp_v2.analytics.spu_deterioration_alert.read.effective_config_details`）。对外读取一律使用 snapshot 端点。
+服务端按 `config_key` + `published_version` 直接读取已发布 revision。对外读取一律使用 snapshot 端点。
 
 ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已无运行时消费者。
 

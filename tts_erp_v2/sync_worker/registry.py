@@ -141,9 +141,8 @@ JOBS: dict[str, JobSpec] = {
         entrypoint="run_scheduled",
     ),
     # Retired registrations stay absent: analytics retention (2026-09-05),
-    # plugin.ad_merge_today2daily (2026-09-19), and the unconsumed legacy
-    # analytics.spu_profit_deterioration_alert evaluator (2026-11-09).
-    # No historical tables or implementations are removed by this registry.
+    # plugin.ad_merge_today2daily (2026-09-19), and retired SPU comparisons.
+    # Historical database state is retained.
 }
 
 __all__ = ["JOBS", "JobSpec"]

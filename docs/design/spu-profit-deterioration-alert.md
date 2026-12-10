@@ -1,5 +1,7 @@
 # SPU 利润劣化告警：技术设计与回测结论
 
+> **已退役（2026-12-11）**：用户已要求删除本功能前后端代码。本文仅供历史追溯，不再是现行功能或保留实现的要求；生产历史表、配置和权限记录未删除。
+
 > 历史方案与回测记录。现行功能和主线、生产的任务状态见 [SPU 盈利表现对比](../spu-profit-deterioration/01-product-proposal.md)。回测阈值保留为暂定证据。
 >
 > 业务口径权威仍为 [`../business/spu-profitability.md`](../business/spu-profitability.md)；本设计只定义告警的比较、配置、展示和运维边界。
