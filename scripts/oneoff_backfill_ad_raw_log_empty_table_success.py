@@ -17,7 +17,7 @@ Landing order (must not be reversed)
    the window between step 2 and the new writers.
 
 Deploying the read path before the first backfill would make the
-deterioration page miss historical empty-table success days.
+analytics consumers miss historical empty-table success days.
 
 USAGE
 -----

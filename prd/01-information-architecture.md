@@ -71,7 +71,6 @@ flowchart TB
 | 经营分析 | 经营驾驶舱 | bi-cockpit | `/v2/pages/bi-cockpit` |
 | 经营分析 | 重点关注 SPU | focused-spus | `/v2/pages/focused-spus` |
 | 经营分析 | SPU ROI | spu-roi | `/v2/pages/spu-roi` |
-| 经营分析 | 利润劣化告警 | spu-profit-deterioration | `/v2/pages/spu-profit-deterioration` |
 | 经营分析 | 广告日明细 | ad-daily | `/v2/pages/ad-daily` |
 | 基础设置 | 采购工作台 | manual-costs | `/v2/pages/manual-costs` |
 | 基础设置 | 店铺注册 | shops | `/v2/pages/shops` |
@@ -117,7 +116,6 @@ flowchart TB
 | 经营驾驶舱 | 是 | 是 | 是 | — | 只读；`/v2/bi/` 为 readonly 前缀 |
 | 重点关注 SPU | 是 | 是 | 是 | — | 改关注清单需 readwrite |
 | SPU ROI | 是 | 是 | 是 | — | 只读（临时费率是查询参数） |
-| 利润劣化告警 | 是 | 是 | **否** | — | 只读对比 |
 | 广告日明细 | 是 | 是 | 是 | — | 只读 |
 | 采购工作台 | 是 | 是 | 否 | — | 写入需 readwrite |
 | 店铺注册 | 是 | 是 | 否 | — | 配置 / 授权链接需 readwrite |

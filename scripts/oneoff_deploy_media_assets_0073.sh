@@ -9,7 +9,6 @@
 #   alembic/versions/0073_media_assets.py         新增 media schema（3 张表）
 #   docs/guides/agent-safety.md §2/§3             迁移护栏（ALLOW_PROD_DESTRUCTIVE=1
 #                                                仅注入本脚本的 alembic 子进程）
-#   scripts/oneoff_deploy_spu_deterioration_alert_0068.sh  同仓部署脚本的确认/输出约定
 #
 # 前置条件（脚本会逐条检查，缺哪条就停在哪条）：
 #   1) 本功能已合并到 origin/master（含 alembic/versions/0073_media_assets.py）；

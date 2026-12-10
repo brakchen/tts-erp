@@ -118,38 +118,6 @@ def validate_payload(payload: Any, schema: dict[str, Any], *, path: str = "$") -
             raise ConfigValidationError(f"{path}: must be <= {maximum}")
 
 
-def validate_spu_deterioration_alert_runtime_mutation(
-    config_key: str,
-    *,
-    payload: dict[str, Any] | None = None,
-    rollout: list[dict[str, Any]] | None = None,
-) -> None:
-    """Validate the global alert key and reject any stored rollout sidecar.
-
-    The retained revision ``rollout`` argument lets historical readers fail
-    closed. The unused draft-rollout argument has no application callers.
-    """
-    if config_key != "analytics.spu_profit_deterioration_alert.v1":
-        return
-    if payload is not None:
-        from tts_erp_v2.analytics.spu_deterioration_alert.config import (
-            validate_alert_config,
-        )
-
-        try:
-            validate_alert_config(payload)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ConfigValidationError(str(exc)) from exc
-        if "rollout" in payload or "draftRollout" in payload:
-            raise ConfigValidationError(
-                "alert payload cannot contain rollout or draftRollout"
-            )
-    if rollout:
-        raise ConfigValidationError(
-            "rollout is not supported for the global deterioration alert"
-        )
-
-
 def validate_runtime_mutation(
     config_key: str,
     *,
@@ -160,9 +128,6 @@ def validate_runtime_mutation(
     """Dispatch the maintained business contracts for reserved runtime keys."""
     from tts_erp_v2.runtime_config.enum_map import validate_enum_map_runtime
 
-    validate_spu_deterioration_alert_runtime_mutation(
-        config_key, payload=None if payload is _UNSET else payload, rollout=rollout
-    )
     enum_arguments: dict[str, Any] = {"rollout": rollout}
     if json_schema is not _UNSET:
         enum_arguments["json_schema"] = json_schema

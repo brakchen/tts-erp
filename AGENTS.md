@@ -196,12 +196,6 @@ Do not reimplement functionality that a suitable maintained dependency already p
 | --- | --- |
 | ERP frontend components, navigation/layout, styling, or migration (not `plugins/`) | `docs/guides/frontend-development.md`; migration design: `docs/plans/frontend-progressive-migration.md` |
 
-### 7.4 特定产品
-
-| When touching | Read first |
-| --- | --- |
-| SPU profit-deterioration product, design, implementation, or tests | `docs/spu-profit-deterioration/01-product-proposal.md`, then the matching numbered document in that directory |
-
 `docs/archive/` is historical reference only. Do not restore or execute archived code.
 
 ## 8. Code conventions

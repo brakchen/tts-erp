@@ -69,11 +69,13 @@ def test_management_view_narrows_channel_accounts_to_two_pages() -> None:
     assert set(rule.pages) == {"page:shops", "page:daily-video-devices"}
 
 
-def test_plain_channel_accounts_keeps_the_eight_page_any_of() -> None:
+def test_plain_channel_accounts_keeps_the_seven_page_any_of() -> None:
     rule = classify("GET", "/v2/commerce/channel-accounts", {})
     assert rule is not None
-    assert len(rule.pages) == 8
-    assert "page:dashboard" in rule.pages
+    assert set(rule.pages) == {
+        "page:dashboard", "page:bi-cockpit", "page:spu-roi", "page:focused-spus",
+        "page:manual-costs", "page:shops", "page:daily-video-devices",
+    }
 
 
 def test_management_view_denies_a_dashboard_only_user(monkeypatch) -> None:
@@ -108,7 +110,8 @@ def test_extra_query_params_do_not_defeat_the_query_rule() -> None:
 def test_unknown_view_value_falls_back_to_the_base_rule() -> None:
     rule = classify("GET", "/v2/commerce/channel-accounts", {"view": "other"})
     assert rule is not None
-    assert len(rule.pages) == 8
+    base = classify("GET", "/v2/commerce/channel-accounts", {})
+    assert base is not None and rule.pages == base.pages
 
 
 def test_management_view_also_applies_to_the_detail_path() -> None:

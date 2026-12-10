@@ -93,7 +93,7 @@ def test_changed_test_runs_even_when_it_needs_the_frontend_build():
 
 
 def test_live_e2e_changes_keep_the_explicit_smoke_entrypoint():
-    plan = select(["tests/e2e/test_spu_deterioration_alert_smoke.py"])
+    plan = select(["tests/e2e/test_auth_smoke.py"])
     assert not (
         plan.frontend or plan.backend or plan.backend_all or plan.checks or plan.build
     )
@@ -338,13 +338,6 @@ def test_collectable_backend_test_names_remain_exact_targets(path: str):
     assert not (plan.backend_all or plan.frontend)
 
 
-def test_spu_deterioration_page_keeps_components_and_explicit_smoke_boundary():
-    plan = select(["frontend/src/pages/spu-profit-deterioration/index.tsx"])
-    assert plan.vitest == ["src/pages/spu-profit-deterioration/"]
-    assert plan.checks == [selection_module.SOURCE_CONTRACTS]
-    assert not (plan.build or plan.backend or plan.scenarios)
-
-
 def test_prototype_acceptance_task_runs_only_real_static_asset_checks() -> None:
     # b28f840f's complete diff: prototype style acceptance must not build ERP.
     plan = select(["prd/03-prototype-full-replica.md", "prd/prototypes/styles.css"])
@@ -381,7 +374,6 @@ def test_shop_alias_task_preserves_page_coverage_without_full_component_suite() 
             "docs/api/external-api.md",
             "frontend/src/pages/dashboard/index.test.tsx",
             "frontend/src/pages/manual-costs/index.test.tsx",
-            "frontend/src/pages/spu-profit-deterioration/index.test.tsx",
             "frontend/src/pages/spu-profitability/index.test.tsx",
             "frontend/src/pages/sync-jobs/index.test.tsx",
         ]
@@ -412,7 +404,7 @@ def test_monitor_oauth_and_profitability_selection_keep_known_providers_and_cons
         assert not (oauth.backend_all or oauth.build)
     profitability = select([selection_module.PROFITABILITY_SELECTION])
     assert set(PROFITABILITY_TESTS) <= set(profitability.backend)
-    assert {"analytics", "focused_spus", "spu_deterioration_alert"} <= set(
+    assert {"analytics", "focused_spus"} <= set(
         profitability.contracts
     )
     assert not profitability.backend_all
