@@ -33,3 +33,8 @@ describe('cockpit display formatting', () => {
     expect(() => decodeCockpit({ range: {}, scope: {}, currency: {}, totals: {}, previous: {}, series: [], shops: [], top_spus: [] })).toThrow();
   });
 });
+
+
+it('labels the unified Vietnam profitability calendar', () => {
+  expect(timezoneLabel('Asia/Ho_Chi_Minh', 'vietnam')).toBe('越南时间（UTC+7）');
+});

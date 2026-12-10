@@ -48,6 +48,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics import bi_preagg, shop_comparison
 from tts_erp_v2.analytics.spu_profitability import (
+    REPORTING_TIMEZONE,
     DailyRoi,
     FxRateUnavailable,
     ProfitScope,
@@ -398,7 +399,7 @@ def _preagg_facts(
     previous: _Window | None = None
     if start_date is not None and end_date is not None:
         previous = _Window(
-            start=start, end=end, zone=UTC, zone_name="UTC"
+            start=start, end=end, zone=REPORTING_TIMEZONE, zone_name=REPORTING_TIMEZONE.key
         ).previous()
     read_start = previous.start if previous is not None else start
     all_rows = _preagg_rows(session, shop_pks=shop_pks, start=read_start, end=end)
@@ -1132,7 +1133,7 @@ def _as_decimal(value: Any) -> Decimal:
 
 def _reporting_zone(session: Session, *, shop_pk: int | None) -> tuple[tzinfo, str]:
     if shop_pk is None:
-        return UTC, "UTC"
+        return REPORTING_TIMEZONE, REPORTING_TIMEZONE.key
     try:
         zone = reporting_timezone(session, shop_pk=shop_pk)
     except ReportingTimezoneUnavailable as exc:
@@ -1655,19 +1656,10 @@ def _cockpit_payload(
                 fact = aligned_days.get(date.fromisoformat(row["date"]))
                 row["ad_spend"] = _money(fact.ads if fact else Decimal(0))
 
-    # 日界标签必须跟着实际口径走：totals / top_spus 来自 SPU 日级预聚合时是各店
-    # 本地日（作业按店落库），来自引擎的全店现算时是 UTC 日界。只看店铺日级
-    # preagg 会在「店铺日级不可用、SPU 预聚合可用」时把各店本地日的数字标成
-    # UTC。
+    # Preaggregated and live profitability share the Vietnam calendar.
     totals_source = "preagg" if spu_preagg is not None else "engine"
-    if shop_pk is not None:
-        timezone_source = "shop"
-    elif preagg is not None or totals_source == "preagg":
-        # 全店口径：指标表按各店本地日界落库（AGENTS.md §4），不再是 UTC 日界。
-        timezone_source = "all-shops-shop-local"
-        zone_name = "shop-local"
-    else:
-        timezone_source = "all-shops-utc"
+    timezone_source = "vietnam"
+    zone_name = REPORTING_TIMEZONE.key
     breakdown_meta = (
         [
             shop

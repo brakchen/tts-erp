@@ -306,7 +306,7 @@ def test_preagg_serves_facts_and_matches_the_engine_path(
     )
     assert served["data_source"] == "preagg"
     assert served["snapshot"]["calculation_version"] == bi_preagg.CALCULATION_VERSION
-    assert served["range"]["timezone_source"] == "shop"
+    assert served["range"]["timezone_source"] == "vietnam"
     assert served["previous"] is not None
 
     monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
@@ -318,7 +318,7 @@ def test_preagg_serves_facts_and_matches_the_engine_path(
     _assert_facts_match(served, engine_payload)
 
 
-def test_all_shops_switch_from_utc_to_each_shop_local_day(
+def test_all_shops_preagg_and_engine_share_the_vietnam_day(
     db_engine: Engine, env: dict, monkeypatch
 ) -> None:
     with Session(db_engine) as session:
@@ -332,8 +332,8 @@ def test_all_shops_switch_from_utc_to_each_shop_local_day(
 
     served = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
     assert served["data_source"] == "preagg"
-    assert served["range"]["timezone_source"] == "all-shops-shop-local"
-    assert served["range"]["timezone"] == "shop-local"
+    assert served["range"]["timezone_source"] == "vietnam"
+    assert served["range"]["timezone"] == "Asia/Ho_Chi_Minh"
     served_gmv = {point["date"]: point["gmv"] for point in served["series"]}
     assert Decimal(served_gmv["2026-10-06"]) > 0
     assert Decimal(served_gmv["2026-10-05"]) == 0
@@ -342,10 +342,10 @@ def test_all_shops_switch_from_utc_to_each_shop_local_day(
     engine_payload = _payload(
         db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B
     )
-    assert engine_payload["range"]["timezone_source"] == "all-shops-utc"
+    assert engine_payload["range"]["timezone_source"] == "vietnam"
     engine_gmv = {point["date"]: point["gmv"] for point in engine_payload["series"]}
-    assert Decimal(engine_gmv["2026-10-05"]) > 0
-    assert Decimal(engine_gmv["2026-10-06"]) == 0
+    assert Decimal(engine_gmv["2026-10-05"]) == 0
+    assert Decimal(engine_gmv["2026-10-06"]) > 0
 
 
 def test_uncovered_window_falls_back_to_the_engine(
@@ -366,7 +366,7 @@ def test_uncovered_window_falls_back_to_the_engine(
     )
     assert served["data_source"] == "engine"
     assert served["range"]["days"] == 6
-    assert served["range"]["timezone_source"] == "shop"
+    assert served["range"]["timezone_source"] == "vietnam"
 
 
 def test_stale_snapshot_falls_back_to_the_engine(
@@ -765,8 +765,8 @@ def test_spu_preagg_totals_label_follows_the_totals_source(
     served = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
     assert served["data_source"] == "engine"
     assert served["totals_source"] == "preagg"
-    assert served["range"]["timezone_source"] == "all-shops-shop-local"
-    assert served["range"]["timezone"] == "shop-local"
+    assert served["range"]["timezone_source"] == "vietnam"
+    assert served["range"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
 def test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals(
@@ -774,8 +774,7 @@ def test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals(
 ) -> None:
     """跨店对拍：预聚合全店 totals = 各店单独走引擎之和（店铺本地日）。
 
-    引擎的全店口径走 UTC 日界，所以它不等于各店本地日之和——两单 EARLY_AT
-    落在店铺本地日的窗口里，却落在 UTC 窗口之外。单店口径不变。
+    引擎的全店、单店与预聚合统一越南日界，EARLY_AT 的两单均落在相同窗口内。
     """
 
     with Session(db_engine) as session:
@@ -829,7 +828,6 @@ def test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals(
         shop["totals"]["spu_count"] for shop in per_shop
     )
 
-    # 引擎全店口径是 UTC 日界：EARLY_AT 那两单落在 UTC 窗口之外，所以引擎
-    # 全店少算，不能拿它当对拍基准。
-    assert engine_all["totals"]["order_count"] == 0
-    assert Decimal(engine_all["totals"]["gmv"]) == 0
+    # Cross-shop live reads and preaggregation now share Vietnam midnight.
+    assert engine_all["totals"]["order_count"] == preagg["totals"]["order_count"] == 2
+    assert Decimal(engine_all["totals"]["gmv"]) == Decimal(preagg["totals"]["gmv"])
