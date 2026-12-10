@@ -595,7 +595,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。`include_all` 独立控制是否包含无活动 SPU。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接复用 ad_daily product 维度，per-campaign 状态解释唯一出口为 `campaign_status_view` |
+| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。`include_all` 独立控制是否包含无活动 SPU。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view` |
 | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
 | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
 
@@ -809,9 +809,16 @@ Query parameters:
 `code,label,detail,observedAt,receivedAt,isStale,rawPrimaryStatus,rawStatus,rawOptStatus`。
 状态始终表示当前观察，不表示费用日期的历史状态；超过 20 分钟标记过期。
 SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计划的聚合
-（任一关联计划 active 即 `active`；有关联无 active 为 `inactive`；
+（任一未被移除的关联计划 active 即 `active`；有关联无 active 为 `inactive`；
 从未消耗链接为 `none`；有链接但全部无观察为 `unobserved`），
-聚合函数 `spu_ad_delivery_view` 只组合 `campaign_status_view`，不复制状态映射。
+每个店铺、广告账户、计划、商品的链接按 `day DESC, updated_at DESC, id DESC` 取最新日报，
+不受报表日期窗口影响；不以历史补采的写入先后或最新列表缺席推断移除。
+聚合函数 `spu_ad_delivery_view` 组合 `campaign_status_view`，并将最新商品状态
+`product_status=excluded` 的链接视为已移除（不计入 `activeCampaignCount`，
+仍保留链接计数，有计划状态观察时可在 `detail` 展示“已移除×N”）。重新加入后的
+`available` 恢复按计划状态判定；商品状态缺失或未知时兼容原计划判定。
+未采集到计划状态仍是 `unobserved`，不会据商品状态补造计划观察。
+该商品从某个计划移除不改变计划本身状态，也不影响其他计划或其他商品。
 旧广告金额、指标和时间筛选保持原语义。SPU 广告明细新增 `seller_id/advertiser_id`
 标明完整计划归属，避免不同店铺或广告账户的同号计划混合。
 

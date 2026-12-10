@@ -297,12 +297,20 @@ def spu_ad_delivery_view(
     ``snapshots`` carries one entry per linked campaign; a ``None`` entry marks
     a linked campaign whose state was never observed. Per-campaign raw-code
     interpretation stays with :func:`campaign_status_view`; this aggregation
-    only composes it and never re-implements the mapping.
+    only composes it and never re-implements the mapping. A linked product's
+    latest explicit ``excluded`` status overrides that campaign for this SPU;
+    missing or unknown product status keeps the legacy campaign interpretation.
     """
     snaps = list(snapshots)
     linked = len(snaps)
     current = now or datetime.now(UTC)
-    observed = [view for s in snaps if (view := campaign_status_view(s, now=current))]
+    observed = []
+    for snapshot in snaps:
+        view = campaign_status_view(snapshot, now=current)
+        if view is not None:
+            if snapshot is not None and snapshot.get("product_status") == "excluded":
+                view = {**view, "code": "excluded", "label": "已移除", "detail": None}
+            observed.append(view)
     if not observed:
         return {
             "code": "unobserved" if linked else "none",

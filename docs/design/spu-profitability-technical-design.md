@@ -225,7 +225,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 
 请求内复用与批量读取约束：
 
-- 广告、销售、全损、状态、退款五组当前事实各读取一次，广告投放状态再读取一次（`_SQL_ROI_AD_STATUS`：campaign→SPU 链接复用 ad_daily product 维度，LEFT JOIN `plugin.ad_campaigns` 最新观察，聚合走 `spu_ad_delivery_view`，与经营窗口无关的当前态）；每个 selected SPU 的当前公式只计算一次，行结果和预测聚合复用该结果。无当前活动的 SPU 仍参与完整选择范围的成熟样本。
+- 广告、销售、全损、状态、退款五组当前事实各读取一次，广告投放状态再读取一次（`_SQL_ROI_AD_STATUS`：campaign→SPU 链接按店铺/广告账户/计划/商品取 ad_daily 最新日报（day DESC，updated_at/id 倒序确定顺序），携带 product_status，LEFT JOIN `plugin.ad_campaigns` 最新观察，聚合走 `spu_ad_delivery_view`，与经营窗口无关的当前态；excluded 链接不计入在投，重新 available 后按计划状态判定，缺失/未知商品状态兼容原行为，不因最新列表缺席而推断移除，历史消耗及日明细不受影响）；每个 selected SPU 的当前公式只计算一次，行结果和预测聚合复用该结果。无当前活动的 SPU 仍参与完整选择范围的成熟样本。
 - 销售查询先按所选 SPU、已付款状态与订单经营窗口限定订单集合，再读取结算、整单 GMV 和确认退款。整单 GMV 仍包含其他 SPU 与未归属商品行；结算、退款不按自身发生日期裁剪。
 - 价格统计先按店铺、所选 SPU 与订单经营窗口限定当前订单行，再以 `(shop_pk, order_pk, external_line_id)` 获取其全部观察版本，沿用版本时间、采集时间、语义 hash 的 canonical 排序。观察自身的 SPU 归属、采集日期和价格有效性均不用于提前过滤；无观察及非已付款订单行仍保留在 coverage 中。覆盖率与价格分桶在一条 SQL 内复用同一物化 population，原生 numeric/Decimal 与全范围聚合口径不变。
 - 大盘预测只计算一次并直接构造 totals；保留行级预测诊断。预测全局计数使用完整 selected SPU，当前全局订单/退款计数仍独立去重。非空常规选择的核心事实 SQL 按批执行固定次数（不含权限、目录、成本、费率、汇率、价格统计等辅助读取）。
