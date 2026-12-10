@@ -157,7 +157,7 @@ def test_overview_reads_each_fact_once_without_losing_historical_sample(
         {},
         {"limit": 1, "offset": 1, "sort": "spend", "order": "desc"},
         {"q": "TEST_NO_MATCH"},
-        {"include_all": True, "sort": "paidPriceMean"},
+        {"sort": "paidPriceMean"},
         {"projection_lookback_days": 30},
         {"scope": "focused"},
     ],

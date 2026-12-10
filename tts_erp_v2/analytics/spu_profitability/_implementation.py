@@ -1928,18 +1928,10 @@ def _resolve_shop_fee(
     shop_pk: int,
     *,
     shop_name: str | None,
-    override_rate: Decimal | None,
     estimates: dict[int, ShopFeeRateEstimate],
     fresh_before: date,
 ) -> ShopFeeRateEntry:
-    """解析单店费率：页面覆写 > 未过期实测快照 > 全局基线。"""
-    if override_rate is not None:
-        return ShopFeeRateEntry(
-            shop_pk=shop_pk,
-            shop_name=shop_name,
-            fee_rate=override_rate,
-            source="user_override",
-        )
+    """解析单店费率：未过期实测快照 > 全局基线。"""
     estimate = estimates.get(shop_pk)
     if estimate is not None and estimate.calculated_on >= fresh_before:
         return ShopFeeRateEntry(
@@ -1978,7 +1970,7 @@ def daily_revenue(
     tz = _scope_reporting_timezone(sess, scope)
     ws, we = _window_dates(scope.start_date, scope.end_date, tz)
     fee = _resolve_shop_fee(
-        scope.shop_pk, shop_name=None, override_rate=None, estimates=_load_shop_fee_estimates(sess),
+        scope.shop_pk, shop_name=None, estimates=_load_shop_fee_estimates(sess),
         fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
     ).fee_rate
     params = {"selected_pks": [c["spu_pk"] for c in catalog], "ws": ws, "we": we,
@@ -2380,7 +2372,6 @@ def _query_spu_roi(
     ascending: bool,
     limit: int,
     offset: int,
-    fee_rate: Decimal | None,
     calculated_at: datetime,
     delisted_only: bool = False,
     only_spu_pk: int | None = None,
@@ -2391,11 +2382,7 @@ def _query_spu_roi(
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
-    # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
-    # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
-    # 最新快照（超 MAX_ESTIMATE_AGE_DAYS 视为过期），无可用快照的店回退
-    # FEE_RATE_BASELINE。
-    override_rate = fee_rate
+    # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     fx_basis = _resolve_fx_basis(sess)
     fx_usd_cny = fx_basis.usd_cny
@@ -2595,7 +2582,6 @@ def _query_spu_roi(
         shop_fee[spk] = _resolve_shop_fee(
             spk,
             shop_name=cat["shop_name"],
-            override_rate=override_rate,
             estimates=shop_fee_estimates,
             fresh_before=fee_fresh_before,
         )
@@ -3501,16 +3487,13 @@ def _query_spu_roi(
     # 为 "mixed" + 基线参考值。per_shop 携带逐店铺真实口径与实测样本
     # （含覆盖率、样本量、快照日期），前端/对账以它为准。
     fee_per_shop = [shop_fee[spk] for spk in sorted(shop_fee)]
-    if override_rate is not None:
-        meta_fee_rate, meta_fee_source = override_rate, "user_override"
+    distinct = {(e.source, e.fee_rate) for e in fee_per_shop}
+    if len(distinct) == 1:
+        meta_fee_source, meta_fee_rate = next(iter(distinct))
+    elif not distinct:
+        meta_fee_source, meta_fee_rate = "baseline", FEE_RATE_BASELINE
     else:
-        distinct = {(e.source, e.fee_rate) for e in fee_per_shop}
-        if len(distinct) == 1:
-            meta_fee_source, meta_fee_rate = next(iter(distinct))
-        elif not distinct:
-            meta_fee_source, meta_fee_rate = "baseline", FEE_RATE_BASELINE
-        else:
-            meta_fee_source, meta_fee_rate = "mixed", FEE_RATE_BASELINE
+        meta_fee_source, meta_fee_rate = "mixed", FEE_RATE_BASELINE
 
     projection_totals = projection_totals_source
     projection_warnings = list(
@@ -4116,7 +4099,6 @@ def _read_daily_facts(
             shop_fee[spk] = _resolve_shop_fee(
                 spk,
                 shop_name=cat["shop_name"],
-                override_rate=None,
                 estimates=estimates,
                 fresh_before=fresh_before,
             )
@@ -4822,7 +4804,6 @@ def _read_formula_constants(
     *,
     scope: ProfitScope,
     calculated_at: datetime,
-    fee_rate: Decimal | None = None,
     wide: bool = False,
     catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> FormulaConstants:
@@ -4859,7 +4840,6 @@ def _read_formula_constants(
             fee_entry = _resolve_shop_fee(
                 shop_pk,
                 shop_name=cat["shop_name"],
-                override_rate=fee_rate,
                 estimates=estimates,
                 fresh_before=fresh_before,
             )

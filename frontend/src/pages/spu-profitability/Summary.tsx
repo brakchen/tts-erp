@@ -203,7 +203,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   </section>;
 }
 export function FeeFacts({ fee, dismissed, onDismiss }: { fee: RecordValue; dismissed: boolean; onDismiss: () => void }) {
-  const labels: Record<string, string> = { user_override: '覆写', shop_estimate: '实测', baseline: '基线', mixed: '混合' };
+  const labels: Record<string, string> = { shop_estimate: '实测', baseline: '基线', mixed: '混合' };
   return <section id="fee-card" hidden={dismissed || !fee.source} data-source={text(fee.source)} className="space-y-2" aria-label="本次费率依据"><div className="flex flex-wrap items-center gap-3"><span id="fee-card-rate">佣金率 {displayPercent(fee.rate)}</span><strong id="fee-card-source">{labels[String(fee.source)] ?? text(fee.source)}</strong>{fee.degraded === true && <span id="fee-card-fallback" title={text(fee.fallback_message)}>已回退基线</span>}<Button id="fee-card-close" size="sm" variant="ghost" aria-label="关闭费率提示" onPress={onDismiss}>关闭</Button></div>
     <Disclosure><Disclosure.Heading><Disclosure.Trigger>费率依据<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body><div id="fee-card-estimate">{Array.isArray(fee.per_shop) && fee.per_shop.map((raw, index) => { const shop = optionalRecord(raw); const estimate = optionalRecord(shop.estimate); return <p key={index}>{text(shop.shop_name ?? shop.shop_pk)} · {shop.source === 'shop_estimate' ? `${text(estimate.kept_order_count)} 单 · 覆盖 ${displayPercent(estimate.kept_share)} · ${text(estimate.calculated_on)}` : shop.fallback_reason === 'stale_estimate' ? '快照过期' : text(shop.fallback_reason)}</p>; })}</div></Disclosure.Body></Disclosure.Content></Disclosure>
   </section>;

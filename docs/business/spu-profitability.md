@@ -308,9 +308,10 @@ current_net_revenue
 
 `fee_rate_used` 解析优先级：
 
-1. 页面临时覆写，仅当前请求；
-2. 7 天内的 `reporting.shop_fee_rate_estimates` `fee-v2` 店铺快照；
-3. 全局基线 `0.308`。
+1. 7 天内的 `reporting.shop_fee_rate_estimates` `fee-v2` 店铺快照；
+2. 全局基线 `0.308`。
+
+2026-12-10 用户确认移除页面临时费率及后端覆写路径；当前与预测均使用同一店铺费率解析器。
 
 店铺快照每 24 小时按近 180 天未退款已结算订单计算：
 
@@ -650,7 +651,8 @@ ProjectionPolicy(
 | `q` | 行展示 | 不改变 totals |
 | `w_start` / `w_end` | 当前指标、证据、预测对象与预计最终指标 | 店铺当地日，结束日包含；不改变预测样本窗口 |
 | `projection_lookback_days` | 预测样本与未来损益调整 | `30` 或 `90`，默认 `30` |
-| `fee_rate` | 当前 + 预测的未结算费后收入 | 临时覆写，不持久化 |
+
+`fee_rate` / `include_all` 已移除，旧请求参数不再影响计算。默认活动范围排除无活动行，精确 SPU 与关注范围保留无活动行。
 
 ### 8.3 响应边界
 

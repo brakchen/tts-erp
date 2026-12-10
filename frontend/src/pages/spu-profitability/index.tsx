@@ -25,7 +25,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const [dateStart, setDateStart] = useState(query.wStart); const [dateEnd, setDateEnd] = useState(query.wEnd);
   const dateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(dateTimer.current), []);
-  const [revision, setRevision] = useState(0); const [more, setMore] = useState(false); const [feeDismissed, setFeeDismissed] = useState(false);
+  const [revision, setRevision] = useState(0); const [feeDismissed, setFeeDismissed] = useState(false);
   const [shopRevision, setShopRevision] = useState(0);
   const selectionFence = useRef(0);
   const [focusedCount, setFocusedCount] = useState<number | null>(null);
@@ -142,10 +142,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       {focused && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={() => preset(start, end)}>{label}</Button>)}</div>}
       <Checkbox id="filter-listed-only" isSelected={query.listedOnly} isDisabled={blocked} onChange={(checked) => update({ listedOnly: checked, delistedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅展示已上架</Checkbox.Content></Checkbox>
       <Checkbox id="filter-delisted-only" isSelected={query.delistedOnly} isDisabled={blocked} onChange={(checked) => update({ delistedOnly: checked, listedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>只看下架</Checkbox.Content></Checkbox>
-      <Button id="btn-toolbar-more" size="sm" variant="ghost" isDisabled={blocked} aria-expanded={more} aria-controls="toolbar-more" onPress={() => setMore(!more)}>更多{!more && (query.feePercent || query.includeAll !== focused) ? ' · 已设置' : ''}</Button>
       </div>
 
-      {more && <div id="toolbar-more" className="flex flex-wrap items-center gap-4"><label>临时佣金费率（%）<Input id="filter-fee" aria-label="临时覆写平台佣金费率（百分比）" inputMode="decimal" value={query.feePercent} disabled={blocked} placeholder="留空使用实测 / 基线" onChange={(event) => update({ feePercent: event.target.value })} /></label><Checkbox id="filter-include-all" isSelected={query.includeAll} isDisabled={blocked} onChange={(checked) => update({ includeAll: checked })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>含无活动 SPU</Checkbox.Content></Checkbox></div>}
       {shop && <Selection key={`${root}:${shop.id}:${profile}`} root={root} shopPk={shop.id} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
     </section>;
   const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label="预测样本天数" value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;

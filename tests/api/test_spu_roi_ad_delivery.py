@@ -95,9 +95,9 @@ def _overview(api_client, key: str, shop_pk: int) -> dict:
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
-            # 无广告无销售的 SPU 不在默认活动 scope 内；含无活动 SPU 才能断言
-            # "无投放记录"兜底行。
-            "include_all": "true",
+            # 精确选择保留无活动商品，以验证无投放记录的兜底行。
+            "spu_ids": ",".join(f"TEST_AD_DELIVERY_SPU_{suffix}" for suffix in
+                                ("ACTIVE", "PAUSED", "UNOBSERVED", "NONE", "STALE")),
         },
     )
     assert response.status_code == 200, response.text

@@ -92,6 +92,7 @@ it('shows only standard filters and details while retaining the prediction query
   expect(screen.queryByRole('region', { name: '经营概览' })).not.toBeInTheDocument();
   for (const name of ['销售', '成本', '利润', '历史预测依据']) expect(screen.queryByLabelText(name)).not.toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).toBeNull();
+  expect(screen.queryByRole('group', { name: '快捷日期范围' })).not.toBeInTheDocument();
   const filters = screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' });
   const details = screen.getByRole('region', { name: '商品经营明细' });
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -116,6 +117,7 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   const freshness = document.getElementById('data-freshness')!;
   const details = screen.getByRole('region', { name: '商品经营明细' });
   expect(overview.contains(filters)).toBe(false);
+  expect(within(filters).getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
   expect(overview.compareDocumentPosition(freshness) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(freshness.compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -163,7 +165,11 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing filters exclu
   expect(latestParams().get('listed_only')).toBe('false');
   expect(listed).not.toBeChecked();
   expect(delisted).toBeChecked();
-  expect(latestParams().get('include_all')).toBe(String(pageId === 'focused-spus'));
+  expect(latestParams().has('include_all')).toBe(false);
+  expect(latestParams().has('fee_rate')).toBe(false);
+  expect(screen.queryByRole('button', { name: /更多/ })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('临时覆写平台佣金费率（百分比）')).not.toBeInTheDocument();
+  expect(screen.queryByText('含无活动 SPU')).not.toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem(`tts-erp:${pageId}:preferences:v1`)!)).toMatchObject({ delistedOnly: true, listedOnly: false });
   fireEvent.click(listed);
   await waitFor(() => expect(latestParams().get('listed_only')).toBe('true'));

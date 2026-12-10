@@ -526,7 +526,6 @@ scope=focused                          # focused page only
 spu_ids=<comma list>                   # exact page selection, existing limit
 w_start=YYYY-MM-DD&w_end=YYYY-MM-DD    # operating window, existing timezone rules
 q=<search>&sort=<SortField>&order=asc|desc&limit=<1..500>&offset=<>=0
-include_all=true|false
 ```
 
 新 `sort` 值只加入 §4.4 六个 camelCase identifiers；不新增“价格开关”，不允许 UI 通过隐藏列改变查询。认证、角色、rate limit、2xx/4xx/5xx 和 `requestId` 继续以公共 external API contract 为准。旧 snake_case item/totals/meta 字段原样保留；新价格字段只用下列 camelCase，不制造同义 snake/camel 双写。

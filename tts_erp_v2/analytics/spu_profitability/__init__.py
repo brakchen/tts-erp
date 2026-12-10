@@ -181,7 +181,6 @@ def _read_overview_in_snapshot(
     view: RowView,
     calculated_at,
     only_spu_pk: int | None = None,
-    fee_rate: Decimal | None = None,
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
@@ -206,7 +205,6 @@ def _read_overview_in_snapshot(
         ascending=view.direction is SortDirection.ASC,
         limit=view.limit,
         offset=view.offset,
-        fee_rate=fee_rate,
         calculated_at=calculated_at,
         only_spu_pk=only_spu_pk,
         w_start=scope.start_date,
@@ -344,6 +342,8 @@ def read_overview(
     *,
     scope: ProfitScope,
     view: RowView,
+    listed_only: bool = False,
+    delisted_only: bool = False,
     projection_lookback_days: int = 30,
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
@@ -354,6 +354,8 @@ def read_overview(
             scope=scope,
             view=view,
             calculated_at=calculated_at,
+            listed_only=listed_only,
+            delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
         )
 
@@ -467,7 +469,6 @@ def read_formula_constants_in_snapshot(
     *,
     scope: ProfitScope,
     calculated_at: datetime,
-    fee_rate: Decimal | None = None,
     wide: bool = False,
     catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> FormulaConstants:
@@ -484,7 +485,6 @@ def read_formula_constants_in_snapshot(
         session,
         scope=scope,
         calculated_at=calculated_at,
-        fee_rate=fee_rate,
         wide=wide,
         catalog=catalog,
     )

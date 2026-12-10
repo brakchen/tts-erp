@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds, percentToRatio } from './query';
+import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
 
 describe('profitability page scope', () => {
   it('keeps explicit drill dates and exact business identities ahead of saved preferences', () => {
@@ -13,23 +13,27 @@ describe('profitability page scope', () => {
   });
   it('keeps focused and exact selection separate and each profile preferences independent', () => {
     const q = initialQuery('focused-spus', '?shop_pk=7');
-    expect(q.includeAll).toBe(true); expect(q.wStart).toBe('');
+    expect(q.wStart).toBe('');
     expect(queryParams(q, true).get('scope')).toBe('focused');
     expect(queryParams(q, true).has('spu_ids')).toBe(false);
     expect(preferenceKey('focused-spus')).not.toBe(preferenceKey('spu-roi'));
+  });
+  it.each(['spu-roi', 'focused-spus'] as const)('ignores retired preferences and omits retired filters for %s', (profile) => {
+    const q = initialQuery(profile, '?shop_pk=7', { includeAll: true, feePercent: '99' });
+    const params = queryParams(q, profile === 'focused-spus');
+    expect(params.has('include_all')).toBe(false);
+    expect(params.has('fee_rate')).toBe(false);
+    persistQuery(profile, q);
+    expect(readPreferences(profile)).not.toHaveProperty('includeAll');
+    expect(readPreferences(profile)).not.toHaveProperty('feePercent');
+    localStorage.removeItem(preferenceKey(profile));
   });
   it('uses the shop calendar rather than the browser calendar', () => {
     expect(reportingDate(new Date('2026-10-31T18:00:00Z'), 'VN')).toBe('2026-11-01');
     expect(reportingDate(new Date(), 'US')).toBe(null);
   });
-  it('deduplicates pasted identifiers and shifts fee percentage text without binary rounding', () => {
+  it('deduplicates pasted identifiers', () => {
     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);
-    expect(percentToRatio('11.56')).toBe('0.1156');
-    expect(percentToRatio('0.0001')).toBe('0.000001');
-    expect(percentToRatio('.5')).toBe('0.005');
-    expect(percentToRatio('1e1')).toBe('0.1');
-    expect(percentToRatio('+1')).toBe('0.01');
-    expect(percentToRatio('')).toBe(null);
   });
   it('persists the listed-only filter and sends it as a server scope parameter', () => {
     const q = initialQuery('spu-roi', '?shop_pk=7', { listedOnly: true });
