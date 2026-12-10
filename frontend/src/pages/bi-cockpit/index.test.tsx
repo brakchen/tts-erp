@@ -49,11 +49,6 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 function responses(url: string) {
   if (url.includes('/v2/bi/shop-comparison')) return json({ rows: [], rangeLabel: '按店铺当地日历' });
   if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
-  if (url.endsWith('/v2/reporting/coverage')) return json({ total_spus: 4299, missing_cost_spus: 12 });
-  if (url.endsWith('/v2/sync/status')) return json({ server_time: '2026-12-01T00:00:00Z', jobs: [
-    { job_name: 'TEST_job', severity: 'crit', last_status: 'failed' },
-    { job_name: 'TEST_ok', severity: 'ok', last_status: 'succeeded' },
-  ] });
   if (url.includes('/v2/bi/cockpit')) return json(payload);
   throw new Error(`Unexpected request ${url}`);
 }
@@ -80,7 +75,7 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 describe('business cockpit page', () => {
-  it('renders server totals, trends and data quality without client finance math', async () => {
+  it('renders server totals and trends without the data quality card', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
@@ -93,7 +88,10 @@ describe('business cockpit page', () => {
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
-    expect(screen.getByText('12 / 4,299')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: '数据质量' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '店铺经营对比', level: 1 })).toBeVisible();
+    expect(screen.queryByText('BUSINESS COCKPIT')).not.toBeInTheDocument();
+    expect(screen.queryByText(/金额与口径由服务端计算/)).not.toBeInTheDocument();
 
     expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
@@ -244,9 +242,7 @@ describe('business cockpit page', () => {
     expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
     expect(urls.every((url) => url.includes('/v2/bi/cockpit')
       || url.includes('/v2/bi/shop-comparison')
-      || url.includes('/v2/commerce/channel-accounts')
-      || url.includes('/v2/reporting/coverage')
-      || url.includes('/v2/sync/status'))).toBe(true);
+      || url.includes('/v2/commerce/channel-accounts'))).toBe(true);
   });
 
   it('keeps the ROI trend card directly below the daily trend card', async () => {

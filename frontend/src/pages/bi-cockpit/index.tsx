@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } from '@heroui/react';
-import PageIntro from '../../shared/PageIntro';
 import { displayShopName } from '../../shared/shop-name';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
@@ -9,9 +8,7 @@ import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
 import {
   decodeCockpit,
-  decodeCoverage,
   decodeShopOptions,
-  decodeSyncStatus,
   type CockpitPayload,
   type ShopOption,
 } from './contracts';
@@ -20,7 +17,6 @@ import {
   formatDateRange,
   formatInteger,
   formatMoney,
-  formatPercent,
   formatRoi,
   timezoneLabel,
   toNumber,
@@ -47,8 +43,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [payload, setPayload] = useState<CockpitPayload>();
   const [shops, setShops] = useState<ShopOption[]>([]);
-  const [coverage, setCoverage] = useState<{ total_spus: number | null; missing_cost_spus: number | null }>();
-  const [lateJobs, setLateJobs] = useState<number>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [optionsError, setOptionsError] = useState('');
@@ -82,20 +76,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       .catch((failure: unknown) => { if (current) setOptionsError(readFailure(failure)); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, optionsRevision]);
-
-  useEffect(() => {
-    let current = true;
-    const controller = new AbortController();
-    Promise.all([
-      requestJson<unknown>(bootstrap.rootPath, '/v2/reporting/coverage', { signal: controller.signal }),
-      requestJson<unknown>(bootstrap.rootPath, '/v2/sync/status', { signal: controller.signal }),
-    ]).then(([coverageResponse, syncResponse]) => {
-      if (!current) return;
-      setCoverage(decodeCoverage(coverageResponse.data));
-      setLateJobs(decodeSyncStatus(syncResponse.data).jobs.filter((job) => job.severity === 'crit' || job.severity === 'warn').length);
-    }).catch(() => { if (current) { setCoverage(undefined); setLateJobs(undefined); } });
-    return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath, refresh]);
 
   useEffect(() => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
@@ -175,11 +155,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
-    <PageIntro
-      eyebrow="BUSINESS COCKPIT"
-      title="经营驾驶舱"
-      description="全局 GMV、净利、广告与每日趋势；金额与口径由服务端计算，切换店铺可看单店利润。"
-    />
     <ShopComparison rootPath={bootstrap.rootPath} />
     <Card>
       <Card.Content>
@@ -247,29 +222,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
         </Card.Header>
         <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
-      </Card>
-
-      <Card>
-        <Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据质量</Card.Title></Card.Header>
-        <Card.Content>
-          <dl className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <dt className="font-medium">退款率</dt>
-              <dd className="tabular-nums">{formatPercent(totals.refund_rate)}</dd>
-              <dd className="text-sm text-muted">窗口内已付款订单退款口径</dd>
-            </div>
-            <div>
-              <dt className="font-medium">缺成本 SPU</dt>
-              <dd className="tabular-nums">{coverage ? `${formatInteger(coverage.missing_cost_spus)} / ${formatInteger(coverage.total_spus)}` : '—'}</dd>
-              <dd className="text-sm text-muted">未录入采购价，净利使用默认成本估算</dd>
-            </div>
-            <div>
-              <dt className="font-medium">同步落后作业</dt>
-              <dd className="tabular-nums">{lateJobs === undefined ? '—' : formatInteger(lateJobs)}</dd>
-              <dd className="text-sm text-muted">落后 1 个周期及以上（红/黄）</dd>
-            </div>
-          </dl>
-        </Card.Content>
       </Card>
     </>}
   </div>;
