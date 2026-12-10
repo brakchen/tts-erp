@@ -44,7 +44,7 @@
 | P0 | 店铺本地日界偏移，结束端多算一天 | `test_bi_cockpit.py` 主要断言时区标签；SPU ROI 有日界测试 | UTC+7 午夜前 1 微秒/恰好午夜/次日午夜；`order_time` 优先、`paid_at` 回退；前周期精确金额 |
 | P0 | 授权外事实进入大盘 | `test_cockpit_wide_totals_authorization.py` 为结构；预聚合作业有未授权店铺夹具 | **剩余**：驾驶舱 API 真库两店同商品 ID、未授权店高金额污染的固定结果测试 |
 | P0 | 预聚合缺行/旧版本/过期仍漏算 | `test_cockpit_preagg_read.py` 覆盖回退与对拍，部分只断言源标记 | **剩余**：给坏快照与事实放入明显不同金额，再断言整窗权威结果；尤其无日期订单回退后的金额 |
-| P1 | Top 10/在售过滤裁剪大盘 | `test_cockpit_wide_totals.py` 假目录固定结果；API 有下架对拍 | 12 个活动 SPU（其中 1 个下架）+1 个空目录：全量 12 单、13 SPU、净利 5760；Top 仅 10 个在售 |
+| P1 | Top 10/在售过滤裁剪大盘 | `test_cockpit_wide_totals.py` 假目录固定结果；API 有下架对拍 | 12 个有交易 SPU（其中 1 个下架）+1 个空目录：全量 12 单、13 SPU、净利 5760；Top 仅 10 个在售 |
 | P1 | 缺成本/人工成本、费率兜底选错 | 公式层及 `test_spu_roi_api.py`/`test_spu_roi_fee_rate.py` | 同一销售账本默认成本 40、人工成本 25；店铺费率 20%、基线 30.8% 的精确结果 |
 | P1 | 多日 ROI 被当成每日 ROI 之和 | daily ROI 有逐 SPU 截断；多日事实有对拍 | **剩余**：多日固定金额、窗口 ROI 与每日 ROI 明确不同的 API 账本；不增加错误的“ROI 可加”断言 |
 | P1 | 全店混合时区、两类源组合日界标签误导 | `test_cockpit_preagg_read.py` 有全店 UTC/本地切换、单店求和对拍和混合源标签 | **剩余**：VN+GB（含夏令时）独立固定账本；四种源组合的精确边界金额 |
@@ -117,4 +117,7 @@ SQL 字符串断言、调用次数、图表配置测试继续保留，但不计�
 - 本机 WSL 没有可用 `.env.test`/PostgreSQL 容器；未绕过隔离 runner 直跑 pytest。
 - 正式执行走 PR CI 的 backend job：`scripts/test_baseline.sh --refresh-template --scope auto --base <merge-base>`，
   由 `scripts/test_isolated.sh` 从 schema 模板创建临时测试库。最终运行结果在 PR checks 中核对。
+- [首轮 PR CI](https://github.com/brakchen/tts-erp/actions/runs/48574531595)：
+  backend 明确执行 `46/46` 个新增用例，`46 selected cases executed; no new failures`；
+  lint、frontend、bridge 也通过。没有扩大为全库业务验证，未执行 mutation 实验。
 - 本文记录测试设计与覆盖现状，不声称已完成生产数据正确性验证、浏览器逐项财务对账或全部剩余矩阵。

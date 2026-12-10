@@ -7,10 +7,12 @@ Every ledger runs against real facts and the real pre-aggregation writer.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, tzinfo
+from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from tests.analytics.test_bi_preagg import _ensure_preagg_migration
@@ -35,7 +37,7 @@ ROI_FIELDS = (
 
 
 @pytest.fixture(params=["engine", "preagg"])
-def source(request, monkeypatch):
+def source(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv(
         "TTS_ERP_BI_PREAGG_READ", "1" if request.param == "preagg" else "0"
     )
@@ -43,10 +45,12 @@ def source(request, monkeypatch):
 
 
 @pytest.fixture
-def book(db_engine, _isolate_state, monkeypatch):
+def book(
+    db_engine: Engine, _isolate_state, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[dict[str, int]]:
     class FrozenDateTime(datetime):
         @classmethod
-        def now(cls, tz=None):
+        def now(cls, tz: tzinfo | None = None) -> datetime:
             return NOW.astimezone(tz) if tz else NOW
 
     monkeypatch.setattr(_snapshot, "datetime", FrozenDateTime)
@@ -76,8 +80,15 @@ def book(db_engine, _isolate_state, monkeypatch):
 
 
 def _order(
-    session, book, *, key="A", status="DELIVERED", at=None, price="500000", qty="2"
-):
+    session: Session,
+    book: dict[str, int],
+    *,
+    key="A",
+    status="DELIVERED",
+    at: str | None = None,
+    price="500000",
+    qty="2",
+) -> int:
     return seeds._seed_order_line(
         session,
         shop_pk=book["shop_pk"],
@@ -93,7 +104,9 @@ def _order(
     )
 
 
-def _ad(session, *, product=SPU, spend="10", gmv="50", day=DAY):
+def _ad(
+    session: Session, *, product=SPU, spend="10", gmv="50", day: date = DAY
+) -> None:
     seeds._seed_ad_dump(
         session,
         seller=SELLER,
@@ -107,14 +120,14 @@ def _ad(session, *, product=SPU, spend="10", gmv="50", day=DAY):
 
 
 def _refund(
-    session,
-    book,
-    order_pk,
+    session: Session,
+    book: dict[str, int],
+    order_pk: int,
     *,
     amount,
     status="RETURN_OR_REFUND_REQUEST_COMPLETE",
     key="A",
-):
+) -> None:
     line_pk = seeds._fetch_spu_line_id(session, f"TEST_COCKPIT_BOOK_ORDER_{key}")
     seeds._seed_case(
         session,
@@ -129,7 +142,16 @@ def _refund(
     )
 
 
-def _get(api_client, readonly_key, db_engine, book, source, *, start=DAY, end=DAY):
+def _get(
+    api_client,
+    readonly_key: str,
+    db_engine: Engine,
+    book: dict[str, int],
+    source: str,
+    *,
+    start: date = DAY,
+    end: date = DAY,
+) -> dict[str, Any]:
     if source == "preagg":
         result = bi_preagg.run(lambda: Session(db_engine), days=6, now=NOW)
         assert result.skipped is False
@@ -222,7 +244,7 @@ def test_fixed_settlement_refund_and_roi_results(
     net_profit,
     refund_rate,
     roi,
-):
+) -> None:
     with Session(db_engine) as session:
         order_pk = _order(session, book)
         if scenario == "manual_cost":
@@ -323,7 +345,7 @@ def test_cross_spu_orders_and_refunds_are_deduplicated_before_ratios(
     db_engine,
     book,
     source,
-):
+) -> None:
     with Session(db_engine) as session:
         other_pk = seeds._seed_spu(session, book["shop_pk"], "TEST_COCKPIT_BOOK_B")
         order_pk = _order(session, book)
@@ -395,7 +417,7 @@ def test_top_ten_active_spus_do_not_limit_or_filter_the_totals(
     db_engine,
     book,
     source,
-):
+) -> None:
     with Session(db_engine) as session:
         for index in range(1, 13):
             spu_pk = seeds._seed_spu(
@@ -445,7 +467,7 @@ def test_strict_cancelled_loss_adds_cogs_once_without_becoming_a_paid_sale(
     db_engine,
     book,
     source,
-):
+) -> None:
     with Session(db_engine) as session:
         _order(session, book)
         _ad(session)
@@ -491,7 +513,7 @@ def test_local_midnight_paid_at_fallback_and_previous_period_have_exact_results(
     db_engine,
     book,
     source,
-):
+) -> None:
     with Session(db_engine) as session:
         _order(
             session,
@@ -583,7 +605,7 @@ def test_order_status_changes_sales_cost_and_order_count_together(
     book,
     source,
     status,
-):
+) -> None:
     with Session(db_engine) as session:
         _order(session, book, status=status)
         _ad(session)
@@ -618,7 +640,7 @@ def test_empty_day_has_zero_amounts_but_undefined_ratios(
     db_engine,
     book,
     source,
-):
+) -> None:
     body = _get(api_client, readonly_key, db_engine, book, source)
     assert body["totals"] == {
         "gmv": "0.0000",
