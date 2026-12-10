@@ -216,10 +216,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      # ffmpeg/ffprobe:tests/api/test_runninghub.py 等媒体链路测试的真实依赖,
-      # ubuntu runner 镜像不自带;缺失时 12 个测试在 fixture setup 即 ERROR。
-      - name: PostgreSQL 客户端 + ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client ffmpeg
+      - name: PostgreSQL 客户端
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
 
       - name: Python 环境
         run: |

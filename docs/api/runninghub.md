@@ -6,7 +6,7 @@
 
 1. 人工按现行迁移流程应用 `0074_runninghub`，新增 `runninghub` schema 的 9 张表及 `page:runninghub` 权限（admin、operator）。迁移只新增对象；审计事实不提供破坏性 downgrade。开发验证仅由隔离 runner 升级测试模板。 在 HP desk 上运行 [`bash scripts/oneoff_migrate_0074_runninghub.sh`](../../scripts/oneoff_migrate_0074_runninghub.sh)，核对版本后输入 `tts_erp` 确认。
 2. 在服务端私有环境中配置 [.env.example](../../.env.example) 的 RunningHub 项、已有 PostgreSQL 和 MinIO 配置。Key 不经过前端。`credentialRef` 默认 `env:RUNNINGHUB_API_KEY`，也支持 `env:RUNNINGHUB_<NAME>_API_KEY` 或 `integration:<external_account_id>`；后者通过既有 token_service 加载 provider=runninghub 的 access_token。不要修改或查询旧 oauth_tokens。
-3. 安装 FFmpeg/FFprobe（须支持 libx264、AAC），确认 Worker 可执行二者；必要时填写绝对路径。准备私有临时目录和磁盘空间。原素材快照、raw、final 存入独立 MinIO bucket `tts-erp-runninghub`。
+3. 准备私有临时目录和磁盘空间。原素材快照和云端原始视频存入独立 MinIO bucket `tts-erp-runninghub`；无需安装本地媒体处理工具。
 4. readwrite 操作者检查账户、读取并校验官方完整工作流，或离线导入完整 API 图。启用的是不可变版本，旧批次保持原版本。当前只接受已映射的 `2111762608670990337`，plus=48GB 显存；不推断 GPU 型号，不开放任意帧率。
 5. 人工安装/启动 [Worker unit](../../scripts/systemd/tts-erp-runninghub.service)，按实际部署覆盖 WorkingDirectory、EnvironmentFile、ExecStart；生产代码在 `/opt/tts-erp`，不能原样套用 HP desk 的用户目录。Worker 入口 `python -m tts_erp_v2.runninghub.worker`，`--once` 处理一个阶段后退出。API 不在 lifespan 启动队列，也不改变中间件顺序。
 
@@ -60,15 +60,15 @@
 
 ## 恢复、调度与完成语义
 
-数据库 quota 行锁和唯一约束控制同凭据的提交预留/排队/运行/不确定窗口总计最多5个；较低配置优先，本地下载/编码另以数据库锁限2个。每轮优先恢复已有任务，多个 Worker 可并行工作。新单独 Worker 进程不是第二套应用；复用 PostgreSQL 的现有持久化模式，不引入 Redis/Celery。
+数据库 quota 行锁和唯一约束控制同凭据的提交预留/排队/运行/不确定窗口总计最多5个；较低配置优先，本地下载/归档另以数据库锁限2个。每轮优先恢复已有任务，多个 Worker 可并行工作。新单独 Worker 进程不是第二套应用；复用 PostgreSQL 的现有持久化模式，不引入 Redis/Celery。
 
 create 前提交 SUBMITTING 意图，HTTP 发送一次，不透明重试。收到 taskId 立即单独提交，之后再处理 promptTips。超时/无法解析/Worker 在提交中崩溃进入 SUBMISSION_UNKNOWN，配额保留。只能管理员查平台任务列表后关联 ID 或确认未创建。提交中的15分钟 lease 过期不会重提。已受理任务轮询间隔10秒；查询错误按20..300秒退避，12次连续错误或整体1小时等待转 TRACKING_INTERRUPTED，仍保留 taskId/配额并可主动恢复。未知云状态保存并暂停新派发，不当成功。
 
-官方 SUCCESS/FAILED 或取消成功回执可释放受理任务的云端配额。SUCCESS 后进入 DOWNLOADING/FINALIZING。查询或下载使用原 taskId；过期 URL 重新查原 ID，取不回时明确失败，不自动再生成。优先节点150；V2 无节点信息时逐个下载候选并用 FFprobe 选择唯一576×1024且足够长的主视频，横向188不当成片，多个符合候选报错。
+官方 SUCCESS/FAILED 或取消成功回执可释放受理任务的云端配额。SUCCESS 后进入 DOWNLOADING/FINALIZING。查询或下载使用原 taskId；过期 URL 重新查原 ID，取不回时明确失败，不自动再生成。优先选择节点150的唯一视频输出；没有节点150时仅接受唯一无节点视频输出，节点188不当成片。多个候选报错，不再通过解码判断主视频。下载结果必须非空。
 
 批次详情中的「终止批次」会立即停止派发，未提交任务标记为 TERMINATED，已完成成片和费用记录保留。批次在 TERMINATING 期间继续处理已提交任务。Worker 用原批次凭据查询原 taskId，若云端已完成则按查询结果结算，否则逐个调用官方 [取消任务](https://www.runninghub.cn/runninghub-api-doc-cn/api-425749015.md) `POST /task/openapi/cancel`，发送 Bearer 与 JSON `apiKey`、`taskId`。成功回执为整数 `code: 0`，允许 `data: null`。拒绝（包括 807）或响应不明时保留配额，退避后继续核对，达到上限可在单任务详情恢复跟踪。提交时尚无 taskId 的任务需管理员核对后处理。云端结果明确且在途本地处理结束后进入 TERMINATED。终止后的批次禁止恢复派发和重新生成，原任务的下载和后处理仍可恢复。已安装 0074 的环境只需同步应用与 Worker 版本。
 
-保留 raw，FFmpeg 参数数组生成5秒/24fps/576×1024/120帧视频，验证时长容差0.05秒；音轨可选。有任何下载/编码/发布失败，状态为对应本地阶段失败，recover 仅恢复该阶段。只有已校验 final 成功持久化后 SUCCEEDED。默认 dry-run 会验证实际素材并使用灰色视频走同一个 raw/final/存储链路，不联网 RunningHub，也不代表生成质量验证。
+云端输出按原始字节保存，不再在本地解码素材、探测媒体规格、裁剪、转码或生成演练视频；视频规格由云端工作流负责，本地不保证时长、分辨率、帧率或音轨。`FINALIZING` 仅执行归档完整性校验和登记，`raw` 与 `final` 记录指向同一持久对象，`spec` 为空对象；历史 raw 也可按此规则恢复归档。下载或归档失败保留对应失败状态，recover 仅恢复原任务的该阶段。只有原始视频存储和归档登记成功后 SUCCEEDED。默认 dry-run 使用冻结的参考视频走同一个 raw/final/存储链路，不联网 RunningHub，也不代表生成结果或质量验证。
 
 费用按唯一云 taskId（含历史 Attempt）用 Decimal 汇总顶层 usage；轮询和下载链接刷新共用回执记录出口，合并实际出现的字段，避免后一次部分响应丢掉已观测值。RH币与钱包币种分开，显式null保持未知，不与taskUsageList重复相加；完整可选列表保留在脱敏诊断中，不猜测未定义结构的金额。并发限制只覆盖本功能；accountStatus 的其他活动是观察值，不是远端配额预留。
 
@@ -78,4 +78,4 @@ create 前提交 SUBMITTING 意图，HTTP 发送一次，不透明重试。收�
 
 2026-11-07 已读取官方 [账户](https://www.runninghub.cn/runninghub-api-doc-cn/api-425748943.md)、[工作流](https://www.runninghub.cn/runninghub-api-doc-cn/api-425749014.md)、[上传](https://www.runninghub.cn/runninghub-api-doc-cn/api-425749007.md)、[高级任务](https://www.runninghub.cn/runninghub-api-doc-cn/api-425749013.md)、[V2查询](https://www.runninghub.cn/runninghub-api-doc-cn/api-425767306.md)。区别：账户 body 使用 `apikey`，工作流/创建使用 `apiKey`，V2查询直接读取顶层 status/results。multipart读取fileName，完整workflow发送JSON字符串。上传有效期一天是上游说明；20小时缓存是本系统保守策略。
 
-检索了仓库、官方 GitHub 示例和 PyPI；没有适合替代本项目持久化语义的官方 SDK。沿用已安装的 httpx>=0.27（BSD-3-Clause，[传输配置](https://www.python-httpx.org/advanced/transports/)）、SQLAlchemy>=2（MIT）、MinIO>=7.2（Apache-2.0）、HeroUI3.2.6（MIT）；不新增运行时 Python/npm 依赖。FFmpeg/FFprobe 由部署环境提供，不复制用户参考脚本或单机文件队列。
+检索了仓库、官方 GitHub 示例和 PyPI；没有适合替代本项目持久化语义的官方 SDK。沿用已安装的 httpx>=0.27（BSD-3-Clause，[传输配置](https://www.python-httpx.org/advanced/transports/)）、SQLAlchemy>=2（MIT）、MinIO>=7.2（Apache-2.0）、HeroUI3.2.6（MIT）；不新增运行时 Python/npm 依赖。媒体只做原始字节存储与完整性校验，不依赖外部媒体处理程序，不复制用户参考脚本或单机文件队列。
