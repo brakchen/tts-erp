@@ -44,23 +44,27 @@ def grant(request):
     return httpx.Response(200, json={"controlVersion": 3})
 
 
-def test_lost_claim_response_reuses_durable_request_id_after_restart(tmp_path):
+def test_lost_claim_response_reuses_durable_request_id_after_restart(tmp_path, monkeypatch):
     calls = []
+    delays = []
+    monkeypatch.setattr("tts_erp_v2.publishing.daily.execution_client.time.sleep", delays.append)
     owned = action()
     def server(request):
         calls.append(json.loads(request.content))
         assert request.url.path == "/tts/v2/daily-video/executor/claim"
-        if len(calls) == 1:
+        if len(calls) <= 3:
             raise httpx.ReadTimeout("response lost", request=request)
         return httpx.Response(200, json={"status": "action", "action": owned})
     first = client(tmp_path, server)
     with pytest.raises(ExecutionError, match="CONTROL_TRANSPORT_UNKNOWN"):
         first.claim("session", request_key="claim-1")
+    assert len(calls) == 3
+    assert delays == [1, 3]
     first.close()
     second = ExecutionClient("http://localhost/tts", "test-bearer", DurableJournal(tmp_path / "receipt.json"),
                              transport=httpx.MockTransport(server))
     assert second.claim("session", request_key="claim-1")["action"] == owned
-    assert calls[0] == calls[1]
+    assert calls == [calls[0]] * 4
     assert calls[0]["sessionToken"] == "test-session-secret"
     second.close()
 
@@ -189,28 +193,31 @@ def test_generation_resume_keeps_sequence_but_gets_new_step_permission(tmp_path)
     api.close()
 
 
-def test_recover_replays_pending_receipts_but_never_external_action(tmp_path):
+def test_recover_replays_pending_receipts_but_never_external_action(tmp_path, monkeypatch):
     calls = []
-    fail_event = [True]
+    remaining_lost_events = 3
+    monkeypatch.setattr("tts_erp_v2.publishing.daily.execution_client.time.sleep", lambda _: None)
     def server(request):
+        nonlocal remaining_lost_events
         if request.method == "GET":
             assert request.headers["X-Daily-Session-Token"] == "test-session-secret"
             assert "sessionToken" not in request.url.params
             return httpx.Response(200, json={"status": "unknown"})
         body = json.loads(request.content)
         calls.append((request.url.path, body))
-        if request.url.path.endswith("events") and fail_event[0]:
-            fail_event[0] = False
+        if request.url.path.endswith("events") and remaining_lost_events:
+            remaining_lost_events -= 1
             raise httpx.ReadTimeout("lost", request=request)
         return grant(request)
     api = client(tmp_path, server)
     owned = action()
     effects = []
-    with pytest.raises(ExecutionError):
+    with pytest.raises(ExecutionError, match="CONTROL_TRANSPORT_UNKNOWN"):
         api.context("session", owned).step("submit", lambda: effects.append("write") or {"ok": True})
     assert api.recover(owned["actionId"], "session") == {"status": "unknown"}
     events = [body for path, body in calls if path.endswith("events")]
-    assert events[0] == events[1] and effects == ["write"]
+    assert events == [events[0]] * 4
+    assert effects == ["write"]
     api.close()
 
 
