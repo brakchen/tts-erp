@@ -18,6 +18,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const datesValid = (!saved.wStart || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wStart))) && (!saved.wEnd || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wEnd))) && (!saved.wStart || !saved.wEnd || text(saved.wStart) <= text(saved.wEnd));
   const touched = saved.datesTouched === true && datesValid;
   const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk);
+  const sort = typeof saved.sort === 'string' && sortable.has(saved.sort) ? saved.sort : 'roi_real';
   return {
     shopPk,
     spuIds: profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
@@ -27,7 +28,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     listedOnly: saved.listedOnly === true,
     delistedOnly: saved.delistedOnly === true && saved.listedOnly !== true,
     limit: [50, 100, 200].includes(Number(saved.limit)) ? Number(saved.limit) : 100,
-    offset: 0, sort: typeof saved.sort === 'string' && sortable.has(saved.sort) ? saved.sort : 'roi_real',
+    offset: 0, sort: shopPk === ALL_SHOPS && /Price(Mean|Median)$/.test(sort) ? 'roi_real' : sort,
     order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
   };
 }

@@ -2435,12 +2435,13 @@ def _query_spu_roi(
             catalog_search=catalog_q,
             active_only=active_only,
             delisted_only=delisted_only,
+            platform="tiktok" if shop_local_dates else None,
         ),
         # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
         # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
         # 内部批量调用方只消费明细行，可以关掉它让事实查询保持批次边界。
         **(
-            {"wide_catalog": wide_spu_query(shop_pk=shop_pk, only_spu_pk=only_spu_pk)}
+            {"wide_catalog": wide_spu_query(shop_pk=shop_pk, only_spu_pk=only_spu_pk, platform="tiktok" if shop_local_dates else None)}
             if wide_totals
             else {}
         ),

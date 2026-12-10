@@ -4402,7 +4402,7 @@ def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, 
     page = _react_profitability_source("index.tsx")
     summary = _react_profitability_source("Summary.tsx")
     css = _react_profitability_source("profitability.css")
-    assert "<Modal.Backdrop isOpen={Boolean(shops.data && !shop)}" in page
+    assert "<Modal.Backdrop isOpen={Boolean(shops.data && !hasShopScope)}" in page
     assert "<Modal.Backdrop isOpen={Boolean(image)}" in page
     assert "PriceSummary" not in page
     assert 'id="price-summary"' not in summary
@@ -4751,7 +4751,7 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
 def test_spu_roi_js_shop_switch_listener_before_early_return():
     """Both picker surfaces work while no valid shop has been selected."""
     page = _react_profitability_source("index.tsx")
-    assert "value={`choice:${shop?.id ?? ''}`}" in page
+    assert "value={`choice:${allShops ? ALL_SHOPS : shop?.id ?? ''}`}" in page
     assert "typeof key === 'string'" in page and "changeShop(key.slice(7))" in page
     assert "Boolean(shops.data && !hasShopScope)" in page and "onPress={() => changeShop(row.id)}" in page
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
@@ -5247,6 +5247,11 @@ def test_all_shops_uses_local_days_and_preserves_authorized_scope(
             "INSERT INTO commerce.shops (platform, shop_id, account_name, status, region) "
             "VALUES ('tiktok', 'TEST_ALL_UNAUTHORIZED', 'TEST hidden', 'active', 'US') RETURNING id"
         )).scalar_one()
+        other_platform = session.execute(text(
+            "INSERT INTO commerce.shops (platform, shop_id, account_name, status, region) "
+            "VALUES ('miaoshou', 'TEST_ALL_OTHER_PLATFORM', 'TEST other', 'active', 'US') RETURNING id"
+        )).scalar_one()
+        _seed_spu(session, other_platform, "TEST_ALL_OTHER_PLATFORM_SPU")
         forbidden_spu = _seed_spu(session, forbidden_pk, "TEST_ALL_SPU_UNAUTHORIZED")
         _seed_order_line(
             session, shop_pk=forbidden_pk, spu_pk=forbidden_spu,

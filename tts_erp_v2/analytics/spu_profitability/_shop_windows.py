@@ -20,7 +20,7 @@ def read_shop_windows(
 ) -> dict[str, list[dict[str, Any]]]:
     """Reuse fact SQL; disjoint shops keep order deduplication additive.
 
-    Per-SPU rows are concatenated. Only the order/refund scope counters are
+    Shops with identical UTC boundaries share a query. Per-SPU rows are concatenated. Only the order/refund scope counters are
     summed here; existing formula owners still calculate every business ratio.
     Costs, fees and other window-independent reads remain a single query.
     """
@@ -33,6 +33,14 @@ def read_shop_windows(
         shop_pk = int(item["shop_pk"])
         by_shop.setdefault(shop_pk, set()).add(int(item["spu_pk"]))
         sellers[shop_pk] = str(item["shop_id"])
+    window_keys = (
+        "current_start", "current_end", "projection_target_start", "projection_target_end",
+        "projection_sample_start", "projection_sample_end", "projection_as_of_end",
+    )
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    for shop_pk in by_shop:
+        signature = tuple(windows[shop_pk][key] for key in window_keys)
+        groups.setdefault(signature, []).append(shop_pk)
     for name, query in queries.items():
         id_key = "selected_pks" if "selected_pks" in query.params else "pks"
         if name not in scoped_names or id_key not in query.params:
@@ -40,22 +48,20 @@ def read_shop_windows(
             continue
         partitions[name] = []
         selected = set(query.params[id_key])
-        for shop_pk, pks in by_shop.items():
+        for group_index, shop_pks in enumerate(groups.values()):
+            pks = set().union(*(by_shop[shop_pk] for shop_pk in shop_pks))
             selected_pks = sorted(selected & pks)
             if not selected_pks:
                 continue
-            window = windows[shop_pk]
+            window = windows[shop_pks[0]]
             params = {**query.params, id_key: selected_pks}
             if "selected_seller_ids" in params:
-                params["selected_seller_ids"] = [sellers[shop_pk]]
+                params["selected_seller_ids"] = sorted({sellers[shop_pk] for shop_pk in shop_pks})
             if name == "projection":
-                params.update({key: window[key] for key in (
-                    "current_start", "current_end", "projection_target_start", "projection_target_end",
-                    "projection_sample_start", "projection_sample_end", "projection_as_of_end",
-                )})
+                params.update({key: window[key] for key in window_keys})
             else:
                 params.update(ws=window["current_start"], we=window["current_end"])
-            key = f"{name}:shop:{shop_pk}"
+            key = f"{name}:window:{group_index}"
             batch[key] = ReadQuery(query.statement, params)
             partitions[name].append(key)
     results = _query_reader.read_batch(session, batch)

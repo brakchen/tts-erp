@@ -29,8 +29,8 @@ describe('profitability page scope', () => {
     localStorage.removeItem(preferenceKey(profile));
   });
   it('persists and serializes the all-shop scope without a fake shop PK or precise IDs', () => {
-    const q = initialQuery('spu-roi', '?scope=all&spu_ids=TEST_OLD', { shopPk: '7' });
-    expect(q.shopPk).toBe('all'); expect(q.spuIds).toEqual([]);
+    const q = initialQuery('spu-roi', '?scope=all&spu_ids=TEST_OLD', { shopPk: '7', sort: 'purchasePriceMean' });
+    expect(q.shopPk).toBe('all'); expect(q.spuIds).toEqual([]); expect(q.sort).toBe('roi_real');
     const params = queryParams(q, false);
     expect(params.get('scope')).toBe('all'); expect(params.has('shop_pk')).toBe(false);
     expect(params.has('spu_ids')).toBe(false);
