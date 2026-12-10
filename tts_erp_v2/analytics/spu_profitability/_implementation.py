@@ -214,32 +214,39 @@ _SQL_ROI_AD_DAILY = text(
 )
 
 # 当前广告投放状态(v11 新增):与日期窗口无关的"当前态"。链接复用
-# _SQL_ROI_AD 同一链路(ad_daily product 维度 → shops/products_spu),
+# _SQL_ROI_AD 同一链路(ad_daily product 维度 → shops/products_spu),每个完整
+# 归属键取最新日报的 product_status,避免历史链接把已移除商品重新判为在投。
 # 状态取 plugin.ad_campaigns 最新观察(LEFT JOIN 保留"有链接但从未观察"),
 # 原始码解释统一走 plugin.ads.campaign_status 的 campaign_status_view /
 # spu_ad_delivery_view,不在 SQL 内复制状态逻辑。
 _SQL_ROI_AD_STATUS = text(
     """
-    SELECT DISTINCT cp.id AS spu_pk,
+    SELECT d.spu_pk,
            d.campaign_id,
+           d.product_status,
            ac.raw_primary_status,
            ac.raw_status,
            ac.raw_opt_status,
            ac.observed_at,
            ac.received_at
-    FROM commerce.products_spu cp
-    JOIN commerce.shops ca ON ca.platform = 'tiktok' AND ca.id = cp.shop_pk
-    JOIN (
-        SELECT DISTINCT seller_id, advertiser_id, campaign_id, product_id
-        FROM plugin.ad_daily
-        WHERE endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-          AND seller_id = ANY(CAST(:selected_seller_ids AS text[]))
-    ) d ON d.seller_id = ca.shop_id AND d.product_id = cp.spu_id
+    FROM (
+        SELECT DISTINCT ON (cp.id, d.advertiser_id, d.campaign_id)
+               cp.id AS spu_pk, d.seller_id, d.advertiser_id, d.campaign_id,
+               d.metrics_extra ->> 'product_status' AS product_status
+        FROM commerce.products_spu cp
+        JOIN commerce.shops ca ON ca.platform = 'tiktok' AND ca.id = cp.shop_pk
+        JOIN plugin.ad_daily d
+          ON d.seller_id = ca.shop_id AND d.product_id = cp.spu_id
+        WHERE d.endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+          AND d.seller_id = ANY(CAST(:selected_seller_ids AS text[]))
+          AND cp.id = ANY(CAST(:selected_pks AS bigint[]))
+        ORDER BY cp.id, d.advertiser_id, d.campaign_id,
+                 d.day DESC, d.updated_at DESC, d.id DESC
+    ) d
     LEFT JOIN plugin.ad_campaigns ac
       ON ac.seller_id = d.seller_id
      AND ac.advertiser_id = d.advertiser_id
      AND ac.campaign_id = d.campaign_id
-    WHERE cp.id = ANY(CAST(:selected_pks AS bigint[]))
     """
 )
 
@@ -2597,6 +2604,7 @@ def _query_spu_roi(
         pk = int(r["spu_pk"])
         snapshot = (
             {
+                "product_status": r["product_status"],
                 "raw_primary_status": r["raw_primary_status"],
                 "raw_status": r["raw_status"],
                 "raw_opt_status": r["raw_opt_status"],

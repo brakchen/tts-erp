@@ -8,13 +8,17 @@ _SQL_ROI_AD 同一 ad_daily product 维度 → commerce.products_spu 映射。
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.api import test_spu_roi_api as seeds
-from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
+from tts_erp_v2.plugin.ads.campaign_status import (
+    campaign_status_view,
+    spu_ad_delivery_view,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -87,7 +91,7 @@ def _seed_linked(sess: Session, *, campaign: str, product: str) -> None:
     )
 
 
-def _overview(api_client, key: str, shop_pk: int) -> dict:
+def _overview(api_client, key: str, shop_pk: int, *, spu_ids: str | None = None) -> dict:
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {key}"},
@@ -95,9 +99,7 @@ def _overview(api_client, key: str, shop_pk: int) -> dict:
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
-            # 精确选择保留无活动商品，以验证无投放记录的兜底行。
-            "spu_ids": ",".join(f"TEST_AD_DELIVERY_SPU_{suffix}" for suffix in
-                                ("ACTIVE", "PAUSED", "UNOBSERVED", "NONE", "STALE")),
+            **({"spu_ids": spu_ids} if spu_ids else {}),
         },
     )
     assert response.status_code == 200, response.text
@@ -115,9 +117,7 @@ def test_spu_ad_delivery_states(api_client, readonly_key, db_engine):
         )
         spu_none = seeds._seed_spu(sess, shop_pk, "TEST_AD_DELIVERY_SPU_NONE")
         spu_stale = seeds._seed_spu(sess, shop_pk, "TEST_AD_DELIVERY_SPU_STALE")
-        _seed_linked(
-            sess, campaign=CAMPAIGN, product="TEST_AD_DELIVERY_SPU_ACTIVE"
-        )
+        _seed_linked(sess, campaign=CAMPAIGN, product="TEST_AD_DELIVERY_SPU_ACTIVE")
         _seed_linked(
             sess,
             campaign="TEST_AD_DELIVERY_CAMPAIGN_PAUSED",
@@ -156,7 +156,12 @@ def test_spu_ad_delivery_states(api_client, readonly_key, db_engine):
         )
         sess.commit()
 
-    data = _overview(api_client, readonly_key, shop_pk)
+    # 精确选择保留无活动商品，以验证无投放记录的兜底行。
+    data = _overview(
+        api_client, readonly_key, shop_pk,
+        spu_ids=",".join(f"TEST_AD_DELIVERY_SPU_{suffix}" for suffix in
+                         ("ACTIVE", "PAUSED", "UNOBSERVED", "NONE", "STALE")),
+    )
     rows = {item["spu_pk"]: item for item in data["items"]}
 
     active = rows[spu_active]["ad_delivery"]
@@ -228,3 +233,115 @@ def test_spu_ad_delivery_aggregation_unit():
     assert mixed["code"] == "active"
     assert mixed["activeCampaignCount"] == 1
     assert mixed["linkedCampaignCount"] == 2
+    removed = {**fresh, "product_status": "excluded"}
+    removed_view = spu_ad_delivery_view([removed], now=now)
+    assert removed_view["code"] == "inactive"
+    assert removed_view["detail"] == "已移除×1"
+    assert removed_view["activeCampaignCount"] == 0
+    # Removal affects this product link, not the shared campaign's own state.
+    assert campaign_status_view(removed, now=now)["code"] == "active"
+    assert spu_ad_delivery_view([removed, fresh], now=now)["activeCampaignCount"] == 1
+
+
+@pytest.mark.parametrize(
+    ("previous_status", "latest_status", "other_active", "expected_code"),
+    [
+        ("available", "excluded", False, "inactive"),
+        ("excluded", "available", False, "active"),
+        ("available", "excluded", True, "active"),
+        ("available", None, False, "active"),
+        ("available", "TEST_UNKNOWN_STATUS", False, "active"),
+    ],
+    ids=[
+        "removed",
+        "readded",
+        "another-active-plan",
+        "legacy-status",
+        "unknown-status",
+    ],
+)
+def test_latest_product_membership_preserves_historical_spend(
+    api_client,
+    readonly_key,
+    db_engine,
+    previous_status,
+    latest_status,
+    other_active,
+    expected_code,
+):
+    product = "TEST_AD_DELIVERY_MEMBERSHIP"
+    now = datetime.now(UTC)
+    with Session(db_engine) as sess:
+        shop_pk = seeds._seed_shop(sess, SELLER)
+        spu_pk = seeds._seed_spu(sess, shop_pk, product)
+        _seed_snapshot(
+            sess,
+            campaign=CAMPAIGN,
+            primary="delivery_ok",
+            status="campaign_delivery_ok",
+            observed_at=now,
+        )
+        # Latest membership lies outside the report window. Insert the older
+        # report last to reproduce a backfill without resurrecting an old link.
+        for day, status in [
+            ("2026-10-01", latest_status),
+            (seeds.DAY, previous_status),
+        ]:
+            seeds._seed_ad_dump(
+                sess,
+                seller=SELLER,
+                product_id=product,
+                campaign_id=CAMPAIGN,
+                spend="10",
+                orders="1",
+                gmv="100",
+                day=day,
+            )
+            sess.execute(
+                text("""
+                    UPDATE plugin.ad_daily
+                    SET metrics_extra = jsonb_build_object('product_status', CAST(:status AS text))
+                    WHERE seller_id = :seller AND campaign_id = :campaign
+                      AND product_id = :product AND day = CAST(:day AS date)
+                """),
+                {
+                    "status": status,
+                    "seller": SELLER,
+                    "campaign": CAMPAIGN,
+                    "product": product,
+                    "day": day,
+                },
+            )
+        if other_active:
+            other = "TEST_AD_DELIVERY_OTHER_PLAN"
+            _seed_linked(sess, campaign=other, product=product)
+            _seed_snapshot(
+                sess,
+                campaign=other,
+                primary="delivery_ok",
+                status="campaign_delivery_ok",
+                observed_at=now,
+            )
+        sess.commit()
+
+    data = _overview(api_client, readonly_key, shop_pk)
+    row = next(item for item in data["items"] if item["spu_pk"] == spu_pk)
+    delivery = row["ad_delivery"]
+    assert delivery["code"] == expected_code
+    assert delivery["activeCampaignCount"] == (expected_code == "active")
+    assert delivery["linkedCampaignCount"] == 1 + other_active
+    if expected_code == "inactive":
+        assert delivery["detail"] == "已移除×1"
+    expected_spend = seeds.cny4_from_usd("20" if other_active else "10")
+    assert row["spend"] == expected_spend
+    assert data["totals"]["spend"] == expected_spend
+    with db_engine.connect() as conn:
+        historical = conn.execute(
+            text("""
+                SELECT count(*), sum(mixed_real_cost)
+                FROM plugin.ad_daily
+                WHERE seller_id = :seller AND product_id = :product
+            """),
+            {"seller": SELLER, "product": product},
+        ).one()
+    assert historical == (2 + other_active, Decimal("30" if other_active else "20"))
