@@ -14,9 +14,18 @@ export default function ComparisonCharts({ rows, row, metric, all }: {
   const shops = rows.filter(r => r.shopPk !== null);
   const bars = shops.map(r => all ? valueOf(r.current[metric]) : displayDifference(r, metric));
   const title = metrics[metric];
-  const periodOnly = metric === 'forecast' || row.days.length <= 1;
-  const label = row.name + ' · ' + (periodOnly ? '期间' : '每日') + title;
-  const line = periodOnly ? {
+  const compareProfit = metric === 'forecast';
+  const periodOnly = !compareProfit && row.days.length <= 1;
+  const label = row.name + ' · ' + (compareProfit ? '每日净利与预测净利对比' : (periodOnly ? '期间' : '每日') + title);
+  const line = compareProfit ? {
+    legend: { data: ['净利', '预测净利'], right: 2, top: 0 },
+    xAxis: { type: 'category', data: row.days.map(p => p.date.slice(5)) },
+    series: (['profit', 'forecast'] as const).map((key, index) => ({
+      type: 'line', name: metrics[key], showSymbol: row.days.length < 10,
+      connectNulls: false, lineStyle: { type: index === 0 ? 'solid' : 'dashed' },
+      data: row.days.map(p => valueOf(p.values[key])),
+    })),
+  } : periodOnly ? {
     xAxis: { type: 'category', data: all ? ['本期'] : ['上期', '本期'] },
     series: [{ type: 'bar', barMaxWidth: 40, data: [
       ...(all ? [] : [valueOf(row.previous?.[metric])]), valueOf(row.current[metric]),

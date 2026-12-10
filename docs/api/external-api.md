@@ -1432,6 +1432,8 @@ current price even when it comes from retained transaction history.
   tokens are storage/compatibility identifiers. Prices and history are preserved;
   this change requires no database migration.
 
+### 经营驾驶舱店铺对比
+
 经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
 `period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；week/month
 分别为含今天的 7/30 日，上期为紧邻的等长自然日。今日为截至当前，上期包含完整自然日。
@@ -1450,6 +1452,13 @@ current price even when it comes from retained transaction history.
 其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。`missingLossQuantities` /
 `previousMissingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
 全历史的上期计数为 null。
+
+`days[].values.forecast` 和 `previousDays[].values.forecast` 为对应经营日的预测净利。
+每个日桶复用共享盈利引擎的 30 天成熟样本、7 天等待期与同一计算时点；样本独立于图表日期，
+仅预测该日满足既有预测对象条件的订单。以共享预测净收入减当日的采购、取消全损货本和广告成本，
+不在浏览器计算或按期间预测值分摊。无预测对象时等于当日净利；有预测对象但样本不足或必需事实缺失时为 null，
+无活动日期为零。全部店铺逐日累加各店结果，任一有活动店铺该日预测不可用则汇总预测为 null。
+期间预测保留原有整窗计算；预测中的非负截断按各自日桶/整窗执行，不保证每日预测之和等于期间预测。
 
 驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
 广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围

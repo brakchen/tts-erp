@@ -969,6 +969,72 @@ def test_comparison_prices_variants_by_parent_and_defaults_missing_price(db_engi
         assert not any("miaoshou.purchase_prices" in sql for sql in observed)
 
 
+@pytest.mark.parametrize("has_sample", [True, False])
+def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
+    db_engine, seeded, monkeypatch, has_sample
+):
+    from tests.api.test_spu_roi_api import _seed_case
+    from tts_erp_v2.analytics import shop_comparison
+    from tts_erp_v2.analytics.spu_profitability import _query_reader
+
+    batches = []
+    original = _query_reader.read_batch
+
+    def capture(session, queries):
+        if "projection" in queries and "report_day" in str(queries["projection"].statement):
+            batches.append(len(queries))
+        return original(session, queries)
+
+    monkeypatch.setattr(_query_reader, "read_batch", capture)
+    shop_pk, spu_pk = seeded["shop_pk"], seeded["spu_pk"]
+    shops = [{"shop_pk": shop_pk, "shop_id": SELLER, "shop_alias": "3店-TEST", "account_name": "TEST"}]
+    now = datetime(2026, 9, 2, 8, tzinfo=UTC)
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.sales_orders SET status='IN_TRANSIT' WHERE shop_pk=:pk"), {"pk": shop_pk})
+        if has_sample:
+            # A sample-only SPU and a multi-SPU order must not double-count
+            # the two mature delivered orders (one kept, one full loss).
+            other_spu = _seed_spu(session, shop_pk, spu_id="TEST_COCKPIT_SAMPLE_ONLY")
+            for key in ("KEPT", "LOSS"):
+                order_id = f"TEST_COCKPIT_SAMPLE_{key}"
+                _seed_order(session, shop_pk=shop_pk, spu_pk=spu_pk, order_id=order_id,
+                            at=datetime(2026, 8, 10, 8, tzinfo=UTC), qty="1", unit_price="100000")
+                order_pk, line_pk = session.execute(text(
+                    "SELECT o.id, l.id FROM commerce.sales_orders o JOIN commerce.sales_order_lines l "
+                    "ON l.order_pk=o.id WHERE o.shop_pk=:pk AND o.order_id=:oid"
+                ), {"pk": shop_pk, "oid": order_id}).one()
+                if key == "KEPT":
+                    session.execute(text(
+                        "INSERT INTO commerce.sales_order_lines "
+                        "(order_pk, external_line_id, spu_pk, quantity, unit_price, currency) "
+                        "VALUES (:order, 'TEST_COCKPIT_SAMPLE_EXTRA', :spu, 1, 100000, 'VND')"
+                    ), {"order": order_pk, "spu": other_spu})
+                else:
+                    _seed_case(session, shop_pk=shop_pk, order_pk=order_pk,
+                               ext_case="TEST_COCKPIT_SAMPLE_REFUND", case_type="RETURN_AND_REFUND",
+                               status="RETURN_OR_REFUND_REQUEST_COMPLETE",
+                               lines=[(line_pk, "TEST_COCKPIT_SAMPLE_REFUND_LINE", "1", "100000")])
+        rows = shop_comparison.read_matrix(session, shops, "week", now)["rows"]
+        assert batches == [4]  # One extra batched read, independent of chart length.
+        for row in rows:  # The all-shop row must retain the daily forecasts.
+            points = {point["date"]: point["values"] for point in row["days"]}
+            for day, revenue_vnd, cost, ads in (
+                ("2026-08-31", Decimal(173000), Decimal(40), 5),
+                ("2026-09-01", Decimal(692000), Decimal(80), 10),
+            ):
+                point = points[day]
+                assert money(Decimal(point["profit"])) == money(revenue_vnd / VND_PER_CNY - cost - ads * USD_CNY)
+                if has_sample:
+                    assert money(Decimal(point["forecast"])) == money(revenue_vnd / 2 / VND_PER_CNY - cost - ads * USD_CNY)
+                else:
+                    assert point["forecast"] is None
+            assert Decimal(points["2026-09-02"]["forecast"]) == 0
+        # Same statement count for the 30-day view; sample dates are not
+        # injected into the seven-day chart, and today stays a zero bucket.
+        shop_comparison.read_matrix(session, shops, "month", now)
+        assert batches == [4, 4]
+
+
 @pytest.mark.parametrize("product_link", ["sku", "snapshot"])
 def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
     api_client, readonly_key, db_engine, seeded, monkeypatch, product_link

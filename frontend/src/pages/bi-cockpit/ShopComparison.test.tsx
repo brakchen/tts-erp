@@ -55,6 +55,11 @@ it('selects comparisons and clears them on blank areas without refetching', asyn
   fireEvent.click(screen.getByRole('button', { name: '净利' }));
   expect(screen.getByText('3店-TEST/profit')).toBeVisible();
   expect(screen.getByRole('button', { name: '3店-TEST 净利' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: '预测净利' }));
+  expect(screen.getByText('3店-TEST/forecast')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '全部店铺 预测净利' }));
+  expect(screen.getByText('全部店铺/forecast')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('heading', { name: '店铺经营对比' }));
   expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
   expect(table.querySelectorAll('small')).toHaveLength(0);
