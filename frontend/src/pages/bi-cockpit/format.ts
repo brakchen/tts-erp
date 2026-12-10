@@ -19,12 +19,6 @@ export function formatCompact(value: DecimalText): string {
   return number === null ? '—' : compact.format(number);
 }
 
-/** Server ratio (0–1) rendered as a percentage; null stays honest. */
-export function formatPercent(value: DecimalText): string {
-  const number = toNumber(value);
-  return number === null ? '—' : `${money.format(number * 100)}%`;
-}
-
 export function formatRoi(value: DecimalText): string {
   const number = toNumber(value);
   return number === null ? '—' : number.toFixed(2);
@@ -57,6 +51,7 @@ export function formatDateRange(start: string | null, end: string | null): strin
 }
 
 export function timezoneLabel(timezone: string, source: string): string {
+  if (source === 'vietnam') return '越南时间（UTC+7）';
   if (source === 'all-shops-utc') return '全部店铺 · UTC 日界';
   if (source === 'all-shops-shop-local') return '全部店铺 · 各店本地日界';
   return `店铺本地 · ${timezone}`;

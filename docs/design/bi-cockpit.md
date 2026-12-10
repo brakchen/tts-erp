@@ -58,7 +58,7 @@
 {
   "range": {
     "start": "2026-11-07", "end": "2026-12-06", "days": 30, "preset": "custom",
-    "timezone": "Asia/Ho_Chi_Minh", "timezone_source": "shop",
+    "timezone": "Asia/Ho_Chi_Minh", "timezone_source": "vietnam",
     "previous_start": "2026-10-08", "previous_end": "2026-11-06"
   },
   "scope": { "shop_pk": 12, "shop_count": 8 },
@@ -104,16 +104,15 @@
 
 | 指标 | 来源 | 口径 |
 | --- | --- | --- |
-| 窗口汇总、净收入、净利、真实 ROI、退款率、Top SPU | `totals_source=preagg` 时读 `analytics.bi_spu_daily` + `analytics.bi_scope_daily`；否则 `tts_erp_v2.analytics.spu_profitability.read_overview` | **单店**与 `/v2/analytics/spu-roi` 同源；**全店不同源**：全店 `totals` / `top_spus` 由预聚合表按**各店本地日界**落库后跨店求和（`GROUP BY spu_pk`），而 `/v2/analytics/spu-roi` 的全店口径仍走利润引擎、仍按引擎的 UTC 日界——两者日界不同、数值不要求相等（全店预聚合 totals = 各店单独走引擎的结果之和，各店按自己的本地日；单店口径不变）。`totals` 覆盖完整 scope（宽集合：全部状态，不受目录过滤影响），不受 `limit` 影响；`top_spus` 只来自明细集合（在售），与 `overview.items` 同口径 |
+| 窗口汇总、净收入、净利、真实 ROI、退款率、Top SPU | `totals_source=preagg` 时读 `analytics.bi_spu_daily` + `analytics.bi_scope_daily`；否则 `tts_erp_v2.analytics.spu_profitability.read_overview` | 单店与全店均复用共享盈利引擎；现算及预聚合统一越南日界。`totals` 覆盖完整宽集合，不受分页影响；`top_spus` 仍取明细集合。 |
 | 日 GMV | `commerce.sales_orders` + `commerce.sales_order_lines` | paid 状态订单（`PAID_SALES_ORDER_STATUSES`）的 `quantity × unit_price`，VND → CNY |
 | 日订单数 | 同上 | `count(DISTINCT order_pk)` |
 | 日广告花费 | `plugin.ad_daily` | 只取 `endpoint = /oec_ads/shopping/v1/oec/stat/post_product_list`，避免 campaign 变更日志重复计入；USD → CNY |
 | 日净利 | 利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 订单/退款/全损按 `COALESCE(order_time, paid_at)` 归属日，复用 v10 公式（已结算 SETTLEMENT、未结算估算、严格全损取消货本、广告消耗）；逐日值相加等于窗口 `net_profit`；不包含预计利润 |
 | 按天四个 ROI（`roi_real` / `roi_breakeven` / `ad_system_actual_roi` / `ad_system_breakeven_roi`） | `data_source=preagg` 时读 `analytics.bi_shop_daily` 的分子分母分量；`data_source=engine` 时读利润引擎按日聚合（`read_daily_profit_and_roi_in_snapshot`） | 与同一行的 `net_profit` 同源同日界：先按天汇总分子分母再相除（跨店先对分量求和），不对各 SPU / 各店的 ROI 求平均；无广告消耗或分母 ≤ 0 时为 `null`；驾驶舱只做序列化，不重算 |
-| 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 只在 `data_source=engine` 且窗口是单日（`start_date=end_date=d`）时成立：按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。多日窗口的窗口 `totals` 不等于其中任一天，跨天相加也不等于窗口值（保留货本逐 SPU 截断），属预期。`data_source=preagg` 时这一行不成立：按天 ROI 走各店本地日界，而窗口 `totals` 的日界跟着 `totals_source` 走——`totals_source=preagg` 时是各店本地日界（全店口径下与按天 ROI 同日界），`totals_source=engine` 时才是引擎的 UTC 日界（全店口径），两者日界不同；单店时两者日界一致，但预聚合的 ROI 来自落库分量（`NUMERIC(24, 6)`），也不保证与引擎现算逐位相等 |
+| 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 单日现算与共享盈利接口的同窗口 totals 一致。预聚合与现算同为越南日界，但预聚合保存分量的 NUMERIC 精度可能影响末位舍入；多日窗口不等于任意单日 ROI。 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
-| 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |
 
 汇率来自 `fx.*` 缓存快照，与利润引擎 `_resolve_conversion_rates` 共用同一个 owner；缺失时返回 `503 FX_RATE_UNAVAILABLE`。
 
@@ -160,11 +159,10 @@ PostgreSQL 回滚，不留半成品。
 
 ## 5. 时区
 
-- **单店**：使用店铺 region 对应的 IANA 时区（`reporting_timezone`），日期窗口按店铺本地日历解释；窗口边界完全由请求日期决定，没有服务端默认终点（不再有 T-1 默认窗口）。预聚合与现算两条路径口径一致。
-- **全部店铺**：日界标签跟**头条数字的实际口径**走，也就是 `totals` / `top_spus`。两者都走引擎现算（`data_source=engine` 且 `totals_source=engine`）时沿用利润引擎既有的跨店兼容口径 UTC，响应 `timezone_source=all-shops-utc`，页面标注“全部店铺 · UTC 日界”。只要有一侧走预聚合（`data_source=preagg` 或 `totals_source=preagg`）就按**各店本地日界**（指标表只存各店本地一套日界，全店聚合时把各店本地日行直接相加），响应 `timezone_source=all-shops-shop-local`、`timezone=shop-local`，页面标注“全部店铺 · 各店本地日界”。这与 AGENTS.md §4「报表日期按店铺本地时区分组」一致。
-- 不猜测：单店永远是店铺本地；全店只有上面两种明确标注的口径，不存在第三种。
-- **过渡状态**：`data_source=preagg` 且 `totals_source=engine` 时，`series` / `shops` / `previous` 按各店本地日界，而 `totals` / `top_spus` 由引擎现算（全店为 UTC 日界），窗口边界日可能相差少量金额。SPU 日级指标（`bi_spu_daily`）就位并回填后，`totals_source` 变为 `preagg`，`totals` / `top_spus` 与 `series` 一起切到同一日界。`series` 内部的 `net_profit` 与四个按天 ROI 已经是同源同日界（预聚合时都来自指标表，回退时都来自同一次引擎日读），不存在「净利走本地日界、ROI 走 UTC 日界」的混合。反过来的过渡状态（`data_source=engine` 且 `totals_source=preagg`）里，`series` 走引擎的 UTC 日界、`totals` / `top_spus` 走各店本地日界；标签按 `totals` 标成 `all-shops-shop-local`。
-- 日期窗口为半开区间时（只给一端），缺省端按事实数据的最早/最晚日补齐，仅用于日趋势与 `range` 展示，不改变查询过滤条件。预聚合路径用 `has_activity` 推导同样的起止日，零填充行不会把区间撑大。
+- 单店、全部店铺、现算与预聚合统一使用盈利引擎的越南日历 `Asia/Ho_Chi_Minh`（UTC+7），不随店铺 region 切换。
+- 返回 `timezone_source=vietnam`，页面标注“越南时间（UTC+7）”；日期起止转换为越南零点对应的 UTC 半开区间。
+- 店铺日级及 SPU 日级预聚合版本分别升级为 `bi-preagg-v3-vietnam` 与 `bi-spu-preagg-v2-vietnam`。旧版本不参与新口径读取；覆盖不足时沿原路径回退现算，后续由原定时重算修复旧版本。
+- 原始 UTC 时间戳不变，广告日事实仍按 `day` 日期标签读取，不重写历史事实。
 
 ## 6. 权限与页面
 
@@ -175,6 +173,6 @@ PostgreSQL 回滚，不留半成品。
 
 ## 7. 验证
 
-- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店 UTC、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由、按天四个 ROI（有广告消耗/无广告消耗/有严格全损三类日子）与同窗口 `totals` 及 `spu-roi` 同日 `totals` 一致、无事实的日期四个 ROI 补 `null`。
+- `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店越南日界、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由、按天四个 ROI（有广告消耗/无广告消耗/有严格全损三类日子）与同窗口 `totals` 及 `spu-roi` 同日 `totals` 一致、无事实的日期四个 ROI 补 `null`。
 - `frontend/src/pages/bi-cockpit/*.test.ts(x)`：服务端数值直接展示、Top SPU 深链、错误重试、展示差值边界。
 - 手工：同一店铺同一窗口，驾驶舱 KPI 与 `/v2/pages/spu-roi` 的 totals 一致。

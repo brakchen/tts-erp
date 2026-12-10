@@ -306,7 +306,6 @@ class ProfitabilityBasis:
     warnings: tuple[str, ...] = ()
     fee_per_shop: tuple[ShopFeeRateEntry, ...] = ()
     projection: ProjectionBasis | None = None
-    shop_windows: tuple[Mapping[str, str | int | None], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

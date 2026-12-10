@@ -21,7 +21,7 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime, tzinfo
+from datetime import date, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -29,6 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation
+from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     ScopeOverallRatios,
     SpuDailySums,
@@ -102,6 +103,7 @@ read_shop_daily_profit_inputs_in_snapshot = _implementation.shop_daily_profit_in
 
 __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
+    "REPORTING_TIMEZONE",
     "ActivitySelection",
     "DailyNetProfit",
     "DailyProfitAndRoi",
@@ -184,7 +186,7 @@ def _read_overview_in_snapshot(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
-    shop_local_dates: bool = False,
+    tiktok_only: bool = False,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
@@ -211,7 +213,7 @@ def _read_overview_in_snapshot(
         w_start=scope.start_date,
         w_end=scope.end_date,
         projection_lookback_days=projection_lookback_days,
-        shop_local_dates=shop_local_dates,
+        tiktok_only=tiktok_only,
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
         resolve_shop_lines=resolve_shop_lines,
@@ -347,7 +349,7 @@ def read_overview(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
-    shop_local_dates: bool = False,
+    tiktok_only: bool = False,
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
 
@@ -360,7 +362,7 @@ def read_overview(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
-            shop_local_dates=shop_local_dates,
+            tiktok_only=tiktok_only,
         )
 
 
@@ -522,12 +524,6 @@ def _typed_evidence_rows(
     return tuple(dict(row) for row in payload.get(kind.value, []))
 
 
-#: Evidence kinds whose reader needs the shop reporting calendar.
-_TIMEZONE_EVIDENCE_KINDS = frozenset(
-    {EvidenceKind.ORDERS, EvidenceKind.SETTLEMENTS, EvidenceKind.CASES}
-)
-
-
 def explain_spu(
     session: Session,
     *,
@@ -553,15 +549,7 @@ def explain_spu(
         # The overview already resolved the FX snapshot, the SPU identity and
         # (for a dated scope) the reporting calendar in this same snapshot, so
         # the readers reuse them instead of asking the database again.
-        reporting_timezone = UTC
-        if (
-            scope.start_date is not None or scope.end_date is not None
-        ) and any(
-            kind in _TIMEZONE_EVIDENCE_KINDS for kind in evidence.kinds
-        ):
-            reporting_timezone = _implementation._shop_reporting_timezone(
-                session, shop_pk=None, only_spu_pk=spu_pk
-            )
+        reporting_timezone = REPORTING_TIMEZONE
         shared: dict[str, Any] = {
             "reporting_timezone": reporting_timezone,
             "fx": overview.basis.fx,

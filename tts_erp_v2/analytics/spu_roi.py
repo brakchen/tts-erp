@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import (
     REFUND_RATE_ALERT_THRESHOLD,
+    REPORTING_TIMEZONE,
     FocusedSelection,
     FxRateUnavailable,
     PriceCoverage,
@@ -361,7 +362,7 @@ def _meta_payload(
             "usd_cny": format(basis.fx.usd_cny, "f"),
             "cny_vnd": format(basis.fx.usd_vnd / basis.fx.usd_cny, "f"),
             "vnd_cny": format(basis.fx.usd_cny / basis.fx.usd_vnd, "f"),
-            "as_of": basis.fx.as_of.date().isoformat(),
+            "as_of": basis.fx.as_of.astimezone(REPORTING_TIMEZONE).date().isoformat(),
             "as_of_at": _iso_utc(basis.fx.as_of),
             "snapshot_id": basis.fx.snapshot_id,
             "source": "fx-cache",
@@ -388,6 +389,7 @@ def _meta_payload(
             "note": _FEE_NOTE,
         },
         "window": {
+            "timezone": REPORTING_TIMEZONE.key,
             "first_day": basis.ad_first_day.isoformat() if basis.ad_first_day else None,
             "last_day": basis.ad_last_day.isoformat() if basis.ad_last_day else None,
             "coverage_first_day": (
@@ -420,6 +422,7 @@ def _meta_payload(
             "native": {"ad": "USD", "sales_refund": "VND", "cost": "CNY"},
         },
         "projection": {
+            "timezone": REPORTING_TIMEZONE.key,
             "status": (
                 basis.projection.status.value
                 if basis.projection is not None
@@ -537,7 +540,7 @@ def _meta_payload(
 
 
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None, *, all_shops: bool = False
+    result, scope: ProfitScope, price_sort: str | None = None
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
@@ -551,13 +554,6 @@ def _overview_payload(
         items.append(payload)
     totals = _totals_payload(result.totals)
     meta = _meta_payload(result, scope)
-    if all_shops:
-        windows = list(result.basis.shop_windows)
-        meta["window"].update(shop_windows=windows, note="经营日期按各店铺当地日分别过滤")
-        meta["projection"].update(
-            as_of=None, sample_start=None, sample_end=None,
-            shop_windows=windows, note="预测样本按各店铺当地日分别确定，见 shop_windows",
-        )
     if price_stats is not None:
         totals["priceStats"] = _price_stats_payload(price_stats.totals)
         totals["priceCoverage"] = _price_coverage_payload(price_stats.totals.coverage)
@@ -679,7 +675,7 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
-            shop_local_dates=scope == "all",
+            tiktok_only=scope == "all",
         )
     except FxRateUnavailable:
         return _fx_error(request)
@@ -697,5 +693,4 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
-        all_shops=scope == "all",
     )

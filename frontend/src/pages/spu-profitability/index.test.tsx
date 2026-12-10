@@ -488,7 +488,7 @@ it('stacks each sync label above its timestamp without yellow or account scope t
     expect(source.lastElementChild?.tagName).toBe('TIME');
     expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
     if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');
-    expect(source).toHaveAttribute('title', '2026-11-27T00:00:00Z');
+    expect(source).toHaveAttribute('title', '11/27 07:00');
     expect(source).toHaveAttribute('data-severity', severity === 'warn' ? 'unknown' : severity);
     expect(source.querySelector('.erp-freshness-dot')).not.toBeNull();
   }
@@ -630,4 +630,15 @@ it('商品明细提供批量导出产品 ID 入口，未勾选时禁用且无清
   await screen.findByText('TEST_RESULT');
   expect(screen.getByRole('button', { name: '导出产品 ID（请先勾选商品）' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '清空已选' })).toBeNull();
+});
+
+
+it('queries a shop with an unknown region using the fixed Vietnam calendar', async () => {
+  componentScope.renderSummary = false;
+  shopRows = [{ ...shop, region: 'US' }];
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.getByText('越南时间（UTC+7）')).toBeInTheDocument();
+  expect(calls.some((call) => call.url.includes('/analytics/spu-roi?'))).toBe(true);
+  expect(screen.queryByText('当前店铺地区无法确定报表时区')).toBeNull();
 });

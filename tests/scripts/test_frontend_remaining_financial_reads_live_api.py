@@ -599,11 +599,15 @@ def test_profit_scope_selection_and_rejections(
             {"shop_pk": facts.own_shop_pk, "severity": "high"},
             422,
         )
-        # A shop without a reporting region cannot be read.
-        _status(clone, client, PROFIT, {"shop_pk": facts.noreg_shop_pk}, 503)
+        # Region is not a reporting-calendar gate: every scope uses Vietnam.
+        unmapped = _profit(clone, client, shop_pk=facts.noreg_shop_pk)
+        assert unmapped["total"] == 4
+        assert unmapped["meta"]["reportingTimezone"] == "Asia/Ho_Chi_Minh"
         _set_region(clone, facts.noreg_shop_pk, facts.owned.marker, "VN")
         readable = _profit(clone, client, shop_pk=facts.noreg_shop_pk)
         assert readable["total"] == 4
+        assert readable["meta"]["reportingTimezone"] == unmapped["meta"]["reportingTimezone"]
+        assert readable["totals"] == unmapped["totals"]
     with clone.client() as anon:
         owned(
             clone,

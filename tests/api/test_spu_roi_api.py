@@ -3558,8 +3558,12 @@ def test_spu_roi_ad_query_pushes_shop_scope_and_index_contract():
     assert "CONCURRENTLY IF NOT EXISTS" in migration
 
 
-def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key, db_engine):
-    """VN shop date filters include complete Ho Chi Minh calendar days."""
+@pytest.mark.parametrize("region", ["VN", "CN", "GB", "US", None])
+@pytest.mark.parametrize("single_shop", [False, True])
+def test_spu_roi_date_window_always_uses_vietnam_midnights(
+    api_client, readonly_key, db_engine, region, single_shop
+):
+    """Every region and cross-shop query uses complete Vietnam calendar days."""
     local_day = date(2026, 9, 1)
     start, end = profitability_impl._window_dates(
         local_day, local_day, ZoneInfo("Asia/Ho_Chi_Minh")
@@ -3575,7 +3579,7 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
     assert gb_end - gb_start == timedelta(hours=23)
 
     with Session(db_engine) as sess:
-        shop_pk = _seed_shop(sess, "TEST_SELLER_LOCAL_DAY")
+        shop_pk = _seed_shop(sess, "TEST_SELLER_LOCAL_DAY", region=region)
         spu_pk = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_LOCAL_DAY")
         for order_id, order_iso in (
             ("BEFORE", "2026-08-31T16:59:59+00:00"),
@@ -3601,7 +3605,7 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
-            "shop_pk": shop_pk,
+            **({"shop_pk": shop_pk} if single_shop else {}),
             "q": "TEST_ROI_SPU_LOCAL_DAY",
             "w_start": local_day.isoformat(),
             "w_end": local_day.isoformat(),
@@ -3609,9 +3613,11 @@ def test_spu_roi_date_window_uses_shop_local_midnights(api_client, readonly_key,
     )
     assert response.status_code == 200, response.text
     assert response.json()["totals"]["total_orders"] == 2
+    assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert response.json()["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
-def test_spu_roi_rejects_date_window_for_ambiguous_shop_region(
+def test_spu_roi_date_window_accepts_a_shop_without_a_region_timezone(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
@@ -3628,8 +3634,8 @@ def test_spu_roi_rejects_date_window_for_ambiguous_shop_region(
             "w_end": "2026-09-01",
         },
     )
-    assert response.status_code == 422
-    assert "region=US" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
 def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
@@ -4321,16 +4327,16 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
         assert field in query.split("export function persistQuery", 1)[1]
     for retired in ("includeAll", "feePercent", "include_all", "fee_rate"):
         assert retired not in query
-    for region, zone in {"VN": "Asia/Ho_Chi_Minh", "TH": "Asia/Bangkok", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "PH": "Asia/Manila", "CN": "Asia/Shanghai", "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "GB": "Europe/London"}.items():
-        assert f"{region}: '{zone}'" in query
+    assert "REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh'" in query
     assert "new Intl.DateTimeFormat('en-CA', { timeZone" in query
-    assert "shop.region" in page and "shiftDay(today, -1)" in page
+    assert "reportingDate(new Date())" in page and "shiftDay(today, -1)" in page
     assert "query.datesTouched" in page and "wStart: yesterday, wEnd: yesterday" in page
     assert 'type="date"' in page and "data-date-preset={id}" in page
     assert "datePresets(today)" in page
     assert "option.start !== month.start || option.end !== month.end" in query
     assert "销售/退款起始日期（空 = 不限）" in page and "销售/退款截止日期（空 = 不限）" in page
-    assert "无法确定报表时区" in page and "!unknownZone" in page
+    assert "unknownZone" not in page and "reportingZone(" not in query
+    assert "越南时间（UTC+7）" in page
     assert "flatpickr" not in page + query and "bootstrap-datepicker" not in page + query
 
 
@@ -5224,11 +5230,16 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     assert "max-width: 100%" in (root / "frontend/src/shared/tables.css").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("boundary", ["2026-08-31T18:00:00+00:00", "2026-09-01T22:00:00+00:00"])
-def test_all_shops_uses_local_days_and_preserves_authorized_scope(
-    api_client, readonly_key, db_engine, boundary
+@pytest.mark.parametrize("boundary,inside", [
+    ("2026-08-31T16:59:59+00:00", False),
+    ("2026-08-31T17:00:00+00:00", True),
+    ("2026-09-01T16:59:59+00:00", True),
+    ("2026-09-01T17:00:00+00:00", False),
+])
+def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
+    api_client, readonly_key, db_engine, boundary, inside
 ):
-    """The same UTC timestamp belongs to different local report days."""
+    """VN and GB shops use the same Vietnam day, including midnight boundaries."""
     shops = []
     with Session(db_engine) as session:
         for region in ("VN", "GB"):
@@ -5265,15 +5276,12 @@ def test_all_shops_uses_local_days_and_preserves_authorized_scope(
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", **dates})
     assert response.status_code == 200, response.text
     body = response.json()
-    included_region = "VN" if boundary.startswith("2026-08-31") else "GB"
-    assert [row["spu_id"] for row in body["items"]] == [f"TEST_ALL_SPU_{included_region}"]
-    assert body["totals"]["total_orders"] == 1
-    assert body["totals"]["effective_order_count"] == 1
-    windows = {item["shop_pk"]: item for item in body["meta"]["window"]["shop_windows"]}
-    assert set(windows) == {shop_pk for _, shop_pk, _ in shops}
-    assert {item["start_utc"] for item in windows.values()} == {
-        "2026-08-31T17:00:00+00:00", "2026-08-31T23:00:00+00:00"
-    }
+    expected_ids = {"TEST_ALL_SPU_VN", "TEST_ALL_SPU_GB"} if inside else set()
+    assert {row["spu_id"] for row in body["items"]} == expected_ids
+    assert body["totals"]["total_orders"] == (2 if inside else 0)
+    assert body["totals"]["effective_order_count"] == (2 if inside else 0)
+    assert body["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert body["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
     for _, shop_pk, _ in shops:
         single = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"shop_pk": shop_pk, **dates})
         assert single.status_code == 200, single.text
@@ -5288,10 +5296,10 @@ def test_all_shops_uses_local_days_and_preserves_authorized_scope(
     assert len(every.json()["items"]) == 1
     assert every.json()["totals"]["total_orders"] == 2
     assert every.json()["totals"]["effective_order_count"] == 2
-    assert every.json()["meta"]["projection"]["sample_start"] is None
+    assert every.json()["meta"]["projection"]["sample_start"] is not None
 
 
-def test_all_shops_rejects_ambiguous_scope_and_unknown_reporting_region(api_client, readonly_key, db_engine):
+def test_all_shops_rejects_ambiguous_scope_and_accepts_unknown_region(api_client, readonly_key, db_engine):
     headers = {"Authorization": f"Bearer {readonly_key}"}
     bad = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "shop_pk": 7})
     assert bad.status_code == 422
@@ -5300,5 +5308,5 @@ def test_all_shops_rejects_ambiguous_scope_and_unknown_reporting_region(api_clie
         _seed_spu(session, shop_pk, "TEST_ALL_UNKNOWN_ZONE_SPU")
         session.commit()
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "w_start": "2026-09-01"})
-    assert response.status_code == 422
-    assert "region=US" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
