@@ -72,8 +72,10 @@ def book(
         with db_engine.begin() as connection:
             for table in ("bi_shop_daily", "bi_spu_daily", "bi_scope_daily"):
                 connection.execute(
-                    text(f"DELETE FROM analytics.{table} WHERE shop_pk = :shop"),
-                    {"shop": shop_pk},
+                    text(
+                        f"DELETE FROM analytics.{table} WHERE shop_pk IN "
+                        "(SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_COCKPIT_BOOK%')"
+                    ),
                 )
         seeds._wipe(db_engine)
         seeds._del_fx(db_engine)
