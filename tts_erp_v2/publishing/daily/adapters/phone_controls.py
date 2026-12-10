@@ -40,6 +40,31 @@ def tree_has_logged_out(tree: Any) -> bool:
     return bool(LOGGED_OUT.search(_tree_words(tree)))
 
 
+# A composer, an upload or a challenge on screen means a write may still be
+# in flight; only a settled screen proves the phone carries none.
+COMPOSER_IDS = frozenset({"h8e", "e29", "q0w"})
+IN_FLIGHT_WORDS = re.compile(
+    r"上传中|正在上传|正在发布|发布中|uploading|publishing|processing", re.IGNORECASE)
+
+
+def tree_is_idle(tree: Any) -> bool:
+    """True when no composer, upload or challenge is on screen.
+
+    This answers a question about the phone, not about the post: a run that
+    was never submitted still leaves the phone idle, and the server must not
+    quarantine a device forever because a post could not be found.
+    """
+    if tree is None:
+        return False
+    words = _tree_words(tree)
+    if AUTH_CHALLENGE.search(words) or LOGGED_OUT.search(words) or IN_FLIGHT_WORDS.search(words):
+        return False
+    for node in tree.iter("node"):
+        if (node.get("resource-id") or "").rsplit("/", 1)[-1] in COMPOSER_IDS:
+            return False
+    return True
+
+
 def publication_observation(state: dict[str, Any], expected_name: str, code: int) -> dict[str, Any]:
     receipt = state.get("verify_receipt") or {}
     # The account is guaranteed by operations (one per phone); without an

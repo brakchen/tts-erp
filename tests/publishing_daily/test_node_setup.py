@@ -90,8 +90,8 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     (tmp_path / "materials/2026-11-30").mkdir(parents=True)
     legacy = tmp_path / "legacy"
     legacy.mkdir()
-    for name in sorted(node_setup.PHONE_MODULES):
-        (legacy / name).write_bytes(b"raise RuntimeError('must not import legacy modules')\n")
+    # The phone tree is never imported: a module that raises on import still
+    # passes, because the check only reads the declared contract version.
     (legacy / "phone_api.py").write_text(
         "API_VERSION = 1\nraise RuntimeError('must not import legacy modules')\n", encoding="utf-8")
     for name in ("node.exe", "ziniao.exe", "ziniao.cmd", "run.js"):
@@ -117,20 +117,21 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
         {"name": "phoneApiVersion", "ok": False, "detail": "2"}]
 
 
-def test_check_reports_a_phone_tree_that_is_missing_an_imported_module(tmp_path, monkeypatch):
+def test_check_does_not_keep_a_phone_module_file_list(tmp_path, monkeypatch):
+    # The check no longer compares a list of phone module file names: the
+    # phone tree owns its own imports, and a tree that cannot import what it
+    # needs fails at the first phone action, not in a maintained file list.
     config = config_for(tmp_path)
     (tmp_path / "materials/2026-11-30").mkdir(parents=True)
     legacy = tmp_path / "legacy"
     legacy.mkdir()
-    for name in sorted(node_setup.PHONE_MODULES - {"device_identity.py"}):
-        (legacy / name).write_text("TEST fixture; never imported\n", encoding="utf-8")
     (legacy / "phone_api.py").write_text("API_VERSION = 1\n", encoding="utf-8")
     monkeypatch.setattr(node_setup, "WINDOWS", True)
     monkeypatch.setattr(node_setup.importlib.metadata, "version", lambda name: "3.7.0" if name == "uiautomator2" else "1.0")
     monkeypatch.setattr(node_setup.shutil, "which", lambda _: "TEST-adb")
     result = node_setup.check(config, "2026-11-30")
-    assert not result["ok"]
-    assert next(item for item in result["checks"] if item["name"] == "legacyPhoneModules")["ok"] is False
+    assert result["ok"]
+    assert not [item for item in result["checks"] if item["name"] == "legacyPhoneModules"]
 
 
 def test_skill_package_installs_with_all_references_and_rejects_overwrite(tmp_path):

@@ -649,7 +649,13 @@ def _expire(session: Session, batch: DailyBatch) -> None:
         if action.video_task_id:
             video = session.get(DailyVideoTask, action.video_task_id)
             if video is not None and action.operation == "publish_one":
-                video.publish_status = "unknown"
+                # Same rule as `finish_action`: without a submit permit the
+                # phone never reached the platform, so the video stays retryable.
+                if action.write_intent:
+                    video.publish_status = "unknown"
+                else:
+                    video.publish_status = "failed_unsubmitted"
+                    video.last_error = "LEASE_EXPIRED"
         add_event(session, actor="system", kind="action.orphaned", batch_id=batch.id, action_id=action.id, payload={"writeIntent": action.write_intent})
 
 
@@ -1252,9 +1258,19 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             action.status = "settled" if action.operation in {"publish_one", "publish_device"} else "blocked"
             quarantine = facts.get("noInFlight") is not True
             if video and action.operation in {"publish_one", "verify_submission"}:
-                video.publish_status = "unknown"
-                if action.operation == "publish_one":
-                    _enqueue_video(session, batch, video, "verify_submission", suffix=str(action.id))
+                # `start_publication` already treats a missing submit permit as
+                # proof that an attempt never reached the platform. Recording the
+                # same attempt as `unknown` would make that proof unusable, and
+                # the video could never be declared again. Keep it retryable under
+                # the existing recovery budget; only an attempt that was granted
+                # submit stays unresolved and gets a verification run.
+                if action.operation == "publish_one" and not action.write_intent:
+                    video.publish_status = "failed_unsubmitted"
+                    video.last_error = str(params.get("reasonCode") or "PRE_SUBMISSION_FAILURE")[:500]
+                else:
+                    video.publish_status = "unknown"
+                    if action.operation == "publish_one":
+                        _enqueue_video(session, batch, video, "verify_submission", suffix=str(action.id))
         elif outcome == "failed_unsubmitted":
             if action.operation != "publish_one" or action.write_intent or facts.get("noInFlight") is not True:
                 raise DailyError("UNSUBMITTED_FAILURE_NOT_PROVEN")
