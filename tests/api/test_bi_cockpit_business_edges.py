@@ -18,6 +18,13 @@ from tests.api import test_bi_cockpit_business_results as ledger
 from tests.api import test_spu_roi_api as seeds
 from tests.api.test_spu_roi_fee_rate import _seed_estimate
 from tts_erp_v2.analytics import bi_preagg
+from tts_erp_v2.analytics.spu_profitability import (
+    ProfitScope,
+    consistent_read_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
+    read_shop_daily_scope_counts_in_snapshot,
+    read_spu_daily_facts_in_snapshot,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 DAY = ledger.DAY
@@ -277,7 +284,7 @@ def test_bad_preagg_discards_poisoned_amounts_for_the_whole_window(
         fault.split("-")[0]
     ]
     poison = {
-        "bi_shop_daily": "gmv_vnd=99000000, spend_usd=999, net_profit_cny=99999, roi_nc_prime_cny=99999",
+        "bi_shop_daily": "gmv_vnd=99000000, ad_spend_usd=999, net_profit_cny=99999, roi_nc_prime_cny=99999",
         "bi_scope_daily": "gmv_vnd=99000000, order_count=999",
         "bi_spu_daily": "sales_vnd=99000000, unsettled_sales_vnd=99000000, spend_usd=999",
     }[table]
@@ -757,3 +764,127 @@ def test_empty_unbounded_scope_has_no_invented_range_or_previous_period(
     assert body["top_spus"] == []
     assert body["totals"]["net_profit"] == "0.0000"
     assert body["totals"]["roi_real"] is None
+
+
+def test_no_usd_snapshot_returns_the_fx_error_instead_of_zero_totals(
+    api_client,
+    readonly_key,
+    db_engine,
+    book,
+) -> None:
+    # Hide and restore snapshots only inside this runner's ephemeral database.
+    with db_engine.begin() as connection:
+        hidden = (
+            connection.execute(
+                text(
+                    "UPDATE fx.exchange_rate_snapshots SET base_code='TEST_COCKPIT_HIDDEN_USD' "
+                    "WHERE base_code='USD' RETURNING id"
+                )
+            )
+            .scalars()
+            .all()
+        )
+    try:
+        response = _response(api_client, readonly_key, book, "shop_comparison")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["code"] == "FX_RATE_UNAVAILABLE"
+        assert body["message"] == "汇率数据缺失，无法计算结果"
+        assert body["retryable"] is True
+        assert body["requestId"]
+        assert "totals" not in body
+    finally:
+        with db_engine.begin() as connection:
+            for pk in hidden:
+                connection.execute(
+                    text(
+                        "UPDATE fx.exchange_rate_snapshots SET base_code='USD' WHERE id=:pk"
+                    ),
+                    {"pk": pk},
+                )
+
+
+def test_public_daily_readers_exclude_undated_facts_before_sorting(
+    db_engine,
+    book,
+) -> None:
+    _seed_two_days(db_engine, book)
+    with Session(db_engine) as session:
+        pk = ledger._order(session, book, key="UNDATED_PUBLIC", price="100000")
+        session.execute(
+            text(
+                "UPDATE commerce.sales_orders SET order_time=NULL, paid_at=NULL WHERE id=:pk"
+            ),
+            {"pk": pk},
+        )
+        session.commit()
+    with (
+        Session(db_engine) as session,
+        consistent_read_snapshot(session) as calculated_at,
+    ):
+        scope = ProfitScope(shop_pk=book["shop_pk"])
+        facts = read_spu_daily_facts_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at, wide=True
+        )
+        counts = read_shop_daily_scope_counts_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
+        )
+        daily = read_daily_profit_and_roi_in_snapshot(
+            session, scope=scope, calculated_at=calculated_at
+        )
+    assert [(r.report_day, r.order_count, r.units_sold) for r in facts] == [
+        (PREVIOUS, 1, 2),
+        (DAY, 1, 2),
+        (NEXT, 1, 2),
+    ]
+    assert [(r.report_day, r.order_count, r.gmv_vnd) for r in counts] == [
+        (PREVIOUS, 1, 200000),
+        (DAY, 1, 1000000),
+        (NEXT, 1, 500000),
+    ]
+    assert [(r.day, r.net_profit_cny) for r in daily.net_profit] == [
+        (PREVIOUS, 30),
+        (DAY, 620),
+        (NEXT, 120),
+    ]
+
+
+def test_only_undated_orders_keep_totals_and_have_an_empty_trend(
+    api_client,
+    readonly_key,
+    db_engine,
+    book,
+    source,
+    profit_basis,
+) -> None:
+    with Session(db_engine) as session:
+        pk = ledger._order(session, book, key="ONLY_UNDATED", price="100000")
+        session.execute(
+            text(
+                "UPDATE commerce.sales_orders SET order_time=NULL, paid_at=NULL WHERE id=:pk"
+            ),
+            {"pk": pk},
+        )
+        session.commit()
+    if source == "preagg":
+        _job(db_engine)
+    body = _read(
+        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+    )
+    assert body["totals_source"] == "engine"
+    assert body["totals"] == {
+        "gmv": "200.0000",
+        "sales": "200.0000",
+        "net_revenue": "160.0000",
+        "net_profit": "80.0000",
+        "ad_spend": "0.0000",
+        "roi_real": None,
+        "order_count": 1,
+        "refund_rate": "0.0000",
+        "spu_count": 1,
+    }
+    assert body["range"]["start"] is None
+    assert body["range"]["end"] is None
+    assert body["range"]["days"] == 0
+    assert body["previous"] is None
+    assert body["series"] == []
