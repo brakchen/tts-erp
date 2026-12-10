@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, toast } from '@heroui/react';
-import { ApiError, requestJson } from '../../shared/api/client';
+import { requestJson } from '../../shared/api/client';
+import { errorCopy } from '../../shared/api/error-copy';
+import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import ComparisonCharts from './ComparisonCharts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import { displayDifference, formatValue, metrics, presets, valueOf, type Comparison, type Metric, type Period } from './comparison';
@@ -23,6 +25,8 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Comparison>();
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const lastRowCount = useRef(4);
   useEffect(() => {
     if (metric === null) return;
     function clearSelection(event: MouseEvent) {
@@ -36,26 +40,33 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     return () => document.removeEventListener('click', clearSelection);
   }, [metric]);
   useEffect(() => {
+    let current = true;
     const controller = new AbortController();
     setLoading(true);
+    setFailed(false);
     const loadingToast = toast('正在读取店铺对比', { isLoading: true, timeout: 0 });
     let failure: string | undefined;
-    requestJson<Comparison>(rootPath, '/v2/bi/shop-comparison?period=' + period, { signal: controller.signal })
+    withinRequestLifetime(controller, signal =>
+      requestJson<Comparison>(rootPath, '/v2/bi/shop-comparison?period=' + period, { signal }))
       .then(({ data: response }) => {
-        if (!Array.isArray(response.rows)) throw new Error('invalid response');
-        if (!controller.signal.aborted) setData(response);
+        if (!Array.isArray(response?.rows)) throw new Error('invalid response');
+        if (current) {
+          lastRowCount.current = response.rows.length;
+          setData(response);
+        }
       }).catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+        if (!current) return;
         setData(undefined);
+        setFailed(true);
         failure = toast.danger('店铺对比读取失败', {
-          description: err instanceof ApiError ? 'HTTP ' + err.status : '响应不可用',
+          description: errorCopy(err),
           timeout: 0, actionProps: { children: '重新读取', onPress: () => setRevision(v => v + 1) },
         });
       }).finally(() => {
         toast.close(loadingToast);
-        if (!controller.signal.aborted) setLoading(false);
+        if (current) setLoading(false);
       });
-    return () => { controller.abort(); toast.close(loadingToast); if (failure) toast.close(failure); };
+    return () => { current = false; controller.abort(); toast.close(loadingToast); if (failure) toast.close(failure); };
   }, [rootPath, period, revision]);
   const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
   const missing = selected ? [
@@ -75,7 +86,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
       </div>
     </div>
     <div aria-busy={loading} className="grid min-w-0 gap-3">
-      {loading ? <ComparisonSkeleton rowCount={data?.rows.length} /> : data && !selected && <p>当前没有可展示的店铺</p>}
+      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && !selected && <p>当前没有可展示的店铺</p>}
       {!loading && data && selected && <>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
           <table ref={tableRef} className="w-full whitespace-nowrap text-right text-sm tabular-nums">

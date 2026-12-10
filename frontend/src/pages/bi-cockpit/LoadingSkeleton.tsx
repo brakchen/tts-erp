@@ -4,21 +4,22 @@ import { Card, Skeleton } from '@heroui/react';
  * https://heroui.com/en/docs/react/components/skeleton
  * Decorative only; the owning request announces progress through its toast.
  */
-export function ComparisonSkeleton({ rowCount = 4 }: { rowCount?: number }) {
+export function ComparisonSkeleton({ rowCount = 4, isLoading = true }: { rowCount?: number; isLoading?: boolean }) {
+  const animationType = isLoading ? 'shimmer' : 'none';
   return <div aria-hidden="true" data-comparison-skeleton className="grid min-w-0 gap-3">
     <div className="max-w-full overflow-x-auto rounded-lg border border-default">
       <div className="min-w-[960px]">
         {Array.from({ length: rowCount + 1 }, (_, row) => <div key={row}
           className={`grid grid-cols-10 gap-4 px-3 py-2 ${row === 0 ? 'bg-default/40' : 'border-t border-default'}`}>
-          {Array.from({ length: 10 }, (_, column) => <Skeleton key={column}
+          {Array.from({ length: 10 }, (_, column) => <Skeleton key={column} animationType={animationType}
             className="h-4 w-full motion-reduce:after:animate-none" />)}
         </div>)}
       </div>
     </div>
     <div className="grid min-w-0 gap-3 lg:grid-cols-2">
       {[0, 1].map(index => <div key={index} className="min-w-0 rounded-xl border border-default px-3 pt-2">
-        <Skeleton className="h-5 w-36 motion-reduce:after:animate-none" />
-        <Skeleton className="my-3 h-[154px] w-full motion-reduce:after:animate-none" />
+        <Skeleton animationType={animationType} className="h-5 w-36 motion-reduce:after:animate-none" />
+        <Skeleton animationType={animationType} className="my-3 h-[154px] w-full motion-reduce:after:animate-none" />
       </div>)}
     </div>
   </div>;

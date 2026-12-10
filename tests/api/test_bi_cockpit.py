@@ -991,6 +991,8 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
     now = datetime(2026, 9, 2, 8, tzinfo=UTC)
     with Session(db_engine) as session:
         session.execute(text("UPDATE commerce.sales_orders SET status='IN_TRANSIT' WHERE shop_pk=:pk"), {"pk": shop_pk})
+        for index in range(30):
+            _seed_spu(session, shop_pk, spu_id=f"TEST_COCKPIT_NO_ACTIVITY_{index}")
         if has_sample:
             # A sample-only SPU and a multi-SPU order must not double-count
             # the two mature delivered orders (one kept, one full loss).
@@ -1033,6 +1035,30 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
         # injected into the seven-day chart, and today stays a zero bucket.
         shop_comparison.read_matrix(session, shops, "month", now)
         assert batches == [4, 4]
+        for row in shop_comparison.read_matrix(session, shops, "all", now)["rows"]:
+            assert row["previous"] is None and row["previousDays"] == []
+            all_points = {point["date"]: point["values"] for point in row["days"]}
+            for day in ("2026-08-31", "2026-09-01"):
+                assert all_points[day]["forecast"] == points[day]["forecast"]
+        assert batches == [4, 4, 4]
+        # A large inactive catalog must not multiply per-day formula work.
+        from tts_erp_v2.analytics.spu_profitability import REPORTING_TIMEZONE
+        from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+
+        calculations = []
+        original_calculate = impl.calculate
+
+        def capture_calculate(inputs):
+            calculations.append(1)
+            return original_calculate(inputs)
+
+        monkeypatch.setattr(impl, "calculate", capture_calculate)
+        shop_comparison.read_shop_days(
+            session, shops[0], start=date(2026, 8, 31), end=date(2026, 9, 1),
+            zone=REPORTING_TIMEZONE, now=now, rates=(USD_CNY, VND_PER_CNY),
+            include_projection=True,
+        )
+        assert len(calculations) == 2  # One active SPU on each of the two days.
 
 
 @pytest.mark.parametrize("product_link", ["sku", "snapshot"])
