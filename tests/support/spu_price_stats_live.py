@@ -640,7 +640,7 @@ def api_env(db_url: str) -> dict[str, str]:
     子进程（design §8.1 gate 5 第 1 条），所以这里只放必需键：
 
     - `TTS_ERP_DB_URL` / `TTS_ERP_DB_URL_TEST` 都指向同一个克隆测试库；
-    - `TTS_ERP_AUTH_MODE=enforce` + 确定性测试 Fernet key：与生产同形、无真凭据；
+    - 固定强制鉴权 + 确定性测试 Fernet key：与生产同形、无真凭据；
     - `TTS_ERP_RATE_LIMIT_PER_MIN` 抬高：一个 module 内要驱动十几次真实页面请求，
       默认 100/min 会把 E2E 变成限流测试（限流本身另有单测）。
     """
@@ -649,7 +649,6 @@ def api_env(db_url: str) -> dict[str, str]:
         {
             "TTS_ERP_DB_URL": db_url,
             "TTS_ERP_DB_URL_TEST": db_url,
-            "TTS_ERP_AUTH_MODE": "enforce",
             "TTS_ERP_ACCESS_LOG": "0",
             "TTS_ERP_RATE_LIMIT_PER_MIN": "100000",
             "TTS_ERP_SESSION_SECURE": "0",

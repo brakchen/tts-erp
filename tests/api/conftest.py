@@ -225,15 +225,9 @@ def api_client(db_engine) -> Iterator[TestClient]:
     """Yield a FastAPI TestClient wired against the migrated schema."""
     from tts_erp_v2.app import build_app
 
-    prev_mode = os.environ.get("TTS_ERP_AUTH_MODE")
-    os.environ["TTS_ERP_AUTH_MODE"] = "enforce"
     app = build_app()
     with TestClient(app) as client:
         yield client
-    if prev_mode is None:
-        os.environ.pop("TTS_ERP_AUTH_MODE", None)
-    else:
-        os.environ["TTS_ERP_AUTH_MODE"] = prev_mode
 
 
 @pytest.fixture()
@@ -249,26 +243,9 @@ def prefixed_client(db_engine, monkeypatch) -> Iterator[TestClient]:
     from tts_erp_v2.app import build_app
 
     monkeypatch.setenv("TTS_ERP_EXTERNAL_PREFIX", "/tts")
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "enforce")
     app = build_app()
     with TestClient(app) as client:
         yield client
-
-
-@pytest.fixture()
-def api_client_off(db_engine) -> Iterator[TestClient]:
-    """TestClient with auth off — for /healthz probes only."""
-    from tts_erp_v2.app import build_app
-
-    prev_mode = os.environ.get("TTS_ERP_AUTH_MODE")
-    os.environ["TTS_ERP_AUTH_MODE"] = "off"
-    app = build_app()
-    with TestClient(app) as client:
-        yield client
-    if prev_mode is None:
-        os.environ.pop("TTS_ERP_AUTH_MODE", None)
-    else:
-        os.environ["TTS_ERP_AUTH_MODE"] = prev_mode
 
 
 def _make_active(sess, role: str, prefix: str) -> str:

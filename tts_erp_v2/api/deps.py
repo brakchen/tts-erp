@@ -85,7 +85,7 @@ def require_cookie_csrf(request: Request) -> None:
     """Reuse the focused-SPU/reporting contract for resolved cookie mutations.
 
     AuthMiddleware owns the source: a valid cookie wins over a supplied key.
-    API-key and bypass callers retain their existing non-cookie behavior.
+    API-key callers retain their existing non-cookie behavior.
     """
     if (
         request.scope.get("auth_method") == "cookie"

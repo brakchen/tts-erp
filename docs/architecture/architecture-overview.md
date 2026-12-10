@@ -94,8 +94,7 @@ shop_cipher = cred.shop_cipher
   `/v2/users` `/v2/roles` 等未列路径默认 readwrite 档
 - 三级角色 `readonly` < `readwrite` < `admin`；handler gate 读取同一 typed `AccessGrant`；
   所有写/运维端点（含 admin/reset-rate-limit）现统一 readwrite 档，admin 暂无额外 API 权限
-- key 入库只存 SHA-256 哈希（`security.api_keys`）；模式开关 `.env TTS_ERP_AUTH_MODE=off|shadow|enforce`
-  （生产 = enforce；非法值记录错误并 fail closed）；cron/脚本用 `.env TTS_ERP_SERVICE_KEY`
+- key 入库只存 SHA-256 哈希（`security.api_keys`）；固定强制鉴权，已移除 off/shadow 环境开关；cron/脚本用 `.env TTS_ERP_SERVICE_KEY`
 - 浏览器会话的 mutation 仍带 `X-Requested-With: tts-erp`（CSRF 闸，叠加
   `SameSite=Lax` + 写 API 只收 JSON）；登录限流独立 IP 滑动窗口
   （`TTS_ERP_LOGIN_RATE_LIMIT`，默认 10 次/分）；账号管理入口 = 用户管理页

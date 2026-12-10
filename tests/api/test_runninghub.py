@@ -502,16 +502,15 @@ def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
 
 
 def test_api_roles_idempotency_resolve_retry_and_export(
-    setup, memory_store, monkeypatch
+    readwrite_key, setup, memory_store, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     monkeypatch.setattr(api, "get_store", lambda: memory_store)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     rejected = client.put(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}
     )
@@ -787,14 +786,13 @@ def test_node_errors_keep_returned_task_id_and_unknown_status_holds_quota(
 
 
 def test_resolve_known_id_recover_and_new_attempt_only_after_terminal_failure(
-    setup, monkeypatch
+    readwrite_key, setup, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     with setup["sessions"]() as session, session.begin():
         quota_id = "TEST_resolution_" + new_id()
         attempt_id = reserve(session, setup["jobs"][0], quota_id, 5)
@@ -802,7 +800,7 @@ def test_resolve_known_id_recover_and_new_attempt_only_after_terminal_failure(
         attempt.lease_until = None
         session.get(GenerationJob, attempt.job_id).status = "SUBMISSION_UNKNOWN"
         session.get(GenerationBatch, setup["batch"]).status = "PAUSED"
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     path = "/v2/runninghub/jobs/" + setup["jobs"][0]
     assert client.post(path + "/retry").status_code == 409
     task_id = "TEST_resolved_" + new_id()
@@ -840,7 +838,6 @@ def test_readonly_and_readwrite_http_gates(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "enforce")
     client = TestClient(app)
     assert client.get("/v2/runninghub/config").status_code == 401
     assert (
@@ -887,14 +884,13 @@ def test_readonly_and_readwrite_http_gates(
 
 
 @pytest.fixture()
-def runninghub_api(monkeypatch):
+def runninghub_api(readwrite_key, monkeypatch):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
-    return TestClient(app)
+    return TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
 
 
 @pytest.mark.parametrize("clip_count", [1, 3])
@@ -1194,14 +1190,13 @@ def test_running_or_queued_code_without_task_id_is_not_retryable(
 
 
 def test_balance_rejection_pauses_credential_until_admin_resume(
-    setup, media_tools, monkeypatch
+    readwrite_key, setup, media_tools, monkeypatch
 ):
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
     key = "TEST_balance_" + new_id()
     monkeypatch.setenv("RUNNINGHUB_TEST_API_KEY", key)
     monkeypatch.setenv("RUNNINGHUB_API_KEY", key)
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "off")
     fake = Mock()
     fake.key = key
     fake.upload.return_value = "openapi/TEST_file"
@@ -1230,7 +1225,7 @@ def test_balance_rejection_pauses_credential_until_admin_resume(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     assert client.get("/v2/runninghub/config").json()["dispatchPausedReason"]
     assert client.post("/v2/runninghub/dispatch/resume", json={}).status_code == 409
     assert (

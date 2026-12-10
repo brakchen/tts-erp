@@ -17,8 +17,6 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.access import (
     AccessEffect,
     AccessRequest,
-    AuthMode,
-    PageGateMode,
     Role,
     UserCredential,
     clear_credential_cache,
@@ -77,8 +75,6 @@ def _decide(method: str, path: str, key: str, query: dict[str, str] | None = Non
                 bearer_key=key,
                 query=query or {},
             ),
-            mode=AuthMode.ENFORCE,
-            page_gate=PageGateMode.ENFORCE,
         )
     )
 
@@ -146,8 +142,6 @@ def test_session_user_without_pages_is_denied_on_the_same_endpoint(monkeypatch) 
                 session_cookie="TEST_bypass_contrast_token",
                 query={},
             ),
-            mode=AuthMode.ENFORCE,
-            page_gate=PageGateMode.ENFORCE,
         )
     )
     assert decision.effect is AccessEffect.DENY

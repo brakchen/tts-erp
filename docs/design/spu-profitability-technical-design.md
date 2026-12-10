@@ -255,7 +255,7 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 
 ### 6.1 认证、公共前缀与请求约定
 
-所有盈利 JSON 和 HTML 均为 readonly：API key 使用 `Authorization: Bearer` 或 `X-API-Key`，浏览器使用 `tts_erp_session` cookie；生产 `TTS_ERP_AUTH_MODE=enforce`，角色顺序 `readonly < readwrite < admin`。HTML 页需要 `page:spu-roi` 或 `page:focused-spus` 页面权限（具体页面矩阵由 access 层维护）。
+所有盈利 JSON 和 HTML 均为 readonly：API key 使用 `Authorization: Bearer` 或 `X-API-Key`，浏览器使用 `tts_erp_session` cookie；服务固定强制鉴权，角色顺序 `readonly < readwrite < admin`。HTML 页需要 `page:spu-roi` 或 `page:focused-spus` 页面权限（具体页面矩阵由 access 层维护）。
 
 服务直连基址 `http://127.0.0.1:9877`；生产 gateway 为 HTTPS，浏览器通常位于 `/tts`，静态相对路径和 `TTS_ERP_EXTERNAL_PREFIX` 保持前缀。盈利 GET 不执行写入，不要求 CSRF header。默认滑动限流为每 API key/session 每 60 秒 100 次，由 `TTS_ERP_RATE_LIMIT_PER_MIN` 配置；anonymous public paths 不属于盈利 API。
 
@@ -738,7 +738,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 ### 9.1 入口和环境
 
 - Python 服务入口：`tts_erp_v2.app:app`，FastAPI/uvicorn，默认监听 `127.0.0.1:9877`。
-- API 读取仓库根 `.env` 的 `TTS_ERP_DB_URL`、`TTS_ERP_AUTH_MODE`、`TTS_ERP_EXTERNAL_PREFIX`、`TTS_ERP_RATE_LIMIT_PER_MIN`、会话相关环境；不要把 secret 写入本文、HTML 或日志。
+- API 读取仓库根 `.env` 的 `TTS_ERP_DB_URL`、`TTS_ERP_EXTERNAL_PREFIX`、`TTS_ERP_RATE_LIMIT_PER_MIN`、会话相关环境；不要把 secret 写入本文、HTML 或日志。
 - FX 上游 key 只由 sync-worker 的 `EXCHANGERATE_API_KEY` 使用；盈利 API 只读本地 fx cache，禁止请求路径直拨上游。
 - 静态文件来自 `tts_erp_v2/static`，模板来自 `tts_erp_v2/templates`；Bootstrap/Tom Select/Tabulator 自托管。
 
