@@ -1,12 +1,37 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { toastQueue } from '@heroui/react';
+import { Toast, toastQueue } from '@heroui/react';
 import ShopComparison from './ShopComparison';
 import type { ComparisonRow, Values } from './comparison';
 
 vi.mock('./ComparisonCharts', () => ({ default: ({ row, metric }: { row: ComparisonRow; metric: string }) =>
   <output>{row.name + '/' + metric}</output> }));
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
+it('shows comparison placeholders on entry and period changes, and ends them on failure and empty retry', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  render(<><ShopComparison rootPath="/tts" /><Toast.Provider /></>);
+  const skeleton = () => document.querySelector('[data-comparison-skeleton]');
+  expect(skeleton()).toBeVisible();
+  expect(skeleton()?.parentElement).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('heading', { name: '店铺经营对比' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '最近一个月' })).toBeEnabled();
+  await act(async () => { finish(new Response(JSON.stringify({ rows: [] }))); });
+  expect(screen.getByText('当前没有可展示的店铺')).toBeVisible();
+  expect(skeleton()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '最近一个月' }));
+  expect(skeleton()).toBeVisible();
+  expect(screen.queryByText('当前没有可展示的店铺')).toBeNull();
+  await act(async () => { finish(new Response('{}', { status: 500 })); });
+  expect(await screen.findByText('店铺对比读取失败')).toBeVisible();
+  expect(skeleton()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+  expect(skeleton()).toBeVisible();
+  await act(async () => { finish(new Response(JSON.stringify({ rows: [] }))); });
+  expect(screen.getByText('当前没有可展示的店铺')).toBeVisible();
+  expect(skeleton()).toBeNull();
+});
+
 it('selects comparisons and clears them on blank areas without refetching', async () => {
   const current: Values = { gmv: '100', orders: '5', adRoi: '3', breakeven: null, ads: '10',
     procurement: '40', cost: '50', profit: '-5', forecast: null };
