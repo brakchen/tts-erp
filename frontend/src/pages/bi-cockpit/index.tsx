@@ -209,7 +209,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <MetricCard label="真实 ROI" value={formatRoi(totals.roi_real)} hint="已结算口径；无样本显示 —" />
           <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), payload.previous ? String(payload.previous.order_count) : null)} />
         </div>
-  
+
         <Card>
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
@@ -217,7 +217,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           </Card.Header>
           <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
         </Card>
-  
+
         <Card>
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
