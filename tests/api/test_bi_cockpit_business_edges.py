@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_bi_cockpit_business_results as ledger
 from tests.api import test_spu_roi_api as seeds
-from tests.api.test_bi_cockpit_business_results import book, source  # noqa: F401 -- shared pytest fixtures
 from tests.api.test_spu_roi_fee_rate import _seed_estimate
 from tts_erp_v2.analytics import bi_preagg
 
@@ -24,6 +23,10 @@ pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 DAY = ledger.DAY
 NEXT = date(2026, 10, 6)
 PREVIOUS = date(2026, 10, 4)
+
+# Register the existing pytest fixture objects without collecting its tests.
+book = ledger.book
+source = ledger.source
 
 
 @pytest.fixture(params=[None, "shop_comparison"], ids=["default-basis", "page-basis"])
