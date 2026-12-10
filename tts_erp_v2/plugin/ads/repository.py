@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.plugin.ads.coverage import (
     SQL_COVERAGE_DAILY_TABLE,
     SQL_COVERAGE_DAILY_TABLE_COUNT,
-    coverage_read_uses_table,
     upsert_ad_coverage_from_archive,
 )
 from tts_erp_v2.plugin.ads.empty_table_success import compute_empty_table_success
@@ -45,50 +44,6 @@ WHERE seller_id = :seller_id AND advertiser_id = :advertiser_id
   AND endpoint = :endpoint
   AND day BETWEEN :start_day AND :end_day
 """
-
-# Legacy archives may have committed before their business logs. Count an
-# archived day with a logs array only once every log exists in the same scope.
-_SQL_COVERAGE_DAILY_RAW_FROM = """
-FROM plugin.ad_raw_log AS raw
-CROSS JOIN LATERAL (
-    SELECT CASE WHEN raw.response_body ? 'body'
-                THEN raw.response_body #> '{body,data}'
-                ELSE raw.response_body->'data' END AS data
-) AS archived
-WHERE raw.seller_id = :seller_id AND raw.advertiser_id = :advertiser_id
-  AND raw.endpoint = :endpoint AND raw.kind = 'daily'
-  AND raw.day BETWEEN :start_day AND :end_day
-  AND (
-    raw.endpoint <> '/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list'
-    OR (NOT (archived.data ? 'logs') AND jsonb_typeof(archived.data->'table') = 'array')
-    OR (
-      jsonb_typeof(archived.data->'logs') = 'array'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(
-          CASE WHEN jsonb_typeof(archived.data->'logs') = 'array'
-               THEN archived.data->'logs' ELSE '[]'::jsonb END
-        ) AS expected(entry)
-        WHERE NOT EXISTS (
-          SELECT 1 FROM plugin.campaign_opt_logs AS stored
-          WHERE stored.log_id = expected.entry->>'id'
-            AND stored.seller_id = raw.seller_id
-            AND stored.advertiser_id = raw.advertiser_id
-        )
-      )
-    )
-  )
-"""
-
-SQL_COVERAGE_DAILY_RAW = (
-    "SELECT campaign_id, array_agg(DISTINCT day ORDER BY day) AS days\n"
-    + _SQL_COVERAGE_DAILY_RAW_FROM
-    + "GROUP BY campaign_id ORDER BY campaign_id LIMIT :page_size OFFSET :offset"
-)
-
-SQL_COVERAGE_DAILY_RAW_COUNT = (
-    "SELECT count(DISTINCT campaign_id) AS total\n" + _SQL_COVERAGE_DAILY_RAW_FROM
-)
 
 SQL_UPSERT_DAILY_ROW = """
 INSERT INTO plugin.ad_daily (
@@ -321,14 +276,10 @@ def get_coverage_daily(
     if product_level:
         coverage_sql = SQL_COVERAGE_DAILY
         count_sql = SQL_COVERAGE_DAILY_COUNT
-    elif coverage_read_uses_table():
-        # 回填完成并把 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 后，
-        # RAW 路径只查瘦表，不再 LATERAL/解析 response_body。
+    else:
+        # Campaign coverage is read only from the persisted coverage table.
         coverage_sql = SQL_COVERAGE_DAILY_TABLE
         count_sql = SQL_COVERAGE_DAILY_TABLE_COUNT
-    else:
-        coverage_sql = SQL_COVERAGE_DAILY_RAW
-        count_sql = SQL_COVERAGE_DAILY_RAW_COUNT
     params = {
         "seller_id": seller_id,
         "advertiser_id": advertiser_id,

@@ -133,8 +133,7 @@ role (`ttserp_ro_…` readonly, `ttserp_rw_…` readwrite, `ttserp_admin_…`
 admin). Roles are linearly ordered `readonly < readwrite < admin`; the
 path classification lives in `tts_erp_v2.access` — unmatched paths default
 to **readwrite**. Handler-level mutation gates consume the same typed
-`AccessGrant`, so `off` and `shadow` semantics remain consistent through the
-handler.
+`AccessGrant`; middleware and handler role checks both enforce the resolved role.
 
 Public (API-key auth-exempt) paths: `/healthz`, `/endpoints`, `/openapi.json`,
 `/docs`, `/redoc`, `/docs/oauth2-redirect`, `/v2/auth/login`,
@@ -154,24 +153,17 @@ route-relative path and therefore also covers `/tts/docs` deployments.
   consuming page as **any-of**, so holding one listed point is enough;
   API-key credentials are not subject to page permission points
 
-The mode is set by env `TTS_ERP_AUTH_MODE=off|shadow|enforce`. In
-`enforce` (production default since 2026-08-20) the service returns the
-error; in `shadow` the would-deny is only logged and never redirected or
-rejected; `off` bypasses middleware and handler role gates entirely
-(development only). Invalid mode values are logged and fail closed as `enforce`.
+Authentication and page permissions are always enforced. The retired
+`TTS_ERP_AUTH_MODE` and `TTS_ERP_PAGE_GATE_MODE` variables are ignored, including
+`off` and `shadow`; they cannot bypass middleware or handler role checks.
+`/healthz` retains `auth_mode: "enforce"` as an observable compatibility field.
 Enforced 401/403 requests, including browser 302 attempts, consume the shared
 denied-request rate-limit budget before response presentation is selected.
 
-The P1 page gate (route → page-permission mapping in
-`tts_erp_v2/accounts/route_pages.py`) has its **own** switch:
-`TTS_ERP_PAGE_GATE_MODE=enforce|shadow`. Production default is `enforce`
-(2026-12-07); `shadow` is the emergency rollback that stops denying and only
-writes `page_gate_shadow` / `would_deny` records to stderr; invalid values
-fail closed as `enforce`. The switch needs a process restart to be observed.
-It only covers the gates added in P1 and only applies to session users — the
-pre-existing page gates (`/v2/pages/*`, `/v2/users*`, `/v2/roles*`,
-`/v2/daily-video*`, `/v2/runninghub*`) stay enforced
-regardless of the switch.
+Page permissions use the route mapping in `tts_erp_v2/accounts/route_pages.py`
+and the existing page-document permissions. All mapped gates are enforced for
+session users; shared endpoints accept any listed page permission. API-key
+credentials continue to use the independent role matrix, without user page gates.
 
 ## Browser session login
 

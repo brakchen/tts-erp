@@ -13,9 +13,6 @@ P1 权限下沉：把页面级权限从 '/v2/pages/<id>' 文档路由下沉到�
   方案 §4.3 C 要求「不要默默留空」。
 - query 非空：只有这些 query 键值全部命中时本规则才生效；同一路径的
   query 规则优先于基础规则（见 _specificity）。
-- legacy_parity=True：本规则复刻 P1 之前已生效的页面门
-  （accounts.pages.required_page_permission），**不受 TTS_ERP_PAGE_GATE_MODE 影响**，
-  始终强制。开关只作用于本阶段新增的门，避免 P1 放宽既有生产授权。
 - path 以 '/' 结尾表示前缀匹配（startswith），否则精确匹配。
 
 未映射的 '/v2/*' 接口不做运行时拒绝（方案 §4.2 原则 7），由
@@ -47,7 +44,6 @@ class RoutePageRule:
     query: tuple[tuple[str, str], ...] = ()
     pages: tuple[str, ...] = ()
     note: str = ""
-    legacy_parity: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,9 +52,6 @@ class PageRequirement:
 
     pages: tuple[str, ...]
     source: Literal["table", "legacy"]
-    # True = P1 新增的门，受 TTS_ERP_PAGE_GATE_MODE 控制（默认 enforce，
-    # shadow 仅作紧急回退）；False = 复刻 P1 前已强制的门，始终生效。
-    new_gate: bool
     note: str = ""
 
 
@@ -422,7 +415,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("runninghub"),
         "换装视频全族（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     # ── /v2/admin ─────────────────────────────────────────────────────
     RoutePageRule(
@@ -497,7 +489,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("users"),
         "用户管理（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -505,7 +496,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("users"),
         "用户详情 / 改密 / 会话吊销（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -513,7 +503,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("users"),
         "角色管理（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -521,7 +510,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("users"),
         "角色编辑 / 删除（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     # ── /v2/daily-video ───────────────────────────────────────────────
     RoutePageRule(
@@ -530,7 +518,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("daily-video-devices"),
         "设备绑定列表（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -538,7 +525,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _codes("daily-video-devices"),
         "设备绑定新增 / 改绑 / 批量软删除（复刻 P1 前页面门）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -546,7 +532,6 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         _DAILY_VIDEO_DEVICE_PAGES,
         "设备控制对话框：daily-video 与 daily-video-devices 两页共用（方案 §4.3 B）",
-        legacy_parity=True,
     ),
     RoutePageRule(
         ALL_METHODS,
@@ -557,7 +542,6 @@ RULES: tuple[RoutePageRule, ...] = (
         "controls / actions/reconcile / device-presence：方案 §4.2 原则 8 把 "
         "executor* 列入豁免，但这些路径 P1 前已有 page:daily-video 门，豁免会放宽"
         "既有授权，故保留（与「纯收紧」一致）",
-        legacy_parity=True,
     ),
     # ── 显式豁免：公开 / 插件 / 同步 worker / 运维 ────────────────────
     RoutePageRule(READ_METHODS, "/healthz", (), (), "豁免：存活探针（公开）"),
@@ -719,7 +703,6 @@ def page_requirement(
         return PageRequirement(
             pages=rule.pages,
             source="table",
-            new_gate=not rule.legacy_parity,
             note=rule.note,
         )
     legacy = required_page_permissions(route_path)
@@ -727,7 +710,6 @@ def page_requirement(
         return PageRequirement(
             pages=legacy,
             source="legacy",
-            new_gate=False,
             note="accounts.pages.required_page_permissions",
         )
     return None

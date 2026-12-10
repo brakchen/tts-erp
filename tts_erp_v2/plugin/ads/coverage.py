@@ -1,6 +1,6 @@
 """plugin.ad_coverage_daily: 入库时固化覆盖判断字段，读路径不再解析 JSON。
 
-字段语义必须与 SQL_COVERAGE_DAILY_RAW 一致（见 repository.py）：
+归档和回填统一固化以下覆盖判断字段：
 - data: response_body ? 'body' 则 body.data，否则 data
 - payload_has_logs_key: data ? 'logs'（键是否存在）
 - payload_has_table: jsonb_typeof(data->'table') = 'array'
@@ -10,14 +10,11 @@
 campaign_id 在 ad_raw_log 可空。本表唯一键把 NULL 写成空字符串 ''，
 避免 PostgreSQL UNIQUE 把多个 NULL 当成互不冲突。读路径同样用 ''。
 
-读路径切换：默认仍走 ad_raw_log（避免未回填就切读漏算覆盖）。
-回填完成并把环境变量 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily
-后，get_coverage_daily 的 RAW 路径只查本表，不再 LATERAL/解析 JSON。
+计划级覆盖固定读取本表；商品级覆盖继续读取 plugin.ad_daily。
 """
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -27,9 +24,6 @@ from sqlalchemy.orm import Session
 
 CAMPAIGN_OPT_LOG_ENDPOINT = "/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list"
 
-AD_COVERAGE_READ_SOURCE_ENV = "TTS_ERP_AD_COVERAGE_READ_SOURCE"
-AD_COVERAGE_READ_SOURCE_TABLE = "ad_coverage_daily"
-AD_COVERAGE_READ_SOURCE_RAW = "ad_raw_log"
 
 _SQL_COVERAGE_DAILY_TABLE_FROM = """
 FROM plugin.ad_coverage_daily AS cov
@@ -123,7 +117,7 @@ FROM (
 ) AS batch
 """
 
-# 回填：解析规则与 SQL_COVERAGE_DAILY_RAW 的 LATERAL 完全相同。
+# 回填：解析规则与 归档覆盖字段提取规则 完全相同。
 # 同一业务键在本批若有多条归档，优先保留已能通过覆盖判断的快照，其次 id 更大的。
 SQL_BACKFILL_COVERAGE_RANGE = f"""
 WITH batch AS (
@@ -242,7 +236,6 @@ WHERE NOT (
 """
 
 
-
 @dataclass(frozen=True)
 class CoveragePayload:
     has_logs_key: bool
@@ -251,18 +244,12 @@ class CoveragePayload:
     expected_log_ids: list[str | None]
 
 
-def coverage_read_uses_table() -> bool:
-    """回填完成前默认 false；仅当显式切换读源后走瘦表。"""
-    value = os.environ.get(AD_COVERAGE_READ_SOURCE_ENV, AD_COVERAGE_READ_SOURCE_RAW)
-    return str(value).strip() == AD_COVERAGE_READ_SOURCE_TABLE
-
-
 def normalize_coverage_campaign_id(campaign_id: str | None) -> str:
     return "" if campaign_id is None else str(campaign_id)
 
 
 def extract_coverage_payload(response_body: Any) -> CoveragePayload:
-    """Python 等价于 SQL_COVERAGE_DAILY_RAW 里的 data / logs / table 解析。"""
+    """提取归档中的 data / logs / table 覆盖字段。"""
     body_obj = response_body if isinstance(response_body, dict) else None
     if body_obj is not None and "body" in body_obj:
         inner = body_obj.get("body")

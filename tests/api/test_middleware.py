@@ -318,73 +318,14 @@ def test_static_assets_served_on_root_mounted_app(api_client):
     assert r.status_code == 200, (r.status_code, r.text[:200])
 
 
-def test_auth_mode_off_lets_requests_through(api_client_off):
-    """When TTS_ERP_AUTH_MODE=off, no auth header is needed."""
-    r = api_client_off.get("/v2/commerce/sales-orders")
-    # 200, not 401
-    assert r.status_code == 200, r.text
 
 
-def test_auth_mode_off_bypasses_handler_role_gate(api_client_off):
-    response = api_client_off.patch(
-        "/v2/reporting/focused-spus/999999999",
-        json={"addSpuIds": ["TEST_AUTH_OFF"]},
-    )
-
-    assert response.status_code == 404
 
 
-def test_invalid_auth_mode_fails_closed(db_engine, monkeypatch, capsys):
-    from fastapi.testclient import TestClient
-
-    from tts_erp_v2.app import build_app
-
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "invalid-mode")
-    with TestClient(build_app()) as client:
-        response = client.get("/v2/commerce/sales-orders")
-
-    assert response.status_code == 401
-    assert "failing closed as enforce" in capsys.readouterr().err
 
 
-def test_shadow_html_request_logs_only_and_passes_through(db_engine, monkeypatch):
-    """Shadow would-deny requests neither redirect nor consume denied budget."""
-    from fastapi.testclient import TestClient
-
-    from tts_erp_v2.app import build_app
-    from tts_erp_v2.middleware.rate_limit import reset_shared
-
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "shadow")
-    reset_shared(limit=1)
-    try:
-        with TestClient(build_app()) as client:
-            responses = [
-                client.get(
-                    "/v2/pages/manual-costs",
-                    headers={"Accept": "text/html,application/xhtml+xml"},
-                    follow_redirects=False,
-                )
-                for _ in range(2)
-            ]
-    finally:
-        reset_shared()
-
-    assert [response.status_code for response in responses] == [200, 200]
 
 
-def test_shadow_mode_bypasses_handler_role_gate(db_engine, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from tts_erp_v2.app import build_app
-
-    monkeypatch.setenv("TTS_ERP_AUTH_MODE", "shadow")
-    with TestClient(build_app()) as client:
-        response = client.patch(
-            "/v2/reporting/focused-spus/999999999",
-            json={"addSpuIds": ["TEST_AUTH_SHADOW"]},
-        )
-
-    assert response.status_code == 404
 
 
 def test_prefixed_docs_path_requires_docs_basic_auth(db_engine, monkeypatch):
@@ -408,3 +349,28 @@ def test_prefixed_docs_path_requires_docs_basic_auth(db_engine, monkeypatch):
     assert denied.status_code == 401
     assert denied.headers["www-authenticate"] == 'Basic realm="tts-erp docs"'
     assert allowed.status_code == 200
+
+
+@pytest.mark.parametrize("value", [None, "off", "shadow", "enforce", "invalid-mode"])
+def test_authentication_cannot_be_disabled(db_engine, monkeypatch, value):
+    from fastapi.testclient import TestClient
+
+    from tts_erp_v2.app import build_app
+
+    if value is None:
+        monkeypatch.delenv("TTS_ERP_AUTH_MODE", raising=False)
+    else:
+        monkeypatch.setenv("TTS_ERP_AUTH_MODE", value)
+    with TestClient(build_app()) as client:
+        assert client.get("/healthz").json()["auth_mode"] == "enforce"
+        assert client.get("/v2/commerce/sales-orders").status_code == 401
+        response = client.patch(
+            "/v2/reporting/focused-spus/999999999",
+            json={"addSpuIds": ["TEST_AUTH_RETIRED"]},
+        )
+        assert response.status_code == 401
+        response = client.get(
+            "/v2/pages/manual-costs", headers={"Accept": "text/html"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302

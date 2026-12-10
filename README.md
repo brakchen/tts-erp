@@ -173,7 +173,7 @@ schema 及责任如下：
 
 ## 鉴权与访问路径
 
-生产使用 `TTS_ERP_AUTH_MODE=enforce`。非公开接口接受：
+服务固定强制鉴权，已移除鉴权模式开关。非公开接口接受：
 
 ```http
 Authorization: Bearer <key>

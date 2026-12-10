@@ -383,7 +383,7 @@ sync-permissions                            # 将代码权限点清单 upsert �
 ## 11. API 兼容性（明确不变）
 
 - `security.api_keys`、`Authorization: Bearer` / `X-API-Key`、`required_role()` 路由
-  矩阵、`TTS_ERP_AUTH_MODE=off|shadow|enforce`、Chrome 扩展契约
+  矩阵、固定强制鉴权、Chrome 扩展契约
   （`/v2/analytics/sync/*`）**全部不变**。
 - 浏览器 API-key 登录入口（`POST /v2/auth/login` 的 `{key}` 形态、登录页 key 表单）
   **移除**，不保留过渡开关。旧 `tts_session`（api-key-hmac 格式）一律视为未登录。
@@ -427,7 +427,7 @@ sync-permissions                            # 将代码权限点清单 upsert �
    非 admin 403 + 侧边栏无入口、自禁用/最后一个 admin 护栏；
    **角色权限配置**：改角色可进页面 → 对应用户可见页面变化、内置 admin 角色不可
    编辑、删除被引用角色 400；
-7. **兼容回归**:API key 两 header 形态、`TTS_ERP_AUTH_MODE` 三态、扩展端点
+7. **兼容回归**:API key 两 header 形态、固定强制鉴权（遗留 off/shadow 不能绕过）、扩展端点
    `/v2/analytics/sync/*` 现有契约用例不回归。
 
 ## 14. 上线步骤

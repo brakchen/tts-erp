@@ -13,8 +13,6 @@ import pytest
 from tts_erp_v2.access import (
     AccessEffect,
     AccessRequest,
-    AuthMode,
-    PageGateMode,
     Role,
     UserCredential,
     evaluate_access,
@@ -61,8 +59,6 @@ def _decide(path: str, query: dict[str, str], pages: tuple[str, ...], monkeypatc
                 session_cookie=token,
                 query=query,
             ),
-            mode=AuthMode.ENFORCE,
-            page_gate=PageGateMode.ENFORCE,
         )
     )
 

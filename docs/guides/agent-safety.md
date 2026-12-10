@@ -104,7 +104,7 @@ Forbidden:
 
 ## 5. Authentication and API boundaries
 
-- Production uses `TTS_ERP_AUTH_MODE=enforce`.
+- Authentication is always enforced; retired auth/page-gate environment variables cannot disable it.
 - Except for documented exemptions, endpoints accept `Authorization: Bearer <key>` or `X-API-Key: <key>`.
 - Role ordering is `readonly < readwrite < admin`.
 - The role matrix lives in `docs/api/external-api.md` and `tts_erp_v2/access/_policy.py::required_role()`.

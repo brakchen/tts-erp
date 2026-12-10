@@ -349,7 +349,7 @@ def _register_public_routes(app: FastAPI) -> None:
             {
                 "status": "ok",
                 "service": "tts-erp-v2",
-                "auth_mode": _env_auth_mode(),
+                "auth_mode": "enforce",
             }
         )
 
@@ -372,12 +372,6 @@ def _register_public_routes(app: FastAPI) -> None:
         """
         items = sorted(_walk_v2_routes(app.routes), key=lambda x: x["path"])
         return JSONResponse({"endpoints": items, "count": len(items)})
-
-
-def _env_auth_mode() -> str:
-    import os
-
-    return os.environ.get("TTS_ERP_AUTH_MODE", "off")
 
 
 def _walk_v2_routes(routes, prefix=""):

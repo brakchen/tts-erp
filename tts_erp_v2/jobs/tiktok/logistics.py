@@ -7,18 +7,13 @@ Verified live on 2026-08-30 against the production shop:
   The legacy endpoint that works is ``GET /fulfillment/202309/orders/
   {order_id}/tracking`` → ``{ code, data: { tracking: [ {action_code,
   description, update_time_millis} ] } }``.
-* The orders-search payload already carries ``tracking_number`` /
-  ``shipping_provider_id`` / ``packages``, so this job sources its
-  targets from ``integration.raw_records`` (the raw orders payloads)
-  instead of a non-existent shipments list.
+* The orders job persists shipment stubs from orders-search tracking fields.
+  This job reads those stubs instead of querying the raw order archive.
 
 Data flow
 ---------
-1. Select recent ``integration.raw_records`` with a ``tracking_number``
-   whose order is not already in a terminal logistics state (off/shadow
-   main path). When the switch is ``on``, select this shop's
-   non-terminal shipments that have a tracking number. Unstubbed
-   shipped orders are not repaired from raw payload.
+1. Select this shop's non-terminal shipments with a tracking number, oldest
+   update first. Orders without shipment stubs are not repaired from raw JSON.
 2. For each candidate: ``GET /fulfillment/202309/orders/{id}/tracking``.
 3. Upsert ``fulfillment.shipments`` (one row per package) and
    ``fulfillment.tracking_events`` (one row per event; most-recent wins
@@ -33,15 +28,12 @@ we convert at the boundary to UTC ``datetime`` for storage (V3 §14).
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -54,7 +46,6 @@ from tts_erp_v2.db.models import (
     TrackingEvent,
 )
 from tts_erp_v2.jobs.raw_payload_hash import canonical_payload_hash
-from tts_erp_v2.jobs.tiktok.shipment_stubs import extract_shipment_stub
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
 JOB_NAME = "tiktok.logistics"
@@ -63,32 +54,16 @@ JOB_NAME = "tiktok.logistics"
 #: The old ``/fulfillment/202309/tracking/{tracking_number}`` shape 404s.
 TRACKING_ENDPOINT_TEMPLATE = "/fulfillment/202309/orders/{order_id}/tracking"
 
-#: Raw orders payloads carry tracking info; we source targets there.
-ORDERS_ENDPOINT = "/order/202309/orders/search"
-
 #: Terminal logistics states — tracking never changes after these.
 FINAL_STATUSES: tuple[str, ...] = ("DELIVERED", "RETURNED_TO_SELLER")
 
 #: Same cap as the legacy cron's LOGISTICS_TARGET_LIMIT.
 TARGET_LIMIT = 300
 
-#: Selection source switch. Default stays on the raw_records main path
-#: so production does not flip until backfill is complete.
-#: off = old path; shadow = compute both, execute old, write a report;
-#: on = shipments main path (unstubbed orders are not filled from raw).
-TARGET_SOURCE_ENV = "TTS_ERP_LOGISTICS_TARGET_SOURCE"
-TARGET_SOURCE_MODES = ("off", "shadow", "on")
-SHADOW_REPORT_ENV = "TTS_ERP_LOGISTICS_SHADOW_REPORT"
-
 logger = logging.getLogger(__name__)
-_last_shadow_report: dict[str, Any] | None = None
 
 ProxyCall = Callable[..., dict]
 
-#: Fetch this many raw rows before deduplicating by order id — the
-#: orders job re-captures the same orders every tick, so the newest
-#: ``limit`` rows contain many copies of the same payload.
-_DEDUPE_OVERFETCH = 4
 
 
 class UpstreamJobError(RuntimeError):
@@ -186,188 +161,10 @@ def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:
     )
 
 
-def resolve_target_source_mode(mode: str | None = None) -> str:
-    """Return off|shadow|on; unknown values fall back to off."""
-    raw = os.environ.get(TARGET_SOURCE_ENV, "off") if mode is None else mode
-    value = (raw or "off").strip().lower()
-    if value not in TARGET_SOURCE_MODES:
-        logger.warning(
-            "invalid %s=%r; falling back to off", TARGET_SOURCE_ENV, raw
-        )
-        return "off"
-    return value
-
-
-def get_last_shadow_report() -> dict[str, Any] | None:
-    return _last_shadow_report
-
-
-def compare_tracking_targets(
-    old: list[dict[str, Any]], new: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Contrast old vs new target lists (set membership and order)."""
-    old_ids = [t["order_id"] for t in old]
-    new_ids = [t["order_id"] for t in new]
-    old_set, new_set = set(old_ids), set(new_ids)
-    only_in_old = [oid for oid in old_ids if oid not in new_set]
-    only_in_new = [oid for oid in new_ids if oid not in old_set]
-    common_old_order = [oid for oid in old_ids if oid in new_set]
-    common_new_order = [oid for oid in new_ids if oid in old_set]
-    return {
-        "old_order_ids": old_ids,
-        "new_order_ids": new_ids,
-        "only_in_old": only_in_old,
-        "only_in_new": only_in_new,
-        "common_old_order": common_old_order,
-        "common_new_order": common_new_order,
-        "order_differs": common_old_order != common_new_order,
-        "notes": [
-            "old main path: integration.raw_records ordered by captured_at desc",
-            "new main path: this shop's sales_orders + non-terminal shipments with a tracking number, ordered by shipments.updated_at asc",
-            "the backfill subpath no longer reads raw payload; unstubbed shipped orders are not added as targets",
-            "only_in_old is expected for raw rows with no sales_order yet, or with a TN but no shipment stub",
-            "only_in_new is expected for historical non-terminal shipments that have fallen outside the recent raw_records window",
-            "sort differences are expected: captured_at desc vs shipment.updated_at asc (oldest update first)",
-        ],
-    }
-
-
-def _write_shadow_report(report: dict[str, Any], path: str | None = None) -> None:
-    global _last_shadow_report
-    _last_shadow_report = report
-    logger.info("tiktok.logistics target-source shadow report: %s", json.dumps(report, ensure_ascii=False))
-    dest = path if path is not None else os.environ.get(SHADOW_REPORT_ENV, "").strip()
-    if not dest:
-        return
-    out = Path(dest)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def _target_from_raw_row(
-    oid: Any,
-    tracking: Any,
-    packages: Any,
-    provider_id: Any,
-    provider_name: Any,
-) -> dict[str, Any] | None:
-    return extract_shipment_stub(
-        {
-            "id": oid,
-            "tracking_number": tracking,
-            "packages": packages,
-            "shipping_provider_id": provider_id,
-            "shipping_provider_name": provider_name,
-        }
-    )
-
-
-def _merge_targets(*groups: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
-    targets: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for group in groups:
-        for target in group:
-            oid = target.get("order_id")
-            if not oid:
-                continue
-            oid = str(oid)
-            if oid in seen:
-                continue
-            seen.add(oid)
-            # extract_shipment_stub includes order_id; keep the logistics shape.
-            targets.append(
-                {
-                    "order_id": oid,
-                    "tracking_number": target["tracking_number"],
-                    "external_package_id": target["external_package_id"],
-                    "provider_id": target.get("provider_id"),
-                    "provider_name": target.get("provider_name"),
-                }
-            )
-            if len(targets) >= limit:
-                return targets
-    return targets
-
-
-def _select_tracking_targets_backfill(
-    session: Session, *, account_id: int, limit: int
+def _select_tracking_targets(
+    session: Session, *, account_id: int, limit: int = TARGET_LIMIT
 ) -> list[dict[str, Any]]:
-    """No-op fallback: do not read raw payload for unstubbed orders.
-
-    Missing shipment stubs must be created by the live orders write path
-    or ``scripts/oneoff_backfill_shipment_stubs.py``. This subpath used
-    to join ``RawRecord.payload`` (packages[0] / shipping_provider_name)
-    for shipped sales_orders without a shipment row, up to 100 per shop.
-    That raw read is retired; orders without a shipment row are not
-    turned into tracking targets here.
-    """
-    return []
-
-
-def _select_tracking_targets_from_raw(
-    session: Session, *, account_id: int, limit: int
-) -> list[dict[str, Any]]:
-    """Original main path: recent orders/search raw_records with a TN."""
-    terminal_orders = (
-        select(SalesOrder.order_id)
-        .join(Shipment, Shipment.order_pk == SalesOrder.id)
-        .where(Shipment.status.in_(FINAL_STATUSES))
-    )
-    own_order = (
-        select(SalesOrder.id)
-        .where(SalesOrder.order_id == RawRecord.payload["id"].astext)
-        .where(SalesOrder.shop_pk == account_id)
-        .exists()
-    )
-    foreign_order = (
-        select(SalesOrder.id)
-        .where(SalesOrder.order_id == RawRecord.payload["id"].astext)
-        .where(SalesOrder.shop_pk != account_id)
-        .exists()
-    )
-    overfetch = max(limit, limit * _DEDUPE_OVERFETCH)
-    # Project only the tracking fields. Loading the RawRecord entity pulls
-    # the whole order JSON (line items, addresses, payment) into the
-    # identity map every 10 minutes and the long-lived worker never
-    # returns that heap to the OS.
-    payload = RawRecord.payload
-    rows = session.execute(
-        select(
-            func.coalesce(payload["id"].astext, payload["order_id"].astext),
-            payload["tracking_number"].astext,
-            payload["packages"],
-            payload["shipping_provider_id"].astext,
-            payload["shipping_provider_name"].astext,
-        )
-        .where(RawRecord.endpoint == ORDERS_ENDPOINT)
-        .where(payload["id"].astext.not_in(terminal_orders))
-        # Keep the order if it is ours or known to nobody yet (genuine
-        # "orders job hasn't synced it" signal); drop it only when it
-        # belongs exclusively to a different shop.
-        .where((~foreign_order) | own_order)
-        .order_by(RawRecord.captured_at.desc(), RawRecord.id.desc())
-        .limit(overfetch)
-    ).all()
-    targets: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for row in rows:
-        target = _target_from_raw_row(*row)
-        if target is None:
-            continue
-        oid = target["order_id"]
-        if oid in seen:
-            continue
-        seen.add(oid)
-        targets.append(target)
-        if len(targets) >= limit:
-            break
-    return targets
-
-
-def _select_tracking_targets_from_shipments(
-    session: Session, *, account_id: int, limit: int
-) -> list[dict[str, Any]]:
-    """New main path: this shop's non-terminal shipments that have a TN."""
+    """Select this shop's non-terminal shipments, oldest update first."""
     rows = session.execute(
         select(
             SalesOrder.order_id,
@@ -389,90 +186,22 @@ def _select_tracking_targets_from_shipments(
         .order_by(Shipment.updated_at.asc(), Shipment.id.asc())
         .limit(limit)
     ).all()
-    return [
-        {
-            "order_id": str(oid),
-            "tracking_number": tracking,
-            "external_package_id": external_package_id,
-            "provider_id": provider_id,
-            "provider_name": provider_name,
-        }
-        for oid, tracking, external_package_id, provider_id, provider_name in rows
-        if oid and tracking
-    ]
-
-
-def _select_tracking_targets(
-    session: Session,
-    *,
-    account_id: int,
-    limit: int = TARGET_LIMIT,
-    mode: str | None = None,
-    shadow_report_path: str | None = None,
-) -> list[dict]:
-    """Select this shop's orders that need a tracking refresh.
-
-    Default (``TTS_ERP_LOGISTICS_TARGET_SOURCE=off``) keeps the original
-    main path: ``integration.raw_records`` orders/search payloads that
-    carry ``tracking_number`` / ``shipping_provider_id`` / ``packages``.
-    Canonical order raw records without a shipment still get first
-    priority (the backfill subpath), including historical orders
-    outside the recent raw-record window. Orders already in a terminal
-    logistics state are excluded (their tracking never changes).
-
-    When the switch is ``on``, the main path reads this shop's
-    ``commerce.sales_orders`` plus non-terminal ``fulfillment.shipments``
-    that have a tracking number (scoped by ``shop_pk``; no raw scan).
-    The backfill subpath no longer reads raw payload; unstubbed orders
-    wait for the shipment-stub backfill or the live write path.
-    ``shadow`` computes both lists, writes a comparison report, and
-    still executes the old list. ``_select_tracking_targets_from_raw``
-    remains off/shadow only.
-
-    Two filters keep the *old* target list honest (2026-10-03 fix):
-
-    * **Cross-shop pollution** — ``raw_records`` has NO shop/credential
-      column (``_store_raw`` never sets it), so both shops' order
-      payloads share the ``ORDERS_ENDPOINT`` key. Without filtering,
-      every run resolved the OTHER shop's orders to ``None`` and
-      recorded bogus ``UNKNOWN_ORDER`` issues (23 500 in 48 h — 100 %
-      of them belong to a real shop). Orders that exist under a
-      *different* ``shop_pk`` are now excluded up front; genuinely
-      unknown orders (orders job lag) are kept so the signal survives.
-    * **Duplicate suppression** — the orders job re-captures the same
-      recent orders every tick, so the newest N raw rows contain many
-      copies of one order. We over-fetch, keep the latest record per
-      order id, and cap at ``limit`` distinct orders.
-    """
-    chosen = resolve_target_source_mode(mode)
-    backfill = _select_tracking_targets_backfill(
-        session, account_id=account_id, limit=limit
-    )
-    if chosen == "on":
-        # Do not scan the raw_records main path; that was the performance
-        # goal. The backfill subpath no longer reads payload either.
-        new_main = _select_tracking_targets_from_shipments(
-            session, account_id=account_id, limit=limit
+    targets: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for oid, tracking, external_package_id, provider_id, provider_name in rows:
+        if not oid or not tracking or str(oid) in seen:
+            continue
+        seen.add(str(oid))
+        targets.append(
+            {
+                "order_id": str(oid),
+                "tracking_number": tracking,
+                "external_package_id": external_package_id,
+                "provider_id": provider_id,
+                "provider_name": provider_name,
+            }
         )
-        return _merge_targets(backfill, new_main, limit=limit)
-
-    old_main = _select_tracking_targets_from_raw(
-        session, account_id=account_id, limit=limit
-    )
-    old_targets = _merge_targets(backfill, old_main, limit=limit)
-    if chosen == "off":
-        return old_targets
-
-    # shadow: compute both, report, still execute the old list.
-    new_main = _select_tracking_targets_from_shipments(
-        session, account_id=account_id, limit=limit
-    )
-    new_targets = _merge_targets(backfill, new_main, limit=limit)
-    _write_shadow_report(
-        compare_tracking_targets(old_targets, new_targets),
-        path=shadow_report_path,
-    )
-    return old_targets
+    return targets
 
 
 def _classify_status(action_codes: list[int | None]) -> str | None:
@@ -725,16 +454,10 @@ def run(
 __all__ = [
     "FINAL_STATUSES",
     "JOB_NAME",
-    "SHADOW_REPORT_ENV",
     "TARGET_LIMIT",
-    "TARGET_SOURCE_ENV",
-    "TARGET_SOURCE_MODES",
     "TRACKING_ENDPOINT_TEMPLATE",
     "ParseError",
     "ProxyCall",
     "UpstreamJobError",
-    "compare_tracking_targets",
-    "get_last_shadow_report",
-    "resolve_target_source_mode",
     "run",
 ]

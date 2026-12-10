@@ -104,7 +104,6 @@ def create_app() -> ASGIApp:
         parent, _ = _process_state(os.getpid())
         _, parent_start = _process_state(parent)
         if (os.environ.get("TTS_ERP_DB_URL") != value
-                or os.environ.get("TTS_ERP_AUTH_MODE") != "enforce"
                 or os.environ.get("TTS_ERP_TEST_NO_DOTENV") != "1"
                 or os.environ.get(PARENT_PID) != str(parent)
                 or os.environ.get(PARENT_START) != parent_start

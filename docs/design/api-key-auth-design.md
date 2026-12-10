@@ -1,5 +1,7 @@
 # tts-erp API Key 鉴权系统 · 技术方案
 
+> **2026-12-10 更新：鉴权与页面权限固定强制执行，off/shadow 模式及其环境开关已退役。下文相关模式设计和切换步骤仅保留历史依据；当前契约见 [external-api.md](../api/external-api.md)。**
+
 > 版本：v1.1 · 2026-08-17
 > 状态：**已实施，2026-08-20 起为 enforce**（生产 `.env TTS_ERP_AUTH_MODE=enforce`，
 > `/healthz` 实测 `auth_mode:"enforce"`；shadow 观察期已于当日结束）

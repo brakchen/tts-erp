@@ -1,23 +1,17 @@
 """One-off backfill: 把历史 plugin.ad_raw_log 解析进 plugin.ad_coverage_daily。
 
-解析规则与现码 SQL_COVERAGE_DAILY_RAW（以及入库路径
-``extract_coverage_payload``）相同，见
+解析规则与入库路径 ``extract_coverage_payload`` 相同，见
 ``tts_erp_v2.plugin.ads.coverage``。分批、按 raw.id 关键集推进，可重入：
 同一业务键再次写入时，不会把已经能通过覆盖判断的快照降级。
 
 本脚本只负责回填。不要在生产未授权时执行。
 
-上线顺序（必须遵守：写路径没有开关，先部署新 API 再跑 0081 会使 dumps
-因瘦表不存在而失败；未回填就切读会漏算覆盖、插件会重复拉数）：
+固定瘦表读路径上线前，必须先在已具备该表的兼容版本上完成数据准备：
 
-1) 合并到目标分支。
-2) 先对目标库 ``alembic upgrade 0081_ad_coverage_daily``（生产需单独授权，
-   且受 alembic ALLOW_PROD_DESTRUCTIVE guard 约束）。
-3) 再部署 API 与本脚本（此时 API 默认仍读 ad_raw_log，
-   环境变量 TTS_ERP_AD_COVERAGE_READ_SOURCE 不要设成 ad_coverage_daily）。
-4) 在目标库跑完本回填（下面 --confirm），确认扫到 raw 表末尾并核对。
-5) 再把 API 的 TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily 并重启，
-   此后 get_coverage_daily 的 RAW 路径只查瘦表，不再解析 JSON。
+1) 表结构由标准部署流水线自动迁移；agent 不手动执行生产迁移。
+2) 人工按既有生产授权与护栏执行回填，确认扫到 raw 表末尾并核对。
+3) 数据准备完成后，通过标准流水线部署固定瘦表读路径的版本。
+   商品级覆盖仍读 plugin.ad_daily，不使用本表。
 
 Usage（先在测试库；生产需单独授权。建议 python -u）：
 
@@ -128,9 +122,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"batch source_rows={n} after_id={after_id} total_source_rows={total_src}")
         print(f"done total_source_rows={total_src} last_after_id={after_id}")
         print(
-            "backfill finished. After verification, set "
-            "TTS_ERP_AD_COVERAGE_READ_SOURCE=ad_coverage_daily and restart the API. "
-            "Do not switch the read path before this backfill completes."
+            "backfill finished. After verification, deploy the table-only coverage reader. "
+            "Complete this backfill before deploying the table-only reader."
         )
         return 0
     finally:
