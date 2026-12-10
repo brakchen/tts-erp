@@ -1903,6 +1903,18 @@ def _resolve_shop_fee(
 
 _SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
 _SQL_SHOP_DAILY_FULL_LOSS = with_resolved_shop_lines(_SQL_ROI_PROJECTION_DAILY)
+# Same classifier and aggregate expressions as the window projection, sliced
+# once by order day. The scope row preserves distinct multi-SPU order counts.
+_SQL_SHOP_DAILY_PROJECTION = with_resolved_shop_lines(text(
+    _SQL_ROI_PROJECTION_BODY + _SQL_ROI_PROJECTION_TAIL.replace(
+        "SELECT spu_pk,",
+        "SELECT spu_pk, (order_at AT TIME ZONE :reporting_timezone)::date AS report_day,",
+        1,
+    ).replace(
+        "GROUP BY GROUPING SETS ((spu_pk), ())",
+        "GROUP BY GROUPING SETS ((spu_pk, report_day), (report_day))",
+    )
+))
 
 
 @dataclass
@@ -1910,11 +1922,13 @@ class ShopDailyProfitInputs:
     net_revenue: Decimal = Decimal(0)
     cancelled_full_loss_cost: Decimal = Decimal(0)
     missing_loss_quantities: int = 0
+    projected_net_revenue: Decimal | None = None
 
 
 def shop_daily_profit_inputs(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime,
     vnd_per_cny: Decimal, reporting_tz: tzinfo,
+    include_projection: bool = False,
 ) -> dict[date | None, ShopDailyProfitInputs]:
     """Reuse the sales and terminal full-loss classifiers for cockpit money."""
     from ._formula_v10 import unsettled_net
@@ -1925,22 +1939,33 @@ def shop_daily_profit_inputs(
     if not catalog:
         return {}
     ws, we = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    fee = _resolve_shop_fee(
+    fee_entry = _resolve_shop_fee(
         scope.shop_pk, shop_name=None, estimates=_load_shop_fee_estimates(sess),
         fresh_before=calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
-    ).fee_rate
+    )
+    fee = fee_entry.fee_rate
     selected_pks = [int(c["spu_pk"]) for c in catalog]
     params = _daily_projection_params(
         selected_pks=selected_pks, reporting_tz=reporting_tz, ws_dt=ws, we_dt=we,
         body_ws_dt=ws, body_we_dt=we, calculated_at=calculated_at,
     )
     params["resolved_shop_pk"] = scope.shop_pk
-    rows = _query_reader.read_batch(sess, {
+    queries = {
         "sales": ReadQuery(_SQL_SHOP_DAILY_REVENUE, params),
         "losses": ReadQuery(_SQL_SHOP_DAILY_FULL_LOSS, params),
         "costs": ReadQuery(*effective_purchase_prices_query(selected_pks, manual_only=True)),
-    })
+    }
+    if include_projection:
+        # The mature sample stays independent of the requested chart dates.
+        # Read both ranges in one statement, never one engine query per day.
+        projection_params = {
+            **params,
+            "ws": min(ws, params["projection_sample_start"]) if ws else None,
+            "we": max(we, params["projection_sample_end"]) if we else None,
+        }
+        queries["projection"] = ReadQuery(_SQL_SHOP_DAILY_PROJECTION, projection_params)
+    rows = _query_reader.read_batch(sess, queries)
     costs = _costs_from_prices(purchase_prices_from_rows(rows["costs"]), selected_pks)
     result: dict[date | None, ShopDailyProfitInputs] = defaultdict(ShopDailyProfitInputs)
     for r in rows["sales"]:
@@ -1955,7 +1980,81 @@ def shop_daily_profit_inputs(
             day = result[r["report_day"]]
             day.cancelled_full_loss_cost += quantity * costs[int(r["spu_pk"])][0]
             day.missing_loss_quantities += missing
+    if include_projection:
+        _shop_daily_forecasts(
+            result, rows=rows, catalog=catalog, costs=costs,
+            fee_entry=fee_entry, vnd_per_cny=vnd_per_cny,
+        )
     return dict(result)
+
+
+def _shop_daily_forecasts(
+    result: dict[date | None, ShopDailyProfitInputs], *,
+    rows: dict[str, list[dict[str, Any]]], catalog: list[dict[str, Any]],
+    costs: dict[int, tuple[Decimal, str]], fee_entry: ShopFeeRateEntry,
+    vnd_per_cny: Decimal,
+) -> None:
+    """Apply the window's projection owner to each day with one shared sample."""
+    sample_by_spu: dict[int | None, dict[str, Any]] = defaultdict(lambda: defaultdict(Decimal))
+    projection_by_day: dict[date | None, dict[int | None, dict[str, Any]]] = defaultdict(dict)
+    for row in rows["projection"]:
+        pk = row["spu_pk"]
+        projection_by_day[row["report_day"]][pk] = row
+        for key, value in row.items():
+            if key.startswith("projection_"):
+                sample_by_spu[pk][key] += value or 0
+    sales_by_day: dict[date | None, dict[int, dict[str, Any]]] = defaultdict(dict)
+    losses_by_day: dict[date | None, dict[int, dict[str, Any]]] = defaultdict(dict)
+    for row in rows["sales"]:
+        sales_by_day[row["report_day"]][row["spu_pk"]] = row
+    for row in rows["losses"]:
+        losses_by_day[row["report_day"]][row["spu_pk"]] = row
+    empty_projection = {
+        key: 0 for key in (rows["projection"][0] if rows["projection"] else {})
+        if key not in {"spu_pk", "report_day"}
+    }
+
+    # Only dates from the original sales/loss read are chart targets. Mature
+    # sample-only dates outside that range must not extend the chart.
+    for day, inputs in result.items():
+        formulas = {}
+        projection_map = {}
+        for cat in catalog:
+            pk = int(cat["spu_pk"])
+            sales = sales_by_day[day].get(pk, {})
+            loss = losses_by_day[day].get(pk, {})
+            formulas[pk] = calculate(FormulaInput(
+                spend_usd=Decimal(0), ad_gmv_usd=Decimal(0), ad_orders=0,
+                order_count=_row_int(sales.get("order_count")),
+                cancelled_orders=0, domestic_cancelled_orders=0, overseas_cancelled_orders=0,
+                units_sold=_row_int(sales.get("units_sold")),
+                strict_full_loss_cancelled_qty=_row_int(loss.get("full_loss_cancelled_qty")),
+                strict_full_loss_qty=_row_int(loss.get("current_strict_full_loss_qty")),
+                strict_full_loss_order_count=0, refund_order_count=0,
+                refund_only_qty=0, refund_return_qty=0,
+                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
+                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
+                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
+                unsettled_sales_vnd=Decimal(sales.get("unsettled_sales_vnd") or 0),
+                confirmed_unsettled_refund_vnd=Decimal(sales.get("confirmed_unsettled_refund_vnd") or 0),
+                refund_only_vnd=Decimal(0), refund_return_vnd=Decimal(0),
+                refund_cancelled_vnd=Decimal(0), cancelled_sales_vnd=Decimal(0),
+                unit_cost_cny=costs[pk][0], usd_cny=Decimal(1), usd_vnd=vnd_per_cny,
+                unsettled_fee_rate=fee_entry.fee_rate,
+            ))
+            # Sample-only SPUs contribute observations with zero target facts.
+            if empty_projection:
+                projection_map[pk] = {
+                    **empty_projection, **projection_by_day[day].get(pk, {}),
+                    **sample_by_spu[pk],
+                }
+        fields = _projection_scope_aggregate(
+            cats=catalog, current_by_spu=formulas,
+            shop_fee={fee_entry.shop_pk: fee_entry}, vnd_per_cny=vnd_per_cny,
+            projection_map=projection_map,
+            projection_counts_row={**projection_by_day[day].get(None, {}), **sample_by_spu[None]},
+        )
+        inputs.projected_net_revenue = fields["projected_net_revenue"]
 
 
 def _resolve_costs_batch(

@@ -120,7 +120,7 @@ class Facts:
             "cost": cost,
             "profit": self.net_profit,
             "forecast": self.projected_revenue - cost
-            if cost is not None and self.projected_revenue is not None
+            if cost is not None and self.has_revenue_inputs and self.projected_revenue is not None
             else None,
         }
         return {k: str(v) if v is not None else None for k, v in values.items()}
@@ -159,7 +159,7 @@ def _series(
         return []
     days = (start + offset * DAY for offset in range((end - start).days + 1))
     return [
-        {"date": day.isoformat(), "values": daily.get(day, Facts()).values()}
+        {"date": day.isoformat(), "values": daily.get(day, Facts(projected_revenue=ZERO)).values()}
         for day in days
     ]
 
@@ -170,7 +170,7 @@ def matrix(shops: list[ShopPeriod]) -> dict:
         return {"rows": [], "rangeLabel": "按店铺当地日历", "defaultPurchaseUnitCost": default_price}
     # Align bounded periods by relative day even if local dates differ across shops.
     first = shops[0].window
-    all_daily: dict[date, Facts] = defaultdict(Facts)
+    daily_parts: dict[date, list[Facts]] = defaultdict(list)
     for shop in shops:
         shift = (
             first.end - shop.window.end
@@ -178,13 +178,13 @@ def matrix(shops: list[ShopPeriod]) -> dict:
             else timedelta()
         )
         for day, facts in shop.daily.items():
-            all_daily[day + shift].add(facts)
+            daily_parts[day + shift].append(facts)
     previous = [shop.previous for shop in shops if shop.previous is not None]
     total = ShopPeriod(
         0,
         "全部店铺",
         first,
-        all_daily,
+        {day: sum_facts(parts) for day, parts in daily_parts.items()},
         sum_facts([s.current for s in shops]),
         sum_facts(previous) if previous else None,
     )
@@ -282,6 +282,7 @@ def read_shop_days(
     zone: tzinfo,
     now: datetime,
     rates: tuple[Decimal, Decimal],
+    include_projection: bool = False,
 ) -> dict[date | None, Facts]:
     """Read the shop's sales, costs and advertising once for both cockpit panels."""
     usd_cny, vnd_per_cny = rates
@@ -317,11 +318,18 @@ def read_shop_days(
         calculated_at=now,
         vnd_per_cny=vnd_per_cny,
         reporting_tz=zone,
+        include_projection=include_projection,
     )
     for day, inputs in profit_inputs.items():
         days[day].revenue = inputs.net_revenue
         days[day].cancelled_full_loss_cost = inputs.cancelled_full_loss_cost
         days[day].missing_loss_quantities = inputs.missing_loss_quantities
+        days[day].projected_revenue = inputs.projected_net_revenue
+    if include_projection:
+        for day, bucket in days.items():
+            if day not in profit_inputs:
+                # Advertising-only dates have no forecast target cohort.
+                bucket.projected_revenue = bucket.revenue
     return dict(days)
 
 
@@ -348,7 +356,7 @@ def _read_shop(
     window = ComparisonWindow.for_shop(period, now.astimezone(zone).date())
     days = read_shop_days(
         session, shop, start=window.previous_start, end=window.end,
-        zone=zone, now=now, rates=rates,
+        zone=zone, now=now, rates=rates, include_projection=True,
     )
 
     def totals(lo: date | None, hi: date | None) -> Facts:
