@@ -134,9 +134,9 @@ export default function Dashboard({ bootstrap }: PageProps) {
         </Card>;
       })}</div>
     </Card.Content></Card>
-    <Card><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">已注册店铺</Card.Title>
+    <section aria-label="已注册店铺" className="min-w-0 space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">已注册店铺</h2>
       {navigation('shops') && <a href={href(navigation('shops')!)} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>管理店铺</a>}
-    </Card.Header><Card.Content>
+    </div>
       <ReadFeedback state={shops} label="店铺" />
       {shops.data && (shops.data.items.length === 0 ? <p>暂无店铺</p> : <Table variant="secondary" className="erp-table erp-compact-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content aria-label="已注册店铺" className="min-w-[40rem] erp-table-content">
         <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>店铺</Table.Column><Table.Column className="erp-table-column">店铺 ID</Table.Column><Table.Column className="erp-table-column">地区</Table.Column><Table.Column className="erp-table-column">平台</Table.Column></Table.Header>
@@ -145,7 +145,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell"><span className="font-mono text-sm tabular-nums">{shop.shop_id}</span></Table.Cell><Table.Cell className="erp-table-cell">{shop.region || '?'}</Table.Cell><Table.Cell className="erp-table-cell">{shop.platform}</Table.Cell>
         </Table.Row>)}</Table.Body>
       </Table.Content></Table.ScrollContainer></Table>)}
-    </Card.Content></Card>
+    </section>
     <Card><Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">系统状态</Card.Title></Card.Header><Card.Content>
       <ReadFeedback state={health} label="API" />
       <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -153,7 +153,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
         {['数据库 · PostgreSQL', '存储 · MinIO', '同步服务 · APScheduler'].map((label) => <div key={label} className="space-y-1"><dt className="font-medium">{label}</dt><dd className="text-sm text-muted">健康状态未知（接口未提供）</dd></div>)}
       </dl>
     </Card.Content></Card>
-    <Card><Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步状态</Card.Title><Card.Description>{sync.data ? `刷新于 ${formatTime(sync.data.server_time)}` : '—'}</Card.Description></Card.Header><Card.Content>
+    <section aria-label="数据同步状态" className="min-w-0 space-y-4"><div><h2 className="erp-section-heading">数据同步状态</h2><p className="erp-table-meta">{sync.data ? `刷新于 ${formatTime(sync.data.server_time)}` : '—'}</p></div>
       <ReadFeedback state={sync} label="同步状态" />
       {sortedJobs && <Table variant="secondary" className="erp-table erp-compact-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content aria-label="数据同步状态" className="min-w-[56rem] erp-table-content">
         <Table.Header className="erp-table-head">{['健康', '作业', '周期', '最近一次同步', '预计下次同步', '状态'].map((label) => <Table.Column className="erp-table-column" key={label} isRowHeader={label === '作业'}>{label}</Table.Column>)}</Table.Header>
@@ -166,6 +166,6 @@ export default function Dashboard({ bootstrap }: PageProps) {
           </Table.Cell>
         </Table.Row>)}</Table.Body>
       </Table.Content></Table.ScrollContainer></Table>}
-    </Card.Content></Card>
+    </section>
   </div>;
 }

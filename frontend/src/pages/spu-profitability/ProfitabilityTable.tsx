@@ -136,6 +136,5 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
     id = toast.danger('商品经营明细加载失败', { description: failed, timeout: 0, actionProps: { children: '重试', onPress: () => { toast.close(id); setAttempt((value) => value + 1); } } });
     return () => { toast.close(id); };
   }, [failed]);
-  return <div className="min-w-0 space-y-2"><div id="rows" ref={host} className="erp-profit-grid" role="grid" aria-label="SPU 盈利明细表" />
-  </div>;
+  return <div id="rows" ref={host} className="erp-profit-grid" role="grid" aria-label="SPU 盈利明细表" />;
 }

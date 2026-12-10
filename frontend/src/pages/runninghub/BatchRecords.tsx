@@ -25,9 +25,9 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
   const visible = batches.filter((batch) => filter === 'all' || (filter === 'done'
     ? batch.status === 'SUCCEEDED'
     : ['ACTIVE', 'PAUSED', 'TERMINATING'].includes(batch.status)));
-  return <section className="rh-panel" aria-labelledby="rh-batches-title">
+  return <section className="min-w-0 space-y-4" aria-labelledby="rh-batches-title">
     <div className="rh-panel-heading">
-      <h3 id="rh-batches-title">批次记录</h3>
+      <h3 id="rh-batches-title" className="erp-section-heading">批次记录</h3>
       <div className="rh-filters" role="group" aria-label="筛选当前页批次">
         {filters.map(({ id, label }) => <Button key={id} size="sm" variant={filter === id ? 'secondary' : 'ghost'}
           aria-pressed={filter === id} onPress={() => setFilter(id)}>{label}</Button>)}

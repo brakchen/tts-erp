@@ -109,8 +109,8 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   const filters = screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' });
   const freshness = document.getElementById('data-freshness')!;
   const details = screen.getByRole('region', { name: '商品经营明细' });
-  expect(filters).toHaveClass('erp-panel');
-  expect(details).toHaveClass('erp-panel');
+  expect(filters).not.toHaveClass('erp-panel');
+  expect(details).not.toHaveClass('erp-panel');
   expect(overview.contains(filters)).toBe(false);
   expect(within(filters).getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
   expect(overview.compareDocumentPosition(freshness) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

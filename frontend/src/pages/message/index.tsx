@@ -23,10 +23,10 @@ export default function MessagePage({ bootstrap }: PageProps) {
       <p className="break-all"><code>{data.authorization.url}</code></p>
       <div><a href={data.authorization.url} target="_blank" rel="noopener noreferrer" className={buttonVariants()}>打开授权页面</a></div>
     </Card.Content></Card>}
-    {data.sections.map((section, sectionIndex) => <Card key={sectionIndex}>
-      <Card.Header><Card.Title>{section.title}</Card.Title></Card.Header>
-      <Card.Content><Table>
-        <Table.ScrollContainer tabIndex={0} role="region" aria-label={section.title}>
+    {data.sections.map((section, sectionIndex) => <section key={sectionIndex} className="min-w-0 space-y-3">
+      <h3 className="erp-section-heading">{section.title}</h3>
+      <Table variant="secondary" className="erp-table">
+        <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label={section.title}>
           <Table.Content aria-label={`${section.title}授权结果`}>
             <Table.Header><Table.Column isRowHeader className="min-w-20">项目</Table.Column><Table.Column>内容</Table.Column></Table.Header>
             <Table.Body>{section.facts.map((fact, factIndex) => <Table.Row key={factIndex} id={String(factIndex)}>
@@ -34,8 +34,8 @@ export default function MessagePage({ bootstrap }: PageProps) {
             </Table.Row>)}</Table.Body>
           </Table.Content>
         </Table.ScrollContainer>
-      </Table></Card.Content>
-    </Card>)}
+      </Table>
+    </section>)}
     <a href={pathFor(bootstrap.rootPath, action.path)} className={buttonVariants({ variant: 'secondary' })}>{action.label}</a>
   </div>;
 }
