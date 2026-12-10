@@ -146,6 +146,12 @@ def _wipe_cockpit_rows(db_engine, _isolate_state):
 
 def _wipe(db_engine) -> None:
     with db_engine.begin() as conn:
+        conn.execute(text(
+            "DELETE FROM finance.settlement_transactions WHERE external_transaction_id = 'TEST_COCKPIT_TRANSACTION'"
+        ))
+        conn.execute(text(
+            "DELETE FROM finance.settlement_statements WHERE external_statement_id = 'TEST_COCKPIT_STATEMENT'"
+        ))
         conn.execute(
             text(
                 "DELETE FROM fulfillment.tracking_events WHERE shipment_id IN ("
@@ -168,6 +174,9 @@ def _wipe(db_engine) -> None:
                 "  SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'))"
             )
         )
+        conn.execute(text(
+            "DELETE FROM commerce.products_sku WHERE sku_id = 'TEST_COCKPIT_SKU'"
+        ))
         conn.execute(
             text(
                 "DELETE FROM commerce.sales_orders WHERE shop_pk IN ("
