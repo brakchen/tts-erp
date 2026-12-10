@@ -1,5 +1,21 @@
 # tts-erp CHANGELOG
 
+## 2026-12-10 — buy-assistant 支揽率台账 7 天有效，过期软删
+
+- 支揽率是动态履约指标，长期不刷新的记录会误导采购；服务器经常重启导致
+  插件查询偶发失败（插件侧已加本地缓存兜底），服务端侧对台账有效期做硬约束。
+- 迁移 `0105_supplier_soft_delete`：`plugin.buy_assistant_suppliers` 新增
+  `deleted_at`（NULL=有效）与清扫部分索引
+  `ix_buy_assistant_suppliers_stale (updated_at) WHERE deleted_at IS NULL`。
+  软删而非硬删：行保留（含 `seller_identity` 唯一键占位），
+  `buy_assistant_supplier_logs` 的快照审计链不随 FK CASCADE 丢失。
+- 新定时任务 `buy_assistant.supplier_retention`（每小时）把 `updated_at`
+  超过 7 天未刷新的有效行标记软删；`GET /v2/buy-assistant/suppliers`
+  只返回有效记录；插件重新上报同一身份时自动复活（`deleted_at` 置 NULL，
+  计入 `updated`，值未变不写日志），有效期重新开始。
+- 软删 UPDATE 同样触发 `fn_touch_updated_at()`，被软删行的 `updated_at`
+  会刷新为删除时间，属预期行为。
+
 ## 2026-12-05 — buy-assistant 支揽率台账身份键改为稳定卖家身份
 
 - 1688 图搜自然结果卡的 `data-renderkey`（如 `1_3_normal_aijockjock_1046755512150`）

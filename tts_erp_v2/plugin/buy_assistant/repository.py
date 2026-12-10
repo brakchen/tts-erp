@@ -5,15 +5,17 @@
 seller_identity（有数字 userId 用 user:<userId>，否则 member:<登录名>）唯一；
 seller_user_id 可空，seller_member_id 为上报原始串（b2b 后缀可能变化）。
 zhil_rate / shop_name / shop_data 变化时写日志。
+支揽率数据 7 天有效：updated_at 超过 SUPPLIER_RETENTION_DAYS 未刷新的行由
+定时任务软删（deleted_at），插件重新上报同一身份时自动复活。
 所有函数不 commit，由 HTTP 层控制事务边界。
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -114,6 +116,9 @@ def delete_refund(session: Session, *, order_no: str) -> bool:
 
 MAX_SUPPLIER_NAMES_PER_QUERY = 200
 
+# 支揽率数据有效期：超过 7 天未刷新（updated_at）的记录由定时任务软删
+SUPPLIER_RETENTION_DAYS = 7
+
 
 class SupplierRecordIn(NamedTuple):
     shop_name: str
@@ -157,12 +162,17 @@ def _supplier_snapshot(row: BuyAssistantSupplier) -> dict[str, Any]:
 def list_suppliers_by_names(
     session: Session, *, names: list[str]
 ) -> list[BuyAssistantSupplier]:
-    """按店铺名批量查询；同一店铺名有多行（登录名 / b2b-...）时返回最新一行。"""
+    """按店铺名批量查询；同一店铺名有多行（登录名 / b2b-...）时返回最新一行。
+
+    只返回有效记录（deleted_at IS NULL）：过期软删的行对插件不可见，
+    由定时任务清扫、插件重新上报后复活。
+    """
     if not names:
         return []
     stmt = (
         select(BuyAssistantSupplier)
         .where(BuyAssistantSupplier.shop_name.in_(names))
+        .where(BuyAssistantSupplier.deleted_at.is_(None))
         .order_by(
             BuyAssistantSupplier.updated_at.desc(),
             BuyAssistantSupplier.id.desc(),
@@ -172,6 +182,29 @@ def list_suppliers_by_names(
     for row in session.execute(stmt).scalars():
         latest.setdefault(row.shop_name, row)
     return [latest[name] for name in names if name in latest]
+
+
+def soft_delete_stale_suppliers(
+    session: Session,
+    *,
+    retention_days: int = SUPPLIER_RETENTION_DAYS,
+    now: datetime | None = None,
+) -> int:
+    """把 retention_days 天前未刷新的有效行标记 deleted_at（软删），返回条数。
+
+    已软删的行不重复触碰（保留原删除时间）。软删 UPDATE 会经
+    fn_touch_updated_at 触发器把 updated_at 刷成删除时间，属预期行为。
+    """
+    deleted_at = now or datetime.now(UTC)
+    cutoff = deleted_at - timedelta(days=retention_days)
+    stmt = (
+        update(BuyAssistantSupplier)
+        .where(BuyAssistantSupplier.deleted_at.is_(None))
+        .where(BuyAssistantSupplier.updated_at < cutoff)
+        .values(deleted_at=deleted_at)
+    )
+    result = session.execute(stmt)
+    return result.rowcount  # type: ignore[union-attr]
 
 
 def upsert_suppliers(
@@ -184,6 +217,8 @@ def upsert_suppliers(
 
     身份有数字 userId 时用 ``user:<userId>``（b2b memberId 后缀漂移不换行），
     登录名身份用 ``member:<login>``。上报的 seller_member_id 原串静默跟随。
+    过期软删（deleted_at）的记录由上报复活并重新开始 7 天有效期，
+    复活计入 updated；值未变化时不写日志。
     """
     now = datetime.now(UTC)
     created: list[str] = []
@@ -224,6 +259,11 @@ def upsert_suppliers(
             created.append(label)
             continue
 
+        # 过期软删的记录由上报复活；触发器刷新 updated_at，有效期重新开始
+        resurrected = row.deleted_at is not None
+        if resurrected:
+            row.deleted_at = None
+
         before = _supplier_snapshot(row)
         changed = (
             row.zhil_rate != rec.zhil_rate
@@ -254,6 +294,9 @@ def upsert_suppliers(
                 )
             )
             logged += 1
+            updated.append(label)
+        elif resurrected:
+            # 值没变化不写日志，但复活本身是状态更新
             updated.append(label)
         else:
             unchanged.append(label)

@@ -1,7 +1,8 @@
 """/v2/buy-assistant/suppliers 端点测试。
 
 覆盖：批量上报 upsert、按店铺名批量查询、值变化写变更日志、
-角色门禁（GET readonly 可读 / 写需 readwrite）、校验拒绝非法数据。
+角色门禁（GET readonly 可读 / 写需 readwrite）、校验拒绝非法数据、
+过期软删记录对 GET 不可见且重新上报自动复活。
 """
 
 from __future__ import annotations
@@ -361,3 +362,70 @@ def test_member_id_suffix_drift_keeps_one_row(
     ).scalars().all()
     assert len(rows) == 1
     assert rows[0].seller_member_id == "b2b-2218000000061c2222"
+
+
+def test_soft_deleted_record_hidden_and_resurrected(
+    api_client, readwrite_key, db_engine
+) -> None:
+    """过期软删的记录对 GET 不可见；插件重新上报同一身份自动复活。
+
+    用真实提交的 session（api_client 走独立连接，db_session 的 savepoint
+    不可见）。直接 UPDATE deleted_at 模拟 retention job 的清扫结果，
+    避免真实执行全库清扫误伤共享库里的其他过期行。
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+
+    user_id = "2218000000071"
+    shop_name = "TEST_BA_过期复活"
+    record = _record(user_id, shop_name, "91.0%")
+
+    with Session(bind=db_engine) as sess:
+        stale_at = datetime.now(UTC) - timedelta(days=8)
+        sess.add(
+            BuyAssistantSupplier(
+                seller_user_id=user_id,
+                seller_member_id=record["sellerMemberId"],
+                shop_name=shop_name,
+                zhil_rate="91.0%",
+                shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                created_by="TEST_retention",
+                created_at=stale_at,
+                updated_at=stale_at,
+            )
+        )
+        sess.commit()
+        # 模拟 retention job：8 天未刷新 → 软删
+        row = sess.execute(
+            select(BuyAssistantSupplier).where(
+                BuyAssistantSupplier.seller_user_id == user_id
+            )
+        ).scalar_one()
+        row.deleted_at = datetime.now(UTC)
+        sess.commit()
+
+    # 软删后 GET 不可见
+    listed = api_client.get(
+        BASE, headers=_headers(readwrite_key), params={"names": shop_name}
+    )
+    assert listed.status_code == 200
+    assert listed.json()["data"]["records"] == []
+
+    # 重新上报同一身份：复活计入 updated，值未变不写日志
+    repost = api_client.post(
+        BASE, headers=_headers(readwrite_key), json={"records": [record]}
+    )
+    assert repost.status_code == 200
+    data = repost.json()["data"]
+    assert data["updated"] == [user_id]
+    assert data["logged"] == 0
+
+    rows = api_client.get(
+        BASE, headers=_headers(readwrite_key), params={"names": shop_name}
+    ).json()["data"]["records"]
+    assert len(rows) == 1
+    assert rows[0]["zhilRate"] == "91.0%"
