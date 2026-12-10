@@ -4282,8 +4282,10 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     body, _ = _spu_react_document(api_client, readonly_key)
     page = _react_profitability_source("index.tsx")
     selection = _react_profitability_source("Selection.tsx")
-    for hook in ("shop-switcher", "shop-modal-list", "filter-w-start", "filter-w-end", "filter-projection-lookback-days", "filter-include-all", "btn-toolbar-more"):
+    for hook in ("shop-switcher", "shop-modal-list", "filter-w-start", "filter-w-end", "filter-projection-lookback-days"):
         assert f'id="{hook}"' in page, hook
+    for retired in ("filter-fee", "filter-include-all", "btn-toolbar-more", "toolbar-more"):
+        assert f'id="{retired}"' not in page
     assert "/v2/commerce/channel-accounts?platform=tiktok" in page
     assert "Boolean(shops.data && !shop)" in page and "请选择店铺" in page
     assert "onPress={() => changeShop(row.id)}" in page
@@ -4315,8 +4317,10 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     assert "params.has('shop_pk')" in query and "params.has('w_start')" in query
     assert "explicitDates ?" in query and "saved.datesTouched === true && datesValid" in query
     assert "text(saved.wStart) <= text(saved.wEnd)" in query
-    for field in ("shopPk", "wStart", "wEnd", "datesTouched", "includeAll", "limit", "sort", "order"):
+    for field in ("shopPk", "wStart", "wEnd", "datesTouched", "limit", "sort", "order"):
         assert field in query.split("export function persistQuery", 1)[1]
+    for retired in ("includeAll", "feePercent", "include_all", "fee_rate"):
+        assert retired not in query
     for region, zone in {"VN": "Asia/Ho_Chi_Minh", "TH": "Asia/Bangkok", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "PH": "Asia/Manila", "CN": "Asia/Shanghai", "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "GB": "Europe/London"}.items():
         assert f"{region}: '{zone}'" in query
     assert "new Intl.DateTimeFormat('en-CA', { timeZone" in query
