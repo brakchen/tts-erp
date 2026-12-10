@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { decodeCockpit } from './contracts';
-import { displayChange, formatInteger, formatMoney, formatPercent, formatRoi, timezoneLabel } from './format';
+import { displayChange, formatInteger, formatMoney, formatRoi, timezoneLabel } from './format';
 
 describe('cockpit display formatting', () => {
   it('renders server decimals without recomputing finance', () => {
     expect(formatMoney('1234.5678')).toBe('¥1,234.57');
     expect(formatMoney(null)).toBe('—');
     expect(formatInteger(4299)).toBe('4,299');
-    expect(formatPercent('0.0234')).toBe('2.34%');
-    expect(formatPercent(null)).toBe('—');
     expect(formatRoi('1.2345')).toBe('1.23');
   });
 

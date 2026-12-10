@@ -48,8 +48,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   ].filter(Boolean) : [];
   return <Card aria-label="店铺经营对比" className="min-w-0"><Card.Content className="min-w-0 gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h2 className="text-lg font-semibold">店铺经营对比</h2>
-        <p className="text-xs text-muted">{data?.rangeLabel ?? '按店铺当地日历'} · 金额单位：元</p></div>
+      <h1 className="text-lg font-semibold">店铺经营对比</h1>
       <div className="flex flex-wrap gap-1" aria-label="对比周期">
         {(Object.keys(presets) as Period[]).map(p => <Button key={p} size="sm" variant={p === period ? 'primary' : 'ghost'}
           aria-pressed={p === period} onPress={() => setPeriod(p)}>{presets[p]}</Button>)}

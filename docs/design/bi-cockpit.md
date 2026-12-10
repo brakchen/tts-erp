@@ -113,7 +113,6 @@
 | 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 只在 `data_source=engine` 且窗口是单日（`start_date=end_date=d`）时成立：按天 ROI(d) 与驾驶舱同窗口 `totals` 的四个 ROI 逐项精确相等；`/v2/analytics/spu-roi` 同店铺同日 `totals` 是同一个数（它按 2 位小数显示，驾驶舱按 4 位小数显示）。多日窗口的窗口 `totals` 不等于其中任一天，跨天相加也不等于窗口值（保留货本逐 SPU 截断），属预期。`data_source=preagg` 时这一行不成立：按天 ROI 走各店本地日界，而窗口 `totals` 的日界跟着 `totals_source` 走——`totals_source=preagg` 时是各店本地日界（全店口径下与按天 ROI 同日界），`totals_source=engine` 时才是引擎的 UTC 日界（全店口径），两者日界不同；单店时两者日界一致，但预聚合的 ROI 来自落库分量（`NUMERIC(24, 6)`），也不保证与引擎现算逐位相等 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
-| 缺成本 SPU、同步落后 | `/v2/reporting/coverage`、`/v2/sync/status` | 前端并行读取，不在本接口重复实现 |
 
 汇率来自 `fx.*` 缓存快照，与利润引擎 `_resolve_conversion_rates` 共用同一个 owner；缺失时返回 `503 FX_RATE_UNAVAILABLE`。
 

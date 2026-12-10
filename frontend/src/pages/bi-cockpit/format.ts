@@ -19,12 +19,6 @@ export function formatCompact(value: DecimalText): string {
   return number === null ? '—' : compact.format(number);
 }
 
-/** Server ratio (0–1) rendered as a percentage; null stays honest. */
-export function formatPercent(value: DecimalText): string {
-  const number = toNumber(value);
-  return number === null ? '—' : `${money.format(number * 100)}%`;
-}
-
 export function formatRoi(value: DecimalText): string {
   const number = toNumber(value);
   return number === null ? '—' : number.toFixed(2);
