@@ -892,6 +892,13 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
 `plugin.buy_assistant_supplier_logs` 记录每次变更前后的快照
 （只有 `zhilRate` / `shopName` / `shopData` 变化才写日志，创建不写）。
 
+**数据 7 天有效**：支揽率是动态履约指标，过期数据会误导采购。`updated_at`
+（最后一次数据变化/上报时间，同值上报同样刷新）超过 7 天未刷新的记录由
+定时任务 `buy_assistant.supplier_retention`（每小时）软删（`deleted_at`
+标记）；GET 查询同时按 `updated_at` 保留期过滤，清扫间隙内已过期未清扫的
+记录也不返回。插件重新上报同一身份时自动复活并重新开始 7 天有效期。
+复活计入 POST 响应的 `updated`；值未变时不写变更日志。
+
 #### `GET /v2/buy-assistant/suppliers?names=…&names=…`
 
 按店铺名批量查询（重复参数，最多 200 个，去空去重）。响应 `data.records[]`：
@@ -940,6 +947,10 @@ buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽
   `lastOfferId` / `sellerMemberId`，不记日志
 - 同一数字 `sellerUserId` 的 `b2b-...` 后缀变化时更新同一行（`seller_member_id`
   跟随最新上报，不记日志）
+- 过期被软删（`deleted_at` 非空）的记录重新上报时自动复活，计入 `updated`；
+  值未变不记日志
+- 每次接受的上报（含值未变的同值上报）都刷新 `updated_at`，保留期从最近
+  一次上报起算；同值上报仍计入 `unchanged`、不写日志
 
 ### Alibaba Sync (`/v2/alibaba-sync/*`)
 

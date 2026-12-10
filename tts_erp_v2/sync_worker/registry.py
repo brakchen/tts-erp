@@ -131,6 +131,15 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
+    # 支揽率数据 7 天有效：每小时把 updated_at 早于 7 天前的台账行软删，
+    # 插件重新上报同一身份时自动复活（见 jobs/buy_assistant_supplier_retention）。
+    "buy_assistant.supplier_retention": JobSpec(
+        job_name="buy_assistant.supplier_retention",
+        module_path="tts_erp_v2.jobs.buy_assistant_supplier_retention",
+        interval_seconds=3600,
+        is_tiktok=False,
+        entrypoint="run_scheduled",
+    ),
     # Retired registrations stay absent: analytics retention (2026-09-05),
     # plugin.ad_merge_today2daily (2026-09-19), and the unconsumed legacy
     # analytics.spu_profit_deterioration_alert evaluator (2026-11-09).
