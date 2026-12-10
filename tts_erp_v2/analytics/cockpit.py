@@ -1596,8 +1596,12 @@ def _cockpit_payload(
         effective_start = preagg.start
         effective_end = preagg.end
     else:
-        fact_days = [row["report_day"] for row in order_rows]
-        fact_days += [row["report_day"] for row in ad_rows]
+        # Unbounded totals may include undated orders; they cannot establish
+        # the first/last day of a trend or be compared with calendar dates.
+        fact_days = [
+            row["report_day"] for row in (*order_rows, *ad_rows)
+            if row["report_day"] is not None
+        ]
         fact_days += list(profit_by_day)
         effective_start = (
             start_date

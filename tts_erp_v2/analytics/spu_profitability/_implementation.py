@@ -4164,6 +4164,10 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
     ad_gmv_cny_by_day: dict[date, Decimal] = defaultdict(Decimal)
     max_ad_spend_by_day: dict[date, Decimal] = defaultdict(Decimal)
     for spu_pk, day in set(sales_by) | set(spend_by) | set(full_loss_by):
+        # Undated facts remain in unbounded window totals, but cannot belong
+        # to a daily profit/ROI bucket. Do not invent a day for those orders.
+        if day is None:
+            continue
         sales = sales_by.get((spu_pk, day), {})
         unit_cost = facts.unit_cost_by_spu.get(spu_pk, K1_DEFAULT_CNY)
         fee_rate = facts.fee_rate_by_spu[spu_pk]
@@ -4557,15 +4561,14 @@ def _read_spu_daily_facts(
         for row in facts.get("projection", [])
     }
     rows: list[SpuDailyFacts] = []
-    for spu_pk, day in sorted(
+    daily_keys = (
         set(ads_by)
         | set(sales_by)
         | set(row_status_by)
         | set(refunds_by)
         | set(full_loss_by)
-    ):
-        if day is None:
-            continue
+    )
+    for spu_pk, day in sorted(key for key in daily_keys if key[1] is not None):
         ad = ads_by.get((spu_pk, day), {})
         sales = sales_by.get((spu_pk, day), {})
         row_status = row_status_by.get((spu_pk, day), {})
@@ -4706,9 +4709,7 @@ def _read_shop_daily_scope_counts(
             "current_strict_full_loss_order_count"
         ] = _row_int(row["current_strict_full_loss_order_count"])
     rows: list[ShopDailyScopeCounts] = []
-    for shop_pk, day in sorted(buckets):
-        if day is None:
-            continue
+    for shop_pk, day in sorted(key for key in buckets if key[1] is not None):
         bucket = buckets[(shop_pk, day)]
         rows.append(
             ShopDailyScopeCounts(

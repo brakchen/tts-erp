@@ -51,6 +51,7 @@
 - 页面不提供时间范围下拉。
 - `range.preset`：任一端传入为 `custom`，两端都不传为 `all`。
 - `range.start` / `range.end`：实际生效范围。请求缺省的那一端用本次事实数据的最早/最晚日补齐；完全没有数据时为 `null`，`days` 为 0、`series` 为空数组。
+- 无归属日订单（`order_time`、`paid_at` 双空）保留在全历史 `totals`，但不进入每日净利、ROI、日级事实或日级订单计数，也不用于推导趋势起止日。只有这类订单时，汇总可以非零，`range.start/end=null`、`days=0`、`series=[]`；不伪造归属日。
 - `previous`（上一周期）只在 `start_date` 与 `end_date` **同时**给出时计算，此时 `previous_start` / `previous_end` 为前一等长窗口；半开或全历史时 `previous` 与两个 previous 日期均为 `null`，页面不显示涨跌。
 - 响应为裸 JSON（与 `/v2/analytics/spu-roi` 一致），不含 4 字段 envelope。
 
