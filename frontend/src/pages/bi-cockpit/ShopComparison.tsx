@@ -6,10 +6,10 @@ import { displayDifference, formatValue, metrics, presets, valueOf, type Compari
 
 const columns = Object.keys(metrics) as Metric[];
 
-function missingDetails(period: string, prices: number | null, sales: number | null) {
+function missingDetails(period: string, sales: number | null, unlinked: number | null) {
   return [
-    prices && `${period}有 ${prices} 条明细缺少采购价或件数`,
     sales && `${period}有 ${sales} 条明细缺少销售单价或件数`,
+    unlinked && `${period}有 ${unlinked} 条明细未关联商品`,
   ].filter(Boolean);
 }
 
@@ -38,9 +38,13 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   }, [rootPath, period, revision]);
   const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
   const missing = selected ? [
-    ...missingDetails('本期', selected.missingPrices, selected.missingSales),
-    ...missingDetails('上期', selected.previousMissingPrices, selected.previousMissingSales),
+    ...missingDetails('本期', selected.missingSales, selected.unlinkedLines),
+    ...missingDetails('上期', selected.previousMissingSales, selected.previousUnlinkedLines),
   ] : [];
+  const estimated = selected ? [
+    selected.defaultPriceLines && `本期 ${selected.defaultPriceLines} 条`,
+    selected.previousDefaultPriceLines && `上期 ${selected.previousDefaultPriceLines} 条`,
+  ].filter(Boolean) : [];
   return <Card aria-label="店铺经营对比" className="min-w-0"><Card.Content className="min-w-0 gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="text-lg font-semibold">店铺经营对比</h2>
@@ -68,12 +72,13 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
                 aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
                 className={'w-full px-2 py-0.5 text-right leading-tight ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
                 onClick={() => { setShop(row.shopPk); setMetric(k); }}>
-                <span title={k === 'procurement' ? '按出单件数 × 所属商品的当前维护价估算' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
                 {metric === k && period !== 'all' && <small className="block text-xs leading-tight text-muted">{formatValue(delta, k, true)}</small>}
               </button></td>;
             })}</tr>)}</tbody>
         </table>
       </div>
+      {estimated.length > 0 && <p className="text-xs text-muted">{selected.name} · {estimated.join('、')}明细按 {data.defaultPurchaseUnitCost} 元/件估算采购成本。</p>}
       {missing.length > 0 && <p className="text-xs text-muted">{selected.name}：{missing.join('，')}，受影响的指标和差额显示为 —。</p>}
       <ComparisonCharts rows={data.rows} row={selected} metric={metric} all={period === 'all'} />
     </>}

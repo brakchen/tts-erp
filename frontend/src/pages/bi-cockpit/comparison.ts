@@ -12,16 +12,19 @@ export interface ComparisonRow {
   name: string;
   current: Values;
   previous: Values | null;
-  missingPrices: number;
-  previousMissingPrices: number | null;
+  defaultPriceLines: number;
+  previousDefaultPriceLines: number | null;
   missingSales: number;
   previousMissingSales: number | null;
+  unlinkedLines: number;
+  previousUnlinkedLines: number | null;
   days: Point[];
   previousDays: Point[];
 }
 export interface Comparison {
   rows: ComparisonRow[];
   rangeLabel: string;
+  defaultPurchaseUnitCost: string;
 }
 
 export function valueOf(value: string | null | undefined) {

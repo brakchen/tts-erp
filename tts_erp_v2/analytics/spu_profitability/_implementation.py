@@ -94,6 +94,7 @@ from tts_erp_v2.plugin.ads.campaign_status import (
     spu_ad_delivery_view,
 )
 from tts_erp_v2.reporting.purchase_cost import (
+    DEFAULT_PURCHASE_UNIT_COST_CNY,
     PurchasePrice,
     effective_purchase_prices_query,
     load_effective_purchase_prices,
@@ -107,7 +108,7 @@ log = logging.getLogger(__name__)
 # ═════════════════════════════════════════════════════════════════════
 
 # K1 默认 = 40 CNY/件（D1 拍板：原 K1=30 作废；≈ $5.95/件 @0.148823）
-K1_DEFAULT_CNY = Decimal(40)
+K1_DEFAULT_CNY = DEFAULT_PURCHASE_UNIT_COST_CNY
 # 平台佣金基线 r̂（dashboard D10 2026-09-06 实测重定）
 # 2026-09-29 起为兜底值：reporting.shop_fee_rate_estimates 有当前口径实测行的
 # 店铺使用近 180 天费率；analytics.shop_fee_rate 每 24h 重算。无新鲜实测样本
