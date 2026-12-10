@@ -114,6 +114,7 @@ describe('business cockpit page', () => {
     expect(screen.getByText(/HTTP 500/)).toBeVisible();
     const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/cockpit'));
     expect(cockpitCall).toBeDefined();
+    expect(cockpitCall).toContain('profit_basis=shop_comparison');
     expect(cockpitCall).not.toContain('preset=');
     expect(cockpitCall).not.toContain('start_date=');
 

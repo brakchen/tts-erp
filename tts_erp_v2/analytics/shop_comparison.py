@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from typing import Literal
 
@@ -18,8 +18,8 @@ from tts_erp_v2.analytics.spu_profitability import (
     RowView,
     conversion_rates,
     daily_roi_ratios,
-    read_daily_revenue_in_snapshot,
     read_overview_in_snapshot,
+    read_shop_daily_profit_inputs_in_snapshot,
     reporting_timezone,
 )
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
@@ -60,10 +60,12 @@ class Facts:
     ads: Decimal = ZERO
     revenue: Decimal = ZERO
     procurement: Decimal = ZERO
+    cancelled_full_loss_cost: Decimal = ZERO
     default_price_lines: int = 0
     missing_quantities: int = 0
     missing_sales: int = 0
     unlinked_lines: int = 0
+    missing_loss_quantities: int = 0
     projected_revenue: Decimal | None = None
 
     def add(self, other: Facts) -> None:
@@ -73,36 +75,50 @@ class Facts:
         self.ads += other.ads
         self.revenue += other.revenue
         self.procurement += other.procurement
+        self.cancelled_full_loss_cost += other.cancelled_full_loss_cost
         self.default_price_lines += other.default_price_lines
         self.missing_quantities += other.missing_quantities
         self.missing_sales += other.missing_sales
         self.unlinked_lines += other.unlinked_lines
+        self.missing_loss_quantities += other.missing_loss_quantities
 
     @property
     def missing_prices(self) -> int:
         return self.default_price_lines + self.missing_quantities
 
+    @property
+    def has_revenue_inputs(self) -> bool:
+        return self.missing_sales == 0 and self.unlinked_lines == 0
+
+    @property
+    def cost(self) -> Decimal | None:
+        if self.missing_quantities or self.missing_loss_quantities:
+            return None
+        return self.procurement + self.cancelled_full_loss_cost + self.ads
+
+    @property
+    def net_profit(self) -> Decimal | None:
+        cost = self.cost
+        return self.revenue - cost if cost is not None and self.has_revenue_inputs else None
+
     def values(self) -> dict[str, str | None]:
-        cost = self.procurement + self.ads if self.missing_quantities == 0 else None
-        has_revenue_inputs = self.missing_sales == 0 and self.unlinked_lines == 0
+        cost = self.cost
         _, _, roi, breakeven = daily_roi_ratios(
             nc_prime_cny=ZERO,
             spend_cny=self.ads,
             cogs_kept_cny=ZERO,
             ad_gmv_cny=self.ad_gmv,
-            ad_max_spend_cny=self.revenue - self.procurement,
+            ad_max_spend_cny=self.revenue - self.procurement - self.cancelled_full_loss_cost,
         )
         values = {
             "gmv": self.gmv if self.missing_sales == 0 else None,
             "orders": self.orders,
             "ads": self.ads,
             "adRoi": roi,
-            "breakeven": breakeven if has_revenue_inputs else None,
-            "procurement": self.procurement if cost is not None else None,
+            "breakeven": breakeven if cost is not None and self.has_revenue_inputs else None,
+            "procurement": self.procurement if self.missing_quantities == 0 else None,
             "cost": cost,
-            "profit": self.revenue - cost
-            if cost is not None and has_revenue_inputs
-            else None,
+            "profit": self.net_profit,
             "forecast": self.projected_revenue - cost
             if cost is not None and self.projected_revenue is not None
             else None,
@@ -189,6 +205,8 @@ def matrix(shops: list[ShopPeriod]) -> dict:
                 "previousMissingSales": shop.previous.missing_sales if shop.previous else None,
                 "unlinkedLines": shop.current.unlinked_lines,
                 "previousUnlinkedLines": shop.previous.unlinked_lines if shop.previous else None,
+                "missingLossQuantities": shop.current.missing_loss_quantities,
+                "previousMissingLossQuantities": shop.previous.missing_loss_quantities if shop.previous else None,
                 "days": _series(
                     w.start or min(shop.daily, default=None),
                     w.end or max(shop.daily, default=None),
@@ -255,18 +273,19 @@ GROUP BY day
 """)
 
 
-def _read_shop(
+def read_shop_days(
     session: Session,
     shop: dict,
-    period: Period,
+    *,
+    start: date | None,
+    end: date | None,
+    zone: tzinfo,
     now: datetime,
-    usd_cny: Decimal,
-    vnd_per_cny: Decimal,
-) -> ShopPeriod:
+    rates: tuple[Decimal, Decimal],
+) -> dict[date | None, Facts]:
+    """Read the shop's sales, costs and advertising once for both cockpit panels."""
+    usd_cny, vnd_per_cny = rates
     pk = int(shop["shop_pk"])
-    zone = reporting_timezone(session, shop_pk=pk)
-    window = ComparisonWindow.for_shop(period, now.astimezone(zone).date())
-    start, end = window.previous_start, window.end
     days: dict[date | None, Facts] = defaultdict(Facts)
     params = {
         "shop_pk": pk,
@@ -292,25 +311,49 @@ def _read_shop(
         bucket = days[row["day"]]
         bucket.ads = Decimal(row["spend"] or 0) * usd_cny
         bucket.ad_gmv = Decimal(row["gmv"] or 0) * usd_cny
-    revenue = read_daily_revenue_in_snapshot(
+    profit_inputs = read_shop_daily_profit_inputs_in_snapshot(
         session,
         scope=ProfitScope(pk, start, end),
         calculated_at=now,
         vnd_per_cny=vnd_per_cny,
+        reporting_tz=zone,
     )
-    for day, value in revenue.items():
-        days[day].revenue = value
+    for day, inputs in profit_inputs.items():
+        days[day].revenue = inputs.net_revenue
+        days[day].cancelled_full_loss_cost = inputs.cancelled_full_loss_cost
+        days[day].missing_loss_quantities = inputs.missing_loss_quantities
+    return dict(days)
+
+
+def window_totals(
+    days: dict[date | None, Facts], start: date | None, end: date | None,
+) -> Facts:
+    return sum_facts([
+        item
+        for day, item in days.items()
+        if (start is None and end is None)
+        or (day is not None and (start is None or day >= start) and (end is None or day <= end))
+    ])
+
+
+def _read_shop(
+    session: Session,
+    shop: dict,
+    period: Period,
+    now: datetime,
+    rates: tuple[Decimal, Decimal],
+) -> ShopPeriod:
+    pk = int(shop["shop_pk"])
+    zone = reporting_timezone(session, shop_pk=pk)
+    window = ComparisonWindow.for_shop(period, now.astimezone(zone).date())
+    days = read_shop_days(
+        session, shop, start=window.previous_start, end=window.end,
+        zone=zone, now=now, rates=rates,
+    )
 
     def totals(lo: date | None, hi: date | None) -> Facts:
-        total = sum_facts(
-            [
-                item
-                for day, item in days.items()
-                if lo is None
-                or (day is not None and hi is not None and lo <= day <= hi)
-            ]
-        )
-        if not total.missing_sales and not total.unlinked_lines:
+        total = window_totals(days, lo, hi)
+        if total.has_revenue_inputs and total.cost is not None:
             if total.orders == 0:
                 total.projected_revenue = total.revenue
             else:
@@ -353,10 +396,10 @@ def read_matrix(
             selected.append((int(match[1]), int(shop["shop_pk"]), shop))
     if not selected:
         return matrix([])
-    usd_cny, vnd_per_cny = conversion_rates(session)
+    rates = conversion_rates(session)
     result = matrix(
         [
-            _read_shop(session, shop, period, now, usd_cny, vnd_per_cny)
+            _read_shop(session, shop, period, now, rates)
             for _, _, shop in sorted(selected)
         ]
     )

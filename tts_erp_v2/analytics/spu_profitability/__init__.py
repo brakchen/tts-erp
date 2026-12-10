@@ -97,7 +97,7 @@ from tts_erp_v2.db.models import (
     SettlementTransaction,
 )
 
-read_daily_revenue_in_snapshot = _implementation.daily_revenue
+read_shop_daily_profit_inputs_in_snapshot = _implementation.shop_daily_profit_inputs
 
 
 __all__ = [
@@ -157,12 +157,12 @@ __all__ = [
     "read_daily_net_profit",
     "read_daily_net_profit_in_snapshot",
     "read_daily_profit_and_roi_in_snapshot",
-    "read_daily_revenue_in_snapshot",
     "read_daily_roi_in_snapshot",
     "read_daily_scope_catalog_in_snapshot",
     "read_formula_constants_in_snapshot",
     "read_overview",
     "read_overview_in_snapshot",
+    "read_shop_daily_profit_inputs_in_snapshot",
     "read_shop_daily_scope_counts_in_snapshot",
     "read_spu_daily_facts_in_snapshot",
     "read_wide_catalog_in_snapshot",

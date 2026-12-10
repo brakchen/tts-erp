@@ -1119,6 +1119,10 @@ _SQL_ROI_PROJECTION_DAILY = text(
            coalesce(sum(confirmed_full_loss_qty) FILTER (
                WHERE is_current_window AND status = 'CANCELLED'), 0)
                AS full_loss_cancelled_qty,
+           count(*) FILTER (
+               WHERE is_current_window AND status = 'CANCELLED'
+                 AND is_completed_full_loss AND quantity IS NULL)
+               AS full_loss_cancelled_missing_qty,
            count(DISTINCT order_pk) FILTER (
                WHERE is_current_window AND is_completed_full_loss)
                AS current_strict_full_loss_order_count,
@@ -1963,35 +1967,59 @@ def _resolve_shop_fee(
 
 
 _SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
+_SQL_SHOP_DAILY_FULL_LOSS = with_resolved_shop_lines(_SQL_ROI_PROJECTION_DAILY)
 
 
-def daily_revenue(
-    sess: Session, *, scope: ProfitScope, calculated_at: datetime, vnd_per_cny: Decimal,
-) -> dict[date | None, Decimal]:
-    """Sales-only daily buckets, including undated orders in an all-history read."""
+@dataclass
+class ShopDailyProfitInputs:
+    net_revenue: Decimal = Decimal(0)
+    cancelled_full_loss_cost: Decimal = Decimal(0)
+    missing_loss_quantities: int = 0
+
+
+def shop_daily_profit_inputs(
+    sess: Session, *, scope: ProfitScope, calculated_at: datetime,
+    vnd_per_cny: Decimal, reporting_tz: tzinfo,
+) -> dict[date | None, ShopDailyProfitInputs]:
+    """Reuse the sales and terminal full-loss classifiers for cockpit money."""
     from ._formula_v10 import unsettled_net
 
+    if scope.shop_pk is None:
+        raise ValueError("shop daily profit inputs require a shop")
     catalog = _wide_scope_catalog(sess, scope)
-    if not catalog or scope.shop_pk is None:
+    if not catalog:
         return {}
-    tz = _scope_reporting_timezone(sess, scope)
-    ws, we = _window_dates(scope.start_date, scope.end_date, tz)
+    ws, we = _window_dates(scope.start_date, scope.end_date, reporting_tz)
     fee = _resolve_shop_fee(
         scope.shop_pk, shop_name=None, estimates=_load_shop_fee_estimates(sess),
         fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
     ).fee_rate
-    params = {"selected_pks": [c["spu_pk"] for c in catalog], "ws": ws, "we": we,
-              "resolved_shop_pk": scope.shop_pk,
-              "paid_statuses": list(PAID_SALES_ORDER_STATUSES), "st0": _CASE_COMPLETED_STATUSES[0],
-              "st1": _CASE_COMPLETED_STATUSES[1], "reporting_timezone": getattr(tz, "key", "UTC")}
-    result: dict[date | None, Decimal] = {}
-    for r in sess.execute(_SQL_SHOP_DAILY_REVENUE, params).mappings():
+    selected_pks = [int(c["spu_pk"]) for c in catalog]
+    params = _daily_projection_params(
+        selected_pks=selected_pks, reporting_tz=reporting_tz, ws_dt=ws, we_dt=we,
+        body_ws_dt=ws, body_we_dt=we, calculated_at=calculated_at,
+    )
+    params["resolved_shop_pk"] = scope.shop_pk
+    rows = _query_reader.read_batch(sess, {
+        "sales": ReadQuery(_SQL_SHOP_DAILY_REVENUE, params),
+        "losses": ReadQuery(_SQL_SHOP_DAILY_FULL_LOSS, params),
+        "costs": ReadQuery(*effective_purchase_prices_query(selected_pks, manual_only=True)),
+    })
+    costs = _costs_from_prices(purchase_prices_from_rows(rows["costs"]), selected_pks)
+    result: dict[date | None, ShopDailyProfitInputs] = defaultdict(ShopDailyProfitInputs)
+    for r in rows["sales"]:
         net = Decimal(r["settled_net_vnd"] or 0) / vnd_per_cny + unsettled_net(
             Decimal(r["unsettled_sales_vnd"] or 0), Decimal(r["confirmed_unsettled_refund_vnd"] or 0),
             fee, vnd_per_cny)
-        day = r["report_day"]
-        result[day] = result.get(day, Decimal(0)) + net
-    return result
+        result[r["report_day"]].net_revenue += net
+    for r in rows["losses"]:
+        quantity = r["full_loss_cancelled_qty"]
+        missing = r["full_loss_cancelled_missing_qty"]
+        if quantity or missing:
+            day = result[r["report_day"]]
+            day.cancelled_full_loss_cost += quantity * costs[int(r["spu_pk"])][0]
+            day.missing_loss_quantities += missing
+    return dict(result)
 
 
 def _resolve_costs_batch(
