@@ -537,7 +537,7 @@ def _meta_payload(
 
 
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None
+    result, scope: ProfitScope, price_sort: str | None = None, *, all_shops: bool = False
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
@@ -551,6 +551,13 @@ def _overview_payload(
         items.append(payload)
     totals = _totals_payload(result.totals)
     meta = _meta_payload(result, scope)
+    if all_shops:
+        windows = list(result.basis.shop_windows)
+        meta["window"].update(shop_windows=windows, note="经营日期按各店铺当地日分别过滤")
+        meta["projection"].update(
+            as_of=None, sample_start=None, sample_end=None,
+            shop_windows=windows, note="预测样本按各店铺当地日分别确定，见 shop_windows",
+        )
     if price_stats is not None:
         totals["priceStats"] = _price_stats_payload(price_stats.totals)
         totals["priceCoverage"] = _price_coverage_payload(price_stats.totals.coverage)
@@ -606,7 +613,7 @@ def list_spu_roi(
     sess: Session = Depends(get_session),  # noqa: B008
     q: str | None = Query(default=None, max_length=200),
     spu_ids: str | None = Query(default=None, max_length=4096),
-    scope: Literal["focused"] | None = Query(default=None),
+    scope: Literal["focused", "all"] | None = Query(default=None),
     sort: str = Query(default="roi_real"),
     order: str = Query(default="asc"),
     limit: int = Query(default=100, ge=1, le=500),
@@ -618,6 +625,8 @@ def list_spu_roi(
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
 ) -> Any:
+    if scope == "all" and shop_pk is not None:
+        raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
     if listed_only and delisted_only:
         raise HTTPException(
             status_code=422, detail="listed_only and delisted_only cannot be combined"
@@ -670,6 +679,7 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
+            shop_local_dates=scope == "all",
         )
     except FxRateUnavailable:
         return _fx_error(request)
@@ -687,4 +697,5 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
+        all_shops=scope == "all",
     )

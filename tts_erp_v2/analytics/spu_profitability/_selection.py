@@ -22,7 +22,7 @@ from tts_erp_v2.db.constants import DELISTED_PRODUCT_STATUSES
 _SQL_SELECTED_CATALOG = text(
     """
     SELECT cp.id AS spu_pk, cp.shop_pk, cp.spu_id, cp.title, cp.status,
-           cp.main_image_url, s.shop_id,
+           cp.main_image_url, s.shop_id, s.region,
            COALESCE(NULLIF(s.shop_alias, ''), s.account_name) AS shop_name
     FROM commerce.products_spu cp
     LEFT JOIN commerce.shops s ON s.id = cp.shop_pk
@@ -55,7 +55,7 @@ _SQL_SELECTED_CATALOG = text(
 _SQL_WIDE_CATALOG = text(
     """
     SELECT cp.id AS spu_pk, cp.shop_pk, cp.spu_id, cp.title, cp.status,
-           cp.main_image_url, s.shop_id,
+           cp.main_image_url, s.shop_id, s.region,
            COALESCE(NULLIF(s.shop_alias, ''), s.account_name) AS shop_name
     FROM commerce.products_spu cp
     LEFT JOIN commerce.shops s ON s.id = cp.shop_pk

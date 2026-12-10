@@ -28,6 +28,16 @@ describe('profitability page scope', () => {
     expect(readPreferences(profile)).not.toHaveProperty('feePercent');
     localStorage.removeItem(preferenceKey(profile));
   });
+  it('persists and serializes the all-shop scope without a fake shop PK or precise IDs', () => {
+    const q = initialQuery('spu-roi', '?scope=all&spu_ids=TEST_OLD', { shopPk: '7' });
+    expect(q.shopPk).toBe('all'); expect(q.spuIds).toEqual([]);
+    const params = queryParams(q, false);
+    expect(params.get('scope')).toBe('all'); expect(params.has('shop_pk')).toBe(false);
+    expect(params.has('spu_ids')).toBe(false);
+    persistQuery('spu-roi', q);
+    expect(initialQuery('spu-roi', '', readPreferences('spu-roi')).shopPk).toBe('all');
+    localStorage.removeItem(preferenceKey('spu-roi'));
+  });
   it('uses the shop calendar rather than the browser calendar', () => {
     expect(reportingDate(new Date('2026-10-31T18:00:00Z'), 'VN')).toBe('2026-11-01');
     expect(reportingDate(new Date(), 'US')).toBe(null);

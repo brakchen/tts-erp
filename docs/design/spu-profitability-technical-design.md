@@ -268,7 +268,7 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 | --- | --- | --- |
 | `q` | string≤200 | SPU/title 搜索；不能与 `spu_ids` 同传 |
 | `spu_ids` | comma-list≤100，每项≤128 | 精确 scope，必须 `shop_pk` |
-| `scope` | `focused` | 重点关注 scope，必须 `shop_pk` |
+| `scope` | `focused` / `all` | focused 必须 `shop_pk`；all 必须省略 `shop_pk`，查询授权店铺全集且使用逐店本地日期 |
 | `sort` | SortField，默认 `roi_real` | 服务端排序 |
 | `order` | `asc|desc`，默认 `asc` | 非 desc 的值当前被 adapter 当 asc；目标应非法值 422 |
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
@@ -277,6 +277,8 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 | `shop_pk` | int≥1 | 内部店铺 PK |
 | `w_start`/`w_end` | ISO date | 经营窗口；店铺当地日含结束日 |
 | `projection_lookback_days` | `30|90`，默认30 | 仅改变独立成熟样本与风险率，非法值 422；不复用 `w_start/w_end` |
+
+`scope=all` 在同一快照中复用事实 SQL，按店铺分配本地经营窗口与预测窗口；店铺之间订单主键互不重叠，可相加各店内已去重计数，业务公式和全局排序/分页仍由既有引擎拥有。`meta.window.shop_windows` / `meta.projection.shop_windows` 返回逐店 UTC 边界、时区与样本日期；投影顶层 `as_of/sample_start/sample_end` 为 null，避免把一个统一 UTC 日当作所有店铺的样本日。单店价格统计不扩展到全部模式。旧客户端省略 shop_pk 且不传 scope=all 的历史 UTC 查询口径保持兼容。
 
 当前请求示例：
 

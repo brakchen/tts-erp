@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
-import { datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, reportingZone, shiftDay, type Profile, type Query } from './query';
+import { ALL_SHOPS, datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, reportingZone, shiftDay, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
 import { FeeFacts, Summary } from './Summary';
@@ -38,14 +38,16 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
   const shop = shops.data?.find((row) => row.id === query.shopPk);
+  const allShops = !focused && query.shopPk === ALL_SHOPS && Boolean(shops.data);
+  const hasShopScope = Boolean(shop) || allShops;
   const today = shop ? reportingDate(new Date(), shop.region) : null;
   const unknownZone = !focused && Boolean(shop) && !today;
   // Reflect inversion from the inputs being edited, not the committed query, so
   // the alert is immediate even while the debounced commit below is pending.
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
-  const automaticDatesReady = focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
+  const automaticDatesReady = allShops || focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
-  const path = shop && !unknownZone && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
+  const path = hasShopScope && !unknownZone && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
   const overview = useRead(root, path, decodeOverview, revision);
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
@@ -111,8 +113,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   function changeShop(id: string) {
     clearTimeout(dateTimer.current);
-    setFocusedCount(null); setPriceCapability(undefined); update({ shopPk: id, spuIds: [], ...(!query.datesTouched ? { wStart: '', wEnd: '' } : {}) });
-    const url = new URL(location.href); url.searchParams.set('shop_pk', id); url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
+    if (!query.datesTouched) { setDateStart(''); setDateEnd(''); }
+    setFocusedCount(null); setPriceCapability(undefined); update({ shopPk: id, spuIds: [], ...(id === ALL_SHOPS && /^(purchase|originalSale|paid)Price/.test(query.sort) ? { sort: 'roi_real' } : {}), ...(!query.datesTouched ? { wStart: '', wEnd: '' } : {}) });
+    const url = new URL(location.href); if (id === ALL_SHOPS) { url.searchParams.delete('shop_pk'); url.searchParams.set('scope', 'all'); } else { url.searchParams.set('shop_pk', id); url.searchParams.delete('scope'); } url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
   function applyIds(ids: string[]) {
     if (blocked) return;
@@ -136,7 +139,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const presetOptions = datePresets(today);
   const filterBar = <section className="erp-panel erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
       <div className="erp-profit-toolbar">
-      <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
+      <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${allShops ? ALL_SHOPS : shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{!focused && <ListBox.Item id={`choice:${ALL_SHOPS}`} textValue="全部店铺">全部店铺</ListBox.Item>}{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
       </div>
       {focused && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={() => preset(start, end)}>{label}</Button>)}</div>}
@@ -144,13 +147,13 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <Checkbox id="filter-delisted-only" isSelected={query.delistedOnly} isDisabled={blocked} onChange={(checked) => update({ delistedOnly: checked, listedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>只看下架</Checkbox.Content></Checkbox>
       </div>
 
-      {shop && <Selection key={`${root}:${shop.id}:${profile}`} root={root} shopPk={shop.id} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
+      {hasShopScope && <Selection key={`${root}:${query.shopPk}:${profile}`} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
     </section>;
   const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label="预测样本天数" value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
   const freshnessSection = <section id="data-freshness" className="erp-profit-freshness" aria-label="数据更新" aria-live="polite">
     <span className="erp-profit-freshness-title">数据更新</span>
     <div className="erp-profit-freshness-content">
-      <div className="erp-profit-freshness-sources">{freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => {
+      <div className="erp-profit-freshness-sources">{allShops ? <span>选择单个店铺查看同步时间</span> : freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => {
         const source = optionalRecord(raw);
         const severity = ['ok', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown';
         return <span className="erp-freshness-source" key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={text(source.synced_at)}>
@@ -170,7 +173,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     setExporting(true);
     try {
       const blob = await buildSpuIdWorkbook(pickedIds);
-      downloadFile(blob, spuIdFileName(displayShopName(shop, shop?.shop_id ?? ''), today ?? new Date().toISOString().slice(0, 10), pickedIds.length));
+      downloadFile(blob, spuIdFileName(allShops ? '全部店铺' : displayShopName(shop, shop?.shop_id ?? ''), today ?? new Date().toISOString().slice(0, 10), pickedIds.length));
       exportNotice.success(`已导出 ${pickedIds.length} 个产品 ID`);
     } catch (error: unknown) { exportNotice.failure('导出失败', error instanceof Error ? error.message : '请重试'); }
     finally { setExporting(false); }
@@ -184,7 +187,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     {filterBar}
     <section className="erp-panel min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="erp-section-heading">商品经营明细</h2></div><div className="flex flex-wrap items-center gap-2">{!focused && <div className="flex items-center gap-2 text-sm"><span>预测样本天数</span>{projectionControl}</div>}<span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
-      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
+      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />
@@ -197,7 +200,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <p>当前指标与预计结果均使用服务端计算值；分页和排序不改变汇总范围。预测样本窗口独立于经营日期。</p>
     </Disclosure.Body></Disclosure.Content></Disclosure>}
     <Modal.Backdrop isOpen={Boolean(image)} onOpenChange={(open) => { if (!open) setImage(undefined); }}><Modal.Container size="lg"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header><Modal.Body>{image && <img src={image} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" />}</Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
-    <Modal.Backdrop isOpen={Boolean(shops.data && !shop)} isDismissable={false}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>请选择店铺</Modal.Heading></Modal.Header><Modal.Body><p>{query.shopPk ? '原店铺不可用，请重新选择。' : '请先选择当前经营店铺。'}</p><div id="shop-modal-list" className="max-h-[50vh] space-y-2 overflow-y-auto">{shops.data?.length ? shops.data.map((row) => <Button className="h-auto w-full justify-start py-3 whitespace-normal" key={row.id} variant="secondary" onPress={() => changeShop(row.id)}><span className="min-w-0 break-words text-left">{displayShopName(row, row.shop_id)}<span className="block break-all text-xs">{row.shop_id}</span></span></Button>) : <p>暂无可用店铺。</p>}</div></Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(shops.data && !hasShopScope)} isDismissable={false}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>请选择店铺</Modal.Heading></Modal.Header><Modal.Body><p>{query.shopPk ? '原店铺不可用，请重新选择。' : '请先选择当前经营店铺。'}</p><div id="shop-modal-list" className="max-h-[50vh] space-y-2 overflow-y-auto">{!focused && <Button className="w-full justify-start" variant="secondary" onPress={() => changeShop(ALL_SHOPS)}>全部店铺</Button>}{shops.data?.length ? shops.data.map((row) => <Button className="h-auto w-full justify-start py-3 whitespace-normal" key={row.id} variant="secondary" onPress={() => changeShop(row.id)}><span className="min-w-0 break-words text-left">{displayShopName(row, row.shop_id)}<span className="block break-all text-xs">{row.shop_id}</span></span></Button>) : <p>暂无可用店铺。</p>}</div></Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;
 }
 export default function ProfitabilityPage(props: PageProps) { return <ProfitabilityContent key={`${props.bootstrap.rootPath}:${props.bootstrap.pageId}`} {...props} />; }

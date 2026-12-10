@@ -4287,9 +4287,9 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     for retired in ("filter-fee", "filter-include-all", "btn-toolbar-more", "toolbar-more"):
         assert f'id="{retired}"' not in page
     assert "/v2/commerce/channel-accounts?platform=tiktok" in page
-    assert "Boolean(shops.data && !shop)" in page and "请选择店铺" in page
+    assert "Boolean(shops.data && !hasShopScope)" in page and "请选择店铺" in page
     assert "onPress={() => changeShop(row.id)}" in page
-    assert "全部店铺" not in page
+    assert "全部店铺" in page
     for retired in ("ops-toast", "toast-countdown", "REDIRECT_COUNTDOWN_SEC"):
         assert retired not in page
     assert 'type="date"' in page and 'aria-label="快捷日期范围"' in page
@@ -4753,7 +4753,7 @@ def test_spu_roi_js_shop_switch_listener_before_early_return():
     page = _react_profitability_source("index.tsx")
     assert "value={`choice:${shop?.id ?? ''}`}" in page
     assert "typeof key === 'string'" in page and "changeShop(key.slice(7))" in page
-    assert "Boolean(shops.data && !shop)" in page and "onPress={() => changeShop(row.id)}" in page
+    assert "Boolean(shops.data && !hasShopScope)" in page and "onPress={() => changeShop(row.id)}" in page
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
     assert "shopPk: id, spuIds: []" in page and "query.datesTouched" in page
     # 枚举映射请求只服务已删除的行内盈利查证面板，页面不再发起。
@@ -5222,3 +5222,78 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     ):
         assert not re.search(horizontal_margin, declarations), selector
     assert "max-width: 100%" in (root / "frontend/src/shared/tables.css").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("boundary", ["2026-08-31T18:00:00+00:00", "2026-09-01T22:00:00+00:00"])
+def test_all_shops_uses_local_days_and_preserves_authorized_scope(
+    api_client, readonly_key, db_engine, boundary
+):
+    """The same UTC timestamp belongs to different local report days."""
+    shops = []
+    with Session(db_engine) as session:
+        for region in ("VN", "GB"):
+            shop_pk = _seed_shop(session, f"TEST_ALL_SHOPS_{region}", region=region)
+            spu_pk = _seed_spu(session, shop_pk, f"TEST_ALL_SPU_{region}")
+            _seed_order_line(
+                session, shop_pk=shop_pk, spu_pk=spu_pk,
+                order_id=f"TEST_ALL_ORDER_{region}", status=PAID_ORDER_STATUS,
+                line_ext=f"TEST_ALL_LINE_{region}", qty="1", unit_price="263300",
+                paid=True, paid_iso=boundary,
+            )
+            shops.append((region, shop_pk, spu_pk))
+        # A real catalog row outside the canonical authorization relation must
+        # neither enter all-shop totals nor contribute date/region metadata.
+        forbidden_pk = session.execute(text(
+            "INSERT INTO commerce.shops (platform, shop_id, account_name, status, region) "
+            "VALUES ('tiktok', 'TEST_ALL_UNAUTHORIZED', 'TEST hidden', 'active', 'US') RETURNING id"
+        )).scalar_one()
+        forbidden_spu = _seed_spu(session, forbidden_pk, "TEST_ALL_SPU_UNAUTHORIZED")
+        _seed_order_line(
+            session, shop_pk=forbidden_pk, spu_pk=forbidden_spu,
+            order_id="TEST_ALL_HIDDEN_ORDER", status=PAID_ORDER_STATUS,
+            line_ext="TEST_ALL_HIDDEN_LINE", qty="100", unit_price="263300",
+            paid=True, paid_iso=boundary,
+        )
+        session.commit()
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    dates = {"w_start": "2026-09-01", "w_end": "2026-09-01"}
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", **dates})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    included_region = "VN" if boundary.startswith("2026-08-31") else "GB"
+    assert [row["spu_id"] for row in body["items"]] == [f"TEST_ALL_SPU_{included_region}"]
+    assert body["totals"]["total_orders"] == 1
+    assert body["totals"]["effective_order_count"] == 1
+    windows = {item["shop_pk"]: item for item in body["meta"]["window"]["shop_windows"]}
+    assert set(windows) == {shop_pk for _, shop_pk, _ in shops}
+    assert {item["start_utc"] for item in windows.values()} == {
+        "2026-08-31T17:00:00+00:00", "2026-08-31T23:00:00+00:00"
+    }
+    for _, shop_pk, _ in shops:
+        single = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"shop_pk": shop_pk, **dates})
+        assert single.status_code == 200, single.text
+        for row in single.json()["items"]:
+            global_row = next(item for item in body["items"] if item["spu_pk"] == row["spu_pk"])
+            assert global_row["net_profit"] == row["net_profit"]
+    # A full-history query includes both authorized shops; global counters are
+    # summed across disjoint shops, and pagination never changes those totals.
+    every = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "limit": 1})
+    assert every.status_code == 200, every.text
+    assert every.json()["total"] == 2
+    assert len(every.json()["items"]) == 1
+    assert every.json()["totals"]["total_orders"] == 2
+    assert every.json()["totals"]["effective_order_count"] == 2
+    assert every.json()["meta"]["projection"]["sample_start"] is None
+
+
+def test_all_shops_rejects_ambiguous_scope_and_unknown_reporting_region(api_client, readonly_key, db_engine):
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    bad = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "shop_pk": 7})
+    assert bad.status_code == 422
+    with Session(db_engine) as session:
+        shop_pk = _seed_shop(session, "TEST_ALL_UNKNOWN_ZONE", region="US")
+        _seed_spu(session, shop_pk, "TEST_ALL_UNKNOWN_ZONE_SPU")
+        session.commit()
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "w_start": "2026-09-01"})
+    assert response.status_code == 422
+    assert "region=US" in response.json()["detail"]

@@ -7,8 +7,8 @@ import { array, decodeOptions, identity, record, type Option } from './contracts
 import { parseIds } from './query';
 import { useOperationToast } from '../../shared/operation-toast';
 
-export default function Selection({ root, shopPk, focused, canWrite, blocked, fence, applied, onApply, onFocused }: {
-  root: string; shopPk: string; focused: boolean; canWrite: boolean; blocked: boolean; fence: { current: number }; applied: string[];
+export default function Selection({ root, shopPk, allShops = false, focused, canWrite, blocked, fence, applied, onApply, onFocused }: {
+  root: string; shopPk: string; allShops?: boolean; focused: boolean; canWrite: boolean; blocked: boolean; fence: { current: number }; applied: string[];
   onApply: (ids: string[]) => void; onFocused: (count: number | null) => void;
 }) {
   const [draft, setDraft] = useState<string[]>(applied); const [choices, setChoices] = useState<Option[]>([]);
@@ -107,14 +107,14 @@ export default function Selection({ root, shopPk, focused, canWrite, blocked, fe
     } catch (error: unknown) { if (!scope?.signal.aborted && !controller.signal.aborted && generation === resolveGeneration.current) { hold(error); setNotice(error instanceof Error ? error.message : '批量解析失败'); } }
     finally { scope?.signal.removeEventListener('abort', cancel); if (!scope?.signal.aborted && generation === resolveGeneration.current) { pending.current = false; setBusy(false); resolveController.current = undefined; } }
   }
-  const disabled = !shopPk || loading || busy || cooldown || needsCheck || blocked || forbidden || focused && !canWrite;
+  const disabled = (!shopPk && !allShops) || loading || busy || cooldown || needsCheck || blocked || forbidden || focused && !canWrite;
   const unapplied = !focused && (draft.length !== applied.length || draft.some((id) => !applied.includes(id)));
   const selected = draft.map((id) => choices.find((item) => item.spu_id === id) ?? { spu_id: id, title: null, status: null });
   const options = [...new Map([...selected, ...choices].map((item) => [item.spu_id, item])).values()];
   return <section aria-label={focused ? '重点关注 SPU' : 'SPU 范围'} className="erp-spu-selection space-y-3">
     <div className="erp-spu-selection-heading">
       <h2 className="erp-section-heading">{focused ? '重点关注 SPU' : 'SPU 范围'}</h2>
-      <TextField className="erp-spu-selection-search" value={query} onChange={setQuery} aria-label="按 SPU ID / 标题搜索" isDisabled={disabled && !busy} isReadOnly={busy}>
+      <TextField className="erp-spu-selection-search" value={query} onChange={setQuery} aria-label="按 SPU ID / 标题搜索" isDisabled={allShops || disabled && !busy} isReadOnly={busy}>
         <div id="spu-selection-field" className="erp-spu-selection-field" role="group" aria-label="SPU 搜索与已选标签">
           {selected.length > 0 && <TagGroup aria-label={focused ? '已关注 SPU 标签' : '已选 SPU 标签'} disabledKeys={disabled ? draft : []} onRemove={(keys) => { void change(draft.filter((id) => !keys.has(id))); }} size="sm">
             <TagGroup.List>{selected.map((item) => <Tag key={item.spu_id} id={item.spu_id} aria-label={item.spu_id} aria-description={item.title ?? undefined} textValue={`${item.spu_id} ${item.title ?? ''}`}>
@@ -122,7 +122,7 @@ export default function Selection({ root, shopPk, focused, canWrite, blocked, fe
             </Tag>)}</TagGroup.List>
           </TagGroup>}
           <Input id="spu-search-input" className="erp-spu-query-input"
-            placeholder={selected.length ? undefined : '输入 SPU ID 或标题'}
+            placeholder={allShops ? '选择单个店铺后可按 SPU 搜索' : selected.length ? undefined : '输入 SPU ID 或标题'}
             onPaste={(event) => {
               const value = event.clipboardData.getData('text').trim();
               const ids = parseIds(value);
@@ -139,7 +139,7 @@ export default function Selection({ root, shopPk, focused, canWrite, blocked, fe
             }} />
         </div>
       </TextField>
-      {!focused && <div className="flex flex-wrap items-center gap-2"><Button id="btn-spu-apply" className={unapplied ? 'erp-spu-apply-pending' : undefined} isDisabled={disabled} onPress={() => onApply(draft)}>查询</Button><Button id="btn-spu-clear" variant="secondary" isDisabled={!shopPk || loading || cooldown || needsCheck || blocked} onPress={() => { cancelResolution(); setDraft([]); setQuery(''); setNotice(''); onApply([]); }}>清空</Button>{unapplied && <span className="erp-spu-pending">有未应用的 SPU 选择，点击查询生效</span>}</div>}
+      {!focused && <div className="flex flex-wrap items-center gap-2"><Button id="btn-spu-apply" className={unapplied ? 'erp-spu-apply-pending' : undefined} isDisabled={disabled} onPress={() => onApply(draft)}>查询</Button><Button id="btn-spu-clear" variant="secondary" isDisabled={(!shopPk && !allShops) || loading || cooldown || needsCheck || blocked} onPress={() => { cancelResolution(); setDraft([]); setQuery(''); setNotice(''); onApply([]); }}>清空</Button>{unapplied && <span className="erp-spu-pending">有未应用的 SPU 选择，点击查询生效</span>}</div>}
     </div>
     {query.trim() && <fieldset id={focused ? 'focused-spu-select' : 'filter-spu-ids'} aria-label={focused ? '重点关注 SPU 多选' : '批量选择 SPU'} disabled={disabled} className="space-y-2"><legend className="sr-only">搜索结果</legend><div className="max-h-48 space-y-2 overflow-y-auto">{options.map((item) => <Checkbox key={item.spu_id} isSelected={draft.includes(item.spu_id)} isDisabled={disabled} onChange={(checked) => { void change(checked ? [...draft, item.spu_id] : draft.filter((id) => id !== item.spu_id)); }}><Checkbox.Content className="min-w-0 break-all"><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>{item.spu_id} · {item.title ?? '无标题'} · {item.status ?? '未知状态'}</Checkbox.Content></Checkbox>)}</div></fieldset>}
     {focused && !canWrite && <p>当前为只读权限；可浏览关注商品，修改需要 readwrite。</p>}

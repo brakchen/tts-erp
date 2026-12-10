@@ -36,8 +36,8 @@ export const columns = [
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
 export function sortLabel(field: string): string { const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
-export function ProfitabilityTable({ root, rows, sort, order, prices, meta, selected, onSelect, onSort, onZoom }: {
-  root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean;
+export function ProfitabilityTable({ root, rows, sort, order, prices, showShops = false, meta, selected, onSelect, onSort, onZoom }: {
+  root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean;
   meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 }) {
@@ -45,7 +45,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
   const host = useRef<HTMLDivElement>(null); const table = useRef<Table | undefined>(undefined);
   const suppress = useRef(false); const [ready, setReady] = useState(false); const [failed, setFailed] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const state = useRef({ rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onZoom }); state.current = { rows, sort, order, prices, meta, selected, notify, onSelect, onSort, onZoom };
+  const state = useRef({ rows, sort, order, prices, showShops, meta, selected, notify, onSelect, onSort, onZoom }); state.current = { rows, sort, order, prices, showShops, meta, selected, notify, onSelect, onSort, onZoom };
   // 勾选状态由页面持有（跨翻页累积），表格只负责把当前已加载行的勾选与它对齐。
   const syncSelection = useRef<() => void>(() => {});
   const frozenWidth = (width: number) => width < 600 ? Math.max(100, Math.min(160, width - 156)) : 280;
@@ -66,6 +66,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, meta, sele
         copy.addEventListener('click', (event) => { event.stopPropagation(); void copyId(row.spu_id); });
         const idRow = document.createElement('div'); idRow.className = 'erp-profit-id-row'; idRow.append(id, copy); facts.append(idRow);
         facts.append(label);
+        if (state.current.showShops) { const shop = document.createElement('span'); shop.className = 'erp-table-meta'; shop.textContent = text(row.shop_name ?? row.shop_id); facts.append(shop); }
         const presentation = optionalRecord(state.current.meta.presentation); const flags: [boolean, string, string, unknown][] = [[row.status === 'ACTIVATE', 'listed', '已上架', undefined], [row.uses_default_unit_cost === true, 'missing-cost', '缺成本', presentation.default_cost_alert_message], [optionalRecord(row.ad_delivery).code === 'active', 'ad-delivery', '投广中', undefined]];
         const tags = document.createElement('div'); tags.className = 'erp-profit-flags'; for (const [show, key, textValue, tip] of flags) if (show) { const span = document.createElement('span'); span.dataset.flag = key; span.textContent = textValue; if (tip) span.title = text(tip); tags.append(span); }
         facts.append(tags); wrap.append(facts); return wrap;

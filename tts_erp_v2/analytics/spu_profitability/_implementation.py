@@ -56,6 +56,7 @@ from tts_erp_v2.analytics.spu_profitability._selection import (
     selected_spu_query,
     wide_spu_query,
 )
+from tts_erp_v2.analytics.spu_profitability._shop_windows import read_shop_windows
 from tts_erp_v2.analytics.spu_profitability._types import (
     DailyNetProfit,
     DailyProfitAndRoi,
@@ -2083,10 +2084,10 @@ def _projection_scope_counts(
     statement produced, so only the columns that statement exposed are
     returned and the consumer sees the same keys, values and types as before.
     """
-    for row in rows:
-        if row["spu_pk"] is None:
-            return {name: row[name] for name in _PROJECTION_SCOPE_COUNT_COLUMNS}
-    return None
+    scope_rows = [row for row in rows if row["spu_pk"] is None]
+    if not scope_rows:
+        return None
+    return {name: sum(row[name] or 0 for row in scope_rows) for name in _PROJECTION_SCOPE_COUNT_COLUMNS}
 
 
 def _projection_scope_aggregate(
@@ -2413,6 +2414,7 @@ def _query_spu_roi(
     w_start: date | None = None,
     w_end: date | None = None,
     projection_lookback_days: int = 30,
+    shop_local_dates: bool = False,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
@@ -2524,6 +2526,31 @@ def _query_spu_roi(
         {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
         | {str(cat["shop_id"]) for cat in wide_cats if cat.get("shop_id")}
     )
+    shop_windows: dict[int, dict[str, Any]] = {}
+    window_metadata: dict[int, dict[str, str | int | None]] = {}
+    if shop_local_dates:
+        for cat in [*cats, *wide_cats]:
+            spk = int(cat["shop_pk"])
+            if spk in shop_windows:
+                continue
+            zone = _region_reporting_timezone(cat.get("region"), shop_pk=spk, only_spu_pk=None)
+            start, end = _window_dates(w_start, w_end, zone)
+            sample = projection_policy.window(calculated_at, zone)
+            sample_start, sample_end = _window_dates(sample.sample_start, sample.sample_end, zone)
+            _, as_of_end = _window_dates(sample.as_of, sample.as_of, zone)
+            shop_windows[spk] = {
+                "current_start": start, "current_end": end,
+                "projection_target_start": start, "projection_target_end": end,
+                "projection_sample_start": sample_start, "projection_sample_end": sample_end,
+                "projection_as_of_end": as_of_end,
+            }
+            window_metadata[spk] = {
+                "shop_pk": spk, "timezone": str(zone),
+                "start_utc": start.isoformat() if start else None,
+                "end_exclusive_utc": end.isoformat() if end else None,
+                "sample_start": sample.sample_start.isoformat(),
+                "sample_end": sample.sample_end.isoformat(), "as_of": sample.as_of.isoformat(),
+            }
     common_fact_params = {
         "selected_pks": selected_pks,
         "selected_seller_ids": selected_seller_ids,
@@ -2605,7 +2632,8 @@ def _query_spu_roi(
     )
     if price_table_available and price_request is not None:
         fact_queries["prices"] = price_stats_query(price_request)
-    facts = _query_reader.read_batch(sess, fact_queries)
+    facts = (read_shop_windows(sess, fact_queries, catalog=[*cats, *wide_cats], windows=shop_windows)
+             if shop_local_dates else _query_reader.read_batch(sess, fact_queries))
     shop_fee_estimates = _fee_estimates_from_rows(facts.get("fees", []))
     # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
     # meta 共用同一份结果，避免两处各自推导出不一致口径。
@@ -3392,7 +3420,8 @@ def _query_spu_roi(
         scope_queries["refunds"] = ReadQuery(_SQL_ROI_REFUND_SCOPE, scope_params)
     # scope 计数不再单独发一条投影语句：它已经由事实批次里的合并投影语句
     # 一次算出（见 _projection_scope_counts）。
-    scope_facts = _query_reader.read_batch(sess, scope_queries)
+    scope_facts = (read_shop_windows(sess, scope_queries, catalog=[*cats, *wide_cats], windows=shop_windows)
+                   if shop_local_dates else _query_reader.read_batch(sess, scope_queries))
     scope_row = next(iter(scope_facts.get("orders", [])), None)
     eff_orders = _row_int(scope_row["order_count"]) if scope_row else 0
     cancelled_orders_total = (
@@ -3582,6 +3611,7 @@ def _query_spu_roi(
         warnings=tuple(warnings),
         fee_per_shop=tuple(fee_per_shop),
         projection=projection_basis,
+        shop_windows=tuple(window_metadata[spk] for spk in sorted(window_metadata)),
     )
 
     page = listing_rows[offset : offset + limit]

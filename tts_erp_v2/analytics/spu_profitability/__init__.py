@@ -184,6 +184,7 @@ def _read_overview_in_snapshot(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
+    shop_local_dates: bool = False,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
@@ -210,6 +211,7 @@ def _read_overview_in_snapshot(
         w_start=scope.start_date,
         w_end=scope.end_date,
         projection_lookback_days=projection_lookback_days,
+        shop_local_dates=shop_local_dates,
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
         resolve_shop_lines=resolve_shop_lines,
@@ -345,6 +347,7 @@ def read_overview(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
+    shop_local_dates: bool = False,
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
 
@@ -357,6 +360,7 @@ def read_overview(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
+            shop_local_dates=shop_local_dates,
         )
 
 

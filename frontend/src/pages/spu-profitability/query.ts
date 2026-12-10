@@ -1,3 +1,4 @@
+export const ALL_SHOPS = 'all';
 export type Profile = 'spu-roi' | 'focused-spus';
 export interface Query {
   shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
@@ -16,9 +17,10 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const datesValid = (!saved.wStart || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wStart))) && (!saved.wEnd || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wEnd))) && (!saved.wStart || !saved.wEnd || text(saved.wStart) <= text(saved.wEnd));
   const touched = saved.datesTouched === true && datesValid;
+  const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk);
   return {
-    shopPk: params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk),
-    spuIds: profile === 'spu-roi' ? parseIds(params.get('spu_ids') ?? '') : [],
+    shopPk,
+    spuIds: profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
     wStart: explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : '',
     wEnd: explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : '',
     datesTouched: explicitDates || touched,
@@ -50,7 +52,8 @@ export function shiftDay(day: string, days: number): string {
 }
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
   const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listedOnly), delisted_only: String(q.delistedOnly), projection_lookback_days: String(q.projectionLookbackDays) });
-  if (focused) params.set('scope', 'focused'); else if (q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
+  if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
+  if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);
   return params;
 }
