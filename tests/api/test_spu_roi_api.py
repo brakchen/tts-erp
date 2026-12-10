@@ -5237,7 +5237,7 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     ("2026-09-01T17:00:00+00:00", False),
 ])
 def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
-    api_client, readonly_key, db_engine, boundary, inside
+    api_client, readonly_key, db_engine, monkeypatch, boundary, inside
 ):
     """VN and GB shops use the same Vietnam day, including midnight boundaries."""
     shops = []
@@ -5271,6 +5271,16 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
             paid=True, paid_iso=boundary,
         )
         session.commit()
+    from dataclasses import replace
+
+    resolve_fee = profitability_impl._resolve_shop_fee
+    rates = {shops[0][1]: Decimal("0.10"), shops[1][1]: Decimal("0.50")}
+
+    def measured_fee(shop_pk, **kwargs):
+        assert shop_pk in rates
+        return replace(resolve_fee(shop_pk, **kwargs), fee_rate=rates[shop_pk])
+
+    monkeypatch.setattr(profitability_impl, "_resolve_shop_fee", measured_fee)
     headers = {"Authorization": f"Bearer {readonly_key}"}
     dates = {"w_start": "2026-09-01", "w_end": "2026-09-01"}
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", **dates})
@@ -5297,6 +5307,17 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     assert every.json()["totals"]["total_orders"] == 2
     assert every.json()["totals"]["effective_order_count"] == 2
     assert every.json()["meta"]["projection"]["sample_start"] is not None
+    complete = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all"}).json()
+    compact = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "view": "table"})
+    assert compact.status_code == 200, compact.text
+    assert compact.json()["total"] == 2
+    assert "totals" not in compact.json()
+    before = {row["spu_pk"]: row for row in complete["items"]}
+    for row in compact.json()["items"]:
+        assert row["net_profit"] == before[row["spu_pk"]]["net_profit"]
+        assert row["shop_name"] == before[row["spu_pk"]]["shop_name"]
+        assert "priceStats" not in row
+
 
 
 def test_all_shops_rejects_ambiguous_scope_and_accepts_unknown_region(api_client, readonly_key, db_engine):
@@ -5310,3 +5331,137 @@ def test_all_shops_rejects_ambiguous_scope_and_accepts_unknown_region(api_client
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "w_start": "2026-09-01"})
     assert response.status_code == 200, response.text
     assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
+
+
+@pytest.mark.parametrize("scenario", [
+    _seed_scenario_a, _seed_spu_manual, _seed_terminal_delivery_risk_scenario,
+    _seed_delivery_aware_projection_scenario,
+])
+def test_table_view_matches_current_overview_without_prediction_or_totals(
+    api_client, readonly_key, db_engine, monkeypatch, scenario,
+):
+    from tts_erp_v2.analytics.spu_profitability import _query_reader
+
+    with Session(db_engine) as sess:
+        pk = _seed(sess, scenario)
+        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": pk}).scalar_one()
+    params = {"shop_pk": shop_pk, "limit": 100}
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    original = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+    assert original.status_code == 200, original.text
+    calls = []
+    reader = _query_reader.read_batch
+
+    def observe(session, queries):
+        calls.extend(queries)
+        return reader(session, queries)
+
+    monkeypatch.setattr(_query_reader, "read_batch", observe)
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={**params, "view": "table"})
+    assert response.status_code == 200, response.text
+    compact = response.json()
+    full = original.json()
+    assert compact["total"] == full["total"]
+    assert set(compact) == {"items", "total", "meta"}
+    assert set(compact["meta"]) == {"fx", "presentation"}
+    assert set(compact["meta"]["fx"]) == {"as_of_at"}
+    expected = {item["spu_pk"]: item for item in full["items"]}
+    assert compact["items"]
+    for item in compact["items"]:
+        before = expected[item["spu_pk"]]
+        assert len(item) <= 20
+        assert "roi_real" not in item
+        assert not any(key.startswith(("projection", "projected")) for key in item)
+        for key, value in item.items():
+            if key == "ad_delivery":
+                assert value == {"code": before[key]["code"]}
+            elif key == "priceStats":
+                for metric, fields in value.items():
+                    assert set(fields) == ({"mean", "median", "estimated"} if metric == "purchase" else {"mean", "median"})
+                    assert fields == {field: before[key][metric][field] for field in fields}
+            else:
+                assert value == before[key]
+    assert not {"wide_catalog", "projection", "window", "data_window", "unattributed", "orders"} & set(calls)
+    assert "current_loss" in calls
+
+
+@pytest.mark.parametrize("order", ["asc", "desc"])
+def test_table_view_keeps_global_order_and_enriches_only_requested_page(
+    api_client, readonly_key, db_engine, monkeypatch, order,
+):
+    from tts_erp_v2.analytics.spu_profitability import _query_reader
+    from tts_erp_v2.analytics.spu_profitability._listing import TABLE_SORT_FIELDS
+
+    with Session(db_engine) as sess:
+        main_pk = _seed_scenario_a(sess)
+        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": main_pk}).scalar_one()
+        for index, spend in enumerate(("0", "10", "10", "30")):
+            product_id = f"TEST_TABLE_{index}"
+            _seed_spu(sess, shop_pk, product_id, status="DEACTIVATE" if index == 3 else "ACTIVATE")
+            _seed_ad_dump(sess, seller="TEST_SELLER_A", product_id=product_id,
+                          campaign_id=f"TEST_TABLE_CAMP_{index}", spend=spend, orders="0", gmv="0")
+        _seed_spu(sess, shop_pk, "TEST_TABLE_IDLE")
+        sess.commit()
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    calls = []
+    reader = _query_reader.read_batch
+
+    def observe(session, queries):
+        calls.extend((name, query.params) for name, query in queries.items())
+        return reader(session, queries)
+
+    monkeypatch.setattr(_query_reader, "read_batch", observe)
+    for sort in sorted(TABLE_SORT_FIELDS):
+        params = {"shop_pk": shop_pk, "sort": sort, "order": order, "limit": 100}
+        full = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+        assert full.status_code == 200, full.text
+        expected = full.json()
+        calls.clear()
+        page = api_client.get("/v2/analytics/spu-roi", headers=headers,
+                              params={**params, "view": "table", "limit": 2, "offset": 1})
+        assert page.status_code == 200, page.text
+        actual = page.json()
+        assert actual["total"] == expected["total"] == 5
+        wanted = expected["items"][1:3]
+        assert [item["spu_pk"] for item in actual["items"]] == [item["spu_pk"] for item in wanted], sort
+        for item, before in zip(actual["items"], wanted, strict=True):
+            for field, value in item.items():
+                if field == "ad_delivery":
+                    assert value == {"code": before[field]["code"]}
+                elif field != "priceStats":
+                    assert value == before[field], (sort, field)
+        pks = {item["spu_pk"] for item in actual["items"]}
+        for name, query_params in calls:
+            if (name == "ad_status" or (name == "prices" and "Price" not in sort)
+                    or (name in {"refunds", "current_loss"} and sort in {
+                        "spend", "ad_system_actual_roi", "total_orders", "effective_order_count", "cancel_rate",
+                    })):
+                assert set(query_params["selected_pks"]) == pks
+            if name == "costs" and sort in {"spend", "total_orders", "effective_order_count", "cancel_rate"}:
+                assert set(query_params["spu_pks"]) == pks
+        for field in ("listed_only", "delisted_only"):
+            filtered = api_client.get("/v2/analytics/spu-roi", headers=headers,
+                                      params={**params, "view": "table", field: True})
+            assert filtered.status_code == 200, filtered.text
+            assert filtered.json()["total"] == (4 if field == "listed_only" else 1)
+
+
+def test_table_view_exact_idle_search_and_empty_page(api_client, readonly_key, db_engine):
+    with Session(db_engine) as sess:
+        pk = _seed(sess, _seed_inactive_spu)
+        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": pk}).scalar_one()
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    params = {"shop_pk": shop_pk, "view": "table", "spu_ids": "TEST_ROI_SPU_INACTIVE"}
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 1
+    assert len(response.json()["items"]) == 1
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={**params, "offset": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+    assert response.json()["total"] == 1
+    response = api_client.get("/v2/analytics/spu-roi", headers=headers,
+                              params={"view": "table", "shop_pk": shop_pk, "q": "TEST_MISSING"})
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
+    assert api_client.get("/v2/analytics/spu-roi", headers=headers, params={"view": "table"}).status_code == 422

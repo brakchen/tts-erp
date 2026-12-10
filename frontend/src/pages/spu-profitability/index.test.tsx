@@ -86,27 +86,18 @@ it('standard selection recovers from cooldown without notifying the focused over
   expect(screen.getByRole('button', { name: '查询' })).toBeEnabled();
   expect(onFocused).not.toHaveBeenCalled();
 });
-it('shows only standard filters and details while retaining the prediction query control', async () => {
+it('loads only table data for the standard page and omits unused prediction controls', async () => {
   await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   expect(screen.queryByRole('region', { name: '经营概览' })).not.toBeInTheDocument();
-  for (const name of ['销售', '成本', '利润', '历史预测依据']) expect(screen.queryByLabelText(name)).not.toBeInTheDocument();
-  expect(document.getElementById('kpi-net-profit')).toBeNull();
   expect(screen.queryByRole('group', { name: '快捷日期范围' })).not.toBeInTheDocument();
-  const filters = screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' });
-  const details = screen.getByRole('region', { name: '商品经营明细' });
-  expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
-  expect(details).toContainElement(screen.getByRole('button', { name: /预测样本天数/ }));
-  expect(details).toContainElement(screen.getByLabelText('TEST 盈利行'));
-  expect(details).toContainElement(screen.getByRole('navigation', { name: 'SPU ROI 分页' }));
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: /预测样本天数/ }));
-  await user.click(await screen.findByRole('option', { name: '90 天' }));
-  await waitFor(() => {
-    const latest = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
-    expect(new URL(latest.url, location.origin).searchParams.get('projection_lookback_days')).toBe('90');
-  });
+  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
+  const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
+  const params = new URL(read.url, location.origin).searchParams;
+  expect(params.get('view')).toBe('table');
+  expect(params.has('projection_lookback_days')).toBe(false);
+  expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
+  expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
 });
 it('keeps focused dates with results and the sample control inside profit', async () => {
   const pageId = 'focused-spus';

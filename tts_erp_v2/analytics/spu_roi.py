@@ -28,6 +28,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     PriceFxUnavailable,
     PriceMetric,
     PriceStatsOverview,
+    ProfitabilityListing,
     ProfitScope,
     ProjectionPolicy,
     ReportingTimezoneUnavailable,
@@ -36,6 +37,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     SpuPriceStats,
     is_price_sort_field,
+    read_listing,
     read_overview,
 )
 from tts_erp_v2.api.deps import get_session
@@ -566,6 +568,28 @@ def _overview_payload(
     }
 
 
+def _listing_payload(result: ProfitabilityListing) -> dict[str, Any]:
+    items = []
+    for row in result.items:
+        # roi_real is needed for the existing default sort, not rendered.
+        item = {key: _wire_value(key, value) for key, value in row.items() if key != "roi_real"}
+        stats = result.price_stats.by_spu.get(int(row["spu_pk"])) if result.price_stats else None
+        if stats is not None:
+            item["priceStats"] = {
+                name: {"mean": _fmt(metric.mean_cny, _MONEY_Q),
+                       "median": _fmt(metric.median_cny, _MONEY_Q),
+                       **({"estimated": metric.estimated} if name == "purchase" else {})}
+                for name, metric in (("purchase", stats.purchase),
+                                     ("originalSale", stats.original_sale), ("paid", stats.paid))
+            }
+        items.append(item)
+    return {
+        "items": items, "total": result.total,
+        "meta": {"fx": {"as_of_at": _iso_utc(result.fx.as_of)},
+                 "presentation": {"default_cost_alert_message": _DEFAULT_COST_ALERT_MESSAGE}},
+    }
+
+
 def _scope(
     shop_pk,
     w_start,
@@ -620,6 +644,7 @@ def list_spu_roi(
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
+    response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
 ) -> Any:
     if scope == "all" and shop_pk is not None:
         raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
@@ -635,7 +660,8 @@ def list_spu_roi(
             detail=f"sort must be one of {tuple(field.value for field in SortField)}",
         ) from exc
     try:
-        ProjectionPolicy(lookback_days=projection_lookback_days)
+        if response_view == "overview":
+            ProjectionPolicy(lookback_days=projection_lookback_days)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -667,7 +693,15 @@ def list_spu_roi(
         limit=limit,
         offset=offset,
     )
+    if response_view == "table" and shop_pk is None and scope != "all":
+        raise HTTPException(status_code=422, detail="shop_pk is required with view=table")
     try:
+        if response_view == "table":
+            return _listing_payload(read_listing(
+                sess, scope=profit_scope, view=view,
+                listed_only=listed_only, delisted_only=delisted_only,
+                tiktok_only=scope == "all",
+            ))
         result = read_overview(
             sess,
             scope=profit_scope,
@@ -687,7 +721,7 @@ def list_spu_roi(
             request_id=request_id(request),
             retryable=True,
         )
-    except ReportingTimezoneUnavailable as exc:
+    except (ReportingTimezoneUnavailable, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _overview_payload(
         result,

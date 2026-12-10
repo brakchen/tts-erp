@@ -629,6 +629,22 @@ _SQL_ROI_PROJECTION_BODY = """
         WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
     )
     """
+_SQL_CURRENT_FULL_LOSS_COLUMNS = """
+           count(DISTINCT order_pk) FILTER (
+               WHERE is_current_window AND is_completed_full_loss)
+               AS current_strict_full_loss_order_count,
+           coalesce(sum(confirmed_full_loss_qty) FILTER (
+               WHERE is_current_window), 0)
+               AS current_strict_full_loss_qty,
+           coalesce(sum(confirmed_full_loss_qty) FILTER (
+               WHERE is_current_window AND status = 'CANCELLED'), 0)
+               AS current_strict_full_loss_cancelled_qty
+"""
+_SQL_CURRENT_FULL_LOSS = text(
+    _SQL_ROI_PROJECTION_BODY + "SELECT spu_pk, "
+    + _SQL_CURRENT_FULL_LOSS_COLUMNS + " FROM line_facts GROUP BY spu_pk"
+)
+
 _SQL_ROI_PROJECTION_TAIL = """
     SELECT spu_pk,
            count(DISTINCT order_pk) FILTER (
@@ -680,15 +696,7 @@ _SQL_ROI_PROJECTION_TAIL = """
                  AND is_paid AND is_delivery_terminal
                  AND (is_completed_full_loss OR is_return_refund))
                AS projection_delivered_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_current_window AND is_completed_full_loss)
-               AS current_strict_full_loss_order_count,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window), 0)
-               AS current_strict_full_loss_qty,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window AND status = 'CANCELLED'), 0)
-               AS current_strict_full_loss_cancelled_qty,
+""" + _SQL_CURRENT_FULL_LOSS_COLUMNS + """,
            count(DISTINCT order_pk) FILTER (
                WHERE is_projection_target
                  AND is_paid AND NOT is_settled AND status <> 'CANCELLED')
