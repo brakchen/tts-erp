@@ -4408,14 +4408,15 @@ def test_spu_roi_page_uses_bootstrap_responsive_layout(api_client, readonly_key)
 
 
 def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, readonly_key):
-    """HeroUI owns modal visibility; hidden price/fee panels have no display override."""
+    """HeroUI owns modal visibility and the focused fee panel retains native hiding."""
     body, _ = _spu_react_document(api_client, readonly_key)
     page = _react_profitability_source("index.tsx")
     summary = _react_profitability_source("Summary.tsx")
     css = _react_profitability_source("profitability.css")
     assert "<Modal.Backdrop isOpen={Boolean(shops.data && !shop)}" in page
     assert "<Modal.Backdrop isOpen={Boolean(image)}" in page
-    assert "hidden={supported !== true}" in summary
+    assert "PriceSummary" not in page
+    assert 'id="price-summary"' not in summary
     assert "hidden={dismissed || !fee.source}" in summary
     assert "d-flex" not in body + page
     for selector in ("#price-summary", "#fee-card"):
