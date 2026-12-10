@@ -5197,7 +5197,7 @@ def test_spu_roi_tabulator_fills_container_width():
 
 
 def test_spu_roi_table_wrap_content_insets_match_toolbar():
-    """Filter and detail panels reuse shared insets regardless of extra classes."""
+    """Filter and detail content stay aligned; profile-specific cards are tested in React."""
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     page = _react_profitability_source("index.tsx")
@@ -5208,8 +5208,6 @@ def test_spu_roi_table_wrap_content_insets_match_toolbar():
     for label in ("店铺、日期与 SPU 筛选", "商品经营明细"):
         section = next((tag for tag in sections if f'aria-label="{label}"' in tag), None)
         assert section is not None, label
-        classes = re.search(r'\bclassName="([^"]+)"', section)
-        assert classes is not None and "erp-panel" in classes[1].split(), label
     assert "<Selection " in page and "<Summary " in page
     panel = re.search(r"\.erp-panel\s*\{([^}]*)\}", workspace)
     assert panel is not None and re.search(r"\bpadding\s*:", panel[1])
