@@ -23,6 +23,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     reporting_timezone,
 )
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
+from tts_erp_v2.reporting.purchase_cost import DEFAULT_PURCHASE_UNIT_COST_CNY
 
 Period = Literal["today", "yesterday", "week", "month", "all"]
 ZERO = Decimal(0)
@@ -59,8 +60,10 @@ class Facts:
     ads: Decimal = ZERO
     revenue: Decimal = ZERO
     procurement: Decimal = ZERO
-    missing_prices: int = 0
+    default_price_lines: int = 0
+    missing_quantities: int = 0
     missing_sales: int = 0
+    unlinked_lines: int = 0
     projected_revenue: Decimal | None = None
 
     def add(self, other: Facts) -> None:
@@ -70,12 +73,18 @@ class Facts:
         self.ads += other.ads
         self.revenue += other.revenue
         self.procurement += other.procurement
-        self.missing_prices += other.missing_prices
+        self.default_price_lines += other.default_price_lines
+        self.missing_quantities += other.missing_quantities
         self.missing_sales += other.missing_sales
+        self.unlinked_lines += other.unlinked_lines
+
+    @property
+    def missing_prices(self) -> int:
+        return self.default_price_lines + self.missing_quantities
 
     def values(self) -> dict[str, str | None]:
-        cost = self.procurement + self.ads if self.missing_prices == 0 else None
-        has_profit_inputs = cost is not None and self.missing_sales == 0
+        cost = self.procurement + self.ads if self.missing_quantities == 0 else None
+        has_revenue_inputs = self.missing_sales == 0 and self.unlinked_lines == 0
         _, _, roi, breakeven = daily_roi_ratios(
             nc_prime_cny=ZERO,
             spend_cny=self.ads,
@@ -88,11 +97,11 @@ class Facts:
             "orders": self.orders,
             "ads": self.ads,
             "adRoi": roi,
-            "breakeven": breakeven if has_profit_inputs else None,
+            "breakeven": breakeven if has_revenue_inputs else None,
             "procurement": self.procurement if cost is not None else None,
             "cost": cost,
             "profit": self.revenue - cost
-            if cost is not None and has_profit_inputs
+            if cost is not None and has_revenue_inputs
             else None,
             "forecast": self.projected_revenue - cost
             if cost is not None and self.projected_revenue is not None
@@ -140,8 +149,9 @@ def _series(
 
 
 def matrix(shops: list[ShopPeriod]) -> dict:
+    default_price = str(DEFAULT_PURCHASE_UNIT_COST_CNY)
     if not shops:
-        return {"rows": [], "rangeLabel": "按店铺当地日历"}
+        return {"rows": [], "rangeLabel": "按店铺当地日历", "defaultPurchaseUnitCost": default_price}
     # Align bounded periods by relative day even if local dates differ across shops.
     first = shops[0].window
     all_daily: dict[date, Facts] = defaultdict(Facts)
@@ -173,8 +183,12 @@ def matrix(shops: list[ShopPeriod]) -> dict:
                 "previous": shop.previous.values() if shop.previous else None,
                 "missingPrices": shop.current.missing_prices,
                 "previousMissingPrices": shop.previous.missing_prices if shop.previous else None,
+                "defaultPriceLines": shop.current.default_price_lines,
+                "previousDefaultPriceLines": shop.previous.default_price_lines if shop.previous else None,
                 "missingSales": shop.current.missing_sales,
                 "previousMissingSales": shop.previous.missing_sales if shop.previous else None,
+                "unlinkedLines": shop.current.unlinked_lines,
+                "previousUnlinkedLines": shop.previous.unlinked_lines if shop.previous else None,
                 "days": _series(
                     w.start or min(shop.daily, default=None),
                     w.end or max(shop.daily, default=None),
@@ -186,11 +200,11 @@ def matrix(shops: list[ShopPeriod]) -> dict:
     label = (
         first.label() if all(s.window == first for s in shops) else "按各店当地日期对齐"
     )
-    return {"rows": rows, "rangeLabel": label}
+    return {"rows": rows, "rangeLabel": label, "defaultPurchaseUnitCost": default_price}
 
 
 # Use order-line snapshots when the product sync arrived later than the order.
-# Every sold variant uses the maintained price of its parent product.
+# Prefer the parent product's maintained price, with a per-unit default.
 _ORDER_DAYS = text(f"""
 WITH paid AS (
     SELECT id, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
@@ -201,10 +215,11 @@ WITH paid AS (
 )
 SELECT o.day, count(DISTINCT o.id) AS orders,
        coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
-       coalesce(sum(l.quantity * m.unit_cost), 0) AS procurement,
-       count(*) FILTER (WHERE l.quantity IS NULL OR
-                             (l.quantity <> 0 AND m.unit_cost IS NULL)) AS missing,
-       count(*) FILTER (WHERE l.quantity IS NULL OR l.unit_price IS NULL) AS missing_sales
+       coalesce(sum(l.quantity * coalesce(m.unit_cost, :default_unit_cost)), 0) AS procurement,
+       count(*) FILTER (WHERE l.quantity <> 0 AND m.unit_cost IS NULL) AS default_price_lines,
+       count(*) FILTER (WHERE l.quantity IS NULL) AS missing_quantities,
+       count(*) FILTER (WHERE l.quantity IS NULL OR l.unit_price IS NULL) AS missing_sales,
+       count(l.id) FILTER (WHERE {SHOP_PRODUCT_PK} IS NULL) AS unlinked_lines
 FROM paid o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
 {SHOP_PRODUCT_JOINS}
 LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
@@ -258,6 +273,7 @@ def _read_shop(
         "resolved_shop_pk": pk,
         "zone": str(zone),
         "statuses": list(PAID_SALES_ORDER_STATUSES),
+        "default_unit_cost": DEFAULT_PURCHASE_UNIT_COST_CNY,
         "start": datetime.combine(start, time.min, zone) if start else None,
         "stop": datetime.combine(end + DAY, time.min, zone) if end else None,
     }
@@ -266,8 +282,10 @@ def _read_shop(
         bucket.orders = row["orders"]
         bucket.gmv = row["gmv_vnd"] / vnd_per_cny
         bucket.procurement = row["procurement"]
-        bucket.missing_prices = row["missing"]
+        bucket.default_price_lines = row["default_price_lines"]
+        bucket.missing_quantities = row["missing_quantities"]
         bucket.missing_sales = row["missing_sales"]
+        bucket.unlinked_lines = row["unlinked_lines"]
     for row in session.execute(
         _AD_DAYS, {"seller": shop["shop_id"], "start": start, "end": end}
     ).mappings():
@@ -292,7 +310,7 @@ def _read_shop(
                 or (day is not None and hi is not None and lo <= day <= hi)
             ]
         )
-        if not total.missing_prices and not total.missing_sales:
+        if not total.missing_sales and not total.unlinked_lines:
             if total.orders == 0:
                 total.projected_revenue = total.revenue
             else:

@@ -863,7 +863,7 @@ def test_cockpit_page_renders_through_the_react_renderer(api_client, readonly_ke
     assert _bootstrap(response.text)["pageId"] == "bi-cockpit"
 
 
-def test_comparison_prices_variants_by_parent_and_propagates_missing_price(db_engine, seeded):
+def test_comparison_prices_variants_by_parent_and_defaults_missing_price(db_engine, seeded):
     from sqlalchemy import event
 
     from tts_erp_v2.analytics.shop_comparison import read_matrix
@@ -900,8 +900,14 @@ def test_comparison_prices_variants_by_parent_and_propagates_missing_price(db_en
         assert Decimal(result[1]["days"][0]["values"]["profit"]) == Decimal(result[1]["current"]["profit"])
         sess.execute(text("UPDATE procurement.manual_product_costs SET valid_to=now() WHERE spu_pk=:spu"), params)
         missing = read_matrix(sess, shops, "yesterday", timestamp)["rows"][0]
-        assert missing["current"]["profit"] is None and missing["current"]["orders"] == "1"
-        assert missing["missingPrices"] == 2
+        assert missing["current"]["orders"] == "1"
+        assert Decimal(missing["current"]["procurement"]) == 120
+        assert Decimal(missing["previous"]["procurement"]) == 40
+        assert missing["missingPrices"] == missing["defaultPriceLines"] == 2
+        assert missing["previousDefaultPriceLines"] == 1
+        assert money(
+            Decimal(result[0]["current"]["profit"]) - Decimal(missing["current"]["profit"])
+        ) == money(Decimal(45))
         assert not any("miaoshou.purchase_prices" in sql for sql in observed)
 
 
@@ -972,7 +978,9 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         result = api_client.get("/v2/bi/shop-comparison", params={"period": period},
                                 headers={"X-API-Key": readonly_key})
         assert result.status_code == 200, result.text
-        return result.json()["rows"]
+        payload = result.json()
+        assert payload["defaultPurchaseUnitCost"] == "40"
+        return payload["rows"]
 
     net_revenue = settled_vnd / VND_PER_CNY
     spend = 15 * USD_CNY
@@ -986,18 +994,24 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         for field, expected in totals.items():
             assert money(Decimal(row["current"][field])) == money(Decimal(expected)), field
         assert row["missingPrices"] == row["missingSales"] == row["previousMissingSales"] == 0
-        assert row["previousMissingPrices"] == 1
-        assert row["previous"]["profit"] is None
+        assert row["defaultPriceLines"] == 0
+        assert row["previousMissingPrices"] == row["previousDefaultPriceLines"] == 1
+        assert Decimal(row["previous"]["procurement"]) == 40
+        assert Decimal(row["previous"]["cost"]) == 40 + 5 * USD_CNY
+        assert row["previous"]["profit"] is not None
         assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
 
     for period in ("week", "month", "all"):
         row = get_rows(period)[0]
         assert row["current"]["orders"] == "2"
         assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
-        assert row["missingPrices"] == 1
-        assert row["current"]["profit"] is None
+        assert row["missingPrices"] == row["defaultPriceLines"] == 1
+        assert Decimal(row["current"]["procurement"]) == 90
+        assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
+        assert row["current"]["profit"] is not None
+        assert row["current"]["forecast"] is not None
         if period == "all":
-            assert row["previousMissingPrices"] is row["previousMissingSales"] is None
+            assert row["previousDefaultPriceLines"] is row["previousMissingSales"] is None
     assert get_rows("yesterday")[0]["current"]["orders"] == "1"
 
     with Session(db_engine) as session:
@@ -1010,3 +1024,23 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert row["missingSales"] == 1
         assert row["current"]["gmv"] is row["current"]["profit"] is None
         assert row["current"]["forecast"] is row["current"]["breakeven"] is None
+
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.sales_order_lines SET quantity = NULL WHERE id = :line"),
+                        {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["missingSales"] == row["missingPrices"] == 1
+        assert row["defaultPriceLines"] == 0
+        assert row["current"]["procurement"] is row["current"]["cost"] is None
+
+    with Session(db_engine) as session:
+        session.execute(text("""
+            UPDATE commerce.sales_order_lines SET quantity = 2, unit_price = 500000,
+                sku_pk = NULL, external_product_id_snapshot = NULL WHERE id = :line
+        """), {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["unlinkedLines"] == row["defaultPriceLines"] == 1
+        assert Decimal(row["current"]["procurement"]) == 80
+        assert row["current"]["profit"] is row["current"]["forecast"] is None
