@@ -220,12 +220,36 @@ describe('business cockpit page', () => {
 
     await waitFor(() => expect(screen.getByText('正在加载经营数据')).toBeVisible());
     expect(screen.getByText('正在按当前筛选条件计算经营指标，请稍候…')).toBeVisible();
+    expect(document.querySelector('[data-cockpit-skeleton]')).toBeVisible();
+    expect(document.querySelector('[data-cockpit-skeleton]')?.parentElement).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('region', { name: 'GMV' })).toBeNull();
     // 页面内不再保留内联加载文案。
     expect(screen.queryByText('经营数据加载中…')).toBeNull();
 
     await act(async () => { finish(); });
     await screen.findByRole('region', { name: 'GMV' });
+    expect(document.querySelector('[data-cockpit-skeleton]')).toBeNull();
     await waitFor(() => expect(screen.queryByText('正在加载经营数据')).toBeNull());
+  });
+
+  it('replaces old metrics and both charts with skeletons during a new query, then stops on failure', async () => {
+    let finish!: () => void;
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (!url.includes('/v2/bi/cockpit') || ++calls === 1) return Promise.resolve(responses(url));
+      return new Promise<Response>(resolve => { finish = () => resolve(json({}, 500)); });
+    }));
+    render(<Cockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    expect(document.querySelector('[data-cockpit-skeleton]')).toBeVisible();
+    expect(screen.queryByText('¥1,000.00')).toBeNull();
+    expect(screen.queryByRole('img', { name: '趋势图占位' })).toBeNull();
+    expect(screen.queryByRole('img', { name: /ROI 趋势图占位/ })).toBeNull();
+    await act(async () => { finish(); });
+    expect(await screen.findByText('经营数据加载失败')).toBeVisible();
+    expect(document.querySelector('[data-cockpit-skeleton]')).toBeNull();
+    expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
   });
 
   it('renders the four ROI trend card from the payload series without extra requests', async () => {
