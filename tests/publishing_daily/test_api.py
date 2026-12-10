@@ -90,7 +90,7 @@ def test_executor_grant_reads_and_controls_keep_role_and_payload_guards(
 
 
 @pytest.mark.parametrize("field,extra", [
-    ("resources", "device:TEST_other"),
+    ("resources", "device:TESTOTHER"),
     ("operations", "publish_one"),
     ("shopPks", None),
 ])
@@ -105,14 +105,14 @@ def test_readwrite_executor_grant_keeps_requested_scope_boundaries(
     )
     db_session.add(shop)
     db_session.flush()
-    for index, serial in enumerate(("TEST_granted", "TEST_other"), start=1):
+    for index, serial in enumerate(("TESTGRANTED", "TESTOTHER"), start=1):
         db_session.add(DailyDeviceBinding(
             device_serial=serial, shop_pk=shop.id, machine_index=index,
             machine_label=f"TEST machine {index}", enabled=True, version=1,
             created_by="TEST", updated_by="TEST",
         ))
     db_session.commit()
-    scope = {"resources": ["device:TEST_granted"], "operations": ["precheck_device"], "shopPks": [shop.id]}
+    scope = {"resources": ["device:TESTGRANTED"], "operations": ["precheck_device"], "shopPks": [shop.id]}
     registration = {
         **scope, "sessionToken": "TEST_token_" + uuid4().hex,
         "clientInstance": "TEST_client_" + uuid4().hex, "protocolVersion": "1",
