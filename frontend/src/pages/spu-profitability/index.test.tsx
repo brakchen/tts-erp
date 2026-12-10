@@ -86,7 +86,29 @@ it('standard selection recovers from cooldown without notifying the focused over
   expect(screen.getByRole('button', { name: '查询' })).toBeEnabled();
   expect(onFocused).not.toHaveBeenCalled();
 });
-it.each(['spu-roi', 'focused-spus'] as const)('keeps %s dates with results and the sample control inside profit', async (pageId) => {
+it('shows only standard filters and details while retaining the prediction query control', async () => {
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.queryByRole('region', { name: '经营概览' })).not.toBeInTheDocument();
+  for (const name of ['销售', '成本', '利润', '历史预测依据']) expect(screen.queryByLabelText(name)).not.toBeInTheDocument();
+  expect(document.getElementById('kpi-net-profit')).toBeNull();
+  const filters = screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' });
+  const details = screen.getByRole('region', { name: '商品经营明细' });
+  expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
+  expect(details).toContainElement(screen.getByRole('button', { name: /预测样本天数/ }));
+  expect(details).toContainElement(screen.getByLabelText('TEST 盈利行'));
+  expect(details).toContainElement(screen.getByRole('navigation', { name: 'SPU ROI 分页' }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /预测样本天数/ }));
+  await user.click(await screen.findByRole('option', { name: '90 天' }));
+  await waitFor(() => {
+    const latest = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
+    expect(new URL(latest.url, location.origin).searchParams.get('projection_lookback_days')).toBe('90');
+  });
+});
+it('keeps focused dates with results and the sample control inside profit', async () => {
+  const pageId = 'focused-spus';
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   const overview = screen.getByRole('region', { name: '经营概览' });
@@ -243,7 +265,7 @@ it('explains only the typed missing-FX error and leaves no old successful result
   overviewError = { code: 'FX_RATE_UNAVAILABLE' };
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   // 失败提示统一走 toast，重试入口在 toast 的 action 上。
-  expect(await screen.findByText('经营概览加载失败')).toBeVisible();
+  expect(await screen.findByText('经营数据加载失败')).toBeVisible();
   expect(screen.getByText('汇率数据缺失，无法计算结果')).toBeVisible();
   const before = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).length;
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
