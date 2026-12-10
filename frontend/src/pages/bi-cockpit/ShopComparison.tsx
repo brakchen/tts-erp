@@ -60,9 +60,9 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
       <div className="max-w-full overflow-x-auto rounded-lg border border-default">
         <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
           <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
-          <thead className="bg-default/40"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2 text-left">店铺</th>
+          <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
             {columns.map(k => <th scope="col" key={k}><button type="button" aria-pressed={k === metric}
-              className={'w-full px-2 py-2 text-right ' + (metric === k ? 'text-accent' : '')}
+              className={'w-full px-2 py-2 text-center ' + (metric === k ? 'text-accent' : '')}
               onClick={() => setMetric(k)}>{metrics[k]}</button></th>)}</tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
             <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
