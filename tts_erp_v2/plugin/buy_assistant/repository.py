@@ -15,7 +15,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import (
+    BigInteger,
+    any_,
+    bindparam,
+    delete,
+    select,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -205,18 +213,27 @@ def soft_delete_stale_suppliers(
     """
     deleted_at = now or datetime.now(UTC)
     cutoff = deleted_at - timedelta(days=retention_days)
-    ids = session.execute(
-        select(BuyAssistantSupplier.id)
-        .where(BuyAssistantSupplier.deleted_at.is_(None))
-        .where(BuyAssistantSupplier.updated_at < cutoff)
-        .order_by(BuyAssistantSupplier.id)
-        .with_for_update()
-    ).scalars().all()
+    ids = (
+        session.execute(
+            select(BuyAssistantSupplier.id)
+            .where(BuyAssistantSupplier.deleted_at.is_(None))
+            .where(BuyAssistantSupplier.updated_at < cutoff)
+            .order_by(BuyAssistantSupplier.id)
+            .with_for_update()
+        )
+        .scalars()
+        .all()
+    )
     if not ids:
         return 0
+    # ANY(BIGINT[]) 整体绑定：IN 列表会展开为每行一个参数，积压超过
+    # PostgreSQL 65535 参数上限时清扫会持续失败
     result = session.execute(
         update(BuyAssistantSupplier)
-        .where(BuyAssistantSupplier.id.in_(ids))
+        .where(
+            BuyAssistantSupplier.id
+            == any_(bindparam("stale_ids", ids, type_=ARRAY(BigInteger)))
+        )
         .values(deleted_at=deleted_at)
     )
     return result.rowcount  # type: ignore[union-attr]
