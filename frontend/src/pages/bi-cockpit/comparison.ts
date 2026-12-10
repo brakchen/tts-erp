@@ -25,7 +25,6 @@ export interface ComparisonRow {
 }
 export interface Comparison {
   rows: ComparisonRow[];
-  rangeLabel: string;
   defaultPurchaseUnitCost: string;
 }
 

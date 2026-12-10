@@ -255,27 +255,3 @@ export function decodeShopOptions(value: unknown): ShopOption[] {
     };
   });
 }
-
-export function decodeCoverage(value: unknown): { total_spus: number | null; missing_cost_spus: number | null } {
-  const row = object(value);
-  return {
-    total_spus: row.total_spus === null || row.total_spus === undefined ? null : count(row.total_spus),
-    missing_cost_spus: row.missing_cost_spus === null || row.missing_cost_spus === undefined ? null : count(row.missing_cost_spus),
-  };
-}
-
-export interface SyncJob {
-  job_name: string;
-  severity: string;
-  last_status: string | null;
-}
-
-export function decodeSyncStatus(value: unknown): { jobs: SyncJob[] } {
-  const row = object(value);
-  return {
-    jobs: array(row.jobs, (entry) => {
-      const job = object(entry);
-      return { job_name: text(job.job_name), severity: text(job.severity), last_status: nullableText(job.last_status) };
-    }),
-  };
-}

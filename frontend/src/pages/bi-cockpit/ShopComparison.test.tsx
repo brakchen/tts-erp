@@ -18,6 +18,7 @@ it('keeps stores visible while switching the selected metric, shop and compariso
   vi.stubGlobal('fetch', fetchMock);
   render(<ShopComparison rootPath="/tts" />);
   await screen.findByRole('rowheader', { name: '全部店铺' });
+  expect(screen.queryByText(/TEST 范围|金额单位/)).not.toBeInTheDocument();
   expect(screen.getByText(/上期 1 条明细按 40 元\/件估算采购成本/)).toBeVisible();
   expect(screen.getByRole('button', { name: '全部店铺 采购成本' })).toHaveTextContent('40');
   fireEvent.click(screen.getByRole('button', { name: '3店-TEST GMV' }));
