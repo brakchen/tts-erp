@@ -5,6 +5,14 @@ import ComparisonCharts from './ComparisonCharts';
 import { displayDifference, formatValue, metrics, presets, valueOf, type Comparison, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
+
+function missingDetails(period: string, prices: number | null, sales: number | null) {
+  return [
+    prices && `${period}有 ${prices} 条明细缺少采购价或件数`,
+    sales && `${period}有 ${sales} 条明细缺少销售单价或件数`,
+  ].filter(Boolean);
+}
+
 export default function ShopComparison({ rootPath }: { rootPath: string }) {
   const [period, setPeriod] = useState<Period>('week');
   const [metric, setMetric] = useState<Metric>('profit');
@@ -29,6 +37,10 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     return () => { controller.abort(); toast.close(loading); if (failure) toast.close(failure); };
   }, [rootPath, period, revision]);
   const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
+  const missing = selected ? [
+    ...missingDetails('本期', selected.missingPrices, selected.missingSales),
+    ...missingDetails('上期', selected.previousMissingPrices, selected.previousMissingSales),
+  ] : [];
   return <Card aria-label="店铺经营对比" className="min-w-0"><Card.Content className="min-w-0 gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="text-lg font-semibold">店铺经营对比</h2>
@@ -62,7 +74,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
             })}</tr>)}</tbody>
         </table>
       </div>
-      {selected.missingPrices > 0 && <p className="text-xs text-muted">{selected.name}有 {selected.missingPrices} 条订单明细缺少商品采购价或件数，相关指标显示为 —。</p>}
+      {missing.length > 0 && <p className="text-xs text-muted">{selected.name}：{missing.join('，')}，受影响的指标和差额显示为 —。</p>}
       <ComparisonCharts rows={data.rows} row={selected} metric={metric} all={period === 'all'} />
     </>}
   </Card.Content></Card>;

@@ -187,6 +187,7 @@ def _read_overview_in_snapshot(
     projection_lookback_days: int = 30,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
+    resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _implementation._scope_catalog_flags(
         scope,
@@ -213,6 +214,7 @@ def _read_overview_in_snapshot(
         projection_lookback_days=projection_lookback_days,
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
+        resolve_shop_lines=resolve_shop_lines,
     )
 
 
@@ -235,6 +237,7 @@ def read_overview_in_snapshot(
     calculated_at: datetime,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
+    resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     """Compose reads inside ``consistent_read_snapshot`` with its shared timestamp."""
     return _read_overview_in_snapshot(
@@ -244,6 +247,7 @@ def read_overview_in_snapshot(
         calculated_at=calculated_at,
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
+        resolve_shop_lines=resolve_shop_lines,
     )
 
 

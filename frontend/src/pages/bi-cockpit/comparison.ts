@@ -13,6 +13,9 @@ export interface ComparisonRow {
   current: Values;
   previous: Values | null;
   missingPrices: number;
+  previousMissingPrices: number | null;
+  missingSales: number;
+  previousMissingSales: number | null;
   days: Point[];
   previousDays: Point[];
 }

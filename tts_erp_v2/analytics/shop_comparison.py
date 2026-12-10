@@ -12,6 +12,7 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics._shop_sales_lines import SHOP_PRODUCT_JOINS, SHOP_PRODUCT_PK
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
@@ -59,6 +60,7 @@ class Facts:
     revenue: Decimal = ZERO
     procurement: Decimal = ZERO
     missing_prices: int = 0
+    missing_sales: int = 0
     projected_revenue: Decimal | None = None
 
     def add(self, other: Facts) -> None:
@@ -69,9 +71,11 @@ class Facts:
         self.revenue += other.revenue
         self.procurement += other.procurement
         self.missing_prices += other.missing_prices
+        self.missing_sales += other.missing_sales
 
     def values(self) -> dict[str, str | None]:
         cost = self.procurement + self.ads if self.missing_prices == 0 else None
+        has_profit_inputs = cost is not None and self.missing_sales == 0
         _, _, roi, breakeven = daily_roi_ratios(
             nc_prime_cny=ZERO,
             spend_cny=self.ads,
@@ -80,14 +84,16 @@ class Facts:
             ad_max_spend_cny=self.revenue - self.procurement,
         )
         values = {
-            "gmv": self.gmv,
+            "gmv": self.gmv if self.missing_sales == 0 else None,
             "orders": self.orders,
             "ads": self.ads,
             "adRoi": roi,
-            "breakeven": breakeven if cost is not None else None,
+            "breakeven": breakeven if has_profit_inputs else None,
             "procurement": self.procurement if cost is not None else None,
             "cost": cost,
-            "profit": self.revenue - cost if cost is not None else None,
+            "profit": self.revenue - cost
+            if cost is not None and has_profit_inputs
+            else None,
             "forecast": self.projected_revenue - cost
             if cost is not None and self.projected_revenue is not None
             else None,
@@ -166,6 +172,9 @@ def matrix(shops: list[ShopPeriod]) -> dict:
                 "current": shop.current.values(),
                 "previous": shop.previous.values() if shop.previous else None,
                 "missingPrices": shop.current.missing_prices,
+                "previousMissingPrices": shop.previous.missing_prices if shop.previous else None,
+                "missingSales": shop.current.missing_sales,
+                "previousMissingSales": shop.previous.missing_sales if shop.previous else None,
                 "days": _series(
                     w.start or min(shop.daily, default=None),
                     w.end or max(shop.daily, default=None),
@@ -182,7 +191,7 @@ def matrix(shops: list[ShopPeriod]) -> dict:
 
 # Use order-line snapshots when the product sync arrived later than the order.
 # Every sold variant uses the maintained price of its parent product.
-_ORDER_DAYS = text("""
+_ORDER_DAYS = text(f"""
 WITH paid AS (
     SELECT id, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
     FROM commerce.sales_orders
@@ -194,24 +203,39 @@ SELECT o.day, count(DISTINCT o.id) AS orders,
        coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
        coalesce(sum(l.quantity * m.unit_cost), 0) AS procurement,
        count(*) FILTER (WHERE l.quantity IS NULL OR
-                             (l.quantity <> 0 AND m.unit_cost IS NULL)) AS missing
+                             (l.quantity <> 0 AND m.unit_cost IS NULL)) AS missing,
+       count(*) FILTER (WHERE l.quantity IS NULL OR l.unit_price IS NULL) AS missing_sales
 FROM paid o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
-LEFT JOIN commerce.products_sku sku ON sku.id = l.sku_pk
-LEFT JOIN commerce.products_spu p ON p.shop_pk = :shop_pk AND (
-    p.id = coalesce(sku.spu_pk, l.spu_pk) OR
-    (sku.spu_pk IS NULL AND l.spu_pk IS NULL AND p.spu_id = l.external_product_id_snapshot)
-)
-LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = p.id
+{SHOP_PRODUCT_JOINS}
+LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
     AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
 GROUP BY o.day
 """)
 
 _AD_DAYS = text("""
-SELECT day, sum(mixed_real_cost) AS spend, sum(onsite_roi2_shopping_value) AS gmv
-FROM plugin.ad_daily
-WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-  AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
-  AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
+WITH candidates AS (
+    SELECT advertiser_id, campaign_id, product_id, day, mixed_real_cost,
+           onsite_roi2_shopping_value, updated_at, false AS realtime
+    FROM plugin.ad_daily
+    WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+      AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
+      AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
+    UNION ALL
+    SELECT advertiser_id, campaign_id, product_id, day, mixed_real_cost,
+           onsite_roi2_shopping_value, updated_at, true AS realtime
+    FROM plugin.ad_today
+    WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+      AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
+      AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
+), latest AS (
+    SELECT DISTINCT ON (advertiser_id, campaign_id, product_id, day)
+           day, mixed_real_cost, onsite_roi2_shopping_value
+    FROM candidates
+    ORDER BY advertiser_id, campaign_id, product_id, day, updated_at DESC NULLS LAST, realtime
+)
+SELECT day, coalesce(sum(mixed_real_cost), 0) AS spend,
+       coalesce(sum(onsite_roi2_shopping_value), 0) AS gmv
+FROM latest
 GROUP BY day
 """)
 
@@ -231,6 +255,7 @@ def _read_shop(
     days: dict[date | None, Facts] = defaultdict(Facts)
     params = {
         "shop_pk": pk,
+        "resolved_shop_pk": pk,
         "zone": str(zone),
         "statuses": list(PAID_SALES_ORDER_STATUSES),
         "start": datetime.combine(start, time.min, zone) if start else None,
@@ -242,6 +267,7 @@ def _read_shop(
         bucket.gmv = row["gmv_vnd"] / vnd_per_cny
         bucket.procurement = row["procurement"]
         bucket.missing_prices = row["missing"]
+        bucket.missing_sales = row["missing_sales"]
     for row in session.execute(
         _AD_DAYS, {"seller": shop["shop_id"], "start": start, "end": end}
     ).mappings():
@@ -266,7 +292,7 @@ def _read_shop(
                 or (day is not None and hi is not None and lo <= day <= hi)
             ]
         )
-        if not total.missing_prices:
+        if not total.missing_prices and not total.missing_sales:
             if total.orders == 0:
                 total.projected_revenue = total.revenue
             else:
@@ -276,6 +302,7 @@ def _read_shop(
                     view=RowView(limit=1),
                     calculated_at=now,
                     manual_costs_only=True,
+                    resolve_shop_lines=True,
                 )
                 total.projected_revenue = engine.totals.projected_net_revenue
         return total

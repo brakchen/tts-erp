@@ -8,6 +8,7 @@ all-shops timezone split, and the request validation.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -892,3 +893,110 @@ def test_comparison_prices_variants_by_parent_and_propagates_missing_price(db_en
         assert missing["current"]["profit"] is None and missing["current"]["orders"] == "1"
         assert missing["missingPrices"] == 2
         assert not any("miaoshou.purchase_prices" in sql for sql in observed)
+
+
+@pytest.mark.parametrize("product_link", ["sku", "snapshot"])
+def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
+    api_client, readonly_key, db_engine, seeded, monkeypatch, product_link
+):
+    from tts_erp_v2.analytics import cockpit
+
+    @contextmanager
+    def snapshot_at_seed_date(session):
+        with consistent_read_snapshot(session):
+            yield datetime(2026, 9, 1, 9, tzinfo=UTC)
+
+    monkeypatch.setattr(cockpit, "consistent_read_snapshot", snapshot_at_seed_date)
+    with Session(db_engine) as session:
+        shop_pk, spu_pk = seeded["shop_pk"], seeded["spu_pk"]
+        session.execute(text("UPDATE commerce.shops SET shop_alias = '3店-TEST' WHERE id = :id"),
+                        {"id": shop_pk})
+        previous_spu = _seed_spu(session, shop_pk, spu_id="TEST_UNPRICED")
+        sku_pk = session.execute(text("INSERT INTO commerce.products_sku (spu_pk, sku_id) "
+                                      "VALUES (:spu, 'TEST_COCKPIT_SKU') RETURNING id"),
+                                 {"spu": spu_pk}).scalar_one()
+        session.execute(text("INSERT INTO procurement.manual_product_costs (spu_pk, unit_cost, currency) "
+                             "VALUES (:spu, 25, 'CNY')"), {"spu": spu_pk})
+        line_pk = session.execute(text("""
+            UPDATE commerce.sales_order_lines l
+            SET spu_pk = NULL, sku_pk = :sku, external_product_id_snapshot = :external_product
+            FROM commerce.sales_orders o
+            WHERE l.order_pk = o.id AND o.shop_pk = :shop AND o.order_id = 'TEST_COCKPIT_ORDER_CURRENT'
+            RETURNING l.id
+        """), {"shop": shop_pk, "sku": sku_pk if product_link == "sku" else None,
+               "external_product": SPU_ID if product_link == "snapshot" else None}).scalar_one()
+        session.execute(text("""
+            UPDATE commerce.sales_order_lines l SET spu_pk = :spu
+            FROM commerce.sales_orders o
+            WHERE l.order_pk = o.id AND o.shop_pk = :shop AND o.order_id = 'TEST_COCKPIT_ORDER_PREVIOUS'
+        """), {"shop": shop_pk, "spu": previous_spu})
+        settled_vnd = Decimal(500000)
+        session.execute(text("""
+            WITH statement AS (
+                INSERT INTO finance.settlement_statements (external_statement_id, statement_time, currency)
+                VALUES ('TEST_COCKPIT_STATEMENT', '2026-09-01T08:30:00Z', 'VND') RETURNING id
+            ), transaction AS (
+                INSERT INTO finance.settlement_transactions
+                    (settlement_statement_id, external_transaction_id, order_pk, transaction_time)
+                SELECT statement.id, 'TEST_COCKPIT_TRANSACTION', l.order_pk, '2026-09-01T08:30:00Z'
+                FROM statement CROSS JOIN commerce.sales_order_lines l WHERE l.id = :line
+                RETURNING id
+            )
+            INSERT INTO finance.settlement_components (transaction_id, component_code, amount, currency)
+            SELECT id, 'SETTLEMENT', :settled, 'VND' FROM transaction
+        """), {"line": line_pk, "settled": settled_vnd})
+        session.execute(text("""
+            INSERT INTO plugin.ad_today
+                (seller_id, advertiser_id, campaign_id, product_id, endpoint, day,
+                 mixed_real_cost, onsite_roi2_shopping_value, updated_at)
+            SELECT seller_id, advertiser_id, candidate.campaign_id, product_id, endpoint, day,
+                   candidate.spend, candidate.gmv, updated_at + interval '1 second'
+            FROM plugin.ad_daily
+            CROSS JOIN (VALUES ('TEST_CAMPAIGN_2026-09-01', 12, 60), ('TEST_LIVE_ONLY', 3, 15))
+                AS candidate(campaign_id, spend, gmv)
+            WHERE seller_id = :seller AND day = DATE '2026-09-01'
+        """), {"seller": SELLER})
+        session.commit()
+
+    def get_rows(period):
+        result = api_client.get("/v2/bi/shop-comparison", params={"period": period},
+                                headers={"X-API-Key": readonly_key})
+        assert result.status_code == 200, result.text
+        return result.json()["rows"]
+
+    net_revenue = settled_vnd / VND_PER_CNY
+    spend = 15 * USD_CNY
+    totals = {
+        "gmv": Decimal(1000000) / VND_PER_CNY, "orders": 1, "ads": spend,
+        "adRoi": 5, "breakeven": 75 * USD_CNY / (net_revenue - 50),
+        "procurement": 50, "cost": 50 + spend,
+        "profit": net_revenue - 50 - spend, "forecast": net_revenue - 50 - spend,
+    }
+    for row in get_rows("today"):
+        for field, expected in totals.items():
+            assert money(Decimal(row["current"][field])) == money(Decimal(expected)), field
+        assert row["missingPrices"] == row["missingSales"] == row["previousMissingSales"] == 0
+        assert row["previousMissingPrices"] == 1
+        assert row["previous"]["profit"] is None
+        assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
+
+    for period in ("week", "month", "all"):
+        row = get_rows(period)[0]
+        assert row["current"]["orders"] == "2"
+        assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
+        assert row["missingPrices"] == 1
+        assert row["current"]["profit"] is None
+        if period == "all":
+            assert row["previousMissingPrices"] is row["previousMissingSales"] is None
+    assert get_rows("yesterday")[0]["current"]["orders"] == "1"
+
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.sales_order_lines SET unit_price = NULL WHERE id = :line"),
+                        {"line": line_pk})
+        session.commit()
+    for row in get_rows("today"):
+        assert row["current"]["orders"] == "1"
+        assert Decimal(row["current"]["procurement"]) == 50
+        assert row["missingSales"] == 1
+        assert row["current"]["gmv"] is row["current"]["profit"] is None
+        assert row["current"]["forecast"] is row["current"]["breakeven"] is None

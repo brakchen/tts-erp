@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.spu_profitability import _query_reader
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
@@ -1961,6 +1962,9 @@ def _resolve_shop_fee(
 # ═════════════════════════════════════════════════════════════════════
 
 
+_SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
+
+
 def daily_revenue(
     sess: Session, *, scope: ProfitScope, calculated_at: datetime, vnd_per_cny: Decimal,
 ) -> dict[date | None, Decimal]:
@@ -1977,10 +1981,11 @@ def daily_revenue(
         fresh_before=calculated_at.date() - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
     ).fee_rate
     params = {"selected_pks": [c["spu_pk"] for c in catalog], "ws": ws, "we": we,
+              "resolved_shop_pk": scope.shop_pk,
               "paid_statuses": list(PAID_SALES_ORDER_STATUSES), "st0": _CASE_COMPLETED_STATUSES[0],
               "st1": _CASE_COMPLETED_STATUSES[1], "reporting_timezone": getattr(tz, "key", "UTC")}
     result: dict[date | None, Decimal] = {}
-    for r in sess.execute(_SQL_ROI_SALES_DAILY, params).mappings():
+    for r in sess.execute(_SQL_SHOP_DAILY_REVENUE, params).mappings():
         net = Decimal(r["settled_net_vnd"] or 0) / vnd_per_cny + unsettled_net(
             Decimal(r["unsettled_sales_vnd"] or 0), Decimal(r["confirmed_unsettled_refund_vnd"] or 0),
             fee, vnd_per_cny)
@@ -2354,6 +2359,14 @@ def _projection_scope_aggregate(
     return fields_out
 
 
+_RESOLVED_SHOP_FACTS = {
+    "sales": with_resolved_shop_lines(_SQL_ROI_SALES),
+    "row_status": with_resolved_shop_lines(_SQL_ROI_ROW_STATUS),
+    "refunds": with_resolved_shop_lines(_SQL_ROI_REFUNDS),
+    "projection": with_resolved_shop_lines(_SQL_ROI_PROJECTION),
+}
+
+
 def _query_spu_roi(
     sess: Session,
     *,
@@ -2375,6 +2388,7 @@ def _query_spu_roi(
     projection_lookback_days: int = 30,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
+    resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     # 费率解析优先级（2026-09-29 用户拍板）：页面覆写 > 店铺实测 > 全局基线。
     # 覆写时全 scope 统一；否则逐店取 reporting.shop_fee_rate_estimates 的
@@ -2539,6 +2553,14 @@ def _query_spu_roi(
         if selected_pks
         else {}
     )
+    if resolve_shop_lines:
+        if shop_pk is None:
+            raise ValueError("resolving order-line products requires a shop")
+        for name, statement in _RESOLVED_SHOP_FACTS.items():
+            if name in fact_queries:
+                fact_queries[name] = ReadQuery(
+                    statement, {**fact_queries[name].params, "resolved_shop_pk": shop_pk}
+                )
     if fee_table_available:
         fact_queries["fees"] = ReadQuery(
             _SQL_SHOP_FEE_RATES,
