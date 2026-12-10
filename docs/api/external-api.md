@@ -77,6 +77,8 @@ credential kinds:
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
+SPU ROI 标准页读取 `GET /v2/analytics/spu-roi?view=table&shop_pk=...`，响应仅含 `items`、`total` 与页头必需的 `meta`。不返回 `totals`、预测与覆盖统计；完整 overview 的既有调用保持原协议。字段及分页取数边界见[标准列表方案](../plans/spu-roi-list-query-2026-12-10.md)。
+
 Key gotchas (read these before writing code):
 
 - **Filter by internal ids, not shop_id.** v2 list endpoints take

@@ -15,3 +15,9 @@ export function decodeOverview(value: unknown): Overview {
   const r = record(value); const total = Number(r.total); if (!Number.isSafeInteger(total) || total < 0) throw new Error('服务器未提供总条数');
   return { items: array(r.items).map((item) => { const row = record(item); return { ...row, spu_pk: identity(row.spu_pk), spu_id: identity(row.spu_id), title: typeof row.title === 'string' ? row.title : null, status: typeof row.status === 'string' ? row.status : null, main_image_url: typeof row.main_image_url === 'string' ? row.main_image_url : null }; }), total, totals: record(r.totals), meta: record(r.meta) };
 }
+
+/** Standard table responses deliberately omit dashboard totals. */
+export function decodeListing(value: unknown): Overview {
+  const r = record(value);
+  return decodeOverview({ ...r, totals: {} });
+}
