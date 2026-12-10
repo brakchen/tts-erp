@@ -270,15 +270,17 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 | --- | --- | --- |
 | `q` | string≤200 | SPU/title 搜索；不能与 `spu_ids` 同传 |
 | `spu_ids` | comma-list≤100，每项≤128 | 精确 scope，必须 `shop_pk` |
-| `scope` | `focused` | 重点关注 scope，必须 `shop_pk` |
+| `scope` | `focused` / `all` | focused 必须 `shop_pk`；all 必须省略 `shop_pk`，查询授权店铺全集且统一使用越南日期 |
 | `sort` | SortField，默认 `roi_real` | 服务端排序 |
 | `order` | `asc|desc`，默认 `asc` | 非 desc 的值当前被 adapter 当 asc；目标应非法值 422 |
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
 | `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态 |
 | `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；精确 / 关注范围保留无活动商品 |
 | `shop_pk` | int≥1 | 内部店铺 PK |
-| `w_start`/`w_end` | ISO date | 经营窗口；店铺当地日含结束日 |
+| `w_start`/`w_end` | ISO date | 经营窗口；越南当地日含结束日 |
 | `projection_lookback_days` | `30|90`，默认30 | 仅改变独立成熟样本与风险率，非法值 422；不复用 `w_start/w_end` |
+
+`scope=all` 在同一快照中复用既有事实查询、全局订单去重、盈利公式与排序/分页，范围限定为全部已授权 TikTok 店铺。经营日期和预测样本统一使用 `Asia/Ho_Chi_Minh`，与单店、旧跨店调用保持一致；`meta.window.timezone` / `meta.projection.timezone` 声明该口径。逐店时区分片与 `shop_windows` 元数据随统一越南日历退役。单店价格统计不扩展到全部模式。
 
 当前请求示例：
 

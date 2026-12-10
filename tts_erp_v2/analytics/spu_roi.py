@@ -633,7 +633,7 @@ def list_spu_roi(
     sess: Session = Depends(get_session),  # noqa: B008
     q: str | None = Query(default=None, max_length=200),
     spu_ids: str | None = Query(default=None, max_length=4096),
-    scope: Literal["focused"] | None = Query(default=None),
+    scope: Literal["focused", "all"] | None = Query(default=None),
     sort: str = Query(default="roi_real"),
     order: str = Query(default="asc"),
     limit: int = Query(default=100, ge=1, le=500),
@@ -646,6 +646,8 @@ def list_spu_roi(
     projection_lookback_days: int = Query(default=30),
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
 ) -> Any:
+    if scope == "all" and shop_pk is not None:
+        raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
     if listed_only and delisted_only:
         raise HTTPException(
             status_code=422, detail="listed_only and delisted_only cannot be combined"
@@ -691,13 +693,14 @@ def list_spu_roi(
         limit=limit,
         offset=offset,
     )
-    if response_view == "table" and shop_pk is None:
+    if response_view == "table" and shop_pk is None and scope != "all":
         raise HTTPException(status_code=422, detail="shop_pk is required with view=table")
     try:
         if response_view == "table":
             return _listing_payload(read_listing(
                 sess, scope=profit_scope, view=view,
                 listed_only=listed_only, delisted_only=delisted_only,
+                tiktok_only=scope == "all",
             ))
         result = read_overview(
             sess,
@@ -706,6 +709,7 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
+            tiktok_only=scope == "all",
         )
     except FxRateUnavailable:
         return _fx_error(request)

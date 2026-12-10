@@ -29,6 +29,7 @@ _SQL_SELECTED_CATALOG = text(
     WHERE """
     + authorized_shop_clause("s")
     + """
+      AND (CAST(:platform AS text) IS NULL OR s.platform = CAST(:platform AS text))
       AND (CAST(:shop_pk AS bigint) IS NULL
            OR cp.shop_pk = CAST(:shop_pk AS bigint))
       AND (CAST(:only_spu_pk AS bigint) IS NULL
@@ -62,6 +63,7 @@ _SQL_WIDE_CATALOG = text(
     WHERE """
     + authorized_shop_clause("s")
     + """
+      AND (CAST(:platform AS text) IS NULL OR s.platform = CAST(:platform AS text))
       AND (CAST(:shop_pk AS bigint) IS NULL
            OR cp.shop_pk = CAST(:shop_pk AS bigint))
       AND (CAST(:only_spu_pk AS bigint) IS NULL
@@ -72,7 +74,7 @@ _SQL_WIDE_CATALOG = text(
 
 
 def wide_spu_query(
-    *, shop_pk: int | None, only_spu_pk: int | None = None
+    *, shop_pk: int | None, only_spu_pk: int | None = None, platform: str | None = None
 ) -> ReadQuery:
     """Build the authorization-scoped catalog read of the wide (大盘) set.
 
@@ -84,7 +86,7 @@ def wide_spu_query(
     """
     return ReadQuery(
         _SQL_WIDE_CATALOG,
-        {"shop_pk": shop_pk, "only_spu_pk": only_spu_pk},
+        {"shop_pk": shop_pk, "only_spu_pk": only_spu_pk, "platform": platform},
     )
 
 
@@ -96,6 +98,7 @@ def selected_spu_query(
     active_only: bool,
     delisted_only: bool = False,
     only_spu_pk: int | None = None,
+    platform: str | None = None,
 ) -> ReadQuery:
     """Build the same authorized catalog read for staged or standalone reads."""
     spu_ids = selection.spu_ids if isinstance(selection, ExactIdsSelection) else None
@@ -103,6 +106,7 @@ def selected_spu_query(
         _SQL_SELECTED_CATALOG,
         {
             "shop_pk": shop_pk,
+            "platform": platform,
             "only_spu_pk": only_spu_pk,
             "q": catalog_search,
             "spu_ids": list(spu_ids) if spu_ids is not None else None,

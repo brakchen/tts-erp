@@ -193,6 +193,7 @@ def _read_overview_in_snapshot(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
+    tiktok_only: bool = False,
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
@@ -219,6 +220,7 @@ def _read_overview_in_snapshot(
         w_start=scope.start_date,
         w_end=scope.end_date,
         projection_lookback_days=projection_lookback_days,
+        tiktok_only=tiktok_only,
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
         resolve_shop_lines=resolve_shop_lines,
@@ -354,6 +356,7 @@ def read_overview(
     listed_only: bool = False,
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
+    tiktok_only: bool = False,
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
 
@@ -366,6 +369,7 @@ def read_overview(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
+            tiktok_only=tiktok_only,
         )
 
 
@@ -594,6 +598,7 @@ def read_listing(
     view: RowView,
     listed_only: bool = False,
     delisted_only: bool = False,
+    tiktok_only: bool = False,
 ) -> ProfitabilityListing:
     """Read only standard-table data, preserving scope-wide metric ordering."""
     if view.sort.value not in TABLE_SORT_FIELDS:
@@ -602,4 +607,5 @@ def read_listing(
         return read_listing_in_snapshot(
             session, scope=scope, view=view, calculated_at=calculated_at,
             listed_only=listed_only, delisted_only=delisted_only,
+            tiktok_only=tiktok_only,
         )

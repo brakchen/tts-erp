@@ -28,6 +28,16 @@ describe('profitability page scope', () => {
     expect(readPreferences(profile)).not.toHaveProperty('feePercent');
     localStorage.removeItem(preferenceKey(profile));
   });
+  it('persists and serializes the all-shop scope without a fake shop PK or precise IDs', () => {
+    const q = initialQuery('spu-roi', '?scope=all&spu_ids=TEST_OLD', { shopPk: '7', sort: 'purchasePriceMean' });
+    expect(q.shopPk).toBe('all'); expect(q.spuIds).toEqual([]); expect(q.sort).toBe('roi_real');
+    const params = queryParams(q, false);
+    expect(params.get('scope')).toBe('all'); expect(params.has('shop_pk')).toBe(false);
+    expect(params.has('spu_ids')).toBe(false);
+    persistQuery('spu-roi', q);
+    expect(initialQuery('spu-roi', '', readPreferences('spu-roi')).shopPk).toBe('all');
+    localStorage.removeItem(preferenceKey('spu-roi'));
+  });
   it('uses Vietnam midnight independently of the browser and shop region', () => {
     expect(reportingDate(new Date('2026-10-31T16:59:59Z'))).toBe('2026-10-31');
     expect(reportingDate(new Date('2026-10-31T17:00:00Z'))).toBe('2026-11-01');

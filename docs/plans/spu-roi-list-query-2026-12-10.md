@@ -10,19 +10,19 @@
 
 ## 接口
 
-`GET /v2/analytics/spu-roi?view=table&shop_pk=...`：沿用角色授权、筛选、窗口、limit/offset 和排序方向；必须提供内部 `shop_pk`。省略 `view` 仍是原完整 overview。
+`GET /v2/analytics/spu-roi?view=table&shop_pk=...`：沿用角色授权、筛选、窗口、limit/offset 和排序方向；单店提供内部 `shop_pk`，全部授权 TikTok 店铺使用 `scope=all` 并省略 `shop_pk`。省略 `view` 仍是原完整 overview。
 
 响应只含 `items`、`total`、`meta`，不返回 `totals`。
 
-- 商品字段：`spu_pk`、`spu_id`、`title`、`status`、`main_image_url`。
+- 商品字段：`spu_pk`、`spu_id`、`title`、`status`、`main_image_url`；全部店铺模式另含 `shop_id` / `shop_name` 以标识所属店铺。
 - 九个可见业务列：`spend`、`ad_system_actual_roi`、`ad_system_breakeven_roi`、`total_orders`、`net_profit`、`effective_order_count`、`strict_full_loss_rate`、`cancel_rate`、`effective_sales`。
 - 展示标记：`ad_system_breakeven_roi_status`、`profit_status`、`uses_default_unit_cost`、`ad_delivery.code`。
 - 价格：`priceStats.purchase/originalSale/paid` 下仅 `mean`、`median`；采购价另外保留 `estimated`。未部署价格能力时仍按既有契约省略价格。
 - `meta` 仅保留 `fx.as_of_at` 和缺成本标签的 `presentation.default_cost_alert_message`。
 
-单行最多 19 个顶层字段，删除原先约 124 个字段中的预测、财务中间结果、覆盖计数、冗余广告状态说明、店铺重复信息等。`roi_real` 仅作为既有默认/保存排序的内部排序值，不出现在标准表响应。
+单店单行最多 19 个顶层字段，全部店铺模式增加两个店铺展示字段，删除原先约 124 个字段中的预测、财务中间结果、覆盖计数、冗余广告状态说明、店铺重复信息等。`roi_real` 仅作为既有默认/保存排序的内部排序值，不出现在标准表响应。
 
-货币/比率格式、Decimal 公式、自动采购价及费率、订单归属日、缺失值和负值处理均复用现有所有者。同一请求的排序、补充读取和最终结果位于一个只读 REPEATABLE READ 快照内。
+货币/比率格式、Decimal 公式、自动采购价及费率、订单归属日、缺失值和负值处理均复用现有所有者。同一请求的排序、补充读取和最终结果位于一个只读 REPEATABLE READ 快照内。全部范围逐店解析费率，统一越南日界，不读取单店价格统计；仍复用同一分页与公式实现。
 
 ## 分页计算
 

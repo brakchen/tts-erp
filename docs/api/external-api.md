@@ -77,7 +77,7 @@ credential kinds:
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
-SPU ROI 标准页读取 `GET /v2/analytics/spu-roi?view=table&shop_pk=...`，响应仅含 `items`、`total` 与页头必需的 `meta`。不返回 `totals`、预测与覆盖统计；完整 overview 的既有调用保持原协议。字段及分页取数边界见[标准列表方案](../plans/spu-roi-list-query-2026-12-10.md)。
+SPU ROI 标准页读取 `GET /v2/analytics/spu-roi?view=table&shop_pk=...`（全部店铺改用 `view=table&scope=all`，省略 `shop_pk`），响应仅含 `items`、`total` 与页头必需的 `meta`。不返回 `totals`、预测与覆盖统计；完整 overview 的既有调用保持原协议。字段及分页取数边界见[标准列表方案](../plans/spu-roi-list-query-2026-12-10.md)。
 
 Key gotchas (read these before writing code):
 
@@ -597,7 +597,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view` |
+| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view` |
 | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
 | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
 

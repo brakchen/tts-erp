@@ -149,8 +149,9 @@ def read_listing_in_snapshot(
     calculated_at: datetime,
     listed_only: bool,
     delisted_only: bool,
+    tiktok_only: bool = False,
 ) -> ProfitabilityListing:
-    if scope.shop_pk is None:
+    if scope.shop_pk is None and not tiktok_only:
         raise ValueError("shop_pk is required with view=table")
     active_only, keep_idle = impl._scope_catalog_flags(
         scope,
@@ -163,6 +164,7 @@ def read_listing_in_snapshot(
         catalog_search=None,
         active_only=active_only,
         delisted_only=delisted_only,
+        platform="tiktok" if tiktok_only else None,
     )
     preflight = _query_reader.read_batch(
         session,
@@ -172,7 +174,7 @@ def read_listing_in_snapshot(
             "price_table": price_stats_capability_query(),
         },
     )
-    if not preflight["catalog"]:
+    if scope.shop_pk is not None and not preflight["catalog"]:
         require_authorized_shop(session, shop_pk=scope.shop_pk)
     fx = impl._resolve_fx_basis(session)
     cats = preflight["catalog"]
@@ -271,13 +273,16 @@ def read_listing_in_snapshot(
     costs = impl._costs_from_prices(
         purchase_prices_from_rows(facts.get("costs", [])), pks
     )
-    fee = impl._resolve_shop_fee(
-        scope.shop_pk,
-        shop_name=cats[0]["shop_name"],
-        estimates=impl._fee_estimates_from_rows(facts.get("fees", [])),
-        fresh_before=calculated_at.astimezone(impl.REPORTING_TIMEZONE).date()
-        - timedelta(days=impl.MAX_ESTIMATE_AGE_DAYS),
-    )
+    estimates = impl._fee_estimates_from_rows(facts.get("fees", []))
+    shop_fees = {}
+    for cat in cats:
+        shop_pk = int(cat["shop_pk"])
+        if shop_pk not in shop_fees:
+            shop_fees[shop_pk] = impl._resolve_shop_fee(
+                shop_pk, shop_name=cat["shop_name"], estimates=estimates,
+                fresh_before=calculated_at.astimezone(impl.REPORTING_TIMEZONE).date()
+                - timedelta(days=impl.MAX_ESTIMATE_AGE_DAYS),
+            )
 
     def make_row(cat: Mapping[str, Any]) -> dict[str, Any]:
         pk = int(cat["spu_pk"])
@@ -290,13 +295,14 @@ def read_listing_in_snapshot(
             loss=maps["current_loss"].get(pk, {}),
             unit_cost=unit_cost,
             fx=fx,
-            fee_rate=fee.fee_rate,
+            fee_rate=shop_fees[int(cat["shop_pk"])].fee_rate,
         )
         return {
             **{
                 key: cat[key]
                 for key in ("spu_pk", "spu_id", "title", "status", "main_image_url")
             },
+            **({"shop_id": cat["shop_id"], "shop_name": cat["shop_name"]} if scope.shop_pk is None else {}),
             "spend": formula.spend_cny,
             "ad_system_actual_roi": formula.ad_system_actual_roi,
             "ad_system_breakeven_roi": formula.ad_system_breakeven_roi,
@@ -343,7 +349,7 @@ def read_listing_in_snapshot(
             rows=split_price_rows(result["prices"]),
         )
 
-    price_available = bool(next(iter(preflight["price_table"][0].values())))
+    price_available = scope.shop_pk is not None and bool(next(iter(preflight["price_table"][0].values())))
     price_stats = (
         prices([int(row["spu_pk"]) for row in rows])
         if price_available and price_sort and rows

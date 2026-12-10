@@ -359,6 +359,74 @@ it.each(['spu-roi', 'focused-spus'])('shows alias in the %s shop picker', async 
   expect(screen.getByRole('option', { name: `TEST_alias · ${shop.shop_id}` })).toBeVisible();
 }, 10_000);
 
+it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and displays fresh results for scope %s', async (scope) => {
+  componentScope.renderSummary = false;
+  history.replaceState(null, '', `/v2/pages/spu-roi?shop_pk=7&w_start=&w_end=${scope}`);
+  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
+  let refreshed = false;
+  fetcher.mockImplementation((input, init) => {
+    if (String(input).includes('/analytics/spu-roi?') && refreshed) {
+      calls.push({ url: String(input), init });
+      return Promise.resolve(response(payload('TEST_REFRESHED')));
+    }
+    return original(input, init);
+  });
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
+  expect(reads()).toHaveLength(1);
+  const initialUrl = reads()[0].url;
+  refreshed = true;
+  await userEvent.setup().click(screen.getByRole('button', { name: '查询' }));
+  await screen.findByText('TEST_REFRESHED');
+  expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
+  expect(reads()).toHaveLength(2);
+  expect(reads()[1].url).toBe(initialUrl);
+});
+
+it('switches between one shop and all shops without leaking precise IDs or per-shop requests', async () => {
+  componentScope.renderSummary = false;
+  history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&spu_ids=TEST_OLD&w_start=2026-09-01&w_end=2026-09-30');
+  const user = userEvent.setup();
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  await user.click(screen.getByRole('button', { name: /TEST 店铺.*当前店铺/ }));
+  await user.click(await screen.findByRole('option', { name: '全部店铺' }));
+  const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
+  await waitFor(() => expect(new URL(reads().at(-1)!.url, location.origin).searchParams.get('scope')).toBe('all'));
+  const params = new URL(reads().at(-1)!.url, location.origin).searchParams;
+  expect(params.has('shop_pk')).toBe(false); expect(params.has('spu_ids')).toBe(false);
+  expect(params.get('w_start')).toBe('2026-09-01');
+  expect(screen.queryByRole('dialog', { name: '请选择店铺' })).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' })).toBeDisabled();
+  const count = reads().length;
+  await user.click(screen.getByRole('button', { name: '查询' }));
+  await waitFor(() => expect(reads()).toHaveLength(count + 1));
+  await user.click(screen.getByRole('button', { name: /全部店铺.*当前店铺/ }));
+  await user.click(await screen.findByRole('option', { name: /TEST 店铺/ }));
+  await waitFor(() => expect(new URL(reads().at(-1)!.url, location.origin).searchParams.get('shop_pk')).toBe('7'));
+  expect(new URL(reads().at(-1)!.url, location.origin).searchParams.has('scope')).toBe(false);
+  expect(screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' })).toBeEnabled();
+  expect(calls.some((call) => call.url.includes('shop_pk=all'))).toBe(false);
+});
+
+it('can choose all shops from the initial chooser and reload the saved all-shop scope', async () => {
+  componentScope.renderSummary = false;
+  history.replaceState(null, '', '/v2/pages/spu-roi');
+  const user = userEvent.setup();
+  const view = render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  const chooser = await screen.findByRole('dialog', { name: '请选择店铺' });
+  await user.click(within(chooser).getByRole('button', { name: '全部店铺' }));
+  await screen.findByText('TEST_RESULT');
+  expect(location.search).toContain('scope=all');
+  view.unmount(); calls = [];
+  history.replaceState(null, '', '/v2/pages/spu-roi');
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  expect(screen.queryByRole('dialog', { name: '请选择店铺' })).not.toBeInTheDocument();
+  expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).every((call) => new URL(call.url, location.origin).searchParams.get('scope') === 'all')).toBe(true);
+});
+
 it('flags unapplied standard SPU selections until 查询 applies them', async () => {
   componentScope.renderSummary = false;
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -371,6 +439,9 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
   expect(document.getElementById('btn-spu-apply')).toHaveClass('erp-spu-apply-pending');
   fireEvent.click(screen.getByRole('button', { name: '查询' }));
   await waitFor(() => expect(screen.queryByText('有未应用的 SPU 选择，点击查询生效')).toBeNull());
+  await waitFor(() => expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(2));
+  const latest = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
+  expect(new URL(latest.url, location.origin).searchParams.get('spu_ids')).toBe('TEST_NEW');
 });
 
 it('stacks each sync label above its timestamp without yellow or account scope text', async () => {
