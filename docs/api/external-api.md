@@ -1418,7 +1418,8 @@ current price even when it comes from retained transaction history.
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
 3 店至 8 店店号开头的店铺。`current/previous` 为期间指标，`days/previousDays` 按日期排列。
 金额为人民币十进制字符串。采购单价取所属商品的当前人民币维护价，缺价的出单件数以
-`defaultPurchaseUnitCost`（默认 40 元/件）估算，纳入总成本、净利、预测净利和广告保本 ROI。
+`defaultPurchaseUnitCost`（默认 40 元/件）估算。采购成本按已付款订单计算。总成本另含取消全损货本
+和广告成本，净利、预测净利与广告保本 ROI 使用该成本口径。
 全历史没有上期，无解的比率为 null。
 广告实时表与日表按店铺、广告账户、接口、计划、商品和日期去重，取更新时间最新的记录，同一时间优先日表。
 `defaultPriceLines` / `previousDefaultPriceLines` 为本期和上期使用默认采购价的明细条数。
@@ -1426,4 +1427,10 @@ current price even when it comes from retained transaction history.
 没有件数时，采购成本和总成本为 null。
 `missingSales` / `previousMissingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
 预测净利、广告保本 ROI 为 null。`unlinkedLines` / `previousUnlinkedLines` 记录无法关联商品的明细，
-其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。全历史的上期计数为 null。
+其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。`missingLossQuantities` /
+`previousMissingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
+全历史的上期计数为 null。
+
+驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
+广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围
+相同的情况下，两块净利采用相同口径。调用方省略参数时保留原有接口口径。

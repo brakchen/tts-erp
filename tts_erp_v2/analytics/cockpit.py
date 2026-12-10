@@ -24,7 +24,9 @@ No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
 net profit / ROI stay owned by the profitability engine. The pre-aggregated
 rows carry the engine's own daily net profit; this module only re-aggregates
-them and converts native amounts with the response FX snapshot.
+them and converts native amounts with the response FX snapshot. The dashboard
+can opt into live revenue, ad spend and net profit from the shop comparison
+reader. The other statistics retain their established source.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -1231,7 +1233,7 @@ def _daily_series(
     window: _Window,
     order_rows: list[dict[str, Any]],
     ad_rows: list[dict[str, Any]],
-    profit_by_day: dict[date, Decimal],
+    profit_by_day: dict[date, Decimal | None],
     roi_by_day: dict[date, DailyRoi],
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
@@ -1396,6 +1398,7 @@ def get_cockpit(
     shop_pk: Annotated[int | None, Query(ge=1)] = None,
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
+    profit_basis: Literal["shop_comparison"] | None = None,
 ) -> Any:
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:
@@ -1406,6 +1409,7 @@ def get_cockpit(
                 shop_pk=shop_pk,
                 start_date=start_date,
                 end_date=end_date,
+                profit_basis=profit_basis,
             )
     except FxRateUnavailable:
         return _fx_error(request)
@@ -1420,6 +1424,7 @@ def _cockpit_payload(
     shop_pk: int | None,
     start_date: date | None,
     end_date: date | None,
+    profit_basis: Literal["shop_comparison"] | None = None,
 ) -> Any:
     if start_date is not None and end_date is not None and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must be <= end_date")
@@ -1556,9 +1561,37 @@ def _cockpit_payload(
         profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
         roi_by_day = {item.day: item for item in daily.roi}
 
+    aligned_days: dict[date | None, shop_comparison.Facts] | None = None
+    if profit_basis == "shop_comparison":
+        aligned_days = defaultdict(shop_comparison.Facts)
+        aligned_start = previous_window.start if previous_window else start_date
+        for shop in shop_meta:
+            try:
+                shop_zone = reporting_timezone(session, shop_pk=int(shop["shop_pk"]))
+            except ReportingTimezoneUnavailable:
+                if shop_pk is not None:
+                    raise
+                shop_zone = zone
+            for day, fact in shop_comparison.read_shop_days(
+                session, shop, start=aligned_start, end=end_date, zone=shop_zone,
+                now=calculated_at, rates=(usd_cny, vnd_per_cny),
+            ).items():
+                aligned_days[day].add(fact)
+        financials = shop_comparison.window_totals(aligned_days, start_date, end_date)
+        totals_payload.update(
+            net_revenue=_money(financials.revenue if financials.has_revenue_inputs else None),
+            net_profit=_money(financials.net_profit),
+            ad_spend=_money(financials.ads),
+        )
+        profit_by_day = {
+            day: fact.net_profit
+            for day, fact in aligned_days.items()
+            if day is not None and (start_date is None or day >= start_date)
+        }
+
     effective_start: date | None
     effective_end: date | None
-    if preagg is not None:
+    if preagg is not None and aligned_days is None:
         effective_start = preagg.start
         effective_end = preagg.end
     else:
@@ -1592,6 +1625,11 @@ def _cockpit_payload(
             previous_start = previous_window.start
             previous_end = previous_window.end
 
+    if aligned_days is not None and previous_facts is not None:
+        previous_facts["ad_spend"] = _money(
+            shop_comparison.window_totals(aligned_days, previous_start, previous_end).ads
+        )
+
     days = 0
     series: list[dict[str, Any]] = []
     if (
@@ -1612,6 +1650,10 @@ def _cockpit_payload(
             usd_cny=usd_cny,
             vnd_per_cny=vnd_per_cny,
         )
+        if aligned_days is not None:
+            for row in series:
+                fact = aligned_days.get(date.fromisoformat(row["date"]))
+                row["ad_spend"] = _money(fact.ads if fact else Decimal(0))
 
     # 日界标签必须跟着实际口径走：totals / top_spus 来自 SPU 日级预聚合时是各店
     # 本地日（作业按店落库），来自引擎的全店现算时是 UTC 日界。只看店铺日级
@@ -1673,6 +1715,7 @@ def _cockpit_payload(
         "data_source": "preagg" if preagg is not None else "engine",
         # totals / top_spus 的来源标记：预聚合可用时是 preagg，否则是引擎现算。
         "totals_source": totals_source,
+        "profit_basis": profit_basis,
         "snapshot": (
             {
                 "calculated_at": preagg.calculated_at.isoformat(),

@@ -483,6 +483,64 @@ def test_cockpit_daily_net_profit_includes_full_loss_cancellation(
     assert money(total) == payload["totals"]["net_profit"]
 
 
+def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_live_ads(
+    api_client, readonly_key, seeded, db_engine, monkeypatch,
+):
+    from tts_erp_v2.analytics import cockpit
+
+    @contextmanager
+    def september_snapshot(session):
+        with consistent_read_snapshot(session):
+            yield datetime(2026, 9, 1, 9, tzinfo=UTC)
+
+    monkeypatch.setattr(cockpit, "consistent_read_snapshot", september_snapshot)
+    pk = seeded["shop_pk"]
+    with Session(db_engine) as session:
+        session.execute(text("UPDATE commerce.shops SET shop_alias='3店-TEST' WHERE id=:pk"), {"pk": pk})
+        _seed_cancelled_full_loss(
+            session, shop_pk=pk, spu_pk=seeded["spu_pk"],
+            order_id="TEST_COCKPIT_ALIGNED_FULL_LOSS", at=datetime(2026, 9, 1, 8, tzinfo=UTC),
+        )
+        session.execute(text("""
+            INSERT INTO plugin.ad_today
+                (seller_id, advertiser_id, endpoint, campaign_id, product_id, day,
+                 mixed_real_cost, onsite_roi2_shopping_value, updated_at)
+            SELECT seller_id, advertiser_id, endpoint, campaign_id, product_id, day,
+                   12, 100, updated_at + interval '1 second'
+            FROM plugin.ad_daily WHERE seller_id=:seller AND day=DATE '2026-09-01'
+        """), {"seller": SELLER})
+        session.commit()
+
+    headers = {"X-API-Key": readonly_key}
+    for period, bounds, sold_cost, ad_usd, gmv in (
+        ("today", {"start_date": "2026-09-01", "end_date": "2026-09-01"}, 80, 12, 1000000),
+        ("all", {}, 120, 17, 1250000),
+    ):
+        response = api_client.get("/v2/bi/shop-comparison", params={"period": period}, headers=headers)
+        assert response.status_code == 200, response.text
+        rows = response.json()["rows"]
+        assert [row["shopPk"] for row in rows] == [None, pk]
+        for row in rows:
+            current = row["current"]
+            spend = ad_usd * USD_CNY
+            net_revenue = Decimal(gmv) * Decimal("0.692") / VND_PER_CNY
+            assert Decimal(current["procurement"]) == sold_cost
+            assert Decimal(current["cost"]) == sold_cost + 40 + spend
+            expected_profit = money(net_revenue - sold_cost - 40 - spend)
+            assert money(Decimal(current["profit"])) == expected_profit
+            params = {"profit_basis": "shop_comparison", **bounds}
+            if row["shopPk"] is not None:
+                params["shop_pk"] = row["shopPk"]
+            dashboard = api_client.get("/v2/bi/cockpit", params=params, headers=headers)
+            assert dashboard.status_code == 200, dashboard.text
+            old = dashboard.json()
+            assert old["totals"]["net_profit"] == expected_profit
+            assert old["totals"]["net_revenue"] == money(net_revenue)
+            assert old["totals"]["ad_spend"] == money(spend)
+            trend = {point["date"]: point["net_profit"] for point in old["series"]}
+            assert trend["2026-09-01"] == money(Decimal(row["days"][-1]["values"]["profit"]))
+
+
 def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
     api_client, readonly_key, db_engine
 ):

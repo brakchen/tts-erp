@@ -6,10 +6,11 @@ import { displayDifference, formatValue, metrics, presets, valueOf, type Compari
 
 const columns = Object.keys(metrics) as Metric[];
 
-function missingDetails(period: string, sales: number | null, unlinked: number | null) {
+function missingDetails(period: string, sales: number | null, unlinked: number | null, losses: number | null) {
   return [
     sales && `${period}有 ${sales} 条明细缺少销售单价或件数`,
     unlinked && `${period}有 ${unlinked} 条明细未关联商品`,
+    losses && `${period}有 ${losses} 条取消全损明细缺少件数`,
   ].filter(Boolean);
 }
 
@@ -38,8 +39,8 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   }, [rootPath, period, revision]);
   const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
   const missing = selected ? [
-    ...missingDetails('本期', selected.missingSales, selected.unlinkedLines),
-    ...missingDetails('上期', selected.previousMissingSales, selected.previousUnlinkedLines),
+    ...missingDetails('本期', selected.missingSales, selected.unlinkedLines, selected.missingLossQuantities),
+    ...missingDetails('上期', selected.previousMissingSales, selected.previousUnlinkedLines, selected.previousMissingLossQuantities),
   ] : [];
   const estimated = selected ? [
     selected.defaultPriceLines && `本期 ${selected.defaultPriceLines} 条`,
@@ -72,7 +73,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
                 aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
                 className={'w-full px-2 py-0.5 text-right leading-tight ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
                 onClick={() => { setShop(row.shopPk); setMetric(k); }}>
-                <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
                 {metric === k && period !== 'all' && <small className="block text-xs leading-tight text-muted">{formatValue(delta, k, true)}</small>}
               </button></td>;
             })}</tr>)}</tbody>

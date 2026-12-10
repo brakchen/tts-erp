@@ -18,6 +18,8 @@ export interface ComparisonRow {
   previousMissingSales: number | null;
   unlinkedLines: number;
   previousUnlinkedLines: number | null;
+  missingLossQuantities: number;
+  previousMissingLossQuantities: number | null;
   days: Point[];
   previousDays: Point[];
 }
