@@ -637,3 +637,115 @@ def test_report_lock_blocks_concurrent_sweep(db_engine) -> None:
         assert row.zhil_rate == "94.0%"
         check.delete(row)
         check.commit()
+
+
+def test_sweep_locks_in_id_order_and_skips_renewed_row(db_engine) -> None:
+    """清扫按主键升序加锁，与上报一致，杜绝双向持锁死锁。
+
+    两行过期记录的 updated_at 顺序与主键顺序相反（B 主键更大但更旧）：
+    若清扫按时间顺序加锁，会拿到 B 再等 A，与只持 B 的上报死锁。清扫改为
+    按主键升序 SELECT FOR UPDATE 后，先锁 A 再等上报提交，随后按提交后的
+    行重评估过期条件：B 已被上报刷新续期，跳过不删，只软删 A。
+    """
+    import threading
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+    from tts_erp_v2.plugin.buy_assistant.repository import (
+        SupplierRecordIn,
+        soft_delete_stale_suppliers,
+        upsert_suppliers,
+    )
+
+    uid_a = "2218000000085"
+    uid_b = "2218000000086"
+    now = datetime.now(UTC)
+    with Session(bind=db_engine) as sess:
+        # A 先建（主键小）但 updated_at 较新；B 后建（主键大）但更旧——
+        # 时间顺序与主键顺序相反
+        sess.add(
+            BuyAssistantSupplier(
+                seller_user_id=uid_a,
+                seller_member_id=f"b2b-{uid_a}c1844",
+                shop_name="TEST_BA_锁序A",
+                zhil_rate="91.0%",
+                shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                created_by="TEST_retention",
+                created_at=now - timedelta(days=8),
+                updated_at=now - timedelta(days=8),
+            )
+        )
+        sess.add(
+            BuyAssistantSupplier(
+                seller_user_id=uid_b,
+                seller_member_id=f"b2b-{uid_b}c1844",
+                shop_name="TEST_BA_锁序B",
+                zhil_rate="91.0%",
+                shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                created_by="TEST_retention",
+                created_at=now - timedelta(days=9),
+                updated_at=now - timedelta(days=9),
+            )
+        )
+        sess.commit()
+
+    swept: list[int] = []
+    errors: list[BaseException] = []
+
+    def _sweep() -> None:
+        try:
+            with Session(bind=db_engine) as sess:
+                swept.append(soft_delete_stale_suppliers(sess))
+                sess.commit()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    upsert_sess = Session(bind=db_engine)
+    try:
+        # 上报刷新 B 并持有 B 的行锁，不提交；清扫随后按主键顺序先锁 A，
+        # 在 B 上阻塞到上报提交
+        result = upsert_suppliers(
+            upsert_sess,
+            created_by="TEST_concurrent",
+            records=[
+                SupplierRecordIn(
+                    shop_name="TEST_BA_锁序B",
+                    zhil_rate="94.0%",
+                    seller_member_id=f"b2b-{uid_b}c1844",
+                    seller_user_id=uid_b,
+                    offer_id="1077829223060",
+                    shop_data=[{"dataKey": "支揽率", "dataValue": "94.0%"}],
+                )
+            ],
+        )
+        assert result.updated == [uid_b]
+
+        thread = threading.Thread(target=_sweep)
+        thread.start()
+        time.sleep(0.5)
+        upsert_sess.commit()
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+    finally:
+        upsert_sess.close()
+
+    assert not errors, errors
+    # B 已被上报刷新续期，清扫只软删 A
+    assert swept == [1]
+    with Session(bind=db_engine) as check:
+        rows = check.execute(
+            select(BuyAssistantSupplier).where(
+                BuyAssistantSupplier.seller_user_id.in_([uid_a, uid_b])
+            )
+        ).scalars().all()
+        by_uid = {row.seller_user_id: row for row in rows}
+        assert by_uid[uid_a].deleted_at is not None
+        assert by_uid[uid_b].deleted_at is None
+        assert by_uid[uid_b].zhil_rate == "94.0%"
+        for row in rows:
+            check.delete(row)
+        check.commit()

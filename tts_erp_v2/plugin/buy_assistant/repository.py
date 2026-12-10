@@ -197,16 +197,28 @@ def soft_delete_stale_suppliers(
 
     已软删的行不重复触碰（保留原删除时间）。软删 UPDATE 会经
     fn_touch_updated_at 触发器把 updated_at 刷成删除时间，属预期行为。
+
+    先按主键升序 SELECT FOR UPDATE 锁定过期行再 UPDATE：加锁顺序与
+    upsert_suppliers 一致，避免批量上报与清扫各自持锁顺序相反而死锁；
+    并发上报持锁的行会等其提交后按最新行重评估过期条件，已被上报
+    刷新续期的行跳过不删。
     """
     deleted_at = now or datetime.now(UTC)
     cutoff = deleted_at - timedelta(days=retention_days)
-    stmt = (
-        update(BuyAssistantSupplier)
+    ids = session.execute(
+        select(BuyAssistantSupplier.id)
         .where(BuyAssistantSupplier.deleted_at.is_(None))
         .where(BuyAssistantSupplier.updated_at < cutoff)
+        .order_by(BuyAssistantSupplier.id)
+        .with_for_update()
+    ).scalars().all()
+    if not ids:
+        return 0
+    result = session.execute(
+        update(BuyAssistantSupplier)
+        .where(BuyAssistantSupplier.id.in_(ids))
         .values(deleted_at=deleted_at)
     )
-    result = session.execute(stmt)
     return result.rowcount  # type: ignore[union-attr]
 
 
