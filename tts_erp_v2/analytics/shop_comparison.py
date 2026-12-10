@@ -92,7 +92,7 @@ class Facts:
             if cost is not None and self.projected_revenue is not None
             else None,
         }
-        return {k: format(v, "f") if v is not None else None for k, v in values.items()}
+        return {k: str(v) if v is not None else None for k, v in values.items()}
 
 
 @dataclass
