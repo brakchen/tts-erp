@@ -40,7 +40,7 @@ export default function ComparisonCharts({ rows, row, metric, all }: {
         showSymbol: false, data: row.previousDays.map(p => valueOf(p.values[metric])) }]),
     ],
   };
-  return <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+  return <div data-comparison-charts className="grid min-w-0 gap-3 lg:grid-cols-2">
     <section className="min-w-0 rounded-xl border border-default px-3 pt-2">
       <h3 className="text-sm font-semibold">各店{title}{all ? '' : '变化'}</h3>
       <div role="img" aria-label={'各店' + title + (all ? '' : '较上期差额')}>

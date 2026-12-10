@@ -26,6 +26,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   useEffect(() => {
     if (metric === null) return;
     function clearSelection(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest('[data-comparison-charts]')) return;
       const button = event.target instanceof Element ? event.target.closest('button') : null;
       if (button && tableRef.current?.contains(button)) return;
       setMetric(null);
