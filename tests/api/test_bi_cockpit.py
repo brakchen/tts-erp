@@ -587,6 +587,7 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
                 "shop_pk": shop_pk,
                 "w_start": day.isoformat(),
                 "w_end": day.isoformat(),
+                "listed_only": "true",
             },
             headers=headers,
         )
@@ -618,7 +619,7 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
         for field in ROI_FIELDS:
             assert same_ratio(point[field], roi_totals[field]), field
 
-        # 行集:目录过滤只作用于明细行,大盘 totals 两边都含已停用 SPU。
+        # 显式勾选已上架时只过滤明细，大盘 totals 两边仍含已停用 SPU。
         assert roi_body["total"] == 1
         assert roi_totals["row_count"] == expected_spus
         assert payload["totals"]["spu_count"] == expected_spus
@@ -759,9 +760,8 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
 ):
     """驾驶舱与 spu-roi 默认请求必须算出同一份大盘。
 
-    店铺里有一个已停用(目录状态非 activate)但当日仍有销售的 SPU:目录过滤
-    只作用于明细行,两边的明细都不显示它,但两边的 totals 都把它算进去,
-    totals 逐项精确相等。
+    店铺里有一个已停用但当日仍有销售的 SPU，SPU ROI 默认明细包含它；
+    驾驶舱与 SPU ROI 的 totals 均包含它，且逐项精确相等。
     """
     _seed_fx(db_engine)
     seller = "TEST_COCKPIT_ALIGNED"
@@ -825,9 +825,10 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
     roi_body = roi.json()
     roi_totals = roi_body["totals"]
 
-    # 已停用的 SPU 不进两边的明细行(spu-roi 默认请求已对齐驾驶舱),
-    # 但大盘 totals 覆盖窗口内有活动的全部 SPU,两边都把它算进去。
-    assert {item["spu_id"] for item in roi_body["items"]} == {active_spu}
+    # 默认 SPU 搜索不按状态裁剪，整店大盘仍覆盖有活动的全部 SPU。
+    assert {item["spu_id"] for item in roi_body["items"]} == {
+        active_spu, deactivated_spu
+    }
     assert cockpit_totals["spu_count"] == 2
     assert cockpit_totals["order_count"] == 2
 

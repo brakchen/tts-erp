@@ -1,7 +1,7 @@
 """spu-roi 接口的状态与活动筛选独立，并复用盈利引擎的目录查询。
 
-两条读取路径的目录 SQL 逐字相同,差异只可能来自目录选择参数:驾驶舱走
-``read_overview_in_snapshot``,已上线接口走 ``read_legacy_overview``。这些用例
+接口与引擎共用目录 SQL：引擎走 ``read_overview_in_snapshot``，接口走
+``read_legacy_overview``。这些用例
 不连数据库:把 ``_query_spu_roi`` 换成假实现,捕获两条路径实际使用的目录参数
 与目录查询。
 """
@@ -89,15 +89,15 @@ def test_wire_include_all_maps_to_the_rows_without_activity(catalog_calls):
 def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(catalog_calls):
     """默认请求与明确放开状态的引擎调用一致，仍按窗口活动裁剪。"""
     endpoint_scope = spu_roi_adapter._scope(SHOP_PK, False, DAY_1, DAY_3)
-    cockpit_scope = ProfitScope(
+    engine_scope = ProfitScope(
         shop_pk=SHOP_PK, start_date=DAY_1, end_date=DAY_3, include_inactive=True
     )
 
     endpoint = _endpoint_read(catalog_calls, endpoint_scope)
     read_overview_in_snapshot(
-        None, scope=cockpit_scope, view=RowView(), calculated_at=CALCULATED_AT
+        None, scope=engine_scope, view=RowView(), calculated_at=CALCULATED_AT
     )
-    cockpit = catalog_calls[-1]
+    engine = catalog_calls[-1]
 
     assert endpoint["active_only"] is False
     assert endpoint["include_without_activity"] is False
@@ -108,10 +108,10 @@ def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(cat
         "selection",
         "delisted_only",
     ):
-        assert endpoint[key] == cockpit[key]
+        assert endpoint[key] == engine[key]
     # 同一批 SPU:目录查询语句与参数逐字相同
     assert _catalog_query(endpoint_scope, endpoint) == _catalog_query(
-        cockpit_scope, cockpit
+        engine_scope, engine
     )
     # 明细目录可显式按状态过滤;大盘集合不带任何目录过滤。
     window_active_only, window_without_activity = impl._scope_catalog_flags(
