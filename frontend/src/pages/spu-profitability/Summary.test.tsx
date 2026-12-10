@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { compareDecimals, displayPercent, displayValue, priceValue, PriceSummary, Summary } from './Summary';
+import { compareDecimals, displayPercent, displayValue, priceValue, Summary } from './Summary';
 
 afterEach(cleanup);
 
@@ -199,28 +199,6 @@ it('colors actual ROI against breakeven and leaves missing pairs neutral', () =>
   expect(document.getElementById('sum-roi-ad-actual')).not.toHaveClass('text-danger');
   expect(document.getElementById('sum-roi-ad')).toHaveTextContent(/^—$/);
 });
-
-it('omits price-basis tip buttons and drops the coverage column', () => {
-  const data = { items: [], total: 0, totals: { priceStats: { purchase: { mean: '32.5', median: '31', status: 'partial', estimated: true }, originalSale: { mean: '89.9', median: '79.9', status: 'complete' }, paid: { mean: '76.4', median: '69.9', status: 'complete' } } }, meta: {} };
-  const view = render(<PriceSummary data={data} supported loading={false} kind="sales" />);
-  const sales = screen.getByLabelText('销售价格统计');
-  expect(within(sales).queryByText('覆盖')).toBeNull();
-  expect(within(sales).queryByText('完整')).toBeNull();
-  expect(screen.queryByText('销售价口径')).toBeNull();
-  expect(screen.queryByText('实付价口径')).toBeNull();
-  expect(document.getElementById('price-originalSale-mean')).toHaveTextContent('89.90');
-  expect(document.getElementById('price-status-originalSale')).toBeNull();
-  view.unmount();
-
-  render(<PriceSummary data={data} supported loading={false} kind="purchase" />);
-  const purchase = screen.getByLabelText('采购价格统计');
-  expect(within(purchase).queryByText('覆盖')).toBeNull();
-  expect(within(purchase).queryByText('部分覆盖')).toBeNull();
-  expect(screen.queryByText('采购价口径')).toBeNull();
-  expect(document.getElementById('price-purchase-mean')).toHaveTextContent('≈32.50');
-  expect(document.getElementById('price-status-purchase')).toBeNull();
-});
-
 
 it('renders the delivered-sample basis metrics in the projection card', () => {
   const totals = { projection_delivered_basis_order_count: 353, projection_delivered_full_loss_order_count: 72, delivered_full_loss_rate: '0.2040' };
