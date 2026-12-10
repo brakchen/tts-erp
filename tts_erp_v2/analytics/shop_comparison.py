@@ -181,8 +181,7 @@ def matrix(shops: list[ShopPeriod]) -> dict:
 
 
 # Use order-line snapshots when the product sync arrived later than the order.
-# The maintained price table has one row per SPU. It identifies a SKU price
-# unambiguously only for a product with exactly one variant.
+# Every sold variant uses the maintained price of its parent product.
 _ORDER_DAYS = text("""
 WITH paid AS (
     SELECT id, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
@@ -190,26 +189,20 @@ WITH paid AS (
     WHERE shop_pk = :shop_pk AND status = ANY(CAST(:statuses AS text[]))
       AND (CAST(:start AS timestamptz) IS NULL OR coalesce(order_time, paid_at) >= :start)
       AND (CAST(:stop AS timestamptz) IS NULL OR coalesce(order_time, paid_at) < :stop)
-), prices AS (
-    SELECT p.id AS spu_pk, p.spu_id, sku.id AS sku_pk, sku.sku_id, m.unit_cost
-    FROM commerce.products_spu p JOIN commerce.products_sku sku ON sku.spu_pk = p.id
-    JOIN procurement.manual_product_costs m ON m.spu_pk = p.id
-      AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
-    WHERE p.shop_pk = :shop_pk AND NOT EXISTS (
-        SELECT 1 FROM commerce.products_sku sibling
-        WHERE sibling.spu_pk = p.id AND sibling.id <> sku.id
-    )
 )
 SELECT o.day, count(DISTINCT o.id) AS orders,
        coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
-       coalesce(sum(l.quantity * p.unit_cost), 0) AS procurement,
+       coalesce(sum(l.quantity * m.unit_cost), 0) AS procurement,
        count(*) FILTER (WHERE l.quantity IS NULL OR
-                             (l.quantity <> 0 AND p.unit_cost IS NULL)) AS missing
+                             (l.quantity <> 0 AND m.unit_cost IS NULL)) AS missing
 FROM paid o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
-LEFT JOIN prices p ON p.sku_pk = l.sku_pk OR (
-    l.sku_pk IS NULL AND p.sku_id = l.external_variant_id_snapshot AND
-    (p.spu_pk = l.spu_pk OR (l.spu_pk IS NULL AND p.spu_id = l.external_product_id_snapshot))
+LEFT JOIN commerce.products_sku sku ON sku.id = l.sku_pk
+LEFT JOIN commerce.products_spu p ON p.shop_pk = :shop_pk AND (
+    p.id = coalesce(sku.spu_pk, l.spu_pk) OR
+    (sku.spu_pk IS NULL AND l.spu_pk IS NULL AND p.spu_id = l.external_product_id_snapshot)
 )
+LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = p.id
+    AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
 GROUP BY o.day
 """)
 

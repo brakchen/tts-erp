@@ -43,12 +43,12 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
       <div className="max-w-full overflow-x-auto rounded-lg border border-default">
         <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
           <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
-          <thead className="bg-default/40"><tr><th scope="col" className="px-2 text-left">店铺</th>
+          <thead className="bg-default/40"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2 text-left">店铺</th>
             {columns.map(k => <th scope="col" key={k}><button type="button" aria-pressed={k === metric}
               className={'w-full px-2 py-2 text-right ' + (metric === k ? 'text-accent' : '')}
               onClick={() => setMetric(k)}>{metrics[k]}</button></th>)}</tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
-            <th scope="row" className="max-w-36 truncate px-2 text-left" title={row.name}>{row.name}</th>
+            <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
             {columns.map(k => {
               const n = valueOf(row.current[k]);
               const delta = displayDifference(row, k);
@@ -56,13 +56,13 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
                 aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
                 className={'w-full px-2 py-0.5 text-right leading-tight ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
                 onClick={() => { setShop(row.shopPk); setMetric(k); }}>
-                <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                <span title={k === 'procurement' ? '按出单件数 × 所属商品的当前维护价估算' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
                 {metric === k && period !== 'all' && <small className="block text-xs leading-tight text-muted">{formatValue(delta, k, true)}</small>}
               </button></td>;
             })}</tr>)}</tbody>
         </table>
       </div>
-      {selected.missingPrices > 0 && <p className="text-xs text-muted">{selected.name}有 {selected.missingPrices} 条订单明细缺少可确认的 SKU 采购成本，相关指标显示为 —。</p>}
+      {selected.missingPrices > 0 && <p className="text-xs text-muted">{selected.name}有 {selected.missingPrices} 条订单明细缺少商品采购价或件数，相关指标显示为 —。</p>}
       <ComparisonCharts rows={data.rows} row={selected} metric={metric} all={period === 'all'} />
     </>}
   </Card.Content></Card>;

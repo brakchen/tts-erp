@@ -852,7 +852,7 @@ def test_cockpit_page_renders_through_the_react_renderer(api_client, readonly_ke
     assert _bootstrap(response.text)["pageId"] == "bi-cockpit"
 
 
-def test_comparison_uses_maintained_price_and_propagates_missing_sku(db_engine, seeded):
+def test_comparison_prices_variants_by_parent_and_propagates_missing_price(db_engine, seeded):
     from sqlalchemy import event
 
     from tts_erp_v2.analytics.shop_comparison import read_matrix
@@ -872,15 +872,23 @@ def test_comparison_uses_maintained_price_and_propagates_missing_sku(db_engine, 
                                 "VALUES (:spu,'TEST_SKU') RETURNING id"), params).scalar_one()
         sess.execute(text("UPDATE commerce.sales_order_lines SET sku_pk=:sku WHERE spu_pk=:spu"),
                      {**params, "sku": sku})
+        blue = sess.execute(text("INSERT INTO commerce.products_sku (spu_pk, sku_id) "
+                                 "VALUES (:spu, 'TEST_BLUE') RETURNING id"), params).scalar_one()
+        sess.execute(text("INSERT INTO commerce.sales_order_lines "
+                          "(order_pk, external_line_id, sku_pk, spu_pk, quantity, unit_price, currency) "
+                          "SELECT id, 'TEST_BLUE_LINE', :sku, :spu, 1, 500000, 'VND' "
+                          "FROM commerce.sales_orders WHERE shop_pk=:shop "
+                          "AND order_id='TEST_COCKPIT_ORDER_CURRENT'"), {**params, "sku": blue, "shop": pk})
         sess.execute(text("INSERT INTO procurement.manual_product_costs (spu_pk, unit_cost, currency) "
-                          "VALUES (:spu, 12, 'CNY')"), params)
+                          "VALUES (:spu, 25, 'CNY')"), params)
         result = read_matrix(sess, shops, "yesterday", timestamp)["rows"]
         assert [r["shopPk"] for r in result] == [None, pk]
-        assert Decimal(result[0]["current"]["procurement"]) == Decimal(24)
-        assert Decimal(result[1]["previous"]["procurement"]) == Decimal(12)
+        assert Decimal(result[0]["current"]["procurement"]) == Decimal(75)
+        assert Decimal(result[1]["previous"]["procurement"]) == Decimal(25)
+        assert result[1]["current"]["orders"] == "1"
         assert Decimal(result[1]["days"][0]["values"]["profit"]) == Decimal(result[1]["current"]["profit"])
-        sess.execute(text("UPDATE commerce.sales_order_lines SET sku_pk=NULL WHERE spu_pk=:spu"), params)
+        sess.execute(text("UPDATE procurement.manual_product_costs SET valid_to=now() WHERE spu_pk=:spu"), params)
         missing = read_matrix(sess, shops, "yesterday", timestamp)["rows"][0]
         assert missing["current"]["profit"] is None and missing["current"]["orders"] == "1"
-        assert missing["missingPrices"] == 1
+        assert missing["missingPrices"] == 2
         assert not any("miaoshou.purchase_prices" in sql for sql in observed)
