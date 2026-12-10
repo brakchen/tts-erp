@@ -165,7 +165,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     setExporting(true);
     try {
       const blob = await buildSpuIdWorkbook(pickedIds);
-      downloadFile(blob, spuIdFileName(displayShopName(shop, shop?.shop_id ?? ''), today ?? new Date().toISOString().slice(0, 10), pickedIds.length));
+      downloadFile(blob, spuIdFileName(displayShopName(shop, shop?.shop_id ?? ''), today ?? reportingDate(new Date()), pickedIds.length));
       exportNotice.success(`已导出 ${pickedIds.length} 个产品 ID`);
     } catch (error: unknown) { exportNotice.failure('导出失败', error instanceof Error ? error.message : '请重试'); }
     finally { setExporting(false); }
@@ -186,7 +186,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     </section>
     {focused && data && <Disclosure className="erp-panel"><Disclosure.Heading><Disclosure.Trigger>计算依据与数据说明<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="space-y-3"><dl className="grid gap-3 sm:grid-cols-2">{[
       ['计算时间（越南时间）', displayTimestamp(meta.computed_at ?? meta.calculated_at ?? meta.calculatedAt)], ['口径版本', meta.rubric_version], ['金额单位', optionalRecord(meta.currency).display ?? 'CNY'], ['经营日期', `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}（含截止日）`],
-      ['源数据覆盖', `${text(optionalRecord(meta.window).coverage_first_day)} ~ ${text(optionalRecord(meta.window).coverage_last_day)}`], ['汇率快照', optionalRecord(meta.fx).snapshot_id ?? optionalRecord(meta.priceFx).snapshotId], ['汇率时间', optionalRecord(meta.fx).as_of_at ?? optionalRecord(meta.fx).as_of], ['成本基准', optionalRecord(meta.priceCost).basisFingerprint],
+      ['源数据覆盖', `${text(optionalRecord(meta.window).coverage_first_day)} ~ ${text(optionalRecord(meta.window).coverage_last_day)}`], ['汇率快照', optionalRecord(meta.fx).snapshot_id ?? optionalRecord(meta.priceFx).snapshotId], ['汇率时间（越南时间）', displayTimestamp(optionalRecord(meta.fx).as_of_at)], ['成本基准', optionalRecord(meta.priceCost).basisFingerprint],
     ].map(([label, value]) => <div key={String(label)}><dt className="erp-table-meta">{String(label)}</dt><dd className="break-all">{text(value)}</dd></div>)}</dl>
       {Array.isArray(meta.warnings) && meta.warnings.length > 0 && <div><h3 className="font-medium">数据提示</h3><ul className="list-inside list-disc">{meta.warnings.map((warning, index) => <li key={index}>{typeof warning === 'string' ? warning : text(optionalRecord(warning).message ?? optionalRecord(warning).detail ?? optionalRecord(warning).code)}</li>)}</ul></div>}
       <p>当前指标与预计结果均使用服务端计算值；分页和排序不改变汇总范围。预测样本窗口独立于经营日期。</p>
