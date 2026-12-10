@@ -121,7 +121,7 @@ HeroUI 内容槽有自身布局默认值，例如 Card.Content 默认纵向排�
 表达所需排列，不全局改库样式。按钮式链接按[官方组合方式](https://heroui.com/en/docs/react/getting-started/composition)
 复用 `buttonVariants` 与原生链接，避免在同一元素上叠加冲突的 Link/Button 两套组件样式。
 
-测试入口遵守[测试指南](agent-testing.md)，包括新增前端测试的集成。自动回归由 PR CI 的 `frontend` job 执行现有 Vitest 组件测试、页面/API 与构建契约；组件/HTTP 测试不替代真实布局、键盘焦点、cookie 或 CORS 检查。
+测试入口遵守[测试指南](agent-testing.md),包括新增前端测试的集成。自动回归由 PR CI 执行:`frontend` job 跑类型检查与构建契约,Vitest 组件测试由 `backend` job 的 frontend 阶段经隔离 wrapper 执行;组件/HTTP 测试不替代真实布局、键盘焦点、cookie 或 CORS 检查。
 原生浏览器边界按需运行保留的显式 `tests/e2e/` smoke，布局使用[布局巡检](browser-ui-layout-audit.md)
 和手动验收。
 

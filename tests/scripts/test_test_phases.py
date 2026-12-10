@@ -8,6 +8,7 @@ import signal
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -357,6 +358,67 @@ def test_cancelled_phase_waits_for_wrapper_cleanup_before_owner_exits(tmp_path, 
     with pytest.raises(KeyboardInterrupt):
         phases._execute(["TEST_command"], {}, "backend", tmp_path / "phase.log", tmp_path / "progress.json")
     assert signals == [(process.pid, signal.SIGINT)]
+
+
+def test_phase_timeout_terminates_wrapper_and_reports_timeout(tmp_path, monkeypatch, capsys):
+    progress, log = tmp_path / "progress.json", tmp_path / "phase.log"
+    progress.write_text(json.dumps({"stage": "call"}))
+    signals = []
+
+    class Process:
+        pid = 4242
+        cleaned = False
+
+        def wait(self, timeout):
+            if not signals:
+                raise subprocess.TimeoutExpired("TEST_command", timeout)
+            assert timeout == phases.CLEANUP_GRACE_SECONDS
+            self.cleaned = True
+            return 143
+
+        def poll(self):
+            return 143 if self.cleaned else None
+
+    process = Process()
+
+    @contextmanager
+    def owner(*_args, **_kwargs):
+        try:
+            yield process
+        finally:
+            assert process.cleaned
+
+    # started, heartbeat + deadline check, one heartbeat wait, then the deadline
+    # check that trips the timeout.
+    ticks = iter([0.0, 10.0, 20.0, phases.PHASE_TIMEOUT_SECONDS - 10, phases.PHASE_TIMEOUT_SECONDS + 10])
+    monkeypatch.setattr(phases, "owned_process", owner)
+    # 假时钟必须只作用于 _test_phases 模块:替换全局 time.monotonic 会让
+    # tests/support/test_runtime.py 的进度插件在同一测试期间拿到耗尽的迭代器,
+    # 触发 StopIteration 并让整个 pytest 会话 INTERNALERROR。
+    monkeypatch.setattr(phases, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(os, "killpg", lambda pid, signum: signals.append((pid, signum)))
+    assert phases._execute(["TEST_command"], {}, "backend", log, progress) == phases.PHASE_TIMEOUT_EXIT_CODE
+    assert signals == [(process.pid, signal.SIGINT)]
+    assert f"exceeded {phases.PHASE_TIMEOUT_SECONDS}s" in capsys.readouterr().out
+
+
+def test_phase_timeout_stops_dispatch_even_with_a_valid_report(dispatch, monkeypatch):
+    selected, _plan, destination = dispatch
+    calls = []
+
+    def execute(args, env, name, _log, _progress):
+        calls.append(name)
+        phase = next(entry for entry in selected if entry.name == name)
+        Path(args[args.index("--report") + 1]).write_text(json.dumps(_report(phase)))
+        _write_receipt(env)
+        return phases.PHASE_TIMEOUT_EXIT_CODE
+
+    monkeypatch.setattr(phases, "_execute", execute)
+    assert phases.run("base", "head", str(destination), [], "auto") == 2
+    assert calls == ["backend"]
+    result = json.loads(destination.read_text())
+    assert "phase:backend:incomplete" in result["missing"]
+    assert {"phase:frontend", *selected[1].required} <= set(result["missing"])
 
 
 @pytest.mark.parametrize("variable", ["TTS_ERP_TEST_RUN_PROOF", "TTS_ERP_TEST_RUN_ID", "TTS_ERP_TEST_DB_NAME"])
