@@ -215,9 +215,11 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.backend_plan.outputs.shards) }}
     runs-on: ubuntu-latest
-    # 单阶段硬超时 720s(scripts/_test_phases.py)保证挂住时快速失败并留下日志;
-    # job 超时只是兜底:准备 ~2min + 两个阶段最坏 24min。
-    timeout-minutes: 30
+    # 单阶段硬超时 600s(scripts/_test_phases.py)保证挂住时快速失败并留下日志;
+    # job 超时只是兜底。实测(2026-12-10,最近 60 个 run 的 140 个分片 job):
+    # 成功分片中位数 233s、p95 364s、最慢 483s;1200s 约为 p95 的 3.3 倍,
+    # 正常波动不会触顶,挂死时最坏约 15 分钟内结束而不是 45 分钟。
+    timeout-minutes: 20
     env:
       TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
     services:
@@ -255,22 +257,57 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
 
-      # ffmpeg/ffprobe:tests/api/test_runninghub.py 等媒体链路测试的真实依赖,
-      # ubuntu runner 镜像不自带;缺失时 12 个测试在 fixture setup 即 ERROR。
-      # postgresql-client 必须保留:镜像自带 16 版 pg_dump 拒绝 dump 更高版本服务端,
-      # 而 service 容器是 postgres:18。
+      # 先探测再决定要不要碰 apt 网络。镜像(ubuntu-26.04)自带 PostgreSQL 18.7,
+      # psql/pg_dump 主版本够用就不装;ffmpeg/ffprobe 镜像不自带,缺失时
+      # tests/api/test_runninghub.py 等 12 个媒体测试会在 fixture setup 直接 ERROR。
+      # AWS runner 访问 Ubuntu 源偶发极慢(实测 14~30 分钟、零输出),因此探测命中时
+      # 完全不走 apt;确实要装时用 sudo timeout 加硬上限并保留完整输出,快速失败。
+      - name: 探测系统工具
+        id: probe
+        run: |
+          set -uo pipefail
+          missing=()
+          # service 容器是 postgres:18,pg_dump 主版本必须 >= 18 才允许 dump。
+          pg_major="$(pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)"
+          if [[ "$pg_major" =~ ^[0-9]+$ ]] && [ "$pg_major" -ge 18 ] && command -v psql >/dev/null 2>&1; then
+            echo "镜像自带 PostgreSQL 客户端:$(psql --version)"
+          else
+            echo "缺少可用的 PostgreSQL 客户端(pg_dump 主版本=${pg_major:-未知})"
+            missing+=(postgresql-client)
+          fi
+          if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+            echo "镜像自带 ffmpeg:$(ffmpeg -version | head -n 1)"
+          else
+            echo "缺少 ffmpeg/ffprobe"
+            missing+=(ffmpeg)
+          fi
+          echo "missing=${missing[*]:-}" >> "$GITHUB_OUTPUT"
+
       - name: 缓存 apt 包
+        if: steps.probe.outputs.missing != ''
         uses: actions/cache@v4
         with:
           path: /var/cache/apt/archives
           key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
           restore-keys: apt-${{ runner.os }}-
 
-      - name: PostgreSQL 客户端 + ffmpeg
+      - name: 安装缺失的系统包
+        if: steps.probe.outputs.missing != ''
+        env:
+          MISSING_PACKAGES: ${{ steps.probe.outputs.missing }}
         run: |
-          sudo apt-get update -qq -o Acquire::Retries=3
-          sudo apt-get install -y -qq --no-install-recommends \
-            -o Acquire::Retries=3 postgresql-client ffmpeg
+          set -uo pipefail
+          apt_opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          echo "需要安装:${MISSING_PACKAGES}"
+          # shellcheck disable=SC2086 # MISSING_PACKAGES 是探测步骤给出的固定包名列表
+          if ! sudo timeout 120 apt-get update "${apt_opts[@]}"; then
+            echo 'apt-get update 失败或超过 120s:runner 到 Ubuntu 源不可用,快速失败' >&2
+            exit 1
+          fi
+          if ! sudo timeout 180 apt-get install -y --no-install-recommends "${apt_opts[@]}" ${MISSING_PACKAGES}; then
+            echo 'apt-get install 失败或超过 180s:runner 到 Ubuntu 源不可用,快速失败' >&2
+            exit 1
+          fi
 
       - name: Python 环境
         run: |

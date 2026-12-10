@@ -35,9 +35,10 @@ HEARTBEAT_SECONDS = 20
 CLEANUP_GRACE_SECONDS = 30
 # A hung phase must fail fast with its retained log instead of burning the whole
 # job timeout. Observed phases finish in 2-5 minutes (frontend worst case ~260s,
-# including the 240s frontend build budget), so 720s keeps real headroom while
-# turning a hang into a fast, diagnosable failure.
-PHASE_TIMEOUT_SECONDS = 720
+# including the 240s frontend build budget), and the slowest healthy shard job in
+# the last 60 runs took 483s end to end, so 600s keeps more than 2x headroom over
+# the worst observed phase while turning a hang into a fast, diagnosable failure.
+PHASE_TIMEOUT_SECONDS = 600
 PHASE_TIMEOUT_EXIT_CODE = 124
 
 
