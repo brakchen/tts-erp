@@ -2,7 +2,8 @@
 
 覆盖：批量上报 upsert、按店铺名批量查询、值变化写变更日志、
 角色门禁（GET readonly 可读 / 写需 readwrite）、校验拒绝非法数据、
-过期软删记录对 GET 不可见且重新上报自动复活。
+过期软删记录对 GET 不可见且重新上报自动复活、过期未清扫记录查询时
+同样不返回、同值上报刷新保留期时间戳、上报与清扫并发的行锁序列化。
 """
 
 from __future__ import annotations
@@ -429,3 +430,210 @@ def test_soft_deleted_record_hidden_and_resurrected(
     ).json()["data"]["records"]
     assert len(rows) == 1
     assert rows[0]["zhilRate"] == "91.0%"
+
+
+def test_expired_unswept_record_hidden_from_get(
+    api_client, readwrite_key, db_engine
+) -> None:
+    """已过 7 天有效期但尚未被定时任务清扫的行，GET 同样不返回。
+
+    清扫每小时一次，查询按 updated_at 过滤兜底，避免清扫间隙内
+    插件拿到过期支揽率直接展示。
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy.orm import Session
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+
+    user_id = "2218000000072"
+    shop_name = "TEST_BA_过期未清扫"
+    stale_at = datetime.now(UTC) - timedelta(days=8)
+    with Session(bind=db_engine) as sess:
+        sess.add(
+            BuyAssistantSupplier(
+                seller_user_id=user_id,
+                seller_member_id=f"b2b-{user_id}c1844",
+                shop_name=shop_name,
+                zhil_rate="91.0%",
+                shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                created_by="TEST_retention",
+                created_at=stale_at,
+                updated_at=stale_at,
+            )
+        )
+        sess.commit()
+
+    listed = api_client.get(
+        BASE, headers=_headers(readwrite_key), params={"names": shop_name}
+    )
+    assert listed.status_code == 200
+    assert listed.json()["data"]["records"] == []
+
+
+def test_identical_report_refreshes_retention_timestamp(
+    api_client, readwrite_key, db_engine, db_session
+) -> None:
+    """值完全相同的上报也刷新 updated_at，保留期从本次上报重新起算。
+
+    上报行与未上报的对照行同样落在原过期 deadline 之前：deadline 之后
+    执行清扫时，上报行因时间戳已刷新而存活，对照行被软删。清扫走
+    db_session 的 savepoint，teardown 回滚不影响共享库。
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+    from tts_erp_v2.plugin.buy_assistant.repository import (
+        soft_delete_stale_suppliers,
+    )
+
+    user_id = "2218000000082"
+    control_id = "2218000000083"
+    shop_name = "TEST_BA_同值续期"
+    record = _record(user_id, shop_name, "91.0%")
+    six_days_ago = datetime.now(UTC) - timedelta(days=6)
+    with Session(bind=db_engine) as sess:
+        for uid, name in ((user_id, shop_name), (control_id, "TEST_BA_同值续期对照")):
+            sess.add(
+                BuyAssistantSupplier(
+                    seller_user_id=uid,
+                    seller_member_id=f"b2b-{uid}c1844",
+                    shop_name=name,
+                    zhil_rate="91.0%",
+                    shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                    created_by="TEST_retention",
+                    created_at=six_days_ago,
+                    updated_at=six_days_ago,
+                )
+            )
+        sess.commit()
+
+    # 值完全相同的重复上报：unchanged、不写日志，但刷新 updated_at 续期
+    repost = api_client.post(
+        BASE, headers=_headers(readwrite_key), json={"records": [record]}
+    )
+    assert repost.status_code == 200
+    data = repost.json()["data"]
+    assert data["unchanged"] == [user_id]
+    assert data["logged"] == 0
+
+    # 原过期 deadline（创建后 7 天）过后执行清扫：上报行存活，对照行被软删
+    after_deadline = datetime.now(UTC) + timedelta(days=2)
+    soft_delete_stale_suppliers(db_session, now=after_deadline)
+    rows = db_session.execute(
+        select(BuyAssistantSupplier).where(
+            BuyAssistantSupplier.seller_user_id.in_([user_id, control_id])
+        )
+    ).scalars().all()
+    by_uid = {row.seller_user_id: row for row in rows}
+    assert by_uid[user_id].deleted_at is None
+    assert by_uid[control_id].deleted_at is not None
+
+
+def test_report_lock_blocks_concurrent_sweep(db_engine) -> None:
+    """上报与清扫并发时按行锁序列化。
+
+    上报的 SELECT ... FOR UPDATE 先持锁时，清扫的 UPDATE 被阻塞到上报
+    提交，随后按提交后的行重评估条件：updated_at 已刷新，跳过该行——
+    新上报的数据不会被并发清扫标记 deleted_at 而对 GET 隐藏。反过来
+    清扫先持锁时，上报的 FOR UPDATE 等清扫提交后重读到 deleted_at，
+    走复活路径清掉标记（API 层的覆盖见
+    test_soft_deleted_record_hidden_and_resurrected）。
+    """
+    import threading
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select, update
+    from sqlalchemy.orm import Session
+
+    from tts_erp_v2.db.models.plugin import BuyAssistantSupplier
+    from tts_erp_v2.plugin.buy_assistant.repository import (
+        SupplierRecordIn,
+        upsert_suppliers,
+    )
+
+    user_id = "2218000000084"
+    identity = f"user:{user_id}"
+    shop_name = "TEST_BA_并发清扫"
+    stale_at = datetime.now(UTC) - timedelta(days=8)
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+    deleted_at = datetime.now(UTC)
+    with Session(bind=db_engine) as sess:
+        sess.add(
+            BuyAssistantSupplier(
+                seller_user_id=user_id,
+                seller_member_id=f"b2b-{user_id}c1844",
+                shop_name=shop_name,
+                zhil_rate="91.0%",
+                shop_data=[{"dataKey": "支揽率", "dataValue": "91.0%"}],
+                created_by="TEST_retention",
+                created_at=stale_at,
+                updated_at=stale_at,
+            )
+        )
+        sess.commit()
+
+    swept: list[int] = []
+    errors: list[BaseException] = []
+
+    def _sweep() -> None:
+        """模拟 retention 清扫对同一行的 UPDATE（全表清扫的等价子集）。"""
+        try:
+            with Session(bind=db_engine) as sess:
+                stmt = (
+                    update(BuyAssistantSupplier)
+                    .where(BuyAssistantSupplier.deleted_at.is_(None))
+                    .where(BuyAssistantSupplier.updated_at < cutoff)
+                    .where(BuyAssistantSupplier.seller_identity == identity)
+                    .values(deleted_at=deleted_at)
+                )
+                swept.append(sess.execute(stmt).rowcount)
+                sess.commit()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    upsert_sess = Session(bind=db_engine)
+    try:
+        result = upsert_suppliers(
+            upsert_sess,
+            created_by="TEST_concurrent",
+            records=[
+                SupplierRecordIn(
+                    shop_name=shop_name,
+                    zhil_rate="94.0%",
+                    seller_member_id=f"b2b-{user_id}c1844",
+                    seller_user_id=user_id,
+                    offer_id="1077829223060",
+                    shop_data=[{"dataKey": "支揽率", "dataValue": "94.0%"}],
+                )
+            ],
+        )
+        assert result.updated == [user_id]
+
+        thread = threading.Thread(target=_sweep)
+        thread.start()
+        # 让清扫的 UPDATE 先撞上上报持有的行锁
+        time.sleep(0.5)
+        upsert_sess.commit()
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+    finally:
+        upsert_sess.close()
+
+    assert not errors, errors
+    # 上报提交后清扫重评估：updated_at 已刷新为当前时间，跳过该行
+    assert swept == [0]
+    with Session(bind=db_engine) as check:
+        row = check.execute(
+            select(BuyAssistantSupplier).where(
+                BuyAssistantSupplier.seller_identity == identity
+            )
+        ).scalar_one()
+        assert row.deleted_at is None
+        assert row.zhil_rate == "94.0%"
+        check.delete(row)
+        check.commit()

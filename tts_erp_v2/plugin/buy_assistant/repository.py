@@ -164,15 +164,18 @@ def list_suppliers_by_names(
 ) -> list[BuyAssistantSupplier]:
     """按店铺名批量查询；同一店铺名有多行（登录名 / b2b-...）时返回最新一行。
 
-    只返回有效记录（deleted_at IS NULL）：过期软删的行对插件不可见，
-    由定时任务清扫、插件重新上报后复活。
+    只返回有效记录（deleted_at IS NULL 且 updated_at 在保留期内）：
+    清扫任务每小时跑一次，查询时同样按保留期过滤，清扫间隙内
+    已过期但未清扫的行也不会返回给插件。
     """
     if not names:
         return []
+    cutoff = datetime.now(UTC) - timedelta(days=SUPPLIER_RETENTION_DAYS)
     stmt = (
         select(BuyAssistantSupplier)
         .where(BuyAssistantSupplier.shop_name.in_(names))
         .where(BuyAssistantSupplier.deleted_at.is_(None))
+        .where(BuyAssistantSupplier.updated_at >= cutoff)
         .order_by(
             BuyAssistantSupplier.updated_at.desc(),
             BuyAssistantSupplier.id.desc(),
@@ -218,7 +221,7 @@ def upsert_suppliers(
     身份有数字 userId 时用 ``user:<userId>``（b2b memberId 后缀漂移不换行），
     登录名身份用 ``member:<login>``。上报的 seller_member_id 原串静默跟随。
     过期软删（deleted_at）的记录由上报复活并重新开始 7 天有效期，
-    复活计入 updated；值未变化时不写日志。
+    复活计入 updated；值未变化时不写日志，但同样刷新 updated_at 续期。
     """
     now = datetime.now(UTC)
     created: list[str] = []
@@ -234,8 +237,15 @@ def upsert_suppliers(
         return SupplierUpsertResult(created=created, updated=updated,
                                     unchanged=unchanged, logged=logged)
 
-    stmt = select(BuyAssistantSupplier).where(
-        BuyAssistantSupplier.seller_identity.in_(list(deduped))
+    # 行锁与 retention 清扫序列化：清扫先软删时，FOR UPDATE 等其提交后
+    # 重读到 deleted_at（本事务随后复活）；反过来清扫的 UPDATE 被本锁阻塞，
+    # 等本事务提交后重评估 updated_at —— 已刷新，跳过该行。按主键顺序
+    # 加锁，避免多行批量上报与并发批量上报之间死锁。
+    stmt = (
+        select(BuyAssistantSupplier)
+        .where(BuyAssistantSupplier.seller_identity.in_(list(deduped)))
+        .order_by(BuyAssistantSupplier.id)
+        .with_for_update()
     )
     existing = {
         row.seller_identity: row for row in session.execute(stmt).scalars()
@@ -270,7 +280,7 @@ def upsert_suppliers(
             or row.shop_name != rec.shop_name
             or row.shop_data != rec.shop_data
         )
-        # 相同值不赋值，避免无变化也触发 UPDATE 从而刷新 updated_at
+        # 相同值不赋值，未变化的字段不进 UPDATE
         if row.zhil_rate != rec.zhil_rate:
             row.zhil_rate = rec.zhil_rate
         if row.shop_name != rec.shop_name:
@@ -282,6 +292,9 @@ def upsert_suppliers(
             row.seller_member_id = rec.seller_member_id
         if row.last_offer_id != rec.offer_id:
             row.last_offer_id = rec.offer_id
+        # 每次接受的上报都刷新时间戳：updated_at 即最近一次变化/上报时间，
+        # 7 天保留期与 GET 过滤都以它为准；同值上报仍计 unchanged、不写日志
+        row.updated_at = now
         session.flush()
         if changed:
             session.add(
