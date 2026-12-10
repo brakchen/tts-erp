@@ -175,7 +175,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const empty = payload !== undefined && totals !== undefined
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
 
-  return <div className="erp-page space-y-4">
+  return <div className="erp-page grid-cols-[minmax(0,1fr)]">
     <PageIntro
       eyebrow="BUSINESS COCKPIT"
       title="经营驾驶舱"

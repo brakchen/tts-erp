@@ -6,7 +6,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { displayDifference, formatValue, metrics, valueOf, type ComparisonRow, type Metric } from './comparison';
 
 echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
-const style = { height: 195, width: '100%' };
+const style = { height: 178, width: '100%' };
 const tooltip = { trigger: 'axis', renderMode: 'richText', confine: true };
 export default function ComparisonCharts({ rows, row, metric, all }: {
   rows: ComparisonRow[]; row: ComparisonRow; metric: Metric; all: boolean;
@@ -27,8 +27,8 @@ export default function ComparisonCharts({ rows, row, metric, all }: {
       all ? p.date.slice(5) : p.date.slice(5) + ' / ' + (row.previousDays[i]?.date.slice(5) ?? '—')) },
     series: [
       { type: 'line', name: '本期', showSymbol: row.days.length < 10, data: row.days.map(p => valueOf(p.values[metric])) },
-      ...all ? [] : [{ type: 'line', name: '上期', lineStyle: { type: 'dashed' },
-        showSymbol: false, data: row.previousDays.map(p => valueOf(p.values[metric])) }],
+      ...(all ? [] : [{ type: 'line', name: '上期', lineStyle: { type: 'dashed' },
+        showSymbol: false, data: row.previousDays.map(p => valueOf(p.values[metric])) }]),
     ],
   };
   return <div className="grid min-w-0 gap-3 lg:grid-cols-2">

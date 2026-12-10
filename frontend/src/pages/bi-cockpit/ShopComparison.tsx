@@ -29,7 +29,7 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     return () => { controller.abort(); toast.close(loading); if (failure) toast.close(failure); };
   }, [rootPath, period, revision]);
   const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
-  return <Card aria-label="店铺经营对比"><Card.Content className="min-w-0 gap-3">
+  return <Card aria-label="店铺经营对比" className="min-w-0"><Card.Content className="min-w-0 gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="text-lg font-semibold">店铺经营对比</h2>
         <p className="text-xs text-muted">{data?.rangeLabel ?? '按店铺当地日历'} · 金额单位：元</p></div>
@@ -54,10 +54,10 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
               const delta = displayDifference(row, k);
               return <td key={k} className={k === metric ? 'bg-accent/5' : ''}><button type="button"
                 aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
-                className={'w-full px-2 py-1 text-right ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
+                className={'w-full px-2 py-0.5 text-right leading-tight ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
                 onClick={() => { setShop(row.shopPk); setMetric(k); }}>
                 <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
-                {metric === k && period !== 'all' && <small className="block text-xs text-muted">{formatValue(delta, k, true)}</small>}
+                {metric === k && period !== 'all' && <small className="block text-xs leading-tight text-muted">{formatValue(delta, k, true)}</small>}
               </button></td>;
             })}</tr>)}</tbody>
         </table>
