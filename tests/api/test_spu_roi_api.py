@@ -1938,7 +1938,11 @@ def test_projection_target_is_empty_when_reporting_window_has_no_activity(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
-        _seed_projection_scenario(sess)
+        spu_pk = _seed_projection_scenario(sess)
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
+            {"id": spu_pk},
+        ).scalar_one()
         sess.commit()
 
     headers = {"Authorization": f"Bearer {readonly_key}"}
@@ -1953,7 +1957,7 @@ def test_projection_target_is_empty_when_reporting_window_has_no_activity(
             "projection_lookback_days": 90,
             "w_start": "2027-01-01",
             "w_end": "2027-01-31",
-            "shop_pk": unrestricted["items"][0]["shop_pk"],
+            "shop_pk": shop_pk,
             "spu_ids": "TEST_ROI_SPU_PROJECTION",
         },
     ).json()
@@ -3183,8 +3187,14 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
     api_client, readonly_key, db_engine
 ):
     with Session(db_engine) as sess:
-        _seed(sess, _seed_scenario_a)
-        inactive_pk = _seed(sess, _seed_inactive_spu)
+        spu_pk = _seed(sess, _seed_scenario_a)
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
+            {"id": spu_pk},
+        ).scalar_one()
+        inactive_pk = _seed(
+            sess, lambda session: _seed_spu(session, shop_pk, "TEST_ROI_SPU_INACTIVE")
+        )
 
     # 默认:无活动 SPU 不在行范围
     r = api_client.get(
@@ -3200,7 +3210,7 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"shop_pk": body["items"][0]["shop_pk"],
+        params={"shop_pk": shop_pk,
                 "spu_ids": "TEST_ROI_SPU_A,TEST_ROI_SPU_INACTIVE"},
     )
     body2 = r2.json()
