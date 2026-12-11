@@ -123,6 +123,19 @@ def test_build_status_naive_timestamp_treated_as_utc() -> None:
     assert out.cycles_late == pytest.approx(0.5, abs=0.05)
 
 
+def test_build_status_honors_configured_cycle_thresholds() -> None:
+    """亮灯周期阈值来自运行配置 sync.status_lights.v1（2026-12-11 用户要求）。"""
+    from tts_erp_v2.sync_worker.status_lights import StatusLightThresholds
+
+    now = datetime.now(UTC)
+    row = _row(now - timedelta(minutes=25))  # 落后 2.5 个周期
+    assert _build_status("j", 600, row, now).severity == "crit"
+    relaxed = StatusLightThresholds(cycle_warn=3.0, cycle_crit=5.0)
+    assert _build_status("j", 600, row, now, relaxed).severity == "ok"
+    assert _build_status("j", 600, _row(now - timedelta(minutes=35)), now, relaxed).severity == "warn"
+    assert _build_status("j", 600, _row(now - timedelta(minutes=55)), now, relaxed).severity == "crit"
+
+
 # ---------- API 契约 ----------
 
 
