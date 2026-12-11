@@ -3,8 +3,6 @@
 Public interface:
 
 * :func:`read_overview` returns SPU rows and globally deduplicated overview totals.
-* :func:`explain_spu` recomputes one SPU and its evidence in one new consistent
-  snapshot.
 * :func:`conversion_rates` exposes the read snapshot's USD→CNY and VND-per-CNY
   rates for readers that aggregate the same facts outside the row engine.
 * :func:`read_spu_daily_facts_in_snapshot` returns the additive facts of one
@@ -64,8 +62,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     DailyProfitAndRoi,
     DailyRoi,
     DailyRoiComponents,
-    EvidenceKind,
-    EvidenceRequest,
     ExactIdsSelection,
     FocusedSelection,
     FormulaConstants,
@@ -75,7 +71,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     PriceFxUnavailable,
     ProfitabilityBasis,
     ProfitabilityError,
-    ProfitabilityEvidence,
     ProfitabilityOverview,
     ProfitabilityTotals,
     ProfitScope,
@@ -90,7 +85,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SpuFormulaConstants,
     SpuNotFound,
     SpuProfitability,
-    SpuProfitExplanation,
     SpuSelection,
 )
 
@@ -105,8 +99,6 @@ __all__ = [
     "DailyProfitAndRoi",
     "DailyRoi",
     "DailyRoiComponents",
-    "EvidenceKind",
-    "EvidenceRequest",
     "ExactIdsSelection",
     "FocusedSelection",
     "FormulaConstants",
@@ -122,7 +114,6 @@ __all__ = [
     "ProfitScope",
     "ProfitabilityBasis",
     "ProfitabilityError",
-    "ProfitabilityEvidence",
     "ProfitabilityListing",
     "ProfitabilityOverview",
     "ProfitabilityTotals",
@@ -140,7 +131,6 @@ __all__ = [
     "SpuFormulaConstants",
     "SpuNotFound",
     "SpuPriceStats",
-    "SpuProfitExplanation",
     "SpuProfitability",
     "SpuSelection",
     "calculate",
@@ -148,7 +138,6 @@ __all__ = [
     "consistent_read_snapshot",
     "conversion_rates",
     "daily_roi_ratios",
-    "explain_spu",
     "formula_input_from_sums",
     "is_price_sort_field",
     "read_daily_net_profit",
@@ -422,73 +411,6 @@ def read_daily_scope_catalog_in_snapshot(
     """The listing catalog the daily read uses for one scope."""
 
     return _implementation.read_daily_scope_catalog(session, scope=scope)
-
-
-def _typed_evidence_rows(
-    kind: EvidenceKind, payload: dict[str, Any]
-) -> tuple[dict, ...]:
-    """Keep native PostgreSQL/domain values; the HTTP adapter formats them."""
-    return tuple(dict(row) for row in payload.get(kind.value, []))
-
-
-def explain_spu(
-    session: Session,
-    *,
-    scope: ProfitScope,
-    spu_pk: int,
-    evidence: EvidenceRequest,
-) -> SpuProfitExplanation:
-    """Recompute one SPU and requested evidence in one consistent snapshot."""
-
-    if spu_pk < 1:
-        raise ValueError("spu_pk must be >= 1")
-    with consistent_read_snapshot(session) as calculated_at:
-        overview = _read_overview_in_snapshot(
-            session,
-            scope=scope,
-            view=RowView(limit=1),
-            calculated_at=calculated_at,
-            only_spu_pk=spu_pk,
-        )
-        if not overview.items:
-            raise SpuNotFound(f"spu_pk {spu_pk} not found in profitability scope")
-
-        # The overview already resolved the FX snapshot, the SPU identity and
-        # (for a dated scope) the reporting calendar in this same snapshot, so
-        # the readers reuse them instead of asking the database again.
-        reporting_timezone = REPORTING_TIMEZONE
-        shared: dict[str, Any] = {
-            "reporting_timezone": reporting_timezone,
-            "fx": overview.basis.fx,
-        }
-        readers = {
-            EvidenceKind.ORDERS: (
-                _implementation._detail_orders,
-                {**shared, "spu_id": overview.items[0].spu_id},
-            ),
-            EvidenceKind.SETTLEMENTS: (
-                _implementation._detail_settlements,
-                shared,
-            ),
-            EvidenceKind.CASES: (_implementation._detail_cases, shared),
-            EvidenceKind.ADS: (_implementation._detail_ads, {"fx": overview.basis.fx}),
-        }
-        rows = {}
-        for kind in evidence.kinds:
-            reader, reader_kwargs = readers[kind]
-            payload = reader(
-                session,
-                spu_pk,
-                scope.start_date,
-                scope.end_date,
-                **reader_kwargs,
-            )
-            rows[kind] = _typed_evidence_rows(kind, payload)
-        return SpuProfitExplanation(
-            result=overview.items[0],
-            evidence=ProfitabilityEvidence.from_rows(rows),
-            basis=overview.basis,
-        )
 
 
 def read_listing(

@@ -297,10 +297,8 @@ def test_mapping_preserves_raw_and_staleness(primary, status, expected):
 
 
 def test_read_joins_use_full_scope_and_preserve_costs(
-    api_client, readwrite_key, readonly_key, db_engine, monkeypatch
+    api_client, readwrite_key, readonly_key, db_engine
 ):
-    from tts_erp_v2.analytics.spu_profitability import _implementation as impl
-
     with Session(db_engine) as session:
         shop = ChannelAccount(platform="tiktok", shop_id=SELLER)
         other = ChannelAccount(platform="tiktok", shop_id=OTHER_SELLER)
@@ -309,7 +307,6 @@ def test_read_joins_use_full_scope_and_preserve_costs(
         product = ChannelProduct(shop_pk=shop.id, spu_id=PRODUCT)
         session.add_all([product, ChannelProduct(shop_pk=other.id, spu_id=PRODUCT)])
         session.flush()
-        spu_pk = product.id
         session.commit()
     with db_engine.begin() as conn:
         for seller, adv, cost in (
@@ -356,15 +353,6 @@ def test_read_joins_use_full_scope_and_preserve_costs(
         row["advertiser_id"]: row["campaignStatus"]["code"] for row in after["items"]
     }
     assert states == {ADV: "active", OTHER_ADV: "paused"}
-    monkeypatch.setattr(
-        impl, "_resolve_conversion_rates", lambda _sess: (Decimal(1), Decimal(1))
-    )
-    with Session(db_engine) as session:
-        detail = impl._detail_ads(session, spu_pk, None, None)
-    assert sum(row["spend"] for row in detail["ads"]) == Decimal("17.34")
-    assert {
-        row["advertiser_id"]: row["campaignStatus"]["code"] for row in detail["ads"]
-    } == states
 
 
 def test_snapshot_requires_write_role(api_client, readonly_key):
