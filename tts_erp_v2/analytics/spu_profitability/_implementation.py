@@ -35,7 +35,6 @@ from tts_erp_v2.analytics.spu_profitability._assembly import (
 )
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
-    FormulaInput,
     FormulaOutput,
     ProjectionInput,
     calculate,
@@ -1285,7 +1284,7 @@ def _load_shop_fee_estimates(
 
 
 def _fee_estimates_from_rows(
-    rows: list[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
 ) -> dict[int, ShopFeeRateEstimate]:
     # 这里不再套 int()：列值是 psycopg 直接返回的 Python int/Decimal，
     # 多余的类型转换还会触发 pi-lens 的 unchecked-throwing-call-python。
@@ -1426,7 +1425,7 @@ def shop_daily_profit_inputs(
 
 def _shop_daily_forecasts(
     result: dict[date | None, ShopDailyProfitInputs], *,
-    rows: dict[str, list[dict[str, Any]]], catalog: list[dict[str, Any]],
+    rows: dict[str, list[dict[str, Any]]], catalog: Sequence[Mapping[str, Any]],
     costs: dict[int, tuple[Decimal, str]], fee_entry: ShopFeeRateEntry,
     vnd_per_cny: Decimal,
 ) -> None:
@@ -1461,7 +1460,7 @@ def _shop_daily_forecasts(
             sales_by_day[day].keys() | losses_by_day[day].keys()
             | (projection_by_day[day].keys() - {None})
         )
-        daily_catalog = [catalog_by_pk[pk] for pk in sorted(active_pks)]
+        daily_catalog = [catalog_by_pk[pk] for pk in sorted(pk for pk in active_pks if pk is not None)]
         formulas = {}
         projection_map = {}
         for cat in daily_catalog:
@@ -2771,41 +2770,24 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
         cancelled_qty, strict_full_loss_qty = full_loss_by.get(
             (spu_pk, day), (0, 0)
         )
+        window_facts = spu_window_facts_from_rows(
+            ad={
+                "spend": spend_by.get((spu_pk, day), Decimal(0)),
+                "gmv_ad": ad_gmv_by.get((spu_pk, day), Decimal(0)),
+                "ad_orders": ad_orders_by.get((spu_pk, day), 0),
+            },
+            sales=sales,
+            full_loss={
+                "current_strict_full_loss_cancelled_qty": cancelled_qty,
+                "current_strict_full_loss_qty": strict_full_loss_qty,
+            },
+        )
         output = calculate(
-            FormulaInput(
-                spend_usd=spend_by.get((spu_pk, day), Decimal(0)),
-                ad_gmv_usd=ad_gmv_by.get((spu_pk, day), Decimal(0)),
-                ad_orders=ad_orders_by.get((spu_pk, day), 0),
-                order_count=_row_int(sales.get("order_count")),
-                cancelled_orders=0,
-                domestic_cancelled_orders=0,
-                overseas_cancelled_orders=0,
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=cancelled_qty,
-                strict_full_loss_qty=strict_full_loss_qty,
-                strict_full_loss_order_count=0,
-                refund_order_count=0,
-                refund_only_qty=0,
-                refund_return_qty=0,
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(
-                    sales.get("settled_sales_vnd") or 0
-                ),
-                unsettled_sales_vnd=Decimal(
-                    sales.get("unsettled_sales_vnd") or 0
-                ),
-                confirmed_unsettled_refund_vnd=Decimal(
-                    sales.get("confirmed_unsettled_refund_vnd") or 0
-                ),
-                refund_only_vnd=Decimal(0),
-                refund_return_vnd=Decimal(0),
-                refund_cancelled_vnd=Decimal(0),
-                cancelled_sales_vnd=Decimal(0),
+            window_facts.formula_input(
                 unit_cost_cny=unit_cost,
                 usd_cny=facts.usd_cny,
                 usd_vnd=facts.usd_vnd,
-                unsettled_fee_rate=fee_rate,
+                fee_rate=fee_rate,
             )
         )
         profit_by_day[day] += output.net_profit_cny

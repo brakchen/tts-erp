@@ -44,7 +44,7 @@ def scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
 
 def daily_scope_catalog(
     sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
+) -> Sequence[Mapping[str, Any]]:
     """Read the same authorized catalog the window path reads for one scope."""
 
     query = impl.selected_spu_query(
@@ -58,7 +58,7 @@ def daily_scope_catalog(
 
 def wide_scope_catalog(
     sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
+) -> Sequence[Mapping[str, Any]]:
     """Read the wide (大盘) catalog of one scope: no directory filter.
 
     Same shop and same authorization as the listing catalog, but every
