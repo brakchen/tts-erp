@@ -64,6 +64,7 @@ class SortField(StrEnum):
     ORDER_COUNT = "order_count"
     TOTAL_ORDERS = "total_orders"
     EFFECTIVE_ORDER_COUNT = "effective_order_count"
+    EFFECTIVE_ORDER_RATE = "effective_order_rate"
     CANCELLED_ORDER_COUNT = "cancelled_order_count"
     UNITS_SOLD = "units_sold"
     REFUND_NET_AMOUNT = "refund_net_amount"
@@ -328,6 +329,7 @@ class SpuProfitability:
     cancelled_order_count: int
     total_orders: int
     effective_order_count: int
+    effective_order_rate: Decimal | None
     refund_order_count: int
     strict_full_loss_order_count: int
     domestic_cancelled_order_count: int
@@ -475,6 +477,7 @@ class ProfitabilityTotals:
     roi_breakeven: Decimal | None
     effective_sales: Decimal
     effective_order_count: int
+    effective_order_rate: Decimal | None
     strict_full_loss_order_count: int
     refund_rate: Decimal | None
     strict_full_loss_rate: Decimal | None

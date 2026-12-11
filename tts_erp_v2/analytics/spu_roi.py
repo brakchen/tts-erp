@@ -119,6 +119,7 @@ _RATIO_FIELDS = {
 _TOTAL_RATE_FIELDS = {"refund_rate", "strict_full_loss_rate", "cancel_rate"}
 # fee_rate_used 与 DB 的 NUMERIC(8,6) 同量级，用 4 位小数与 meta.fee.rate 对齐。
 _FOUR_DECIMAL_RATIO_FIELDS = {
+    "effective_order_rate",
     "share_ratio",
     "fee_rate_used",
     "projection_refund_amount_rate",

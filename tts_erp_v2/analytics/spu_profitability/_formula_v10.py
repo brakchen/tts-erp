@@ -60,6 +60,7 @@ class FormulaOutput:
     effective_sales_cny: Decimal
     total_orders: int
     effective_order_count: int
+    effective_order_rate: Decimal | None
     refund_order_count: int
     strict_full_loss_order_count: int
     settled_net_cny: Decimal
@@ -173,6 +174,7 @@ class OrderMetrics:
 
     total_orders: int
     effective_order_count: int
+    effective_order_rate: Decimal | None
     refund_order_count: int
     strict_full_loss_order_count: int
     refund_rate: Decimal | None
@@ -437,6 +439,7 @@ def calculate_order_metrics(
     return OrderMetrics(
         total_orders=total_orders,
         effective_order_count=effective_order_count,
+        effective_order_rate=rate(effective_order_count),
         refund_order_count=refund_order_count,
         strict_full_loss_order_count=strict_full_loss_order_count,
         refund_rate=rate(refund_order_count),
@@ -892,6 +895,7 @@ def calculate(inputs: FormulaInput) -> FormulaOutput:
         effective_sales_cny=effective_sales_cny,
         total_orders=order_metrics.total_orders,
         effective_order_count=order_metrics.effective_order_count,
+        effective_order_rate=order_metrics.effective_order_rate,
         refund_order_count=order_metrics.refund_order_count,
         strict_full_loss_order_count=order_metrics.strict_full_loss_order_count,
         settled_net_cny=settled_net_cny,
