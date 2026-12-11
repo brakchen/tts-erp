@@ -41,7 +41,9 @@ def test_whole_product_assignment_keeps_offline_share_and_stable_identity(tmp_pa
     assert before["publicationKey"] == after["publicationKey"]
     assert before["sha256"] != after["sha256"]
     assert before["sourceCaption"] == "Áo đẹp 1\n#thoitrang"
-    assert before["caption"] == before["sourceCaption"] + "\n" + before["publicationMarker"]
+    # sourceCaption 末行是 hashtag 时标记用空格并入该行（8eb2a413，避免 TikTok
+    # chip 后换行被渲染成空格）；非 hashtag 结尾才换行追加。
+    assert before["caption"] == before["sourceCaption"] + " " + before["publicationMarker"]
     assert before["publicationMarker"] == "#tkd" + before["publicationKey"].replace("-", "")
     assert before["publicationMarker"] == after["publicationMarker"]
     manifest = build_manifest(DAY, [first])

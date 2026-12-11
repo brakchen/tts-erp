@@ -141,12 +141,14 @@ def test_threshold_group_sends_once_and_records_ledger(
     assert sends[0].hit_count == 2
     assert sends[0].config_version == 1
     linked = db_session.scalars(
-        select(ReasonAlertSendCase.case_pk).where(
+        select(ReasonAlertSendCase.case_id).where(
             ReasonAlertSendCase.send_id == sends[0].id
         )
     ).all()
     assert sorted(linked) == sorted(seeded["case_pks"])
 
+    # 上面的查询挂着 autobegin 读事务，先收尾再重跑。
+    db_session.rollback()
     # 重跑：案例已被 sent 台账归档，无候选 → 不重复发送。
     again = job.run_scheduled(
         db_session, sender=lambda *args: calls.append(args) or 200, now=_NOW
@@ -181,6 +183,8 @@ def test_failed_send_retries_next_tick_without_links(
         is None
     )
 
+    # 收尾断言查询遗留的 autobegin 读事务，再重跑。
+    db_session.rollback()
     calls: list[tuple] = []
     retry = job.run_scheduled(
         db_session, sender=lambda *args: calls.append(args) or 200, now=_NOW
