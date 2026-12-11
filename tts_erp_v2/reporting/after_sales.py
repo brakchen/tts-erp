@@ -107,9 +107,13 @@ _SQL_LINES = text(
            cl.currency,
            cl.should_replenish_stock,
            sol.product_name_snapshot,
-           sol.variant_name_snapshot
+           sol.variant_name_snapshot,
+           sol.image_url_snapshot,
+           cp.spu_id,
+           cp.mirror_object_key
     FROM after_sales.case_lines cl
     JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id
+    LEFT JOIN commerce.products_spu cp ON cp.id = sol.spu_pk
     WHERE cl.case_id = ANY(:case_ids)
     """
 )
@@ -160,6 +164,9 @@ class AfterSalesLine:
     product_name: str | None
     variant_name: str | None
     should_replenish_stock: bool | None
+    spu_id: str | None
+    image_url_snapshot: str | None
+    mirror_object_key: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +255,9 @@ def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSal
                     product_name=row["product_name_snapshot"],
                     variant_name=row["variant_name_snapshot"],
                     should_replenish_stock=row["should_replenish_stock"],
+                    spu_id=row["spu_id"],
+                    image_url_snapshot=row["image_url_snapshot"],
+                    mirror_object_key=row["mirror_object_key"],
                 )
             )
     items = [

@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import caller_key_hash, get_session
+from tts_erp_v2.api.v2.commerce import _resolve_mirror_url
 from tts_erp_v2.db.models import Case
 from tts_erp_v2.reporting.after_sales import (
     AfterSalesQuery,
@@ -45,6 +46,11 @@ class AfterSalesLineOut(_CamelModel):
     product_name: str | None = Field(alias="productName")
     variant_name: str | None = Field(alias="variantName")
     should_replenish_stock: bool | None = Field(alias="shouldReplenishStock")
+    spu_id: str | None = Field(alias="spuId")
+    # Renderable product image: MinIO mirror URL when the mirror job has
+    # covered the SPU, else the order-line CDN snapshot. None when neither
+    # exists (frontend shows a fallback).
+    image_url: str | None = Field(alias="imageUrl")
 
 
 class AfterSalesCaseOut(_CamelModel):
@@ -162,6 +168,9 @@ def get_after_sales_cases(
                         productName=line.product_name,
                         variantName=line.variant_name,
                         shouldReplenishStock=line.should_replenish_stock,
+                        spuId=line.spu_id,
+                        imageUrl=_resolve_mirror_url(line.mirror_object_key)
+                        or line.image_url_snapshot,
                     )
                     for line in item.lines
                 ],
