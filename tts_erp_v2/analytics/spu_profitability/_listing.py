@@ -15,11 +15,16 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
-from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability import (
+    _context,
+    _query_reader,
+    _sql,
+    _window_query,
+)
 from tts_erp_v2.analytics.spu_profitability._assembly import (
     spu_window_facts_from_rows,
 )
+from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaOutput,
     calculate,
@@ -122,7 +127,7 @@ def read_listing_in_snapshot(
 ) -> ProfitabilityListing:
     if scope.shop_pk is None and not tiktok_only:
         raise ValueError("shop_pk is required with view=table")
-    active_only, keep_idle = impl._scope_catalog_flags(
+    active_only, keep_idle = _window_query._scope_catalog_flags(
         scope,
         listed_only=listed_only,
         delisted_only=delisted_only,
@@ -139,13 +144,13 @@ def read_listing_in_snapshot(
         session,
         {
             "catalog": catalog_query,
-            "fee_table": ReadQuery(impl._SQL_SHOP_FEE_TABLE_EXISTS, {}),
+            "fee_table": ReadQuery(_sql._SQL_SHOP_FEE_TABLE_EXISTS, {}),
             "price_table": price_stats_capability_query(),
         },
     )
     if scope.shop_pk is not None and not preflight["catalog"]:
         require_authorized_shop(session, shop_pk=scope.shop_pk)
-    fx = impl._resolve_fx_basis(session)
+    fx = _context._resolve_fx_basis(session)
     cats = preflight["catalog"]
     if view.search:
         needle = view.search.casefold()
@@ -159,10 +164,10 @@ def read_listing_in_snapshot(
     if not pks:
         return ProfitabilityListing((), 0, fx, None)
     seller_ids = sorted({str(cat["shop_id"]) for cat in cats if cat["shop_id"]})
-    ws, we = impl._window_dates(
-        scope.start_date, scope.end_date, impl.REPORTING_TIMEZONE
+    ws, we = _context._window_dates(
+        scope.start_date, scope.end_date, REPORTING_TIMEZONE
     )
-    ad_start, ad_end = impl._ad_window_dates(scope.start_date, scope.end_date)
+    ad_start, ad_end = _context._ad_window_dates(scope.start_date, scope.end_date)
     common = {
         "selected_pks": pks,
         "selected_seller_ids": seller_ids,
@@ -172,8 +177,8 @@ def read_listing_in_snapshot(
     paid = {
         **common,
         "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": impl._CASE_COMPLETED_STATUSES[0],
-        "st1": impl._CASE_COMPLETED_STATUSES[1],
+        "st0": _context._CASE_COMPLETED_STATUSES[0],
+        "st1": _context._CASE_COMPLETED_STATUSES[1],
     }
     # The shared classification CTE owns strict full loss. Its current-only tail
     # never aggregates prediction samples, target risk pools, or shop totals.
@@ -187,30 +192,30 @@ def read_listing_in_snapshot(
         "projection_target_start": None,
         "projection_target_end": None,
         "delivery_terminal_order_statuses": list(
-            impl._DELIVERY_TERMINAL_ORDER_STATUSES
+            _context._DELIVERY_TERMINAL_ORDER_STATUSES
         ),
         "delivery_terminal_shipment_statuses": list(
-            impl._DELIVERY_TERMINAL_SHIPMENT_STATUSES
+            _context._DELIVERY_TERMINAL_SHIPMENT_STATUSES
         ),
-        "delivered_action_code": impl._TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": impl._TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": impl._TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+        "delivered_action_code": _context._TRACK_ACTION_CODE_DELIVERED,
+        "overseas_action_code": _context._TRACK_ACTION_CODE_OVERSEAS,
+        "returned_to_seller_action_code": _context._TRACK_ACTION_CODE_RETURNED_TO_SELLER,
     }
     queries = {
         "ads": ReadQuery(
-            impl._SQL_ROI_AD, {**common, "ad_start": ad_start, "ad_end": ad_end}
+            _sql._SQL_ROI_AD, {**common, "ad_start": ad_start, "ad_end": ad_end}
         ),
-        "sales": ReadQuery(impl._SQL_ROI_SALES, paid),
+        "sales": ReadQuery(_sql._SQL_ROI_SALES, paid),
         "row_status": ReadQuery(
-            impl._SQL_ROI_ROW_STATUS, {**paid, "ac": impl._TRACK_ACTION_CODE_OVERSEAS}
+            _sql._SQL_ROI_ROW_STATUS, {**paid, "ac": _context._TRACK_ACTION_CODE_OVERSEAS}
         ),
-        "refunds": ReadQuery(impl._SQL_ROI_REFUNDS, paid),
-        "current_loss": ReadQuery(impl._SQL_CURRENT_FULL_LOSS, current),
+        "refunds": ReadQuery(_sql._SQL_ROI_REFUNDS, paid),
+        "current_loss": ReadQuery(_sql._SQL_CURRENT_FULL_LOSS, current),
         "costs": ReadQuery(*effective_purchase_prices_query(pks)),
     }
     if bool(next(iter(preflight["fee_table"][0].values()))):
         queries["fees"] = ReadQuery(
-            impl._SQL_SHOP_FEE_RATES,
+            _sql._SQL_SHOP_FEE_RATES,
             {
                 "calculation_version": SHOP_FEE_RATE_CALCULATION_VERSION,
             },
@@ -239,23 +244,23 @@ def read_listing_in_snapshot(
         name: {int(row["spu_pk"]): row for row in facts.get(name, [])}
         for name in ("ads", "sales", "row_status", "refunds", "current_loss")
     }
-    costs = impl._costs_from_prices(
+    costs = _context._costs_from_prices(
         purchase_prices_from_rows(facts.get("costs", [])), pks
     )
-    estimates = impl._fee_estimates_from_rows(facts.get("fees", []))
+    estimates = _context._fee_estimates_from_rows(facts.get("fees", []))
     shop_fees = {}
     for cat in cats:
         shop_pk = int(cat["shop_pk"])
         if shop_pk not in shop_fees:
-            shop_fees[shop_pk] = impl._resolve_shop_fee(
+            shop_fees[shop_pk] = _context._resolve_shop_fee(
                 shop_pk, shop_name=cat["shop_name"], estimates=estimates,
-                fresh_before=calculated_at.astimezone(impl.REPORTING_TIMEZONE).date()
-                - timedelta(days=impl.MAX_ESTIMATE_AGE_DAYS),
+                fresh_before=calculated_at.astimezone(REPORTING_TIMEZONE).date()
+                - timedelta(days=_context.MAX_ESTIMATE_AGE_DAYS),
             )
 
     def make_row(cat: Mapping[str, Any]) -> dict[str, Any]:
         pk = int(cat["spu_pk"])
-        unit_cost, cost_source = costs.get(pk, (impl.K1_DEFAULT_CNY, "DEFAULT_K1"))
+        unit_cost, cost_source = costs.get(pk, (_context.K1_DEFAULT_CNY, "DEFAULT_K1"))
         formula = _formula(
             ad=maps["ads"].get(pk, {}),
             sales=maps["sales"].get(pk, {}),
@@ -312,7 +317,7 @@ def read_listing_in_snapshot(
                 calculated_at=calculated_at,
                 fx=fx,
                 unit_costs_cny=costs,
-                default_k1_cny=impl.K1_DEFAULT_CNY,
+                default_k1_cny=_context.K1_DEFAULT_CNY,
             ),
             request=request,
             rows=split_price_rows(result["prices"]),
@@ -358,7 +363,7 @@ def read_listing_in_snapshot(
             if name not in facts
         }
         enrichment["ad_status"] = ReadQuery(
-            impl._SQL_ROI_AD_STATUS,
+            _sql._SQL_ROI_AD_STATUS,
             {**common, "selected_pks": page_pks},
         )
         page_facts = _query_reader.read_batch(session, enrichment)
@@ -366,7 +371,7 @@ def read_listing_in_snapshot(
             by_pk.update({int(row["spu_pk"]): row for row in page_facts.get(name, [])})
         if "costs" in page_facts:
             costs.update(
-                impl._costs_from_prices(
+                _context._costs_from_prices(
                     purchase_prices_from_rows(page_facts["costs"]), page_pks
                 )
             )

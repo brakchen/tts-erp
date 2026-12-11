@@ -1,12 +1,12 @@
 """Regression reference: projected-profit scope counts (window variant).
 
 生产路径不再单独执行这条语句：scope 计数改由
-``tts_erp_v2.analytics.spu_profitability._implementation._SQL_ROI_PROJECTION``
+``tts_erp_v2.analytics.spu_profitability._sql._SQL_ROI_PROJECTION``
 的全范围行给出（见 ``_projection_scope_counts``）。这里保留窗口版参照副本
 （同一 CTE 链 + 同一组计数表达式，独立于合并语句的尾部聚合），供回归对比
 与物化守卫测试使用。
 
-迁入自 ``_implementation.py`` 原 ``_SQL_ROI_PROJECTION_SCOPE_COUNTS``（文本逐字一致）。
+该参照副本保留原 ``_SQL_ROI_PROJECTION_SCOPE_COUNTS`` 的文本。
 """
 
 from __future__ import annotations

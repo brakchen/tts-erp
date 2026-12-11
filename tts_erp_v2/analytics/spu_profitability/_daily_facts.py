@@ -16,7 +16,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _daily, _query_reader
+from tts_erp_v2.analytics.spu_profitability import (
+    _context,
+    _daily,
+    _formula_v10,
+    _query_reader,
+    _selection,
+)
 from tts_erp_v2.analytics.spu_profitability._assembly import (
     row_int as _row_int,
 )
@@ -28,17 +34,9 @@ from tts_erp_v2.analytics.spu_profitability._context import (
     _TRACK_ACTION_CODE_OVERSEAS,
     K1_DEFAULT_CNY,
     MAX_ESTIMATE_AGE_DAYS,
-    _load_shop_fee_estimates,
-    _resolve_costs_batch,
-    _resolve_fx_basis,
-    _resolve_shop_fee,
 )
-from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
-    calculate,
-    daily_roi_ratios,
-)
+from tts_erp_v2.analytics.spu_profitability._formula_v10 import daily_roi_ratios
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
-from tts_erp_v2.analytics.spu_profitability._selection import wide_spu_query
 from tts_erp_v2.analytics.spu_profitability._sql import (
     _SQL_ROI_AD_DAILY,
     _SQL_ROI_ORDER_SCOPE_DAILY,
@@ -117,10 +115,10 @@ def _read_daily_facts(
     basis = _daily.build_daily_basis(sess, scope, wide=True)
     if basis is None:
         return None
-    fx_basis = _resolve_fx_basis(sess)
-    cost_map = _resolve_costs_batch(sess, basis.selected_pks)
+    fx_basis = _context._resolve_fx_basis(sess)
+    cost_map = _context._resolve_costs_batch(sess, basis.selected_pks)
 
-    estimates = _load_shop_fee_estimates(sess)
+    estimates = _context._load_shop_fee_estimates(sess)
     fresh_before = (
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
@@ -129,7 +127,7 @@ def _read_daily_facts(
     for cat in basis.catalog:
         spk = int(cat["shop_pk"])
         if spk not in shop_fee:
-            shop_fee[spk] = _resolve_shop_fee(
+            shop_fee[spk] = _context._resolve_shop_fee(
                 spk,
                 shop_name=cat["shop_name"],
                 estimates=estimates,
@@ -240,7 +238,7 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
                 "current_strict_full_loss_qty": strict_full_loss_qty,
             },
         )
-        output = calculate(
+        output = _formula_v10.calculate(
             window_facts.formula_input(
                 unit_cost_cny=unit_cost,
                 usd_cny=facts.usd_cny,
@@ -369,7 +367,7 @@ def read_wide_catalog(
     constrains this set exactly as it constrains the listing set.
     """
 
-    query = wide_spu_query(shop_pk=shop_pk, only_spu_pk=None)
+    query = _selection.wide_spu_query(shop_pk=shop_pk, only_spu_pk=None)
     return tuple(sess.execute(query.statement, query.params).mappings())
 
 
@@ -566,7 +564,7 @@ def _read_formula_constants(
     snapshot, so a later read side never re-implements any of them.
     """
 
-    fx_basis = _resolve_fx_basis(sess)
+    fx_basis = _context._resolve_fx_basis(sess)
     if catalog is None:
         catalog = (
             _daily.wide_scope_catalog(sess, scope)
@@ -576,8 +574,8 @@ def _read_formula_constants(
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     if not selected_pks:
         return FormulaConstants(fx=fx_basis, by_spu=())
-    cost_map = _resolve_costs_batch(sess, selected_pks)
-    estimates = _load_shop_fee_estimates(sess)
+    cost_map = _context._resolve_costs_batch(sess, selected_pks)
+    estimates = _context._load_shop_fee_estimates(sess)
     fresh_before = (
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
@@ -592,7 +590,7 @@ def _read_formula_constants(
         )
         fee_entry = fee_by_shop.get(shop_pk)
         if fee_entry is None:
-            fee_entry = _resolve_shop_fee(
+            fee_entry = _context._resolve_shop_fee(
                 shop_pk,
                 shop_name=cat["shop_name"],
                 estimates=estimates,

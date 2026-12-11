@@ -21,10 +21,12 @@ from tts_erp_v2.analytics.spu_profitability import (
     ExactIdsSelection,
     ProfitScope,
     RowView,
+    _context,
+    _query_reader,
+    _sql,
     read_daily_roi_in_snapshot,
     read_overview_in_snapshot,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._types import FxBasis, ShopFeeRateEntry
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
@@ -265,19 +267,19 @@ class _FakeSession:
             return [{"region": "VN"}]
         if "SELECT 1 FROM commerce.shops" in sql:
             return [{"authorized": 1}]
-        if statement is impl._SQL_ROI_SALES_DAILY:
+        if statement is _sql._SQL_ROI_SALES_DAILY:
             return [
                 _daily_sales_row(ACTIVE_SPU_PK, units_sold=10, sales_vnd=100_000),
                 _daily_sales_row(
                     DEACTIVATED_SPU_PK, units_sold=20, sales_vnd=200_000
                 ),
             ]
-        if statement is impl._SQL_ROI_AD_DAILY:
+        if statement is _sql._SQL_ROI_AD_DAILY:
             return [
                 _daily_ad_row(ACTIVE_SPU_PK, spend_usd=1, gmv_ad_usd=100),
                 _daily_ad_row(DEACTIVATED_SPU_PK, spend_usd=2, gmv_ad_usd=200),
             ]
-        if statement is impl._SQL_ROI_PROJECTION_DAILY:
+        if statement is _sql._SQL_ROI_PROJECTION_DAILY:
             return [
                 _daily_full_loss_row(ACTIVE_SPU_PK),
                 _daily_full_loss_row(DEACTIVATED_SPU_PK),
@@ -330,7 +332,7 @@ def _rows_for_query(name: str, query: Any) -> list[dict[str, Any]]:
             }
         ]
     if name == "refunds":
-        if query.statement is impl._SQL_ROI_REFUND_SCOPE:
+        if query.statement is _sql._SQL_ROI_REFUND_SCOPE:
             return [{"refund_order_count": 0}]
         return []
     return []
@@ -345,9 +347,9 @@ def session(monkeypatch) -> _FakeSession:
         fake.batches.append(dict(queries))
         return {name: _rows_for_query(name, query) for name, query in queries.items()}
 
-    monkeypatch.setattr(impl, "_resolve_fx_basis", lambda sess: _fx_basis())
+    monkeypatch.setattr(_context, "_resolve_fx_basis", lambda sess: _fx_basis())
     monkeypatch.setattr(
-        impl,
+        _context,
         "_resolve_shop_fee",
         lambda shop_pk, **kwargs: ShopFeeRateEntry(
             shop_pk=shop_pk,
@@ -356,8 +358,8 @@ def session(monkeypatch) -> _FakeSession:
             source="shop_estimate",
         ),
     )
-    monkeypatch.setattr(impl, "_load_shop_fee_estimates", lambda sess: {})
-    monkeypatch.setattr(impl._query_reader, "read_batch", _fake_read_batch)
+    monkeypatch.setattr(_context, "_load_shop_fee_estimates", lambda sess: {})
+    monkeypatch.setattr(_query_reader, "read_batch", _fake_read_batch)
     return fake
 
 
@@ -442,7 +444,7 @@ def test_the_daily_read_uses_the_wide_spu_set(session):
     daily_calls = [
         params
         for statement, params in session.executed
-        if statement is impl._SQL_ROI_SALES_DAILY
+        if statement is _sql._SQL_ROI_SALES_DAILY
     ]
     assert daily_calls
     assert daily_calls[0]["selected_pks"] == [ACTIVE_SPU_PK, DEACTIVATED_SPU_PK]

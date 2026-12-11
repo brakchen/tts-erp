@@ -20,10 +20,11 @@ from tts_erp_v2.analytics import spu_roi as spu_roi_adapter
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
+    _selection,
+    _window_query,
     read_overview,
     read_overview_in_snapshot,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
@@ -48,7 +49,7 @@ def catalog_calls(monkeypatch) -> list[dict[str, Any]]:
     def _fake_query_spu_roi(session, **kwargs):
         calls.append(kwargs)
 
-    monkeypatch.setattr(impl, "_query_spu_roi", _fake_query_spu_roi)
+    monkeypatch.setattr(_window_query, "_query_spu_roi", _fake_query_spu_roi)
     monkeypatch.setattr(spu_profitability, "consistent_read_snapshot", _fake_snapshot)
     return calls
 
@@ -66,7 +67,7 @@ def _endpoint_read(calls, scope, *, listed_only=False, delisted_only=False):
 
 
 def _catalog_query(scope: ProfitScope, flags: dict[str, Any]):
-    query = impl.selected_spu_query(
+    query = _selection.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
@@ -114,7 +115,7 @@ def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(cat
         engine_scope, engine
     )
     # 明细目录可显式按状态过滤;大盘集合不带任何目录过滤。
-    window_active_only, window_without_activity = impl._scope_catalog_flags(
+    window_active_only, window_without_activity = _window_query._scope_catalog_flags(
         endpoint_scope
     )
     assert window_active_only is endpoint["active_only"]
@@ -122,10 +123,10 @@ def test_default_request_and_all_status_engine_scope_select_the_same_spu_set(cat
     # 宽集合目录读：SQL 文本里没有目录过滤谓词，但保留授权与店铺范围。
     # 断言 SQL 文本而不是 params —— wide_spu_query 把参数写死，断言 params
     # 等于按构造恒真。
-    wide_query = impl.wide_spu_query(shop_pk=endpoint_scope.shop_pk)
+    wide_query = _selection.wide_spu_query(shop_pk=endpoint_scope.shop_pk)
     wide_sql = str(wide_query.statement)
     listing_sql = str(
-        impl.selected_spu_query(
+        _selection.selected_spu_query(
             selection=endpoint_scope.effective_selection,
             shop_pk=endpoint_scope.shop_pk,
             catalog_search=None,

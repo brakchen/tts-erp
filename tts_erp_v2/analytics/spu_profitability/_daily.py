@@ -14,7 +14,7 @@ the products share is the semantics, not the SQL bundle.
 
 The window engine primitives (``_window_dates``, ``_row_int``, the status
 constants) are imported directly from their owning modules, so there is still
-exactly one definition of each without importing ``_implementation``.
+exactly one definition of each without a compatibility re-export module.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.spu_profitability import _context, _selection
 from tts_erp_v2.analytics.spu_profitability._assembly import row_int as _row_int
 from tts_erp_v2.analytics.spu_profitability._context import (
     _CASE_COMPLETED_STATUSES,
@@ -36,14 +37,9 @@ from tts_erp_v2.analytics.spu_profitability._context import (
     _TRACK_ACTION_CODE_OVERSEAS,
     _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
     _ad_window_dates,
-    _shop_reporting_timezone,
     _window_dates,
 )
 from tts_erp_v2.analytics.spu_profitability._projection import ProjectionPolicy
-from tts_erp_v2.analytics.spu_profitability._selection import (
-    selected_spu_query,
-    wide_spu_query,
-)
 from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitScope,
     SpuDailyFacts,
@@ -53,7 +49,7 @@ from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
 def scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
     """Share one Vietnam calendar across single-shop and cross-shop readers."""
-    return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
+    return _context._shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
 
 
 def daily_scope_catalog(
@@ -61,7 +57,7 @@ def daily_scope_catalog(
 ) -> Sequence[Mapping[str, Any]]:
     """Read the same authorized catalog the window path reads for one scope."""
 
-    query = selected_spu_query(
+    query = _selection.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
@@ -81,7 +77,7 @@ def wide_scope_catalog(
     of a scope must be able to cover it.
     """
 
-    query = wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
+    query = _selection.wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
     return list(sess.execute(query.statement, query.params).mappings().all())
 
 
@@ -95,7 +91,7 @@ def counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
     own SPUs.
     """
 
-    query = selected_spu_query(
+    query = _selection.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,

@@ -6,16 +6,20 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from tts_erp_v2.analytics.spu_profitability import REPORTING_TIMEZONE, ProfitScope
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+from tts_erp_v2.analytics.spu_profitability import (
+    REPORTING_TIMEZONE,
+    ProfitScope,
+    _context,
+    _daily,
+)
 from tts_erp_v2.analytics.spu_profitability._projection import ProjectionPolicy
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
 
 def test_cross_shop_calendar_and_default_boundaries_are_vietnam():
-    assert impl._scope_reporting_timezone(None, ProfitScope(shop_pk=None)) == REPORTING_TIMEZONE
-    assert impl._window_dates(date(2026, 9, 1), date(2026, 9, 1)) == (
+    assert _daily.scope_reporting_timezone(None, ProfitScope(shop_pk=None)) == REPORTING_TIMEZONE
+    assert _context._window_dates(date(2026, 9, 1), date(2026, 9, 1)) == (
         datetime(2026, 8, 31, 17, tzinfo=UTC),
         datetime(2026, 9, 1, 17, tzinfo=UTC),
     )

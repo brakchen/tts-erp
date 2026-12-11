@@ -15,7 +15,7 @@ import re
 import pytest
 
 from tests.support.spu_projection_scope_counts import _SQL_ROI_PROJECTION_SCOPE_COUNTS
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+from tts_erp_v2.analytics.spu_profitability import _sql
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -31,8 +31,8 @@ _MATERIALIZED_CHAIN = (
 _NOT_MATERIALIZED = ("line_facts", "completed_case_orders")
 
 _CLAUSES = (
-    ("_SQL_ROI_PROJECTION", impl._SQL_ROI_PROJECTION),
-    ("_SQL_ROI_PROJECTION_DAILY", impl._SQL_ROI_PROJECTION_DAILY),
+    ("_SQL_ROI_PROJECTION", _sql._SQL_ROI_PROJECTION),
+    ("_SQL_ROI_PROJECTION_DAILY", _sql._SQL_ROI_PROJECTION_DAILY),
     ("_SQL_ROI_PROJECTION_SCOPE_COUNTS", _SQL_ROI_PROJECTION_SCOPE_COUNTS),
 )
 

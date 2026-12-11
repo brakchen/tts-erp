@@ -9,7 +9,12 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability import (
+    _context,
+    _formula_v10,
+    _query_reader,
+    _sql,
+)
 from tts_erp_v2.analytics.spu_profitability._assembly import (
     assemble_projection,
     spu_window_facts_from_rows,
@@ -31,15 +36,11 @@ from tts_erp_v2.analytics.spu_profitability._context import (
     _ad_window_dates,
     _costs_from_prices,
     _fee_estimates_from_rows,
-    _resolve_fx_basis,
-    _resolve_shop_fee,
     _window_dates,
 )
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaOutput,
-    calculate,
     calculate_order_metrics,
-    calculate_projection,
     scope_overall_ratios,
 )
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
@@ -77,7 +78,6 @@ from tts_erp_v2.analytics.spu_profitability._sql import (
     _SQL_ROI_REFUND_SCOPE,
     _SQL_ROI_REFUNDS,
     _SQL_ROI_ROW_STATUS,
-    _SQL_ROI_SALES,
     _SQL_ROI_UNATTRIBUTED,
     _SQL_ROI_WINDOW,
     _SQL_SHOP_FEE_RATES,
@@ -146,7 +146,7 @@ def _query_spu_roi(
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
-    fx_basis = _resolve_fx_basis(sess)
+    fx_basis = _context._resolve_fx_basis(sess)
     fx_usd_cny = fx_basis.usd_cny
     fx_usd_vnd = fx_basis.usd_vnd
     vnd_per_cny = fx_usd_vnd / fx_usd_cny
@@ -279,7 +279,7 @@ def _query_spu_roi(
                 {**common_fact_params, "ad_start": ad_start, "ad_end": ad_end},
             ),
             "ad_status": ReadQuery(_SQL_ROI_AD_STATUS, common_fact_params),
-            "sales": ReadQuery(_SQL_ROI_SALES, paid_fact_params),
+            "sales": ReadQuery(_sql._SQL_ROI_SALES, paid_fact_params),
             "row_status": ReadQuery(
                 _SQL_ROI_ROW_STATUS,
                 {**paid_fact_params, "ac": _TRACK_ACTION_CODE_OVERSEAS},
@@ -328,7 +328,7 @@ def _query_spu_roi(
         spk = cat["shop_pk"]
         if spk in shop_fee:
             continue
-        shop_fee[spk] = _resolve_shop_fee(
+        shop_fee[spk] = _context._resolve_shop_fee(
             spk,
             shop_name=cat["shop_name"],
             estimates=shop_fee_estimates,
@@ -432,7 +432,7 @@ def _query_spu_roi(
         unit_cost_cny, cost_source = cost_map.get(pk, (K1_DEFAULT_CNY, "DEFAULT_K1"))
         fee_entry = shop_fee[int(cat["shop_pk"])]
         row_rate, row_fee_source = fee_entry.fee_rate, fee_entry.source
-        formula = calculate(
+        formula = _formula_v10.calculate(
             facts.formula_input(
                 unit_cost_cny=unit_cost_cny,
                 usd_cny=fx_usd_cny,
@@ -462,7 +462,7 @@ def _query_spu_roi(
             vnd_per_cny=vnd_per_cny,
         )
         proj_in = assembled.input
-        projection = calculate_projection(proj_in)
+        projection = _formula_v10.calculate_projection(proj_in)
 
         all_rows.append(
             {

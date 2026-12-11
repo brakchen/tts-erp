@@ -28,9 +28,8 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_spu_price_stats as prices
 from tests.api import test_spu_roi_api as seeds
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability import _price_stats as price
-from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot
+from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot, _sql
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -218,7 +217,7 @@ def test_sales_scope_matches_original_sql(
     params = _params(shop, [x], start, end)
     with Session(db_engine) as session:
         before = session.execute(text(baseline_sql["sales"]), params).mappings().all()
-        after = session.execute(impl._SQL_ROI_SALES, params).mappings().all()
+        after = session.execute(_sql._SQL_ROI_SALES, params).mappings().all()
     _assert_same_rows(after, before)
     if (start, end) == (_START, _END):
         assert len(after) == 1
@@ -457,7 +456,7 @@ def test_full_api_payload_unchanged_and_price_population_read_once(
         (sales_scope[0], "TEST_SCOPE_SALES_X"),
     ):
         with monkeypatch.context() as patch:
-            patch.setattr(impl, "_SQL_ROI_SALES", text(baseline_sql["sales"]))
+            patch.setattr(_sql, "_SQL_ROI_SALES", text(baseline_sql["sales"]))
             def old_price_batch(session, queries):
                 ordinary = {
                     name: query for name, query in queries.items()
@@ -479,7 +478,7 @@ def test_full_api_payload_unchanged_and_price_population_read_once(
         assert after == before
         assert calls.count(price._SQL_PRICE_STATS.text) == 1
         assert calls.count(price._SQL_PRICE_OBSERVATION_TABLE_EXISTS.text) == 1
-        assert calls.count(impl._SQL_ROI_SALES.text) == 1
+        assert calls.count(_sql._SQL_ROI_SALES.text) == 1
         assert baseline_sql["price_coverage"] not in calls
         assert baseline_sql["price_buckets"] not in calls
 
@@ -604,7 +603,7 @@ def test_synthetic_sql_scope_benchmark(db_engine, baseline_sql, tmp_path):
             params = _params(shop, selected, start, end)
 
             def sales(old, query_params=params):
-                statement = text(baseline_sql["sales"]) if old else impl._SQL_ROI_SALES
+                statement = text(baseline_sql["sales"]) if old else _sql._SQL_ROI_SALES
                 return session.execute(statement, query_params).mappings().all()
 
             def price_rows(old, query_params=params):
@@ -635,7 +634,7 @@ def test_synthetic_sql_scope_benchmark(db_engine, baseline_sql, tmp_path):
                         timings[key].append((perf_counter() - started) * 1000)
             plans = {
                 "sales_before": _plan(session, baseline_sql["sales"], params),
-                "sales_after": _plan(session, impl._SQL_ROI_SALES.text, params),
+                "sales_after": _plan(session, _sql._SQL_ROI_SALES.text, params),
                 "price_coverage_before": _plan(
                     session, baseline_sql["price_coverage"], params
                 ),

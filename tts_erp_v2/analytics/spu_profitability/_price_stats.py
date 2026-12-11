@@ -2,7 +2,7 @@
 
 The module reads the immutable TikTok line-price observations written by
 ``tts_erp_v2.jobs.tiktok.order_prices`` plus the current ROI effective-cost map
-resolved by ``_implementation._resolve_costs_batch``, and produces the
+resolved by ``_context._resolve_costs_batch``, and produces the
 ``purchase`` / ``originalSale`` / ``paid`` mean+median metrics and the
 population coverage counters shared by ``/v2/pages/spu-roi`` and
 ``/v2/pages/focused-spus``.
@@ -530,7 +530,7 @@ GROUP BY GROUPING SETS (
 # returns NULL instead of raising, and the caller's read is a real transaction
 # (``consistent_read_snapshot``), so a missing relation must never be probed with
 # try/except: a failed statement would poison the whole snapshot.  Same
-# convention as ``_implementation._SQL_SHOP_FEE_TABLE_EXISTS``.
+# convention as ``_sql._SQL_SHOP_FEE_TABLE_EXISTS``.
 _SQL_PRICE_OBSERVATION_TABLE_EXISTS = text(
     "SELECT to_regclass('commerce.sales_order_line_price_observations') IS NOT NULL"
 )

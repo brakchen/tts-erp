@@ -41,9 +41,10 @@ from tts_erp_v2.analytics.spu_profitability import (
     FocusedSelection,
     ProfitScope,
     RowView,
+    _context,
+    _sql,
     read_overview,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as profitability_impl
 from tts_erp_v2.analytics.spu_profitability import _snapshot as profitability_snapshot
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -3382,7 +3383,7 @@ def test_spu_roi_ad_query_pushes_shop_scope_and_index_contract():
         / "0051_spu_roi_query_indexes.py"
     ).read_text(encoding="utf-8")
 
-    ad_sql = profitability_impl._SQL_ROI_AD.text
+    ad_sql = _sql._SQL_ROI_AD.text
     assert "d.seller_id = ANY(CAST(:selected_seller_ids AS text[]))" in ad_sql
     assert "cp.id = ANY(CAST(:selected_pks AS bigint[]))" in ad_sql
     assert "ix_ad_daily_roi_seller_product_day" in migration
@@ -3400,14 +3401,14 @@ def test_spu_roi_date_window_always_uses_vietnam_midnights(
 ):
     """Every region and cross-shop query uses complete Vietnam calendar days."""
     local_day = date(2026, 9, 1)
-    start, end = profitability_impl._window_dates(
+    start, end = _context._window_dates(
         local_day, local_day, ZoneInfo("Asia/Ho_Chi_Minh")
     )
     assert start == datetime(2026, 8, 31, 17, tzinfo=UTC)
     assert end == datetime(2026, 9, 1, 17, tzinfo=UTC)
 
     spring_forward = date(2026, 3, 29)
-    gb_start, gb_end = profitability_impl._window_dates(
+    gb_start, gb_end = _context._window_dates(
         spring_forward, spring_forward, ZoneInfo("Europe/London")
     )
     assert gb_start is not None and gb_end is not None
@@ -4642,7 +4643,7 @@ def test_spu_roi_meta_uses_live_fx_rates(api_client, readonly_key, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        profitability_impl, "load_rate_map", lambda sess, base_code="USD": rm
+        _context, "load_rate_map", lambda sess, base_code="USD": rm
     )
     fx = _fx_meta_of_empty_query(api_client, readonly_key)
     usd_cny = Decimal("6.9")
@@ -4664,7 +4665,7 @@ def test_spu_roi_fails_closed_when_no_fx_snapshot(
 ):
     """无完整数据库 FX 快照时整页不可计算，禁止固定汇率兜底。"""
     monkeypatch.setattr(
-        profitability_impl, "load_rate_map", lambda sess, base_code="USD": None
+        _context, "load_rate_map", lambda sess, base_code="USD": None
     )
     response = api_client.get(
         "/v2/analytics/spu-roi",
@@ -4709,7 +4710,7 @@ def test_spu_roi_rejects_malformed_fx_snapshot_as_unavailable(
         rates={"USD": Decimal(1), "CNY": cny_rate, "VND": vnd_rate},
     )
     monkeypatch.setattr(
-        profitability_impl,
+        _context,
         "load_rate_map",
         lambda sess, base_code="USD": rate_map,
     )
@@ -5107,14 +5108,14 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
         session.commit()
     from dataclasses import replace
 
-    resolve_fee = profitability_impl._resolve_shop_fee
+    resolve_fee = _context._resolve_shop_fee
     rates = {shops[0][1]: Decimal("0.10"), shops[1][1]: Decimal("0.50")}
 
     def measured_fee(shop_pk, **kwargs):
         assert shop_pk in rates
         return replace(resolve_fee(shop_pk, **kwargs), fee_rate=rates[shop_pk])
 
-    monkeypatch.setattr(profitability_impl, "_resolve_shop_fee", measured_fee)
+    monkeypatch.setattr(_context, "_resolve_shop_fee", measured_fee)
     headers = {"Authorization": f"Bearer {readonly_key}"}
     dates = {"w_start": "2026-09-01", "w_end": "2026-09-01"}
     response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", **dates})

@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability import _context, _formula_v10, _query_reader
 from tts_erp_v2.analytics.spu_profitability._assembly import (
     shop_daily_formula_input,
 )
@@ -19,8 +19,6 @@ from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._context import (
     MAX_ESTIMATE_AGE_DAYS,
     _costs_from_prices,
-    _load_shop_fee_estimates,
-    _resolve_shop_fee,
     _window_dates,
 )
 from tts_erp_v2.analytics.spu_profitability._daily import (
@@ -29,7 +27,6 @@ from tts_erp_v2.analytics.spu_profitability._daily import (
 from tts_erp_v2.analytics.spu_profitability._daily import (
     wide_scope_catalog as _wide_scope_catalog,
 )
-from tts_erp_v2.analytics.spu_profitability._formula_v10 import calculate
 from tts_erp_v2.analytics.spu_profitability._projection_scope import (
     _projection_scope_aggregate,
 )
@@ -71,8 +68,8 @@ def shop_daily_profit_inputs(
     if not catalog:
         return {}
     ws, we = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    fee_entry = _resolve_shop_fee(
-        scope.shop_pk, shop_name=None, estimates=_load_shop_fee_estimates(sess),
+    fee_entry = _context._resolve_shop_fee(
+        scope.shop_pk, shop_name=None, estimates=_context._load_shop_fee_estimates(sess),
         fresh_before=calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS),
     )
@@ -164,7 +161,7 @@ def _shop_daily_forecasts(
             pk = int(cat["spu_pk"])
             sales = sales_by_day[day].get(pk, {})
             loss = losses_by_day[day].get(pk, {})
-            formulas[pk] = calculate(
+            formulas[pk] = _formula_v10.calculate(
                 shop_daily_formula_input(
                     sales=sales,
                     full_loss=loss,

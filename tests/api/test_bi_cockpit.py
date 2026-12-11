@@ -1042,17 +1042,19 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
                 assert all_points[day]["forecast"] == points[day]["forecast"]
         assert batches == [4, 4, 4]
         # A large inactive catalog must not multiply per-day formula work.
-        from tts_erp_v2.analytics.spu_profitability import REPORTING_TIMEZONE
-        from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+        from tts_erp_v2.analytics.spu_profitability import (
+            REPORTING_TIMEZONE,
+            _formula_v10,
+        )
 
         calculations = []
-        original_calculate = impl.calculate
+        original_calculate = _formula_v10.calculate
 
         def capture_calculate(inputs):
             calculations.append(1)
             return original_calculate(inputs)
 
-        monkeypatch.setattr(impl, "calculate", capture_calculate)
+        monkeypatch.setattr(_formula_v10, "calculate", capture_calculate)
         shop_comparison.read_shop_days(
             session, shops[0], start=date(2026, 8, 31), end=date(2026, 9, 1),
             zone=REPORTING_TIMEZONE, now=now, rates=(USD_CNY, VND_PER_CNY),

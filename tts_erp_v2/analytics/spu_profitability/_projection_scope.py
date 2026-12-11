@@ -6,12 +6,12 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any, cast
 
+from tts_erp_v2.analytics.spu_profitability import _formula_v10
 from tts_erp_v2.analytics.spu_profitability._assembly import assemble_projection
 from tts_erp_v2.analytics.spu_profitability._assembly import row_int as _row_int
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaOutput,
     ProjectionInput,
-    calculate_projection,
 )
 from tts_erp_v2.analytics.spu_profitability._types import ShopFeeRateEntry
 
@@ -142,7 +142,7 @@ def _projection_scope_aggregate(
             if name in projection_counts_row:
                 sum_fields[name] = _row_int(projection_counts_row[name])
 
-    projection = calculate_projection(
+    projection = _formula_v10.calculate_projection(
         ProjectionInput(**cast(dict[str, Any], sum_fields))
     )
     fields_out: dict[str, Any] = {
