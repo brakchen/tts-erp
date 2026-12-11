@@ -104,6 +104,7 @@ from tts_erp_v2.db.constants import (
     SHOP_FEE_RATE_CALCULATION_VERSION,
 )
 from tts_erp_v2.plugin.ads.campaign_status import (
+    ad_delivery_filter_matches,
     spu_ad_delivery_view,
 )
 from tts_erp_v2.reporting.purchase_cost import (
@@ -140,6 +141,7 @@ def _query_spu_roi(
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
+    ad_delivery: str = "all",
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
@@ -688,6 +690,16 @@ def _query_spu_roi(
         primary = v if ascending else -v
         tie = -r["spend"] if ascending else r["spend"]
         return (False, primary, tie, int(r["spu_pk"]))
+
+    # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
+    if ad_delivery != "all":
+        listing_rows = [
+            row
+            for row in listing_rows
+            if ad_delivery_filter_matches(
+                row["ad_delivery"]["code"], ad_delivery
+            )
+        ]
 
     listing_rows.sort(key=_key)
 

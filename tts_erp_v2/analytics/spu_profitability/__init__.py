@@ -180,6 +180,7 @@ def _read_overview_in_snapshot(
     wide_totals: bool = True,
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
+    ad_delivery: str = "all",
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
@@ -207,6 +208,7 @@ def _read_overview_in_snapshot(
         wide_totals=wide_totals,
         manual_costs_only=manual_costs_only,
         resolve_shop_lines=resolve_shop_lines,
+        ad_delivery=ad_delivery,
     )
 
 
@@ -251,6 +253,7 @@ def read_overview(
     delisted_only: bool = False,
     projection_lookback_days: int = 30,
     tiktok_only: bool = False,
+    ad_delivery: str = "all",
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
 
@@ -264,6 +267,7 @@ def read_overview(
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
             tiktok_only=tiktok_only,
+            ad_delivery=ad_delivery,
         )
 
 
@@ -425,6 +429,7 @@ def read_listing(
     view: RowView,
     listed_only: bool = False,
     delisted_only: bool = False,
+    ad_delivery: str = "all",
     tiktok_only: bool = False,
 ) -> ProfitabilityListing:
     """Read only standard-table data, preserving scope-wide metric ordering."""
@@ -434,5 +439,5 @@ def read_listing(
         return read_listing_in_snapshot(
             session, scope=scope, view=view, calculated_at=calculated_at,
             listed_only=listed_only, delisted_only=delisted_only,
-            tiktok_only=tiktok_only,
+            ad_delivery=ad_delivery, tiktok_only=tiktok_only,
         )

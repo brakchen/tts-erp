@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
+import { datePresets, initialQuery, parseAdDelivery, parseListingStatus, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
 
 describe('profitability page scope', () => {
   it('restores effective order rate sorting and sends it to the backend', () => {
@@ -51,27 +51,39 @@ describe('profitability page scope', () => {
   it('deduplicates pasted identifiers', () => {
     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);
   });
-  it('persists the listed-only filter and sends it as a server scope parameter', () => {
-    const q = initialQuery('spu-roi', '?shop_pk=7', { listedOnly: true });
-    expect(q.listedOnly).toBe(true);
-    expect(queryParams(q, false).get('listed_only')).toBe('true');
-    const fallback = initialQuery('spu-roi', '?shop_pk=7');
-    expect(fallback.listedOnly).toBe(false);
-    expect(queryParams(fallback, false).get('listed_only')).toBe('false');
+  it('starts both dropdown filters at 全部 and maps the listing choice to server scope parameters', () => {
+    const q = initialQuery('spu-roi', '?shop_pk=7', { listedOnly: true, delistedOnly: true });
+    expect(q.listingStatus).toBe('all');
+    expect(q.adDelivery).toBe('all');
+    const params = queryParams(q, false);
+    expect(params.get('listed_only')).toBe('false');
+    expect(params.get('delisted_only')).toBe('false');
+    expect(params.get('ad_delivery')).toBe('all');
+    expect(queryParams({ ...q, listingStatus: 'listed' }, false).get('listed_only')).toBe('true');
+    expect(queryParams({ ...q, listingStatus: 'delisted' }, false).get('delisted_only')).toBe('true');
+    expect(queryParams({ ...q, adDelivery: 'active' }, false).get('ad_delivery')).toBe('active');
+    expect(queryParams({ ...q, adDelivery: 'inactive' }, false).get('ad_delivery')).toBe('inactive');
+  });
+  it('falls back to 全部 for unknown dropdown values', () => {
+    expect(parseListingStatus('listed')).toBe('listed');
+    expect(parseListingStatus('TEST_unknown')).toBe('all');
+    expect(parseAdDelivery('inactive')).toBe('inactive');
+    expect(parseAdDelivery('')).toBe('all');
   });
   it('keeps one preset when month-to-date equals a rolling window', () => {
     const presets = datePresets('2026-11-08');
     expect(presets.some((preset) => preset.id === '7')).toBe(false);
     expect(presets.find((preset) => preset.id === 'month')).toMatchObject({ start: '2026-11-01', end: '2026-11-07' });
   });
-  it.each(['spu-roi', 'focused-spus'] as const)('restores the delisted filter for %s without conflicting with listed-only', (profile) => {
-    const q = initialQuery(profile, '?shop_pk=7', { delistedOnly: true });
-    persistQuery(profile, q);
-    const restored = initialQuery(profile, '', readPreferences(profile));
-    expect(restored).toMatchObject({ delistedOnly: true, listedOnly: false });
-    expect(queryParams(restored, profile === 'focused-spus').get('delisted_only')).toBe('true');
-    expect(initialQuery(profile, '', { listedOnly: true, delistedOnly: true })).toMatchObject({ listedOnly: true, delistedOnly: false });
-    expect(queryParams(initialQuery(profile, ''), false).get('delisted_only')).toBe('false');
+  it.each(['spu-roi', 'focused-spus'] as const)('never restores %s dropdown filters from saved preferences', (profile) => {
+    const q = initialQuery(profile, '?shop_pk=7');
+    persistQuery(profile, { ...q, listingStatus: 'delisted', adDelivery: 'active' });
+    const saved = readPreferences(profile);
+    expect(saved).not.toHaveProperty('listedOnly');
+    expect(saved).not.toHaveProperty('delistedOnly');
+    const restored = initialQuery(profile, '', saved);
+    expect(restored).toMatchObject({ listingStatus: 'all', adDelivery: 'all' });
+    expect(queryParams(restored, profile === 'focused-spus').get('delisted_only')).toBe('false');
     localStorage.removeItem(preferenceKey(profile));
   });
 });

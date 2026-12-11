@@ -1,8 +1,14 @@
 export const ALL_SHOPS = 'all';
 export type Profile = 'spu-roi' | 'focused-spus';
+export type ListingStatus = 'all' | 'listed' | 'delisted';
+export type AdDeliveryFilter = 'all' | 'active' | 'inactive';
+export const LISTING_STATUS_OPTIONS: { value: ListingStatus; label: string }[] = [{ value: 'all', label: '全部' }, { value: 'listed', label: '上架' }, { value: 'delisted', label: '下架' }];
+export const AD_DELIVERY_OPTIONS: { value: AdDeliveryFilter; label: string }[] = [{ value: 'all', label: '全部' }, { value: 'active', label: '投广中' }, { value: 'inactive', label: '未投广' }];
+export function parseListingStatus(value: string): ListingStatus { return LISTING_STATUS_OPTIONS.some((option) => option.value === value) ? value as ListingStatus : 'all'; }
+export function parseAdDelivery(value: string): AdDeliveryFilter { return AD_DELIVERY_OPTIONS.some((option) => option.value === value) ? value as AdDeliveryFilter : 'all'; }
 export interface Query {
   shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
-  listedOnly: boolean; delistedOnly: boolean; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
+  listingStatus: ListingStatus; adDelivery: AdDeliveryFilter; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
   projectionLookbackDays: 30 | 90;
 }
 export const REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh';
@@ -25,8 +31,8 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     wStart: explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : '',
     wEnd: explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : '',
     datesTouched: explicitDates || touched,
-    listedOnly: saved.listedOnly === true,
-    delistedOnly: saved.delistedOnly === true && saved.listedOnly !== true,
+    // 上架状态与投广状态每次进入页面都从「全部」开始：旧的勾选式偏好不再恢复。
+    listingStatus: 'all', adDelivery: 'all',
     limit: [50, 100, 200].includes(Number(saved.limit)) ? Number(saved.limit) : 100,
     offset: 0, sort: shopPk === ALL_SHOPS && /Price(Mean|Median)$/.test(sort) ? 'roi_real' : sort,
     order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
@@ -50,7 +56,7 @@ export function shiftDay(day: string, days: number): string {
   return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
 }
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
-  const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listedOnly), delisted_only: String(q.delistedOnly) });
+  const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
   if (focused) params.set('projection_lookback_days', String(q.projectionLookbackDays));
   else params.set('view', 'table');
   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
@@ -59,5 +65,5 @@ export function queryParams(q: Query, focused: boolean): URLSearchParams {
   return params;
 }
 export function persistQuery(profile: Profile, q: Query) {
-  try { const { shopPk, wStart, wEnd, datesTouched, listedOnly, delistedOnly, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ shopPk, wStart, wEnd, datesTouched, listedOnly, delistedOnly, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
+  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
 }

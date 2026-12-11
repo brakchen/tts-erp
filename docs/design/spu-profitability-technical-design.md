@@ -250,7 +250,8 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 - 默认明细不按目录状态裁剪；精确 SPU、搜索和关注范围均可包含 ACTIVATE、SELLER_DEACTIVATED、DEACTIVATE、DELETED 及其他状态。默认活动范围只含窗口内有活动的 SPU；精确 `spu_ids` 与关注范围保留无活动目录行。状态与活动两个维度独立。
 - `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架）：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不限制状态。
 - `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、SELLER_DEACTIVATED、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，与店铺、精确 SPU / 关注范围相交，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。默认活动范围仍按活动裁剪明细；精确 / 关注范围保留无活动的下架商品。两个状态参数默认 false，同时为 true 返回 422。
-- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选时不限制商品状态。选择按页面独立保存，刷新后恢复。
+- 两张共享盈利页把商品状态做成单选下拉「上架状态」（全部 / 上架 / 下架，默认全部），分别映射到 `listed_only` / `delisted_only`；切换后重置分页并立即读取。两个下拉都不写入本地偏好，每次进入页面都从「全部」开始。
+- 两张共享盈利页另有单选下拉「投广状态」（全部 / 投广中 / 未投广，默认全部），对应 `ad_delivery`。投广中 = 行 `ad_delivery.code` 为 `active`；未投广 = 其余全部（`inactive` / `unobserved` / `none`），与投广中严格互补。它是行级筛选：先对全部候选 SPU 读当前投放状态再筛，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。判定唯一出口是 `plugin.ads.campaign_status.ad_delivery_filter_matches`。
 - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
 - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
 - 预测范围跟随店铺和已应用 exact/focused SPU scope；搜索、排序、分页不改变 prediction totals。
@@ -279,6 +280,7 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择 
 | `limit`/`offset` | 1..500 / ≥0 | 分页 |
 | `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态 |
 | `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；精确 / 关注范围保留无活动商品 |
+| `ad_delivery` | `all` / `active` / `inactive`，默认 `all` | 只收窄明细行与明细总数：`active` 只含当前投放中，`inactive` 含未投放 / 尚未同步 / 无投放记录；不改大盘 `totals` |
 | `shop_pk` | int≥1 | 内部店铺 PK |
 | `w_start`/`w_end` | ISO date | 经营窗口；越南当地日含结束日 |
 | `projection_lookback_days` | `30|90`，默认30 | 仅改变独立成熟样本与风险率，非法值 422；不复用 `w_start/w_end` |
