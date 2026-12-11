@@ -40,15 +40,14 @@ from tts_erp_v2.sync_worker.shops import (
 log = logging.getLogger("tts_erp_v2.sync_worker.scheduler")
 
 # Catch-up fires are staggered after startup to avoid launching all overdue jobs
-# at once. The default pool carries general/TikTok jobs; Miaoshou keeps one
-# dedicated worker so two long TikTok runs cannot starve its half-hour ticks.
+# at once. Each job category has its own bounded executor so long upstream
+# requests cannot consume the slots reserved for system maintenance.
 _MAX_CATCHUP_SPREAD = 300
-# The 1 GiB worker host caps the unit at 400M. Each child process holds
-# ~105-120 MB; three concurrent children peaked at 327 MB, so keep at most
-# one general child plus the dedicated Miaoshou slot.
-_MAX_CONCURRENT_JOBS = 1
-_MAX_CONCURRENT_MIAOSHOU_JOBS = 1
-_MIAOSHOU_EXECUTOR = "miaoshou"
+# The production host has 4 GiB. deploy_sync_remote.sh gives the parent and
+# all seven short-lived children a combined MemoryHigh=1536M/MemoryMax=2G.
+# Reuse APScheduler 3.x named pools (MIT), without another queue or dependency.
+# https://apscheduler.readthedocs.io/en/3.x/userguide.html#configuring-the-scheduler
+_EXECUTOR_WORKERS = {"tiktok": 3, "default": 2, "miaoshou": 2}
 
 
 def _make_executor(
@@ -107,9 +106,15 @@ def _overdue_first_runs(
     return overdue
 
 
-def _executor_for_job(job_name: str) -> str:
-    """Route Miaoshou's system jobs to their reserved worker."""
-    return _MIAOSHOU_EXECUTOR if job_name.startswith("miaoshou.") else "default"
+def _executor_for_job(spec: JobSpec) -> str:
+    """Reserve separate pools for TikTok, Miaoshou and system jobs.
+
+    The default executor is the system pool. In particular, image mirroring
+    uses the system pool even though its implementation is in jobs/tiktok/.
+    """
+    if spec.job_name.startswith("miaoshou."):
+        return "miaoshou"
+    return "tiktok" if spec.is_tiktok else "default"
 
 
 def build_scheduler(
@@ -132,10 +137,8 @@ def build_scheduler(
     sched = BlockingScheduler(
         timezone="UTC",
         executors={
-            "default": ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_JOBS),
-            _MIAOSHOU_EXECUTOR: ThreadPoolExecutor(
-                max_workers=_MAX_CONCURRENT_MIAOSHOU_JOBS
-            ),
+            name: ThreadPoolExecutor(max_workers=workers)
+            for name, workers in _EXECUTOR_WORKERS.items()
         },
     )
     now = datetime.now(UTC)
@@ -155,13 +158,19 @@ def build_scheduler(
             ),
             id=name,
             name=name,
-            executor=_executor_for_job(name),
+            executor=_executor_for_job(spec),
             max_instances=1,
             coalesce=True,
             misfire_grace_time=spec.interval_seconds,
             replace_existing=True,
             **extra,
         )
+    log.info(
+        "Scheduled child concurrency: TikTok=%d system=%d Miaoshou=%d",
+        _EXECUTOR_WORKERS["tiktok"],
+        _EXECUTOR_WORKERS["default"],
+        _EXECUTOR_WORKERS["miaoshou"],
+    )
     return sched
 
 

@@ -100,7 +100,11 @@ if [ -f "$drop_in" ]; then
   cp -p -- "$drop_in" "$scratch/previous.conf"
 fi
 pending_drop_in="$(mktemp "$drop_in_dir/.release.XXXXXXXX")"
-printf '[Service]\nWorkingDirectory=%s\n' "$target" > "$pending_drop_in"
+# The 4 GiB production host reserves 2 GiB for the scheduler and its children.
+# Keep limits in the release drop-in so a failed switch restores them together
+# with the previous WorkingDirectory.
+printf '[Service]\nWorkingDirectory=%s\nMemoryHigh=1536M\nMemoryMax=2G\n' \
+  "$target" > "$pending_drop_in"
 chmod 0644 "$pending_drop_in"
 mv -T -- "$pending_drop_in" "$drop_in"
 pending_drop_in=
