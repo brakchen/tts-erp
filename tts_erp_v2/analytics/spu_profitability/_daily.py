@@ -53,7 +53,7 @@ def daily_scope_catalog(
         catalog_search=None,
         active_only=not scope.include_inactive,
     )
-    return list(sess.execute(query.statement, query.params).mappings())
+    return list(sess.execute(query.statement, query.params).mappings().all())
 
 
 def wide_scope_catalog(
@@ -68,7 +68,7 @@ def wide_scope_catalog(
     """
 
     query = impl.wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
-    return list(sess.execute(query.statement, query.params).mappings())
+    return list(sess.execute(query.statement, query.params).mappings().all())
 
 
 def counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
@@ -89,7 +89,7 @@ def counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
     )
     return [
         int(cat["spu_pk"])
-        for cat in sess.execute(query.statement, query.params).mappings()
+        for cat in sess.execute(query.statement, query.params).mappings().all()
     ]
 
 
