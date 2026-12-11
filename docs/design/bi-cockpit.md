@@ -114,7 +114,7 @@
 | 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 单日现算与共享盈利接口的同窗口 totals 一致。预聚合与现算同为越南日界，但预聚合保存分量的 NUMERIC 精度可能影响末位舍入；多日窗口不等于任意单日 ROI。 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
-| 数据同步进度（对比表下方区块） | `GET /v2/sync/freshness-overview` | 全店铺视角五类：广告消耗 = `plugin.ad_daily` 最近写入、广告状态 = `plugin.ad_today` 最近写入（48 小时规则）；订单 / 售后 / 汇率 = `tiktok.orders` / `tiktok.after_sales` / `fx.sync` 最近一次成功（注册表周期红灯规则）。severity 由后端判定，前端只做颜色与文案映射；时间按越南时间（UTC+7）格式化展示 |
+| 数据同步进度（对比表下方区块） | `GET /v2/sync/freshness-overview` | 全店铺视角五类：广告消耗 = `plugin.ad_daily` 最近写入（48 小时规则）、广告状态 = `plugin.ad_today` 最近写入（2 小时规则，2026-12-11 起）；订单 / 售后 / 汇率 = `tiktok.orders` / `tiktok.after_sales` / `fx.sync` 最近一次成功（注册表周期红灯规则）。severity 由后端判定，前端只做颜色与文案映射；时间按越南时间（UTC+7）格式化展示 |
 
 店铺经营对比表默认无选中列；点击指标列标题或单元格显示对应列较上期差额，单元格同时选店。
 点击指标按钮及对比图表以外的区域清空列和店铺选择，移除差额、高亮及按钮按下状态，图表恢复全部店铺净利。
