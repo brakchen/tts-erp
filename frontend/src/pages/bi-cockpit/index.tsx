@@ -270,13 +270,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   </div>;
 }
 
-function severityMeta(severity: string): { color: 'success' | 'warning' | 'danger' | 'default'; text: string } {
-  switch (severity) {
-    case 'ok': return { color: 'success', text: '正常' };
-    case 'warn': return { color: 'warning', text: '滞后' };
-    case 'crit': return { color: 'danger', text: '严重滞后' };
-    default: return { color: 'default', text: '未知' };
-  }
+function severityMeta(severity: string): { color: 'success' | 'danger'; text: string } {
+  return severity === 'ok'
+    ? { color: 'success', text: '正常' }
+    : { color: 'danger', text: '滞后' };
 }
 
 function MetricCard({ label, value, hint, change, tone }: {
