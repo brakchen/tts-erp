@@ -291,10 +291,9 @@ describe('business cockpit page', () => {
     for (const label of ['广告消耗', '广告状态', '订单', '售后', '汇率']) {
       expect(within(section).getByText(label)).toBeVisible();
     }
-    // severity 由后端给出，前端只做颜色与文案映射。
+    // severity 由后端给出，前端只做两档文案映射：ok → 正常，其余 → 滞后。
     expect(within(section).getAllByText('正常')).toHaveLength(3);
-    expect(within(section).getByText('严重滞后')).toBeVisible();
-    expect(within(section).getByText('未知')).toBeVisible();
+    expect(within(section).getAllByText('滞后')).toHaveLength(2);
     expect(within(section).getByText(/最近一次运行失败/)).toBeVisible();
     expect(within(section).getAllByText('—').length).toBeGreaterThan(0);
 
