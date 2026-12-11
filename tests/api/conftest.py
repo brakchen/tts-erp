@@ -164,7 +164,8 @@ def _wipe_test_rows(db_engine: Engine) -> None:
     with db_engine.begin() as conn:
         # All SQL and LIKE patterns are fixed test-fixture literals, not inputs.
         # pi-lens-ignore: python-sql-injection
-        conn.execute(_text("""
+        conn.execute(
+            _text("""
             DO $api_test_cleanup$
             BEGIN
                 DELETE FROM procurement.spu_images
@@ -191,7 +192,27 @@ def _wipe_test_rows(db_engine: Engine) -> None:
                     SELECT id FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%'
                 );
                 DELETE FROM reporting.focused_spus WHERE spu_id LIKE 'TEST_%';
+                -- after_sales 测试案例（case_lines 先删，cases FK 到 shops 是 RESTRICT）
+                DELETE FROM after_sales.case_lines
+                WHERE case_id IN (
+                    SELECT id FROM after_sales.cases
+                    WHERE shop_pk IN (
+                        SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'
+                    )
+                );
+                DELETE FROM after_sales.cases
+                WHERE shop_pk IN (
+                    SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'
+                );
                 DELETE FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%';
+                -- sales_order_lines 无 shop 外键，须先删；sales_orders FK 到 shops 是 RESTRICT。
+                -- 范围只限 after-sales API 测试的前缀：test_fixture_cleanup 故意用
+                -- TEST_cleanup_failure_* 订单挡住 shops 删除来证明回滚，不能扩大匹配。
+                DELETE FROM commerce.sales_order_lines
+                WHERE order_pk IN (
+                    SELECT id FROM commerce.sales_orders WHERE order_id LIKE 'TEST_AFTERSALES_%'
+                );
+                DELETE FROM commerce.sales_orders WHERE order_id LIKE 'TEST_AFTERSALES_%';
                 DELETE FROM commerce.shops WHERE shop_id LIKE 'TEST_%';
                 DELETE FROM security.api_keys WHERE name LIKE 'TEST_%';
                 DELETE FROM integration.credentials WHERE external_account_id LIKE 'TEST_%';
@@ -210,7 +231,8 @@ def _wipe_test_rows(db_engine: Engine) -> None:
                 DELETE FROM plugin.buy_assistant_suppliers WHERE shop_name LIKE 'TEST_%';
             END
             $api_test_cleanup$;
-        """))
+        """)
+        )
 
 
 def Base_metadata_api_keys():

@@ -8,6 +8,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'bi-cockpit': () => import('../pages/bi-cockpit'),
   'intercept-stats': () => import('../pages/intercept-stats'),
   'buy-assistant-refunds': () => import('../pages/buy-assistant-refunds'),
+  'after-sales': () => import('../pages/after-sales'),
   shops: () => import('../pages/shops'),
   'ad-daily': () => import('../pages/ad-daily'),
   'sync-jobs': () => import('../pages/sync-jobs'),

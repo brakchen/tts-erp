@@ -46,6 +46,7 @@ from tts_erp_v2.access import DeploymentPathInput, canonicalize_path
 from tts_erp_v2.api.v2 import (
     ad_daily,
     admin,
+    after_sales,
     alibaba_sync,
     analytics,
     auth,
@@ -94,6 +95,8 @@ def _build_routes(app: FastAPI) -> None:
     # Read-only source-shaped browser for plugin.ad_daily advertising facts.
     app.include_router(ad_daily.router)
     app.include_router(focused_spus.router)
+    # 售后管理页数据 API（/v2/after-sales/*，只读；权限映射 page:after-sales）。
+    app.include_router(after_sales.router)
     app.include_router(
         fx.router
     )  # cached exchange rates + local conversion (readonly; never dials upstream)
