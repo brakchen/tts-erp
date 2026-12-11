@@ -4424,12 +4424,11 @@ def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, 
 def test_spu_roi_mobile_sticky_product_cells_use_opaque_backgrounds():
     css = _react_profitability_source("profitability.css")
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    for selector in (".erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left", ".erp-profit-grid .tabulator-row.erp-profit-loss .tabulator-cell.tabulator-frozen"):
+    for selector in (".erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left",):
         match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
         assert match is not None, selector
         assert "background: var(--surface)" in match[1]
         assert "transparent" not in match[1] and "rgba(" not in match[1]
-    assert "inset 3px 0 var(--danger)" in css
     assert "frozen: true" in table and "ResizeObserver" in table
     assert ".erp-profit-title" in css and "overflow-wrap: anywhere" in css
 
@@ -5184,11 +5183,12 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query
 
 
-def test_spu_roi_tabulator_row_bad_class_is_toggled_not_only_added():
+def test_spu_roi_tabulator_does_not_mark_loss_rows_with_borders():
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    formatter = table.split("rowFormatter:", 1)[1].split("}); table.current", 1)[0]
-    assert "classList.toggle('erp-profit-loss', row.getData().profit_status === 'loss')" in formatter
-    assert "classList.add('erp-profit-loss')" not in formatter
+    css = _react_profitability_source("profitability.css")
+    assert "erp-profit-loss" not in table + css
+    assert "inset 3px 0 var(--danger)" not in css
+    assert "field === 'net_profit' && row.profit_status === 'loss'" in table
 
 
 def test_spu_roi_tabulator_fills_container_width():

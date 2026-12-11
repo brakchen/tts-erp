@@ -10,7 +10,7 @@ import '../../../../tts_erp_v2/static/vendor/tabulator.min.css';
 // integration initializes a table inside an empty ref; no wrapper owns page state.
 // https://www.tabulator.info/docs/6.x/react/ · https://github.com/olifolkerd/tabulator
 interface Cell { getValue(): unknown; getData(): ProfitRow; getField(): string }
-interface Row { getData(): ProfitRow; getElement(): HTMLElement }
+interface Row { getData(): ProfitRow }
 interface Table {
   on(name: string, handler: (...args: any[]) => void): void;
   replaceData(rows: ProfitRow[]): Promise<unknown>; setSort(sorters: { column: string; dir: string }[]): void;
@@ -79,7 +79,6 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
           ...columns.map(([title, field]) => ({ title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter })),
           ...priceGroups.map(([title, metric]) => ({ title, headerHozAlign: 'center', columns: ['mean', 'median'].map((kind) => ({ title: kind === 'mean' ? '平均值' : '中位数', field: `priceStats.${metric}.${kind}`, minWidth: 96, visible: state.current.prices, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter: (cell: Cell) => priceValue(cell.getValue(), metric === 'purchase' && optionalRecord(optionalRecord(cell.getData().priceStats)[metric]).estimated === true) })) }))],
         data: [], layout: 'fitColumns', renderVertical: 'basic', maxHeight: 'min(72vh, 880px)', sortMode: 'remote', columnDefaults: { headerWordWrap: true, vertAlign: 'middle' }, placeholder: '暂无商品',
-        rowFormatter: (row: Row) => { const element = row.getElement(); element.classList.toggle('erp-profit-loss', row.getData().profit_status === 'loss'); },
       }); table.current = instance;
       let syncing = false;
       const applySelection = () => {
