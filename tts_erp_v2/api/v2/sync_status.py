@@ -24,9 +24,9 @@
 使用同一个阈值，不影响控制台按作业周期判灯的规则。
 
 ``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
-全店铺视角的广告消耗（``plugin.ad_daily`` 最近写入）/ 广告状态
-（``plugin.ad_today`` 最近写入）/ 订单 / 售后 / 汇率五类。广告两项沿用 48 小时
-规则；订单、售后、汇率按注册表周期判灯（与 ``/v2/sync/status`` 同一套）。
+全店铺视角的广告消耗（``plugin.ad_daily`` 最近写入，48 小时规则）/ 广告状态
+（``plugin.ad_today`` 最近写入，2 小时规则，2026-12-11 用户要求）/ 订单 / 售后 /
+汇率五类。订单、售后、汇率按注册表周期判灯（与 ``/v2/sync/status`` 同一套）。
 """
 
 from __future__ import annotations
@@ -266,6 +266,9 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
 # 避免历史无 shop_id 的行把「没有归因记录」扫成全表。
 _JOB_LOOKBACK = timedelta(days=14)
 _STALE_THRESHOLD = timedelta(hours=48)
+# 广告状态（plugin.ad_today）是当日实时事实，更新频率远高于日级事实，
+# 2026-12-11 用户要求：超过 2 小时未写入即红灯。
+_AD_TODAY_STALE_AFTER = timedelta(hours=2)
 
 
 class FreshnessSourceOut(BaseModel):
@@ -296,11 +299,12 @@ class SyncFreshnessOut(BaseModel):
 def _freshness_severity(
     synced_at: datetime | None,
     now: datetime,
+    stale_after: timedelta = _STALE_THRESHOLD,
 ) -> str:
-    """Header sources turn red only after 48 hours without a sync."""
+    """Header sources turn red only after ``stale_after`` without a sync."""
     if synced_at is None:
         return "unknown"
-    return "crit" if _is_stale_48h(synced_at, now) else "ok"
+    return "crit" if now - _as_utc(synced_at) > stale_after else "ok"
 
 
 def _is_stale_48h(synced_at: datetime | None, now: datetime) -> bool:
@@ -368,8 +372,9 @@ def _source(
     now: datetime,
     failed_recently: bool,
     detail: str,
+    stale_after: timedelta = _STALE_THRESHOLD,
 ) -> FreshnessSourceOut:
-    severity = _freshness_severity(synced_at, now)
+    severity = _freshness_severity(synced_at, now, stale_after)
     if failed_recently:
         detail = f"{detail} · 最近一次运行失败"
     return FreshnessSourceOut(
@@ -556,6 +561,7 @@ def _ads_overview_source(
     label: str,
     model: type[AdDaily | AdToday],
     table: str,
+    stale_after: timedelta = _STALE_THRESHOLD,
 ) -> FreshnessSourceOut:
     stamp = session.execute(select(func.max(model.updated_at))).scalar_one()
     synced_at = _as_utc(stamp) if stamp is not None else None
@@ -569,6 +575,7 @@ def _ads_overview_source(
         last_status=None,
         now=now,
         failed_recently=False,
+        stale_after=stale_after,
         detail=(
             f"{table} 最近写入（全店铺）"
             if synced_at is not None
@@ -588,7 +595,7 @@ def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
         ),
         _ads_overview_source(
             session, now, key="ad_today", label="广告状态", model=AdToday,
-            table="plugin.ad_today",
+            table="plugin.ad_today", stale_after=_AD_TODAY_STALE_AFTER,
         ),
         _overview_job_source(
             session, key="orders", label="订单", job_name="tiktok.orders", now=now

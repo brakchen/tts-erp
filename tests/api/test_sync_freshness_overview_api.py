@@ -17,7 +17,11 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.api.v2.sync_status import _overview_job_source
+from tts_erp_v2.api.v2.sync_status import (
+    _AD_TODAY_STALE_AFTER,
+    _freshness_severity,
+    _overview_job_source,
+)
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.db.models.plugin import AdDaily, AdToday
 
@@ -91,6 +95,24 @@ def _wipe(sess: Session) -> None:
 
 def _parse(value: str) -> datetime:
     return datetime.fromisoformat(value)
+
+
+@pytest.mark.parametrize(
+    ("lag", "expected"),
+    [
+        (timedelta(minutes=30), "ok"),
+        (timedelta(hours=2), "ok"),
+        (timedelta(hours=2, microseconds=1), "crit"),
+        (timedelta(hours=5), "crit"),
+    ],
+)
+def test_ad_today_severity_turns_red_over_two_hours(
+    lag: timedelta, expected: str
+) -> None:
+    """广告状态（plugin.ad_today）超过 2 小时未写入即 crit（2026-12-11 用户要求）。"""
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    assert _AD_TODAY_STALE_AFTER == timedelta(hours=2)
+    assert _freshness_severity(now - lag, now, _AD_TODAY_STALE_AFTER) == expected
 
 
 def test_overview_requires_auth(api_client) -> None:
