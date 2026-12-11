@@ -423,6 +423,13 @@ RULES: tuple[RoutePageRule, ...] = (
         _codes("after-sales"),
         "售后案例列表 / 状态选项（售后管理页数据 API，只读）",
     ),
+    RoutePageRule(
+        WRITE_METHODS,
+        "/v2/after-sales/cases/",
+        (),
+        _codes("after-sales"),
+        "售后案例人工处理标注（售后管理页命令）",
+    ),
     # ── /v2/admin ─────────────────────────────────────────────────────
     RoutePageRule(
         WRITE_METHODS,

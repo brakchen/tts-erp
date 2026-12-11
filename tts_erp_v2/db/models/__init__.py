@@ -15,6 +15,8 @@ from tts_erp_v2.db.models import runninghub as runninghub
 from tts_erp_v2.db.models.after_sales import (
     Case,
     CaseLine,
+    ReasonAlertSend,
+    ReasonAlertSendCase,
 )
 from tts_erp_v2.db.models.commerce import (
     ChannelAccount,
@@ -154,6 +156,8 @@ __all__ = [
     "ProcurementAccount",
     "ProcurementProduct",
     "RawRecord",
+    "ReasonAlertSend",
+    "ReasonAlertSendCase",
     "RuntimeConfigItem",
     "RuntimeConfigRevision",
     "RuntimeConfigSecret",

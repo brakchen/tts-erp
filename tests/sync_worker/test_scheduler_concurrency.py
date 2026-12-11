@@ -29,6 +29,7 @@ JOB_GROUPS = {
         "analytics.shop_fee_rate",
         "raw.cold_archive",
         "buy_assistant.supplier_retention",
+        "after_sales.reason_alert",
     ),
     "miaoshou": (
         "miaoshou.collect_box",

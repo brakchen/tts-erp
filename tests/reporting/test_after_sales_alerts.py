@@ -1,0 +1,365 @@
+"""Tests for reporting.after_sales_alerts — 配置校验、候选查询与发送决策。
+
+Contract under test:
+- 配置：webhook/签名只接受 secret:// 引用；reasonCodes 去重小写化；
+  hitThreshold/maxSendsPerDay 边界。
+- 候选：reason_code 不区分大小写精确命中；已处理 (handled_at) 排除；
+  该 (spu, 原因) 已 sent 的案例排除；spu 不可归因（spu_pk NULL）排除。
+- 决策：低于阈值不发；达到阈值发；每日上限（UTC+7 日界）达限当天不再发。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from tts_erp_v2.db.models import ReasonAlertSend, ReasonAlertSendCase
+from tts_erp_v2.reporting.after_sales_alerts import (
+    ALERT_DAY_TIMEZONE,
+    ReasonAlertConfig,
+    alert_day_bounds,
+    build_alert_message,
+    decide_alert_groups,
+    find_alert_candidates,
+    validate_alert_config,
+)
+
+pytestmark = [pytest.mark.domain_after_sales, pytest.mark.layer_integration]
+
+_VALID_PAYLOAD = {
+    "enabled": True,
+    "webhookUrlRef": "secret://after-sales-feishu-webhook",
+    "reasonCodes": ["ECOM_Reason_Not_As_Described", "ecom_reason_size_issue"],
+    "hitThreshold": 3,
+    "maxSendsPerDay": 1,
+}
+
+
+def _config(**overrides) -> ReasonAlertConfig:
+    payload = {**_VALID_PAYLOAD, **overrides}
+    return validate_alert_config(payload)
+
+
+class TestValidateAlertConfig:
+    def test_valid_payload_normalizes_reason_codes(self) -> None:
+        config = _config()
+        assert config.enabled is True
+        assert config.reason_codes == frozenset(
+            {"ecom_reason_not_as_described", "ecom_reason_size_issue"}
+        )
+        assert config.hit_threshold == 3
+        assert config.max_sends_per_day == 1
+
+    def test_optional_secret_refs_may_be_absent(self) -> None:
+        payload = {
+            key: value
+            for key, value in _VALID_PAYLOAD.items()
+            if key != "webhookUrlRef"
+        }
+        config = validate_alert_config(payload)
+        assert config.webhook_url_ref is None
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"enabled": "yes"},
+            {"webhookUrlRef": "https://open.feishu.cn/open-apis/bot/v2/hook/x"},
+            {"signingSecretRef": "plain-secret"},
+            {"reasonCodes": []},
+            {"reasonCodes": ["  "]},
+            {"hitThreshold": 0},
+            {"hitThreshold": True},
+            {"maxSendsPerDay": 0},
+            {"maxSendsPerDay": 101},
+            {"unknownField": 1},
+        ],
+    )
+    def test_invalid_payloads_rejected(self, payload: dict) -> None:
+        with pytest.raises(ValueError):
+            _config(**payload)
+
+
+class TestAlertDayBounds:
+    def test_utc7_day_boundary(self) -> None:
+        # 2026-12-11 00:30 UTC+7 == 2026-12-10 17:30 UTC → 日界属于 12-11。
+        now = datetime(2026, 12, 10, 17, 30, tzinfo=UTC)
+        start, end = alert_day_bounds(now)
+        assert start == datetime(2026, 12, 10, 17, 0, tzinfo=UTC)
+        assert end == datetime(2026, 12, 11, 17, 0, tzinfo=UTC)
+        assert ALERT_DAY_TIMEZONE.utcoffset(None) == timedelta(hours=7)
+
+
+def _seed_shop_and_spu(
+    session: Session, suffix: str, *, with_spu: bool = True
+) -> dict[str, int | None]:
+    shop_pk = int(
+        session.execute(
+            text(
+                "INSERT INTO commerce.shops "
+                "(platform, shop_id, account_name, status) "
+                "VALUES ('tiktok', :shop_id, :shop_id, 'active') RETURNING id"
+            ),
+            {"shop_id": f"TEST_ALERT_SHOP_{suffix}"},
+        ).scalar_one()
+    )
+    spu_pk = (
+        int(
+            session.execute(
+                text(
+                    "INSERT INTO commerce.products_spu "
+                    "(shop_pk, spu_id, title, status) "
+                    "VALUES (:shop_pk, :spu_id, 'TEST Alert Polo', 'ACTIVATE') "
+                    "RETURNING id"
+                ),
+                {"shop_pk": shop_pk, "spu_id": f"TEST_ALERT_SPU_{suffix}"},
+            ).scalar_one()
+        )
+        if with_spu
+        else None
+    )
+    return {"shop_pk": shop_pk, "spu_pk": spu_pk}
+
+
+def _add_case(
+    session: Session,
+    *,
+    shop_pk: int,
+    spu_pk: int | None,
+    suffix: str,
+    reason_code: str = "ecom_reason_size_issue",
+    handled: bool = False,
+) -> int:
+    order_pk = int(
+        session.execute(
+            text(
+                "INSERT INTO commerce.sales_orders "
+                "(shop_pk, order_id, status, currency, total_amount) "
+                "VALUES (:shop_pk, :order_id, 'COMPLETED', 'VND', 100000) "
+                "RETURNING id"
+            ),
+            {"shop_pk": shop_pk, "order_id": f"TEST_ALERT_ORDER_{suffix}"},
+        ).scalar_one()
+    )
+    line_pk = int(
+        session.execute(
+            text(
+                "INSERT INTO commerce.sales_order_lines "
+                "(order_pk, external_line_id, product_name_snapshot, "
+                " variant_name_snapshot, quantity, spu_pk) "
+                "VALUES (:order_pk, :ext, 'TEST Polo', '黑色 3XL', 1, :spu_pk) "
+                "RETURNING id"
+            ),
+            {
+                "order_pk": order_pk,
+                "ext": f"TEST_ALERT_LINE_{suffix}",
+                "spu_pk": spu_pk,
+            },
+        ).scalar_one()
+    )
+    case_pk = int(
+        session.execute(
+            text(
+                "INSERT INTO after_sales.cases "
+                "(shop_pk, order_pk, external_case_id, case_type, status, "
+                " reason_code, reason_text, refund_amount, currency, "
+                " created_at_source, handled_at, handled_by) "
+                "VALUES (:shop_pk, :order_pk, :ext, 'RETURN_AND_REFUND', "
+                " 'AWAITING_BUYER_SHIP', :reason, 'TEST size issue', 528687, "
+                " 'VND', :created, :handled_at, :handled_by) RETURNING id"
+            ),
+            {
+                "shop_pk": shop_pk,
+                "order_pk": order_pk,
+                "ext": f"TEST_ALERT_CASE_{suffix}",
+                "reason": reason_code,
+                "created": datetime(2026, 12, 10, 2, 0, tzinfo=UTC),
+                "handled_at": datetime(2026, 12, 10, 3, 0, tzinfo=UTC)
+                if handled
+                else None,
+                "handled_by": "TEST_operator" if handled else None,
+            },
+        ).scalar_one()
+    )
+    session.execute(
+        text(
+            "INSERT INTO after_sales.case_lines "
+            "(case_id, sales_order_line_id, external_case_line_id, "
+            " quantity, refund_amount, currency) "
+            "VALUES (:case_pk, :line_pk, :ext, 1, 528687, 'VND')"
+        ),
+        {
+            "case_pk": case_pk,
+            "line_pk": line_pk,
+            "ext": f"TEST_ALERT_CL_{suffix}",
+        },
+    )
+    return case_pk
+
+
+def _seed_case(
+    session: Session,
+    suffix: str,
+    *,
+    reason_code: str = "ecom_reason_size_issue",
+    handled: bool = False,
+    with_spu: bool = True,
+) -> dict[str, int]:
+    """One shop + one SPU + one hitting case (single-case scenarios)."""
+    base = _seed_shop_and_spu(session, suffix, with_spu=with_spu)
+    case_pk = _add_case(
+        session,
+        shop_pk=base["shop_pk"],
+        spu_pk=base["spu_pk"],
+        suffix=suffix,
+        reason_code=reason_code,
+        handled=handled,
+    )
+    return {
+        "shop_pk": base["shop_pk"],
+        "spu_pk": base["spu_pk"] if base["spu_pk"] is not None else -1,
+        "case_pk": case_pk,
+    }
+
+
+class TestFindAlertCandidates:
+    def test_groups_hits_by_spu_and_reason(self, db_session: Session) -> None:
+        base = _seed_shop_and_spu(db_session, "A")
+        for index in range(2):
+            _add_case(
+                db_session,
+                shop_pk=base["shop_pk"],
+                spu_pk=base["spu_pk"],
+                suffix=f"A{index}",
+            )
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+        group = groups[0]
+        assert group.reason_code == "ecom_reason_size_issue"
+        assert group.hit_count == 2
+        assert group.spu_id == "TEST_ALERT_SPU_A"
+        assert all(fact.order_id.startswith("TEST_ALERT_ORDER_") for fact in group.cases)
+
+    def test_reason_match_is_case_insensitive(self, db_session: Session) -> None:
+        _seed_case(db_session, "B1", reason_code="ECOM_REASON_SIZE_ISSUE")
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+
+    def test_handled_cases_are_excluded(self, db_session: Session) -> None:
+        _seed_case(db_session, "C1", handled=True)
+        assert find_alert_candidates(db_session, _config()) == []
+
+    def test_unattributable_cases_are_excluded(self, db_session: Session) -> None:
+        _seed_case(db_session, "D1", with_spu=False)
+        assert find_alert_candidates(db_session, _config()) == []
+
+    def test_already_sent_cases_are_excluded(self, db_session: Session) -> None:
+        seeded = _seed_case(db_session, "E1")
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=seeded["spu_pk"],
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="sent",
+        )
+        db_session.add(send)
+        db_session.flush()
+        db_session.add(
+            ReasonAlertSendCase(send_id=send.id, case_id=seeded["case_pk"])
+        )
+        db_session.flush()
+        assert find_alert_candidates(db_session, _config()) == []
+
+    def test_failed_send_does_not_retire_cases(self, db_session: Session) -> None:
+        seeded = _seed_case(db_session, "F1")
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=seeded["spu_pk"],
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="failed",
+            error="WEBHOOK_HTTP_500",
+        )
+        db_session.add(send)
+        db_session.flush()
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+
+
+class TestDecideAlertGroups:
+    def _due(self, db_session: Session, count: int, **config_overrides):
+        base = _seed_shop_and_spu(db_session, "G")
+        for index in range(count):
+            _add_case(
+                db_session,
+                shop_pk=base["shop_pk"],
+                spu_pk=base["spu_pk"],
+                suffix=f"G{index}",
+            )
+        config = _config(**config_overrides)
+        candidates = find_alert_candidates(db_session, config)
+        now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)  # 10:00 UTC+7
+        return decide_alert_groups(db_session, config, candidates, now=now)
+
+    def test_below_threshold_not_due(self, db_session: Session) -> None:
+        assert self._due(db_session, 2, hitThreshold=3) == []
+
+    def test_at_threshold_is_due(self, db_session: Session) -> None:
+        due = self._due(db_session, 3, hitThreshold=3)
+        assert len(due) == 1
+        assert due[0].hit_count == 3
+
+    def test_daily_cap_blocks_second_send_same_day(self, db_session: Session) -> None:
+        seeded = _seed_case(db_session, "H1")
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=seeded["spu_pk"],
+            reason_code="ecom_reason_size_issue",
+            hit_count=3,
+            status="sent",
+            sent_at=datetime(2026, 12, 11, 1, 0, tzinfo=UTC),  # 08:00 UTC+7 同日
+        )
+        db_session.add(send)
+        db_session.flush()
+        config = _config(hitThreshold=1, maxSendsPerDay=1)
+        candidates = find_alert_candidates(db_session, config)
+        now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+        assert decide_alert_groups(db_session, config, candidates, now=now) == []
+
+    def test_yesterdays_send_does_not_count_against_cap(
+        self, db_session: Session
+    ) -> None:
+        seeded = _seed_case(db_session, "I1")
+        # 2026-12-10 16:30 UTC = 2026-12-10 23:30 UTC+7（前一 UTC+7 日）
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=seeded["spu_pk"],
+            reason_code="ecom_reason_size_issue",
+            hit_count=3,
+            status="sent",
+            sent_at=datetime(2026, 12, 10, 16, 30, tzinfo=UTC),
+        )
+        db_session.add(send)
+        db_session.flush()
+        config = _config(hitThreshold=1, maxSendsPerDay=1)
+        candidates = find_alert_candidates(db_session, config)
+        now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+        assert len(decide_alert_groups(db_session, config, candidates, now=now)) == 1
+
+
+class TestBuildAlertMessage:
+    def test_message_contains_spu_reason_and_hits(
+        self, db_session: Session
+    ) -> None:
+        _seed_case(db_session, "J1")
+        config = _config(hitThreshold=1)
+        group = find_alert_candidates(db_session, config)[0]
+        message = build_alert_message(group, config)
+        assert "TEST_ALERT_SPU_J1" in message
+        assert "ecom_reason_size_issue" in message
+        assert "累计命中：1 次" in message
+        assert "TEST_ALERT_CASE_J1" in message
+        assert "528,687.00 VND" in message
+        assert "售后管理" in message
