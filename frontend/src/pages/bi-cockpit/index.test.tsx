@@ -50,7 +50,7 @@ const freshnessOverview = {
   server_time: '2026-12-11T03:00:00Z',
   sources: [
     { key: 'ad_daily', label: '广告消耗', synced_at: '2026-12-11T02:50:00+00:00', severity: 'ok', last_status: null, detail: 'plugin.ad_daily 最近写入（全店铺）' },
-    { key: 'ad_today', label: '广告状态', synced_at: '2026-12-11T02:52:00+00:00', severity: 'ok', last_status: null, detail: 'plugin.ad_today 最近写入（全店铺）' },
+    { key: 'ad_status', label: '广告状态', synced_at: '2026-12-11T02:52:00+00:00', severity: 'ok', last_status: null, detail: 'plugin.ad_campaigns 最近写入（全店铺）' },
     { key: 'orders', label: '订单', synced_at: '2026-12-11T02:55:00+00:00', severity: 'ok', last_status: 'succeeded', detail: '最近一次成功同步' },
     { key: 'after_sales', label: '售后', synced_at: '2026-12-10T20:00:00+00:00', severity: 'crit', last_status: 'failed', detail: '最近一次成功同步 · 最近一次运行失败' },
     { key: 'fx', label: '汇率', synced_at: null, severity: 'unknown', last_status: null, detail: '尚未同步' },

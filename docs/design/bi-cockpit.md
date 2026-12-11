@@ -114,7 +114,7 @@
 | 按天四个 ROI 与窗口 `totals` 一致（单日窗口 `start_date=end_date=d`，且 `data_source=engine`） | 同上 | 单日现算与共享盈利接口的同窗口 totals 一致。预聚合与现算同为越南日界，但预聚合保存分量的 NUMERIC 精度可能影响末位舍入；多日窗口不等于任意单日 ROI。 |
 | 上一周期 | 同一条事实 SQL 的前一等长窗口 | 仅在 `start_date` 与 `end_date` 同时给出时计算，只提供 GMV / 订单数 / 广告花费；净利与 ROI 不做上一周期，避免再跑一次利润引擎。半开或全历史窗口返回 `null` |
 | 店铺对比 | 同一批事实行按 `shop_pk` 汇总 | GMV / 订单数 / 广告花费；单店净利通过切换店铺查看 |
-| 数据同步进度（页面顶部区块） | `GET /v2/sync/freshness-overview` | 全店铺视角五类：广告消耗 = `plugin.ad_daily` 最近写入（48 小时规则）、广告状态 = `plugin.ad_today` 最近写入（2 小时规则，2026-12-11 起）；订单 / 售后 / 汇率 = `tiktok.orders` / `tiktok.after_sales` / `fx.sync` 最近一次成功（注册表周期红灯规则）。severity 由后端判定，前端只做两档映射（正常 / 滞后，非 ok 一律红色滞后）；时间按越南时间（UTC+7）格式化展示 |
+| 数据同步进度（页面顶部区块） | `GET /v2/sync/freshness-overview` | 全店铺视角五类：广告消耗 = `plugin.ad_daily` 最近写入（默认 48 小时规则）、广告状态 = `plugin.ad_campaigns` campaign 快照最近接收（默认 2 小时规则，2026-12-12 起改用快照源，与 SPU ROI「投广中」同源；此前看 `plugin.ad_today`）；订单 / 汇率 = `tiktok.orders` / `fx.sync` 最近一次成功（注册表周期红灯规则）；售后 = `tiktok.after_sales` 最近一次成功，默认超过 12 小时才算滞后（2026-12-11 起，周期判灯太敏感）。所有阈值自 2026-12-11 起读运行配置 `sync.status_lights.v1`（「运行配置」页维护，未发布时回退上述代码默认值）。severity 由后端判定，前端只做两档映射（正常 / 滞后，非 ok 一律红色滞后）；时间按越南时间（UTC+7）格式化展示 |
 
 店铺经营对比表默认无选中列；点击指标列标题或单元格显示对应列较上期差额，单元格同时选店。
 点击指标按钮及对比图表以外的区域清空列和店铺选择，移除差额、高亮及按钮按下状态，图表恢复全部店铺净利。
@@ -207,6 +207,6 @@ PostgreSQL 回滚，不留半成品。
 用户开启减少动态效果时停止骨架动画。
 
 - `tests/api/test_bi_cockpit.py`：totals 与日趋势/店铺汇总一致、上一周期、单店时区、全店越南日界、半开与超长窗口（不再 422）、全历史默认窗口、起止倒置仍 422、页面路由、按天四个 ROI（有广告消耗/无广告消耗/有严格全损三类日子）与同窗口 `totals` 及 `spu-roi` 同日 `totals` 一致、无事实的日期四个 ROI 补 `null`。
-- `tests/api/test_sync_freshness_overview_api.py`：`/v2/sync/freshness-overview` 五源顺序与标签、广告事实写入、job 成功/失败归因、未运行探针的 unknown 分支、鉴权 401。
+- `tests/api/test_sync_freshness_overview_api.py`：`/v2/sync/freshness-overview` 五源顺序与标签、广告事实写入、job 成功/失败归因、未运行探针的 unknown 分支、鉴权 401；广告状态 2 小时与售后 12 小时 staleness 边界、运行配置 `sync.status_lights.v1` 阈值接线。
 - `frontend/src/pages/bi-cockpit/*.test.ts(x)`：服务端数值直接展示、Top SPU 深链、错误重试、展示差值边界、数据同步进度区块渲染与失败降级。
 - 手工：同一店铺同一窗口，驾驶舱 KPI 与 `/v2/pages/spu-roi` 的 totals 一致。

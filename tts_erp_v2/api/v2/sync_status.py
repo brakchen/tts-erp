@@ -7,6 +7,9 @@
 红灯规则（2026-09-28 用户需求）：最近一次同步时间落后 **≥2 个周期**
 （``now - last_run_at >= 2 * interval_seconds``）→ ``severity="crit"``；
 落后 ≥1 个周期 → ``"warn"``；一个周期内 → ``"ok"``；从未运行 → ``"unknown"``。
+周期黄/红灯阈值与各 staleness 时长自 2026-12-11 起读运行配置
+``sync.status_lights.v1``（``sync_worker.status_lights``，未发布时回退
+代码默认值），不再硬编码。
 
 数据来源
 --------
@@ -25,8 +28,11 @@
 
 ``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
 全店铺视角的广告消耗（``plugin.ad_daily`` 最近写入，48 小时规则）/ 广告状态
-（``plugin.ad_today`` 最近写入，2 小时规则，2026-12-11 用户要求）/ 订单 / 售后 /
-汇率五类。订单、售后、汇率按注册表周期判灯（与 ``/v2/sync/status`` 同一套）。
+（``plugin.ad_campaigns`` campaign 快照最近接收，2 小时规则，2026-12-12 用户确认
+数据源——与 SPU ROI「投广中」同源，不再看已停止上报的 ``plugin.ad_today``）/
+订单 / 售后 / 汇率五类。订单、汇率按注册表周期判灯（与 ``/v2/sync/status``
+同一套）；售后按最近一次成功同步超过 12 小时判滞后（2026-12-11 用户要求，
+周期判灯太敏感）。各阈值均读运行配置 ``sync.status_lights.v1``。
 """
 
 from __future__ import annotations
@@ -46,10 +52,15 @@ from tts_erp_v2.commerce.shop_access import (
 )
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
-from tts_erp_v2.db.models.plugin import AdDaily, AdToday
+from tts_erp_v2.db.models.plugin import AdCampaign, AdDaily, AdToday
 from tts_erp_v2.sync_worker.controls import CONTROL_DISABLED, get_job_control_values
 from tts_erp_v2.sync_worker.registry import JOBS
 from tts_erp_v2.sync_worker.shops import NON_PRODUCTION_SHOP_PREFIXES
+from tts_erp_v2.sync_worker.status_lights import (
+    DEFAULT_THRESHOLDS,
+    StatusLightThresholds,
+    load_status_light_thresholds,
+)
 
 router = APIRouter(prefix="/v2/sync", tags=["sync"])
 
@@ -168,6 +179,7 @@ def _build_status(
     interval_seconds: int | None,
     last: SyncJob | None,
     now: datetime,
+    thresholds: StatusLightThresholds = DEFAULT_THRESHOLDS,
 ) -> SyncJobStatusOut:
     last_run_at = _as_utc(last.started_at) if last is not None else None
     last_finished_at = (
@@ -185,9 +197,9 @@ def _build_status(
         if interval_seconds:
             next_expected_at = last_run_at + timedelta(seconds=interval_seconds)
             cycles_late = lag_seconds / interval_seconds
-            if cycles_late >= 2:
+            if cycles_late >= thresholds.cycle_crit:
                 severity = "crit"
-            elif cycles_late >= 1:
+            elif cycles_late >= thresholds.cycle_warn:
                 severity = "warn"
             else:
                 severity = "ok"
@@ -217,17 +229,24 @@ def _build_status(
 def sync_status(session: SessionDep) -> SyncStatusOut:
     """返回每个注册周期作业的最近同步时间 / 预计下次同步 / 红灯判定。"""
     latest_by_name = _latest_sync_jobs(session)
+    thresholds = load_status_light_thresholds(session)
 
     now = datetime.now(UTC)
     out: list[SyncJobStatusOut] = []
     # 注册表里的 job（排序稳定）。
     for name in sorted(JOBS):
         out.append(
-            _build_status(name, JOBS[name].interval_seconds, latest_by_name.get(name), now)
+            _build_status(
+                name,
+                JOBS[name].interval_seconds,
+                latest_by_name.get(name),
+                now,
+                thresholds,
+            )
         )
     # DB 里出现但注册表没有的 job（历史残留），周期未知 → 不参与红灯判定。
     for name in sorted(set(latest_by_name) - set(JOBS)):
-        out.append(_build_status(name, None, latest_by_name[name], now))
+        out.append(_build_status(name, None, latest_by_name[name], now, thresholds))
 
     return SyncStatusOut(server_time=now, jobs=out)
 
@@ -239,6 +258,7 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
     """返回周期任务定义、启停状态、最近运行状态和可选店铺。"""
     latest_by_name = _latest_sync_jobs(session)
     controls = get_job_control_values(session)
+    thresholds = load_status_light_thresholds(session)
     now = datetime.now(UTC)
     jobs = [
         SyncJobDefinitionOut(
@@ -250,7 +270,7 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
             enabled=controls.get(name) != CONTROL_DISABLED,
             scope_type="tiktok_shop" if spec.is_tiktok else "system",
             last_status=_build_status(
-                name, spec.interval_seconds, latest_by_name.get(name), now
+                name, spec.interval_seconds, latest_by_name.get(name), now, thresholds
             ),
         )
         for name, spec in sorted(JOBS.items())
@@ -265,10 +285,11 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
 # 按店归因的 sync_jobs.extra.shop_id 从本次改动才开始写。只回看近期，
 # 避免历史无 shop_id 的行把「没有归因记录」扫成全表。
 _JOB_LOOKBACK = timedelta(days=14)
-_STALE_THRESHOLD = timedelta(hours=48)
-# 广告状态（plugin.ad_today）是当日实时事实，更新频率远高于日级事实，
-# 2026-12-11 用户要求：超过 2 小时未写入即红灯。
-_AD_TODAY_STALE_AFTER = timedelta(hours=2)
+# 亮灯阈值的代码默认值，与 sync_worker.status_lights.DEFAULT_THRESHOLDS 一致；
+# 运行时已发布配置 sync.status_lights.v1 时以配置为准（2026-12-11 用户要求）。
+_STALE_THRESHOLD = DEFAULT_THRESHOLDS.default_stale_after
+_AD_STATUS_STALE_AFTER = DEFAULT_THRESHOLDS.ad_status_stale_after
+_AFTER_SALES_STALE_AFTER = DEFAULT_THRESHOLDS.after_sales_stale_after
 
 
 class FreshnessSourceOut(BaseModel):
@@ -399,6 +420,7 @@ def _shop_job_source(
     job_name: str,
     shop_id: str,
     now: datetime,
+    stale_after: timedelta = _STALE_THRESHOLD,
 ) -> FreshnessSourceOut:
     success = _latest_attributed_job(
         session, job_name=job_name, shop_id=shop_id, status="succeeded", now=now
@@ -428,6 +450,7 @@ def _shop_job_source(
         last_status=latest.status if latest is not None else None,
         now=now,
         failed_recently=_failed_after(latest, success),
+        stale_after=stale_after,
         detail=detail,
     )
 
@@ -445,7 +468,12 @@ def _ads_synced_at(session: Session, shop_id: str | None) -> datetime | None:
     return max(stamps) if stamps else None
 
 
-def _ads_source(session: Session, shop_id: str, now: datetime) -> FreshnessSourceOut:
+def _ads_source(
+    session: Session,
+    shop_id: str,
+    now: datetime,
+    stale_after: timedelta = _STALE_THRESHOLD,
+) -> FreshnessSourceOut:
     synced_at = _ads_synced_at(session, shop_id)
     return _source(
         key="ads",
@@ -457,6 +485,7 @@ def _ads_source(session: Session, shop_id: str, now: datetime) -> FreshnessSourc
         last_status=None,
         now=now,
         failed_recently=False,
+        stale_after=stale_after,
         detail="该店广告事实最近写入" if synced_at is not None else "尚未写入广告数据",
     )
 
@@ -476,7 +505,11 @@ def _latest_miaoshou(
     ).scalar_one_or_none()
 
 
-def _miaoshou_source(session: Session, now: datetime) -> FreshnessSourceOut:
+def _miaoshou_source(
+    session: Session,
+    now: datetime,
+    stale_after: timedelta = _STALE_THRESHOLD,
+) -> FreshnessSourceOut:
     success = _latest_miaoshou(session, status="succeeded", now=now)
     latest = _latest_miaoshou(session, status=None, now=now)
     synced_at = _job_synced_at(success)
@@ -497,6 +530,7 @@ def _miaoshou_source(session: Session, now: datetime) -> FreshnessSourceOut:
         last_status=latest.status if latest is not None else None,
         now=now,
         failed_recently=_failed_after(latest, success),
+        stale_after=stale_after,
         detail=detail,
     )
 
@@ -527,15 +561,29 @@ def _overview_job_source(
     label: str,
     job_name: str,
     now: datetime,
+    thresholds: StatusLightThresholds = DEFAULT_THRESHOLDS,
+    stale_after: timedelta | None = None,
 ) -> FreshnessSourceOut:
-    """System-scope job source: synced_at 取最近一次成功，severity 用周期红灯规则。"""
+    """System-scope job source: synced_at 取最近一次成功。
+
+    severity 默认用注册表周期红灯规则（阈值取 ``thresholds``）；传入
+    ``stale_after`` 时改用「距最近一次成功超过该时长即 crit」规则
+    （与广告事实的 staleness 同一套）。
+    """
     spec = JOBS.get(job_name)
     latest = _latest_job_run(session, job_name=job_name, status=None)
     success = _latest_job_run(session, job_name=job_name, status="succeeded")
     synced_at = _job_synced_at(success)
-    status = _build_status(
-        job_name, spec.interval_seconds if spec is not None else None, latest, now
-    )
+    if stale_after is None:
+        severity = _build_status(
+            job_name,
+            spec.interval_seconds if spec is not None else None,
+            latest,
+            now,
+            thresholds,
+        ).severity
+    else:
+        severity = _freshness_severity(synced_at, now, stale_after)
     detail = "最近一次成功同步" if synced_at is not None else "尚未同步"
     if _failed_after(latest, success):
         detail = f"{detail} · 最近一次运行失败"
@@ -547,7 +595,7 @@ def _overview_job_source(
         basis="job" if synced_at is not None else "none",
         job_name=job_name,
         last_status=latest.status if latest is not None else None,
-        severity=status.severity,
+        severity=severity,
         detail=detail,
         stale_48h=_is_stale_48h(synced_at, now),
     )
@@ -584,21 +632,54 @@ def _ads_overview_source(
     )
 
 
+def _ad_campaigns_overview_source(
+    session: Session,
+    now: datetime,
+    *,
+    stale_after: timedelta,
+) -> FreshnessSourceOut:
+    """广告状态：campaign 快照最近接收时间（plugin.ad_campaigns）。
+
+    2026-12-12 用户确认数据源：广告状态看 campaign 快照（与 SPU ROI
+    「投广中」同源），不再看已停止上报的 plugin.ad_today。
+    """
+    stamp = session.execute(select(func.max(AdCampaign.received_at))).scalar_one()
+    synced_at = _as_utc(stamp) if stamp is not None else None
+    return _source(
+        key="ad_status",
+        label="广告状态",
+        scope="system",
+        synced_at=synced_at,
+        basis="rows" if synced_at is not None else "none",
+        job_name=None,
+        last_status=None,
+        now=now,
+        failed_recently=False,
+        stale_after=stale_after,
+        detail=(
+            "plugin.ad_campaigns 最近写入（全店铺）"
+            if synced_at is not None
+            else "plugin.ad_campaigns 尚未写入数据"
+        ),
+    )
+
+
 @router.get("/freshness-overview", response_model=FreshnessOverviewOut)
 def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
     """全店铺视角：广告 / 订单 / 售后 / 汇率的最近同步时间。只读，零上游外呼。"""
+    thresholds = load_status_light_thresholds(session)
     now = datetime.now(UTC)
     sources = [
         _ads_overview_source(
             session, now, key="ad_daily", label="广告消耗", model=AdDaily,
-            table="plugin.ad_daily",
+            table="plugin.ad_daily", stale_after=thresholds.default_stale_after,
         ),
-        _ads_overview_source(
-            session, now, key="ad_today", label="广告状态", model=AdToday,
-            table="plugin.ad_today", stale_after=_AD_TODAY_STALE_AFTER,
+        _ad_campaigns_overview_source(
+            session, now, stale_after=thresholds.ad_status_stale_after
         ),
         _overview_job_source(
-            session, key="orders", label="订单", job_name="tiktok.orders", now=now
+            session, key="orders", label="订单", job_name="tiktok.orders", now=now,
+            thresholds=thresholds,
         ),
         _overview_job_source(
             session,
@@ -606,9 +687,12 @@ def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
             label="售后",
             job_name="tiktok.after_sales",
             now=now,
+            thresholds=thresholds,
+            stale_after=thresholds.after_sales_stale_after,
         ),
         _overview_job_source(
-            session, key="fx", label="汇率", job_name="fx.sync", now=now
+            session, key="fx", label="汇率", job_name="fx.sync", now=now,
+            thresholds=thresholds,
         ),
     ]
     return FreshnessOverviewOut(server_time=now, sources=sources)
@@ -631,8 +715,9 @@ def sync_freshness(
         raise HTTPException(status_code=404, detail="shop not found")
 
     now = datetime.now(UTC)
+    thresholds = load_status_light_thresholds(session)
     sources = [
-        _ads_source(session, shop.shop_id, now),
+        _ads_source(session, shop.shop_id, now, thresholds.default_stale_after),
         _shop_job_source(
             session,
             key="orders",
@@ -640,6 +725,7 @@ def sync_freshness(
             job_name="tiktok.orders",
             shop_id=shop.shop_id,
             now=now,
+            stale_after=thresholds.default_stale_after,
         ),
         _shop_job_source(
             session,
@@ -648,8 +734,9 @@ def sync_freshness(
             job_name="tiktok.logistics",
             shop_id=shop.shop_id,
             now=now,
+            stale_after=thresholds.default_stale_after,
         ),
-        _miaoshou_source(session, now),
+        _miaoshou_source(session, now, thresholds.default_stale_after),
     ]
     return SyncFreshnessOut(
         server_time=now,

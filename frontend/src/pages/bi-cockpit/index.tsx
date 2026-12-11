@@ -173,7 +173,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     <Card role="region" aria-label="数据同步进度">
       <Card.Header>
         <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步进度</Card.Title>
-        <Card.Description>广告消耗 / 广告状态 / 订单 / 售后 / 汇率最近一次同步 · 全店铺 · 越南时间（UTC+7）</Card.Description>
       </Card.Header>
       <Card.Content>
         {freshnessError && freshness === undefined
