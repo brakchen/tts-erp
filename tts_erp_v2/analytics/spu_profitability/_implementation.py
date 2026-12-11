@@ -25,6 +25,12 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability._assembly import (
+    row_int as _row_int,
+)
+from tts_erp_v2.analytics.spu_profitability._assembly import (
+    shop_daily_formula_input,
+)
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
@@ -1767,13 +1773,6 @@ def _resolve_conversion_rates(sess: Session) -> tuple[Decimal, Decimal]:
     return basis.usd_cny, _vnd_per_cny(basis)
 
 
-def _row_int(value: Any) -> int:
-    try:
-        return int(value) if value is not None else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def _shop_reporting_timezone(
     sess: Session, *, shop_pk: int | None
 ) -> tzinfo:
@@ -2032,25 +2031,15 @@ def _shop_daily_forecasts(
             pk = int(cat["spu_pk"])
             sales = sales_by_day[day].get(pk, {})
             loss = losses_by_day[day].get(pk, {})
-            formulas[pk] = calculate(FormulaInput(
-                spend_usd=Decimal(0), ad_gmv_usd=Decimal(0), ad_orders=0,
-                order_count=_row_int(sales.get("order_count")),
-                cancelled_orders=0, domestic_cancelled_orders=0, overseas_cancelled_orders=0,
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(loss.get("full_loss_cancelled_qty")),
-                strict_full_loss_qty=_row_int(loss.get("current_strict_full_loss_qty")),
-                strict_full_loss_order_count=0, refund_order_count=0,
-                refund_only_qty=0, refund_return_qty=0,
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
-                unsettled_sales_vnd=Decimal(sales.get("unsettled_sales_vnd") or 0),
-                confirmed_unsettled_refund_vnd=Decimal(sales.get("confirmed_unsettled_refund_vnd") or 0),
-                refund_only_vnd=Decimal(0), refund_return_vnd=Decimal(0),
-                refund_cancelled_vnd=Decimal(0), cancelled_sales_vnd=Decimal(0),
-                unit_cost_cny=costs[pk][0], usd_cny=Decimal(1), usd_vnd=vnd_per_cny,
-                unsettled_fee_rate=fee_entry.fee_rate,
-            ))
+            formulas[pk] = calculate(
+                shop_daily_formula_input(
+                    sales=sales,
+                    full_loss=loss,
+                    unit_cost_cny=costs[pk][0],
+                    vnd_per_cny=vnd_per_cny,
+                    fee_rate=fee_entry.fee_rate,
+                )
+            )
             # Sample-only SPUs contribute observations with zero target facts.
             if empty_projection:
                 projection_map[pk] = {
