@@ -26,10 +26,12 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.spu_profitability import _query_reader
 from tts_erp_v2.analytics.spu_profitability._assembly import (
-    row_int as _row_int,
+    assemble_projection,
+    shop_daily_formula_input,
+    spu_window_facts_from_rows,
 )
 from tts_erp_v2.analytics.spu_profitability._assembly import (
-    shop_daily_formula_input,
+    row_int as _row_int,
 )
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
@@ -2179,137 +2181,29 @@ def _projection_scope_aggregate(
         "unresolved_unsettled_sales_cny": Decimal(0),
     }
 
-    def row_int(row: Mapping[str, Any] | None, key: str) -> int:
-        return _row_int(row[key]) if row is not None else 0
-
-    def row_decimal(row: Mapping[str, Any] | None, key: str) -> Decimal:
-        return Decimal(row[key] or 0) if row is not None else Decimal(0)
-
-    def projection_vnd(row: Mapping[str, Any] | None, key: str) -> Decimal:
-        return row_decimal(row, key) / vnd_per_cny
-
     for cat in cats:
         pk = int(cat["spu_pk"])
-        formula = current_by_spu[pk]
-        facts = projection_map.get(pk)
-        fee = shop_fee[int(cat["shop_pk"])].fee_rate
-        unit_cost = formula.unit_cost_cny
-        one_minus_fee = Decimal(1) - fee
-        p = facts
-        values: dict[str, Any] = {
-            "projection_basis_order_count": row_int(p, "projection_basis_order_count"),
-            "projection_basis_qty": Decimal(row_int(p, "projection_basis_qty")),
-            "projection_basis_sales_cny": projection_vnd(p, "projection_basis_sales_vnd"),
-            "projection_basis_refund_amount_cny": projection_vnd(
-                p, "projection_basis_refund_amount_vnd"
-            ),
-            "projection_terminal_basis_order_count": row_int(
-                p, "projection_terminal_basis_order_count"
-            ),
-            "projection_terminal_basis_sales_cny": projection_vnd(
-                p, "projection_terminal_basis_sales_vnd"
-            ),
-            "projection_terminal_full_loss_sales_cny": projection_vnd(
-                p, "projection_terminal_full_loss_sales_vnd"
-            ),
-            "projection_terminal_full_loss_order_count": row_int(
-                p, "projection_terminal_full_loss_order_count"
-            ),
-            "projection_terminal_full_loss_qty": Decimal(
-                row_int(p, "projection_terminal_full_loss_qty")
-            ),
-            "projection_completed_basis_order_count": row_int(
-                p, "projection_completed_basis_order_count"
-            ),
-            "projection_completed_full_loss_order_count": row_int(
-                p, "projection_completed_full_loss_order_count"
-            ),
-            "projection_delivered_basis_order_count": row_int(
-                p, "projection_delivered_basis_order_count"
-            ),
-            "projection_delivered_full_loss_order_count": row_int(
-                p, "projection_delivered_full_loss_order_count"
-            ),
-            "unsettled_order_count": row_int(p, "unsettled_order_count"),
-            "confirmed_unsettled_full_loss_order_count": row_int(
-                p, "confirmed_unsettled_full_loss_order_count"
-            ),
-            "confirmed_unsettled_full_loss_qty": Decimal(
-                row_int(p, "confirmed_unsettled_full_loss_qty")
-            ),
-            "unresolved_unsettled_order_count": row_int(
-                p, "unresolved_unsettled_order_count"
-            ),
-            "full_loss_exposure_unsettled_order_count": row_int(
-                p, "full_loss_exposure_unsettled_order_count"
-            ),
-            "confirmed_full_loss_exposure_order_count": row_int(
-                p, "confirmed_full_loss_exposure_order_count"
-            ),
-            "confirmed_full_loss_exposure_qty": Decimal(
-                row_int(p, "confirmed_full_loss_exposure_qty")
-            ),
-            "unresolved_full_loss_exposure_order_count": row_int(
-                p, "unresolved_full_loss_exposure_order_count"
-            ),
-            "unresolved_full_loss_exposure_qty": Decimal(
-                row_int(p, "unresolved_full_loss_exposure_qty")
-            ),
-            "unresolved_full_loss_exposure_cogs_cny": Decimal(
-                row_int(p, "unresolved_full_loss_exposure_qty")
-            )
-            * unit_cost,
-            "unsettled_sales_after_fee_cny": formula.unsettled_sales_cny
-            * one_minus_fee,
-            "full_loss_exposure_unsettled_sales_after_fee_cny": projection_vnd(
-                p, "full_loss_exposure_unsettled_sales_vnd"
-            )
-            * one_minus_fee,
-            "confirmed_unsettled_refund_after_fee_cny": projection_vnd(
-                p, "confirmed_unsettled_refund_amount_vnd"
-            )
-            * one_minus_fee,
-            "confirmed_full_loss_exposure_refund_after_fee_cny": projection_vnd(
-                p, "confirmed_full_loss_exposure_refund_amount_vnd"
-            )
-            * one_minus_fee,
-            "unresolved_unsettled_qty": Decimal(
-                row_int(p, "unresolved_unsettled_qty")
-            ),
-            "unresolved_unsettled_sales_after_fee_cny": projection_vnd(
-                p, "unresolved_unsettled_sales_vnd"
-            )
-            * one_minus_fee,
-            "unresolved_unsettled_cogs_cny": Decimal(
-                row_int(p, "unresolved_unsettled_qty")
-            )
-            * unit_cost,
-            "settled_net_cny": formula.settled_net_cny,
-            "observed_full_loss_qty": Decimal(
-                row_int(facts, "current_strict_full_loss_qty")
-            ),
-            "observed_full_loss_cost_cny": formula.strict_full_loss_cost_cny,
-            "current_unsettled_net_cny": formula.unsettled_net_cny,
-            "current_cogs_kept_cny": formula.cogs_kept_cny,
-            "cogs_total_cny": formula.cogs_all_cny,
-            "spend_cny": formula.spend_cny,
-            "ad_gmv_cny": formula.ad_gmv_cny,
-            "current_net_revenue_cny": formula.net_revenue_cny,
-            "current_net_profit_cny": formula.net_profit_cny,
-        }
-        for name, value in values.items():
-            sum_fields[name] += value
-        extra["full_loss_exposure_unsettled_sales_cny"] += projection_vnd(
-            p, "full_loss_exposure_unsettled_sales_vnd"
+        # 原始投影行 → ProjectionInput 的转换由 _assembly 单一所有；
+        # scope 口径只是把逐 SPU 输入求和后走同一个纯公式。
+        assembled = assemble_projection(
+            projection_map.get(pk),
+            formula=current_by_spu[pk],
+            fee_rate=shop_fee[int(cat["shop_pk"])].fee_rate,
+            vnd_per_cny=vnd_per_cny,
         )
-        extra["confirmed_unsettled_refund_amount_cny"] += projection_vnd(
-            p, "confirmed_unsettled_refund_amount_vnd"
+        for name in sum_fields:
+            sum_fields[name] += getattr(assembled.input, name)
+        extra["full_loss_exposure_unsettled_sales_cny"] += (
+            assembled.full_loss_exposure_unsettled_sales_cny
         )
-        extra["confirmed_full_loss_exposure_refund_amount_cny"] += projection_vnd(
-            p, "confirmed_full_loss_exposure_refund_amount_vnd"
+        extra["confirmed_unsettled_refund_amount_cny"] += (
+            assembled.confirmed_unsettled_refund_amount_cny
         )
-        extra["unresolved_unsettled_sales_cny"] += projection_vnd(
-            p, "unresolved_unsettled_sales_vnd"
+        extra["confirmed_full_loss_exposure_refund_amount_cny"] += (
+            assembled.confirmed_full_loss_exposure_refund_amount_cny
+        )
+        extra["unresolved_unsettled_sales_cny"] += (
+            assembled.unresolved_unsettled_sales_cny
         )
 
     if projection_counts_row is not None:
@@ -2726,72 +2620,16 @@ def _query_spu_roi(
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
-        projection_facts = projection_map.get(pk)
-        spend_usd = Decimal(ad["spend"]) if ad else Decimal(0)
-        gmv_ad_usd = Decimal(ad["gmv_ad"]) if ad else Decimal(0)
-        ad_orders = _row_int(ad["ad_orders"]) if ad else 0
-        ad_count = _row_int(ad["ad_count"]) if ad else 0
-        ad_first_day = ad["ad_first_day"] if ad else None
-        ad_last_day = ad["ad_last_day"] if ad else None
-
-        order_count = _row_int(sales["order_count"]) if sales else 0
-        units_sold = _row_int(sales["units_sold"]) if sales else 0
-        sales_vnd = Decimal(sales["sales_vnd"] or 0) if sales else Decimal(0)
-        settled_net_vnd = (
-            Decimal(sales["settled_net_vnd"] or 0) if sales else Decimal(0)
-        )
-        settled_sales_vnd = (
-            Decimal(sales["settled_sales_vnd"] or 0) if sales else Decimal(0)
-        )
-        unsettled_sales_vnd = (
-            Decimal(sales["unsettled_sales_vnd"] or 0) if sales else Decimal(0)
-        )
-        confirmed_unsettled_refund_vnd = (
-            Decimal(sales["confirmed_unsettled_refund_vnd"] or 0)
-            if sales
-            else Decimal(0)
-        )
-        settled_order_count = _row_int(sales["settled_order_count"]) if sales else 0
-
-        flc_qty = (
-            _row_int(projection_facts["current_strict_full_loss_cancelled_qty"])
-            if projection_facts else 0
-        )
-        strict_full_loss_qty = (
-            _row_int(projection_facts["current_strict_full_loss_qty"])
-            if projection_facts else 0
-        )
-        strict_full_loss_order_count = (
-            _row_int(projection_facts["current_strict_full_loss_order_count"])
-            if projection_facts else 0
-        )
-
         rs = rs_map.get(pk)
-        cancelled_orders = _row_int(rs["cancelled_order_count"]) if rs else 0
-        domestic_cancelled_orders = (
-            _row_int(rs["domestic_cancelled_order_count"]) if rs else 0
-        )
-        overseas_cancelled_orders = (
-            _row_int(rs["overseas_cancelled_order_count"]) if rs else 0
-        )
-        refund_order_count = _row_int(rs["refund_order_count"]) if rs else 0
-        cancelled_sales_vnd = Decimal(rs["cancelled_sales"]) if rs else Decimal(0)
-
         refund = refund_map.get(pk)
-        refund_only_qty = _row_int(refund["refund_only_qty"]) if refund else 0
-        refund_return_qty = _row_int(refund["refund_return_qty"]) if refund else 0
-        refund_cancelled_qty = _row_int(refund["refund_cancelled_qty"]) if refund else 0
-        refund_cancelled_missing = (
-            _row_int(refund["refund_cancelled_missing_lines"]) if refund else 0
-        )
-        refund_only_vnd = (
-            Decimal(refund["refund_only_amount"]) if refund else Decimal(0)
-        )
-        refund_return_vnd = (
-            Decimal(refund["refund_return_amount"]) if refund else Decimal(0)
-        )
-        refund_cancelled_vnd = (
-            Decimal(refund["refund_cancelled_amount"]) if refund else Decimal(0)
+        projection_facts = projection_map.get(pk)
+        # 已读事实行 → 规范窗口事实 → FormulaInput：装配由 _assembly 单一所有。
+        facts = spu_window_facts_from_rows(
+            ad=ad,
+            sales=sales,
+            row_status=rs,
+            refunds=refund,
+            full_loss=projection_facts,
         )
 
         # 成本解析（D1 全链）与纯 v10 公式。
@@ -2799,43 +2637,20 @@ def _query_spu_roi(
         fee_entry = shop_fee[int(cat["shop_pk"])]
         row_rate, row_fee_source = fee_entry.fee_rate, fee_entry.source
         formula = calculate(
-            FormulaInput(
-                spend_usd=spend_usd,
-                ad_gmv_usd=gmv_ad_usd,
-                ad_orders=ad_orders,
-                order_count=order_count,
-                cancelled_orders=cancelled_orders,
-                domestic_cancelled_orders=domestic_cancelled_orders,
-                overseas_cancelled_orders=overseas_cancelled_orders,
-                units_sold=units_sold,
-                strict_full_loss_cancelled_qty=flc_qty,
-                strict_full_loss_qty=strict_full_loss_qty,
-                strict_full_loss_order_count=strict_full_loss_order_count,
-                refund_order_count=refund_order_count,
-                refund_only_qty=refund_only_qty,
-                refund_return_qty=refund_return_qty,
-                sales_vnd=sales_vnd,
-                settled_net_vnd=settled_net_vnd,
-                settled_sales_vnd=settled_sales_vnd,
-                unsettled_sales_vnd=unsettled_sales_vnd,
-                confirmed_unsettled_refund_vnd=confirmed_unsettled_refund_vnd,
-                refund_only_vnd=refund_only_vnd,
-                refund_return_vnd=refund_return_vnd,
-                refund_cancelled_vnd=refund_cancelled_vnd,
-                cancelled_sales_vnd=cancelled_sales_vnd,
+            facts.formula_input(
                 unit_cost_cny=unit_cost_cny,
                 usd_cny=fx_usd_cny,
                 usd_vnd=fx_usd_vnd,
-                unsettled_fee_rate=row_rate,
+                fee_rate=row_rate,
             )
         )
         current_by_spu[pk] = formula
         has_activity = (
             ad is not None
             or sales is not None
-            or refund_map.get(pk) is not None
+            or refund is not None
             or rs is not None
-            or strict_full_loss_order_count != 0
+            or facts.strict_full_loss_order_count != 0
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
         if not has_activity and not (
@@ -2843,302 +2658,15 @@ def _query_spu_roi(
         ):
             continue
 
-        projection_basis_order_count = (
-            _row_int(projection_facts["projection_basis_order_count"])
-            if projection_facts
-            else 0
+        # 原始投影行 → ProjectionInput → 行级投影：同样由 _assembly 单一所有。
+        assembled = assemble_projection(
+            projection_facts,
+            formula=formula,
+            fee_rate=row_rate,
+            vnd_per_cny=vnd_per_cny,
         )
-        projection_basis_qty = (
-            _row_int(projection_facts["projection_basis_qty"])
-            if projection_facts
-            else 0
-        )
-        projection_basis_sales_cny = (
-            Decimal(projection_facts["projection_basis_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_basis_refund_amount_cny = (
-            Decimal(projection_facts["projection_basis_refund_amount_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_basis_order_count = (
-            _row_int(projection_facts["projection_terminal_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_terminal_basis_sales_cny = (
-            Decimal(projection_facts["projection_terminal_basis_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_full_loss_sales_cny = (
-            Decimal(
-                projection_facts["projection_terminal_full_loss_sales_vnd"] or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_terminal_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        projection_terminal_full_loss_qty = (
-            _row_int(projection_facts["projection_terminal_full_loss_qty"])
-            if projection_facts
-            else 0
-        )
-        projection_completed_basis_order_count = (
-            _row_int(projection_facts["projection_completed_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_completed_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_completed_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        projection_delivered_basis_order_count = (
-            _row_int(projection_facts["projection_delivered_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_delivered_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_delivered_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        unsettled_order_count = (
-            _row_int(projection_facts["unsettled_order_count"])
-            if projection_facts
-            else 0
-        )
-        full_loss_exposure_unsettled_order_count = (
-            _row_int(
-                projection_facts["full_loss_exposure_unsettled_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        unresolved_unsettled_order_count = (
-            _row_int(projection_facts["unresolved_unsettled_order_count"])
-            if projection_facts
-            else 0
-        )
-        unresolved_full_loss_exposure_order_count = (
-            _row_int(
-                projection_facts["unresolved_full_loss_exposure_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_unsettled_refund_amount_cny = (
-            Decimal(projection_facts["confirmed_unsettled_refund_amount_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        confirmed_full_loss_exposure_refund_amount_cny = (
-            Decimal(
-                projection_facts[
-                    "confirmed_full_loss_exposure_refund_amount_vnd"
-                ]
-                or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        confirmed_unsettled_full_loss_order_count = (
-            _row_int(
-                projection_facts["confirmed_unsettled_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_full_loss_exposure_order_count = (
-            _row_int(
-                projection_facts["confirmed_full_loss_exposure_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_unsettled_full_loss_qty = (
-            _row_int(projection_facts["confirmed_unsettled_full_loss_qty"])
-            if projection_facts
-            else 0
-        )
-        confirmed_full_loss_exposure_qty = (
-            _row_int(projection_facts["confirmed_full_loss_exposure_qty"])
-            if projection_facts
-            else 0
-        )
-        unresolved_unsettled_qty = (
-            _row_int(projection_facts["unresolved_unsettled_qty"])
-            if projection_facts
-            else 0
-        )
-        unresolved_full_loss_exposure_qty = (
-            _row_int(projection_facts["unresolved_full_loss_exposure_qty"])
-            if projection_facts
-            else 0
-        )
-        full_loss_exposure_unsettled_sales_cny = (
-            Decimal(
-                projection_facts["full_loss_exposure_unsettled_sales_vnd"] or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        unresolved_unsettled_sales_cny = (
-            Decimal(projection_facts["unresolved_unsettled_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        spend_cny = formula.spend_cny
-        gmv_ad_cny = formula.ad_gmv_cny
-        unit_cost_cny = formula.unit_cost_cny
-        sales_cny = formula.sales_cny
-        effective_sales_cny = formula.effective_sales_cny
-        settled_net_cny = formula.settled_net_cny
-        settled_sales_cny = formula.settled_sales_cny
-        unsettled_sales_cny = formula.unsettled_sales_cny
-        refund_only_cny = formula.refund_only_cny
-        refund_return_cny = formula.refund_return_cny
-        refund_net_cny = formula.refund_net_cny
-        refund_cancelled_cny = formula.refund_cancelled_cny
-        net_revenue_cny = formula.net_revenue_cny
-        platform_fee_cny = formula.platform_fee_cny
-        strict_full_loss_cost_cny = formula.strict_full_loss_cost_cny
-        net_profit_cny = formula.net_profit_cny
-        roi_real = formula.roi_real
-        roi_breakeven = formula.roi_breakeven
-        ad_system_actual_roi = formula.ad_system_actual_roi
-        ad_system_breakeven_roi = formula.ad_system_breakeven_roi
-        ad_system_max_ad_spend = formula.ad_system_max_ad_spend_cny
-        ad_system_remaining_ad_spend_capacity = (
-            formula.ad_system_remaining_ad_spend_capacity_cny
-        )
-        cpa_cny = formula.cpa_cny
-        roi_l0 = formula.roi_l0
-        refund_rate = formula.refund_rate
-        refund_amount_rate = formula.refund_amount_rate
-        gmv_sales_cny = formula.gmv_sales_cny
-        strict_full_loss_rate = formula.strict_full_loss_rate
-        strict_full_loss_qty_rate = formula.strict_full_loss_qty_rate
-        cancel_rate = formula.cancel_rate
-        refund_rate_qty = formula.refund_rate_qty
-
-        one_minus_fee = Decimal(1) - row_rate
-        projection = calculate_projection(
-            ProjectionInput(
-                projection_basis_order_count=projection_basis_order_count,
-                projection_basis_qty=Decimal(projection_basis_qty),
-                projection_basis_sales_cny=projection_basis_sales_cny,
-                projection_basis_refund_amount_cny=(
-                    projection_basis_refund_amount_cny
-                ),
-                projection_terminal_basis_order_count=(
-                    projection_terminal_basis_order_count
-                ),
-                projection_terminal_basis_sales_cny=(
-                    projection_terminal_basis_sales_cny
-                ),
-                projection_terminal_full_loss_sales_cny=(
-                    projection_terminal_full_loss_sales_cny
-                ),
-                projection_terminal_full_loss_order_count=(
-                    projection_terminal_full_loss_order_count
-                ),
-                projection_terminal_full_loss_qty=Decimal(
-                    projection_terminal_full_loss_qty
-                ),
-                projection_completed_basis_order_count=(
-                    projection_completed_basis_order_count
-                ),
-                projection_completed_full_loss_order_count=(
-                    projection_completed_full_loss_order_count
-                ),
-                projection_delivered_basis_order_count=(
-                    projection_delivered_basis_order_count
-                ),
-                projection_delivered_full_loss_order_count=(
-                    projection_delivered_full_loss_order_count
-                ),
-                unsettled_order_count=unsettled_order_count,
-                confirmed_unsettled_full_loss_order_count=(
-                    confirmed_unsettled_full_loss_order_count
-                ),
-                confirmed_unsettled_full_loss_qty=Decimal(
-                    confirmed_unsettled_full_loss_qty
-                ),
-                unresolved_unsettled_order_count=(
-                    unresolved_unsettled_order_count
-                ),
-                full_loss_exposure_unsettled_order_count=(
-                    full_loss_exposure_unsettled_order_count
-                ),
-                confirmed_full_loss_exposure_order_count=(
-                    confirmed_full_loss_exposure_order_count
-                ),
-                confirmed_full_loss_exposure_qty=Decimal(
-                    confirmed_full_loss_exposure_qty
-                ),
-                unresolved_full_loss_exposure_order_count=(
-                    unresolved_full_loss_exposure_order_count
-                ),
-                unresolved_full_loss_exposure_qty=Decimal(
-                    unresolved_full_loss_exposure_qty
-                ),
-                unresolved_full_loss_exposure_cogs_cny=(
-                    Decimal(unresolved_full_loss_exposure_qty) * unit_cost_cny
-                ),
-                unsettled_sales_after_fee_cny=(
-                    unsettled_sales_cny * one_minus_fee
-                ),
-                full_loss_exposure_unsettled_sales_after_fee_cny=(
-                    full_loss_exposure_unsettled_sales_cny * one_minus_fee
-                ),
-                confirmed_unsettled_refund_after_fee_cny=(
-                    confirmed_unsettled_refund_amount_cny * one_minus_fee
-                ),
-                confirmed_full_loss_exposure_refund_after_fee_cny=(
-                    confirmed_full_loss_exposure_refund_amount_cny
-                    * one_minus_fee
-                ),
-                unresolved_unsettled_qty=Decimal(unresolved_unsettled_qty),
-                unresolved_unsettled_sales_after_fee_cny=(
-                    unresolved_unsettled_sales_cny * one_minus_fee
-                ),
-                unresolved_unsettled_cogs_cny=(
-                    Decimal(unresolved_unsettled_qty) * unit_cost_cny
-                ),
-                settled_net_cny=settled_net_cny,
-                observed_full_loss_qty=Decimal(strict_full_loss_qty),
-                observed_full_loss_cost_cny=strict_full_loss_cost_cny,
-                current_unsettled_net_cny=formula.unsettled_net_cny,
-                current_cogs_kept_cny=formula.cogs_kept_cny,
-                cogs_total_cny=formula.cogs_all_cny,
-                spend_cny=spend_cny,
-                ad_gmv_cny=gmv_ad_cny,
-                current_net_revenue_cny=net_revenue_cny,
-                current_net_profit_cny=net_profit_cny,
-            )
-        )
+        proj_in = assembled.input
+        projection = calculate_projection(proj_in)
 
         all_rows.append(
             {
@@ -3149,148 +2677,150 @@ def _query_spu_roi(
                 "main_image_url": cat["main_image_url"],
                 "shop_id": cat["shop_id"],
                 "shop_name": cat["shop_name"],
-                "ad_count": ad_count,
-                "ad_orders": ad_orders,
-                "spend": spend_cny,
-                "gmv_ad": gmv_ad_cny,
-                "roi_l0": roi_l0,
-                "ad_first_day": ad_first_day,
-                "ad_last_day": ad_last_day,
+                "ad_count": facts.ad_count,
+                "ad_orders": facts.ad_orders,
+                "spend": formula.spend_cny,
+                "gmv_ad": formula.ad_gmv_cny,
+                "roi_l0": formula.roi_l0,
+                "ad_first_day": facts.ad_first_day,
+                "ad_last_day": facts.ad_last_day,
                 "ad_delivery": ad_delivery_map.get(pk) or _AD_DELIVERY_NONE,
-                "order_count": order_count,
-                "cancelled_order_count": cancelled_orders,
+                "order_count": facts.order_count,
+                "cancelled_order_count": facts.cancelled_orders,
                 "total_orders": formula.total_orders,
                 "effective_order_count": formula.effective_order_count,
                 "effective_order_rate": formula.effective_order_rate,
                 "refund_order_count": formula.refund_order_count,
                 "strict_full_loss_order_count": formula.strict_full_loss_order_count,
-                "domestic_cancelled_order_count": domestic_cancelled_orders,
-                "overseas_cancelled_order_count": overseas_cancelled_orders,
-                "units_sold": units_sold,
-                "sales": sales_cny,
-                "effective_sales": effective_sales_cny,
-                "gmv_sales": gmv_sales_cny,
-                "cancel_rate": cancel_rate,
-                "refund_rate_qty": refund_rate_qty,
-                "refund_only_qty": refund_only_qty,
-                "refund_only_amount": refund_only_cny,
-                "refund_return_qty": refund_return_qty,
-                "refund_return_amount": refund_return_cny,
-                "refund_net_qty": refund_only_qty + refund_return_qty,
-                "refund_net_amount": refund_net_cny,
-                "refund_rate": refund_rate,
-                "refund_amount_rate": refund_amount_rate,
-                "refund_cancelled_qty": refund_cancelled_qty,
-                "refund_cancelled_amount": refund_cancelled_cny,
-                "refund_cancelled_missing_lines": refund_cancelled_missing,
-                "strict_full_loss_cost": strict_full_loss_cost_cny,
-                "net_profit": net_profit_cny,
-                "platform_fee": platform_fee_cny,
-                "roi_real": roi_real,
-                "roi_breakeven": roi_breakeven,
-                "cpa": cpa_cny,
-                "unit_cost_used": unit_cost_cny,
+                "domestic_cancelled_order_count": facts.domestic_cancelled_orders,
+                "overseas_cancelled_order_count": facts.overseas_cancelled_orders,
+                "units_sold": facts.units_sold,
+                "sales": formula.sales_cny,
+                "effective_sales": formula.effective_sales_cny,
+                "gmv_sales": formula.gmv_sales_cny,
+                "cancel_rate": formula.cancel_rate,
+                "refund_rate_qty": formula.refund_rate_qty,
+                "refund_only_qty": facts.refund_only_qty,
+                "refund_only_amount": formula.refund_only_cny,
+                "refund_return_qty": facts.refund_return_qty,
+                "refund_return_amount": formula.refund_return_cny,
+                "refund_net_qty": facts.refund_only_qty + facts.refund_return_qty,
+                "refund_net_amount": formula.refund_net_cny,
+                "refund_rate": formula.refund_rate,
+                "refund_amount_rate": formula.refund_amount_rate,
+                "refund_cancelled_qty": facts.refund_cancelled_qty,
+                "refund_cancelled_amount": formula.refund_cancelled_cny,
+                "refund_cancelled_missing_lines": facts.refund_cancelled_missing_lines,
+                "strict_full_loss_cost": formula.strict_full_loss_cost_cny,
+                "net_profit": formula.net_profit_cny,
+                "platform_fee": formula.platform_fee_cny,
+                "roi_real": formula.roi_real,
+                "roi_breakeven": formula.roi_breakeven,
+                "cpa": formula.cpa_cny,
+                "unit_cost_used": formula.unit_cost_cny,
                 "cost_source": cost_source,
                 # v7 新增字段（§4）
-                "net_revenue": net_revenue_cny,
-                "settled_net": settled_net_cny,
+                "net_revenue": formula.net_revenue_cny,
+                "settled_net": formula.settled_net_cny,
                 "unsettled_net": formula.unsettled_net_cny,
-                "settled_sales": settled_sales_cny,
-                "unsettled_sales": unsettled_sales_cny,
+                "settled_sales": formula.settled_sales_cny,
+                "unsettled_sales": formula.unsettled_sales_cny,
                 "cogs_sold": formula.cogs_sold_cny,
                 "strict_full_loss_cancelled_cogs": formula.strict_full_loss_cancelled_cogs_cny,
                 "cogs_total": formula.cogs_all_cny,
-                "settled_order_count": settled_order_count,
-                "strict_full_loss_qty": strict_full_loss_qty,
-                "strict_full_loss_cancelled_qty": flc_qty,
-                "strict_full_loss_rate": strict_full_loss_rate,
-                "strict_full_loss_qty_rate": strict_full_loss_qty_rate,
-                "ad_system_actual_roi": ad_system_actual_roi,
-                "ad_system_breakeven_roi": ad_system_breakeven_roi,
-                "ad_system_max_ad_spend": ad_system_max_ad_spend,
+                "settled_order_count": facts.settled_order_count,
+                "strict_full_loss_qty": facts.strict_full_loss_qty,
+                "strict_full_loss_cancelled_qty": facts.strict_full_loss_cancelled_qty,
+                "strict_full_loss_rate": formula.strict_full_loss_rate,
+                "strict_full_loss_qty_rate": formula.strict_full_loss_qty_rate,
+                "ad_system_actual_roi": formula.ad_system_actual_roi,
+                "ad_system_breakeven_roi": formula.ad_system_breakeven_roi,
+                "ad_system_max_ad_spend": formula.ad_system_max_ad_spend_cny,
                 "ad_system_remaining_ad_spend_capacity": (
-                    ad_system_remaining_ad_spend_capacity
+                    formula.ad_system_remaining_ad_spend_capacity_cny
                 ),
                 "ad_system_breakeven_roi_status": (FormulaStatus.ESTIMATED_KNOWN_COSTS),
                 "fee_rate_used": row_rate,
                 "fee_source": row_fee_source,
                 "projection_status": projection.status,
-                "projection_basis_order_count": projection_basis_order_count,
-                "projection_basis_qty": projection_basis_qty,
-                "projection_basis_sales": projection_basis_sales_cny,
+                "projection_basis_order_count": proj_in.projection_basis_order_count,
+                "projection_basis_qty": int(proj_in.projection_basis_qty),
+                "projection_basis_sales": proj_in.projection_basis_sales_cny,
                 "projection_basis_refund_amount": (
-                    projection_basis_refund_amount_cny
+                    proj_in.projection_basis_refund_amount_cny
                 ),
                 "projection_terminal_basis_order_count": (
-                    projection_terminal_basis_order_count
+                    proj_in.projection_terminal_basis_order_count
                 ),
                 "projection_terminal_basis_sales": (
-                    projection_terminal_basis_sales_cny
+                    proj_in.projection_terminal_basis_sales_cny
                 ),
                 "projection_terminal_full_loss_sales": (
-                    projection_terminal_full_loss_sales_cny
+                    proj_in.projection_terminal_full_loss_sales_cny
                 ),
                 "projection_terminal_full_loss_order_count": (
-                    projection_terminal_full_loss_order_count
+                    proj_in.projection_terminal_full_loss_order_count
                 ),
-                "projection_terminal_full_loss_qty": (
-                    projection_terminal_full_loss_qty
+                "projection_terminal_full_loss_qty": int(
+                    proj_in.projection_terminal_full_loss_qty
                 ),
                 "projection_completed_basis_order_count": (
-                    projection_completed_basis_order_count
+                    proj_in.projection_completed_basis_order_count
                 ),
                 "projection_completed_full_loss_order_count": (
-                    projection_completed_full_loss_order_count
+                    proj_in.projection_completed_full_loss_order_count
                 ),
                 "projection_delivered_basis_order_count": (
-                    projection_delivered_basis_order_count
+                    proj_in.projection_delivered_basis_order_count
                 ),
                 "projection_delivered_full_loss_order_count": (
-                    projection_delivered_full_loss_order_count
+                    proj_in.projection_delivered_full_loss_order_count
                 ),
                 "projection_refund_amount_rate": projection.refund_amount_rate,
                 "completed_full_loss_rate": projection.completed_full_loss_rate,
                 "delivered_full_loss_rate": projection.delivered_full_loss_rate,
-                "unsettled_order_count": unsettled_order_count,
+                "unsettled_order_count": proj_in.unsettled_order_count,
                 "delivered_unsettled_order_count": max(
                     0,
-                    unsettled_order_count
-                    - full_loss_exposure_unsettled_order_count,
+                    proj_in.unsettled_order_count
+                    - proj_in.full_loss_exposure_unsettled_order_count,
                 ),
                 "full_loss_exposure_unsettled_order_count": (
-                    full_loss_exposure_unsettled_order_count
+                    proj_in.full_loss_exposure_unsettled_order_count
                 ),
                 "confirmed_full_loss_exposure_order_count": (
-                    confirmed_full_loss_exposure_order_count
+                    proj_in.confirmed_full_loss_exposure_order_count
                 ),
-                "confirmed_full_loss_exposure_qty": (
-                    confirmed_full_loss_exposure_qty
+                "confirmed_full_loss_exposure_qty": int(
+                    proj_in.confirmed_full_loss_exposure_qty
                 ),
                 "unresolved_unsettled_order_count": (
-                    unresolved_unsettled_order_count
+                    proj_in.unresolved_unsettled_order_count
                 ),
                 "unresolved_full_loss_exposure_order_count": (
-                    unresolved_full_loss_exposure_order_count
+                    proj_in.unresolved_full_loss_exposure_order_count
                 ),
-                "unresolved_unsettled_qty": unresolved_unsettled_qty,
-                "unresolved_full_loss_exposure_qty": (
-                    unresolved_full_loss_exposure_qty
+                "unresolved_unsettled_qty": int(proj_in.unresolved_unsettled_qty),
+                "unresolved_full_loss_exposure_qty": int(
+                    proj_in.unresolved_full_loss_exposure_qty
                 ),
-                "unresolved_unsettled_sales": unresolved_unsettled_sales_cny,
+                "unresolved_unsettled_sales": (
+                    assembled.unresolved_unsettled_sales_cny
+                ),
                 "full_loss_exposure_unsettled_sales": (
-                    full_loss_exposure_unsettled_sales_cny
+                    assembled.full_loss_exposure_unsettled_sales_cny
                 ),
                 "confirmed_unsettled_refund_amount": (
-                    confirmed_unsettled_refund_amount_cny
+                    assembled.confirmed_unsettled_refund_amount_cny
                 ),
                 "confirmed_full_loss_exposure_refund_amount": (
-                    confirmed_full_loss_exposure_refund_amount_cny
+                    assembled.confirmed_full_loss_exposure_refund_amount_cny
                 ),
                 "confirmed_unsettled_full_loss_order_count": (
-                    confirmed_unsettled_full_loss_order_count
+                    proj_in.confirmed_unsettled_full_loss_order_count
                 ),
-                "confirmed_unsettled_full_loss_qty": (
-                    confirmed_unsettled_full_loss_qty
+                "confirmed_unsettled_full_loss_qty": int(
+                    proj_in.confirmed_unsettled_full_loss_qty
                 ),
                 "projected_future_refund_amount": (
                     projection.projected_future_refund_amount_cny
@@ -3332,9 +2862,9 @@ def _query_spu_roi(
             }
         )
         if has_activity:
-            total_spend += spend_cny
-            total_net_revenue_cny += net_revenue_cny
-            total_strict_full_loss_cost += strict_full_loss_cost_cny
+            total_spend += formula.spend_cny
+            total_net_revenue_cny += formula.net_revenue_cny
+            total_strict_full_loss_cost += formula.strict_full_loss_cost_cny
 
     # 明细行 = 目录过滤后的集合（无活动的行仍受旧开关约束）；大盘行 = 宽集合
     # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
