@@ -266,8 +266,6 @@ def _sidebar_css(current_page: str = "") -> _TrustedHtml:
   ) if current_page else _TrustedHtml("")
 
 
-
-
 @router.get("/shops", response_class=HTMLResponse)
 def shops_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """店铺注册台（feature/shop-registration）。
@@ -285,11 +283,6 @@ def shops_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "shops")
 
 
-
-
-
-
-
 @router.get("/spu-roi", response_class=HTMLResponse)
 def spu_roi_page(request: Request) -> HTMLResponse:
   """Shared React profitability page; all business values remain API-owned."""
@@ -300,12 +293,6 @@ def spu_roi_page(request: Request) -> HTMLResponse:
 def focused_spus_page(request: Request) -> HTMLResponse:
   """Shared React profitability page; all business values remain API-owned."""
   return frontend_pages.render_frontend_page(request, "focused-spus")
-
-
-@router.get("/spu-profit-deterioration", response_class=HTMLResponse)
-def spu_profit_deterioration_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """SPU 盈利变化的只读 7/3 日对比；日期、事实与可用性由既有 API 决定。"""
-  return frontend_pages.render_frontend_page(request, "spu-profit-deterioration")
 
 
 @router.get("/manual-costs", response_class=HTMLResponse)
@@ -319,8 +306,6 @@ def manual_costs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse
 # auth (see docs/archive/browser-login-design.md).
 #
 # NOT TO ADD BACK: <details>API token (paste once; stored in localStorage)</details>
-
-
 
 
 @router.get("/bi-cockpit", response_class=HTMLResponse)
@@ -343,9 +328,6 @@ def dashboard_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   但更轻量 — 卡片式布局，适合快速扫描和点击。
   """
   return frontend_pages.render_frontend_page(request, "dashboard")
-
-
-
 
 
 def _redirect_combined_page(
@@ -408,17 +390,7 @@ def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTM
   return frontend_pages.render_frontend_page(request, "buy-assistant-refunds")
 
 
-
-
-
-
-
-
-
-
 # ── enum-map 管理页面 ─────────────────────────────────────────────────
-
-
 
 
 @router.get("/enum-map", response_class=RedirectResponse)
@@ -484,9 +456,5 @@ def runninghub_page(request: Request) -> HTMLResponse:
 def digital_humans_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """Digital human (persona) console: manage personas and their assets."""
   return frontend_pages.render_frontend_page(request, "digital-humans")
-
-
-
-
 
 

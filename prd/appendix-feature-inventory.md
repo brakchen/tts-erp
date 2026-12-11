@@ -400,7 +400,6 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
 | 总览 | 控制台 | `/v2/pages/dashboard` |
 | 经营分析 | 重点关注 SPU | `/v2/pages/focused-spus` |
 | 经营分析 | SPU ROI | `/v2/pages/spu-roi` |
-| 经营分析 | 利润劣化告警 | `/v2/pages/spu-profit-deterioration` |
 | 经营分析 | 广告日明细 | `/v2/pages/ad-daily` |
 | 基础设置 | 采购工作台 | `/v2/pages/manual-costs` |
 | 基础设置 | 店铺注册 | `/v2/pages/shops` |

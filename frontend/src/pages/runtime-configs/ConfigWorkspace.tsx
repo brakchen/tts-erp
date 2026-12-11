@@ -14,7 +14,7 @@ export default function ConfigWorkspace({ detail, editing, text, disabled, dirty
   enumRemovals: EnumRemoval[]; onEnumRemovals: (value: EnumRemoval[]) => void;
 }) {
   const [rulesOpen, setRulesOpen] = useState(false);
-  return <section className="erp-panel runtime-config-workspace space-y-4 min-w-0" aria-label={editing ? '修改配置' : '配置概览'}>
+  return <section className="space-y-4 min-w-0" aria-label={editing ? '修改配置' : '配置概览'}>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p><span className="runtime-config-badge">{detail.retiredAt ? '已停用' : detail.publishedVersion === null ? '尚未发布' : `已发布 v${detail.publishedVersion}`}</span>{' '}
         {editing ? dirty ? '修改未保存' : detail.hasDraft ? '已保存草稿，尚未发布' : '正在编辑' : detail.hasDraft ? '有待发布草稿' : ''}

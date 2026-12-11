@@ -44,7 +44,6 @@ def _bootstrap(text):
         "sync-jobs",
         "users",
         "runtime-configs",
-        "spu-profit-deterioration",
         "manual-costs",
     ],
 )
@@ -74,7 +73,6 @@ def test_actual_reviewed_page_routes_use_one_document(
         "sync-jobs",
         "users",
         "runtime-configs",
-        "spu-profit-deterioration",
         "manual-costs",
     ],
 )
@@ -132,7 +130,6 @@ def test_only_the_authoritative_registry_activates_reviewed_pages():
         "sync-jobs",
         "users",
         "runtime-configs",
-        "spu-profit-deterioration",
         "login",
         "spu-roi",
         "focused-spus",

@@ -5,7 +5,7 @@ import ShopComparison from './ShopComparison';
 import type { ComparisonRow, Values } from './comparison';
 
 vi.mock('./ComparisonCharts', () => ({ default: ({ row, metric }: { row: ComparisonRow; metric: string }) =>
-  <output>{row.name + '/' + metric}</output> }));
+  <div data-comparison-charts><output>{row.name + '/' + metric}</output></div> }));
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 it('shows comparison placeholders on entry and period changes, and ends them on failure and empty retry', async () => {
   let finish!: (response: Response) => void;
@@ -24,12 +24,53 @@ it('shows comparison placeholders on entry and period changes, and ends them on 
   expect(screen.queryByText('当前没有可展示的店铺')).toBeNull();
   await act(async () => { finish(new Response('{}', { status: 500 })); });
   expect(await screen.findByText('店铺对比读取失败')).toBeVisible();
-  expect(skeleton()).toBeNull();
+  expect(skeleton()).toBeVisible();
+  expect(skeleton()?.parentElement).toHaveAttribute('aria-busy', 'false');
+  expect(skeleton()?.querySelector('.skeleton--shimmer')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
   expect(skeleton()).toBeVisible();
   await act(async () => { finish(new Response(JSON.stringify({ rows: [] }))); });
   expect(screen.getByText('当前没有可展示的店铺')).toBeVisible();
   expect(skeleton()).toBeNull();
+});
+
+it('retains a static skeleton and a useful network error until the user retries', async () => {
+  const fetchMock = vi.fn()
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValue(new Response(JSON.stringify({ rows: [] })));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<><ShopComparison rootPath="/tts" /><Toast.Provider /></>);
+  expect(await screen.findByText('网络已断开，请检查网络后重试')).toBeVisible();
+  const skeleton = document.querySelector('[data-comparison-skeleton]');
+  expect(skeleton).toBeVisible();
+  expect(skeleton?.querySelector('.skeleton--shimmer')).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+  expect(await screen.findByText('当前没有可展示的店铺')).toBeVisible();
+  expect(document.querySelector('[data-comparison-skeleton]')).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('ends a stalled all-time read after the shared deadline and ignores a late response', async () => {
+  vi.useFakeTimers();
+  let finish!: (response: Response) => void;
+  const fetchMock = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { unmount } = render(<><ShopComparison rootPath="/tts" /><Toast.Provider /></>);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: '全部时间' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_001); });
+    expect(screen.getByText('等待超时，请稍后重试')).toBeVisible();
+    expect(document.querySelector('[data-comparison-skeleton]')?.parentElement).toHaveAttribute('aria-busy', 'false');
+    expect(document.querySelector('[data-comparison-skeleton] .skeleton--shimmer')).toBeNull();
+    await act(async () => { finish(new Response(JSON.stringify({ rows: [] }))); });
+    expect(screen.queryByText('当前没有可展示的店铺')).toBeNull();
+    expect(document.querySelector('[data-comparison-skeleton]')).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+  }
 });
 
 it('selects comparisons and clears them on blank areas without refetching', async () => {
@@ -55,6 +96,13 @@ it('selects comparisons and clears them on blank areas without refetching', asyn
   fireEvent.click(screen.getByRole('button', { name: '净利' }));
   expect(screen.getByText('3店-TEST/profit')).toBeVisible();
   expect(screen.getByRole('button', { name: '3店-TEST 净利' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: '预测净利' }));
+  expect(screen.getByText('3店-TEST/forecast')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '全部店铺 预测净利' }));
+  expect(screen.getByText('全部店铺/forecast')).toBeVisible();
+  fireEvent.click(screen.getByText('全部店铺/forecast'));
+  expect(screen.getByText('全部店铺/forecast')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('heading', { name: '店铺经营对比' }));
   expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
   expect(table.querySelectorAll('small')).toHaveLength(0);

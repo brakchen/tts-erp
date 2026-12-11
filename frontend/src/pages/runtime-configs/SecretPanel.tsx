@@ -21,7 +21,7 @@ export default function SecretPanel({ secrets, disabled, errors, edited, invalid
     if (form === 'create' && secrets.some((s) => s.name === name.trim())) { invalid('名称已存在，请从列表选择更新或恢复该凭证。'); return; }
     if (form === 'update') setConfirm(true); else await persist();
   }
-  return <section className="erp-panel space-y-4" aria-label="凭证管理"><p>明文永不回读；配置中使用 secret:// 引用。凭证更新独立生效，不需要重新发布引用它的配置。</p>
+  return <section className="min-w-0 space-y-4" aria-label="凭证管理"><p>明文永不回读；配置中使用 secret:// 引用。凭证更新独立生效，不需要重新发布引用它的配置。</p>
     <Button variant="secondary" isDisabled={disabled} onPress={() => start('create')}>新增凭证</Button>
     {form && <form aria-label="凭证写入" className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}><h3 className="font-semibold">{form === 'update' ? '更新凭证' : '新增凭证'}</h3>
       <TextField value={name} isDisabled={disabled || form === 'update'} isRequired onChange={(v) => { edited(); setName(v); }}><Label>凭证名称</Label><Input maxLength={128} autoComplete="off" /></TextField>

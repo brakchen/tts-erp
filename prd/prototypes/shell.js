@@ -13,8 +13,6 @@
       desc: "按店铺维护关注清单，用同一套 v10 盈利口径查看这些商品的经营结果。" },
     { id: "spu-roi", label: "SPU ROI", group: "经营分析", href: "spu-roi.html",
       desc: "按店铺与经营日期查看全量或指定 SPU 的盈利大盘与明细。" },
-    { id: "spu-profit-deterioration", label: "利润劣化告警", group: "经营分析", href: "spu-profit-deterioration.html",
-      desc: "对比 7 天与 3 天窗口的两期盈利表现。本页不做阈值告警或投放建议。" },
     { id: "ad-daily", label: "广告日明细", group: "经营分析", href: "ad-daily.html",
       desc: "按账户、日期与商品筛选广告日数据，结合服务端汇总评估广告表现。" },
     { id: "manual-costs", label: "采购工作台", group: "基础设置", href: "manual-costs.html",

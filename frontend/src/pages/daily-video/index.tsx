@@ -116,7 +116,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       </>}
     </section>
 
-    <section aria-label="每日批次" className="erp-panel min-w-0 space-y-4">
+    <section aria-label="每日批次" className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3"><h2 className="text-xl font-semibold">每日批次</h2>
         <Select className="w-48" value={`status:${filter}`} onChange={(key) => { if (typeof key === 'string') setFilter(key.slice(7)); }}><Label>批次状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{filters.map(([value, label]) => <ListBox.Item key={value} id={`status:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       </div>

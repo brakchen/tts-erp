@@ -68,7 +68,6 @@ SHOP_NAME_PAGES = (
     "dashboard",
     "manual-costs",
     "shops",
-    "spu-profit-deterioration",
     "spu-profitability",
     "sync-jobs",
 )
@@ -83,8 +82,6 @@ SHOP_NAME_CONSUMERS = frozenset(
         "frontend/src/pages/manual-costs/index.tsx",
         "frontend/src/pages/shops/ShopForm.tsx",
         "frontend/src/pages/shops/index.tsx",
-        "frontend/src/pages/spu-profit-deterioration/contracts.ts",
-        "frontend/src/pages/spu-profit-deterioration/index.tsx",
         "frontend/src/pages/spu-profitability/contracts.ts",
         "frontend/src/pages/spu-profitability/index.tsx",
         "frontend/src/pages/sync-jobs/contracts.ts",
@@ -118,7 +115,6 @@ PROFITABILITY_TESTS = (
     "tests/analytics",
     "tests/api/test_spu_roi_query_scope.py",
     "tests/api/test_spu_roi_query_efficiency.py",
-    "tests/sync_worker/test_spu_deterioration_alert_job.py",
     "tests/scripts/test_frontend_remaining_financial_reads_live_api.py",
 )
 # The old per-page JavaScript implementations were retired with P6 (2026-11-08),
@@ -160,10 +156,6 @@ API_CONTRACTS = {
         ("tests/api/test_intercept_configs.py", "tests/api/test_intercept_sync.py"),
     ),
     "media": (("digital-humans", "media-assets"), ("tests/api/test_media_api.py",)),
-    "spu_deterioration_alert": (
-        ("spu-profit-deterioration",),
-        ("tests/api/test_spu_deterioration_alert_api.py",),
-    ),
     "sync_status": (
         ("dashboard", "sync-jobs", "spu-profitability"),
         (
@@ -312,7 +304,7 @@ def _classify(selection: Selection, path: str) -> str:
         return "Monitor relay provider and telemetry intake consumers"
     if path == PROFITABILITY_SELECTION:
         selection.backend.extend(PROFITABILITY_TESTS)
-        for api in ("analytics", "focused_spus", "spu_deterioration_alert"):
+        for api in ("analytics", "focused_spus"):
             _contract(selection, api)
         return (
             "profitability selection, evidence and comparison providers and consumers"
@@ -367,7 +359,6 @@ def _classify(selection: Selection, path: str) -> str:
             "dashboard",
             "shops",
             "spu-profitability",
-            "spu-profit-deterioration",
             "sync-jobs",
         }:
             selection.checks.append(SOURCE_CONTRACTS)

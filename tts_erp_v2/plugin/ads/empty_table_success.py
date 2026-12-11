@@ -1,7 +1,6 @@
 """Empty-table success flag for plugin.ad_raw_log.
 
-The historical availability filter (analytics.spu_deterioration_alert)
-treated a dump as an empty successful daily observation when:
+A dump is an empty successful daily observation when:
 
 * kind = daily
 * HTTP status is 2xx

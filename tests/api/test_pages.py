@@ -17,19 +17,10 @@ import re
 from pathlib import Path
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.orm import Session
 
-from tests._job_invocation import authorize_test_shop
 from tests.api.test_frontend_pages import _bootstrap
-from tts_erp_v2.access._policy import required_role
-from tts_erp_v2.access._types import Role
 from tts_erp_v2.accounts.pages import (
-    ALL_PERMISSION_CODES,
     PAGE_BY_ID,
-    PAGE_MIN_WRITE_TIER,
-    PAGES,
-    required_page_permission,
 )
 from tts_erp_v2.api.v2.pages import (
     _SIDEBAR_CSS,
@@ -257,124 +248,8 @@ def test_shops_page_requires_some_auth(api_client):
     assert r.status_code == 401
 
 
-def test_spu_profit_deterioration_page_shell_and_sidebar(api_client, readonly_key):
-    """The existing readonly page now uses one bootstrap; React owns its controls."""
-    r = api_client.get(
-        "/v2/pages/spu-profit-deterioration",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    assert r.status_code == 200, r.text
-    assert r.headers["content-type"].startswith("text/html")
-    body = r.text
-    data = _bootstrap(body)
-    assert data["pageId"] == "spu-profit-deterioration"
-    assert data["roleCapabilities"] == {"readwrite": False, "admin": False}
-    entry = next(p for p in data["navigation"] if p["id"] == data["pageId"])
-    assert entry["label"] == "利润劣化告警"  # Existing page registry remains authoritative.
-    assert entry["href"] == "/v2/pages/spu-profit-deterioration"
-    assert 'id="frontend-root"' in body
-    assert '<script type="module"' in body
-    assert "static/js/spu-profit-deterioration.js" not in body
-    assert "static/css/spu-profit-deterioration.css" not in body
-    assert readonly_key not in body
-    assert r.headers["cache-control"] == "private, no-store"
-
-
-def test_spu_profit_deterioration_page_permission_gate(
-    api_client, readonly_key, readwrite_key, admin_key
-):
-    """页面本身是 readonly；抽屉的草稿/发布是另一条 readwrite 路由。
-
-    告警页不得比同级 SPU ROI 页更严（否则 readonly 岗看不到告警），而
-    ``/v2/config/runtime/items/...`` 必须继续是 readwrite——否则 readonly
-    会话能从抽屉改运行时权威配置。
-    """
-    key = f"Bearer {readonly_key}"
-    assert (
-        api_client.get(
-            "/v2/pages/spu-profit-deterioration", headers={"Authorization": key}
-        ).status_code
-        == 200
-    )
-    for elevated in (readwrite_key, admin_key):
-        assert (
-            api_client.get(
-                "/v2/pages/spu-profit-deterioration",
-                headers={"Authorization": f"Bearer {elevated}"},
-            ).status_code
-            == 200
-        )
-    # 匿名 → 401（任何 /v2/* 都需要 readonly+）。
-    assert api_client.get("/v2/pages/spu-profit-deterioration").status_code == 401
-
-    item = "/v2/config/runtime/items/analytics.spu_profit_deterioration_alert.v1"
-    assert required_role("GET", "/v2/pages/spu-profit-deterioration") == Role.READONLY
-    assert required_role("PUT", f"{item}/draft") == Role.READWRITE
-    assert required_role("POST", f"{item}/publish") == Role.READWRITE
-    readonly_publish = api_client.post(
-        f"{item}/publish", json={"expectedDraftVersion": 1, "comment": "TEST"}
-    )
-    assert readonly_publish.status_code == 401, readonly_publish.text
-
-
-def test_spu_profit_deterioration_page_only_offers_prd_comparison_windows(
-    api_client, readonly_key, db_engine
-):
-    """AC-001/012: server still rejects other windows; actual controls live in React tests."""
-    shop_id = "TEST_PAGE_INVALID_COMPARISON_WINDOW"
-    with db_engine.begin() as conn:
-        shop_pk = conn.execute(
-            text("INSERT INTO commerce.shops (platform, shop_id, account_name, status) "
-                 "VALUES ('tiktok', :shop_id, :shop_id, 'active') RETURNING id"),
-            {"shop_id": shop_id},
-        ).scalar_one()
-        with Session(bind=conn, join_transaction_mode="create_savepoint") as session:
-            authorize_test_shop(session, int(shop_pk), shop_id)
-            session.commit()
-    for window in (1, 4, 14, 21):
-        response = api_client.get(
-            "/v2/analytics/spu-profit-deterioration",
-            params={"shop_pk": int(shop_pk), "window_days": window},
-            headers={"Authorization": f"Bearer {readonly_key}"},
-        )
-        assert response.status_code == 422, response.text
-        assert "window_days" in str(response.json()["detail"])
     # The React component suite exercises both supported options and the absence
     # of retired state/severity/settings controls; SSR no longer renders them.
-
-
-def test_spu_profit_deterioration_page_requires_some_auth(api_client):
-    r = api_client.get("/v2/pages/spu-profit-deterioration")
-    assert r.status_code == 401, r.text
-
-
-def test_spu_profit_deterioration_page_registry_entry():
-    """页面注册表 = 侧边栏/权限点唯一来源；权限点交给现有幂等种子机制。
-
-    新增页面只需 ``PAGES`` 加一行；``page:spu-profit-deterioration`` 会自动进入
-    ``ALL_PERMISSION_CODES``，由既有 ``python -m tts_erp_v2.accounts.cli
-    sync-permissions``（``service.seed_builtin_roles``，幂等）补 permissions 行
-    并给内置角色授权——不新增 alembic revision。
-    """
-    page = PAGE_BY_ID["spu-profit-deterioration"]
-    assert page.label == "利润劣化告警"
-    assert page.group == "经营分析"
-    assert page.permission_code == "page:spu-profit-deterioration"
-    assert page.permission_code in ALL_PERMISSION_CODES
-    assert required_page_permission("/v2/pages/spu-profit-deterioration") == (
-        "page:spu-profit-deterioration"
-    )
-    # 只读页面：路由矩阵给 readonly，与 SPU ROI 页同级，不进 PAGE_MIN_WRITE_TIER。
-    assert required_role("GET", "/v2/pages/spu-profit-deterioration") == Role.READONLY
-    assert "spu-profit-deterioration" not in PAGE_MIN_WRITE_TIER
-    # 侧边栏顺序：经营分析组内紧邻 SPU ROI。
-    order = [defn.page_id for defn in PAGES]
-    assert order.index("spu-profit-deterioration") == order.index("spu-roi") + 1
-    body = _sidebar_html("spu-profit-deterioration")
-    assert body.index("SPU ROI") < body.index("利润劣化告警")
-    assert body.index("利润劣化告警") < body.index("广告日明细")
-
-
 
 
 def test_endpoints_index_lists_included_router_routes(api_client):

@@ -35,21 +35,6 @@ def pages_branch(page: str) -> tuple[str, str]:
     return old, new
 
 
-def pages_branch_multiline(page: str) -> tuple[str, str]:
-    """Return (old_fragment, new_fragment) for the wrapped _render_page call."""
-    old = (
-        f'  if "{page}" in frontend_pages.MIGRATED_PAGE_IDS:\n'
-        "    if request is None:\n"
-        '      raise RuntimeError("Migrated pages require a request")\n'
-        f'    return frontend_pages.render_frontend_page(request, "{page}")\n'
-        "  return _render_page(\n"
-        f'    "{page}.html", current_page="{page}"\n'
-        "  )\n"
-    )
-    new = f'  return frontend_pages.render_frontend_page(request, "{page}")\n'
-    return old, new
-
-
 def ad_daily_branch(page: str) -> tuple[str, str]:
     """Return (old_fragment, new_fragment) for the ad_daily.py branch."""
     old = (
@@ -69,12 +54,8 @@ def ad_daily_branch(page: str) -> tuple[str, str]:
     return old, new
 
 
-# pages.py 里 _render_page 调用被折行的那一页
-MULTILINE_PAGE = "spu-profit-deterioration"
-
 PAGES_TARGETS = [
     "shops",
-    MULTILINE_PAGE,
     "manual-costs",
     "dashboard",
     "intercept-configs",
@@ -110,31 +91,12 @@ def main() -> int:
     total: list[str] = []
 
     plan = [
-        (PAGES, PAGES_TARGETS, pages_branch_multiline),
+        (PAGES, PAGES_TARGETS, pages_branch),
         (AD_DAILY, ["ad-daily"], ad_daily_branch),
     ]
     for path, targets, builder in plan:
-        if path == PAGES:
-            # 只有 multiline 那页用折行形态，其余用单行形态
-            pieces: list[str] = []
-            current = path.read_text(encoding="utf-8")
-            for page in targets:
-                old, new = (
-                    pages_branch_multiline(page)
-                    if page == MULTILINE_PAGE
-                    else pages_branch(page)
-                )
-                count = current.count(old)
-                if count != 1:
-                    raise SystemExit(
-                        f"片段匹配失败：{page} 期望 1 处，实际 {count} 处。"
-                    )
-                current = current.replace(old, new)
-                pieces.append(page)
-            updated, changed = current, pieces
-        else:
-            original = path.read_text(encoding="utf-8")
-            updated, changed = apply(original, targets, builder)
+        original = path.read_text(encoding="utf-8")
+        updated, changed = apply(original, targets, builder)
 
         total.extend(changed)
         print(f"{path.relative_to(ROOT)}: {len(changed)} 个分支")
