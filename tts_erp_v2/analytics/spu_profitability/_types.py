@@ -7,13 +7,11 @@ enums.  The legacy ``/v2/analytics/spu-roi`` adapter owns wire formatting.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from tts_erp_v2.analytics.spu_profitability._price_stats import PriceStatsOverview
@@ -84,13 +82,6 @@ class SortField(StrEnum):
 class SortDirection(StrEnum):
     ASC = "asc"
     DESC = "desc"
-
-
-class EvidenceKind(StrEnum):
-    ORDERS = "orders"
-    SETTLEMENTS = "settlements"
-    CASES = "cases"
-    ADS = "ads"
 
 
 class FormulaStatus(StrEnum):
@@ -215,11 +206,6 @@ class RowView:
             raise ValueError("offset must be >= 0")
         if self.search is not None and len(self.search) > 200:
             raise ValueError("search must contain at most 200 characters")
-
-
-@dataclass(frozen=True, slots=True)
-class EvidenceRequest:
-    kinds: frozenset[EvidenceKind] = frozenset(EvidenceKind)
 
 
 @dataclass(frozen=True, slots=True)
@@ -710,50 +696,3 @@ class ProfitabilityOverview:
     # Quantity-weighted price statistics of the same read snapshot; ``None``
     # when the read has no single shop to scope the line observations to.
     price_stats: PriceStatsOverview | None = None
-
-
-EvidenceValue = object
-EvidenceRow = Mapping[str, EvidenceValue]
-
-
-def _freeze_evidence_value(value: object) -> object:
-    if isinstance(value, Mapping):
-        return MappingProxyType(
-            {str(key): _freeze_evidence_value(item) for key, item in value.items()}
-        )
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze_evidence_value(item) for item in value)
-    return value
-
-
-@dataclass(frozen=True, slots=True)
-class ProfitabilityEvidence:
-    """Normalized evidence grouped by source kind.
-
-    Rows are immutable mappings because the four evidence sources have distinct,
-    source-specific fields.  Their values nevertheless remain typed domain values;
-    the HTTP adapter performs all string conversion.
-    """
-
-    rows: Mapping[EvidenceKind, tuple[EvidenceRow, ...]]
-
-    @classmethod
-    def from_rows(
-        cls, rows: Mapping[EvidenceKind, tuple[EvidenceRow, ...]]
-    ) -> ProfitabilityEvidence:
-        frozen = {
-            kind: tuple(
-                cast(EvidenceRow, _freeze_evidence_value(dict(row)))
-                for row in source_rows
-            )
-            for kind, source_rows in rows.items()
-        }
-        return cls(rows=MappingProxyType(frozen))
-
-
-
-@dataclass(frozen=True, slots=True)
-class SpuProfitExplanation:
-    result: SpuProfitability
-    evidence: ProfitabilityEvidence
-    basis: ProfitabilityBasis

@@ -8,7 +8,9 @@
 >
 > 代码基线：`tts_erp_v2.analytics.spu_profitability`、`tts_erp_v2.analytics.spu_roi`、`frontend/src/pages/spu-profitability/`，以及当前测试。所有路径均相对仓库根。
 >
-> **2026-12-08 行内盈利查证面板已删除：** 四个钻取端点（`GET /v2/analytics/spu-roi/{spu_pk}/{orders|settlements|cases|ads}`）、领域 `read_evidence()` 与 `SpuEvidenceRead`、前端 `DrillDetails.tsx` 及对应测试均已删除，两个页面点击商品行不再展开详情。`explain_spu()` 与 `_detail_*` 明细 SQL 保留，目前只有测试使用。本文 §2.1 第 8 步、§3.4、§5.1/§5.2/§5.3、§6.5 及各处「钻取 / 钻取缓存 / evidence tab」描述随之失效，仅作历史记录，不得据此恢复实现。
+> **2026-12-08 行内盈利查证面板已删除：** 四个钻取端点（`GET /v2/analytics/spu-roi/{spu_pk}/{orders|settlements|cases|ads}`）、领域 `read_evidence()` 与 `SpuEvidenceRead`、前端 `DrillDetails.tsx` 及对应测试均已删除，两个页面点击商品行不再展开详情。**2026-12-11 起 `explain_spu()`、`_detail_*` 明细 SQL 及 `EvidenceKind`/`EvidenceRequest` 等证据专属类型与测试也已全部删除**（产品确认无保留价值），证据读取链路不再存在。本文 §2.1 第 8 步、§3.4、§5.1/§5.2/§5.3、§6.5 及各处「钻取 / 钻取缓存 / evidence tab」描述随之失效，仅作历史记录，不得据此恢复实现。
+>
+> **2026-12-11 架构收编：** 公式与投影装配统一收归 `_assembly.py`（`SpuWindowFacts.formula_input` 唯一 FormulaInput 构造、`assemble_projection` 投影组装单一所有者，窗口/listing/cockpit 日预测/日聚合四处复用）；日读共享事实核心 `_daily.py`（参数构造、目录集合、(spu,day) 对齐）；五对窗口/日事实 SQL 收编为共同主体+tail；287 行回归参照 SQL 迁为测试资产 `tests/support/spu_projection_scope_counts.py`。
 
 > **2026-12-10 筛选精简：** SPU ROI 移除快捷日期按钮；两页均删除临时费率和“含无活动”控件。接口删除 `fee_rate` / `include_all` 请求参数，旧参数按普通未知参数忽略，不再影响计算或行范围。移除费率覆写专用 `_compat.py`，直接复用 `read_overview()`；引擎不再支持手动费率覆写。
 
@@ -47,13 +49,13 @@
 
 | 主题 | 当前代码（基线事实） | 目标实现（本方案） |
 | --- | --- | --- |
-| 深模块 | `read_overview()`、`explain_spu()`；SQL 在 `_implementation.py`，纯公式在 `_formula_v10.py` | 保持公开 seam，补齐投影 policy 和 basis 传递 |
+| 深模块 | `read_overview()`；SQL 在 `_implementation.py`，纯公式在 `_formula_v10.py`，公式/投影装配在 `_assembly.py`，日事实核心在 `_daily.py` | 保持公开 seam，补齐投影 policy 和 basis 传递 |
 | 经营窗口 | `w_start/w_end` 进入主表、广告和证据查询 | 店铺本地日半开区间；主表和证据保持此行为 |
 | 预测窗口 | 店铺本地 `A=T-1`、7 天成熟等待期和 `projection_lookback_days=30|90` 形成独立成熟样本 | 已交付；样本 basis 独立于 `w_start/w_end`，风险池、当前基线和预计最终 totals 跟随经营窗口 |
 | 预测行字段 | `SpuProfitability` 与 wire row 仍包含大量 projection 字段 | 页面预测展示只读取 `totals`/`meta.projection` |
 | 当前未结算收入 | 已按经营窗口聚合未结算销售与已确认退款 | 已交付：只扣同一经营窗口内未结算订单的已确认退款；未来损失仅进 projection |
 | 全损判定 | 当前与预测均要求 paid/payment evidence，且有终局 80101 或海外暴露后的最终全额退款 | 已交付；UNPAID/ON_HOLD 取消单不得因 80101 stray event 进入严格样本，paid-then-cancelled 可进入 |
-| 快照时间 | overview 共享 `basis.calculated_at`；detail payload 已随钻取端点删除 | `explain_spu()` 的结果、evidence 和 basis 共享同一 `calculated_at` |
+| 快照时间 | overview 共享 `basis.calculated_at`；detail payload 已随钻取端点删除 | 同一响应共享 `calculated_at`（`explain_spu()` 已于 2026-12-11 删除） |
 | API 文档 | external-api 混有详细盈利契约及 archive 引用 | external-api 仅保留导航、鉴权和稳定性索引，详细契约集中到本文 |
 
 projection 样本 rates/basis 与经营窗口目标在同一快照内聚合，预计最终 totals 使用当前窗口基线。
@@ -211,7 +213,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 
 当前 route 是同步 `def`，通过同步 SQLAlchemy Session 读取 PostgreSQL，不可在 async handler 中直接调用同步 DB。若未来 route 改 async，必须把整段同步领域调用放在线程池/同步 worker 边界，不能在事件循环中做 psycopg 查询。
 
-`consistent_read_snapshot()` 在首次查询前建立只读 `REPEATABLE READ`；若 caller 已有事务，则必须已是 `read_only=on` 且 `repeatable read`，否则抛 `SnapshotIsolationUnavailable`。`calculated_at=datetime.now(UTC)` 在快照入口产生并向下传递。`explain_spu()` 使用外层快照时间生成返回 metadata，不透传 `_detail_*` 的历史内部 metadata。
+`consistent_read_snapshot()` 在首次查询前建立只读 `REPEATABLE READ`；若 caller 已有事务，则必须已是 `read_only=on` 且 `repeatable read`，否则抛 `SnapshotIsolationUnavailable`。`calculated_at=datetime.now(UTC)` 在快照入口产生并向下传递。
 
 ### 5.3 查询流程
 
@@ -223,8 +225,7 @@ HTTP adapter负责鉴权矩阵外的参数校验、异常到 HTTP mapping、Deci
 6. 订单行按 `spu_pk` 聚合金额/件数；订单事实用 `COUNT(DISTINCT order_pk)`。大盘先建立 selected scope 的完整订单关系，再做全局去重；绝不对分页行求和。
 7. 计算当前值和 projection 分开：独立 30/90 天成熟样本得到风险率；同一 `w_start/w_end` 约束当前事实和待预测风险池，预计最终值按“当前值 + 未来损益调整”计算。
 8. 领域返回 Decimal、date、datetime、Enum；adapter 产生 `{items,total,totals,meta}`，前端只渲染。
-9. `explain_spu` 在一个新快照中重算目标 SPU 与所选 evidence，结果和 evidence 共用 `calculated_at`、FX basis 和 rubric version。
-10. （2026-12-08 起）四个 HTTP 钻取端点、`read_evidence()` 与 `SpuEvidenceRead` 已删除；`explain_spu()` 的金融结果契约与 `_detail_*` 明细 SQL 保留，仅测试使用。
+9. ~~`explain_spu` 重算目标 SPU 与 evidence~~（2026-12-11 起 `explain_spu()` 与证据读取链路已全部删除）。
 
 请求内复用与批量读取约束：
 
@@ -372,7 +373,7 @@ X-API-Key: ttserp_ro_...
 
 ### 6.5 四个钻取端点（已于 2026-12-08 删除，以下仅作历史记录）
 
-> 四个端点与 `read_evidence()` 已删除，本节契约不再有效，不得据此恢复实现；`explain_spu()` 与 `_detail_*` 明细 SQL 保留，仅测试使用。
+> 四个端点与 `read_evidence()` 已删除，本节契约不再有效，不得据此恢复实现；`explain_spu()` 与 `_detail_*` 明细 SQL 亦已于 2026-12-11 全部删除。
 
 四个 endpoint 都是 readonly、`spu_pk` 必须是正整数，`w_start/w_end` 与主表相同；未知 SPU 404，参数错误 422，认证失败 401/403，汇率缺失 503。浏览器首次激活请求，主表 scope 变化清 cache。下列 JSON 类型规则适用于四端点：所有 Decimal 均序列化为 JSON **字符串**；money（包括 `amount_vnd`）固定 4 位小数字符串；`share_ratio` 固定 4 位字符串；其他 ratio 按 adapter 的 ratio serializer 为 2 位字符串；int 为 JSON 整数，bool 为 JSON 布尔值，date 为 ISO `YYYY-MM-DD` 字符串，datetime 为 ISO-8601 字符串（当前响应带 UTC offset），nullable 字段明确写 `null`。未知枚举/状态原始代码原样透传。
 
@@ -684,7 +685,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | 类别 | 代码值 | 中文含义 | 来源/未知处理 |
 | --- | --- | --- | --- |
 | selection | `activity`（`ActivitySelection`）、`exact_ids`、`focused` | 活动范围、精确 SPU、重点关注 | Python 类型；未知 selection 422 |
-| evidence | `orders`、`settlements`、`cases`、`ads` | 订单物流、结算、售后、广告（2026-12-08 起无 HTTP 端点，仅 `explain_spu` 使用） | `EvidenceKind` |
+| evidence | ~~`orders`、`settlements`、`cases`、`ads`~~（2026-12-11 起证据链路全部删除，含 `EvidenceKind`） | — |
 | sort | `roi_real`,`spend`,`ad_system_actual_roi`,`ad_system_breakeven_roi`,`refund_rate`,`refund_rate_qty`,`cancel_rate`,`net_profit`,`sales`,`effective_sales`,`gmv_sales`,`ad_count`,`gmv_ad`,`order_count`,`total_orders`,`effective_order_count`,`effective_order_rate`,`cancelled_order_count`,`units_sold`,`refund_net_amount`,`strict_full_loss_cost`,`roi_breakeven`,`strict_full_loss_rate`,`purchasePriceMean`,`purchasePriceMedian`,`originalSalePriceMean`,`originalSalePriceMedian`,`paidPriceMean`,`paidPriceMedian` | 对应后端排序字段 | `SortField` 当前全集；末尾六个是件数加权价格列标识（null 双向沉底，无 `shop_pk` 时省略价格字段并忽略该排序），契约见 [`spu-price-statistics.md`](spu-price-statistics.md) §4.4 / [`../api/external-api.md`](../api/external-api.md)；未知 422 |
 | order | `asc`,`desc` | 升序、降序 | `SortDirection`；目标未知 422 |
 | formula status | `calculated`,`estimated_known_costs` | 已覆盖成本、已知成本下限估算 | `FormulaStatus`；未知 raw code + warning |

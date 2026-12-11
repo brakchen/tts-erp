@@ -17,8 +17,10 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability._assembly import (
+    spu_window_facts_from_rows,
+)
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
-    FormulaInput,
     FormulaOutput,
     calculate,
 )
@@ -95,48 +97,15 @@ def _formula(
     fee_rate: Decimal,
 ) -> FormulaOutput:
     """Normalize the existing SQL facts into the one v10 formula entry point."""
-
-    def decimal(row: Mapping[str, Any], key: str) -> Decimal:
-        return Decimal(row.get(key) or 0)
-
-    def integer(row: Mapping[str, Any], key: str) -> int:
-        return int(row.get(key) or 0)
-
+    facts = spu_window_facts_from_rows(
+        ad=ad, sales=sales, row_status=status, refunds=refunds, full_loss=loss
+    )
     return calculate(
-        FormulaInput(
-            spend_usd=decimal(ad, "spend"),
-            ad_gmv_usd=decimal(ad, "gmv_ad"),
-            ad_orders=integer(ad, "ad_orders"),
-            order_count=integer(sales, "order_count"),
-            cancelled_orders=integer(status, "cancelled_order_count"),
-            domestic_cancelled_orders=integer(status, "domestic_cancelled_order_count"),
-            overseas_cancelled_orders=integer(status, "overseas_cancelled_order_count"),
-            units_sold=integer(sales, "units_sold"),
-            strict_full_loss_cancelled_qty=integer(
-                loss, "current_strict_full_loss_cancelled_qty"
-            ),
-            strict_full_loss_qty=integer(loss, "current_strict_full_loss_qty"),
-            strict_full_loss_order_count=integer(
-                loss, "current_strict_full_loss_order_count"
-            ),
-            refund_order_count=integer(status, "refund_order_count"),
-            refund_only_qty=integer(refunds, "refund_only_qty"),
-            refund_return_qty=integer(refunds, "refund_return_qty"),
-            sales_vnd=decimal(sales, "sales_vnd"),
-            settled_net_vnd=decimal(sales, "settled_net_vnd"),
-            settled_sales_vnd=decimal(sales, "settled_sales_vnd"),
-            unsettled_sales_vnd=decimal(sales, "unsettled_sales_vnd"),
-            confirmed_unsettled_refund_vnd=decimal(
-                sales, "confirmed_unsettled_refund_vnd"
-            ),
-            refund_only_vnd=decimal(refunds, "refund_only_amount"),
-            refund_return_vnd=decimal(refunds, "refund_return_amount"),
-            refund_cancelled_vnd=decimal(refunds, "refund_cancelled_amount"),
-            cancelled_sales_vnd=decimal(status, "cancelled_sales"),
+        facts.formula_input(
             unit_cost_cny=unit_cost,
             usd_cny=fx.usd_cny,
             usd_vnd=fx.usd_vnd,
-            unsettled_fee_rate=fee_rate,
+            fee_rate=fee_rate,
         )
     )
 

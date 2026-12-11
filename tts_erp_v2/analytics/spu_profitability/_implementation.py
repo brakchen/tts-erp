@@ -24,10 +24,17 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
-from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability import _daily, _query_reader
+from tts_erp_v2.analytics.spu_profitability._assembly import (
+    assemble_projection,
+    shop_daily_formula_input,
+    spu_window_facts_from_rows,
+)
+from tts_erp_v2.analytics.spu_profitability._assembly import (
+    row_int as _row_int,
+)
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
-    FormulaInput,
     FormulaOutput,
     ProjectionInput,
     calculate,
@@ -89,7 +96,6 @@ from tts_erp_v2.db.constants import (
 )
 from tts_erp_v2.fx.rates import load_rate_map
 from tts_erp_v2.plugin.ads.campaign_status import (
-    campaign_status_view,
     spu_ad_delivery_view,
 )
 from tts_erp_v2.reporting.purchase_cost import (
@@ -128,8 +134,6 @@ _TRACK_ACTION_CODE_DELIVERED = 50101  # "Your package was delivered!"
 _DELIVERY_TERMINAL_ORDER_STATUSES = ("DELIVERED", "COMPLETED")
 _DELIVERY_TERMINAL_SHIPMENT_STATUSES = ("DELIVERED",)
 
-# 明细 orders 上限（D6 拍板；原行内钻取面板已删除，仅 explain_spu 使用）
-_ORDERS_MAX = 500
 
 
 
@@ -244,8 +248,9 @@ _AD_DELIVERY_NONE = spu_ad_delivery_view(())
 # 主表 SQL ── 销售域（v7 CTE：已/未结算分层 + line_net 分摊 + per-SPU 桶）
 # Bound orders before reading evidence; order_gmv still includes every line of
 # each selected order, including other SPUs and unattributed lines.
-_SQL_ROI_SALES = text(
-    """
+# 销售事实（窗口/日共用主体）── WITH … lines CTE 到最终聚合列，窗口/日版只差
+# 归属日 report_day 维度与 GROUP BY；差异片段组合在下方两个常量里。
+_SQL_ROI_SALES_BODY = """
     WITH selected_orders AS (
         SELECT DISTINCT sl.order_pk
         FROM commerce.sales_order_lines sl
@@ -290,14 +295,35 @@ _SQL_ROI_SALES = text(
                sl.quantity * sl.unit_price AS line_gmv_vnd,
                og.order_gmv_vnd,
                os.settlement_vnd,
-                coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd
-        FROM commerce.sales_order_lines sl
+               coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd"""
+
+# 日版 lines 追加：归属日（与窗口过滤同一个时间戳，一单只落一天）。
+_SQL_ROI_SALES_DAILY_DAY_COLUMN = """,
+               (coalesce(so.order_time, so.paid_at)
+                   AT TIME ZONE :reporting_timezone)::date AS report_day"""
+
+_SQL_ROI_SALES_LINES_FROM = """
+        FROM commerce.sales_order_lines sl"""
+
+# 日版 lines 追加：取归属日需要订单时间，补回 sales_orders join。
+_SQL_ROI_SALES_DAILY_SO_JOIN = """
+        JOIN commerce.sales_orders so ON so.id = sl.order_pk"""
+
+_SQL_ROI_SALES_LINES_TAIL = """
         JOIN order_gmv og ON og.order_pk = sl.order_pk
         LEFT JOIN order_settlement os ON os.order_pk = sl.order_pk
         LEFT JOIN confirmed_refunds cr ON cr.sales_order_line_id = sl.id
         WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
     )
-    SELECT spu_pk,
+"""
+
+_SQL_ROI_SALES_SELECT = """
+    SELECT spu_pk,"""
+
+_SQL_ROI_SALES_DAILY_SELECT_DAY = """
+           report_day,"""
+
+_SQL_ROI_SALES_AGGREGATES = """
            count(DISTINCT order_pk)                                       AS order_count,
            sum(quantity)                                                  AS units_sold,
            sum(line_gmv_vnd)                                              AS sales_vnd,
@@ -312,8 +338,15 @@ _SQL_ROI_SALES = text(
            count(DISTINCT order_pk)
                FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_order_count
     FROM lines
-    GROUP BY spu_pk
-    """
+"""
+
+_SQL_ROI_SALES = text(
+    _SQL_ROI_SALES_BODY
+    + _SQL_ROI_SALES_LINES_FROM
+    + _SQL_ROI_SALES_LINES_TAIL
+    + _SQL_ROI_SALES_SELECT
+    + _SQL_ROI_SALES_AGGREGATES
+    + "    GROUP BY spu_pk\n    "
 )
 
 # 预计事实：已完结样本包含已结算、已送达和结果已确定的国内取消订单。
@@ -322,79 +355,15 @@ _SQL_ROI_SALES = text(
 # 国内取消进入分母但不进入分子。该订单全损率应用于尚未送达的未结算风险池，
 # 同时预测订单数、件数和费后收入折损。
 _SQL_ROI_SALES_DAILY = text(
-    """
-    WITH selected_orders AS (
-        SELECT DISTINCT sl.order_pk
-        FROM commerce.sales_order_lines sl
-        JOIN commerce.sales_orders so ON so.id = sl.order_pk
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-          AND so.status = ANY(CAST(:paid_statuses AS text[]))
-          AND (CAST(:ws AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-          AND (CAST(:we AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
-    ),
-    order_settlement AS (
-        SELECT st.order_pk, SUM(sc.amount) AS settlement_vnd
-        FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc
-          ON sc.transaction_id = st.id AND sc.component_code = 'SETTLEMENT'
-        GROUP BY st.order_pk
-    ),
-    order_gmv AS (
-        SELECT sl.order_pk, SUM(sl.quantity * sl.unit_price) AS order_gmv_vnd
-        FROM selected_orders selected
-        JOIN commerce.sales_order_lines sl ON sl.order_pk = selected.order_pk
-        GROUP BY sl.order_pk
-    ),
-    confirmed_refunds AS (
-        SELECT cl.sales_order_line_id,
-               coalesce(sum(cl.refund_amount), 0) AS confirmed_refund_vnd
-        FROM after_sales.cases c
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
-        JOIN selected_orders selected ON selected.order_pk = sl.order_pk
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-          AND sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-        GROUP BY cl.sales_order_line_id
-    ),
-    lines AS (
-        SELECT sl.spu_pk,
-               sl.order_pk,
-               sl.quantity,
-               sl.quantity * sl.unit_price AS line_gmv_vnd,
-               og.order_gmv_vnd,
-               os.settlement_vnd,
-               coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd,
-               (coalesce(so.order_time, so.paid_at)
-                   AT TIME ZONE :reporting_timezone)::date AS report_day
-        FROM commerce.sales_order_lines sl
-        JOIN commerce.sales_orders so ON so.id = sl.order_pk
-        JOIN order_gmv og ON og.order_pk = sl.order_pk
-        LEFT JOIN order_settlement os ON os.order_pk = sl.order_pk
-        LEFT JOIN confirmed_refunds cr ON cr.sales_order_line_id = sl.id
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    )
-    SELECT spu_pk,
-           report_day,
-           count(DISTINCT order_pk)                                       AS order_count,
-           sum(quantity)                                                  AS units_sold,
-           sum(line_gmv_vnd)                                              AS sales_vnd,
-           sum(settlement_vnd * line_gmv_vnd / NULLIF(order_gmv_vnd, 0))
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_net_vnd,
-           sum(line_gmv_vnd)
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_sales_vnd,
-           sum(line_gmv_vnd)
-               FILTER (WHERE settlement_vnd IS NULL)                     AS unsettled_sales_vnd,
-           coalesce(sum(confirmed_refund_vnd)
-               FILTER (WHERE settlement_vnd IS NULL), 0)                 AS confirmed_unsettled_refund_vnd,
-           count(DISTINCT order_pk)
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_order_count
-    FROM lines
-    GROUP BY spu_pk, report_day
-    """
+    _SQL_ROI_SALES_BODY
+    + _SQL_ROI_SALES_DAILY_DAY_COLUMN
+    + _SQL_ROI_SALES_LINES_FROM
+    + _SQL_ROI_SALES_DAILY_SO_JOIN
+    + _SQL_ROI_SALES_LINES_TAIL
+    + _SQL_ROI_SALES_SELECT
+    + _SQL_ROI_SALES_DAILY_SELECT_DAY
+    + _SQL_ROI_SALES_AGGREGATES
+    + "    GROUP BY spu_pk, report_day\n    "
 )
 
 # 预计利润投影 ── 中间 CTE 链 order_facts → exposed_orders → completed_orders
@@ -793,297 +762,9 @@ _SQL_ROI_PROJECTION_TAIL = """
     GROUP BY GROUPING SETS ((spu_pk), ())
     """
 
-# scope 计数的口径参考副本（同一 CTE 链 + 同一组计数表达式，独立于合并语句的
-# 尾部聚合）。生产路径不再单独发送这条语句：scope 计数改由 _SQL_ROI_PROJECTION
-# 的全范围行给出，见 _projection_scope_counts。保留它是为了给回归对比和物化
-# 守卫一个独立参照。
-_SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
-    """
-    WITH selected_orders AS (
-        SELECT DISTINCT order_pk
-        FROM commerce.sales_order_lines
-        WHERE spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    ),
-    settled_orders AS (
-        SELECT st.order_pk,
-               coalesce(sum(sc.amount) FILTER (
-                   WHERE sc.component_code = 'CUSTOMER_REFUND'), 0)
-                   AS customer_refund_vnd
-        FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc ON sc.transaction_id = st.id
-        GROUP BY st.order_pk
-        HAVING count(*) FILTER (WHERE sc.component_code = 'SETTLEMENT') > 0
-    ),
-    order_gmv AS (
-        SELECT sl.order_pk,
-               coalesce(sum(sl.quantity * sl.unit_price), 0) AS order_gmv_vnd
-        FROM selected_orders selected
-        JOIN commerce.sales_order_lines sl ON sl.order_pk = selected.order_pk
-        GROUP BY sl.order_pk
-    ),
-    completed_cases AS (
-        SELECT cl.sales_order_line_id,
-               count(*) AS completed_case_line_count,
-               coalesce(sum(cl.quantity), 0) AS confirmed_qty
-        FROM after_sales.cases c
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-        GROUP BY cl.sales_order_line_id
-    ),
-    completed_case_orders AS (
-        SELECT c.order_pk,
-               coalesce(sum(cl.refund_amount), 0) AS confirmed_refund_amount
-        FROM selected_orders selected
-        JOIN after_sales.cases c ON c.order_pk = selected.order_pk
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN (
-              'REFUND_ONLY', 'RETURN_AND_REFUND', 'CANCELLATION', 'CANCEL'
-          )
-        GROUP BY c.order_pk
-    ),
-    order_facts AS MATERIALIZED (
-        SELECT so.id AS order_pk,
-               so.status,
-               coalesce(so.order_time, so.paid_at) AS order_at,
-               (
-                   so.status = ANY(CAST(:paid_statuses AS text[]))
-                   OR (so.status = 'CANCELLED' AND so.paid_at IS NOT NULL)
-               ) AS is_paid,
-               settled.order_pk IS NOT NULL AS is_settled,
-               coalesce(so.order_time, so.paid_at) >= CAST(:projection_sample_start AS timestamptz)
-                   AND coalesce(so.order_time, so.paid_at) < CAST(:projection_sample_end AS timestamptz)
-                   AS is_projection_sample,
-               (
-                   (CAST(:current_start AS timestamptz) IS NULL
-                    OR coalesce(so.order_time, so.paid_at) >= CAST(:current_start AS timestamptz))
-                   AND (CAST(:current_end AS timestamptz) IS NULL
-                    OR coalesce(so.order_time, so.paid_at) < CAST(:current_end AS timestamptz))
-               ) AS is_current_window,
-               (
-                   coalesce(so.order_time, so.paid_at) < CAST(:projection_as_of_end AS timestamptz)
-                   AND (
-                       CAST(:projection_target_start AS timestamptz) IS NULL
-                       OR coalesce(so.order_time, so.paid_at) >= CAST(:projection_target_start AS timestamptz)
-                   )
-                   AND (
-                       CAST(:projection_target_end AS timestamptz) IS NULL
-                       OR coalesce(so.order_time, so.paid_at) < CAST(:projection_target_end AS timestamptz)
-                   )
-               ) AS is_projection_target,
-               og.order_gmv_vnd,
-               greatest(
-                   abs(coalesce(settled.customer_refund_vnd, 0)),
-                   coalesce(case_orders.confirmed_refund_amount, 0)
-               ) AS final_refund_vnd,
-               (
-                   so.status = ANY(CAST(:delivery_terminal_order_statuses AS text[]))
-                   OR EXISTS (
-                       SELECT 1
-                       FROM fulfillment.shipments sh
-                       WHERE sh.order_pk = so.id
-                         AND (
-                             sh.status = ANY(CAST(
-                                 :delivery_terminal_shipment_statuses AS text[]
-                             ))
-                             OR sh.delivered_at IS NOT NULL
-                             OR EXISTS (
-                                 SELECT 1
-                                 FROM fulfillment.tracking_events te
-                                 WHERE te.shipment_id = sh.id
-                                   AND te.action_code = :delivered_action_code
-                             )
-                         )
-                   )
-               ) AS is_delivery_terminal,
-               (
-                   EXISTS (
-                       SELECT 1
-                       FROM fulfillment.shipments sh
-                       JOIN fulfillment.tracking_events te
-                         ON te.shipment_id = sh.id
-                       WHERE sh.order_pk = so.id
-                         AND te.action_code = :returned_to_seller_action_code
-                   )
-               ) AS is_terminal_full_loss,
-               EXISTS (
-                   SELECT 1
-                   FROM fulfillment.shipments sh
-                   JOIN fulfillment.tracking_events te ON te.shipment_id = sh.id
-                   WHERE sh.order_pk = so.id
-                     AND te.action_code = :overseas_action_code
-               ) AS is_overseas_arrived,
-               EXISTS (
-                   SELECT 1
-                   FROM after_sales.cases rc
-                   WHERE rc.order_pk = so.id
-                     AND rc.status IN (:st0, :st1)
-                     AND rc.case_type = 'RETURN_AND_REFUND'
-               ) AS is_return_refund
-        FROM selected_orders selected
-        JOIN commerce.sales_orders so ON so.id = selected.order_pk
-        JOIN order_gmv og ON og.order_pk = so.id
-        LEFT JOIN settled_orders settled ON settled.order_pk = so.id
-        LEFT JOIN completed_case_orders case_orders ON case_orders.order_pk = so.id
-        WHERE (
-              so.status = ANY(CAST(:paid_statuses AS text[]))
-              OR so.status = 'CANCELLED'
-          )
-          AND (CAST(:ws AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-          AND (CAST(:we AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
-    ),
-    exposed_orders AS MATERIALIZED (
-        SELECT order_facts.*,
-               (is_delivery_terminal OR is_overseas_arrived)
-                   AS is_overseas_exposed
-        FROM order_facts
-    ),
-    completed_orders AS MATERIALIZED (
-        SELECT exposed_orders.*,
-               (
-                   (is_paid AND (
-                       is_settled
-                       OR is_delivery_terminal
-                       OR is_terminal_full_loss
-                       OR status = 'CANCELLED'
-                   ))
-                   OR (status = 'CANCELLED'
-                       AND is_terminal_full_loss
-                       AND is_overseas_arrived)
-               ) AS is_completed
-        FROM exposed_orders
-    ),
-    classified_orders AS MATERIALIZED (
-        SELECT completed_orders.*,
-               (
-                   is_completed
-                   AND (
-                       is_terminal_full_loss
-                       OR (
-                           is_overseas_exposed
-                           AND order_gmv_vnd > 0
-                           AND final_refund_vnd >= order_gmv_vnd
-                       )
-                   )
-               ) AS is_completed_full_loss
-        FROM completed_orders
-    ),
-    line_facts AS (
-        SELECT sl.order_pk,
-               orders.status,
-               orders.is_paid,
-               orders.is_settled,
-               orders.is_projection_sample,
-               orders.is_current_window,
-               orders.is_projection_target,
-               orders.is_delivery_terminal,
-               orders.is_terminal_full_loss,
-               orders.is_completed,
-               orders.is_completed_full_loss,
-               orders.is_return_refund,
-               orders.order_at,
-               least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
-               CASE
-                   WHEN orders.is_completed_full_loss THEN sl.quantity
-                   ELSE 0
-               END AS confirmed_full_loss_qty,
-               greatest(
-                   sl.quantity - least(sl.quantity, coalesce(cc.confirmed_qty, 0)),
-                   0
-               ) AS unresolved_qty,
-               CASE
-                   WHEN orders.is_completed_full_loss THEN 0
-                   ELSE sl.quantity
-               END AS unresolved_full_loss_qty
-        FROM commerce.sales_order_lines sl
-        JOIN classified_orders orders ON orders.order_pk = sl.order_pk
-        LEFT JOIN completed_cases cc ON cc.sales_order_line_id = sl.id
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    )
-    SELECT count(DISTINCT order_pk) FILTER (
-               WHERE is_paid AND is_settled AND is_projection_sample)
-               AS projection_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND ((is_paid AND is_delivery_terminal)
-                      OR (is_completed_full_loss AND is_terminal_full_loss)))
-               AS projection_terminal_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_completed_full_loss AND is_terminal_full_loss)
-               AS projection_terminal_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample AND is_completed)
-               AS projection_completed_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample AND is_completed_full_loss)
-               AS projection_completed_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_paid AND is_delivery_terminal)
-               AS projection_delivered_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_paid AND is_delivery_terminal
-                 AND (is_completed_full_loss OR is_return_refund))
-               AS projection_delivered_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_current_window AND is_completed_full_loss)
-               AS current_strict_full_loss_order_count,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window), 0)
-               AS current_strict_full_loss_qty,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window AND status = 'CANCELLED'), 0)
-               AS current_strict_full_loss_cancelled_qty,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid AND NOT is_settled AND status <> 'CANCELLED')
-               AS unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND NOT is_terminal_full_loss)
-               AS full_loss_exposure_unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_terminal_full_loss
-                 AND confirmed_full_loss_qty > 0)
-               AS confirmed_unsettled_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND confirmed_full_loss_qty > 0)
-               AS confirmed_full_loss_exposure_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid AND NOT is_settled AND status <> 'CANCELLED'
-                 AND unresolved_qty > 0)
-               AS unresolved_unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND unresolved_full_loss_qty > 0)
-               AS unresolved_full_loss_exposure_order_count
-    FROM line_facts
-    """
-)
+# scope 计数的窗口版回归参照 SQL（生产不再执行）已迁到
+# tests/support/spu_projection_scope_counts.py 的
+# _SQL_ROI_PROJECTION_SCOPE_COUNTS；文本逐字一致，供回归对比与物化守卫使用。
 
 # 投影 scope 统计（日维度）
 # 与 _SQL_ROI_PROJECTION_SCOPE_COUNTS 同源同口径，只把归属日与店铺切出来：
@@ -1224,9 +905,17 @@ _SQL_ROI_ROW_STATUS_DAILY = text(
 )
 
 # 主表 SQL ── 退款拆分（窗口跟随原订单，退款发生时间只作明细展示）
-_SQL_ROI_REFUNDS = text(
-    """
-    SELECT sl.spu_pk,
+# 窗口/日共用：SELECT 列与 FROM/WHERE 各一份，日版只在头部多切归属日
+# report_day 并在尾部 GROUP BY 加 report_day。
+_SQL_ROI_REFUNDS_SELECT = """
+    SELECT sl.spu_pk,"""
+
+# 日版 SELECT 追加：归属日列。
+_SQL_ROI_REFUNDS_DAILY_SELECT_DAY = """
+           (coalesce(so.order_time, so.paid_at)
+               AT TIME ZONE :reporting_timezone)::date          AS report_day,"""
+
+_SQL_ROI_REFUNDS_COLUMNS = """
            coalesce(sum(cl.quantity)       FILTER (
                WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
                  AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_qty,
@@ -1249,7 +938,9 @@ _SQL_ROI_REFUNDS = text(
            count(*)                         FILTER (
                WHERE so.status = 'CANCELLED'
                  AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines
+                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines"""
+
+_SQL_ROI_REFUNDS_FROM = """
     FROM after_sales.cases c
     JOIN after_sales.case_lines cl ON cl.case_id = c.id
     JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
@@ -1259,60 +950,30 @@ _SQL_ROI_REFUNDS = text(
       AND (CAST(:ws AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY sl.spu_pk
-    """
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))"""
+
+_SQL_ROI_REFUNDS = text(
+    _SQL_ROI_REFUNDS_SELECT
+    + _SQL_ROI_REFUNDS_COLUMNS
+    + _SQL_ROI_REFUNDS_FROM
+    + "\n    GROUP BY sl.spu_pk\n    "
 )
 
 # 主表 SQL ── 退款拆分（日维度；窗口跟随原订单）
 # 与 _SQL_ROI_REFUNDS 同一事实口径，只多切一个归属日：归属日与窗口过滤用
 # 同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天。
 _SQL_ROI_REFUNDS_DAILY = text(
-    """
-    SELECT sl.spu_pk,
-           (coalesce(so.order_time, so.paid_at)
-               AT TIME ZONE :reporting_timezone)::date          AS report_day,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_amount,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_amount,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')), 0) AS refund_cancelled_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NOT NULL), 0)      AS refund_cancelled_amount,
-           count(*)                         FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines
-    FROM after_sales.cases c
-    JOIN after_sales.case_lines cl ON cl.case_id = c.id
-    JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
-    JOIN commerce.sales_orders so ON so.id = c.order_pk
-    WHERE c.status IN (:st0, :st1)
-      AND sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY sl.spu_pk, report_day
-    """
+    _SQL_ROI_REFUNDS_SELECT
+    + _SQL_ROI_REFUNDS_DAILY_SELECT_DAY
+    + _SQL_ROI_REFUNDS_COLUMNS
+    + _SQL_ROI_REFUNDS_FROM
+    + "\n    GROUP BY sl.spu_pk, report_day\n    "
 )
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（全局 distinct refunded orders）
-_SQL_ROI_REFUND_SCOPE = text(
-    """
-    SELECT count(DISTINCT so.id)::int AS refund_order_count
+# 窗口/日共用 FROM/WHERE；日版头部多切店铺与归属日 report_day，尾部补
+# GROUP BY（窗口版是全局聚合，无 GROUP BY）。
+_SQL_ROI_REFUND_SCOPE_FROM = """
     FROM commerce.sales_order_lines sl
     JOIN commerce.sales_orders so ON so.id = sl.order_pk
     JOIN after_sales.case_lines cl ON cl.sales_order_line_id = sl.id
@@ -1326,7 +987,13 @@ _SQL_ROI_REFUND_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+"""
+
+_SQL_ROI_REFUND_SCOPE = text(
     """
+    SELECT count(DISTINCT so.id)::int AS refund_order_count"""
+    + _SQL_ROI_REFUND_SCOPE_FROM
+    + "    "
 )
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（日维度；全局 distinct refunded orders）
@@ -1338,29 +1005,25 @@ _SQL_ROI_REFUND_SCOPE_DAILY = text(
     SELECT so.shop_pk,
            (coalesce(so.order_time, so.paid_at)
                AT TIME ZONE :reporting_timezone)::date          AS report_day,
-           count(DISTINCT so.id)::int AS refund_order_count
-    FROM commerce.sales_order_lines sl
-    JOIN commerce.sales_orders so ON so.id = sl.order_pk
-    JOIN after_sales.case_lines cl ON cl.sales_order_line_id = sl.id
-    JOIN after_sales.cases c ON c.id = cl.case_id
-    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
-      AND so.status = ANY(CAST(:paid_statuses AS text[]))
-      AND c.status IN (:st0, :st1)
-      AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-      /* 退款跟随原订单归属：跨日售后仍回到订单时间窗口。 */
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY so.shop_pk, report_day
-    """
+           count(DISTINCT so.id)::int AS refund_order_count"""
+    + _SQL_ROI_REFUND_SCOPE_FROM
+    + "    GROUP BY so.shop_pk, report_day\n    "
 )
 
 # 主表 SQL ── 跨 SPU 范围 distinct（order_count/cancelled/total/GMV）
-_SQL_ROI_ORDER_SCOPE = text(
-    """
+# 窗口/日共用聚合列与 FROM/WHERE；日版头部多切店铺与归属日 report_day，
+# 尾部补 GROUP BY（窗口版是全局聚合，无 GROUP BY），且末列别名 gmv_vnd。
+_SQL_ROI_ORDER_SCOPE_SELECT = """
     SELECT
-      count(DISTINCT so.id) FILTER (
+"""
+
+# 日版 SELECT 追加：店铺与归属日列。
+_SQL_ROI_ORDER_SCOPE_DAILY_SELECT_DAY = """      so.shop_pk,
+      (coalesce(so.order_time, so.paid_at)
+          AT TIME ZONE :reporting_timezone)::date                AS report_day,
+"""
+
+_SQL_ROI_ORDER_SCOPE_COLUMNS = """      count(DISTINCT so.id) FILTER (
           WHERE so.status = ANY(CAST(:paid_statuses AS text[])))        AS order_count,
       count(DISTINCT so.id) FILTER (
           WHERE so.status = 'CANCELLED')                                AS cancelled_order_count,
@@ -1378,7 +1041,9 @@ _SQL_ROI_ORDER_SCOPE = text(
                         WHERE sh.order_pk = so.id))                      AS overseas_cancelled_order_count,
       coalesce(sum(sl.quantity * sl.unit_price) FILTER (
           WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-             OR so.status = 'CANCELLED'), 0)                            AS gmv
+             OR so.status = 'CANCELLED'), 0)                            AS """
+
+_SQL_ROI_ORDER_SCOPE_FROM = """
     FROM commerce.sales_order_lines sl
     JOIN commerce.sales_orders so ON so.id = sl.order_pk
     WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
@@ -1388,7 +1053,14 @@ _SQL_ROI_ORDER_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    """
+"""
+
+_SQL_ROI_ORDER_SCOPE = text(
+    _SQL_ROI_ORDER_SCOPE_SELECT
+    + _SQL_ROI_ORDER_SCOPE_COLUMNS
+    + "gmv"
+    + _SQL_ROI_ORDER_SCOPE_FROM
+    + "    "
 )
 
 # 主表 SQL ── 跨 SPU 范围 distinct（日维度；order_count/cancelled/total/GMV）
@@ -1396,41 +1068,12 @@ _SQL_ROI_ORDER_SCOPE = text(
 # 过滤用同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天，
 # 按天求和等于窗口口径的全局 distinct。
 _SQL_ROI_ORDER_SCOPE_DAILY = text(
-    """
-    SELECT
-      so.shop_pk,
-      (coalesce(so.order_time, so.paid_at)
-          AT TIME ZONE :reporting_timezone)::date                AS report_day,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = ANY(CAST(:paid_statuses AS text[])))        AS order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED')                                AS cancelled_order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED'
-            AND NOT EXISTS (SELECT 1 FROM fulfillment.shipments sh
-                            JOIN fulfillment.tracking_events te
-                              ON te.shipment_id = sh.id AND te.action_code = :ac
-                            WHERE sh.order_pk = so.id))                  AS domestic_cancelled_order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED'
-            AND EXISTS (SELECT 1 FROM fulfillment.shipments sh
-                        JOIN fulfillment.tracking_events te
-                          ON te.shipment_id = sh.id AND te.action_code = :ac
-                        WHERE sh.order_pk = so.id))                      AS overseas_cancelled_order_count,
-      coalesce(sum(sl.quantity * sl.unit_price) FILTER (
-          WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-             OR so.status = 'CANCELLED'), 0)                            AS gmv_vnd
-    FROM commerce.sales_order_lines sl
-    JOIN commerce.sales_orders so ON so.id = sl.order_pk
-    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
-      AND (so.status = ANY(CAST(:paid_statuses AS text[]))
-           OR so.status = 'CANCELLED')
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY so.shop_pk, report_day
-    """
+    _SQL_ROI_ORDER_SCOPE_SELECT
+    + _SQL_ROI_ORDER_SCOPE_DAILY_SELECT_DAY
+    + _SQL_ROI_ORDER_SCOPE_COLUMNS
+    + "gmv_vnd"
+    + _SQL_ROI_ORDER_SCOPE_FROM
+    + "    GROUP BY so.shop_pk, report_day\n    "
 )
 
 _SQL_ROI_WINDOW = text(
@@ -1518,207 +1161,6 @@ _SQL_ROI_UNATTRIBUTED = text(
 )
 
 # ═════════════════════════════════════════════════════════════════════
-# 明细 SQL（§6.3；原行内钻取面板已删除，仅 explain_spu 使用）
-# ═════════════════════════════════════════════════════════════════════
-
-# /orders — 单 SPU 窗口内订单 + 物流 + tracking
-_SQL_DETAIL_ORDERS = text(
-    """
-    SELECT so.id AS order_pk,
-           so.order_id,
-           so.status,
-           coalesce(so.paid_at, so.order_time) AS paid_at,
-           so.paid_at AS actual_paid_at,
-           sl.quantity AS qty,
-           (sl.quantity * sl.unit_price) AS line_gmv_vnd,
-           EXISTS (SELECT 1 FROM fulfillment.shipments sh
-                   JOIN fulfillment.tracking_events te
-                     ON te.shipment_id = sh.id AND te.action_code = :ac
-                   WHERE sh.order_pk = so.id) AS arrived_overseas,
-           (SELECT SUM(sc.amount) FROM finance.settlement_transactions st
-            JOIN finance.settlement_components sc
-              ON sc.transaction_id = st.id AND sc.component_code = 'SETTLEMENT'
-            WHERE st.order_pk = so.id) AS settlement_vnd,
-           sh.id AS shipment_pk,
-           sh.status AS shipment_status,
-           sh.delivered_at AS shipment_delivered_at,
-           EXISTS (SELECT 1 FROM finance.settlement_transactions st
-                   WHERE st.order_pk = so.id) AS is_settled,
-           EXISTS (SELECT 1 FROM fulfillment.shipments sh2
-                   JOIN fulfillment.tracking_events te
-                     ON te.shipment_id = sh2.id
-                   WHERE sh2.order_pk = so.id
-                     AND te.action_code = :returned_to_seller_action_code)
-               AS is_terminal_full_loss,
-           EXISTS (SELECT 1 FROM fulfillment.shipments sh2
-                   WHERE sh2.order_pk = so.id
-                     AND (
-                         sh2.status = ANY(CAST(
-                             :delivery_terminal_shipment_statuses AS text[]
-                         ))
-                         OR sh2.delivered_at IS NOT NULL
-                         OR EXISTS (
-                             SELECT 1 FROM fulfillment.tracking_events te
-                             WHERE te.shipment_id = sh2.id
-                               AND te.action_code = :delivered_action_code
-                         )
-                     )) AS has_delivery_terminal_shipment,
-           sh.tracking_number AS shipment_tracking_number
-    FROM commerce.sales_order_lines sl
-    JOIN commerce.sales_orders so ON so.id = sl.order_pk
-    LEFT JOIN fulfillment.shipments sh ON sh.order_pk = so.id
-    WHERE sl.spu_pk = :spu_pk
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    ORDER BY coalesce(so.order_time, so.paid_at) DESC NULLS LAST, so.id DESC
-    LIMIT :lim
-    """
-)
-
-_SQL_DETAIL_STRICT_REFUNDS = text(
-    """
-    SELECT c.order_pk, coalesce(sum(cl.refund_amount), 0) AS refund_amount
-    FROM after_sales.cases c
-    JOIN after_sales.case_lines cl ON cl.case_id = c.id
-    WHERE c.order_pk = ANY(CAST(:order_pks AS bigint[]))
-      AND c.status IN (:st0, :st1)
-      AND c.case_type IN (
-          'REFUND_ONLY', 'RETURN_AND_REFUND', 'CANCELLATION', 'CANCEL'
-      )
-    GROUP BY c.order_pk
-    """
-)
-
-_SQL_DETAIL_SETTLED_REFUNDS = text(
-    """
-    SELECT st.order_pk,
-           coalesce(sum(sc.amount) FILTER (
-               WHERE sc.component_code = 'CUSTOMER_REFUND'), 0) AS refund_amount
-    FROM finance.settlement_transactions st
-    JOIN finance.settlement_components sc ON sc.transaction_id = st.id
-    WHERE st.order_pk = ANY(CAST(:order_pks AS bigint[]))
-    GROUP BY st.order_pk
-    """
-)
-
-_SQL_DETAIL_TRACKING = text(
-    """
-    SELECT te.shipment_id, te.action_code,
-           te.event_at,
-           te.description
-    FROM fulfillment.tracking_events te
-    WHERE te.shipment_id = ANY(CAST(:shipment_pks AS bigint[]))
-    ORDER BY te.shipment_id, te.event_at ASC NULLS LAST, te.id ASC
-    """
-)
-
-# /settlements — 已结算订单的组件拆分
-_SQL_DETAIL_SETTLEMENTS = text(
-    """
-    SELECT so.id AS order_pk,
-           so.order_id,
-           so.status AS order_status,
-           st.id AS txn_pk,
-           st.transaction_time AS statement_time
-    FROM commerce.sales_orders so
-    JOIN finance.settlement_transactions st ON st.order_pk = so.id
-    WHERE so.id IN (
-        SELECT order_pk FROM commerce.sales_order_lines
-        WHERE spu_pk = :spu_pk
-    )
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
-    ORDER BY st.transaction_time DESC NULLS LAST, st.id DESC
-    """
-)
-
-# Shared by orders and settlements; the denominator includes unmapped/other SPUs.
-_SQL_DETAIL_ORDER_GMV = text(
-    """
-    SELECT sl.order_pk,
-           COALESCE(SUM(sl.quantity * sl.unit_price), 0) AS order_gmv_vnd,
-           COALESCE(SUM(sl.quantity * sl.unit_price)
-               FILTER (WHERE sl.spu_pk = CAST(:spu_pk AS bigint)), 0) AS spu_gmv_vnd
-    FROM commerce.sales_order_lines sl
-    WHERE sl.order_pk = ANY(CAST(:order_pks AS bigint[]))
-    GROUP BY sl.order_pk
-    """
-)
-
-_SQL_DETAIL_SETTLE_COMPONENTS = text(
-    """
-    SELECT sc.transaction_id, sc.component_code, sc.amount, sc.currency
-    FROM finance.settlement_components sc
-    WHERE sc.transaction_id = ANY(CAST(:txn_pks AS bigint[]))
-    ORDER BY sc.transaction_id, sc.component_code
-    """
-)
-
-# /cases — 售后 case（带 order_id 关联）
-_SQL_DETAIL_CASES = text(
-    """
-    SELECT c.id AS case_pk,
-           c.external_case_id AS case_id,
-           c.order_pk,
-           so.order_id,
-           c.case_type,
-           c.status,
-           cl.quantity,
-           cl.refund_amount,
-           c.reason_code,
-           c.reason_text,
-           c.updated_at_source,
-           sl.spu_pk
-    FROM after_sales.cases c
-    LEFT JOIN after_sales.case_lines cl ON cl.case_id = c.id
-    LEFT JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
-    LEFT JOIN commerce.sales_orders so ON so.id = c.order_pk
-    WHERE sl.spu_pk = :spu_pk
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    ORDER BY c.updated_at_source DESC NULLS LAST, c.id DESC
-    """
-)
-
-# /ads — scoped campaign × SPU; costs remain daily facts, state is current.
-# 主表 _SQL_ROI_AD 同语义；每日事实按本地日期边界裁剪。
-_SQL_DETAIL_ADS = text(
-    """
-    WITH costs AS (
-        SELECT d.seller_id, d.advertiser_id, d.campaign_id,
-               sum(d.mixed_real_cost) AS spend,
-               sum(d.onsite_roi2_shopping_sku)::bigint AS ad_orders,
-               min(d.day) AS first_day,
-               max(d.day) AS last_day
-        FROM plugin.ad_daily d
-        JOIN commerce.shops s ON s.platform = 'tiktok' AND s.shop_id = d.seller_id
-        JOIN commerce.products_spu cp ON cp.shop_pk = s.id AND cp.spu_id = d.product_id
-        WHERE cp.id = :spu_pk
-          AND d.endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-          AND (CAST(:ad_start AS date) IS NULL
-               OR d.day >= CAST(:ad_start AS date))
-          AND (CAST(:ad_end AS date) IS NULL
-               OR d.day < CAST(:ad_end AS date))
-        GROUP BY d.seller_id, d.advertiser_id, d.campaign_id
-    )
-    SELECT costs.*, to_jsonb(campaign) AS campaign_snapshot
-    FROM costs
-    LEFT JOIN plugin.ad_campaigns campaign
-      ON campaign.seller_id = costs.seller_id
-      AND campaign.advertiser_id = costs.advertiser_id
-      AND campaign.campaign_id = costs.campaign_id
-    ORDER BY costs.last_day DESC NULLS LAST, costs.campaign_id, costs.advertiser_id
-    """
-)
-
-
-# ═════════════════════════════════════════════════════════════════════
 # 工具函数
 # ═════════════════════════════════════════════════════════════════════
 
@@ -1765,13 +1207,6 @@ def _resolve_conversion_rates(sess: Session) -> tuple[Decimal, Decimal]:
     """Return exact USD→CNY and VND-per-CNY rates from one snapshot."""
     basis = _resolve_fx_basis(sess)
     return basis.usd_cny, _vnd_per_cny(basis)
-
-
-def _row_int(value: Any) -> int:
-    try:
-        return int(value) if value is not None else 0
-    except (TypeError, ValueError):
-        return 0
 
 
 def _shop_reporting_timezone(
@@ -1849,7 +1284,7 @@ def _load_shop_fee_estimates(
 
 
 def _fee_estimates_from_rows(
-    rows: list[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
 ) -> dict[int, ShopFeeRateEstimate]:
     # 这里不再套 int()：列值是 psycopg 直接返回的 Python int/Decimal，
     # 多余的类型转换还会触发 pi-lens 的 unchecked-throwing-call-python。
@@ -1990,7 +1425,7 @@ def shop_daily_profit_inputs(
 
 def _shop_daily_forecasts(
     result: dict[date | None, ShopDailyProfitInputs], *,
-    rows: dict[str, list[dict[str, Any]]], catalog: list[dict[str, Any]],
+    rows: dict[str, list[dict[str, Any]]], catalog: Sequence[Mapping[str, Any]],
     costs: dict[int, tuple[Decimal, str]], fee_entry: ShopFeeRateEntry,
     vnd_per_cny: Decimal,
 ) -> None:
@@ -2025,32 +1460,22 @@ def _shop_daily_forecasts(
             sales_by_day[day].keys() | losses_by_day[day].keys()
             | (projection_by_day[day].keys() - {None})
         )
-        daily_catalog = [catalog_by_pk[pk] for pk in sorted(active_pks)]
+        daily_catalog = [catalog_by_pk[pk] for pk in sorted(pk for pk in active_pks if pk is not None)]
         formulas = {}
         projection_map = {}
         for cat in daily_catalog:
             pk = int(cat["spu_pk"])
             sales = sales_by_day[day].get(pk, {})
             loss = losses_by_day[day].get(pk, {})
-            formulas[pk] = calculate(FormulaInput(
-                spend_usd=Decimal(0), ad_gmv_usd=Decimal(0), ad_orders=0,
-                order_count=_row_int(sales.get("order_count")),
-                cancelled_orders=0, domestic_cancelled_orders=0, overseas_cancelled_orders=0,
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(loss.get("full_loss_cancelled_qty")),
-                strict_full_loss_qty=_row_int(loss.get("current_strict_full_loss_qty")),
-                strict_full_loss_order_count=0, refund_order_count=0,
-                refund_only_qty=0, refund_return_qty=0,
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
-                unsettled_sales_vnd=Decimal(sales.get("unsettled_sales_vnd") or 0),
-                confirmed_unsettled_refund_vnd=Decimal(sales.get("confirmed_unsettled_refund_vnd") or 0),
-                refund_only_vnd=Decimal(0), refund_return_vnd=Decimal(0),
-                refund_cancelled_vnd=Decimal(0), cancelled_sales_vnd=Decimal(0),
-                unit_cost_cny=costs[pk][0], usd_cny=Decimal(1), usd_vnd=vnd_per_cny,
-                unsettled_fee_rate=fee_entry.fee_rate,
-            ))
+            formulas[pk] = calculate(
+                shop_daily_formula_input(
+                    sales=sales,
+                    full_loss=loss,
+                    unit_cost_cny=costs[pk][0],
+                    vnd_per_cny=vnd_per_cny,
+                    fee_rate=fee_entry.fee_rate,
+                )
+            )
             # Sample-only SPUs contribute observations with zero target facts.
             if empty_projection:
                 projection_map[pk] = {
@@ -2190,137 +1615,29 @@ def _projection_scope_aggregate(
         "unresolved_unsettled_sales_cny": Decimal(0),
     }
 
-    def row_int(row: Mapping[str, Any] | None, key: str) -> int:
-        return _row_int(row[key]) if row is not None else 0
-
-    def row_decimal(row: Mapping[str, Any] | None, key: str) -> Decimal:
-        return Decimal(row[key] or 0) if row is not None else Decimal(0)
-
-    def projection_vnd(row: Mapping[str, Any] | None, key: str) -> Decimal:
-        return row_decimal(row, key) / vnd_per_cny
-
     for cat in cats:
         pk = int(cat["spu_pk"])
-        formula = current_by_spu[pk]
-        facts = projection_map.get(pk)
-        fee = shop_fee[int(cat["shop_pk"])].fee_rate
-        unit_cost = formula.unit_cost_cny
-        one_minus_fee = Decimal(1) - fee
-        p = facts
-        values: dict[str, Any] = {
-            "projection_basis_order_count": row_int(p, "projection_basis_order_count"),
-            "projection_basis_qty": Decimal(row_int(p, "projection_basis_qty")),
-            "projection_basis_sales_cny": projection_vnd(p, "projection_basis_sales_vnd"),
-            "projection_basis_refund_amount_cny": projection_vnd(
-                p, "projection_basis_refund_amount_vnd"
-            ),
-            "projection_terminal_basis_order_count": row_int(
-                p, "projection_terminal_basis_order_count"
-            ),
-            "projection_terminal_basis_sales_cny": projection_vnd(
-                p, "projection_terminal_basis_sales_vnd"
-            ),
-            "projection_terminal_full_loss_sales_cny": projection_vnd(
-                p, "projection_terminal_full_loss_sales_vnd"
-            ),
-            "projection_terminal_full_loss_order_count": row_int(
-                p, "projection_terminal_full_loss_order_count"
-            ),
-            "projection_terminal_full_loss_qty": Decimal(
-                row_int(p, "projection_terminal_full_loss_qty")
-            ),
-            "projection_completed_basis_order_count": row_int(
-                p, "projection_completed_basis_order_count"
-            ),
-            "projection_completed_full_loss_order_count": row_int(
-                p, "projection_completed_full_loss_order_count"
-            ),
-            "projection_delivered_basis_order_count": row_int(
-                p, "projection_delivered_basis_order_count"
-            ),
-            "projection_delivered_full_loss_order_count": row_int(
-                p, "projection_delivered_full_loss_order_count"
-            ),
-            "unsettled_order_count": row_int(p, "unsettled_order_count"),
-            "confirmed_unsettled_full_loss_order_count": row_int(
-                p, "confirmed_unsettled_full_loss_order_count"
-            ),
-            "confirmed_unsettled_full_loss_qty": Decimal(
-                row_int(p, "confirmed_unsettled_full_loss_qty")
-            ),
-            "unresolved_unsettled_order_count": row_int(
-                p, "unresolved_unsettled_order_count"
-            ),
-            "full_loss_exposure_unsettled_order_count": row_int(
-                p, "full_loss_exposure_unsettled_order_count"
-            ),
-            "confirmed_full_loss_exposure_order_count": row_int(
-                p, "confirmed_full_loss_exposure_order_count"
-            ),
-            "confirmed_full_loss_exposure_qty": Decimal(
-                row_int(p, "confirmed_full_loss_exposure_qty")
-            ),
-            "unresolved_full_loss_exposure_order_count": row_int(
-                p, "unresolved_full_loss_exposure_order_count"
-            ),
-            "unresolved_full_loss_exposure_qty": Decimal(
-                row_int(p, "unresolved_full_loss_exposure_qty")
-            ),
-            "unresolved_full_loss_exposure_cogs_cny": Decimal(
-                row_int(p, "unresolved_full_loss_exposure_qty")
-            )
-            * unit_cost,
-            "unsettled_sales_after_fee_cny": formula.unsettled_sales_cny
-            * one_minus_fee,
-            "full_loss_exposure_unsettled_sales_after_fee_cny": projection_vnd(
-                p, "full_loss_exposure_unsettled_sales_vnd"
-            )
-            * one_minus_fee,
-            "confirmed_unsettled_refund_after_fee_cny": projection_vnd(
-                p, "confirmed_unsettled_refund_amount_vnd"
-            )
-            * one_minus_fee,
-            "confirmed_full_loss_exposure_refund_after_fee_cny": projection_vnd(
-                p, "confirmed_full_loss_exposure_refund_amount_vnd"
-            )
-            * one_minus_fee,
-            "unresolved_unsettled_qty": Decimal(
-                row_int(p, "unresolved_unsettled_qty")
-            ),
-            "unresolved_unsettled_sales_after_fee_cny": projection_vnd(
-                p, "unresolved_unsettled_sales_vnd"
-            )
-            * one_minus_fee,
-            "unresolved_unsettled_cogs_cny": Decimal(
-                row_int(p, "unresolved_unsettled_qty")
-            )
-            * unit_cost,
-            "settled_net_cny": formula.settled_net_cny,
-            "observed_full_loss_qty": Decimal(
-                row_int(facts, "current_strict_full_loss_qty")
-            ),
-            "observed_full_loss_cost_cny": formula.strict_full_loss_cost_cny,
-            "current_unsettled_net_cny": formula.unsettled_net_cny,
-            "current_cogs_kept_cny": formula.cogs_kept_cny,
-            "cogs_total_cny": formula.cogs_all_cny,
-            "spend_cny": formula.spend_cny,
-            "ad_gmv_cny": formula.ad_gmv_cny,
-            "current_net_revenue_cny": formula.net_revenue_cny,
-            "current_net_profit_cny": formula.net_profit_cny,
-        }
-        for name, value in values.items():
-            sum_fields[name] += value
-        extra["full_loss_exposure_unsettled_sales_cny"] += projection_vnd(
-            p, "full_loss_exposure_unsettled_sales_vnd"
+        # 原始投影行 → ProjectionInput 的转换由 _assembly 单一所有；
+        # scope 口径只是把逐 SPU 输入求和后走同一个纯公式。
+        assembled = assemble_projection(
+            projection_map.get(pk),
+            formula=current_by_spu[pk],
+            fee_rate=shop_fee[int(cat["shop_pk"])].fee_rate,
+            vnd_per_cny=vnd_per_cny,
         )
-        extra["confirmed_unsettled_refund_amount_cny"] += projection_vnd(
-            p, "confirmed_unsettled_refund_amount_vnd"
+        for name in sum_fields:
+            sum_fields[name] += getattr(assembled.input, name)
+        extra["full_loss_exposure_unsettled_sales_cny"] += (
+            assembled.full_loss_exposure_unsettled_sales_cny
         )
-        extra["confirmed_full_loss_exposure_refund_amount_cny"] += projection_vnd(
-            p, "confirmed_full_loss_exposure_refund_amount_vnd"
+        extra["confirmed_unsettled_refund_amount_cny"] += (
+            assembled.confirmed_unsettled_refund_amount_cny
         )
-        extra["unresolved_unsettled_sales_cny"] += projection_vnd(
-            p, "unresolved_unsettled_sales_vnd"
+        extra["confirmed_full_loss_exposure_refund_amount_cny"] += (
+            assembled.confirmed_full_loss_exposure_refund_amount_cny
+        )
+        extra["unresolved_unsettled_sales_cny"] += (
+            assembled.unresolved_unsettled_sales_cny
         )
 
     if projection_counts_row is not None:
@@ -2737,72 +2054,16 @@ def _query_spu_roi(
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
         sales = sales_map.get(pk)
-        projection_facts = projection_map.get(pk)
-        spend_usd = Decimal(ad["spend"]) if ad else Decimal(0)
-        gmv_ad_usd = Decimal(ad["gmv_ad"]) if ad else Decimal(0)
-        ad_orders = _row_int(ad["ad_orders"]) if ad else 0
-        ad_count = _row_int(ad["ad_count"]) if ad else 0
-        ad_first_day = ad["ad_first_day"] if ad else None
-        ad_last_day = ad["ad_last_day"] if ad else None
-
-        order_count = _row_int(sales["order_count"]) if sales else 0
-        units_sold = _row_int(sales["units_sold"]) if sales else 0
-        sales_vnd = Decimal(sales["sales_vnd"] or 0) if sales else Decimal(0)
-        settled_net_vnd = (
-            Decimal(sales["settled_net_vnd"] or 0) if sales else Decimal(0)
-        )
-        settled_sales_vnd = (
-            Decimal(sales["settled_sales_vnd"] or 0) if sales else Decimal(0)
-        )
-        unsettled_sales_vnd = (
-            Decimal(sales["unsettled_sales_vnd"] or 0) if sales else Decimal(0)
-        )
-        confirmed_unsettled_refund_vnd = (
-            Decimal(sales["confirmed_unsettled_refund_vnd"] or 0)
-            if sales
-            else Decimal(0)
-        )
-        settled_order_count = _row_int(sales["settled_order_count"]) if sales else 0
-
-        flc_qty = (
-            _row_int(projection_facts["current_strict_full_loss_cancelled_qty"])
-            if projection_facts else 0
-        )
-        strict_full_loss_qty = (
-            _row_int(projection_facts["current_strict_full_loss_qty"])
-            if projection_facts else 0
-        )
-        strict_full_loss_order_count = (
-            _row_int(projection_facts["current_strict_full_loss_order_count"])
-            if projection_facts else 0
-        )
-
         rs = rs_map.get(pk)
-        cancelled_orders = _row_int(rs["cancelled_order_count"]) if rs else 0
-        domestic_cancelled_orders = (
-            _row_int(rs["domestic_cancelled_order_count"]) if rs else 0
-        )
-        overseas_cancelled_orders = (
-            _row_int(rs["overseas_cancelled_order_count"]) if rs else 0
-        )
-        refund_order_count = _row_int(rs["refund_order_count"]) if rs else 0
-        cancelled_sales_vnd = Decimal(rs["cancelled_sales"]) if rs else Decimal(0)
-
         refund = refund_map.get(pk)
-        refund_only_qty = _row_int(refund["refund_only_qty"]) if refund else 0
-        refund_return_qty = _row_int(refund["refund_return_qty"]) if refund else 0
-        refund_cancelled_qty = _row_int(refund["refund_cancelled_qty"]) if refund else 0
-        refund_cancelled_missing = (
-            _row_int(refund["refund_cancelled_missing_lines"]) if refund else 0
-        )
-        refund_only_vnd = (
-            Decimal(refund["refund_only_amount"]) if refund else Decimal(0)
-        )
-        refund_return_vnd = (
-            Decimal(refund["refund_return_amount"]) if refund else Decimal(0)
-        )
-        refund_cancelled_vnd = (
-            Decimal(refund["refund_cancelled_amount"]) if refund else Decimal(0)
+        projection_facts = projection_map.get(pk)
+        # 已读事实行 → 规范窗口事实 → FormulaInput：装配由 _assembly 单一所有。
+        facts = spu_window_facts_from_rows(
+            ad=ad,
+            sales=sales,
+            row_status=rs,
+            refunds=refund,
+            full_loss=projection_facts,
         )
 
         # 成本解析（D1 全链）与纯 v10 公式。
@@ -2810,43 +2071,20 @@ def _query_spu_roi(
         fee_entry = shop_fee[int(cat["shop_pk"])]
         row_rate, row_fee_source = fee_entry.fee_rate, fee_entry.source
         formula = calculate(
-            FormulaInput(
-                spend_usd=spend_usd,
-                ad_gmv_usd=gmv_ad_usd,
-                ad_orders=ad_orders,
-                order_count=order_count,
-                cancelled_orders=cancelled_orders,
-                domestic_cancelled_orders=domestic_cancelled_orders,
-                overseas_cancelled_orders=overseas_cancelled_orders,
-                units_sold=units_sold,
-                strict_full_loss_cancelled_qty=flc_qty,
-                strict_full_loss_qty=strict_full_loss_qty,
-                strict_full_loss_order_count=strict_full_loss_order_count,
-                refund_order_count=refund_order_count,
-                refund_only_qty=refund_only_qty,
-                refund_return_qty=refund_return_qty,
-                sales_vnd=sales_vnd,
-                settled_net_vnd=settled_net_vnd,
-                settled_sales_vnd=settled_sales_vnd,
-                unsettled_sales_vnd=unsettled_sales_vnd,
-                confirmed_unsettled_refund_vnd=confirmed_unsettled_refund_vnd,
-                refund_only_vnd=refund_only_vnd,
-                refund_return_vnd=refund_return_vnd,
-                refund_cancelled_vnd=refund_cancelled_vnd,
-                cancelled_sales_vnd=cancelled_sales_vnd,
+            facts.formula_input(
                 unit_cost_cny=unit_cost_cny,
                 usd_cny=fx_usd_cny,
                 usd_vnd=fx_usd_vnd,
-                unsettled_fee_rate=row_rate,
+                fee_rate=row_rate,
             )
         )
         current_by_spu[pk] = formula
         has_activity = (
             ad is not None
             or sales is not None
-            or refund_map.get(pk) is not None
+            or refund is not None
             or rs is not None
-            or strict_full_loss_order_count != 0
+            or facts.strict_full_loss_order_count != 0
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
         if not has_activity and not (
@@ -2854,302 +2092,15 @@ def _query_spu_roi(
         ):
             continue
 
-        projection_basis_order_count = (
-            _row_int(projection_facts["projection_basis_order_count"])
-            if projection_facts
-            else 0
+        # 原始投影行 → ProjectionInput → 行级投影：同样由 _assembly 单一所有。
+        assembled = assemble_projection(
+            projection_facts,
+            formula=formula,
+            fee_rate=row_rate,
+            vnd_per_cny=vnd_per_cny,
         )
-        projection_basis_qty = (
-            _row_int(projection_facts["projection_basis_qty"])
-            if projection_facts
-            else 0
-        )
-        projection_basis_sales_cny = (
-            Decimal(projection_facts["projection_basis_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_basis_refund_amount_cny = (
-            Decimal(projection_facts["projection_basis_refund_amount_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_basis_order_count = (
-            _row_int(projection_facts["projection_terminal_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_terminal_basis_sales_cny = (
-            Decimal(projection_facts["projection_terminal_basis_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_full_loss_sales_cny = (
-            Decimal(
-                projection_facts["projection_terminal_full_loss_sales_vnd"] or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        projection_terminal_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_terminal_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        projection_terminal_full_loss_qty = (
-            _row_int(projection_facts["projection_terminal_full_loss_qty"])
-            if projection_facts
-            else 0
-        )
-        projection_completed_basis_order_count = (
-            _row_int(projection_facts["projection_completed_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_completed_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_completed_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        projection_delivered_basis_order_count = (
-            _row_int(projection_facts["projection_delivered_basis_order_count"])
-            if projection_facts
-            else 0
-        )
-        projection_delivered_full_loss_order_count = (
-            _row_int(
-                projection_facts["projection_delivered_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        unsettled_order_count = (
-            _row_int(projection_facts["unsettled_order_count"])
-            if projection_facts
-            else 0
-        )
-        full_loss_exposure_unsettled_order_count = (
-            _row_int(
-                projection_facts["full_loss_exposure_unsettled_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        unresolved_unsettled_order_count = (
-            _row_int(projection_facts["unresolved_unsettled_order_count"])
-            if projection_facts
-            else 0
-        )
-        unresolved_full_loss_exposure_order_count = (
-            _row_int(
-                projection_facts["unresolved_full_loss_exposure_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_unsettled_refund_amount_cny = (
-            Decimal(projection_facts["confirmed_unsettled_refund_amount_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        confirmed_full_loss_exposure_refund_amount_cny = (
-            Decimal(
-                projection_facts[
-                    "confirmed_full_loss_exposure_refund_amount_vnd"
-                ]
-                or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        confirmed_unsettled_full_loss_order_count = (
-            _row_int(
-                projection_facts["confirmed_unsettled_full_loss_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_full_loss_exposure_order_count = (
-            _row_int(
-                projection_facts["confirmed_full_loss_exposure_order_count"]
-            )
-            if projection_facts
-            else 0
-        )
-        confirmed_unsettled_full_loss_qty = (
-            _row_int(projection_facts["confirmed_unsettled_full_loss_qty"])
-            if projection_facts
-            else 0
-        )
-        confirmed_full_loss_exposure_qty = (
-            _row_int(projection_facts["confirmed_full_loss_exposure_qty"])
-            if projection_facts
-            else 0
-        )
-        unresolved_unsettled_qty = (
-            _row_int(projection_facts["unresolved_unsettled_qty"])
-            if projection_facts
-            else 0
-        )
-        unresolved_full_loss_exposure_qty = (
-            _row_int(projection_facts["unresolved_full_loss_exposure_qty"])
-            if projection_facts
-            else 0
-        )
-        full_loss_exposure_unsettled_sales_cny = (
-            Decimal(
-                projection_facts["full_loss_exposure_unsettled_sales_vnd"] or 0
-            )
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        unresolved_unsettled_sales_cny = (
-            Decimal(projection_facts["unresolved_unsettled_sales_vnd"] or 0)
-            / vnd_per_cny
-            if projection_facts
-            else Decimal(0)
-        )
-        spend_cny = formula.spend_cny
-        gmv_ad_cny = formula.ad_gmv_cny
-        unit_cost_cny = formula.unit_cost_cny
-        sales_cny = formula.sales_cny
-        effective_sales_cny = formula.effective_sales_cny
-        settled_net_cny = formula.settled_net_cny
-        settled_sales_cny = formula.settled_sales_cny
-        unsettled_sales_cny = formula.unsettled_sales_cny
-        refund_only_cny = formula.refund_only_cny
-        refund_return_cny = formula.refund_return_cny
-        refund_net_cny = formula.refund_net_cny
-        refund_cancelled_cny = formula.refund_cancelled_cny
-        net_revenue_cny = formula.net_revenue_cny
-        platform_fee_cny = formula.platform_fee_cny
-        strict_full_loss_cost_cny = formula.strict_full_loss_cost_cny
-        net_profit_cny = formula.net_profit_cny
-        roi_real = formula.roi_real
-        roi_breakeven = formula.roi_breakeven
-        ad_system_actual_roi = formula.ad_system_actual_roi
-        ad_system_breakeven_roi = formula.ad_system_breakeven_roi
-        ad_system_max_ad_spend = formula.ad_system_max_ad_spend_cny
-        ad_system_remaining_ad_spend_capacity = (
-            formula.ad_system_remaining_ad_spend_capacity_cny
-        )
-        cpa_cny = formula.cpa_cny
-        roi_l0 = formula.roi_l0
-        refund_rate = formula.refund_rate
-        refund_amount_rate = formula.refund_amount_rate
-        gmv_sales_cny = formula.gmv_sales_cny
-        strict_full_loss_rate = formula.strict_full_loss_rate
-        strict_full_loss_qty_rate = formula.strict_full_loss_qty_rate
-        cancel_rate = formula.cancel_rate
-        refund_rate_qty = formula.refund_rate_qty
-
-        one_minus_fee = Decimal(1) - row_rate
-        projection = calculate_projection(
-            ProjectionInput(
-                projection_basis_order_count=projection_basis_order_count,
-                projection_basis_qty=Decimal(projection_basis_qty),
-                projection_basis_sales_cny=projection_basis_sales_cny,
-                projection_basis_refund_amount_cny=(
-                    projection_basis_refund_amount_cny
-                ),
-                projection_terminal_basis_order_count=(
-                    projection_terminal_basis_order_count
-                ),
-                projection_terminal_basis_sales_cny=(
-                    projection_terminal_basis_sales_cny
-                ),
-                projection_terminal_full_loss_sales_cny=(
-                    projection_terminal_full_loss_sales_cny
-                ),
-                projection_terminal_full_loss_order_count=(
-                    projection_terminal_full_loss_order_count
-                ),
-                projection_terminal_full_loss_qty=Decimal(
-                    projection_terminal_full_loss_qty
-                ),
-                projection_completed_basis_order_count=(
-                    projection_completed_basis_order_count
-                ),
-                projection_completed_full_loss_order_count=(
-                    projection_completed_full_loss_order_count
-                ),
-                projection_delivered_basis_order_count=(
-                    projection_delivered_basis_order_count
-                ),
-                projection_delivered_full_loss_order_count=(
-                    projection_delivered_full_loss_order_count
-                ),
-                unsettled_order_count=unsettled_order_count,
-                confirmed_unsettled_full_loss_order_count=(
-                    confirmed_unsettled_full_loss_order_count
-                ),
-                confirmed_unsettled_full_loss_qty=Decimal(
-                    confirmed_unsettled_full_loss_qty
-                ),
-                unresolved_unsettled_order_count=(
-                    unresolved_unsettled_order_count
-                ),
-                full_loss_exposure_unsettled_order_count=(
-                    full_loss_exposure_unsettled_order_count
-                ),
-                confirmed_full_loss_exposure_order_count=(
-                    confirmed_full_loss_exposure_order_count
-                ),
-                confirmed_full_loss_exposure_qty=Decimal(
-                    confirmed_full_loss_exposure_qty
-                ),
-                unresolved_full_loss_exposure_order_count=(
-                    unresolved_full_loss_exposure_order_count
-                ),
-                unresolved_full_loss_exposure_qty=Decimal(
-                    unresolved_full_loss_exposure_qty
-                ),
-                unresolved_full_loss_exposure_cogs_cny=(
-                    Decimal(unresolved_full_loss_exposure_qty) * unit_cost_cny
-                ),
-                unsettled_sales_after_fee_cny=(
-                    unsettled_sales_cny * one_minus_fee
-                ),
-                full_loss_exposure_unsettled_sales_after_fee_cny=(
-                    full_loss_exposure_unsettled_sales_cny * one_minus_fee
-                ),
-                confirmed_unsettled_refund_after_fee_cny=(
-                    confirmed_unsettled_refund_amount_cny * one_minus_fee
-                ),
-                confirmed_full_loss_exposure_refund_after_fee_cny=(
-                    confirmed_full_loss_exposure_refund_amount_cny
-                    * one_minus_fee
-                ),
-                unresolved_unsettled_qty=Decimal(unresolved_unsettled_qty),
-                unresolved_unsettled_sales_after_fee_cny=(
-                    unresolved_unsettled_sales_cny * one_minus_fee
-                ),
-                unresolved_unsettled_cogs_cny=(
-                    Decimal(unresolved_unsettled_qty) * unit_cost_cny
-                ),
-                settled_net_cny=settled_net_cny,
-                observed_full_loss_qty=Decimal(strict_full_loss_qty),
-                observed_full_loss_cost_cny=strict_full_loss_cost_cny,
-                current_unsettled_net_cny=formula.unsettled_net_cny,
-                current_cogs_kept_cny=formula.cogs_kept_cny,
-                cogs_total_cny=formula.cogs_all_cny,
-                spend_cny=spend_cny,
-                ad_gmv_cny=gmv_ad_cny,
-                current_net_revenue_cny=net_revenue_cny,
-                current_net_profit_cny=net_profit_cny,
-            )
-        )
+        proj_in = assembled.input
+        projection = calculate_projection(proj_in)
 
         all_rows.append(
             {
@@ -3160,148 +2111,150 @@ def _query_spu_roi(
                 "main_image_url": cat["main_image_url"],
                 "shop_id": cat["shop_id"],
                 "shop_name": cat["shop_name"],
-                "ad_count": ad_count,
-                "ad_orders": ad_orders,
-                "spend": spend_cny,
-                "gmv_ad": gmv_ad_cny,
-                "roi_l0": roi_l0,
-                "ad_first_day": ad_first_day,
-                "ad_last_day": ad_last_day,
+                "ad_count": facts.ad_count,
+                "ad_orders": facts.ad_orders,
+                "spend": formula.spend_cny,
+                "gmv_ad": formula.ad_gmv_cny,
+                "roi_l0": formula.roi_l0,
+                "ad_first_day": facts.ad_first_day,
+                "ad_last_day": facts.ad_last_day,
                 "ad_delivery": ad_delivery_map.get(pk) or _AD_DELIVERY_NONE,
-                "order_count": order_count,
-                "cancelled_order_count": cancelled_orders,
+                "order_count": facts.order_count,
+                "cancelled_order_count": facts.cancelled_orders,
                 "total_orders": formula.total_orders,
                 "effective_order_count": formula.effective_order_count,
                 "effective_order_rate": formula.effective_order_rate,
                 "refund_order_count": formula.refund_order_count,
                 "strict_full_loss_order_count": formula.strict_full_loss_order_count,
-                "domestic_cancelled_order_count": domestic_cancelled_orders,
-                "overseas_cancelled_order_count": overseas_cancelled_orders,
-                "units_sold": units_sold,
-                "sales": sales_cny,
-                "effective_sales": effective_sales_cny,
-                "gmv_sales": gmv_sales_cny,
-                "cancel_rate": cancel_rate,
-                "refund_rate_qty": refund_rate_qty,
-                "refund_only_qty": refund_only_qty,
-                "refund_only_amount": refund_only_cny,
-                "refund_return_qty": refund_return_qty,
-                "refund_return_amount": refund_return_cny,
-                "refund_net_qty": refund_only_qty + refund_return_qty,
-                "refund_net_amount": refund_net_cny,
-                "refund_rate": refund_rate,
-                "refund_amount_rate": refund_amount_rate,
-                "refund_cancelled_qty": refund_cancelled_qty,
-                "refund_cancelled_amount": refund_cancelled_cny,
-                "refund_cancelled_missing_lines": refund_cancelled_missing,
-                "strict_full_loss_cost": strict_full_loss_cost_cny,
-                "net_profit": net_profit_cny,
-                "platform_fee": platform_fee_cny,
-                "roi_real": roi_real,
-                "roi_breakeven": roi_breakeven,
-                "cpa": cpa_cny,
-                "unit_cost_used": unit_cost_cny,
+                "domestic_cancelled_order_count": facts.domestic_cancelled_orders,
+                "overseas_cancelled_order_count": facts.overseas_cancelled_orders,
+                "units_sold": facts.units_sold,
+                "sales": formula.sales_cny,
+                "effective_sales": formula.effective_sales_cny,
+                "gmv_sales": formula.gmv_sales_cny,
+                "cancel_rate": formula.cancel_rate,
+                "refund_rate_qty": formula.refund_rate_qty,
+                "refund_only_qty": facts.refund_only_qty,
+                "refund_only_amount": formula.refund_only_cny,
+                "refund_return_qty": facts.refund_return_qty,
+                "refund_return_amount": formula.refund_return_cny,
+                "refund_net_qty": facts.refund_only_qty + facts.refund_return_qty,
+                "refund_net_amount": formula.refund_net_cny,
+                "refund_rate": formula.refund_rate,
+                "refund_amount_rate": formula.refund_amount_rate,
+                "refund_cancelled_qty": facts.refund_cancelled_qty,
+                "refund_cancelled_amount": formula.refund_cancelled_cny,
+                "refund_cancelled_missing_lines": facts.refund_cancelled_missing_lines,
+                "strict_full_loss_cost": formula.strict_full_loss_cost_cny,
+                "net_profit": formula.net_profit_cny,
+                "platform_fee": formula.platform_fee_cny,
+                "roi_real": formula.roi_real,
+                "roi_breakeven": formula.roi_breakeven,
+                "cpa": formula.cpa_cny,
+                "unit_cost_used": formula.unit_cost_cny,
                 "cost_source": cost_source,
                 # v7 新增字段（§4）
-                "net_revenue": net_revenue_cny,
-                "settled_net": settled_net_cny,
+                "net_revenue": formula.net_revenue_cny,
+                "settled_net": formula.settled_net_cny,
                 "unsettled_net": formula.unsettled_net_cny,
-                "settled_sales": settled_sales_cny,
-                "unsettled_sales": unsettled_sales_cny,
+                "settled_sales": formula.settled_sales_cny,
+                "unsettled_sales": formula.unsettled_sales_cny,
                 "cogs_sold": formula.cogs_sold_cny,
                 "strict_full_loss_cancelled_cogs": formula.strict_full_loss_cancelled_cogs_cny,
                 "cogs_total": formula.cogs_all_cny,
-                "settled_order_count": settled_order_count,
-                "strict_full_loss_qty": strict_full_loss_qty,
-                "strict_full_loss_cancelled_qty": flc_qty,
-                "strict_full_loss_rate": strict_full_loss_rate,
-                "strict_full_loss_qty_rate": strict_full_loss_qty_rate,
-                "ad_system_actual_roi": ad_system_actual_roi,
-                "ad_system_breakeven_roi": ad_system_breakeven_roi,
-                "ad_system_max_ad_spend": ad_system_max_ad_spend,
+                "settled_order_count": facts.settled_order_count,
+                "strict_full_loss_qty": facts.strict_full_loss_qty,
+                "strict_full_loss_cancelled_qty": facts.strict_full_loss_cancelled_qty,
+                "strict_full_loss_rate": formula.strict_full_loss_rate,
+                "strict_full_loss_qty_rate": formula.strict_full_loss_qty_rate,
+                "ad_system_actual_roi": formula.ad_system_actual_roi,
+                "ad_system_breakeven_roi": formula.ad_system_breakeven_roi,
+                "ad_system_max_ad_spend": formula.ad_system_max_ad_spend_cny,
                 "ad_system_remaining_ad_spend_capacity": (
-                    ad_system_remaining_ad_spend_capacity
+                    formula.ad_system_remaining_ad_spend_capacity_cny
                 ),
                 "ad_system_breakeven_roi_status": (FormulaStatus.ESTIMATED_KNOWN_COSTS),
                 "fee_rate_used": row_rate,
                 "fee_source": row_fee_source,
                 "projection_status": projection.status,
-                "projection_basis_order_count": projection_basis_order_count,
-                "projection_basis_qty": projection_basis_qty,
-                "projection_basis_sales": projection_basis_sales_cny,
+                "projection_basis_order_count": proj_in.projection_basis_order_count,
+                "projection_basis_qty": int(proj_in.projection_basis_qty),
+                "projection_basis_sales": proj_in.projection_basis_sales_cny,
                 "projection_basis_refund_amount": (
-                    projection_basis_refund_amount_cny
+                    proj_in.projection_basis_refund_amount_cny
                 ),
                 "projection_terminal_basis_order_count": (
-                    projection_terminal_basis_order_count
+                    proj_in.projection_terminal_basis_order_count
                 ),
                 "projection_terminal_basis_sales": (
-                    projection_terminal_basis_sales_cny
+                    proj_in.projection_terminal_basis_sales_cny
                 ),
                 "projection_terminal_full_loss_sales": (
-                    projection_terminal_full_loss_sales_cny
+                    proj_in.projection_terminal_full_loss_sales_cny
                 ),
                 "projection_terminal_full_loss_order_count": (
-                    projection_terminal_full_loss_order_count
+                    proj_in.projection_terminal_full_loss_order_count
                 ),
-                "projection_terminal_full_loss_qty": (
-                    projection_terminal_full_loss_qty
+                "projection_terminal_full_loss_qty": int(
+                    proj_in.projection_terminal_full_loss_qty
                 ),
                 "projection_completed_basis_order_count": (
-                    projection_completed_basis_order_count
+                    proj_in.projection_completed_basis_order_count
                 ),
                 "projection_completed_full_loss_order_count": (
-                    projection_completed_full_loss_order_count
+                    proj_in.projection_completed_full_loss_order_count
                 ),
                 "projection_delivered_basis_order_count": (
-                    projection_delivered_basis_order_count
+                    proj_in.projection_delivered_basis_order_count
                 ),
                 "projection_delivered_full_loss_order_count": (
-                    projection_delivered_full_loss_order_count
+                    proj_in.projection_delivered_full_loss_order_count
                 ),
                 "projection_refund_amount_rate": projection.refund_amount_rate,
                 "completed_full_loss_rate": projection.completed_full_loss_rate,
                 "delivered_full_loss_rate": projection.delivered_full_loss_rate,
-                "unsettled_order_count": unsettled_order_count,
+                "unsettled_order_count": proj_in.unsettled_order_count,
                 "delivered_unsettled_order_count": max(
                     0,
-                    unsettled_order_count
-                    - full_loss_exposure_unsettled_order_count,
+                    proj_in.unsettled_order_count
+                    - proj_in.full_loss_exposure_unsettled_order_count,
                 ),
                 "full_loss_exposure_unsettled_order_count": (
-                    full_loss_exposure_unsettled_order_count
+                    proj_in.full_loss_exposure_unsettled_order_count
                 ),
                 "confirmed_full_loss_exposure_order_count": (
-                    confirmed_full_loss_exposure_order_count
+                    proj_in.confirmed_full_loss_exposure_order_count
                 ),
-                "confirmed_full_loss_exposure_qty": (
-                    confirmed_full_loss_exposure_qty
+                "confirmed_full_loss_exposure_qty": int(
+                    proj_in.confirmed_full_loss_exposure_qty
                 ),
                 "unresolved_unsettled_order_count": (
-                    unresolved_unsettled_order_count
+                    proj_in.unresolved_unsettled_order_count
                 ),
                 "unresolved_full_loss_exposure_order_count": (
-                    unresolved_full_loss_exposure_order_count
+                    proj_in.unresolved_full_loss_exposure_order_count
                 ),
-                "unresolved_unsettled_qty": unresolved_unsettled_qty,
-                "unresolved_full_loss_exposure_qty": (
-                    unresolved_full_loss_exposure_qty
+                "unresolved_unsettled_qty": int(proj_in.unresolved_unsettled_qty),
+                "unresolved_full_loss_exposure_qty": int(
+                    proj_in.unresolved_full_loss_exposure_qty
                 ),
-                "unresolved_unsettled_sales": unresolved_unsettled_sales_cny,
+                "unresolved_unsettled_sales": (
+                    assembled.unresolved_unsettled_sales_cny
+                ),
                 "full_loss_exposure_unsettled_sales": (
-                    full_loss_exposure_unsettled_sales_cny
+                    assembled.full_loss_exposure_unsettled_sales_cny
                 ),
                 "confirmed_unsettled_refund_amount": (
-                    confirmed_unsettled_refund_amount_cny
+                    assembled.confirmed_unsettled_refund_amount_cny
                 ),
                 "confirmed_full_loss_exposure_refund_amount": (
-                    confirmed_full_loss_exposure_refund_amount_cny
+                    assembled.confirmed_full_loss_exposure_refund_amount_cny
                 ),
                 "confirmed_unsettled_full_loss_order_count": (
-                    confirmed_unsettled_full_loss_order_count
+                    proj_in.confirmed_unsettled_full_loss_order_count
                 ),
-                "confirmed_unsettled_full_loss_qty": (
-                    confirmed_unsettled_full_loss_qty
+                "confirmed_unsettled_full_loss_qty": int(
+                    proj_in.confirmed_unsettled_full_loss_qty
                 ),
                 "projected_future_refund_amount": (
                     projection.projected_future_refund_amount_cny
@@ -3343,9 +2296,9 @@ def _query_spu_roi(
             }
         )
         if has_activity:
-            total_spend += spend_cny
-            total_net_revenue_cny += net_revenue_cny
-            total_strict_full_loss_cost += strict_full_loss_cost_cny
+            total_spend += formula.spend_cny
+            total_net_revenue_cny += formula.net_revenue_cny
+            total_strict_full_loss_cost += formula.strict_full_loss_cost_cny
 
     # 明细行 = 目录过滤后的集合（无活动的行仍受旧开关约束）；大盘行 = 宽集合
     # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
@@ -3632,428 +2585,6 @@ def _query_spu_roi(
     )
 
 
-# ═════════════════════════════════════════════════════════════════════
-# 明细查询（§6.3；原行内钻取面板已删除，仅 explain_spu 使用）
-# ═════════════════════════════════════════════════════════════════════
-
-
-def _detail_order_gmvs(
-    rows: Iterable[Mapping[str, Any]],
-) -> dict[int, tuple[Decimal, Decimal]]:
-    """Whole-order and SPU-line GMV of the read orders.
-
-    Takes the already-read rows so the caller can fetch them inside a batch
-    with the other order-scoped reads instead of one round trip each.
-    """
-    return {
-        int(row["order_pk"]): (
-            Decimal(row["order_gmv_vnd"]),
-            Decimal(row["spu_gmv_vnd"]),
-        )
-        for row in rows
-    }
-
-
-def _detail_orders(
-    sess: Session,
-    spu_pk: int,
-    w_start: date | None,
-    w_end: date | None,
-    *,
-    reporting_timezone: tzinfo | None = None,
-    fx: FxBasis | None = None,
-    spu_id: str | None = None,
-) -> dict:
-    """The drill-down orders of one SPU.
-
-    ``reporting_timezone``, ``fx`` and ``spu_id`` let a caller that already
-    resolved them in the same read snapshot pass them in; the reader resolves
-    them itself when they are not supplied.
-    """
-    timezone = (
-        reporting_timezone
-        if reporting_timezone is not None
-        else REPORTING_TIMEZONE
-    )
-    ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
-    rows = (
-        sess.execute(
-            _SQL_DETAIL_ORDERS,
-            {
-                "spu_pk": spu_pk,
-                "ac": _TRACK_ACTION_CODE_OVERSEAS,
-                "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-                "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-                "delivery_terminal_shipment_statuses": list(
-                    _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-                ),
-                "ws": ws_dt,
-                "we": we_dt,
-                "lim": _ORDERS_MAX,
-            },
-        )
-        .mappings()
-        .all()
-    )
-    truncated = len(rows) >= _ORDERS_MAX
-    if fx is not None:
-        vnd_per_cny = _vnd_per_cny(fx)
-    else:
-        _, vnd_per_cny = _resolve_conversion_rates(sess)
-    order_pks = sorted({int(row["order_pk"]) for row in rows})
-    shipment_pks = sorted(
-        {int(row["shipment_pk"]) for row in rows if row["shipment_pk"]}
-    )
-    # The order-scoped follow-up reads depend on the keys of the rows above,
-    # never on each other: one batch keeps their statement order and replaces
-    # four serial round trips with one.
-    dependent: dict[str, ReadQuery] = {}
-    if order_pks:
-        dependent["order_gmv"] = ReadQuery(
-            _SQL_DETAIL_ORDER_GMV,
-            {"order_pks": order_pks, "spu_pk": spu_pk},
-        )
-        dependent["strict_refunds"] = ReadQuery(
-            _SQL_DETAIL_STRICT_REFUNDS,
-            {
-                "order_pks": order_pks,
-                "st0": _CASE_COMPLETED_STATUSES[0],
-                "st1": _CASE_COMPLETED_STATUSES[1],
-            },
-        )
-        dependent["settled_refunds"] = ReadQuery(
-            _SQL_DETAIL_SETTLED_REFUNDS, {"order_pks": order_pks}
-        )
-    if shipment_pks:
-        dependent["tracking"] = ReadQuery(
-            _SQL_DETAIL_TRACKING, {"shipment_pks": shipment_pks}
-        )
-    dependent_rows = _query_reader.read_batch(sess, dependent)
-    order_gmvs = _detail_order_gmvs(dependent_rows.get("order_gmv", []))
-    completed_refunds = {
-        int(row["order_pk"]): Decimal(row["refund_amount"])
-        for row in dependent_rows.get("strict_refunds", [])
-    }
-    settled_refunds = {
-        int(row["order_pk"]): Decimal(row["refund_amount"])
-        for row in dependent_rows.get("settled_refunds", [])
-    }
-    tracking_by_shipment: dict[int, list[dict]] = {}
-    for tracking_row in dependent_rows.get("tracking", []):
-        tracking_by_shipment.setdefault(int(tracking_row["shipment_id"]), []).append(
-            {
-                "action_code": _row_int(tracking_row["action_code"]),
-                "desc": tracking_row["description"],
-                "event_at": tracking_row["event_at"],
-            }
-        )
-    orders: list[dict] = []
-    for r in rows:
-        order_pk = int(r["order_pk"])
-        line_gmv_cny = Decimal(r["line_gmv_vnd"]) / vnd_per_cny
-        settlement_vnd = (
-            Decimal(r["settlement_vnd"]) if r["settlement_vnd"] is not None else None
-        )
-        # share_ratio = line_gmv / order_gmv（占整单 GMV 比例）
-        share_ratio: Decimal | None = None
-        order_gmv_vnd, _ = order_gmvs.get(order_pk, (Decimal(0), Decimal(0)))
-        if order_gmv_vnd > 0:
-            share_ratio = Decimal(r["line_gmv_vnd"]) / order_gmv_vnd
-        # settled_net_share = SETTLEMENT × share_ratio（未结算 → null）
-        settled_net_share: Decimal | None = None
-        if settlement_vnd is not None and share_ratio is not None:
-            settled_net_share = (settlement_vnd * share_ratio) / vnd_per_cny
-
-        arrived_overseas = bool(r["arrived_overseas"])
-        terminal_full_loss = bool(r["is_terminal_full_loss"])
-        delivery_terminal = (
-            r["status"] in _DELIVERY_TERMINAL_ORDER_STATUSES
-            or bool(r["has_delivery_terminal_shipment"])
-        )
-        is_paid = (
-            r["status"] in PAID_SALES_ORDER_STATUSES
-            or (r["status"] == "CANCELLED" and r["actual_paid_at"] is not None)
-        )
-        is_completed = (
-            is_paid
-            and (
-                bool(r["is_settled"])
-                or delivery_terminal
-                or terminal_full_loss
-                or r["status"] == "CANCELLED"
-            )
-        ) or (
-            r["status"] == "CANCELLED"
-            and terminal_full_loss
-            and arrived_overseas
-        )
-        final_refund = max(
-            abs(settled_refunds.get(order_pk, Decimal(0))),
-            completed_refunds.get(order_pk, Decimal(0)),
-        )
-        strict_full_loss = is_completed and (
-            terminal_full_loss
-            or (
-                (delivery_terminal or arrived_overseas)
-                and order_gmv_vnd > 0
-                and final_refund >= order_gmv_vnd
-            )
-        )
-
-        # The batch preserves each shipment's event_at / id timeline order.
-        tracking = tracking_by_shipment.get(r["shipment_pk"], [])
-
-        orders.append(
-            {
-                "order_id": r["order_id"],
-                "status": r["status"],
-                "qty": _row_int(r["qty"]),
-                "line_gmv": line_gmv_cny,
-                "paid_at": r["paid_at"],
-                "is_settled": settlement_vnd is not None,
-                "settled_net_share": settled_net_share,
-                "arrived_overseas": arrived_overseas,
-                "strict_full_loss": strict_full_loss,
-                "shipment": (
-                    {
-                        "status": r["shipment_status"],
-                        "tracking_number": r["shipment_tracking_number"],
-                    }
-                    if r["shipment_pk"]
-                    else None
-                ),
-                "tracking": tracking,
-            }
-        )
-
-    if spu_id is None:
-        spu_id = sess.execute(
-            text("SELECT spu_id FROM commerce.products_spu WHERE id = :pk"),
-            {"pk": spu_pk},
-        ).scalar()
-    return {
-        "spu_pk": spu_pk,
-        "spu_id": spu_id,
-        "window": {"w_start": w_start, "w_end": w_end},
-        "orders": orders,
-        "meta": {
-            "orders_truncated": truncated,
-            "rubric_version": "v10",
-            "computed_at": datetime.now(UTC).isoformat(),
-        },
-    }
-
-
-def _detail_settlements(
-    sess: Session,
-    spu_pk: int,
-    w_start: date | None,
-    w_end: date | None,
-    *,
-    reporting_timezone: tzinfo | None = None,
-    fx: FxBasis | None = None,
-) -> dict:
-    """The drill-down settlement components of one SPU.
-
-    ``reporting_timezone`` and ``fx`` let a caller that already resolved them
-    in the same read snapshot pass them in.
-    """
-    timezone = (
-        reporting_timezone
-        if reporting_timezone is not None
-        else REPORTING_TIMEZONE
-    )
-    ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
-    rows = (
-        sess.execute(
-            _SQL_DETAIL_SETTLEMENTS,
-            {"spu_pk": spu_pk, "ws": ws_dt, "we": we_dt},
-        )
-        .mappings()
-        .all()
-    )
-    if fx is not None:
-        vnd_per_cny = _vnd_per_cny(fx)
-    else:
-        _, vnd_per_cny = _resolve_conversion_rates(sess)
-    order_pks = sorted({int(row["order_pk"]) for row in rows})
-    txn_pks = sorted({int(row["txn_pk"]) for row in rows})
-    # Both follow-up reads only depend on the keys of the rows above, so one
-    # batch replaces two serial round trips without reordering the statements.
-    dependent: dict[str, ReadQuery] = {}
-    if order_pks:
-        dependent["order_gmv"] = ReadQuery(
-            _SQL_DETAIL_ORDER_GMV,
-            {"order_pks": order_pks, "spu_pk": spu_pk},
-        )
-    if txn_pks:
-        dependent["components"] = ReadQuery(
-            _SQL_DETAIL_SETTLE_COMPONENTS, {"txn_pks": txn_pks}
-        )
-    dependent_rows = _query_reader.read_batch(sess, dependent)
-    order_gmvs = _detail_order_gmvs(dependent_rows.get("order_gmv", []))
-    components_by_transaction: dict[int, list[dict]] = {}
-    for component in dependent_rows.get("components", []):
-        components_by_transaction.setdefault(
-            int(component["transaction_id"]), []
-        ).append(
-            {
-                "code": component["component_code"],
-                "amount_vnd": Decimal(component["amount"]),
-                "amount": Decimal(component["amount"]) / vnd_per_cny,
-            }
-        )
-    settlements: list[dict] = []
-    for r in rows:
-        order_pk = int(r["order_pk"])
-        # share_ratio（SPU 行占整单 GMV 比例）
-        order_gmv_vnd, spu_line_gmv_vnd = order_gmvs.get(
-            order_pk, (Decimal(0), Decimal(0))
-        )
-        share_ratio: Decimal | None = None
-        if order_gmv_vnd > 0:
-            share_ratio = spu_line_gmv_vnd / order_gmv_vnd
-        components = components_by_transaction.get(int(r["txn_pk"]), [])
-        settlements.append(
-            {
-                "order_id": r["order_id"],
-                "status": r["order_status"],
-                "statement_time": r["statement_time"],
-                "share_ratio": share_ratio,
-                "components": components,
-            }
-        )
-    return {
-        "spu_pk": spu_pk,
-        "settlements": settlements,
-        "meta": {
-            "rubric_version": "v10",
-            "computed_at": datetime.now(UTC).isoformat(),
-        },
-    }
-
-
-def _detail_cases(
-    sess: Session,
-    spu_pk: int,
-    w_start: date | None,
-    w_end: date | None,
-    *,
-    reporting_timezone: tzinfo | None = None,
-    fx: FxBasis | None = None,
-) -> dict:
-    """The drill-down after-sales cases of one SPU.
-
-    ``reporting_timezone`` and ``fx`` let a caller that already resolved them
-    in the same read snapshot pass them in.
-    """
-    timezone = (
-        reporting_timezone
-        if reporting_timezone is not None
-        else REPORTING_TIMEZONE
-    )
-    ws_dt, we_dt = _window_dates(w_start, w_end, timezone)
-    rows = (
-        sess.execute(
-            _SQL_DETAIL_CASES,
-            {
-                "spu_pk": spu_pk,
-                "st0": _CASE_COMPLETED_STATUSES[0],
-                "st1": _CASE_COMPLETED_STATUSES[1],
-                "ws": ws_dt,
-                "we": we_dt,
-            },
-        )
-        .mappings()
-        .all()
-    )
-    if fx is not None:
-        vnd_per_cny = _vnd_per_cny(fx)
-    else:
-        _, vnd_per_cny = _resolve_conversion_rates(sess)
-    cases: list[dict] = []
-    for r in rows:
-        refund_amount_cny = (
-            Decimal(r["refund_amount"]) / vnd_per_cny
-            if r["refund_amount"] is not None
-            else None
-        )
-        cases.append(
-            {
-                "case_id": r["case_id"],
-                "order_id": r["order_id"],
-                "type": r["case_type"],
-                "status": r["status"],
-                "refund_amount": refund_amount_cny,
-                "reason": (
-                    f"{r['reason_code']}: {r['reason_text']}"
-                    if r["reason_code"] or r["reason_text"]
-                    else None
-                ),
-                "updated_at": r["updated_at_source"],
-            }
-        )
-    return {
-        "spu_pk": spu_pk,
-        "cases": cases,
-        "meta": {
-            "rubric_version": "v10",
-            "computed_at": datetime.now(UTC).isoformat(),
-        },
-    }
-
-
-def _detail_ads(
-    sess: Session,
-    spu_pk: int,
-    w_start: date | None,
-    w_end: date | None,
-    *,
-    fx: FxBasis | None = None,
-) -> dict:
-    """The drill-down campaign rows of one SPU.
-
-    ``fx`` lets a caller that already resolved the snapshot in the same read
-    pass it in.
-    """
-    ad_start, ad_end = _ad_window_dates(w_start, w_end)
-    rows = (
-        sess.execute(
-            _SQL_DETAIL_ADS,
-            {"spu_pk": spu_pk, "ad_start": ad_start, "ad_end": ad_end},
-        )
-        .mappings()
-        .all()
-    )
-    if fx is not None:
-        fx_usd_cny = fx.usd_cny
-    else:
-        fx_usd_cny, _ = _resolve_conversion_rates(sess)
-    ads: list[dict] = []
-    for r in rows:
-        ads.append(
-            {
-                "campaign_id": r["campaign_id"],
-                "seller_id": r["seller_id"],
-                "advertiser_id": r["advertiser_id"],
-                "campaignStatus": campaign_status_view(r["campaign_snapshot"]),
-                "spend": Decimal(r["spend"]) * fx_usd_cny,
-                "orders": _row_int(r["ad_orders"]),
-                "first_day": r["first_day"],
-                "last_day": r["last_day"],
-            }
-        )
-    return {
-        "spu_pk": spu_pk,
-        "ads": ads,
-        "meta": {
-            "rubric_version": "v10",
-            "computed_at": datetime.now(UTC).isoformat(),
-            "note": "广告域与日期窗口同语义裁剪（v8）",
-        },
-    }
-
-
 @dataclass(frozen=True, slots=True)
 class _DailyFacts:
     """Every fact the daily read needs, resolved to plain values.
@@ -4120,33 +2651,16 @@ def _read_daily_facts(
     regardless of directory status, ``spu_ids`` or ``focused``.  That is
     the same set the window totals use, so the daily ROI and the cockpit
     totals of one window can never drift apart.
+
+    The window, the catalog set and the projection parameters come from the
+    shared daily core (``_daily``); this reader only adds the cost/fee
+    constants and keeps its own lean query package (sales, ads, projection).
     """
-    fx_basis = _resolve_fx_basis(sess)
-    usd_cny = fx_basis.usd_cny
-    usd_vnd = fx_basis.usd_vnd
-
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(
-        scope.start_date, scope.end_date, reporting_tz
-    )
-
-    # 大盘集合：同店铺、同授权范围，不带任何目录过滤（与窗口 totals 同一集合）。
-    selection_query = wide_spu_query(shop_pk=scope.shop_pk)
-    catalog = (
-        sess.execute(selection_query.statement, selection_query.params)
-        .mappings()
-        .all()
-    )
-    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
-    if not selected_pks:
+    basis = _daily.build_daily_basis(sess, scope, wide=True)
+    if basis is None:
         return None
-    seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
-    )
-    shop_by_spu = {
-        int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog
-    }
-    cost_map = _resolve_costs_batch(sess, selected_pks)
+    fx_basis = _resolve_fx_basis(sess)
+    cost_map = _resolve_costs_batch(sess, basis.selected_pks)
 
     estimates = _load_shop_fee_estimates(sess)
     fresh_before = (
@@ -4154,7 +2668,7 @@ def _read_daily_facts(
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in catalog:
+    for cat in basis.catalog:
         spk = int(cat["shop_pk"])
         if spk not in shop_fee:
             shop_fee[spk] = _resolve_shop_fee(
@@ -4164,76 +2678,46 @@ def _read_daily_facts(
                 fresh_before=fresh_before,
             )
 
-    st0, st1 = _CASE_COMPLETED_STATUSES
-    common = {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": st0,
-        "st1": st1,
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-    }
-    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
-    projection_policy = ProjectionPolicy(lookback_days=30)
-    projection_window = projection_policy.window(calculated_at, reporting_tz)
-    sample_start, sample_end = _window_dates(
-        projection_window.sample_start,
-        projection_window.sample_end,
-        reporting_tz,
+    sales_rows = (
+        sess.execute(_SQL_ROI_SALES_DAILY, basis.common_params())
+        .mappings()
+        .all()
     )
-    _, as_of_end = _window_dates(
-        projection_window.as_of, projection_window.as_of, reporting_tz
-    )
-    projection_params = {
-        **common,
-        "projection_sample_start": sample_start,
-        "projection_sample_end": sample_end,
-        "projection_as_of_end": as_of_end,
-        "projection_target_start": ws_dt,
-        "projection_target_end": we_dt,
-        "current_start": ws_dt,
-        "current_end": we_dt,
-        "delivery_terminal_order_statuses": list(
-            _DELIVERY_TERMINAL_ORDER_STATUSES
-        ),
-        "delivery_terminal_shipment_statuses": list(
-            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-        ),
-        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-    }
-
-    sales_rows = sess.execute(_SQL_ROI_SALES_DAILY, common).mappings().all()
     ad_rows = (
         sess.execute(
             _SQL_ROI_AD_DAILY,
             {
-                "selected_pks": selected_pks,
-                "selected_seller_ids": seller_ids,
-                "ad_start": ad_start,
-                "ad_end": ad_end,
+                "selected_pks": basis.selected_pks,
+                "selected_seller_ids": basis.seller_ids,
+                "ad_start": basis.ad_start,
+                "ad_end": basis.ad_end,
             },
         )
         .mappings()
         .all()
     )
     full_loss_rows = (
-        sess.execute(_SQL_ROI_PROJECTION_DAILY, projection_params)
+        sess.execute(
+            _SQL_ROI_PROJECTION_DAILY,
+            basis.projection_params(
+                body_ws_dt=basis.ws_dt,
+                body_we_dt=basis.we_dt,
+                calculated_at=calculated_at,
+            ),
+        )
         .mappings()
         .all()
     )
 
     return _DailyFacts(
-        usd_cny=usd_cny,
-        usd_vnd=usd_vnd,
+        usd_cny=fx_basis.usd_cny,
+        usd_vnd=fx_basis.usd_vnd,
         unit_cost_by_spu={
             spu_pk: cost for spu_pk, (cost, _source) in cost_map.items()
         },
         fee_rate_by_spu={
             spu_pk: shop_fee[shop_pk].fee_rate
-            for spu_pk, shop_pk in shop_by_spu.items()
+            for spu_pk, shop_pk in basis.shop_by_spu.items()
         },
         sales_rows=tuple(sales_rows),
         ad_rows=tuple(ad_rows),
@@ -4286,41 +2770,24 @@ def _daily_aggregates(facts: _DailyFacts) -> _DailyAggregates:
         cancelled_qty, strict_full_loss_qty = full_loss_by.get(
             (spu_pk, day), (0, 0)
         )
+        window_facts = spu_window_facts_from_rows(
+            ad={
+                "spend": spend_by.get((spu_pk, day), Decimal(0)),
+                "gmv_ad": ad_gmv_by.get((spu_pk, day), Decimal(0)),
+                "ad_orders": ad_orders_by.get((spu_pk, day), 0),
+            },
+            sales=sales,
+            full_loss={
+                "current_strict_full_loss_cancelled_qty": cancelled_qty,
+                "current_strict_full_loss_qty": strict_full_loss_qty,
+            },
+        )
         output = calculate(
-            FormulaInput(
-                spend_usd=spend_by.get((spu_pk, day), Decimal(0)),
-                ad_gmv_usd=ad_gmv_by.get((spu_pk, day), Decimal(0)),
-                ad_orders=ad_orders_by.get((spu_pk, day), 0),
-                order_count=_row_int(sales.get("order_count")),
-                cancelled_orders=0,
-                domestic_cancelled_orders=0,
-                overseas_cancelled_orders=0,
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=cancelled_qty,
-                strict_full_loss_qty=strict_full_loss_qty,
-                strict_full_loss_order_count=0,
-                refund_order_count=0,
-                refund_only_qty=0,
-                refund_return_qty=0,
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(
-                    sales.get("settled_sales_vnd") or 0
-                ),
-                unsettled_sales_vnd=Decimal(
-                    sales.get("unsettled_sales_vnd") or 0
-                ),
-                confirmed_unsettled_refund_vnd=Decimal(
-                    sales.get("confirmed_unsettled_refund_vnd") or 0
-                ),
-                refund_only_vnd=Decimal(0),
-                refund_return_vnd=Decimal(0),
-                refund_cancelled_vnd=Decimal(0),
-                cancelled_sales_vnd=Decimal(0),
+            window_facts.formula_input(
                 unit_cost_cny=unit_cost,
                 usd_cny=facts.usd_cny,
                 usd_vnd=facts.usd_vnd,
-                unsettled_fee_rate=fee_rate,
+                fee_rate=fee_rate,
             )
         )
         profit_by_day[day] += output.net_profit_cny
@@ -4435,38 +2902,14 @@ def _read_daily_roi(
 # ═════════════════════════════════════════════════════════════════════
 
 
-def _scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
-    """Share one Vietnam calendar across single-shop and cross-shop readers."""
-    return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
-
-
-def _daily_scope_catalog(
-    sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
-    """Read the same authorized catalog the window path reads for one scope."""
-
-    query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=not scope.include_inactive,
-    )
-    return list(sess.execute(query.statement, query.params).mappings())
-
-
-def _wide_scope_catalog(
-    sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
-    """Read the wide (大盘) catalog of one scope: no directory filter.
-
-    Same shop and same authorization as the listing catalog, but every
-    catalog filter (status, spu_ids, focused membership, search text) is
-    dropped.  The window totals use exactly this set, so the daily facts
-    of a scope must be able to cover it.
-    """
-
-    query = wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
-    return list(sess.execute(query.statement, query.params).mappings())
+# 窗口/投影参数构造、目录集合、(spu, day) 对齐与原生字段归一化已收口到
+# 共享日事实核心 `_daily.py`；以下别名保持 impl 命名空间稳定（测试与
+# 本模块既有调用点仍经 impl._* 访问），定义只有一份。
+_scope_reporting_timezone = _daily.scope_reporting_timezone
+_daily_scope_catalog = _daily.daily_scope_catalog
+_wide_scope_catalog = _daily.wide_scope_catalog
+_counting_scope_pks = _daily.counting_scope_pks
+_daily_projection_params = _daily.daily_projection_params
 
 
 def read_wide_catalog(
@@ -4488,86 +2931,6 @@ def read_daily_scope_catalog(
     """The listing catalog the daily read uses for one scope."""
 
     return tuple(_daily_scope_catalog(sess, scope))
-
-
-def _counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
-    """Read the SPU set the scope-level counts are defined over.
-
-    Every SPU of the scope's shop(s) regardless of the catalog status: the
-    non-active SPUs carry real orders, and a day pre-aggregation job cannot
-    know the query window's row set in advance.  The selection relation of
-    the scope still applies, so an exact or focused scope counts only its
-    own SPUs.
-    """
-
-    query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=False,
-    )
-    return [
-        int(cat["spu_pk"])
-        for cat in sess.execute(query.statement, query.params).mappings()
-    ]
-
-
-def _daily_projection_params(
-    *,
-    selected_pks: list[int],
-    reporting_tz: tzinfo,
-    ws_dt: datetime | None,
-    we_dt: datetime | None,
-    body_ws_dt: datetime | None,
-    body_we_dt: datetime | None,
-    calculated_at: datetime,
-) -> dict[str, Any]:
-    """Build the projection parameters the daily facts and counts share.
-
-    The current window, the projection sample and the projection target are
-    the ones the window path derives, so both paths classify the same orders.
-    The body window bounds the orders the projection chain even looks at: the
-    window path reads every order of the selected SPUs and marks the current
-    ones, the daily path reads only the current ones.  Both select the same
-    current-window orders.
-    """
-
-    st0, st1 = _CASE_COMPLETED_STATUSES
-    projection_policy = ProjectionPolicy(lookback_days=30)
-    projection_window = projection_policy.window(calculated_at, reporting_tz)
-    sample_start, sample_end = _window_dates(
-        projection_window.sample_start,
-        projection_window.sample_end,
-        reporting_tz,
-    )
-    _, as_of_end = _window_dates(
-        projection_window.as_of, projection_window.as_of, reporting_tz
-    )
-    return {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": st0,
-        "st1": st1,
-        "ws": body_ws_dt,
-        "we": body_we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-        "projection_sample_start": sample_start,
-        "projection_sample_end": sample_end,
-        "projection_as_of_end": as_of_end,
-        "projection_target_start": ws_dt,
-        "projection_target_end": we_dt,
-        "current_start": ws_dt,
-        "current_end": we_dt,
-        "delivery_terminal_order_statuses": list(
-            _DELIVERY_TERMINAL_ORDER_STATUSES
-        ),
-        "delivery_terminal_shipment_statuses": list(
-            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-        ),
-        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-    }
 
 
 def _read_spu_daily_facts(
@@ -4595,40 +2958,19 @@ def _read_spu_daily_facts(
     Orders without an order_time and without a paid_at have no attributable
     day and are left out; they can only appear in a window that is unbounded
     on both sides.
+
+    The window, the catalog set, the parameters and the (spu, day) assembly
+    come from the shared daily core (``_daily``); this reader only keeps its
+    own five-query package.
     """
 
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    if catalog is None:
-        catalog = (
-            _wide_scope_catalog(sess, scope)
-            if wide
-            else _daily_scope_catalog(sess, scope)
-        )
-    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
-    if not selected_pks:
+    basis = _daily.build_daily_basis(sess, scope, wide=wide, catalog=catalog)
+    if basis is None:
         return ()
-    shop_by_spu = {int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog}
-    seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
-    )
-    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
-    common = {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": _CASE_COMPLETED_STATUSES[0],
-        "st1": _CASE_COMPLETED_STATUSES[1],
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-    }
-    projection_params = _daily_projection_params(
-        selected_pks=selected_pks,
-        reporting_tz=reporting_tz,
-        ws_dt=ws_dt,
-        we_dt=we_dt,
-        body_ws_dt=ws_dt,
-        body_we_dt=we_dt,
+    common = basis.common_params()
+    projection_params = basis.projection_params(
+        body_ws_dt=basis.ws_dt,
+        body_we_dt=basis.we_dt,
         calculated_at=calculated_at,
     )
     facts = _query_reader.read_batch(
@@ -4637,10 +2979,10 @@ def _read_spu_daily_facts(
             "ads": ReadQuery(
                 _SQL_ROI_AD_DAILY,
                 {
-                    "selected_pks": selected_pks,
-                    "selected_seller_ids": seller_ids,
-                    "ad_start": ad_start,
-                    "ad_end": ad_end,
+                    "selected_pks": basis.selected_pks,
+                    "selected_seller_ids": basis.seller_ids,
+                    "ad_start": basis.ad_start,
+                    "ad_end": basis.ad_end,
                 },
             ),
             "sales": ReadQuery(_SQL_ROI_SALES_DAILY, common),
@@ -4652,102 +2994,14 @@ def _read_spu_daily_facts(
             "projection": ReadQuery(_SQL_ROI_PROJECTION_DAILY, projection_params),
         },
     )
-    ads_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("ads", [])
-    }
-    sales_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("sales", [])
-    }
-    row_status_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("row_status", [])
-    }
-    refunds_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("refunds", [])
-    }
-    full_loss_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("projection", [])
-    }
-    rows: list[SpuDailyFacts] = []
-    daily_keys = (
-        set(ads_by)
-        | set(sales_by)
-        | set(row_status_by)
-        | set(refunds_by)
-        | set(full_loss_by)
+    return _daily.assemble_spu_daily_facts(
+        shop_by_spu=basis.shop_by_spu,
+        ads_by=_daily.index_rows_by_spu_day(facts.get("ads", [])),
+        sales_by=_daily.index_rows_by_spu_day(facts.get("sales", [])),
+        row_status_by=_daily.index_rows_by_spu_day(facts.get("row_status", [])),
+        refunds_by=_daily.index_rows_by_spu_day(facts.get("refunds", [])),
+        full_loss_by=_daily.index_rows_by_spu_day(facts.get("projection", [])),
     )
-    for spu_pk, day in sorted(key for key in daily_keys if key[1] is not None):
-        ad = ads_by.get((spu_pk, day), {})
-        sales = sales_by.get((spu_pk, day), {})
-        row_status = row_status_by.get((spu_pk, day), {})
-        refund = refunds_by.get((spu_pk, day), {})
-        full_loss = full_loss_by.get((spu_pk, day), {})
-        rows.append(
-            SpuDailyFacts(
-                shop_pk=shop_by_spu[spu_pk],
-                spu_pk=spu_pk,
-                report_day=day,
-                spend_usd=Decimal(ad.get("spend_usd") or 0),
-                ad_gmv_usd=Decimal(ad.get("ad_gmv_usd") or 0),
-                ad_orders=_row_int(ad.get("ad_orders")),
-                order_count=_row_int(sales.get("order_count")),
-                settled_order_count=_row_int(sales.get("settled_order_count")),
-                cancelled_orders=_row_int(
-                    row_status.get("cancelled_order_count")
-                ),
-                domestic_cancelled_orders=_row_int(
-                    row_status.get("domestic_cancelled_order_count")
-                ),
-                overseas_cancelled_orders=_row_int(
-                    row_status.get("overseas_cancelled_order_count")
-                ),
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(
-                    full_loss.get("full_loss_cancelled_qty")
-                ),
-                strict_full_loss_qty=_row_int(
-                    full_loss.get("current_strict_full_loss_qty")
-                ),
-                strict_full_loss_order_count=_row_int(
-                    full_loss.get("current_strict_full_loss_order_count")
-                ),
-                refund_order_count=_row_int(row_status.get("refund_order_count")),
-                refund_only_qty=_row_int(refund.get("refund_only_qty")),
-                refund_return_qty=_row_int(refund.get("refund_return_qty")),
-                refund_cancelled_qty=_row_int(refund.get("refund_cancelled_qty")),
-                refund_cancelled_missing_lines=_row_int(
-                    refund.get("refund_cancelled_missing_lines")
-                ),
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
-                unsettled_sales_vnd=Decimal(
-                    sales.get("unsettled_sales_vnd") or 0
-                ),
-                confirmed_unsettled_refund_vnd=Decimal(
-                    sales.get("confirmed_unsettled_refund_vnd") or 0
-                ),
-                refund_only_vnd=Decimal(refund.get("refund_only_amount") or 0),
-                refund_return_vnd=Decimal(
-                    refund.get("refund_return_amount") or 0
-                ),
-                refund_cancelled_vnd=Decimal(
-                    refund.get("refund_cancelled_amount") or 0
-                ),
-                cancelled_sales_vnd=Decimal(
-                    row_status.get("cancelled_sales") or 0
-                ),
-                has_ad_facts=(spu_pk, day) in ads_by,
-                has_sales_facts=(spu_pk, day) in sales_by,
-                has_row_status_facts=(spu_pk, day) in row_status_by,
-                has_refund_facts=(spu_pk, day) in refunds_by,
-            )
-        )
-    return tuple(rows)
 
 
 def _read_shop_daily_scope_counts(
@@ -4759,24 +3013,26 @@ def _read_shop_daily_scope_counts(
     scope's shop(s) regardless of the catalog status, not the subset of SPUs
     that produced a row.  The daily counts therefore do not depend on the
     query window's row set and add up across the days of a window.
+
+    The window and the parameters come from the shared daily core
+    (``_daily``); the (shop, day) bucket aggregation stays here because its
+    scope-level global dedup is a different granularity than the per-SPU
+    alignment.
     """
 
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
+    reporting_tz, ws_dt, we_dt = _daily.daily_window(sess, scope)
     counting_pks = _counting_scope_pks(sess, scope)
     if not counting_pks:
         return ()
 
-    common = {
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": _CASE_COMPLETED_STATUSES[0],
-        "st1": _CASE_COMPLETED_STATUSES[1],
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
+    scope_params = {
+        **_daily.daily_common_params(
+            ws_dt=ws_dt, we_dt=we_dt, reporting_tz=reporting_tz
+        ),
+        "pks": counting_pks,
+        "ac": _TRACK_ACTION_CODE_OVERSEAS,
     }
-    scope_params = {**common, "pks": counting_pks, "ac": _TRACK_ACTION_CODE_OVERSEAS}
-    projection_params = _daily_projection_params(
+    projection_params = _daily.daily_projection_params(
         selected_pks=counting_pks,
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,

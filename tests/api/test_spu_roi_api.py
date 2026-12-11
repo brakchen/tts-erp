@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
@@ -37,13 +37,10 @@ from sqlalchemy.orm import Session
 
 from tests._job_invocation import authorize_test_shop
 from tts_erp_v2.analytics.spu_profitability import (
-    EvidenceKind,
-    EvidenceRequest,
     ExactIdsSelection,
     FocusedSelection,
     ProfitScope,
     RowView,
-    explain_spu,
     read_overview,
 )
 from tts_erp_v2.analytics.spu_profitability import _implementation as profitability_impl
@@ -2397,20 +2394,6 @@ def test_profitability_public_interface_returns_typed_consistent_result(
     assert result.basis.fx.snapshot_id > 0
     assert result.basis.calculated_at.tzinfo is not None
 
-    with Session(db_engine) as session:
-        explanation = explain_spu(
-            session,
-            scope=ProfitScope(shop_pk=shop_pk),
-            spu_pk=spu_pk,
-            evidence=EvidenceRequest(frozenset({EvidenceKind.ORDERS})),
-        )
-    assert explanation.result.spu_pk == spu_pk
-    assert explanation.basis.calculated_at.tzinfo is not None
-    assert EvidenceKind.ORDERS in explanation.evidence.rows
-    order_evidence = explanation.evidence.rows[EvidenceKind.ORDERS][0]
-    assert isinstance(order_evidence["line_gmv"], Decimal)
-    assert isinstance(order_evidence["paid_at"], datetime)
-
 
 def test_profitability_focused_selection_matches_exact_scope(db_engine) -> None:
     with Session(db_engine) as seed_session:
@@ -2782,156 +2765,6 @@ def test_spu_roi_refund_order_count_attributed_to_own_line(
         by_id["TEST_ROI_SPU_RY_Y"]["refund_rate_qty"] == "1.00"
     )  # 1 退货单 / 1 有效单
     assert by_id["TEST_ROI_SPU_RY_Y"]["refund_net_amount"] == cny4_from_usd("10")
-
-
-def test_profitability_order_evidence_attributes_refund_to_own_spu_line(
-    db_engine,
-) -> None:
-    with Session(db_engine) as session:
-        x_pk, y_pk = _seed(session, _seed_refund_on_shared_order_y_line)
-        shop_pk = session.execute(
-            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :pk"),
-            {"pk": x_pk},
-        ).scalar_one()
-
-    explanations = {}
-    for spu_pk in (x_pk, y_pk):
-        with Session(db_engine) as session:
-            explanations[spu_pk] = explain_spu(
-                session,
-                scope=ProfitScope(shop_pk=shop_pk),
-                spu_pk=spu_pk,
-                evidence=EvidenceRequest(frozenset({EvidenceKind.ORDERS})),
-            )
-
-    x_order = explanations[x_pk].evidence.rows[EvidenceKind.ORDERS][0]
-    y_order = explanations[y_pk].evidence.rows[EvidenceKind.ORDERS][0]
-    assert explanations[x_pk].result.strict_full_loss_qty == 0
-    assert x_order["strict_full_loss"] is False
-    assert explanations[y_pk].result.strict_full_loss_qty == 0
-    assert y_order["strict_full_loss"] is False
-
-
-def test_profitability_settlement_evidence_uses_order_window(
-    db_engine
-) -> None:
-    with Session(db_engine) as session:
-        spu_pk = _seed_scenario_a(session)
-        order_pk, shop_pk = session.execute(
-            text(
-                "SELECT so.id, so.shop_pk FROM commerce.sales_orders so "
-                "JOIN commerce.sales_order_lines sl ON sl.order_pk = so.id "
-                "WHERE sl.spu_pk = :spu_pk AND so.order_id = 'TEST_ORDER_A1'"
-            ),
-            {"spu_pk": spu_pk},
-        ).one()
-        statement_pk = session.execute(
-            text(
-                "INSERT INTO finance.settlement_statements "
-                "(external_statement_id, statement_time, currency) "
-                "VALUES ('TEST_STATEMENT_LATE', '2026-10-01T00:00:00+00:00', 'VND') "
-                "RETURNING id"
-            )
-        ).scalar_one()
-        transaction_pk = session.execute(
-            text(
-                "INSERT INTO finance.settlement_transactions "
-                "(settlement_statement_id, external_transaction_id, order_pk, "
-                "transaction_time) VALUES (:statement_pk, 'TEST_TXN_LATE', :order_pk, "
-                "'2026-10-01T00:00:00+00:00') RETURNING id"
-            ),
-            {"statement_pk": statement_pk, "order_pk": order_pk},
-        ).scalar_one()
-        session.execute(
-            text(
-                "INSERT INTO finance.settlement_components "
-                "(transaction_id, component_code, amount, currency) "
-                "VALUES (:transaction_pk, 'SETTLEMENT', 1.0000, 'VND')"
-            ),
-            {"transaction_pk": transaction_pk},
-        )
-        session.commit()
-
-    with Session(db_engine) as session:
-        explanation = explain_spu(
-            session,
-            scope=ProfitScope(
-                shop_pk=shop_pk,
-                start_date=date(2026, 9, 1),
-                end_date=date(2026, 9, 1),
-            ),
-            spu_pk=spu_pk,
-            evidence=EvidenceRequest(frozenset({EvidenceKind.SETTLEMENTS})),
-        )
-
-    assert explanation.result.settled_order_count == 1
-    settlement = explanation.evidence.rows[EvidenceKind.SETTLEMENTS][0]
-    assert isinstance(settlement["statement_time"], datetime)
-    components = settlement["components"]
-    assert isinstance(components, tuple)
-    component = components[0]
-    assert isinstance(component, Mapping)
-    assert component["amount_vnd"] == Decimal("1.0000")
-    assert component["amount"] == Decimal("1.0000") / (USD_VND / USD_CNY)
-
-
-def test_profitability_settlement_share_includes_unattributed_order_lines(
-    db_engine
-) -> None:
-    with Session(db_engine) as session:
-        spu_pk = _seed_scenario_a(session)
-        order_pk, shop_pk = session.execute(
-            text(
-                "SELECT so.id, so.shop_pk FROM commerce.sales_orders so "
-                "WHERE so.order_id = 'TEST_ORDER_A1'"
-            )
-        ).one()
-        session.execute(
-            text(
-                "INSERT INTO commerce.sales_order_lines "
-                "(order_pk, external_line_id, spu_pk, quantity, unit_price, currency) "
-                "VALUES (:order_pk, 'TEST_LINE_UNATTRIBUTED', NULL, 5, 526600, 'VND')"
-            ),
-            {"order_pk": order_pk},
-        )
-        statement_pk = session.execute(
-            text(
-                "INSERT INTO finance.settlement_statements "
-                "(external_statement_id, statement_time, currency) "
-                "VALUES ('TEST_STATEMENT_SHARE', '2026-09-02T00:00:00+00:00', 'VND') "
-                "RETURNING id"
-            )
-        ).scalar_one()
-        transaction_pk = session.execute(
-            text(
-                "INSERT INTO finance.settlement_transactions "
-                "(settlement_statement_id, external_transaction_id, order_pk, "
-                "transaction_time) VALUES (:statement_pk, 'TEST_TXN_SHARE', :order_pk, "
-                "'2026-09-02T00:00:00+00:00') RETURNING id"
-            ),
-            {"statement_pk": statement_pk, "order_pk": order_pk},
-        ).scalar_one()
-        session.execute(
-            text(
-                "INSERT INTO finance.settlement_components "
-                "(transaction_id, component_code, amount, currency) "
-                "VALUES (:transaction_pk, 'SETTLEMENT', 2633000, 'VND')"
-            ),
-            {"transaction_pk": transaction_pk},
-        )
-        session.commit()
-
-    with Session(db_engine) as session:
-        explanation = explain_spu(
-            session,
-            scope=ProfitScope(shop_pk=shop_pk),
-            spu_pk=spu_pk,
-            evidence=EvidenceRequest(frozenset({EvidenceKind.SETTLEMENTS})),
-        )
-
-    assert explanation.result.settled_net == Decimal(1316500) / (USD_VND / USD_CNY)
-    settlement = explanation.evidence.rows[EvidenceKind.SETTLEMENTS][0]
-    assert settlement["share_ratio"] == Decimal("0.5")
 
 
 def _seed_cod_and_unpaid_cancelled(sess) -> int:
