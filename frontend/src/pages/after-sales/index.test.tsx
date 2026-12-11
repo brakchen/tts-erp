@@ -46,7 +46,7 @@ describe('after-sales page', () => {
     const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
     const user = userEvent.setup(); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
-    await user.click(within(table).getByRole('button', { name: '标记已处理' }));
+    await user.click(await within(table).findByRole('button', { name: '标记已处理' }));
     const post = fetcher.mock.calls.find((call: unknown[]) => String(call[0]).includes('/handled'));
     expect(post).toBeDefined();
     expect((post![1] as RequestInit).method).toBe('POST');
@@ -60,9 +60,9 @@ describe('after-sales page', () => {
         : json(String(url).includes('/statuses') ? statuses : page))));
     const user = userEvent.setup(); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
-    await user.click(within(table).getByRole('button', { name: '标记已处理' }));
+    await user.click(await within(table).findByRole('button', { name: '标记已处理' }));
     expect(await screen.findByText(/标记已处理失败（HTTP 403）/)).toBeVisible();
-    expect(within(table).getByRole('button', { name: '标记已处理' })).toBeVisible();
+    expect(await within(table).findByRole('button', { name: '标记已处理' })).toBeVisible();
   });
   it('rejects malformed payloads rather than rendering partial state', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(json(url.includes('/statuses') ? statuses : { items: [{ ...items[0], refundAmount: 'lots' }], total: 1, limit: 50, offset: 0 }))));
