@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.api import test_spu_roi_api as seeds
+from tests.support.spu_projection_scope_counts import _SQL_ROI_PROJECTION_SCOPE_COUNTS
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
@@ -536,7 +537,7 @@ def _window_scope_facts(
         .mappings()
         .one(),
         "projection": session.execute(
-            impl._SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
+            _SQL_ROI_PROJECTION_SCOPE_COUNTS, projection_params
         )
         .mappings()
         .one(),
