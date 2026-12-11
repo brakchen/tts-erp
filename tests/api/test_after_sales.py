@@ -157,3 +157,98 @@ def test_after_sales_statuses(api_client, db_engine, readonly_key):
     assert response.status_code == 200
     statuses = response.json()["statusesByCaseType"]
     assert "AWAITING_BUYER_SHIP" in statuses.get("RETURN_AND_REFUND", [])
+
+
+def _seed_cancel_cases(db_engine) -> None:
+    """一行 CANCEL（现行同步写法）+ 一行 CANCELLATION（2026-08 v1 迁移写法）。
+
+    历史行同时覆盖两个边界：created_at_source 为 NULL、reason_text 为 NULL
+    （只有 reason_code 可展示）。
+    """
+    with db_engine.begin() as conn:
+        shop_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
+            text(
+                "INSERT INTO commerce.shops "
+                "(platform, shop_id, account_name, status) "
+                "VALUES ('tiktok', 'TEST_AFTERSALES_SHOP_CANCEL', "
+                " 'TEST_AFTERSALES_SHOP_CANCEL', 'active') RETURNING id"
+            )
+        ).scalar_one()
+        rows = (
+            # (order_id, external_case_id, case_type, reason_code, reason_text, created)
+            ("TEST_AFTERSALES_ORDER_CANCEL_NEW", "TEST_CASE_CANCEL_NEW", "CANCEL",
+             "TEST_buyer_cancel", "TEST Buyer cancel",
+             datetime(2026, 11, 20, 8, 0, tzinfo=UTC)),
+            ("TEST_AFTERSALES_ORDER_CANCEL_LEGACY", "TEST_CASE_CANCEL_LEGACY",
+             "CANCELLATION", "TEST_legacy_code", None, None),
+        )
+        for order_id, ext_id, case_type, code, rtext, created in rows:
+            order_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
+                text(
+                    "INSERT INTO commerce.sales_orders "
+                    "(shop_pk, order_id, status, currency, total_amount) "
+                    "VALUES (:shop_pk, :order_id, 'COMPLETED', 'VND', 100000) "
+                    "RETURNING id"
+                ),
+                {"shop_pk": shop_pk, "order_id": order_id},
+            ).scalar_one()
+            conn.execute(  # pi-lens-ignore: python-sql-injection
+                text(
+                    "INSERT INTO after_sales.cases "
+                    "(shop_pk, order_pk, external_case_id, case_type, status, "
+                    " reason_code, reason_text, refund_amount, currency, "
+                    " created_at_source) "
+                    "VALUES (:shop_pk, :order_pk, :ext_id, :case_type, "
+                    " 'CANCELLATION_REQUEST_COMPLETE', :code, :rtext, "
+                    " 528687, 'VND', :created)"
+                ),
+                {
+                    "shop_pk": shop_pk,
+                    "order_pk": order_pk,
+                    "ext_id": ext_id,
+                    "case_type": case_type,
+                    "code": code,
+                    "rtext": rtext,
+                    "created": created,
+                },
+            )
+
+
+def test_after_sales_cancel_filter_covers_legacy_cancellation(
+    api_client, db_engine, readonly_key
+):
+    _seed_cancel_cases(db_engine)
+    auth = {"Authorization": f"Bearer {readonly_key}"}
+    body = api_client.get(
+        "/v2/after-sales/cases?caseType=CANCEL"
+        "&orderIdSearch=TEST_AFTERSALES_ORDER_CANCEL",
+        headers=auth,
+    ).json()
+    assert body["total"] == 2
+    by_ext = {item["externalCaseId"]: item for item in body["items"]}
+    assert set(by_ext) == {"TEST_CASE_CANCEL_NEW", "TEST_CASE_CANCEL_LEGACY"}
+    # 两种存储拼写展示时统一归一化为 CANCEL
+    assert all(item["caseType"] == "CANCEL" for item in body["items"])
+    # NULLS LAST：有创建时间的案例排在 undated 历史案例之前
+    assert body["items"][0]["externalCaseId"] == "TEST_CASE_CANCEL_NEW"
+
+    statuses = api_client.get("/v2/after-sales/statuses", headers=auth).json()[
+        "statusesByCaseType"
+    ]
+    assert "CANCELLATION_REQUEST_COMPLETE" in statuses.get("CANCEL", [])
+    assert "CANCELLATION" not in statuses
+
+
+def test_after_sales_reason_search_matches_code_only_row(
+    api_client, db_engine, readonly_key
+):
+    _seed_cancel_cases(db_engine)
+    auth = {"Authorization": f"Bearer {readonly_key}"}
+    body = api_client.get(
+        "/v2/after-sales/cases?reasonSearch=TEST_legacy_code", headers=auth
+    ).json()
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["externalCaseId"] == "TEST_CASE_CANCEL_LEGACY"
+    assert item["reasonText"] is None
+    assert item["reasonCode"] == "TEST_legacy_code"

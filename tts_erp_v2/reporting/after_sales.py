@@ -6,9 +6,11 @@ joined to ``commerce.sales_orders`` (order id) and
 Data is produced by the ``tiktok.after_sales`` sync job (~15min cadence).
 
 Browsing contract:
-- cases ordered by ``created_at_source DESC, id DESC``;
+- cases ordered by ``created_at_source DESC NULLS LAST, id DESC``;
 - each case embeds its lines (quantity, refund amount, product snapshot);
-- ``total`` is the filtered match count, ``limit``/``offset`` echo the page window.
+- ``total`` is the filtered match count, ``limit``/``offset`` echo the page window;
+- ``CANCELLATION`` (v1 migration spelling) is treated as ``CANCEL``: filtering,
+  display, and the statuses aggregation all use the canonical ``CANCEL``.
 
 Filter SQL follows the fixed-statement convention of
 ``reporting/focused_spus.py``: every optional filter is a nullable bind
@@ -27,6 +29,10 @@ from sqlalchemy.orm import Session
 
 CASE_TYPES: frozenset[str] = frozenset({"CANCEL", "REFUND_ONLY", "RETURN_AND_REFUND"})
 
+# 2026-08 v1→v2 迁移写入 CANCELLATION，现行同步任务写 CANCEL；两者视为同一逻辑
+# 类型（与 analytics/spu_profitability 口径一致）。下列语句把 CANCEL 过滤请求同时
+# 匹配两种存储拼写，展示与状态聚合统一归一化为 CANCEL；存储值不改。
+
 _SQL_PAGE = text(
     """
     SELECT c.id AS case_pk,
@@ -34,7 +40,8 @@ _SQL_PAGE = text(
            c.shop_pk,
            c.order_pk,
            o.order_id,
-           c.case_type,
+           CASE WHEN c.case_type = 'CANCELLATION' THEN 'CANCEL'
+                ELSE c.case_type END AS case_type,
            c.status,
            c.reason_code,
            c.reason_text,
@@ -45,17 +52,20 @@ _SQL_PAGE = text(
     FROM after_sales.cases c
     JOIN commerce.sales_orders o ON o.id = c.order_pk
     WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
-      AND (CAST(:case_type AS text) IS NULL OR c.case_type = CAST(:case_type AS text))
+      AND (CAST(:case_type AS text) IS NULL
+           OR c.case_type = CAST(:case_type AS text)
+           OR (CAST(:case_type AS text) = 'CANCEL' AND c.case_type = 'CANCELLATION'))
       AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
       AND (CAST(:reason_search AS text) IS NULL
-           OR coalesce(c.reason_text, '') ILIKE '%' || CAST(:reason_search AS text) || '%')
+           OR coalesce(c.reason_text, c.reason_code, '')
+              ILIKE '%' || CAST(:reason_search AS text) || '%')
       AND (CAST(:order_id_search AS text) IS NULL
            OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
            OR c.created_at_source >= CAST(:created_from AS timestamptz))
       AND (CAST(:created_to AS timestamptz) IS NULL
            OR c.created_at_source <= CAST(:created_to AS timestamptz))
-    ORDER BY c.created_at_source DESC, c.id DESC
+    ORDER BY c.created_at_source DESC NULLS LAST, c.id DESC
     LIMIT :limit OFFSET :offset
     """
 )
@@ -66,10 +76,13 @@ _SQL_TOTAL = text(
     FROM after_sales.cases c
     JOIN commerce.sales_orders o ON o.id = c.order_pk
     WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
-      AND (CAST(:case_type AS text) IS NULL OR c.case_type = CAST(:case_type AS text))
+      AND (CAST(:case_type AS text) IS NULL
+           OR c.case_type = CAST(:case_type AS text)
+           OR (CAST(:case_type AS text) = 'CANCEL' AND c.case_type = 'CANCELLATION'))
       AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
       AND (CAST(:reason_search AS text) IS NULL
-           OR coalesce(c.reason_text, '') ILIKE '%' || CAST(:reason_search AS text) || '%')
+           OR coalesce(c.reason_text, c.reason_code, '')
+              ILIKE '%' || CAST(:reason_search AS text) || '%')
       AND (CAST(:order_id_search AS text) IS NULL
            OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
@@ -97,11 +110,13 @@ _SQL_LINES = text(
 
 _SQL_STATUSES = text(
     """
-    SELECT c.case_type, c.status
+    SELECT CASE WHEN c.case_type = 'CANCELLATION' THEN 'CANCEL'
+                ELSE c.case_type END AS case_type,
+           c.status
     FROM after_sales.cases c
     WHERE c.status IS NOT NULL
-    GROUP BY c.case_type, c.status
-    ORDER BY c.case_type, c.status
+    GROUP BY 1, 2
+    ORDER BY 1, 2
     """
 )
 
