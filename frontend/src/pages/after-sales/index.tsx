@@ -6,14 +6,14 @@ import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/clien
 import type { PageProps } from '../../shared/contracts';
 
 interface AfterSalesLine {
-  externalCaseLineId: string | null; quantity: number | null; refundAmount: number | null;
+  externalCaseLineId: string | null; quantity: string | null; refundAmount: string | null;
   currency: string | null; productName: string | null; variantName: string | null;
   shouldReplenishStock: boolean | null;
 }
 interface AfterSalesCase {
   casePk: number; externalCaseId: string; shopPk: number; orderPk: number; orderId: string;
   caseType: string; status: string | null; reasonCode: string | null; reasonText: string | null;
-  refundAmount: number | null; currency: string | null;
+  refundAmount: string | null; currency: string | null;
   createdAtSource: string | null; updatedAtSource: string | null; lines: AfterSalesLine[];
 }
 interface AfterSalesPageData { items: AfterSalesCase[]; total: number; limit: number; offset: number }
@@ -33,20 +33,21 @@ const STATUS_LABELS: Record<string, string> = {
 const PAGE_SIZE = 50;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
-const numOrNull = (value: unknown): value is number | null => value === null || typeof value === 'number';
 const boolOrNull = (value: unknown): value is boolean | null => value === null || typeof value === 'boolean';
+// 金额/数量按仓库惯例以 JSON 字符串传输（Decimal，如 "528687.0000"），与 fx/ad-daily 口径一致。
+const decimalOrNull = (value: unknown): value is string | null => value === null || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value));
 const timeOrNull = (value: unknown): value is string | null => value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)));
 
 function decodeLine(value: unknown): value is AfterSalesLine {
-  return record(value) && strOrNull(value.externalCaseLineId) && numOrNull(value.quantity)
-    && numOrNull(value.refundAmount) && strOrNull(value.currency) && strOrNull(value.productName)
+  return record(value) && strOrNull(value.externalCaseLineId) && decimalOrNull(value.quantity)
+    && decimalOrNull(value.refundAmount) && strOrNull(value.currency) && strOrNull(value.productName)
     && strOrNull(value.variantName) && boolOrNull(value.shouldReplenishStock);
 }
 function decodeCase(value: unknown): value is AfterSalesCase {
   return record(value) && typeof value.casePk === 'number' && typeof value.externalCaseId === 'string'
     && typeof value.shopPk === 'number' && typeof value.orderPk === 'number' && typeof value.orderId === 'string'
     && typeof value.caseType === 'string' && strOrNull(value.status) && strOrNull(value.reasonCode)
-    && strOrNull(value.reasonText) && numOrNull(value.refundAmount) && strOrNull(value.currency)
+    && strOrNull(value.reasonText) && decimalOrNull(value.refundAmount) && strOrNull(value.currency)
     && timeOrNull(value.createdAtSource) && timeOrNull(value.updatedAtSource)
     && Array.isArray(value.lines) && value.lines.every(decodeLine);
 }
@@ -69,10 +70,10 @@ function decodeStatuses(value: unknown): StatusOptions {
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—';
 const typeLabel = (caseType: string) => CASE_TYPE_LABELS[caseType] ?? caseType;
 const statusLabel = (status: string | null) => status ? (STATUS_LABELS[status] ?? status) : '—';
-const money = (amount: number | null, currency: string | null) => amount == null ? '—'
-  : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(amount) + (currency ? ` ${currency}` : '');
+const money = (amount: string | null, currency: string | null) => amount == null ? '—'
+  : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(Number(amount)) + (currency ? ` ${currency}` : '');
 const linesSummary = (lines: AfterSalesLine[]) => lines.length === 0 ? '—'
-  : lines.map((line) => [line.productName ?? '未知商品', line.variantName, line.quantity != null ? `×${line.quantity}` : null].filter(Boolean).join(' ')).join('；');
+  : lines.map((line) => [line.productName ?? '未知商品', line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ')).join('；');
 
 export default function AfterSales({ bootstrap }: PageProps) {
   const [offset, setOffset] = useState(0);

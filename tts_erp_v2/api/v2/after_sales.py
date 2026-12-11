@@ -84,8 +84,8 @@ def _iso_to_datetime(value: str | None) -> datetime | None:
 @router.get("/cases", response_model=AfterSalesPageOut)
 def get_after_sales_cases(
     session: Session = Depends(get_session),  # noqa: B008
-    shop_pk: int | None = Query(default=None, ge=1),
-    case_type: str | None = Query(default=None, max_length=30),
+    shop_pk: int | None = Query(default=None, alias="shopPk", ge=1),
+    case_type: str | None = Query(default=None, alias="caseType", max_length=30),
     status_: str | None = Query(default=None, alias="status", max_length=60),
     reason_search: str | None = Query(default=None, alias="reasonSearch", max_length=100),
     order_id_search: str | None = Query(default=None, alias="orderIdSearch", max_length=40),

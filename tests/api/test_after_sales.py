@@ -1,4 +1,5 @@
 """API tests for the 售后管理 page data endpoints (/v2/after-sales/*)."""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -103,11 +104,12 @@ def test_after_sales_cases_list_with_lines(api_client, db_engine, readonly_key):
     assert case["status"] == "AWAITING_BUYER_SHIP"
     assert case["reasonText"] == "TEST Change of mind"
     assert case["orderId"] == ORDER_ID
-    assert case["refundAmount"] == 528687
+    assert case["refundAmount"] == "528687.0000"
     assert case["currency"] == "VND"
     assert len(case["lines"]) == 1
     assert case["lines"][0]["productName"] == "TEST Polo"
     assert case["lines"][0]["variantName"] == "黑色 3XL"
+    assert case["lines"][0]["quantity"] == "1.0000"
 
 
 def test_after_sales_cases_filters(api_client, db_engine, readonly_key):
@@ -132,7 +134,9 @@ def test_after_sales_cases_filters(api_client, db_engine, readonly_key):
     ).json()
     assert any(item["orderId"] == ORDER_ID for item in order["items"])
     # pagination echo
-    paged = api_client.get("/v2/after-sales/cases?limit=1&offset=0", headers=auth).json()
+    paged = api_client.get(
+        "/v2/after-sales/cases?limit=1&offset=0", headers=auth
+    ).json()
     assert paged["limit"] == 1 and paged["offset"] == 0 and len(paged["items"]) == 1
 
 

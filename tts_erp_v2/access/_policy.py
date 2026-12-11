@@ -78,6 +78,9 @@ def required_role(method: str, route_path: str) -> Role | None:
         if normalized_method in {"GET", "HEAD", "OPTIONS"}:
             return Role.READONLY
         return Role.READWRITE
+    # 售后管理页数据 API（只读；页面权限由 route_pages 的 page:after-sales 门约束）
+    if path.startswith("/v2/after-sales/"):
+        return Role.READONLY
     if path == "/v2/pages/runtime-configs":
         return Role.READWRITE
     if path == "/v2/config/runtime" or path.startswith("/v2/config/runtime/"):

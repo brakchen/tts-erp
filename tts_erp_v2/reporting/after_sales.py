@@ -25,9 +25,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-CASE_TYPES: frozenset[str] = frozenset(
-    {"CANCEL", "REFUND_ONLY", "RETURN_AND_REFUND"}
-)
+CASE_TYPES: frozenset[str] = frozenset({"CANCEL", "REFUND_ONLY", "RETURN_AND_REFUND"})
 
 _SQL_PAGE = text(
     """
@@ -46,13 +44,13 @@ _SQL_PAGE = text(
            c.updated_at_source
     FROM after_sales.cases c
     JOIN commerce.sales_orders o ON o.id = c.order_pk
-    WHERE (:shop_pk IS NULL OR c.shop_pk = :shop_pk)
-      AND (:case_type IS NULL OR c.case_type = :case_type)
-      AND (:status IS NULL OR c.status = :status)
-      AND (:reason_search IS NULL
-           OR coalesce(c.reason_text, '') ILIKE '%' || :reason_search || '%')
-      AND (:order_id_search IS NULL
-           OR o.order_id ILIKE '%' || :order_id_search || '%')
+    WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
+      AND (CAST(:case_type AS text) IS NULL OR c.case_type = CAST(:case_type AS text))
+      AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
+      AND (CAST(:reason_search AS text) IS NULL
+           OR coalesce(c.reason_text, '') ILIKE '%' || CAST(:reason_search AS text) || '%')
+      AND (CAST(:order_id_search AS text) IS NULL
+           OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
            OR c.created_at_source >= CAST(:created_from AS timestamptz))
       AND (CAST(:created_to AS timestamptz) IS NULL
@@ -67,13 +65,13 @@ _SQL_TOTAL = text(
     SELECT count(*)
     FROM after_sales.cases c
     JOIN commerce.sales_orders o ON o.id = c.order_pk
-    WHERE (:shop_pk IS NULL OR c.shop_pk = :shop_pk)
-      AND (:case_type IS NULL OR c.case_type = :case_type)
-      AND (:status IS NULL OR c.status = :status)
-      AND (:reason_search IS NULL
-           OR coalesce(c.reason_text, '') ILIKE '%' || :reason_search || '%')
-      AND (:order_id_search IS NULL
-           OR o.order_id ILIKE '%' || :order_id_search || '%')
+    WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
+      AND (CAST(:case_type AS text) IS NULL OR c.case_type = CAST(:case_type AS text))
+      AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
+      AND (CAST(:reason_search AS text) IS NULL
+           OR coalesce(c.reason_text, '') ILIKE '%' || CAST(:reason_search AS text) || '%')
+      AND (CAST(:order_id_search AS text) IS NULL
+           OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
            OR c.created_at_source >= CAST(:created_from AS timestamptz))
       AND (CAST(:created_to AS timestamptz) IS NULL
@@ -172,9 +170,7 @@ def _params(query: AfterSalesQuery) -> dict[str, Any]:
     }
 
 
-def list_after_sales_cases(
-    session: Session, query: AfterSalesQuery
-) -> AfterSalesPage:
+def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSalesPage:
     if query.case_type is not None and query.case_type not in CASE_TYPES:
         raise ValueError(f"unknown case_type: {query.case_type}")
     params = _params(query)
@@ -205,9 +201,7 @@ def list_after_sales_cases(
 
     lines_by_case: dict[int, list[AfterSalesLine]] = {}
     if case_ids:
-        for row in session.execute(
-            _SQL_LINES, {"case_ids": case_ids}
-        ).mappings().all():
+        for row in session.execute(_SQL_LINES, {"case_ids": case_ids}).mappings().all():
             lines_by_case.setdefault(row["case_id"], []).append(
                 AfterSalesLine(
                     external_case_line_id=row["external_case_line_id"],

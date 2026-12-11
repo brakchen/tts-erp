@@ -408,6 +408,14 @@ RULES: tuple[RoutePageRule, ...] = (
         _codes("runninghub"),
         "换装视频全族（复刻 P1 前页面门）",
     ),
+    # ── /v2/after-sales ────────────────────────────────────────────────
+    RoutePageRule(
+        READ_METHODS,
+        "/v2/after-sales/",
+        (),
+        _codes("after-sales"),
+        "售后案例列表 / 状态选项（售后管理页数据 API，只读）",
+    ),
     # ── /v2/admin ─────────────────────────────────────────────────────
     RoutePageRule(
         WRITE_METHODS,

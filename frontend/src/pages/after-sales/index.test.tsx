@@ -6,10 +6,10 @@ import type { PageProps } from '../../shared/contracts';
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'after-sales', navigation: [], releaseId: 'TEST' } };
 const lines = [
-  { externalCaseLineId: 'TEST_LINE_1', quantity: 1, refundAmount: 528687, currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false },
+  { externalCaseLineId: 'TEST_LINE_1', quantity: '1.0000', refundAmount: '528687.0000', currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false },
 ];
 const items = [
-  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: 528687, currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', lines },
+  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', lines },
   { casePk: 2, externalCaseId: 'TEST_CASE_4042134', shopPk: 1, orderPk: 11, orderId: 'TEST_ORDER_5778001', caseType: 'CANCEL', status: 'CANCELLATION_REQUEST_COMPLETE', reasonCode: 'returned_to_shipper_other', reasonText: 'Package delivery failed', refundAmount: null, currency: null, createdAtSource: '2026-11-12T08:00:00+00:00', updatedAtSource: '2026-11-12T08:00:00+00:00', lines: [] },
 ];
 const page = { items, total: 2, limit: 50, offset: 0 };

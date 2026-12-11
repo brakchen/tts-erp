@@ -64,9 +64,15 @@ def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
         if page.page_id in {"intercept-configs", "intercept-requests"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
-        if allowed is not None and not any(f"page:{item}" in allowed for item in members):
+        if allowed is not None and not any(
+            f"page:{item}" in allowed for item in members
+        ):
             continue
-        pages.append(replace(page, label="拦截监控") if page.page_id == "intercept-stats" else page)
+        pages.append(
+            replace(page, label="拦截监控")
+            if page.page_id == "intercept-stats"
+            else page
+        )
     return pages
 
 
@@ -108,7 +114,14 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "viewer": (
         "readonly",
-        ("dashboard", "bi-cockpit", "focused-spus", "spu-roi", "ad-daily", "intercept-stats"),
+        (
+            "dashboard",
+            "bi-cockpit",
+            "focused-spus",
+            "spu-roi",
+            "ad-daily",
+            "intercept-stats",
+        ),
     ),
 }
 
@@ -141,6 +154,7 @@ def required_page_permission(route_path: str) -> str | None:
     - ``/v2/pages/<id>``   → ``page:<id>``
     - ``/v2/users*`` ``/v2/roles*`` → ``page:users``（用户管理页的配套 API）
     - ``/v2/daily-video/device-bindings*`` → ``page:daily-video-devices``（设备绑定管理）
+    - ``/v2/after-sales*`` → ``page:after-sales``（售后管理页的数据 API）
     - 其余数据 API → None：由会话的 api_tier 走既有路由角色矩阵兜底。
     """
     path = route_path.split("?", 1)[0]
@@ -159,4 +173,6 @@ def required_page_permission(route_path: str) -> str | None:
         return "page:daily-video"
     if path.startswith("/v2/runninghub/"):
         return "page:runninghub"
+    if path.startswith("/v2/after-sales"):
+        return "page:after-sales"
     return None
