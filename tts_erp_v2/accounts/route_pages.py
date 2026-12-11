@@ -268,6 +268,13 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         READ_METHODS,
+        "/v2/sync/freshness-overview",
+        (),
+        _codes("bi-cockpit"),
+        "经营驾驶舱数据同步进度区块",
+    ),
+    RoutePageRule(
+        READ_METHODS,
         "/v2/sync/jobs",
         (),
         _codes("sync-jobs"),
