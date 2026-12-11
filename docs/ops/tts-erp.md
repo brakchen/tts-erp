@@ -115,14 +115,26 @@ systemctl list-timers '*logrotate*'
 重新启用；旧 Worker 进程退出前不会加载新注册，只发布 API 不会恢复采购价同步。
 历史采购数据保留，同步价格与人工维护并存，人工成本仍优先。
 
-Worker 资源核验：生产机约 1 GiB 内存、无 swap，Worker systemd 上限为
-`MemoryMax=400M`。每个子进程约 105–120 MB；2026-12-05 实测 3 个子进程并发时 cgroup
-峰值 327 MB，距上限仅约 73 MB。代码现将通用任务子进程并发限制为 1，并为
-`miaoshou.*` 保留 1 个专用执行槽（合计最多 2 个），避免 TikTok 长任务占满执行槽。
-不要只提高并发上限而不增加主机内存。发布后检查
-`journalctl -u tts-erp-sync.service` 是否仍有 OOM，以及
-`systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak`；
-若峰值仍接近 400M，先扩容主机再提高上限。
+Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别约 3.8 GiB，
+并有 2 GiB swap。调度器使用三个独立线程池，避免长任务阻塞其他类别。
+
+| 类别 | 并发上限 | 任务 |
+| --- | --- | --- |
+| TK（`tiktok`） | 3 | 订单、订单详情、商品、物流、售后、财务 |
+| 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、raw 冷归档、支揽率清理 |
+| 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、采购价清洗、包裹 |
+
+合计最多 7 个一次性子进程，每个任务保持 `max_instances=1`、合并错过的触发和启动错峰。
+店铺仍在单次任务内顺序同步，原有上游限流重试保持生效。
+独立的 `tts-erp-bi-preagg.timer`、每日通知进程仍按各自托管方式执行。
+发布脚本在 `90-release.conf` 中同时设置工作目录、`MemoryHigh=1536M` 和
+`MemoryMax=2G`，限额覆盖调度器及所有子进程；发布失败时一并恢复此前配置。
+新配置替代原 `320M/400M` 限额，给 API、Nginx、frps、BI 及系统保留内存空间。
+发布后检查 `journalctl -u tts-erp-sync.service` 是否有 OOM，以及
+`systemctl show tts-erp-sync.service -p MemoryCurrent -p MemoryPeak -p MemoryHigh -p MemoryMax`。
+
+本次扩容开机时 cloud-init 重新生成了 SSH 主机密钥。控制台确认新指纹后，应同步
+更新本机及运维机的 `known_hosts` 和仓库 Secret `PROD_KNOWN_HOSTS`，避免自动部署失败。
 
 ### 生产 MinIO 预签名
 

@@ -79,7 +79,9 @@ def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
         "miaoshou.packages",
     ):
         assert jobs[name].executor == "miaoshou"
-    for name in ("tiktok.orders", "fx.sync", "spu.image_mirror"):
+    for name in ("tiktok.orders", "tiktok.products", "tiktok.logistics"):
+        assert jobs[name].executor == "tiktok"
+    for name in ("fx.sync", "token.refresh", "spu.image_mirror"):
         assert jobs[name].executor == "default"
 
 
