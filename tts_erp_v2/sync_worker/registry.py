@@ -131,6 +131,15 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
+    # Feishu alerts for configured after-sales reason hits (货不对板/尺码等);
+    # cadence matches the tiktok.after_sales sync that produces the cases.
+    "after_sales.reason_alert": JobSpec(
+        job_name="after_sales.reason_alert",
+        module_path="tts_erp_v2.jobs.after_sales_reason_alert",
+        interval_seconds=900,
+        is_tiktok=False,
+        entrypoint="run_scheduled",
+    ),
     # 支揽率数据 7 天有效：每小时把 updated_at 早于 7 天前的台账行软删，
     # 插件重新上报同一身份时自动复活（见 jobs/buy_assistant_supplier_retention）。
     "buy_assistant.supplier_retention": JobSpec(

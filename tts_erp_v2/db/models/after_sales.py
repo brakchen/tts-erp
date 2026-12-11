@@ -11,8 +11,10 @@ from decimal import Decimal
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     Text,
     UniqueConstraint,
@@ -72,6 +74,10 @@ class Case(Base):
     # to SUM every line. Added in migration 0002_cases_refund_amount.
     refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     currency: Mapped[str | None] = mapped_column(Text)
+    # 人工处理标注（售后管理页"已处理"）。纯人工标注列：同步作业从不写
+    # 这两个字段；已处理案例退出原因告警的命中计数与通知。
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    handled_by: Mapped[str | None] = mapped_column(Text)
     synced_at: Mapped[datetime] = mapped_column(
         nullable=False, server_default=text("now()")
     )
@@ -123,4 +129,62 @@ class CaseLine(Base):
     should_replenish_stock: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, server_default=text("now()")
+    )
+
+
+class ReasonAlertSend(Base):
+    """One Feishu reason-alert notification ledger row (sent or failed).
+
+    Drives the per-(spu, reason) hit threshold and daily-cap dedup: only
+    ``sent`` rows linked through :class:`ReasonAlertSendCase` retire cases
+    from future hit counts. ``failed`` rows carry no case links so the next
+    job tick retries the same candidates.
+    """
+
+    __tablename__ = "reason_alert_sends"
+    __table_args__ = (
+        Index("ix_reason_alert_sends_key_day", "spu_pk", "reason_code", "sent_at"),
+        {"schema": "after_sales"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    shop_pk: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("commerce.shops.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    spu_pk: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("commerce.products_spu.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    reason_code: Mapped[str] = mapped_column(Text, nullable=False)
+    hit_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)  # sent | failed
+    error: Mapped[str | None] = mapped_column(Text)
+    config_version: Mapped[int | None] = mapped_column(Integer)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class ReasonAlertSendCase(Base):
+    """Many-to-many link retiring notified cases from future hit counts."""
+
+    __tablename__ = "reason_alert_send_cases"
+    __table_args__ = ({"schema": "after_sales"},)
+
+    send_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("after_sales.reason_alert_sends.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    case_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("after_sales.cases.id", ondelete="RESTRICT"),
+        primary_key=True,
     )

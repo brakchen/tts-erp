@@ -252,3 +252,60 @@ def test_after_sales_reason_search_matches_code_only_row(
     assert item["externalCaseId"] == "TEST_CASE_CANCEL_LEGACY"
     assert item["reasonText"] is None
     assert item["reasonCode"] == "TEST_legacy_code"
+
+
+def test_case_handled_mark_and_unmark(api_client, db_engine, readwrite_key):
+    seeded = _seed_case(db_engine)
+    auth = {"Authorization": f"Bearer {readwrite_key}"}
+
+    marked = api_client.post(
+        f"/v2/after-sales/cases/{seeded['case_pk']}/handled",
+        json={"handled": True},
+        headers=auth,
+    )
+    assert marked.status_code == 200
+    body = marked.json()
+    assert body["casePk"] == seeded["case_pk"]
+    assert body["handled"] is True
+    assert body["handledAt"] is not None
+    assert body["handledBy"] is not None
+
+    # 列表回读标记字段 + handled 过滤两端命中
+    listed = api_client.get(
+        "/v2/after-sales/cases?handled=true", headers=auth
+    ).json()
+    match = [i for i in listed["items"] if i["casePk"] == seeded["case_pk"]]
+    assert len(match) == 1
+    assert match[0]["handledAt"] is not None
+    unhandled = api_client.get(
+        "/v2/after-sales/cases?handled=false", headers=auth
+    ).json()
+    assert not any(i["casePk"] == seeded["case_pk"] for i in unhandled["items"])
+
+    unmarked = api_client.post(
+        f"/v2/after-sales/cases/{seeded['case_pk']}/handled",
+        json={"handled": False},
+        headers=auth,
+    )
+    assert unmarked.status_code == 200
+    assert unmarked.json()["handledAt"] is None
+    assert unmarked.json()["handledBy"] is None
+
+
+def test_case_handled_unknown_case_404(api_client, readwrite_key):
+    response = api_client.post(
+        "/v2/after-sales/cases/999999999/handled",
+        json={"handled": True},
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+    )
+    assert response.status_code == 404
+
+
+def test_case_handled_readonly_key_denied(api_client, db_engine, readonly_key):
+    seeded = _seed_case(db_engine)
+    response = api_client.post(
+        f"/v2/after-sales/cases/{seeded['case_pk']}/handled",
+        json={"handled": True},
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert response.status_code == 403

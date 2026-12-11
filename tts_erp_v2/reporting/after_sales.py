@@ -48,7 +48,9 @@ _SQL_PAGE = text(
            c.refund_amount,
            c.currency,
            c.created_at_source,
-           c.updated_at_source
+           c.updated_at_source,
+           c.handled_at,
+           c.handled_by
     FROM after_sales.cases c
     JOIN commerce.sales_orders o ON o.id = c.order_pk
     WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
@@ -65,6 +67,8 @@ _SQL_PAGE = text(
            OR c.created_at_source >= CAST(:created_from AS timestamptz))
       AND (CAST(:created_to AS timestamptz) IS NULL
            OR c.created_at_source <= CAST(:created_to AS timestamptz))
+      AND (CAST(:handled AS boolean) IS NULL
+           OR (c.handled_at IS NOT NULL) = CAST(:handled AS boolean))
     ORDER BY c.created_at_source DESC NULLS LAST, c.id DESC
     LIMIT :limit OFFSET :offset
     """
@@ -89,6 +93,8 @@ _SQL_TOTAL = text(
            OR c.created_at_source >= CAST(:created_from AS timestamptz))
       AND (CAST(:created_to AS timestamptz) IS NULL
            OR c.created_at_source <= CAST(:created_to AS timestamptz))
+      AND (CAST(:handled AS boolean) IS NULL
+           OR (c.handled_at IS NOT NULL) = CAST(:handled AS boolean))
     """
 )
 
@@ -105,6 +111,16 @@ _SQL_LINES = text(
     FROM after_sales.case_lines cl
     JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id
     WHERE cl.case_id = ANY(:case_ids)
+    """
+)
+
+_SQL_SET_HANDLED = text(
+    """
+    UPDATE after_sales.cases
+    SET handled_at = CASE WHEN :handled THEN now() ELSE NULL END,
+        handled_by = CASE WHEN :handled THEN :actor ELSE NULL END
+    WHERE id = :case_pk
+    RETURNING id
     """
 )
 
@@ -130,6 +146,7 @@ class AfterSalesQuery:
     order_id_search: str | None = None
     created_from: datetime | None = None
     created_to: datetime | None = None
+    handled: bool | None = None
     limit: int = 50
     offset: int = 0
 
@@ -160,6 +177,8 @@ class AfterSalesCase:
     currency: str | None
     created_at_source: datetime | None
     updated_at_source: datetime | None
+    handled_at: datetime | None = None
+    handled_by: str | None = None
     lines: list[AfterSalesLine] = field(default_factory=list)
 
 
@@ -180,6 +199,7 @@ def _params(query: AfterSalesQuery) -> dict[str, Any]:
         "order_id_search": query.order_id_search or None,
         "created_from": query.created_from,
         "created_to": query.created_to,
+        "handled": query.handled,
         "limit": query.limit,
         "offset": query.offset,
     }
@@ -210,6 +230,8 @@ def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSal
                 currency=row["currency"],
                 created_at_source=row["created_at_source"],
                 updated_at_source=row["updated_at_source"],
+                handled_at=row["handled_at"],
+                handled_by=row["handled_by"],
             )
         )
         case_ids.append(row["case_pk"])
@@ -243,6 +265,8 @@ def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSal
             currency=c.currency,
             created_at_source=c.created_at_source,
             updated_at_source=c.updated_at_source,
+            handled_at=c.handled_at,
+            handled_by=c.handled_by,
             lines=lines_by_case.get(c.case_pk, []),
         )
         for c in cases
@@ -250,6 +274,22 @@ def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSal
     return AfterSalesPage(
         items=items, total=total, limit=query.limit, offset=query.offset
     )
+
+
+def set_case_handled(
+    session: Session, *, case_pk: int, handled: bool, actor: str
+) -> bool:
+    """Mark/unmark one case as human-handled; False when the case is absent.
+
+    Only the two annotation columns are touched — synced source facts
+    (reason, status, amounts) are never modified by this path. Repeating
+    the same state is idempotent in effect (timestamp refreshes).
+    """
+    updated = session.execute(
+        _SQL_SET_HANDLED,
+        {"case_pk": case_pk, "handled": handled, "actor": actor},
+    ).scalar_one_or_none()
+    return updated is not None
 
 
 def list_after_sales_statuses(session: Session) -> dict[str, list[str]]:

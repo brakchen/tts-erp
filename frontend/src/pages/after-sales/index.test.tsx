@@ -9,13 +9,15 @@ const lines = [
   { externalCaseLineId: 'TEST_LINE_1', quantity: '1.0000', refundAmount: '528687.0000', currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false },
 ];
 const items = [
-  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', lines },
-  { casePk: 2, externalCaseId: 'TEST_CASE_4042134', shopPk: 1, orderPk: 11, orderId: 'TEST_ORDER_5778001', caseType: 'CANCEL', status: 'CANCELLATION_REQUEST_COMPLETE', reasonCode: 'returned_to_shipper_other', reasonText: 'Package delivery failed', refundAmount: null, currency: null, createdAtSource: '2026-11-12T08:00:00+00:00', updatedAtSource: '2026-11-12T08:00:00+00:00', lines: [] },
+  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', handledAt: null, handledBy: null, lines },
+  { casePk: 2, externalCaseId: 'TEST_CASE_4042134', shopPk: 1, orderPk: 11, orderId: 'TEST_ORDER_5778001', caseType: 'CANCEL', status: 'CANCELLATION_REQUEST_COMPLETE', reasonCode: 'returned_to_shipper_other', reasonText: 'Package delivery failed', refundAmount: null, currency: null, createdAtSource: '2026-11-12T08:00:00+00:00', updatedAtSource: '2026-11-12T08:00:00+00:00', handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd', lines: [] },
 ];
 const page = { items, total: 2, limit: 50, offset: 0 };
 const statuses = { statusesByCaseType: { CANCEL: ['CANCELLATION_REQUEST_COMPLETE'], RETURN_AND_REFUND: ['AWAITING_BUYER_SHIP', 'RETURN_OR_REFUND_REQUEST_COMPLETE'] } };
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
-const mockFetch = () => vi.fn().mockImplementation((url: string) => Promise.resolve(json(url.includes('/statuses') ? statuses : page)));
+const mockFetch = () => vi.fn().mockImplementation((url: string) => Promise.resolve(json(
+  String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
+    : String(url).includes('/statuses') ? statuses : page)));
 async function mount() { const { default: Page } = await pageLoader('after-sales')(); return render(<Page {...props} />); }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -33,8 +35,32 @@ describe('after-sales page', () => {
     expect(within(table).getByText('Change of mind')).toBeVisible();
     expect(within(table).getByText('Package delivery failed')).toBeVisible();
     expect(within(table).getByText('528,687 VND')).toBeVisible();
+    expect(within(table).getByRole('button', { name: '标记已处理' })).toBeVisible();
+    expect(within(table).getByText(/已处理 · api_key:TEST_abcd/)).toBeVisible();
     expect(screen.getByText('售后案例（共 2 条）')).toBeVisible();
     expect(fetcher.mock.calls.filter((call: unknown[]) => String(call[0]).includes('/cases')).length).toBe(1);
+  });
+  it('marks a case handled via POST and updates the row in place', async () => {
+    const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
+    const user = userEvent.setup(); await mount();
+    const table = await screen.findByRole('grid', { name: '售后案例' });
+    await user.click(within(table).getByRole('button', { name: '标记已处理' }));
+    const post = fetcher.mock.calls.find((call: unknown[]) => String(call[0]).includes('/handled'));
+    expect(post).toBeDefined();
+    expect((post![1] as RequestInit).method).toBe('POST');
+    expect(JSON.parse((post![1] as RequestInit).body as string)).toEqual({ handled: true });
+    const cells = await within(table).findAllByText(/已处理 · api_key:TEST_abcd/);
+    expect(cells.length).toBe(2);
+  });
+  it('surfaces mark failures without touching the row', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(
+      String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
+        : json(String(url).includes('/statuses') ? statuses : page))));
+    const user = userEvent.setup(); await mount();
+    const table = await screen.findByRole('grid', { name: '售后案例' });
+    await user.click(within(table).getByRole('button', { name: '标记已处理' }));
+    expect(await screen.findByText(/标记已处理失败（HTTP 403）/)).toBeVisible();
+    expect(within(table).getByRole('button', { name: '标记已处理' })).toBeVisible();
   });
   it('rejects malformed payloads rather than rendering partial state', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(json(url.includes('/statuses') ? statuses : { items: [{ ...items[0], refundAmount: 'lots' }], total: 1, limit: 50, offset: 0 }))));
@@ -53,11 +79,13 @@ describe('after-sales page', () => {
     const user = userEvent.setup(); await mount();
     await screen.findByRole('grid', { name: '售后案例' });
     await user.selectOptions(screen.getByLabelText('类型'), 'RETURN_AND_REFUND');
+    await user.selectOptions(screen.getByLabelText('处理'), 'false');
     await user.type(screen.getByLabelText('订单号'), 'TEST_ORDER');
     await user.click(screen.getByRole('button', { name: '应用筛选' }));
     const caseCalls = fetcher.mock.calls.filter((call: unknown[]) => String(call[0]).includes('/cases')).map((call: unknown[]) => String(call[0]));
     const last = caseCalls[caseCalls.length - 1];
     expect(last).toContain('caseType=RETURN_AND_REFUND');
+    expect(last).toContain('handled=false');
     expect(last).toContain('orderIdSearch=TEST_ORDER');
     expect(last).toContain('offset=0');
   });

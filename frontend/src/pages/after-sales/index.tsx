@@ -14,7 +14,8 @@ interface AfterSalesCase {
   casePk: number; externalCaseId: string; shopPk: number; orderPk: number; orderId: string;
   caseType: string; status: string | null; reasonCode: string | null; reasonText: string | null;
   refundAmount: string | null; currency: string | null;
-  createdAtSource: string | null; updatedAtSource: string | null; lines: AfterSalesLine[];
+  createdAtSource: string | null; updatedAtSource: string | null;
+  handledAt: string | null; handledBy: string | null; lines: AfterSalesLine[];
 }
 interface AfterSalesPageData { items: AfterSalesCase[]; total: number; limit: number; offset: number }
 interface StatusOptions { statusesByCaseType: Record<string, string[]> }
@@ -49,6 +50,7 @@ function decodeCase(value: unknown): value is AfterSalesCase {
     && typeof value.caseType === 'string' && strOrNull(value.status) && strOrNull(value.reasonCode)
     && strOrNull(value.reasonText) && decimalOrNull(value.refundAmount) && strOrNull(value.currency)
     && timeOrNull(value.createdAtSource) && timeOrNull(value.updatedAtSource)
+    && timeOrNull(value.handledAt) && strOrNull(value.handledBy)
     && Array.isArray(value.lines) && value.lines.every(decodeLine);
 }
 function decode(value: unknown): AfterSalesPageData {
@@ -80,21 +82,25 @@ export default function AfterSales({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [caseType, setCaseType] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [handledFilter, setHandledFilter] = useState('');
   const [reasonDraft, setReasonDraft] = useState('');
   const [orderDraft, setOrderDraft] = useState('');
   const [reasonSearch, setReasonSearch] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
   const [options, setOptions] = useState<StatusOptions>();
   const [state, setState] = useState<{ loading: boolean; data?: AfterSalesPageData; error?: string; blocked?: boolean }>({ loading: true });
+  const [marking, setMarking] = useState<number | null>(null);
+  const [markError, setMarkError] = useState<string>();
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
     if (caseType) params.set('caseType', caseType);
     if (statusFilter) params.set('status', statusFilter);
+    if (handledFilter) params.set('handled', handledFilter);
     if (reasonSearch) params.set('reasonSearch', reasonSearch);
     if (orderSearch) params.set('orderIdSearch', orderSearch);
     return '/v2/after-sales/cases?' + params.toString();
-  }, [offset, caseType, statusFilter, reasonSearch, orderSearch]);
+  }, [offset, caseType, statusFilter, handledFilter, reasonSearch, orderSearch]);
 
   useEffect(() => {
     const controller = new AbortController(); let current = true;
@@ -122,6 +128,20 @@ export default function AfterSales({ bootstrap }: PageProps) {
 
   const resetPage = () => setOffset(0);
   const applySearch = () => { resetPage(); setReasonSearch(reasonDraft.trim()); setOrderSearch(orderDraft.trim()); };
+  // 已处理标注为服务端事实：写成功后以响应值局部更新该行，不自行推导时间。
+  const setHandled = (item: AfterSalesCase, handled: boolean) => {
+    setMarking(item.casePk); setMarkError(undefined);
+    requestJson<unknown>(bootstrap.rootPath, `/v2/after-sales/cases/${item.casePk}/handled`,
+      { method: 'POST', body: JSON.stringify({ handled }) })
+      .then(({ data }) => {
+        if (!record(data) || !timeOrNull(data.handledAt) || !strOrNull(data.handledBy)) throw new Error('标记响应格式错误');
+        setState((previous) => previous.data ? { ...previous, data: { ...previous.data, items: previous.data.items.map((row) => row.casePk === item.casePk ? { ...row, handledAt: data.handledAt as string | null, handledBy: data.handledBy as string | null } : row) } } : previous);
+      })
+      .catch((error: unknown) => {
+        setMarkError(error instanceof ApiError ? `标记已处理失败（HTTP ${error.status}）${error.requestId ? ` · 请求 ${error.requestId}` : ''}` : '标记失败，请检查网络');
+      })
+      .finally(() => setMarking(null));
+  };
   const statusOptions = caseType ? (options?.statusesByCaseType[caseType] ?? []) : Object.values(options?.statusesByCaseType ?? {}).flat();
   const rows = state.data;
 
@@ -140,6 +160,13 @@ export default function AfterSales({ bootstrap }: PageProps) {
           {[...new Set(statusOptions)].map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
         </select>
       </label>
+      <label>处理
+        <select value={handledFilter} onChange={(event) => { setHandledFilter(event.target.value); resetPage(); }}>
+          <option value="">全部</option>
+          <option value="false">未处理</option>
+          <option value="true">已处理</option>
+        </select>
+      </label>
       <label>原因
         <input type="search" value={reasonDraft} placeholder="按原因文本搜索" onChange={(event) => setReasonDraft(event.target.value)} />
       </label>
@@ -151,6 +178,7 @@ export default function AfterSales({ bootstrap }: PageProps) {
     </div>
     {state.loading && <p role="status">加载售后案例中…</p>}
     {state.error && <Alert status="danger"><Alert.Content><Alert.Title>售后案例不可用</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>重试加载</Button></Alert.Content></Alert>}
+    {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
     {rows && <section className="min-w-0 space-y-2">
       <h2>售后案例（共 {rows.total} 条）</h2>
       <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="售后案例">
@@ -163,6 +191,7 @@ export default function AfterSales({ bootstrap }: PageProps) {
           <Table.Column className="erp-table-column">退款金额</Table.Column>
           <Table.Column className="erp-table-column">订单号</Table.Column>
           <Table.Column className="erp-table-column">创建时间</Table.Column>
+          <Table.Column className="erp-table-column">处理状态</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无售后案例</div>}>{rows.items.map((item) => <Table.Row className="erp-table-row" key={item.casePk} id={String(item.casePk)}>
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.externalCaseId}</span></Table.Cell>
@@ -173,6 +202,10 @@ export default function AfterSales({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell">{money(item.refundAmount, item.currency)}</Table.Cell>
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.orderId}</span></Table.Cell>
           <Table.Cell className="erp-table-cell">{time(item.createdAtSource)}</Table.Cell>
+          <Table.Cell className="erp-table-cell">{item.handledAt
+            ? <span>已处理{item.handledBy ? ` · ${item.handledBy}` : ''}<br />{time(item.handledAt)}<br />
+              <Button size="sm" variant="ghost" isDisabled={marking === item.casePk} onPress={() => setHandled(item, false)}>撤销处理标记</Button></span>
+            : <Button size="sm" isDisabled={marking !== null} onPress={() => setHandled(item, true)}>标记已处理</Button>}</Table.Cell>
         </Table.Row>)}</Table.Body>
       </Table.Content></Table.ScrollContainer></Table>
       <OffsetPagination label="售后案例分页" offset={rows.offset} pageSize={rows.limit} total={rows.total}
