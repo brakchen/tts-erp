@@ -6,7 +6,7 @@ import type { PageProps } from '../../shared/contracts';
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'after-sales', navigation: [], releaseId: 'TEST' } };
 const lines = [
-  { externalCaseLineId: 'TEST_LINE_1', quantity: '1.0000', refundAmount: '528687.0000', currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false },
+  { externalCaseLineId: 'TEST_LINE_1', quantity: '1.0000', refundAmount: '528687.0000', currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false, spuId: 'TEST_SPU_1', imageUrl: '/tts/static/TEST_after_sales.webp' },
 ];
 const items = [
   { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', handledAt: null, handledBy: null, lines },
@@ -27,6 +27,8 @@ describe('after-sales page', () => {
     await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
     expect(await within(table).findByText('TEST_<script> polo 黑色 3XL ×1')).toBeVisible();
+    expect(within(table).getByText('SPU TEST_SPU_1')).toBeVisible();
+    expect(within(table).getByRole('img', { name: 'TEST_<script> polo 主图' })).toHaveAttribute('src', '/tts/static/TEST_after_sales.webp');
     expect(document.querySelector('script')).toBeNull();
     expect(within(table).getByText('退货退款')).toBeVisible();
     expect(within(table).getByText('订单取消')).toBeVisible();
@@ -73,6 +75,14 @@ describe('after-sales page', () => {
     await mount();
     expect(await screen.findByText('暂无售后案例')).toBeVisible();
     expect(screen.getByText('售后案例（共 0 条）')).toBeVisible();
+  });
+  it('offers the 全部/只看取消/只看退货 type filter options', async () => {
+    const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
+    await mount();
+    await screen.findByRole('grid', { name: '售后案例' });
+    const typeSelect = screen.getByLabelText('类型');
+    expect([...typeSelect.querySelectorAll('option')].map((option) => [option.getAttribute('value'), option.textContent]))
+      .toEqual([['', '全部'], ['CANCEL', '只看取消'], ['RETURN_AND_REFUND', '只看退货']]);
   });
   it('builds filter query params and resets offset on filter change', async () => {
     const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);

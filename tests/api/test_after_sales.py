@@ -29,15 +29,25 @@ def _seed_case(db_engine) -> dict[str, int]:
             ),
             {"shop_pk": shop_pk, "order_id": ORDER_ID},
         ).scalar_one()
+        spu_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
+            text(
+                "INSERT INTO commerce.products_spu "
+                "(shop_pk, spu_id, title, status) "
+                "VALUES (:shop_pk, 'TEST_SPU_1', 'TEST Polo', 'ACTIVATE') "
+                "RETURNING id"
+            ),
+            {"shop_pk": shop_pk},
+        ).scalar_one()
         line_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
             text(
                 "INSERT INTO commerce.sales_order_lines "
-                "(order_pk, external_line_id, product_name_snapshot, "
-                " variant_name_snapshot, quantity) "
-                "VALUES (:order_pk, 'TEST_LINE_1', 'TEST Polo', '黑色 3XL', 1) "
+                "(order_pk, external_line_id, spu_pk, product_name_snapshot, "
+                " variant_name_snapshot, image_url_snapshot, quantity) "
+                "VALUES (:order_pk, 'TEST_LINE_1', :spu_pk, 'TEST Polo', "
+                " '黑色 3XL', 'https://TEST.example/TEST_line_image.webp', 1) "
                 "RETURNING id"
             ),
-            {"order_pk": order_pk},
+            {"order_pk": order_pk, "spu_pk": spu_pk},
         ).scalar_one()
         case_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
             text(
@@ -110,6 +120,9 @@ def test_after_sales_cases_list_with_lines(api_client, db_engine, readonly_key):
     assert case["lines"][0]["productName"] == "TEST Polo"
     assert case["lines"][0]["variantName"] == "黑色 3XL"
     assert case["lines"][0]["quantity"] == "1.0000"
+    assert case["lines"][0]["spuId"] == "TEST_SPU_1"
+    # 无 MinIO 镜像时回退到订单行的 CDN 快照 URL
+    assert case["lines"][0]["imageUrl"] == "https://TEST.example/TEST_line_image.webp"
 
 
 def test_after_sales_cases_filters(api_client, db_engine, readonly_key):

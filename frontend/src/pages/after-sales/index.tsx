@@ -1,14 +1,14 @@
 import PageIntro from '../../shared/PageIntro';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Table } from '@heroui/react';
+import { Alert, Button, Modal, Table } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 
 interface AfterSalesLine {
   externalCaseLineId: string | null; quantity: string | null; refundAmount: string | null;
   currency: string | null; productName: string | null; variantName: string | null;
-  shouldReplenishStock: boolean | null;
+  shouldReplenishStock: boolean | null; spuId: string | null; imageUrl: string | null;
 }
 interface AfterSalesCase {
   casePk: number; externalCaseId: string; shopPk: number; orderPk: number; orderId: string;
@@ -23,6 +23,11 @@ interface StatusOptions { statusesByCaseType: Record<string, string[]> }
 const CASE_TYPE_LABELS: Record<string, string> = {
   CANCEL: '订单取消', REFUND_ONLY: '仅退款', RETURN_AND_REFUND: '退货退款',
 };
+const CASE_TYPE_FILTER_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: '全部' },
+  { value: 'CANCEL', label: '只看取消' },
+  { value: 'RETURN_AND_REFUND', label: '只看退货' },
+];
 const STATUS_LABELS: Record<string, string> = {
   CANCELLATION_REQUEST_COMPLETE: '取消完成',
   RETURN_OR_REFUND_REQUEST_COMPLETE: '退款完成',
@@ -42,7 +47,8 @@ const timeOrNull = (value: unknown): value is string | null => value === null ||
 function decodeLine(value: unknown): value is AfterSalesLine {
   return record(value) && strOrNull(value.externalCaseLineId) && decimalOrNull(value.quantity)
     && decimalOrNull(value.refundAmount) && strOrNull(value.currency) && strOrNull(value.productName)
-    && strOrNull(value.variantName) && boolOrNull(value.shouldReplenishStock);
+    && strOrNull(value.variantName) && boolOrNull(value.shouldReplenishStock)
+    && strOrNull(value.spuId) && strOrNull(value.imageUrl);
 }
 function decodeCase(value: unknown): value is AfterSalesCase {
   return record(value) && typeof value.casePk === 'number' && typeof value.externalCaseId === 'string'
@@ -74,8 +80,8 @@ const typeLabel = (caseType: string) => CASE_TYPE_LABELS[caseType] ?? caseType;
 const statusLabel = (status: string | null) => status ? (STATUS_LABELS[status] ?? status) : '—';
 const money = (amount: string | null, currency: string | null) => amount == null ? '—'
   : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(Number(amount)) + (currency ? ` ${currency}` : '');
-const linesSummary = (lines: AfterSalesLine[]) => lines.length === 0 ? '—'
-  : lines.map((line) => [line.productName ?? '未知商品', line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ')).join('；');
+const lineTitle = (line: AfterSalesLine) =>
+  [line.productName ?? '未知商品', line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ');
 
 export default function AfterSales({ bootstrap }: PageProps) {
   const [offset, setOffset] = useState(0);
@@ -88,6 +94,8 @@ export default function AfterSales({ bootstrap }: PageProps) {
   const [reasonSearch, setReasonSearch] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
   const [options, setOptions] = useState<StatusOptions>();
+  const [image, setImage] = useState<string>();
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [state, setState] = useState<{ loading: boolean; data?: AfterSalesPageData; error?: string; blocked?: boolean }>({ loading: true });
   const [marking, setMarking] = useState<number | null>(null);
   const [markError, setMarkError] = useState<string>();
@@ -147,15 +155,14 @@ export default function AfterSales({ bootstrap }: PageProps) {
 
   return <div className="erp-page">
     <PageIntro eyebrow="AFTER SALES" title="售后管理" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
-    <div className="erp-toolbar" role="search" aria-label="售后案例筛选">
+    <div className="erp-filters" role="search" aria-label="售后案例筛选">
       <label>类型
-        <select value={caseType} onChange={(event) => { setCaseType(event.target.value); setStatusFilter(''); resetPage(); }}>
-          <option value="">全部类型</option>
-          {Object.entries(CASE_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        <select className="erp-select" value={caseType} onChange={(event) => { setCaseType(event.target.value); setStatusFilter(''); resetPage(); }}>
+          {CASE_TYPE_FILTER_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
       <label>状态
-        <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); resetPage(); }}>
+        <select className="erp-select" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); resetPage(); }}>
           <option value="">全部状态</option>
           {[...new Set(statusOptions)].map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
         </select>
@@ -168,10 +175,10 @@ export default function AfterSales({ bootstrap }: PageProps) {
         </select>
       </label>
       <label>原因
-        <input type="search" value={reasonDraft} placeholder="按原因文本搜索" onChange={(event) => setReasonDraft(event.target.value)} />
+        <input className="erp-field-search" type="search" value={reasonDraft} placeholder="按原因文本搜索" onChange={(event) => setReasonDraft(event.target.value)} />
       </label>
       <label>订单号
-        <input type="search" value={orderDraft} placeholder="按订单号搜索" onChange={(event) => setOrderDraft(event.target.value)} />
+        <input className="erp-field-search" type="search" value={orderDraft} placeholder="按订单号搜索" onChange={(event) => setOrderDraft(event.target.value)} />
       </label>
       <Button onPress={applySearch}>应用筛选</Button>
       <Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
@@ -198,7 +205,18 @@ export default function AfterSales({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell">{typeLabel(item.caseType)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{statusLabel(item.status)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{item.reasonText ?? (item.reasonCode ?? '—')}</Table.Cell>
-          <Table.Cell className="erp-table-cell">{linesSummary(item.lines)}</Table.Cell>
+          <Table.Cell className="erp-table-cell">{item.lines.length === 0 ? '—' : <div className="space-y-2">{item.lines.map((line, index) => {
+            const lineImage = line.imageUrl && !brokenImages[line.imageUrl] ? line.imageUrl : null;
+            return <div key={line.externalCaseLineId ?? index} className="flex items-center gap-2">
+              {lineImage
+                ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片${line.spuId ? ` SPU ${line.spuId}` : ''}`} onPress={() => setImage(lineImage)}><img src={lineImage} alt={`${line.productName ?? '商品'} 主图`} className="h-12 w-12 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [lineImage]: true }))} /></Button>
+                : <span>暂无图片</span>}
+              <div className="min-w-0">
+                <p>{lineTitle(line)}</p>
+                {line.spuId && <p>SPU {line.spuId}</p>}
+              </div>
+            </div>;
+          })}</div>}</Table.Cell>
           <Table.Cell className="erp-table-cell">{money(item.refundAmount, item.currency)}</Table.Cell>
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.orderId}</span></Table.Cell>
           <Table.Cell className="erp-table-cell">{time(item.createdAtSource)}</Table.Cell>
@@ -211,5 +229,6 @@ export default function AfterSales({ bootstrap }: PageProps) {
       <OffsetPagination label="售后案例分页" offset={rows.offset} pageSize={rows.limit} total={rows.total}
         disabled={state.loading} onPage={setOffset} />
     </section>}
+    <Modal.Backdrop isOpen={image !== undefined} onOpenChange={(open) => { if (!open) setImage(undefined); }}><Modal.Container size="lg"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header><Modal.Body>{image && <img src={image} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" />}</Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;
 }
