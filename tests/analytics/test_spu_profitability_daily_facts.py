@@ -32,6 +32,10 @@ from tests.support.spu_projection_scope_counts import _SQL_ROI_PROJECTION_SCOPE_
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     RowView,
+    _context,
+    _daily,
+    _query_reader,
+    _sql,
     read_daily_net_profit_in_snapshot,
     read_formula_constants_in_snapshot,
     read_overview_in_snapshot,
@@ -40,7 +44,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     scope_rows,
     sum_spu_daily_facts,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import calculate
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
@@ -427,7 +430,7 @@ def _scope_for(shop_pk: int) -> ProfitScope:
 
 def _catalog_pks(session, scope: ProfitScope) -> list[int]:
     return [
-        int(cat["spu_pk"]) for cat in impl._daily_scope_catalog(session, scope)
+        int(cat["spu_pk"]) for cat in _daily.daily_scope_catalog(session, scope)
     ]
 
 
@@ -436,26 +439,26 @@ def _window_facts(
 ) -> dict[str, dict[int, Any]]:
     """Read the window facts with the engine's own window SQL."""
 
-    reporting_tz = impl._shop_reporting_timezone(session, shop_pk=shop_pk)
-    ws_dt, we_dt = impl._window_dates(
+    reporting_tz = _context._shop_reporting_timezone(session, shop_pk=shop_pk)
+    ws_dt, we_dt = _context._window_dates(
         scope.start_date, scope.end_date, reporting_tz
     )
-    catalog = impl._daily_scope_catalog(session, scope)
+    catalog = _daily.daily_scope_catalog(session, scope)
     selected_pks = [int(cat["spu_pk"]) for cat in catalog]
     seller_ids = sorted(
         {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
     )
-    ad_start, ad_end = impl._ad_window_dates(scope.start_date, scope.end_date)
+    ad_start, ad_end = _context._ad_window_dates(scope.start_date, scope.end_date)
     common = {
         "selected_pks": selected_pks,
         "selected_seller_ids": seller_ids,
         "ws": ws_dt,
         "we": we_dt,
         "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": impl._CASE_COMPLETED_STATUSES[0],
-        "st1": impl._CASE_COMPLETED_STATUSES[1],
+        "st0": _context._CASE_COMPLETED_STATUSES[0],
+        "st1": _context._CASE_COMPLETED_STATUSES[1],
     }
-    projection_params = impl._daily_projection_params(
+    projection_params = _daily.daily_projection_params(
         selected_pks=selected_pks,
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,
@@ -466,30 +469,30 @@ def _window_facts(
     )
     rows = {
         "ad": session.execute(
-            impl._SQL_ROI_AD,
+            _sql._SQL_ROI_AD,
             {**common, "ad_start": ad_start, "ad_end": ad_end},
         )
         .mappings()
         .all(),
-        "sales": session.execute(impl._SQL_ROI_SALES, common).mappings().all(),
+        "sales": session.execute(_sql._SQL_ROI_SALES, common).mappings().all(),
         "row_status": session.execute(
-            impl._SQL_ROI_ROW_STATUS,
-            {**common, "ac": impl._TRACK_ACTION_CODE_OVERSEAS},
+            _sql._SQL_ROI_ROW_STATUS,
+            {**common, "ac": _context._TRACK_ACTION_CODE_OVERSEAS},
         )
         .mappings()
         .all(),
-        "refunds": session.execute(impl._SQL_ROI_REFUNDS, common)
+        "refunds": session.execute(_sql._SQL_ROI_REFUNDS, common)
         .mappings()
         .all(),
         "projection": session.execute(
-            impl._SQL_ROI_PROJECTION, projection_params
+            _sql._SQL_ROI_PROJECTION, projection_params
         )
         .mappings()
         .all(),
     }
     # The merged projection statement groups by GROUPING SETS ((spu_pk), ()),
     # so it also returns one all-scope row with spu_pk IS NULL. Production skips
-    # that row when it builds the per-SPU map (see impl._projection_scope_counts);
+    # that row when it builds the per-SPU map (see _projection_scope_counts);
     # the window facts compared here are the per-SPU rows only.
     return {
         name: {int(row["spu_pk"]): row for row in values if row["spu_pk"] is not None}
@@ -502,21 +505,21 @@ def _window_scope_facts(
 ) -> dict[str, Any]:
     """Read the window scope counts with the engine's own scope SQL."""
 
-    reporting_tz = impl._shop_reporting_timezone(session, shop_pk=shop_pk)
-    ws_dt, we_dt = impl._window_dates(
+    reporting_tz = _context._shop_reporting_timezone(session, shop_pk=shop_pk)
+    ws_dt, we_dt = _context._window_dates(
         scope.start_date, scope.end_date, reporting_tz
     )
-    selected_pks = impl._counting_scope_pks(session, scope)
+    selected_pks = _daily.counting_scope_pks(session, scope)
     scope_params = {
         "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
         "pks": selected_pks,
-        "st0": impl._CASE_COMPLETED_STATUSES[0],
-        "st1": impl._CASE_COMPLETED_STATUSES[1],
-        "ac": impl._TRACK_ACTION_CODE_OVERSEAS,
+        "st0": _context._CASE_COMPLETED_STATUSES[0],
+        "st1": _context._CASE_COMPLETED_STATUSES[1],
+        "ac": _context._TRACK_ACTION_CODE_OVERSEAS,
         "ws": ws_dt,
         "we": we_dt,
     }
-    projection_params = impl._daily_projection_params(
+    projection_params = _daily.daily_projection_params(
         selected_pks=selected_pks,
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,
@@ -527,12 +530,12 @@ def _window_scope_facts(
     )
     return {
         "orders": session.execute(
-            impl._SQL_ROI_ORDER_SCOPE, scope_params
+            _sql._SQL_ROI_ORDER_SCOPE, scope_params
         )
         .mappings()
         .one(),
         "refunds": session.execute(
-            impl._SQL_ROI_REFUND_SCOPE, scope_params
+            _sql._SQL_ROI_REFUND_SCOPE, scope_params
         )
         .mappings()
         .one(),
@@ -815,13 +818,13 @@ def test_scope_queries_use_the_all_status_catalog_selection(
     shop_pk, spus = daily_shop
     scope = _scope_for(shop_pk)
     captured: list[dict[str, Any]] = []
-    original = impl._query_reader.read_batch
+    original = _query_reader.read_batch
 
     def _capture(session, queries):
         captured.append(dict(queries))
         return original(session, queries)
 
-    monkeypatch.setattr(impl._query_reader, "read_batch", _capture)
+    monkeypatch.setattr(_query_reader, "read_batch", _capture)
     with Session(db_engine) as session:
         read_overview_in_snapshot(
             session,
@@ -833,7 +836,7 @@ def test_scope_queries_use_the_all_status_catalog_selection(
             session, scope=scope, calculated_at=_CALCULATED_AT
         )
         active_pks = _catalog_pks(session, scope)
-        all_status_pks = impl._counting_scope_pks(session, scope)
+        all_status_pks = _daily.counting_scope_pks(session, scope)
 
     assert spus["d"] in all_status_pks
     assert spus["d"] not in active_pks

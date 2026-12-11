@@ -18,11 +18,15 @@ from tts_erp_v2.analytics.spu_profitability import (
     DailyNetProfit,
     DailyRoi,
     ProfitScope,
+    _context,
+    _daily_facts,
+    _query_reader,
+    _selection,
+    _sql,
     read_daily_net_profit_in_snapshot,
     read_daily_profit_and_roi_in_snapshot,
     read_daily_roi_in_snapshot,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
     calculate,
@@ -86,7 +90,7 @@ def _full_loss_row(
     }
 
 
-def _facts() -> impl._DailyFacts:
+def _facts() -> _daily_facts._DailyFacts:
     """三天的假事实，覆盖有广告消耗、无广告消耗、有严格全损三类日子。
 
     DAY_1  A 净收入 18,000 CNY、广告消耗 90 CNY、归因 GMV 1,800 CNY
@@ -95,7 +99,7 @@ def _facts() -> impl._DailyFacts:
     DAY_3  A 严格全损 3 件：全部货本 0 < 全损成本 30 → 保留货本截断为 0
            B 净收入 1,000 CNY、严格全损 1 件、广告消耗 20 CNY、归因 GMV 400 CNY
     """
-    return impl._DailyFacts(
+    return _daily_facts._DailyFacts(
         usd_cny=USD_CNY,
         usd_vnd=USD_VND,
         unit_cost_by_spu={SPU_A: UNIT_COST, SPU_B: UNIT_COST},
@@ -122,12 +126,12 @@ def _facts() -> impl._DailyFacts:
     )
 
 
-def _roi_by_day(facts: impl._DailyFacts) -> dict[date, DailyRoi]:
-    return {row.day: row for row in impl._daily_aggregates(facts).roi_by_day}
+def _roi_by_day(facts: _daily_facts._DailyFacts) -> dict[date, DailyRoi]:
+    return {row.day: row for row in _daily_facts._daily_aggregates(facts).roi_by_day}
 
 
-def _profit_by_day(facts: impl._DailyFacts) -> dict[date, Decimal]:
-    return dict(impl._daily_aggregates(facts).profit_by_day)
+def _profit_by_day(facts: _daily_facts._DailyFacts) -> dict[date, Decimal]:
+    return dict(_daily_facts._daily_aggregates(facts).profit_by_day)
 
 
 def test_daily_roi_sums_numerators_and_denominators_before_dividing() -> None:
@@ -185,7 +189,7 @@ def test_daily_net_profit_is_unchanged_by_real_ad_and_full_loss_inputs() -> None
     assert profit[DAY_3] == Decimal(880)
 
     # 改动前的输入：ad_gmv_usd / ad_orders / strict_full_loss_qty 全部硬传 0。
-    zeroed = impl._DailyFacts(
+    zeroed = _daily_facts._DailyFacts(
         usd_cny=facts.usd_cny,
         usd_vnd=facts.usd_vnd,
         unit_cost_by_spu=facts.unit_cost_by_spu,
@@ -204,7 +208,7 @@ def test_daily_net_profit_is_unchanged_by_real_ad_and_full_loss_inputs() -> None
 
 def test_single_spu_day_roi_matches_the_canonical_formula() -> None:
     """只有一个 SPU 的那天，按天 ROI 必须等于 v10 公式自己的 ROI。"""
-    facts = impl._DailyFacts(
+    facts = _daily_facts._DailyFacts(
         usd_cny=USD_CNY,
         usd_vnd=USD_VND,
         unit_cost_by_spu={SPU_B: UNIT_COST},
@@ -260,7 +264,7 @@ def test_single_spu_day_roi_matches_the_canonical_formula() -> None:
 
 def test_public_readers_share_the_same_daily_facts(monkeypatch) -> None:
     facts = _facts()
-    monkeypatch.setattr(impl, "_read_daily_facts", lambda *args, **kwargs: facts)
+    monkeypatch.setattr(_daily_facts, "_read_daily_facts", lambda *args, **kwargs: facts)
 
     scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
     calculated_at = datetime(2026, 9, 4, tzinfo=UTC)
@@ -284,7 +288,7 @@ def test_public_readers_share_the_same_daily_facts(monkeypatch) -> None:
 
 
 def test_daily_projection_sql_shares_the_window_strict_full_loss_definition() -> None:
-    daily = " ".join(impl._SQL_ROI_PROJECTION_DAILY.text.split())
+    daily = " ".join(_sql._SQL_ROI_PROJECTION_DAILY.text.split())
     scope_counts = " ".join(_SQL_ROI_PROJECTION_SCOPE_COUNTS.text.split())
 
     definition = (
@@ -295,7 +299,7 @@ def test_daily_projection_sql_shares_the_window_strict_full_loss_definition() ->
     # 窗口 totals 的 current_strict_full_loss_qty 必须是同一个定义。
     assert definition in scope_counts
     # 两条 SQL 共用同一个投影 CTE 链，定义不会各写一套。
-    assert impl._SQL_ROI_PROJECTION_BODY in impl._SQL_ROI_PROJECTION_DAILY.text
+    assert _sql._SQL_ROI_PROJECTION_BODY in _sql._SQL_ROI_PROJECTION_DAILY.text
 
 class _EmptyCatalogSession:
     """A session whose catalog query returns no SPU row."""
@@ -355,9 +359,9 @@ def _fx_basis() -> FxBasis:
 
 def test_empty_spu_selection_returns_no_daily_rows(monkeypatch) -> None:
     """空选择必须返回空元组，不能抛错（驾驶舱端点会 500）。"""
-    monkeypatch.setattr(impl, "_resolve_fx_basis", lambda sess: _fx_basis())
+    monkeypatch.setattr(_context, "_resolve_fx_basis", lambda sess: _fx_basis())
     monkeypatch.setattr(
-        impl, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
+        _context, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
     )
 
     scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
@@ -388,7 +392,7 @@ def test_combined_reader_fetches_the_daily_facts_once(monkeypatch) -> None:
         calls.append(scope)
         return facts
 
-    monkeypatch.setattr(impl, "_read_daily_facts", _fake_read_facts)
+    monkeypatch.setattr(_daily_facts, "_read_daily_facts", _fake_read_facts)
 
     scope = ProfitScope(shop_pk=1, start_date=DAY_1, end_date=DAY_3)
     calculated_at = datetime(2026, 9, 4, tzinfo=UTC)
@@ -434,7 +438,7 @@ def test_the_daily_read_uses_the_wide_catalog_not_the_listing_catalog(
 
     def _fake_wide(*, shop_pk, only_spu_pk=None):
         used.append("wide")
-        return impl.ReadQuery(
+        return _query_reader.ReadQuery(
             text("SELECT 1"),
             {"shop_pk": shop_pk, "only_spu_pk": only_spu_pk},
         )
@@ -442,23 +446,23 @@ def test_the_daily_read_uses_the_wide_catalog_not_the_listing_catalog(
     def _boom(**kwargs):
         raise AssertionError("the daily read must not use the listing catalog")
 
-    monkeypatch.setattr(impl, "wide_spu_query", _fake_wide)
-    monkeypatch.setattr(impl, "selected_spu_query", _boom)
-    monkeypatch.setattr(impl, "_resolve_fx_basis", lambda sess: _fx_basis())
+    monkeypatch.setattr(_selection, "wide_spu_query", _fake_wide)
+    monkeypatch.setattr(_selection, "selected_spu_query", _boom)
+    monkeypatch.setattr(_context, "_resolve_fx_basis", lambda sess: _fx_basis())
     monkeypatch.setattr(
-        impl, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
+        _context, "_shop_reporting_timezone", lambda sess, **kwargs: UTC
     )
-    monkeypatch.setattr(impl, "_load_shop_fee_estimates", lambda sess: {})
-    monkeypatch.setattr(impl, "_resolve_costs_batch", lambda sess, pks: {})
+    monkeypatch.setattr(_context, "_load_shop_fee_estimates", lambda sess: {})
+    monkeypatch.setattr(_context, "_resolve_costs_batch", lambda sess, pks: {})
     monkeypatch.setattr(
-        impl,
+        _context,
         "_resolve_shop_fee",
         lambda shop_pk, **kwargs: ShopFeeRateEntry(
             shop_pk=shop_pk, shop_name=None, fee_rate=Decimal(0), source="shop_estimate"
         ),
     )
 
-    facts = impl._read_daily_facts(
+    facts = _daily_facts._read_daily_facts(
         _CatalogSession(),
         scope=scope,
         calculated_at=datetime(2026, 9, 4, tzinfo=UTC),

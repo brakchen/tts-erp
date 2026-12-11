@@ -18,8 +18,12 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from tests.api import test_spu_roi_api as seeds
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
-from tts_erp_v2.analytics.spu_profitability import _query_reader, _snapshot
+from tts_erp_v2.analytics.spu_profitability import (
+    _formula_v10,
+    _query_reader,
+    _snapshot,
+    _sql,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -49,7 +53,7 @@ def _roi_state(db_engine, _isolate_state, monkeypatch):
 
 @contextmanager
 def _queries(engine: Engine) -> Iterator[list[tuple[str, dict[str, Any]]]]:
-    names = {getattr(impl, name).text: name for name in _FACT_QUERIES}
+    names = {getattr(_sql, name).text: name for name in _FACT_QUERIES}
     calls: list[tuple[str, dict[str, Any]]] = []
 
     def record(_conn, _cursor, statement, _params, context, _executemany):
@@ -207,8 +211,8 @@ def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
     shop_pk, selected_pks = selected_scope
     current_inputs = []
     projection_inputs = []
-    current = impl.calculate
-    projection = impl.calculate_projection
+    current = _formula_v10.calculate
+    projection = _formula_v10.calculate_projection
 
     def record_current(inputs):
         current_inputs.append(inputs)
@@ -218,8 +222,8 @@ def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
         projection_inputs.append(inputs)
         return projection(inputs)
 
-    monkeypatch.setattr(impl, "calculate", record_current)
-    monkeypatch.setattr(impl, "calculate_projection", record_projection)
+    monkeypatch.setattr(_formula_v10, "calculate", record_current)
+    monkeypatch.setattr(_formula_v10, "calculate_projection", record_projection)
     data = _overview(api_client, readonly_key, shop_pk)
     _assert_scope(data, selected_pks)
     assert len(current_inputs) == len(selected_pks)

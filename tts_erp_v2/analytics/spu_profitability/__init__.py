@@ -25,7 +25,12 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _implementation
+from tts_erp_v2.analytics.spu_profitability import (
+    _context,
+    _daily_facts,
+    _shop_daily,
+    _window_query,
+)
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     ScopeOverallRatios,
@@ -88,7 +93,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SpuSelection,
 )
 
-read_shop_daily_profit_inputs_in_snapshot = _implementation.shop_daily_profit_inputs
+read_shop_daily_profit_inputs_in_snapshot = _shop_daily.shop_daily_profit_inputs
 
 
 __all__ = [
@@ -176,12 +181,12 @@ def _read_overview_in_snapshot(
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
-    active_only, include_without_activity = _implementation._scope_catalog_flags(
+    active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
         listed_only=listed_only,
         delisted_only=delisted_only,
     )
-    return _implementation._query_spu_roi(
+    return _window_query._query_spu_roi(
         session,
         q=view.search or None,
         shop_pk=scope.shop_pk,
@@ -207,12 +212,12 @@ def _read_overview_in_snapshot(
 
 def reporting_timezone(session: Session, *, shop_pk: int) -> tzinfo:
     """Resolve the canonical shop-local reporting calendar."""
-    return _implementation._shop_reporting_timezone(session, shop_pk=shop_pk)
+    return _context._shop_reporting_timezone(session, shop_pk=shop_pk)
 
 
 def conversion_rates(session: Session) -> tuple[Decimal, Decimal]:
     """Return ``(usd_cny, vnd_per_cny)`` from the mandatory FX snapshot."""
-    return _implementation._resolve_conversion_rates(session)
+    return _context._resolve_conversion_rates(session)
 
 
 def read_overview_in_snapshot(
@@ -269,7 +274,7 @@ def read_daily_net_profit_in_snapshot(
     calculated_at: datetime,
 ) -> tuple[DailyNetProfit, ...]:
     """Daily current net profit inside the caller's read snapshot."""
-    return _implementation._read_daily_net_profit(
+    return _daily_facts._read_daily_net_profit(
         session, scope=scope, calculated_at=calculated_at
     )
 
@@ -296,7 +301,7 @@ def read_daily_roi_in_snapshot(
     ``read_daily_net_profit_in_snapshot``, so the daily series and the daily
     net profit can never drift apart.  Only days with fact rows are returned.
     """
-    return _implementation._read_daily_roi(
+    return _daily_facts._read_daily_roi(
         session, scope=scope, calculated_at=calculated_at
     )
 
@@ -312,7 +317,7 @@ def read_daily_profit_and_roi_in_snapshot(
     One facts fetch and one formula pass produce both products, so a caller
     that needs both never pays for the daily fact queries twice.
     """
-    return _implementation._read_daily_profit_and_roi(
+    return _daily_facts._read_daily_profit_and_roi(
         session, scope=scope, calculated_at=calculated_at
     )
 
@@ -339,7 +344,7 @@ def read_spu_daily_facts_in_snapshot(
     carry orders.  catalog lets a caller that already read the catalog
     reuse it instead of asking the database again.
     """
-    return _implementation._read_spu_daily_facts(
+    return _daily_facts._read_spu_daily_facts(
         session,
         scope=scope,
         calculated_at=calculated_at,
@@ -361,7 +366,7 @@ def read_shop_daily_scope_counts_in_snapshot(
     that produced a row.  The daily counts do not depend on the query
     window's row set and add up across the days of a window.
     """
-    return _implementation._read_shop_daily_scope_counts(
+    return _daily_facts._read_shop_daily_scope_counts(
         session, scope=scope, calculated_at=calculated_at
     )
 
@@ -383,7 +388,7 @@ def read_formula_constants_in_snapshot(
     the window totals are summed over.  catalog lets a caller that already
     read the catalog reuse it instead of asking the database again.
     """
-    return _implementation._read_formula_constants(
+    return _daily_facts._read_formula_constants(
         session,
         scope=scope,
         calculated_at=calculated_at,
@@ -402,7 +407,7 @@ def read_wide_catalog_in_snapshot(
     dropped.  The window totals are summed over exactly this set, so a
     reader that rebuilds them from pre-aggregated facts needs this set.
     """
-    return _implementation.read_wide_catalog(session, shop_pk=shop_pk)
+    return _daily_facts.read_wide_catalog(session, shop_pk=shop_pk)
 
 
 def read_daily_scope_catalog_in_snapshot(
@@ -410,7 +415,7 @@ def read_daily_scope_catalog_in_snapshot(
 ) -> tuple[Mapping[str, Any], ...]:
     """The listing catalog the daily read uses for one scope."""
 
-    return _implementation.read_daily_scope_catalog(session, scope=scope)
+    return _daily_facts.read_daily_scope_catalog(session, scope=scope)
 
 
 def read_listing(

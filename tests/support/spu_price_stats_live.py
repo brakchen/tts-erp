@@ -55,7 +55,7 @@ USD_CNY = Decimal("6.5")
 USD_VND = Decimal(26000)
 VND_RATE = USD_CNY / USD_VND  # 0.00025，与 native_to_cny_rates 同式
 NATIVE_TO_CNY = {"CNY": Decimal(1), "USD": USD_CNY, "VND": VND_RATE}
-DEFAULT_K1_CNY = Decimal(40)  # _implementation.K1_DEFAULT_CNY
+DEFAULT_K1_CNY = Decimal(40)  # _context.K1_DEFAULT_CNY
 PAID_STATUS = "DELIVERED"  # PAID_SALES_ORDER_STATUSES 成员
 
 # 远未来：确保是本库最新汇率快照（同 `tests/api/test_spu_price_stats.py` 口径）

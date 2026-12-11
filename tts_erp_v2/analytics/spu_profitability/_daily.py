@@ -13,9 +13,8 @@ the scope counts keep their own (shop, day) global-dedup aggregation.  What
 the products share is the semantics, not the SQL bundle.
 
 The window engine primitives (``_window_dates``, ``_row_int``, the status
-constants) and the SQL constants stay in ``_implementation``; this module
-references them as ``impl._*`` the way ``_listing.py`` does, so there is
-still exactly one definition of each.
+constants) are imported directly from their owning modules, so there is still
+exactly one definition of each without a compatibility re-export module.
 """
 
 from __future__ import annotations
@@ -28,7 +27,18 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
+from tts_erp_v2.analytics.spu_profitability import _context, _selection
+from tts_erp_v2.analytics.spu_profitability._assembly import row_int as _row_int
+from tts_erp_v2.analytics.spu_profitability._context import (
+    _CASE_COMPLETED_STATUSES,
+    _DELIVERY_TERMINAL_ORDER_STATUSES,
+    _DELIVERY_TERMINAL_SHIPMENT_STATUSES,
+    _TRACK_ACTION_CODE_DELIVERED,
+    _TRACK_ACTION_CODE_OVERSEAS,
+    _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+    _ad_window_dates,
+    _window_dates,
+)
 from tts_erp_v2.analytics.spu_profitability._projection import ProjectionPolicy
 from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitScope,
@@ -39,7 +49,7 @@ from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
 def scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
     """Share one Vietnam calendar across single-shop and cross-shop readers."""
-    return impl._shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
+    return _context._shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
 
 
 def daily_scope_catalog(
@@ -47,7 +57,7 @@ def daily_scope_catalog(
 ) -> Sequence[Mapping[str, Any]]:
     """Read the same authorized catalog the window path reads for one scope."""
 
-    query = impl.selected_spu_query(
+    query = _selection.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
@@ -67,7 +77,7 @@ def wide_scope_catalog(
     of a scope must be able to cover it.
     """
 
-    query = impl.wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
+    query = _selection.wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
     return list(sess.execute(query.statement, query.params).mappings().all())
 
 
@@ -81,7 +91,7 @@ def counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
     own SPUs.
     """
 
-    query = impl.selected_spu_query(
+    query = _selection.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
@@ -99,7 +109,7 @@ def daily_window(
     """The reporting timezone and the UTC window bounds of one scope."""
 
     reporting_tz = scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = impl._window_dates(
+    ws_dt, we_dt = _window_dates(
         scope.start_date, scope.end_date, reporting_tz
     )
     return reporting_tz, ws_dt, we_dt
@@ -118,7 +128,7 @@ def daily_common_params(
     queries, which bind ``pks`` instead.
     """
 
-    st0, st1 = impl._CASE_COMPLETED_STATUSES
+    st0, st1 = _CASE_COMPLETED_STATUSES
     params: dict[str, Any] = {
         "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
         "st0": st0,
@@ -152,15 +162,15 @@ def daily_projection_params(
     current-window orders.
     """
 
-    st0, st1 = impl._CASE_COMPLETED_STATUSES
+    st0, st1 = _CASE_COMPLETED_STATUSES
     projection_policy = ProjectionPolicy(lookback_days=30)
     projection_window = projection_policy.window(calculated_at, reporting_tz)
-    sample_start, sample_end = impl._window_dates(
+    sample_start, sample_end = _window_dates(
         projection_window.sample_start,
         projection_window.sample_end,
         reporting_tz,
     )
-    _, as_of_end = impl._window_dates(
+    _, as_of_end = _window_dates(
         projection_window.as_of, projection_window.as_of, reporting_tz
     )
     return {
@@ -179,14 +189,14 @@ def daily_projection_params(
         "current_start": ws_dt,
         "current_end": we_dt,
         "delivery_terminal_order_statuses": list(
-            impl._DELIVERY_TERMINAL_ORDER_STATUSES
+            _DELIVERY_TERMINAL_ORDER_STATUSES
         ),
         "delivery_terminal_shipment_statuses": list(
-            impl._DELIVERY_TERMINAL_SHIPMENT_STATUSES
+            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
         ),
-        "delivered_action_code": impl._TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": impl._TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": impl._TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
+        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
+        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
     }
 
 
@@ -267,7 +277,7 @@ def build_daily_basis(
     shop_by_spu = {
         int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog
     }
-    ad_start, ad_end = impl._ad_window_dates(scope.start_date, scope.end_date)
+    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
     return DailyReadBasis(
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,
@@ -321,7 +331,6 @@ def assemble_spu_daily_facts(
     the ``has_*_facts`` flags record which sources carried the (spu, day).
     """
 
-    _row_int = impl._row_int
     rows: list[SpuDailyFacts] = []
     for spu_pk, day in merged_dated_spu_day_keys(
         ads_by, sales_by, row_status_by, refunds_by, full_loss_by

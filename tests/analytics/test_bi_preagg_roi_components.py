@@ -24,8 +24,8 @@ from tts_erp_v2.analytics.spu_profitability import (
     DailyRoi,
     DailyRoiComponents,
     ProfitScope,
+    _daily_facts,
 )
-from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_unit]
 
@@ -88,9 +88,9 @@ def _facts(
     spend_usd: int,
     ad_gmv_usd: int,
     ad_orders: int,
-) -> impl._DailyFacts:
+) -> _daily_facts._DailyFacts:
     """一个店铺一天的假事实。"""
-    return impl._DailyFacts(
+    return _daily_facts._DailyFacts(
         usd_cny=USD_CNY,
         usd_vnd=USD_VND,
         unit_cost_by_spu={spu_pk: UNIT_COST},
@@ -111,7 +111,7 @@ def _facts(
     )
 
 
-def _shop_a() -> impl._DailyFacts:
+def _shop_a() -> _daily_facts._DailyFacts:
     """店铺 A：净收入 18,000 CNY、广告消耗 90 CNY、归因 GMV 1,800 CNY。"""
     return _facts(
         SHOP_A_SPU,
@@ -123,7 +123,7 @@ def _shop_a() -> impl._DailyFacts:
     )
 
 
-def _shop_b() -> impl._DailyFacts:
+def _shop_b() -> _daily_facts._DailyFacts:
     """店铺 B：净收入 1,000 CNY、广告消耗 10 CNY、归因 GMV 500 CNY。"""
     return _facts(
         SHOP_B_SPU,
@@ -135,9 +135,9 @@ def _shop_b() -> impl._DailyFacts:
     )
 
 
-def _merged(*shops: impl._DailyFacts) -> impl._DailyFacts:
+def _merged(*shops: _daily_facts._DailyFacts) -> _daily_facts._DailyFacts:
     """把几家店的事实并成一组，等价于引擎对同一店铺集合的一次读取。"""
-    return impl._DailyFacts(
+    return _daily_facts._DailyFacts(
         usd_cny=USD_CNY,
         usd_vnd=USD_VND,
         unit_cost_by_spu={
@@ -158,14 +158,14 @@ def _merged(*shops: impl._DailyFacts) -> impl._DailyFacts:
     )
 
 
-def _components(facts: impl._DailyFacts) -> dict[date, DailyRoiComponents]:
+def _components(facts: _daily_facts._DailyFacts) -> dict[date, DailyRoiComponents]:
     """引擎按天聚合产出的分量。"""
-    return dict(impl._daily_aggregates(facts).components_by_day)
+    return dict(_daily_facts._daily_aggregates(facts).components_by_day)
 
 
-def _engine_roi(facts: impl._DailyFacts) -> dict[date, DailyRoi]:
+def _engine_roi(facts: _daily_facts._DailyFacts) -> dict[date, DailyRoi]:
     """引擎按天聚合产出的四个 ROI。"""
-    return {row.day: row for row in impl._daily_aggregates(facts).roi_by_day}
+    return {row.day: row for row in _daily_facts._daily_aggregates(facts).roi_by_day}
 
 
 def _reader_roi(components: DailyRoiComponents) -> DailyRoi:
@@ -392,14 +392,14 @@ def test_the_daily_readers_share_one_facts_fetch(
         fetches.append(scope)
         return _shop_a()
 
-    monkeypatch.setattr(impl, "_read_daily_facts", fake_facts)
+    monkeypatch.setattr(_daily_facts, "_read_daily_facts", fake_facts)
     scope = ProfitScope(shop_pk=1, start_date=DAY, end_date=NEXT_DAY)
     session = _StubSession()
 
-    net_profit = impl._read_daily_net_profit(session, scope=scope, calculated_at=NOW)
+    net_profit = _daily_facts._read_daily_net_profit(session, scope=scope, calculated_at=NOW)
     assert len(fetches) == 1
 
-    both = impl._read_daily_profit_and_roi(session, scope=scope, calculated_at=NOW)
+    both = _daily_facts._read_daily_profit_and_roi(session, scope=scope, calculated_at=NOW)
     # 多要四个 ROI 没有多发事实 SQL：还是一次取数。
     assert len(fetches) == 2
     # 净利日读转发到同一个读取器，两边的净利是同一份。
