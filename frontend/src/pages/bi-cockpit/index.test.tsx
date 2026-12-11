@@ -46,9 +46,21 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
   return new Response(JSON.stringify(data), { status, headers });
 }
 
+const freshnessOverview = {
+  server_time: '2026-12-11T03:00:00Z',
+  sources: [
+    { key: 'ad_daily', label: '广告消耗', synced_at: '2026-12-11T02:50:00+00:00', severity: 'ok', last_status: null, detail: 'plugin.ad_daily 最近写入（全店铺）' },
+    { key: 'ad_today', label: '广告状态', synced_at: '2026-12-11T02:52:00+00:00', severity: 'ok', last_status: null, detail: 'plugin.ad_today 最近写入（全店铺）' },
+    { key: 'orders', label: '订单', synced_at: '2026-12-11T02:55:00+00:00', severity: 'ok', last_status: 'succeeded', detail: '最近一次成功同步' },
+    { key: 'after_sales', label: '售后', synced_at: '2026-12-10T20:00:00+00:00', severity: 'crit', last_status: 'failed', detail: '最近一次成功同步 · 最近一次运行失败' },
+    { key: 'fx', label: '汇率', synced_at: null, severity: 'unknown', last_status: null, detail: '尚未同步' },
+  ],
+};
+
 function responses(url: string) {
   if (url.includes('/v2/bi/shop-comparison')) return json({ rows: [], rangeLabel: '按店铺当地日历' });
   if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
+  if (url.endsWith('/v2/sync/freshness-overview')) return json(freshnessOverview);
   if (url.includes('/v2/bi/cockpit')) return json(payload);
   throw new Error(`Unexpected request ${url}`);
 }
@@ -266,7 +278,40 @@ describe('business cockpit page', () => {
     expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
     expect(urls.every((url) => url.includes('/v2/bi/cockpit')
       || url.includes('/v2/bi/shop-comparison')
-      || url.includes('/v2/commerce/channel-accounts'))).toBe(true);
+      || url.includes('/v2/commerce/channel-accounts')
+      || url.includes('/v2/sync/freshness-overview'))).toBe(true);
+  });
+
+  it('renders the data sync progress section above the filter card', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+
+    const section = await screen.findByRole('region', { name: '数据同步进度' });
+    for (const label of ['广告消耗', '广告状态', '订单', '售后', '汇率']) {
+      expect(within(section).getByText(label)).toBeVisible();
+    }
+    // severity 由后端给出，前端只做颜色与文案映射。
+    expect(within(section).getAllByText('正常')).toHaveLength(3);
+    expect(within(section).getByText('严重滞后')).toBeVisible();
+    expect(within(section).getByText('未知')).toBeVisible();
+    expect(within(section).getByText(/最近一次运行失败/)).toBeVisible();
+    expect(within(section).getAllByText('—').length).toBeGreaterThan(0);
+
+    // 区块在筛选卡（店铺选择器）之前。
+    const filter = screen.getByLabelText('店铺');
+    expect(section.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('degrades the sync progress section when the overview request fails', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/v2/sync/freshness-overview') ? json({ detail: 'TEST down' }, 500) : responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+
+    expect(await screen.findByText('同步状态加载失败')).toBeVisible();
+    // 主数据不受同步进度失败影响。
+    await screen.findByRole('region', { name: 'GMV' });
   });
 
   it('keeps the ROI trend card directly below the daily trend card', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeSeriesPoint } from './contracts';
+import { decodeFreshnessOverview, decodeSeriesPoint } from './contracts';
 
 const ROI_FIELDS = ['roi_real', 'roi_breakeven', 'ad_system_actual_roi', 'ad_system_breakeven_roi'] as const;
 
@@ -40,5 +40,55 @@ describe('cockpit daily series decoding', () => {
     const malformed: Record<string, unknown> = { ...point };
     malformed[field] = 'n/a';
     expect(() => decodeSeriesPoint(malformed)).toThrow('数据格式不符合约定');
+  });
+});
+
+describe('sync freshness overview decoding', () => {
+  const overview = {
+    server_time: '2026-12-11T03:00:00+00:00',
+    sources: [
+      {
+        key: 'ad_daily', label: '广告消耗', synced_at: '2026-12-11T02:50:00+00:00',
+        scope: 'system', basis: 'rows', job_name: null, last_status: null,
+        severity: 'ok', detail: 'plugin.ad_daily 最近写入（全店铺）', stale_48h: false,
+      },
+      {
+        key: 'fx', label: '汇率', synced_at: null,
+        scope: 'system', basis: 'none', job_name: 'fx.sync', last_status: null,
+        severity: 'unknown', detail: '尚未同步', stale_48h: false,
+      },
+    ],
+  };
+
+  it('keeps the source fields the section renders', () => {
+    expect(decodeFreshnessOverview(overview)).toEqual({
+      server_time: overview.server_time,
+      sources: [
+        {
+          key: 'ad_daily', label: '广告消耗', synced_at: '2026-12-11T02:50:00+00:00',
+          severity: 'ok', last_status: null, detail: 'plugin.ad_daily 最近写入（全店铺）',
+        },
+        {
+          key: 'fx', label: '汇率', synced_at: null,
+          severity: 'unknown', last_status: null, detail: '尚未同步',
+        },
+      ],
+    });
+  });
+
+  it('rejects a source without a severity', () => {
+    const malformed = {
+      server_time: overview.server_time,
+      sources: [{ ...overview.sources[0], severity: undefined }],
+    };
+    expect(() => decodeFreshnessOverview(malformed)).toThrow('数据格式不符合约定');
+  });
+
+  it('rejects a non-string synced_at', () => {
+    const malformed = {
+      server_time: overview.server_time,
+      sources: [{ ...overview.sources[0], synced_at: 42 }],
+    };
+    expect(() => decodeFreshnessOverview(malformed)).toThrow('数据格式不符合约定');
   });
 });

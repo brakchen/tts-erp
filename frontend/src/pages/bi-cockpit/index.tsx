@@ -9,8 +9,10 @@ import CockpitRoiTrend from './CockpitRoiTrend';
 import { CockpitSkeleton } from './LoadingSkeleton';
 import {
   decodeCockpit,
+  decodeFreshnessOverview,
   decodeShopOptions,
   type CockpitPayload,
+  type FreshnessOverview,
   type ShopOption,
 } from './contracts';
 import {
@@ -19,6 +21,7 @@ import {
   formatInteger,
   formatMoney,
   formatRoi,
+  formatSyncTime,
   timezoneLabel,
   toNumber,
 } from './format';
@@ -44,6 +47,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [payload, setPayload] = useState<CockpitPayload>();
   const [shops, setShops] = useState<ShopOption[]>([]);
+  const [freshness, setFreshness] = useState<FreshnessOverview>();
+  const [freshnessError, setFreshnessError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [optionsError, setOptionsError] = useState('');
@@ -77,6 +82,15 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       .catch((failure: unknown) => { if (current) setOptionsError(readFailure(failure)); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, optionsRevision]);
+
+  useEffect(() => {
+    let current = true;
+    const controller = new AbortController();
+    requestJson<unknown>(bootstrap.rootPath, '/v2/sync/freshness-overview', { signal: controller.signal })
+      .then(({ data }) => { if (current) { setFreshness(decodeFreshnessOverview(data)); setFreshnessError(false); } })
+      .catch(() => { if (current) { setFreshness(undefined); setFreshnessError(true); } });
+    return () => { current = false; controller.abort(); };
+  }, [bootstrap.rootPath, refresh]);
 
   useEffect(() => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
@@ -157,6 +171,32 @@ export default function BiCockpit({ bootstrap }: PageProps) {
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
     <ShopComparison rootPath={bootstrap.rootPath} />
+    <Card role="region" aria-label="数据同步进度">
+      <Card.Header>
+        <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步进度</Card.Title>
+        <Card.Description>广告消耗 / 广告状态 / 订单 / 售后 / 汇率最近一次同步 · 全店铺 · 越南时间（UTC+7）</Card.Description>
+      </Card.Header>
+      <Card.Content>
+        {freshnessError && freshness === undefined
+          ? <p className="text-sm text-muted">同步状态加载失败</p>
+          : <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            {(freshness?.sources ?? []).map((source) => {
+              const severity = severityMeta(source.severity);
+              return <div key={source.key} data-source={source.key} data-severity={source.severity}>
+                <dt className="flex items-center gap-2 font-medium">
+                  <Chip size="sm" variant="soft" color={severity.color}><Chip.Label>{severity.text}</Chip.Label></Chip>
+                  {source.label}
+                </dt>
+                <dd className="tabular-nums">
+                  <time dateTime={source.synced_at ?? undefined} title={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at)}</time>
+                </dd>
+                <dd className="text-sm text-muted">{source.detail ?? '—'}</dd>
+              </div>;
+            })}
+            {freshness === undefined && <p className="text-sm text-muted">—</p>}
+          </dl>}
+      </Card.Content>
+    </Card>
     <Card>
       <Card.Content>
         <div className="flex flex-wrap items-end gap-3">
@@ -228,6 +268,15 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       </>}
     </div>
   </div>;
+}
+
+function severityMeta(severity: string): { color: 'success' | 'warning' | 'danger' | 'default'; text: string } {
+  switch (severity) {
+    case 'ok': return { color: 'success', text: '正常' };
+    case 'warn': return { color: 'warning', text: '滞后' };
+    case 'crit': return { color: 'danger', text: '严重滞后' };
+    default: return { color: 'default', text: '未知' };
+  }
 }
 
 function MetricCard({ label, value, hint, change, tone }: {

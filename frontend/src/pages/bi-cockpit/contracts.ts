@@ -255,3 +255,34 @@ export function decodeShopOptions(value: unknown): ShopOption[] {
     };
   });
 }
+export interface FreshnessSource {
+  key: string;
+  label: string;
+  synced_at: string | null;
+  severity: string;
+  last_status: string | null;
+  detail: string | null;
+}
+
+export interface FreshnessOverview {
+  server_time: string;
+  sources: FreshnessSource[];
+}
+
+export function decodeFreshnessOverview(value: unknown): FreshnessOverview {
+  const row = object(value);
+  return {
+    server_time: text(row.server_time),
+    sources: array(row.sources, (entry) => {
+      const source = object(entry);
+      return {
+        key: text(source.key),
+        label: text(source.label),
+        synced_at: nullableText(source.synced_at),
+        severity: text(source.severity),
+        last_status: nullableText(source.last_status),
+        detail: nullableText(source.detail),
+      };
+    }),
+  };
+}
