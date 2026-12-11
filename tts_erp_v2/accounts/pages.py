@@ -29,6 +29,7 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("focused-spus", "关", "重点关注 SPU", "经营分析"),
     PageDef("spu-roi", "益", "SPU ROI", "经营分析"),
     PageDef("ad-daily", "广", "广告日明细", "经营分析"),
+    PageDef("after-sales", "售", "售后管理", "售后"),
     PageDef("manual-costs", "采", "采购工作台", "基础设置"),
     PageDef("shops", "店", "店铺注册", "基础设置"),
     PageDef("runtime-configs", "运", "运行配置", "基础设置"),

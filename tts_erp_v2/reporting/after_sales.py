@@ -1,0 +1,253 @@
+"""After-sales case listing service for the 售后管理 page.
+
+Read-only query over ``after_sales.cases`` + ``after_sales.case_lines``,
+joined to ``commerce.sales_orders`` (order id) and
+``commerce.sales_order_lines`` (product snapshot for line display).
+Data is produced by the ``tiktok.after_sales`` sync job (~15min cadence).
+
+Browsing contract:
+- cases ordered by ``created_at_source DESC, id DESC``;
+- each case embeds its lines (quantity, refund amount, product snapshot);
+- ``total`` is the filtered match count, ``limit``/``offset`` echo the page window.
+
+Filter SQL follows the fixed-statement convention of
+``reporting/focused_spus.py``: every optional filter is a nullable bind
+parameter (``:param IS NULL OR …``) — no dynamic statement assembly.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+CASE_TYPES: frozenset[str] = frozenset(
+    {"CANCEL", "REFUND_ONLY", "RETURN_AND_REFUND"}
+)
+
+_SQL_PAGE = text(
+    """
+    SELECT c.id AS case_pk,
+           c.external_case_id,
+           c.shop_pk,
+           c.order_pk,
+           o.order_id,
+           c.case_type,
+           c.status,
+           c.reason_code,
+           c.reason_text,
+           c.refund_amount,
+           c.currency,
+           c.created_at_source,
+           c.updated_at_source
+    FROM after_sales.cases c
+    JOIN commerce.sales_orders o ON o.id = c.order_pk
+    WHERE (:shop_pk IS NULL OR c.shop_pk = :shop_pk)
+      AND (:case_type IS NULL OR c.case_type = :case_type)
+      AND (:status IS NULL OR c.status = :status)
+      AND (:reason_search IS NULL
+           OR coalesce(c.reason_text, '') ILIKE '%' || :reason_search || '%')
+      AND (:order_id_search IS NULL
+           OR o.order_id ILIKE '%' || :order_id_search || '%')
+      AND (CAST(:created_from AS timestamptz) IS NULL
+           OR c.created_at_source >= CAST(:created_from AS timestamptz))
+      AND (CAST(:created_to AS timestamptz) IS NULL
+           OR c.created_at_source <= CAST(:created_to AS timestamptz))
+    ORDER BY c.created_at_source DESC, c.id DESC
+    LIMIT :limit OFFSET :offset
+    """
+)
+
+_SQL_TOTAL = text(
+    """
+    SELECT count(*)
+    FROM after_sales.cases c
+    JOIN commerce.sales_orders o ON o.id = c.order_pk
+    WHERE (:shop_pk IS NULL OR c.shop_pk = :shop_pk)
+      AND (:case_type IS NULL OR c.case_type = :case_type)
+      AND (:status IS NULL OR c.status = :status)
+      AND (:reason_search IS NULL
+           OR coalesce(c.reason_text, '') ILIKE '%' || :reason_search || '%')
+      AND (:order_id_search IS NULL
+           OR o.order_id ILIKE '%' || :order_id_search || '%')
+      AND (CAST(:created_from AS timestamptz) IS NULL
+           OR c.created_at_source >= CAST(:created_from AS timestamptz))
+      AND (CAST(:created_to AS timestamptz) IS NULL
+           OR c.created_at_source <= CAST(:created_to AS timestamptz))
+    """
+)
+
+_SQL_LINES = text(
+    """
+    SELECT cl.case_id,
+           cl.external_case_line_id,
+           cl.quantity,
+           cl.refund_amount,
+           cl.currency,
+           cl.should_replenish_stock,
+           sol.product_name_snapshot,
+           sol.variant_name_snapshot
+    FROM after_sales.case_lines cl
+    JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id
+    WHERE cl.case_id = ANY(:case_ids)
+    """
+)
+
+_SQL_STATUSES = text(
+    """
+    SELECT c.case_type, c.status
+    FROM after_sales.cases c
+    WHERE c.status IS NOT NULL
+    GROUP BY c.case_type, c.status
+    ORDER BY c.case_type, c.status
+    """
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AfterSalesQuery:
+    shop_pk: int | None = None
+    case_type: str | None = None
+    status: str | None = None
+    reason_search: str | None = None
+    order_id_search: str | None = None
+    created_from: datetime | None = None
+    created_to: datetime | None = None
+    limit: int = 50
+    offset: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AfterSalesLine:
+    external_case_line_id: str | None
+    quantity: Decimal | None
+    refund_amount: Decimal | None
+    currency: str | None
+    product_name: str | None
+    variant_name: str | None
+    should_replenish_stock: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class AfterSalesCase:
+    case_pk: int
+    external_case_id: str
+    shop_pk: int
+    order_pk: int
+    order_id: str
+    case_type: str
+    status: str | None
+    reason_code: str | None
+    reason_text: str | None
+    refund_amount: Decimal | None
+    currency: str | None
+    created_at_source: datetime | None
+    updated_at_source: datetime | None
+    lines: list[AfterSalesLine] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class AfterSalesPage:
+    items: list[AfterSalesCase]
+    total: int
+    limit: int
+    offset: int
+
+
+def _params(query: AfterSalesQuery) -> dict[str, Any]:
+    return {
+        "shop_pk": query.shop_pk,
+        "case_type": query.case_type,
+        "status": query.status,
+        "reason_search": query.reason_search or None,
+        "order_id_search": query.order_id_search or None,
+        "created_from": query.created_from,
+        "created_to": query.created_to,
+        "limit": query.limit,
+        "offset": query.offset,
+    }
+
+
+def list_after_sales_cases(
+    session: Session, query: AfterSalesQuery
+) -> AfterSalesPage:
+    if query.case_type is not None and query.case_type not in CASE_TYPES:
+        raise ValueError(f"unknown case_type: {query.case_type}")
+    params = _params(query)
+    total = int(session.execute(_SQL_TOTAL, params).scalar_one())
+    rows = session.execute(_SQL_PAGE, params).mappings().all()
+
+    cases: list[AfterSalesCase] = []
+    case_ids: list[int] = []
+    for row in rows:
+        cases.append(
+            AfterSalesCase(
+                case_pk=row["case_pk"],
+                external_case_id=row["external_case_id"],
+                shop_pk=row["shop_pk"],
+                order_pk=row["order_pk"],
+                order_id=row["order_id"],
+                case_type=row["case_type"],
+                status=row["status"],
+                reason_code=row["reason_code"],
+                reason_text=row["reason_text"],
+                refund_amount=row["refund_amount"],
+                currency=row["currency"],
+                created_at_source=row["created_at_source"],
+                updated_at_source=row["updated_at_source"],
+            )
+        )
+        case_ids.append(row["case_pk"])
+
+    lines_by_case: dict[int, list[AfterSalesLine]] = {}
+    if case_ids:
+        for row in session.execute(
+            _SQL_LINES, {"case_ids": case_ids}
+        ).mappings().all():
+            lines_by_case.setdefault(row["case_id"], []).append(
+                AfterSalesLine(
+                    external_case_line_id=row["external_case_line_id"],
+                    quantity=row["quantity"],
+                    refund_amount=row["refund_amount"],
+                    currency=row["currency"],
+                    product_name=row["product_name_snapshot"],
+                    variant_name=row["variant_name_snapshot"],
+                    should_replenish_stock=row["should_replenish_stock"],
+                )
+            )
+    items = [
+        AfterSalesCase(
+            case_pk=c.case_pk,
+            external_case_id=c.external_case_id,
+            shop_pk=c.shop_pk,
+            order_pk=c.order_pk,
+            order_id=c.order_id,
+            case_type=c.case_type,
+            status=c.status,
+            reason_code=c.reason_code,
+            reason_text=c.reason_text,
+            refund_amount=c.refund_amount,
+            currency=c.currency,
+            created_at_source=c.created_at_source,
+            updated_at_source=c.updated_at_source,
+            lines=lines_by_case.get(c.case_pk, []),
+        )
+        for c in cases
+    ]
+    return AfterSalesPage(
+        items=items, total=total, limit=query.limit, offset=query.offset
+    )
+
+
+def list_after_sales_statuses(session: Session) -> dict[str, list[str]]:
+    """Distinct case statuses per case_type, for filter dropdowns."""
+    statuses: dict[str, list[str]] = {}
+    for row in session.execute(_SQL_STATUSES).mappings().all():
+        status = row["status"]
+        if isinstance(status, str):
+            statuses.setdefault(row["case_type"], []).append(status)
+    return statuses

@@ -191,6 +191,18 @@ def _wipe_test_rows(db_engine: Engine) -> None:
                     SELECT id FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%'
                 );
                 DELETE FROM reporting.focused_spus WHERE spu_id LIKE 'TEST_%';
+                -- after_sales 测试案例（case_lines 先删，cases FK 到 shops 是 RESTRICT）
+                DELETE FROM after_sales.case_lines
+                WHERE case_id IN (
+                    SELECT id FROM after_sales.cases
+                    WHERE shop_pk IN (
+                        SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'
+                    )
+                );
+                DELETE FROM after_sales.cases
+                WHERE shop_pk IN (
+                    SELECT id FROM commerce.shops WHERE shop_id LIKE 'TEST_%'
+                );
                 DELETE FROM commerce.products_spu WHERE spu_id LIKE 'TEST_%';
                 DELETE FROM commerce.shops WHERE shop_id LIKE 'TEST_%';
                 DELETE FROM security.api_keys WHERE name LIKE 'TEST_%';

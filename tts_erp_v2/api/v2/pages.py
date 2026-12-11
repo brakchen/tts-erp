@@ -430,6 +430,18 @@ def daily_video_devices_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "daily-video-devices")
 
 
+@router.get("/after-sales", response_class=HTMLResponse)
+def after_sales_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
+  """售后管理页：退货/取消/退款案例列表浏览（含售后原因）。
+
+  功能：按店铺/类型/状态/原因筛选售后案例，分页浏览；数据 API 为
+  /v2/after-sales/*（数据源自 after_sales.cases / case_lines，由
+  tiktok.after_sales 同步任务每 15 分钟更新）。
+  已迁移内容在 frontend/src/pages/after-sales/。
+  """
+  return frontend_pages.render_frontend_page(request, "after-sales")
+
+
 @router.get("/users", response_class=HTMLResponse)
 def users_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """用户管理（设计 §9）：用户 + 角色权限两页签。
