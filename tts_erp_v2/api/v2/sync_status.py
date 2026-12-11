@@ -22,6 +22,11 @@
 超过 48 小时时返回 ``crit``，48 小时内返回 ``ok``，无同步时间为
 ``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 与红灯
 使用同一个阈值，不影响控制台按作业周期判灯的规则。
+
+``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
+全店铺视角的广告消耗（``plugin.ad_daily`` 最近写入）/ 广告状态
+（``plugin.ad_today`` 最近写入）/ 订单 / 售后 / 汇率五类。广告两项沿用 48 小时
+规则；订单、售后、汇率按注册表周期判灯（与 ``/v2/sync/status`` 同一套）。
 """
 
 from __future__ import annotations
@@ -422,12 +427,14 @@ def _shop_job_source(
     )
 
 
-def _ads_synced_at(session: Session, shop_id: str) -> datetime | None:
+def _ads_synced_at(session: Session, shop_id: str | None) -> datetime | None:
+    """广告事实最近写入；shop_id 为 None 时取全店铺（驾驶舱总览用）。"""
     stamps: list[datetime] = []
     for model in (AdDaily, AdToday):
-        stamp = session.execute(
-            select(func.max(model.updated_at)).where(model.seller_id == shop_id)
-        ).scalar_one()
+        stmt = select(func.max(model.updated_at))
+        if shop_id is not None:
+            stmt = stmt.where(model.seller_id == shop_id)
+        stamp = session.execute(stmt).scalar_one()
         if stamp is not None:
             stamps.append(_as_utc(stamp))
     return max(stamps) if stamps else None
@@ -487,6 +494,117 @@ def _miaoshou_source(session: Session, now: datetime) -> FreshnessSourceOut:
         failed_recently=_failed_after(latest, success),
         detail=detail,
     )
+
+
+class FreshnessOverviewOut(BaseModel):
+    """经营驾驶舱顶部「数据同步进度」：全店铺视角的四类数据源。"""
+
+    server_time: datetime
+    sources: list[FreshnessSourceOut]
+
+
+def _latest_job_run(
+    session: Session, *, job_name: str, status: str | None
+) -> SyncJob | None:
+    """Latest sync_jobs row for a job_name across all shops."""
+    filters = [SyncJob.job_name == job_name]
+    if status is not None:
+        filters.append(SyncJob.status == status)
+    return session.execute(
+        select(SyncJob).where(*filters).order_by(SyncJob.started_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def _overview_job_source(
+    session: Session,
+    *,
+    key: str,
+    label: str,
+    job_name: str,
+    now: datetime,
+) -> FreshnessSourceOut:
+    """System-scope job source: synced_at 取最近一次成功，severity 用周期红灯规则。"""
+    spec = JOBS.get(job_name)
+    latest = _latest_job_run(session, job_name=job_name, status=None)
+    success = _latest_job_run(session, job_name=job_name, status="succeeded")
+    synced_at = _job_synced_at(success)
+    status = _build_status(
+        job_name, spec.interval_seconds if spec is not None else None, latest, now
+    )
+    detail = "最近一次成功同步" if synced_at is not None else "尚未同步"
+    if _failed_after(latest, success):
+        detail = f"{detail} · 最近一次运行失败"
+    return FreshnessSourceOut(
+        key=key,
+        label=label,
+        synced_at=synced_at,
+        scope="system",
+        basis="job" if synced_at is not None else "none",
+        job_name=job_name,
+        last_status=latest.status if latest is not None else None,
+        severity=status.severity,
+        detail=detail,
+        stale_48h=_is_stale_48h(synced_at, now),
+    )
+
+
+def _ads_overview_source(
+    session: Session,
+    now: datetime,
+    *,
+    key: str,
+    label: str,
+    model: type[AdDaily | AdToday],
+    table: str,
+) -> FreshnessSourceOut:
+    stamp = session.execute(select(func.max(model.updated_at))).scalar_one()
+    synced_at = _as_utc(stamp) if stamp is not None else None
+    return _source(
+        key=key,
+        label=label,
+        scope="system",
+        synced_at=synced_at,
+        basis="rows" if synced_at is not None else "none",
+        job_name=None,
+        last_status=None,
+        now=now,
+        failed_recently=False,
+        detail=(
+            f"{table} 最近写入（全店铺）"
+            if synced_at is not None
+            else f"{table} 尚未写入数据"
+        ),
+    )
+
+
+@router.get("/freshness-overview", response_model=FreshnessOverviewOut)
+def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
+    """全店铺视角：广告 / 订单 / 售后 / 汇率的最近同步时间。只读，零上游外呼。"""
+    now = datetime.now(UTC)
+    sources = [
+        _ads_overview_source(
+            session, now, key="ad_daily", label="广告消耗", model=AdDaily,
+            table="plugin.ad_daily",
+        ),
+        _ads_overview_source(
+            session, now, key="ad_today", label="广告状态", model=AdToday,
+            table="plugin.ad_today",
+        ),
+        _overview_job_source(
+            session, key="orders", label="订单", job_name="tiktok.orders", now=now
+        ),
+        _overview_job_source(
+            session,
+            key="after_sales",
+            label="售后",
+            job_name="tiktok.after_sales",
+            now=now,
+        ),
+        _overview_job_source(
+            session, key="fx", label="汇率", job_name="fx.sync", now=now
+        ),
+    ]
+    return FreshnessOverviewOut(server_time=now, sources=sources)
 
 
 @router.get("/freshness", response_model=SyncFreshnessOut)

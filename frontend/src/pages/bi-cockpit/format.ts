@@ -56,3 +56,19 @@ export function timezoneLabel(timezone: string, source: string): string {
   if (source === 'all-shops-shop-local') return '全部店铺 · 各店本地日界';
   return `店铺本地 · ${timezone}`;
 }
+
+const syncTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** Sync timestamps render in the reporting timezone (越南时间, UTC+7). */
+export function formatSyncTime(value: string | null): string {
+  if (value === null) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : syncTime.format(date);
+}
