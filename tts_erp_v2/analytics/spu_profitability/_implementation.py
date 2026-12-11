@@ -241,8 +241,9 @@ _AD_DELIVERY_NONE = spu_ad_delivery_view(())
 # 主表 SQL ── 销售域（v7 CTE：已/未结算分层 + line_net 分摊 + per-SPU 桶）
 # Bound orders before reading evidence; order_gmv still includes every line of
 # each selected order, including other SPUs and unattributed lines.
-_SQL_ROI_SALES = text(
-    """
+# 销售事实（窗口/日共用主体）── WITH … lines CTE 到最终聚合列，窗口/日版只差
+# 归属日 report_day 维度与 GROUP BY；差异片段组合在下方两个常量里。
+_SQL_ROI_SALES_BODY = """
     WITH selected_orders AS (
         SELECT DISTINCT sl.order_pk
         FROM commerce.sales_order_lines sl
@@ -287,14 +288,35 @@ _SQL_ROI_SALES = text(
                sl.quantity * sl.unit_price AS line_gmv_vnd,
                og.order_gmv_vnd,
                os.settlement_vnd,
-                coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd
-        FROM commerce.sales_order_lines sl
+               coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd"""
+
+# 日版 lines 追加：归属日（与窗口过滤同一个时间戳，一单只落一天）。
+_SQL_ROI_SALES_DAILY_DAY_COLUMN = """,
+               (coalesce(so.order_time, so.paid_at)
+                   AT TIME ZONE :reporting_timezone)::date AS report_day"""
+
+_SQL_ROI_SALES_LINES_FROM = """
+        FROM commerce.sales_order_lines sl"""
+
+# 日版 lines 追加：取归属日需要订单时间，补回 sales_orders join。
+_SQL_ROI_SALES_DAILY_SO_JOIN = """
+        JOIN commerce.sales_orders so ON so.id = sl.order_pk"""
+
+_SQL_ROI_SALES_LINES_TAIL = """
         JOIN order_gmv og ON og.order_pk = sl.order_pk
         LEFT JOIN order_settlement os ON os.order_pk = sl.order_pk
         LEFT JOIN confirmed_refunds cr ON cr.sales_order_line_id = sl.id
         WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
     )
-    SELECT spu_pk,
+"""
+
+_SQL_ROI_SALES_SELECT = """
+    SELECT spu_pk,"""
+
+_SQL_ROI_SALES_DAILY_SELECT_DAY = """
+           report_day,"""
+
+_SQL_ROI_SALES_AGGREGATES = """
            count(DISTINCT order_pk)                                       AS order_count,
            sum(quantity)                                                  AS units_sold,
            sum(line_gmv_vnd)                                              AS sales_vnd,
@@ -309,8 +331,15 @@ _SQL_ROI_SALES = text(
            count(DISTINCT order_pk)
                FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_order_count
     FROM lines
-    GROUP BY spu_pk
-    """
+"""
+
+_SQL_ROI_SALES = text(
+    _SQL_ROI_SALES_BODY
+    + _SQL_ROI_SALES_LINES_FROM
+    + _SQL_ROI_SALES_LINES_TAIL
+    + _SQL_ROI_SALES_SELECT
+    + _SQL_ROI_SALES_AGGREGATES
+    + "    GROUP BY spu_pk\n    "
 )
 
 # 预计事实：已完结样本包含已结算、已送达和结果已确定的国内取消订单。
@@ -319,79 +348,15 @@ _SQL_ROI_SALES = text(
 # 国内取消进入分母但不进入分子。该订单全损率应用于尚未送达的未结算风险池，
 # 同时预测订单数、件数和费后收入折损。
 _SQL_ROI_SALES_DAILY = text(
-    """
-    WITH selected_orders AS (
-        SELECT DISTINCT sl.order_pk
-        FROM commerce.sales_order_lines sl
-        JOIN commerce.sales_orders so ON so.id = sl.order_pk
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-          AND so.status = ANY(CAST(:paid_statuses AS text[]))
-          AND (CAST(:ws AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-          AND (CAST(:we AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
-    ),
-    order_settlement AS (
-        SELECT st.order_pk, SUM(sc.amount) AS settlement_vnd
-        FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc
-          ON sc.transaction_id = st.id AND sc.component_code = 'SETTLEMENT'
-        GROUP BY st.order_pk
-    ),
-    order_gmv AS (
-        SELECT sl.order_pk, SUM(sl.quantity * sl.unit_price) AS order_gmv_vnd
-        FROM selected_orders selected
-        JOIN commerce.sales_order_lines sl ON sl.order_pk = selected.order_pk
-        GROUP BY sl.order_pk
-    ),
-    confirmed_refunds AS (
-        SELECT cl.sales_order_line_id,
-               coalesce(sum(cl.refund_amount), 0) AS confirmed_refund_vnd
-        FROM after_sales.cases c
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
-        JOIN selected_orders selected ON selected.order_pk = sl.order_pk
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-          AND sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-        GROUP BY cl.sales_order_line_id
-    ),
-    lines AS (
-        SELECT sl.spu_pk,
-               sl.order_pk,
-               sl.quantity,
-               sl.quantity * sl.unit_price AS line_gmv_vnd,
-               og.order_gmv_vnd,
-               os.settlement_vnd,
-               coalesce(cr.confirmed_refund_vnd, 0) AS confirmed_refund_vnd,
-               (coalesce(so.order_time, so.paid_at)
-                   AT TIME ZONE :reporting_timezone)::date AS report_day
-        FROM commerce.sales_order_lines sl
-        JOIN commerce.sales_orders so ON so.id = sl.order_pk
-        JOIN order_gmv og ON og.order_pk = sl.order_pk
-        LEFT JOIN order_settlement os ON os.order_pk = sl.order_pk
-        LEFT JOIN confirmed_refunds cr ON cr.sales_order_line_id = sl.id
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    )
-    SELECT spu_pk,
-           report_day,
-           count(DISTINCT order_pk)                                       AS order_count,
-           sum(quantity)                                                  AS units_sold,
-           sum(line_gmv_vnd)                                              AS sales_vnd,
-           sum(settlement_vnd * line_gmv_vnd / NULLIF(order_gmv_vnd, 0))
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_net_vnd,
-           sum(line_gmv_vnd)
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_sales_vnd,
-           sum(line_gmv_vnd)
-               FILTER (WHERE settlement_vnd IS NULL)                     AS unsettled_sales_vnd,
-           coalesce(sum(confirmed_refund_vnd)
-               FILTER (WHERE settlement_vnd IS NULL), 0)                 AS confirmed_unsettled_refund_vnd,
-           count(DISTINCT order_pk)
-               FILTER (WHERE settlement_vnd IS NOT NULL)                 AS settled_order_count
-    FROM lines
-    GROUP BY spu_pk, report_day
-    """
+    _SQL_ROI_SALES_BODY
+    + _SQL_ROI_SALES_DAILY_DAY_COLUMN
+    + _SQL_ROI_SALES_LINES_FROM
+    + _SQL_ROI_SALES_DAILY_SO_JOIN
+    + _SQL_ROI_SALES_LINES_TAIL
+    + _SQL_ROI_SALES_SELECT
+    + _SQL_ROI_SALES_DAILY_SELECT_DAY
+    + _SQL_ROI_SALES_AGGREGATES
+    + "    GROUP BY spu_pk, report_day\n    "
 )
 
 # 预计利润投影 ── 中间 CTE 链 order_facts → exposed_orders → completed_orders
@@ -790,297 +755,9 @@ _SQL_ROI_PROJECTION_TAIL = """
     GROUP BY GROUPING SETS ((spu_pk), ())
     """
 
-# scope 计数的口径参考副本（同一 CTE 链 + 同一组计数表达式，独立于合并语句的
-# 尾部聚合）。生产路径不再单独发送这条语句：scope 计数改由 _SQL_ROI_PROJECTION
-# 的全范围行给出，见 _projection_scope_counts。保留它是为了给回归对比和物化
-# 守卫一个独立参照。
-_SQL_ROI_PROJECTION_SCOPE_COUNTS = text(
-    """
-    WITH selected_orders AS (
-        SELECT DISTINCT order_pk
-        FROM commerce.sales_order_lines
-        WHERE spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    ),
-    settled_orders AS (
-        SELECT st.order_pk,
-               coalesce(sum(sc.amount) FILTER (
-                   WHERE sc.component_code = 'CUSTOMER_REFUND'), 0)
-                   AS customer_refund_vnd
-        FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc ON sc.transaction_id = st.id
-        GROUP BY st.order_pk
-        HAVING count(*) FILTER (WHERE sc.component_code = 'SETTLEMENT') > 0
-    ),
-    order_gmv AS (
-        SELECT sl.order_pk,
-               coalesce(sum(sl.quantity * sl.unit_price), 0) AS order_gmv_vnd
-        FROM selected_orders selected
-        JOIN commerce.sales_order_lines sl ON sl.order_pk = selected.order_pk
-        GROUP BY sl.order_pk
-    ),
-    completed_cases AS (
-        SELECT cl.sales_order_line_id,
-               count(*) AS completed_case_line_count,
-               coalesce(sum(cl.quantity), 0) AS confirmed_qty
-        FROM after_sales.cases c
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-        GROUP BY cl.sales_order_line_id
-    ),
-    completed_case_orders AS (
-        SELECT c.order_pk,
-               coalesce(sum(cl.refund_amount), 0) AS confirmed_refund_amount
-        FROM selected_orders selected
-        JOIN after_sales.cases c ON c.order_pk = selected.order_pk
-        JOIN after_sales.case_lines cl ON cl.case_id = c.id
-        WHERE c.status IN (:st0, :st1)
-          AND c.case_type IN (
-              'REFUND_ONLY', 'RETURN_AND_REFUND', 'CANCELLATION', 'CANCEL'
-          )
-        GROUP BY c.order_pk
-    ),
-    order_facts AS MATERIALIZED (
-        SELECT so.id AS order_pk,
-               so.status,
-               coalesce(so.order_time, so.paid_at) AS order_at,
-               (
-                   so.status = ANY(CAST(:paid_statuses AS text[]))
-                   OR (so.status = 'CANCELLED' AND so.paid_at IS NOT NULL)
-               ) AS is_paid,
-               settled.order_pk IS NOT NULL AS is_settled,
-               coalesce(so.order_time, so.paid_at) >= CAST(:projection_sample_start AS timestamptz)
-                   AND coalesce(so.order_time, so.paid_at) < CAST(:projection_sample_end AS timestamptz)
-                   AS is_projection_sample,
-               (
-                   (CAST(:current_start AS timestamptz) IS NULL
-                    OR coalesce(so.order_time, so.paid_at) >= CAST(:current_start AS timestamptz))
-                   AND (CAST(:current_end AS timestamptz) IS NULL
-                    OR coalesce(so.order_time, so.paid_at) < CAST(:current_end AS timestamptz))
-               ) AS is_current_window,
-               (
-                   coalesce(so.order_time, so.paid_at) < CAST(:projection_as_of_end AS timestamptz)
-                   AND (
-                       CAST(:projection_target_start AS timestamptz) IS NULL
-                       OR coalesce(so.order_time, so.paid_at) >= CAST(:projection_target_start AS timestamptz)
-                   )
-                   AND (
-                       CAST(:projection_target_end AS timestamptz) IS NULL
-                       OR coalesce(so.order_time, so.paid_at) < CAST(:projection_target_end AS timestamptz)
-                   )
-               ) AS is_projection_target,
-               og.order_gmv_vnd,
-               greatest(
-                   abs(coalesce(settled.customer_refund_vnd, 0)),
-                   coalesce(case_orders.confirmed_refund_amount, 0)
-               ) AS final_refund_vnd,
-               (
-                   so.status = ANY(CAST(:delivery_terminal_order_statuses AS text[]))
-                   OR EXISTS (
-                       SELECT 1
-                       FROM fulfillment.shipments sh
-                       WHERE sh.order_pk = so.id
-                         AND (
-                             sh.status = ANY(CAST(
-                                 :delivery_terminal_shipment_statuses AS text[]
-                             ))
-                             OR sh.delivered_at IS NOT NULL
-                             OR EXISTS (
-                                 SELECT 1
-                                 FROM fulfillment.tracking_events te
-                                 WHERE te.shipment_id = sh.id
-                                   AND te.action_code = :delivered_action_code
-                             )
-                         )
-                   )
-               ) AS is_delivery_terminal,
-               (
-                   EXISTS (
-                       SELECT 1
-                       FROM fulfillment.shipments sh
-                       JOIN fulfillment.tracking_events te
-                         ON te.shipment_id = sh.id
-                       WHERE sh.order_pk = so.id
-                         AND te.action_code = :returned_to_seller_action_code
-                   )
-               ) AS is_terminal_full_loss,
-               EXISTS (
-                   SELECT 1
-                   FROM fulfillment.shipments sh
-                   JOIN fulfillment.tracking_events te ON te.shipment_id = sh.id
-                   WHERE sh.order_pk = so.id
-                     AND te.action_code = :overseas_action_code
-               ) AS is_overseas_arrived,
-               EXISTS (
-                   SELECT 1
-                   FROM after_sales.cases rc
-                   WHERE rc.order_pk = so.id
-                     AND rc.status IN (:st0, :st1)
-                     AND rc.case_type = 'RETURN_AND_REFUND'
-               ) AS is_return_refund
-        FROM selected_orders selected
-        JOIN commerce.sales_orders so ON so.id = selected.order_pk
-        JOIN order_gmv og ON og.order_pk = so.id
-        LEFT JOIN settled_orders settled ON settled.order_pk = so.id
-        LEFT JOIN completed_case_orders case_orders ON case_orders.order_pk = so.id
-        WHERE (
-              so.status = ANY(CAST(:paid_statuses AS text[]))
-              OR so.status = 'CANCELLED'
-          )
-          AND (CAST(:ws AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-          AND (CAST(:we AS timestamptz) IS NULL
-               OR coalesce(so.order_time, so.paid_at) < CAST(:we AS timestamptz))
-    ),
-    exposed_orders AS MATERIALIZED (
-        SELECT order_facts.*,
-               (is_delivery_terminal OR is_overseas_arrived)
-                   AS is_overseas_exposed
-        FROM order_facts
-    ),
-    completed_orders AS MATERIALIZED (
-        SELECT exposed_orders.*,
-               (
-                   (is_paid AND (
-                       is_settled
-                       OR is_delivery_terminal
-                       OR is_terminal_full_loss
-                       OR status = 'CANCELLED'
-                   ))
-                   OR (status = 'CANCELLED'
-                       AND is_terminal_full_loss
-                       AND is_overseas_arrived)
-               ) AS is_completed
-        FROM exposed_orders
-    ),
-    classified_orders AS MATERIALIZED (
-        SELECT completed_orders.*,
-               (
-                   is_completed
-                   AND (
-                       is_terminal_full_loss
-                       OR (
-                           is_overseas_exposed
-                           AND order_gmv_vnd > 0
-                           AND final_refund_vnd >= order_gmv_vnd
-                       )
-                   )
-               ) AS is_completed_full_loss
-        FROM completed_orders
-    ),
-    line_facts AS (
-        SELECT sl.order_pk,
-               orders.status,
-               orders.is_paid,
-               orders.is_settled,
-               orders.is_projection_sample,
-               orders.is_current_window,
-               orders.is_projection_target,
-               orders.is_delivery_terminal,
-               orders.is_terminal_full_loss,
-               orders.is_completed,
-               orders.is_completed_full_loss,
-               orders.is_return_refund,
-               orders.order_at,
-               least(sl.quantity, coalesce(cc.confirmed_qty, 0)) AS confirmed_qty,
-               CASE
-                   WHEN orders.is_completed_full_loss THEN sl.quantity
-                   ELSE 0
-               END AS confirmed_full_loss_qty,
-               greatest(
-                   sl.quantity - least(sl.quantity, coalesce(cc.confirmed_qty, 0)),
-                   0
-               ) AS unresolved_qty,
-               CASE
-                   WHEN orders.is_completed_full_loss THEN 0
-                   ELSE sl.quantity
-               END AS unresolved_full_loss_qty
-        FROM commerce.sales_order_lines sl
-        JOIN classified_orders orders ON orders.order_pk = sl.order_pk
-        LEFT JOIN completed_cases cc ON cc.sales_order_line_id = sl.id
-        WHERE sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-    )
-    SELECT count(DISTINCT order_pk) FILTER (
-               WHERE is_paid AND is_settled AND is_projection_sample)
-               AS projection_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND ((is_paid AND is_delivery_terminal)
-                      OR (is_completed_full_loss AND is_terminal_full_loss)))
-               AS projection_terminal_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_completed_full_loss AND is_terminal_full_loss)
-               AS projection_terminal_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample AND is_completed)
-               AS projection_completed_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample AND is_completed_full_loss)
-               AS projection_completed_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_paid AND is_delivery_terminal)
-               AS projection_delivered_basis_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_sample
-                 AND is_paid AND is_delivery_terminal
-                 AND (is_completed_full_loss OR is_return_refund))
-               AS projection_delivered_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_current_window AND is_completed_full_loss)
-               AS current_strict_full_loss_order_count,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window), 0)
-               AS current_strict_full_loss_qty,
-           coalesce(sum(confirmed_full_loss_qty) FILTER (
-               WHERE is_current_window AND status = 'CANCELLED'), 0)
-               AS current_strict_full_loss_cancelled_qty,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid AND NOT is_settled AND status <> 'CANCELLED')
-               AS unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND NOT is_terminal_full_loss)
-               AS full_loss_exposure_unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_terminal_full_loss
-                 AND confirmed_full_loss_qty > 0)
-               AS confirmed_unsettled_full_loss_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND confirmed_full_loss_qty > 0)
-               AS confirmed_full_loss_exposure_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid AND NOT is_settled AND status <> 'CANCELLED'
-                 AND unresolved_qty > 0)
-               AS unresolved_unsettled_order_count,
-           count(DISTINCT order_pk) FILTER (
-               WHERE is_projection_target
-                 AND is_paid
-                 AND NOT is_settled
-                 AND status <> 'CANCELLED'
-                 AND NOT is_delivery_terminal
-                 AND unresolved_full_loss_qty > 0)
-               AS unresolved_full_loss_exposure_order_count
-    FROM line_facts
-    """
-)
+# scope 计数的窗口版回归参照 SQL（生产不再执行）已迁到
+# tests/support/spu_projection_scope_counts.py 的
+# _SQL_ROI_PROJECTION_SCOPE_COUNTS；文本逐字一致，供回归对比与物化守卫使用。
 
 # 投影 scope 统计（日维度）
 # 与 _SQL_ROI_PROJECTION_SCOPE_COUNTS 同源同口径，只把归属日与店铺切出来：
@@ -1221,9 +898,17 @@ _SQL_ROI_ROW_STATUS_DAILY = text(
 )
 
 # 主表 SQL ── 退款拆分（窗口跟随原订单，退款发生时间只作明细展示）
-_SQL_ROI_REFUNDS = text(
-    """
-    SELECT sl.spu_pk,
+# 窗口/日共用：SELECT 列与 FROM/WHERE 各一份，日版只在头部多切归属日
+# report_day 并在尾部 GROUP BY 加 report_day。
+_SQL_ROI_REFUNDS_SELECT = """
+    SELECT sl.spu_pk,"""
+
+# 日版 SELECT 追加：归属日列。
+_SQL_ROI_REFUNDS_DAILY_SELECT_DAY = """
+           (coalesce(so.order_time, so.paid_at)
+               AT TIME ZONE :reporting_timezone)::date          AS report_day,"""
+
+_SQL_ROI_REFUNDS_COLUMNS = """
            coalesce(sum(cl.quantity)       FILTER (
                WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
                  AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_qty,
@@ -1246,7 +931,9 @@ _SQL_ROI_REFUNDS = text(
            count(*)                         FILTER (
                WHERE so.status = 'CANCELLED'
                  AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines
+                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines"""
+
+_SQL_ROI_REFUNDS_FROM = """
     FROM after_sales.cases c
     JOIN after_sales.case_lines cl ON cl.case_id = c.id
     JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
@@ -1256,60 +943,30 @@ _SQL_ROI_REFUNDS = text(
       AND (CAST(:ws AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY sl.spu_pk
-    """
+           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))"""
+
+_SQL_ROI_REFUNDS = text(
+    _SQL_ROI_REFUNDS_SELECT
+    + _SQL_ROI_REFUNDS_COLUMNS
+    + _SQL_ROI_REFUNDS_FROM
+    + "\n    GROUP BY sl.spu_pk\n    "
 )
 
 # 主表 SQL ── 退款拆分（日维度；窗口跟随原订单）
 # 与 _SQL_ROI_REFUNDS 同一事实口径，只多切一个归属日：归属日与窗口过滤用
 # 同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天。
 _SQL_ROI_REFUNDS_DAILY = text(
-    """
-    SELECT sl.spu_pk,
-           (coalesce(so.order_time, so.paid_at)
-               AT TIME ZONE :reporting_timezone)::date          AS report_day,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'REFUND_ONLY'), 0)      AS refund_only_amount,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-                 AND c.case_type = 'RETURN_AND_REFUND'), 0) AS refund_return_amount,
-           coalesce(sum(cl.quantity)       FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')), 0) AS refund_cancelled_qty,
-           coalesce(sum(cl.refund_amount)  FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NOT NULL), 0)      AS refund_cancelled_amount,
-           count(*)                         FILTER (
-               WHERE so.status = 'CANCELLED'
-                 AND c.case_type IN ('CANCELLATION', 'CANCEL')
-                 AND cl.refund_amount IS NULL)::int         AS refund_cancelled_missing_lines
-    FROM after_sales.cases c
-    JOIN after_sales.case_lines cl ON cl.case_id = c.id
-    JOIN commerce.sales_order_lines sl ON sl.id = cl.sales_order_line_id
-    JOIN commerce.sales_orders so ON so.id = c.order_pk
-    WHERE c.status IN (:st0, :st1)
-      AND sl.spu_pk = ANY(CAST(:selected_pks AS bigint[]))
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY sl.spu_pk, report_day
-    """
+    _SQL_ROI_REFUNDS_SELECT
+    + _SQL_ROI_REFUNDS_DAILY_SELECT_DAY
+    + _SQL_ROI_REFUNDS_COLUMNS
+    + _SQL_ROI_REFUNDS_FROM
+    + "\n    GROUP BY sl.spu_pk, report_day\n    "
 )
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（全局 distinct refunded orders）
-_SQL_ROI_REFUND_SCOPE = text(
-    """
-    SELECT count(DISTINCT so.id)::int AS refund_order_count
+# 窗口/日共用 FROM/WHERE；日版头部多切店铺与归属日 report_day，尾部补
+# GROUP BY（窗口版是全局聚合，无 GROUP BY）。
+_SQL_ROI_REFUND_SCOPE_FROM = """
     FROM commerce.sales_order_lines sl
     JOIN commerce.sales_orders so ON so.id = sl.order_pk
     JOIN after_sales.case_lines cl ON cl.sales_order_line_id = sl.id
@@ -1323,7 +980,13 @@ _SQL_ROI_REFUND_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
+"""
+
+_SQL_ROI_REFUND_SCOPE = text(
     """
+    SELECT count(DISTINCT so.id)::int AS refund_order_count"""
+    + _SQL_ROI_REFUND_SCOPE_FROM
+    + "    "
 )
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（日维度；全局 distinct refunded orders）
@@ -1335,29 +998,25 @@ _SQL_ROI_REFUND_SCOPE_DAILY = text(
     SELECT so.shop_pk,
            (coalesce(so.order_time, so.paid_at)
                AT TIME ZONE :reporting_timezone)::date          AS report_day,
-           count(DISTINCT so.id)::int AS refund_order_count
-    FROM commerce.sales_order_lines sl
-    JOIN commerce.sales_orders so ON so.id = sl.order_pk
-    JOIN after_sales.case_lines cl ON cl.sales_order_line_id = sl.id
-    JOIN after_sales.cases c ON c.id = cl.case_id
-    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
-      AND so.status = ANY(CAST(:paid_statuses AS text[]))
-      AND c.status IN (:st0, :st1)
-      AND c.case_type IN ('REFUND_ONLY', 'RETURN_AND_REFUND')
-      /* 退款跟随原订单归属：跨日售后仍回到订单时间窗口。 */
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY so.shop_pk, report_day
-    """
+           count(DISTINCT so.id)::int AS refund_order_count"""
+    + _SQL_ROI_REFUND_SCOPE_FROM
+    + "    GROUP BY so.shop_pk, report_day\n    "
 )
 
 # 主表 SQL ── 跨 SPU 范围 distinct（order_count/cancelled/total/GMV）
-_SQL_ROI_ORDER_SCOPE = text(
-    """
+# 窗口/日共用聚合列与 FROM/WHERE；日版头部多切店铺与归属日 report_day，
+# 尾部补 GROUP BY（窗口版是全局聚合，无 GROUP BY），且末列别名 gmv_vnd。
+_SQL_ROI_ORDER_SCOPE_SELECT = """
     SELECT
-      count(DISTINCT so.id) FILTER (
+"""
+
+# 日版 SELECT 追加：店铺与归属日列。
+_SQL_ROI_ORDER_SCOPE_DAILY_SELECT_DAY = """      so.shop_pk,
+      (coalesce(so.order_time, so.paid_at)
+          AT TIME ZONE :reporting_timezone)::date                AS report_day,
+"""
+
+_SQL_ROI_ORDER_SCOPE_COLUMNS = """      count(DISTINCT so.id) FILTER (
           WHERE so.status = ANY(CAST(:paid_statuses AS text[])))        AS order_count,
       count(DISTINCT so.id) FILTER (
           WHERE so.status = 'CANCELLED')                                AS cancelled_order_count,
@@ -1375,7 +1034,9 @@ _SQL_ROI_ORDER_SCOPE = text(
                         WHERE sh.order_pk = so.id))                      AS overseas_cancelled_order_count,
       coalesce(sum(sl.quantity * sl.unit_price) FILTER (
           WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-             OR so.status = 'CANCELLED'), 0)                            AS gmv
+             OR so.status = 'CANCELLED'), 0)                            AS """
+
+_SQL_ROI_ORDER_SCOPE_FROM = """
     FROM commerce.sales_order_lines sl
     JOIN commerce.sales_orders so ON so.id = sl.order_pk
     WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
@@ -1385,7 +1046,14 @@ _SQL_ROI_ORDER_SCOPE = text(
            OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
       AND (CAST(:we AS timestamptz) IS NULL
            OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    """
+"""
+
+_SQL_ROI_ORDER_SCOPE = text(
+    _SQL_ROI_ORDER_SCOPE_SELECT
+    + _SQL_ROI_ORDER_SCOPE_COLUMNS
+    + "gmv"
+    + _SQL_ROI_ORDER_SCOPE_FROM
+    + "    "
 )
 
 # 主表 SQL ── 跨 SPU 范围 distinct（日维度；order_count/cancelled/total/GMV）
@@ -1393,41 +1061,12 @@ _SQL_ROI_ORDER_SCOPE = text(
 # 过滤用同一个时间戳 coalesce(so.order_time, so.paid_at)，一单只落进一天，
 # 按天求和等于窗口口径的全局 distinct。
 _SQL_ROI_ORDER_SCOPE_DAILY = text(
-    """
-    SELECT
-      so.shop_pk,
-      (coalesce(so.order_time, so.paid_at)
-          AT TIME ZONE :reporting_timezone)::date                AS report_day,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = ANY(CAST(:paid_statuses AS text[])))        AS order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED')                                AS cancelled_order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED'
-            AND NOT EXISTS (SELECT 1 FROM fulfillment.shipments sh
-                            JOIN fulfillment.tracking_events te
-                              ON te.shipment_id = sh.id AND te.action_code = :ac
-                            WHERE sh.order_pk = so.id))                  AS domestic_cancelled_order_count,
-      count(DISTINCT so.id) FILTER (
-          WHERE so.status = 'CANCELLED'
-            AND EXISTS (SELECT 1 FROM fulfillment.shipments sh
-                        JOIN fulfillment.tracking_events te
-                          ON te.shipment_id = sh.id AND te.action_code = :ac
-                        WHERE sh.order_pk = so.id))                      AS overseas_cancelled_order_count,
-      coalesce(sum(sl.quantity * sl.unit_price) FILTER (
-          WHERE so.status = ANY(CAST(:paid_statuses AS text[]))
-             OR so.status = 'CANCELLED'), 0)                            AS gmv_vnd
-    FROM commerce.sales_order_lines sl
-    JOIN commerce.sales_orders so ON so.id = sl.order_pk
-    WHERE sl.spu_pk = ANY(CAST(:pks AS bigint[]))
-      AND (so.status = ANY(CAST(:paid_statuses AS text[]))
-           OR so.status = 'CANCELLED')
-      AND (CAST(:ws AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) >= CAST(:ws AS timestamptz))
-      AND (CAST(:we AS timestamptz) IS NULL
-           OR coalesce(so.order_time, so.paid_at) <  CAST(:we AS timestamptz))
-    GROUP BY so.shop_pk, report_day
-    """
+    _SQL_ROI_ORDER_SCOPE_SELECT
+    + _SQL_ROI_ORDER_SCOPE_DAILY_SELECT_DAY
+    + _SQL_ROI_ORDER_SCOPE_COLUMNS
+    + "gmv_vnd"
+    + _SQL_ROI_ORDER_SCOPE_FROM
+    + "    GROUP BY so.shop_pk, report_day\n    "
 )
 
 _SQL_ROI_WINDOW = text(

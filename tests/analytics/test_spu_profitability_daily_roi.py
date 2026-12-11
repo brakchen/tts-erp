@@ -13,6 +13,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import text
 
+from tests.support.spu_projection_scope_counts import _SQL_ROI_PROJECTION_SCOPE_COUNTS
 from tts_erp_v2.analytics.spu_profitability import (
     DailyNetProfit,
     DailyRoi,
@@ -284,7 +285,7 @@ def test_public_readers_share_the_same_daily_facts(monkeypatch) -> None:
 
 def test_daily_projection_sql_shares_the_window_strict_full_loss_definition() -> None:
     daily = " ".join(impl._SQL_ROI_PROJECTION_DAILY.text.split())
-    scope_counts = " ".join(impl._SQL_ROI_PROJECTION_SCOPE_COUNTS.text.split())
+    scope_counts = " ".join(_SQL_ROI_PROJECTION_SCOPE_COUNTS.text.split())
 
     definition = (
         "coalesce(sum(confirmed_full_loss_qty) FILTER ( WHERE is_current_window), 0)"
