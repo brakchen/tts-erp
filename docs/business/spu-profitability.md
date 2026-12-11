@@ -587,7 +587,7 @@ projected_ad_system_breakeven_roi
 
 ### 7.3 广告
 
-当前 SPU ROI 广告事实只读取 `plugin.ad_daily`：
+当前 SPU ROI 历史广告金额与归因事实只读取 `plugin.ad_daily`：
 
 | 字段 | 含义 |
 | --- | --- |
@@ -598,6 +598,19 @@ projected_ad_system_breakeven_roi
 | `product_id` | 通过店铺 `seller_id` + `spu_id` 关联 SPU |
 
 不得读取 `plugin.ad_today` 拼接历史窗口，也不得把广告赠金混入 `mixed_real_cost`。
+
+**当前广告投放状态（v11）**是独立的行级当前事实，不属于上述历史广告金额与归因指标。它使用
+`plugin.ad_daily` 的 campaign→SPU 链接和 `plugin.ad_campaigns` 的最新计划观察，
+不受 `w_start` / `w_end` 影响，也不改变历史消耗、归因 GMV、出单量或日明细。
+
+- 每个店铺、广告账户、计划、商品的链接按 `day DESC, updated_at DESC, id DESC` 取最新日报；
+  不以历史补采的写入先后或最新计划列表缺席推断商品已移除。
+- 最新 `product_status=excluded` 表示该商品已从对应计划移除，不计入在投；重新变为
+  `available` 后恢复按计划状态判定。商品状态缺失或未知时沿用计划状态解释。
+- 单个计划的原始状态只能由 `campaign_status_view` 解释，SPU 聚合只能由
+  `spu_ad_delivery_view` 组合；SQL、API adapter 和前端不得复制原始状态映射。
+- 商品从某个计划移除不改变计划本身状态，也不影响其他计划或其他商品。未采集到计划
+  状态仍按未观察处理，不得根据商品状态补造计划观察。
 
 ### 7.4 成本、费率和汇率
 
@@ -649,6 +662,11 @@ ProjectionPolicy(
 ### 8.3 响应边界
 
 - `items[]`：当前指标与当前证据，不新增产品可见的 SPU 预测含义；
+- `items[].ad_delivery`：v11 行级当前广告投放状态，包含：
+  - `code` / `label`：`active`（投放中）、`inactive`（未投放）、`unobserved`（尚未同步）、
+    `none`（无投放记录）；
+  - `activeCampaignCount` / `linkedCampaignCount` / `observedCampaignCount`；
+  - `detail` / `observedAt` / `isStale`；
 - `totals`：当前大盘 + 大盘预测；
 - `meta.projection` 至少返回：
   - `as_of`；
@@ -666,6 +684,12 @@ ProjectionPolicy(
 - `meta.presentation` 返回页面说明和告警文案。
 
 `items[]` 可以返回行级预测诊断；产品预测仅在 `totals` 展示。全损字段按 §4.3 的严格口径输出。
+
+`ad_delivery` 按 SPU 关联计划聚合：任一未被移除的关联计划为 `active`，整体即为
+`active`；没有关联计划为 `none`；有关联计划但全部没有状态观察为 `unobserved`；
+其余情况为 `inactive`，并可通过 `detail` 展示已暂停、已删除、已移除等分类计数。
+`observedAt` 取最新计划观察时间，`isStale` 沿用统一状态解释器的过期判定。
+前端仅在 `code=active` 时展示“投广中”标签，其余状态不展示该标签。
 
 ---
 
@@ -719,7 +743,11 @@ warning：
 15. 当前有效成本或最新汇率改变时，历史经营窗口金额按新估值变化；
 16. 广告消耗为 0、保本分母 <= 0、样本为空时分别返回 null；
 17. items 不展示单 SPU 预测，totals 返回大盘预测；
-18. 同一响应所有 basis 共享同一个 `calculated_at`。
+18. 同一响应所有 basis 共享同一个 `calculated_at`；
+19. 同一计划观察快照下，改变 `w_start/w_end` 不改变 `ad_delivery`，历史广告金额仍按窗口计算；
+20. `ad_delivery` 正确区分 active、inactive、unobserved、none，并在任一未移除关联计划在投时聚合为 active；
+21. 最新商品状态为 excluded 时不计入在投，重新 available 后恢复；缺失或未知商品状态沿用计划状态，历史消耗不回溯删除；
+22. 仅 `ad_delivery.code=active` 展示“投广中”标签，聚合计数、详情、观察时间和过期标记与服务端统一解释一致。
 
 数据库测试只能通过 `bash scripts/test_isolated.sh ...` 运行；禁止直接调用 pytest 或生产形状数据库。
 
@@ -747,6 +775,7 @@ warning：
 - [x] 严格全损与普通退款分开；
 - [x] 国内取消、部分退款、已送达未结算分类正确；
 - [x] 80101 终局证据对已付款订单生效；无 `paid_at` 的海外货到付款取消单须同时有 38301 与 80101；
+- [x] v11 当前广告投放状态由统一解释器聚合，excluded 链接不计入在投，前端仅对 active 打标；
 - [ ] 订单级事实全局去重，金额按商品行聚合；
 - [ ] 成本和汇率使用计算当天快照，并暴露依据；
 - [ ] 已确认退款、平台费、货本和预测损失均未重复扣除；
