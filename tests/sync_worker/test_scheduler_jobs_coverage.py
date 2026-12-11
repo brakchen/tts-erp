@@ -153,9 +153,12 @@ def test_build_scheduler_uses_utc_timezone(
     assert str(sched.timezone) == "UTC"
 
 
-def test_build_scheduler_limits_global_child_concurrency() -> None:
+def test_build_scheduler_limits_child_concurrency_by_category() -> None:
     sched = build_scheduler(session_factory=MagicMock(name="session_factory"))
-    assert sched._executors["default"]._pool._max_workers == 1
+    assert set(sched._executors) == {"tiktok", "default", "miaoshou"}
+    assert sched._executors["tiktok"]._pool._max_workers == 3
+    assert sched._executors["default"]._pool._max_workers == 2
+    assert sched._executors["miaoshou"]._pool._max_workers == 2
 
 
 def test_build_scheduler_interval_trigger_uses_spec_seconds(

@@ -88,9 +88,13 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `child_process.py`：定时子进程启动、等待退出及孤立 running 审计补偿。
 - `job_runner.py`：继续适配 `jobs.runner` 的审计生命周期，不增加第二套 owner。
 
-定时路径为 `scheduler → child_process → CLI → execution → jobs`：通用线程池最多等待一个
-一次性子进程，`miaoshou.*` 另有 1 个专用执行槽（合计最多 2 个），每个任务
-`max_instances=1`。不能因模块拆分改成调度进程内执行。
+定时路径为 `scheduler → child_process → CLI → execution → jobs`。三个独立线程池分别等待
+一次性子进程，TK 为 3 并发、系统为 2 并发、妙手为 2 并发，合计最多 7 个。
+`JobSpec.is_tiktok` 的任务进入 `tiktok` 池，`miaoshou.*` 进入 `miaoshou` 池，
+其余任务进入系统池（APScheduler 的 `default`）。图片镜像虽在 `jobs/tiktok/` 下，
+仍属于系统任务。每个任务保持 `max_instances=1`，不能改成调度进程内执行。
+生产发布时为 Worker 及全部子进程合计设置 `MemoryHigh=1536M`、`MemoryMax=2G`，
+适用于已扩容为 4 GiB 的生产机。独立 BI timer 和每日通知进程不消耗这三个池的槽位。
 手动 API 保持原来的执行环境，不强制变为子进程。`scheduler` 对原公开导出保留显式
 重导出兼容，内部消费者及测试应使用实际职责模块，不依赖 facade 私有执行函数。
 任务事务、联网与失败边界见 [同步事务约束](sync-transaction-boundaries.md)。
