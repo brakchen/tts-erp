@@ -30,10 +30,6 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability import _implementation as impl
 from tts_erp_v2.analytics.spu_profitability._projection import ProjectionPolicy
-from tts_erp_v2.analytics.spu_profitability._selection import (
-    selected_spu_query,
-    wide_spu_query,
-)
 from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitScope,
     SpuDailyFacts,
@@ -51,7 +47,7 @@ def daily_scope_catalog(
 ) -> list[Mapping[str, Any]]:
     """Read the same authorized catalog the window path reads for one scope."""
 
-    query = selected_spu_query(
+    query = impl.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
@@ -71,7 +67,7 @@ def wide_scope_catalog(
     of a scope must be able to cover it.
     """
 
-    query = wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
+    query = impl.wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
     return list(sess.execute(query.statement, query.params).mappings())
 
 
@@ -85,7 +81,7 @@ def counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
     own SPUs.
     """
 
-    query = selected_spu_query(
+    query = impl.selected_spu_query(
         selection=scope.effective_selection,
         shop_pk=scope.shop_pk,
         catalog_search=None,
