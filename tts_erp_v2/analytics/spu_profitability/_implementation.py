@@ -24,7 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
-from tts_erp_v2.analytics.spu_profitability import _query_reader
+from tts_erp_v2.analytics.spu_profitability import _daily, _query_reader
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     FormulaInput,
@@ -4120,33 +4120,16 @@ def _read_daily_facts(
     regardless of directory status, ``spu_ids`` or ``focused``.  That is
     the same set the window totals use, so the daily ROI and the cockpit
     totals of one window can never drift apart.
+
+    The window, the catalog set and the projection parameters come from the
+    shared daily core (``_daily``); this reader only adds the cost/fee
+    constants and keeps its own lean query package (sales, ads, projection).
     """
-    fx_basis = _resolve_fx_basis(sess)
-    usd_cny = fx_basis.usd_cny
-    usd_vnd = fx_basis.usd_vnd
-
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(
-        scope.start_date, scope.end_date, reporting_tz
-    )
-
-    # 大盘集合：同店铺、同授权范围，不带任何目录过滤（与窗口 totals 同一集合）。
-    selection_query = wide_spu_query(shop_pk=scope.shop_pk)
-    catalog = (
-        sess.execute(selection_query.statement, selection_query.params)
-        .mappings()
-        .all()
-    )
-    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
-    if not selected_pks:
+    basis = _daily.build_daily_basis(sess, scope, wide=True)
+    if basis is None:
         return None
-    seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
-    )
-    shop_by_spu = {
-        int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog
-    }
-    cost_map = _resolve_costs_batch(sess, selected_pks)
+    fx_basis = _resolve_fx_basis(sess)
+    cost_map = _resolve_costs_batch(sess, basis.selected_pks)
 
     estimates = _load_shop_fee_estimates(sess)
     fresh_before = (
@@ -4154,7 +4137,7 @@ def _read_daily_facts(
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
     shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in catalog:
+    for cat in basis.catalog:
         spk = int(cat["shop_pk"])
         if spk not in shop_fee:
             shop_fee[spk] = _resolve_shop_fee(
@@ -4164,76 +4147,46 @@ def _read_daily_facts(
                 fresh_before=fresh_before,
             )
 
-    st0, st1 = _CASE_COMPLETED_STATUSES
-    common = {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": st0,
-        "st1": st1,
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-    }
-    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
-    projection_policy = ProjectionPolicy(lookback_days=30)
-    projection_window = projection_policy.window(calculated_at, reporting_tz)
-    sample_start, sample_end = _window_dates(
-        projection_window.sample_start,
-        projection_window.sample_end,
-        reporting_tz,
+    sales_rows = (
+        sess.execute(_SQL_ROI_SALES_DAILY, basis.common_params())
+        .mappings()
+        .all()
     )
-    _, as_of_end = _window_dates(
-        projection_window.as_of, projection_window.as_of, reporting_tz
-    )
-    projection_params = {
-        **common,
-        "projection_sample_start": sample_start,
-        "projection_sample_end": sample_end,
-        "projection_as_of_end": as_of_end,
-        "projection_target_start": ws_dt,
-        "projection_target_end": we_dt,
-        "current_start": ws_dt,
-        "current_end": we_dt,
-        "delivery_terminal_order_statuses": list(
-            _DELIVERY_TERMINAL_ORDER_STATUSES
-        ),
-        "delivery_terminal_shipment_statuses": list(
-            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-        ),
-        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-    }
-
-    sales_rows = sess.execute(_SQL_ROI_SALES_DAILY, common).mappings().all()
     ad_rows = (
         sess.execute(
             _SQL_ROI_AD_DAILY,
             {
-                "selected_pks": selected_pks,
-                "selected_seller_ids": seller_ids,
-                "ad_start": ad_start,
-                "ad_end": ad_end,
+                "selected_pks": basis.selected_pks,
+                "selected_seller_ids": basis.seller_ids,
+                "ad_start": basis.ad_start,
+                "ad_end": basis.ad_end,
             },
         )
         .mappings()
         .all()
     )
     full_loss_rows = (
-        sess.execute(_SQL_ROI_PROJECTION_DAILY, projection_params)
+        sess.execute(
+            _SQL_ROI_PROJECTION_DAILY,
+            basis.projection_params(
+                body_ws_dt=basis.ws_dt,
+                body_we_dt=basis.we_dt,
+                calculated_at=calculated_at,
+            ),
+        )
         .mappings()
         .all()
     )
 
     return _DailyFacts(
-        usd_cny=usd_cny,
-        usd_vnd=usd_vnd,
+        usd_cny=fx_basis.usd_cny,
+        usd_vnd=fx_basis.usd_vnd,
         unit_cost_by_spu={
             spu_pk: cost for spu_pk, (cost, _source) in cost_map.items()
         },
         fee_rate_by_spu={
             spu_pk: shop_fee[shop_pk].fee_rate
-            for spu_pk, shop_pk in shop_by_spu.items()
+            for spu_pk, shop_pk in basis.shop_by_spu.items()
         },
         sales_rows=tuple(sales_rows),
         ad_rows=tuple(ad_rows),
@@ -4435,38 +4388,14 @@ def _read_daily_roi(
 # ═════════════════════════════════════════════════════════════════════
 
 
-def _scope_reporting_timezone(sess: Session, scope: ProfitScope) -> tzinfo:
-    """Share one Vietnam calendar across single-shop and cross-shop readers."""
-    return _shop_reporting_timezone(sess, shop_pk=scope.shop_pk)
-
-
-def _daily_scope_catalog(
-    sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
-    """Read the same authorized catalog the window path reads for one scope."""
-
-    query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=not scope.include_inactive,
-    )
-    return list(sess.execute(query.statement, query.params).mappings())
-
-
-def _wide_scope_catalog(
-    sess: Session, scope: ProfitScope
-) -> list[Mapping[str, Any]]:
-    """Read the wide (大盘) catalog of one scope: no directory filter.
-
-    Same shop and same authorization as the listing catalog, but every
-    catalog filter (status, spu_ids, focused membership, search text) is
-    dropped.  The window totals use exactly this set, so the daily facts
-    of a scope must be able to cover it.
-    """
-
-    query = wide_spu_query(shop_pk=scope.shop_pk, only_spu_pk=None)
-    return list(sess.execute(query.statement, query.params).mappings())
+# 窗口/投影参数构造、目录集合、(spu, day) 对齐与原生字段归一化已收口到
+# 共享日事实核心 `_daily.py`；以下别名保持 impl 命名空间稳定（测试与
+# 本模块既有调用点仍经 impl._* 访问），定义只有一份。
+_scope_reporting_timezone = _daily.scope_reporting_timezone
+_daily_scope_catalog = _daily.daily_scope_catalog
+_wide_scope_catalog = _daily.wide_scope_catalog
+_counting_scope_pks = _daily.counting_scope_pks
+_daily_projection_params = _daily.daily_projection_params
 
 
 def read_wide_catalog(
@@ -4488,86 +4417,6 @@ def read_daily_scope_catalog(
     """The listing catalog the daily read uses for one scope."""
 
     return tuple(_daily_scope_catalog(sess, scope))
-
-
-def _counting_scope_pks(sess: Session, scope: ProfitScope) -> list[int]:
-    """Read the SPU set the scope-level counts are defined over.
-
-    Every SPU of the scope's shop(s) regardless of the catalog status: the
-    non-active SPUs carry real orders, and a day pre-aggregation job cannot
-    know the query window's row set in advance.  The selection relation of
-    the scope still applies, so an exact or focused scope counts only its
-    own SPUs.
-    """
-
-    query = selected_spu_query(
-        selection=scope.effective_selection,
-        shop_pk=scope.shop_pk,
-        catalog_search=None,
-        active_only=False,
-    )
-    return [
-        int(cat["spu_pk"])
-        for cat in sess.execute(query.statement, query.params).mappings()
-    ]
-
-
-def _daily_projection_params(
-    *,
-    selected_pks: list[int],
-    reporting_tz: tzinfo,
-    ws_dt: datetime | None,
-    we_dt: datetime | None,
-    body_ws_dt: datetime | None,
-    body_we_dt: datetime | None,
-    calculated_at: datetime,
-) -> dict[str, Any]:
-    """Build the projection parameters the daily facts and counts share.
-
-    The current window, the projection sample and the projection target are
-    the ones the window path derives, so both paths classify the same orders.
-    The body window bounds the orders the projection chain even looks at: the
-    window path reads every order of the selected SPUs and marks the current
-    ones, the daily path reads only the current ones.  Both select the same
-    current-window orders.
-    """
-
-    st0, st1 = _CASE_COMPLETED_STATUSES
-    projection_policy = ProjectionPolicy(lookback_days=30)
-    projection_window = projection_policy.window(calculated_at, reporting_tz)
-    sample_start, sample_end = _window_dates(
-        projection_window.sample_start,
-        projection_window.sample_end,
-        reporting_tz,
-    )
-    _, as_of_end = _window_dates(
-        projection_window.as_of, projection_window.as_of, reporting_tz
-    )
-    return {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": st0,
-        "st1": st1,
-        "ws": body_ws_dt,
-        "we": body_we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-        "projection_sample_start": sample_start,
-        "projection_sample_end": sample_end,
-        "projection_as_of_end": as_of_end,
-        "projection_target_start": ws_dt,
-        "projection_target_end": we_dt,
-        "current_start": ws_dt,
-        "current_end": we_dt,
-        "delivery_terminal_order_statuses": list(
-            _DELIVERY_TERMINAL_ORDER_STATUSES
-        ),
-        "delivery_terminal_shipment_statuses": list(
-            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-        ),
-        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-    }
 
 
 def _read_spu_daily_facts(
@@ -4595,40 +4444,19 @@ def _read_spu_daily_facts(
     Orders without an order_time and without a paid_at have no attributable
     day and are left out; they can only appear in a window that is unbounded
     on both sides.
+
+    The window, the catalog set, the parameters and the (spu, day) assembly
+    come from the shared daily core (``_daily``); this reader only keeps its
+    own five-query package.
     """
 
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
-    if catalog is None:
-        catalog = (
-            _wide_scope_catalog(sess, scope)
-            if wide
-            else _daily_scope_catalog(sess, scope)
-        )
-    selected_pks = [int(cat["spu_pk"]) for cat in catalog]
-    if not selected_pks:
+    basis = _daily.build_daily_basis(sess, scope, wide=wide, catalog=catalog)
+    if basis is None:
         return ()
-    shop_by_spu = {int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in catalog}
-    seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in catalog if cat.get("shop_id")}
-    )
-    ad_start, ad_end = _ad_window_dates(scope.start_date, scope.end_date)
-    common = {
-        "selected_pks": selected_pks,
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": _CASE_COMPLETED_STATUSES[0],
-        "st1": _CASE_COMPLETED_STATUSES[1],
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
-    }
-    projection_params = _daily_projection_params(
-        selected_pks=selected_pks,
-        reporting_tz=reporting_tz,
-        ws_dt=ws_dt,
-        we_dt=we_dt,
-        body_ws_dt=ws_dt,
-        body_we_dt=we_dt,
+    common = basis.common_params()
+    projection_params = basis.projection_params(
+        body_ws_dt=basis.ws_dt,
+        body_we_dt=basis.we_dt,
         calculated_at=calculated_at,
     )
     facts = _query_reader.read_batch(
@@ -4637,10 +4465,10 @@ def _read_spu_daily_facts(
             "ads": ReadQuery(
                 _SQL_ROI_AD_DAILY,
                 {
-                    "selected_pks": selected_pks,
-                    "selected_seller_ids": seller_ids,
-                    "ad_start": ad_start,
-                    "ad_end": ad_end,
+                    "selected_pks": basis.selected_pks,
+                    "selected_seller_ids": basis.seller_ids,
+                    "ad_start": basis.ad_start,
+                    "ad_end": basis.ad_end,
                 },
             ),
             "sales": ReadQuery(_SQL_ROI_SALES_DAILY, common),
@@ -4652,102 +4480,14 @@ def _read_spu_daily_facts(
             "projection": ReadQuery(_SQL_ROI_PROJECTION_DAILY, projection_params),
         },
     )
-    ads_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("ads", [])
-    }
-    sales_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("sales", [])
-    }
-    row_status_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("row_status", [])
-    }
-    refunds_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("refunds", [])
-    }
-    full_loss_by = {
-        (int(row["spu_pk"]), row["report_day"]): row
-        for row in facts.get("projection", [])
-    }
-    rows: list[SpuDailyFacts] = []
-    daily_keys = (
-        set(ads_by)
-        | set(sales_by)
-        | set(row_status_by)
-        | set(refunds_by)
-        | set(full_loss_by)
+    return _daily.assemble_spu_daily_facts(
+        shop_by_spu=basis.shop_by_spu,
+        ads_by=_daily.index_rows_by_spu_day(facts.get("ads", [])),
+        sales_by=_daily.index_rows_by_spu_day(facts.get("sales", [])),
+        row_status_by=_daily.index_rows_by_spu_day(facts.get("row_status", [])),
+        refunds_by=_daily.index_rows_by_spu_day(facts.get("refunds", [])),
+        full_loss_by=_daily.index_rows_by_spu_day(facts.get("projection", [])),
     )
-    for spu_pk, day in sorted(key for key in daily_keys if key[1] is not None):
-        ad = ads_by.get((spu_pk, day), {})
-        sales = sales_by.get((spu_pk, day), {})
-        row_status = row_status_by.get((spu_pk, day), {})
-        refund = refunds_by.get((spu_pk, day), {})
-        full_loss = full_loss_by.get((spu_pk, day), {})
-        rows.append(
-            SpuDailyFacts(
-                shop_pk=shop_by_spu[spu_pk],
-                spu_pk=spu_pk,
-                report_day=day,
-                spend_usd=Decimal(ad.get("spend_usd") or 0),
-                ad_gmv_usd=Decimal(ad.get("ad_gmv_usd") or 0),
-                ad_orders=_row_int(ad.get("ad_orders")),
-                order_count=_row_int(sales.get("order_count")),
-                settled_order_count=_row_int(sales.get("settled_order_count")),
-                cancelled_orders=_row_int(
-                    row_status.get("cancelled_order_count")
-                ),
-                domestic_cancelled_orders=_row_int(
-                    row_status.get("domestic_cancelled_order_count")
-                ),
-                overseas_cancelled_orders=_row_int(
-                    row_status.get("overseas_cancelled_order_count")
-                ),
-                units_sold=_row_int(sales.get("units_sold")),
-                strict_full_loss_cancelled_qty=_row_int(
-                    full_loss.get("full_loss_cancelled_qty")
-                ),
-                strict_full_loss_qty=_row_int(
-                    full_loss.get("current_strict_full_loss_qty")
-                ),
-                strict_full_loss_order_count=_row_int(
-                    full_loss.get("current_strict_full_loss_order_count")
-                ),
-                refund_order_count=_row_int(row_status.get("refund_order_count")),
-                refund_only_qty=_row_int(refund.get("refund_only_qty")),
-                refund_return_qty=_row_int(refund.get("refund_return_qty")),
-                refund_cancelled_qty=_row_int(refund.get("refund_cancelled_qty")),
-                refund_cancelled_missing_lines=_row_int(
-                    refund.get("refund_cancelled_missing_lines")
-                ),
-                sales_vnd=Decimal(sales.get("sales_vnd") or 0),
-                settled_net_vnd=Decimal(sales.get("settled_net_vnd") or 0),
-                settled_sales_vnd=Decimal(sales.get("settled_sales_vnd") or 0),
-                unsettled_sales_vnd=Decimal(
-                    sales.get("unsettled_sales_vnd") or 0
-                ),
-                confirmed_unsettled_refund_vnd=Decimal(
-                    sales.get("confirmed_unsettled_refund_vnd") or 0
-                ),
-                refund_only_vnd=Decimal(refund.get("refund_only_amount") or 0),
-                refund_return_vnd=Decimal(
-                    refund.get("refund_return_amount") or 0
-                ),
-                refund_cancelled_vnd=Decimal(
-                    refund.get("refund_cancelled_amount") or 0
-                ),
-                cancelled_sales_vnd=Decimal(
-                    row_status.get("cancelled_sales") or 0
-                ),
-                has_ad_facts=(spu_pk, day) in ads_by,
-                has_sales_facts=(spu_pk, day) in sales_by,
-                has_row_status_facts=(spu_pk, day) in row_status_by,
-                has_refund_facts=(spu_pk, day) in refunds_by,
-            )
-        )
-    return tuple(rows)
 
 
 def _read_shop_daily_scope_counts(
@@ -4759,24 +4499,26 @@ def _read_shop_daily_scope_counts(
     scope's shop(s) regardless of the catalog status, not the subset of SPUs
     that produced a row.  The daily counts therefore do not depend on the
     query window's row set and add up across the days of a window.
+
+    The window and the parameters come from the shared daily core
+    (``_daily``); the (shop, day) bucket aggregation stays here because its
+    scope-level global dedup is a different granularity than the per-SPU
+    alignment.
     """
 
-    reporting_tz = _scope_reporting_timezone(sess, scope)
-    ws_dt, we_dt = _window_dates(scope.start_date, scope.end_date, reporting_tz)
+    reporting_tz, ws_dt, we_dt = _daily.daily_window(sess, scope)
     counting_pks = _counting_scope_pks(sess, scope)
     if not counting_pks:
         return ()
 
-    common = {
-        "paid_statuses": list(PAID_SALES_ORDER_STATUSES),
-        "st0": _CASE_COMPLETED_STATUSES[0],
-        "st1": _CASE_COMPLETED_STATUSES[1],
-        "ws": ws_dt,
-        "we": we_dt,
-        "reporting_timezone": getattr(reporting_tz, "key", "UTC"),
+    scope_params = {
+        **_daily.daily_common_params(
+            ws_dt=ws_dt, we_dt=we_dt, reporting_tz=reporting_tz
+        ),
+        "pks": counting_pks,
+        "ac": _TRACK_ACTION_CODE_OVERSEAS,
     }
-    scope_params = {**common, "pks": counting_pks, "ac": _TRACK_ACTION_CODE_OVERSEAS}
-    projection_params = _daily_projection_params(
+    projection_params = _daily.daily_projection_params(
         selected_pks=counting_pks,
         reporting_tz=reporting_tz,
         ws_dt=ws_dt,
