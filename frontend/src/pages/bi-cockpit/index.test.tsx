@@ -282,7 +282,7 @@ describe('business cockpit page', () => {
       || url.includes('/v2/sync/freshness-overview'))).toBe(true);
   });
 
-  it('renders the data sync progress section above the filter card', async () => {
+  it('renders the data sync progress section at the top of the page', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
@@ -298,8 +298,10 @@ describe('business cockpit page', () => {
     expect(within(section).getByText(/最近一次运行失败/)).toBeVisible();
     expect(within(section).getAllByText('—').length).toBeGreaterThan(0);
 
-    // 区块在筛选卡（店铺选择器）之前。
+    // 区块在页面最顶部：店铺经营对比与筛选卡（店铺选择器）之前。
+    const comparison = screen.getByRole('heading', { name: '店铺经营对比', level: 1 });
     const filter = screen.getByLabelText('店铺');
+    expect(section.compareDocumentPosition(comparison) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

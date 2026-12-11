@@ -170,7 +170,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
-    <ShopComparison rootPath={bootstrap.rootPath} />
     <Card role="region" aria-label="数据同步进度">
       <Card.Header>
         <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步进度</Card.Title>
@@ -197,6 +196,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           </dl>}
       </Card.Content>
     </Card>
+    <ShopComparison rootPath={bootstrap.rootPath} />
     <Card>
       <Card.Content>
         <div className="flex flex-wrap items-end gap-3">
