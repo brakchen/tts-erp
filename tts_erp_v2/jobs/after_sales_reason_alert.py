@@ -145,51 +145,41 @@ def run_scheduled(
         audit = start_job(session, job_name=JOB_NAME)
         session.expunge(audit)
 
+    # 读阶段（配置 + secret + 候选 + 决策）放进一个事务块：autobegin 的读
+    # 事务若挂在 session 上，后续 session.begin() 会直接报错。
+    tick_now = now or datetime.now(UTC)
     skip: str | None = None
     config: ReasonAlertConfig | None = None
+    webhook_url: str | None = None
+    signing_secret: str | None = None
+    candidates: list[AlertCandidateGroup] = []
+    due: list[AlertCandidateGroup] = []
     try:
-        config = load_alert_config(session)
+        with session.begin():
+            config = load_alert_config(session)
+            if config is None:
+                skip = "config_missing"
+            elif not config.enabled:
+                skip = "disabled"
+            elif not config.webhook_url_ref:
+                skip = "webhook_missing"
+            else:
+                try:
+                    webhook_url = _resolve_secret(session, config.webhook_url_ref)
+                    signing_secret = (
+                        _resolve_secret(session, config.signing_secret_ref)
+                        if config.signing_secret_ref
+                        else None
+                    )
+                except NotificationError as exc:
+                    skip = str(exc)
+            if skip is None and config is not None:
+                candidates = find_alert_candidates(session, config)
+                due = decide_alert_groups(session, config, candidates, now=tick_now)
     except (TypeError, ValueError) as exc:
         skip = f"config_invalid:{exc}"
         log.warning("after_sales reason alert config invalid: %s", exc)
-    if config is None and skip is None:
-        skip = "config_missing"
-    if config is not None and not config.enabled:
-        skip = "disabled"
-    if config is not None and config.enabled and not config.webhook_url_ref:
-        skip = "webhook_missing"
-    if skip is not None:
-        return _finish(
-            session,
-            audit,
-            status="skipped",
-            result={"status": "skipped", "reason": skip, "candidateGroups": 0,
-                    "sent": 0, "failed": 0},
-        )
-
-    assert config is not None  # narrowing: skip covers the None path
-    try:
-        webhook_url = _resolve_secret(session, config.webhook_url_ref or "")
-        signing_secret = (
-            _resolve_secret(session, config.signing_secret_ref)
-            if config.signing_secret_ref
-            else None
-        )
-    except NotificationError as exc:
-        return _finish(
-            session,
-            audit,
-            status="skipped",
-            result={"status": "skipped", "reason": str(exc),
-                    "candidateGroups": 0, "sent": 0, "failed": 0},
-        )
-
-    tick_now = now or datetime.now(UTC)
-    try:
-        with session.begin():
-            candidates = find_alert_candidates(session, config)
-            due = decide_alert_groups(session, config, candidates, now=tick_now)
-    except (SQLAlchemyError, ValueError) as exc:
+    except SQLAlchemyError as exc:
         log.error("after_sales reason alert read failed: %s", type(exc).__name__)
         with session.begin():
             session.add(audit)
@@ -202,6 +192,16 @@ def run_scheduled(
                        "errorType": type(exc).__name__},
             )
         return {"status": "failed", "phase": "read"}
+
+    if skip is not None:
+        return _finish(
+            session,
+            audit,
+            status="skipped",
+            result={"status": "skipped", "reason": skip,
+                    "candidateGroups": 0, "sent": 0, "failed": 0},
+        )
+    assert config is not None and webhook_url is not None  # skip 已覆盖
 
     sent = 0
     failed = 0

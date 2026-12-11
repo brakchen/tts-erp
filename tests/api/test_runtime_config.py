@@ -131,7 +131,14 @@ def test_runtime_config_draft_publish_snapshot_and_secret_redaction(
             "/v2/config/runtime/items", headers=_headers(readwrite_key)
         )
         assert listed.status_code == 200, listed.text
-        assert listed.json()["items"][0]["publishedVersion"] == 1
+        # 迁移播种的配置键（如 after_sales.reason_alert.v1）按 config_key
+        # 排序可能排在 test_runtime_* 之前，定位必须按 key 而非下标。
+        item = next(
+            entry
+            for entry in listed.json()["items"]
+            if entry["configKey"] == "test_runtime.api"
+        )
+        assert item["publishedVersion"] == 1
         assert "draftPayload" not in listed.text
 
         snapshot = api_client.get(
@@ -411,7 +418,12 @@ def test_runtime_config_retirement_lifecycle(api_client, db_engine, readwrite_ke
             "/v2/config/runtime/items?includeRetired=true",
             headers=_headers(readwrite_key),
         )
-        assert listed.json()["items"][0]["retiredAt"] is not None
+        retired_item = next(
+            entry
+            for entry in listed.json()["items"]
+            if entry["configKey"] == "test_runtime.retire"
+        )
+        assert retired_item["retiredAt"] is not None
         assert (
             api_client.post(
                 "/v2/config/runtime/items/test_runtime.retire/restore",
@@ -512,9 +524,13 @@ def test_runtime_config_restore_rejects_a_retired_secret_reference(
         assert "test_runtime_restore_token" in blocked.text
         assert "retired or missing" in blocked.text
         assert (
-            api_client.get(
-                "/v2/config/runtime/items?includeRetired=true", headers=headers
-            ).json()["items"][0]["retiredAt"]
+            next(
+                entry
+                for entry in api_client.get(
+                    "/v2/config/runtime/items?includeRetired=true", headers=headers
+                ).json()["items"]
+                if entry["configKey"] == "test_runtime.restore_secret"
+            )["retiredAt"]
             is not None
         )
 

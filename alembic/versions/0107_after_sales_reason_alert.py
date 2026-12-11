@@ -122,7 +122,9 @@ def upgrade() -> None:
                     CHECK (status IN ('sent', 'failed')),
                 error TEXT,
                 config_version INTEGER,
-                sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
             """
         )
@@ -136,6 +138,8 @@ def upgrade() -> None:
                     ON DELETE CASCADE,
                 case_id BIGINT NOT NULL
                     REFERENCES after_sales.cases (id) ON DELETE RESTRICT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                 PRIMARY KEY (send_id, case_id)
             )
             """
@@ -148,6 +152,17 @@ def upgrade() -> None:
             ON after_sales.reason_alert_sends (spu_pk, reason_code, sent_at)
             """
         )
+    )
+    # updated_at 触发器 —— 全库 v2 表统一约定（trg_<schema>_<table>_touch）。
+    op.execute(
+        "CREATE OR REPLACE TRIGGER trg_after_sales_reason_alert_sends_touch "
+        "BEFORE UPDATE ON after_sales.reason_alert_sends FOR EACH ROW "
+        "EXECUTE FUNCTION public.fn_touch_updated_at()"
+    )
+    op.execute(
+        "CREATE OR REPLACE TRIGGER trg_after_sales_reason_alert_send_cases_touch "
+        "BEFORE UPDATE ON after_sales.reason_alert_send_cases FOR EACH ROW "
+        "EXECUTE FUNCTION public.fn_touch_updated_at()"
     )
     _seed_runtime_config(op.get_bind())
 
