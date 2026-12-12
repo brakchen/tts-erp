@@ -88,8 +88,8 @@ bash scripts/test_isolated.sh e2e
 # 基址/密钥可用 TTS_ERP_E2E_BASE、TTS_ERP_SERVICE_KEY 覆盖
 # 自带隔离 API 的用例仍使用本轮 clone；wrapper 不会自动改变外部 live 服务的数据库
 
-# 7 步生产冒烟（healthz/auth/v2 读端点/page/sync_jobs）
-bash prod-switch/postswitch-smoke.sh
+# 生产只读校验（本机 + 公网 healthz、前端 releaseId）
+bash scripts/prod_deploy.sh --verify-only
 ```
 
 本地 mock 浏览器回归层已退役；Playwright/Chromium 仍供 `e2e` 使用。页面布局与原生交互按需使用现有[布局巡检](browser-ui-layout-audit.md)和手动验收。

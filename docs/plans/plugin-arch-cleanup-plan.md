@@ -61,7 +61,7 @@ cd /home/schan/tts-erp && .venv/bin/alembic upgrade head
 # 3) 立即重启，让进程加载新代码 + 新 schema 名
 systemctl --user restart tts-erp.service tts-erp-sync.service
 # 4) 验证
-bash prod-switch/postswitch-smoke.sh
+bash scripts/prod_deploy.sh --verify-only
 ```
 
 > 为什么必须「先 merge 再迁移」：systemd 服务读磁盘代码；若先迁移而磁盘代码未更新，重启后
@@ -274,7 +274,7 @@ systemctl --user restart tts-erp.service tts-erp-sync.service
    `bash -c 'set -a; . ./.env.test; set +a; python3 scripts/regen_schema.py --db-url "$TTS_ERP_DB_URL"'`；
    已顺手修掉 `\unrestrict` 随机 token（修后 regen 幂等，可重复跑无伪 diff）。
 4. **改名类迁移的 prod 序列**（已跑通）：merge 到 master → `alembic upgrade head` →
-   `systemctl --user restart tts-erp{,-sync}.service` → `bash prod-switch/postswitch-smoke.sh`。
+   `systemctl --user restart tts-erp{,-sync}.service` → `bash scripts/prod_deploy.sh --verify-only`。
    本次执行时 Bridge nook 为 `data_source='api'`，dumps 被守卫挡住 → 改名期间无活跃写入，零报错。
 5. **ruff**：改完跑 `ruff check` 并对比 master 的 pre-existing 集合，别引入新错误
    （本次引入过 PIE810 / I001，已修）。

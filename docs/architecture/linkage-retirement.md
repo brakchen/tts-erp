@@ -44,7 +44,7 @@ constraints, indexes, triggers, and `effective_product_links` view.
 4. Human operator runs guarded `alembic upgrade head` with the documented
    production destructive opt-in.
 5. Restart both services.
-6. Run `prod-switch/postswitch-smoke.sh` and confirm `/v2/linkage/*` returns
+6. Run `bash scripts/prod_deploy.sh --verify-only` and confirm `/v2/linkage/*` returns
    404 while reporting and move-collect jobs remain healthy.
 
 Agents must not run the production migration or enable production override
