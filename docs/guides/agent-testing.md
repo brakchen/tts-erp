@@ -57,19 +57,18 @@ pwsh scripts/envsetup/install-local-test-env.ps1
 
 硬性前提：
 
-- 仓库必须在 Linux 原生文件系统。WSL 下不要用 `/mnt/<盘>`：隔离入口要求运行凭证目录和文件是 0600 且属主是当前用户，而 Windows 盘在 WSL 下 `chmod` 不生效（实测恒为 777）。
+- 仓库必须在 Linux 原生文件系统。WSL 下不要用 `/mnt/<盘>`：隔离入口要求运行凭证目录和文件是 0600 且属主是当前用户，而 Windows 盘在 WSL 下 `chmod` 不生效。
 - 本地统一用宿主机 PostgreSQL 18，并以 `PG_DOCKER=''` 运行隔离入口；不要依赖名为 `postgres` 的容器。
 - 仍然只用 `scripts/test_isolated.sh` 这一个入口，不设 `TTS_ERP_TEST_OFF=1`，不连生产形态库，不手动跑迁移。
 - 模板库由 `scripts/test_isolated.sh --refresh-template` 从 `alembic/base_schema.sql` + 迁移链重建，不需要生产连接串。
 
-实测踩到的三件事：
+脚本行为：
 
 - **用 root 跑**（WSL 里 sudo 要密码时可以用 `wsl -u root`）：第 1-2 步（系统包、集群与角色）用 root 完成，第 3-7 步（uv/venv、Node、`.env.test`、前端依赖、模板库与冒烟、收尾体检）由脚本以仓库属主身份重新执行自己。root 阶段还会为本进程临时加 `git safe.directory`（不写全局 git 配置）。这样 `.venv` 不会指向 `/root` 下的解释器，`/tmp` 里的锁也属于普通用户。
 - **已有集群不改口令**：脚本只在本机新装 PostgreSQL 时设置 `postgres` 的本机测试口令；已有集群先尝试用该口令登录，失败就打印命令并退出，不擅自改口令。确实要改时显式加 `--reset-pg-password`。
 - **`.env.test` 不是本机连接串时不做模板刷新**：`--refresh-template` 会对目标服务器 `dropdb`/`createdb tts_erp_test_template`，所以现有 `.env.test`（或环境变量 `TTS_ERP_DB_URL_TEST`）指向别处时，脚本跳过模板刷新与冒烟并提示，不动任何数据库。
-- **PostgreSQL 刚启动还在崩溃恢复**时 `psql` 会报 `the database system is starting up`。体检与安装脚本都内置最多 6 次、间隔 5 秒的重试；安装脚本还会把「服务未就绪」和「口令不对」分开报，重试完仍连不上才判失败。
-- **WSL 发行版在没有会话时会退出**：下一条命令会重新启动发行版，PostgreSQL 每次启动都要做一次崩溃恢复。长时间跑测试时保持一个 WSL 会话开着更省事。
-- **WSL 网络**：DNS 常先返回 IPv6 而本机没有 IPv6 通路（`postgresql.org` 直连超时），安装脚本会自动改用 IPv4 重试。要更快可以让 WSL 走宿主代理：网关地址用 `ip route | awk '/default/{print $3}'` 取，宿主代理端口按本机实际配置填。
+- **PostgreSQL 未就绪时重试**：体检与安装脚本对连接失败最多重试 6 次、间隔 5 秒；安装脚本把「服务未就绪」和「口令不对」分开报，重试完仍连不上才判失败。
+- **下载失败改用 IPv4**：安装脚本在直连超时后自动改用 IPv4 重试。
 
 ## 6. 本地启动与手动验证
 
