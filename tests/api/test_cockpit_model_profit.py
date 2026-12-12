@@ -381,6 +381,22 @@ def test_cancellation_cannot_revive_old_payout_or_ignore_refund(db_session, read
     _check_both(read, {store[0]: [0, 0, -33, None]})
 
 
+def test_terminal_inventory_loss_survives_first_audit(db_session, read):
+    store = _store(db_session, 3)
+    paid = _order(db_session, store, BEFORE)
+    unbilled = _order(db_session, store, MIDNIGHT)
+    for order in (paid, unbilled):
+        order.status = "CANCELLED"
+        order.cancelled_at = CUT
+        _event(db_session, order, 80101)
+    _event(db_session, unbilled, 38301)
+    _tx(db_session, paid, CUT, 0)
+    _check_both(read, {store[0]: [0, 0, -40, -40]})
+    _observe(db_session, paid, 2, "provisional")
+    _observe(db_session, unbilled, 2, "pending")
+    _check_both(read, {store[0]: [0, 0, -40, -40]})
+
+
 def test_paid_estimated_cost_and_live_refund_have_distinct_values(db_session, read):
     store = _store(db_session, 3)
     estimated = _order(db_session, store, BEFORE)

@@ -163,14 +163,13 @@ def contributions(
             if key in cancelled:
                 # A PAID statement proves cash, not inventory recovery.
                 # Keep the model (or a gap) for an unresolved cancellation.
-                if bill is None and (
-                    row.expected_cny is not None or row.observed_at is not None
-                ):
+                if bill is None and row.expected_cny is not None:
                     continue
                 if key in losses:
-                    if bill is not None and (
-                        bill.net_vnd > 0 or not _current_payment(row, bill)
-                    ):
+                    # A strict terminal inventory loss is independently
+                    # evidenced even when the auditor awaits a statement.
+                    # Positive cash contradicts a full loss; never reuse it.
+                    if bill is not None and bill.net_vnd > 0:
                         continue
                     net = bill.net_vnd if bill else Decimal(0)
                     values[key] = net / vnd_per_cny - cost if cost is not None else None
