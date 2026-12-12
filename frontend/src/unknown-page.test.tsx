@@ -15,7 +15,6 @@ vi.mock('react-dom/client', async (original) => {
 vi.mock('./app/SessionActions', () => ({ default: () => <p>TEST_SESSION_WIDGET</p> }));
 vi.mock('./app/page-loader', () => ({
   pageLoader: () => async () => ({ default: () => <p>TEST_PAGE_CONTENT</p> }),
-  lazyLoader: () => async () => ({ default: () => <p>TEST_PAGE_CONTENT</p> }),
   startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() },
 }));
 

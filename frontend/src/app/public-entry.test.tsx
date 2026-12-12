@@ -39,7 +39,7 @@ vi.mock('./page-loader', () => {
     observed.pageLoads(id);
     return async () => ({ default: () => <p>TEST_LOGIN_CONTENT</p> });
   };
-  return { pageLoader: load, lazyLoader: load, startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() } };
+  return { pageLoader: load, startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() } };
 });
 
 afterEach(async () => {
