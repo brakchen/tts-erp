@@ -1,5 +1,7 @@
 # SPU 盈利技术方案
 
+> **2026-12-13 标准页利润更新**　标准 SPU ROI 使用 `profit_basis=model` 的完整 overview。经营概览合并重复的利润指标，明细和汇总统一展示「预测净利润 · V15」。`forecast_audit/cohort.py` 与驾驶舱共享订单和广告事实，`spu_profitability/_model_profit.py` 在同一读取快照内分摊订单贡献。`_window_query.py` 在排序与分页前写入利润。口径见[标准页的 V15 预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)。重点关注页、常规 v10 调用、预聚合及精简列表保持原有口径。
+
 > **文档状态：当前实现契约（30/90 独立预测已交付）；可用于维护和验收。**
 >
 > **2026-11-01 页面所有者更新：** 两页现已迁移到 `frontend/src/pages/spu-profitability/`，共用 React、HeroUI 与 AppShell。本文旧模板、Bootstrap/Tom Select、全局 kernel 的实现描述由 [React 迁移记录](../plans/spu-react-migration-2026-11-01.md) 的页面所有权和布局章节取代；HTTP/领域/业务契约不变。维护页面请从该 React 目录开始，不能恢复旧整页 mount。

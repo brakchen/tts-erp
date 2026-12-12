@@ -16,6 +16,18 @@ export function decodeOverview(value: unknown): Overview {
   return { items: array(r.items).map((item) => { const row = record(item); return { ...row, spu_pk: identity(row.spu_pk), spu_id: identity(row.spu_id), title: typeof row.title === 'string' ? row.title : null, status: typeof row.status === 'string' ? row.status : null, main_image_url: typeof row.main_image_url === 'string' ? row.main_image_url : null }; }), total, totals: record(r.totals), meta: record(r.meta) };
 }
 
+/** During a rolling release a legacy response must not be presented as V15. */
+export function decodeModelOverview(value: unknown): Overview {
+  const data = decodeOverview(value);
+  if (data.meta.profit_basis === 'model') return data;
+  const missing = { net_profit: null, profit_status: 'unavailable' };
+  return {
+    ...data,
+    totals: { ...data.totals, ...missing, projected_net_profit: null },
+    items: data.items.map(row => ({ ...row, ...missing })),
+  };
+}
+
 /** Standard table responses deliberately omit dashboard totals. */
 export function decodeListing(value: unknown): Overview {
   const r = record(value);

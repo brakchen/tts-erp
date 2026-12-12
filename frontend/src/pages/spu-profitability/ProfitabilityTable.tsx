@@ -3,7 +3,7 @@ import { toast } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { pathFor } from '../../shared/api/paths';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
-import { displayPercent, displayValue, priceValue } from './Summary';
+import { displayPercent, displayValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 import '../../../../tts_erp_v2/static/vendor/tabulator.min.css';
 
 // Tabulator 6.3.1, MIT, already vendored by this project. The official React
@@ -35,9 +35,9 @@ export const columns = [
   ['广告消耗', 'spend'], ['广告实际ROI', 'ad_system_actual_roi'], ['广告保本ROI', 'ad_system_breakeven_roi'], ['总单量', 'total_orders'], ['净利润', 'net_profit'], ['有效单量', 'effective_order_count'], ['单量有效率%', 'effective_order_rate'], ['全损率%', 'strict_full_loss_rate'], ['取消率%', 'cancel_rate'], ['有效销售', 'effective_sales'],
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
-export function sortLabel(field: string): string { const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
-export function ProfitabilityTable({ root, rows, sort, order, prices, showShops = false, meta, selected, onSelect, onSort, onZoom }: {
-  root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean;
+export function sortLabel(field: string, modelProfit = false): string { if (modelProfit && field === 'net_profit') return modelProfitLabel; const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
+export function ProfitabilityTable({ root, rows, sort, order, prices, showShops = false, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: {
+  root: string; rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean; modelProfit?: boolean;
   meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 }) {
@@ -76,7 +76,10 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
         // 原生复选框负责勾选；普通行点击只处理主图放大，不改变导出集合。
         selectableRows: 'highlight',
         columns: [{ title: '', field: 'pick', width: 44, minWidth: 44, maxWidth: 44, frozen: true, headerSort: false, resizable: false, hozAlign: 'center', headerHozAlign: 'center', formatter: 'rowSelection', titleFormatter: 'rowSelection' }, { title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
-          ...columns.map(([title, field]) => ({ title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter })),
+          ...columns.map(([title, field]) => ({
+            title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter,
+            ...(modelProfit && field === 'net_profit' ? { title: modelProfitLabel, minWidth: 136, headerTooltip: modelProfitHint } : {}),
+          })),
           ...priceGroups.map(([title, metric]) => ({ title, headerHozAlign: 'center', columns: ['mean', 'median'].map((kind) => ({ title: kind === 'mean' ? '平均值' : '中位数', field: `priceStats.${metric}.${kind}`, minWidth: 96, visible: state.current.prices, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter: (cell: Cell) => priceValue(cell.getValue(), metric === 'purchase' && optionalRecord(optionalRecord(cell.getData().priceStats)[metric]).estimated === true) })) }))],
         data: [], layout: 'fitColumns', renderVertical: 'basic', maxHeight: 'min(72vh, 880px)', sortMode: 'remote', columnDefaults: { headerWordWrap: true, vertAlign: 'middle' }, placeholder: '暂无商品',
       }); table.current = instance;
@@ -116,7 +119,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
       dispose = () => { resize.disconnect(); element.removeEventListener('keydown', keyboard); };
     }).catch((error: unknown) => { if (current) setFailed(error instanceof Error ? error.message : '表格加载失败'); });
     return () => { current = false; syncSelection.current = () => {}; dispose(); table.current?.destroy(); table.current = undefined; setReady(false); };
-  }, [root, attempt]);
+  }, [root, attempt, modelProfit]);
   useEffect(() => {
     if (!ready || !table.current) return;
     const instance = table.current;

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
-import { decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
+import { decodeModelOverview, decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
 import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
@@ -40,14 +40,14 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const shop = shops.data?.find((row) => row.id === query.shopPk);
   const allShops = !focused && query.shopPk === ALL_SHOPS && Boolean(shops.data);
   const hasShopScope = Boolean(shop) || allShops;
-  const today = shop ? reportingDate(new Date()) : null;
+  const today = hasShopScope ? reportingDate(new Date()) : null;
   // Reflect inversion from the inputs being edited, not the committed query, so
   // the alert is immediate even while the debounced commit below is pending.
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
-  const automaticDatesReady = allShops || focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
+  const automaticDatesReady = focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
   const path = hasShopScope && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
-  const overview = useRead(root, path, decodeOverview, revision);
+  const overview = useRead(root, path, focused ? decodeOverview : decodeModelOverview, revision);
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再
@@ -95,10 +95,12 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   useEffect(() => () => { if (staleToast.current) toast.close(staleToast.current.id); }, []);
   useEffect(() => { persistQuery(profile, query); }, [profile, query]);
   useEffect(() => {
-    if (focused || query.datesTouched || !today || !shop) return;
-    const yesterday = shiftDay(today, -1); setQuery((old) => old.shopPk !== shop.id || old.datesTouched ? old : { ...old, wStart: yesterday, wEnd: yesterday });
+    if (focused || query.datesTouched || !today) return;
+    // Both standard scopes wait for the last closed Vietnam day before the first read.
+    const yesterday = shiftDay(today, -1);
+    setQuery(old => old.shopPk !== query.shopPk || old.datesTouched ? old : { ...old, wStart: yesterday, wEnd: yesterday });
     setDateStart(yesterday); setDateEnd(yesterday);
-  }, [today, shop?.id, focused, query.datesTouched]);
+  }, [today, query.shopPk, focused, query.datesTouched]);
   useEffect(() => { if (data) setPriceCapability(Boolean(data.totals.priceStats || data.items.some((row) => row.priceStats))); }, [data]);
   const focusedChanged = useCallback((count: number | null) => { setFocusedCount(count); if (count !== null) setQuery((old) => old.offset === 0 ? old : { ...old, offset: 0 }); setRevision((value) => value + 1); }, []);
   function update(patch: Partial<Query>) {
@@ -175,14 +177,14 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     <Summary data={data ?? emptyOverview} dataPending={!data} scope={`${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`}
-      projectionControl={projectionControl}
+      modelProfit={!focused} projectionControl={projectionControl}
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
     />
     {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
     {filterBar}
-    <section className="min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
+    <section className="min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, !focused)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
-      <ProfitabilityTable root={root} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
+      <ProfitabilityTable root={root} modelProfit={!focused} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!focused && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />

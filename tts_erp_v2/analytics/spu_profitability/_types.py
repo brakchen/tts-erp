@@ -98,7 +98,9 @@ class ProjectionStatus(StrEnum):
 REFUND_RATE_ALERT_THRESHOLD = Decimal("0.30")
 
 
-def _profit_status(net_profit: Decimal) -> str:
+def _profit_status(net_profit: Decimal | None) -> str:
+    if net_profit is None:
+        return "unavailable"
     if net_profit < 0:
         return "loss"
     if net_profit > 0:
@@ -338,7 +340,7 @@ class SpuProfitability:
     refund_cancelled_amount: Decimal
     refund_cancelled_missing_lines: int
     strict_full_loss_cost: Decimal
-    net_profit: Decimal
+    net_profit: Decimal | None
     platform_fee: Decimal
     roi_real: Decimal | None
     roi_breakeven: Decimal | None
@@ -453,7 +455,7 @@ class ProfitabilityTotals:
     strict_full_loss_cost: Decimal
     cogs_total: Decimal
     net_revenue: Decimal
-    net_profit: Decimal
+    net_profit: Decimal | None
     roi_real: Decimal | None
     refund_order_count: int
     strict_full_loss_qty: int

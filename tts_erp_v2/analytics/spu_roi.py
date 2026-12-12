@@ -647,7 +647,10 @@ def list_spu_roi(
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
+    profit_basis: Literal["model"] | None = None,
 ) -> Any:
+    if profit_basis == "model" and response_view == "table":
+        raise HTTPException(status_code=422, detail="profit_basis=model requires view=overview")
     if scope == "all" and shop_pk is not None:
         raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
     if listed_only and delisted_only:
@@ -711,8 +714,9 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
-            tiktok_only=scope == "all",
+            tiktok_only=scope == "all" or profit_basis == "model",
             ad_delivery=ad_delivery,
+            model_profit=profit_basis == "model",
         )
     except FxRateUnavailable:
         return _fx_error(request)
@@ -726,8 +730,16 @@ def list_spu_roi(
         )
     except (ReportingTimezoneUnavailable, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _overview_payload(
+    payload = _overview_payload(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
     )
+    if profit_basis == "model":
+        payload["meta"]["profit_basis"] = profit_basis
+        payload["meta"]["presentation"]["pnl_hints"] = {
+            **_PNL_HINTS,
+            "net_profit": "按订单创建日归集已结算实际贡献和未结清 V15 客观预测，按商品销售额占比分摊后扣除商品广告费。",
+            "unsettled": "未结清利润使用越南昨日正式 V15 批次，缺少必要数据时显示 —。",
+        }
+    return payload

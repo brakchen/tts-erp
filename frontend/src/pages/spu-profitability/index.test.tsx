@@ -20,7 +20,7 @@ vi.mock('./Summary', async (importOriginal) => {
 const bootstrap: FrontendBootstrap = { pageId: 'spu-roi', rootPath: '', releaseId: 'TEST_release', navigation: [], roleCapabilities: { readwrite: true, admin: false } };
 const shop = { id: 7, shop_id: '90071992547409931', account_name: 'TEST 店铺', region: 'VN' };
 const product = { spu_pk: 101, spu_id: 'TEST_OLD', title: 'TEST 原商品', status: 'ACTIVATE', main_image_url: null };
-const payload = (id = 'TEST_RESULT') => ({ items: [{ ...product, spu_id: id }], total: overviewTotal, totals: { net_profit: '12.0000', spend: '3.0000' }, meta: {} });
+const payload = (id = 'TEST_RESULT') => ({ items: [{ ...product, spu_id: id }], total: overviewTotal, totals: { net_profit: '12.0000', spend: '3.0000' }, meta: {} as Record<string, unknown> });
 let calls: { url: string; init?: RequestInit }[];
 let stored: { spuId: string; title: string }[];
 let patchFailure: number | undefined;
@@ -61,7 +61,10 @@ beforeEach(() => {
     }
     if (url.includes('/analytics/spu-roi?')) {
       if (overviewError) return response(overviewError, 503);
-      const result = payload(); if (Number(new URL(url, location.origin).searchParams.get('offset')) >= result.total) result.items = [];
+      const result = payload();
+      const params = new URL(url, location.origin).searchParams;
+      if (params.get('profit_basis') === 'model') result.meta.profit_basis = 'model';
+      if (Number(params.get('offset')) >= result.total) result.items = [];
       return response(result);
     }
     return response({});
@@ -76,6 +79,10 @@ it.each(['', '&w_start=2026-09-01&w_end=2026-09-30'])('loads the standard overvi
   const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
   expect(reads).toHaveLength(1);
   expect(reads[0].init?.signal?.aborted).toBe(false);
+  const params = new URL(reads[0].url, location.origin).searchParams;
+  const yesterday = datePresets(reportingDate(new Date())).find(option => option.id === '1')!.end;
+  expect(params.get('w_start')).toBe(dates ? '2026-09-01' : yesterday);
+  expect(params.get('w_end')).toBe(dates ? '2026-09-30' : yesterday);
 });
 it('standard selection recovers from cooldown without notifying the focused overview', async () => {
   vi.useFakeTimers(); let now = 0; vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -97,6 +104,11 @@ it('loads the full overview for the standard page with the prediction controls',
   const params = new URL(read.url, location.origin).searchParams;
   expect(params.has('view')).toBe(false);
   expect(params.get('projection_lookback_days')).toBe('30');
+  expect(params.get('profit_basis')).toBe('model');
+  expect(screen.getByText('预测净利润 · V15')).toBeVisible();
+  expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
+  expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
   expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
   expect(screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' })).not.toHaveClass('erp-panel');
@@ -151,6 +163,9 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(within(overview).getByLabelText('成本')).toBeInTheDocument();
   expect(within(overview).getByLabelText('利润')).toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
+  expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
+  expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
+  expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
 });
 it('both page profiles render through the same React owner and keep the server scope', async () => {
   // This case owns request scope; Summary.test.tsx owns metric rendering.
@@ -160,6 +175,7 @@ it('both page profiles render through the same React owner and keep the server s
   await screen.findByText('TEST_RESULT');
   const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
   expect(reads.length).toBeGreaterThan(0); const query = new URL(reads.at(-1)!.url, location.origin).searchParams;
+  expect(query.has('profit_basis')).toBe(false);
   expect(query.get('scope')).toBe('focused'); expect(query.has('spu_ids')).toBe(false); expect(query.has('w_start')).toBe(false);
   expect(calls.filter((call) => call.url.includes('channel-accounts'))).toHaveLength(1);
 });
@@ -431,6 +447,8 @@ it('switches between one shop and all shops without leaking precise IDs or per-s
   await waitFor(() => expect(new URL(reads().at(-1)!.url, location.origin).searchParams.get('scope')).toBe('all'));
   const params = new URL(reads().at(-1)!.url, location.origin).searchParams;
   expect(params.has('shop_pk')).toBe(false); expect(params.has('spu_ids')).toBe(false);
+  expect(params.get('profit_basis')).toBe('model');
+  expect(params.get('w_end')).toBe('2026-09-30');
   expect(params.get('w_start')).toBe('2026-09-01');
   expect(screen.queryByRole('dialog', { name: '请选择店铺' })).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' })).toBeDisabled();
@@ -445,7 +463,7 @@ it('switches between one shop and all shops without leaking precise IDs or per-s
   expect(calls.some((call) => call.url.includes('shop_pk=all'))).toBe(false);
 });
 
-it('can choose all shops from the initial chooser and reload the saved all-shop scope', async () => {
+it('defaults all shops to Vietnam yesterday and preserves explicit unlimited dates across reload and shop switches', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi');
   const user = userEvent.setup();
@@ -454,12 +472,37 @@ it('can choose all shops from the initial chooser and reload the saved all-shop 
   await user.click(within(chooser).getByRole('button', { name: '全部店铺' }));
   await screen.findByText('TEST_RESULT');
   expect(location.search).toContain('scope=all');
+  const reads = calls.filter(call => call.url.includes('/analytics/spu-roi?'));
+  expect(reads).toHaveLength(1);
+  const params = new URL(reads[0].url, location.origin).searchParams;
+  const yesterday = datePresets(reportingDate(new Date())).find(option => option.id === '1')!.end;
+  expect(params.get('w_start')).toBe(yesterday);
+  expect(params.get('w_end')).toBe(yesterday);
+  expect(params.get('profit_basis')).toBe('model');
+  expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue(yesterday);
+  expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(yesterday);
+  await user.click(screen.getByRole('button', { name: '不限' }));
+  await waitFor(() => expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(''));
   view.unmount(); calls = [];
   history.replaceState(null, '', '/v2/pages/spu-roi');
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   expect(screen.queryByRole('dialog', { name: '请选择店铺' })).not.toBeInTheDocument();
   expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).every((call) => new URL(call.url, location.origin).searchParams.get('scope') === 'all')).toBe(true);
+  expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue('');
+  const latest = () => new URL(calls.filter(call => call.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
+  expect(latest().has('w_start')).toBe(false);
+  expect(latest().has('w_end')).toBe(false);
+  await user.click(screen.getByRole('button', { name: /全部店铺.*当前店铺/ }));
+  await user.click(await screen.findByRole('option', { name: /TEST 店铺/ }));
+  await waitFor(() => expect(latest().get('shop_pk')).toBe('7'));
+  expect(latest().has('w_start')).toBe(false);
+  expect(latest().has('w_end')).toBe(false);
+  await user.click(screen.getByRole('button', { name: /TEST 店铺.*当前店铺/ }));
+  await user.click(await screen.findByRole('option', { name: '全部店铺' }));
+  await waitFor(() => expect(latest().get('scope')).toBe('all'));
+  expect(latest().has('w_start')).toBe(false);
+  expect(latest().has('w_end')).toBe(false);
 });
 
 it('flags unapplied standard SPU selections until 查询 applies them', async () => {
