@@ -427,7 +427,8 @@ def test_upsert_campaign_opt_logs_skips_bad_opt_time(db_session):
     ).all()
     assert [r[0] for r in rows] == ["TEST_opt_ok"]
     # 好行的时间必须是解析出来的真实值，不是 now()
-    assert rows[0][1].replace(tzinfo=None) == datetime(2026, 9, 12, 15, 40, 46)
+    # 故意用 naive 期望值：库里读出的是 aware 值，去掉时区后应等于上游墙钟。
+    assert rows[0][1].replace(tzinfo=None) == datetime(2026, 9, 12, 15, 40, 46)  # noqa: DTZ001
 
 
 def test_upsert_daily_rows_sets_empty_table_success(db_session):

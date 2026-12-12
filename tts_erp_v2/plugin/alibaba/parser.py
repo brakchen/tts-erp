@@ -65,10 +65,12 @@ def _parse_cn_datetime(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        naive = datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S")
+        parsed = datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=CN_TZ
+        )
     except ValueError:
         return None
-    return naive.replace(tzinfo=CN_TZ).astimezone(UTC)
+    return parsed.astimezone(UTC)
 
 
 def _parse_epoch_ms(value: Any) -> datetime | None:
