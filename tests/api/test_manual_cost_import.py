@@ -82,7 +82,9 @@ def test_parser_preserves_text_ids_and_excludes_only_blank_amounts():
     assert str(parsed.groups[0].total) == "0.3"
     assert parsed.groups[0].count == 2
     assert parsed.groups[0].spu_id == "1730000000000000001"
-    assert parsed.groups[1].invalid and parsed.groups[2].invalid
+    # An unusable amount drops only its own row; the product keeps its valid rows.
+    assert [group.count for group in parsed.groups[1:]] == [0, 0]
+    assert [issue["reason"] for issue in parsed.issues] == ["采购金额必须为正数；该行已跳过"] * 2
 
 
 @pytest.mark.layer_unit
@@ -252,13 +254,29 @@ def test_missing_shop_column_only_resolves_unique_spu(api_client, readwrite_key,
     assert preview["items"][0]["unitCost"] == "12.1235"
 
 
-def test_invalid_nonblank_amount_blocks_entire_product_group(api_client, readwrite_key, db_engine, products):
+def test_invalid_amount_row_is_skipped_without_blocking_the_product(api_client, readwrite_key, db_engine, products):
     before = _facts(db_engine, products)
-    content = xlsx([["10", SHOP_A, SHARED], ["TEST invalid", SHOP_A, SHARED]])
+    content = xlsx([["10", SHOP_A, SHARED], ["TEST invalid", SHOP_A, SHARED], ["20", SHOP_A, SHARED]])
     response = post(api_client, readwrite_key, content)
     assert response.status_code == 200, response.text
     preview = response.json()
-    assert preview["readyCount"] == 0 and preview["skippedRows"] == 2
+    assert preview["readyCount"] == 1 and preview["importRows"] == 2 and preview["skippedRows"] == 1
+    item, = preview["items"]
+    assert item["spuPk"] == str(products[0])
+    assert item["sampleCount"] == 2 and item["unitCost"] == "15.0000"
+    assert [issue["reason"] for issue in preview["issues"]] == ["采购金额必须为正数；该行已跳过"]
+    assert _facts(db_engine, products) == before
+
+
+def test_product_without_any_valid_amount_is_reported_and_not_imported(api_client, readwrite_key, db_engine, products):
+    before = _facts(db_engine, products)
+    content = xlsx([["0", SHOP_A, SHARED], ["TEST invalid", SHOP_A, SHARED]])
+    response = post(api_client, readwrite_key, content)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["readyCount"] == 0 and preview["importRows"] == 0 and preview["skippedRows"] == 2
+    assert [issue["reason"] for issue in preview["issues"]] == [
+        "采购金额必须为正数；该行已跳过", "采购金额必须为正数；该行已跳过", "没有有效采购金额，未导入"]
     response = post(api_client, readwrite_key, content, "confirm?fingerprint=" + preview["fingerprint"])
     assert response.status_code == 422
     assert _facts(db_engine, products) == before
@@ -317,7 +335,8 @@ def test_payload_parser_applies_xlsx_rules_to_browser_rows():
     ]})
     assert parsed.total_rows == 5 and parsed.blank_rows == 1
     assert str(parsed.groups[0].total) == "0.3" and parsed.groups[0].count == 2
-    assert parsed.groups[1].invalid and parsed.groups[2].invalid
+    assert [group.count for group in parsed.groups[1:]] == [0, 0]
+    assert [issue["reason"] for issue in parsed.issues] == ["采购金额必须为正数；该行已跳过"] * 2
 
 
 @pytest.mark.layer_unit

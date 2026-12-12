@@ -70,7 +70,6 @@ class Samples:
     spu_id: str
     count: int = 0
     total: Decimal = field(default_factory=lambda: Decimal(0))
-    invalid: bool = False
 
 
 @dataclass
@@ -94,7 +93,11 @@ def reliable_id(value: Any, kind: str) -> bool:
 
 
 def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
-    """Validate and group extracted rows. Blank costs never contribute to the mean."""
+    """Validate and group extracted rows.
+
+    Blank and unusable amounts never contribute to the mean. An unusable amount
+    drops only its own row, so a product keeps every valid row it still has.
+    """
     groups: dict[tuple[str, str], Samples] = {}
     issues: list[dict[str, Any]] = []
     total_rows = blank_rows = 0
@@ -119,18 +122,19 @@ def aggregate_cost_rows(rows: Iterable[CostRow]) -> ParsedCosts:
             continue
         key = (shop, spu_id)
         sample = groups.setdefault(key, Samples(shop, spu_id))
-        sample.count += 1
         try:
             if cost_row.amount_kind in ("f", "e", "b"):
                 raise InvalidOperation
             amount = Decimal(amount_text)
             if not amount.is_finite() or amount <= 0 or amount >= Decimal("1e16"):
                 raise InvalidOperation
-            sample.total += amount
         except (InvalidOperation, ValueError):
-            sample.invalid = True
+            # Only this row is dropped; the product still averages its valid rows.
             issues.append({"row": cost_row.row, "spuId": spu_id, "shopName": shop,
-                           "count": 1, "reason": "采购金额必须为正数；该商品组暂不导入，请修正后重新上传"})
+                           "count": 1, "reason": "采购金额必须为正数；该行已跳过"})
+            continue
+        sample.count += 1
+        sample.total += amount
     if not total_rows:
         raise CostImportError("工作表没有数据")
     return ParsedCosts(list(groups.values()), total_rows, blank_rows, issues)
@@ -255,15 +259,14 @@ def preview_cost_import(session: Session, content: bytes, parsed: ParsedCosts) -
         aggregate = resolved[row.id][1]
         aggregate.count += group.count
         aggregate.total += group.total
-        aggregate.invalid |= group.invalid
     if len(resolved) > MAX_PRODUCTS:
         raise CostImportError("每次最多导入 5,000 个商品，请拆分文件")
     current = load_effective_purchase_prices(session, list(resolved))
     items = []
     for pk, (product, sample) in sorted(resolved.items()):
-        if sample.invalid:
+        if sample.count == 0:
             issues.append({"row": None, "spuId": product.spu_id, "shopName": sample.shop,
-                           "count": sample.count, "reason": "含无效采购金额，整组跳过"})
+                           "count": 0, "reason": "没有有效采购金额，未导入"})
             continue
         mean = (sample.total / sample.count).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         if mean <= 0 or mean >= Decimal("1e16"):
