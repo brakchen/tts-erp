@@ -250,7 +250,9 @@ CREATE TABLE IF NOT EXISTS after_sales.cases (
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
     refund_amount numeric(20,4),
     currency text,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    handled_at timestamp with time zone,
+    handled_by text
 );
 
 
@@ -263,6 +265,64 @@ ALTER TABLE after_sales.cases ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+-- Name: reason_alert_send_cases; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.reason_alert_send_cases (
+    send_id bigint NOT NULL,
+    case_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: reason_alert_sends; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.reason_alert_sends (
+    id bigint NOT NULL,
+    shop_pk bigint NOT NULL,
+    spu_pk bigint NOT NULL,
+    reason_code text NOT NULL,
+    hit_count integer NOT NULL,
+    status text NOT NULL,
+    error text,
+    config_version integer,
+    sent_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT reason_alert_sends_status_check CHECK ((status = ANY (ARRAY['sent'::text, 'failed'::text])))
+);
+
+
+-- Name: reason_alert_sends_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
+
+ALTER TABLE after_sales.reason_alert_sends ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME after_sales.reason_alert_sends_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: bi_scope_daily; Type: TABLE; Schema: analytics; Owner: -
+
+CREATE TABLE IF NOT EXISTS analytics.bi_scope_daily (
+    shop_pk bigint NOT NULL,
+    report_day date NOT NULL,
+    order_count bigint DEFAULT 0 NOT NULL,
+    cancelled_order_count bigint DEFAULT 0 NOT NULL,
+    domestic_cancelled_order_count bigint DEFAULT 0 NOT NULL,
+    overseas_cancelled_order_count bigint DEFAULT 0 NOT NULL,
+    refund_order_count bigint DEFAULT 0 NOT NULL,
+    current_strict_full_loss_order_count bigint DEFAULT 0 NOT NULL,
+    gmv_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    has_activity boolean DEFAULT false NOT NULL,
+    calculation_version text NOT NULL,
+    calculated_at timestamp with time zone NOT NULL
 );
 
 
@@ -285,6 +345,47 @@ CREATE TABLE IF NOT EXISTS analytics.bi_shop_daily (
     roi_cogs_kept_cny numeric(24,6) DEFAULT 0 NOT NULL,
     roi_ad_gmv_cny numeric(24,6) DEFAULT 0 NOT NULL,
     roi_ad_max_spend_cny numeric(24,6) DEFAULT 0 NOT NULL
+);
+
+
+-- Name: bi_spu_daily; Type: TABLE; Schema: analytics; Owner: -
+
+CREATE TABLE IF NOT EXISTS analytics.bi_spu_daily (
+    shop_pk bigint NOT NULL,
+    spu_pk bigint NOT NULL,
+    report_day date NOT NULL,
+    spend_usd numeric(24,6) DEFAULT 0 NOT NULL,
+    ad_gmv_usd numeric(24,6) DEFAULT 0 NOT NULL,
+    ad_orders bigint DEFAULT 0 NOT NULL,
+    order_count bigint DEFAULT 0 NOT NULL,
+    settled_order_count bigint DEFAULT 0 NOT NULL,
+    cancelled_orders bigint DEFAULT 0 NOT NULL,
+    domestic_cancelled_orders bigint DEFAULT 0 NOT NULL,
+    overseas_cancelled_orders bigint DEFAULT 0 NOT NULL,
+    units_sold bigint DEFAULT 0 NOT NULL,
+    strict_full_loss_cancelled_qty bigint DEFAULT 0 NOT NULL,
+    strict_full_loss_qty bigint DEFAULT 0 NOT NULL,
+    strict_full_loss_order_count bigint DEFAULT 0 NOT NULL,
+    refund_order_count bigint DEFAULT 0 NOT NULL,
+    refund_only_qty bigint DEFAULT 0 NOT NULL,
+    refund_return_qty bigint DEFAULT 0 NOT NULL,
+    refund_cancelled_qty bigint DEFAULT 0 NOT NULL,
+    refund_cancelled_missing_lines bigint DEFAULT 0 NOT NULL,
+    sales_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    settled_net_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    settled_sales_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    unsettled_sales_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    confirmed_unsettled_refund_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    refund_only_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    refund_return_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    refund_cancelled_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    cancelled_sales_vnd numeric(24,6) DEFAULT 0 NOT NULL,
+    has_ad_facts boolean DEFAULT false NOT NULL,
+    has_sales_facts boolean DEFAULT false NOT NULL,
+    has_row_status_facts boolean DEFAULT false NOT NULL,
+    has_refund_facts boolean DEFAULT false NOT NULL,
+    calculation_version text NOT NULL,
+    calculated_at timestamp with time zone NOT NULL
 );
 
 
@@ -1583,38 +1684,6 @@ CREATE TABLE IF NOT EXISTS plugin.ad_raw_log (
 
 ALTER TABLE plugin.ad_raw_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.ad_raw_log_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
--- Name: ad_today; Type: TABLE; Schema: plugin; Owner: -
-
-CREATE TABLE IF NOT EXISTS plugin.ad_today (
-    id bigint NOT NULL,
-    seller_id text NOT NULL,
-    advertiser_id text NOT NULL,
-    campaign_id text NOT NULL,
-    product_id text NOT NULL,
-    endpoint text NOT NULL,
-    day date NOT NULL,
-    mixed_real_cost numeric(20,4),
-    onsite_roi2_shopping_sku bigint,
-    onsite_roi2_shopping_value numeric(20,4),
-    onsite_mixed_real_roi2_shopping numeric(20,4),
-    metrics_extra jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-
--- Name: ad_today_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
-
-ALTER TABLE plugin.ad_today ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME plugin.ad_today_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3362,6 +3431,18 @@ ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT cases_pkey PRIMARY KEY (id);
 
 
+-- Name: reason_alert_send_cases reason_alert_send_cases_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_send_cases
+    ADD CONSTRAINT reason_alert_send_cases_pkey PRIMARY KEY (send_id, case_id);
+
+
+-- Name: reason_alert_sends reason_alert_sends_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_sends
+    ADD CONSTRAINT reason_alert_sends_pkey PRIMARY KEY (id);
+
+
 -- Name: case_lines uq_case_lines_case_ext; Type: CONSTRAINT; Schema: after_sales; Owner: -
 
 ALTER TABLE ONLY after_sales.case_lines
@@ -3374,10 +3455,22 @@ ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT uq_cases_account_ext UNIQUE (shop_pk, external_case_id);
 
 
+-- Name: bi_scope_daily pk_bi_scope_daily; Type: CONSTRAINT; Schema: analytics; Owner: -
+
+ALTER TABLE ONLY analytics.bi_scope_daily
+    ADD CONSTRAINT pk_bi_scope_daily PRIMARY KEY (shop_pk, report_day);
+
+
 -- Name: bi_shop_daily pk_bi_shop_daily; Type: CONSTRAINT; Schema: analytics; Owner: -
 
 ALTER TABLE ONLY analytics.bi_shop_daily
     ADD CONSTRAINT pk_bi_shop_daily PRIMARY KEY (shop_pk, report_day);
+
+
+-- Name: bi_spu_daily pk_bi_spu_daily; Type: CONSTRAINT; Schema: analytics; Owner: -
+
+ALTER TABLE ONLY analytics.bi_spu_daily
+    ADD CONSTRAINT pk_bi_spu_daily PRIMARY KEY (shop_pk, spu_pk, report_day);
 
 
 -- Name: spu_deterioration_alerts spu_deterioration_alerts_pkey; Type: CONSTRAINT; Schema: analytics; Owner: -
@@ -3812,12 +3905,6 @@ ALTER TABLE ONLY plugin.ad_raw_log
     ADD CONSTRAINT ad_raw_log_pkey PRIMARY KEY (id);
 
 
--- Name: ad_today ad_today_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.ad_today
-    ADD CONSTRAINT ad_today_pkey PRIMARY KEY (id);
-
-
 -- Name: after_sale_items after_sale_items_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.after_sale_items
@@ -4002,12 +4089,6 @@ ALTER TABLE ONLY plugin.ad_coverage_daily
 
 ALTER TABLE ONLY plugin.ad_daily
     ADD CONSTRAINT uq_ad_daily UNIQUE (seller_id, advertiser_id, endpoint, campaign_id, product_id, day);
-
-
--- Name: ad_today uq_ad_today; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.ad_today
-    ADD CONSTRAINT uq_ad_today UNIQUE (seller_id, advertiser_id, endpoint, campaign_id, product_id, day);
 
 
 -- Name: after_sale_items uq_after_sale_items_shop_line; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -4558,9 +4639,24 @@ CREATE INDEX IF NOT EXISTS ix_cases_sales_order ON after_sales.cases USING btree
 CREATE INDEX IF NOT EXISTS ix_cases_shop_status ON after_sales.cases USING btree (shop_pk, status);
 
 
+-- Name: ix_reason_alert_sends_key_day; Type: INDEX; Schema: after_sales; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_reason_alert_sends_key_day ON after_sales.reason_alert_sends USING btree (spu_pk, reason_code, sent_at);
+
+
+-- Name: ix_bi_scope_daily_report_day; Type: INDEX; Schema: analytics; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_bi_scope_daily_report_day ON analytics.bi_scope_daily USING btree (report_day);
+
+
 -- Name: ix_bi_shop_daily_report_day; Type: INDEX; Schema: analytics; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_bi_shop_daily_report_day ON analytics.bi_shop_daily USING btree (report_day);
+
+
+-- Name: ix_bi_spu_daily_shop_report_day; Type: INDEX; Schema: analytics; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_bi_spu_daily_shop_report_day ON analytics.bi_spu_daily USING btree (shop_pk, report_day);
 
 
 -- Name: ix_spu_deterioration_alert_latest; Type: INDEX; Schema: analytics; Owner: -
@@ -4936,11 +5032,6 @@ CREATE INDEX IF NOT EXISTS idx_ad_raw_log_day ON plugin.ad_raw_log USING btree (
 -- Name: idx_ad_raw_log_request_id; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS idx_ad_raw_log_request_id ON plugin.ad_raw_log USING btree (request_id);
-
-
--- Name: idx_ad_today_coverage; Type: INDEX; Schema: plugin; Owner: -
-
-CREATE INDEX IF NOT EXISTS idx_ad_today_coverage ON plugin.ad_today USING btree (seller_id, advertiser_id, endpoint, campaign_id, day);
 
 
 -- Name: idx_campaign_opt_logs_campaign; Type: INDEX; Schema: plugin; Owner: -
@@ -5348,6 +5439,16 @@ CREATE OR REPLACE TRIGGER trg_after_sales_case_lines_touch BEFORE UPDATE ON afte
 CREATE OR REPLACE TRIGGER trg_after_sales_cases_touch BEFORE UPDATE ON after_sales.cases FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: reason_alert_send_cases trg_after_sales_reason_alert_send_cases_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_reason_alert_send_cases_touch BEFORE UPDATE ON after_sales.reason_alert_send_cases FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: reason_alert_sends trg_after_sales_reason_alert_sends_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_reason_alert_sends_touch BEFORE UPDATE ON after_sales.reason_alert_sends FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: shops trg_commerce_channel_accounts_touch; Type: TRIGGER; Schema: commerce; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_commerce_channel_accounts_touch BEFORE UPDATE ON commerce.shops FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -5538,11 +5639,6 @@ CREATE OR REPLACE TRIGGER trg_analytics_ad_daily_touch BEFORE UPDATE ON plugin.a
 CREATE OR REPLACE TRIGGER trg_analytics_ad_raw_log_touch BEFORE UPDATE ON plugin.ad_raw_log FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
--- Name: ad_today trg_analytics_ad_today_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_analytics_ad_today_touch BEFORE UPDATE ON plugin.ad_today FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
 -- Name: plugin_logs trg_analytics_plugin_logs_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_analytics_plugin_logs_touch BEFORE UPDATE ON plugin.plugin_logs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -5721,6 +5817,30 @@ ALTER TABLE ONLY after_sales.cases
 
 ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT cases_sales_order_id_fkey FOREIGN KEY (order_pk) REFERENCES commerce.sales_orders(id) ON DELETE RESTRICT;
+
+
+-- Name: reason_alert_send_cases reason_alert_send_cases_case_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_send_cases
+    ADD CONSTRAINT reason_alert_send_cases_case_id_fkey FOREIGN KEY (case_id) REFERENCES after_sales.cases(id) ON DELETE RESTRICT;
+
+
+-- Name: reason_alert_send_cases reason_alert_send_cases_send_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_send_cases
+    ADD CONSTRAINT reason_alert_send_cases_send_id_fkey FOREIGN KEY (send_id) REFERENCES after_sales.reason_alert_sends(id) ON DELETE CASCADE;
+
+
+-- Name: reason_alert_sends reason_alert_sends_shop_pk_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_sends
+    ADD CONSTRAINT reason_alert_sends_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
+
+
+-- Name: reason_alert_sends reason_alert_sends_spu_pk_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.reason_alert_sends
+    ADD CONSTRAINT reason_alert_sends_spu_pk_fkey FOREIGN KEY (spu_pk) REFERENCES commerce.products_spu(id) ON DELETE RESTRICT;
 
 
 -- Name: spu_deterioration_alerts fk_spu_deterioration_alert_shop; Type: FK CONSTRAINT; Schema: analytics; Owner: -
