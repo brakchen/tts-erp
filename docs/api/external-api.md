@@ -76,7 +76,9 @@ credential kinds:
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
-SPU ROI 标准页读取完整 overview：`GET /v2/analytics/spu-roi?shop_pk=...`（全部店铺用 `scope=all` 并省略 `shop_pk`），与重点关注 SPU 页同一协议，响应含 `items`、`total`、`totals`（经营概览汇总）、预测与覆盖统计及 `meta`。精简 `view=table` 读取（仅 `items`、`total` 与页头必需的 `meta`，不返回 `totals`/预测）仍保留兼容；其取数边界见[标准列表方案](../plans/spu-roi-list-query-2026-12-10.md)（2026-12-12 起前端不再使用）。
+SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。必要证据缺失时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
 Key gotchas (read these before writing code):
 
@@ -1452,7 +1454,7 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 没有件数时，采购成本和总成本为 null。
 `missingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
 广告保本 ROI 为 null。`unlinkedLines` 记录无法关联商品的明细，
-其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。
+其已知件数可估算采购成本，受影响的原净利和广告保本 ROI 为 null。V15 预测净利对已到账且件数齐全的订单仍可使用默认单价估算未关联商品的货本。
 `missingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
 
 `days[].values.forecast` 是按越南订单创建日归属的预测净利，`current.forecast` 汇总所选期间。

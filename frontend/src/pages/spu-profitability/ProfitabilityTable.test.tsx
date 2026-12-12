@@ -1,11 +1,11 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ProfitabilityTable } from './ProfitabilityTable';
+import { ProfitabilityTable, sortLabel } from './ProfitabilityTable';
 import type { ProfitRow } from './contracts';
 
 // 捕获传给 Tabulator 构造函数的 options，直接调用商品列 formatter 验证
 // flag 渲染,不模拟完整表格渲染。
-interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; title?: string; formatter?: unknown; titleFormatter?: unknown }[] }
+interface CapturedOptions { selectableRows?: boolean | string; columns: { field?: string; title?: string; headerSort?: boolean; headerTooltip?: string; formatter?: unknown; titleFormatter?: unknown }[] }
 let options: CapturedOptions | undefined;
 let handlers: Record<string, (...args: unknown[]) => void>;
 
@@ -28,9 +28,9 @@ class FakeTabulator {
 
 const base: ProfitRow = { spu_pk: '101', spu_id: 'TEST_SPU', title: 'TEST 商品', status: 'ACTIVATE', main_image_url: null };
 
-async function mount(props: { onSelect?: (spuId: string, selected: boolean) => void } = {}) {
+async function mount(props: { modelProfit?: boolean; onSort?: (field: string, direction: string) => void; onSelect?: (spuId: string, selected: boolean) => void } = {}) {
   await act(async () => {
-    render(<ProfitabilityTable root="" rows={[]} sort="roi_real" order="desc" prices={false} meta={{}} selected={[]} onSelect={props.onSelect ?? (() => {})} onSort={() => {}} onZoom={() => {}} />);
+    render(<ProfitabilityTable root="" rows={[]} modelProfit={props.modelProfit} sort="roi_real" order="desc" prices={false} meta={{}} selected={[]} onSelect={props.onSelect ?? (() => {})} onSort={props.onSort ?? (() => {})} onZoom={() => {}} />);
   });
 }
 
@@ -101,4 +101,30 @@ it('勾选/取消勾选把 spu_id 变更交给页面持有，交给页面的只�
   handlers.rowSelected(row);
   handlers.rowDeselected(row);
   expect(changes).toEqual([['TEST_SPU', true], ['TEST_SPU', false]]);
+});
+
+it('uses the original net_profit sort key and loss color in the V15 column', async () => {
+  const onSort = vi.fn();
+  await mount({ modelProfit: true, onSort });
+  const column = options!.columns.find(item => item.field === 'net_profit')!;
+  expect(column).toMatchObject({ title: '预测净利润 · V15', headerSort: true });
+  expect(column.headerTooltip).toContain('按订单创建日');
+  expect(sortLabel('net_profit', true)).toBe(column.title);
+  const formatter = column.formatter as (cell: unknown) => HTMLElement;
+  const cell = (value: string | null, status: string) => formatter({
+    getData: () => ({ ...base, net_profit: value, profit_status: status }), getField: () => 'net_profit', getValue: () => value,
+  });
+  expect(cell('-3.40', 'loss')).toHaveClass('text-danger');
+  expect(cell('0.00', 'break_even')).toHaveTextContent('0.00');
+  expect(cell(null, 'unavailable')).toHaveTextContent('—');
+  handlers.dataSorting([{ field: 'net_profit', dir: 'desc' }]);
+  await waitFor(() => expect(onSort).toHaveBeenCalledWith('net_profit', 'desc'));
+});
+
+it('keeps the focused SPU header and sort label unchanged', async () => {
+  await mount();
+  const column = options!.columns.find(item => item.field === 'net_profit')!;
+  expect(column.title).toBe('净利润');
+  expect(column.headerTooltip).toBeUndefined();
+  expect(sortLabel('net_profit')).toBe('净利润');
 });

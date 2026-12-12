@@ -4,6 +4,9 @@ import { optionalRecord, text, type Overview, type RecordValue } from './contrac
 import { displayDecimal } from '../ad-daily/query';
 import { reportingDate } from './query';
 
+export const modelProfitLabel = '预测净利润 · V15';
+export const modelProfitHint = '按订单创建日统计。已结算订单取实际贡献利润，未结清订单取越南昨日正式 V15 客观预测。同一订单优先按各 SPU 的销售额占比分摊贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。缺少必要数据时显示 —。';
+
 const decimalDisplay = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percentDisplay = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const priceDisplay = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -96,7 +99,7 @@ const overviewLabels = { projected_future_full_loss_qty: '预计新增全损（�
 const currentRoiMetrics = currentMetrics.filter((item) => item[1].includes('roi'));
 const projectedRoiMetrics = projectedMetrics.filter((item) => item[1].includes('roi'));
 const profitExposureFields = ['unsettled_order_count', 'delivered_unsettled_order_count', 'full_loss_exposure_unsettled_order_count'];
-/** Headline band above the cards: the six numbers a reader scans first. Detail
+/** Headline band above the cards. Detail
  * stays in the cards below; both read the same server-computed totals. */
 const kpiMetrics: [string, string, string, boolean?][] = [
   ['净利润', 'net_profit', 'net-profit'], ['预计净利润', 'projected_net_profit', 'projected-net-profit'],
@@ -104,25 +107,27 @@ const kpiMetrics: [string, string, string, boolean?][] = [
   ['有效GMV', 'effective_sales', 'effective-sales'], ['退款率', 'refund_rate', 'refund-rate', true],
 ];
 
+const modelKpis = kpiMetrics.filter(([, field]) => field !== 'projected_net_profit');
+
 const roiPairs = [0, 2].map((offset) => ({
   actual: currentRoiMetrics[offset],
   breakeven: currentRoiMetrics[offset + 1],
 }));
-function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
+function ProfitHeadline({ data, showMissingNote, modelProfit }: { data: Overview; showMissingNote: boolean; modelProfit: boolean }) {
   const totals = data.totals;
   const missingRevenue = showMissingNote && (totals.net_revenue == null || totals.net_revenue === '');
   return <div className="erp-overview-comparison">
     <div>
       <h4>当前</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>净利润</dt><dd id="sum-net-profit" className={currentProfitClass(totals.profit_status)}>{displayValue(totals.net_profit)}</dd></div>
-        <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
+        {!modelProfit && <div><dt>净利润</dt><dd id="sum-net-profit" className={currentProfitClass(totals.profit_status)}>{displayValue(totals.net_profit)}</dd></div>}
+        <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">{modelProfit ? '未提供净收入汇总' : '未提供汇总；净利润为服务端结果'}</small>}</div>
       </dl></div>
     </div>
     <div>
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" className={projectedProfitClass(totals.projected_net_profit)}>{displayValue(totals.projected_net_profit)}</dd></div>
+        {!modelProfit && <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" className={projectedProfitClass(totals.projected_net_profit)}>{displayValue(totals.projected_net_profit)}</dd></div>}
         <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
       </dl></div>
     </div>
@@ -148,13 +153,14 @@ function ProfitComparison({ data }: { data: Overview }) {
   </div>;
 }
 
-function ProfitHelp({ data }: { data: Overview }) {
-  const presentation = optionalRecord(data.meta.presentation);
+function ProfitHelp({ meta, modelProfit }: { meta: RecordValue; modelProfit: boolean }) {
+  const presentation = optionalRecord(meta.presentation);
   const hints = optionalRecord(presentation.summary_hints);
   const pnl = optionalRecord(presentation.pnl_hints);
   const items = [
-    ['当前净利润', 'net_profit'], ['当前净收入', 'net_revenue'],
-    ['预计净利润', 'projected_net_profit'], ['预计净收入', 'projected_net_revenue'],
+    [modelProfit ? modelProfitLabel : '当前净利润', 'net_profit'], ['当前净收入', 'net_revenue'],
+    ...(modelProfit ? [] : [['预计净利润', 'projected_net_profit']]),
+    ['预计净收入', 'projected_net_revenue'],
     ...currentRoiMetrics.map(([label, field]) => [label, field]),
     ...projectedRoiMetrics.map(([label, field]) => [label, field]),
     ...projectedMetrics.filter(([, field]) => profitExposureFields.includes(field) || field === 'projected_future_full_loss_qty')
@@ -173,13 +179,17 @@ function ProfitHelp({ data }: { data: Overview }) {
   </Modal.Root>;
 }
 
-export function Summary({ data, scope, dataPending, feeFacts, projectionControl }: { data: Overview; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
+export function Summary({ data, scope, dataPending, feeFacts, projectionControl, modelProfit = false }: { data: Overview; modelProfit?: boolean; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
   const projection = optionalRecord(data.meta.projection);
+  const presentation = optionalRecord(data.meta.presentation);
+  const profitMeta = modelProfit ? { ...data.meta, presentation: {
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), net_profit: modelProfitHint },
+  } } : data.meta;
   const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
   const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
   return <section id="summaries" className="erp-overview space-y-4" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading"><div><h2 className="erp-section-heading">经营概览</h2></div><span className="erp-report-range">{scope ?? '—'} · CNY</span></header>
-    <div className="erp-overview-kpis"><Metrics values={data.totals} meta={data.meta} metrics={kpiMetrics} prefix="kpi-" /></div>
+    <div className="erp-overview-kpis"><Metrics values={data.totals} meta={profitMeta} metrics={modelProfit ? modelKpis : kpiMetrics} labels={modelProfit ? { net_profit: modelProfitLabel } : undefined} prefix="kpi-" /></div>
     <div className="erp-overview-grid">
       <Card aria-label="销售"><Card.Header><Card.Title>销售</Card.Title></Card.Header><Card.Content>
         <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} metrics={[[ 'GMV', 'gmv', 'sum-gmv' ]]} /></div>
@@ -190,11 +200,12 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl 
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
         {feeFacts}
       </Card.Content></Card>
-      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{projectionControl}<ProfitHelp data={data} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitHeadline data={data} showMissingNote={!dataPending} /><ProfitComparison data={data} />
+      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{modelProfit && projectionControl && <span className="erp-table-meta">净收入与全损预测样本</span>}{projectionControl}<ProfitHelp meta={profitMeta} modelProfit={modelProfit} /></div></Card.Header><Card.Content className="space-y-4">
+        <ProfitHeadline data={data} showMissingNote={!dataPending} modelProfit={modelProfit} /><ProfitComparison data={data} />
         <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>
         <section id="projection-basis-card" className="erp-projection-basis" aria-label="历史预测依据">
           <header className="erp-overview-heading"><div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">历史预测依据</h3></div><span className="erp-report-range">计算日 {calculatedDay ?? '—'}</span></header>
+          {modelProfit && <p className="erp-table-meta">回看天数仅用于预计净收入、全损等指标。预测净利润使用越南昨日正式 V15 批次。</p>}
           <div className="erp-projection-window"><p className="op-projection-window erp-table-meta">样本：<span id="projection-sample-window">{text(projection.sample_start)} ~ {text(projection.sample_end)}</span></p><span className="erp-table-meta">跳过最近 {displayValue(projection.maturity_lag_days)} 天</span></div>
           <Metrics values={data.totals} meta={data.meta} metrics={projectedMetrics.filter((item) => ['projection_delivered_basis_order_count', 'projection_delivered_full_loss_order_count', 'delivered_full_loss_rate'].includes(item[1]))} />
         </section>

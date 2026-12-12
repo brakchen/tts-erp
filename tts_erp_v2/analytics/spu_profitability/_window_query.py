@@ -142,6 +142,7 @@ def _query_spu_roi(
     manual_costs_only: bool = False,
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
+    model_profit: bool = False,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
@@ -413,6 +414,15 @@ def _query_spu_roi(
     # 大盘口径（row_count 与 scope 计数）覆盖宽集合里的全部 SPU；建行仍只针对
     # 有活动的 SPU，避免为无活动 SPU 白算公式与投影。
     wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
+    contributions: dict[int, Decimal | None] = {}
+    model_total = None
+    if model_profit:
+        from ._model_profit import read_model_profit
+
+        contributions, model_total = read_model_profit(
+            sess, shop_pk=shop_pk, catalog=wide_cats, start=w_start, end=w_end,
+            now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
+        )
 
     for cat in wide_cats:
         pk = int(cat["spu_pk"])
@@ -449,6 +459,7 @@ def _query_spu_roi(
             or refund is not None
             or rs is not None
             or facts.strict_full_loss_order_count != 0
+            or pk in contributions
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
         if not has_activity and not (
@@ -465,6 +476,10 @@ def _query_spu_roi(
         )
         proj_in = assembled.input
         projection = _formula_v10.calculate_projection(proj_in)
+        profit = formula.net_profit_cny
+        if model_profit:
+            amount = contributions.get(pk, Decimal(0))
+            profit = amount - formula.spend_cny if amount is not None else None
 
         all_rows.append(
             {
@@ -510,7 +525,7 @@ def _query_spu_roi(
                 "refund_cancelled_amount": formula.refund_cancelled_cny,
                 "refund_cancelled_missing_lines": facts.refund_cancelled_missing_lines,
                 "strict_full_loss_cost": formula.strict_full_loss_cost_cny,
-                "net_profit": formula.net_profit_cny,
+                "net_profit": profit,
                 "platform_fee": formula.platform_fee_cny,
                 "roi_real": formula.roi_real,
                 "roi_breakeven": formula.roi_breakeven,
@@ -640,7 +655,7 @@ def _query_spu_roi(
                 ),
                 "projected_unsettled_net": projection.projected_unsettled_net_cny,
                 "projected_net_revenue": projection.projected_net_revenue_cny,
-                "projected_net_profit": projection.projected_net_profit_cny,
+                "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
                 "projected_roi_real": projection.projected_roi_real,
                 "projected_roi_breakeven": (
                     projection.projected_roi_breakeven
@@ -713,7 +728,6 @@ def _query_spu_roi(
             (r["refund_net_amount"] for r in wide_rows), Decimal(0)
         ),
         "strict_full_loss_cost": sum((r["strict_full_loss_cost"] for r in wide_rows), Decimal(0)),
-        "net_profit": sum((r["net_profit"] for r in wide_rows), Decimal(0)),
         "gmv_ad": sum((r["gmv_ad"] for r in wide_rows), Decimal(0)),
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
@@ -794,6 +808,9 @@ def _query_spu_roi(
         projection_counts_row=projection_scope_counts_row,
     )
 
+    if model_profit:
+        projection_totals_source["projected_net_profit"] = model_total
+
     # 行级和大盘共用同一个 v10 订单漏斗公式；大盘只替换为全局去重事实。
     dashboard_orders = calculate_order_metrics(
         order_count=eff_orders,
@@ -841,7 +858,7 @@ def _query_spu_roi(
         strict_full_loss_cost=money_total["strict_full_loss_cost"],
         cogs_total=money_total["cogs_total"],
         net_revenue=money_total["net_revenue"],
-        net_profit=money_total["net_profit"],
+        net_profit=model_total if model_profit else sum((r["net_profit"] for r in wide_rows), Decimal(0)),
         roi_real=overall_roi,
         refund_order_count=refund_order_count_total,
         strict_full_loss_qty=total_full_loss_qty,

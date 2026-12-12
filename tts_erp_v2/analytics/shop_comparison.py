@@ -5,15 +5,17 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics._shop_sales_lines import SHOP_PRODUCT_JOINS, SHOP_PRODUCT_PK
-from tts_erp_v2.analytics.forecast_audit.operating import contributions
+from tts_erp_v2.analytics.forecast_audit.cohort import (
+    ad_days,
+    order_amounts,
+    read_orders,
+)
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     conversion_rates,
@@ -21,7 +23,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     read_shop_daily_profit_inputs_in_snapshot,
     reporting_timezone,
 )
-from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 from tts_erp_v2.reporting.purchase_cost import DEFAULT_PURCHASE_UNIT_COST_CNY
 
 Period = Literal["today", "yesterday", "week", "month", "all"]
@@ -220,42 +221,6 @@ def matrix(shops: list[ShopPeriod]) -> dict:
     return {"rows": rows, "rangeLabel": label, "defaultPurchaseUnitCost": default_price}
 
 
-# Use order-line snapshots when the product sync arrived later than the order.
-# Prefer the parent product's maintained price, with a per-unit default.
-_ORDER_DAYS = text(f"""
-WITH cohort AS (
-    SELECT id, status, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
-    FROM commerce.sales_orders
-    WHERE shop_pk = :shop_pk AND (status = ANY(CAST(:statuses AS text[])) OR status = 'CANCELLED')
-      AND (CAST(:start AS timestamptz) IS NULL OR coalesce(order_time, paid_at) >= :start)
-      AND (CAST(:stop AS timestamptz) IS NULL OR coalesce(order_time, paid_at) < :stop)
-)
-SELECT o.id, o.day, o.status,
-       coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
-       coalesce(sum(l.quantity * coalesce(m.unit_cost, :default_unit_cost)), 0) AS procurement,
-       count(*) FILTER (WHERE l.quantity <> 0 AND m.unit_cost IS NULL) AS default_price_lines,
-       count(*) FILTER (WHERE l.quantity IS NULL) AS missing_quantities,
-       count(*) FILTER (WHERE l.quantity IS NULL OR l.unit_price IS NULL) AS missing_sales,
-       count(l.id) FILTER (WHERE {SHOP_PRODUCT_PK} IS NULL) AS unlinked_lines
-FROM cohort o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
-{SHOP_PRODUCT_JOINS}
-LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
-    AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
-GROUP BY o.id, o.day, o.status
-""")
-
-# plugin.ad_today 已退役（2026-12-12 chore/retire-ad-today）：广告事实只读 ad_daily。
-_AD_DAYS = text("""
-SELECT day, coalesce(sum(mixed_real_cost), 0) AS spend,
-       coalesce(sum(onsite_roi2_shopping_value), 0) AS gmv
-FROM plugin.ad_daily
-WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-  AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
-  AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
-GROUP BY day
-""")
-
-
 def read_shop_days(
     session: Session,
     shop: dict,
@@ -272,16 +237,7 @@ def read_shop_days(
     usd_cny, vnd_per_cny = rates
     pk = int(shop["shop_pk"])
     days: dict[date | None, Facts] = defaultdict(Facts)
-    params = {
-        "shop_pk": pk,
-        "resolved_shop_pk": pk,
-        "zone": str(zone),
-        "statuses": list(PAID_SALES_ORDER_STATUSES),
-        "default_unit_cost": DEFAULT_PURCHASE_UNIT_COST_CNY,
-        "start": datetime.combine(start, time.min, zone) if start else None,
-        "stop": datetime.combine(end + DAY, time.min, zone) if end else None,
-    }
-    orders = session.execute(_ORDER_DAYS, params).mappings().all()
+    orders = read_orders(session, shop_pk=pk, start=start, end=end, zone=zone)
     for row in orders:
         if row["status"] == "CANCELLED":
             continue
@@ -295,9 +251,7 @@ def read_shop_days(
         bucket.unlinked_lines += row["unlinked_lines"]
     for bucket in days.values():
         bucket.gmv /= vnd_per_cny
-    for row in session.execute(
-        _AD_DAYS, {"seller": shop["shop_id"], "start": start, "end": end}
-    ).mappings():
+    for row in ad_days(session, seller=shop["shop_id"], start=start, end=end):
         bucket = days[row["day"]]
         bucket.ads = Decimal(row["spend"] or 0) * usd_cny
         bucket.ad_gmv = Decimal(row["gmv"] or 0) * usd_cny
@@ -315,22 +269,13 @@ def read_shop_days(
     if include_forecast:
         if forecast_start:
             orders = [r for r in orders if r["day"] and r["day"] >= forecast_start]
-        cancelled = {r["id"] for r in orders if r["status"] == "CANCELLED"}
         losses = {key for item in profit_inputs.values() for key in item.cancelled_loss_orders}
-        costs = {}
-        for row in orders:
-            key = row["id"]
-            if row["missing_quantities"] or row["unlinked_lines"]:
-                costs[key] = None
-            else:
-                costs[key] = row["procurement"]
-        amounts = contributions(
-            session, shop_pk=pk, now=now, costs=costs, cancelled=cancelled, losses=losses,
-            vnd_per_cny=vnd_per_cny,
+        amounts = order_amounts(
+            session, shop_pk=pk, now=now, orders=orders, losses=losses, vnd_per_cny=vnd_per_cny,
         )
         for row in orders:
             value = amounts[row["id"]]
-            if row["id"] in cancelled and value == ZERO and row["day"] not in days:
+            if row["status"] == "CANCELLED" and value == ZERO and row["day"] not in days:
                 continue
             bucket = days[row["day"]]
             if value is None:
