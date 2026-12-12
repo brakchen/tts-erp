@@ -3,10 +3,10 @@ import OffsetPagination from '../../shared/OffsetPagination';
 import { useOperationToast } from '../../shared/operation-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
+import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeListing, decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
-import { ALL_SHOPS, datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
+import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
 import { FeeFacts, Summary } from './Summary';
@@ -138,8 +138,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
       </div>
       {focused && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={() => preset(start, end)}>{label}</Button>)}</div>}
-      <Checkbox id="filter-listed-only" isSelected={query.listedOnly} isDisabled={blocked} onChange={(checked) => update({ listedOnly: checked, delistedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅展示已上架</Checkbox.Content></Checkbox>
-      <Checkbox id="filter-delisted-only" isSelected={query.delistedOnly} isDisabled={blocked} onChange={(checked) => update({ delistedOnly: checked, listedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>只看下架</Checkbox.Content></Checkbox>
+      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
+      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       </div>
 
       {hasShopScope && <Selection key={`${root}:${query.shopPk}:${profile}`} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}

@@ -641,6 +641,7 @@ def list_spu_roi(
     offset: int = Query(default=0, ge=0),
     listed_only: bool = Query(default=False),
     delisted_only: bool = Query(default=False),
+    ad_delivery: Literal["all", "active", "inactive"] = Query(default="all"),
     shop_pk: int | None = Query(default=None, ge=1),
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
@@ -701,7 +702,7 @@ def list_spu_roi(
             return _listing_payload(read_listing(
                 sess, scope=profit_scope, view=view,
                 listed_only=listed_only, delisted_only=delisted_only,
-                tiktok_only=scope == "all",
+                ad_delivery=ad_delivery, tiktok_only=scope == "all",
             ))
         result = read_overview(
             sess,
@@ -711,6 +712,7 @@ def list_spu_roi(
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
             tiktok_only=scope == "all",
+            ad_delivery=ad_delivery,
         )
     except FxRateUnavailable:
         return _fx_error(request)

@@ -289,6 +289,27 @@ def campaign_status_view(
     }
 
 
+AD_DELIVERY_FILTERS = ("all", "active", "inactive")
+
+
+def ad_delivery_filter_matches(code: str, ad_delivery: str) -> bool:
+    """Whether one SPU delivery code passes the requested row filter.
+
+    "active" keeps only SPUs currently delivering. "inactive" is its exact
+    complement — not delivering, never linked, or linked but not yet
+    observed — so "all" is always "active" + "inactive" with no SPU left
+    between them. The per-SPU code itself stays owned by
+    spu_ad_delivery_view.
+    """
+    if ad_delivery == "all":
+        return True
+    if ad_delivery == "active":
+        return code == "active"
+    if ad_delivery == "inactive":
+        return code != "active"
+    raise ValueError(f"unsupported ad_delivery filter: {ad_delivery}")
+
+
 def spu_ad_delivery_view(
     snapshots: Iterable[Mapping[str, Any] | None], *, now: datetime | None = None
 ) -> dict[str, Any]:

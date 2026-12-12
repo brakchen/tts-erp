@@ -7,7 +7,7 @@ The v10 calculator and existing fact SQL remain the business-rule owners.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -54,7 +54,10 @@ from tts_erp_v2.db.constants import (
     PAID_SALES_ORDER_STATUSES,
     SHOP_FEE_RATE_CALCULATION_VERSION,
 )
-from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
+from tts_erp_v2.plugin.ads.campaign_status import (
+    ad_delivery_filter_matches,
+    spu_ad_delivery_view,
+)
 from tts_erp_v2.reporting.purchase_cost import (
     effective_purchase_prices_query,
     purchase_prices_from_rows,
@@ -80,6 +83,18 @@ TABLE_SORT_FIELDS = frozenset(
         "paidPriceMedian",
     }
 )
+
+
+def _ad_status_snapshots(
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[int, list[dict[str, Any] | None]]:
+    """Group latest campaign observations by SPU, keeping unobserved links."""
+    snapshots: dict[int, list[dict[str, Any] | None]] = {}
+    for row in rows:
+        snapshots.setdefault(int(row["spu_pk"]), []).append(
+            row if row["observed_at"] is not None else None
+        )
+    return snapshots
 
 
 @dataclass(frozen=True)
@@ -123,6 +138,7 @@ def read_listing_in_snapshot(
     calculated_at: datetime,
     listed_only: bool,
     delisted_only: bool,
+    ad_delivery: str = "all",
     tiktok_only: bool = False,
 ) -> ProfitabilityListing:
     if scope.shop_pk is None and not tiktok_only:
@@ -302,6 +318,35 @@ def read_listing_in_snapshot(
     ]
     rows = [make_row(cat) for cat in eligible]
 
+    # The delivery filter narrows the row set itself, so the current campaign
+    # state is read once for every candidate SPU before ranking. The page
+    # enrichment below then reuses the same snapshots instead of asking again.
+    ad_status_snapshots: dict[int, list[dict[str, Any] | None]] | None = None
+    if ad_delivery != "all" and rows:
+        status_rows = _query_reader.read_batch(
+            session,
+            {
+                "ad_status": ReadQuery(
+                    _sql._SQL_ROI_AD_STATUS,
+                    {
+                        **common,
+                        "selected_pks": [int(row["spu_pk"]) for row in rows],
+                    },
+                )
+            },
+        )["ad_status"]
+        ad_status_snapshots = _ad_status_snapshots(status_rows)
+        rows = [
+            row
+            for row in rows
+            if ad_delivery_filter_matches(
+                spu_ad_delivery_view(
+                    ad_status_snapshots.get(int(row["spu_pk"]), [])
+                )["code"],
+                ad_delivery,
+            )
+        ]
+
     def prices(selected: list[int]) -> PriceStatsOverview:
         request = PriceStatsRequest(
             shop_pk=scope.shop_pk,
@@ -362,10 +407,11 @@ def read_listing_in_snapshot(
             for name, query in queries.items()
             if name not in facts
         }
-        enrichment["ad_status"] = ReadQuery(
-            _sql._SQL_ROI_AD_STATUS,
-            {**common, "selected_pks": page_pks},
-        )
+        if ad_status_snapshots is None:
+            enrichment["ad_status"] = ReadQuery(
+                _sql._SQL_ROI_AD_STATUS,
+                {**common, "selected_pks": page_pks},
+            )
         page_facts = _query_reader.read_batch(session, enrichment)
         for name, by_pk in maps.items():
             by_pk.update({int(row["spu_pk"]): row for row in page_facts.get(name, [])})
@@ -379,12 +425,11 @@ def read_listing_in_snapshot(
         # are available. The partial ranking records never leave this module.
         cat_by_pk = {int(cat["spu_pk"]): cat for cat in eligible}
         page = [make_row(cat_by_pk[pk]) for pk in page_pks]
-        status_rows = page_facts["ad_status"]
-        snapshots: dict[int, list[dict[str, Any] | None]] = {}
-        for row in status_rows:
-            snapshots.setdefault(int(row["spu_pk"]), []).append(
-                row if row["observed_at"] is not None else None
-            )
+        snapshots = (
+            _ad_status_snapshots(page_facts["ad_status"])
+            if ad_status_snapshots is None
+            else ad_status_snapshots
+        )
         for row in page:
             status = spu_ad_delivery_view(snapshots.get(int(row["spu_pk"]), []))
             row["ad_delivery"] = {"code": status["code"]}

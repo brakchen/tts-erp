@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_spu_roi_api as seeds
 from tts_erp_v2.plugin.ads.campaign_status import (
+    ad_delivery_filter_matches,
     campaign_status_view,
     spu_ad_delivery_view,
 )
@@ -345,3 +346,95 @@ def test_latest_product_membership_preserves_historical_spend(
             {"seller": SELLER, "product": product},
         ).one()
     assert historical == (2 + other_active, Decimal("30" if other_active else "20"))
+
+
+def test_ad_delivery_filter_predicate():
+    assert ad_delivery_filter_matches("active", "all") is True
+    assert ad_delivery_filter_matches("active", "active") is True
+    assert ad_delivery_filter_matches("active", "inactive") is False
+    for code in ("inactive", "unobserved", "none"):
+        assert ad_delivery_filter_matches(code, "all") is True
+        assert ad_delivery_filter_matches(code, "active") is False
+        assert ad_delivery_filter_matches(code, "inactive") is True
+    with pytest.raises(ValueError):
+        ad_delivery_filter_matches("active", "TEST_unsupported")
+
+
+@pytest.mark.parametrize("view", ["table", "overview"])
+def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
+    api_client, readonly_key, db_engine, view
+):
+    now = datetime.now(UTC)
+    with Session(db_engine) as sess:
+        shop_pk = seeds._seed_shop(sess, SELLER)
+        spu_active = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_ACTIVE")
+        spu_paused = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_PAUSED")
+        spu_none = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_NONE")
+        _seed_linked(sess, campaign=CAMPAIGN, product="TEST_AD_FILTER_ACTIVE")
+        _seed_linked(
+            sess,
+            campaign="TEST_AD_FILTER_CAMPAIGN_PAUSED",
+            product="TEST_AD_FILTER_PAUSED",
+        )
+        _seed_snapshot(
+            sess,
+            campaign=CAMPAIGN,
+            primary="delivery_ok",
+            status="campaign_delivery_ok",
+            observed_at=now - timedelta(minutes=3),
+        )
+        _seed_snapshot(
+            sess,
+            campaign="TEST_AD_FILTER_CAMPAIGN_PAUSED",
+            primary="disable",
+            status="campaign_disable",
+            observed_at=now - timedelta(minutes=5),
+        )
+        sess.commit()
+
+    headers = {"Authorization": f"Bearer {readonly_key}"}
+    base = {
+        "shop_pk": shop_pk,
+        "w_start": "2026-09-01",
+        "w_end": "2026-09-30",
+        "spu_ids": "TEST_AD_FILTER_ACTIVE,TEST_AD_FILTER_PAUSED,TEST_AD_FILTER_NONE",
+        "view": view,
+    }
+
+    def read(ad_delivery: str) -> dict:
+        response = api_client.get(
+            "/v2/analytics/spu-roi",
+            headers=headers,
+            params={**base, "ad_delivery": ad_delivery},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    everything = read("all")
+    active = read("active")
+    inactive = read("inactive")
+
+    assert {item["spu_pk"] for item in everything["items"]} == {
+        spu_active,
+        spu_paused,
+        spu_none,
+    }
+    assert everything["total"] == 3
+    assert {item["spu_pk"] for item in active["items"]} == {spu_active}
+    assert active["total"] == 1
+    assert {item["spu_pk"] for item in inactive["items"]} == {
+        spu_paused,
+        spu_none,
+    }
+    assert inactive["total"] == 2
+    # 明细筛选不改变整店大盘 totals。
+    if view == "overview":
+        assert active["totals"] == everything["totals"]
+        assert inactive["totals"] == everything["totals"]
+
+    rejected = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={**base, "ad_delivery": "TEST_unsupported"},
+    )
+    assert rejected.status_code == 422
