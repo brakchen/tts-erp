@@ -3,6 +3,9 @@
 > **适用范围**：HP desk 测试机（`schan@192.168.1.2`，SSH alias `hp-desk`）上的 tts-erp 仓库。
 > **证据来源**：2026-11-08 由开发工程师在 `hp-desk` 上按本清单顺序实跑一遍，每条命令都记录了真实输出（见 §11）。
 > **读者**：拿到一个开发任务、需要在新 worktree 上跑通测试的人。
+> **通用本地环境已另行定义**：本文件只覆盖 HP desk 测试机。任意机器（Linux / Windows + WSL）的本地测试环境
+> 判定与安装见 [`docs/guides/agent-testing.md`](../guides/agent-testing.md#本地测试环境可选) 和
+> `scripts/envsetup/{check,install}-local-test-env.{sh,ps1}`。§1 记录的本地代码副本路径已过期，以实际工作区为准。
 
 ---
 
@@ -181,6 +184,11 @@ bash scripts/test_isolated.sh --refresh-template fast
 
 也就是说：**当前模板库一旦落后，除了人工提供生产连接串之外没有自助刷新路径。**
 在模板刷新打通之前，遇到"模板陈旧"要**立即上报**，不要自己造库、也不要拿别的库顶替。
+
+> **更正（2026-12-12）**：上面这段已经过期。`scripts/test_isolated.sh` 现在默认
+> `TTS_ERP_TEST_TEMPLATE_SOURCE=base`，模板库由 `alembic/base_schema.sql` + 迁移链重建，不需要生产连接串；
+> 只有显式 `--from-prod` 才走 `source_prod_url()`。所以模板陈旧现在可以直接
+> `bash scripts/test_isolated.sh --refresh-template fast` 自助修复（HP desk 上仍是容器模式 `PG_DOCKER=postgres`）。
 
 ---
 

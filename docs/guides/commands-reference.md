@@ -28,7 +28,20 @@ bash scripts/test_baseline.sh --scope auto --base "$target_sha" --refresh-templa
 # 测试前置依赖体检 / 安装（PostgreSQL 客户端、pytest、.env.test）
 bash scripts/envsetup/install-test-deps.sh --check
 sudo bash scripts/envsetup/install-test-deps.sh
+
+# 本地测试环境体检 / 安装（Linux 或 WSL 内；缺什么装什么，幂等，支持 --dry-run）
+bash scripts/envsetup/check-local-test-env.sh
+bash scripts/envsetup/install-local-test-env.sh --dry-run
+bash scripts/envsetup/install-local-test-env.sh
+
+# Windows 主机：自动判定 WSL；没有 WSL 就跳过本地测试，改用 CI
+pwsh scripts/envsetup/check-local-test-env.ps1
+pwsh scripts/envsetup/install-local-test-env.ps1
 ```
+
+> 本地环境跑隔离入口要写成 `PG_DOCKER='' bash scripts/test_isolated.sh …`（宿主机 PostgreSQL 客户端）。
+> 仓库必须在 Linux 原生文件系统；WSL 下 `/mnt/<盘>` 的 `chmod` 不生效，隔离入口会拒绝运行。
+> 判定规则与硬性前提见 [测试指南](agent-testing.md#本地测试环境可选)。
 
 > `scripts/test_isolated.sh` 是 agent 的**唯一测试入口**。如果 isolated 前置依赖不可用，先运行依赖检查/安装；不得降级到共享数据库或绕过 wrapper。`TTS_ERP_TEST_OFF=1` 对 agent 永久禁用。
 
