@@ -21,6 +21,7 @@ SQL 遵循 ``reporting/after_sales.py`` 的固定语句约定：原因码清单�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -137,7 +138,6 @@ class AlertCandidateGroup:
     shop_name: str | None
     spu_pk: int | None
     spu_id: str | None
-    spu_title: str | None
     reason_code: str
     cases: list[AlertCaseFact] = field(default_factory=list)
 
@@ -153,10 +153,9 @@ class AlertCandidateGroup:
 _SQL_HITS = text(
     """
     SELECT c.shop_pk,
-           shop.account_name AS shop_name,
+           COALESCE(NULLIF(shop.shop_alias, ''), shop.account_name) AS shop_name,
            line_spus.spu_pk,
            spu.spu_id,
-           spu.title AS spu_title,
            lower(c.reason_code) AS reason_code,
            c.id AS case_pk,
            c.external_case_id,
@@ -223,7 +222,6 @@ def find_alert_candidates(
                 shop_name=row["shop_name"],
                 spu_pk=row["spu_pk"],
                 spu_id=row["spu_id"],
-                spu_title=row["spu_title"],
                 reason_code=row["reason_code"],
             )
             groups[key] = group
@@ -303,17 +301,32 @@ def _money(amount: Decimal | None, currency: str | None) -> str:
     return f"{amount:,.2f} {currency or ''}".strip()
 
 
-def build_alert_message(group: AlertCandidateGroup, config: ReasonAlertConfig) -> str:
-    """Plain-text Feishu custom-bot message for one alert group."""
+def build_alert_message(
+    group: AlertCandidateGroup,
+    config: ReasonAlertConfig,
+    reason_labels: Mapping[str, str] | None = None,
+) -> str:
+    """Plain-text Feishu custom-bot message for one alert group.
+
+    ``reason_labels`` 是售后原因中文转译（``after_sales_reason_labels``），
+    键必须是小写 reason_code（告警匹配与 ``group.reason_code`` 均已小写化）：
+    命中时原因行展示中文标签，未命中回退 reason_text 英文原文。
+    """
     shop = group.shop_name or f"shop_pk={group.shop_pk}"
     if group.spu_pk is None:
         scope = "范围：店铺级（以下售后未能归因到具体 SPU）"
     else:
-        scope = f"SPU：{group.spu_id} {group.spu_title or ''}".rstrip()
+        # 只展示 SPU id：title 过长（多语言全文描述）会淹没告警正文。
+        scope = f"SPU：{group.spu_id}"
+    reason_display = (
+        (reason_labels or {}).get(group.reason_code)
+        or group.cases[0].reason_text
+        or group.reason_code
+    )
     lines = [
         f"售后原因预警｜{shop}",
         scope,
-        f"原因：{group.cases[0].reason_text or group.reason_code}（{group.reason_code}）",
+        f"原因：{reason_display}（{group.reason_code}）",
         f"累计命中：{group.hit_count} 次（阈值 {config.hit_threshold}）",
         "最近案例：",
     ]

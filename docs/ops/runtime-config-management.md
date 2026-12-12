@@ -161,6 +161,8 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 启用顺序：先在 `notification.feishu.v1` 草稿新增 `afterSalesReasonAlert` 类型的 `url`（需要时含 `signKey`）并发布，再编辑本键草稿填入真实原因码、`enabled=true` 并发布。未发布、`enabled=false` 或渠道类型缺失时作业记 skipped，不算失败。售后管理页标记「已处理」的案例立即退出命中计数与通知。
 
+消息文案：店铺名取 `shops.shop_alias`（空时回退 `account_name`）；SPU 行只展示 SPU id（多语言标题过长不入正文）；原因行优先展示 `after_sales.reason_labels.v1` 收录的中文标签（不区分大小写匹配），未收录回退英文 reason_text，括号内始终带英文原因码。
+
 ## 售后原因中文转译 `after_sales.reason_labels.v1`
 
 迁移 `0112_after_sales_reason_labels` 播种该键（草稿已带现行 reason_code → 中文标签映射，未发布）。负载为扁平 KV：键是 `after_sales.cases.reason_code` 原文（区分大小写精确匹配，生产码含大小写混合如 `_SEA` 后缀），值是售后管理页展示的中文标签。
