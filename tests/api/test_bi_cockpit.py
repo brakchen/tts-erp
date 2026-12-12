@@ -1027,9 +1027,11 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
                     assert money(Decimal(point["forecast"])) == money(revenue_vnd / 2 / VND_PER_CNY - cost - ads * USD_CNY)
                 else:
                     assert point["forecast"] is None
-            assert Decimal(points["2026-09-02"]["forecast"]) == 0
+            # 数据 T+1：滚动档截至昨天，今天不进本期，也就不进图表。
+            assert "2026-09-02" not in points
+            assert max(points) == "2026-09-01"
         # Same statement count for the 30-day view; sample dates are not
-        # injected into the seven-day chart, and today stays a zero bucket.
+        # injected into the seven-day chart.
         shop_comparison.read_matrix(session, shops, "month", now)
         assert batches == [4, 4]
         for row in shop_comparison.read_matrix(session, shops, "all", now)["rows"]:
@@ -1154,17 +1156,28 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert row["previous"]["profit"] is not None
         assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
 
-    for period in ("week", "month", "all"):
+    # 数据 T+1：week/month 截至昨天，今天（09-01）的订单与广告不进本期；
+    # 本期只剩 08-31 那一单和 08-31 的广告，上期是更早的等长窗口，没有数据。
+    for period in ("week", "month"):
         row = get_rows(period)[0]
-        assert row["current"]["orders"] == "2"
-        assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
+        assert row["current"]["orders"] == "1"
+        assert Decimal(row["current"]["ads"]) == 5 * USD_CNY
         assert row["missingPrices"] == row["defaultPriceLines"] == 1
-        assert Decimal(row["current"]["procurement"]) == 90
-        assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
+        assert Decimal(row["current"]["procurement"]) == 40
+        assert Decimal(row["current"]["cost"]) == 40 + 5 * USD_CNY
         assert row["current"]["profit"] is not None
-        assert row["current"]["forecast"] is not None
-        if period == "all":
-            assert row["previousDefaultPriceLines"] is row["previousMissingSales"] is None
+        # 本期只剩 08-31 一天，没有成熟样本日，窗口预测净利不再断言。
+        assert row["previous"]["orders"] == "0"
+        assert [point["date"] for point in row["days"]][-1] == "2026-08-31"
+    row = get_rows("all")[0]
+    assert row["current"]["orders"] == "2"
+    assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
+    assert row["missingPrices"] == row["defaultPriceLines"] == 1
+    assert Decimal(row["current"]["procurement"]) == 90
+    assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
+    assert row["current"]["profit"] is not None
+    assert row["current"]["forecast"] is not None
+    assert row["previousDefaultPriceLines"] is row["previousMissingSales"] is None
     assert get_rows("yesterday")[0]["current"]["orders"] == "1"
 
     with Session(db_engine) as session:

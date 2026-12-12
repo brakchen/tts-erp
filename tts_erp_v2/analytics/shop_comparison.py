@@ -42,7 +42,9 @@ class ComparisonWindow:
         if period == "all":
             return cls(None, None, None, None)
         days = {"today": 1, "yesterday": 1, "week": 7, "month": 30}[period]
-        end = today - DAY if period == "yesterday" else today
+        # 数据 T+1：滚动档（week/month）与「昨天」都截至昨天，今天尚未同步完整，
+        # 不进本期；只有「今天」档位仍然看当天（截至当前）。
+        end = today if period == "today" else today - DAY
         start = end - (days - 1) * DAY
         return cls(start, end, start - days * DAY, start - DAY)
 
@@ -432,10 +434,8 @@ def read_matrix(
         for _, _, shop in sorted(selected)
     ]
     result = matrix(periods)
-    if window is not None:
-        # 自选窗口只有落在今天及以后才需要这句说明；纯历史窗口两端都是完整自然日。
-        if periods and all(item.includes_today for item in periods):
-            result["rangeLabel"] += " · 本期含今日截至当前，上期为完整自然日"
-    elif period in {"today", "week", "month"}:
+    # 只有本期最后一天不早于今天时才需要这句说明：预设里只剩「今天」，
+    # 自选区间与滚动档（截至昨天）两端都是完整自然日。
+    if periods and all(item.includes_today for item in periods):
         result["rangeLabel"] += " · 本期含今日截至当前，上期为完整自然日"
     return result
