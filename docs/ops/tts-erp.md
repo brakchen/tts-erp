@@ -187,6 +187,12 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 `ad_coverage_daily`、全局及页面鉴权 `enforce`），再按标准流程重启并核验。
 不要通过恢复 off/shadow 来回退权限。
 
+2026-12-12 生产库盘点：`public` schema 仅剩 `alembic_version`（head 0112），
+`public.fn_touch_updated_at()` 在，全部业务表位于 v2 域 schema，无 v1 残表，
+本次无删除动作。前端服务端渲染占位符的 20 秒看门狗正/负向路径均已在浏览器
+验证：入口脚本正常时占位符被接管并清除重载标记；入口资源缺失时按标签页一次性
+自动刷新，再次失败改显示明确提示且不循环刷新。
+
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
