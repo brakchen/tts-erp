@@ -155,7 +155,7 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 ## 售后原因飞书通知 `after_sales.reason_alert.v1`
 
-迁移 `0107_after_sales_reason_alert` 播种该键（默认 `enabled=false`，仅草稿，未发布）；迁移 `0110` 起 webhook 渠道移出本键，改由 `notification.feishu.v1` 的 `afterSalesReasonAlert` 类型提供。sync-worker 作业 `after_sales.reason_alert`（15 分钟）按已发布内容，把命中原因、未处理且未通知的售后案例按 (店铺, SPU, 原因码) 分组，达到阈值后发一条飞书自定义机器人文本消息并落 `after_sales.reason_alert_sends` 台账。
+迁移 `0107_after_sales_reason_alert` 播种该键（默认 `enabled=false`，仅草稿，未发布）；迁移 `0110` 起 webhook 渠道移出本键，改由 `notification.feishu.v1` 的 `afterSalesReasonAlert` 类型提供。sync-worker 作业 `after_sales.reason_alert`（15 分钟）按已发布内容，把命中原因、未处理且未通知的售后案例按 (店铺, SPU, 原因码) 分组，达到阈值后发一条飞书自定义机器人文本消息并落 `after_sales.reason_alert_sends` 台账。迁移 `0111` 起，无法归因 SPU 的案例不再排除，按 (店铺, 原因码) 落入店铺级组（台账 `spu_pk` 为 NULL），阈值与日限规则相同、按店铺独立计数。
 
 字段：`enabled`；`reasonCodes`（1–50 个原因码，与 `after_sales.cases.reason_code` 不区分大小写精确匹配）；`hitThreshold`（1–1000，同一 (SPU, 原因) 累计命中几次发一条，发完该批归档重新计数）；`maxSendsPerDay`（1–100，同一 (SPU, 原因) 每个 UTC+7 日最多发送条数）。
 
