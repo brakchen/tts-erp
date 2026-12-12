@@ -26,7 +26,8 @@ describe('after-sales page', () => {
     const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
     await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
-    expect(await within(table).findByText('TEST_<script> polo 黑色 3XL ×1')).toBeVisible();
+    expect(await within(table).findByText('黑色 3XL ×1')).toBeVisible();
+    expect(within(table).queryByText(/TEST_<script> polo /)).toBeNull();
     expect(within(table).getByText('SPU TEST_SPU_1')).toBeVisible();
     expect(within(table).getByRole('img', { name: 'TEST_<script> polo 主图' })).toHaveAttribute('src', '/tts/static/TEST_after_sales.webp');
     expect(document.querySelector('script')).toBeNull();
