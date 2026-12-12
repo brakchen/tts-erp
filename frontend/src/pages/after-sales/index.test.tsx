@@ -9,8 +9,8 @@ const lines = [
   { externalCaseLineId: 'TEST_LINE_1', quantity: '1.0000', refundAmount: '528687.0000', currency: 'VND', productName: 'TEST_<script> polo', variantName: '黑色 3XL', shouldReplenishStock: false, spuId: 'TEST_SPU_1', imageUrl: '/tts/static/TEST_after_sales.webp' },
 ];
 const items = [
-  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', handledAt: null, handledBy: null, lines },
-  { casePk: 2, externalCaseId: 'TEST_CASE_4042134', shopPk: 1, orderPk: 11, orderId: 'TEST_ORDER_5778001', caseType: 'CANCEL', status: 'CANCELLATION_REQUEST_COMPLETE', reasonCode: 'returned_to_shipper_other', reasonText: 'Package delivery failed', refundAmount: null, currency: null, createdAtSource: '2026-11-12T08:00:00+00:00', updatedAtSource: '2026-11-12T08:00:00+00:00', handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd', lines: [] },
+  { casePk: 1, externalCaseId: 'TEST_CASE_4043062', shopPk: 1, orderPk: 10, orderId: 'TEST_ORDER_5775553', caseType: 'RETURN_AND_REFUND', status: 'AWAITING_BUYER_SHIP', reasonCode: 'ecom_reason_change_mind', reasonText: 'Change of mind', reasonLabelZh: '改变主意', refundAmount: '528687.0000', currency: 'VND', createdAtSource: '2026-11-13T02:34:49+00:00', updatedAtSource: '2026-11-13T02:34:49+00:00', handledAt: null, handledBy: null, lines },
+  { casePk: 2, externalCaseId: 'TEST_CASE_4042134', shopPk: 1, orderPk: 11, orderId: 'TEST_ORDER_5778001', caseType: 'CANCEL', status: 'CANCELLATION_REQUEST_COMPLETE', reasonCode: 'returned_to_shipper_other', reasonText: 'Package delivery failed', reasonLabelZh: null, refundAmount: null, currency: null, createdAtSource: '2026-11-12T08:00:00+00:00', updatedAtSource: '2026-11-12T08:00:00+00:00', handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd', lines: [] },
 ];
 const page = { items, total: 2, limit: 50, offset: 0 };
 const statuses = { statusesByCaseType: { CANCEL: ['CANCELLATION_REQUEST_COMPLETE'], RETURN_AND_REFUND: ['AWAITING_BUYER_SHIP', 'RETURN_OR_REFUND_REQUEST_COMPLETE'] } };
@@ -35,7 +35,11 @@ describe('after-sales page', () => {
     expect(within(table).getByText('订单取消')).toBeVisible();
     expect(within(table).getByText('等待买家寄回')).toBeVisible();
     expect(within(table).getByText('取消完成')).toBeVisible();
-    expect(within(table).getByText('Change of mind')).toBeVisible();
+    // 已配置中文转译的码：主行中文标签 + 次行英文 reason code，不再展示英文原文
+    expect(within(table).getByText('改变主意')).toBeVisible();
+    expect(within(table).getByText('ecom_reason_change_mind')).toBeVisible();
+    expect(within(table).queryByText('Change of mind')).toBeNull();
+    // 未收录的码回退展示英文原文
     expect(within(table).getByText('Package delivery failed')).toBeVisible();
     expect(within(table).getByText('528,687 VND')).toBeVisible();
     expect(within(table).getByRole('button', { name: '标记已处理' })).toBeVisible();

@@ -160,3 +160,9 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 字段：`enabled`；`reasonCodes`（1–50 个原因码，与 `after_sales.cases.reason_code` 不区分大小写精确匹配）；`hitThreshold`（1–1000，同一 (SPU, 原因) 累计命中几次发一条，发完该批归档重新计数）；`maxSendsPerDay`（1–100，同一 (SPU, 原因) 每个 UTC+7 日最多发送条数）。
 
 启用顺序：先在 `notification.feishu.v1` 草稿新增 `afterSalesReasonAlert` 类型的 `url`（需要时含 `signKey`）并发布，再编辑本键草稿填入真实原因码、`enabled=true` 并发布。未发布、`enabled=false` 或渠道类型缺失时作业记 skipped，不算失败。售后管理页标记「已处理」的案例立即退出命中计数与通知。
+
+## 售后原因中文转译 `after_sales.reason_labels.v1`
+
+迁移 `0112_after_sales_reason_labels` 播种该键（草稿已带现行 reason_code → 中文标签映射，未发布）。负载为扁平 KV：键是 `after_sales.cases.reason_code` 原文（区分大小写精确匹配，生产码含大小写混合如 `_SEA` 后缀），值是售后管理页展示的中文标签。
+
+发布后，售后管理页查询（`GET /v2/after-sales/cases`）为每个案例注入 `reasonLabelZh`，页面主行展示中文标签、次行小字展示英文 reason code；未收录的码或配置未发布时 `reasonLabelZh` 为 null，页面回退展示英文原文。转译只是展示增强：已发布负载形状异常时读取侧降级为无转译，重新发布合法草稿即恢复，不影响查询主流程。出现新 reason_code 时，在该键草稿补一条映射并发布即可。

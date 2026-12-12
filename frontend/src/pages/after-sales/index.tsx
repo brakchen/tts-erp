@@ -13,6 +13,7 @@ interface AfterSalesLine {
 interface AfterSalesCase {
   casePk: number; externalCaseId: string; shopPk: number; orderPk: number; orderId: string;
   caseType: string; status: string | null; reasonCode: string | null; reasonText: string | null;
+  reasonLabelZh: string | null;
   refundAmount: string | null; currency: string | null;
   createdAtSource: string | null; updatedAtSource: string | null;
   handledAt: string | null; handledBy: string | null; lines: AfterSalesLine[];
@@ -54,7 +55,7 @@ function decodeCase(value: unknown): value is AfterSalesCase {
   return record(value) && typeof value.casePk === 'number' && typeof value.externalCaseId === 'string'
     && typeof value.shopPk === 'number' && typeof value.orderPk === 'number' && typeof value.orderId === 'string'
     && typeof value.caseType === 'string' && strOrNull(value.status) && strOrNull(value.reasonCode)
-    && strOrNull(value.reasonText) && decimalOrNull(value.refundAmount) && strOrNull(value.currency)
+    && strOrNull(value.reasonText) && strOrNull(value.reasonLabelZh) && decimalOrNull(value.refundAmount) && strOrNull(value.currency)
     && timeOrNull(value.createdAtSource) && timeOrNull(value.updatedAtSource)
     && timeOrNull(value.handledAt) && strOrNull(value.handledBy)
     && Array.isArray(value.lines) && value.lines.every(decodeLine);
@@ -78,6 +79,11 @@ function decodeStatuses(value: unknown): StatusOptions {
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—';
 const typeLabel = (caseType: string) => CASE_TYPE_LABELS[caseType] ?? caseType;
 const statusLabel = (status: string | null) => status ? (STATUS_LABELS[status] ?? status) : '—';
+// 售后原因：已配置中文转译（运行配置 after_sales.reason_labels.v1）时主行展示中文标签、
+// 次行小字展示英文 reason code；未收录的码回退展示英文原文。
+const reasonCell = (item: AfterSalesCase) => item.reasonLabelZh
+  ? <span>{item.reasonLabelZh}{item.reasonCode && <><br /><span className="text-xs text-muted break-all">{item.reasonCode}</span></>}</span>
+  : <span>{item.reasonText ?? (item.reasonCode ?? '—')}</span>;
 const money = (amount: string | null, currency: string | null) => amount == null ? '—'
   : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(Number(amount)) + (currency ? ` ${currency}` : '');
 // 商品名称按需求不再展示（文本过长挤占列宽）；图片 alt 仍用名称做无障碍标注。
@@ -205,7 +211,7 @@ export default function AfterSales({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.externalCaseId}</span></Table.Cell>
           <Table.Cell className="erp-table-cell">{typeLabel(item.caseType)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{statusLabel(item.status)}</Table.Cell>
-          <Table.Cell className="erp-table-cell">{item.reasonText ?? (item.reasonCode ?? '—')}</Table.Cell>
+          <Table.Cell className="erp-table-cell">{reasonCell(item)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{item.lines.length === 0 ? '—' : <div className="space-y-2">{item.lines.map((line, index) => {
             const lineImage = line.imageUrl && !brokenImages[line.imageUrl] ? line.imageUrl : null;
             return <div key={line.externalCaseLineId ?? index} className="flex items-center gap-2">

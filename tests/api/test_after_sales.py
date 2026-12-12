@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 from sqlalchemy import text
+
+from tts_erp_v2.reporting import after_sales_reason_labels
 
 SHOP_ID = "TEST_AFTERSALES_SHOP_A"
 ORDER_ID = "TEST_AFTERSALES_ORDER_1"
@@ -322,3 +325,46 @@ def test_case_handled_readonly_key_denied(api_client, db_engine, readonly_key):
         headers={"Authorization": f"Bearer {readonly_key}"},
     )
     assert response.status_code == 403
+
+
+def test_after_sales_cases_reason_label_zh(
+    api_client, db_engine, readonly_key, monkeypatch
+):
+    seeded = _seed_case(db_engine)  # reason_code = TEST_reason_code
+    auth = {"Authorization": f"Bearer {readonly_key}"}
+
+    # 未发布转译配置（迁移播种的只是草稿）时回退 None
+    listed = api_client.get("/v2/after-sales/cases", headers=auth).json()
+    match = [item for item in listed["items"] if item["casePk"] == seeded["case_pk"]]
+    assert len(match) == 1
+    assert match[0]["reasonLabelZh"] is None
+
+    # 发布转译配置后按 reasonCode 精确匹配注入中文标签
+    key = "TEST_after_sales_reason_labels_api"
+    monkeypatch.setattr(after_sales_reason_labels, "REASON_LABELS_CONFIG_KEY", key)
+    with db_engine.begin() as conn:
+        conn.execute(  # pi-lens-ignore: python-sql-injection
+            text(
+                "INSERT INTO config.runtime_config_items "
+                "(config_key, display_name, json_schema, draft_payload, "
+                " draft_rollout, draft_version, published_version) "
+                "VALUES (:key, 'TEST 售后原因中文转译', '{}'::jsonb, NULL, "
+                " '[]'::jsonb, 1, 1)"
+            ),
+            {"key": key},
+        )
+        conn.execute(  # pi-lens-ignore: python-sql-injection
+            text(
+                "INSERT INTO config.runtime_config_revisions "
+                "(config_key, version, payload, rollout, created_by) "
+                "VALUES (:key, 1, CAST(:payload AS jsonb), '[]'::jsonb, "
+                " 'TEST_actor')"
+            ),
+            {"key": key, "payload": json.dumps({"TEST_reason_code": "测试改变主意"})},
+        )
+
+    listed = api_client.get("/v2/after-sales/cases", headers=auth).json()
+    match = [item for item in listed["items"] if item["casePk"] == seeded["case_pk"]]
+    assert len(match) == 1
+    assert match[0]["reasonLabelZh"] == "测试改变主意"
+    assert match[0]["reasonCode"] == "TEST_reason_code"
