@@ -149,10 +149,14 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 配置错误优先带入历史内容并重新发布。旧表只是切换时快照，迁移后回退到读取旧表的程序包会遗漏新发布修改；不能把旧程序回退当成配置数据回滚，更不能静默覆盖新发布事实。
 
+## 飞书通知渠道 `notification.feishu.v1`
+
+迁移 `0109_feishu_notify_channels` 播种该键（默认空草稿，未发布）。飞书自定义机器人 webhook 按通知类型维护的 KV：键是通知类型（如 `afterSalesReasonAlert`），值是 `{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/…", "signKey": "…"}`，`signKey` 仅在机器人开启「签名校验」时填。url/signKey 以明文保存在已发布配置中——运行配置的读写均要求 readwrite 角色，直接维护省去逐类型建 secret 的步骤；接入凭证类配置仍使用 secret:// 引用。读取侧校验类型键格式、字段白名单与 webhook 地址（https + `open.feishu.cn` + 自定义机器人路径，与发送侧 `validate_destination` 同一口径），配置或渠道未发布时消费者记 skipped，不算失败。
+
 ## 售后原因飞书通知 `after_sales.reason_alert.v1`
 
-迁移 `0107_after_sales_reason_alert` 播种该键（默认 `enabled=false`，仅草稿，未发布）。sync-worker 作业 `after_sales.reason_alert`（15 分钟）按已发布内容，把命中原因、未处理且未通知的售后案例按 (店铺, SPU, 原因码) 分组，达到阈值后发一条飞书自定义机器人文本消息并落 `after_sales.reason_alert_sends` 台账。
+迁移 `0107_after_sales_reason_alert` 播种该键（默认 `enabled=false`，仅草稿，未发布）；迁移 `0109` 起 webhook 渠道移出本键，改由 `notification.feishu.v1` 的 `afterSalesReasonAlert` 类型提供。sync-worker 作业 `after_sales.reason_alert`（15 分钟）按已发布内容，把命中原因、未处理且未通知的售后案例按 (店铺, SPU, 原因码) 分组，达到阈值后发一条飞书自定义机器人文本消息并落 `after_sales.reason_alert_sends` 台账。
 
-字段：`enabled`；`webhookUrlRef`/`signingSecretRef`（`secret-reference`，缺省即未配置）；`reasonCodes`（1–50 个原因码，与 `after_sales.cases.reason_code` 不区分大小写精确匹配）；`hitThreshold`（1–1000，同一 (SPU, 原因) 累计命中几次发一条，发完该批归档重新计数）；`maxSendsPerDay`（1–100，同一 (SPU, 原因) 每个 UTC+7 日最多发送条数）。
+字段：`enabled`；`reasonCodes`（1–50 个原因码，与 `after_sales.cases.reason_code` 不区分大小写精确匹配）；`hitThreshold`（1–1000，同一 (SPU, 原因) 累计命中几次发一条，发完该批归档重新计数）；`maxSendsPerDay`（1–100，同一 (SPU, 原因) 每个 UTC+7 日最多发送条数）。
 
-启用顺序：先 `PUT /v2/config/runtime/secrets/after-sales-feishu-webhook` 保存飞书机器人完整 webhook URL（需要签名校验时再保存一个签名 secret 并引用），再编辑草稿填入真实原因码并发布。未发布、`enabled=false`、webhook 引用缺失或 secret 不可用时作业记 skipped，不算失败。售后管理页标记「已处理」的案例立即退出命中计数与通知。
+启用顺序：先在 `notification.feishu.v1` 草稿新增 `afterSalesReasonAlert` 类型的 `url`（需要时含 `signKey`）并发布，再编辑本键草稿填入真实原因码、`enabled=true` 并发布。未发布、`enabled=false` 或渠道类型缺失时作业记 skipped，不算失败。售后管理页标记「已处理」的案例立即退出命中计数与通知。

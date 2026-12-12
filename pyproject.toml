@@ -73,6 +73,7 @@ markers = [
     "domain_sdk: SDK 自身测试 (miaoshou/endpoints/test_tools.py)",
     "domain_e2e: 需要 live :9877 服务的端到端 smoke",
     "domain_publishing: 每日视频发布 (publishing.daily 台账 / 执行器契约 / 前端脚本回归)",
+    "domain_notify: 飞书通知渠道 (notify.feishu_channels)",
     # Layer markers — orthogonal to domain.
     "layer_unit: pure helpers, no DB / no fixtures",
     "layer_integration: uses DB / fixtures / TestClient (default)",

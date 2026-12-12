@@ -4,9 +4,11 @@
 未处理且未通知的售后案例按 (店铺, SPU, 原因) 分组，达到阈值的组发送一条
 飞书自定义机器人文本消息并落 ``after_sales.reason_alert_sends`` 台账。
 
-网络发送在数据库事务外进行；每条台账独立事务落库。单组发送失败记
-``status='failed'`` 且不关联案例（下轮自动重试），不影响其他组；配置
-缺失/未启用/webhook 未配置时记 skipped 退出，不算作业失败。
+飞书 webhook 渠道按固定通知类型从共享渠道键 ``notification.feishu.v1``
+读取（``notify.feishu_channels``）。网络发送在数据库事务外进行；每条台账
+独立事务落库。单组发送失败记 ``status='failed'`` 且不关联案例（下轮自动
+重试），不影响其他组；配置缺失/未启用/渠道未配置时记 skipped 退出，
+不算作业失败。
 """
 
 from __future__ import annotations
@@ -20,9 +22,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import ReasonAlertSend, ReasonAlertSendCase
-from tts_erp_v2.db.models.config import RuntimeConfigSecret
 from tts_erp_v2.jobs.runner import finish_job, start_job
-from tts_erp_v2.proxy.token_service import decrypt
+from tts_erp_v2.notify.feishu_channels import ALLOWED_HOSTS as FEISHU_ALLOWED_HOSTS
+from tts_erp_v2.notify.feishu_channels import load_feishu_channel
 from tts_erp_v2.publishing.daily.feishu_notification import (
     MAX_PAYLOAD_BYTES,
     check_receipt,
@@ -34,6 +36,7 @@ from tts_erp_v2.publishing.daily.notification_transport import (
     post_json_https,
 )
 from tts_erp_v2.reporting.after_sales_alerts import (
+    NOTIFY_TYPE,
     AlertCandidateGroup,
     ReasonAlertConfig,
     build_alert_message,
@@ -45,22 +48,8 @@ from tts_erp_v2.reporting.after_sales_alerts import (
 log = logging.getLogger("tts_erp_v2.jobs.after_sales_reason_alert")
 
 JOB_NAME = "after_sales.reason_alert"
-FEISHU_ALLOWED_HOSTS = ["open.feishu.cn"]
 # 单 tick 最多发送条数：防止阈值配置失误（如 hitThreshold=1）时轰炸群聊。
 _MAX_SENDS_PER_TICK = 50
-
-
-def _resolve_secret(session: Session, reference: str) -> str:
-    row = session.get(RuntimeConfigSecret, reference.removeprefix("secret://"))
-    if row is None or row.retired_at is not None:
-        raise NotificationError("NOTIFICATION_SECRET_UNAVAILABLE")
-    try:
-        value = decrypt(row.encrypted_value)
-    except Exception:  # noqa: BLE001 — never leak cipher/secret material
-        raise NotificationError("NOTIFICATION_SECRET_UNAVAILABLE") from None
-    if not isinstance(value, str) or not value:
-        raise NotificationError("NOTIFICATION_SECRET_UNAVAILABLE")
-    return value
 
 
 def send_feishu_text(
@@ -145,7 +134,7 @@ def run_scheduled(
         audit = start_job(session, job_name=JOB_NAME)
         session.expunge(audit)
 
-    # 读阶段（配置 + secret + 候选 + 决策）放进一个事务块：autobegin 的读
+    # 读阶段（配置 + 渠道 + 候选 + 决策）放进一个事务块：autobegin 的读
     # 事务若挂在 session 上，后续 session.begin() 会直接报错。
     tick_now = now or datetime.now(UTC)
     skip: str | None = None
@@ -161,18 +150,13 @@ def run_scheduled(
                 skip = "config_missing"
             elif not config.enabled:
                 skip = "disabled"
-            elif not config.webhook_url_ref:
-                skip = "webhook_missing"
             else:
-                try:
-                    webhook_url = _resolve_secret(session, config.webhook_url_ref)
-                    signing_secret = (
-                        _resolve_secret(session, config.signing_secret_ref)
-                        if config.signing_secret_ref
-                        else None
-                    )
-                except NotificationError as exc:
-                    skip = str(exc)
+                channel = load_feishu_channel(session, NOTIFY_TYPE)
+                if channel is None:
+                    skip = "channel_missing"
+                else:
+                    webhook_url = channel.url
+                    signing_secret = channel.sign_key
             if skip is None and config is not None:
                 candidates = find_alert_candidates(session, config)
                 due = decide_alert_groups(session, config, candidates, now=tick_now)

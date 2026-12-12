@@ -1,7 +1,9 @@
 """SPU 售后原因命中告警：配置、候选查询与发送决策。
 
 配置经运行配置键 ``after_sales.reason_alert.v1`` 发布（"运行配置"页维护）：
-webhook 以 ``secret://`` 引用、命中原因码清单、命中阈值、每日上限。
+启用开关、命中原因码清单、命中阈值、每日上限。飞书 webhook 渠道不在本键
+维护——按固定通知类型 ``NOTIFY_TYPE`` 从共享渠道键
+``notification.feishu.v1`` 读取（见 ``notify.feishu_channels``）。
 
 命中语义（与发送台账 ``after_sales.reason_alert_sends`` 配合）：
 
@@ -28,9 +30,11 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.config import RuntimeConfigItem
 from tts_erp_v2.runtime_config.repository import published_revision
-from tts_erp_v2.runtime_config.validation import is_secret_reference
 
 ALERT_CONFIG_KEY = "after_sales.reason_alert.v1"
+
+# 本告警在共享飞书渠道键（notification.feishu.v1）中的通知类型。
+NOTIFY_TYPE = "afterSalesReasonAlert"
 
 # 每日上限的日界：UTC+7 固定偏移（bridge nook 越南时间，与仓库报表口径一致；
 # 固定偏移避免依赖系统 tzdata）。
@@ -38,8 +42,6 @@ ALERT_DAY_TIMEZONE = timezone(timedelta(hours=7))
 
 _FIELDS = {
     "enabled",
-    "webhookUrlRef",
-    "signingSecretRef",
     "reasonCodes",
     "hitThreshold",
     "maxSendsPerDay",
@@ -49,8 +51,6 @@ _FIELDS = {
 @dataclass(frozen=True, slots=True)
 class ReasonAlertConfig:
     enabled: bool
-    webhook_url_ref: str | None
-    signing_secret_ref: str | None
     reason_codes: frozenset[str]  # lowercased
     hit_threshold: int
     max_sends_per_day: int
@@ -69,14 +69,6 @@ def validate_alert_config(
     enabled = payload.get("enabled")
     if type(enabled) is not bool:
         raise ValueError("enabled must be boolean")
-    webhook_url_ref = payload.get("webhookUrlRef")
-    signing_secret_ref = payload.get("signingSecretRef")
-    for name, ref in (
-        ("webhookUrlRef", webhook_url_ref),
-        ("signingSecretRef", signing_secret_ref),
-    ):
-        if ref is not None and not is_secret_reference(ref):
-            raise ValueError(f"{name} must be a secret:// reference")
     reason_codes_raw = payload.get("reasonCodes")
     if (
         not isinstance(reason_codes_raw, list)
@@ -104,8 +96,6 @@ def validate_alert_config(
         raise ValueError("maxSendsPerDay must be an integer in [1, 100]")
     return ReasonAlertConfig(
         enabled,
-        webhook_url_ref,
-        signing_secret_ref,
         reason_codes,
         hit_threshold,
         max_sends_per_day,

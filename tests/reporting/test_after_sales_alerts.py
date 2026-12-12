@@ -1,8 +1,8 @@
 """Tests for reporting.after_sales_alerts — 配置校验、候选查询与发送决策。
 
 Contract under test:
-- 配置：webhook/签名只接受 secret:// 引用；reasonCodes 去重小写化；
-  hitThreshold/maxSendsPerDay 边界。
+- 配置：reasonCodes 去重小写化；hitThreshold/maxSendsPerDay 边界；webhook
+  渠道不在本键（旧 webhookUrlRef/signingSecretRef 字段一律按未知字段拒绝）。
 - 候选：reason_code 不区分大小写精确命中；已处理 (handled_at) 排除；
   该 (spu, 原因) 已 sent 的案例排除；spu 不可归因（spu_pk NULL）排除。
 - 决策：低于阈值不发；达到阈值发；每日上限（UTC+7 日界）达限当天不再发。
@@ -31,7 +31,6 @@ pytestmark = [pytest.mark.domain_after_sales, pytest.mark.layer_integration]
 
 _VALID_PAYLOAD = {
     "enabled": True,
-    "webhookUrlRef": "secret://after-sales-feishu-webhook",
     "reasonCodes": ["ECOM_Reason_Not_As_Described", "ecom_reason_size_issue"],
     "hitThreshold": 3,
     "maxSendsPerDay": 1,
@@ -53,21 +52,12 @@ class TestValidateAlertConfig:
         assert config.hit_threshold == 3
         assert config.max_sends_per_day == 1
 
-    def test_optional_secret_refs_may_be_absent(self) -> None:
-        payload = {
-            key: value
-            for key, value in _VALID_PAYLOAD.items()
-            if key != "webhookUrlRef"
-        }
-        config = validate_alert_config(payload)
-        assert config.webhook_url_ref is None
-
     @pytest.mark.parametrize(
         "payload",
         [
             {"enabled": "yes"},
-            {"webhookUrlRef": "https://open.feishu.cn/open-apis/bot/v2/hook/x"},
-            {"signingSecretRef": "plain-secret"},
+            {"webhookUrlRef": "secret://after-sales-feishu-webhook"},
+            {"signingSecretRef": "secret://after-sales-feishu-signing"},
             {"reasonCodes": []},
             {"reasonCodes": ["  "]},
             {"hitThreshold": 0},
