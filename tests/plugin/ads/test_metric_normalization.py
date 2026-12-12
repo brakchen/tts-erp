@@ -39,8 +39,8 @@ class _RecordingSession:
         self.commits += 1
 
 
-def _write(kind: str, rows: list[dict[str, Any]], session: _RecordingSession):
-    return getattr(repository, f"upsert_{kind}_rows")(
+def _write(rows: list[dict[str, Any]], session: _RecordingSession):
+    return repository.upsert_daily_rows(
         session,
         seller_id="TEST_metric_seller",
         advertiser_id="TEST_metric_advertiser",
@@ -58,9 +58,8 @@ def _write(kind: str, rows: list[dict[str, Any]], session: _RecordingSession):
     )
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize("placeholder", [None, "", " \t\r\n", "-", " - "])
-def test_missing_metrics_bind_null_and_leave_raw_rows_unchanged(kind, placeholder):
+def test_missing_metrics_bind_null_and_leave_raw_rows_unchanged(placeholder):
     rows = [
         {
             "product_id": "TEST_metric_product",
@@ -70,7 +69,7 @@ def test_missing_metrics_bind_null_and_leave_raw_rows_unchanged(kind, placeholde
     original = deepcopy(rows)
     session = _RecordingSession()
 
-    assert _write(kind, rows, session) == 1
+    assert _write(rows, session) == 1
 
     metrics = session.calls[0][1]
     assert {field: metrics[field] for field in _METRIC_FIELDS} == dict.fromkeys(
@@ -82,8 +81,7 @@ def test_missing_metrics_bind_null_and_leave_raw_rows_unchanged(kind, placeholde
     assert archived["body"]["data"]["table"] == original
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
-def test_numeric_zero_remains_zero_with_typed_sql_bindings(kind):
+def test_numeric_zero_remains_zero_with_typed_sql_bindings():
     row = {
         "product_id": "TEST_metric_zero",
         "mixed_real_cost": 0,
@@ -92,7 +90,7 @@ def test_numeric_zero_remains_zero_with_typed_sql_bindings(kind):
         "onsite_roi2_shopping_sku": "0",
     }
     session = _RecordingSession()
-    _write(kind, [row], session)
+    _write([row], session)
 
     bindings = session.calls[0][1]
     for field in _DECIMAL_FIELDS:
@@ -102,7 +100,6 @@ def test_numeric_zero_remains_zero_with_typed_sql_bindings(kind):
     assert bindings[_INTEGER_FIELD] == 0
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -112,16 +109,15 @@ def test_numeric_zero_remains_zero_with_typed_sql_bindings(kind):
         ("9999999999999999.9999", Decimal("9999999999999999.9999")),
     ],
 )
-def test_decimal_metrics_are_parsed_without_binary_float_conversion(kind, raw, expected):
+def test_decimal_metrics_are_parsed_without_binary_float_conversion(raw, expected):
     row = {"product_id": "TEST_metric_decimal", **dict.fromkeys(_DECIMAL_FIELDS, raw)}
     session = _RecordingSession()
-    _write(kind, [row], session)
+    _write([row], session)
     for field in _DECIMAL_FIELDS:
         assert type(session.calls[0][1][field]) is Decimal
         assert session.calls[0][1][field] == expected
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -132,45 +128,51 @@ def test_decimal_metrics_are_parsed_without_binary_float_conversion(kind, raw, e
         (-(2**63), -(2**63)),
     ],
 )
-def test_order_counts_are_exact_integers_within_bigint_range(kind, raw, expected):
+def test_order_counts_are_exact_integers_within_bigint_range(raw, expected):
     session = _RecordingSession()
-    _write(kind, [{"product_id": "TEST_metric_count", _INTEGER_FIELD: raw}], session)
+    _write([{"product_id": "TEST_metric_count", _INTEGER_FIELD: raw}], session)
     assert type(session.calls[0][1][_INTEGER_FIELD]) is int
     assert session.calls[0][1][_INTEGER_FIELD] == expected
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize("field", _METRIC_FIELDS)
 @pytest.mark.parametrize(
     "invalid",
-    [True, False, [], {}, "not-a-number", "NaN", "Infinity", float("nan"), float("inf")],
+    [
+        True,
+        False,
+        [],
+        {},
+        "not-a-number",
+        "NaN",
+        "Infinity",
+        float("nan"),
+        float("inf"),
+    ],
 )
-def test_invalid_metrics_fail_explicitly_without_committing(kind, field, invalid):
+def test_invalid_metrics_fail_explicitly_without_committing(field, invalid):
     session = _RecordingSession()
     row = {"product_id": "TEST_metric_invalid", field: invalid}
     with pytest.raises(ValueError, match=field):
-        _write(kind, [row], session)
+        _write([row], session)
     assert session.commits == 0
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize("invalid", ["2.5", 2.5, str(2**63), -(2**63) - 1])
-def test_fractional_or_overflowing_order_counts_do_not_truncate(kind, invalid):
+def test_fractional_or_overflowing_order_counts_do_not_truncate(invalid):
     session = _RecordingSession()
     with pytest.raises(ValueError, match=_INTEGER_FIELD):
         _write(
-            kind, [{"product_id": "TEST_metric_fraction", _INTEGER_FIELD: invalid}], session
+            [{"product_id": "TEST_metric_fraction", _INTEGER_FIELD: invalid}], session
         )
     assert session.commits == 0
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize("invalid", ["1e16", "-1e16", "9999999999999999.99999"])
-def test_decimal_metrics_outside_column_range_fail_before_database_write(kind, invalid):
+def test_decimal_metrics_outside_column_range_fail_before_database_write(invalid):
     session = _RecordingSession()
     with pytest.raises(ValueError, match="mixed_real_cost"):
         _write(
-            kind,
             [{"product_id": "TEST_metric_overflow", "mixed_real_cost": invalid}],
             session,
         )
