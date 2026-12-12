@@ -3,7 +3,6 @@ import { Button, Input, Label, TextField, toast } from '@heroui/react';
 import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
-import ComparisonCharts from './ComparisonCharts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import { displayDifference, formatValue, metrics, presets, valueOf, type Comparison, type Metric, type Period } from './comparison';
 
@@ -34,7 +33,6 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   useEffect(() => {
     if (metric === null) return;
     function clearSelection(event: MouseEvent) {
-      if (event.target instanceof Element && event.target.closest('[data-comparison-charts]')) return;
       const button = event.target instanceof Element ? event.target.closest('button') : null;
       if (button && tableRef.current?.contains(button)) return;
       setMetric(null);
@@ -121,17 +119,18 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
         <div role="group" aria-label="自选时间" className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted">自选时间</span>
           <TextField className="w-36">
-            <Label className="sr-only">开始日期</Label>
-            <Input className="h-9 w-full" type="date" aria-label="开始日期" aria-invalid={!!dateError} value={draftRange.start}
+            <Label className="sr-only">自选开始日期</Label>
+            <Input className="h-9 w-full" type="date" aria-label="自选开始日期" aria-invalid={!!dateError} value={draftRange.start}
               onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDateError(''); }} />
           </TextField>
           <span aria-hidden="true" className="text-sm text-muted">至</span>
           <TextField className="w-36">
-            <Label className="sr-only">结束日期</Label>
-            <Input className="h-9 w-full" type="date" aria-label="结束日期" aria-invalid={!!dateError} value={draftRange.end}
+            <Label className="sr-only">自选结束日期</Label>
+            <Input className="h-9 w-full" type="date" aria-label="自选结束日期" aria-invalid={!!dateError} value={draftRange.end}
               onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDateError(''); }} />
           </TextField>
-          <Button size="sm" onPress={applyCustomRange}>查询</Button>
+          {/* 页面下方筛选卡已有同名的「查询」；可访问名带上上下文，避免两处互相误伤。 */}
+          <Button size="sm" aria-label="查询自选时间" onPress={applyCustomRange}>查询</Button>
         </div>
         <div className="flex flex-wrap gap-1" aria-label="对比周期">
           {(Object.keys(presets) as Period[]).map(p => <Button key={p} size="sm"
@@ -167,7 +166,6 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
         </div>
         {estimated.length > 0 && <p className="text-xs text-muted">{selected.name} · {estimated.join('、')}明细按 {data.defaultPurchaseUnitCost} 元/件估算采购成本。</p>}
         {missing.length > 0 && <p className="text-xs text-muted">{selected.name}：{missing.join('，')}，受影响的指标和差额显示为 —。</p>}
-        <ComparisonCharts rows={data.rows} row={selected} metric={metric ?? 'profit'} all={isAll} />
       </>}
     </div>
   </section>;
