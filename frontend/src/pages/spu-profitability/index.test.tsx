@@ -86,16 +86,16 @@ it('standard selection recovers from cooldown without notifying the focused over
   expect(screen.getByRole('button', { name: '查询' })).toBeEnabled();
   expect(onFocused).not.toHaveBeenCalled();
 });
-it('loads only table data for the standard page and omits unused prediction controls', async () => {
+it('loads the full overview for the standard page with the prediction controls', async () => {
   await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
-  expect(screen.queryByRole('region', { name: '经营概览' })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '经营概览' })).toBeInTheDocument();
   expect(screen.queryByRole('group', { name: '快捷日期范围' })).not.toBeInTheDocument();
-  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
+  expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
-  expect(params.get('view')).toBe('table');
-  expect(params.has('projection_lookback_days')).toBe(false);
+  expect(params.has('view')).toBe(false);
+  expect(params.get('projection_lookback_days')).toBe('30');
   expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
   expect(screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' })).not.toHaveClass('erp-panel');
@@ -533,18 +533,13 @@ it('shows a loading toast while the overview computes and closes it once data ar
   await waitFor(() => expect(screen.queryByText('正在加载经营数据')).toBeNull());
 });
 
-it('hides calculation notes on the SPU ROI page', async () => {
-  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
-  await screen.findByText('TEST_RESULT');
-  expect(screen.queryByText('计算依据与数据说明')).toBeNull();
-});
-it('keeps calculation notes on the focused SPU page', async () => {
-  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>); });
+it.each(['spu-roi', 'focused-spus'])('shows calculation notes on the %s page', async (pageId) => {
+  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   expect(screen.getByText('计算依据与数据说明')).toBeVisible();
 });
 
-it('hides fee basis on the SPU ROI page', async () => {
+it.each(['spu-roi', 'focused-spus'])('shows fee basis on the %s page', async (pageId) => {
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
@@ -552,22 +547,7 @@ it('hides fee basis on the SPU ROI page', async () => {
     }
     return original(input, init);
   });
-  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
-  await screen.findByText('TEST_RESULT');
-  expect(document.getElementById('fee-card')).toBeNull();
-  expect(screen.queryByLabelText('本次费率依据')).toBeNull();
-  expect(screen.queryByText('费率依据')).toBeNull();
-});
-
-it('keeps fee basis on the focused SPU page', async () => {
-  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input, init) => {
-    if (String(input).includes('/analytics/spu-roi?')) {
-      const result = payload(); result.meta = { fee: { source: 'shop_estimate', rate: '0.06', per_shop: [{ shop_name: 'TEST 店铺', source: 'shop_estimate', estimate: { kept_order_count: 10, kept_share: '0.82', calculated_on: '2026-11-09' } }] } }; return Promise.resolve(response(result));
-    }
-    return original(input, init);
-  });
-  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>); });
+  await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   expect(document.getElementById('fee-card')).not.toBeNull();
   expect(screen.getByLabelText('本次费率依据')).toBeVisible();
