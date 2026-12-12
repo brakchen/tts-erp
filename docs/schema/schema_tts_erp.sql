@@ -204,6 +204,18 @@ CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt(
         $$;
 
 
+-- Name: fn_profit_forecast_append_only(); Type: FUNCTION; Schema: reporting; Owner: -
+
+CREATE OR REPLACE FUNCTION reporting.fn_profit_forecast_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            RAISE EXCEPTION 'profit forecast records are append-only'
+                USING ERRCODE = '23514';
+        END;
+        $$;
+
+
 
 -- Name: case_lines; Type: TABLE; Schema: after_sales; Owner: -
 
@@ -283,7 +295,7 @@ CREATE TABLE IF NOT EXISTS after_sales.reason_alert_send_cases (
 CREATE TABLE IF NOT EXISTS after_sales.reason_alert_sends (
     id bigint NOT NULL,
     shop_pk bigint NOT NULL,
-    spu_pk bigint NOT NULL,
+    spu_pk bigint,
     reason_code text NOT NULL,
     hit_count integer NOT NULL,
     status text NOT NULL,
@@ -3112,6 +3124,78 @@ ALTER TABLE reporting.product_profit_daily ALTER COLUMN id ADD GENERATED ALWAYS 
 );
 
 
+-- Name: profit_forecast_orders; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_forecast_orders (
+    run_id uuid NOT NULL,
+    order_pk bigint NOT NULL,
+    shop_pk bigint NOT NULL,
+    stage text NOT NULL,
+    bucket text NOT NULL,
+    signed_age integer NOT NULL,
+    gmv_cny numeric NOT NULL,
+    cost_cny numeric NOT NULL,
+    fx_vnd_per_cny numeric NOT NULL,
+    expected_cny numeric NOT NULL,
+    stress_cny numeric NOT NULL,
+    loss_probability numeric,
+    selected_model text NOT NULL,
+    features jsonb NOT NULL,
+    candidates jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_pf_order_age CHECK ((signed_age >= '-1'::integer)),
+    CONSTRAINT ck_pf_order_risk CHECK ((((bucket = 'unbilled'::text) AND (loss_probability IS NOT NULL) AND ((loss_probability >= (0)::numeric) AND (loss_probability <= (1)::numeric))) OR ((bucket = 'processing'::text) AND (loss_probability IS NULL)))),
+    CONSTRAINT ck_pf_order_trace CHECK (((jsonb_typeof(features) = 'object'::text) AND (jsonb_typeof(candidates) = 'object'::text))),
+    CONSTRAINT ck_pf_order_values CHECK (((gmv_cny >= (0)::numeric) AND (gmv_cny < 'Infinity'::numeric) AND (cost_cny >= (0)::numeric) AND (cost_cny < 'Infinity'::numeric) AND (fx_vnd_per_cny > (0)::numeric) AND (fx_vnd_per_cny < 'Infinity'::numeric) AND (stress_cny > '-Infinity'::numeric) AND (stress_cny <= expected_cny) AND (expected_cny < 'Infinity'::numeric)))
+);
+
+
+-- Name: profit_forecast_outcomes; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_forecast_outcomes (
+    order_pk bigint NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    shop_pk bigint NOT NULL,
+    status text NOT NULL,
+    outcome text,
+    net_vnd numeric,
+    cost_cny numeric,
+    fx_vnd_per_cny numeric,
+    evidence jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_pf_outcome_confirmed CHECK (((status <> 'confirmed'::text) OR ((outcome IS NOT NULL) AND (net_vnd IS NOT NULL) AND (cost_cny IS NOT NULL) AND (fx_vnd_per_cny IS NOT NULL)))),
+    CONSTRAINT ck_pf_outcome_evidence CHECK ((jsonb_typeof(evidence) = 'object'::text)),
+    CONSTRAINT ck_pf_outcome_label CHECK ((outcome = ANY (ARRAY['sale'::text, 'partial'::text, 'full_loss'::text, 'recovered'::text]))),
+    CONSTRAINT ck_pf_outcome_status CHECK ((status = ANY (ARRAY['pending'::text, 'provisional'::text, 'confirmed'::text]))),
+    CONSTRAINT ck_pf_outcome_values CHECK ((((net_vnd IS NULL) OR ((net_vnd > '-Infinity'::numeric) AND (net_vnd < 'Infinity'::numeric))) AND ((cost_cny IS NULL) OR ((cost_cny >= (0)::numeric) AND (cost_cny < 'Infinity'::numeric))) AND ((fx_vnd_per_cny IS NULL) OR ((fx_vnd_per_cny > (0)::numeric) AND (fx_vnd_per_cny < 'Infinity'::numeric)))))
+);
+
+
+-- Name: profit_forecast_runs; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_forecast_runs (
+    run_id uuid NOT NULL,
+    as_of_date date NOT NULL,
+    cutoff_at timestamp with time zone NOT NULL,
+    model_version text NOT NULL,
+    strategy text NOT NULL,
+    valuation_basis text NOT NULL,
+    cost_as_of timestamp with time zone NOT NULL,
+    input_hash text NOT NULL,
+    manifest jsonb NOT NULL,
+    order_count integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_pf_run_basis CHECK (((valuation_basis = ANY (ARRAY['as_of'::text, 'restated'::text])) AND ((valuation_basis = 'restated'::text) OR (cost_as_of <= cutoff_at)))),
+    CONSTRAINT ck_pf_run_count CHECK ((order_count >= 0)),
+    CONSTRAINT ck_pf_run_cutoff CHECK ((cutoff_at = (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))),
+    CONSTRAINT ck_pf_run_hash CHECK ((input_hash ~ '^[0-9a-fA-F]{64}$'::text)),
+    CONSTRAINT ck_pf_run_manifest CHECK ((jsonb_typeof(manifest) = 'object'::text))
+);
+
+
 -- Name: shop_fee_rate_estimates; Type: TABLE; Schema: reporting; Owner: -
 
 CREATE TABLE IF NOT EXISTS reporting.shop_fee_rate_estimates (
@@ -4445,6 +4529,24 @@ ALTER TABLE ONLY reporting.product_profit_daily
     ADD CONSTRAINT product_profit_daily_pkey PRIMARY KEY (id);
 
 
+-- Name: profit_forecast_orders profit_forecast_orders_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_orders
+    ADD CONSTRAINT profit_forecast_orders_pkey PRIMARY KEY (run_id, order_pk);
+
+
+-- Name: profit_forecast_outcomes profit_forecast_outcomes_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_outcomes
+    ADD CONSTRAINT profit_forecast_outcomes_pkey PRIMARY KEY (order_pk, observed_at);
+
+
+-- Name: profit_forecast_runs profit_forecast_runs_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_runs
+    ADD CONSTRAINT profit_forecast_runs_pkey PRIMARY KEY (run_id);
+
+
 -- Name: shop_fee_rate_estimates shop_fee_rate_estimates_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
 
 ALTER TABLE ONLY reporting.shop_fee_rate_estimates
@@ -5389,6 +5491,26 @@ CREATE INDEX IF NOT EXISTS ix_focused_spus_active_membership ON reporting.focuse
 CREATE INDEX IF NOT EXISTS ix_focused_spus_active_updated ON reporting.focused_spus USING btree (shop_pk, updated_at DESC, spu_id) WHERE (active IS TRUE);
 
 
+-- Name: ix_pf_orders_order_run; Type: INDEX; Schema: reporting; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_pf_orders_order_run ON reporting.profit_forecast_orders USING btree (order_pk, run_id);
+
+
+-- Name: ix_pf_orders_shop_run; Type: INDEX; Schema: reporting; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_pf_orders_shop_run ON reporting.profit_forecast_orders USING btree (shop_pk, run_id);
+
+
+-- Name: ix_pf_outcomes_shop_seen; Type: INDEX; Schema: reporting; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_pf_outcomes_shop_seen ON reporting.profit_forecast_outcomes USING btree (shop_pk, observed_at);
+
+
+-- Name: ix_pf_runs_date_created; Type: INDEX; Schema: reporting; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_pf_runs_date_created ON reporting.profit_forecast_runs USING btree (as_of_date, created_at);
+
+
 -- Name: ix_profit_daily_profit_date; Type: INDEX; Schema: reporting; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_profit_daily_profit_date ON reporting.product_profit_daily USING btree (profit_date);
@@ -5747,6 +5869,36 @@ CREATE OR REPLACE TRIGGER trg_reporting_product_cost_snapshots_touch BEFORE UPDA
 -- Name: product_profit_daily trg_reporting_product_profit_daily_touch; Type: TRIGGER; Schema: reporting; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_reporting_product_profit_daily_touch BEFORE UPDATE ON reporting.product_profit_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: profit_forecast_orders trg_reporting_profit_forecast_orders_append_only; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_orders_append_only BEFORE DELETE OR UPDATE ON reporting.profit_forecast_orders FOR EACH ROW EXECUTE FUNCTION reporting.fn_profit_forecast_append_only();
+
+
+-- Name: profit_forecast_orders trg_reporting_profit_forecast_orders_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_orders_touch BEFORE UPDATE ON reporting.profit_forecast_orders FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: profit_forecast_outcomes trg_reporting_profit_forecast_outcomes_append_only; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_outcomes_append_only BEFORE DELETE OR UPDATE ON reporting.profit_forecast_outcomes FOR EACH ROW EXECUTE FUNCTION reporting.fn_profit_forecast_append_only();
+
+
+-- Name: profit_forecast_outcomes trg_reporting_profit_forecast_outcomes_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_outcomes_touch BEFORE UPDATE ON reporting.profit_forecast_outcomes FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: profit_forecast_runs trg_reporting_profit_forecast_runs_append_only; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_runs_append_only BEFORE DELETE OR UPDATE ON reporting.profit_forecast_runs FOR EACH ROW EXECUTE FUNCTION reporting.fn_profit_forecast_append_only();
+
+
+-- Name: profit_forecast_runs trg_reporting_profit_forecast_runs_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_runs_touch BEFORE UPDATE ON reporting.profit_forecast_runs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: shop_fee_rate_estimates trg_reporting_shop_fee_rate_estimates_touch; Type: TRIGGER; Schema: reporting; Owner: -
@@ -6351,6 +6503,36 @@ ALTER TABLE ONLY reporting.product_cost_snapshots
 
 ALTER TABLE ONLY reporting.product_profit_daily
     ADD CONSTRAINT product_profit_daily_channel_product_id_fkey FOREIGN KEY (spu_pk) REFERENCES commerce.products_spu(id) ON DELETE RESTRICT;
+
+
+-- Name: profit_forecast_orders profit_forecast_orders_order_pk_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_orders
+    ADD CONSTRAINT profit_forecast_orders_order_pk_fkey FOREIGN KEY (order_pk) REFERENCES commerce.sales_orders(id) ON DELETE RESTRICT;
+
+
+-- Name: profit_forecast_orders profit_forecast_orders_run_id_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_orders
+    ADD CONSTRAINT profit_forecast_orders_run_id_fkey FOREIGN KEY (run_id) REFERENCES reporting.profit_forecast_runs(run_id) ON DELETE RESTRICT;
+
+
+-- Name: profit_forecast_orders profit_forecast_orders_shop_pk_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_orders
+    ADD CONSTRAINT profit_forecast_orders_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
+
+
+-- Name: profit_forecast_outcomes profit_forecast_outcomes_order_pk_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_outcomes
+    ADD CONSTRAINT profit_forecast_outcomes_order_pk_fkey FOREIGN KEY (order_pk) REFERENCES commerce.sales_orders(id) ON DELETE RESTRICT;
+
+
+-- Name: profit_forecast_outcomes profit_forecast_outcomes_shop_pk_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_outcomes
+    ADD CONSTRAINT profit_forecast_outcomes_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
 
 
 -- Name: shop_fee_rate_estimates shop_fee_rate_estimates_shop_pk_fkey; Type: FK CONSTRAINT; Schema: reporting; Owner: -
