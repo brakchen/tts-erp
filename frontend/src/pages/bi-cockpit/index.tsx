@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } from '@heroui/react';
-import { displayShopName } from '../../shared/shop-name';
+import { Alert, Button, Card, Chip, Input, Label, Tabs, TextField, toast } from '@heroui/react';
+import ShopPicker from './ShopPicker';
+import OutstandingProfit from './OutstandingProfit';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 import ShopComparison from './ShopComparison';
@@ -224,83 +225,75 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           </dl>}
       </Card.Content>
     </Card>
-    <Card>
-      <Card.Content>
-        <div className="flex flex-wrap items-end gap-3">
-          <Select
-            className="min-w-56"
-            aria-label="店铺"
-            value={`shop:${draftShopPk ?? 'all'}`}
-            onChange={(key) => {
-              if (typeof key !== 'string') return;
-              if (key === 'shop:all') { setDraftShopPk(null); return; }
-              const value = Number(key.slice(5));
-              if (Number.isSafeInteger(value) && value > 0) setDraftShopPk(value);
-            }}
-          >
-            <Label>店铺</Label>
-            <Select.Trigger className="h-11 w-full"><Select.Value /><Select.Indicator /></Select.Trigger>
-            <Select.Popover><ListBox>
-              <ListBox.Item id="shop:all" textValue="全部店铺">全部店铺</ListBox.Item>
-              {draftShopPk !== null && !shops.some((shop) => shop.id === draftShopPk) && <ListBox.Item id={`shop:${draftShopPk}`} textValue={`店铺 ${draftShopPk}`}>{`店铺 ${draftShopPk}`}</ListBox.Item>}
-              {shops.map((shop) => {
-                const label = `${displayShopName(shop, shop.shop_id)} · ${shop.region ?? '?'}`;
-                return <ListBox.Item key={shop.id} id={`shop:${shop.id}`} textValue={label}>{label}</ListBox.Item>;
-              })}
-            </ListBox></Select.Popover>
-          </Select>
-          <div className="flex flex-wrap items-end gap-1" role="group" aria-label="对比周期">
-            {(Object.keys(presets) as Period[]).map((p) => <Button key={p}
-              variant={appliedRange === null && p === appliedPeriod ? 'primary' : 'ghost'}
-              aria-pressed={appliedRange === null && p === appliedPeriod}
-              isDisabled={retryBlocked} onPress={() => usePreset(p)}>{presets[p]}</Button>)}
-          </div>
-          <TextField className="min-w-36">
-            <Label>开始日期</Label>
-            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDateError(''); }} />
-          </TextField>
-          <TextField className="min-w-36">
-            <Label>结束日期</Label>
-            <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDateError(''); }} />
-          </TextField>
-          <Button isDisabled={retryBlocked} onPress={runQuery}>查询</Button>
-          <p className="ml-auto text-sm text-muted">
-            {!loading && payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
-          </p>
-        </div>
-      </Card.Content>
-    </Card>
-    <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={appliedRange} shopPk={shopPk} refresh={refresh} />
-
-    <div aria-busy={loading} className="grid min-w-0 gap-6">
-      {loading ? <CockpitSkeleton /> : payload && totals && <>
-        {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <MetricCard label="GMV" value={formatMoney(totals.gmv)} hint="已付款订单行金额，CNY" change={displayChange(totals.gmv, payload.previous?.gmv ?? null)} />
-          <MetricCard label="净收入" value={formatMoney(totals.net_revenue)} hint="结算净额 + 未结算净额估算" />
-          <MetricCard label="净利" value={formatMoney(totals.net_profit)} hint="净收入 − 采购成本 − 取消全损货本 − 广告消耗" tone={(toNumber(totals.net_profit) ?? 0) < 0 ? 'danger' : undefined} />
-          <MetricCard label="广告花费" value={formatMoney(totals.ad_spend)} hint="产品维度广告消耗，CNY" change={displayChange(totals.ad_spend, payload.previous?.ad_spend ?? null)} />
-          <MetricCard label="真实 ROI" value={formatRoi(totals.roi_real)} hint="已结算口径；无样本显示 —" />
-          <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), payload.previous ? String(payload.previous.order_count) : null)} />
-        </div>
-
+    <Tabs defaultSelectedKey="business" className="min-w-0">
+      <Tabs.ListContainer className="w-fit max-w-full">
+        <Tabs.List aria-label="经营视图">
+          <Tabs.Tab id="business" className="w-auto whitespace-nowrap">经营概览<Tabs.Indicator /></Tabs.Tab>
+          <Tabs.Tab id="outstanding" className="w-auto whitespace-nowrap">未结清利润<Tabs.Indicator /></Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel id="business" className="grid min-w-0 gap-6">
         <Card>
-          <Card.Header>
-            <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
-            <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
-          </Card.Header>
-          <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
+          <Card.Content>
+            <div className="flex flex-wrap items-end gap-3">
+              <ShopPicker shops={shops} shopPk={draftShopPk} onChange={setDraftShopPk} />
+              <div className="flex flex-wrap items-end gap-1" role="group" aria-label="对比周期">
+                {(Object.keys(presets) as Period[]).map((p) => <Button key={p}
+                  variant={appliedRange === null && p === appliedPeriod ? 'primary' : 'ghost'}
+                  aria-pressed={appliedRange === null && p === appliedPeriod}
+                  isDisabled={retryBlocked} onPress={() => usePreset(p)}>{presets[p]}</Button>)}
+              </div>
+              <TextField className="min-w-36">
+                <Label>开始日期</Label>
+                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDateError(''); }} />
+              </TextField>
+              <TextField className="min-w-36">
+                <Label>结束日期</Label>
+                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDateError(''); }} />
+              </TextField>
+              <Button isDisabled={retryBlocked} onPress={runQuery}>查询</Button>
+              <p className="ml-auto text-sm text-muted">
+                {!loading && payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
+              </p>
+            </div>
+          </Card.Content>
         </Card>
+        <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={appliedRange} shopPk={shopPk} refresh={refresh} />
 
-        <Card>
-          <Card.Header>
-            <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
-            <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
-          </Card.Header>
-          <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
-        </Card>
-      </>}
-    </div>
+        <div aria-busy={loading} className="grid min-w-0 gap-6">
+          {loading ? <CockpitSkeleton /> : payload && totals && <>
+            {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <MetricCard label="GMV" value={formatMoney(totals.gmv)} hint="已付款订单行金额，CNY" change={displayChange(totals.gmv, payload.previous?.gmv ?? null)} />
+              <MetricCard label="净收入" value={formatMoney(totals.net_revenue)} hint="结算净额 + 未结算净额估算" />
+              <MetricCard label="净利" value={formatMoney(totals.net_profit)} hint="净收入 − 采购成本 − 取消全损货本 − 广告消耗" tone={(toNumber(totals.net_profit) ?? 0) < 0 ? 'danger' : undefined} />
+              <MetricCard label="广告花费" value={formatMoney(totals.ad_spend)} hint="产品维度广告消耗，CNY" change={displayChange(totals.ad_spend, payload.previous?.ad_spend ?? null)} />
+              <MetricCard label="真实 ROI" value={formatRoi(totals.roi_real)} hint="已结算口径；无样本显示 —" />
+              <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), payload.previous ? String(payload.previous.order_count) : null)} />
+            </div>
+
+            <Card>
+              <Card.Header>
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
+                <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
+              </Card.Header>
+              <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
+            </Card>
+
+            <Card>
+              <Card.Header>
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
+                <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
+              </Card.Header>
+              <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
+            </Card>
+          </>}
+        </div>
+      </Tabs.Panel>
+      <Tabs.Panel id="outstanding" className="min-w-0">
+        <OutstandingProfit rootPath={bootstrap.rootPath} shops={shops} initialShopPk={shopPk} />
+      </Tabs.Panel>
+    </Tabs>
   </div>;
 }
 

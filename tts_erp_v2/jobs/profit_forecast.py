@@ -1,0 +1,77 @@
+"""Hourly T-1 forecast and independent reconciliation of prior predictions."""
+
+from __future__ import annotations
+
+import os
+import re
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
+from tts_erp_v2.jobs.runner import run_job
+
+JOB_NAME = "analytics.profit_forecast"
+
+
+def _forecast(
+    session: Session, now: datetime, path: str, sha256: str
+) -> dict[str, Any]:
+    # The worker must still reconcile when the prediction bundle is not installed.
+    from tts_erp_v2.analytics.forecast_audit.daily import run_daily
+
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise ValueError("invalid model digest")
+    result = run_daily(session, now=now, model_path=Path(path), expected_sha256=sha256)
+    # The scheduler logs the entire return value. Never forward runtime
+    # diagnostics, inputs or raw exception messages into logs or sync_jobs.
+    return {
+        "as_of_date": date.fromisoformat(result["as_of_date"]).isoformat(),
+        "run_id": str(UUID(result["run_id"])) if result["run_id"] is not None else None,
+        "order_count": int(result["order_count"]),
+        "inserted": bool(result["inserted"]),
+    }
+
+
+def run_scheduled(session: Session) -> dict[str, Any]:
+    """Commit each stage separately and let the job audit reflect partial failures."""
+    now = datetime.now(UTC)
+    path = os.getenv("TTS_ERP_FORECAST_MODEL_PATH", "").strip()
+    digest = os.getenv("TTS_ERP_FORECAST_MODEL_SHA256", "").strip().lower()
+    failures: list[str] = []
+    result: dict[str, Any] = {
+        "forecast_enabled": bool(path and digest),
+        "inserted": False,
+        "order_count": 0,
+        "as_of_date": None,
+        "run_id": None,
+        "outcomes_inserted": 0,
+    }
+    with run_job(session, job_name=JOB_NAME) as job:
+        if result["forecast_enabled"]:
+            try:
+                with session.begin():
+                    forecast = _forecast(session, now, path, digest)
+                result.update(forecast)
+            except Exception:  # noqa: BLE001 - re-raise sanitized failure after settlement
+                failures.append("forecast")
+        try:
+            with session.begin():
+                count = sync_outcomes(session, observed_at=now)
+            result["outcomes_inserted"] = count
+        except Exception:  # noqa: BLE001 - never log raw transaction parameters
+            failures.append("settlement")
+        job.rows_total = result["order_count"] + result["outcomes_inserted"]
+        job.rows_inserted = result["outcomes_inserted"] + (
+            result["order_count"] if result["inserted"] else 0
+        )
+        job.extra = result
+        if failures:
+            result["failed_stages"] = failures
+            # Raise after leaving the handlers so the logged traceback has no
+            # implicit exception chain containing SQL parameters or order data.
+            raise RuntimeError("profit forecast stage failed: " + ", ".join(failures))
+    return result

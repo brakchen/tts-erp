@@ -1,0 +1,398 @@
+"""Real ERP tables through the daily V14/V15 pipeline, using a tiny numerical tree."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+
+from tests._job_invocation import authorize_test_shop
+from tests.analytics.test_forecast_settlement import _tx
+from tts_erp_v2.analytics.forecast_audit.daily import JOBS, run_daily
+from tts_erp_v2.analytics.forecast_audit.review import review_run
+from tts_erp_v2.analytics.forecast_audit.serving import NUM, STAGES, STATES
+from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
+from tts_erp_v2.db.models.after_sales import Case
+from tts_erp_v2.db.models.commerce import (
+    ChannelAccount,
+    ChannelProduct,
+    SalesOrder,
+    SalesOrderLine,
+)
+from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
+from tts_erp_v2.db.models.integration import RawRecord, SyncJob
+from tts_erp_v2.db.models.procurement import ManualProductCost
+from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
+
+CUT = datetime(2099, 10, 9, 17, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+
+
+def _add(session, obj):
+    session.add(obj)
+    session.flush()
+    return obj
+
+
+def _model(shop: int, support: int = 30):
+    return {
+        "version": "stage-eb-v15",
+        "fit_day": "2099-10-07",
+        "price_time": (CUT - HOUR).isoformat(),
+        "strategy": "age_half",
+        "num": NUM,
+        "stages": STAGES,
+        "shop_order": [shop],
+        "shops": {
+            shop: {
+                "support": support,
+                "n": 50,
+                "pool": 200,
+                "original": "0.70",
+                "keep": "0.80",
+                "reverse": "-20000",
+                "cat_loss": "-5",
+                "rates": {k: ["0.1", "0"] for k in STATES},
+            }
+        },
+        "stress_rate": "0.05",
+        "risks": {
+            i: {
+                "app": 10,
+                "loss_app": 9,
+                "no_app": 30,
+                "loss_without_app": 0,
+                "p_if_open": "0.9",
+            }
+            for i in range(16)
+        },
+        "trees": [{"splits": [[0, 3]], "leaves": [5, -5]}],
+        "scale": 1,
+        "bias": 0,
+    }
+
+
+@pytest.fixture
+def setup(db_session, tmp_path):
+    s = db_session
+    shop = _add(
+        s,
+        ChannelAccount(
+            platform="tiktok",
+            shop_id="TEST_PF_PIPE",
+            account_name="TEST_PF_PIPE",
+            region="VN",
+        ),
+    )
+    authorize_test_shop(s, shop.id, shop.shop_id)
+    product = _add(
+        s, ChannelProduct(shop_pk=shop.id, spu_id="TEST_PRODUCT_PF", status="ACTIVATE")
+    )
+    for name in JOBS:
+        _add(
+            s,
+            SyncJob(
+                job_name=name,
+                status="succeeded",
+                extra={"shop_id": shop.shop_id},
+                started_at=CUT - HOUR,
+                finished_at=CUT - HOUR / 2,
+            ),
+        )
+    snap = _add(
+        s,
+        ExchangeRateSnapshot(
+            base_code="USD",
+            upstream_last_update=CUT - HOUR,
+            fetched_at=CUT - HOUR,
+            rates_count=2,
+        ),
+    )
+    for code, rate in (("CNY", 7), ("VND", 28000)):
+        _add(
+            s,
+            ExchangeRate(
+                snapshot_id=snap.id, base_code="USD", target_code=code, rate=rate
+            ),
+        )
+    for when, to, cost in ((CUT - HOUR, CUT, 30), (CUT, None, 35)):
+        _add(
+            s,
+            ManualProductCost(
+                spu_pk=product.id,
+                unit_cost=cost,
+                currency="CNY",
+                valid_from=when,
+                valid_to=to,
+                created_at=when,
+            ),
+        )
+    path = tmp_path / "bundle.json"
+
+    def publish(model=None):
+        path.write_text(json.dumps(model or _model(shop.id)), encoding="utf8")
+        return run_daily(
+            s,
+            now=CUT + HOUR,
+            model_path=path,
+            expected_sha256=sha256(path.read_bytes()).hexdigest(),
+        )
+
+    def order(key, **kwargs):
+        o = _add(
+            s,
+            SalesOrder(
+                shop_pk=shop.id,
+                order_id="TEST_PF_" + key,
+                currency="VND",
+                order_time=kwargs.pop("order_time", CUT - HOUR * 30),
+                status="DELIVERED",
+                **kwargs,
+            ),
+        )
+        _add(
+            s,
+            SalesOrderLine(
+                order_pk=o.id,
+                external_line_id="TEST_LINE_" + key,
+                spu_pk=product.id,
+                quantity=1,
+                currency="VND",
+                unit_price=400000,
+            ),
+        )
+        return o
+
+    return shop, publish, order
+
+
+def test_both_paths_and_real_reconciliation(db_session, setup):
+    shop, publish, order = setup
+    pre = order("early")
+    signed = order("signed", delivered_at=CUT - HOUR)
+    delayed = order(
+        "late", order_time=CUT - 30 * 24 * HOUR, delivered_at=CUT - 17 * 24 * HOUR
+    )
+    pending = order("book", delivered_at=CUT - 4 * HOUR)
+    _tx(db_session, pending, CUT - HOUR, 180000, status="PROCESSING")
+    paid = order("closed")
+    _tx(db_session, paid, CUT - HOUR, 300000)
+    order("future", order_time=CUT)
+    order("cancel", cancelled_at=CUT - HOUR)
+    result = publish()
+    assert result["inserted"] and result["order_count"] == 4
+    assert result["as_of_date"] == "2099-10-09"
+    assert not publish()["inserted"]
+    key = UUID(result["run_id"])
+    report = review_run(db_session, key, known_at=CUT + HOUR)
+    assert report["run"]["manifest"]["shop_pks"] == [shop.id]
+    rows = {r["order_pk"]: r for r in report["orders"]}
+    assert rows[pre.id]["selected_model"] == "cat"
+    assert rows[pre.id]["expected_cny"] == Decimal("44.2")
+    assert Decimal(rows[pre.id]["candidates"]["v14"]["expected_cny"]) == Decimal("32.5")
+    assert rows[signed.id]["selected_model"] == "status_mid"
+    assert rows[signed.id]["loss_probability"] == Decimal("0.05")
+    assert rows[signed.id]["expected_cny"] == Decimal("41.00")
+    assert rows[signed.id]["stress_cny"] == 36
+    assert rows[delayed.id]["signed_age"] == 16
+    assert rows[delayed.id]["selected_model"] == "status"
+    assert rows[delayed.id]["loss_probability"] == Decimal("0.1")
+    assert "over_21_days" in rows[delayed.id]["features"]["quality_flags"]
+    assert rows[pending.id]["expected_cny"] == rows[pending.id]["stress_cny"] == 15
+    assert rows[pending.id]["loss_probability"] is None
+    _tx(db_session, signed, CUT + HOUR, 320000)
+    assert sync_outcomes(db_session, observed_at=CUT + HOUR * 2) == 4
+    assert sync_outcomes(db_session, observed_at=CUT + HOUR * 3) == 0
+    check = review_run(db_session, key, known_at=CUT + HOUR * 3)
+    assert check["totals"]["confirmed_count"] == 1
+    assert check["totals"]["actual_cny"] is None
+    assert check["totals"]["matched_actual_cny"] == 45
+    assert check["totals"]["matched_error_components_cny"]["cost"] == 5
+
+
+def test_historical_versions_and_multiple_applications(db_session, setup):
+    shop, publish, order = setup
+    o = order(
+        "history",
+        delivered_at=CUT - HOUR,
+        order_modify_time=CUT + HOUR,
+        cancelled_at=CUT - HOUR,
+    )
+    _add(
+        db_session,
+        RawRecord(
+            endpoint="/order/202309/orders/search",
+            external_id=o.order_id,
+            captured_at=CUT - HOUR,
+            synced_at=CUT - HOUR,
+            payload={
+                "id": o.order_id,
+                "create_time": int(o.order_time.timestamp()),
+                "update_time": int((CUT - HOUR).timestamp()),
+                "delivered_time": int((CUT - HOUR).timestamp()),
+                "line_items": [
+                    {
+                        "id": "TEST_LINE_history",
+                        "currency": "VND",
+                        "sale_price": "400000",
+                    }
+                ],
+            },
+        ),
+    )
+    for key in ("TEST_CASE_WITHDRAWN", "TEST_CASE_ACTIVE"):
+        _add(
+            db_session,
+            Case(
+                shop_pk=shop.id,
+                order_pk=o.id,
+                external_case_id=key,
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_COMPLETE",
+                synced_at=CUT - HOUR,
+            ),
+        )
+        for t, state in (
+            (CUT - HOUR, "RETURN_OR_REFUND_REQUEST_PENDING"),
+            (
+                CUT - HOUR / 2 if key.endswith("WITHDRAWN") else CUT,
+                "RETURN_OR_REFUND_REQUEST_CANCEL",
+            ),
+        ):
+            _add(
+                db_session,
+                RawRecord(
+                    endpoint="/return_refund/202309/returns/search",
+                    external_id=key,
+                    captured_at=t,
+                    synced_at=t,
+                    payload={
+                        "order_id": o.order_id,
+                        "update_time": int(t.timestamp()),
+                        "return_status": state,
+                    },
+                ),
+            )
+    _add(
+        db_session,
+        RawRecord(
+            endpoint="/return_refund/202309/returns/search",
+            external_id="TEST_CASE_ACTIVE",
+            captured_at=CUT - HOUR / 4,
+            synced_at=CUT - HOUR / 4,
+            payload={
+                "order_id": "TEST_OTHER",
+                "return_status": "RETURN_OR_REFUND_REQUEST_CANCEL",
+            },
+        ),
+    )
+    r = review_run(db_session, UUID(publish()["run_id"]), known_at=CUT)["orders"][0]
+    assert r["stage"] == "SIGNED" and r["features"]["claim_live"]
+    assert r["loss_probability"] == Decimal("0.9")
+    assert r["expected_cny"] == -27
+
+
+def test_weak_coverage_and_new_shop(db_session, setup):
+    shop, publish, order = setup
+    order("signed", delivered_at=CUT - HOUR)
+    order("pre")
+    job = db_session.scalar(
+        select(SyncJob).where(
+            SyncJob.job_name == "tiktok.after_sales", SyncJob.started_at == CUT - HOUR
+        )
+    )
+    job.rows_failed = 1
+    db_session.flush()
+    report = review_run(
+        db_session, UUID(publish(_model(shop.id, 29))["run_id"]), known_at=CUT
+    )
+    assert "claims_incomplete" in report["run"]["manifest"]["data_flags"]
+    assert report["totals"]["signed"]["unbilled_full_loss_rate"] == Decimal("0.1")
+    assert {o["selected_model"] for o in report["orders"]} == {"status_mid", "v14"}
+
+
+def test_empty_pool_and_failed_publication_guards(db_session, setup, tmp_path):
+    shop, publish, _ = setup
+    bad = _model(shop.id)
+    bad["price_time"] = (CUT + HOUR).isoformat()
+    with pytest.raises(ValueError, match="later evidence"):
+        publish(bad)
+    with pytest.raises(ValueError, match="checksum"):
+        run_daily(
+            db_session,
+            now=CUT,
+            model_path=tmp_path / "bundle.json",
+            expected_sha256="0" * 64,
+        )
+    job = db_session.scalar(
+        select(SyncJob).where(
+            SyncJob.job_name == "tiktok.orders", SyncJob.started_at == CUT - HOUR
+        )
+    )
+    job.rows_failed = 1
+    db_session.flush()
+    with pytest.raises(ValueError, match="orders sync"):
+        publish()
+    assert not db_session.scalar(
+        select(ProfitForecastRun).where(ProfitForecastRun.cutoff_at == CUT)
+    )
+    job.rows_failed = 0
+    db_session.flush()
+    result = publish()
+    assert result["inserted"] and result["order_count"] == 0
+    assert (
+        review_run(db_session, UUID(result["run_id"]), known_at=CUT)["totals"][
+            "expected_cny"
+        ]
+        == 0
+    )
+
+
+def test_delivery_day_fifteen_uses_live_risk_and_recent_receipts(db_session, setup):
+    from tts_erp_v2.analytics.outstanding_profit import read_snapshot
+    from tts_erp_v2.db.models.fulfillment import Shipment, TrackingEvent
+
+    shop, publish, order = setup
+    o = order("D15", order_time=CUT - 23 * 24 * HOUR)
+    shipment = _add(
+        db_session,
+        Shipment(
+            order_pk=o.id,
+            external_package_id="TEST_PF_PACKAGE",
+            synced_at=CUT - 20 * 24 * HOUR,
+        ),
+    )
+    for action, seen in ((50101, CUT - 16 * 24 * HOUR), (80101, CUT)):
+        _add(
+            db_session,
+            TrackingEvent(
+                shipment_id=shipment.id,
+                external_event_key=f"TEST_EVT_{action}",
+                action_code=action,
+                event_at=seen - HOUR,
+                synced_at=seen,
+            ),
+        )
+    result = publish()
+    row = review_run(db_session, UUID(result["run_id"]), known_at=CUT)["orders"][0]
+    assert row["signed_age"] == 15 and row["stage"] == "SIGNED"
+    assert row["features"]["action_codes"] == [50101]
+    assert row["loss_probability"] == Decimal("0.05")
+    assert row["expected_cny"] == Decimal("45.75")
+    response = read_snapshot(
+        db_session,
+        [{"shop_pk": shop.id, "shop_alias": "TEST_STORE", "account_name": None}],
+        as_of_date=None,
+        run_id=None,
+        known_at=CUT + HOUR,
+    )
+    assert response["run"]["runId"] == result["run_id"]
+    assert response["totals"]["expectedContributionCny"] == "45.75"
+    assert response["totals"]["v14ContributionCny"] == "32.50"
+    assert response["totals"]["stressContributionCny"] == "40.75"
+    assert response["totals"]["actualContributionCny"] is None

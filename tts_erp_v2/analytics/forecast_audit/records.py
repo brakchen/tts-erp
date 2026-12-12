@@ -41,6 +41,7 @@ class Manifest(Record):
     source_watermarks: dict[Code, AwareDatetime] = Field(min_length=1)
     stress_rate: Rate
     data_flags: tuple[Code, ...] = ()
+    shop_pks: tuple[PositiveInt, ...] = ()
 
 
 class LineCost(Record):
@@ -92,6 +93,8 @@ class Features(Record):
     event_times: dict[Code, AwareDatetime] = Field(default_factory=dict)
     signals: tuple[Signal, ...] = ()
     quality_flags: tuple[Code, ...] = ()
+    transaction_pks: tuple[PositiveInt, ...] = ()
+    statement_sha256: Digest | None = None
 
 
 class Candidate(Record):
@@ -149,7 +152,7 @@ class Forecast(Record):
     valuation_basis: Literal["as_of", "restated"]
     cost_as_of: AwareDatetime
     manifest: Manifest
-    orders: tuple[Prediction, ...] = Field(min_length=1)
+    orders: tuple[Prediction, ...]
 
     @model_validator(mode="after")
     def validate_cutoff(self) -> Self:
@@ -164,6 +167,14 @@ class Forecast(Record):
             stamp > boundary for stamp in self.manifest.source_watermarks.values()
         ):
             raise ValueError("model or source watermark after cutoff")
+        scope = set(self.manifest.shop_pks)
+        if not scope and not self.orders:
+            raise ValueError("empty runs need explicit shop coverage")
+        if scope and (
+            len(scope) != len(self.manifest.shop_pks)
+            or any(o.shop_pk not in scope for o in self.orders)
+        ):
+            raise ValueError("invalid forecast shop coverage")
         if len({o.order_pk for o in self.orders}) != len(self.orders):
             raise ValueError("duplicate forecast order")
         for order in self.orders:

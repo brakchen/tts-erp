@@ -1,0 +1,189 @@
+"""System tick, isolated business writes and sanitization of scheduler output."""
+
+from __future__ import annotations
+
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from scripts import watchdog_sync
+from tts_erp_v2.db.models import SyncJob
+from tts_erp_v2.jobs import profit_forecast as job
+from tts_erp_v2.sync_worker.registry import JOBS
+
+pytestmark = [pytest.mark.domain_sync, pytest.mark.layer_integration]
+
+MODEL = "TTS_ERP_FORECAST_MODEL_PATH"
+SHA = "TTS_ERP_FORECAST_MODEL_SHA256"
+PATH = "TEST_PRIVATE_MODEL"
+PRIVATE = "TEST_PRIVATE_ORDER_AND_SQL"
+DIGEST = "a" * 64
+SPEC = JOBS["analytics.profit_forecast"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_job(monkeypatch):
+    monkeypatch.setattr(job, "JOB_NAME", "TEST_" + SPEC.job_name)
+    monkeypatch.setenv(MODEL, PATH)
+    monkeypatch.setenv(SHA, DIGEST.upper())
+
+
+def _audit(session):
+    return session.scalars(
+        select(SyncJob).where(SyncJob.job_name == job.JOB_NAME)
+    ).one()
+
+
+def test_registry_and_unconfigured_heartbeat(db_session, monkeypatch):
+    assert SPEC.module_path == job.__name__
+    assert SPEC.entrypoint == "run_scheduled"
+    assert not SPEC.is_tiktok and not SPEC.needs_token_registry
+    assert SPEC.interval_seconds == 3600
+    monkeypatch.delenv(MODEL)
+    monkeypatch.delenv(SHA)
+    result = job.run_scheduled(db_session)
+    assert result["forecast_enabled"] is False
+    assert result["outcomes_inserted"] == 0
+    assert not db_session.in_transaction()
+    row = _audit(db_session)
+    assert row.status == "succeeded" and row.extra == result
+    # Borrow the fixture connection: this watchdog run sees only our TEST_ job.
+    factory = sessionmaker(
+        bind=db_session.get_bind(), join_transaction_mode="create_savepoint"
+    )
+    jobs = {job.JOB_NAME: SPEC}
+    assert (
+        watchdog_sync.evaluate(
+            factory, now=row.started_at + timedelta(hours=2), jobs=jobs
+        )
+        == []
+    )
+    (finding,) = watchdog_sync.evaluate(
+        factory, now=row.started_at + timedelta(hours=4), jobs=jobs
+    )
+    assert finding.rule == "stale_success"
+    assert finding.details["threshold_seconds"] == 10800
+
+
+@pytest.mark.parametrize("missing", [MODEL, SHA])
+def test_incomplete_configuration_still_reconciles(db_session, monkeypatch, missing):
+    monkeypatch.delenv(missing)
+    monkeypatch.setattr(
+        job, "_forecast", lambda *a: pytest.fail("prediction must stay off")
+    )
+    monkeypatch.setattr(job, "sync_outcomes", lambda *a, **kw: 4)
+    result = job.run_scheduled(db_session)
+    assert result["forecast_enabled"] is False
+    row = _audit(db_session)
+    assert row.rows_inserted == row.rows_total == 4
+
+
+@pytest.mark.parametrize("inserted", [True, False])
+def test_daily_once_and_outcome_counts(db_session, monkeypatch, inserted):
+    run_id = str(uuid4())
+    seen = []
+
+    def daily(session, *, now, model_path, expected_sha256):
+        assert now.tzinfo is UTC and model_path == Path(PATH)
+        assert expected_sha256 == DIGEST
+        seen.append((now, session.get_transaction()))
+        return {
+            "as_of_date": "2026-12-11",
+            "order_count": 7,
+            "run_id": run_id,
+            "inserted": inserted,
+            "debug": PRIVATE,
+        }
+
+    def reconcile(session, *, observed_at):
+        seen.append((observed_at, session.get_transaction()))
+        return 3
+
+    monkeypatch.setitem(
+        sys.modules,
+        "tts_erp_v2.analytics.forecast_audit.daily",
+        SimpleNamespace(run_daily=daily),
+    )
+    monkeypatch.setattr(job, "sync_outcomes", reconcile)
+    result = job.run_scheduled(db_session)
+    assert len(seen) == 2 and seen[0][0] == seen[1][0]
+    assert seen[0][1] is not seen[1][1] and all(tx is not None for _, tx in seen)
+    row = _audit(db_session)
+    assert row.status == "succeeded" and row.rows_total == 10
+    assert row.rows_inserted == (10 if inserted else 3)
+    assert (
+        row.extra
+        == result
+        == {
+            "forecast_enabled": True,
+            "order_count": 7,
+            "as_of_date": "2026-12-11",
+            "inserted": inserted,
+            "outcomes_inserted": 3,
+            "run_id": run_id,
+        }
+    )
+
+
+@pytest.mark.parametrize("failed", ["forecast", "settlement", "both"])
+def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, failed):
+    stages = ["forecast", "settlement"]
+
+    def write(session, stage):
+        # A synthetic write proves that an independent stage survives rollback.
+        session.add(
+            SyncJob(
+                job_name="TEST_SAVED_" + stage,
+                started_at=datetime.now(UTC),
+                status="succeeded",
+            )
+        )
+        session.flush()
+        if stage == failed or failed == "both":
+            raise ValueError(f"{PRIVATE} {PATH} {DIGEST}")
+
+    def daily(session, **kwargs):
+        write(session, "forecast")
+        return {
+            "as_of_date": "2026-12-11",
+            "order_count": 1,
+            "run_id": str(uuid4()),
+            "inserted": True,
+        }
+
+    def reconcile(session, **kwargs):
+        write(session, "settlement")
+        return 2
+
+    monkeypatch.setitem(
+        sys.modules,
+        "tts_erp_v2.analytics.forecast_audit.daily",
+        SimpleNamespace(run_daily=daily),
+    )
+    monkeypatch.setattr(job, "sync_outcomes", reconcile)
+    with pytest.raises(RuntimeError, match="stage failed") as error:
+        job.run_scheduled(db_session)
+    assert not db_session.in_transaction()
+    row = _audit(db_session)
+    assert row.status == "failed"
+    assert row.extra["failed_stages"] == (stages if failed == "both" else [failed])
+    assert row.rows_inserted == {"forecast": 2, "settlement": 1, "both": 0}[failed]
+    saved = db_session.scalars(
+        select(SyncJob.job_name).where(
+            SyncJob.job_name.in_(["TEST_SAVED_" + stage for stage in stages])
+        )
+    ).all()
+    assert saved == [
+        "TEST_SAVED_" + stage
+        for stage in stages
+        if stage not in row.extra["failed_stages"]
+    ]
+    output = f"{error.value} {row.error_message} {row.extra} {caplog.text}"
+    assert not any(s in output for s in (PRIVATE, PATH, DIGEST))
+    assert error.value.__context__ is None

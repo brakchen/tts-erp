@@ -1,10 +1,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
 import { presetToRange } from './comparison';
+
+// HeroUI 切换页签时会读取指示器动画，jsdom 尚未实现 Web Animations API。
+const originalAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');
+beforeAll(() => Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, value: () => [] }));
+afterAll(() => {
+  if (originalAnimations) Object.defineProperty(Element.prototype, 'getAnimations', originalAnimations);
+  else Reflect.deleteProperty(Element.prototype, 'getAnimations');
+});
 
 vi.mock('./CockpitTrend', () => ({ default: () => <div role="img" aria-label="趋势图占位" /> }));
 vi.mock('./CockpitRoiTrend', () => ({
@@ -464,4 +472,22 @@ describe('business cockpit page', () => {
     expect(screen.getByRole('rowheader', { name: '测试店铺' })).toBeVisible();
     expect(screen.queryByRole('rowheader', { name: '第二店铺' })).toBeNull();
   });
+});
+
+it('loads the independent Vietnam-close forecast tab on demand and preserves the overview filters', async () => {
+  const fetchMock = vi.fn(async (url: string) => url.includes('/v2/bi/outstanding-profit')
+    ? json({ asOfDate: '2026-12-11', knownAt: '2026-12-12T02:00:00Z', currency: 'CNY', timeZone: 'Asia/Ho_Chi_Minh',
+      run: null, runs: [], totals: null, rows: [] })
+    : responses(url));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<Cockpit {...props} />);
+  await screen.findByRole('region', { name: 'GMV' });
+  expect(fetchMock.mock.calls.some(([url]) => url.includes('/outstanding-profit'))).toBe(false);
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-04' } });
+  await userEvent.click(screen.getByRole('tab', { name: '未结清利润' }));
+  expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'GMV' })).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: '经营概览' }));
+  expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-04');
+  expect(screen.getByRole('region', { name: 'GMV' })).toBeVisible();
 });

@@ -40,6 +40,10 @@ SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as s
 - 图片下载、对象上传在事务外；写回前校验源 URL，避免旧图覆盖新产品来源。
 - 采购价桥接与订单行关联按主键分批。旧成本快照/粗毛利日报任务已退役，不再重算。
 - 费率先读取聚合值，按店铺写入。
+- `analytics.profit_forecast` 将日末预测与结算核对分为独立业务事务。任一阶段失败均保留另一阶段的成功写入，
+  任务最终标记为 `failed`。`extra.failed_stages` 指明 `forecast` 或 `settlement`。
+  审计与日志只记录阶段名称、日期、批次和汇总计数，避免在原始异常中泄露订单信息与参数。
+  `rows_total` 为成功读取的预测订单数加新增结算观测数，`rows_inserted` 仅计实际新增的明细和观测。
 - 盈利变化物化保留必需的只读 repeatable-read 计算快照，并按 anchor 原子替换，
   避免读到半份派生快照；它没有跨网络的写事务。不得随意把单份替换拆成裸 DELETE
   和独立 INSERT。

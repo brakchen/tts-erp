@@ -206,3 +206,21 @@ PostgreSQL 回滚，不留半成品。
 - `tests/api/test_sync_freshness_overview_api.py`：`/v2/sync/freshness-overview` 五源顺序与标签、广告事实写入、job 成功/失败归因、未运行探针的 unknown 分支、鉴权 401；广告状态 2 小时与售后 12 小时 staleness 边界、运行配置 `sync.status_lights.v1` 阈值接线。
 - `frontend/src/pages/bi-cockpit/*.test.ts(x)`：服务端数值直接展示、Top SPU 深链、错误重试、展示差值边界、数据同步进度区块渲染与失败降级。
 - 手工：同一店铺同一窗口，驾驶舱 KPI 与 `/v2/pages/spu-roi` 的 totals 一致。
+
+## 8. 未结清利润契约
+
+经营驾驶舱新增只读页签，沿用 `page:bi-cockpit`。进入该页签时请求 `GET /v2/bi/outstanding-profit`。可选参数 `as_of_date` 为越南收盘日，省略时由服务端取越南昨日。`shop_pk` 为单店内部主键，省略时返回授权范围内且被该批次覆盖的店铺。`run_id` 为明确选择的批次 UUID，切换店铺或日期时清除。无此批次或无权读取时返回 404。
+
+响应为裸 JSON。前端在 [contracts.ts](../../frontend/src/pages/bi-cockpit/contracts.ts) 校验，使用 [OutstandingProfit.tsx](../../frontend/src/pages/bi-cockpit/OutstandingProfit.tsx) 与 [ForecastTables.tsx](../../frontend/src/pages/bi-cockpit/ForecastTables.tsx) 展示。业务依据见[预测留档与复盘](../business/profit-forecast-audit.md)。
+
+| 响应字段 | 约定 |
+| --- | --- |
+| `asOfDate`、`timeZone`、`currency`、`knownAt` | 业务日、`Asia/Ho_Chi_Minh`、`CNY`、本次核对已知结果的时点 |
+| `run`、`runs` | 当前版本与可选批次。批次包含 `runId`、`modelVersion`、`strategy`、`valuationBasis`、`isOfficial`、`cutoffExclusive`、`costAsOf` 和 `createdAt`。默认仅选正式批次。未标正式的 `as_of` 显示为离线，`restated` 显示为重估 |
+| `totals`、`rows` | 由后端聚合的整批指标和各店指标。店铺多出 `shopPk` 与 `shopName`。无正式批次且未指定版本时，`run` 与 `totals` 均为 `null`，`rows` 为空。已覆盖但零单的店铺仍有一行 |
+| `expectedContributionCny`、`stressContributionCny`、`v14ContributionCny` | 原批次客观、保守与 V14 贡献利润。缺少完整 V14 候选时对照可空。金额为人民币元十进制字符串 |
+| `unbilledFullLossRate`、`signedUnbilledFullLossRate`、`confirmationRate` | 0 到 1 的十进制字符串，分母为零时为 `null`。确认覆盖率按单数，已签收为原未结清范围的子集 |
+| `actualContributionCny`、`expectedMinusActualCny`、`stressMinusActualCny`、`v14MinusActualCny` | 只显示整批全部确认后的实际与三项偏差。正值为高估，负值为低估 |
+| `matchedActualCny`、`matchedExpectedMinusActualCny`、`matchedStressMinusActualCny`、`matchedV14MinusActualCny` | 仅比较同一批已确认订单。部分确认时单表展示，不能填到整批字段 |
+
+金额、比率、总计和差值均直接使用服务端结果。前端只做日期、单位和精度格式化。读取沿用共享请求等待预算、取消机制、冷却与手动重试。接口只提供店铺级汇总。页面不读取订单证据、原始账单或模型特征。

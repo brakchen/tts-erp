@@ -286,3 +286,97 @@ export function decodeFreshnessOverview(value: unknown): FreshnessOverview {
     }),
   };
 }
+
+export interface ForecastRun {
+  runId: string;
+  modelVersion: string;
+  strategy: string;
+  valuationBasis: 'as_of' | 'restated';
+  isOfficial: boolean;
+  cutoffExclusive: string;
+  costAsOf: string;
+  createdAt: string;
+}
+
+function decodeRun(value: unknown): ForecastRun {
+  const run = object(value);
+  if (run.valuationBasis !== 'as_of' && run.valuationBasis !== 'restated') invalid();
+  if (typeof run.isOfficial !== 'boolean' || (run.isOfficial && run.valuationBasis !== 'as_of')) invalid();
+  return {
+    runId: text(run.runId), modelVersion: text(run.modelVersion), strategy: text(run.strategy),
+    valuationBasis: run.valuationBasis, isOfficial: run.isOfficial, cutoffExclusive: text(run.cutoffExclusive),
+    costAsOf: text(run.costAsOf), createdAt: text(run.createdAt),
+  };
+}
+
+// 本接口的金额、概率均为十进制字符串。禁止把缺失字段、空分母或待确认金额转成零。
+function forecastDecimal(value: unknown): string {
+  return typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value) ? value : invalid();
+}
+function forecastSample(value: unknown): DecimalText {
+  return value === null ? null : forecastDecimal(value);
+}
+function forecastRate(value: unknown): DecimalText {
+  const sample = forecastSample(value);
+  return sample === null || (Number(sample) >= 0 && Number(sample) <= 1) ? sample : invalid();
+}
+
+function decodeForecastMetrics(value: unknown) {
+  const m = object(value);
+  const outstandingOrderCount = count(m.outstandingOrderCount);
+  const confirmedOrderCount = count(m.confirmedOrderCount);
+  if (confirmedOrderCount > outstandingOrderCount) invalid();
+  // 部分确认只能核对 matched* 同一批订单，整批实际与偏差必须留空。
+  const fullSample = (entry: unknown) =>
+    confirmedOrderCount < outstandingOrderCount && entry !== null ? invalid() : forecastSample(entry);
+  return {
+    outstandingOrderCount, confirmedOrderCount,
+    unbilledOrderCount: count(m.unbilledOrderCount),
+    processingOrderCount: count(m.processingOrderCount),
+    signedOutstandingOrderCount: count(m.signedOutstandingOrderCount),
+    signedUnbilledOrderCount: count(m.signedUnbilledOrderCount),
+    signedProcessingOrderCount: count(m.signedProcessingOrderCount),
+    signedApplicationRiskOrderCount: count(m.signedApplicationRiskOrderCount),
+    ageOver21OrderCount: count(m.ageOver21OrderCount),
+    fallbackCostLineCount: count(m.fallbackCostLineCount),
+    expectedContributionCny: forecastDecimal(m.expectedContributionCny),
+    stressContributionCny: forecastDecimal(m.stressContributionCny),
+    unbilledContributionCny: forecastDecimal(m.unbilledContributionCny),
+    processingContributionCny: forecastDecimal(m.processingContributionCny),
+    expectedFullLossOrderCount: forecastDecimal(m.expectedFullLossOrderCount),
+    signedOutstandingContributionCny: forecastDecimal(m.signedOutstandingContributionCny),
+    signedUnbilledContributionCny: forecastDecimal(m.signedUnbilledContributionCny),
+    signedProcessingContributionCny: forecastDecimal(m.signedProcessingContributionCny),
+    confirmationRate: forecastRate(m.confirmationRate),
+    unbilledFullLossRate: forecastRate(m.unbilledFullLossRate),
+    signedUnbilledFullLossRate: forecastRate(m.signedUnbilledFullLossRate),
+    v14ContributionCny: forecastSample(m.v14ContributionCny),
+    actualContributionCny: fullSample(m.actualContributionCny),
+    expectedMinusActualCny: fullSample(m.expectedMinusActualCny),
+    stressMinusActualCny: fullSample(m.stressMinusActualCny),
+    v14MinusActualCny: fullSample(m.v14MinusActualCny),
+    matchedActualCny: forecastSample(m.matchedActualCny),
+    matchedExpectedMinusActualCny: forecastSample(m.matchedExpectedMinusActualCny),
+    matchedStressMinusActualCny: forecastSample(m.matchedStressMinusActualCny),
+    matchedV14MinusActualCny: forecastSample(m.matchedV14MinusActualCny),
+  };
+}
+
+export type ForecastMetrics = ReturnType<typeof decodeForecastMetrics>;
+
+export function decodeOutstandingProfit(value: unknown) {
+  const data = object(value);
+  if (data.timeZone !== 'Asia/Ho_Chi_Minh' || data.currency !== 'CNY') invalid();
+  const run = data.run === null ? null : decodeRun(data.run);
+  const totals = data.totals === null ? null : decodeForecastMetrics(data.totals);
+  const rows = array(data.rows, entry => {
+    const row = object(entry);
+    return { shopPk: identity(row.shopPk), shopName: text(row.shopName), ...decodeForecastMetrics(row) };
+  });
+  if ((run === null) !== (totals === null) || (run === null && rows.length > 0)) invalid();
+  return {
+    asOfDate: text(data.asOfDate), knownAt: text(data.knownAt), run, totals, rows, runs: array(data.runs, decodeRun),
+  };
+}
+
+export type OutstandingProfitSnapshot = ReturnType<typeof decodeOutstandingProfit>;

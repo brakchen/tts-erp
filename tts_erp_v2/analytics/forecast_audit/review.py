@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -50,7 +51,11 @@ def list_runs(
             matches = matches.where(Order.shop_pk == shop_pk)
         if order_pk is not None:
             matches = matches.where(Order.order_pk == order_pk)
-        stmt = stmt.where(matches.exists())
+        covered = matches.exists()
+        if shop_pk is not None and order_pk is None:
+            # A declared shop with an empty pool has no order row.
+            covered = covered | Run.manifest["shop_pks"].contains([shop_pk])
+        stmt = stmt.where(covered)
     return [
         _metadata(r)
         for r in session.scalars(
@@ -96,7 +101,12 @@ def _explain(order: Order, observation: Outcome | None, cutoff_at: datetime) -> 
         "error_components_cny": None,
         "brier": None,
     }
-    if observation is None:
+    # An unchanged pending/provisional state carries forward. A confirmation
+    # already known at the open-day boundary cannot validate a later forecast.
+    # Apply this after finding the latest revision to avoid reviving a stale one.
+    if observation is None or (
+        observation.status == "confirmed" and observation.observed_at < cutoff_at
+    ):
         return row
     row.update(
         status=observation.status,
@@ -140,15 +150,15 @@ def _explain(order: Order, observation: Outcome | None, cutoff_at: datetime) -> 
     return row
 
 
-def _summary(rows: list[Row]) -> Row:
+def summarize_orders(rows: list[Row]) -> Row:
     matched = [r for r in rows if r["actual_cny"] is not None]
     complete = len(matched) == len(rows)
     risks = [r for r in matched if r["brier"] is not None]
     unbilled = [r for r in rows if r["bucket"] == "unbilled"]
-    predicted_loss = sum(r["loss_probability"] for r in unbilled)
-    expected = sum(r["expected_cny"] for r in rows)
-    stress = sum(r["stress_cny"] for r in rows)
-    actual = sum(r["actual_cny"] for r in matched)
+    predicted_loss = sum((r["loss_probability"] for r in unbilled), Decimal(0))
+    expected = sum((r["expected_cny"] for r in rows), Decimal(0))
+    stress = sum((r["stress_cny"] for r in rows), Decimal(0))
+    actual = sum((r["actual_cny"] for r in matched), Decimal(0))
     matched_expected = sum(r["expected_cny"] for r in matched)
     matched_stress = sum(r["stress_cny"] for r in matched)
     # A candidate must cover the identical matched population for a fair comparison.
@@ -215,9 +225,9 @@ def _with_signed(rows: list[Row]) -> Row:
     signed = [r for r in rows if r["signed_age"] >= 0]
     open_signed = [r for r in signed if r["bucket"] == "unbilled"]
     return {
-        **_summary(rows),
-        "signed": _summary(signed) if signed else None,
-        "signed_unbilled": _summary(open_signed) if open_signed else None,
+        **summarize_orders(rows),
+        "signed": summarize_orders(signed) if signed else None,
+        "signed_unbilled": summarize_orders(open_signed) if open_signed else None,
     }
 
 
@@ -245,11 +255,7 @@ def order_history(session: Session, order_pk: int, *, known_at: datetime) -> Row
     history = []
     for run, order in forecasts:
         current = next(
-            (
-                s
-                for s in reversed(observations)
-                if s.observed_at >= run.cutoff_at and s.shop_pk == order.shop_pk
-            ),
+            (s for s in reversed(observations) if s.shop_pk == order.shop_pk),
             None,
         )
         history.append(
@@ -263,18 +269,15 @@ def order_history(session: Session, order_pk: int, *, known_at: datetime) -> Row
     }
 
 
-def review_run(
+def review_order_rows(
     session: Session,
-    run_id: UUID,
+    run: Run,
     *,
     known_at: datetime,
-    shop_pk: int | None = None,
+    shop_pks: Collection[int] | None = None,
     order_pk: int | None = None,
-) -> Row:
-    """Positive errors mean overestimation. A reopened bill supersedes a previous confirmation."""
-    run = session.get(Run, run_id)
-    if run is None:
-        raise LookupError("unknown forecast run")
+) -> list[Row]:
+    """Reconcile only the requested shops. A reopened bill supersedes a confirmation."""
     if known_at.utcoffset() is None or known_at < max(run.cutoff_at, run.cost_as_of):
         raise ValueError(
             "review requires an aware time at or after cutoff and valuation"
@@ -284,7 +287,6 @@ def review_run(
         .where(
             Outcome.order_pk == Order.order_pk,
             Outcome.shop_pk == Order.shop_pk,
-            Outcome.observed_at >= run.cutoff_at,
             Outcome.observed_at <= known_at,
         )
         .order_by(Outcome.observed_at.desc())
@@ -302,19 +304,50 @@ def review_run(
                 Outcome.observed_at == latest,
             ),
         )
-        .where(Order.run_id == run_id)
+        .where(Order.run_id == run.run_id)
         .order_by(Order.order_pk)
     )
-    if shop_pk is not None:
-        stmt = stmt.where(Order.shop_pk == shop_pk)
+    if shop_pks is not None:
+        stmt = stmt.where(Order.shop_pk.in_(shop_pks))
     if order_pk is not None:
         stmt = stmt.where(Order.order_pk == order_pk)
     rows = [_explain(o, s, run.cutoff_at) for o, s in session.execute(stmt)]
-    if shop_pk is None and order_pk is None and len(rows) != run.order_count:
+    if shop_pks is None and order_pk is None and len(rows) != run.order_count:
         raise ValueError("forecast population does not match manifest")
-    if not rows:
+    return rows
+
+
+def review_run(
+    session: Session,
+    run_id: UUID,
+    *,
+    known_at: datetime,
+    shop_pk: int | None = None,
+    order_pk: int | None = None,
+) -> Row:
+    """Positive errors mean overestimation. Only declared shops can have zero orders."""
+    run = session.get(Run, run_id)
+    if run is None:
+        raise LookupError("unknown forecast run")
+    rows = review_order_rows(
+        session,
+        run,
+        known_at=known_at,
+        shop_pks=[shop_pk] if shop_pk is not None else None,
+        order_pk=order_pk,
+    )
+    declared = run.manifest.get("shop_pks", [])
+    if not rows and (
+        order_pk is not None
+        or not declared
+        or (shop_pk is not None and shop_pk not in declared)
+    ):
         raise LookupError("no orders in this scope")
     shops = defaultdict(list)
+    if order_pk is None:
+        for key in declared:
+            if shop_pk is None or shop_pk == key:
+                shops[key] = []
     stages = defaultdict(list)
     signed_groups = defaultdict(list)
     for r in rows:
@@ -337,7 +370,7 @@ def review_run(
         "totals": _with_signed(rows),
         "shops": [dict(shop_pk=k, **_with_signed(shops[k])) for k in sorted(shops)],
         "stages": [
-            dict(shop_pk=k[0], bucket=k[1], stage=k[2], **_summary(stages[k]))
+            dict(shop_pk=k[0], bucket=k[1], stage=k[2], **summarize_orders(stages[k]))
             for k in sorted(stages)
         ],
         "signed_unbilled_groups": [
@@ -346,7 +379,7 @@ def review_run(
                 "signed_age": k[1],
                 "connected": k[2],
                 "claim_live": k[3],
-                **_summary(signed_groups[k]),
+                **summarize_orders(signed_groups[k]),
             }
             for k in sorted(signed_groups)
         ],

@@ -99,6 +99,22 @@ FastAPI `build_app()` 工厂，中间件顺序：
 重导出兼容，内部消费者及测试应使用实际职责模块，不依赖 facade 私有执行函数。
 任务事务、联网与失败边界见 [同步事务约束](sync-transaction-boundaries.md)。
 
+#### 未结清利润预测与核对
+
+`analytics.profit_forecast` 在系统池每小时运行一次。任务使用同一 UTC 观测时点，
+先尝试生成越南昨日的日末批次，再核对历史订单。日内重复运行复用已有预测，
+核对会跟进后续结算、更正及账单重新打开。查询见[经营驾驶舱接口](../api/external-api.md#经营驾驶舱未结清利润)。
+
+预测需要在 Sync Worker 的私有环境同时配置 `TTS_ERP_FORECAST_MODEL_PATH`（模型包文件路径）
+和 `TTS_ERP_FORECAST_MODEL_SHA256`（预期的 64 位十六进制 SHA-256）。缺少任一项时
+任务继续核对已有订单，不生成预测。两项都已配置而文件缺失、内容不符或校验失败时，
+预测阶段失败。模型文件不随 API 请求上传。
+
+检查 `integration.sync_jobs` 中的 `extra.forecast_enabled`、`as_of_date`、`run_id`、
+`inserted`、`order_count` 和 `outcomes_inserted` 判断产出。无历史订单且未启用预测时，
+成功运行也会记一条零写入记录。watchdog 按任务成功时间监控，超过 3 小时无成功或连续失败三次会报警。
+是否产出正式日末批次另查 `extra` 及经营驾驶舱的 `run.isOfficial`。
+
 ### 3.3 db/models/
 
 16 schema SQLAlchemy 模型：

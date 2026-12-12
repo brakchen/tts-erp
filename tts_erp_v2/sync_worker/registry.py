@@ -123,6 +123,14 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
+    # One snapshot per Vietnam business date; later ticks reconcile old orders.
+    "analytics.profit_forecast": JobSpec(
+        job_name="analytics.profit_forecast",
+        module_path="tts_erp_v2.jobs.profit_forecast",
+        interval_seconds=3600,
+        is_tiktok=False,
+        entrypoint="run_scheduled",
+    ),
     # Upload + pointer only; payload NULLing is a separate guarded CLI.
     "raw.cold_archive": JobSpec(
         job_name="raw.cold_archive",
