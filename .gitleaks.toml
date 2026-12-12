@@ -45,4 +45,6 @@ regexTarget = "match"
 regexes = [
   '''CHANNELS_CONFIG_KEY = "notification\.feishu\.v1"''',
   '''_CHANNELS_KEY = "notification\.feishu\.v1"''',
+  '''REASON_LABELS_CONFIG_KEY = "after_sales\.reason_labels\.v1"''',
+  '''_LABELS_KEY = "after_sales\.reason_labels\.v1"''',
 ]

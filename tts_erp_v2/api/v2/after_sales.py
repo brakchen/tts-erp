@@ -30,6 +30,7 @@ from tts_erp_v2.reporting.after_sales import (
     list_after_sales_statuses,
     set_case_handled,
 )
+from tts_erp_v2.reporting.after_sales_reason_labels import load_reason_labels
 
 router = APIRouter(prefix="/v2/after-sales", tags=["after-sales"])
 
@@ -63,6 +64,9 @@ class AfterSalesCaseOut(_CamelModel):
     status: str | None
     reason_code: str | None = Field(alias="reasonCode")
     reason_text: str | None = Field(alias="reasonText")
+    # 中文转译标签（运行配置 after_sales.reason_labels.v1，按 reasonCode 精确
+    # 匹配）；未收录时为 None，前端回退展示英文原文。
+    reason_label_zh: str | None = Field(alias="reasonLabelZh")
     refund_amount: Decimal | None = Field(alias="refundAmount")
     currency: str | None
     created_at_source: datetime | None = Field(alias="createdAtSource")
@@ -141,6 +145,7 @@ def get_after_sales_cases(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "INVALID_CASE_TYPE", "message": str(exc)},
         ) from exc
+    reason_labels = load_reason_labels(session)
     return AfterSalesPageOut(
         items=[
             AfterSalesCaseOut(
@@ -153,6 +158,9 @@ def get_after_sales_cases(
                 status=item.status,
                 reasonCode=item.reason_code,
                 reasonText=item.reason_text,
+                reasonLabelZh=reason_labels.get(item.reason_code)
+                if item.reason_code
+                else None,
                 refundAmount=item.refund_amount,
                 currency=item.currency,
                 createdAtSource=item.created_at_source,
