@@ -1,7 +1,7 @@
 """Tests for jobs.after_sales_reason_alert — 飞书通知作业。
 
 Contract under test:
-- 配置缺失 / 未发布 / 未启用 / webhook secret 缺失 → skipped，不发送、不写台账。
+- 配置缺失 / 未发布 / 未启用 / 飞书渠道未配置 → skipped，不发送、不写台账。
 - 命中阈值组：sender 被调用一次，落 'sent' 台账 + 案例关联；重跑不再重复发送。
 - 发送失败：落 'failed' 台账但**不**关联案例，下轮自动重试同一批。
 - 消息内容含 SPU / 原因 / 命中次数（经 sender 调用参数捕获）。
@@ -20,37 +20,24 @@ from tests.reporting.test_after_sales_alerts import _add_case, _seed_shop_and_sp
 from tts_erp_v2.db.models import ReasonAlertSend, ReasonAlertSendCase
 from tts_erp_v2.db.models.config import RuntimeConfigItem, RuntimeConfigRevision
 from tts_erp_v2.jobs import after_sales_reason_alert as job
+from tts_erp_v2.notify import feishu_channels
 from tts_erp_v2.publishing.daily.notification_transport import NotificationError
 from tts_erp_v2.reporting import after_sales_alerts
-from tts_erp_v2.runtime_config.repository import upsert_secret
 
 pytestmark = [pytest.mark.domain_after_sales, pytest.mark.layer_integration]
 
 _NOW = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
 
+_HOOK_URL = "https://open.feishu.cn/open-apis/bot/v2/hook/TEST_hook"
 
-@pytest.fixture()
-def alert_config(db_session: Session, monkeypatch: pytest.MonkeyPatch):
-    """Publish a TEST_ alert config; returns (config_key, payload mutator)."""
-    key = "TEST_after_sales_reason_alert_" + uuid4().hex
-    monkeypatch.setattr(after_sales_alerts, "ALERT_CONFIG_KEY", key)
-    secret_name = "test_alert_hook_" + uuid4().hex
-    upsert_secret(
-        db_session,
-        name=secret_name,
-        value="https://open.feishu.cn/open-apis/bot/v2/hook/TEST_hook",
-    )
-    payload = {
-        "enabled": True,
-        "webhookUrlRef": f"secret://{secret_name}",
-        "reasonCodes": ["ecom_reason_size_issue"],
-        "hitThreshold": 2,
-        "maxSendsPerDay": 1,
-    }
+
+def _publish(
+    db_session: Session, *, config_key: str, display: str, payload: dict
+) -> None:
     db_session.add(
         RuntimeConfigItem(
-            config_key=key,
-            display_name="TEST 售后原因飞书通知",
+            config_key=config_key,
+            display_name=display,
             json_schema={},
             published_version=1,
         )
@@ -58,11 +45,44 @@ def alert_config(db_session: Session, monkeypatch: pytest.MonkeyPatch):
     db_session.flush()
     db_session.add(
         RuntimeConfigRevision(
-            config_key=key, version=1, payload=payload, created_by="TEST_actor"
+            config_key=config_key, version=1, payload=payload, created_by="TEST_actor"
         )
     )
+
+
+@pytest.fixture()
+def alert_config(db_session: Session, monkeypatch: pytest.MonkeyPatch):
+    """Publish TEST_ alert + Feishu channel configs; returns their keys/payloads."""
+    key = "TEST_after_sales_reason_alert_" + uuid4().hex
+    monkeypatch.setattr(after_sales_alerts, "ALERT_CONFIG_KEY", key)
+    channels_key = "TEST_notification_feishu_" + uuid4().hex
+    monkeypatch.setattr(feishu_channels, "CHANNELS_CONFIG_KEY", channels_key)
+    payload = {
+        "enabled": True,
+        "reasonCodes": ["ecom_reason_size_issue"],
+        "hitThreshold": 2,
+        "maxSendsPerDay": 1,
+    }
+    channels_payload = {
+        after_sales_alerts.NOTIFY_TYPE: {
+            "url": _HOOK_URL,
+            "signKey": "TEST_sign_key",
+        }
+    }
+    _publish(
+        db_session,
+        config_key=key,
+        display="TEST 售后原因飞书通知",
+        payload=payload,
+    )
+    _publish(
+        db_session,
+        config_key=channels_key,
+        display="TEST 飞书通知渠道",
+        payload=channels_payload,
+    )
     db_session.commit()
-    return key, payload, secret_name
+    return key, payload, channels_key, channels_payload
 
 
 def _seed_hits(db_session: Session, count: int) -> dict[str, int]:
@@ -102,7 +122,7 @@ def test_missing_config_skips(db_session: Session, monkeypatch: pytest.MonkeyPat
 
 
 def test_disabled_config_skips(db_session: Session, alert_config) -> None:
-    key, payload, _ = alert_config
+    key, payload, _, _ = alert_config
     payload["enabled"] = False
     db_session.add(
         RuntimeConfigRevision(
@@ -129,8 +149,8 @@ def test_threshold_group_sends_once_and_records_ledger(
     assert result["sent"] == 1
     assert len(calls) == 1
     url, signing_secret, text, event_id = calls[0]
-    assert url.endswith("/TEST_hook")
-    assert signing_secret is None
+    assert url == _HOOK_URL
+    assert signing_secret == "TEST_sign_key"
     assert "TEST_ALERT_SPU_JOB" in text
     assert "累计命中：2 次" in text
     assert event_id.startswith(f"asa:{seeded['spu_pk']}:")
@@ -193,18 +213,21 @@ def test_failed_send_retries_next_tick_without_links(
     assert len(calls) == 1
 
 
-def test_missing_webhook_secret_skips(db_session: Session, alert_config) -> None:
-    key, payload, _ = alert_config
-    payload["webhookUrlRef"] = "secret://test_alert_missing_secret"
+def test_missing_channel_skips(db_session: Session, alert_config) -> None:
+    _, _, channels_key, channels_payload = alert_config
+    channels_payload.clear()  # 渠道键已发布但没有本告警的通知类型
     db_session.add(
         RuntimeConfigRevision(
-            config_key=key, version=2, payload=payload, created_by="TEST_actor"
+            config_key=channels_key,
+            version=2,
+            payload=channels_payload,
+            created_by="TEST_actor",
         )
     )
-    item = db_session.get(RuntimeConfigItem, key)
+    item = db_session.get(RuntimeConfigItem, channels_key)
     item.published_version = 2
     db_session.commit()
     _seed_hits(db_session, 2)
     result = job.run_scheduled(db_session, sender=lambda *a: 200, now=_NOW)
     assert result["status"] == "skipped"
-    assert result["reason"] == "NOTIFICATION_SECRET_UNAVAILABLE"
+    assert result["reason"] == "channel_missing"

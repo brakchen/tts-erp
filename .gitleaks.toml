@@ -37,3 +37,12 @@ regexes = [
   '''73b716cce7f8b2c4220b1be3e5ab6327''',
   '''e50184ff-1b52-429a-a9ae-d7294403435b''',
 ]
+
+# ─── Runtime config keys falsely matching generic-api-key ───
+[[allowlists]]
+description = "Runtime config key constant (notification.feishu.v1) — a config key name, not a credential"
+regexTarget = "match"
+regexes = [
+  '''CHANNELS_CONFIG_KEY = "notification\.feishu\.v1"''',
+  '''_CHANNELS_KEY = "notification\.feishu\.v1"''',
+]
