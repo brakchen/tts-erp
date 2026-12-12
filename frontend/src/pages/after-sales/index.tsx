@@ -80,8 +80,9 @@ const typeLabel = (caseType: string) => CASE_TYPE_LABELS[caseType] ?? caseType;
 const statusLabel = (status: string | null) => status ? (STATUS_LABELS[status] ?? status) : '—';
 const money = (amount: string | null, currency: string | null) => amount == null ? '—'
   : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(Number(amount)) + (currency ? ` ${currency}` : '');
+// 商品名称按需求不再展示（文本过长挤占列宽）；图片 alt 仍用名称做无障碍标注。
 const lineTitle = (line: AfterSalesLine) =>
-  [line.productName ?? '未知商品', line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ');
+  [line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ') || '—';
 
 export default function AfterSales({ bootstrap }: PageProps) {
   const [offset, setOffset] = useState(0);
