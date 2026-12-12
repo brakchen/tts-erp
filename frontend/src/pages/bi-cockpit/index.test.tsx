@@ -4,6 +4,7 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import BiCockpit from './index';
+import { presetToRange } from './comparison';
 
 vi.mock('./CockpitTrend', () => ({ default: () => <div role="img" aria-label="趋势图占位" /> }));
 vi.mock('./CockpitRoiTrend', () => ({
@@ -106,11 +107,13 @@ describe('business cockpit page', () => {
     expect(screen.queryByText(/金额与口径由服务端计算/)).not.toBeInTheDocument();
 
     expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
-    expect(screen.getByLabelText('开始日期')).toHaveValue('');
-    expect(screen.getByLabelText('结束日期')).toHaveValue('');
+    // 默认「最近 7 日」：自选输入回填换算后的生效区间。
+    const week = presetToRange('week');
+    expect(screen.getByLabelText('开始日期')).toHaveValue(week?.start);
+    expect(screen.getByLabelText('结束日期')).toHaveValue(week?.end);
   });
 
-  it('requests the unrestricted range by default and shows an actionable error with retry', async () => {
+  it('requests the default 最近 7 日 range and shows an actionable error with retry', async () => {
     let calls = 0;
     const fetchMock = vi.fn(async (url: string) => {
       if (!url.includes('/v2/bi/cockpit')) return responses(url);
@@ -126,7 +129,12 @@ describe('business cockpit page', () => {
     expect(cockpitCall).toBeDefined();
     expect(cockpitCall).toContain('profit_basis=shop_comparison');
     expect(cockpitCall).not.toContain('preset=');
-    expect(cockpitCall).not.toContain('start_date=');
+    // 默认周期是「最近 7 日」：换算成越南日历下的绝对日期传给 cockpit。
+    const week = presetToRange('week');
+    expect(cockpitCall).toContain(`start_date=${week?.start}`);
+    expect(cockpitCall).toContain(`end_date=${week?.end}`);
+    const comparisonCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/shop-comparison'));
+    expect(comparisonCall).toContain('period=week');
 
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     const gmv = await screen.findByRole('region', { name: 'GMV' });
@@ -170,21 +178,30 @@ describe('business cockpit page', () => {
     });
     // 一次点击只发一次经营数据请求。
     expect(cockpitReads()).toHaveLength(2);
+    // 同一组条件同时驱动店铺对比：对比请求也换成自选区间。
+    const comparisonReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
+    const latestComparison = comparisonReads().at(-1) ?? '';
+    expect(latestComparison).toContain('start_date=2026-11-05');
+    expect(latestComparison).toContain('end_date=2026-11-10');
+    expect(latestComparison).not.toContain('period=');
+    // 自选生效时预设全部不高亮。
+    expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('applies a half-open range with only a start date', async () => {
+  it('rejects a half-open range with only a start date before sending a request', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
+    const before = fetchMock.mock.calls.length;
 
+    // 默认区间已回填，先清空结束日期制造只填一端的输入。
+    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
-
-    await waitFor(() => {
-      const urls = fetchMock.mock.calls.map(([url]) => String(url));
-      expect(urls.some((url) => url.includes('start_date=2026-11-05') && !url.includes('end_date='))).toBe(true);
-    });
+    expect(await screen.findByText('请选择开始日期和结束日期')).toBeVisible();
+    expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-05');
+    expect(fetchMock.mock.calls.length).toBe(before);
   });
 
   it('renders an unrestricted payload without previous-period comparisons', async () => {
@@ -358,13 +375,93 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('region', { name: 'GMV' });
-    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
-    expect(cockpitReads()).toHaveLength(1);
+    const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(path));
+    expect(reads('/v2/bi/cockpit')).toHaveLength(1);
+    expect(reads('/v2/bi/shop-comparison')).toHaveLength(1);
 
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(cockpitReads()).toHaveLength(2));
-    const latest = cockpitReads()[1];
-    expect(latest).not.toContain('start_date=');
+    await waitFor(() => expect(reads('/v2/bi/cockpit')).toHaveLength(2));
+    await waitFor(() => expect(reads('/v2/bi/shop-comparison')).toHaveLength(2));
+    // 默认「最近 7 日」：重查仍带同一组换算日期，不带店铺过滤。
+    const week = presetToRange('week');
+    const latest = reads('/v2/bi/cockpit')[1];
+    expect(latest).toContain(`start_date=${week?.start}`);
+    expect(latest).toContain(`end_date=${week?.end}`);
     expect(latest).not.toContain('shop_pk=');
+    expect(reads('/v2/bi/shop-comparison')[1]).toContain('period=week');
+  });
+
+  it('applies a preset immediately to both sections and backfills the range inputs', async () => {
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+
+    // 先应用一个自选区间，再点预设：预设即点即生效，自选草稿与区间同时作废。
+    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
+    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => url.includes('start_date=2026-11-05'))).toBe(true));
+
+    await userEvent.click(screen.getByRole('button', { name: '全部时间' }));
+    await waitFor(() => {
+      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+      const latest = cockpitCalls.at(-1) ?? '';
+      expect(latest).not.toContain('start_date=');
+      expect(latest).not.toContain('end_date=');
+    });
+    const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
+    expect(comparisonCalls.at(-1)).toContain('period=all');
+    expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
+    // 「全部时间」无界，自选输入清空。
+    expect(screen.getByLabelText('开始日期')).toHaveValue('');
+    expect(screen.getByLabelText('结束日期')).toHaveValue('');
+
+    // 选有界预设时回填换算区间到自选输入。
+    await userEvent.click(screen.getByRole('button', { name: '最近一个月' }));
+    const month = presetToRange('month');
+    expect(screen.getByLabelText('开始日期')).toHaveValue(month?.start);
+    expect(screen.getByLabelText('结束日期')).toHaveValue(month?.end);
+
+    // 回填后直接点「查询」仍是预设模式：对比请求发 period，不自选区间。
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
+      expect(calls.at(-1)).toContain('period=month');
+    });
+    expect(screen.getByRole('button', { name: '最近一个月' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('applies the shop filter to the cockpit request and the comparison rows', async () => {
+    const values = { gmv: '100', orders: '5', adRoi: '3', breakeven: null, ads: '10', procurement: '40', cost: '50', profit: '-5', forecast: null };
+    const row = { current: values, defaultPriceLines: 0, missingSales: 0, unlinkedLines: 0, missingLossQuantities: 0, days: [] };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/v2/bi/shop-comparison')) return json({ defaultPurchaseUnitCost: '40', rows: [
+        { ...row, name: '全部店铺', shopPk: null },
+        { ...row, name: '测试店铺', shopPk: 1 },
+        { ...row, name: '第二店铺', shopPk: 2 },
+      ] });
+      return responses(url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('rowheader', { name: '第二店铺' });
+
+    await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /测试店铺/ }));
+    // 改店铺只动草稿，点「查询」才提交。
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => !url.includes('shop_pk='))).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+
+    await waitFor(() => {
+      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+      expect(cockpitCalls.at(-1)).toContain('shop_pk=1');
+    });
+    // 对比表只保留总计行与选中店铺行。
+    expect(screen.getByRole('rowheader', { name: '全部店铺' })).toBeVisible();
+    expect(screen.getByRole('rowheader', { name: '测试店铺' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: '第二店铺' })).toBeNull();
   });
 });

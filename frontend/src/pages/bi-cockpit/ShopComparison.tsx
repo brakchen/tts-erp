@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Label, TextField, toast } from '@heroui/react';
+import { toast } from '@heroui/react';
 import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { ComparisonSkeleton } from './LoadingSkeleton';
-import { formatValue, metrics, presets, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
+import { formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
 
@@ -16,12 +16,19 @@ function missingDetails(row: ComparisonRow) {
   ].filter(Boolean);
 }
 
-export default function ShopComparison({ rootPath }: { rootPath: string }) {
-  const [period, setPeriod] = useState<Period>('week');
-  // 自选时间：改日期只动草稿，点「查询」才提交；appliedRange 非空时覆盖预设周期。
-  const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
-  const [draftRange, setDraftRange] = useState({ start: '', end: '' });
-  const [dateError, setDateError] = useState('');
+interface ShopComparisonProps {
+  rootPath: string;
+  /** 生效的预设周期；range 非空时被自选区间覆盖。 */
+  period: Period;
+  /** 生效的自选区间；为 null 时按 period 查询。 */
+  range: { start: string; end: string } | null;
+  /** 选中的店铺；null 为全部店铺。对比接口不支持单店过滤，命中时只展示总计行与该店行。 */
+  shopPk: number | null;
+  /** 页面级「查询」的重取信号。 */
+  refresh: number;
+}
+
+export default function ShopComparison({ rootPath, period, range, shopPk, refresh }: ShopComparisonProps) {
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Comparison>();
   const [loading, setLoading] = useState(true);
@@ -35,9 +42,9 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     const loadingToast = toast('正在读取店铺对比', { isLoading: true, timeout: 0 });
     let failure: string | undefined;
     const params = new URLSearchParams();
-    if (appliedRange) {
-      params.set('start_date', appliedRange.start);
-      params.set('end_date', appliedRange.end);
+    if (range) {
+      params.set('start_date', range.start);
+      params.set('end_date', range.end);
     } else {
       params.set('period', period);
     }
@@ -62,34 +69,11 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
         if (current) setLoading(false);
       });
     return () => { current = false; controller.abort(); toast.close(loadingToast); if (failure) toast.close(failure); };
-  }, [rootPath, period, appliedRange, revision]);
-  // 校验提示走 toast；输入保留，修正后再点「查询」。
-  useEffect(() => {
-    if (!dateError) return;
-    const id = toast.warning(dateError, { description: '输入已保留，修正日期后点击查询。', timeout: 0 });
-    return () => { toast.close(id); };
-  }, [dateError]);
-  const applyCustomRange = () => {
-    if (!draftRange.start || !draftRange.end) {
-      setDateError('请选择开始日期和结束日期');
-      return;
-    }
-    if (draftRange.start > draftRange.end) {
-      setDateError('开始日期不能晚于结束日期');
-      return;
-    }
-    setDateError('');
-    setAppliedRange({ start: draftRange.start, end: draftRange.end });
-  };
-  // 预设周期与自选时间互斥：点预设即放弃自选区间，自选生效时预设全部不高亮。
-  const usePreset = (next: Period) => {
-    setPeriod(next);
-    setAppliedRange(null);
-    setDraftRange({ start: '', end: '' });
-    setDateError('');
-  };
-  // 表格是纯展示：估算与缺失提示按店铺逐行列出，不再依赖选中店铺。
-  const notes = data ? data.rows.flatMap(row => {
+  }, [rootPath, period, range, refresh, revision]);
+  // 选中单店时只保留总计行与该店行（纯展示过滤；服务端始终返回全店矩阵）。
+  const rows = data?.rows.filter(row => shopPk === null || row.shopPk === null || row.shopPk === shopPk) ?? [];
+  // 表格是纯展示：估算与缺失提示按可见店铺逐行列出，不依赖选中店铺之外的行。
+  const notes = data ? rows.flatMap(row => {
     const missing = missingDetails(row);
     return [
       row.defaultPriceLines ? `${row.name} · 本期 ${row.defaultPriceLines} 条明细按 ${data.defaultPurchaseUnitCost} 元/件估算采购成本。` : null,
@@ -97,41 +81,16 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     ].filter((note): note is string => note !== null);
   }) : [];
   return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h1 className="text-lg font-semibold">店铺经营对比</h1>
-      <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="自选时间" className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-muted">自选时间</span>
-          <TextField className="w-36">
-            <Label className="sr-only">自选开始日期</Label>
-            <Input className="h-9 w-full" type="date" aria-label="自选开始日期" aria-invalid={!!dateError} value={draftRange.start}
-              onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDateError(''); }} />
-          </TextField>
-          <span aria-hidden="true" className="text-sm text-muted">至</span>
-          <TextField className="w-36">
-            <Label className="sr-only">自选结束日期</Label>
-            <Input className="h-9 w-full" type="date" aria-label="自选结束日期" aria-invalid={!!dateError} value={draftRange.end}
-              onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDateError(''); }} />
-          </TextField>
-          {/* 页面下方筛选卡已有同名的「查询」；可访问名带上上下文，避免两处互相误伤。 */}
-          <Button size="sm" aria-label="查询自选时间" onPress={applyCustomRange}>查询</Button>
-        </div>
-        <div className="flex flex-wrap gap-1" aria-label="对比周期">
-          {(Object.keys(presets) as Period[]).map(p => <Button key={p} size="sm"
-            variant={appliedRange === null && p === period ? 'primary' : 'ghost'}
-            aria-pressed={appliedRange === null && p === period} onPress={() => usePreset(p)}>{presets[p]}</Button>)}
-        </div>
-      </div>
-    </div>
+    <h1 className="text-lg font-semibold">店铺经营对比</h1>
     <div aria-busy={loading} className="grid min-w-0 gap-3">
-      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && data.rows.length === 0 && <p>当前没有可展示的店铺</p>}
-      {!loading && data && data.rows.length > 0 && <>
+      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
+      {!loading && data && rows.length > 0 && <>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
           <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标的本期值</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
               {columns.map(k => <th scope="col" key={k} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
-            <tbody>{data.rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
+            <tbody>{rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
               <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
