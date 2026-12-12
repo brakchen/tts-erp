@@ -78,10 +78,13 @@ publish_frontend_release() {  # $1=worktree $2=releaseId
      tmp=\$(mktemp -d \"\$dir/.incoming.XXXXXX\")
      trap 'rm -rf \"\$tmp\"' EXIT
      tar -xf - -C \"\$tmp\"
+     find \"\$tmp/$release\" -type d -exec chmod 755 {} +
+     find \"\$tmp/$release\" -type f -exec chmod 644 {} +
      rm -rf \"\$dir/$release\"
      mv \"\$tmp/$release\" \"\$dir/$release\"
      tmpjson=\$(mktemp \"\$dir/.release.XXXXXX\")
      printf '{\"releaseId\": \"$release\"}\n' > \"\$tmpjson\"
+     chmod 644 \"\$tmpjson\"
      mv \"\$tmpjson\" \"\$dir/release.json\"" \
     || dl_die "前端资源发布失败"
 }
