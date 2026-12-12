@@ -17,11 +17,7 @@ import {
   type ShopOption,
 } from './contracts';
 import {
-  displayChange,
   formatDateRange,
-  formatInteger,
-  formatMoney,
-  formatRoi,
   formatSyncTime,
   timezoneLabel,
   toNumber,
@@ -275,15 +271,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     <div aria-busy={loading} className="grid min-w-0 gap-6">
       {loading ? <CockpitSkeleton /> : payload && totals && <>
         {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <MetricCard label="GMV" value={formatMoney(totals.gmv)} hint="已付款订单行金额，CNY" change={displayChange(totals.gmv, payload.previous?.gmv ?? null)} />
-          <MetricCard label="净收入" value={formatMoney(totals.net_revenue)} hint="结算净额 + 未结算净额估算" />
-          <MetricCard label="净利" value={formatMoney(totals.net_profit)} hint="净收入 − 采购成本 − 取消全损货本 − 广告消耗" tone={(toNumber(totals.net_profit) ?? 0) < 0 ? 'danger' : undefined} />
-          <MetricCard label="广告花费" value={formatMoney(totals.ad_spend)} hint="产品维度广告消耗，CNY" change={displayChange(totals.ad_spend, payload.previous?.ad_spend ?? null)} />
-          <MetricCard label="真实 ROI" value={formatRoi(totals.roi_real)} hint="已结算口径；无样本显示 —" />
-          <MetricCard label="订单数" value={formatInteger(totals.order_count)} hint="已付款订单（去重）" change={displayChange(String(totals.order_count), payload.previous ? String(payload.previous.order_count) : null)} />
-        </div>
-
         <Card>
           <Card.Header>
             <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
@@ -308,25 +295,4 @@ function severityMeta(severity: string): { color: 'success' | 'danger'; text: st
   return severity === 'ok'
     ? { color: 'success', text: '正常' }
     : { color: 'danger', text: '滞后' };
-}
-
-function MetricCard({ label, value, hint, change, tone }: {
-  label: string;
-  value: string;
-  hint: string;
-  tone?: 'danger';
-  change?: { text: string; direction: 'up' | 'down' | 'flat' } | null;
-}) {
-  return <Card variant="secondary" role="region" aria-label={label}>
-    <Card.Header><Card.Title className="text-muted">{label}</Card.Title></Card.Header>
-    <Card.Content>
-      <p className={`text-3xl font-semibold tabular-nums${tone === 'danger' ? ' text-danger' : ''}`}>{value}</p>
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        <Card.Description>{hint}</Card.Description>
-        {change && <Chip size="sm" variant="soft" color={change.direction === 'up' ? 'success' : change.direction === 'down' ? 'danger' : 'default'}>
-          <Chip.Label>{`${change.direction === 'up' ? '↑' : change.direction === 'down' ? '↓' : '→'} ${change.text}（展示值）`}</Chip.Label>
-        </Chip>}
-      </div>
-    </Card.Content>
-  </Card>;
 }

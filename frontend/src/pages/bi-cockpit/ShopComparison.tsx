@@ -72,13 +72,10 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
   }, [rootPath, period, range, refresh, revision]);
   // 选中单店时只保留总计行与该店行（纯展示过滤；服务端始终返回全店矩阵）。
   const rows = data?.rows.filter(row => shopPk === null || row.shopPk === null || row.shopPk === shopPk) ?? [];
-  // 表格是纯展示：估算与缺失提示按可见店铺逐行列出，不依赖选中店铺之外的行。
+  // 表格是纯展示：缺失提示按可见店铺逐行列出，不依赖选中店铺之外的行。
   const notes = data ? rows.flatMap(row => {
     const missing = missingDetails(row);
-    return [
-      row.defaultPriceLines ? `${row.name} · 本期 ${row.defaultPriceLines} 条明细按 ${data.defaultPurchaseUnitCost} 元/件估算采购成本。` : null,
-      missing.length > 0 ? `${row.name}：${missing.join('，')}，受影响的指标显示为 —。` : null,
-    ].filter((note): note is string => note !== null);
+    return missing.length > 0 ? [`${row.name}：${missing.join('，')}，受影响的指标显示为 —。`] : [];
   }) : [];
   return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
     <h1 className="text-lg font-semibold">店铺经营对比</h1>

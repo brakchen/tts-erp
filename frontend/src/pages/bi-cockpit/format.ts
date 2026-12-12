@@ -24,22 +24,6 @@ export function formatRoi(value: DecimalText): string {
   return number === null ? '—' : number.toFixed(2);
 }
 
-export interface DisplayChange {
-  /** Presentation-only change versus the previous equal-length window. */
-  text: string;
-  direction: 'up' | 'down' | 'flat';
-}
-
-export function displayChange(current: DecimalText, previous: DecimalText): DisplayChange | null {
-  const currentValue = toNumber(current);
-  const previousValue = toNumber(previous);
-  if (currentValue === null || previousValue === null) return null;
-  if (previousValue === 0) return null;
-  const ratio = (currentValue - previousValue) / Math.abs(previousValue);
-  const direction = ratio > 0.0005 ? 'up' : ratio < -0.0005 ? 'down' : 'flat';
-  return { text: `${ratio > 0 ? '+' : ''}${(ratio * 100).toFixed(1)}%`, direction };
-}
-
 export function toNumber(value: DecimalText): number | null {
   if (value === null || value === '') return null;
   const number = Number(value);

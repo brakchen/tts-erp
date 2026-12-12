@@ -111,9 +111,8 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
   const shopRow = within(table).getByRole('row', { name: /3店-TEST/ });
   expect(within(shopRow).getAllByText('—')).toHaveLength(4);
-  // 估算与缺失提示按店铺逐行列出，不再依赖选中店铺。
-  expect(screen.getByText('全部店铺 · 本期 1 条明细按 40 元/件估算采购成本。')).toBeVisible();
-  expect(screen.getByText('3店-TEST · 本期 1 条明细按 40 元/件估算采购成本。')).toBeVisible();
+  // 缺失提示按店铺逐行列出；估算采购成本的提示行已移除。
+  expect(screen.queryByText(/估算采购成本/)).toBeNull();
   expect(screen.getByText('3店-TEST：本期有 1 条明细缺少销售单价或件数，受影响的指标显示为 —。')).toBeVisible();
   // 表格下方不渲染任何对比图表；点单元格不再发请求。
   expect(document.querySelector('[data-comparison-charts]')).toBeNull();
