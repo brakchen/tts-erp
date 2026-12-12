@@ -43,8 +43,14 @@ def _coverage(
     )
     if not authorized:
         raise LookupError("model covers no active authorized shops")
+    clean = (SyncJob.status == "succeeded") & (SyncJob.rows_failed == 0)
     ticks = (
-        select(Shop.id, SyncJob.job_name, func.max(SyncJob.finished_at))
+        select(
+            Shop.id,
+            SyncJob.job_name,
+            func.max(SyncJob.finished_at).filter(clean),
+            func.max(SyncJob.finished_at).filter(~clean),
+        )
         .select_from(Shop)
         .join(SyncJob, SyncJob.extra["shop_id"].astext == Shop.shop_id)
         .where(
@@ -52,12 +58,17 @@ def _coverage(
             SyncJob.job_name.in_(JOBS),
             SyncJob.started_at >= cut - timedelta(days=3),
             SyncJob.finished_at < cut,
-            SyncJob.status == "succeeded",
-            SyncJob.rows_failed == 0,
         )
         .group_by(Shop.id, SyncJob.job_name)
     )
-    marks = {f"{job}/{shop}": stamp for shop, job, stamp in session.execute(ticks)}
+    marks = {}
+    for shop, job, stamp, failure in session.execute(ticks):
+        # Do not fall back to a clean tick from before a failed payment
+        # refresh. Its PROCESSING header may already be known to be stale.
+        if job == "tiktok.finance" and failure and (stamp is None or failure >= stamp):
+            raise ValueError("incomplete finance sync at cutoff")
+        if stamp is not None:
+            marks[f"{job}/{shop}"] = stamp
     connected = set()
     for shop in authorized:
         for name, hours in (

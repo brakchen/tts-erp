@@ -943,8 +943,8 @@ def _sync_statements(
         statements=rechecks,
         watermark_ms=None,
     )
-    # Each unresolved historical row already has a detailed SyncIssue.
-    # Keep the aggregate visible separately from today's completeness gate.
+    # The issuance watermark is durable, but the forecast must still see
+    # incomplete payment evidence while the old header remains open.
     if refreshed.rows_failed:
         with session.begin():
             session.add(
@@ -961,9 +961,9 @@ def _sync_statements(
                 )
             )
     return JobResult(
-        rows_total=result.rows_total + refreshed.rows_inserted,
+        rows_total=result.rows_total + refreshed.rows_total,
         rows_inserted=result.rows_inserted + refreshed.rows_inserted,
-        rows_failed=result.rows_failed,
+        rows_failed=result.rows_failed + refreshed.rows_failed,
         cursor=result.cursor,
     )
 

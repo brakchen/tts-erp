@@ -205,7 +205,8 @@ def test_old_order_gap_cannot_stall_new_issuance(db_session, owner):
         return _page(statement_transactions=[tx])
 
     result = _tick(db_session, owner, proxy)
-    assert result.rows_failed == 0 and result.rows_inserted == 1
+    assert result.rows_failed == 1 and result.rows_inserted == 1
+    assert result.rows_total == 2
     assert _state(db_session, "TEST_OLDER") == "PROCESSING"
     assert _state(db_session, "TEST_ISSUED") == "PAID"
     assert (

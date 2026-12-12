@@ -486,6 +486,36 @@ def test_purchase_price_repeats_and_replacements_preserve_close(
     )
 
 
+def test_later_incomplete_finance_blocks_older_success(db_session, setup):
+    shop, publish, _ = setup
+    _add(
+        db_session,
+        SyncJob(
+            job_name="tiktok.finance",
+            status="succeeded",
+            rows_failed=1,
+            extra={"shop_id": shop.shop_id},
+            started_at=CUT - HOUR / 3,
+            finished_at=CUT - HOUR / 4,
+        ),
+    )
+    with pytest.raises(ValueError, match="incomplete finance"):
+        publish()
+    assert db_session.scalar(select(ProfitForecastRun.run_id)) is None
+    _add(
+        db_session,
+        SyncJob(
+            job_name="tiktok.finance",
+            status="succeeded",
+            rows_failed=0,
+            extra={"shop_id": shop.shop_id},
+            started_at=CUT - HOUR / 5,
+            finished_at=CUT - HOUR / 6,
+        ),
+    )
+    assert publish()["inserted"]
+
+
 def test_empty_pool_and_failed_publication_guards(db_session, setup, tmp_path):
     shop, publish, _ = setup
     bad = _model(shop.id)
