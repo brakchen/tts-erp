@@ -4,8 +4,10 @@ Contract under test:
 - 配置：reasonCodes 去重小写化；hitThreshold/maxSendsPerDay 边界；webhook
   渠道不在本键（旧 webhookUrlRef/signingSecretRef 字段一律按未知字段拒绝）。
 - 候选：reason_code 不区分大小写精确命中；已处理 (handled_at) 排除；
-  该 (spu, 原因) 已 sent 的案例排除；spu 不可归因（spu_pk NULL）排除。
-- 决策：低于阈值不发；达到阈值发；每日上限（UTC+7 日界）达限当天不再发。
+  同层级已 sent 的案例排除；可归因 SPU 的案例按 (店铺, SPU, 原因) 分组，
+  无法归因 SPU 的案例按 (店铺, 原因) 落入店铺级组（spu_pk 为 None）。
+- 决策：低于阈值不发；达到阈值发；每日上限（UTC+7 日界）达限当天不再发，
+  店铺级组的日限按 (店铺, 原因) 独立计数。
 """
 
 from __future__ import annotations
@@ -241,9 +243,24 @@ class TestFindAlertCandidates:
         _seed_case(db_session, "C1", handled=True)
         assert find_alert_candidates(db_session, _config()) == []
 
-    def test_unattributable_cases_are_excluded(self, db_session: Session) -> None:
+    def test_unattributable_cases_fall_back_to_shop_group(
+        self, db_session: Session
+    ) -> None:
         _seed_case(db_session, "D1", with_spu=False)
-        assert find_alert_candidates(db_session, _config()) == []
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+        group = groups[0]
+        assert group.spu_pk is None
+        assert group.spu_id is None
+        assert group.hit_count == 1
+
+    def test_spu_attributed_case_does_not_enter_shop_group(
+        self, db_session: Session
+    ) -> None:
+        _seed_case(db_session, "D2")
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+        assert groups[0].spu_pk is not None
 
     def test_already_sent_cases_are_excluded(self, db_session: Session) -> None:
         seeded = _seed_case(db_session, "E1")
@@ -276,6 +293,43 @@ class TestFindAlertCandidates:
         db_session.flush()
         groups = find_alert_candidates(db_session, _config())
         assert len(groups) == 1
+
+    def test_shop_level_sent_retires_shop_group(self, db_session: Session) -> None:
+        seeded = _seed_case(db_session, "F2", with_spu=False)
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=None,
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="sent",
+        )
+        db_session.add(send)
+        db_session.flush()
+        db_session.add(
+            ReasonAlertSendCase(send_id=send.id, case_id=seeded["case_pk"])
+        )
+        db_session.flush()
+        assert find_alert_candidates(db_session, _config()) == []
+
+    def test_spu_send_does_not_retire_shop_group(self, db_session: Session) -> None:
+        base = _seed_shop_and_spu(db_session, "F3")
+        case_pk = _add_case(
+            db_session, shop_pk=base["shop_pk"], spu_pk=None, suffix="F3"
+        )
+        send = ReasonAlertSend(
+            shop_pk=base["shop_pk"],
+            spu_pk=base["spu_pk"],
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="sent",
+        )
+        db_session.add(send)
+        db_session.flush()
+        db_session.add(ReasonAlertSendCase(send_id=send.id, case_id=case_pk))
+        db_session.flush()
+        groups = find_alert_candidates(db_session, _config())
+        assert len(groups) == 1
+        assert groups[0].spu_pk is None
 
 
 class TestDecideAlertGroups:
@@ -338,6 +392,43 @@ class TestDecideAlertGroups:
         now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
         assert len(decide_alert_groups(db_session, config, candidates, now=now)) == 1
 
+    def test_daily_cap_applies_to_shop_group(self, db_session: Session) -> None:
+        seeded = _seed_case(db_session, "I2", with_spu=False)
+        send = ReasonAlertSend(
+            shop_pk=seeded["shop_pk"],
+            spu_pk=None,
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="sent",
+            sent_at=datetime(2026, 12, 11, 1, 0, tzinfo=UTC),  # 08:00 UTC+7 同日
+        )
+        db_session.add(send)
+        db_session.flush()
+        config = _config(hitThreshold=1, maxSendsPerDay=1)
+        candidates = find_alert_candidates(db_session, config)
+        now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+        assert decide_alert_groups(db_session, config, candidates, now=now) == []
+
+    def test_shop_group_daily_cap_is_per_shop(self, db_session: Session) -> None:
+        capped = _seed_case(db_session, "I3", with_spu=False)
+        other = _seed_case(db_session, "I4", with_spu=False)
+        send = ReasonAlertSend(
+            shop_pk=capped["shop_pk"],
+            spu_pk=None,
+            reason_code="ecom_reason_size_issue",
+            hit_count=1,
+            status="sent",
+            sent_at=datetime(2026, 12, 11, 1, 0, tzinfo=UTC),
+        )
+        db_session.add(send)
+        db_session.flush()
+        config = _config(hitThreshold=1, maxSendsPerDay=1)
+        candidates = find_alert_candidates(db_session, config)
+        now = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+        due = decide_alert_groups(db_session, config, candidates, now=now)
+        assert len(due) == 1
+        assert due[0].shop_pk == other["shop_pk"]
+
 
 class TestBuildAlertMessage:
     def test_message_contains_spu_reason_and_hits(
@@ -353,3 +444,12 @@ class TestBuildAlertMessage:
         assert "TEST_ALERT_CASE_J1" in message
         assert "528,687.00 VND" in message
         assert "售后管理" in message
+
+    def test_shop_group_message_marks_shop_level(self, db_session: Session) -> None:
+        _seed_case(db_session, "J2", with_spu=False)
+        config = _config(hitThreshold=1)
+        group = find_alert_candidates(db_session, config)[0]
+        message = build_alert_message(group, config)
+        assert "店铺级" in message
+        assert "SPU：" not in message
+        assert "TEST_ALERT_CASE_J2" in message

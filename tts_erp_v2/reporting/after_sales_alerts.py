@@ -7,12 +7,13 @@
 
 命中语义（与发送台账 ``after_sales.reason_alert_sends`` 配合）：
 
-- 候选 = 原因码命中（不区分大小写精确匹配）+ 可归因 SPU（case line 的
-  订单行带 ``spu_pk``）+ 未人工标记已处理 + 未在该 (spu, 原因) 的任何
-  ``sent`` 台账中出现过；
-- 某 (shop_pk, spu_pk, reason_code) 候选数 ≥ ``hitThreshold`` → 发一条，
+- 候选 = 原因码命中（不区分大小写精确匹配）+ 未人工标记已处理 + 未在同
+  层级的任何 ``sent`` 台账中出现过；可归因 SPU（case line 的订单行带
+  ``spu_pk``）的案例按 (店铺, SPU, 原因) 分组，无法归因 SPU 的案例按
+  (店铺, 原因) 归入店铺级组（台账 ``spu_pk`` 为 NULL）；
+- 同组候选数 ≥ ``hitThreshold`` → 发一条，
   并把该组全部候选案例关联赛结（每攒满一批发一条，发完重新计数）；
-- ``maxSendsPerDay`` 按 (spu, 原因) 计，日界 UTC+7（与报表口径一致）。
+- ``maxSendsPerDay`` 按 (spu, 原因) 或 (店铺, 原因) 计，日界 UTC+7（与报表口径一致）。
 
 SQL 遵循 ``reporting/after_sales.py`` 的固定语句约定：原因码清单用
 ``= ANY(:reason_codes)`` 绑定数组，无动态拼接。
@@ -127,12 +128,15 @@ class AlertCaseFact:
 
 @dataclass(frozen=True, slots=True)
 class AlertCandidateGroup:
-    """All unhandled, un-notified hits of one (shop, SPU, reason)."""
+    """All unhandled, un-notified hits of one (shop, SPU, reason).
+
+    ``spu_pk`` 为 None 表示店铺级组：案例没有任何可归因 SPU 的订单行。
+    """
 
     shop_pk: int
     shop_name: str | None
-    spu_pk: int
-    spu_id: str
+    spu_pk: int | None
+    spu_id: str | None
     spu_title: str | None
     reason_code: str
     cases: list[AlertCaseFact] = field(default_factory=list)
@@ -143,12 +147,14 @@ class AlertCandidateGroup:
 
 
 # 同一案例可能有多行、且多行可归因不同 SPU：子查询先按 (case, spu) 去重，
-# 外层再取案例事实。NOT EXISTS 只排除该 (spu, 原因) 已 sent 的案例。
+# 外层再取案例事实。LEFT JOIN 让没有任何 SPU 归因行的案例以 spu_pk NULL
+# 落入店铺级组。NOT EXISTS 只排除该 (spu, 原因) 或同 (店铺, 原因) 店铺级
+# 已 sent 的案例（NULL 安全比较）。
 _SQL_HITS = text(
     """
     SELECT c.shop_pk,
            shop.account_name AS shop_name,
-           spu.id AS spu_pk,
+           line_spus.spu_pk,
            spu.spu_id,
            spu.title AS spu_title,
            lower(c.reason_code) AS reason_code,
@@ -160,13 +166,13 @@ _SQL_HITS = text(
            c.currency,
            c.created_at_source
     FROM after_sales.cases c
-    JOIN (
+    LEFT JOIN (
         SELECT DISTINCT cl.case_id, sol.spu_pk
         FROM after_sales.case_lines cl
         JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id
         WHERE sol.spu_pk IS NOT NULL
     ) line_spus ON line_spus.case_id = c.id
-    JOIN commerce.products_spu spu ON spu.id = line_spus.spu_pk
+    LEFT JOIN commerce.products_spu spu ON spu.id = line_spus.spu_pk
     JOIN commerce.sales_orders o ON o.id = c.order_pk
     JOIN commerce.shops shop ON shop.id = c.shop_pk
     WHERE c.handled_at IS NULL
@@ -176,19 +182,22 @@ _SQL_HITS = text(
           FROM after_sales.reason_alert_send_cases sc
           JOIN after_sales.reason_alert_sends snd ON snd.id = sc.send_id
           WHERE sc.case_id = c.id
-            AND snd.spu_pk = line_spus.spu_pk
+            AND snd.spu_pk IS NOT DISTINCT FROM line_spus.spu_pk
             AND lower(snd.reason_code) = lower(c.reason_code)
             AND snd.status = 'sent'
       )
-    ORDER BY c.shop_pk, spu_pk, reason_code, c.created_at_source NULLS LAST, c.id
+    ORDER BY c.shop_pk, line_spus.spu_pk NULLS LAST, reason_code,
+             c.created_at_source NULLS LAST, c.id
     """
 )
 
+# 店铺级组 spu_pk 为 NULL，必须同时按店铺过滤，否则跨店共用同一个日限桶。
 _SQL_SENDS_TODAY = text(
     """
     SELECT count(*)
     FROM after_sales.reason_alert_sends
-    WHERE spu_pk = :spu_pk
+    WHERE shop_pk = :shop_pk
+      AND spu_pk IS NOT DISTINCT FROM :spu_pk
       AND lower(reason_code) = :reason_code
       AND status = 'sent'
       AND sent_at >= :day_start
@@ -243,7 +252,8 @@ def alert_day_bounds(now: datetime) -> tuple[datetime, datetime]:
 def sends_today(
     session: Session,
     *,
-    spu_pk: int,
+    shop_pk: int,
+    spu_pk: int | None,
     reason_code: str,
     now: datetime,
 ) -> int:
@@ -252,6 +262,7 @@ def sends_today(
         session.execute(
             _SQL_SENDS_TODAY,
             {
+                "shop_pk": shop_pk,
                 "spu_pk": spu_pk,
                 "reason_code": reason_code.lower(),
                 "day_start": day_start,
@@ -274,7 +285,11 @@ def decide_alert_groups(
         if group.hit_count < config.hit_threshold:
             continue
         sent = sends_today(
-            session, spu_pk=group.spu_pk, reason_code=group.reason_code, now=now
+            session,
+            shop_pk=group.shop_pk,
+            spu_pk=group.spu_pk,
+            reason_code=group.reason_code,
+            now=now,
         )
         if sent >= config.max_sends_per_day:
             continue
@@ -291,9 +306,13 @@ def _money(amount: Decimal | None, currency: str | None) -> str:
 def build_alert_message(group: AlertCandidateGroup, config: ReasonAlertConfig) -> str:
     """Plain-text Feishu custom-bot message for one alert group."""
     shop = group.shop_name or f"shop_pk={group.shop_pk}"
+    if group.spu_pk is None:
+        scope = "范围：店铺级（以下售后未能归因到具体 SPU）"
+    else:
+        scope = f"SPU：{group.spu_id} {group.spu_title or ''}".rstrip()
     lines = [
         f"售后原因预警｜{shop}",
-        f"SPU：{group.spu_id} {group.spu_title or ''}".rstrip(),
+        scope,
         f"原因：{group.cases[0].reason_text or group.reason_code}（{group.reason_code}）",
         f"累计命中：{group.hit_count} 次（阈值 {config.hit_threshold}）",
         "最近案例：",

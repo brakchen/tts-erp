@@ -76,8 +76,9 @@ def send_feishu_text(
 
 def _event_id(group: AlertCandidateGroup) -> str:
     reason = re.sub(r"[^A-Za-z0-9_.-]", "_", group.reason_code)[:60]
+    scope = str(group.spu_pk) if group.spu_pk is not None else f"shop{group.shop_pk}"
     return (
-        f"asa:{group.spu_pk}:{reason}:"
+        f"asa:{scope}:{reason}:"
         f"{group.cases[0].case_pk}-{group.cases[-1].case_pk}"
     )
 

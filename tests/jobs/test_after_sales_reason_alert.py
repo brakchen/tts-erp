@@ -231,3 +231,29 @@ def test_missing_channel_skips(db_session: Session, alert_config) -> None:
     result = job.run_scheduled(db_session, sender=lambda *a: 200, now=_NOW)
     assert result["status"] == "skipped"
     assert result["reason"] == "channel_missing"
+
+
+def test_shop_level_group_sends_with_null_spu(
+    db_session: Session, alert_config
+) -> None:
+    base = _seed_shop_and_spu(db_session, "JOBSHOP", with_spu=False)
+    for index in range(2):
+        _add_case(
+            db_session,
+            shop_pk=base["shop_pk"],
+            spu_pk=None,
+            suffix=f"JOBSHOP{index}",
+        )
+    db_session.commit()
+    calls: list[tuple] = []
+    result = job.run_scheduled(
+        db_session, sender=lambda *args: calls.append(args) or 200, now=_NOW
+    )
+    assert result["status"] == "succeeded"
+    assert result["sent"] == 1
+    assert len(calls) == 1
+    assert "店铺级" in calls[0][2]
+    assert calls[0][3].startswith(f"asa:shop{base['shop_pk']}:")
+    sends = _sends(db_session)
+    assert len(sends) == 1
+    assert sends[0].spu_pk is None

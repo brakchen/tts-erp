@@ -138,7 +138,8 @@ class ReasonAlertSend(Base):
     Drives the per-(spu, reason) hit threshold and daily-cap dedup: only
     ``sent`` rows linked through :class:`ReasonAlertSendCase` retire cases
     from future hit counts. ``failed`` rows carry no case links so the next
-    job tick retries the same candidates.
+    job tick retries the same candidates. ``spu_pk`` 为 NULL 表示店铺级组
+    （案例无法归因到具体 SPU，按 (店铺, 原因) 监控）。
     """
 
     __tablename__ = "reason_alert_sends"
@@ -157,10 +158,10 @@ class ReasonAlertSend(Base):
         ForeignKey("commerce.shops.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    spu_pk: Mapped[int] = mapped_column(
+    spu_pk: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("commerce.products_spu.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
     reason_code: Mapped[str] = mapped_column(Text, nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False)
