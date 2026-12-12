@@ -1454,7 +1454,7 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 没有件数时，采购成本和总成本为 null。
 `missingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
 广告保本 ROI 为 null。`unlinkedLines` 记录无法关联商品的明细，
-其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。
+其已知件数可估算采购成本，受影响的原净利和广告保本 ROI 为 null。V15 预测净利对已到账且件数齐全的订单仍可使用默认单价估算未关联商品的货本。
 `missingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
 
 `days[].values.forecast` 是按越南订单创建日归属的预测净利，`current.forecast` 汇总所选期间。

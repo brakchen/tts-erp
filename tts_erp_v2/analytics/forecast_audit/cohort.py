@@ -109,10 +109,10 @@ def order_amounts(
         session,
         shop_pk=shop_pk,
         now=now,
+        # Missing product links limit attribution, not the shop's known cash.
+        # Procurement already applies the per-unit default to those lines.
         costs={
-            r["id"]: None
-            if r["missing_quantities"] or r["unlinked_lines"]
-            else r["procurement"]
+            r["id"]: None if r["missing_quantities"] else r["procurement"]
             for r in orders
         },
         cancelled={r["id"] for r in orders if r["status"] == "CANCELLED"},

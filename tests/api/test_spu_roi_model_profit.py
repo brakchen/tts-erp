@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from tests.analytics.test_forecast_settlement import _tx
 from tests.api import test_cockpit_model_profit as book
 from tests.api.test_bi_cockpit import _seed_ad, _seed_spu
 from tests.api.test_outstanding_profit import _observe, _run
@@ -144,7 +145,9 @@ def test_missing_model_leaves_gap_without_changing_default_profit(db_session, ro
         _profit(page["totals"], None, "unavailable")
 
 
-def test_model_preserves_unknown_shares_and_unmatched_shop_ads(db_session, roi):
+def test_model_preserves_unknown_shares_and_unmatched_shop_ads(
+    db_session, roi, cockpit_read
+):
     store = book._store(db_session, 3)
     order = book._order(db_session, store, book.BEFORE)
     db_session.add(
@@ -169,6 +172,15 @@ def test_model_preserves_unknown_shares_and_unmatched_shop_ads(db_session, roi):
     # Half of the order and all of the shop-only ads stay out of the known row.
     _profit(result["items"][0], "14.0000", "profit")
     _profit(result["totals"], "7.0000", "profit")
+
+    # A new payment supersedes the model. Both lines have known quantities,
+    # so the shop contribution is 500000 / 5000 - 2 * 40, even pre-sync.
+    _tx(db_session, order, book.CUT + book.HOUR, 500000)
+    settled = roi(shop_pk=store[0])
+    _profit(settled["items"][0], "10.0000", "profit")
+    _profit(settled["totals"], "-1.0000", "loss")
+    comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
+    assert Decimal(comparison["rows"][0]["current"]["forecast"]) == -1
 
 
 def test_zero_gmv_uses_quantity_and_filter_does_not_redistribute_profit(
