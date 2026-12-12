@@ -212,8 +212,17 @@ access module 同时兼容代理保留或剥离前缀的请求，并让 Auth 与
 
 ## 本地环境与启动
 
-开发机使用 Python 3.13+。目前无专用测试机，临时验证实例绑定 `127.0.0.1`。
-[本地启动步骤](docs/guides/agent-testing.md#本地启动与手动验证)说明如何准备测试配置、
+本地测试环境按主机判定，脚本在 `scripts/envsetup/`：
+
+| 主机 | 本地测试 | 入口 |
+| --- | --- | --- |
+| Linux | 支持 | `bash scripts/envsetup/check-local-test-env.sh` / `install-local-test-env.sh` |
+| Windows + 已装 WSL | 支持（在 WSL 内跑） | `pwsh scripts/envsetup/check-local-test-env.ps1` / `install-local-test-env.ps1` |
+| Windows 没装 WSL、macOS 等 | 不支持，跳过 | 推送分支开 PR，用 GitHub Actions CI |
+
+仓库必须放在 Linux 原生文件系统（WSL 下不要用 `/mnt/<盘>`）；本地统一用宿主机 PostgreSQL 18，并以
+`PG_DOCKER=''` 运行隔离入口。临时验证实例绑定 `127.0.0.1`。
+[本地测试环境与启动步骤](docs/guides/agent-testing.md#本地启动与手动验证)说明判定规则、安装、
 构建前端和运行回环实例。
 
 ## 测试

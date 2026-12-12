@@ -190,6 +190,7 @@ Do not reimplement functionality that a suitable maintained dependency already p
 
 - 正式门禁是 PR CI 的 `backend` job；交付结论以 CI 结果为准。
 - 不得对 `tts_erp`、`tts_erp_prod` 或任何生产形态库名运行测试。
+- 本地测试环境可选：Linux 直接用，Windows 需已装 WSL（在 WSL 内跑），其它情况（Windows 无 WSL、macOS 等）跳过本地测试用 CI。判定与安装用 `scripts/envsetup/{check,install}-local-test-env.{sh,ps1}`，规则见 `docs/guides/agent-testing.md` §5。
 
 ### 7.3 前端开发
 
