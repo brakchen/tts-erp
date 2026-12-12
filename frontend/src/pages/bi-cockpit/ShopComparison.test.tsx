@@ -122,3 +122,43 @@ it('selects comparisons and clears them on blank areas without refetching', asyn
   await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('period=all'));
   expect(screen.queryByText('+25')).toBeNull();
 });
+
+it('applies a custom range only on 查询 and hands the window back to the presets', async () => {
+  const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ rows: [] })));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<><ShopComparison rootPath="/tts" /><Toast.Provider /></>);
+  await screen.findByText('当前没有可展示的店铺');
+  expect(fetchMock.mock.calls[0]?.[0]).toContain('period=week');
+
+  // 改日期只是草稿，不发请求。
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-09-01' } });
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-09-02' } });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole('button', { name: '查询' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  const customUrl = fetchMock.mock.calls.at(-1)?.[0] ?? '';
+  expect(customUrl).toContain('start_date=2026-09-01');
+  expect(customUrl).toContain('end_date=2026-09-02');
+  expect(customUrl).not.toContain('period=');
+  expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
+
+  // 起止倒置：提示、保留输入、不发请求。
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-09-10' } });
+  fireEvent.click(screen.getByRole('button', { name: '查询' }));
+  expect(await screen.findByText('开始日期不能晚于结束日期')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText('开始日期')).toHaveValue('2026-09-10');
+
+  // 只填一端同样不提交。
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '查询' }));
+  expect(await screen.findByText('请选择开始日期和结束日期')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  // 点预设即回到周期查询，并清空自选输入。
+  fireEvent.click(screen.getByRole('button', { name: '全部时间' }));
+  await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('period=all'));
+  expect(screen.getByLabelText('开始日期')).toHaveValue('');
+  expect(screen.getByLabelText('结束日期')).toHaveValue('');
+});

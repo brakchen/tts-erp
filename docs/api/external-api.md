@@ -1387,6 +1387,9 @@ current price even when it comes from retained transaction history.
 ### 经营驾驶舱店铺对比
 
 经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
+除 `period` 外可传 `start_date` 与 `end_date`（必须成对出现，起始不得晚于截止，否则 422）：
+两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期，上期为紧邻的等长窗口；
+本期最后一天不早于该店当地今天时，`rangeLabel` 追加「本期含今日截至当前，上期为完整自然日」。
 `period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；week/month
 分别为含今天的 7/30 日，上期为紧邻的等长自然日。今日为截至当前，上期包含完整自然日。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以

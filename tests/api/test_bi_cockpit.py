@@ -1197,3 +1197,66 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert row["unlinkedLines"] == row["defaultPriceLines"] == 1
         assert Decimal(row["current"]["procurement"]) == 80
         assert row["current"]["profit"] is row["current"]["forecast"] is None
+
+
+def test_comparison_custom_range_uses_the_explicit_window_and_its_previous(
+    api_client, readonly_key, db_engine, seeded, monkeypatch
+):
+    """自选区间：各店用同一组绝对日期，上期为紧邻的等长窗口。"""
+    from tts_erp_v2.analytics import cockpit
+
+    @contextmanager
+    def snapshot_at_seed_date(session):
+        with consistent_read_snapshot(session):
+            yield datetime(2026, 9, 2, 9, tzinfo=UTC)
+
+    monkeypatch.setattr(cockpit, "consistent_read_snapshot", snapshot_at_seed_date)
+    with Session(db_engine) as session:
+        session.execute(
+            text("UPDATE commerce.shops SET shop_alias = '3店-TEST' WHERE id = :id"),
+            {"id": seeded["shop_pk"]},
+        )
+        session.commit()
+
+    headers = {"X-API-Key": readonly_key}
+    response = api_client.get(
+        "/v2/bi/shop-comparison",
+        params={"start_date": "2026-09-01", "end_date": "2026-09-02"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["rangeLabel"] == (
+        "2026-09-01 至 2026-09-02 对比 2026-08-30 至 2026-08-31"
+        " · 本期含今日截至当前，上期为完整自然日"
+    )
+    row = payload["rows"][0]
+    assert [point["date"] for point in row["days"]] == ["2026-09-01", "2026-09-02"]
+    assert [point["date"] for point in row["previousDays"]] == [
+        "2026-08-30",
+        "2026-08-31",
+    ]
+    # 种子数据：09-01 一单落在本期，08-31 一单落在上期。
+    assert row["current"]["orders"] == "1"
+    assert row["previous"]["orders"] == "1"
+
+    # 纯历史窗口两端都是完整自然日，不带今日说明。
+    past = api_client.get(
+        "/v2/bi/shop-comparison",
+        params={"start_date": "2026-08-31", "end_date": "2026-09-01"},
+        headers=headers,
+    )
+    assert past.status_code == 200, past.text
+    assert past.json()["rangeLabel"] == (
+        "2026-08-31 至 2026-09-01 对比 2026-08-29 至 2026-08-30"
+    )
+
+    for params in (
+        {"start_date": "2026-09-01"},
+        {"end_date": "2026-09-01"},
+        {"start_date": "2026-09-02", "end_date": "2026-09-01"},
+    ):
+        invalid = api_client.get(
+            "/v2/bi/shop-comparison", params=params, headers=headers
+        )
+        assert invalid.status_code == 422, invalid.text
