@@ -168,7 +168,7 @@ alembic/versions/0076_media_packs.py   <- 仓库最新迁移
 
 **判读**：模板库版本必须等于仓库最新迁移。落后就是陈旧。
 
-### 5.3 陈旧了怎么办 —— ⚠ 这条路当前在 HP desk 上是断的
+### 5.3 陈旧了怎么办
 
 标准修复命令：
 
@@ -176,19 +176,9 @@ alembic/versions/0076_media_packs.py   <- 仓库最新迁移
 bash scripts/test_isolated.sh --refresh-template fast
 ```
 
-它内部走 `refresh_template()` → `source_prod_url()`，需要从 **`.env`** 读 `TTS_ERP_DB_URL`（生产形状库的连接串）。
+它内部走 `refresh_template()`。模板库默认由 `alembic/base_schema.sql` + 迁移链重建（`TTS_ERP_TEST_TEMPLATE_SOURCE` 默认 `base`），不需要生产连接串；只有显式加 `--from-prod` 才走 `source_prod_url()` 去读生产形状库的连接串。
 
-**实测**：HP desk 上 `worktree/.env`、`/home/schan/.env`、`/home/schan/tts-erp/.env` **都不存在**，
-`TTS_ERP_DB_URL_PROD_SOURCE` 也未设置 → 解析结果为空 → 刷新会以
-`cannot resolve production schema source URL` 失败。
-
-也就是说：**当前模板库一旦落后，除了人工提供生产连接串之外没有自助刷新路径。**
-在模板刷新打通之前，遇到"模板陈旧"要**立即上报**，不要自己造库、也不要拿别的库顶替。
-
-> **更正（2026-12-12）**：上面这段已经过期。`scripts/test_isolated.sh` 现在默认
-> `TTS_ERP_TEST_TEMPLATE_SOURCE=base`，模板库由 `alembic/base_schema.sql` + 迁移链重建，不需要生产连接串；
-> 只有显式 `--from-prod` 才走 `source_prod_url()`。所以模板陈旧现在可以直接
-> `bash scripts/test_isolated.sh --refresh-template fast` 自助修复（HP desk 上仍是容器模式 `PG_DOCKER=postgres`）。
+HP desk 上仍是容器模式，刷新时保持 `PG_DOCKER=postgres`。
 
 ---
 
@@ -474,9 +464,8 @@ ls -t alembic/versions/*.py | head -3
 bash scripts/test_isolated.sh --refresh-template fast
 ```
 
-**⚠ 当前受阻**：HP desk 上没有 `.env`，生产连接串解析不到空，刷新会以
-`cannot resolve production schema source URL` 失败（§5.3 已给出实测依据）。
-**遇到这种情况立即上报 owner，不要自建库替代、不要用别的库顶替。**
+刷新默认从 `alembic/base_schema.sql` + 迁移链重建模板库，不需要生产连接串（见 §5.3）；只有显式加 `--from-prod` 才需要生产形状库的连接串。
+**不要自建库替代、不要用别的库顶替。**
 
 **绝不要**：在生产库上跑 `alembic upgrade` 来"修"模板问题。
 
@@ -542,17 +531,12 @@ docker exec postgres psql -U postgres -Atc \
   2. 手工拷贝进去会让 worktree 变脏，DoD 基线命令退出码 2（§8.1 / §9.6）。
 - 建议：把该脚本提交到 master（commit 类型 `chore`），并由 owner 同步更新 `AGENTS.md` §5 的命令表。
 
-### 10.2 模板库刷新路径当前不可用 —— 高 ⚠️ **当前不阻断，但需在新增 migration 前解决**
+### 10.2 模板库刷新路径 —— 高 ✅ **已解决**
 
-> **Chief 复核（2026-11-08 21:00）**：
-> - 模板库**当前不陈旧**。`tts_erp`（生产形状）与 `tts_erp_test_template` 均为 `0076_media_packs` / 306 张表，与 `alembic/versions/0076_media_packs.py` 三方对齐。
-> - **重要陷阱**：`.env.test` 里的 `TTS_ERP_DB_URL` 和 `TTS_ERP_DB_URL_TEST` **都指向 `tts_erp_v3_test`**，不是生产形状库，**不能拿来当刷新源**。
-> - 因此当前无需刷新。但只要仓库新增 migration 而模板库落后，就必须先解决生产 schema 源问题，否则 `--refresh-template` 必然失败。
-> - 详细说明见 `docs/ops/tts-erp.md` 的「模板库刷新依赖生产 schema 源」。
+> **处置结果**：`scripts/test_isolated.sh` 默认 `TTS_ERP_TEST_TEMPLATE_SOURCE=base`，模板库由 `alembic/base_schema.sql` + 迁移链重建，不需要生产连接串；只有显式 `--from-prod` 才走 `source_prod_url()`。模板陈旧时直接跑 `bash scripts/test_isolated.sh --refresh-template fast` 自助修复（HP desk 上保持容器模式 `PG_DOCKER=postgres`），见 §5.3。
 
-- HP desk 上 `.env` 全都不存在，`TTS_ERP_DB_URL_PROD_SOURCE` 未设置 →
-  `--refresh-template` 必然失败（§5.3 实测）。
-- 建议：由运维在测试机提供只读的生产形状库连接串（写 `.env` 或设 `TTS_ERP_DB_URL_PROD_SOURCE`），并明确该串的权限边界。
+- 仍然成立：`.env.test` 里的 `TTS_ERP_DB_URL` 和 `TTS_ERP_DB_URL_TEST` **都指向 `tts_erp_v3_test`**，不是生产形状库，只有走 `--from-prod` 时才需要生产形状库连接串，不要拿它当刷新源。
+- 仍然成立：绝不要在生产库上跑 `alembic upgrade` 来“修”模板问题。
 
 ### 10.3 30 个残留一次性克隆库 —— 低 ✅ **已清理（2026-11-08 20:55）**
 
@@ -593,7 +577,7 @@ docker exec postgres psql -U postgres -Atc \
 | 10 | 缺 .env.test | 临时移走 `.env.test` 后重跑 | `TTS_ERP_DB_URL_TEST is unset; create .env.test`，退出码 1 |
 | 11 | 缺前端依赖 | 临时移走 `frontend/node_modules` 后重跑 | `AssertionError: Frontend dependencies missing: run npm ci --prefix frontend`，退出码 1 |
 | 12 | 落后 master 检测 | 对既有旧 worktree 跑 `rev-list --left-right --count` | `1	1178`、`0	627` |
-| 13 | 模板刷新前置 | 只解析 prod URL（不触发刷新） | 解析为空 → `cannot resolve production schema source URL` |
+| 13 | 模板刷新前置 | 模板源默认值 | `TTS_ERP_TEST_TEMPLATE_SOURCE=base`：从 `alembic/base_schema.sql` + 迁移链重建，不需要生产连接串 |
 | 14 | DoD 基线（脏 worktree） | `test_baseline.sh --scope auto --base 0b92d97` | `ERROR: scoped runs require a clean committed worktree`，退出码 2 |
 | 15 | DoD 基线（干净 worktree） | 同上 | `no application tests selected; perform any indicated documentation checks`，退出码 0 |
 | 16 | 基线查看 | `bash scripts/test_baseline.sh --show` | scope `fast`，master `e04c5e1...`，`count: 0` |
