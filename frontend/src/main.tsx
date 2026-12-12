@@ -46,11 +46,20 @@ function DegradedContent() {
   return <PageSkeleton />;
 }
 
+/** Single AppShell call site: the live page and the degraded fallback share it,
+ * keeping the shell's single-owner contract testable. */
+function WorkspaceShell({ bootstrap, title, fullscreen = false, actions, children }: {
+  bootstrap: FrontendBootstrap; title: string; fullscreen?: boolean;
+  actions?: ReactNode; children: ReactNode;
+}): ReactElement {
+  return <AppShell bootstrap={bootstrap} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={actions}>{children}</AppShell>;
+}
+
 /** Whole-tree failure with a readable bootstrap: rebuild the shell around the skeleton. */
 function DegradedPage({ bootstrap, title, fullscreen = false }: { bootstrap: FrontendBootstrap; title?: string; fullscreen?: boolean }) {
-  return <AppShell bootstrap={bootstrap} title={title ?? '页面加载失败'} layout={fullscreen ? 'fullscreen' : 'workspace'}>
+  return <WorkspaceShell bootstrap={bootstrap} title={title ?? '页面加载失败'} fullscreen={fullscreen}>
     <DegradedContent />
-  </AppShell>;
+  </WorkspaceShell>;
 }
 
 /** A completed single-use result stays readable if its enhanced view fails. */
@@ -146,9 +155,9 @@ function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
 
   return (
     <RenderBoundary fallback={pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : <DegradedPage bootstrap={derived} title={title} fullscreen={fullscreen} />}>
-      <AppShell bootstrap={derived} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
+      <WorkspaceShell bootstrap={derived} title={title} fullscreen={fullscreen} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
         <PageRegion><Page key={renderKey} bootstrap={derived} /></PageRegion>
-      </AppShell>
+      </WorkspaceShell>
     </RenderBoundary>
   );
 }
