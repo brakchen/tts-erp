@@ -152,6 +152,23 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 通知服务由人工安装及启用，运行版本需与共享 schema 兼容；检查其健康文件和只读队列指标，
 不能用 API `/healthz` 代替通知服务检查。
 
+## 前端 release 资源（2026-12-12 起）
+
+前端 release（`build-<hash>` 目录 + `release.json` 指针）存放在代码树之外的
+`/var/www/tts-erp-frontend/`，生命周期与 `tts_erp_v2/` 目录替换无关：
+
+- `prod_deploy.sh` 先把新 release 复制到该目录并原子翻转 `release.json`，再做
+  代码替换、迁移、重启、校验；校验通过后按 mtime 保留最近 10 个 `build-*`
+  目录加指针活动版本，其余裁剪。发布与回滚（旧 SHA 重新发布）都走同一条路径。
+- 应用经 `.env` 的 `TTS_ERP_FRONTEND_DIR=/var/www/tts-erp-frontend` 读取
+  manifest；未设置时回退到包内 `tts_erp_v2/static/frontend/`（本地开发与测试）。
+- Nginx 用 `alias` 直发 `/tts/static/frontend/`：内容寻址资源带
+  `Cache-Control: public, max-age=31536000, immutable`，`release.json` 为
+  `no-store`。服务重启、代码目录替换均不影响资源可达性。
+- 服务端渲染的加载占位符带 20 秒看门狗：入口脚本未接管时按标签页一次性自动
+  刷新，再次失败显示明确提示；页面 chunk 加载失败由前端 `lazyLoader` 一次性
+  自动刷新兜底。持有多老的文档都能在保留窗口内加载到对应资源。
+
 ## 旧路径开关退役（2026-12-10）
 
 物流同步固定读取本店非终态运单，广告计划级覆盖固定读取
@@ -160,22 +177,14 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 历史归档、业务表及配置 revision 审计字段保留，本次无数据库迁移。
 BI 的 `TTS_ERP_BI_PREAGG_READ` 及自动现算回退保持原样。
 
-部署前，尚未完成切换的环境必须先用既有受保护工具回填运单和广告覆盖数据并核对结果。
-2026-12-10 生产只读核对：Worker 已走运单路径，广告已读瘦表，两类权限门均强制执行。
-这份现场记录不代替其他环境的数据准备或本次版本部署验收。
-
-随 API 与 Worker 的同版本发布清理无效配置：
-
-- `.env` 中的 `TTS_ERP_AUTH_MODE`、`TTS_ERP_PAGE_GATE_MODE`、
-  `TTS_ERP_AD_COVERAGE_READ_SOURCE`（若存在）；
-- Worker 的 `91-logistics-target-source.conf` 中
-  `TTS_ERP_LOGISTICS_TARGET_SOURCE` 和 `TTS_ERP_LOGISTICS_SHADOW_REPORT`。
-  若该文件只有这两项，可在部署时移除该专用 drop-in 并执行 daemon-reload；
-  若还有其他配置，只移除这两项。不要改 `90-release.conf` 的发布目录设置。
-
-新版本忽略上述遗留变量；清理配置文件本身不会改变运行中的进程。
-回退到退役前版本时，必须同时恢复旧版本依赖的配置（Worker 物流 `on`、
-API 广告 `ad_coverage_daily`、全局及页面鉴权 `enforce`），再按标准流程重启并核验。
+2026-12-12 已完成随部署清理：生产 `.env` 中的 `TTS_ERP_AUTH_MODE`、
+`TTS_ERP_AD_COVERAGE_READ_SOURCE` 与 Worker drop-in
+`91-logistics-target-source.conf`（仅含两个退役变量）均已移除；
+Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
+`location /`，上游 frp 已停）已删除，未匹配路径返回 404。尚未完成切换的
+其他环境仍须先用既有受保护工具回填运单和广告覆盖数据并核对结果。回退到退役前
+版本时，必须同时恢复旧版本依赖的配置（Worker 物流 `on`、API 广告
+`ad_coverage_daily`、全局及页面鉴权 `enforce`），再按标准流程重启并核验。
 不要通过恢复 off/shadow 来回退权限。
 
 ## 本地验证
@@ -192,6 +201,7 @@ API 广告 `ad_coverage_daily`、全局及页面鉴权 `enforce`），再按标�
 | TikTok `105005 Access denied` | 在 Partner Center 检查 app scope 和店铺授权。 |
 | TikTok `36009004 PageSize is required` | 核对 Request Body 字段和 [分页实测](../reference/tiktok-open-api-pagination.md)。 |
 | `?shop_id=` 没有过滤 | 从 `GET /v2/commerce/channel-accounts` 查内部 `shop_pk`。 |
+| 页面卡在"正在加载页面" | 占位符 20 秒看门狗会自动刷新一次；仍失败时按 F12 看资源请求状态。旧文档引用的 release 在 `/var/www/tts-erp-frontend/` 保留窗口内应可达，缺失说明被提前裁剪或 Nginx `alias` 未生效；对照"前端 release 资源"一节核对 `release.json` 指针与目录内容。 |
 | PostgreSQL 连接失败 | 应用对新建连接有 3 次重试（间隔 0.5s/1.5s）和 5s 建连超时。若日志持续出现 `database connect attempt` 或 `server closed the connection unexpectedly`，检查云库安全组/白名单、生产机到云库的网络，以及 `/opt/tts-erp/.env` 的 `TTS_ERP_DB_URL`。HP desk 的本地 `postgres` 容器只承载测试库，不再承载生产数据。 |
 | 同步数据未更新 | 查看生产机的 Worker journal 和 `integration.sync_jobs` 的近期结果。 |
 

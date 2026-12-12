@@ -34,10 +34,13 @@ vi.mock('./SessionActions', () => ({ default: () => {
   observed.sessionRenders();
   return <p>TEST_AUTHENTICATED_SESSION_WIDGET</p>;
 } }));
-vi.mock('./page-loader', () => ({ pageLoader: (id: string) => {
-  observed.pageLoads(id);
-  return async () => ({ default: () => <p>TEST_LOGIN_CONTENT</p> });
-} }));
+vi.mock('./page-loader', () => {
+  const load = (id: string) => {
+    observed.pageLoads(id);
+    return async () => ({ default: () => <p>TEST_LOGIN_CONTENT</p> });
+  };
+  return { pageLoader: load, lazyLoader: load, startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() } };
+});
 
 afterEach(async () => {
   await act(async () => { observed.root?.unmount(); });

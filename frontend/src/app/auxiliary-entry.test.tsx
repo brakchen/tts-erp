@@ -35,10 +35,13 @@ vi.mock('./SessionActions', () => ({ default: () => {
   observed.sessionRenders();
   return <p>TEST_AUTHENTICATED_SESSION_WIDGET</p>;
 } }));
-vi.mock('./page-loader', () => ({ pageLoader: (id: string) => {
-  observed.pageLoads(id);
-  return async () => ({ default: () => <p>TEST_RESULT_CONTENT</p> });
-} }));
+vi.mock('./page-loader', () => {
+  const load = (id: string) => {
+    observed.pageLoads(id);
+    return async () => ({ default: () => <p>TEST_RESULT_CONTENT</p> });
+  };
+  return { pageLoader: load, lazyLoader: load, startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() } };
+});
 
 vi.mock('../pages/message', async () => {
   const { useState } = await import('react');

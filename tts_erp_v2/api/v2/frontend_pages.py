@@ -40,6 +40,19 @@ _ENTRY = "src/main.tsx"
 _CACHE_CONTROL = {"Cache-Control": "private, no-store"}
 
 
+def _frontend_dir() -> Path:
+    """Asset root: TTS_ERP_FRONTEND_DIR decouples release files from code swaps.
+
+    Production points this at a directory outside the deployed package tree so
+    deploys never remove assets that older documents still reference. Dev and
+    tests keep the packaged default.
+    """
+    override = os.getenv("TTS_ERP_FRONTEND_DIR")
+    if override:
+        return Path(override)
+    return _FRONTEND_DIR
+
+
 @dataclass(frozen=True)
 class _Assets:
     release_id: str
@@ -114,7 +127,7 @@ def _page_chunk_map(release_root: Path) -> dict[str, tuple[str, ...]]:
 
 
 def _production_assets(root_path: str) -> _Assets:
-    root = _FRONTEND_DIR.resolve()
+    root = _frontend_dir().resolve()
     release_id = _json_object(root / "release.json").get("releaseId")
     if not isinstance(release_id, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9._-]*", release_id
@@ -282,6 +295,30 @@ def _load_assets(root_path: str) -> tuple[_Assets, str | None]:
     return _production_assets(root_path), None
 
 
+# One-shot self-heal for a failed entry bundle: if the startup placeholder is
+# still mounted after 20s, reload once per tab, then say so plainly instead of
+# looping. The client clears the same sessionStorage key after a successful
+# boot (frontend/src/app/page-loader.ts startupRecovery).
+_STARTUP_WATCHDOG = '''<script>
+(function () {
+  var GUARD = 'erp-startup-reload';
+  window.setTimeout(function () {
+    var el = document.getElementById('frontend-startup');
+    if (!el || !el.isConnected) return;
+    try {
+      if (window.sessionStorage.getItem(GUARD)) {
+        var p = el.querySelector('p');
+        if (p) p.textContent = '页面资源加载失败。请检查网络后手动刷新；如仍失败，请联系管理员。';
+        return;
+      }
+      window.sessionStorage.setItem(GUARD, '1');
+    } catch (e) { return; }
+    window.location.reload();
+  }, 20000);
+})();
+</script>'''
+
+
 def _render_document(
     bootstrap: dict[str, Any], assets: _Assets, origin: str | None, *,
     status_code: int = 200, initial_content: str | None = None,
@@ -336,6 +373,7 @@ window.__vite_plugin_react_preamble_installed__ = true;
 </head>
 <body>
 <div id="frontend-root">{initial_content}</div>
+{_STARTUP_WATCHDOG}
 <script id="frontend-bootstrap" type="application/json">{_safe_json(bootstrap)}</script>
 {development}
 {entry_script}

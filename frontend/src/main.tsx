@@ -1,11 +1,11 @@
 import 'vite/modulepreload-polyfill';
 import './styles.css';
-import { Alert, Button, buttonVariants } from '@heroui/react';
+import { Alert, Button, buttonVariants, toast } from '@heroui/react';
 import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import AppShell from './app/AppShell';
 import SessionActions from './app/SessionActions';
-import { pageLoader } from './app/page-loader';
+import { lazyLoader, startupRecovery } from './app/page-loader';
 import { RouterProvider, useRouter } from './app/router';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
@@ -15,12 +15,42 @@ import { hasPendingLeave } from './shared/leave-guard';
 import { setUnauthorizedHandler } from './shared/api/client';
 import { pathFor } from './shared/api/paths';
 
+/** Bootstrap itself is unreadable, so no shell can render; keep one centered alert. */
 function StartupFailure() {
-  return <div className="p-6"><Alert status="danger"><Alert.Content>
+  return <div className="flex min-h-dvh items-center justify-center p-6"><div className="w-full max-w-md"><Alert status="danger"><Alert.Content>
     <Alert.Title>页面加载失败</Alert.Title>
     <Alert.Description>请刷新页面；如仍失败，请联系管理员核对前端发布版本。</Alert.Description>
-    <Button onPress={() => window.location.reload()}>刷新页面</Button>
-  </Alert.Content></Alert></div>;
+    <Button onPress={() => startupRecovery.reload()}>刷新页面</Button>
+  </Alert.Content></Alert></div></div>;
+}
+
+const failureToast = {
+  title: '页面加载失败',
+  description: '请刷新页面重试；如仍失败，请联系管理员核对前端发布版本。',
+};
+
+function useFailureToast() {
+  useEffect(() => {
+    const id = toast.danger(failureToast.title, {
+      description: failureToast.description,
+      timeout: 0,
+      actionProps: { children: '刷新页面', onPress: () => startupRecovery.reload() },
+    });
+    return () => { toast.close(id); };
+  }, []);
+}
+
+/** In-shell failure: the chrome stays, the skeleton holds the content area. */
+function DegradedContent() {
+  useFailureToast();
+  return <PageSkeleton />;
+}
+
+/** Whole-tree failure with a readable bootstrap: rebuild the shell around the skeleton. */
+function DegradedPage({ bootstrap, title, fullscreen = false }: { bootstrap: FrontendBootstrap; title?: string; fullscreen?: boolean }) {
+  return <AppShell bootstrap={bootstrap} title={title ?? '页面加载失败'} layout={fullscreen ? 'fullscreen' : 'workspace'}>
+    <DegradedContent />
+  </AppShell>;
 }
 
 /** A completed single-use result stays readable if its enhanced view fails. */
@@ -70,7 +100,7 @@ const lazyPages = new Map<string, ComponentType<PageProps>>();
 function lazyPage(pageId: string): ComponentType<PageProps> {
   const cached = lazyPages.get(pageId);
   if (cached) return cached;
-  const component = lazy(pageLoader(pageId));
+  const component = lazy(lazyLoader(pageId));
   lazyPages.set(pageId, component);
   return component;
 }
@@ -97,7 +127,7 @@ function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
     try {
       return lazyPage(pageId);
     } catch {
-      return StartupFailure;
+      return DegradedContent;
     }
   }, [pageId]);
   const rendered = useRef(renderKey);
@@ -112,10 +142,10 @@ function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
     }
   }, [title, renderKey]);
 
-  if (!title) return <StartupFailure />;
+  if (!title) return <DegradedPage bootstrap={derived} fullscreen={fullscreen} />;
 
   return (
-    <RenderBoundary fallback={pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : undefined}>
+    <RenderBoundary fallback={pageId === 'message' ? <CompletedMessageFailure bootstrap={bootstrap} /> : <DegradedPage bootstrap={derived} title={title} fullscreen={fullscreen} />}>
       <AppShell bootstrap={derived} title={title} layout={fullscreen ? 'fullscreen' : 'workspace'} actions={fullscreen ? undefined : <SessionActions rootPath={bootstrap.rootPath} />}>
         <PageRegion><Page key={renderKey} bootstrap={derived} /></PageRegion>
       </AppShell>
@@ -130,8 +160,8 @@ try {
   const publicLogin = bootstrap.pageId === 'login';
   const auxiliary = bootstrap.pageId === 'message' || bootstrap.pageId === 'oauth-onboard';
   const fullscreen = publicLogin || auxiliary;
+  // A page outside the navigation catalog still boots: App degrades it in-shell.
   const title = pageTitle(bootstrap, bootstrap.pageId);
-  if (!title) throw new Error('当前页面不在服务端导航目录中');
   // A completed callback/403 result is in the entry bundle. A failed lazy chunk
   // must never clear it or suggest refreshing an already-consumed callback.
   let redirecting = false;
@@ -142,8 +172,9 @@ try {
     window.location.assign(pathFor(bootstrap.rootPath, `/v2/auth/login?next=${next}`));
   });
   import.meta.hot?.dispose(() => { disposeUnauthorized(); root.unmount(); });
-  document.title = `${title} · tts-erp`;
+  document.title = `${title ?? '页面加载失败'} · tts-erp`;
   root.render(<RouterProvider bootstrap={bootstrap} options={{ fallback: () => hasPendingLeave() }}><App bootstrap={bootstrap} /></RouterProvider>);
+  startupRecovery.clearStartupGuard();
 } catch {
   root.render(<StartupFailure />);
 }

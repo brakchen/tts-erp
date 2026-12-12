@@ -29,3 +29,59 @@ export function pageLoader(pageId: string) {
   if (!Object.hasOwn(loaders, pageId)) throw new Error('当前页面未提供前端模块');
   return loaders[pageId];
 }
+
+const reloadGuardKey = 'erp-chunk-reload';
+const startupGuardKey = 'erp-startup-reload';
+
+/** Single owner of the reload side effect; tests substitute this seam. */
+export const startupRecovery = {
+  reload(): void {
+    window.location.reload();
+  },
+  /** Successful boot disarms the server document's one-shot startup watchdog
+   * (tts_erp_v2/api/v2/frontend_pages.py _STARTUP_WATCHDOG). */
+  clearStartupGuard(): void {
+    try {
+      sessionStorage.removeItem(startupGuardKey);
+    } catch {
+      // Storage denial keeps the watchdog's one-shot guard armed for this tab.
+    }
+  },
+};
+
+/** A stale page references chunks the latest release replaced; one reload heals
+ * it. The per-tab guard prevents a reload loop when the failure has another cause. */
+function tryAutoReload(): boolean {
+  try {
+    if (sessionStorage.getItem(reloadGuardKey)) return false;
+    sessionStorage.setItem(reloadGuardKey, '1');
+  } catch {
+    return false;
+  }
+  startupRecovery.reload();
+  return true;
+}
+
+function clearReloadGuard(): void {
+  try {
+    sessionStorage.removeItem(reloadGuardKey);
+  } catch {
+    // Storage denial only keeps the one-shot guard armed; it expires with the tab.
+  }
+}
+
+/** Page loader with one self-healing reload for stale release chunks. Router
+ * prefetch keeps the raw loader: a background miss must never reload the page. */
+export function lazyLoader(pageId: string) {
+  const load = pageLoader(pageId);
+  return () => load().then(
+    (module) => {
+      clearReloadGuard();
+      return module;
+    },
+    (error: unknown) => {
+      if (tryAutoReload()) return new Promise<never>(() => {});
+      throw error;
+    },
+  );
+}
