@@ -78,6 +78,29 @@ function Test-IsAdmin {
   return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-WslHome([string]$Distro) {
+  $out = @()
+  try { $out = @(& wsl.exe -d $Distro -e bash -lc 'printf %s "$HOME"' 2>$null) } catch { $out = @() }
+  if ($LASTEXITCODE -ne 0) { return '' }
+  return (($out -join '').Trim())
+}
+
+function Expand-WslPath([string]$Path, [string]$WslHome) {
+  # 参数不能叫 $Home：PowerShell 的 $HOME 是只读自动变量，赋值会报错。
+  if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+  if ($Path -eq '~') { return $WslHome }
+  if ($Path.StartsWith('~/')) { return ($WslHome.TrimEnd('/') + '/' + $Path.Substring(2)) }
+  return $Path
+}
+
+function Quote-Bash([string]$Value) {
+  # 单引号内是 bash 的字面量；内嵌单引号按 '\'' 转义。
+  $q = [string][char]39
+  $bs = [string][char]92
+  $escaped = $Value.Replace($q, ($q + $bs + $q + $q))
+  return $q + $escaped + $q
+}
+
 function Get-WslDistros {
   $rows = @()
   $env:WSL_UTF8 = '1'
@@ -151,7 +174,18 @@ if ($Distro) {
 
 # ---------- 2. WSL 内的仓库 ----------
 Write-Section 'WSL 内的仓库'
-$repoCheck = "test -d '$RepoPath/.git' && echo REPO_OK"
+# bash 只在未加引号时展开前导 ~；单引号里的 ~/tts-erp 会被当成字面目录名。
+# 所以先取 WSL 用户家目录，在 PowerShell 侧展开成绝对路径，再统一加引号传给 bash。
+$wslHome = Get-WslHome $target.Name
+if (-not $wslHome) {
+  Write-Fail ('无法读取发行版 {0} 的用户家目录；先启动一次该发行版完成初始化，再重跑' -f $target.Name)
+  exit 1
+}
+$repoPath = Expand-WslPath $RepoPath $wslHome
+$repoArg = Quote-Bash $repoPath
+$repoGitArg = Quote-Bash ($repoPath + '/.git')
+Write-Ok ('WSL 用户家目录：{0}；仓库路径：{1}' -f $wslHome, $repoPath)
+$repoCheck = "test -d $repoGitArg && echo REPO_OK"
 $repoOut = (& wsl.exe -d $target.Name -e bash -lc $repoCheck 2>$null)
 if (($repoOut -join '').Trim() -eq 'REPO_OK') {
   Write-Ok ('仓库已存在：{0}' -f $RepoPath)
@@ -173,24 +207,25 @@ if (($repoOut -join '').Trim() -eq 'REPO_OK') {
   try { $originUrl = (& git -C $WindowsRepoPath remote get-url origin 2>$null) } catch { $originUrl = '' }
   if ($originUrl) { $originUrl = ($originUrl -join '').Trim() }
 
-  Write-Warn ('WSL 内没有仓库，将从 {0} 克隆到 {1}' -f $wslSource, $RepoPath)
+  Write-Warn ('WSL 内没有仓库，将从 {0} 克隆到 {1}' -f $wslSource, $repoPath)
   if ($DryRun) {
-    Write-Host ("  [dry-run] git clone '{0}' '{1}'" -f $wslSource, $RepoPath)
-    if ($originUrl) { Write-Host ("  [dry-run] git -C '{0}' remote set-url origin '{1}'" -f $RepoPath, $originUrl) }
+    Write-Host ("  [dry-run] git clone {0} {1}" -f (Quote-Bash $wslSource), $repoArg)
+    if ($originUrl) { Write-Host ("  [dry-run] git -C {0} remote set-url origin {1}" -f $repoArg, (Quote-Bash $originUrl)) }
   } else {
-    $parentDir = Split-Path -Parent $RepoPath
-    $cloneCommand = "mkdir -p '$parentDir' 2>/dev/null; git clone '$wslSource' '$RepoPath'"
+    $parentDir = $repoPath -replace '/[^/]+$', ''
+    if (-not $parentDir) { $parentDir = '/' }
+    $cloneCommand = "mkdir -p $(Quote-Bash $parentDir) 2>/dev/null; git clone $(Quote-Bash $wslSource) $repoArg"
     & wsl.exe -d $target.Name -e bash -lc $cloneCommand
     if ($LASTEXITCODE -ne 0) {
       Write-Fail '克隆失败'
       exit 1
     }
     if ($originUrl) {
-      & wsl.exe -d $target.Name -e bash -lc "git -C '$RepoPath' remote set-url origin '$originUrl'"
+      & wsl.exe -d $target.Name -e bash -lc "git -C $repoArg remote set-url origin $(Quote-Bash $originUrl)"
       Write-Ok ('origin 已指回 {0}' -f $originUrl)
     }
-    Write-Ok ('仓库已就绪：{0}' -f $RepoPath)
-    Write-Host ('   如需切分支：wsl -d {0} -e bash -lc "git -C {1} checkout <branch>"' -f $target.Name, $RepoPath)
+    Write-Ok ('仓库已就绪：{0}' -f $repoPath)
+    Write-Host ('   如需切分支：wsl -d {0} -e bash -lc "git -C {1} checkout <branch>"' -f $target.Name, $repoArg)
   }
 }
 
@@ -201,7 +236,7 @@ if ($DryRun)       { $flags += '--dry-run' }
 if ($SkipApt)      { $flags += '--skip-apt' }
 if ($SkipTemplate) { $flags += '--skip-template' }
 $flagText = ($flags -join ' ')
-$command = "cd '$RepoPath' && bash scripts/envsetup/install-local-test-env.sh $flagText"
+$command = "cd $repoArg && bash scripts/envsetup/install-local-test-env.sh $flagText"
 Write-Host ('  命令: wsl -d {0} -e bash -lc "{1}"' -f $target.Name, $command)
 & wsl.exe -d $target.Name -e bash -lc $command
 $code = $LASTEXITCODE

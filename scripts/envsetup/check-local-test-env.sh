@@ -218,12 +218,45 @@ if [[ -n "$BASE_URL" && -x "$PY" ]]; then
       MAINT_URL="${FIELDS[3]}"
       PLAIN_TEMPLATE="${TEMPLATE_URL/postgresql+psycopg:\/\//postgresql://}"
       ok "连接身份校验通过（宿主模式，基线库 ${FIELDS[0]}）"
+      # 口令不放进命令行：psql 的 --dbname 会出现在进程列表里，同机其它用户可读。
+      # 这里把口令从 URL 里剥出来，改用 PGPASSWORD 环境变量传给 psql。
+      URL_SPLIT_OUT="$("$PY" - "$MAINT_URL" "$PLAIN_TEMPLATE" <<'PY'
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+
+def split(url: str) -> tuple[str, str]:
+    u = urlsplit(url)
+    netloc = u.netloc
+    password = ""
+    if "@" in netloc:
+        userinfo, _, hostpart = netloc.rpartition("@")
+        if ":" in userinfo:
+            user, _, password = userinfo.partition(":")
+            userinfo = user
+        netloc = f"{userinfo}@{hostpart}" if userinfo else hostpart
+    return urlunsplit((u.scheme, netloc, u.path, u.query, u.fragment)), password
+
+
+for raw in sys.argv[1:]:
+    safe, password = split(raw)
+    print(safe)
+    print(password)
+PY
+)"
+      mapfile -t URL_PARTS <<< "$URL_SPLIT_OUT"
+      MAINT_URL_SAFE="${URL_PARTS[0]:-$MAINT_URL}"
+      PG_PASSWORD_VALUE="${URL_PARTS[1]:-}"
+      TEMPLATE_URL_SAFE="${URL_PARTS[2]:-$PLAIN_TEMPLATE}"
+      pg_query() {
+        PGPASSWORD="$PG_PASSWORD_VALUE" psql --no-psqlrc --tuples-only --no-align --quiet \
+          --command "$1" "$2" 2>/dev/null | tr -d ' \r'
+      }
       # 服务刚启动、还在崩溃恢复时 psql 会短暂报 "the database system is starting up"；
       # 重试几次再判定，避免把瞬时状态误报成连不上。
       PG_UP=0
       for attempt in 1 2 3 4 5 6; do
-        if psql --no-psqlrc --tuples-only --no-align --quiet \
-            --command 'SELECT 1' "$MAINT_URL" >/dev/null 2>&1; then
+        if pg_query 'SELECT 1' "$MAINT_URL_SAFE" >/dev/null 2>&1; then
           PG_UP=1
           break
         fi
@@ -231,19 +264,16 @@ if [[ -n "$BASE_URL" && -x "$PY" ]]; then
       done
       if (( PG_UP == 1 )); then
         ok "PostgreSQL 服务可达"
-        CAN_CREATE="$(psql --no-psqlrc --tuples-only --no-align --quiet \
-          --command 'SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user' "$MAINT_URL" 2>/dev/null | tr -d ' \r')"
+        CAN_CREATE="$(pg_query 'SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user' "$MAINT_URL_SAFE")"
         if [[ "$CAN_CREATE" == "t" ]]; then
           ok "当前角色有 CREATEDB 权限（隔离入口要克隆/删除临时库）"
         else
           bad "当前角色没有 CREATEDB 权限；隔离入口无法创建临时库"
         fi
-        HAS_TEMPLATE="$(psql --no-psqlrc --tuples-only --no-align --quiet \
-          --command "SELECT 1 FROM pg_database WHERE datname = '$TEMPLATE_DB'" "$MAINT_URL" 2>/dev/null | tr -d ' \r')"
+        HAS_TEMPLATE="$(pg_query "SELECT 1 FROM pg_database WHERE datname = '$TEMPLATE_DB'" "$MAINT_URL_SAFE")"
         if [[ "$HAS_TEMPLATE" == "1" ]]; then
           ok "模板库 $TEMPLATE_DB 存在"
-          TEMPLATE_REV="$(psql --no-psqlrc --tuples-only --no-align --quiet \
-            --command 'SELECT version_num FROM alembic_version LIMIT 1' "$PLAIN_TEMPLATE" 2>/dev/null | tr -d ' \r')"
+          TEMPLATE_REV="$(pg_query 'SELECT version_num FROM alembic_version LIMIT 1' "$TEMPLATE_URL_SAFE")"
           CODE_HEAD=""
           if [[ -x "$REPO/.venv/bin/alembic" ]]; then
             CODE_HEAD="$("$REPO/.venv/bin/alembic" heads 2>/dev/null | awk -F'[ (]' '/\(head\)/{print $1; exit}')"

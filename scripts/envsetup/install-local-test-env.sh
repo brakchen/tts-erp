@@ -11,6 +11,7 @@
 #   bash scripts/envsetup/install-local-test-env.sh --dry-run       # 只打印将要执行的命令
 #   bash scripts/envsetup/install-local-test-env.sh --skip-apt      # 不碰系统包（已装好时用）
 #   bash scripts/envsetup/install-local-test-env.sh --skip-template # 不重建模板库、不跑冒烟
+#   bash scripts/envsetup/install-local-test-env.sh --reset-pg-password # 允许把已有集群的 postgres 口令改成本机测试口令
 #   bash scripts/envsetup/install-local-test-env.sh -h
 #
 # 会做什么（全部幂等，已满足就跳过）：
@@ -43,6 +44,7 @@ DRY_RUN=0
 YES=0
 SKIP_APT=0
 SKIP_TEMPLATE=0
+RESET_PG_PASSWORD=0
 PG_MAJOR=18
 PG_USER="postgres"
 PG_PASSWORD="postgres"   # 仅本机测试库账号，与 CI 的 postgres:postgres 一致；只用于本机测试库，不用于任何生产库
@@ -55,6 +57,7 @@ while [[ $# -gt 0 ]]; do
     -y | --yes) YES=1; shift ;;
     --skip-apt) SKIP_APT=1; shift ;;
     --skip-template) SKIP_TEMPLATE=1; shift ;;
+    --reset-pg-password) RESET_PG_PASSWORD=1; shift ;;
     -h | --help | help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "[local-env] 未知参数: $1" >&2; exit 2 ;;
   esac
@@ -80,7 +83,8 @@ run_as_postgres() {
   if [[ $EUID -eq 0 ]]; then
     runuser -u postgres -- "$@"
   else
-    sudo -u postgres "$@"
+    # -n：非交互。没有免密 sudo 时立刻失败，而不是卡在密码提示上。
+    sudo -n -u postgres "$@"
   fi
 }
 
@@ -118,19 +122,32 @@ MODE="实际执行"
 echo "   模式: $MODE"
 
 # ---------- root 运行 + 仓库属于普通用户 ----------
-# 用 root 跑（例如 wsl -u root）而仓库属于普通用户时，git 会拒绝操作（dubious ownership），
-# 第 6 步 prepare-worktree.sh 会在第一行 git rev-parse 就失败。这里只给本进程加
-# safe.directory，不写任何全局 git 配置。
+# 用 root 跑（例如 wsl -u root）而仓库属于普通用户时：
+#   * git 会拒绝操作（dubious ownership）——这里只给本进程加 safe.directory，不写全局 git 配置；
+#   * 第 3-7 步（uv/venv、Node、.env.test、前端依赖、模板库与冒烟、收尾体检）必须以仓库属主身份跑：
+#     否则 .venv 会指向 root 家目录下的解释器、/tmp 里的锁也会属于 root，普通用户随后用不了。
+#     所以系统包与集群（第 1-2 步）由 root 完成后，脚本会以属主身份重新执行自己，只跑第 3-7 步。
+PHASE2="${TTS_ERP_LOCAL_ENV_PHASE2:-0}"
 REPO_OWNER_UID="$(stat -c '%u' "$REPO" 2>/dev/null || echo '')"
+RUN_AS_OWNER=0
+OWNER_NAME=""
+OWNER_HOME=""
 if [[ $EUID -eq 0 && -n "$REPO_OWNER_UID" && "$REPO_OWNER_UID" != "0" ]]; then
+  OWNER_NAME="$(stat -c '%U' "$REPO" 2>/dev/null || echo '')"
+  OWNER_HOME="$(getent passwd "$REPO_OWNER_UID" 2>/dev/null | cut -d: -f6)"
   if [[ -z "${GIT_CONFIG_COUNT:-}" ]]; then
     export GIT_CONFIG_COUNT=1
     export GIT_CONFIG_KEY_0=safe.directory
     export GIT_CONFIG_VALUE_0="$REPO"
   fi
-  warn "以 root 运行，但仓库属于 uid $REPO_OWNER_UID：已为本进程临时加 git safe.directory"
-  note "本脚本新建的文件会属于 root；跑完后请改回属主："
-  note "  sudo chown -R $(stat -c '%U:%G' "$REPO" 2>/dev/null || echo USER:USER) $REPO"
+  warn "以 root 运行，但仓库属于 ${OWNER_NAME:-uid $REPO_OWNER_UID}：已为本进程临时加 git safe.directory"
+  if [[ -n "$OWNER_NAME" && -n "$OWNER_HOME" && -d "$OWNER_HOME" ]] && command -v runuser >/dev/null 2>&1; then
+    RUN_AS_OWNER=1
+    note "第 1-2 步（系统包、集群与角色）用 root 完成；第 3-7 步会改以 $OWNER_NAME 身份执行"
+  else
+    warn "读不到仓库属主的家目录或没有 runuser；第 3-7 步仍会以 root 执行，.venv 可能指向 root 下的解释器"
+    note "建议改用普通用户 + sudo 运行本脚本"
+  fi
 fi
 
 # ---------- 0. 平台判定 ----------
@@ -156,6 +173,9 @@ fi
 
 # ---------- 1. 系统包 ----------
 step "1/7 系统包与 PostgreSQL $PG_MAJOR"
+if (( PHASE2 )); then
+  note "已由 root 阶段完成，跳过"
+else
 APT_PACKAGES=()
 for pkg in ca-certificates curl gnupg; do
   dpkg -s "$pkg" >/dev/null 2>&1 || APT_PACKAGES+=("$pkg")
@@ -228,23 +248,45 @@ EOF
   fi
   apt_install "postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" || {
     err "PostgreSQL $PG_MAJOR 安装失败；检查上方 apt 输出"; exit 1; }
-  dpkg -s "postgresql-$PG_MAJOR" >/dev/null 2>&1 || {
-    err "postgresql-$PG_MAJOR 仍未安装"; exit 1; }
-  ok "postgresql-$PG_MAJOR 与 postgresql-client-$PG_MAJOR 已安装"
+  # dry-run 只打印计划：此时包还没装，不能用 dpkg 断言把后面的步骤计划掐掉。
+  if (( DRY_RUN == 0 )); then
+    dpkg -s "postgresql-$PG_MAJOR" >/dev/null 2>&1 || {
+      err "postgresql-$PG_MAJOR 仍未安装"; exit 1; }
+    ok "postgresql-$PG_MAJOR 与 postgresql-client-$PG_MAJOR 已安装"
+  fi
+fi
+
 fi
 
 # ---------- 2. 集群与账号 ----------
 step "2/7 PostgreSQL 集群与账号"
+if (( PHASE2 )); then
+  PG_PORT="${TTS_ERP_LOCAL_ENV_PG_PORT:-5432}"
+  note "已由 root 阶段完成，跳过（端口 $PG_PORT）"
+else
+# 只有本次新装的 PostgreSQL（或显式 --reset-pg-password）才允许设置本机测试口令。
+PG_FRESH=0
+(( SERVER_INSTALLED == 0 )) && PG_FRESH=1
 if command -v pg_lsclusters >/dev/null 2>&1; then
   CLUSTER_LINE="$(pg_lsclusters -h 2>/dev/null | awk -v v="$PG_MAJOR" '$1==v {print $2, $4; exit}')"
   if [[ -z "$CLUSTER_LINE" ]]; then
     warn "没有 PostgreSQL $PG_MAJOR 集群，创建 main 集群"
+    if [[ $EUID -ne 0 && -z "$SUDO" && DRY_RUN == 0 ]]; then
+      err "创建集群需要 root 或免密 sudo：sudo pg_createcluster $PG_MAJOR main"
+      exit 1
+    fi
     run $SUDO pg_createcluster "$PG_MAJOR" main
     CLUSTER_LINE="main down"
+    PG_FRESH=1
   fi
   CLUSTER_NAME="${CLUSTER_LINE%% *}"
   CLUSTER_STATE="${CLUSTER_LINE##* }"
   if [[ "$CLUSTER_STATE" != "online" ]]; then
+    if [[ $EUID -ne 0 && -z "$SUDO" && DRY_RUN == 0 ]]; then
+      err "集群 $PG_MAJOR/$CLUSTER_NAME 未运行，启动它需要 root 或免密 sudo："
+      echo "      sudo systemctl start postgresql@$PG_MAJOR-$CLUSTER_NAME"
+      exit 1
+    fi
     if systemctl is-system-running >/dev/null 2>&1; then
       run $SUDO systemctl start "postgresql@$PG_MAJOR-$CLUSTER_NAME"
     else
@@ -257,8 +299,12 @@ else
   warn "pg_lsclusters 不可用；假定已有可用集群"
 fi
 
+# 端口优先从 pg_lsclusters 读（不需要 sudo）；读不到再用 psql 兜底。
 PG_PORT=""
-if (( DRY_RUN == 0 )); then
+if command -v pg_lsclusters >/dev/null 2>&1; then
+  PG_PORT="$(pg_lsclusters -h 2>/dev/null | awk -v v="$PG_MAJOR" '$1==v {print $3; exit}' | tr -d ' \r')"
+fi
+if [[ -z "$PG_PORT" && DRY_RUN == 0 ]]; then
   PG_PORT="$(run_as_postgres psql --no-psqlrc --tuples-only --no-align --quiet \
     --command 'SHOW port' 2>/dev/null | tr -d ' \r')"
 fi
@@ -268,18 +314,91 @@ if [[ -z "$PG_PORT" ]]; then
 fi
 ok "PostgreSQL 端口: $PG_PORT"
 
-run_as_postgres psql --no-psqlrc --quiet --command \
-  "ALTER USER $PG_USER PASSWORD '$PG_PASSWORD'"
+PG_LOGIN_ERR=""
+tcp_login_ok() {
+  PGPASSWORD="$PG_PASSWORD" psql --no-psqlrc --tuples-only --no-align --quiet \
+    --host 127.0.0.1 --port "$PG_PORT" --username "$PG_USER" --dbname postgres \
+    --command 'SELECT 1' >/dev/null 2>&1
+}
 
-if (( DRY_RUN == 0 )); then
-  if PGPASSWORD="$PG_PASSWORD" psql --no-psqlrc --tuples-only --no-align --quiet \
+# 服务刚启动还在崩溃恢复时会短暂拒绝连接（WSL 发行版退出后重启尤其常见）。
+# 重试几次；并把「服务未就绪」和「口令不对」分开报，避免把启动中误判成口令不符。
+wait_for_pg_login() {
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    if tcp_login_ok; then
+      PG_LOGIN_ERR=""
+      return 0
+    fi
+    PG_LOGIN_ERR="$(PGPASSWORD="$PG_PASSWORD" psql --no-psqlrc --tuples-only --no-align --quiet \
       --host 127.0.0.1 --port "$PG_PORT" --username "$PG_USER" --dbname postgres \
-      --command 'SELECT 1' >/dev/null 2>&1; then
+      --command 'SELECT 1' 2>&1 | head -1)"
+    case "$PG_LOGIN_ERR" in
+      *"password authentication failed"* | *"does not exist"*) return 1 ;;
+    esac
+    (( attempt == 6 )) || sleep 5
+  done
+  return 1
+}
+
+pg_login_is_credential_error() {
+  case "$PG_LOGIN_ERR" in
+    *"password authentication failed"* | *"does not exist"*) return 0 ;;
+  esac
+  return 1
+}
+
+# 口令策略：改掉已有集群的超级用户口令是破坏性操作（仓库里公开的固定口令还会让同机其它用户
+# 拿到超级用户权限），所以只有本次新装的 PostgreSQL 或显式 --reset-pg-password 才设置。
+if (( DRY_RUN )); then
+  note "[dry-run] 新装集群或 --reset-pg-password：设置 $PG_USER 的本机测试口令"
+  note "[dry-run] 已有集群：先尝试用本机测试口令登录，失败则打印命令后退出（不改口令）"
+elif (( PG_FRESH == 1 || RESET_PG_PASSWORD == 1 )); then
+  if (( PG_FRESH == 0 )); then
+    warn "--reset-pg-password：把已有集群的 $PG_USER 口令改成本机测试口令"
+  fi
+  run_as_postgres psql --no-psqlrc --quiet --command \
+    "ALTER USER $PG_USER PASSWORD '$PG_PASSWORD'"
+  if wait_for_pg_login; then
     ok "TCP 登录成功（127.0.0.1:$PG_PORT，用户 $PG_USER）"
   else
-    err "TCP 登录失败。检查 pg_hba.conf 是否允许 127.0.0.1 的 scram-sha-256/md5 密码登录，然后重跑。"
+    err "TCP 登录失败：${PG_LOGIN_ERR:-未知错误}"
+    note "检查 pg_hba.conf 是否允许 127.0.0.1 的 scram-sha-256/md5 密码登录，然后重跑。"
     exit 1
   fi
+else
+  if wait_for_pg_login; then
+    ok "已有集群可用本机测试口令登录（未改动 $PG_USER 口令）"
+  elif pg_login_is_credential_error; then
+    err "已有集群的 $PG_USER 口令不是本机测试口令；本脚本不会擅自修改已有集群的口令。"
+    echo "      确认这台机器只用于本地测试后，手动执行："
+    echo "      sudo -u postgres psql --command \"ALTER USER $PG_USER PASSWORD '<本机测试口令>'\""
+    echo "      或者重跑本脚本并加 --reset-pg-password"
+    exit 1
+  else
+    err "PostgreSQL 服务未就绪（不是口令问题）：${PG_LOGIN_ERR:-未知错误}"
+    note "确认 postgresql@$PG_MAJOR-main 已启动、端口 $PG_PORT 可达后重跑本脚本。"
+    exit 1
+  fi
+fi
+
+fi
+
+# ---------- root -> 属主 交接 ----------
+# 第 1-2 步（系统包、集群与角色）需要 root；第 3-7 步必须以仓库属主身份跑，
+# 否则 .venv 指向 root 家目录下的解释器、/tmp 里的锁属于 root，普通用户随后用不了。
+if (( RUN_AS_OWNER == 1 && PHASE2 == 0 )); then
+  PHASE2_ARGS=()
+  (( DRY_RUN )) && PHASE2_ARGS+=(--dry-run)
+  (( YES )) && PHASE2_ARGS+=(--yes)
+  (( SKIP_TEMPLATE )) && PHASE2_ARGS+=(--skip-template)
+  note "交接：以 $OWNER_NAME 身份继续第 3-7 步（HOME=$OWNER_HOME）"
+  exec runuser -u "$OWNER_NAME" -- env \
+    "HOME=$OWNER_HOME" \
+    "PATH=$OWNER_HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    "TTS_ERP_LOCAL_ENV_PHASE2=1" \
+    "TTS_ERP_LOCAL_ENV_PG_PORT=${PG_PORT:-5432}" \
+    bash "$REPO/scripts/envsetup/install-local-test-env.sh" "${PHASE2_ARGS[@]}"
 fi
 
 # ---------- 3. Python 环境 ----------
@@ -324,15 +443,56 @@ NODE_HOME="$HOME/.local/tts-erp-test-node"
 NODE_BIN_DIR="$NODE_HOME/node_modules/.bin"
 # shellcheck source=scripts/envsetup/test-runtime.sh
 . "$REPO/scripts/envsetup/test-runtime.sh" 2>/dev/null || true
+# 依赖完整 engines 范围判定（含 patch、拒绝预发布）：只比 major/minor 会把 22.22.0 / 22.22.1
+# 误判成满足，而 frontend/package.json 要求 >=22.22.2 <23，npm ci --engine-strict 会失败。
+node_satisfies_engines() {
+  local version="$1" range
+  range="$(sed -n 's/.*"node"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO/frontend/package.json" 2>/dev/null | head -1)"
+  [[ -n "$range" ]] || return 1
+  node -e '
+    const [ver, range] = process.argv.slice(1);
+    const parse = (s) => {
+      const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(s).trim());
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || ""] : null;
+    };
+    const cmp = (a, b) => {
+      for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; }
+      if (a[3] === b[3]) return 0;
+      if (!a[3]) return 1;
+      if (!b[3]) return -1;
+      return a[3] < b[3] ? -1 : 1;
+    };
+    const v = parse(ver);
+    if (!v || v[3]) process.exit(1);
+    for (const part of String(range).trim().split(/\s+/).filter(Boolean)) {
+      const m = /^(>=|<=|>|<|=)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(part);
+      if (!m) process.exit(1);
+      const op = m[1] || "=";
+      const t = [Number(m[2]), m[3] === undefined ? 0 : Number(m[3]), m[4] === undefined ? 0 : Number(m[4]), ""];
+      const c = cmp(v, t);
+      const ok = op === ">=" ? c >= 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : op === "<" ? c < 0 : c === 0;
+      if (!ok) process.exit(1);
+    }
+    process.exit(0);
+  ' "$version" "$range" >/dev/null 2>&1
+}
+
 NODE_OK=0
-if command -v node >/dev/null 2>&1 && [[ -d "$REPO/frontend/node_modules/vitest" ]] \
-  && node "$REPO/frontend/scripts/check-runtime.mjs" >/dev/null 2>&1; then
-  NODE_OK=1
-  ok "node $(node --version) 已满足要求"
-elif command -v node >/dev/null 2>&1 \
-  && node -e 'const [maj,min]=process.versions.node.split(".").map(Number);process.exit(maj===22&&min>=22?0:1)' 2>/dev/null; then
-  NODE_OK=1
-  ok "node $(node --version) 满足版本要求（前端依赖稍后安装）"
+if command -v node >/dev/null 2>&1; then
+  if [[ -d "$REPO/frontend/node_modules/vitest" ]]; then
+    # 依赖已装：用官方 check-runtime.mjs 判定；它拒绝就是拒绝，不再用兜底覆盖。
+    if node "$REPO/frontend/scripts/check-runtime.mjs" >/dev/null 2>&1; then
+      NODE_OK=1
+      ok "node $(node --version) 已满足要求"
+    else
+      warn "node $(node --version) 被 frontend/scripts/check-runtime.mjs 拒绝；将安装满足 engines 的 Node 22"
+    fi
+  elif node_satisfies_engines "$(node --version)"; then
+    NODE_OK=1
+    ok "node $(node --version) 满足 frontend/package.json engines（前端依赖稍后安装）"
+  else
+    warn "node $(node --version) 不满足 frontend/package.json engines；将安装满足要求的 Node 22"
+  fi
 fi
 if (( NODE_OK == 0 && DRY_RUN )); then
   note "[dry-run] 将从 https://nodejs.org/dist/latest-v22.x 解析最新 Node 22（$(uname -m)），校验 SHA256 后解压到 $NODE_HOME"
@@ -386,11 +546,20 @@ fi
 step "5/7 .env.test（gitignored，0600）"
 ENV_TEST="$REPO/.env.test"
 LOCAL_URL="postgresql+psycopg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/${TEMPLATE_DB}"
+# 模板刷新会对目标服务器 dropdb/createdb $TEMPLATE_DB。只有确认测试连接串就是本机串时才允许做，
+# 否则可能把别人服务器上的模板库删掉重建。
+ENV_TEST_IS_LOCAL=1
+AMBIENT_TEST_URL="${TTS_ERP_DB_URL_TEST:-}"
+if [[ -n "$AMBIENT_TEST_URL" && "$AMBIENT_TEST_URL" != "$LOCAL_URL" ]]; then
+  ENV_TEST_IS_LOCAL=0
+  warn "环境变量 TTS_ERP_DB_URL_TEST 指向的不是本机连接串；隔离入口优先使用它"
+fi
 if [[ -f "$ENV_TEST" ]]; then
   EXISTING="$(grep -E '^TTS_ERP_DB_URL_TEST=' "$ENV_TEST" | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')"
   if [[ "$EXISTING" == "$LOCAL_URL" ]]; then
     ok ".env.test 已指向本机测试库"
   else
+    ENV_TEST_IS_LOCAL=0
     warn ".env.test 已存在且与本机连接串不同，保持不改动："
     note "现有: $(printf '%s' "$EXISTING" | sed -E 's#://[^@/]*@#://***@#')"
     note "本机: $(printf '%s' "$LOCAL_URL" | sed -E 's#://[^@/]*@#://***@#')"
@@ -425,6 +594,10 @@ fi
 step "7/7 模板库重建与冒烟（复用官方隔离入口）"
 if (( SKIP_TEMPLATE )); then
   note "已指定 --skip-template：跳过模板库重建与冒烟"
+elif (( ENV_TEST_IS_LOCAL == 0 )); then
+  warn "现有测试连接串指向的不是本机数据库；跳过模板库刷新与冒烟"
+  note "刷新模板会对目标服务器执行 dropdb/createdb $TEMPLATE_DB，可能删掉别人的模板库。"
+  note "如需改成本机：删除 .env.test（并 unset TTS_ERP_DB_URL_TEST）后重跑本脚本。"
 else
   if [[ ! -f "$REPO/$SMOKE_SELECTION" ]]; then
     warn "冒烟用例 $SMOKE_SELECTION 不存在，改用 fast 全量（耗时较长）"

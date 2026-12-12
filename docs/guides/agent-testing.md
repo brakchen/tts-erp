@@ -48,6 +48,7 @@
 # Linux / WSL 内
 bash scripts/envsetup/install-local-test-env.sh --dry-run
 bash scripts/envsetup/install-local-test-env.sh
+bash scripts/envsetup/install-local-test-env.sh --reset-pg-password   # 仅在确实要把已有集群的 postgres 口令改成本机测试口令时用
 
 # Windows 主机（没有 WSL 时默认跳过本地测试；显式 -InstallWsl 才会装 WSL，需要管理员且可能重启）
 pwsh scripts/envsetup/install-local-test-env.ps1 -DryRun
@@ -63,8 +64,11 @@ pwsh scripts/envsetup/install-local-test-env.ps1
 
 实测踩到的三件事：
 
-- **用 root 跑**（WSL 里 sudo 要密码时可以用 `wsl -u root`）：安装脚本会为本进程临时加 `git safe.directory`，否则第 6 步 `prepare-worktree.sh` 会在第一行 `git rev-parse` 就失败。root 装出来的文件属于 root，跑完要改回属主再用普通用户复验：`sudo chown -R "$(stat -c '%U:%G' .)" .`。
-- **PostgreSQL 刚启动还在崩溃恢复**时 `psql` 会报 `the database system is starting up`。体检脚本内置最多 6 次、间隔 5 秒的重试，重试完仍连不上才判 NOT_READY。
+- **用 root 跑**（WSL 里 sudo 要密码时可以用 `wsl -u root`）：第 1-2 步（系统包、集群与角色）用 root 完成，第 3-7 步（uv/venv、Node、`.env.test`、前端依赖、模板库与冒烟、收尾体检）由脚本以仓库属主身份重新执行自己。root 阶段还会为本进程临时加 `git safe.directory`（不写全局 git 配置）。这样 `.venv` 不会指向 `/root` 下的解释器，`/tmp` 里的锁也属于普通用户。
+- **已有集群不改口令**：脚本只在本机新装 PostgreSQL 时设置 `postgres` 的本机测试口令；已有集群先尝试用该口令登录，失败就打印命令并退出，不擅自改口令。确实要改时显式加 `--reset-pg-password`。
+- **`.env.test` 不是本机连接串时不做模板刷新**：`--refresh-template` 会对目标服务器 `dropdb`/`createdb tts_erp_test_template`，所以现有 `.env.test`（或环境变量 `TTS_ERP_DB_URL_TEST`）指向别处时，脚本跳过模板刷新与冒烟并提示，不动任何数据库。
+- **PostgreSQL 刚启动还在崩溃恢复**时 `psql` 会报 `the database system is starting up`。体检与安装脚本都内置最多 6 次、间隔 5 秒的重试；安装脚本还会把「服务未就绪」和「口令不对」分开报，重试完仍连不上才判失败。
+- **WSL 发行版在没有会话时会退出**：下一条命令会重新启动发行版，PostgreSQL 每次启动都要做一次崩溃恢复。长时间跑测试时保持一个 WSL 会话开着更省事。
 - **WSL 网络**：DNS 常先返回 IPv6 而本机没有 IPv6 通路（`postgresql.org` 直连超时），安装脚本会自动改用 IPv4 重试。要更快可以让 WSL 走宿主代理：网关地址用 `ip route | awk '/default/{print $3}'` 取，宿主代理端口按本机实际配置填。
 
 ## 6. 本地启动与手动验证
