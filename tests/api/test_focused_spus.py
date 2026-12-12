@@ -74,7 +74,7 @@ def test_focused_spus_page_uses_shared_profitability_kernel(api_client, readonly
         assert f"'{page_id}': () => import('../pages/spu-profitability')" in loader
 
 
-def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key):
+def test_both_profitability_pages_keep_the_full_roi_dashboard(api_client, readonly_key):
     from tests.api.test_frontend_pages import _bootstrap
 
     headers = {"Authorization": f"Bearer {readonly_key}"}
@@ -106,7 +106,8 @@ def test_focused_spus_page_keeps_the_full_roi_dashboard(api_client, readonly_key
         assert f'id="{hook}"' in summary
     for component in ("<Summary ", "<FeeFacts ", "<ProfitabilityTable "):
         assert component in page
-    assert "{focused && <Summary " in page
+    # 2026-12-12 起两个 profile 都渲染经营概览，Summary 不再有 focused 门控。
+    assert "{focused && <Summary " not in page
     assert "PriceSummary" not in page and "PriceSummary" not in summary
     assert 'id="rows"' in table and 'id="filter-limit"' in page
     assert '<OffsetPagination label="SPU ROI 分页"' in page
