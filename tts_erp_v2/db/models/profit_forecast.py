@@ -11,6 +11,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     Numeric,
@@ -27,6 +28,31 @@ from tts_erp_v2.db.base import Base
 class _Timestamps:
     created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
+
+
+class ProfitForecastPurchaseVersion(_Timestamps, Base):
+    """First observation of each distinct quote, including loss of eligibility."""
+
+    __tablename__ = "profit_forecast_purchase_versions"
+    __table_args__ = (
+        Index(
+            "ix_pf_purchase_latest",
+            "purchase_pk",
+            text("observed_at DESC"),
+            text("id DESC"),
+        ),
+        {"schema": "reporting"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    purchase_pk: Mapped[int] = mapped_column(BigInteger)
+    observed_at: Mapped[datetime]
+    shop_pk: Mapped[int | None] = mapped_column(BigInteger)
+    spu_id: Mapped[str] = mapped_column(Text)
+    source_purchase_at: Mapped[datetime | None]
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    currency: Mapped[str] = mapped_column(Text)
+    resolution_status: Mapped[str] = mapped_column(Text)
 
 
 class ProfitForecastRun(_Timestamps, Base):

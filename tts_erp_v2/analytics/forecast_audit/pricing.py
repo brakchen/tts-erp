@@ -17,8 +17,10 @@ from tts_erp_v2.db.constants import SHOP_FEE_RATE_CALCULATION_VERSION
 from tts_erp_v2.db.models.commerce import ChannelProduct as Product
 from tts_erp_v2.db.models.fx import ExchangeRate
 from tts_erp_v2.db.models.fx import ExchangeRateSnapshot as Snap
-from tts_erp_v2.db.models.miaoshou import MiaoshouPurchasePrice as Purchase
 from tts_erp_v2.db.models.procurement import ManualProductCost as Manual
+from tts_erp_v2.db.models.profit_forecast import (
+    ProfitForecastPurchaseVersion as Version,
+)
 from tts_erp_v2.db.models.reporting import ShopFeeRateEstimate as Fee
 
 Quote = tuple[Decimal, str, str]
@@ -88,38 +90,49 @@ def load_prices(session: Session, shops: list[int], cutoff: datetime) -> Prices:
         )
     }
     quotes: dict[tuple[int, int], Quote] = {}
+    # Select the last visible revision first. Filtering by store or eligibility
+    # beforehand could resurrect a price that was reassigned or withdrawn.
+    purchase = (
+        select(Version)
+        .where(Version.observed_at < cutoff)
+        .distinct(Version.purchase_pk)
+        .order_by(Version.purchase_pk, Version.observed_at.desc(), Version.id.desc())
+        .subquery()
+    )
+    quote = purchase.c
     purchases = (
         select(
             Product.shop_pk,
             Product.id,
-            Purchase.id,
-            Purchase.source_purchase_at,
-            Purchase.unit_cost,
+            quote.purchase_pk,
+            quote.source_purchase_at,
+            quote.unit_cost,
+            quote.id,
         )
         .join(
-            Purchase,
-            and_(
-                Purchase.shop_pk == Product.shop_pk, Purchase.spu_id == Product.spu_id
-            ),
+            purchase,
+            and_(quote.shop_pk == Product.shop_pk, quote.spu_id == Product.spu_id),
         )
         .where(
             Product.shop_pk.in_(shops),
             Product.synced_at < cutoff,
-            Purchase.resolution_status == "matched_shop",
-            Purchase.currency == "CNY",
-            Purchase.unit_cost > 0,
-            Purchase.source_purchase_at < cutoff,
-            Purchase.created_at < cutoff,
-            Purchase.synced_at < cutoff,
+            quote.resolution_status == "matched_shop",
+            quote.currency == "CNY",
+            quote.unit_cost > 0,
+            quote.source_purchase_at < cutoff,
         )
-        .order_by(Purchase.source_purchase_at.desc(), Purchase.id.desc())
+        .order_by(quote.source_purchase_at.desc(), quote.purchase_pk.desc())
     )
     latest = {}
-    for shop, spu, pk, stamp, unit in session.execute(purchases):
+    for shop, spu, pk, stamp, unit, version_pk in session.execute(purchases):
         key = (shop, spu)
         if key not in latest:
             latest[key] = (stamp, unit)
-            quotes[key] = unit, "purchase", f"purchase/{pk}/{unit}"
+            quotes[key] = (
+                unit,
+                "purchase",
+                f"purchase/{pk}/{unit}/revision/{version_pk}",
+            )
         elif stamp == latest[key][0] and unit != latest[key][1]:
             quotes.pop(key, None)
     manual = (

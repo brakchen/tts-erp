@@ -9,11 +9,13 @@ from hashlib import sha256
 from uuid import UUID
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from tests._job_invocation import authorize_test_shop
 from tests.analytics.test_forecast_settlement import _tx
 from tts_erp_v2.analytics.forecast_audit.daily import JOBS, run_daily
+from tts_erp_v2.analytics.forecast_audit.pricing import load_prices
 from tts_erp_v2.analytics.forecast_audit.review import review_run
 from tts_erp_v2.analytics.forecast_audit.serving import NUM, STAGES, STATES
 from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
@@ -26,8 +28,13 @@ from tts_erp_v2.db.models.commerce import (
 )
 from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
 from tts_erp_v2.db.models.integration import RawRecord, SyncJob
+from tts_erp_v2.db.models.miaoshou import MiaoshouPurchasePrice
 from tts_erp_v2.db.models.procurement import ManualProductCost
-from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
+from tts_erp_v2.db.models.profit_forecast import (
+    ProfitForecastPurchaseVersion,
+    ProfitForecastRun,
+)
+from tts_erp_v2.proxy.token_service import upsert_credentials
 
 CUT = datetime(2099, 10, 9, 17, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -297,6 +304,106 @@ def test_historical_versions_and_multiple_applications(db_session, setup):
     assert r["expected_cny"] == -27
 
 
+@pytest.mark.parametrize("late_product", [False, True])
+def test_line_changed_without_parent_uses_only_pre_close_evidence(
+    db_session, setup, late_product
+):
+    shop, publish, _ = setup
+    o = _add(
+        db_session,
+        SalesOrder(
+            shop_pk=shop.id,
+            order_id="TEST_PF_LINE_ONLY",
+            order_time=CUT - 30 * HOUR,
+            order_modify_time=CUT - HOUR,
+            delivered_at=CUT - HOUR,
+            currency="VND",
+            status="DELIVERED",
+        ),
+    )
+    original = db_session.scalar(
+        select(ChannelProduct).where(ChannelProduct.shop_pk == shop.id)
+    )
+    linked = _add(
+        db_session,
+        ChannelProduct(
+            shop_pk=shop.id,
+            spu_id="TEST_LATER_LINK",
+            status="ACTIVATE",
+            synced_at=CUT if late_product else CUT - HOUR,
+        ),
+    )
+    # One case only fills the catalog link. The other also changes the
+    # quantity, unit price and product. Neither updates the order header.
+    line = _add(
+        db_session,
+        SalesOrderLine(
+            order_pk=o.id,
+            external_line_id="TEST_LINE_RELINKED",
+            external_product_id_snapshot=linked.spu_id,
+            spu_pk=linked.id,
+            quantity=2 if late_product else 9,
+            currency="VND",
+            unit_price=400000 if late_product else 900000,
+            synced_at=CUT - HOUR,
+            updated_at=CUT,
+        ),
+    )
+    for seen in (CUT - HOUR, CUT):
+        _add(
+            db_session,
+            RawRecord(
+                endpoint="/order/202309/orders",
+                external_id=o.order_id,
+                captured_at=seen,
+                synced_at=seen,
+                payload={
+                    "id": o.order_id,
+                    "update_time": int((CUT - HOUR).timestamp()),
+                    "line_items": [
+                        {
+                            "id": line.external_line_id,
+                            "product_id": (
+                                linked.spu_id
+                                if late_product or seen == CUT
+                                else original.spu_id
+                            ),
+                            "quantity": 2 if seen < CUT else 9,
+                            "sale_price": "400000" if seen < CUT else "900000",
+                            "currency": "VND",
+                        }
+                    ],
+                },
+            ),
+        )
+    row = review_run(db_session, UUID(publish()["run_id"]), known_at=CUT)["orders"][0]
+    assert row["stage"] == "SIGNED"
+    assert row["gmv_cny"] == 200 and row["cost_cny"] == 60
+    recovered = row["features"]["lines"][0]
+    assert recovered["qty"] == 2
+    assert recovered["spu_pk"] == (None if late_product else original.id)
+    assert recovered["source"] == ("shop_median" if late_product else "manual")
+
+
+def test_changed_line_without_pre_close_evidence_stops_publication(db_session, setup):
+    _, publish, order = setup
+    o = order("NO_PRE_CLOSE_LINE")
+    _add(
+        db_session,
+        SalesOrderLine(
+            order_pk=o.id,
+            external_line_id="TEST_UNVERIFIED_LINE",
+            quantity=1,
+            currency="VND",
+            unit_price=900000,
+            synced_at=CUT - HOUR,
+            updated_at=CUT,
+        ),
+    )
+    with pytest.raises(ValueError, match="missing pre-close price observation"):
+        publish()
+
+
 def test_weak_coverage_and_new_shop(db_session, setup):
     shop, publish, order = setup
     order("signed", delivered_at=CUT - HOUR)
@@ -316,9 +423,77 @@ def test_weak_coverage_and_new_shop(db_session, setup):
     assert {o["selected_model"] for o in report["orders"]} == {"status_mid", "v14"}
 
 
+def test_purchase_price_repeats_and_replacements_preserve_close(
+    db_session, setup, monkeypatch
+):
+    monkeypatch.setenv("TTS_ERP_FERNET_KEY", Fernet.generate_key().decode())
+    credential = upsert_credentials(
+        db_session,
+        provider="miaoshou",
+        external_account_id="TEST_PF_PURCHASE_APP",
+        plaintext_access_token="TEST_KEY",
+        plaintext_refresh_token="TEST_REFRESH",
+    )
+    shop, _, _ = setup
+    product = _add(
+        db_session, ChannelProduct(shop_pk=shop.id, spu_id="TEST_PF_PURCHASE")
+    )
+    price = _add(
+        db_session,
+        MiaoshouPurchasePrice(
+            shop_pk=shop.id,
+            spu_id=product.spu_id,
+            credential_id=credential.id,
+            miaoshou_shop_id="TEST_PF",
+            unit_cost=18,
+            source_purchase_order_sn="TEST_SN",
+            source_item_id="TEST_ITEM",
+            source_purchase_at=CUT - 2 * HOUR,
+            synced_at=CUT - HOUR,
+            resolution_status="matched_shop",
+            evidence={},
+        ),
+    )
+
+    def cost(stamp):
+        return load_prices(db_session, [shop.id], stamp).cost(shop.id, product.id)[:2]
+
+    price.synced_at = CUT + HOUR
+    db_session.flush()
+    assert cost(CUT) == (18, "purchase")
+    price.unit_cost = 29
+    price.source_purchase_at = CUT - HOUR
+    price.synced_at = CUT + 2 * HOUR
+    db_session.flush()
+    assert cost(CUT + 2 * HOUR) == (18, "purchase")
+    assert cost(CUT + 3 * HOUR) == (29, "purchase")
+    price.resolution_status = "unmatched_database_shop"
+    price.synced_at = CUT + 4 * HOUR
+    db_session.flush()
+    assert cost(CUT + 5 * HOUR)[1] != "purchase"
+    assert cost(CUT) == (18, "purchase")
+    assert (
+        len(
+            list(
+                db_session.scalars(
+                    select(ProfitForecastPurchaseVersion).where(
+                        ProfitForecastPurchaseVersion.purchase_pk == price.id
+                    )
+                )
+            )
+        )
+        == 3
+    )
+
+
 def test_empty_pool_and_failed_publication_guards(db_session, setup, tmp_path):
     shop, publish, _ = setup
     bad = _model(shop.id)
+    bad["price_time"] = (CUT + HOUR / 2).isoformat()
+    waiting = publish(bad)
+    assert waiting["pending_first_close"] and not waiting["inserted"]
+    assert waiting["run_id"] is None
+    assert db_session.scalar(select(ProfitForecastRun.run_id)) is None
     bad["price_time"] = (CUT + HOUR).isoformat()
     with pytest.raises(ValueError, match="later evidence"):
         publish(bad)

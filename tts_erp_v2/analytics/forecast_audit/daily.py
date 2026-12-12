@@ -219,7 +219,26 @@ def run_daily(
             raise ValueError("conflicting daily batch")
         return {**result, "order_count": saved.order_count}
     bundle = load_bundle(model_path, expected_sha256)
-    if max(bundle.fit_cutoff, bundle.price_time) > cut:
+    available = max(bundle.fit_cutoff, bundle.price_time)
+    if available > cut:
+        # On first installation a valid model can predate this tick but
+        # postdate the last close. Do not publish a zero or backdate prices.
+        # A replacement that strands an existing series must still alert.
+        if (
+            available < now
+            and session.scalar(
+                select(Run.run_id)
+                .where(Run.manifest["data_flags"].op("?")("production_daily"))
+                .limit(1)
+            )
+            is None
+        ):
+            return {
+                **result,
+                "run_id": None,
+                "order_count": 0,
+                "pending_first_close": True,
+            }
         raise ValueError("model was trained with later evidence")
     shops, marks, connected = _coverage(session, bundle, cut)
     prices = load_prices(session, shops, cut)

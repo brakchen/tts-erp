@@ -33,6 +33,7 @@ def _forecast(
         "run_id": str(UUID(result["run_id"])) if result["run_id"] is not None else None,
         "order_count": int(result["order_count"]),
         "inserted": bool(result["inserted"]),
+        **({"pending_first_close": True} if result.get("pending_first_close") else {}),
     }
 
 

@@ -8,10 +8,11 @@ from datetime import datetime
 from decimal import Decimal
 from itertools import batched
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session, load_only
 
 from tts_erp_v2.db.models.after_sales import Case, CaseLine
+from tts_erp_v2.db.models.commerce import ChannelProduct as Product
 from tts_erp_v2.db.models.commerce import SalesOrder as Order
 from tts_erp_v2.db.models.commerce import SalesOrderLine as Line
 from tts_erp_v2.db.models.fulfillment import Shipment, TrackingEvent
@@ -69,13 +70,8 @@ class Snapshot:
         )
 
 
-def _order_versions(session: Session, orders: list[Order], cut: datetime) -> dict:
+def _order_versions(session: Session, keys: list[str], cut: datetime) -> dict:
     # Select only the pre-close fields needed to undo an overnight ERP update.
-    keys = [
-        o.order_id
-        for o in orders
-        if o.updated_at >= cut or (o.order_modify_time and o.order_modify_time >= cut)
-    ]
     if not keys:
         return {}
     fields = (
@@ -128,16 +124,47 @@ def _order_versions(session: Session, orders: list[Order], cut: datetime) -> dic
 def _headers(
     session: Session, orders: list[Order], ledger: dict[int, Bill], cut: datetime
 ) -> dict[int, Snapshot]:
-    versions = _order_versions(session, orders, cut)
+    by_pk = {o.id: o for o in orders}
+    stmt = (
+        select(Line)
+        .options(
+            load_only(
+                Line.order_pk,
+                Line.external_line_id,
+                Line.spu_pk,
+                Line.quantity,
+                Line.unit_price,
+                Line.currency,
+                Line.updated_at,
+            )
+        )
+        .where(Line.order_pk.in_(by_pk), Line.synced_at < cut)
+        .order_by(Line.id)
+    )
+    lines = session.scalars(stmt).all()
+    # Catalog backfills touch the line without changing its parent. Batch
+    # these order IDs into the same history read, keeping valid headers.
+    changed_headers = {
+        o.id
+        for o in orders
+        if o.updated_at >= cut or (o.order_modify_time and o.order_modify_time >= cut)
+    }
+    changed_lines: dict[int, set[str]] = defaultdict(set)
+    for line in lines:
+        if line.updated_at >= cut:
+            changed_lines[line.order_pk].add(line.external_line_id)
+    keys = [
+        o.order_id for o in orders if o.id in changed_headers or o.id in changed_lines
+    ]
+    versions = _order_versions(session, keys, cut)
     prior_lines = {}
     result = {}
     for o in orders:
-        if o.order_id in versions:
-            data, prior_lines[o.id] = versions[o.order_id]
-        elif o.updated_at >= cut or (
-            o.order_modify_time and o.order_modify_time >= cut
-        ):
-            raise ValueError("missing pre-close order version")
+        if o.id in changed_headers:
+            if o.order_id not in versions:
+                raise ValueError("missing pre-close order version")
+            data, items = versions[o.order_id]
+            prior_lines[o.id] = items.copy()
         else:
             data = {
                 k: getattr(o, k)
@@ -167,26 +194,35 @@ def _headers(
             if data[key] and data[key] < cut:
                 s.times[name] = data[key]
         result[o.id] = s
-    stmt = (
-        select(Line)
-        .options(
-            load_only(
-                Line.order_pk,
-                Line.external_line_id,
-                Line.spu_pk,
-                Line.quantity,
-                Line.unit_price,
-                Line.currency,
-                Line.updated_at,
-                Line.external_product_id_snapshot,
-            )
+        if o.id in changed_lines and o.id not in changed_headers:
+            if o.order_id not in versions:
+                raise ValueError("missing pre-close price observation")
+            prior_lines[o.id] = {
+                key: item
+                for key, item in versions[o.order_id][1].items()
+                if key in changed_lines[o.id]
+            }
+    # A post-close FK (even to an existing SPU) is not evidence of the
+    # historical product. Resolve the raw product ID in its own shop's
+    # pre-close catalog, leaving an unknown association for cost fallback.
+    pairs = {
+        (by_pk[pk].shop_pk, str(item["external_product_id_snapshot"]))
+        for pk, items in prior_lines.items()
+        for item in items.values()
+        if item["external_product_id_snapshot"]
+    }
+    products = {}
+    if pairs:
+        catalog = select(Product.shop_pk, Product.spu_id, Product.id).where(
+            Product.synced_at < cut,
+            tuple_(Product.shop_pk, Product.spu_id).in_(pairs),
         )
-        .where(Line.order_pk.in_(result), Line.synced_at < cut)
-        .order_by(Line.id)
-    )
-    for line in session.scalars(stmt):
+        products = {(shop, key): spu for shop, key, spu in session.execute(catalog)}
+    for line in lines:
         pk = line.order_pk
-        if pk in prior_lines:
+        if pk not in result:
+            continue
+        if pk in changed_headers or line.updated_at >= cut:
             version = prior_lines[pk].pop(line.external_line_id, None)
             if version is None:
                 raise ValueError("order line missing in pre-close response")
@@ -195,16 +231,14 @@ def _headers(
                 version["quantity"],
                 version["currency"],
             )
-            if (
-                version["external_product_id_snapshot"]
-                and str(version["external_product_id_snapshot"])
-                != line.external_product_id_snapshot
-            ):
-                raise ValueError("order product changed after cutoff")
-        elif line.updated_at >= cut:
-            raise ValueError("missing pre-close price observation")
+            product_id = version["external_product_id_snapshot"]
+            if product_id:
+                spu = products.get((result[pk].shop_pk, str(product_id)))
+            else:
+                spu = line.spu_pk if line.updated_at < cut else None
         else:
             price, qty, currency = line.unit_price, line.quantity, line.currency
+            spu = line.spu_pk
         if (
             currency != "VND"
             or qty is None
@@ -214,7 +248,7 @@ def _headers(
             or price < 0
         ):
             raise ValueError("invalid quantity, price or currency")
-        result[pk].lines.append((line.id, line.spu_pk, int(qty), price))
+        result[pk].lines.append((line.id, spu, int(qty), price))
     if any(prior_lines.values()):
         raise ValueError("unresolved historical order lines")
     return result

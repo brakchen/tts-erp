@@ -204,6 +204,36 @@ CREATE OR REPLACE FUNCTION publishing.fn_validate_video_publish_related_attempt(
         $$;
 
 
+-- Name: fn_pf_capture_purchase(); Type: FUNCTION; Schema: reporting; Owner: -
+
+CREATE OR REPLACE FUNCTION reporting.fn_pf_capture_purchase() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            IF TG_OP = 'UPDATE' AND
+                (OLD.shop_pk, OLD.spu_id, OLD.source_purchase_at, OLD.unit_cost,
+                 OLD.currency, OLD.resolution_status) IS NOT DISTINCT FROM
+                (NEW.shop_pk, NEW.spu_id, NEW.source_purchase_at, NEW.unit_cost,
+                 NEW.currency, NEW.resolution_status) THEN
+                RETURN NULL;
+            END IF;
+            IF TG_OP = 'DELETE' THEN
+                INSERT INTO reporting.profit_forecast_purchase_versions
+                    (purchase_pk, observed_at, spu_id, unit_cost, currency, resolution_status)
+                VALUES (OLD.id, clock_timestamp(), OLD.spu_id, OLD.unit_cost, OLD.currency, 'removed');
+            ELSE
+                INSERT INTO reporting.profit_forecast_purchase_versions
+                    (purchase_pk, observed_at, shop_pk, spu_id, source_purchase_at,
+                     unit_cost, currency, resolution_status)
+                VALUES (NEW.id, GREATEST(clock_timestamp(), NEW.synced_at, NEW.created_at),
+                        NEW.shop_pk, NEW.spu_id, NEW.source_purchase_at, NEW.unit_cost,
+                        NEW.currency, NEW.resolution_status);
+            END IF;
+            RETURN NULL;
+        END;
+        $$;
+
+
 -- Name: fn_profit_forecast_append_only(); Type: FUNCTION; Schema: reporting; Owner: -
 
 CREATE OR REPLACE FUNCTION reporting.fn_profit_forecast_append_only() RETURNS trigger
@@ -3173,6 +3203,35 @@ CREATE TABLE IF NOT EXISTS reporting.profit_forecast_outcomes (
 );
 
 
+-- Name: profit_forecast_purchase_versions; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_forecast_purchase_versions (
+    id bigint NOT NULL,
+    purchase_pk bigint NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    shop_pk bigint,
+    spu_id text NOT NULL,
+    source_purchase_at timestamp with time zone,
+    unit_cost numeric(20,4) NOT NULL,
+    currency text NOT NULL,
+    resolution_status text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: profit_forecast_purchase_versions_id_seq; Type: SEQUENCE; Schema: reporting; Owner: -
+
+ALTER TABLE reporting.profit_forecast_purchase_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME reporting.profit_forecast_purchase_versions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
 -- Name: profit_forecast_runs; Type: TABLE; Schema: reporting; Owner: -
 
 CREATE TABLE IF NOT EXISTS reporting.profit_forecast_runs (
@@ -4541,6 +4600,12 @@ ALTER TABLE ONLY reporting.profit_forecast_outcomes
     ADD CONSTRAINT profit_forecast_outcomes_pkey PRIMARY KEY (order_pk, observed_at);
 
 
+-- Name: profit_forecast_purchase_versions profit_forecast_purchase_versions_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_forecast_purchase_versions
+    ADD CONSTRAINT profit_forecast_purchase_versions_pkey PRIMARY KEY (id);
+
+
 -- Name: profit_forecast_runs profit_forecast_runs_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
 
 ALTER TABLE ONLY reporting.profit_forecast_runs
@@ -5506,6 +5571,11 @@ CREATE INDEX IF NOT EXISTS ix_pf_orders_shop_run ON reporting.profit_forecast_or
 CREATE INDEX IF NOT EXISTS ix_pf_outcomes_shop_seen ON reporting.profit_forecast_outcomes USING btree (shop_pk, observed_at);
 
 
+-- Name: ix_pf_purchase_latest; Type: INDEX; Schema: reporting; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_pf_purchase_latest ON reporting.profit_forecast_purchase_versions USING btree (purchase_pk, observed_at DESC, id DESC);
+
+
 -- Name: ix_pf_runs_date_created; Type: INDEX; Schema: reporting; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_pf_runs_date_created ON reporting.profit_forecast_runs USING btree (as_of_date, created_at);
@@ -5751,6 +5821,11 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_cursors_touch BEFORE UPDATE ON miaos
 CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaoshou.sync_issues FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: purchase_prices trg_pf_capture_purchase; Type: TRIGGER; Schema: miaoshou; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_pf_capture_purchase AFTER INSERT OR DELETE OR UPDATE ON miaoshou.purchase_prices FOR EACH ROW EXECUTE FUNCTION reporting.fn_pf_capture_purchase();
+
+
 -- Name: ad_daily trg_analytics_ad_daily_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_analytics_ad_daily_touch BEFORE UPDATE ON plugin.ad_daily FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -5889,6 +5964,16 @@ CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_outcomes_append_only BEF
 -- Name: profit_forecast_outcomes trg_reporting_profit_forecast_outcomes_touch; Type: TRIGGER; Schema: reporting; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_outcomes_touch BEFORE UPDATE ON reporting.profit_forecast_outcomes FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: profit_forecast_purchase_versions trg_reporting_profit_forecast_purchase_versions_append_only; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_purchase_versions_append_only BEFORE DELETE OR UPDATE ON reporting.profit_forecast_purchase_versions FOR EACH ROW EXECUTE FUNCTION reporting.fn_profit_forecast_append_only();
+
+
+-- Name: profit_forecast_purchase_versions trg_reporting_profit_forecast_purchase_versions_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_reporting_profit_forecast_purchase_versions_touch BEFORE UPDATE ON reporting.profit_forecast_purchase_versions FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: profit_forecast_runs trg_reporting_profit_forecast_runs_append_only; Type: TRIGGER; Schema: reporting; Owner: -

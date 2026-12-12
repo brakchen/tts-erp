@@ -11,6 +11,67 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # The cleaning job refreshes synced_at even for identical prices. Keep
+    # changes only, in the same transaction as the source write. The initial
+    # copy never backdates the latest known price to the original row creation.
+    op.execute("""
+        CREATE TABLE reporting.profit_forecast_purchase_versions (
+            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            purchase_pk BIGINT NOT NULL,
+            observed_at TIMESTAMPTZ NOT NULL,
+            shop_pk BIGINT,
+            spu_id TEXT NOT NULL,
+            source_purchase_at TIMESTAMPTZ,
+            unit_cost NUMERIC(20,4) NOT NULL,
+            currency TEXT NOT NULL,
+            resolution_status TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    op.execute("""
+        CREATE INDEX ix_pf_purchase_latest ON reporting.profit_forecast_purchase_versions
+            (purchase_pk, observed_at DESC, id DESC)
+    """)
+    op.execute("""
+        CREATE FUNCTION reporting.fn_pf_capture_purchase()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'UPDATE' AND
+                (OLD.shop_pk, OLD.spu_id, OLD.source_purchase_at, OLD.unit_cost,
+                 OLD.currency, OLD.resolution_status) IS NOT DISTINCT FROM
+                (NEW.shop_pk, NEW.spu_id, NEW.source_purchase_at, NEW.unit_cost,
+                 NEW.currency, NEW.resolution_status) THEN
+                RETURN NULL;
+            END IF;
+            IF TG_OP = 'DELETE' THEN
+                INSERT INTO reporting.profit_forecast_purchase_versions
+                    (purchase_pk, observed_at, spu_id, unit_cost, currency, resolution_status)
+                VALUES (OLD.id, clock_timestamp(), OLD.spu_id, OLD.unit_cost, OLD.currency, 'removed');
+            ELSE
+                INSERT INTO reporting.profit_forecast_purchase_versions
+                    (purchase_pk, observed_at, shop_pk, spu_id, source_purchase_at,
+                     unit_cost, currency, resolution_status)
+                VALUES (NEW.id, GREATEST(clock_timestamp(), NEW.synced_at, NEW.created_at),
+                        NEW.shop_pk, NEW.spu_id, NEW.source_purchase_at, NEW.unit_cost,
+                        NEW.currency, NEW.resolution_status);
+            END IF;
+            RETURN NULL;
+        END;
+        $$
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_pf_capture_purchase AFTER INSERT OR UPDATE OR DELETE
+        ON miaoshou.purchase_prices FOR EACH ROW EXECUTE FUNCTION reporting.fn_pf_capture_purchase()
+    """)
+    op.execute("""
+        INSERT INTO reporting.profit_forecast_purchase_versions
+            (purchase_pk, observed_at, shop_pk, spu_id, source_purchase_at,
+             unit_cost, currency, resolution_status)
+        SELECT id, GREATEST(created_at, synced_at, updated_at), shop_pk, spu_id,
+               source_purchase_at, unit_cost, currency, resolution_status
+          FROM miaoshou.purchase_prices
+    """)
     op.execute("""
         CREATE TABLE reporting.profit_forecast_runs (
             run_id UUID PRIMARY KEY,
@@ -146,6 +207,7 @@ def upgrade() -> None:
         $$
     """)
     for table in (
+        "profit_forecast_purchase_versions",
         "profit_forecast_runs",
         "profit_forecast_orders",
         "profit_forecast_outcomes",

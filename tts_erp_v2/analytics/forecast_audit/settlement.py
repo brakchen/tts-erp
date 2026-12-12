@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import batched, groupby
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, or_, select, true, union
+from sqlalchemy import and_, case, func, or_, select, true, union
 from sqlalchemy.orm import Session, aliased, load_only
 
 from tts_erp_v2.db.models.after_sales import Case, CaseLine
@@ -64,13 +64,31 @@ class Bill:
     source_sha256: str = ""
 
 
-def _raw_at(endpoint, external_id, cutoff: datetime):
-    # The current FK can point to a PAID revision first captured *after* cutoff.
+def _raw_at(endpoint, external_id, cutoff: datetime, owner):
+    # Legacy finance ingestion pointed A -> B -> A back to the FIRST A.
+    # Use that pointer only if the link was already visible at cutoff and
+    # is newer than the last capture. Ordinary refreshes of the latest raw
+    # must not change first_seen_at or manufacture a settlement revision.
+    newest = func.first_value(Raw.id).over(
+        order_by=(Raw.captured_at.desc(), Raw.id.desc())
+    )
+    effective_at = case(
+        (
+            and_(
+                Raw.id == owner.raw_record_id,
+                Raw.id != newest,
+                owner.updated_at < cutoff,
+            ),
+            owner.updated_at,
+        ),
+        else_=Raw.captured_at,
+    ).label("effective_at")
     return (
         select(
             Raw.id,
             Raw.payload,
-            func.greatest(Raw.synced_at, Raw.captured_at).label("seen"),
+            effective_at,
+            func.greatest(Raw.synced_at, Raw.captured_at, effective_at).label("seen"),
         )
         .where(
             Raw.endpoint == endpoint,
@@ -78,7 +96,7 @@ def _raw_at(endpoint, external_id, cutoff: datetime):
             Raw.synced_at < cutoff,
             Raw.captured_at < cutoff,
         )
-        .order_by(Raw.captured_at.desc(), Raw.id.desc())
+        .order_by(effective_at.desc(), Raw.id.desc())
         .limit(1)
         .correlate(Tx, Statement)
         .lateral()
@@ -96,12 +114,15 @@ def _ledger_query(ids: tuple[int, ...], cutoff: datetime):
         .join(Tx, Tx.after_sales_case_id == Case.id)
         .where(Case.order_pk.in_(ids)),
     ).subquery()
-    header_alias = _raw_at(_STATEMENTS, Statement.external_statement_id, cutoff)
+    header_alias = _raw_at(
+        _STATEMENTS, Statement.external_statement_id, cutoff, Statement
+    )
     header = header_alias.c
     row_alias = _raw_at(
         _STATEMENTS + "/" + Statement.external_statement_id + "/statement_transactions",
         Tx.external_transaction_id,
         cutoff,
+        Tx,
     )
     row = row_alias.c
     refund = aliased(Component)
@@ -245,6 +266,11 @@ def _bill(rows) -> Bill:
         pks.append(r.pk)
         if r.order_matches is False or r.tx_matches is False:
             flags.add("transaction_mismatch")
+            continue
+        if r.raw_id is not None and r.raw_net is None:
+            # Component upserts leave the previous amount in place when a
+            # correction omits settlement_amount. Explicit zero remains valid.
+            flags.add("missing_settlement")
             continue
         if (
             r.currency not in {None, "VND"}

@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tts_erp_v2.analytics.forecast_audit import settlement
 from tts_erp_v2.analytics.forecast_audit.pricing import Prices
@@ -31,6 +31,7 @@ from tts_erp_v2.db.models.profit_forecast import (
     ProfitForecastOutcome,
     ProfitForecastRun,
 )
+from tts_erp_v2.jobs.tiktok.finance import _store_raw
 
 CUT = datetime(2099, 10, 9, 17, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -243,6 +244,85 @@ def test_payment_cutoff_raw_only_and_reopened_adjustment(db_session, archived):
     assert partial.net_vnd == 140000
     assert partial.evidence["transaction_pks"] == [tx.id, adjustment.id]
     assert sync_outcomes(db_session, observed_at=CUT + 5 * DAY) == 0
+
+
+def test_revised_transaction_missing_net_cannot_reuse_component(db_session, archived):
+    order, _, _ = archived
+    statement, tx = _tx(db_session, order, CUT, 150000)
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    correction = _add(
+        db_session,
+        RawRecord(
+            endpoint=f"{STATEMENTS}/{statement.external_statement_id}/statement_transactions",
+            external_id=tx.external_transaction_id,
+            captured_at=CUT + 2 * DAY,
+            synced_at=CUT + 2 * DAY,
+            payload={
+                "order_id": order.order_id,
+                "transaction_id": tx.external_transaction_id,
+                "currency": "VND",
+            },
+        ),
+    )
+    tx.raw_record_id = correction.id
+    db_session.flush()
+    assert (
+        load_ledger(db_session, [order.id], CUT + 2 * DAY)[order.id].net_vnd == 150000
+    )
+    assert sync_outcomes(db_session, observed_at=CUT + 3 * DAY) == 1
+    initial, revised = _history(db_session, order)
+    assert initial.status == "confirmed" and initial.net_vnd == 150000
+    assert revised.status == "provisional" and revised.net_vnd is None
+    assert "missing_settlement" in revised.evidence["reason_codes"]
+
+
+def test_repaid_statement_keeps_each_transition_and_dedups_retries(
+    db_session, archived
+):
+    order, _, _ = archived
+    statement, _ = _tx(db_session, order, CUT, 150000, status=None)
+    revisions = []
+    for i, status in enumerate(("PAID", "PROCESSING", "PAID")):
+        params = {
+            "endpoint": STATEMENTS,
+            "external_id": statement.external_statement_id,
+            "payload": {"payment_status": status},
+        }
+        raw = _store_raw(db_session, **params)
+        assert raw.id not in revisions
+        revisions.append(raw.id)
+        raw.captured_at = raw.synced_at = CUT + i * DAY
+        statement.raw_record_id = raw.id
+        db_session.flush()
+        assert _store_raw(db_session, **params).id == raw.id
+
+    for day in (1, 2, 3):
+        assert sync_outcomes(db_session, observed_at=CUT + day * DAY) == 1
+    initial, reopened, repaid = _history(db_session, order)
+    assert [initial.status, reopened.status, repaid.status] == [
+        "confirmed",
+        "provisional",
+        "confirmed",
+    ]
+    assert "payment_processing" in reopened.evidence["reason_codes"]
+    assert repaid.net_vnd == initial.net_vnd == 150000
+    assert sync_outcomes(db_session, observed_at=CUT + 4 * DAY) == 0
+
+
+def test_legacy_reused_payment_pointer_is_not_backdated(db_session, archived):
+    order, _, _ = archived
+    now = db_session.scalar(select(func.now()))
+    statement, _ = _tx(db_session, order, now - 3 * DAY, 150000)
+    # Before consecutive dedup, a second PAID sync relinked the old raw
+    # row instead of inserting one. Only the link update dates that return.
+    _status(db_session, statement, now - DAY, "PROCESSING")
+    db_session.refresh(statement)
+    link_at = statement.updated_at
+    assert now - DAY < link_at
+    before = load_ledger(db_session, [order.id], link_at)[order.id]
+    after = load_ledger(db_session, [order.id], link_at + DAY)[order.id]
+    assert not before.paid and "payment_processing" in before.reason_codes
+    assert after.paid and after.signals[0].first_seen_at == link_at
 
 
 def test_pending_cost_correction_and_fx_lock(db_session, archived, monkeypatch):

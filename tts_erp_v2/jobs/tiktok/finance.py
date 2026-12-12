@@ -36,10 +36,9 @@ swallowed (no ``except UpstreamJobError: raw_statements=[]``).
 ``run_with_sync_job`` will mark the run 'failed' and the watermark
 stays put so the next tick re-fetches.
 
-Statements whose upstream payload lacks ``payment_id`` (16 of 45 in
-prod) are surfaced as ``STATEMENT_PAYMENT_ID_MISSING`` and skipped —
-the cursor does NOT advance past them, so a later payload revision
-or a back-fill can still pick them up.
+Statements without a payment ID retain their raw transactions. Since the
+cursor tracks issuance, a bounded pass also checks previously unresolved
+statements for later payment changes independently of new issuance.
 
 Upstream pagination — why page_size defaults to 100
 --------------------------------------------------
@@ -88,7 +87,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, load_only
 
@@ -112,6 +111,8 @@ from tts_erp_v2.sync_worker.job_runner import JobResult
 JOB_NAME = "tiktok.finance"
 PAYOUTS_JOB_NAME = "tiktok.finance.payouts"
 STATEMENTS_JOB_NAME = "tiktok.finance.statements"
+_RECHECK_SCOPE = "tiktok.finance.statement_recheck"
+_RECHECK_LIMIT = 3
 
 # TikTok 202309 finance endpoints (verified live 2026-08-30):
 #   GET /finance/202309/payments                     → data.payments
@@ -450,9 +451,9 @@ def _store_raw(
     statements cursor re-fetches its boundary items (``statement_time_ge``
     is >=, so the newest day's statement + transactions repeat each tick)
     - so blindly appending a RawRecord per fetch grew the table without
-    bound. An identical payload reuses the FIRST copy (business rows
-    keep pointing at it), while a genuinely-changed payload still
-    appends a fresh audit row.
+    bound. For statements and their transactions, reuse only consecutive
+    identical versions: PAID -> PROCESSING -> PAID needs a new capture
+    timestamp for the second PAID. Payouts retain first-copy deduplication.
 
     Dedup is only ``(endpoint, external_id, payload_hash)``. The hash is
     sha256 of the canonical sorted-keys JSON — same convention as
@@ -466,7 +467,7 @@ def _store_raw(
         "utf-8"
     )
     payload_hash = hashlib.sha256(payload_bytes).hexdigest()
-    existing = session.execute(
+    lookup = (
         select(RawRecord)
         .options(
             load_only(
@@ -479,12 +480,18 @@ def _store_raw(
         .where(
             RawRecord.endpoint == endpoint,
             RawRecord.external_id == external_id,
-            RawRecord.payload_hash == payload_hash,
         )
-        .order_by(RawRecord.id)
-        .limit(1)
-    ).scalar_one_or_none()
-    if existing is not None:
+    )
+    if endpoint == STATEMENTS_ENDPOINT or endpoint.startswith(
+        STATEMENTS_ENDPOINT + "/"
+    ):
+        lookup = lookup.order_by(RawRecord.captured_at.desc(), RawRecord.id.desc())
+    else:
+        lookup = lookup.where(RawRecord.payload_hash == payload_hash).order_by(
+            RawRecord.id
+        )
+    existing = session.execute(lookup.limit(1)).scalar_one_or_none()
+    if existing is not None and existing.payload_hash == payload_hash:
         return existing
     row = RawRecord(
         endpoint=endpoint,
@@ -776,6 +783,115 @@ def _persist_statement_transactions(
     return failed
 
 
+def _statement_feed(
+    session: Session,
+    *,
+    proxy_call: ProxyCall,
+    account_id: int,
+    scope: str,
+    watermark_ms: int | None,
+    page_size: int,
+) -> Iterable[tuple[dict, int | None]]:
+    """Stream the usual window first, then changed old headers with their PK.
+
+    Statement time does not change when a payment finishes. Rotate through
+    known open headers using a separate position, never rewinding the issuance
+    cursor. An absent or unchanged response needs no transaction walk.
+    """
+    from tts_erp_v2.sync_worker import watermarks
+
+    body = {"page_size": page_size}
+    if watermark_ms:
+        body["statement_time_ge"] = watermark_ms // 1000
+    for raw in _walk_pages(
+        proxy_call, endpoint=STATEMENTS_ENDPOINT, base_body=body, items_key="statements"
+    ):
+        yield raw, None
+    if not watermark_ms:
+        return
+
+    # A statement issued without a payment ID can still be attributed through
+    # its transactions. An existing payout always takes precedence.
+    st = SettlementStatement
+    txn = SettlementTransaction
+    owned_transaction = (
+        select(txn.id)
+        .join(SalesOrder, SalesOrder.id == txn.order_pk)
+        .where(txn.settlement_statement_id == st.id, SalesOrder.shop_pk == account_id)
+        .exists()
+    )
+    status = RawRecord.payload["payment_status"].astext
+    with session.begin():
+        position = _safe_int(
+            watermarks.get_cursor(session, job_name=_RECHECK_SCOPE, scope=scope)
+        )
+        targets = session.execute(
+            select(st.id, st.external_statement_id, st.statement_time, status)
+            .select_from(st)
+            .join(RawRecord, RawRecord.id == st.raw_record_id)
+            .outerjoin(Payout, Payout.id == st.payout_id)
+            .where(
+                st.statement_time < datetime.fromtimestamp(watermark_ms // 1000, UTC),
+                RawRecord.endpoint == STATEMENTS_ENDPOINT,
+                RawRecord.external_id == st.external_statement_id,
+                status.in_(("PROCESSING", "FAILED")),
+                or_(
+                    Payout.shop_pk == account_id,
+                    st.payout_id.is_(None) & owned_transaction,
+                ),
+            )
+            .order_by(case((st.id > position, 0), else_=1), st.id)
+            .limit(_RECHECK_LIMIT)
+        ).all()
+    windows = {}
+    for pk, external_id, timestamp, previous in targets:
+        windows.setdefault(int(timestamp.timestamp()), {})[external_id] = (pk, previous)
+    for second, wanted in windows.items():
+        # 202309 statements supports an inclusive lower and exclusive upper
+        # bound in Unix seconds. Other IDs in the same second are out of scope.
+        for raw in _walk_pages(
+            proxy_call,
+            endpoint=STATEMENTS_ENDPOINT,
+            base_body={
+                "page_size": page_size,
+                "statement_time_ge": second,
+                "statement_time_lt": second + 1,
+            },
+            items_key="statements",
+        ):
+            key = str(raw.get("id") or raw.get("statement_id") or "")
+            if key not in wanted or _safe_int(raw.get("statement_time")) != second:
+                continue
+            payment = raw.get("payment_status")
+            if payment not in ("PAID", "FAILED", "PROCESSING"):
+                continue
+            pk, previous = wanted.pop(key)
+            if payment != previous:
+                yield raw, pk
+            if not wanted:
+                break
+    if targets:
+        # A scan position, not a completion watermark: unresolved IDs remain
+        # eligible after wraparound, even when the upstream omits one of them.
+        with session.begin():
+            watermarks.set_cursor(
+                session,
+                job_name=_RECHECK_SCOPE,
+                scope=scope,
+                cursor_value=str(targets[-1][0]),
+            )
+
+
+def _save_statement_header(session: Session, fields: dict, raw: dict) -> int:
+    raw_row = _store_raw(
+        session,
+        endpoint=STATEMENTS_ENDPOINT,
+        external_id=fields["external_statement_id"],
+        payload=raw,
+    )
+    return _upsert_statement(session, fields=fields, raw_record_id=raw_row.id)
+
+
 def _sync_statements(
     session: Session,
     *,
@@ -791,18 +907,18 @@ def _sync_statements(
             session, job_name=STATEMENTS_JOB_NAME, scope=scope
         )
     watermark_ms = watermark_raw if isinstance(watermark_raw, int) else None
-    body: dict[str, Any] = {"page_size": page_size}
-    if watermark_ms:
-        body["statement_time_ge"] = watermark_ms // 1000
-    # Streamed: statements are consumed one page at a time, and the total is
-    # counted while walking (the generator has no len()).
-    statements = _walk_pages(
-        proxy_call, endpoint=STATEMENTS_ENDPOINT, base_body=body, items_key="statements"
+    statements = _statement_feed(
+        session,
+        proxy_call=proxy_call,
+        account_id=account_id,
+        scope=scope,
+        watermark_ms=watermark_ms,
+        page_size=page_size,
     )
     inserted = failed = 0
     statements_total = 0
     max_statement_ms = watermark_ms
-    for raw_s in statements:
+    for raw_s, prior_id in statements:
         statements_total += 1
         external_id = str(raw_s.get("id") or raw_s.get("statement_id") or "<unknown>")
         payment_id = raw_s.get("payment_id")
@@ -855,15 +971,7 @@ def _sync_statements(
                     )
                 )
                 continue
-            raw_row = _store_raw(
-                session,
-                endpoint=STATEMENTS_ENDPOINT,
-                external_id=fields["external_statement_id"],
-                payload=raw_s,
-            )
-            stmt_id = _upsert_statement(
-                session, fields=fields, raw_record_id=raw_row.id
-            )
+            stmt_id = prior_id or _save_statement_header(session, fields, raw_s)
         # Statement headers and each transaction (raw + components) are atomic
         # source facts. No business row lock is held across child pagination.
         raw_txns = _walk_pages(
@@ -874,7 +982,7 @@ def _sync_statements(
             base_body={"page_size": page_size},
             items_key="statement_transactions",
         )
-        failed += _persist_statement_transactions(
+        child_failures = _persist_statement_transactions(
             session,
             raw_txns=raw_txns,
             account_id=account_id,
@@ -883,6 +991,14 @@ def _sync_statements(
             currency=fields.get("currency"),
             include_components=bool(payment_id),
         )
+        failed += child_failures
+        if prior_id is not None:
+            # Keep the old header eligible on failed child refresh. Publishing
+            # PAID first would permanently hide it from future rechecks.
+            if child_failures:
+                continue
+            with session.begin():
+                _save_statement_header(session, fields, raw_s)
         inserted += 1
         if fields["statement_time"] is not None:
             value = _safe_int(fields["statement_time"].timestamp() * 1000)
