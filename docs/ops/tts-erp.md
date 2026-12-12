@@ -16,7 +16,8 @@
 发布前请确认本机和 HP desk 的 SSH 配置里，别名 	ts-erp-prod 的 HostName 已指向当前生产 IP 85.189.59.112。
 
 HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机自启。
-旧 Sync Worker 的单元、代码和配置保留供回退。旧插件地址 `http://207.57.126.199:6007`
+旧 Sync Worker 的单元、代码和配置不再作为回退资产（2026-12-12 用户确认清除）；
+HP desk 当前离线，待其在线后删除。旧插件地址 `http://207.57.126.199:6007`
 的上游已停止，生产接入使用 HTTPS 公网入口。
 
 迁移时核实的版本为 API `0b92d97d`、Sync Worker `723779dd`。前端迁移、调度注册等
@@ -63,7 +64,8 @@ bash scripts/prod_sync_deploy.sh --verify-only
 
 - **API** 由 [prod_deploy.sh](../../scripts/prod_deploy.sh) 构建、打包并部署到
   `/opt/tts-erp`，重启 API 后核对本机和公网的健康、登录页及前端构建 ID。
-  回退时传入已验证的旧 API SHA 重新发布。`tts_erp_v2.prev` 是应急代码副本。
+  回退时传入已验证的旧 API SHA 重新发布。`tts_erp_v2.prev` 是每次发布自动重建的
+  应急代码副本，不作为长期回退资产。
 - **Sync Worker** 由 [prod_sync_deploy.sh](../../scripts/prod_sync_deploy.sh) 从已提交的
   Git 对象打包到 `/opt/tts-erp-sync/releases/<sha>`。它预检 job 导入和 PostgreSQL
   连接，使用 systemd drop-in 切换工作目录，只重启 Worker，并检查本次启动的调度器日志。
@@ -78,9 +80,8 @@ bash scripts/prod_deploy.sh "$previous_api_sha"
 bash scripts/prod_sync_deploy.sh --rollback "$previous_worker_sha"
 ```
 
-Worker 回退使用生产机上保留的完整 SHA 目录。若要退回 HP desk，先在生产机
-停用 Worker 并确认进程退出，再在 HP desk 执行
-`systemctl --user start tts-erp-sync.service`。恢复到生产机前同样先停旧实例，保证任一时刻只有一个调度实例。
+Worker 回退使用生产机上保留的完整 SHA 目录。HP desk 不再作为 Worker 回退目标
+（2026-12-12 起），任一时刻只运行生产机实例。
 
 ## 运行状态与日志
 
@@ -192,6 +193,11 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 本次无删除动作。前端服务端渲染占位符的 20 秒看门狗正/负向路径均已在浏览器
 验证：入口脚本正常时占位符被接管并清除重载标记；入口资源缺失时按标签页一次性
 自动刷新，再次失败改显示明确提示且不循环刷新。
+
+2026-12-12 用户确认删除生产机回退资产：`tts_erp_v2.prev` 应急代码副本、
+`.env.bak*`（5 个历史备份）与 `/etc/nginx/backup/` 旧 Nginx 配置备份均已删除
+（`tts_erp_v2.prev` 由 `prod_deploy.sh` 在下次发布时自动重建）。回退统一走
+`deploy.yml` 重发已验证 SHA，不再依赖本机备份文件。
 
 ## 本地验证
 
