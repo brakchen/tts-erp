@@ -176,8 +176,8 @@ reporting tables. Physical table presence does not imply an active data contract
 - v2 is live on ``master`` since commit ``1d8ed0d`` (2026-08-30).
 - V1 endpoints (``/orders/*``, ``/finance/*``, ``/db/*``, ``/sync/*``,
   ``/miaoshou/*``) return 404 from the v2 app.
-- ``public.*`` (V1 data) is preserved for 4 weeks post-cutover, then
-  archived (see ``prod-switch/observe-archive.sh``).
+- ``public.*`` (V1 data) was archived and dropped on 2026-09-05; only
+  ``alembic_version`` and ``fn_touch_updated_at()`` remain in ``public``.
 
 ---
 """

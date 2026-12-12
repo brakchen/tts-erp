@@ -1,5 +1,21 @@
 # tts-erp CHANGELOG
 
+## 2026-12-12 — 删除 v1→v2 切换期脚本目录 `prod-switch`
+
+- `prod-switch/` 的 6 个脚本（preflight / switch-to-v2 / rollback / postswitch-smoke /
+  install-sync-worker / observe-archive）是 2026-08-30 v1→v2 切换的一次性运维脚本。
+  路径与运行方式（`/home/schan/tts-erp`、`systemctl --user`、`docker exec postgres`）
+  已与当前生产（`/opt/tts-erp`、系统级 unit、云 PostgreSQL）不符；
+  `observe-archive.sh` 的 `ALTER SCHEMA public RENAME` 在当前布局下会搬走
+  `public.fn_touch_updated_at()`，使 v2 的 `updated_at` 触发器失效。目录整体删除，
+  脚本内容保留在 git 历史。
+- 引用同步：`tts_erp_v2/api/v2/llm_context.py` §8 改为如实描述（`public.*` 已于
+  2026-09-05 归档删除，`public` 只剩 `alembic_version` 与 `fn_touch_updated_at()`）；
+  `docs/guides/commands-reference.md`、`docs/plans/plugin-arch-cleanup-plan.md`、
+  `docs/architecture/linkage-retirement.md` 改用 `bash scripts/prod_deploy.sh --verify-only`。
+- 生产机 `/opt/tts-erp/prod-switch` 的副本不随部署清理（`scripts/deploy_remote_apply.sh`
+  只做覆盖），已移出原路径待删除。
+
 ## 2026-12-10 — buy-assistant 支揽率台账 7 天有效，过期软删
 
 - 支揽率是动态履约指标，长期不刷新的记录会误导采购；服务器经常重启导致
