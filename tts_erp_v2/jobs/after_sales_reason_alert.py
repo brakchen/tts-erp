@@ -44,6 +44,7 @@ from tts_erp_v2.reporting.after_sales_alerts import (
     find_alert_candidates,
     load_alert_config,
 )
+from tts_erp_v2.reporting.after_sales_reason_labels import load_reason_labels
 
 log = logging.getLogger("tts_erp_v2.jobs.after_sales_reason_alert")
 
@@ -144,6 +145,7 @@ def run_scheduled(
     signing_secret: str | None = None
     candidates: list[AlertCandidateGroup] = []
     due: list[AlertCandidateGroup] = []
+    reason_labels: dict[str, str] = {}
     try:
         with session.begin():
             config = load_alert_config(session)
@@ -161,6 +163,11 @@ def run_scheduled(
             if skip is None and config is not None:
                 candidates = find_alert_candidates(session, config)
                 due = decide_alert_groups(session, config, candidates, now=tick_now)
+                # 告警匹配不区分大小写，转译查找键统一小写化
+                reason_labels = {
+                    code.lower(): label
+                    for code, label in load_reason_labels(session).items()
+                }
     except (TypeError, ValueError) as exc:
         skip = f"config_invalid:{exc}"
         log.warning("after_sales reason alert config invalid: %s", exc)
@@ -196,7 +203,7 @@ def run_scheduled(
             sender(
                 webhook_url,
                 signing_secret,
-                build_alert_message(group, config),
+                build_alert_message(group, config, reason_labels),
                 _event_id(group),
             )
         except Exception as exc:  # noqa: BLE001 — single group must not break the tick

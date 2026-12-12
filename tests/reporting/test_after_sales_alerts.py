@@ -453,3 +453,49 @@ class TestBuildAlertMessage:
         assert "店铺级" in message
         assert "SPU：" not in message
         assert "TEST_ALERT_CASE_J2" in message
+
+    def test_message_prefers_zh_label_and_drops_spu_title(
+        self, db_session: Session
+    ) -> None:
+        _seed_case(db_session, "J3")
+        config = _config(hitThreshold=1)
+        group = find_alert_candidates(db_session, config)[0]
+        message = build_alert_message(
+            group, config, {"ecom_reason_size_issue": "尺码问题"}
+        )
+        assert "原因：尺码问题（ecom_reason_size_issue）" in message
+        assert "TEST size issue" not in message
+        # SPU 标题（多语言全文描述）不进告警正文，只保留 SPU id
+        assert "TEST Alert Polo" not in message
+        assert f"SPU：{group.spu_id}" in message
+
+    def test_message_falls_back_to_reason_text_without_label(
+        self, db_session: Session
+    ) -> None:
+        _seed_case(db_session, "J4")
+        config = _config(hitThreshold=1)
+        group = find_alert_candidates(db_session, config)[0]
+        message = build_alert_message(group, config, {})
+        assert "原因：TEST size issue（ecom_reason_size_issue）" in message
+
+    def test_message_uses_shop_alias_over_account_name(
+        self, db_session: Session
+    ) -> None:
+        seeded = _seed_case(db_session, "J5")
+        db_session.execute(
+            text(
+                "UPDATE commerce.shops SET shop_alias = 'TEST 港湾小店' "
+                "WHERE id = :shop_pk"
+            ),
+            {"shop_pk": seeded["shop_pk"]},
+        )
+        db_session.flush()
+        config = _config(hitThreshold=1)
+        group = next(
+            item
+            for item in find_alert_candidates(db_session, config)
+            if item.shop_pk == seeded["shop_pk"]
+        )
+        message = build_alert_message(group, config)
+        assert "售后原因预警｜TEST 港湾小店" in message
+        assert "TEST_ALERT_SHOP_J5" not in message
