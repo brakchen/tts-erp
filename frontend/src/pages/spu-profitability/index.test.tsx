@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './index';
 import Selection from './Selection';
 import type { FrontendBootstrap } from '../../shared/contracts';
+import { datePresets, reportingDate } from './query';
 
 vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
 const exportActions = vi.hoisted(() => ({ build: vi.fn(), download: vi.fn() }));
@@ -90,7 +91,7 @@ it('loads the full overview for the standard page with the prediction controls',
   await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   expect(screen.getByRole('region', { name: '经营概览' })).toBeInTheDocument();
-  expect(screen.queryByRole('group', { name: '快捷日期范围' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
   expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
@@ -100,6 +101,29 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
   expect(screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' })).not.toHaveClass('erp-panel');
   expect(screen.getByRole('region', { name: '商品经营明细' })).not.toHaveClass('erp-panel');
+});
+it('standard page presets fill the date inputs and query the matching range', async () => {
+  componentScope.renderSummary = false;
+  const user = userEvent.setup();
+  await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
+  await screen.findByText('TEST_RESULT');
+  const presets = datePresets(reportingDate(new Date()));
+  // 「近 7 天」与「本月」重合时会被去重，退到「近 30 天」（两者不会同时去重）。
+  const ranged = presets.find((option) => option.id === '7') ?? presets.find((option) => option.id === '30')!;
+  const start = screen.getByLabelText('销售/退款起始日期（空 = 不限）');
+  const end = screen.getByLabelText('销售/退款截止日期（空 = 不限）');
+  const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
+  const lastParams = () => new URL(reads().at(-1)!.url, location.origin).searchParams;
+  await user.click(screen.getByRole('button', { name: ranged.label }));
+  await waitFor(() => expect(lastParams().get('w_start')).toBe(ranged.start));
+  expect(lastParams().get('w_end')).toBe(ranged.end);
+  expect(start).toHaveValue(ranged.start);
+  expect(end).toHaveValue(ranged.end);
+  await user.click(screen.getByRole('button', { name: '不限' }));
+  await waitFor(() => expect(lastParams().has('w_start')).toBe(false));
+  expect(lastParams().has('w_end')).toBe(false);
+  expect(start).toHaveValue('');
+  expect(end).toHaveValue('');
 });
 it('keeps focused dates with results and the sample control inside profit', async () => {
   const pageId = 'focused-spus';
