@@ -4,15 +4,15 @@ import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { ComparisonSkeleton } from './LoadingSkeleton';
-import { displayDifference, formatValue, metrics, presets, valueOf, type Comparison, type Metric, type Period } from './comparison';
+import { formatValue, metrics, presets, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
 
-function missingDetails(period: string, sales: number | null, unlinked: number | null, losses: number | null) {
+function missingDetails(row: ComparisonRow) {
   return [
-    sales && `${period}有 ${sales} 条明细缺少销售单价或件数`,
-    unlinked && `${period}有 ${unlinked} 条明细未关联商品`,
-    losses && `${period}有 ${losses} 条取消全损明细缺少件数`,
+    row.missingSales && `本期有 ${row.missingSales} 条明细缺少销售单价或件数`,
+    row.unlinkedLines && `本期有 ${row.unlinkedLines} 条明细未关联商品`,
+    row.missingLossQuantities && `本期有 ${row.missingLossQuantities} 条取消全损明细缺少件数`,
   ].filter(Boolean);
 }
 
@@ -22,25 +22,11 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
   const [draftRange, setDraftRange] = useState({ start: '', end: '' });
   const [dateError, setDateError] = useState('');
-  const [metric, setMetric] = useState<Metric | null>(null);
-  const [shop, setShop] = useState<number | null>(null);
-  const tableRef = useRef<HTMLTableElement>(null);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Comparison>();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const lastRowCount = useRef(4);
-  useEffect(() => {
-    if (metric === null) return;
-    function clearSelection(event: MouseEvent) {
-      const button = event.target instanceof Element ? event.target.closest('button') : null;
-      if (button && tableRef.current?.contains(button)) return;
-      setMetric(null);
-      setShop(null);
-    }
-    document.addEventListener('click', clearSelection);
-    return () => document.removeEventListener('click', clearSelection);
-  }, [metric]);
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
@@ -102,16 +88,14 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
     setDraftRange({ start: '', end: '' });
     setDateError('');
   };
-  const isAll = appliedRange === null && period === 'all';
-  const selected = data?.rows.find(r => r.shopPk === shop) ?? data?.rows[0];
-  const missing = selected ? [
-    ...missingDetails('本期', selected.missingSales, selected.unlinkedLines, selected.missingLossQuantities),
-    ...missingDetails('上期', selected.previousMissingSales, selected.previousUnlinkedLines, selected.previousMissingLossQuantities),
-  ] : [];
-  const estimated = selected ? [
-    selected.defaultPriceLines && `本期 ${selected.defaultPriceLines} 条`,
-    selected.previousDefaultPriceLines && `上期 ${selected.previousDefaultPriceLines} 条`,
-  ].filter(Boolean) : [];
+  // 表格是纯展示：估算与缺失提示按店铺逐行列出，不再依赖选中店铺。
+  const notes = data ? data.rows.flatMap(row => {
+    const missing = missingDetails(row);
+    return [
+      row.defaultPriceLines ? `${row.name} · 本期 ${row.defaultPriceLines} 条明细按 ${data.defaultPurchaseUnitCost} 元/件估算采购成本。` : null,
+      missing.length > 0 ? `${row.name}：${missing.join('，')}，受影响的指标显示为 —。` : null,
+    ].filter((note): note is string => note !== null);
+  }) : [];
   return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-lg font-semibold">店铺经营对比</h1>
@@ -140,32 +124,24 @@ export default function ShopComparison({ rootPath }: { rootPath: string }) {
       </div>
     </div>
     <div aria-busy={loading} className="grid min-w-0 gap-3">
-      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && !selected && <p>当前没有可展示的店铺</p>}
-      {!loading && data && selected && <>
+      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && data.rows.length === 0 && <p>当前没有可展示的店铺</p>}
+      {!loading && data && data.rows.length > 0 && <>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
-          <table ref={tableRef} className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-            <caption className="sr-only">店铺各项指标，本期值及所选指标较上期的差额</caption>
+          <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+            <caption className="sr-only">店铺各项指标的本期值</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
-              {columns.map(k => <th scope="col" key={k}><button type="button" aria-pressed={k === metric}
-                className={'w-full px-2 py-2 text-center ' + (metric === k ? 'text-accent' : '')}
-                onClick={() => setMetric(k)}>{metrics[k]}</button></th>)}</tr></thead>
+              {columns.map(k => <th scope="col" key={k} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
             <tbody>{data.rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
               <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
-                const delta = displayDifference(row, k);
-                return <td key={k} className={k === metric ? 'bg-accent/5' : ''}><button type="button"
-                  aria-label={row.name + ' ' + metrics[k]} aria-pressed={selected === row && metric === k}
-                  className={'w-full px-2 py-0.5 text-right leading-tight ' + (selected === row && metric === k ? 'rounded outline-1 -outline-offset-1 outline-accent' : '')}
-                  onClick={() => { setShop(row.shopPk); setMetric(k); }}>
+                return <td key={k} className="px-2 py-0.5 leading-tight">
                   <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
-                  {metric === k && !isAll && <small className="block text-xs leading-tight text-muted">{formatValue(delta, k, true)}</small>}
-                </button></td>;
+                </td>;
               })}</tr>)}</tbody>
           </table>
         </div>
-        {estimated.length > 0 && <p className="text-xs text-muted">{selected.name} · {estimated.join('、')}明细按 {data.defaultPurchaseUnitCost} 元/件估算采购成本。</p>}
-        {missing.length > 0 && <p className="text-xs text-muted">{selected.name}：{missing.join('，')}，受影响的指标和差额显示为 —。</p>}
+        {notes.map(note => <p key={note} className="text-xs text-muted">{note}</p>)}
       </>}
     </div>
   </section>;

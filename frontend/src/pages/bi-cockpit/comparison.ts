@@ -11,17 +11,11 @@ export interface ComparisonRow {
   shopPk: number | null;
   name: string;
   current: Values;
-  previous: Values | null;
   defaultPriceLines: number;
-  previousDefaultPriceLines: number | null;
   missingSales: number;
-  previousMissingSales: number | null;
   unlinkedLines: number;
-  previousUnlinkedLines: number | null;
   missingLossQuantities: number;
-  previousMissingLossQuantities: number | null;
   days: Point[];
-  previousDays: Point[];
 }
 export interface Comparison {
   rows: ComparisonRow[];
@@ -33,15 +27,10 @@ export function valueOf(value: string | null | undefined) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
-export function displayDifference(row: ComparisonRow, metric: Metric) {
-  const a = valueOf(row.current[metric]), b = valueOf(row.previous?.[metric]);
-  return a === null || b === null ? null : a - b;
-}
-export function formatValue(n: number | null, metric: Metric, signed = false) {
+export function formatValue(n: number | null, metric: Metric) {
   if (n === null) return '—';
   return n.toLocaleString('zh-CN', {
     maximumFractionDigits: metric === 'orders' ? 0 : 2,
     minimumFractionDigits: metric === 'adRoi' || metric === 'breakeven' ? 2 : 0,
-    signDisplay: signed ? 'exceptZero' : 'auto',
   });
 }

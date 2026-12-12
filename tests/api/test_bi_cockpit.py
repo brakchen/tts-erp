@@ -950,16 +950,13 @@ def test_comparison_prices_variants_by_parent_and_defaults_missing_price(db_engi
         result = read_matrix(sess, shops, "yesterday", timestamp)["rows"]
         assert [r["shopPk"] for r in result] == [None, pk]
         assert Decimal(result[0]["current"]["procurement"]) == Decimal(75)
-        assert Decimal(result[1]["previous"]["procurement"]) == Decimal(25)
         assert result[1]["current"]["orders"] == "1"
         assert Decimal(result[1]["days"][0]["values"]["profit"]) == Decimal(result[1]["current"]["profit"])
         sess.execute(text("UPDATE procurement.manual_product_costs SET valid_to=now() WHERE spu_pk=:spu"), params)
         missing = read_matrix(sess, shops, "yesterday", timestamp)["rows"][0]
         assert missing["current"]["orders"] == "1"
         assert Decimal(missing["current"]["procurement"]) == 120
-        assert Decimal(missing["previous"]["procurement"]) == 40
         assert missing["missingPrices"] == missing["defaultPriceLines"] == 2
-        assert missing["previousDefaultPriceLines"] == 1
         assert money(
             Decimal(result[0]["current"]["profit"]) - Decimal(missing["current"]["profit"])
         ) == money(Decimal(45))
@@ -1035,7 +1032,7 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
         shop_comparison.read_matrix(session, shops, "month", now)
         assert batches == [4, 4]
         for row in shop_comparison.read_matrix(session, shops, "all", now)["rows"]:
-            assert row["previous"] is None and row["previousDays"] == []
+            assert "previous" not in row and "previousDays" not in row
             all_points = {point["date"]: point["values"] for point in row["days"]}
             for day in ("2026-08-31", "2026-09-01"):
                 assert all_points[day]["forecast"] == points[day]["forecast"]
@@ -1148,16 +1145,12 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
     for row in get_rows("today"):
         for field, expected in totals.items():
             assert money(Decimal(row["current"][field])) == money(Decimal(expected)), field
-        assert row["missingPrices"] == row["missingSales"] == row["previousMissingSales"] == 0
+        assert row["missingPrices"] == row["missingSales"] == 0
         assert row["defaultPriceLines"] == 0
-        assert row["previousMissingPrices"] == row["previousDefaultPriceLines"] == 1
-        assert Decimal(row["previous"]["procurement"]) == 40
-        assert Decimal(row["previous"]["cost"]) == 40 + 5 * USD_CNY
-        assert row["previous"]["profit"] is not None
         assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
 
     # 数据 T+1：week/month 截至昨天，今天（09-01）的订单与广告不进本期；
-    # 本期只剩 08-31 那一单和 08-31 的广告，上期是更早的等长窗口，没有数据。
+    # 本期只剩 08-31 那一单和 08-31 的广告。
     for period in ("week", "month"):
         row = get_rows(period)[0]
         assert row["current"]["orders"] == "1"
@@ -1167,7 +1160,6 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert Decimal(row["current"]["cost"]) == 40 + 5 * USD_CNY
         assert row["current"]["profit"] is not None
         # 本期只剩 08-31 一天，没有成熟样本日，窗口预测净利不再断言。
-        assert row["previous"]["orders"] == "0"
         assert [point["date"] for point in row["days"]][-1] == "2026-08-31"
     row = get_rows("all")[0]
     assert row["current"]["orders"] == "2"
@@ -1177,7 +1169,6 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
     assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
     assert row["current"]["profit"] is not None
     assert row["current"]["forecast"] is not None
-    assert row["previousDefaultPriceLines"] is row["previousMissingSales"] is None
     assert get_rows("yesterday")[0]["current"]["orders"] == "1"
 
     with Session(db_engine) as session:
@@ -1212,10 +1203,10 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert row["current"]["profit"] is row["current"]["forecast"] is None
 
 
-def test_comparison_custom_range_uses_the_explicit_window_and_its_previous(
+def test_comparison_custom_range_uses_the_explicit_window(
     api_client, readonly_key, db_engine, seeded, monkeypatch
 ):
-    """自选区间：各店用同一组绝对日期，上期为紧邻的等长窗口。"""
+    """自选区间：各店用同一组绝对日期，不再计算上期。"""
     from tts_erp_v2.analytics import cockpit
 
     @contextmanager
@@ -1239,19 +1230,11 @@ def test_comparison_custom_range_uses_the_explicit_window_and_its_previous(
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["rangeLabel"] == (
-        "2026-09-01 至 2026-09-02 对比 2026-08-30 至 2026-08-31"
-        " · 本期含今日截至当前，上期为完整自然日"
-    )
+    assert payload["rangeLabel"] == "2026-09-01 至 2026-09-02 · 本期含今日截至当前"
     row = payload["rows"][0]
     assert [point["date"] for point in row["days"]] == ["2026-09-01", "2026-09-02"]
-    assert [point["date"] for point in row["previousDays"]] == [
-        "2026-08-30",
-        "2026-08-31",
-    ]
-    # 种子数据：09-01 一单落在本期，08-31 一单落在上期。
+    # 种子数据：09-01 一单落在本期。
     assert row["current"]["orders"] == "1"
-    assert row["previous"]["orders"] == "1"
 
     # 纯历史窗口两端都是完整自然日，不带今日说明。
     past = api_client.get(
@@ -1260,9 +1243,7 @@ def test_comparison_custom_range_uses_the_explicit_window_and_its_previous(
         headers=headers,
     )
     assert past.status_code == 200, past.text
-    assert past.json()["rangeLabel"] == (
-        "2026-08-31 至 2026-09-01 对比 2026-08-29 至 2026-08-30"
-    )
+    assert past.json()["rangeLabel"] == "2026-08-31 至 2026-09-01"
 
     for params in (
         {"start_date": "2026-09-01"},

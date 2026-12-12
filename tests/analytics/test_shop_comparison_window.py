@@ -15,25 +15,30 @@ TODAY = date(2026, 9, 2)
 def test_rolling_presets_end_yesterday_and_exclude_today() -> None:
     week = ComparisonWindow.for_shop("week", TODAY)
     assert (week.start, week.end) == (date(2026, 8, 26), date(2026, 9, 1))
-    assert (week.previous_start, week.previous_end) == (date(2026, 8, 19), date(2026, 8, 25))
+    assert week.start is not None and week.end is not None
+    assert (week.end - week.start).days + 1 == 7
 
     month = ComparisonWindow.for_shop("month", TODAY)
     assert (month.start, month.end) == (date(2026, 8, 3), date(2026, 9, 1))
-    assert (month.previous_start, month.previous_end) == (date(2026, 7, 4), date(2026, 8, 2))
+    assert month.start is not None and month.end is not None
+    assert (month.end - month.start).days + 1 == 30
 
     for window in (week, month):
         assert window.end is not None and window.end < TODAY
-        assert window.start is not None and window.previous_end is not None
-        assert (window.end - window.start).days + 1 == (window.previous_end - window.previous_start).days + 1
 
 
 def test_single_day_presets_and_all_history_keep_their_shape() -> None:
     current = ComparisonWindow.for_shop("today", TODAY)
     assert (current.start, current.end) == (TODAY, TODAY)
-    assert (current.previous_start, current.previous_end) == (date(2026, 9, 1), date(2026, 9, 1))
 
     yesterday = ComparisonWindow.for_shop("yesterday", TODAY)
     assert (yesterday.start, yesterday.end) == (date(2026, 9, 1), date(2026, 9, 1))
-    assert (yesterday.previous_start, yesterday.previous_end) == (date(2026, 8, 31), date(2026, 8, 31))
 
-    assert ComparisonWindow.for_shop("all", TODAY) == ComparisonWindow(None, None, None, None)
+    assert ComparisonWindow.for_shop("all", TODAY) == ComparisonWindow(None, None)
+
+
+def test_explicit_range_keeps_the_absolute_dates() -> None:
+    window = ComparisonWindow.for_range(date(2026, 9, 1), date(2026, 9, 2))
+    assert (window.start, window.end) == (date(2026, 9, 1), date(2026, 9, 2))
+    assert window.label() == "2026-09-01 至 2026-09-02"
+    assert ComparisonWindow.for_shop("all", TODAY).label() == "全部历史"

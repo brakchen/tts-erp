@@ -70,50 +70,40 @@ it('ends a stalled all-time read after the shared deadline and ignores a late re
   }
 });
 
-it('selects comparisons and clears them on blank areas without refetching', async () => {
+it('renders a read-only table without selection, deltas or extra requests', async () => {
   const current: Values = { gmv: '100', orders: '5', adRoi: '3', breakeven: null, ads: '10',
     procurement: '40', cost: '50', profit: '-5', forecast: null };
-  const base = { current, previous: { ...current, gmv: '75' }, defaultPriceLines: 0, previousDefaultPriceLines: 1,
-    missingSales: 0, previousMissingSales: 0, unlinkedLines: 0, previousUnlinkedLines: 0, days: [], previousDays: [] };
+  const base = { current, defaultPriceLines: 1, missingSales: 0, unlinkedLines: 0, missingLossQuantities: 0, days: [] };
   const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ rangeLabel: 'TEST 范围', defaultPurchaseUnitCost: '40', rows: [
-    { ...base, name: '全部店铺', shopPk: null }, { ...base, name: '3店-TEST', shopPk: 7 },
+    { ...base, name: '全部店铺', shopPk: null },
+    { ...base, name: '3店-TEST', shopPk: 7, missingSales: 1,
+      current: { ...current, gmv: null, breakeven: null, profit: null, forecast: null } },
   ] })));
   vi.stubGlobal('fetch', fetchMock);
   render(<ShopComparison rootPath="/tts" />);
   await screen.findByRole('rowheader', { name: '全部店铺' });
   const table = screen.getByRole('table');
-  expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
+  // 纯展示：表头和单元格都不是按钮，也不渲染较上期差额。
+  expect(within(table).queryAllByRole('button')).toHaveLength(0);
   expect(table.querySelectorAll('small')).toHaveLength(0);
+  expect(within(table).getAllByRole('columnheader')).toHaveLength(10);
   expect(screen.queryByText(/TEST 范围|金额单位/)).not.toBeInTheDocument();
-  expect(screen.getByText(/上期 1 条明细按 40 元\/件估算采购成本/)).toBeVisible();
-  expect(screen.getByRole('button', { name: '全部店铺 采购成本' })).toHaveTextContent('40');
-  fireEvent.click(screen.getByRole('button', { name: '3店-TEST GMV' }));
-  expect(screen.getAllByText('+25')).toHaveLength(2);
-  fireEvent.click(screen.getByRole('button', { name: '净利' }));
-  expect(screen.getByRole('button', { name: '3店-TEST 净利' })).toHaveAttribute('aria-pressed', 'true');
-  fireEvent.click(screen.getByRole('button', { name: '预测净利' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部店铺 预测净利' }));
-  expect(screen.getByRole('button', { name: '全部店铺 预测净利' })).toHaveAttribute('aria-pressed', 'true');
-  // 表格下方不再渲染任何对比图表。
+  // 负值标红，缺值显示 —。
+  const allRow = within(table).getByRole('row', { name: /全部店铺/ });
+  expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
+  const shopRow = within(table).getByRole('row', { name: /3店-TEST/ });
+  expect(within(shopRow).getAllByText('—')).toHaveLength(4);
+  // 估算与缺失提示按店铺逐行列出，不再依赖选中店铺。
+  expect(screen.getByText('全部店铺 · 本期 1 条明细按 40 元/件估算采购成本。')).toBeVisible();
+  expect(screen.getByText('3店-TEST · 本期 1 条明细按 40 元/件估算采购成本。')).toBeVisible();
+  expect(screen.getByText('3店-TEST：本期有 1 条明细缺少销售单价或件数，受影响的指标显示为 —。')).toBeVisible();
+  // 表格下方不渲染任何对比图表；点单元格不再发请求。
   expect(document.querySelector('[data-comparison-charts]')).toBeNull();
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(shopRow).getByText('5'));
   fireEvent.click(screen.getByRole('heading', { name: '店铺经营对比' }));
-  expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
-  expect(table.querySelectorAll('small')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: 'GMV' }));
-  expect(screen.getAllByText('+25')).toHaveLength(2);
-  fireEvent.click(screen.getByRole('rowheader', { name: '3店-TEST' }));
-  expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
-  expect(table.querySelectorAll('small')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: '3店-TEST GMV' }));
-  fireEvent.click(document.body);
-  expect(within(table).queryAllByRole('button', { pressed: true })).toHaveLength(0);
-  expect(table.querySelectorAll('small')).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button', { name: '3店-TEST GMV' }));
   expect(fetchMock).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: '全部时间' }));
   await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('period=all'));
-  expect(screen.queryByText('+25')).toBeNull();
 });
 
 it('applies a custom range only on 查询 and hands the window back to the presets', async () => {
