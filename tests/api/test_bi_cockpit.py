@@ -483,7 +483,7 @@ def test_cockpit_daily_net_profit_includes_full_loss_cancellation(
     assert money(total) == payload["totals"]["net_profit"]
 
 
-def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_live_ads(
+def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_ads(
     api_client, readonly_key, seeded, db_engine, monkeypatch,
 ):
     from tts_erp_v2.analytics import cockpit
@@ -502,12 +502,9 @@ def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_live_ad
             order_id="TEST_COCKPIT_ALIGNED_FULL_LOSS", at=datetime(2026, 9, 1, 8, tzinfo=UTC),
         )
         session.execute(text("""
-            INSERT INTO plugin.ad_today
-                (seller_id, advertiser_id, endpoint, campaign_id, product_id, day,
-                 mixed_real_cost, onsite_roi2_shopping_value, updated_at)
-            SELECT seller_id, advertiser_id, endpoint, campaign_id, product_id, day,
-                   12, 100, updated_at + interval '1 second'
-            FROM plugin.ad_daily WHERE seller_id=:seller AND day=DATE '2026-09-01'
+            UPDATE plugin.ad_daily
+            SET mixed_real_cost = 12, onsite_roi2_shopping_value = 100
+            WHERE seller_id = :seller AND day = DATE '2026-09-01'
         """), {"seller": SELLER})
         session.commit()
 
@@ -1114,15 +1111,19 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
             SELECT id, 'SETTLEMENT', :settled, 'VND' FROM transaction
         """), {"line": line_pk, "settled": settled_vnd})
         session.execute(text("""
-            INSERT INTO plugin.ad_today
+            INSERT INTO plugin.ad_daily
                 (seller_id, advertiser_id, campaign_id, product_id, endpoint, day,
-                 mixed_real_cost, onsite_roi2_shopping_value, updated_at)
+                 mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value,
+                 metrics_extra, created_at)
             SELECT seller_id, advertiser_id, candidate.campaign_id, product_id, endpoint, day,
-                   candidate.spend, candidate.gmv, updated_at + interval '1 second'
+                   candidate.spend, 1, candidate.gmv, '{}'::jsonb, now()
             FROM plugin.ad_daily
             CROSS JOIN (VALUES ('TEST_CAMPAIGN_2026-09-01', 12, 60), ('TEST_LIVE_ONLY', 3, 15))
                 AS candidate(campaign_id, spend, gmv)
             WHERE seller_id = :seller AND day = DATE '2026-09-01'
+            ON CONFLICT ON CONSTRAINT uq_ad_daily DO UPDATE SET
+                mixed_real_cost = EXCLUDED.mixed_real_cost,
+                onsite_roi2_shopping_value = EXCLUDED.onsite_roi2_shopping_value
         """), {"seller": SELLER})
         session.commit()
 

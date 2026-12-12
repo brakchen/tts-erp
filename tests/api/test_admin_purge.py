@@ -133,7 +133,6 @@ def test_purge_plugin_data_clears_ad_tables(api_client, admin_key, db_engine):
     with Session(db_engine) as sess:
         for table in [
             "plugin.ad_daily",
-            "plugin.ad_today",
             "plugin.ad_raw_log",
             "plugin.plugin_logs",
         ]:

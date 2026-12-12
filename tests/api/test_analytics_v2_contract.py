@@ -37,7 +37,6 @@ DAY = "2026-08-23"
 
 _CLEANUP_SQL = (
     "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
-    "DELETE FROM plugin.ad_today WHERE seller_id = :s",
     "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
 )
 

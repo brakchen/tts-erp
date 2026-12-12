@@ -52,7 +52,7 @@ from tts_erp_v2.commerce.shop_access import (
 )
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
-from tts_erp_v2.db.models.plugin import AdCampaign, AdDaily, AdToday
+from tts_erp_v2.db.models.plugin import AdCampaign, AdDaily
 from tts_erp_v2.sync_worker.controls import CONTROL_DISABLED, get_job_control_values
 from tts_erp_v2.sync_worker.registry import JOBS
 from tts_erp_v2.sync_worker.shops import NON_PRODUCTION_SHOP_PREFIXES
@@ -457,15 +457,11 @@ def _shop_job_source(
 
 def _ads_synced_at(session: Session, shop_id: str | None) -> datetime | None:
     """广告事实最近写入；shop_id 为 None 时取全店铺（驾驶舱总览用）。"""
-    stamps: list[datetime] = []
-    for model in (AdDaily, AdToday):
-        stmt = select(func.max(model.updated_at))
-        if shop_id is not None:
-            stmt = stmt.where(model.seller_id == shop_id)
-        stamp = session.execute(stmt).scalar_one()
-        if stamp is not None:
-            stamps.append(_as_utc(stamp))
-    return max(stamps) if stamps else None
+    stmt = select(func.max(AdDaily.updated_at))
+    if shop_id is not None:
+        stmt = stmt.where(AdDaily.seller_id == shop_id)
+    stamp = session.execute(stmt).scalar_one()
+    return _as_utc(stamp) if stamp is not None else None
 
 
 def _ads_source(
@@ -607,7 +603,7 @@ def _ads_overview_source(
     *,
     key: str,
     label: str,
-    model: type[AdDaily | AdToday],
+    model: type[AdDaily],
     table: str,
     stale_after: timedelta = _STALE_THRESHOLD,
 ) -> FreshnessSourceOut:

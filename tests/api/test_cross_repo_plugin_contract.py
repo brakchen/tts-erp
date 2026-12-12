@@ -59,7 +59,6 @@ _CLEANUP_SQLS = (
     "DELETE FROM plugin.orders WHERE shop_id = :s",
     "DELETE FROM plugin.campaign_opt_logs WHERE seller_id = :s",
     "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
-    "DELETE FROM plugin.ad_today WHERE seller_id = :s",
     "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
     "DELETE FROM plugin.ad_campaigns WHERE seller_id = :s",
 )
@@ -129,7 +128,6 @@ def test_campaign_snapshot_fixture_stores_state_without_cost_facts(
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_campaigns WHERE seller_id = :s") == 1
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 1
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s") == 0
-    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s") == 0
     with db_engine.connect() as conn:
         state = conn.execute(text(
             "SELECT raw_primary_status, raw_status, raw_opt_status, observed_at "
@@ -227,26 +225,27 @@ def test_plugin_dump_writes_business_rows_and_is_visible_next_round(
     }
 
 
-def test_analytics_today_product_dump_writes_ad_today(
+def test_analytics_today_product_dump_only_archives(
     api_client, readwrite_key, db_engine
 ):
+    """kind=today 已退役（2026-12-12）：不写结构化表，rows 归档进 ad_raw_log。"""
     payload = _load_fixture("analytics-today-product-dump.json")
     response = _post_dumps(api_client, readwrite_key, ANALYTICS_DUMPS, payload)
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["kind"] == "today"
-    assert data["inserted"] == 1
-    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s") == 1
+    assert data["inserted"] == 0
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s") == 0
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 1
     with db_engine.connect() as conn:
-        cost = conn.execute(
+        archived = conn.execute(
             text(
-                "SELECT mixed_real_cost FROM plugin.ad_today "
-                "WHERE seller_id = :s AND campaign_id = 'TEST_cross-campaign'"
+                "SELECT response_body FROM plugin.ad_raw_log "
+                "WHERE seller_id = :s AND kind = 'today'"
             ),
             {"s": SELLER},
-        ).scalar()
-    assert Decimal(str(cost)) == Decimal("4.21")
+        ).scalar_one()
+    assert archived["body"]["data"]["table"] == payload["dump"]["rows"]
 
 
 def test_analytics_campaign_opt_dump_archives_without_product_rows(
@@ -259,7 +258,6 @@ def test_analytics_campaign_opt_dump_archives_without_product_rows(
     assert data["status"] == "campaign_level"
     assert data["inserted"] == 0
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s") == 0
-    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s") == 0
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 1
 
 

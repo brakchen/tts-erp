@@ -245,30 +245,14 @@ LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
 GROUP BY o.day
 """)
 
+# plugin.ad_today 已退役（2026-12-12 chore/retire-ad-today）：广告事实只读 ad_daily。
 _AD_DAYS = text("""
-WITH candidates AS (
-    SELECT advertiser_id, campaign_id, product_id, day, mixed_real_cost,
-           onsite_roi2_shopping_value, updated_at, false AS realtime
-    FROM plugin.ad_daily
-    WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-      AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
-      AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
-    UNION ALL
-    SELECT advertiser_id, campaign_id, product_id, day, mixed_real_cost,
-           onsite_roi2_shopping_value, updated_at, true AS realtime
-    FROM plugin.ad_today
-    WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
-      AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
-      AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
-), latest AS (
-    SELECT DISTINCT ON (advertiser_id, campaign_id, product_id, day)
-           day, mixed_real_cost, onsite_roi2_shopping_value
-    FROM candidates
-    ORDER BY advertiser_id, campaign_id, product_id, day, updated_at DESC NULLS LAST, realtime
-)
 SELECT day, coalesce(sum(mixed_real_cost), 0) AS spend,
        coalesce(sum(onsite_roi2_shopping_value), 0) AS gmv
-FROM latest
+FROM plugin.ad_daily
+WHERE seller_id = :seller AND endpoint = '/oec_ads/shopping/v1/oec/stat/post_product_list'
+  AND (CAST(:start AS date) IS NULL OR day >= CAST(:start AS date))
+  AND (CAST(:end AS date) IS NULL OR day <= CAST(:end AS date))
 GROUP BY day
 """)
 

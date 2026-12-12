@@ -28,7 +28,7 @@ PRODUCT_ENDPOINT = "/oec_ads/shopping/v1/oec/stat/post_product_list"
 def _cleanup(db_engine, _isolate_state):
     def wipe():
         with db_engine.begin() as conn:
-            for table in ("ad_daily", "ad_today", "ad_raw_log", "ad_campaigns"):
+            for table in ("ad_daily", "ad_raw_log", "ad_campaigns"):
                 conn.execute(
                     text(
                         f"DELETE FROM plugin.{table} WHERE seller_id IN (:seller, :other)"
@@ -133,7 +133,7 @@ def test_campaign_page_persists_raw_and_state_without_cost_rows(
         assert raw["campaign_id"] is None and raw["day"] is None
         assert raw["kind"] == "campaignSnapshot"
         assert raw["empty_table_success"] is None
-        for table in ("ad_daily", "ad_today"):
+        for table in ("ad_daily",):
             assert (
                 conn.execute(
                     text(f"SELECT count(*) FROM plugin.{table} WHERE seller_id = :s"),

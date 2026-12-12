@@ -508,7 +508,7 @@ tts-erp 是面向 **TikTok Shop** 的本地分析型 ERP 数据服务。它把 T
    影响：ERP 广告日明细和盈利里的广告事实，不包含该未启用集合的数据。
 
 7. **广告「今日表固化到日表」的定时任务已停用**  
-   证据：`scheduler.py` 注释：`plugin.ad_merge_today2daily` 于 2026-09-19 停用；`plugin.ad_today` 表保留为可能的回填目标。广告浏览页读的是 `plugin.ad_daily`。  
+   证据：`scheduler.py` 注释：`plugin.ad_merge_today2daily` 于 2026-09-19 停用；`plugin.ad_today` 于 2026-12-12 迁移 `0109_retire_ad_today` 退役 DROP。广告浏览页读的是 `plugin.ad_daily`。  
    影响：不存在把「今天实时表」自动滚到日表的调度；日数据依赖插件现行的 T-1 日同步路径。
 
 8. **利润劣化「每日评估写告警表」已不再调度**  

@@ -499,15 +499,13 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
     ]
 
 
-@pytest.mark.parametrize("freshness", ["today-newer", "daily-newer", "tie"])
-def test_ad_campaigns_endpoints_and_realtime_dedup_have_exact_spend_and_profit(
+def test_ad_campaigns_endpoints_have_exact_spend_and_profit(
     api_client,
     readonly_key,
     db_engine,
     book,
     source,
     profit_basis,
-    freshness,
 ) -> None:
     with Session(db_engine) as session:
         ledger._order(session, book)
@@ -533,39 +531,23 @@ def test_ad_campaigns_endpoints_and_realtime_dedup_have_exact_spend_and_profit(
         """),
             {"seller": ledger.SELLER},
         )
-        offset = {
-            "today-newer": "1 second",
-            "daily-newer": "-1 second",
-            "tie": "0 seconds",
-        }[freshness]
-        session.execute(
-            text("""
-            INSERT INTO plugin.ad_today (seller_id, advertiser_id, endpoint, campaign_id, product_id,
-                day, mixed_real_cost, onsite_roi2_shopping_value, updated_at)
-            SELECT seller_id, advertiser_id, endpoint, campaign_id, product_id,
-                day, 12, 100, updated_at + CAST(:offset AS interval) FROM plugin.ad_daily
-            WHERE seller_id=:seller AND mixed_real_cost=10
-        """),
-            {"seller": ledger.SELLER, "offset": offset},
-        )
         session.commit()
     if source == "preagg":
         _job(db_engine)
     body = _read(api_client, readonly_key, book, profit_basis)
-    live = profit_basis == "shop_comparison" and freshness == "today-newer"
     assert body["totals"] == {
         "gmv": "1000.0000",
         "sales": "1000.0000",
         "net_revenue": "800.0000",
-        "net_profit": "550.0000" if live else "570.0000",
-        "ad_spend": "170.0000" if live else "150.0000",
+        "net_profit": "570.0000",
+        "ad_spend": "150.0000",
         "roi_real": "5.3333",
         "order_count": 1,
         "refund_rate": "0.0000",
         "spu_count": 1,
     }
-    assert body["series"][0]["net_profit"] == ("550.0000" if live else "570.0000")
-    assert body["series"][0]["ad_spend"] == ("170.0000" if live else "150.0000")
+    assert body["series"][0]["net_profit"] == "570.0000"
+    assert body["series"][0]["ad_spend"] == "150.0000"
     assert body["series"][0]["ad_system_actual_roi"] == "5.0000"
     assert (body["data_source"], body["totals_source"]) == (source, source)
 

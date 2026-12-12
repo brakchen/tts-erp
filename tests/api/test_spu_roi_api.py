@@ -198,7 +198,6 @@ def _wipe(db_engine) -> None:
         )
         # pi-lens-ignore: python-sql-injection
         conn.execute(text("DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%'"))
-        conn.execute(text("DELETE FROM plugin.ad_today WHERE seller_id LIKE 'TEST_%'"))
         conn.execute(
             text(
                 "DELETE FROM finance.settlement_components WHERE transaction_id IN ("
@@ -345,9 +344,9 @@ def _seed_ad_dump(
     """post_product_list 一条 ad_daily(1 campaign×SPU×1 day)。
 
     v8.1（2026-09-15 fix/spu-roi-v81-ad-source）后，_SQL_ROI_AD / _SQL_DETAIL_ADS
-    只读 plugin.ad_daily。ad_today 是被遗弃的临时表（merge job 2026-09-13
-    禁用前作为当天暂存区），不再进 SQL 取数路径。所以测试夹具必须写
-    ad_daily，否则 ROI 计算会拿到 spend=0。
+    只读 plugin.ad_daily。ad_today 曾是被遗弃的临时表（merge job 2026-09-13
+    禁用前作为当天暂存区），2026-12-12 chore/retire-ad-today 起表已 DROP。
+    所以测试夹具必须写 ad_daily，否则 ROI 计算会拿到 spend=0。
     """
     # pi-lens-ignore: python-sql-injection
     sess.execute(

@@ -7,8 +7,9 @@
 售后（2 张，2026-09-13 feat/after-sales-table 建）：
   after_sales + after_sale_items
 
-广告消耗 + 插件日志（2026-09-11 由 analytics schema 并入）：
-  ad_today + ad_daily + ad_raw_log + plugin_logs
+广告消耗 + 插件日志（2026-09-11 由 analytics schema 并入；
+ad_today 于 2026-12-12 chore/retire-ad-today 退役 DROP）：
+  ad_daily + ad_raw_log + plugin_logs
 
 buy-assistant 退款管理台账（1 张，2026-11-30 feat/buy-assistant-refunds 建）：
   buy_assistant_refunds
@@ -475,61 +476,8 @@ class ChromeOrderTimeline(Base):
 
 
 # ── 广告消耗 dump（原 tts_erp_v2/db/models/analytics.py，2026-09-11 并入）───
-# 表已在 plugin schema：ad_today / ad_daily / ad_raw_log / plugin_logs
-
-
-# ad_today ────────────────────────────────────────────────────────────
-# 今天实时表（30s ON CONFLICT DO UPDATE 刷新，跨天固化到 ad_daily 后清空）。
-# 结构和 ad_daily 完全一致，唯一区别是用途（实时 vs 历史可校准）。
-# docs/design/daily-sync-with-coverage.md §1.1
-class AdToday(Base):
-    __tablename__ = "ad_today"
-    __table_args__ = (
-        Index(
-            "uq_ad_today",
-            "seller_id",
-            "advertiser_id",
-            "endpoint",
-            "campaign_id",
-            "product_id",
-            "day",
-            unique=True,
-        ),
-        Index(
-            "idx_ad_today_coverage",
-            "seller_id",
-            "advertiser_id",
-            "endpoint",
-            "campaign_id",
-            "day",
-        ),
-        {"schema": "plugin"},
-    )
-
-    id: Mapped[int] = mapped_column(
-        BigInteger,
-        primary_key=True,
-        server_default=text("generate_always_as_identity()"),
-    )
-    seller_id: Mapped[str] = mapped_column(Text, nullable=False)
-    advertiser_id: Mapped[str] = mapped_column(Text, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(Text, nullable=False)
-    product_id: Mapped[str] = mapped_column(Text, nullable=False)
-    endpoint: Mapped[str] = mapped_column(Text, nullable=False)
-    day: Mapped[date] = mapped_column(Date, nullable=False)
-    mixed_real_cost: Mapped[float | None] = mapped_column(Numeric(20, 4))
-    onsite_roi2_shopping_sku: Mapped[int | None] = mapped_column(BigInteger)
-    onsite_roi2_shopping_value: Mapped[float | None] = mapped_column(Numeric(20, 4))
-    onsite_mixed_real_roi2_shopping: Mapped[float | None] = mapped_column(
-        Numeric(20, 4)
-    )
-    metrics_extra: Mapped[dict | None] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
+# 表已在 plugin schema：ad_daily / ad_raw_log / plugin_logs
+# ad_today 已退役（2026-12-12 chore/retire-ad-today）：表已 DROP，不再保留模型。
 
 
 # ad_daily ────────────────────────────────────────────────────────────
@@ -1067,7 +1015,6 @@ __all__ = [
     "AdCoverageDaily",
     "AdDaily",
     "AdRawLog",
-    "AdToday",
     "AlibabaOrder",
     "AlibabaOrderDetail",
     "AlibabaRefund",

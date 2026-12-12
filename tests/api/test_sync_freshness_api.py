@@ -1,6 +1,6 @@
 """GET /v2/sync/freshness — SPU ROI 页头四类同步时间。
 
-广告取该店 plugin.ad_daily / ad_today 最近写入；订单和物流优先取
+广告取该店 plugin.ad_daily 最近写入；订单和物流优先取
 extra.shop_id 归因的成功 sync_jobs，没有归因行时回退 sync_cursors；
 妙手取注册表内 miaoshou.* 最近一次成功。只断言 TEST_ 行，不碰真实作业。
 """
@@ -18,7 +18,7 @@ from tests._job_invocation import authorize_test_shop
 from tts_erp_v2.api.v2.sync_status import _freshness_severity
 from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
-from tts_erp_v2.db.models.plugin import AdDaily, AdToday
+from tts_erp_v2.db.models.plugin import AdDaily
 
 SHOP_ID = "TEST_freshness_shop"
 PROBE = "TEST_sync_freshness"
@@ -52,7 +52,6 @@ def _wipe(sess: Session) -> None:
     sess.execute(delete(SyncJob).where(SyncJob.extra["probe"].astext == PROBE))
     sess.execute(delete(SyncCursor).where(SyncCursor.scope == SHOP_ID))
     sess.execute(delete(AdDaily).where(AdDaily.seller_id == SHOP_ID))
-    sess.execute(delete(AdToday).where(AdToday.seller_id == SHOP_ID))
     sess.execute(delete(ChannelAccount).where(ChannelAccount.shop_id == SHOP_ID))
 
 
@@ -185,15 +184,6 @@ def test_freshness_reports_shop_job_ad_rows_and_miaoshou(
                     product_id="TEST_p",
                     endpoint="TEST_ep",
                     day=date(2026, 10, 1),
-                    updated_at=ad_at - timedelta(hours=2),
-                ),
-                AdToday(
-                    seller_id=SHOP_ID,
-                    advertiser_id="TEST_adv",
-                    campaign_id="TEST_c",
-                    product_id="TEST_p",
-                    endpoint="TEST_ep",
-                    day=date(2026, 10, 5),
                     updated_at=ad_at,
                 ),
             ]

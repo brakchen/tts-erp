@@ -65,25 +65,6 @@ ON CONFLICT ON CONSTRAINT uq_ad_daily DO UPDATE SET
 RETURNING id
 """
 
-SQL_UPSERT_TODAY_ROW = """
-INSERT INTO plugin.ad_today (
-    seller_id, advertiser_id, campaign_id, product_id, endpoint, day,
-    mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value,
-    onsite_mixed_real_roi2_shopping, metrics_extra, created_at
-) VALUES (
-    :seller_id, :advertiser_id, :campaign_id, :product_id, :endpoint, :day,
-    :mixed_real_cost, :onsite_roi2_shopping_sku, :onsite_roi2_shopping_value,
-    :onsite_mixed_real_roi2_shopping, CAST(:metrics_extra AS JSONB), :created_at
-)
-ON CONFLICT ON CONSTRAINT uq_ad_today DO UPDATE SET
-    mixed_real_cost = EXCLUDED.mixed_real_cost,
-    onsite_roi2_shopping_sku = EXCLUDED.onsite_roi2_shopping_sku,
-    onsite_roi2_shopping_value = EXCLUDED.onsite_roi2_shopping_value,
-    onsite_mixed_real_roi2_shopping = EXCLUDED.onsite_mixed_real_roi2_shopping,
-    metrics_extra = EXCLUDED.metrics_extra,
-    updated_at = now()
-"""
-
 SQL_INSERT_RAW_LOG = """
 INSERT INTO plugin.ad_raw_log (
     seller_id, advertiser_id, endpoint, campaign_id, product_id,
@@ -208,8 +189,9 @@ def _archive_raw_log_only(
 ) -> int:
     """Archive a raw-only dump and return zero structured inserts.
 
-    Used by campaign-level endpoints. Keeping this in the repository preserves
-    one transaction and one raw-log representation.
+    Used by campaign-level endpoints and the retired kind=today dump.
+    Keeping this in the repository preserves one transaction and one
+    raw-log representation.
     """
     # Raw-only records represent one request, not one product row. Keep
     # product_id NULL so downstream SPU joins cannot treat them as daily facts.
@@ -443,79 +425,29 @@ def upsert_today_rows(
     request_id: str | None,
     source: str | None,
 ) -> int:
-    """解析 rows → INSERT ad_today（ON CONFLICT DO UPDATE）+ ad_raw_log，单事务。
+    """kind=today dump 已退役（2026-12-12 chore/retire-ad-today）：不再写结构化表。
 
-    campaign-level endpoint：只写 ad_raw_log，不写 ad_today。返回 0。
+    plugin.ad_today 自 2026-09-19 起无新写入且表已下线（DROP TABLE），
+    today dump 与 campaign-level endpoint 一样只归档 ad_raw_log，返回 0。
+    历史数据靠 daily dump 按天固化进 plugin.ad_daily。
     """
-    if not is_product_level_endpoint(endpoint):
-        return _archive_raw_log_only(
-            sess,
-            seller_id=seller_id,
-            advertiser_id=advertiser_id,
-            endpoint=endpoint,
-            campaign_id=campaign_id,
-            rows=rows,
-            request_url=request_url,
-            request_body=request_body,
-            response_status=response_status,
-            response_body=response_body,
-            created_at=created_at,
-            request_id=request_id,
-            source=source,
-            kind="today",
-            day=day,
-        )
-
-    first_product_id = rows[0]["product_id"] if rows else None
-    inserted = 0
-
-    for row_index, row in enumerate(rows):
-        product_id = row["product_id"]
-        metrics = normalize_ad_metrics(row, row_index=row_index)
-
-        metrics_extra = {k: v for k, v in row.items() if k not in _CORE_METRIC_KEYS}
-
-        # pi-lens-ignore: python-sql-injection
-        sess.execute(
-            text(SQL_UPSERT_TODAY_ROW),
-            {
-                "seller_id": seller_id,
-                "advertiser_id": advertiser_id,
-                "campaign_id": campaign_id,
-                "product_id": product_id,
-                "endpoint": endpoint,
-                "day": day,
-                **metrics,
-                "metrics_extra": json.dumps(metrics_extra, ensure_ascii=False),
-                "created_at": created_at,
-            },
-        )
-        inserted += 1
-
-    # INSERT ad_raw_log
-    # pi-lens-ignore: python-sql-injection
-    sess.execute(
-        text(SQL_INSERT_RAW_LOG),
-        _ad_raw_log_params(
-            seller_id=seller_id,
-            advertiser_id=advertiser_id,
-            endpoint=endpoint,
-            campaign_id=campaign_id,
-            product_id=first_product_id,
-            kind="today",
-            day=day,
-            request_url=request_url,
-            request_body=request_body,
-            response_status=response_status,
-            response_body=response_body,
-            created_at=created_at,
-            request_id=request_id,
-            source=source,
-        ),
+    return _archive_raw_log_only(
+        sess,
+        seller_id=seller_id,
+        advertiser_id=advertiser_id,
+        endpoint=endpoint,
+        campaign_id=campaign_id,
+        rows=rows,
+        request_url=request_url,
+        request_body=request_body,
+        response_status=response_status,
+        response_body=response_body,
+        created_at=created_at,
+        request_id=request_id,
+        source=source,
+        kind="today",
+        day=day,
     )
-
-    sess.commit()
-    return inserted
 
 
 def insert_plugin_logs(sess: Session, *, logs: list[dict[str, Any]]) -> int:
@@ -660,7 +592,6 @@ __all__ = [
     "SQL_INSERT_PLUGIN_LOG",
     "SQL_INSERT_RAW_LOG",
     "SQL_UPSERT_DAILY_ROW",
-    "SQL_UPSERT_TODAY_ROW",
     "get_coverage_daily",
     "insert_plugin_logs",
     "is_product_level_endpoint",

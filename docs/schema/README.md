@@ -69,7 +69,8 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 
 `raw_log` 理念已退役，业务表即事实：订单域 `orders / order_lines / order_details / order_timeline`，
 物流域 `shipments / tracking_events`，结算域 `settlements / settlement_details`，
-售后域 `after_sales / after_sale_items`，广告域 `ad_daily / ad_today / ad_raw_log / campaign_opt_logs / ad_campaigns`，
+售后域 `after_sales / after_sale_items`，广告域 `ad_daily / ad_raw_log / campaign_opt_logs / ad_campaigns`
+（`ad_today` 于 2026-12-12 迁移 `0109_retire_ad_today` 退役 DROP），
 拦截管理 `intercept_configs / intercept_sessions / intercepted_requests / intercept_sync_cursors`，
 观测 `plugin_logs`。协议契约见 [`docs/api/dumps-data-contract.md`](../api/dumps-data-contract.md)。
 `ad_campaigns` 以 `(seller_id, advertiser_id, campaign_id)` 为主键保存计划的最新原始状态，

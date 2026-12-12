@@ -3,12 +3,13 @@
 ⚠ 命名历史：本模块及 URL 前缀 ``/v2/analytics/sync/*`` 保留 ``analytics``
 名称，原因是 Chrome 扩展侧已将此路径作为 stable 契约依赖，改 URL 需要
 扩展同步发版（AGENTS.md §9.1）。实际数据全部写入 ``plugin`` schema
-（``plugin.ad_today`` / ``ad_daily`` / ``ad_raw_log`` / ``plugin_logs``），
+（``plugin.ad_daily`` / ``ad_raw_log`` / ``plugin_logs``），
 仓储层在 ``tts_erp_v2/plugin/ads/repository.py``。
 ``analytics`` 仅是路由文件名和 URL 前缀层面的历史残留，不代表独立 schema。
 
 v4 protocol（docs/design/daily-sync-with-coverage.md）：
-- POST /dumps: daily/today 写结构化表
+- POST /dumps: daily 写结构化表；today 已退役（2026-12-12 chore/retire-ad-today），
+  只归档 ad_raw_log
 - GET /coverage: 查询 daily 覆盖数据
 - POST /plugin-logs: 插件运行时日志上传
 

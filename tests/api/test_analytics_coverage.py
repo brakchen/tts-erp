@@ -30,7 +30,6 @@ def _cleanup(db_engine):
     """Wipe TEST_ data from all analytics tables this test touches."""
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
-        "DELETE FROM plugin.ad_today WHERE seller_id = :s",
         "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
     )
@@ -302,7 +301,6 @@ def _seed_many_campaigns(db_engine, *, n_campaigns: int, days: list[str]) -> Non
 def _cleanup_pager(db_engine):
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
-        "DELETE FROM plugin.ad_today WHERE seller_id = :s",
         "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
     )

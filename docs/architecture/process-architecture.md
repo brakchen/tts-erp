@@ -41,8 +41,8 @@ tts_erp_v2/
 │                        #   miaoshou.py 为妙手 source-owned 包裹/采购价域 8 张表；
 │                        #   plugin.py 为插件 dump 的结构化表：订单/物流/结算 7 张
 │                        #   （orders/order_lines/shipments/tracking_events/settlements/
-│                        #   settlement_details/raw_log，原 chrome_sync.py）+ 广告 5 张（ad_today/ad_daily/
-│                        #   ad_raw_log/plugin_logs；monthly dump 仅写 raw log）
+│                        #   settlement_details/raw_log，原 chrome_sync.py）+ 广告 4 张（ad_daily/
+│                        #   ad_raw_log/plugin_logs；today/monthly dump 仅写 raw log）
 ├── plugin/orders/       # 插件 dump 数据访问层：解析 TikTok 响应 + upsert 到 plugin.*
 │                        #   （订单/物流/结算；原 tts_erp_v2/chrome_sync/）
 ├── plugin/ads/          # 插件广告 dump 数据访问层：coverage 查询 / upsert ad_* / plugin_logs
@@ -108,7 +108,7 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `miaoshou.py`：妙手 source-owned 包裹/采购价域 8 张表（package raw/header/item/gift、purchase raw/candidate、cursor、issue）；
 - `plugin.py`：插件 dump 的订单、物流、结算和广告表；
 - 订单/物流/结算 7 张：orders、order_lines、shipments、tracking_events、settlements、settlement_details、raw_log
-- 广告：ad_today、ad_daily、ad_raw_log、plugin_logs；monthly dump 仅写 raw log
+- 广告：ad_daily、ad_raw_log、plugin_logs；today/monthly dump 仅写 raw log
 
 ### 3.4 proxy/tts_shop/
 

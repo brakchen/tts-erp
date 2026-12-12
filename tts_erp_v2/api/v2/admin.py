@@ -346,7 +346,6 @@ def trigger_sync_job(
 # business tables 已移除 log_id FK (2026-09-17 chore/deprecate-plugin-raw-log
 # Phase 3)，现在各业务表互相独立，没有 FK 父子依赖。
 _ANALYTICS_TABLES = [
-    "plugin.ad_today",
     "plugin.ad_daily",
     "plugin.ad_raw_log",
     "plugin.plugin_logs",
@@ -378,8 +377,8 @@ def purge_plugin_data(
 ) -> dict[str, Any]:
     """Delete all Chrome extension synced data from the plugin schema.
 
-    **Admin role required.** Clears 10 tables in a single transaction:
-    - ads/logs: ad_today, ad_daily, ad_raw_log, plugin_logs
+    **Admin role required.** Clears 9 tables in a single transaction:
+    - ads/logs: ad_daily, ad_raw_log, plugin_logs
     - orders: orders, order_lines, shipments, tracking_events,
       settlements, settlement_details
 

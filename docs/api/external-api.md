@@ -357,7 +357,7 @@ sync-worker 周期作业健康展示（dashboard「数据同步状态」卡片�
 | Endpoint | Role | Notes |
 | --- | --- | --- |
 | `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.scheduler.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= cycleCritThreshold × interval_seconds` → `severity="crit"`；≥ `cycleWarnThreshold` 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。阈值读运行配置 `sync.status_lights.v1`（默认 2 / 1 个周期，2026-12-11 起）。只读、零上游外呼。 |
-| `GET /v2/sync/freshness?shop_pk=` | readonly | SPU ROI 页头四类同步时间。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：`max(plugin.ad_daily.updated_at, plugin.ad_today.updated_at)`，`seller_id = shop_id`。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起四类来源统一按最近同步时间判灯：`server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）为 `severity="crit"`；阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
+| `GET /v2/sync/freshness?shop_pk=` | readonly | SPU ROI 页头四类同步时间。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：`max(plugin.ad_daily.updated_at)`，`seller_id = shop_id`。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起四类来源统一按最近同步时间判灯：`server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）为 `severity="crit"`；阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
 | `GET /v2/sync/jobs` | readwrite | 周期任务管理页的数据源：返回 `JOBS` 定义、`enabled` 启停状态、最近运行状态，以及可手动选择的 TikTok 店铺列表（保留 `account_name`，附带可空 `shop_alias` 供页面优先展示）。启停状态持久化在 `integration.sync_cursors` 的保留命名空间 `scheduler.job_controls`。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务、切换周期启停。 |
 | `PATCH /v2/admin/sync-jobs/{job_name}/enabled` | readwrite | body `{"enabled": false}`：启用/停用周期 tick。只影响 APScheduler 自动触发；手动触发仍可执行。Cookie mutation 必须带 `X-Requested-With: tts-erp`。 |
@@ -741,7 +741,7 @@ Query parameters:
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_today`，同事务归档原始响应 |
+| `today` | `campaignId`, `day`, `rows` | 已退役（2026-12-12）：不写结构化表，仅归档原始响应到 `plugin.ad_raw_log`，`inserted=0` |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，

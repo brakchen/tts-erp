@@ -488,10 +488,13 @@ SQLAlchemy/数据库异常向上抛出，由 adapter 映射为 `500 INTERNAL_ERR
 
 | 表 | 用途 | 字段命名 | 协议 |
 | --- | --- | --- | --- |
-| `plugin.ad_today` | 今天实时（30s 滚动）| TikTok API 原名（`mixed_real_cost` / `onsite_roi2_shopping_sku` 等）| v4 dump |
-| `plugin.ad_daily` | 历史天级可校准 | 同上 | v4 daily dump |
-| `plugin.ad_raw_log` | 原始 dump（含 monthly）| 完整 request+response | dump 协议 |
+| `plugin.ad_daily` | 历史天级可校准 | TikTok API 原名（`mixed_real_cost` / `onsite_roi2_shopping_sku` 等）| v4 daily dump |
+| `plugin.ad_raw_log` | 原始 dump（含 today / monthly）| 完整 request+response | dump 协议 |
 | `plugin.plugin_logs` | 扩展运行日志 | — | 内部 |
+
+> `plugin.ad_today` 已于 2026-12-12 退役 DROP（迁移 `0109_retire_ad_today`）：
+> 插件自 2026-09-19 起不再上报 kind=today，`today` dump 只归档
+> `plugin.ad_raw_log`，不写结构化表，响应 `inserted=0`。
 
 coverage 支持商品分析和变更日志端点：
 
@@ -758,7 +761,7 @@ WHERE o.shop_id = ?
   `{"code":0,"requestId":"…","data":{"kind":"campaignSnapshot"}}`。
   没有另一套状态成功信号。`snapshotId` 只用于诊断，不用于推断缺失计划。
 - 本轮未见计划不删除、不标记暂停或结束。状态不参与 daily coverage，
-  不写 `ad_daily/ad_today`，不改变 ROI 或消耗计算。
+  不写 `ad_daily`，不改变 ROI 或消耗计算。
 
 读取 `GET /v2/reporting/ad-daily` 和 SPU 盈利广告明细时，费用行附带
 `campaignStatus`：无观察为 `null`；有观察返回 `code,label,detail,observedAt,
