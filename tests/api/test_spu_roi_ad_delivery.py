@@ -438,4 +438,3 @@ def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
         params={**base, "ad_delivery": "TEST_unsupported"},
     )
     assert rejected.status_code == 422
-
