@@ -65,6 +65,10 @@ jobs:
       - name: 时区与 future 注解检查(生产树必须为零)
         run: ruff check --select DTZ,FA --output-format=github tts_erp_v2 miaoshou
 
+      # 破坏性迁移(删列/删表/清空/删数据)必须在白名单里登记 revision 与授权来源。
+      - name: 破坏性迁移授权检查
+        run: python scripts/check_destructive_migrations.py
+
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
 
