@@ -472,13 +472,13 @@ it('loads the independent Vietnam-close forecast tab on demand and preserves the
     : responses(url));
   vi.stubGlobal('fetch', fetchMock);
   render(<Cockpit {...props} />);
-  await screen.findByRole('region', { name: 'GMV' });
+  await screen.findByRole('img', { name: '趋势图占位' });
   expect(fetchMock.mock.calls.some(([url]) => url.includes('/outstanding-profit'))).toBe(false);
   fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-04' } });
   await userEvent.click(screen.getByRole('tab', { name: '未结清利润' }));
   expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
-  expect(screen.queryByRole('region', { name: 'GMV' })).toBeNull();
+  expect(screen.queryByRole('img', { name: '趋势图占位' })).toBeNull();
   await userEvent.click(screen.getByRole('tab', { name: '经营概览' }));
   expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-04');
-  expect(screen.getByRole('region', { name: 'GMV' })).toBeVisible();
+  expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
 });
