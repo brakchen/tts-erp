@@ -3,10 +3,14 @@
 #
 # 部署内容：
 #   1. git fetch 后在临时 worktree 按指定 commit 构建前端产物；
-#   2. tar 管道同步代码与前端产物到生产机:/opt/tts-erp（代码目录 tts_erp_v2 原子替换，
-#      保留 tts_erp_v2.prev 作回滚副本；.env / .venv / logs 永不在包内）；
-#   3. systemctl restart tts-erp.service（系统级服务）；
-#   4. 本机+公网只读校验：healthz / 登录页 / releaseId。
+#   2. 新前端 release 发布到代码树之外的 /var/www/tts-erp-frontend/ 并原子
+#      翻转 release.json 指针（该目录保留最近 10 个 release，旧文档引用的
+#      资源在部署后仍可达；Nginx 直发此目录，见 docs/ops/tts-erp.md）；
+#   3. tar 管道同步代码与前端产物到生产机:/opt/tts-erp（代码目录 tts_erp_v2
+#      原子替换，保留 tts_erp_v2.prev 作回滚副本；.env / .venv / logs 永不在包内）；
+#   4. systemctl restart tts-erp.service（系统级服务）；
+#   5. 本机+公网只读校验：healthz / 登录页 / releaseId；
+#   6. 校验通过后裁剪旧前端 release（保留最近 10 个与活动版本）。
 #
 # 用法：
 #   bash scripts/prod_deploy.sh [选项] [ref]
@@ -31,6 +35,10 @@ DL_REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROD_HOST="${TTS_ERP_PROD_HOST:-tts-erp-prod}"
 PROD_DIR="${TTS_ERP_PROD_DIR:-/opt/tts-erp}"
 PUBLIC_ORIGIN="${TTS_ERP_PROD_PUBLIC_ORIGIN:-https://chen.daqiangplatform.com}"
+# 前端 release 资源目录独立于代码树：发布只增不删（保留窗口内），旧文档引用的
+# 资源在代码目录替换与服务重启后仍然可达。Nginx 直发该目录，见 docs/ops/tts-erp.md。
+FRONTEND_RELEASES_DIR="${TTS_ERP_PROD_FRONTEND_RELEASES_DIR:-/var/www/tts-erp-frontend}"
+FRONTEND_KEEP=10
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
 CONFIRM_WORD="85.189.59.112"
 
@@ -54,6 +62,47 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# 把新前端 release 发布到代码树之外的资源目录并原子翻转 release.json 指针。
+# 先于代码替换执行：新资源先就位，旧代码仍读本机包内目录（生产 .env 的
+# TTS_ERP_FRONTEND_DIR 重启后才生效），任何中止都不会让线上无资源可用。
+publish_frontend_release() {  # $1=worktree $2=releaseId
+  local wt="$1" release="$2"
+  [[ "$release" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || dl_die "非法 releaseId：$release"
+  [ -d "$wt/tts_erp_v2/static/frontend/$release" ] || dl_die "构建产物缺少 release 目录：$release"
+  dl_log "发布前端资源到 $PROD_HOST:$FRONTEND_RELEASES_DIR/$release …"
+  tar -C "$wt/tts_erp_v2/static/frontend" -cf - "$release" | ssh "${SSH_OPTS[@]}" "$PROD_HOST" \
+    "set -euo pipefail
+     dir='$FRONTEND_RELEASES_DIR'
+     mkdir -p \"\$dir\"
+     tmp=\$(mktemp -d \"\$dir/.incoming.XXXXXX\")
+     trap 'rm -rf \"\$tmp\"' EXIT
+     tar -xf - -C \"\$tmp\"
+     rm -rf \"\$dir/$release\"
+     mv \"\$tmp/$release\" \"\$dir/$release\"
+     tmpjson=\$(mktemp \"\$dir/.release.XXXXXX\")
+     printf '{\"releaseId\": \"$release\"}\n' > \"\$tmpjson\"
+     mv \"\$tmpjson\" \"\$dir/release.json\"" \
+    || dl_die "前端资源发布失败"
+}
+
+# 发布成功后裁剪旧 release：按 mtime 保留最近 FRONTEND_KEEP 个；release.json
+# 指针指向的活动版本永不删除。只在该目录内匹配 build-* 目录，失败仅告警。
+prune_frontend_releases() {
+  dl_log "裁剪旧前端 release（保留最近 $FRONTEND_KEEP 个与活动版本）…"
+  ssh "${SSH_OPTS[@]}" "$PROD_HOST" "DIR='$FRONTEND_RELEASES_DIR' KEEP='$FRONTEND_KEEP' bash -s" <<'REMOTE_PRUNE' \
+    || dl_warn "旧前端 release 裁剪失败（不影响本次发布）"
+set -u
+cd "$DIR" || exit 1
+active="$(python3 -c 'import json; print(json.load(open("release.json"))["releaseId"])' 2>/dev/null || true)"
+ls -1dt build-*/ 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r d; do
+  d="${d%/}"
+  case "$d" in build-*) ;; *) continue ;; esac
+  [ "$d" = "$active" ] && continue
+  rm -rf -- "$d" && echo "[prod] 已裁剪旧前端 release：$d"
+done
+REMOTE_PRUNE
+}
 
 # 生产机本机只读校验（经 ssh 在生产机上 curl 本机服务）
 remote_verify() {  # $1=期望 releaseId（可空）
@@ -126,9 +175,11 @@ if [ "$DRY_RUN" = "1" ]; then
   当前部署 $OLD_DISPLAY
   步骤：
   1. 临时 worktree 构建前端产物
-  2. tar 管道同步到 $PROD_DIR（tts_erp_v2 原子替换，留 .prev 回滚副本）
-  3. systemctl restart tts-erp.service
-  4. 生产机本机 + 公网 $PUBLIC_ORIGIN 只读校验
+  2. 发布新前端 release 到 $FRONTEND_RELEASES_DIR 并原子翻转 release.json 指针
+  3. tar 管道同步到 $PROD_DIR（tts_erp_v2 原子替换，留 .prev 回滚副本）
+  4. systemctl restart tts-erp.service
+  5. 生产机本机 + 公网 $PUBLIC_ORIGIN 只读校验
+  6. 裁剪旧前端 release（保留最近 $FRONTEND_KEEP 个与活动版本）
   迁移：正向部署且 alembic/versions 有变化时，重启前自动 alembic upgrade head
   不执行：downgrade、.env/.venv/logs 修改
 EOF
@@ -147,6 +198,8 @@ trap dl_cleanup EXIT
 WT="$(dl_prepare_build_worktree "$COMMIT")"
 DL_BUILD_WORKTREE="$WT"
 RELEASE_ID="$(dl_build_frontend "$WT")"
+
+publish_frontend_release "$WT" "$RELEASE_ID"
 
 dl_log "同步代码与前端产物到 $PROD_HOST:$PROD_DIR …"
 dl_tar_stream "$WT" | ssh "${SSH_OPTS[@]}" "$PROD_HOST" \
@@ -205,5 +258,7 @@ REMOTE_RESTART
 
 remote_verify "$RELEASE_ID" || dl_die "生产机本机校验未通过"
 dl_verify "公网" "$PUBLIC_ORIGIN" "$RELEASE_ID" /tts/healthz || dl_die "公网校验未通过（nginx 回源或缓存问题）"
+
+prune_frontend_releases
 
 dl_log "完成：生产 $CONFIRM_WORD 已部署 ${COMMIT:0:12}，前端 $RELEASE_ID"

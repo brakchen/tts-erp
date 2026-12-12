@@ -124,6 +124,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 - **纯 `docs/` 改动不触发 CI**:`ci.yml` 对 `pull_request` 与 `push` 都设了 `paths-ignore: docs/**`;一次提交/PR 的变更全部落在 `docs/` 下时流水线不运行,PR 可直接合并,合并到 master 也不会触发 `deploy.yml`。已知取舍(2026-12-07 用户确认接受):`docs/schema/*.sql` 的改动不再触发模板刷新与 `backend_all` 门禁;被测试断言的文档(如 `docs/design/tiktok-video-publish.md`、`docs/guides/*.md`)改坏后要到下一次含代码改动的 CI 才暴露;纯文档提交不再过 gitleaks。
 - **`deploy.yml`**(`workflow_run: ci 绿灯` + `workflow_dispatch`):master CI 通过后**自动发布生产,无审批门**;任一服务健康校验失败自动回滚到之前记录的部署版本;也可手动触发部署/回滚到任意 SHA。部署历史通过 GitHub Environment `production` 记录。
 - 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前跑 `alembic upgrade head`,失败即中止不重启;回滚部署(旧 SHA)不跑迁移也不做 downgrade。agent 仍不得手动执行生产迁移。
+- 前端 release 资源放在生产机代码树之外的 `/var/www/tts-erp-frontend/`(保留最近 10 个加活动版本,Nginx 直发),部署只增不删;旧文档引用的资源在部署后仍可达。详见 [部署手册](docs/ops/tts-erp.md)。
 
 部署需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;可选 vars:`PROD_HOST`。详见 `deploy.yml` 注释与 [部署手册](docs/ops/tts-erp.md)。
 
