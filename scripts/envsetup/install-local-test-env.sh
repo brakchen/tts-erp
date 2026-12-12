@@ -299,18 +299,15 @@ else
   warn "pg_lsclusters 不可用；假定已有可用集群"
 fi
 
-# 端口优先从 pg_lsclusters 读（不需要 sudo）；读不到再用 psql 兜底。
+# 端口从 pg_lsclusters 读（不需要 sudo）。不用 psql 兜底：psql 不带 --port 时连的是默认集群，
+# 多集群机器上会读到别的集群的端口。
 PG_PORT=""
 if command -v pg_lsclusters >/dev/null 2>&1; then
   PG_PORT="$(pg_lsclusters -h 2>/dev/null | awk -v v="$PG_MAJOR" '$1==v {print $3; exit}' | tr -d ' \r')"
 fi
-if [[ -z "$PG_PORT" && DRY_RUN == 0 ]]; then
-  PG_PORT="$(run_as_postgres psql --no-psqlrc --tuples-only --no-align --quiet \
-    --command 'SHOW port' 2>/dev/null | tr -d ' \r')"
-fi
 if [[ -z "$PG_PORT" ]]; then
   PG_PORT=5432
-  note "未能读取端口，按 5432 处理"
+  note "未能从 pg_lsclusters 读到 $PG_MAJOR 集群端口，按 5432 处理"
 fi
 ok "PostgreSQL 端口: $PG_PORT"
 
@@ -357,7 +354,8 @@ elif (( PG_FRESH == 1 || RESET_PG_PASSWORD == 1 )); then
   if (( PG_FRESH == 0 )); then
     warn "--reset-pg-password：把已有集群的 $PG_USER 口令改成本机测试口令"
   fi
-  run_as_postgres psql --no-psqlrc --quiet --command \
+  # 必须带 --port：psql 不指定端口时连默认集群，多集群机器上会把口令改到别的集群。
+  run_as_postgres psql --no-psqlrc --quiet --port "$PG_PORT" --command \
     "ALTER USER $PG_USER PASSWORD '$PG_PASSWORD'"
   if wait_for_pg_login; then
     ok "TCP 登录成功（127.0.0.1:$PG_PORT，用户 $PG_USER）"
@@ -546,17 +544,24 @@ fi
 step "5/7 .env.test（gitignored，0600）"
 ENV_TEST="$REPO/.env.test"
 LOCAL_URL="postgresql+psycopg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/${TEMPLATE_DB}"
+# 与 scripts/_db_url.py:normalize_db_url 同义：去掉 scheme 里的 +dialect。
+# 比较前先归一化，否则 .env.test 写成 postgresql:// 会被当成远程而跳过模板刷新。
+normalize_pg_url() {
+  printf '%s' "$1" | sed -E 's#^postgresql\+[A-Za-z0-9_.-]+://#postgresql://#'
+}
+
 # 模板刷新会对目标服务器 dropdb/createdb $TEMPLATE_DB。只有确认测试连接串就是本机串时才允许做，
 # 否则可能把别人服务器上的模板库删掉重建。
 ENV_TEST_IS_LOCAL=1
+LOCAL_URL_NORM="$(normalize_pg_url "$LOCAL_URL")"
 AMBIENT_TEST_URL="${TTS_ERP_DB_URL_TEST:-}"
-if [[ -n "$AMBIENT_TEST_URL" && "$AMBIENT_TEST_URL" != "$LOCAL_URL" ]]; then
+if [[ -n "$AMBIENT_TEST_URL" && "$(normalize_pg_url "$AMBIENT_TEST_URL")" != "$LOCAL_URL_NORM" ]]; then
   ENV_TEST_IS_LOCAL=0
   warn "环境变量 TTS_ERP_DB_URL_TEST 指向的不是本机连接串；隔离入口优先使用它"
 fi
 if [[ -f "$ENV_TEST" ]]; then
   EXISTING="$(grep -E '^TTS_ERP_DB_URL_TEST=' "$ENV_TEST" | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')"
-  if [[ "$EXISTING" == "$LOCAL_URL" ]]; then
+  if [[ "$(normalize_pg_url "$EXISTING")" == "$LOCAL_URL_NORM" ]]; then
     ok ".env.test 已指向本机测试库"
   else
     ENV_TEST_IS_LOCAL=0
