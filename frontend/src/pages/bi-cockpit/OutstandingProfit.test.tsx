@@ -1,0 +1,157 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Toast, toastQueue } from '@heroui/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodeOutstandingProfit, type ForecastMetrics, type ForecastRun } from './contracts';
+import OutstandingProfit from './OutstandingProfit';
+
+const shop = { id: 7, shop_id: 'TEST_7', account_name: 'TEST_甲店', shop_alias: null, platform: 'tiktok', region: 'VN' };
+const official: ForecastRun = {
+  runId: '447f01ad-1649-4681-a688-f3359f941f55', modelVersion: 'stage-eb-v15', strategy: 'age_half',
+  valuationBasis: 'as_of', isOfficial: true, cutoffExclusive: '2026-12-12T00:00:00+07:00',
+  costAsOf: '2026-12-11T23:55:00+07:00', createdAt: '2026-12-12T01:10:00+07:00',
+};
+const restated: ForecastRun = {
+  ...official, runId: 'a317b466-57cc-40a3-b3e8-d588beb073a6', isOfficial: false, valuationBasis: 'restated',
+  costAsOf: '2026-12-13T00:00:00+07:00', createdAt: '2026-12-13T01:10:00+07:00',
+};
+
+const partial: ForecastMetrics = {
+  outstandingOrderCount: 3, unbilledOrderCount: 2, processingOrderCount: 1, expectedFullLossOrderCount: '0.5',
+  expectedContributionCny: '128.85', stressContributionCny: '103.20', v14ContributionCny: '100.02',
+  unbilledFullLossRate: '0.25', unbilledContributionCny: '100.00', processingContributionCny: '28.85',
+  signedOutstandingOrderCount: 2, signedUnbilledOrderCount: 1, signedProcessingOrderCount: 1,
+  signedOutstandingContributionCny: '66.85', signedUnbilledContributionCny: '38.00',
+  signedProcessingContributionCny: '28.85', signedUnbilledFullLossRate: '0.08',
+  signedApplicationRiskOrderCount: 1, ageOver21OrderCount: 1, fallbackCostLineCount: 2,
+  confirmedOrderCount: 1, confirmationRate: '0.33333333',
+  actualContributionCny: null, expectedMinusActualCny: null, stressMinusActualCny: null, v14MinusActualCny: null,
+  matchedActualCny: '37.12', matchedExpectedMinusActualCny: '0.88', matchedStressMinusActualCny: '-1.22',
+  matchedV14MinusActualCny: null,
+};
+
+const base = {
+  asOfDate: '2026-12-11', knownAt: '2026-12-23T00:00:00Z', currency: 'CNY', timeZone: 'Asia/Ho_Chi_Minh',
+  run: null, runs: [restated], totals: null, rows: [],
+};
+
+function response(metrics: ForecastMetrics = partial, run = official) {
+  return { ...base, run, runs: [restated, official], totals: metrics, rows: [{ ...metrics, shopPk: 7, shopName: 'TEST_甲店' }] };
+}
+
+function page() {
+  render(<><OutstandingProfit rootPath="/tts" shops={[shop]} initialShopPk={null} /><Toast.Provider /></>);
+}
+function shopRow(table: RegExp) {
+  return within(within(screen.getByRole('table', { name: table })).getByRole('row', { name: /TEST_甲店/ }));
+}
+
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
+
+describe('未结清利润', () => {
+  it('keeps partial-order reconciliation separate from full-batch values', async () => {
+    const fetchMock = vi.fn(async (_url: string) => Response.json(response()));
+    vi.stubGlobal('fetch', fetchMock);
+    page();
+    await screen.findByRole('table', { name: '各店预计最终利润' });
+    expect(fetchMock.mock.calls[0][0]).toBe('/tts/v2/bi/outstanding-profit');
+    expect(screen.getByLabelText('越南收盘日期')).toHaveValue('2026-12-11');
+    const totals = within(screen.getByRole('table', { name: '各店预计最终利润' })).getByRole('row', { name: /总计/ });
+    expect(totals).toHaveTextContent('¥128.85');
+    for (const value of ['¥128.85', '¥103.20', '¥100.02', '25.00%', '¥28.85']) {
+      expect(shopRow(/各店预计/).getByText(value)).toBeVisible();
+    }
+    expect(shopRow(/已签收订单/).getByText('8.00%')).toBeVisible();
+    expect(shopRow(/已签收订单/).getByText('¥38.00')).toBeVisible();
+    const full = shopRow(/整批结算/);
+    expect(full.getByText('部分确认')).toBeVisible();
+    expect(full.getByText('33.33%')).toBeVisible();
+    expect(full.getAllByText('—')).toHaveLength(4);
+    const matched = shopRow(/仅核对已确认订单/);
+    expect(matched.getByText('¥37.12')).toBeVisible();
+    expect(matched.getByText('+¥0.88')).toBeVisible();
+    expect(matched.getByText('-¥1.22')).toBeVisible();
+    expect(matched.getByText('—')).toBeVisible();
+  });
+
+  it('requires explicit selection of a restatement and resets it for another day or shop', async () => {
+    const fetchMock = vi.fn(async (url: string) => Response.json(url.includes('run_id=')
+      ? response(partial, restated) : { ...base, asOfDate: url.includes('2026-12-10') ? '2026-12-10' : base.asOfDate }));
+    vi.stubGlobal('fetch', fetchMock);
+    page();
+    expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
+    expect(screen.queryByText('¥0.00')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: /预测批次/ }));
+    await userEvent.click(screen.getByRole('option', { name: /重估/ }));
+    expect(await screen.findByText('重估批次')).toBeVisible();
+    expect(fetchMock.mock.calls[1][0]).toContain('as_of_date=2026-12-11&run_id=' + restated.runId);
+    await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /TEST_甲店/ }));
+    fireEvent.change(screen.getByLabelText('越南收盘日期'), { target: { value: '2026-12-10' } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText(/2026-12-10.*暂无正式预测/)).toBeVisible();
+    expect(fetchMock.mock.calls[2][0]).toBe('/tts/v2/bi/outstanding-profit?as_of_date=2026-12-10&shop_pk=7');
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('shows actuals and all three forecast deltas after complete confirmation', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(response({
+      ...partial, confirmedOrderCount: 3, confirmationRate: '1', actualContributionCny: '112.10',
+      expectedMinusActualCny: '16.75', stressMinusActualCny: '-8.90', v14MinusActualCny: '-12.08',
+    })));
+    page();
+    await screen.findByRole('table', { name: '整批结算复盘' });
+    const full = shopRow(/整批结算/);
+    for (const text of ['全部确认', '100.00%', '¥112.10', '+¥16.75', '-¥8.90', '-¥12.08']) {
+      expect(full.getByText(text)).toBeVisible();
+    }
+    expect(screen.queryByRole('table', { name: /仅核对/ })).toBeNull();
+  });
+
+  it('distinguishes a covered empty shop and null rates from a missing run', async () => {
+    const zero = Object.fromEntries(Object.entries(partial).map(([key, value]) =>
+      [key, typeof value === 'number' ? 0 : key.endsWith('Rate') || key.startsWith('matched') || value === null ? null : '0.00']));
+    vi.stubGlobal('fetch', async () => Response.json(response(zero as ForecastMetrics)));
+    page();
+    await screen.findByRole('table', { name: '整批结算复盘' });
+    expect(shopRow(/整批结算/).getByText('无未结清订单')).toBeVisible();
+    expect(shopRow(/各店预计/).getAllByText('¥0.00').length).toBeGreaterThan(0);
+    expect(shopRow(/各店预计/).getByText('—')).toBeVisible();
+    expect(screen.queryByText('0.00%')).toBeNull();
+  });
+
+  it('rejects inconsistent partial actuals, missing rates and non-decimal amounts', () => {
+    for (const invalid of [{ actualContributionCny: '1.00' }, { unbilledFullLossRate: undefined }, { stressContributionCny: 23 }]) {
+      expect(() => decodeOutstandingProfit({ ...response(), totals: { ...partial, ...invalid } })).toThrow();
+    }
+  });
+
+  it('cancels obsolete requests and ignores late results', async () => {
+    let resolve!: (response: Response) => void;
+    const first = new Promise<Response>(done => { resolve = done; });
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => first)
+      .mockImplementationOnce(() => first).mockImplementationOnce(async () => Response.json({ ...base, asOfDate: '2026-12-10' }));
+    vi.stubGlobal('fetch', fetchMock);
+    page();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText('越南收盘日期'), { target: { value: '2026-12-10' } });
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText(/2026-12-10.*暂无正式预测/)).toBeVisible();
+    expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
+    await act(async () => { resolve(Response.json(response())); });
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('respects a retry delay and leaves a manual action for transient errors', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: '重试' }));
+    expect(await screen.findByText(/60 秒后重试/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '查询' })).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

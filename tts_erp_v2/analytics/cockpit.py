@@ -40,13 +40,14 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any, Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics import bi_preagg, shop_comparison
+from tts_erp_v2.analytics import bi_preagg, outstanding_profit, shop_comparison
 from tts_erp_v2.analytics.spu_profitability import (
     REPORTING_TIMEZONE,
     DailyRoi,
@@ -1373,6 +1374,30 @@ def _fx_error(request: Request):
         request_id=request_id(request),
         retryable=True,
     )
+
+
+@router.get("/outstanding-profit")
+def get_outstanding_profit(
+    session: Annotated[Session, Depends(get_session)],
+    as_of_date: Annotated[date | None, Query()] = None,
+    shop_pk: Annotated[int | None, Query(ge=1)] = None,
+    run_id: Annotated[UUID | None, Query()] = None,
+) -> dict[str, Any]:
+    """Frozen Vietnam-close contributions before ads, with same-order reconciliation."""
+    with consistent_read_snapshot(session) as known_at:
+        shops = _shop_rows(
+            session,
+            shop_pk=shop_pk,
+            authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}",
+        )
+        if shop_pk is not None and not shops:
+            raise HTTPException(status_code=404, detail="shop not found or not authorized")
+        try:
+            return outstanding_profit.read_snapshot(
+                session, shops, as_of_date=as_of_date, run_id=run_id, known_at=known_at
+            )
+        except outstanding_profit.RunNotFound as exc:
+            raise HTTPException(status_code=404, detail="forecast run not found") from exc
 
 
 @router.get("/shop-comparison")

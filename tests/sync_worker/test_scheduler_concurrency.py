@@ -27,6 +27,7 @@ JOB_GROUPS = {
         "fx.sync",
         "spu.image_mirror",
         "analytics.shop_fee_rate",
+        "analytics.profit_forecast",
         "raw.cold_archive",
         "buy_assistant.supplier_retention",
         "after_sales.reason_alert",

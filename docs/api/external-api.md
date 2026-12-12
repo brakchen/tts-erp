@@ -54,6 +54,7 @@ credential kinds:
 | SPU 盈利看板主表 | `GET /v2/analytics/spu-roi` | readonly — 实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
 | SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
 | 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总/Top SPU 复用 SPU 盈利引擎；日趋势读 `commerce` + `plugin.ad_daily`，日净利由同一 v10 公式按订单归属日重算（不含预计利润）；口径见 [`../design/bi-cockpit.md`](../design/bi-cockpit.md) |
+| 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
 | 重点关注 SPU 页面 (HTML) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
@@ -1383,6 +1384,52 @@ current price even when it comes from retained transaction history.
 - Existing history table names, page permission IDs and historical provenance
   tokens are storage/compatibility identifiers. Prices and history are preserved;
   this change requires no database migration.
+
+### 经营驾驶舱未结清利润
+
+`GET /v2/bi/outstanding-profit` 需要 readonly，浏览器会话需有 `page:bi-cockpit`。
+返回已授权 TikTok 店铺在越南自然日末的未结清订单预计贡献利润。订单从创建日起纳入，
+截至次日零点前仍未结清的订单按原批次汇总。金额已计商品成本和平台结算影响，未扣广告和固定费用。
+同一订单可在连续多天出现，不可把各日快照相加或叠加到期间净利上。
+
+| 可选查询参数 | 说明 |
+| --- | --- |
+| `as_of_date` | `YYYY-MM-DD`，默认 `Asia/Ho_Chi_Minh` 昨日。按日期精确查找 |
+| `shop_pk` | 正整数，店铺内部主键。省略时对所有已授权且批次覆盖的店铺汇总 |
+| `run_id` | UUID，只能选择该日期和店铺范围内的批次。查历史批次时请同时传入日期 |
+
+响应为裸 JSON 对象，含 `asOfDate`、`timeZone`、核对时点 `knownAt`、`currency="CNY"`、
+可选批次 `runs[]`、选中批次 `run`、合计 `totals` 和店铺列表 `rows[]`。
+每个批次包含 `runId`、`modelVersion`、`strategy`、`valuationBasis`、`isOfficial`、
+不包含的上界 `cutoffExclusive`、成本截点 `costAsOf` 和创建时间 `createdAt`。时间均为带时区的 ISO 8601 字符串。
+
+- 只展示 `stage-eb-v15` 的 `age_half` 策略。按创建时间从新到旧列出。默认选最新正式批次，即
+  `valuationBasis="as_of"` 且带 `production_daily` 标记。离线原价批次和 `restated` 重估批次只能手动选择。
+- 无正式批次且未手动选择时返回 200，`run=null`、`totals=null`、`rows=[]`，仍提供可选的 `runs`。
+  批次明确覆盖但零订单的店铺返回零单、零元和空比率。早期未记录覆盖范围的批次仅列有订单的店铺。
+- 无权访问或不存在的店铺、指定批次不在可见列表内均返回 404。参数格式错误返回 422。
+  响应不含订单明细、模型输入、账单凭据或未授权店铺的计数。
+
+`rows[]` 每项在以下指标之外另含 `shopPk` 和 `shopName`。`totals` 从同一批订单直接汇总。
+计数为整数，预计全损单数为 4 位小数字符串。人民币金额先汇总再按分四舍五入，返回 2 位小数字符串。
+比率按对应订单数加权，返回 0–1 的 8 位小数字符串，分母为零时返回 null。
+
+| 指标 | 含义 |
+| --- | --- |
+| `outstandingOrderCount`、`unbilledOrderCount`、`processingOrderCount` | 快照总单量、未出账、已出账处理中 |
+| `expectedContributionCny`、`stressContributionCny`、`v14ContributionCny` | 客观预测、保守情景、同池 V14 对照。保守情景仅对未出账 GMV 做压力折减 |
+| `unbilledContributionCny`、`processingContributionCny` | 客观预测的两部分 |
+| `expectedFullLossOrderCount`、`unbilledFullLossRate` | 未出账全损概率之和及均值。处理中订单不参与 |
+| `signedOutstandingOrderCount`、`signedUnbilledOrderCount`、`signedProcessingOrderCount` | 签收日龄非负的子集，含签收后发生退款的订单 |
+| `signedOutstandingContributionCny`、`signedUnbilledContributionCny`、`signedProcessingContributionCny` | 上述签收子集对应的客观预测 |
+| `signedUnbilledFullLossRate`、`signedApplicationRiskOrderCount` | 签收未出账的预计全损率，以及其中处于普通签收阶段且有活跃售后申请的单量 |
+| `ageOver21OrderCount`、`fallbackCostLineCount` | 创建超过 21 天的单量、采用店铺中位价或默认价的商品行数 |
+| `confirmedOrderCount`、`confirmationRate` | 截至 `knownAt` 已确认的订单数及其占原批次所选范围的比例 |
+| `actualContributionCny`、`expectedMinusActualCny`、`stressMinusActualCny`、`v14MinusActualCny` | 全部确认后给出实际贡献及三种预测减实际的差额，未齐时均为 null |
+| `matchedActualCny`、`matchedExpectedMinusActualCny`、`matchedStressMinusActualCny`、`matchedV14MinusActualCny` | 仅取已确认订单，对同一集合核对实际与三种差额。无确认时均为 null |
+
+偏差为正表示高估。核对只按原批次订单取最新观测，重新打开的账单会退出已确认集合。
+任一范围内缺少对应 V14 预测时，该范围的 V14 指标为 null。部分确认的差额不代表整批误差。
 
 ### 经营驾驶舱店铺对比
 

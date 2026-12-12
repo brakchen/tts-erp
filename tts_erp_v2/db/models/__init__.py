@@ -100,6 +100,11 @@ from tts_erp_v2.db.models.procurement import (
     ProcurementAccount,
     ProcurementProduct,
 )
+from tts_erp_v2.db.models.profit_forecast import (
+    ProfitForecastOrder,
+    ProfitForecastOutcome,
+    ProfitForecastRun,
+)
 from tts_erp_v2.db.models.reporting import (
     FocusedSpu,
     ShopFeeRateEstimate,
@@ -153,6 +158,9 @@ __all__ = [
     "PluginLog",
     "ProcurementAccount",
     "ProcurementProduct",
+    "ProfitForecastOrder",
+    "ProfitForecastOutcome",
+    "ProfitForecastRun",
     "RawRecord",
     "ReasonAlertSend",
     "ReasonAlertSendCase",
