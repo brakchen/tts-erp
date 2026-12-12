@@ -21,8 +21,13 @@ from tts_erp_v2.db.models import (
     SalesOrder,
     SalesOrderLine,
 )
+from tts_erp_v2.db.models.after_sales import Case
+from tts_erp_v2.db.models.fulfillment import Shipment, TrackingEvent
 from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
-from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder
+from tts_erp_v2.db.models.profit_forecast import (
+    ProfitForecastOrder,
+    ProfitForecastOutcome,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 DAY = timedelta(days=1)
@@ -271,15 +276,50 @@ def test_payment_since_close_and_reopening_supersede_previous_values(db_session,
     _check_both(read, {store[0]: [0, 0, 30, None]})
 
 
+def _event(session, order, code):
+    shipment = Shipment(
+        order_pk=order.id, external_package_id=f"TEST_{uuid4()}", synced_at=CUT
+    )
+    session.add(shipment)
+    session.flush()
+    session.add(
+        TrackingEvent(
+            shipment_id=shipment.id,
+            external_event_key=f"TEST_{uuid4()}",
+            action_code=code,
+            event_at=CUT - HOUR,
+            synced_at=CUT,
+        )
+    )
+
+
+def _case(session, order, *, cancelled=False):
+    session.add(
+        Case(
+            order_pk=order.id,
+            shop_pk=order.shop_pk,
+            external_case_id=f"TEST_{uuid4()}",
+            case_type="CANCELLATION" if cancelled else "REFUND_ONLY",
+            status="CANCELLATION_REQUEST_COMPLETE"
+            if cancelled
+            else "RETURN_OR_REFUND_REQUEST_PENDING",
+            synced_at=CUT + 2 * HOUR,
+            updated_at_source=CUT + HOUR,
+        )
+    )
+
+
 def test_cancellations_without_model_require_evidence_of_recovery(db_session, read):
     store = _store(db_session, 3)
     for day in (8, 9, 10, 11):
         order = _order(db_session, store, MIDNIGHT - (11 - day) * DAY)
         order.status = "CANCELLED"
         order.cancelled_at = CUT - HOUR
+        _case(db_session, order, cancelled=True)
         if day > 8:
             order.shipped_at = CUT - 2 * HOUR
         if day in (9, 10):
+            _event(db_session, order, 110101)
             _tx(db_session, order, CUT, 0)
         if day == 10:
             _observe(db_session, order, 2, "provisional")
@@ -294,6 +334,43 @@ def test_cancellations_without_model_require_evidence_of_recovery(db_session, re
     _check_both(read, {store[0]: [-7, 0, -40, None]})
     _predict(db_session, _run(db_session, [store[0]], count=1), order, -9)
     _check_both(read, {store[0]: [-7, 0, -40, -9]})
+
+
+def test_dispatched_cancellation_without_recovery_is_not_free(db_session, read):
+    store = _store(db_session, 3)
+    for day in (10, 11):
+        order = _order(db_session, store, MIDNIGHT - (11 - day) * DAY)
+        order.status = "CANCELLED"
+        order.cancelled_at = CUT - HOUR
+        _case(db_session, order, cancelled=True)
+        if day == 10:
+            _event(db_session, order, 38301)  # missing order-level timestamps
+        else:
+            order.shipped_at = CUT - 3 * HOUR
+            _tx(db_session, order, CUT, -15000)
+    _check_both(read, {store[0]: [0, 0, None, None]})
+
+
+def test_paid_estimated_cost_and_live_refund_have_distinct_values(db_session, read):
+    store = _store(db_session, 3)
+    estimated = _order(db_session, store, BEFORE)
+    _tx(db_session, estimated, CUT, 500000)
+    db_session.add(
+        ProfitForecastOutcome(
+            order_pk=estimated.id,
+            shop_pk=estimated.shop_pk,
+            observed_at=CUT + HOUR,
+            status="provisional",
+            outcome="sale",
+            net_vnd=500000,
+            cost_cny=40,
+            evidence={"reason_codes": ["payment_paid", "estimated_cost"]},
+        )
+    )
+    unarchived = _order(db_session, store, MIDNIGHT)
+    _tx(db_session, unarchived, CUT, 500000)
+    _case(db_session, unarchived)
+    _check_both(read, {store[0]: [0, 0, 60, None]})
 
 
 def test_delayed_daily_run_does_not_silently_use_stale_forecasts(

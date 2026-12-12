@@ -320,9 +320,7 @@ def read_shop_days(
         costs = {}
         for row in orders:
             key = row["id"]
-            if key in cancelled and key not in losses:
-                costs[key] = ZERO
-            elif row["missing_quantities"] or row["unlinked_lines"]:
+            if row["missing_quantities"] or row["unlinked_lines"]:
                 costs[key] = None
             else:
                 costs[key] = row["procurement"]

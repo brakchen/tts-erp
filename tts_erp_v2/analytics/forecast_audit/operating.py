@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from datetime import datetime, timedelta
 from decimal import Decimal
+from itertools import batched
 
 from sqlalchemy import BigInteger, and_, any_, bindparam, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -16,7 +17,7 @@ from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder as Predicti
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastOutcome as Outcome
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
 
-from .settlement import load_ledger
+from .settlement import _MOVED, Bill, _Facts, _facts, load_ledger
 
 
 def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
@@ -91,6 +92,17 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
     )
 
 
+def _recovered(row, evidence: _Facts, bill: Bill | None) -> bool:
+    """Require a confirmed pre-dispatch cancellation or a domestic return."""
+    if bill is not None and bill.net_vnd != 0:
+        return False
+    if evidence.delivered or row.delivered_at or evidence.codes & _MOVED:
+        return False
+    if bill is not None and 110101 in evidence.codes:
+        return True
+    return evidence.cancel_complete and not evidence.shipped and not row.shipped_at
+
+
 def contributions(
     session: Session,
     *,
@@ -104,47 +116,55 @@ def contributions(
     """Return one contribution per order. None means missing settlement or model."""
     if not costs:
         return {}
-    values: dict[int, Decimal | None] = {}
-    unresolved = {}
-    for row in session.execute(_valuations(shop_pk, costs.keys(), now)):
-        if row.status == "confirmed" and (
-            row.expected_cny is None or row.observed_at >= row.cutoff_at
-        ):
-            cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
-            values[row.id] = row.net_vnd / row.fx_vnd_per_cny - cost
-        else:
-            unresolved[row.id] = row
+    rows = {r.id: r for r in session.execute(_valuations(shop_pk, costs.keys(), now))}
+    values = {key: row.expected_cny for key, row in rows.items()}
+    confirmed = {
+        key
+        for key, row in rows.items()
+        if row.status == "confirmed"
+        and (row.expected_cny is None or row.observed_at >= row.cutoff_at)
+    }
+    # The ledger covers orders settled before the first archive and new
+    # payments between a daily forecast and its reconciliation.
+    bills = load_ledger(session, list(rows.keys() - confirmed), now)
+    # Live cases can reopen a payment even for orders which have never had
+    # an audit observation. Reuse the reconciler's case and movement rules.
+    paid = {k for k, bill in bills.items() if bill.paid and bill.net_vnd is not None}
+    for batch in batched(sorted(confirmed | paid | cancelled), 1000):
+        for key, evidence in _facts(session, list(batch), now).items():
+            row = rows[key]
+            if row.open_case or evidence.open_case:
+                continue
+            if key in confirmed:
+                cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
+                values[key] = row.net_vnd / row.fx_vnd_per_cny - cost
+                continue
 
-    # Orders settled before the first archive, and new payments between a
-    # daily forecast and its reconciliation, have no confirmed valuation.
-    bills = load_ledger(session, list(unresolved), now)
-    for key, row in unresolved.items():
-        bill = bills.get(key)
-        cost = costs[key]
-        values[key] = row.expected_cny
-        if row.open_case:
-            continue
-        if bill is not None and bill.paid and bill.net_vnd is not None:
-            # A paid bill which already existed at a later reopening cannot
-            # undo it. Zero-net cancellations follow the cockpit loss rule.
-            if (
+            bill = bills.get(key)
+            if bill is not None and key not in paid:
+                continue
+            cost = costs[key]
+            if key in cancelled:
+                # A PAID statement proves cash, not inventory recovery.
+                # Keep the model (or a gap) for an unresolved cancellation.
+                if bill is None and row.expected_cny is not None:
+                    continue
+                if key in losses:
+                    net = bill.net_vnd if bill else Decimal(0)
+                    values[key] = net / vnd_per_cny - cost if cost is not None else None
+                elif _recovered(row, evidence, bill):
+                    values[key] = Decimal(0)
+                continue
+
+            # A recognized sale can remain provisional solely due to an
+            # estimated cost. An unresolved reopening must instead wait for
+            # a subsequent payment or use the latest model value.
+            if bill is not None and (
                 row.observed_at is None
+                or (row.status == "provisional" and row.outcome is not None)
                 or any(s.first_seen_at > row.observed_at for s in bill.signals)
-                or (key in cancelled and bill.net_vnd == 0)
             ):
                 values[key] = (
                     bill.net_vnd / vnd_per_cny - cost if cost is not None else None
                 )
-        elif (
-            bill is None
-            and key in cancelled
-            and row.expected_cny is None
-            and not row.status
-        ):
-            # Only use the legacy cancellation classifier before the audit
-            # started. A dispatched cancellation can still be in the model.
-            if key in losses:
-                values[key] = -cost if cost is not None else None
-            elif not row.shipped_at and not row.delivered_at:
-                values[key] = Decimal(0)
     return values
