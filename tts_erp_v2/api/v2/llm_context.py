@@ -35,8 +35,8 @@ What this endpoint does NOT include (secrets, noise)
 - No api_key plaintext, no api_key_hash.
 - No row data (only schema + business rules). Run the v2 endpoints for
   actual data.
-- No ``public.*`` legacy tables (those will be archived after the
-  4-week observation window).
+- No ``public.*`` legacy tables (they were archived and dropped on
+  2026-09-05; ``public`` holds no business tables).
 """
 
 from __future__ import annotations
@@ -118,8 +118,10 @@ SHA-256 hashes only; the plaintext is shown ONCE on creation via
 | reporting    | 店铺费率 / 关注商品                         | shop_fee_rate_estimates, focused_spus                 |
 | security     | API key                                    | api_keys                                              |
 
-> **DO NOT** read ``public.*`` tables. They are legacy V1 data kept only
-> for 4-week rollback safety. The v2 service code never queries them.
+> **DO NOT** read ``public.*`` tables. The legacy V1 tables were archived
+> and dropped on 2026-09-05; ``public`` holds no business tables. It keeps
+> only ``alembic_version`` and ``fn_touch_updated_at()`` (v2 infrastructure
+> — do not remove), plus the instance-level ``pg_stat_statements`` extension.
 
 ## 5. **CRITICAL: Cost & profit semantics**
 
@@ -159,7 +161,8 @@ reporting tables. Physical table presence does not imply an active data contract
 ## 7. Known pitfalls (read this BEFORE writing any query)
 
 - DO NOT compute profit using 1688 采集标价. See §5.
-- DO NOT read ``public.*`` tables. They are V1 rollback safety only.
+- DO NOT read ``public.*`` tables. The V1 tables were dropped on
+  2026-09-05; ``public`` holds no business tables.
 - DO NOT assume a single ``currency`` per query. TikTok has VND/USD
   orders; Miaoshou is mostly CNY. Use the row's ``currency`` column.
 - DO NOT join ``sales_order_lines`` to ``products_spu`` via
@@ -176,8 +179,9 @@ reporting tables. Physical table presence does not imply an active data contract
 - v2 is live on ``master`` since commit ``1d8ed0d`` (2026-08-30).
 - V1 endpoints (``/orders/*``, ``/finance/*``, ``/db/*``, ``/sync/*``,
   ``/miaoshou/*``) return 404 from the v2 app.
-- ``public.*`` (V1 data) was archived and dropped on 2026-09-05; only
-  ``alembic_version`` and ``fn_touch_updated_at()`` remain in ``public``.
+- ``public.*`` (V1 data) was archived and dropped on 2026-09-05; ``public``
+  keeps only ``alembic_version`` and ``fn_touch_updated_at()`` (plus the
+  instance-level ``pg_stat_statements`` extension), no business tables.
 
 ---
 """
