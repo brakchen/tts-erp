@@ -96,16 +96,12 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 describe('business cockpit page', () => {
-  it('renders server totals and trends without the data quality card', async () => {
+  it('renders the trend cards without the data quality card', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    const gmv = await screen.findByRole('region', { name: 'GMV' });
-    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
-    expect(within(screen.getByRole('region', { name: '净利' })).getByText('¥120.50')).toBeVisible();
-    expect(within(screen.getByRole('region', { name: '真实 ROI' })).getByText('1.50')).toBeVisible();
-    expect(within(screen.getByRole('region', { name: '订单数' })).getByText('12')).toBeVisible();
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
@@ -114,7 +110,6 @@ describe('business cockpit page', () => {
     expect(screen.queryByText('BUSINESS COCKPIT')).not.toBeInTheDocument();
     expect(screen.queryByText(/金额与口径由服务端计算/)).not.toBeInTheDocument();
 
-    expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
     // 默认「最近 7 日」：自选输入回填换算后的生效区间。
     const week = presetToRange('week');
     expect(screen.getByLabelText('开始日期')).toHaveValue(week?.start);
@@ -145,8 +140,7 @@ describe('business cockpit page', () => {
     expect(comparisonCall).toContain('period=week');
 
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
-    const gmv = await screen.findByRole('region', { name: 'GMV' });
-    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
+    expect(await screen.findByRole('img', { name: '趋势图占位' })).toBeVisible();
   });
 
   it('keeps the removed shop comparison and top SPU cards out of the page with several shops in scope', async () => {
@@ -161,7 +155,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('button', { name: '切换到 第二店铺' })).toBeNull();
@@ -171,7 +165,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
@@ -200,7 +194,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     const before = fetchMock.mock.calls.length;
 
     // 默认区间已回填，先清空结束日期制造只填一端的输入。
@@ -212,7 +206,7 @@ describe('business cockpit page', () => {
     expect(fetchMock.mock.calls.length).toBe(before);
   });
 
-  it('renders an unrestricted payload without previous-period comparisons', async () => {
+  it('renders an unrestricted payload with the open range label', async () => {
     const unrestricted = {
       ...payload,
       range: { ...payload.range, start: null, end: null, days: 0, preset: 'all', previous_start: null, previous_end: null },
@@ -223,9 +217,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    const gmv = await screen.findByRole('region', { name: 'GMV' });
-    expect(within(gmv).getByText('¥1,000.00')).toBeVisible();
-    expect(within(gmv).queryByText(/（展示值）/)).toBeNull();
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.getAllByText(/不限/).length).toBeGreaterThan(0);
   });
 
@@ -233,7 +225,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     const before = fetchMock.mock.calls.length;
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-10' } });
@@ -259,17 +251,17 @@ describe('business cockpit page', () => {
     expect(screen.getByText('正在按当前筛选条件计算经营指标，请稍候…')).toBeVisible();
     expect(document.querySelector('[data-cockpit-skeleton]')).toBeVisible();
     expect(document.querySelector('[data-cockpit-skeleton]')?.parentElement).toHaveAttribute('aria-busy', 'true');
-    expect(screen.queryByRole('region', { name: 'GMV' })).toBeNull();
+    expect(screen.queryByRole('img', { name: '趋势图占位' })).toBeNull();
     // 页面内不再保留内联加载文案。
     expect(screen.queryByText('经营数据加载中…')).toBeNull();
 
     await act(async () => { finish(); });
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(document.querySelector('[data-cockpit-skeleton]')).toBeNull();
     await waitFor(() => expect(screen.queryByText('正在加载经营数据')).toBeNull());
   });
 
-  it('replaces old metrics and both charts with skeletons during a new query, then stops on failure', async () => {
+  it('replaces both charts with skeletons during a new query, then stops on failure', async () => {
     let finish!: () => void;
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn((url: string) => {
@@ -277,10 +269,9 @@ describe('business cockpit page', () => {
       return new Promise<Response>(resolve => { finish = () => resolve(json({}, 500)); });
     }));
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(document.querySelector('[data-cockpit-skeleton]')).toBeVisible();
-    expect(screen.queryByText('¥1,000.00')).toBeNull();
     expect(screen.queryByRole('img', { name: '趋势图占位' })).toBeNull();
     expect(screen.queryByRole('img', { name: /ROI 趋势图占位/ })).toBeNull();
     await act(async () => { finish(); });
@@ -294,7 +285,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
     expect(screen.getByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeVisible();
     expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
@@ -337,7 +328,7 @@ describe('business cockpit page', () => {
 
     expect(await screen.findByText('同步状态加载失败')).toBeVisible();
     // 主数据不受同步进度失败影响。
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
   });
 
   it('keeps the ROI trend card directly below the daily trend card', async () => {
@@ -345,7 +336,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     const trend = screen.getByRole('heading', { name: '每日趋势' });
     const roi = screen.getByRole('heading', { name: '四个 ROI 每日趋势' });
 
@@ -362,7 +353,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
     expect(screen.queryByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeNull();
   });
@@ -371,7 +362,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
 
     expect(screen.getAllByRole('button', { name: '查询' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '应用' })).toBeNull();
@@ -382,7 +373,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(path));
     expect(reads('/v2/bi/cockpit')).toHaveLength(1);
     expect(reads('/v2/bi/shop-comparison')).toHaveLength(1);
@@ -403,7 +394,7 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
 
     // 先应用一个自选区间，再点预设：预设即点即生效，自选草稿与区间同时作废。
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
@@ -454,7 +445,7 @@ describe('business cockpit page', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
-    await screen.findByRole('region', { name: 'GMV' });
+    await screen.findByRole('img', { name: '趋势图占位' });
     await screen.findByRole('rowheader', { name: '第二店铺' });
 
     await userEvent.click(screen.getByRole('button', { name: /店铺/ }));

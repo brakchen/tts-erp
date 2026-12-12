@@ -21,15 +21,6 @@ export function ComparisonSkeleton({ rowCount = 4, isLoading = true }: { rowCoun
 
 export function CockpitSkeleton() {
   return <div aria-hidden="true" data-cockpit-skeleton className="grid min-w-0 gap-6">
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {Array.from({ length: 6 }, (_, index) => <Card key={index} variant="secondary">
-        <Card.Header><Skeleton className="h-6 w-24 bg-border motion-reduce:after:animate-none" /></Card.Header>
-        <Card.Content>
-          <Skeleton className="h-9 w-44 max-w-full bg-border motion-reduce:after:animate-none" />
-          <Skeleton className="mt-1 h-6 w-64 max-w-full bg-border motion-reduce:after:animate-none" />
-        </Card.Content>
-      </Card>)}
-    </div>
     {['每日趋势', '四个 ROI 每日趋势'].map(title => <Card key={title}>
       <Card.Header>
         <Card.Title render={props => <h2 {...props} />} className="text-base font-semibold">{title}</Card.Title>

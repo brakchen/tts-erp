@@ -295,6 +295,23 @@ def _load_assets(root_path: str) -> tuple[_Assets, str | None]:
     return _production_assets(root_path), None
 
 
+# The startup placeholder is the first thing users see; the external CSS bundle
+# has not loaded yet at that point (and may never, when the entry asset is
+# broken). Inline its critical styles so the loading and failure states render
+# as an intentional splash instead of raw unstyled text.
+_STARTUP_STYLE = '''<style>
+body{margin:0}
+#frontend-startup{box-sizing:border-box;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center;background:#f9fafb;color:#374151}
+#frontend-startup::before{content:"";width:32px;height:32px;border-radius:50%;border:3px solid #e5e7eb;border-top-color:#2563eb;animation:startup-spin .8s linear infinite}
+#frontend-startup h1{margin:0;font-size:18px;font-weight:600;color:#111827}
+#frontend-startup p{margin:0;max-width:34em;font-size:14px;line-height:1.7;color:#6b7280}
+#frontend-startup a{font-size:14px;color:#2563eb;text-decoration:none}
+#frontend-startup a:hover{text-decoration:underline}
+@keyframes startup-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#frontend-startup::before{animation:none}}
+</style>'''
+
+
 # One-shot self-heal for a failed entry bundle: if the startup placeholder is
 # still mounted after 20s, reload once per tab, then say so plainly instead of
 # looping. The client clears the same sessionStorage key after a successful
@@ -328,7 +345,7 @@ def _render_document(
     # It is never accepted from HTTP input or placed into React as raw HTML.
     if initial_content is None:
         initial_content = ('<section id="frontend-startup" role="status" aria-live="polite">'
-            '<h1>正在加载页面</h1><p>若持续显示此提示，前端资源可能加载失败。请刷新页面；如仍失败，请联系管理员。</p>'
+            '<h1>正在加载页面</h1><p>首次访问或版本更新后需要下载页面资源，请稍候。</p>'
             '<a href="">刷新页面</a></section>')
     links = [
         f'<link rel="stylesheet" href="{escape(href, quote=True)}">'
@@ -369,6 +386,7 @@ window.__vite_plugin_react_preamble_installed__ = true;
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(document_title)}</title>
+{_STARTUP_STYLE}
 {"\n".join(links)}
 </head>
 <body>
