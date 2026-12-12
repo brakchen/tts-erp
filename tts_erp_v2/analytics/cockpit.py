@@ -1380,12 +1380,34 @@ def get_shop_comparison(
     request: Request,
     session: Annotated[Session, Depends(get_session)],
     period: shop_comparison.Period = "week",
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
 ) -> Any:
+    """Preset windows, or one explicitly chosen range.
+
+    ``start_date`` and ``end_date`` must be sent together; they replace
+    ``period`` with an absolute window shared by every shop, and the previous
+    window is the adjacent window of the same length.
+    """
+    if (start_date is None) != (end_date is None):
+        raise HTTPException(
+            status_code=422,
+            detail="start_date and end_date must be provided together",
+        )
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be <= end_date")
     try:
         with consistent_read_snapshot(session) as calculated_at:
             shops = _shop_rows(session, shop_pk=None,
                                authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}")
-            return shop_comparison.read_matrix(session, shops, period, calculated_at)
+            return shop_comparison.read_matrix(
+                session,
+                shops,
+                period,
+                calculated_at,
+                start_date=start_date,
+                end_date=end_date,
+            )
     except FxRateUnavailable:
         return _fx_error(request)
     except ReportingTimezoneUnavailable as exc:

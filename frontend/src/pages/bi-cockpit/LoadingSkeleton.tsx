@@ -16,12 +16,6 @@ export function ComparisonSkeleton({ rowCount = 4, isLoading = true }: { rowCoun
         </div>)}
       </div>
     </div>
-    <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-      {[0, 1].map(index => <div key={index} className="min-w-0 rounded-xl border border-default px-3 pt-2">
-        <Skeleton animationType={animationType} className="h-5 w-36 motion-reduce:after:animate-none" />
-        <Skeleton animationType={animationType} className="my-3 h-[154px] w-full motion-reduce:after:animate-none" />
-      </div>)}
-    </div>
   </div>;
 }
 

@@ -42,8 +42,22 @@ class ComparisonWindow:
         if period == "all":
             return cls(None, None, None, None)
         days = {"today": 1, "yesterday": 1, "week": 7, "month": 30}[period]
-        end = today - DAY if period == "yesterday" else today
+        # 数据 T+1：滚动档（week/month）与「昨天」都截至昨天，今天尚未同步完整，
+        # 不进本期；只有「今天」档位仍然看当天（截至当前）。
+        end = today if period == "today" else today - DAY
         start = end - (days - 1) * DAY
+        return cls(start, end, start - days * DAY, start - DAY)
+
+    @classmethod
+    def for_range(cls, start: date, end: date) -> ComparisonWindow:
+        """An explicitly chosen range; the previous window is the adjacent one.
+
+        The comparison keeps the same shape as the presets: the previous
+        window has the same length and ends the day before ``start``.  The
+        dates are absolute, so every shop uses the same calendar days instead
+        of its own local "today".
+        """
+        days = (end - start).days + 1
         return cls(start, end, start - days * DAY, start - DAY)
 
     def label(self) -> str:
@@ -134,6 +148,9 @@ class ShopPeriod:
     daily: dict[date, Facts]
     current: Facts
     previous: Facts | None
+    # 本期最后一天是否不早于该店当地「今天」：此时本期只到当前时刻，
+    # 与完整自然日的上期并不可比，rangeLabel 需要说明。
+    includes_today: bool = False
 
 
 def sum_facts(items: list[Facts]) -> Facts:
@@ -334,10 +351,14 @@ def _read_shop(
     period: Period,
     now: datetime,
     rates: tuple[Decimal, Decimal],
+    *,
+    window: ComparisonWindow | None = None,
 ) -> ShopPeriod:
     pk = int(shop["shop_pk"])
     zone = reporting_timezone(session, shop_pk=pk)
-    window = ComparisonWindow.for_shop(period, now.astimezone(zone).date())
+    today = now.astimezone(zone).date()
+    if window is None:
+        window = ComparisonWindow.for_shop(period, today)
     days = read_shop_days(
         session, shop, start=window.previous_start, end=window.end,
         zone=zone, now=now, rates=rates, include_projection=True,
@@ -373,12 +394,26 @@ def _read_shop(
         {d: v for d, v in days.items() if d is not None},
         current,
         previous,
+        window.end is not None and window.end >= today,
     )
 
 
 def read_matrix(
-    session: Session, shops: list[dict], period: Period, now: datetime
+    session: Session,
+    shops: list[dict],
+    period: Period,
+    now: datetime,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict:
+    """One comparison matrix.
+
+    ``start_date`` / ``end_date`` replace ``period`` with an explicitly chosen
+    window (both must be given together; the caller validates them).  Every shop
+    then uses the same absolute calendar days, and the previous window is the
+    adjacent window of the same length.
+    """
     # Store numbers are business aliases, never internal primary keys.
     selected = []
     for shop in shops:
@@ -389,12 +424,18 @@ def read_matrix(
     if not selected:
         return matrix([])
     rates = conversion_rates(session)
-    result = matrix(
-        [
-            _read_shop(session, shop, period, now, rates)
-            for _, _, shop in sorted(selected)
-        ]
+    window = (
+        ComparisonWindow.for_range(start_date, end_date)
+        if start_date is not None and end_date is not None
+        else None
     )
-    if period in {"today", "week", "month"}:
+    periods = [
+        _read_shop(session, shop, period, now, rates, window=window)
+        for _, _, shop in sorted(selected)
+    ]
+    result = matrix(periods)
+    # 只有本期最后一天不早于今天时才需要这句说明：预设里只剩「今天」，
+    # 自选区间与滚动档（截至昨天）两端都是完整自然日。
+    if periods and all(item.includes_today for item in periods):
         result["rangeLabel"] += " · 本期含今日截至当前，上期为完整自然日"
     return result
