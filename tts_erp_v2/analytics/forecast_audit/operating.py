@@ -69,6 +69,7 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             SalesOrder.id,
             SalesOrder.shipped_at,
             SalesOrder.delivered_at,
+            SalesOrder.cancelled_at,
             Prediction.expected_cny,
             latest.c.cutoff_at,
             outcome,
@@ -94,13 +95,28 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
 
 def _recovered(row, evidence: _Facts, bill: Bill | None) -> bool:
     """Require a confirmed pre-dispatch cancellation or a domestic return."""
-    if bill is not None and bill.net_vnd != 0:
+    if evidence.refunded or (bill is not None and bill.net_vnd != 0):
         return False
     if evidence.delivered or row.delivered_at or evidence.codes & _MOVED:
         return False
     if bill is not None and 110101 in evidence.codes:
         return True
-    return evidence.cancel_complete and not evidence.shipped and not row.shipped_at
+    return (
+        row.cancelled_at is not None
+        and evidence.cancel_complete
+        and not evidence.shipped
+        and not row.shipped_at
+    )
+
+
+def _current_payment(row, bill: Bill) -> bool:
+    # A recognized sale can remain provisional solely due to estimated cost.
+    # An unresolved reopening requires payment evidence newer than the audit.
+    return (
+        row.observed_at is None
+        or (row.status == "provisional" and row.outcome is not None)
+        or any(s.first_seen_at > row.observed_at for s in bill.signals)
+    )
 
 
 def contributions(
@@ -147,23 +163,22 @@ def contributions(
             if key in cancelled:
                 # A PAID statement proves cash, not inventory recovery.
                 # Keep the model (or a gap) for an unresolved cancellation.
-                if bill is None and row.expected_cny is not None:
+                if bill is None and (
+                    row.expected_cny is not None or row.observed_at is not None
+                ):
                     continue
                 if key in losses:
+                    if bill is not None and (
+                        bill.net_vnd > 0 or not _current_payment(row, bill)
+                    ):
+                        continue
                     net = bill.net_vnd if bill else Decimal(0)
                     values[key] = net / vnd_per_cny - cost if cost is not None else None
                 elif _recovered(row, evidence, bill):
                     values[key] = Decimal(0)
                 continue
 
-            # A recognized sale can remain provisional solely due to an
-            # estimated cost. An unresolved reopening must instead wait for
-            # a subsequent payment or use the latest model value.
-            if bill is not None and (
-                row.observed_at is None
-                or (row.status == "provisional" and row.outcome is not None)
-                or any(s.first_seen_at > row.observed_at for s in bill.signals)
-            ):
+            if bill is not None and _current_payment(row, bill):
                 values[key] = (
                     bill.net_vnd / vnd_per_cny - cost if cost is not None else None
                 )

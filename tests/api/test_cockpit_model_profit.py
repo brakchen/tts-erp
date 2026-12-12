@@ -351,6 +351,36 @@ def test_dispatched_cancellation_without_recovery_is_not_free(db_session, read):
     _check_both(read, {store[0]: [0, 0, None, None]})
 
 
+def test_cancellation_cannot_revive_old_payout_or_ignore_refund(db_session, read):
+    store = _store(db_session, 3)
+    loss = _order(db_session, store, BEFORE)
+    loss.status = "CANCELLED"
+    loss.cancelled_at = CUT
+    _event(db_session, loss, 38301)
+    _event(db_session, loss, 80101)
+    _tx(db_session, loss, CUT, 500000)
+    _observe(db_session, loss, 3, "provisional")
+
+    refunded = _order(db_session, store, MIDNIGHT)
+    refunded.status = "CANCELLED"
+    refunded.cancelled_at = CUT
+    _case(db_session, refunded, cancelled=True)
+    db_session.add(
+        Case(
+            order_pk=refunded.id,
+            shop_pk=refunded.shop_pk,
+            external_case_id=f"TEST_{uuid4()}",
+            case_type="REFUND_ONLY",
+            status="RETURN_OR_REFUND_REQUEST_COMPLETE",
+            synced_at=CUT + HOUR,
+        )
+    )
+    _check_both(read, {store[0]: [0, 0, None, None]})
+    _predict(db_session, _run(db_session, [store[0]], count=1), loss, -33)
+    _observe(db_session, refunded, 3, "pending")
+    _check_both(read, {store[0]: [0, 0, -33, None]})
+
+
 def test_paid_estimated_cost_and_live_refund_have_distinct_values(db_session, read):
     store = _store(db_session, 3)
     estimated = _order(db_session, store, BEFORE)
