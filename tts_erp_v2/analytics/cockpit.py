@@ -1386,8 +1386,7 @@ def get_shop_comparison(
     """Preset windows, or one explicitly chosen range.
 
     ``start_date`` and ``end_date`` must be sent together; they replace
-    ``period`` with an absolute window shared by every shop, and the previous
-    window is the adjacent window of the same length.
+    ``period`` with an absolute window shared by every shop.
     """
     if (start_date is None) != (end_date is None):
         raise HTTPException(

@@ -1388,28 +1388,27 @@ current price even when it comes from retained transaction history.
 
 经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
 除 `period` 外可传 `start_date` 与 `end_date`（必须成对出现，起始不得晚于截止，否则 422）：
-两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期，上期为紧邻的等长窗口；
-本期最后一天不早于该店当地今天时，`rangeLabel` 追加「本期含今日截至当前，上期为完整自然日」。
+两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；数据 T+1，
-week/month 分别为截至昨天的 7/30 日（不含今天），上期为紧邻的等长自然日。`today` 为截至
-当前，上期包含完整自然日。
+week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截至当前。
+本期最后一天不早于该店当地今天时，`rangeLabel` 追加「本期含今日截至当前」。
+接口只计算本期窗口，不返回上期指标、上期计数或上期差额。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
-3 店至 8 店店号开头的店铺。`current/previous` 为期间指标，`days/previousDays` 按日期排列。
+3 店至 8 店店号开头的店铺。`current` 为期间指标，`days` 按日期排列。
 金额为人民币十进制字符串。采购单价取所属商品的当前人民币维护价，缺价的出单件数以
 `defaultPurchaseUnitCost`（默认 40 元/件）估算。采购成本按已付款订单计算。总成本另含取消全损货本
 和广告成本，净利、预测净利与广告保本 ROI 使用该成本口径。
-全历史没有上期，无解的比率为 null。
+无解的比率为 null。
 广告实时表与日表按店铺、广告账户、接口、计划、商品和日期去重，取更新时间最新的记录，同一时间优先日表。
-`defaultPriceLines` / `previousDefaultPriceLines` 为本期和上期使用默认采购价的明细条数。
-`missingPrices` / `previousMissingPrices` 仍记录缺采购价或件数的明细条数。
+`defaultPriceLines` 为本期使用默认采购价的明细条数。
+`missingPrices` 仍记录缺采购价或件数的明细条数。
 没有件数时，采购成本和总成本为 null。
-`missingSales` / `previousMissingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
-预测净利、广告保本 ROI 为 null。`unlinkedLines` / `previousUnlinkedLines` 记录无法关联商品的明细，
-其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。`missingLossQuantities` /
-`previousMissingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
-全历史的上期计数为 null。
+`missingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、预测净利、
+广告保本 ROI 为 null。`unlinkedLines` 记录无法关联商品的明细，
+其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。
+`missingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
 
-`days[].values.forecast` 和 `previousDays[].values.forecast` 为对应经营日的预测净利。
+`days[].values.forecast` 为对应经营日的预测净利。
 每个日桶复用共享盈利引擎的 30 天成熟样本、7 天等待期与同一计算时点；样本独立于图表日期，
 仅预测该日满足既有预测对象条件的订单。以共享预测净收入减当日的采购、取消全损货本和广告成本，
 不在浏览器计算或按期间预测值分摊。无预测对象时等于当日净利；有预测对象但样本不足或必需事实缺失时为 null，
