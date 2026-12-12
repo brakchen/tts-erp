@@ -92,7 +92,7 @@ const matrix = { rangeLabel: 'TEST 范围', defaultPurchaseUnitCost: '40', rows:
   { ...base, name: '全部店铺', shopPk: null },
   { ...base, name: '3店-TEST', shopPk: 7, missingSales: 1,
     current: { ...current, gmv: null, breakeven: null, profit: null, forecast: null } },
-  { ...base, name: '5店-TEST', shopPk: 9 },
+  { ...base, name: '5店-TEST', shopPk: 9, current: { ...current, forecast: '127.25' } },
 ] };
 
 it('renders a read-only table without selection, deltas or extra requests', async () => {
@@ -109,6 +109,12 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   // 负值标红，缺值显示 —。
   const allRow = within(table).getByRole('row', { name: /全部店铺/ });
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
+  const forecast = within(table).getByRole('columnheader', { name: '预测净利' });
+  expect(forecast.title).toMatch(/订单创建日.*已结算实际利润.*未结算订单的昨日 V15 客观预测.*广告费/);
+  expect(screen.getByText(forecast.title)).toBeVisible();
+  expect(within(allRow).getAllByRole('cell').at(-1)).toHaveTextContent('—');
+  const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });
+  expect(within(modelShop).getAllByRole('cell').at(-1)).toHaveTextContent('127.25');
   const shopRow = within(table).getByRole('row', { name: /3店-TEST/ });
   expect(within(shopRow).getAllByText('—')).toHaveLength(4);
   // 缺失提示按店铺逐行列出；估算采购成本的提示行已移除。

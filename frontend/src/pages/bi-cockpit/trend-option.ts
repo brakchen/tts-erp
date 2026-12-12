@@ -10,6 +10,7 @@ const SERIES = [
   { key: 'net_profit', label: '净利', axis: 0, money: true },
   { key: 'ad_spend', label: '广告花费', axis: 0, money: true },
   { key: 'order_count', label: '订单数', axis: 1, money: false },
+  { key: 'forecast_profit', label: '预测净利', axis: 0, money: true },
 ] as const;
 
 /** Pure option builder: ECharts owns drawing, legend toggling and tooltips. */
@@ -31,6 +32,7 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
     },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       formatter: (params) => {
         const items = Array.isArray(params) ? params : [params];
         const title = items[0]?.name ?? '';
@@ -70,12 +72,14 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
       type: 'line',
       yAxisIndex: series.axis,
       smooth: false,
-      showSymbol: false,
+      connectNulls: false,
+      showSymbol: rows.length === 1 || series.key === 'forecast_profit',
+      showAllSymbol: series.key === 'forecast_profit',
+      symbol: series.key === 'forecast_profit' ? 'diamond' : 'emptyCircle',
+      symbolSize: rows.length === 1 ? 8 : 6,
       emphasis: { focus: 'series' },
-      lineStyle: { width: 2 },
-      data: rows.map((row) => (series.key === 'order_count'
-        ? row.order_count
-        : toNumber(series.key === 'gmv' ? row.gmv : series.key === 'net_profit' ? row.net_profit : row.ad_spend))),
+      lineStyle: { width: 2, type: series.key === 'forecast_profit' ? 'dashed' : 'solid' },
+      data: rows.map(row => series.key === 'order_count' ? row.order_count : toNumber(row[series.key])),
     })),
   };
 }

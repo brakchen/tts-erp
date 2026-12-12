@@ -18,8 +18,8 @@ vi.mock('echarts/components', () => ({ DataZoomComponent: {}, GridComponent: {},
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }));
 
 const rows = [
-  { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '30.0000', roi_real: '3.7500', roi_breakeven: '4.2000', ad_system_actual_roi: '2.1000', ad_system_breakeven_roi: null },
-  { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '-5.0000', roi_real: null, roi_breakeven: null, ad_system_actual_roi: null, ad_system_breakeven_roi: null },
+  { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '30.0000', forecast_profit: '-17.2500', roi_real: '3.7500', roi_breakeven: '4.2000', ad_system_actual_roi: '2.1000', ad_system_breakeven_roi: null },
+  { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '-5.0000', forecast_profit: null, roi_real: null, roi_breakeven: null, ad_system_actual_roi: null, ad_system_breakeven_roi: null },
 ];
 
 type TrendOptionShape = {
@@ -27,6 +27,7 @@ type TrendOptionShape = {
   grid: { left: number; right: number; top: number; bottom: number; containLabel: boolean };
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
   legend: { data: string[]; selectedMode: boolean };
+  tooltip: { formatter: (params: { seriesName: string; marker: string; value: number | null; name: string }[]) => string };
   series: { name: string; type: string; yAxisIndex: number; data: (number | null)[] }[];
   dataZoom: { type?: string; xAxisIndex?: number; yAxisIndex?: number; orient?: string; filterMode?: string }[];
 };
@@ -34,16 +35,36 @@ type TrendOptionShape = {
 afterEach(() => { probe.option = undefined; });
 
 describe('cockpit trend chart', () => {
-  it('overlays GMV, net profit, ad spend and order count as legend-toggleable series', () => {
+  it('keeps the existing series and adds independently toggleable forecast profit on the CNY axis', () => {
     render(<CockpitTrend rows={rows} />);
     const option = probe.option as TrendOptionShape;
     expect(option.xAxis.data).toEqual(['11-01', '11-02']);
-    expect(option.legend).toMatchObject({ data: ['GMV', '净利', '广告花费', '订单数'], selectedMode: true });
-    expect(option.series).toHaveLength(4);
+    expect(option.legend).toMatchObject({ data: ['GMV', '净利', '广告花费', '订单数', '预测净利'], selectedMode: true });
+    expect(option.series).toHaveLength(5);
+    expect(screen.getByRole('img', { name: /净利、预测净利/ })).toBeVisible();
     expect(option.series[0]).toMatchObject({ name: 'GMV', type: 'line', yAxisIndex: 0, data: [100, 200] });
     expect(option.series[1]).toMatchObject({ name: '净利', type: 'line', yAxisIndex: 0, data: [30, -5] });
     expect(option.series[2]).toMatchObject({ name: '广告花费', type: 'line', yAxisIndex: 0, data: [8, 9] });
     expect(option.series[3]).toMatchObject({ name: '订单数', type: 'line', yAxisIndex: 1, data: [1, 2] });
+    expect(option.series[4]).toMatchObject({
+      name: '预测净利', type: 'line', yAxisIndex: 0, data: [-17.25, null], lineStyle: { type: 'dashed' },
+    });
+    expect(new Set(option.color.slice(0, 5)).size).toBe(5);
+  });
+
+  it('shows isolated forecast points and keeps missing days distinct from a real zero', () => {
+    const option = buildTrendOption([...rows, { ...rows[1], date: '2026-11-03', forecast_profit: '0' }]) as unknown as TrendOptionShape;
+    expect(option.series[4]).toMatchObject({
+      data: [-17.25, null, 0], connectNulls: false, showSymbol: true, showAllSymbol: true, symbol: 'diamond',
+    });
+    const day = buildTrendOption([rows[0]]) as unknown as TrendOptionShape;
+    expect(day.series[4]).toMatchObject({ data: [-17.25], showSymbol: true });
+    const tooltip = (value: number | null) => option.tooltip.formatter([
+      { name: '11-01', seriesName: '预测净利', value, marker: '' },
+    ]);
+    expect(tooltip(-17.25)).toContain('预测净利: ¥-17.25');
+    expect(tooltip(null)).toContain('预测净利: —');
+    expect(tooltip(0)).toContain('预测净利: ¥0.00');
   });
 
   it('zooms the date axis and the money axis while the order-count axis keeps its automatic scale', () => {

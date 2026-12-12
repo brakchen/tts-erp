@@ -19,8 +19,8 @@ vi.mock('echarts/components', () => ({ DataZoomComponent: {}, GridComponent: {},
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }));
 
 const rows = [
-  { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '30.0000', roi_real: '3.7500', roi_breakeven: '4.2000', ad_system_actual_roi: '2.1000', ad_system_breakeven_roi: '1.9500' },
-  { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '-5.0000', roi_real: null, roi_breakeven: null, ad_system_actual_roi: null, ad_system_breakeven_roi: null },
+  { date: '2026-11-01', gmv: '100.0000', order_count: 1, ad_spend: '8.0000', net_profit: '30.0000', forecast_profit: null, roi_real: '3.7500', roi_breakeven: '4.2000', ad_system_actual_roi: '2.1000', ad_system_breakeven_roi: '1.9500' },
+  { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '-5.0000', forecast_profit: null, roi_real: null, roi_breakeven: null, ad_system_actual_roi: null, ad_system_breakeven_roi: null },
 ];
 
 type TooltipParam = { name?: string; seriesName?: string; value?: number | null; marker?: string };

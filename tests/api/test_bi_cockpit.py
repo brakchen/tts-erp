@@ -964,7 +964,7 @@ def test_comparison_prices_variants_by_parent_and_defaults_missing_price(db_engi
 
 
 @pytest.mark.parametrize("has_sample", [True, False])
-def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
+def test_comparison_missing_model_never_falls_back_to_mature_samples(
     db_engine, seeded, monkeypatch, has_sample
 ):
     from tests.api.test_spu_roi_api import _seed_case
@@ -1011,8 +1011,9 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
                                status="RETURN_OR_REFUND_REQUEST_COMPLETE",
                                lines=[(line_pk, "TEST_COCKPIT_SAMPLE_REFUND_LINE", "1", "100000")])
         rows = shop_comparison.read_matrix(session, shops, "week", now)["rows"]
-        assert batches == [4]  # One extra batched read, independent of chart length.
+        assert not batches
         for row in rows:  # The all-shop row must retain the daily forecasts.
+            assert row["current"]["forecast"] is None
             points = {point["date"]: point["values"] for point in row["days"]}
             for day, revenue_vnd, cost, ads in (
                 ("2026-08-31", Decimal(173000), Decimal(40), 5),
@@ -1020,23 +1021,17 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
             ):
                 point = points[day]
                 assert money(Decimal(point["profit"])) == money(revenue_vnd / VND_PER_CNY - cost - ads * USD_CNY)
-                if has_sample:
-                    assert money(Decimal(point["forecast"])) == money(revenue_vnd / 2 / VND_PER_CNY - cost - ads * USD_CNY)
-                else:
-                    assert point["forecast"] is None
+                assert point["forecast"] is None
             # 数据 T+1：滚动档截至昨天，今天不进本期，也就不进图表。
             assert "2026-09-02" not in points
             assert max(points) == "2026-09-01"
-        # Same statement count for the 30-day view; sample dates are not
-        # injected into the seven-day chart.
         shop_comparison.read_matrix(session, shops, "month", now)
-        assert batches == [4, 4]
         for row in shop_comparison.read_matrix(session, shops, "all", now)["rows"]:
             assert "previous" not in row and "previousDays" not in row
             all_points = {point["date"]: point["values"] for point in row["days"]}
             for day in ("2026-08-31", "2026-09-01"):
                 assert all_points[day]["forecast"] == points[day]["forecast"]
-        assert batches == [4, 4, 4]
+        assert not batches
         # A large inactive catalog must not multiply per-day formula work.
         from tts_erp_v2.analytics.spu_profitability import (
             REPORTING_TIMEZONE,
@@ -1054,9 +1049,8 @@ def test_comparison_daily_forecast_reuses_mature_sample_and_preserves_nulls(
         shop_comparison.read_shop_days(
             session, shops[0], start=date(2026, 8, 31), end=date(2026, 9, 1),
             zone=REPORTING_TIMEZONE, now=now, rates=(USD_CNY, VND_PER_CNY),
-            include_projection=True,
         )
-        assert len(calculations) == 2  # One active SPU on each of the two days.
+        assert not calculations
 
 
 @pytest.mark.parametrize("product_link", ["sku", "snapshot"])
@@ -1140,11 +1134,13 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         "gmv": Decimal(1000000) / VND_PER_CNY, "orders": 1, "ads": spend,
         "adRoi": 5, "breakeven": 75 * USD_CNY / (net_revenue - 50),
         "procurement": 50, "cost": 50 + spend,
-        "profit": net_revenue - 50 - spend, "forecast": net_revenue - 50 - spend,
+        "profit": net_revenue - 50 - spend,
     }
     for row in get_rows("today"):
         for field, expected in totals.items():
             assert money(Decimal(row["current"][field])) == money(Decimal(expected)), field
+        # A SETTLEMENT component alone doesn't prove the statement was PAID.
+        assert row["current"]["forecast"] is None
         assert row["missingPrices"] == row["missingSales"] == 0
         assert row["defaultPriceLines"] == 0
         assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
@@ -1159,7 +1155,7 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert Decimal(row["current"]["procurement"]) == 40
         assert Decimal(row["current"]["cost"]) == 40 + 5 * USD_CNY
         assert row["current"]["profit"] is not None
-        # 本期只剩 08-31 一天，没有成熟样本日，窗口预测净利不再断言。
+        assert row["current"]["forecast"] is None
         assert [point["date"] for point in row["days"]][-1] == "2026-08-31"
     row = get_rows("all")[0]
     assert row["current"]["orders"] == "2"
@@ -1168,7 +1164,7 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
     assert Decimal(row["current"]["procurement"]) == 90
     assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
     assert row["current"]["profit"] is not None
-    assert row["current"]["forecast"] is not None
+    assert row["current"]["forecast"] is None
     assert get_rows("yesterday")[0]["current"]["orders"] == "1"
 
     with Session(db_engine) as session:

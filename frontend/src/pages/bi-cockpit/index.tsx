@@ -256,13 +256,14 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         </Card>
         <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={appliedRange} shopPk={shopPk} refresh={refresh} />
 
-        <div aria-busy={loading} className="grid min-w-0 gap-6">
+        <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
           {loading ? <CockpitSkeleton /> : payload && totals && <>
             {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
 
             <Card>
               <Card.Header>
                 <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
+                <Card.Description>玫红色虚线为预测净利，按订单创建日统计。订单结算后用实际利润更新，数据不全时断线。</Card.Description>
                 <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
               </Card.Header>
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>

@@ -13,12 +13,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import SHOP_PRODUCT_JOINS, SHOP_PRODUCT_PK
+from tts_erp_v2.analytics.forecast_audit.operating import contributions
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
-    RowView,
     conversion_rates,
     daily_roi_ratios,
-    read_overview_in_snapshot,
     read_shop_daily_profit_inputs_in_snapshot,
     reporting_timezone,
 )
@@ -75,7 +74,7 @@ class Facts:
     missing_sales: int = 0
     unlinked_lines: int = 0
     missing_loss_quantities: int = 0
-    projected_revenue: Decimal | None = None
+    forecast_contribution: Decimal | None = ZERO
 
     def add(self, other: Facts) -> None:
         self.gmv += other.gmv
@@ -90,6 +89,10 @@ class Facts:
         self.missing_sales += other.missing_sales
         self.unlinked_lines += other.unlinked_lines
         self.missing_loss_quantities += other.missing_loss_quantities
+        if self.forecast_contribution is None or other.forecast_contribution is None:
+            self.forecast_contribution = None
+        else:
+            self.forecast_contribution += other.forecast_contribution
 
     @property
     def missing_prices(self) -> int:
@@ -110,6 +113,11 @@ class Facts:
         cost = self.cost
         return self.revenue - cost if cost is not None and self.has_revenue_inputs else None
 
+    @property
+    def forecast_profit(self) -> Decimal | None:
+        # Both the model and confirmed results already include the cost of goods.
+        return None if self.forecast_contribution is None else self.forecast_contribution - self.ads
+
     def values(self) -> dict[str, str | None]:
         cost = self.cost
         _, _, roi, breakeven = daily_roi_ratios(
@@ -128,9 +136,7 @@ class Facts:
             "procurement": self.procurement if self.missing_quantities == 0 else None,
             "cost": cost,
             "profit": self.net_profit,
-            "forecast": self.projected_revenue - cost
-            if cost is not None and self.has_revenue_inputs and self.projected_revenue is not None
-            else None,
+            "forecast": self.forecast_profit,
         }
         return {k: str(v) if v is not None else None for k, v in values.items()}
 
@@ -151,15 +157,6 @@ def sum_facts(items: list[Facts]) -> Facts:
     result = Facts()
     for item in items:
         result.add(item)
-    if items and all(item.projected_revenue is not None for item in items):
-        result.projected_revenue = sum(
-            (
-                item.projected_revenue
-                for item in items
-                if item.projected_revenue is not None
-            ),
-            ZERO,
-        )
     return result
 
 
@@ -170,7 +167,7 @@ def _series(
         return []
     days = (start + offset * DAY for offset in range((end - start).days + 1))
     return [
-        {"date": day.isoformat(), "values": daily.get(day, Facts(projected_revenue=ZERO)).values()}
+        {"date": day.isoformat(), "values": daily.get(day, Facts()).values()}
         for day in days
     ]
 
@@ -226,25 +223,25 @@ def matrix(shops: list[ShopPeriod]) -> dict:
 # Use order-line snapshots when the product sync arrived later than the order.
 # Prefer the parent product's maintained price, with a per-unit default.
 _ORDER_DAYS = text(f"""
-WITH paid AS (
-    SELECT id, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
+WITH cohort AS (
+    SELECT id, status, (coalesce(order_time, paid_at) AT TIME ZONE :zone)::date AS day
     FROM commerce.sales_orders
-    WHERE shop_pk = :shop_pk AND status = ANY(CAST(:statuses AS text[]))
+    WHERE shop_pk = :shop_pk AND (status = ANY(CAST(:statuses AS text[])) OR status = 'CANCELLED')
       AND (CAST(:start AS timestamptz) IS NULL OR coalesce(order_time, paid_at) >= :start)
       AND (CAST(:stop AS timestamptz) IS NULL OR coalesce(order_time, paid_at) < :stop)
 )
-SELECT o.day, count(DISTINCT o.id) AS orders,
+SELECT o.id, o.day, o.status,
        coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
        coalesce(sum(l.quantity * coalesce(m.unit_cost, :default_unit_cost)), 0) AS procurement,
        count(*) FILTER (WHERE l.quantity <> 0 AND m.unit_cost IS NULL) AS default_price_lines,
        count(*) FILTER (WHERE l.quantity IS NULL) AS missing_quantities,
        count(*) FILTER (WHERE l.quantity IS NULL OR l.unit_price IS NULL) AS missing_sales,
        count(l.id) FILTER (WHERE {SHOP_PRODUCT_PK} IS NULL) AS unlinked_lines
-FROM paid o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
+FROM cohort o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
 {SHOP_PRODUCT_JOINS}
 LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
     AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
-GROUP BY o.day
+GROUP BY o.id, o.day, o.status
 """)
 
 # plugin.ad_today 已退役（2026-12-12 chore/retire-ad-today）：广告事实只读 ad_daily。
@@ -268,7 +265,8 @@ def read_shop_days(
     zone: tzinfo,
     now: datetime,
     rates: tuple[Decimal, Decimal],
-    include_projection: bool = False,
+    include_forecast: bool = True,
+    forecast_start: date | None = None,
 ) -> dict[date | None, Facts]:
     """Read the shop's sales, costs and advertising once for both cockpit panels."""
     usd_cny, vnd_per_cny = rates
@@ -283,15 +281,20 @@ def read_shop_days(
         "start": datetime.combine(start, time.min, zone) if start else None,
         "stop": datetime.combine(end + DAY, time.min, zone) if end else None,
     }
-    for row in session.execute(_ORDER_DAYS, params).mappings():
+    orders = session.execute(_ORDER_DAYS, params).mappings().all()
+    for row in orders:
+        if row["status"] == "CANCELLED":
+            continue
         bucket = days[row["day"]]
-        bucket.orders = row["orders"]
-        bucket.gmv = row["gmv_vnd"] / vnd_per_cny
-        bucket.procurement = row["procurement"]
-        bucket.default_price_lines = row["default_price_lines"]
-        bucket.missing_quantities = row["missing_quantities"]
-        bucket.missing_sales = row["missing_sales"]
-        bucket.unlinked_lines = row["unlinked_lines"]
+        bucket.orders += 1
+        bucket.gmv += row["gmv_vnd"]
+        bucket.procurement += row["procurement"]
+        bucket.default_price_lines += row["default_price_lines"]
+        bucket.missing_quantities += row["missing_quantities"]
+        bucket.missing_sales += row["missing_sales"]
+        bucket.unlinked_lines += row["unlinked_lines"]
+    for bucket in days.values():
+        bucket.gmv /= vnd_per_cny
     for row in session.execute(
         _AD_DAYS, {"seller": shop["shop_id"], "start": start, "end": end}
     ).mappings():
@@ -304,18 +307,36 @@ def read_shop_days(
         calculated_at=now,
         vnd_per_cny=vnd_per_cny,
         reporting_tz=zone,
-        include_projection=include_projection,
     )
     for day, inputs in profit_inputs.items():
         days[day].revenue = inputs.net_revenue
         days[day].cancelled_full_loss_cost = inputs.cancelled_full_loss_cost
         days[day].missing_loss_quantities = inputs.missing_loss_quantities
-        days[day].projected_revenue = inputs.projected_net_revenue
-    if include_projection:
-        for day, bucket in days.items():
-            if day not in profit_inputs:
-                # Advertising-only dates have no forecast target cohort.
-                bucket.projected_revenue = bucket.revenue
+    if include_forecast:
+        if forecast_start:
+            orders = [r for r in orders if r["day"] and r["day"] >= forecast_start]
+        cancelled = {r["id"] for r in orders if r["status"] == "CANCELLED"}
+        losses = {key for item in profit_inputs.values() for key in item.cancelled_loss_orders}
+        costs = {}
+        for row in orders:
+            key = row["id"]
+            if row["missing_quantities"] or row["unlinked_lines"]:
+                costs[key] = None
+            else:
+                costs[key] = row["procurement"]
+        amounts = contributions(
+            session, shop_pk=pk, now=now, costs=costs, cancelled=cancelled, losses=losses,
+            vnd_per_cny=vnd_per_cny,
+        )
+        for row in orders:
+            value = amounts[row["id"]]
+            if row["id"] in cancelled and value == ZERO and row["day"] not in days:
+                continue
+            bucket = days[row["day"]]
+            if value is None:
+                bucket.forecast_contribution = None
+            elif bucket.forecast_contribution is not None:
+                bucket.forecast_contribution += value
     return dict(days)
 
 
@@ -346,27 +367,10 @@ def _read_shop(
         window = ComparisonWindow.for_shop(period, today)
     days = read_shop_days(
         session, shop, start=window.start, end=window.end,
-        zone=zone, now=now, rates=rates, include_projection=True,
+        zone=zone, now=now, rates=rates,
     )
 
-    def totals(lo: date | None, hi: date | None) -> Facts:
-        total = window_totals(days, lo, hi)
-        if total.has_revenue_inputs and total.cost is not None:
-            if total.orders == 0:
-                total.projected_revenue = total.revenue
-            else:
-                engine = read_overview_in_snapshot(
-                    session,
-                    scope=ProfitScope(pk, lo, hi),
-                    view=RowView(limit=1),
-                    calculated_at=now,
-                    manual_costs_only=True,
-                    resolve_shop_lines=True,
-                )
-                total.projected_revenue = engine.totals.projected_net_revenue
-        return total
-
-    current = totals(window.start, window.end)
+    current = window_totals(days, window.start, window.end)
     return ShopPeriod(
         pk,
         shop["shop_alias"] or shop["account_name"],
@@ -375,6 +379,13 @@ def _read_shop(
         current,
         window.end is not None and window.end >= today,
     )
+
+
+def comparison_number(shop: dict) -> int | None:
+    """The comparison table and its all-shop forecast use the same aliases."""
+    name = (shop["shop_alias"] or shop["account_name"] or "").strip()
+    match = re.match(r"^([3-8])\s*(?:号\s*)?店", name)
+    return int(match[1]) if match and shop.get("platform", "tiktok") == "tiktok" else None
 
 
 def read_matrix(
@@ -395,10 +406,9 @@ def read_matrix(
     # Store numbers are business aliases, never internal primary keys.
     selected = []
     for shop in shops:
-        name = (shop["shop_alias"] or shop["account_name"] or "").strip()
-        match = re.match(r"^([3-8])\s*(?:号\s*)?店", name)
-        if match:
-            selected.append((int(match[1]), int(shop["shop_pk"]), shop))
+        number = comparison_number(shop)
+        if number is not None:
+            selected.append((number, int(shop["shop_pk"]), shop))
     if not selected:
         return matrix([])
     rates = conversion_rates(session)

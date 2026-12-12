@@ -22,9 +22,9 @@ export function chartColors(): ChartColors {
 /**
  * Series palette shared by the cockpit charts, so the trend card and the ROI card
  * cannot drift apart. The first tone is the theme accent; the rest are fixed
- * because the four series must stay distinguishable on both cards.
+ * to keep the original series colors stable when adding a forecast.
  */
 export function chartSeriesColors(): string[] {
   const colors = chartColors();
-  return [colors.accent, '#8b5cf6', '#f59e0b', '#10b981'];
+  return [colors.accent, '#8b5cf6', '#f59e0b', '#10b981', '#e11d48'];
 }

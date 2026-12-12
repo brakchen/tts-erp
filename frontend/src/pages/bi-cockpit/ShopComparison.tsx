@@ -4,7 +4,7 @@ import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { ComparisonSkeleton } from './LoadingSkeleton';
-import { formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
+import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
 
@@ -82,11 +82,12 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
     <div aria-busy={loading} className="grid min-w-0 gap-3">
       {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
       {!loading && data && rows.length > 0 && <>
+        <p className="text-sm text-muted">{forecastProfitNote}</p>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
           <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标的本期值</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
-              {columns.map(k => <th scope="col" key={k} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
+              {columns.map(k => <th scope="col" key={k} title={k === 'forecast' ? forecastProfitNote : undefined} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
             <tbody>{rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
               <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
               {columns.map(k => {
