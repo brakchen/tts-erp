@@ -88,10 +88,10 @@ describe('profitability page scope', () => {
   });
 });
 
-it('keeps prediction reads only on the focused dashboard', () => {
+it('reads the full overview with the projection sample window on both profiles', () => {
   const standard = queryParams(initialQuery('spu-roi', '?shop_pk=7'), false);
-  expect(standard.get('view')).toBe('table');
-  expect(standard.has('projection_lookback_days')).toBe(false);
+  expect(standard.has('view')).toBe(false);
+  expect(standard.get('projection_lookback_days')).toBe('30');
   const focused = queryParams(initialQuery('focused-spus', '?shop_pk=7', { projectionLookbackDays: 90 }), true);
   expect(focused.has('view')).toBe(false);
   expect(focused.get('projection_lookback_days')).toBe('90');

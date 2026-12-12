@@ -57,8 +57,7 @@ export function shiftDay(day: string, days: number): string {
 }
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
   const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
-  if (focused) params.set('projection_lookback_days', String(q.projectionLookbackDays));
-  else params.set('view', 'table');
+  params.set('projection_lookback_days', String(q.projectionLookbackDays));
   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
   if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);
