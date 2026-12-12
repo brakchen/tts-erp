@@ -14,8 +14,7 @@ vi.mock('react-dom/client', async (original) => {
 });
 vi.mock('./app/SessionActions', () => ({ default: () => <p>TEST_SESSION_WIDGET</p> }));
 vi.mock('./app/page-loader', () => ({
-  pageLoader: () => async () => ({ default: () => <p>TEST_PAGE_CONTENT</p> }),
-  lazyLoader: () => async () => { throw new Error('TEST_stale_chunk'); },
+  pageLoader: () => async () => { throw new Error('TEST_stale_chunk'); },
   startupRecovery: { reload: vi.fn(), clearStartupGuard: vi.fn() },
 }));
 

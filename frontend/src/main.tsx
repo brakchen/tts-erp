@@ -5,7 +5,7 @@ import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type C
 import { createRoot } from 'react-dom/client';
 import AppShell from './app/AppShell';
 import SessionActions from './app/SessionActions';
-import { lazyLoader, startupRecovery } from './app/page-loader';
+import { pageLoader, startupRecovery } from './app/page-loader';
 import { RouterProvider, useRouter } from './app/router';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
@@ -109,7 +109,7 @@ const lazyPages = new Map<string, ComponentType<PageProps>>();
 function lazyPage(pageId: string): ComponentType<PageProps> {
   const cached = lazyPages.get(pageId);
   if (cached) return cached;
-  const component = lazy(lazyLoader(pageId));
+  const component = lazy(pageLoader(pageId));
   lazyPages.set(pageId, component);
   return component;
 }
