@@ -13,6 +13,7 @@ from tts_erp_v2.db.models import (
     SettlementComponent,
     SettlementStatement,
     SettlementTransaction,
+    SyncIssue,
 )
 from tts_erp_v2.jobs.tiktok import finance
 from tts_erp_v2.sync_worker import watermarks
@@ -186,6 +187,37 @@ def test_refresh_is_bounded_and_rotates_without_reloading_unchanged_transactions
     assert scanned == list(range(OLD, OLD + n))
     assert _tick(db_session, owner, proxy).rows_total == 0
     assert len(scanned) == 2 * n and scanned[n] == OLD + n
+
+
+def test_old_order_gap_cannot_stall_new_issuance(db_session, owner):
+    with db_session.begin():
+        _seed(db_session, owner[1], "TEST_OLDER")
+
+    def proxy(method, path, *, body):
+        assert not db_session.in_transaction()
+        if path == finance.STATEMENTS_ENDPOINT:
+            if "statement_time_lt" in body:
+                return _page(statements=[_header("TEST_OLDER", OLD)])
+            return _page(statements=[_header("TEST_ISSUED", WINDOW + 60)])
+        tx = {"id": "TEST_TX_NEW", "settlement_amount": "100"}
+        if "TEST_OLDER" in path:
+            tx.update(id="TEST_TX_OLD", order_id="TEST_UNKNOWN")
+        return _page(statement_transactions=[tx])
+
+    result = _tick(db_session, owner, proxy)
+    assert result.rows_failed == 0 and result.rows_inserted == 1
+    assert _state(db_session, "TEST_OLDER") == "PROCESSING"
+    assert _state(db_session, "TEST_ISSUED") == "PAID"
+    assert (
+        watermarks.get_cursor(
+            db_session, job_name=finance.STATEMENTS_JOB_NAME, scope=SCOPE
+        )
+        == (WINDOW + 60) * 1000
+    )
+    issue = db_session.scalar(
+        select(SyncIssue).where(SyncIssue.issue_type == "STATEMENT_RECHECK_DEFERRED")
+    )
+    assert issue.details["failed_rows"] == 1
 
 
 def test_failed_old_transaction_does_not_publish_paid_or_lose_retry(db_session, owner):

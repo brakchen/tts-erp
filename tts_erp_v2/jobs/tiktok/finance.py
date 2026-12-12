@@ -783,32 +783,22 @@ def _persist_statement_transactions(
     return failed
 
 
-def _statement_feed(
+def _recheck_feed(
     session: Session,
     *,
     proxy_call: ProxyCall,
     account_id: int,
     scope: str,
-    watermark_ms: int | None,
+    watermark_ms: int,
     page_size: int,
 ) -> Iterable[tuple[dict, int | None]]:
-    """Stream the usual window first, then changed old headers with their PK.
+    """Stream changed headers from before the original issuance cursor.
 
     Statement time does not change when a payment finishes. Rotate through
     known open headers using a separate position, never rewinding the issuance
     cursor. An absent or unchanged response needs no transaction walk.
     """
     from tts_erp_v2.sync_worker import watermarks
-
-    body = {"page_size": page_size}
-    if watermark_ms:
-        body["statement_time_ge"] = watermark_ms // 1000
-    for raw in _walk_pages(
-        proxy_call, endpoint=STATEMENTS_ENDPOINT, base_body=body, items_key="statements"
-    ):
-        yield raw, None
-    if not watermark_ms:
-        return
 
     # A statement issued without a payment ID can still be attributed through
     # its transactions. An existing payout always takes precedence.
@@ -907,7 +897,37 @@ def _sync_statements(
             session, job_name=STATEMENTS_JOB_NAME, scope=scope
         )
     watermark_ms = watermark_raw if isinstance(watermark_raw, int) else None
-    statements = _statement_feed(
+    body = {"page_size": page_size}
+    if watermark_ms:
+        body["statement_time_ge"] = watermark_ms // 1000
+    issued = _walk_pages(
+        proxy_call, endpoint=STATEMENTS_ENDPOINT, base_body=body, items_key="statements"
+    )
+    result = _apply_statements(
+        session,
+        proxy_call=proxy_call,
+        account_id=account_id,
+        page_size=page_size,
+        statements=((raw, None) for raw in issued),
+        watermark_ms=watermark_ms,
+    )
+    # Commit the issuance cursor before any historical HTTP calls. Older
+    # statements keep their own scan position and remain open on failure.
+    if (
+        not result.rows_failed
+        and isinstance(result.cursor, int)
+        and (watermark_ms is None or result.cursor > watermark_ms)
+    ):
+        with session.begin():
+            watermarks.set_cursor(
+                session,
+                job_name=STATEMENTS_JOB_NAME,
+                scope=scope,
+                cursor_epoch_ms=result.cursor,
+            )
+    if not watermark_ms:
+        return result
+    rechecks = _recheck_feed(
         session,
         proxy_call=proxy_call,
         account_id=account_id,
@@ -915,6 +935,48 @@ def _sync_statements(
         watermark_ms=watermark_ms,
         page_size=page_size,
     )
+    refreshed = _apply_statements(
+        session,
+        proxy_call=proxy_call,
+        account_id=account_id,
+        page_size=page_size,
+        statements=rechecks,
+        watermark_ms=None,
+    )
+    # Each unresolved historical row already has a detailed SyncIssue.
+    # Keep the aggregate visible separately from today's completeness gate.
+    if refreshed.rows_failed:
+        with session.begin():
+            session.add(
+                SyncIssue(
+                    job_name=JOB_NAME,
+                    issue_type="STATEMENT_RECHECK_DEFERRED",
+                    external_id=scope,
+                    details={
+                        "section": "statement_recheck",
+                        "failed_rows": refreshed.rows_failed,
+                        "statements": refreshed.rows_total,
+                        "refreshed": refreshed.rows_inserted,
+                    },
+                )
+            )
+    return JobResult(
+        rows_total=result.rows_total + refreshed.rows_inserted,
+        rows_inserted=result.rows_inserted + refreshed.rows_inserted,
+        rows_failed=result.rows_failed,
+        cursor=result.cursor,
+    )
+
+
+def _apply_statements(
+    session: Session,
+    *,
+    proxy_call: ProxyCall,
+    account_id: int,
+    page_size: int,
+    statements: Iterable[tuple[dict, int | None]],
+    watermark_ms: int | None,
+) -> JobResult:
     inserted = failed = 0
     statements_total = 0
     max_statement_ms = watermark_ms
@@ -1004,20 +1066,6 @@ def _sync_statements(
             value = _safe_int(fields["statement_time"].timestamp() * 1000)
             if value and (max_statement_ms is None or value > max_statement_ms):
                 max_statement_ms = value
-    # Do not advance until every statement/child completed. A crash before here
-    # replays committed idempotent facts using the unchanged previous cursor.
-    if (
-        not failed
-        and max_statement_ms is not None
-        and (watermark_ms is None or max_statement_ms > watermark_ms)
-    ):
-        with session.begin():
-            watermarks.set_cursor(
-                session,
-                job_name=STATEMENTS_JOB_NAME,
-                scope=scope,
-                cursor_epoch_ms=max_statement_ms,
-            )
     return JobResult(
         rows_total=statements_total,
         rows_inserted=inserted,
