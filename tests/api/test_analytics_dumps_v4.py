@@ -2,10 +2,10 @@
 
 覆盖（docs/design/daily-sync-with-coverage.md §8.1）：
 - v4 daily 写入 ad_daily + ad_raw_log
-- v4 today 写入 ad_today（覆盖）
+- v4 today 已退役（2026-12-12 chore/retire-ad-today）：不写结构化表，
+  只归档 ad_raw_log，inserted=0（与 campaign-level endpoint 同语义）
 - monthly dump 被拒绝
-- 重复写入 daily → ON CONFLICT DO NOTHING（inserted=0）
-- 重复写入 today → ON CONFLICT DO UPDATE（值更新）
+- 重复写入 daily → ON CONFLICT DO UPDATE（inserted=1）
 - 缺 rows → 400
 - kind=daily 缺 day → 400
 - kind=monthly → 400
@@ -34,7 +34,6 @@ def _cleanup(db_engine):
     """Wipe TEST_ data from all analytics tables this test touches."""
     statements = (
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
-        "DELETE FROM plugin.ad_today WHERE seller_id = :s",
         "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
         "DELETE FROM plugin.campaign_opt_logs WHERE seller_id = :s",
@@ -106,15 +105,6 @@ def _ad_daily_count(db_engine) -> int:
         ).scalar()
 
 
-def _ad_today_count(db_engine) -> int:
-    with db_engine.connect() as conn:
-        # pi-lens-ignore: python-sql-injection
-        return conn.execute(
-            text("SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s"),
-            {"s": SELLER},
-        ).scalar()
-
-
 def _ad_raw_log_count(db_engine) -> int:
     with db_engine.connect() as conn:
         # pi-lens-ignore: python-sql-injection
@@ -142,21 +132,28 @@ def test_dumps_v4_daily(api_client, readwrite_key, db_engine):
 
 
 def test_dumps_v4_today(api_client, readwrite_key, db_engine):
-    """POST /dumps v4 kind=today 写入 ad_today（覆盖）。"""
-    r = _post(api_client, readwrite_key, _dump_body_v4(kind="today", day="2026-09-09"))
+    """POST /dumps v4 kind=today 已退役：不写结构化表，只归档 ad_raw_log。"""
+    body = _dump_body_v4(kind="today", day="2026-09-09")
+    r = _post(api_client, readwrite_key, body)
     assert r.status_code == 200, r.text
     data = r.json()["data"]
     assert data["kind"] == "today"
     assert data["day"] == "2026-09-09"
     assert data["rowCount"] == 1
-    assert data["inserted"] == 1
-    assert _ad_today_count(db_engine) == 1
+    assert data["inserted"] == 0
+    assert _ad_daily_count(db_engine) == 0
     assert _ad_raw_log_count(db_engine) == 1
+    with db_engine.connect() as conn:
+        archived = conn.execute(
+            text("SELECT response_body FROM plugin.ad_raw_log WHERE seller_id = :s"),
+            {"s": SELLER},
+        ).scalar_one()
+    # 与 daily 相同：product-level dump 的 rows 恢复进归档的 response.body.data.table
+    assert archived["body"]["data"]["table"] == body["dump"]["rows"]
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 def test_dumps_v4_roi_placeholder_preserves_all_31_rows_and_raw_archive(
-    api_client, readwrite_key, db_engine, kind
+    api_client, readwrite_key, db_engine
 ):
     """A TikTok unavailable ROI must not poison the complete persisted dump."""
     rows = [
@@ -171,7 +168,7 @@ def test_dumps_v4_roi_placeholder_preserves_all_31_rows_and_raw_archive(
         for index in range(31)
     ]
     rows[15]["onsite_mixed_real_roi2_shopping"] = "-"
-    body = _dump_body_v4(kind=kind, day="2026-11-14", rows=rows)
+    body = _dump_body_v4(kind="daily", day="2026-11-14", rows=rows)
     # Current plugins carry canonical rows once, without a duplicate response table.
     body["dump"]["response"]["body"]["data"] = {}
 
@@ -179,10 +176,7 @@ def test_dumps_v4_roi_placeholder_preserves_all_31_rows_and_raw_archive(
 
     assert response.status_code == 200, response.text
     assert response.json()["data"]["rowCount"] == 31
-    statement = {
-        "daily": "SELECT product_id, mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value, onsite_mixed_real_roi2_shopping FROM plugin.ad_daily WHERE seller_id = :seller ORDER BY product_id",
-        "today": "SELECT product_id, mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value, onsite_mixed_real_roi2_shopping FROM plugin.ad_today WHERE seller_id = :seller ORDER BY product_id",
-    }[kind]
+    statement = "SELECT product_id, mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value, onsite_mixed_real_roi2_shopping FROM plugin.ad_daily WHERE seller_id = :seller ORDER BY product_id"
     with db_engine.connect() as connection:
         stored = connection.execute(text(statement), {"seller": SELLER}).mappings().all()
         archived = connection.execute(
@@ -202,7 +196,6 @@ def test_dumps_v4_roi_placeholder_preserves_all_31_rows_and_raw_archive(
     assert rows[15]["onsite_mixed_real_roi2_shopping"] == "-"
 
 
-@pytest.mark.parametrize("kind", ["daily", "today"])
 @pytest.mark.parametrize(
     ("field", "invalid"),
     [
@@ -216,13 +209,13 @@ def test_dumps_v4_roi_placeholder_preserves_all_31_rows_and_raw_archive(
     ],
 )
 def test_dumps_v4_invalid_metrics_reject_complete_dump_with_field_diagnostic(
-    api_client, readwrite_key, db_engine, kind, field, invalid
+    api_client, readwrite_key, db_engine, field, invalid
 ):
     rows = [
         {"product_id": "TEST_VALID_BEFORE_INVALID", "mixed_real_cost": "10.00"},
         {"product_id": "TEST_INVALID_METRIC", field: invalid},
     ]
-    response = _post(api_client, readwrite_key, _dump_body_v4(kind=kind, rows=rows))
+    response = _post(api_client, readwrite_key, _dump_body_v4(kind="daily", rows=rows))
 
     assert response.status_code == 422, response.text
     error = response.json()
@@ -231,7 +224,6 @@ def test_dumps_v4_invalid_metrics_reject_complete_dump_with_field_diagnostic(
     assert field in error["message"]
     assert "rows[1]" in error["message"]
     assert _ad_daily_count(db_engine) == 0
-    assert _ad_today_count(db_engine) == 0
     assert _ad_raw_log_count(db_engine) == 0
 
 
@@ -285,9 +277,9 @@ def test_dumps_v4_daily_correction_updates_existing_natural_key(
     assert Decimal(str(cost)) == Decimal("200.00")
 
 
-def test_dumps_v4_today_overwrite(api_client, readwrite_key, db_engine):
-    """重复写入 today → ON CONFLICT DO UPDATE（值更新）。"""
-    rows_v1 = [
+def test_dumps_v4_today_repeat_archives_again(api_client, readwrite_key, db_engine):
+    """重复写入 today：每次追加一条 ad_raw_log 归档，结构化表始终不写。"""
+    rows = [
         {
             "product_id": "TEST_PROD_1",
             "mixed_real_cost": "100.00",
@@ -296,45 +288,16 @@ def test_dumps_v4_today_overwrite(api_client, readwrite_key, db_engine):
             "onsite_mixed_real_roi2_shopping": "10.00",
         }
     ]
-    rows_v2 = [
-        {
-            "product_id": "TEST_PROD_1",
-            "mixed_real_cost": "200.00",
-            "onsite_roi2_shopping_sku": 15,
-            "onsite_roi2_shopping_value": "3000.00",
-            "onsite_mixed_real_roi2_shopping": "20.00",
-        }
-    ]
-    r1 = _post(
-        api_client,
-        readwrite_key,
-        _dump_body_v4(kind="today", day="2026-09-09", rows=rows_v1),
-    )
-    assert r1.status_code == 200
-    assert r1.json()["data"]["inserted"] == 1
-    assert _ad_today_count(db_engine) == 1
-
-    r2 = _post(
-        api_client,
-        readwrite_key,
-        _dump_body_v4(kind="today", day="2026-09-09", rows=rows_v2),
-    )
-    assert r2.status_code == 200
-    assert _ad_today_count(db_engine) == 1  # still 1 row
-
-    # Verify the value was updated
-    from decimal import Decimal
-
-    with db_engine.connect() as conn:
-        # pi-lens-ignore: python-sql-injection
-        cost = conn.execute(
-            text(
-                "SELECT mixed_real_cost FROM plugin.ad_today "
-                "WHERE seller_id = :s AND day = '2026-09-09'"
-            ),
-            {"s": SELLER},
-        ).scalar()
-    assert Decimal(str(cost)) == Decimal("200.00")
+    for _ in range(2):
+        r = _post(
+            api_client,
+            readwrite_key,
+            _dump_body_v4(kind="today", day="2026-09-09", rows=rows),
+        )
+        assert r.status_code == 200
+        assert r.json()["data"]["inserted"] == 0
+    assert _ad_daily_count(db_engine) == 0
+    assert _ad_raw_log_count(db_engine) == 2
 
 
 # ─── v4 schema 校验 ────────────────────────────────────────────────
@@ -400,7 +363,7 @@ def test_dumps_v4_campaign_change_log_only_archives(
 ):
     """campaign_opt_log_list 是 campaign-level endpoint，rows 没有 product_id：
     - HTTP 200（不是 500）
-    - ad_daily / ad_today 全 0 行（不要污染 product 级结构化表）
+    - ad_daily 0 行（不要污染 product 级结构化表）
     - ad_raw_log 写 1 行（rows 完整保留在 response.body 存档）
     - response.kind = "campaign_level"（明确告诉插件这是 campaign-level）"""
     body = _dump_body_v4(
@@ -417,7 +380,6 @@ def test_dumps_v4_campaign_change_log_only_archives(
     assert data["inserted"] == 0  # 结构化表无新增
 
     assert _ad_daily_count(db_engine) == 0
-    assert _ad_today_count(db_engine) == 0
     assert _ad_raw_log_count(db_engine) == 1
     with db_engine.connect() as conn:
         cov_count = conn.execute(
@@ -629,7 +591,7 @@ def test_campaign_change_log_coverage_recovers_an_old_partial_archive(
 def test_dumps_v4_today_campaign_change_log_only_archives(
     api_client, readwrite_key, db_engine
 ):
-    """campaign_opt_log_list + kind=today 同样：rows 不进 ad_today，只进 ad_raw_log。"""
+    """campaign_opt_log_list + kind=today 同样：rows 不进结构化表，只进 ad_raw_log。"""
     body = _dump_body_v4(
         kind="today",
         day="2026-09-09",
@@ -641,5 +603,5 @@ def test_dumps_v4_today_campaign_change_log_only_archives(
     data = r.json()["data"]
     assert data["status"] == "campaign_level", data
     assert data["inserted"] == 0
-    assert _ad_today_count(db_engine) == 0
+    assert _ad_daily_count(db_engine) == 0
     assert _ad_raw_log_count(db_engine) == 1

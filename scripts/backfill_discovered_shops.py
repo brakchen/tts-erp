@@ -17,11 +17,9 @@ from sqlalchemy import text
 from tts_erp_v2.commerce.shop_metadata import upsert_shop_metadata
 from tts_erp_v2.db.base import get_session_factory
 
-
 _CANDIDATES = text("""
     WITH observed AS (
-        SELECT seller_id AS shop_id FROM plugin.ad_today
-        UNION SELECT seller_id FROM plugin.ad_daily
+        SELECT seller_id AS shop_id FROM plugin.ad_daily
         UNION SELECT seller_id FROM plugin.plugin_logs
         UNION SELECT shop_id FROM plugin.monitor_health
     )

@@ -4,6 +4,12 @@
 > wire contract 保留，但 monthly dump 与 coverage 均使用
 > `plugin.ad_raw_log(kind='monthly')`。下方结构化 monthly 表设计为历史方案。
 >
+> **Current storage note (migration 0109, 2026-12-12 chore/retire-ad-today):**
+> `plugin.ad_today` 已删除。插件自 2026-09-19 起不再上报 kind=today，
+> 「今天实时表」设计未再启用；`today` dump 只归档 `plugin.ad_raw_log`
+> （`inserted=0`），读侧（驾驶舱广告花费、同步进度、SPU ROI）全部只读
+> `plugin.ad_daily`。下方 `ad_today` 相关设计为历史方案。
+>
 > 状态：**待评审**
 > 影响仓库：`tts-erp`（服务端）+ `chrome-plugins/ads-data-sync`（插件）
 > 替代方案：`range-aggregate-history-sync.md`（v3 区间聚合，已搁置——区间覆盖缩窄风险无法结构性解决）

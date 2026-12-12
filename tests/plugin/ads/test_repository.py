@@ -31,7 +31,6 @@ def _wipe(db_engine) -> None:
     with db_engine.begin() as conn:
         # pi-lens-ignore: python-sql-injection — literal SQL
         conn.execute(text("DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%'"))
-        conn.execute(text("DELETE FROM plugin.ad_today WHERE seller_id LIKE 'TEST_%'"))
         conn.execute(
             text("DELETE FROM plugin.ad_coverage_daily WHERE seller_id LIKE 'TEST_%'")
         )
@@ -152,16 +151,16 @@ def test_upsert_daily_rows_idempotent(db_session):
 
 
 # ---------------------------------------------------------------------------
-# upsert_today_rows
+# upsert_today_rows（已退役：只归档 ad_raw_log，不写结构化表）
 # ---------------------------------------------------------------------------
 
 
-def test_upsert_today_rows_upserts(db_session):
-    """v4 today rows 写入 ad_today（ON CONFLICT DO UPDATE）。"""
+def test_upsert_today_rows_only_archives(db_session):
+    """v4 today dump 不再写结构化表；每次调用追加 1 行 ad_raw_log，返回 0。"""
     from tts_erp_v2.plugin.ads import repository
 
     rows = [_base_row()]
-    repository.upsert_today_rows(
+    inserted1 = repository.upsert_today_rows(
         db_session,
         seller_id=_SELLER,
         advertiser_id=_ADV,
@@ -177,17 +176,14 @@ def test_upsert_today_rows_upserts(db_session):
         request_id="TEST_today1",
         source="t",
     )
-
-    # Update same row with new cost → should update
-    rows2 = [_base_row(mixed_real_cost=200.00)]
-    repository.upsert_today_rows(
+    inserted2 = repository.upsert_today_rows(
         db_session,
         seller_id=_SELLER,
         advertiser_id=_ADV,
         endpoint=_ENDPOINT,
         campaign_id=_CAMPAIGN,
         day=date(2026, 9, 10),
-        rows=rows2,
+        rows=[_base_row(mixed_real_cost=200.00)],
         request_url="https://x/",
         request_body={},
         response_status=200,
@@ -197,11 +193,21 @@ def test_upsert_today_rows_upserts(db_session):
         source="t",
     )
 
+    assert inserted1 == 0
+    assert inserted2 == 0
     count = db_session.execute(
-        text("SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s"),
+        text("SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s"),
         {"s": _SELLER},
     ).scalar()
-    assert count == 1  # still one row (upsert)
+    assert count == 0
+    raw_count = db_session.execute(
+        text(
+            "SELECT count(*) FROM plugin.ad_raw_log "
+            "WHERE seller_id = :s AND kind = 'today'"
+        ),
+        {"s": _SELLER},
+    ).scalar()
+    assert raw_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -360,7 +366,7 @@ def test_upsert_daily_rows_campaign_level_only_archives(db_session):
 
 
 def test_upsert_today_rows_campaign_level_only_archives(db_session):
-    """campaign-level + kind=today:ad_today 不写,ad_raw_log 写 1 行。"""
+    """campaign-level + kind=today:结构化表不写,ad_raw_log 写 1 行。"""
     from tts_erp_v2.plugin.ads import repository
 
     inserted = repository.upsert_today_rows(
@@ -384,11 +390,11 @@ def test_upsert_today_rows_campaign_level_only_archives(db_session):
     )
     assert inserted == 0
 
-    today_count = db_session.execute(
-        text("SELECT count(*) FROM plugin.ad_today WHERE seller_id = :s"),
+    daily_count = db_session.execute(
+        text("SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s"),
         {"s": _SELLER},
     ).scalar()
-    assert today_count == 0
+    assert daily_count == 0
 
     raw_count = db_session.execute(
         text(

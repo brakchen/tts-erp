@@ -15,8 +15,8 @@ from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
 # 2026-09-15 之前从 plugin.ad_daily ∪ ad_today 全窗口累计（v7），ROI 分母恒定。
 # v8.1 修 v8 选错源问题：v8 误读 ad_today（已被遗弃的临时表，仅 09-13+ 2 天），
 # 切到 ad_daily 才是当前生产主源（覆盖 07-10 ~ 09-13，45 天 × 17k+ 行）。
-#   - 只读 plugin.ad_daily；ad_today 调为未来 merge job 重新启用后的回填目标，
-#     不进 SQL 取数路径。
+#   - 只读 plugin.ad_daily；ad_today 已于 2026-12-12 chore/retire-ad-today
+#     退役 DROP，不再存在。
 #   - 按 day BETWEEN :ws AND :we 裁剪（与销售/退款同语义）；:ws/:we 任一为 NULL
 #     时该侧条件短路（沿用 spu_roi 既有可空窗口约定）。
 # 已知数据窗口缺口：merge job 2026-09-13 禁用后 ad_daily 未增——09-14+ 选
