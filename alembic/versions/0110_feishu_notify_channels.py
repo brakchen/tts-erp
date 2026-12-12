@@ -18,8 +18,8 @@ from sqlalchemy import text
 
 from alembic import op
 
-revision: str = "0109_feishu_notify_channels"
-down_revision: str | None = "0108_sync_status_lights"
+revision: str = "0110_feishu_notify_channels"
+down_revision: str | None = "0109_retire_ad_today"
 branch_labels = None
 depends_on = None
 
