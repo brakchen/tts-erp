@@ -656,11 +656,10 @@ _SQL_ROI_PROJECTION_SCOPE_COUNTS_DAILY = text(
 )
 
 _SQL_ROI_PROJECTION = text(_SQL_ROI_PROJECTION_BODY + _SQL_ROI_PROJECTION_TAIL)
-_SQL_ROI_PROJECTION_DAILY = text(
-    _SQL_ROI_PROJECTION_BODY
-    + """
+_DAILY_LOSS_SELECT = """
     SELECT spu_pk,
            (order_at AT TIME ZONE :reporting_timezone)::date AS report_day,
+           {order_ids}
            coalesce(sum(confirmed_full_loss_qty) FILTER (
                WHERE is_current_window AND status = 'CANCELLED'), 0)
                AS full_loss_cancelled_qty,
@@ -682,6 +681,8 @@ _SQL_ROI_PROJECTION_DAILY = text(
     FROM line_facts
     GROUP BY spu_pk, report_day
     """
+_SQL_ROI_PROJECTION_DAILY = text(
+    _SQL_ROI_PROJECTION_BODY + _DAILY_LOSS_SELECT.format(order_ids="")
 )
 
 # 主表 SQL ── 行级取消/退货订单统计（v9：取消拆国内/海外两桶，
@@ -1027,18 +1028,13 @@ _SQL_ROI_UNATTRIBUTED = text(
 
 
 _SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
-_SQL_SHOP_DAILY_FULL_LOSS = with_resolved_shop_lines(_SQL_ROI_PROJECTION_DAILY)
-# Same classifier and aggregate expressions as the window projection, sliced
-# once by order day. The scope row preserves distinct multi-SPU order counts.
-_SQL_SHOP_DAILY_PROJECTION = with_resolved_shop_lines(text(
-    _SQL_ROI_PROJECTION_BODY + _SQL_ROI_PROJECTION_TAIL.replace(
-        "SELECT spu_pk,",
-        "SELECT spu_pk, (order_at AT TIME ZONE :reporting_timezone)::date AS report_day,",
-        1,
-    ).replace(
-        "GROUP BY GROUPING SETS ((spu_pk), ())",
-        "GROUP BY GROUPING SETS ((spu_pk, report_day), (report_day))",
-    )
+# Only the cockpit needs per-order keys to avoid charging confirmed losses twice.
+_SQL_SHOP_DAILY_FULL_LOSS = with_resolved_shop_lines(text(
+    _SQL_ROI_PROJECTION_BODY + _DAILY_LOSS_SELECT.format(order_ids="""
+        array_agg(DISTINCT order_pk) FILTER (
+            WHERE is_current_window AND status = 'CANCELLED'
+              AND is_completed_full_loss) AS cancelled_loss_orders,
+    """)
 ))
 
 

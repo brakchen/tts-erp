@@ -1,3 +1,5 @@
+export const forecastProfitNote = '按订单创建日统计，预测净利 = 已结算实际利润 + 未结算订单的昨日 V15 客观预测 − 当日广告费。数据不全时显示「—」。';
+
 export const metrics = {
   gmv: 'GMV', orders: '单量', adRoi: '广告 ROI', breakeven: '广告保本 ROI',
   ads: '广告成本', procurement: '采购成本', cost: '总成本', profit: '净利', forecast: '预测净利',

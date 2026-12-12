@@ -9,6 +9,7 @@ const point = {
   order_count: 3,
   ad_spend: '20.0000',
   net_profit: '12.0000',
+  forecast_profit: '9.5432',
   roi_real: '2.3456',
   roi_breakeven: '3.1200',
   ad_system_actual_roi: '1.9800',
@@ -18,6 +19,14 @@ const point = {
 describe('cockpit daily series decoding', () => {
   it('keeps the four server ROI ratios on every daily point', () => {
     expect(decodeSeriesPoint(point)).toEqual(point);
+  });
+
+  it('does not substitute net profit when a forecast is missing in a legacy response', () => {
+    const { forecast_profit, ...legacy } = point;
+    expect(decodeSeriesPoint(legacy)).toMatchObject({ forecast_profit: null, net_profit: point.net_profit });
+    expect(decodeSeriesPoint({ ...point, forecast_profit: null }).forecast_profit).toBeNull();
+    expect(decodeSeriesPoint(point).forecast_profit).toBe(forecast_profit);
+    expect(() => decodeSeriesPoint({ ...point, forecast_profit: 'bad' })).toThrow();
   });
 
   it('keeps a day without a sample as an explicit null', () => {

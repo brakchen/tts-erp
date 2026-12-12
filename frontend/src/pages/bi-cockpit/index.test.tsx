@@ -102,6 +102,7 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
+    expect(screen.getByText(/虚线为预测净利.*订单创建日.*结算后.*断线/)).toBeVisible();
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();

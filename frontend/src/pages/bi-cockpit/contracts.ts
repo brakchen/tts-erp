@@ -38,6 +38,7 @@ export interface CockpitSeriesPoint {
   order_count: number;
   ad_spend: DecimalText;
   net_profit: DecimalText;
+  forecast_profit: DecimalText;
   roi_real: DecimalText;
   roi_breakeven: DecimalText;
   ad_system_actual_roi: DecimalText;
@@ -168,6 +169,7 @@ export function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
     order_count: count(row.order_count),
     ad_spend: decimalText(row.ad_spend),
     net_profit: decimalText(row.net_profit),
+    forecast_profit: decimalText(row.forecast_profit),
     roi_real: requiredDecimalText(row.roi_real),
     roi_breakeven: requiredDecimalText(row.roi_breakeven),
     ad_system_actual_roi: requiredDecimalText(row.ad_system_actual_roi),

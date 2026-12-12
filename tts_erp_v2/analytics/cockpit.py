@@ -133,6 +133,7 @@ ORDER BY d.day, s.id
 
 _SHOPS_SQL = """
 SELECT s.id AS shop_pk,
+       s.platform,
        s.shop_id,
        s.account_name,
        s.shop_alias,
@@ -1609,10 +1610,14 @@ def _cockpit_payload(
         roi_by_day = {item.day: item for item in daily.roi}
 
     aligned_days: dict[date | None, shop_comparison.Facts] | None = None
+    forecast_days: dict[date, shop_comparison.Facts] = defaultdict(shop_comparison.Facts)
+    forecast_scope = False
     if profit_basis == "shop_comparison":
         aligned_days = defaultdict(shop_comparison.Facts)
         aligned_start = previous_window.start if previous_window else start_date
         for shop in shop_meta:
+            include_forecast = shop_pk is not None or shop_comparison.comparison_number(shop) is not None
+            forecast_scope |= include_forecast
             try:
                 shop_zone = reporting_timezone(session, shop_pk=int(shop["shop_pk"]))
             except ReportingTimezoneUnavailable:
@@ -1622,8 +1627,11 @@ def _cockpit_payload(
             for day, fact in shop_comparison.read_shop_days(
                 session, shop, start=aligned_start, end=end_date, zone=shop_zone,
                 now=calculated_at, rates=(usd_cny, vnd_per_cny),
+                include_forecast=include_forecast, forecast_start=start_date,
             ).items():
                 aligned_days[day].add(fact)
+                if include_forecast and day is not None:
+                    forecast_days[day].add(fact)
         financials = shop_comparison.window_totals(aligned_days, start_date, end_date)
         totals_payload.update(
             net_revenue=_money(financials.revenue if financials.has_revenue_inputs else None),
@@ -1703,8 +1711,12 @@ def _cockpit_payload(
         )
         if aligned_days is not None:
             for row in series:
-                fact = aligned_days.get(date.fromisoformat(row["date"]))
+                day = date.fromisoformat(row["date"])
+                fact = aligned_days.get(day)
                 row["ad_spend"] = _money(fact.ads if fact else Decimal(0))
+                row["forecast_profit"] = _money(
+                    forecast_days[day].forecast_profit if forecast_scope else None
+                )
 
     # Preaggregated and live profitability share the Vietnam calendar.
     totals_source = "preagg" if spu_preagg is not None else "engine"

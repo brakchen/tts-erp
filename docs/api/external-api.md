@@ -53,7 +53,7 @@ credential kinds:
 | Operator console (HTML) | `GET /v2/pages/manual-costs` | readonly (browser → 302 login) |
 | SPU 盈利看板主表 | `GET /v2/analytics/spu-roi` | readonly — 实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
 | SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
-| 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总/Top SPU 复用 SPU 盈利引擎；日趋势读 `commerce` + `plugin.ad_daily`，日净利由同一 v10 公式按订单归属日重算（不含预计利润）；口径见 [`../design/bi-cockpit.md`](../design/bi-cockpit.md) |
+| 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总和 Top SPU 复用 SPU 盈利引擎。页面传 `profit_basis=shop_comparison` 时，日趋势另含 V15 预测净利。详见[驾驶舱设计](../design/bi-cockpit.md)。 |
 | 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
 | 重点关注 SPU 页面 (HTML) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
@@ -414,7 +414,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | --- | --- | --- |
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认店铺当地 T-1。 |
-| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**：开始/结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。KPI/净利/ROI 来自 `/v2/analytics/spu-roi` 同一引擎；日趋势（含逐日净利与**按天四个 ROI**）与店铺对比来自 `commerce.sales_orders` + `plugin.ad_daily` 及同一 v10 公式，预聚合可用时改读 `analytics.bi_shop_daily`。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。不提供自助查询构造。 |
+| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与正式 V15 订单贡献。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
@@ -1444,27 +1444,27 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 3 店至 8 店店号开头的店铺。`current` 为期间指标，`days` 按日期排列。
 金额为人民币十进制字符串。采购单价取所属商品的当前人民币维护价，缺价的出单件数以
 `defaultPurchaseUnitCost`（默认 40 元/件）估算。采购成本按已付款订单计算。总成本另含取消全损货本
-和广告成本，净利、预测净利与广告保本 ROI 使用该成本口径。
+和广告成本，净利与广告保本 ROI 使用该成本口径。
 无解的比率为 null。
-广告实时表与日表按店铺、广告账户、接口、计划、商品和日期去重，取更新时间最新的记录，同一时间优先日表。
+广告按店铺和经营日汇总 `plugin.ad_daily` 商品日报花费。
 `defaultPriceLines` 为本期使用默认采购价的明细条数。
 `missingPrices` 仍记录缺采购价或件数的明细条数。
 没有件数时，采购成本和总成本为 null。
-`missingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、预测净利、
+`missingSales` 记录缺销售单价或件数的明细条数，涉及的 GMV、净利、
 广告保本 ROI 为 null。`unlinkedLines` 记录无法关联商品的明细，
 其已知件数可估算采购成本，受影响的利润和广告保本 ROI 为 null。
 `missingLossQuantities` 为取消全损但缺件数的明细条数，涉及的总成本和利润为 null。
 
-`days[].values.forecast` 为对应经营日的预测净利。
-每个日桶复用共享盈利引擎的 30 天成熟样本、7 天等待期与同一计算时点；样本独立于图表日期，
-仅预测该日满足既有预测对象条件的订单。以共享预测净收入减当日的采购、取消全损货本和广告成本，
-不在浏览器计算或按期间预测值分摊。无预测对象时等于当日净利；有预测对象但样本不足或必需事实缺失时为 null，
-无活动日期为零。全部店铺逐日累加各店结果，任一有活动店铺该日预测不可用则汇总预测为 null。
-期间预测保留原有整窗计算；预测中的非负截断按各自日桶/整窗执行，不保证每日预测之和等于期间预测。
+`days[].values.forecast` 是按越南订单创建日归属的预测净利，`current.forecast` 汇总所选期间。
+每单只取一份广告前贡献。已确认结果使用留档的实际净收入、汇率和成本，已回收货品免扣货本。
+留档前的历史订单及刚支付的账单按完整 PAID 流水核对，使用当前驾驶舱汇率及采购成本。
+未结清订单取越南昨日正式 V15 批次的 `expected_cny`，含处理中金额。两类贡献均已计入货本，合并后按店铺日扣一次广告费。
+无活动日为零，纯广告日为负广告费。缺少必要预测或结清依据时，该店当日、包含该日的期间和对应跨店合计为 null。
 
 驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
 广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围
-相同的情况下，两块净利采用相同口径。调用方省略参数时保留原有接口口径。
+相同的情况下，两块净利采用相同口径。`series[].forecast_profit` 为上述每日预测净利（四位小数的人民币字符串或 null）。
+全店预测覆盖对比表内有权查看的 3 至 8 店，单店请求仅计该店。省略参数时保留原接口，不附加预测字段。
 
 
 SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone`、`meta.projection.timezone` 声明 `Asia/Ho_Chi_Minh`。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。

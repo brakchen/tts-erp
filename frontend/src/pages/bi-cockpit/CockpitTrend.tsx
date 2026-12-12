@@ -15,7 +15,7 @@ export default function CockpitTrend({ rows }: { rows: CockpitSeriesPoint[] }) {
   if (rows.length === 0) {
     return <p className="text-sm text-muted">当前范围暂无每日数据</p>;
   }
-  return <div className="min-w-0 w-full" role="img" aria-label={`GMV、广告花费与订单数每日趋势，共 ${rows.length} 天；滚轮或拖动滑块可缩放日期与金额范围`}>
+  return <div className="min-w-0 w-full overflow-hidden" role="img" aria-label={`GMV、净利、预测净利、广告花费与订单数每日趋势，共 ${rows.length} 天。滚轮或拖动滑块可缩放日期与金额范围`}>
     <ReactEChartsCore echarts={echarts} option={option} opts={{ renderer: 'canvas' }} style={{ height: 300, width: '100%' }} />
   </div>;
 }

@@ -38,7 +38,7 @@
 | `rilldata/rill` | 3,023 | 2021-12 | 2026-12-06 | 面向文件/数仓 + DuckDB，不适合直接挂业务库 |
 | `frappe/insights` | 1,054 | 2022-06 | 2026-12-04 | 技术栈接近（React），但绑定 Frappe 框架 |
 
-**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Legend`/`Tooltip`/`CanvasRenderer` 控制包体。日趋势在同图叠加 GMV、净利、广告花费（左轴 CNY）与订单数（右轴），点击图例可隐藏或显示单条曲线；净利为逐日重算值，不包含预计利润。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
+**结论**：三个条件同时满足的项目里没有能直接嵌入 FastAPI + React 内网 ERP 的完整驾驶舱；能直接嵌入的成熟项目全部创建于 2015–2021，代价是第二套服务、账号与数据库凭据。因此采用原生页面 + **Apache ECharts 6.1.0**（Apache-2.0，<https://github.com/apache/echarts>）和 **echarts-for-react 3.1.0**（MIT，<https://github.com/hustcc/echarts-for-react>）绘制趋势与店铺对比；按需注册 `LineChart`/`BarChart` 与 `Grid`/`Legend`/`Tooltip`/`CanvasRenderer` 控制包体。日趋势在同图叠加 GMV、净利、预测净利、广告花费（左轴 CNY）与订单数（右轴），点击图例可隐藏或显示单条曲线。净利和预测净利独立展示。不引入独立 BI 服务。后续如确需自助分析，再单独评估 Metabase 只读嵌入。
 
 ## 3. 接口契约
 
@@ -118,16 +118,14 @@
 
 店铺经营对比表是纯展示：表头与单元格都不是按钮，不选中列或店铺，不显示较上期差额，点击也不发起请求。
 
-表格下方不渲染任何对比图表（各店指标变化柱图与每日净利 / 预测净利折线图已按需求移除），
-对比区只保留表格与缺失提示；提示按店铺逐行列出。按默认单价估算采购成本的提示行已按需求移除，
+对比区只保留表格、预测净利口径说明与各店缺失提示。按默认单价估算采购成本的提示行已按需求移除，
 接口仍返回 `days` 与 `defaultPriceLines`，前端不再消费；
 上期窗口已停算，接口不再返回 `previous` / `previousDays` 及各 `previous*` 计数。
 
-每日预测由共享盈利引擎复用窗口预测分类 SQL 和 `calculate_projection`，在同一快照下批量按订单归属日分桶，
-共用独立于经营日期的成熟样本和全范围订单去重。每店只增加一条批量查询，不按天重复查询引擎；
-普通驾驶舱下方数据读取不额外计算预测。日级计算只处理当天有销售、全损或预测事实的 SPU，
-完整成熟样本仍由全范围订单去重行提供，不把全部目录商品与全部历史日期做笛卡尔计算。
-金额、样本不足、空日和跨店缺失传播见[API 契约](../api/external-api.md#经营驾驶舱店铺对比)。
+每日趋势在金额轴新增「预测净利」虚线，菱形标出有值的日期，空值处断开。原净利和四个 ROI 保持各自的口径。
+店铺表和趋势共用 `shop_comparison.read_shop_days`。服务端按越南订单创建日汇总已结清实际贡献和未结清 V15 客观贡献，再扣一次当日广告费。
+先确定越南昨日的正式批次，再按订单匹配，避免同一订单在多日快照里反复出现。确认结算后，同一创建日的历史利润随之更新。
+金额、空日和跨店缺失传播见[API 契约](../api/external-api.md#经营驾驶舱店铺对比)。
 
 汇率来自 `fx.*` 缓存快照，与利润引擎 `_resolve_conversion_rates` 共用同一个 owner；缺失时返回 `503 FX_RATE_UNAVAILABLE`。
 
