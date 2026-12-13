@@ -24,8 +24,11 @@
 最近同步时间，以及妙手流水线最近一次成功同步。广告消耗优先取已完成 T+0
 轮次的最大源观察时间，旧数据回退到事实最近写入，使用独立 2 小时 stale 阈值。
 其他页头数据源仍在距最近同步超过 48 小时时返回 ``crit``，48 小时内返回 ``ok``，
-无同步时间为 ``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 与红灯
-使用同一个阈值，不影响控制台按作业周期判灯的规则。
+无同步时间为 ``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 固定为
+字面 48 小时口径（契约见 ``docs/api/external-api.md``），与各来源自己的
+severity 阈值解耦：severity 可能用更短阈值判红灯（如广告消耗 2 小时），但
+``stale_48h`` 只在距最近同步超过 48 小时时为 ``true``，前端只按它弹
+「已超过 48 小时」持久提醒。
 
 ``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
 全店铺视角的广告消耗（已完成轮次最大源观察时间，旧数据回退事实写入，2 小时规则）/ 广告状态
@@ -309,6 +312,8 @@ class FreshnessSourceOut(BaseModel):
     last_status: str | None = None
     severity: str
     detail: str | None = None
+    #: 字面 48 小时口径（距最近同步 >48h），与各来源自己的 severity 阈值
+    #: （如广告 2 小时）解耦；前端只按它弹「已超过 48 小时」滞后提醒。
     stale_48h: bool
 
 
@@ -410,7 +415,7 @@ def _source(
         last_status=last_status,
         severity=severity,
         detail=detail,
-        stale_48h=severity == "crit",
+        stale_48h=_is_stale_48h(synced_at, now),
     )
 
 

@@ -1,5 +1,17 @@
 # tts-erp CHANGELOG
 
+## 2026-12-14 — 修复 freshness `stale_48h` 误报「已超过 48 小时」
+
+- `GET /v2/sync/freshness` 各来源的 `stale_48h` 曾直接取 `severity == "crit"`，
+  与判灯阈值耦合：广告消耗 T+0 上线后用独立 2 小时判灯，广告只要滞后 2~48h
+  就被标 `stale_48h=true`，SPU ROI 页面随即弹出「已超过 48 小时未同步」的
+  持久提醒，属于误报。
+- 恢复契约字面口径：`stale_48h` 固定按 `server_time - synced_at > 48h` 判定，
+  与各来源自己的 severity 阈值解耦；各源判灯行为（订单/物流/妙手 48h 可配、
+  广告 2 小时）不变。回归测试覆盖广告 1h/3h/49h 三档。
+- 契约同步：`docs/api/external-api.md` freshness 行补充广告 T+0 轮次取数口径、
+  广告独立 2 小时阈值与 `stale_48h` 解耦说明。
+
 ## 2026-12-13 — 广告 T+0 小时级快照同步
 
 - 新增 `0115_ads_t0_hourly_sync`：`plugin.ad_daily` 增加 `observed_at/source_kind/snapshot_id`，

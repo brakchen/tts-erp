@@ -1,6 +1,7 @@
 """GET /v2/sync/freshness — SPU ROI 页头四类同步时间。
 
-广告取该店 plugin.ad_daily 最近写入；订单和物流优先取
+广告优先取已完成 T+0 轮次（plugin.ad_sync_runs）最大源观察时间，
+无轮次回退 plugin.ad_daily 最近写入；订单和物流优先取
 extra.shop_id 归因的成功 sync_jobs，没有归因行时回退 sync_cursors；
 妙手取注册表内 miaoshou.* 最近一次成功。只断言 TEST_ 行，不碰真实作业。
 """
@@ -227,6 +228,52 @@ def test_freshness_reports_shop_job_ad_rows_and_miaoshou(
     assert abs(
         _parse(miaoshou["synced_at"]) - (now + timedelta(minutes=5, seconds=20))
     ) < timedelta(seconds=2)
+
+
+@pytest.mark.parametrize(
+    ("hours_ago", "expected_severity", "expected_stale_48h"),
+    [
+        (1, "ok", False),
+        (3, "crit", False),
+        (49, "crit", True),
+    ],
+)
+def test_ads_stale_48h_is_literal_48h_not_severity_threshold(
+    api_client,
+    readonly_key,
+    db_engine,
+    freshness_shop: int,
+    hours_ago: int,
+    expected_severity: str,
+    expected_stale_48h: bool,
+) -> None:
+    """广告 2 小时判灯只影响 severity；stale_48h 固定字面 48 小时口径。"""
+    now = datetime.now(UTC)
+    with Session(db_engine) as sess:
+        sess.add(
+            AdDaily(
+                seller_id=SHOP_ID,
+                advertiser_id="TEST_adv",
+                campaign_id="TEST_c",
+                product_id="TEST_p",
+                endpoint="TEST_ep",
+                day=date(2026, 10, 1),
+                updated_at=now - timedelta(hours=hours_ago),
+            )
+        )
+        sess.commit()
+
+    response = api_client.get(
+        "/v2/sync/freshness",
+        params={"shop_pk": freshness_shop},
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert response.status_code == 200, response.text
+    ads = next(
+        item for item in response.json()["sources"] if item["key"] == "ads"
+    )
+    assert ads["severity"] == expected_severity
+    assert ads["stale_48h"] is expected_stale_48h
 
 
 def test_freshness_falls_back_to_cursor_and_flags_failed_run(
