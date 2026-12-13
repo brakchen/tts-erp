@@ -32,7 +32,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import event, text
+
+# 2026-12-13 统计投影下线（逻辑保留待恢复）：event 仅被注释保留的查询计数用例使用，
+# 恢复时改回 `from sqlalchemy import event, text`。
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests._job_invocation import authorize_test_shop
@@ -1435,23 +1438,37 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["roi_breakeven"] == "2.14"
     assert item["cpa"] == cny4_from_usd("2")
 
-    # 物流终态样本独立于结算：一笔成功送达、没有拒收全损，风险率为 0。
-    assert item["projection_status"] == "no_unsettled_orders"
-    assert item["projection_terminal_basis_order_count"] == 1
-    assert item["projection_terminal_full_loss_order_count"] == 0
-    assert item["projection_terminal_full_loss_qty"] == 0
-    assert item["projection_completed_basis_order_count"] == 2
-    assert item["projection_completed_full_loss_order_count"] == 0
-    assert item["completed_full_loss_rate"] == "0.0000"
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_status"] == "no_unsettled_orders"
+    assert item["projection_status"] is None
+    # assert item["projection_terminal_basis_order_count"] == 1
+    assert item["projection_terminal_basis_order_count"] is None
+    # assert item["projection_terminal_full_loss_order_count"] == 0
+    assert item["projection_terminal_full_loss_order_count"] is None
+    # assert item["projection_terminal_full_loss_qty"] == 0
+    assert item["projection_terminal_full_loss_qty"] is None
+    # assert item["projection_completed_basis_order_count"] == 2
+    assert item["projection_completed_basis_order_count"] is None
+    # assert item["projection_completed_full_loss_order_count"] == 0
+    assert item["projection_completed_full_loss_order_count"] is None
+    # assert item["completed_full_loss_rate"] == "0.0000"
+    assert item["completed_full_loss_rate"] is None
     # 送达样本只含已送达的 o1；已付款国内取消的 o2 无送达证据，不进入送达样本。
     # o1 有完结退货退款（RETURN_AND_REFUND），按全损=已送达全损+退货退款计入分子。
-    assert item["projection_delivered_basis_order_count"] == 1
-    assert item["projection_delivered_full_loss_order_count"] == 1
-    assert item["delivered_full_loss_rate"] == "1.0000"
-    assert item["projection_refund_amount_rate"] == "0.0000"
-    assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
-    assert item["projected_net_profit"] == item["net_profit"]
-    assert item["projected_roi_real"] == item["roi_real"]
+    # assert item["projection_delivered_basis_order_count"] == 1
+    assert item["projection_delivered_basis_order_count"] is None
+    # assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] is None
+    # assert item["delivered_full_loss_rate"] == "1.0000"
+    assert item["delivered_full_loss_rate"] is None
+    # assert item["projection_refund_amount_rate"] == "0.0000"
+    assert item["projection_refund_amount_rate"] is None
+    # assert Decimal(item["projected_future_full_loss_qty"]) == Decimal(0)
+    assert item["projected_future_full_loss_qty"] is None
+    # assert item["projected_net_profit"] == item["net_profit"]
+    assert item["projected_net_profit"] is None
+    # assert item["projected_roi_real"] == item["roi_real"]
+    assert item["projected_roi_real"] is None
 
     # meta v10：阈值与公式说明也由后端返回，前端只渲染。
     assert body["meta"]["rubric_version"] == RUBRIC_VERSION
@@ -1514,47 +1531,66 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
 
-    vnd_cny = USD_CNY / USD_VND
-    one_minus_fee = Decimal(1) - FEE_BASELINE
-    # 送达样本：DELIVERED 已结算、取消但有送达证据、DELIVERED 全额退款三单；
-    # 分子只含送达后全额退款一单。终局退回与海外取消全损不进入送达样本。
-    delivered_full_loss_rate = Decimal(1) / Decimal(3)
-    risk_sales_after_fee = Decimal(200_000) * one_minus_fee * vnd_cny
-    expected_future_refund = risk_sales_after_fee * delivered_full_loss_rate
-    expected_unsettled_net = risk_sales_after_fee - expected_future_refund
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影计算与断言不再有效。
+    # vnd_cny = USD_CNY / USD_VND
+    # one_minus_fee = Decimal(1) - FEE_BASELINE
+    # # 送达样本：DELIVERED 已结算、取消但有送达证据、DELIVERED 全额退款三单；
+    # # 分子只含送达后全额退款一单。终局退回与海外取消全损不进入送达样本。
+    # delivered_full_loss_rate = Decimal(1) / Decimal(3)
+    # risk_sales_after_fee = Decimal(200_000) * one_minus_fee * vnd_cny
+    # expected_future_refund = risk_sales_after_fee * delivered_full_loss_rate
+    # expected_unsettled_net = risk_sales_after_fee - expected_future_refund
 
-    assert item["projection_basis_order_count"] == 3
-    assert item["projection_terminal_basis_order_count"] == 4
-    assert item["projection_terminal_basis_sales"] == m4(
-        Decimal(400_000) * vnd_cny
-    )
-    assert item["projection_terminal_full_loss_sales"] == m4(
-        Decimal(100_000) * vnd_cny
-    )
-    assert item["projection_terminal_full_loss_order_count"] == 1
-    assert item["projection_terminal_full_loss_qty"] == 1
-    assert item["projection_completed_basis_order_count"] == 6
-    assert item["projection_completed_full_loss_order_count"] == 3
-    assert item["completed_full_loss_rate"] == "0.5000"
-    assert item["projection_delivered_basis_order_count"] == 3
-    assert item["projection_delivered_full_loss_order_count"] == 1
-    assert item["delivered_full_loss_rate"] == "0.3333"
-    assert item["projection_refund_amount_rate"] == "0.2500"
-    assert Decimal(item["projected_future_full_loss_order_count"]) == (
-        Decimal(1) / Decimal(3)
-    )
-    assert Decimal(item["projected_future_full_loss_qty"]) == (
-        Decimal(2) * delivered_full_loss_rate
-    )
-    assert Decimal(item["projected_future_refund_amount"]) == (
-        expected_future_refund.quantize(_Q4, rounding=ROUND_HALF_UP)
-    )
-    assert item["projected_unsettled_net"] == m4(expected_unsettled_net)
-    # Four sold units plus two strict-loss cancelled units each cost 40 CNY.
-    expected_projected_profit = (
-        Decimal(100_000) * vnd_cny + expected_unsettled_net - Decimal(240)
-    )
-    assert item["projected_net_profit"] == m4(expected_projected_profit)
+    # assert item["projection_basis_order_count"] == 3
+    assert item["projection_basis_order_count"] is None
+    # assert item["projection_terminal_basis_order_count"] == 4
+    assert item["projection_terminal_basis_order_count"] is None
+    # assert item["projection_terminal_basis_sales"] == m4(
+    #     Decimal(400_000) * vnd_cny
+    # )
+    assert item["projection_terminal_basis_sales"] is None
+    # assert item["projection_terminal_full_loss_sales"] == m4(
+    #     Decimal(100_000) * vnd_cny
+    # )
+    assert item["projection_terminal_full_loss_sales"] is None
+    # assert item["projection_terminal_full_loss_order_count"] == 1
+    assert item["projection_terminal_full_loss_order_count"] is None
+    # assert item["projection_terminal_full_loss_qty"] == 1
+    assert item["projection_terminal_full_loss_qty"] is None
+    # assert item["projection_completed_basis_order_count"] == 6
+    assert item["projection_completed_basis_order_count"] is None
+    # assert item["projection_completed_full_loss_order_count"] == 3
+    assert item["projection_completed_full_loss_order_count"] is None
+    # assert item["completed_full_loss_rate"] == "0.5000"
+    assert item["completed_full_loss_rate"] is None
+    # assert item["projection_delivered_basis_order_count"] == 3
+    assert item["projection_delivered_basis_order_count"] is None
+    # assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] is None
+    # assert item["delivered_full_loss_rate"] == "0.3333"
+    assert item["delivered_full_loss_rate"] is None
+    # assert item["projection_refund_amount_rate"] == "0.2500"
+    assert item["projection_refund_amount_rate"] is None
+    # assert Decimal(item["projected_future_full_loss_order_count"]) == (
+    #     Decimal(1) / Decimal(3)
+    # )
+    assert item["projected_future_full_loss_order_count"] is None
+    # assert Decimal(item["projected_future_full_loss_qty"]) == (
+    #     Decimal(2) * delivered_full_loss_rate
+    # )
+    assert item["projected_future_full_loss_qty"] is None
+    # assert Decimal(item["projected_future_refund_amount"]) == (
+    #     expected_future_refund.quantize(_Q4, rounding=ROUND_HALF_UP)
+    # )
+    assert item["projected_future_refund_amount"] is None
+    # assert item["projected_unsettled_net"] == m4(expected_unsettled_net)
+    assert item["projected_unsettled_net"] is None
+    # # Four sold units plus two strict-loss cancelled units each cost 40 CNY.
+    # expected_projected_profit = (
+    #     Decimal(100_000) * vnd_cny + expected_unsettled_net - Decimal(240)
+    # )
+    # assert item["projected_net_profit"] == m4(expected_projected_profit)
+    assert item["projected_net_profit"] is None
 
 
 def test_spu_roi_projects_unsettled_orders_from_independent_samples(
@@ -1574,49 +1610,68 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     item = body["items"][0]
 
     vnd_cny = USD_CNY / USD_VND
-    one_minus_fee = Decimal(1) - FEE_BASELINE
-    # 已结算 DELIVERED 单带完结退货退款（RETURN_AND_REFUND），全损率 = 1/1 = 1。
-    # 风险池 600,000 VND 全额折损：终局退款 = 风险池费后收入，未来新增
-    # 退款 = 600k − 已确认 100k = 500k。
-    projected_terminal_refund = Decimal(600_000) * one_minus_fee * vnd_cny
-    confirmed_unsettled_refund = Decimal(100_000) * one_minus_fee * vnd_cny
-    projected_unsettled_net = Decimal(0)
-    projected_net_revenue = Decimal(600_000) * vnd_cny + projected_unsettled_net
-    projected_net_profit = (
-        projected_net_revenue - Decimal(640) - Decimal(10) * USD_CNY
-    )
-    # 两单在途 6 件全计入预测全损：6 件 × 默认成本 40 CNY = 240 CNY。
-    projected_future_full_loss_qty = Decimal(6)
-    projected_terminal_full_loss_qty = Decimal(6)
-    projected_full_loss_cost = Decimal(240)
-    projected_nc_prime = projected_net_revenue - projected_full_loss_cost
-    projected_cogs_kept = Decimal(400)
-    projected_roi = projected_nc_prime / (Decimal(10) * USD_CNY)
-    projected_ad_gmv = Decimal(100) * USD_CNY
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影期望值不再计算。
+    # one_minus_fee = Decimal(1) - FEE_BASELINE
+    # # 已结算 DELIVERED 单带完结退货退款（RETURN_AND_REFUND），全损率 = 1/1 = 1。
+    # # 风险池 600,000 VND 全额折损：终局退款 = 风险池费后收入，未来新增
+    # # 退款 = 600k − 已确认 100k = 500k。
+    # projected_terminal_refund = Decimal(600_000) * one_minus_fee * vnd_cny
+    # confirmed_unsettled_refund = Decimal(100_000) * one_minus_fee * vnd_cny
+    # projected_unsettled_net = Decimal(0)
+    # projected_net_revenue = Decimal(600_000) * vnd_cny + projected_unsettled_net
+    # projected_net_profit = (
+    #     projected_net_revenue - Decimal(640) - Decimal(10) * USD_CNY
+    # )
+    # # 两单在途 6 件全计入预测全损：6 件 × 默认成本 40 CNY = 240 CNY。
+    # projected_future_full_loss_qty = Decimal(6)
+    # projected_terminal_full_loss_qty = Decimal(6)
+    # projected_full_loss_cost = Decimal(240)
+    # projected_nc_prime = projected_net_revenue - projected_full_loss_cost
+    # projected_cogs_kept = Decimal(400)
+    # projected_roi = projected_nc_prime / (Decimal(10) * USD_CNY)
+    # projected_ad_gmv = Decimal(100) * USD_CNY
 
-    assert item["projection_status"] == "available"
-    assert item["projection_basis_order_count"] == 1
-    assert item["projection_basis_qty"] == 10
-    assert item["projection_basis_sales"] == m4(Decimal(1_000_000) * vnd_cny)
-    assert item["projection_basis_refund_amount"] == m4(
-        Decimal(200_000) * vnd_cny
-    )
-    assert item["projection_terminal_basis_order_count"] == 1
-    assert item["projection_terminal_basis_sales"] == m4(
-        Decimal(1_000_000) * vnd_cny
-    )
-    assert item["projection_terminal_full_loss_sales"] == "0.0000"
-    assert item["projection_terminal_full_loss_order_count"] == 0
-    assert item["projection_terminal_full_loss_qty"] == 0
-    assert item["projection_completed_basis_order_count"] == 1
-    assert item["projection_completed_full_loss_order_count"] == 0
-    assert item["completed_full_loss_rate"] == "0.0000"
-    # 送达样本与已完结样本一致：已结算订单状态为 DELIVERED，两单在途无送达证据。
-    # 已结算单带完结退货退款，按全损=已送达全损+退货退款计入分子，全损率=1/1。
-    assert item["projection_delivered_basis_order_count"] == 1
-    assert item["projection_delivered_full_loss_order_count"] == 1
-    assert item["delivered_full_loss_rate"] == "1.0000"
-    assert item["projection_refund_amount_rate"] == "0.0000"
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_status"] == "available"
+    assert item["projection_status"] is None
+    # assert item["projection_basis_order_count"] == 1
+    assert item["projection_basis_order_count"] is None
+    # assert item["projection_basis_qty"] == 10
+    assert item["projection_basis_qty"] is None
+    # assert item["projection_basis_sales"] == m4(Decimal(1_000_000) * vnd_cny)
+    assert item["projection_basis_sales"] is None
+    # assert item["projection_basis_refund_amount"] == m4(
+    #     Decimal(200_000) * vnd_cny
+    # )
+    assert item["projection_basis_refund_amount"] is None
+    # assert item["projection_terminal_basis_order_count"] == 1
+    assert item["projection_terminal_basis_order_count"] is None
+    # assert item["projection_terminal_basis_sales"] == m4(
+    #     Decimal(1_000_000) * vnd_cny
+    # )
+    assert item["projection_terminal_basis_sales"] is None
+    # assert item["projection_terminal_full_loss_sales"] == "0.0000"
+    assert item["projection_terminal_full_loss_sales"] is None
+    # assert item["projection_terminal_full_loss_order_count"] == 0
+    assert item["projection_terminal_full_loss_order_count"] is None
+    # assert item["projection_terminal_full_loss_qty"] == 0
+    assert item["projection_terminal_full_loss_qty"] is None
+    # assert item["projection_completed_basis_order_count"] == 1
+    assert item["projection_completed_basis_order_count"] is None
+    # assert item["projection_completed_full_loss_order_count"] == 0
+    assert item["projection_completed_full_loss_order_count"] is None
+    # assert item["completed_full_loss_rate"] == "0.0000"
+    assert item["completed_full_loss_rate"] is None
+    # # 送达样本与已完结样本一致：已结算订单状态为 DELIVERED，两单在途无送达证据。
+    # # 已结算单带完结退货退款，按全损=已送达全损+退货退款计入分子，全损率=1/1。
+    # assert item["projection_delivered_basis_order_count"] == 1
+    assert item["projection_delivered_basis_order_count"] is None
+    # assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] is None
+    # assert item["delivered_full_loss_rate"] == "1.0000"
+    assert item["delivered_full_loss_rate"] is None
+    # assert item["projection_refund_amount_rate"] == "0.0000"
+    assert item["projection_refund_amount_rate"] is None
     assert item["full_loss_exposure_unsettled_order_count"] == 2
     # The in-transit partial refund is known revenue loss, not confirmed full loss.
     assert item["confirmed_full_loss_exposure_order_count"] == 0
@@ -1636,79 +1691,102 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
         Decimal(100_000) * vnd_cny
     )
     assert item["confirmed_unsettled_full_loss_order_count"] == 0
-    assert Decimal(item["projected_future_refund_amount"]) == (
-        projected_terminal_refund - confirmed_unsettled_refund
-    ).quantize(_Q4, rounding=ROUND_HALF_UP)
-    assert item["projected_terminal_refund_amount"] == m4(
-        projected_terminal_refund
-    )
-    assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal(2)
-    assert Decimal(item["projected_future_full_loss_qty"]) == (
-        projected_future_full_loss_qty
-    )
-    assert Decimal(item["projected_terminal_full_loss_qty"]) == (
-        projected_terminal_full_loss_qty
-    )
-    assert item["projected_full_loss_cost"] == m4(projected_full_loss_cost)
-    assert item["projected_unsettled_net"] == m4(projected_unsettled_net)
-    assert item["projected_net_revenue"] == m4(projected_net_revenue)
-    assert item["projected_net_profit"] == m4(projected_net_profit)
-    assert item["projected_nc_prime"] == m4(projected_nc_prime)
-    assert item["projected_cogs_kept"] == m4(projected_cogs_kept)
-    assert item["projected_roi_real"] == m2(projected_roi)
+    # assert Decimal(item["projected_future_refund_amount"]) == (
+    #     projected_terminal_refund - confirmed_unsettled_refund
+    # ).quantize(_Q4, rounding=ROUND_HALF_UP)
+    assert item["projected_future_refund_amount"] is None
+    # assert item["projected_terminal_refund_amount"] == m4(
+    #     projected_terminal_refund
+    # )
+    assert item["projected_terminal_refund_amount"] is None
+    # assert Decimal(item["projected_future_full_loss_order_count"]) == Decimal(2)
+    assert item["projected_future_full_loss_order_count"] is None
+    # assert Decimal(item["projected_future_full_loss_qty"]) == (
+    #     projected_future_full_loss_qty
+    # )
+    assert item["projected_future_full_loss_qty"] is None
+    # assert Decimal(item["projected_terminal_full_loss_qty"]) == (
+    #     projected_terminal_full_loss_qty
+    # )
+    assert item["projected_terminal_full_loss_qty"] is None
+    # assert item["projected_full_loss_cost"] == m4(projected_full_loss_cost)
+    assert item["projected_full_loss_cost"] is None
+    # assert item["projected_unsettled_net"] == m4(projected_unsettled_net)
+    assert item["projected_unsettled_net"] is None
+    # assert item["projected_net_revenue"] == m4(projected_net_revenue)
+    assert item["projected_net_revenue"] is None
+    # assert item["projected_net_profit"] == m4(projected_net_profit)
+    assert item["projected_net_profit"] is None
+    # assert item["projected_nc_prime"] == m4(projected_nc_prime)
+    assert item["projected_nc_prime"] is None
+    # assert item["projected_cogs_kept"] == m4(projected_cogs_kept)
+    assert item["projected_cogs_kept"] is None
+    # assert item["projected_roi_real"] == m2(projected_roi)
+    assert item["projected_roi_real"] is None
+    # assert item["projected_roi_breakeven"] is None
     assert item["projected_roi_breakeven"] is None
-    assert item["projected_ad_gmv"] == m4(projected_ad_gmv)
-    assert item["projected_ad_system_actual_roi"] == "10.00"
+    # assert item["projected_ad_gmv"] == m4(projected_ad_gmv)
+    assert item["projected_ad_gmv"] is None
+    # assert item["projected_ad_system_actual_roi"] == "10.00"
+    assert item["projected_ad_system_actual_roi"] is None
+    # assert item["projected_ad_system_breakeven_roi"] is None
     assert item["projected_ad_system_breakeven_roi"] is None
-    assert body["meta"]["projection"]["date_attribution"] == (
-        "COALESCE(order_time, paid_at)"
-    )
-    assert "尚未送达" in body["meta"]["projection"]["target"]
-    assert "到达海外/已送达后最终全额退款" in body["meta"]["projection"][
-        "full_loss_sample"
-    ]
-    assert body["meta"]["projection"]["full_loss_rate_source"] == (
-        "全损订单数（已送达全损+退货退款） ÷ 已送达样本订单数"
-    )
-    assert body["meta"]["projection"]["delivered_full_loss_rate"] == "1.0000"
-    assert "不参与当前预测" in body["meta"]["projection"][
-        "refund_amount_rate_source"
-    ]
-    # 已送达样本的完结退货退款使全损率=1，风险池 600,000 VND 费后收入
-    # 全额折损；已确认的 100,000 VND 退款只扣一次，未来新增退款为差额。
-    assert item["projected_future_refund_amount"] == m4(
-        Decimal(500_000) * one_minus_fee * vnd_cny
-    )
-    assert item["projected_unsettled_net"] == "0.0000"
-    # 预计净利润 = 当前净利润 + 未结算净收入调整。
-    assert Decimal(item["projected_net_profit"]) == (
-        Decimal(item["net_profit"])
-        + Decimal(item["projected_unsettled_net"])
-        - Decimal(item["unsettled_net"])
-    ).quantize(_Q4, rounding=ROUND_HALF_UP)
-    # Existing COGS already contains all 16 paid units. Predicted loss is not
-    # subtracted again from terminal profit.
-    assert Decimal(item["projected_net_profit"]) == (
-        Decimal(item["projected_net_revenue"])
-        - Decimal(item["cogs_total"])
-        - Decimal(item["spend"])
-    ).quantize(_Q4, rounding=ROUND_HALF_UP)
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 已替换为 offline 说明。
+    assert body["meta"]["projection"] == {
+        "status": "offline",
+        "note": "统计投影已下线，逻辑保留待恢复",
+    }
+    # assert body["meta"]["projection"]["date_attribution"] == (
+    #     "COALESCE(order_time, paid_at)"
+    # )
+    # assert "尚未送达" in body["meta"]["projection"]["target"]
+    # assert "到达海外/已送达后最终全额退款" in body["meta"]["projection"][
+    #     "full_loss_sample"
+    # ]
+    # assert body["meta"]["projection"]["full_loss_rate_source"] == (
+    #     "全损订单数（已送达全损+退货退款） ÷ 已送达样本订单数"
+    # )
+    # assert body["meta"]["projection"]["delivered_full_loss_rate"] == "1.0000"
+    # assert "不参与当前预测" in body["meta"]["projection"][
+    #     "refund_amount_rate_source"
+    # ]
+    # # 已送达样本的完结退货退款使全损率=1，风险池 600,000 VND 费后收入
+    # # 全额折损；已确认的 100,000 VND 退款只扣一次，未来新增退款为差额。
+    # assert item["projected_future_refund_amount"] == m4(
+    #     Decimal(500_000) * one_minus_fee * vnd_cny
+    # )
+    # assert item["projected_unsettled_net"] == "0.0000"
+    # # 预计净利润 = 当前净利润 + 未结算净收入调整。
+    # assert Decimal(item["projected_net_profit"]) == (
+    #     Decimal(item["net_profit"])
+    #     + Decimal(item["projected_unsettled_net"])
+    #     - Decimal(item["unsettled_net"])
+    # ).quantize(_Q4, rounding=ROUND_HALF_UP)
+    # # Existing COGS already contains all 16 paid units. Predicted loss is not
+    # # subtracted again from terminal profit.
+    # assert Decimal(item["projected_net_profit"]) == (
+    #     Decimal(item["projected_net_revenue"])
+    #     - Decimal(item["cogs_total"])
+    #     - Decimal(item["spend"])
+    # ).quantize(_Q4, rounding=ROUND_HALF_UP)
 
     for field in (
         "projection_status",
-        "projection_basis_order_count",
-        "projection_basis_qty",
-        "projection_basis_sales",
-        "projection_basis_refund_amount",
-        "projection_terminal_basis_order_count",
-        "projection_terminal_basis_sales",
-        "projection_terminal_full_loss_sales",
-        "projection_terminal_full_loss_order_count",
-        "projection_terminal_full_loss_qty",
-        "projection_completed_basis_order_count",
-        "projection_completed_full_loss_order_count",
-        "projection_delivered_basis_order_count",
-        "projection_delivered_full_loss_order_count",
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：行级投影 basis 键已置 None，
+        # 大盘 totals 的 basis 计数键保留活值，两侧不再相等，移出相等循环。
+        # "projection_basis_order_count",
+        # "projection_basis_qty",
+        # "projection_basis_sales",
+        # "projection_basis_refund_amount",
+        # "projection_terminal_basis_order_count",
+        # "projection_terminal_basis_sales",
+        # "projection_terminal_full_loss_sales",
+        # "projection_terminal_full_loss_order_count",
+        # "projection_terminal_full_loss_qty",
+        # "projection_completed_basis_order_count",
+        # "projection_completed_full_loss_order_count",
+        # "projection_delivered_basis_order_count",
+        # "projection_delivered_full_loss_order_count",
         "projection_refund_amount_rate",
         "completed_full_loss_rate",
         "delivered_full_loss_rate",
@@ -1743,6 +1821,9 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
         "projected_ad_system_breakeven_roi",
     ):
         assert body["totals"][field] == item[field], field
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：大盘 basis 计数键保留活值，
+    # 该场景含 1 笔已结算 DELIVERED 样本单。
+    assert body["totals"]["projection_basis_order_count"] == 1
 
 
 def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
@@ -1762,24 +1843,35 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     # Three orders await settlement, but only the partly refunded IN_TRANSIT
     # order remains exposed. The other two are delivery-terminal by independent
     # evidence: one by sales_orders.status and one by shipment facts.
+    # assert item["unsettled_order_count"] == 3
     assert item["unsettled_order_count"] == 3
     assert item["delivered_unsettled_order_count"] == 2
     assert item["full_loss_exposure_unsettled_order_count"] == 1
     assert item["unresolved_unsettled_order_count"] == 3
-    # 送达样本：已结算 DELIVERED 单（带完结退货退款，计入全损分子）、
-    # 未结算但物流 DELIVERED 单、状态 DELIVERED 未结算单，共 3 单；全损率 = 1/3。
-    assert item["projection_delivered_basis_order_count"] == 3
-    assert item["projection_delivered_full_loss_order_count"] == 1
-    assert item["delivered_full_loss_rate"] == "0.3333"
-    # 唯一暴露单按 1/3 全损率预测：1 单 × 1/3 的未来全损单、
-    # 在途 2 件 × 1/3 的未来全损件（实现端为 qty×rate，非 2/3 直除）。
-    assert Decimal(item["projected_future_full_loss_order_count"]) == (
-        Decimal(1) / Decimal(3)
-    )
-    assert Decimal(item["projected_future_full_loss_qty"]) == (
-        Decimal(2) * (Decimal(1) / Decimal(3))
-    )
-    assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # # 送达样本：已结算 DELIVERED 单（带完结退货退款，计入全损分子）、
+    # # 未结算但物流 DELIVERED 单、状态 DELIVERED 未结算单，共 3 单；全损率 = 1/3。
+    # assert item["projection_delivered_basis_order_count"] == 3
+    assert item["projection_delivered_basis_order_count"] is None
+    # assert item["projection_delivered_full_loss_order_count"] == 1
+    assert item["projection_delivered_full_loss_order_count"] is None
+    # assert item["delivered_full_loss_rate"] == "0.3333"
+    assert item["delivered_full_loss_rate"] is None
+    # # 唯一暴露单按 1/3 全损率预测：1 单 × 1/3 的未来全损单、
+    # # 在途 2 件 × 1/3 的未来全损件（实现端为 qty×rate，非 2/3 直除）。
+    # assert Decimal(item["projected_future_full_loss_order_count"]) == (
+    #     Decimal(1) / Decimal(3)
+    # )
+    assert item["projected_future_full_loss_order_count"] is None
+    # assert Decimal(item["projected_future_full_loss_qty"]) == (
+    #     Decimal(2) * (Decimal(1) / Decimal(3))
+    # )
+    assert item["projected_future_full_loss_qty"] is None
+    # assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
+    assert response.json()["meta"]["projection"] == {
+        "status": "offline",
+        "note": "统计投影已下线，逻辑保留待恢复",
+    }
 
 
 def test_spu_roi_projection_with_no_unsettled_orders_matches_current_result(
@@ -1822,169 +1914,182 @@ def test_spu_roi_projection_with_no_unsettled_orders_matches_current_result(
     body = response.json()
     item = body["items"][0]
 
-    assert item["projection_status"] == "no_unsettled_orders"
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_status"] == "no_unsettled_orders"
+    assert item["projection_status"] is None
     assert item["unsettled_order_count"] == 0
-    assert item["projected_future_full_loss_qty"] == "0"
-    assert item["projected_unsettled_net"] == "0.0000"
-    assert item["projected_net_revenue"] == item["net_revenue"]
-    assert item["projected_net_profit"] == item["net_profit"]
-    assert item["projected_roi_real"] == item["roi_real"]
-    assert item["projected_roi_breakeven"] == item["roi_breakeven"]
-    assert item["projected_ad_system_actual_roi"] == item["ad_system_actual_roi"]
-    assert item["projected_ad_system_breakeven_roi"] == (
-        item["ad_system_breakeven_roi"]
-    )
-    assert body["totals"]["projection_status"] == "no_unsettled_orders"
-    assert body["totals"]["projected_net_profit"] == body["totals"]["net_profit"]
+    # assert item["projected_future_full_loss_qty"] == "0"
+    assert item["projected_future_full_loss_qty"] is None
+    # assert item["projected_unsettled_net"] == "0.0000"
+    assert item["projected_unsettled_net"] is None
+    # assert item["projected_net_revenue"] == item["net_revenue"]
+    assert item["projected_net_revenue"] is None
+    # assert item["projected_net_profit"] == item["net_profit"]
+    assert item["projected_net_profit"] is None
+    # assert item["projected_roi_real"] == item["roi_real"]
+    assert item["projected_roi_real"] is None
+    # assert item["projected_roi_breakeven"] == item["roi_breakeven"]
+    assert item["projected_roi_breakeven"] is None
+    # assert item["projected_ad_system_actual_roi"] == item["ad_system_actual_roi"]
+    assert item["projected_ad_system_actual_roi"] is None
+    # assert item["projected_ad_system_breakeven_roi"] == (
+    #     item["ad_system_breakeven_roi"]
+    # )
+    assert item["projected_ad_system_breakeven_roi"] is None
+    # assert body["totals"]["projection_status"] == "no_unsettled_orders"
+    assert body["totals"]["projection_status"] is None
+    # assert body["totals"]["projected_net_profit"] == body["totals"]["net_profit"]
+    assert body["totals"]["projected_net_profit"] is None
 
 
-def test_projection_sample_is_independent_but_target_follows_reporting_window(
-    api_client, readonly_key, db_engine
-):
-    with Session(db_engine) as sess:
-        _seed_projection_scenario(sess)
-        sess.execute(
-            text(
-                "UPDATE commerce.sales_orders SET order_time = "
-                "'2026-08-01T08:00:00+00:00' "
-                "WHERE order_id IN ("
-                "'TEST_ORDER_PROJECTION_SETTLED', "
-                "'TEST_ORDER_PROJECTION_PARTIAL'"
-                ")"
-            )
-        )
-        sess.commit()
-
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    default_response = api_client.get(
-        "/v2/analytics/spu-roi",
-        headers=headers,
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
-    )
-    assert default_response.status_code == 200, default_response.text
-    assert default_response.json()["meta"]["projection"]["lookback_days"] == 30
-
-    all_time = api_client.get(
-        "/v2/analytics/spu-roi",
-        headers=headers,
-        params={
-            "q": "TEST_ROI_SPU_PROJECTION",
-            "projection_lookback_days": 90,
-        },
-    ).json()
-    september = api_client.get(
-        "/v2/analytics/spu-roi",
-        headers=headers,
-        params={
-            "q": "TEST_ROI_SPU_PROJECTION",
-            "w_start": "2026-09-01",
-            "w_end": "2026-09-30",
-            "projection_lookback_days": 90,
-        },
-    ).json()
-
-    all_time_item = all_time["items"][0]
-    september_item = september["items"][0]
-    assert all_time_item["projection_status"] == "available"
-    assert september_item["projection_status"] == "available"
-
-    # The mature 90-day sample remains independent from the selected reporting
-    # dates, but only unsettled orders in the selected dates are forecast.
-    for key in (
-        "sample_start",
-        "sample_end",
-        "lookback_days",
-        "maturity_lag_days",
-        "as_of",
-        "basis_order_count",
-        "basis_full_loss_order_count",
-        "completed_full_loss_rate",
-        "delivered_full_loss_rate",
-    ):
-        assert all_time["meta"]["projection"][key] == september["meta"][
-            "projection"
-        ][key]
-    assert all_time_item["projection_basis_order_count"] == 1
-    assert september_item["projection_basis_order_count"] == 1
-    assert all_time_item["unsettled_order_count"] == 2
-    assert september_item["unsettled_order_count"] == 1
-    assert all_time_item["unresolved_unsettled_order_count"] == 2
-    assert september_item["unresolved_unsettled_order_count"] == 1
-
-    one_minus_fee = Decimal(1) - FEE_BASELINE
-    vnd_cny = USD_CNY / USD_VND
-    assert all_time_item["unsettled_net"] == m4(
-        Decimal(500_000) * one_minus_fee * vnd_cny
-    )
-    assert september_item["unsettled_net"] == m4(
-        Decimal(400_000) * one_minus_fee * vnd_cny
-    )
-    assert all_time["totals"]["projected_net_profit"] != september["totals"][
-        "projected_net_profit"
-    ]
-    # 已送达样本的完结退货退款使全损率=1：September 唯一在途 400,000 VND 单
-    # 全额折损，预计净利润 = 当前净利润 − 该单费后收入。
-    assert september["totals"]["projected_net_profit"] == m4(
-        Decimal(september["totals"]["net_profit"])
-        - Decimal(400_000) * one_minus_fee * vnd_cny
-    )
-    assert "projection_low_sample" in all_time["meta"]["projection"]["warnings"]
-
-
-def test_projection_target_is_empty_when_reporting_window_has_no_activity(
-    api_client, readonly_key, db_engine
-):
-    with Session(db_engine) as sess:
-        spu_pk = _seed_projection_scenario(sess)
-        shop_pk = sess.execute(
-            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
-            {"id": spu_pk},
-        ).scalar_one()
-        sess.commit()
-
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    params = {"q": "TEST_ROI_SPU_PROJECTION", "projection_lookback_days": 90}
-    unrestricted = api_client.get(
-        "/v2/analytics/spu-roi", headers=headers, params=params
-    ).json()
-    excluded = api_client.get(
-        "/v2/analytics/spu-roi",
-        headers=headers,
-        params={
-            "projection_lookback_days": 90,
-            "w_start": "2027-01-01",
-            "w_end": "2027-01-31",
-            "shop_pk": shop_pk,
-            "spu_ids": "TEST_ROI_SPU_PROJECTION",
-        },
-    ).json()
-
-    assert excluded["items"]
-    # The fixed mature sample remains available, but a reporting window with no
-    # orders has no current forecast target or future adjustment.
-    for key in (
-        "sample_start",
-        "sample_end",
-        "lookback_days",
-        "maturity_lag_days",
-        "as_of",
-        "basis_order_count",
-        "basis_full_loss_order_count",
-        "completed_full_loss_rate",
-        "delivered_full_loss_rate",
-    ):
-        assert unrestricted["meta"]["projection"][key] == excluded["meta"][
-            "projection"
-        ][key]
-    assert excluded["totals"]["projection_basis_order_count"] == unrestricted[
-        "totals"
-    ]["projection_basis_order_count"]
-    assert excluded["totals"]["unsettled_order_count"] == 0
-    assert excluded["totals"]["full_loss_exposure_unsettled_order_count"] == 0
-    assert excluded["totals"]["projection_status"] == "no_unsettled_orders"
-    assert excluded["totals"]["projected_net_profit"] == excluded["totals"][
-        "net_profit"
-    ]
+# 2026-12-13 统计投影下线（逻辑保留待恢复）：以下用例验证的统计投影行为已下线，整体注释保留。
+# def test_projection_sample_is_independent_but_target_follows_reporting_window(
+#     api_client, readonly_key, db_engine
+# ):
+#     with Session(db_engine) as sess:
+#         _seed_projection_scenario(sess)
+#         sess.execute(
+#             text(
+#                 "UPDATE commerce.sales_orders SET order_time = "
+#                 "'2026-08-01T08:00:00+00:00' "
+#                 "WHERE order_id IN ("
+#                 "'TEST_ORDER_PROJECTION_SETTLED', "
+#                 "'TEST_ORDER_PROJECTION_PARTIAL'"
+#                 ")"
+#             )
+#         )
+#         sess.commit()
+#
+#     headers = {"Authorization": f"Bearer {readonly_key}"}
+#     default_response = api_client.get(
+#         "/v2/analytics/spu-roi",
+#         headers=headers,
+#         params={"q": "TEST_ROI_SPU_PROJECTION"},
+#     )
+#     assert default_response.status_code == 200, default_response.text
+#     assert default_response.json()["meta"]["projection"]["lookback_days"] == 30
+#
+#     all_time = api_client.get(
+#         "/v2/analytics/spu-roi",
+#         headers=headers,
+#         params={
+#             "q": "TEST_ROI_SPU_PROJECTION",
+#             "projection_lookback_days": 90,
+#         },
+#     ).json()
+#     september = api_client.get(
+#         "/v2/analytics/spu-roi",
+#         headers=headers,
+#         params={
+#             "q": "TEST_ROI_SPU_PROJECTION",
+#             "w_start": "2026-09-01",
+#             "w_end": "2026-09-30",
+#             "projection_lookback_days": 90,
+#         },
+#     ).json()
+#
+#     all_time_item = all_time["items"][0]
+#     september_item = september["items"][0]
+#     assert all_time_item["projection_status"] == "available"
+#     assert september_item["projection_status"] == "available"
+#
+#     # The mature 90-day sample remains independent from the selected reporting
+#     # dates, but only unsettled orders in the selected dates are forecast.
+#     for key in (
+#         "sample_start",
+#         "sample_end",
+#         "lookback_days",
+#         "maturity_lag_days",
+#         "as_of",
+#         "basis_order_count",
+#         "basis_full_loss_order_count",
+#         "completed_full_loss_rate",
+#         "delivered_full_loss_rate",
+#     ):
+#         assert all_time["meta"]["projection"][key] == september["meta"][
+#             "projection"
+#         ][key]
+#     assert all_time_item["projection_basis_order_count"] == 1
+#     assert september_item["projection_basis_order_count"] == 1
+#     assert all_time_item["unsettled_order_count"] == 2
+#     assert september_item["unsettled_order_count"] == 1
+#     assert all_time_item["unresolved_unsettled_order_count"] == 2
+#     assert september_item["unresolved_unsettled_order_count"] == 1
+#
+#     one_minus_fee = Decimal(1) - FEE_BASELINE
+#     vnd_cny = USD_CNY / USD_VND
+#     assert all_time_item["unsettled_net"] == m4(
+#         Decimal(500_000) * one_minus_fee * vnd_cny
+#     )
+#     assert september_item["unsettled_net"] == m4(
+#         Decimal(400_000) * one_minus_fee * vnd_cny
+#     )
+#     assert all_time["totals"]["projected_net_profit"] != september["totals"][
+#         "projected_net_profit"
+#     ]
+#     # 已送达样本的完结退货退款使全损率=1：September 唯一在途 400,000 VND 单
+#     # 全额折损，预计净利润 = 当前净利润 − 该单费后收入。
+#     assert september["totals"]["projected_net_profit"] == m4(
+#         Decimal(september["totals"]["net_profit"])
+#         - Decimal(400_000) * one_minus_fee * vnd_cny
+#     )
+#     assert "projection_low_sample" in all_time["meta"]["projection"]["warnings"]
+#
+#
+# def test_projection_target_is_empty_when_reporting_window_has_no_activity(
+#     api_client, readonly_key, db_engine
+# ):
+#     with Session(db_engine) as sess:
+#         spu_pk = _seed_projection_scenario(sess)
+#         shop_pk = sess.execute(
+#             text("SELECT shop_pk FROM commerce.products_spu WHERE id = :id"),
+#             {"id": spu_pk},
+#         ).scalar_one()
+#         sess.commit()
+#
+#     headers = {"Authorization": f"Bearer {readonly_key}"}
+#     params = {"q": "TEST_ROI_SPU_PROJECTION", "projection_lookback_days": 90}
+#     unrestricted = api_client.get(
+#         "/v2/analytics/spu-roi", headers=headers, params=params
+#     ).json()
+#     excluded = api_client.get(
+#         "/v2/analytics/spu-roi",
+#         headers=headers,
+#         params={
+#             "projection_lookback_days": 90,
+#             "w_start": "2027-01-01",
+#             "w_end": "2027-01-31",
+#             "shop_pk": shop_pk,
+#             "spu_ids": "TEST_ROI_SPU_PROJECTION",
+#         },
+#     ).json()
+#
+#     assert excluded["items"]
+#     # The fixed mature sample remains available, but a reporting window with no
+#     # orders has no current forecast target or future adjustment.
+#     for key in (
+#         "sample_start",
+#         "sample_end",
+#         "lookback_days",
+#         "maturity_lag_days",
+#         "as_of",
+#         "basis_order_count",
+#         "basis_full_loss_order_count",
+#         "completed_full_loss_rate",
+#         "delivered_full_loss_rate",
+#     ):
+#         assert unrestricted["meta"]["projection"][key] == excluded["meta"][
+#             "projection"
+#         ][key]
+#     assert excluded["totals"]["projection_basis_order_count"] == unrestricted[
+#         "totals"
+#     ]["projection_basis_order_count"]
+#     assert excluded["totals"]["unsettled_order_count"] == 0
+#     assert excluded["totals"]["full_loss_exposure_unsettled_order_count"] == 0
+#     assert excluded["totals"]["projection_status"] == "no_unsettled_orders"
+#     assert excluded["totals"]["projected_net_profit"] == excluded["totals"][
+#         "net_profit"
+#     ]
 
 
 def test_purchase_cost_totals_include_all_full_loss_once(
@@ -2063,8 +2168,11 @@ def test_paid_cancelled_returned_order_is_strict_full_loss_sample(
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
-    assert item["projection_terminal_full_loss_order_count"] == 1
-    assert item["projection_completed_full_loss_order_count"] >= 1
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_terminal_full_loss_order_count"] == 1
+    assert item["projection_terminal_full_loss_order_count"] is None
+    # assert item["projection_completed_full_loss_order_count"] >= 1
+    assert item["projection_completed_full_loss_order_count"] is None
     assert item["strict_full_loss_order_count"] == 3
     assert item["strict_full_loss_qty"] == 3
     assert item["strict_full_loss_cancelled_qty"] == 2
@@ -2186,9 +2294,11 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
     ).json()["items"][0]
     assert item["strict_full_loss_order_count"] == baseline["strict_full_loss_order_count"] + 1
     assert item["strict_full_loss_cancelled_qty"] == baseline["strict_full_loss_cancelled_qty"] + 1
-    assert item["projection_completed_full_loss_order_count"] == baseline[
-        "projection_completed_full_loss_order_count"
-    ] + 1
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_completed_full_loss_order_count"] == baseline[
+    #     "projection_completed_full_loss_order_count"
+    # ] + 1
+    assert item["projection_completed_full_loss_order_count"] is None
 
 
 def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
@@ -2246,112 +2356,115 @@ def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
-    assert item["projection_completed_full_loss_order_count"] > baseline[
-        "projection_completed_full_loss_order_count"
-    ]
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：统计投影字段不再输出，键保留置 None。
+    # assert item["projection_completed_full_loss_order_count"] > baseline[
+    #     "projection_completed_full_loss_order_count"
+    # ]
+    assert item["projection_completed_full_loss_order_count"] is None
     assert item["full_loss_exposure_unsettled_order_count"] == baseline[
         "full_loss_exposure_unsettled_order_count"
     ]
 
 
-def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
-    api_client, readonly_key, db_engine
-):
-    with Session(db_engine) as sess:
-        first_spu = _seed_projection_scenario(sess)
-        shop_pk = sess.execute(
-            text("SELECT shop_pk FROM commerce.products_spu WHERE id = :spu_pk"),
-            {"spu_pk": first_spu},
-        ).scalar_one()
-        second_spu = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_PROJECTION_SECOND")
-        second_order = _seed_order_line(
-            sess,
-            shop_pk=shop_pk,
-            spu_pk=second_spu,
-            order_id="TEST_ORDER_PROJECTION_SECOND",
-            status=PAID_ORDER_STATUS,
-            line_ext="TEST_LINE_PROJECTION_SECOND",
-            qty="1",
-            unit_price="100000",
-            paid=True,
-        )
-        sess.execute(
-            text(
-                "UPDATE commerce.sales_orders SET order_time = "
-                "'2026-08-01T08:00:00+00:00' WHERE id = :order_pk"
-            ),
-            {"order_pk": second_order},
-        )
-        _seed_settlement(
-            sess,
-            order_pk=second_order,
-            external_id="TEST_TXN_PROJECTION_SECOND",
-            amount_vnd="100000",
-        )
-        sess.commit()
-
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    base_params = {
-        "shop_pk": shop_pk,
-        "projection_lookback_days": 90,
-    }
-    query_count = 0
-    auth_query_count = 0
-
-    def count_query(_conn, _cursor, statement, *_args) -> None:
-        nonlocal query_count, auth_query_count
-        query_count += 1
-        if (
-            statement.lstrip().startswith("SELECT 1 FROM commerce.shops s WHERE s.id = ")
-            and "shop_credential" in statement
-            and "shop_app" in statement
-        ):
-            auth_query_count += 1
-
-    event.listen(db_engine, "before_cursor_execute", count_query)
-    try:
-        all_dates = api_client.get(
-            "/v2/analytics/spu-roi", headers=headers, params=base_params
-        ).json()
-    finally:
-        event.remove(db_engine, "before_cursor_execute", count_query)
-    # b8a64dc5 在时区和目录读取各加一条固定授权 SELECT，独立限制以拦住授权 N+1。
-    # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测）。
-    assert auth_query_count <= 2, (query_count, auth_query_count)
-    assert query_count - auth_query_count <= 31, (query_count, auth_query_count)
-    narrowed = api_client.get(
-        "/v2/analytics/spu-roi",
-        headers=headers,
-        params={
-            **base_params,
-            "w_start": "2026-09-01",
-            "w_end": "2026-09-30",
-        },
-    ).json()
-
-    # The second SPU still contributes to the selected-scope mature sample, but
-    # its August current facts do not enter September projected final results.
-    for key in (
-        "sample_start",
-        "sample_end",
-        "lookback_days",
-        "basis_order_count",
-        "basis_full_loss_order_count",
-        "completed_full_loss_rate",
-        "delivered_full_loss_rate",
-    ):
-        assert all_dates["meta"]["projection"][key] == narrowed["meta"][
-            "projection"
-        ][key]
-    assert narrowed["totals"]["projection_basis_order_count"] == all_dates[
-        "totals"
-    ]["projection_basis_order_count"]
-    assert narrowed["totals"]["unsettled_order_count"] == all_dates["totals"][
-        "unsettled_order_count"
-    ]
-    assert narrowed["totals"]["projected_net_profit"] != all_dates["totals"][
-        "projected_net_profit"
-    ]
+# 2026-12-13 统计投影下线（逻辑保留待恢复）：以下用例验证的统计投影行为已下线，整体注释保留。
+# def test_projection_sample_keeps_selected_spus_when_one_has_no_window_activity(
+#     api_client, readonly_key, db_engine
+# ):
+#     with Session(db_engine) as sess:
+#         first_spu = _seed_projection_scenario(sess)
+#         shop_pk = sess.execute(
+#             text("SELECT shop_pk FROM commerce.products_spu WHERE id = :spu_pk"),
+#             {"spu_pk": first_spu},
+#         ).scalar_one()
+#         second_spu = _seed_spu(sess, shop_pk, "TEST_ROI_SPU_PROJECTION_SECOND")
+#         second_order = _seed_order_line(
+#             sess,
+#             shop_pk=shop_pk,
+#             spu_pk=second_spu,
+#             order_id="TEST_ORDER_PROJECTION_SECOND",
+#             status=PAID_ORDER_STATUS,
+#             line_ext="TEST_LINE_PROJECTION_SECOND",
+#             qty="1",
+#             unit_price="100000",
+#             paid=True,
+#         )
+#         sess.execute(
+#             text(
+#                 "UPDATE commerce.sales_orders SET order_time = "
+#                 "'2026-08-01T08:00:00+00:00' WHERE id = :order_pk"
+#             ),
+#             {"order_pk": second_order},
+#         )
+#         _seed_settlement(
+#             sess,
+#             order_pk=second_order,
+#             external_id="TEST_TXN_PROJECTION_SECOND",
+#             amount_vnd="100000",
+#         )
+#         sess.commit()
+#
+#     headers = {"Authorization": f"Bearer {readonly_key}"}
+#     base_params = {
+#         "shop_pk": shop_pk,
+#         "projection_lookback_days": 90,
+#     }
+#     query_count = 0
+#     auth_query_count = 0
+#
+#     def count_query(_conn, _cursor, statement, *_args) -> None:
+#         nonlocal query_count, auth_query_count
+#         query_count += 1
+#         if (
+#             statement.lstrip().startswith("SELECT 1 FROM commerce.shops s WHERE s.id = ")
+#             and "shop_credential" in statement
+#             and "shop_app" in statement
+#         ):
+#             auth_query_count += 1
+#
+#     event.listen(db_engine, "before_cursor_execute", count_query)
+#     try:
+#         all_dates = api_client.get(
+#             "/v2/analytics/spu-roi", headers=headers, params=base_params
+#         ).json()
+#     finally:
+#         event.remove(db_engine, "before_cursor_execute", count_query)
+#     # b8a64dc5 在时区和目录读取各加一条固定授权 SELECT，独立限制以拦住授权 N+1。
+#     # 其他所有 SQL 保留原 31 条预算（30 条既有语句 + 一条价格观察表 capability 探测）。
+#     assert auth_query_count <= 2, (query_count, auth_query_count)
+#     assert query_count - auth_query_count <= 31, (query_count, auth_query_count)
+#     narrowed = api_client.get(
+#         "/v2/analytics/spu-roi",
+#         headers=headers,
+#         params={
+#             **base_params,
+#             "w_start": "2026-09-01",
+#             "w_end": "2026-09-30",
+#         },
+#     ).json()
+#
+#     # The second SPU still contributes to the selected-scope mature sample, but
+#     # its August current facts do not enter September projected final results.
+#     for key in (
+#         "sample_start",
+#         "sample_end",
+#         "lookback_days",
+#         "basis_order_count",
+#         "basis_full_loss_order_count",
+#         "completed_full_loss_rate",
+#         "delivered_full_loss_rate",
+#     ):
+#         assert all_dates["meta"]["projection"][key] == narrowed["meta"][
+#             "projection"
+#         ][key]
+#     assert narrowed["totals"]["projection_basis_order_count"] == all_dates[
+#         "totals"
+#     ]["projection_basis_order_count"]
+#     assert narrowed["totals"]["unsettled_order_count"] == all_dates["totals"][
+#         "unsettled_order_count"
+#     ]
+#     assert narrowed["totals"]["projected_net_profit"] != all_dates["totals"][
+#         "projected_net_profit"
+#     ]
 
 
 def test_profitability_public_interface_returns_typed_consistent_result(
@@ -2688,9 +2801,12 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
             "spu_ids": "TEST_ROI_SPU_X,TEST_ROI_SPU_Y",
         },
     ).json()
-    assert sum(
-        item["projection_basis_order_count"] for item in settled_scope["items"]
-    ) == 2
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：行级 projection_basis_order_count
+    # 置 None，无法再行求和（原断言 sum(...) == 2）。
+    assert all(
+        item["projection_basis_order_count"] is None
+        for item in settled_scope["items"]
+    )
     assert settled_scope["totals"]["projection_basis_order_count"] == 1
     assert settled_scope["totals"]["unsettled_order_count"] == 0
 
@@ -3449,7 +3565,9 @@ def test_spu_roi_date_window_always_uses_vietnam_midnights(
     assert response.status_code == 200, response.text
     assert response.json()["totals"]["total_orders"] == 2
     assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
-    assert response.json()["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 已替换为 offline 说明。
+    # assert response.json()["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert response.json()["meta"]["projection"]["status"] == "offline"
 
 
 def test_spu_roi_date_window_accepts_a_shop_without_a_region_timezone(
@@ -3996,7 +4114,9 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "ad_system_max_ad_spend": "0.0000",
         "ad_system_remaining_ad_spend_capacity": "0.0000",
         "ad_system_breakeven_roi_status": "estimated_known_costs",
-        "projection_status": "no_unsettled_orders",
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：totals 活值仅保留 basis 计数与当前事实，
+        # projection_status 与全部 projected_* 置 None。
+        "projection_status": None,
         "projection_basis_order_count": 0,
         "projection_basis_qty": 0,
         "projection_basis_sales": "0.0000",
@@ -4028,22 +4148,22 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "confirmed_unsettled_refund_amount": "0.0000",
         "confirmed_unsettled_full_loss_order_count": 0,
         "confirmed_unsettled_full_loss_qty": 0,
-        "projected_future_refund_amount": "0.0000",
-        "projected_terminal_refund_amount": "0.0000",
-        "projected_future_full_loss_order_count": "0",
-        "projected_future_full_loss_qty": "0",
-        "projected_terminal_full_loss_qty": "0",
-        "projected_full_loss_cost": "0.0000",
-        "projected_unsettled_net": "0.0000",
-        "projected_net_revenue": "0.0000",
-        "projected_net_profit": "0.0000",
+        "projected_future_refund_amount": None,
+        "projected_terminal_refund_amount": None,
+        "projected_future_full_loss_order_count": None,
+        "projected_future_full_loss_qty": None,
+        "projected_terminal_full_loss_qty": None,
+        "projected_full_loss_cost": None,
+        "projected_unsettled_net": None,
+        "projected_net_revenue": None,
+        "projected_net_profit": None,
         "projected_roi_real": None,
         "projected_roi_breakeven": None,
-        "projected_nc_prime": "0.0000",
-        "projected_cogs_kept": "0.0000",
-        "projected_ad_gmv": "0.0000",
+        "projected_nc_prime": None,
+        "projected_cogs_kept": None,
+        "projected_ad_gmv": None,
         "projected_ad_system_actual_roi": None,
-        "projected_ad_system_max_ad_spend": "0.0000",
+        "projected_ad_system_max_ad_spend": None,
         "projected_ad_system_breakeven_roi": None,
         "profit_status": "break_even",
         "roi_status": "unavailable",
@@ -4353,7 +4473,8 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
     assert Decimal(item["unsettled_net"]) == 0
     assert item["settled_order_count"] == 1
     # 已结算样本必须包含它（projection_basis 口径）
-    assert item["projection_basis_order_count"] == 1
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：原断言 projection_basis_order_count == 1
+    assert item["projection_basis_order_count"] is None
 
 
 
@@ -4978,10 +5099,11 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
     assert item["strict_full_loss_cost"] == "0.0000"
     # 预测全损口径（全损=已送达全损+退货退款）：DELIVERED 的 o1 带完结
     # RETURN_AND_REFUND，虽非严格全损仍计入分子；o2/o3 无送达证据不进分母。
-    assert item["projection_delivered_basis_order_count"] == 1
-    assert item["projection_delivered_full_loss_order_count"] == 1
-    assert item["delivered_full_loss_rate"] == "1.0000"
-    # delivered_full_loss_rate 是已送达样本口径的当前预测字段，不属于 legacy。
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：原断言两项均 == 1，
+    # delivered_full_loss_rate == "1.0000"（已送达样本口径的当前预测字段，不属于 legacy）。
+    assert item["projection_delivered_basis_order_count"] is None
+    assert item["projection_delivered_full_loss_order_count"] is None
+    assert item["delivered_full_loss_rate"] is None
     legacy_fields = {
         "full_loss_order_count", "full_loss_rate", "full_loss_qty",
         "full_loss_cancelled_qty", "full_loss_qty_rate", "return_loss",
@@ -5138,7 +5260,9 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     assert body["totals"]["total_orders"] == (2 if inside else 0)
     assert body["totals"]["effective_order_count"] == (2 if inside else 0)
     assert body["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
-    assert body["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：
+    # 原断言 body["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
+    assert body["meta"]["projection"]["status"] == "offline"
     for _, shop_pk, _ in shops:
         single = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"shop_pk": shop_pk, **dates})
         assert single.status_code == 200, single.text
@@ -5153,7 +5277,9 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     assert len(every.json()["items"]) == 1
     assert every.json()["totals"]["total_orders"] == 2
     assert every.json()["totals"]["effective_order_count"] == 2
-    assert every.json()["meta"]["projection"]["sample_start"] is not None
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：
+    # 原断言 meta["projection"]["sample_start"] is not None
+    assert every.json()["meta"]["projection"]["status"] == "offline"
     complete = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all"}).json()
     compact = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "view": "table"})
     assert compact.status_code == 200, compact.text

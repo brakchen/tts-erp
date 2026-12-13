@@ -109,7 +109,9 @@ it('loads the full overview for the standard page with the prediction controls',
   await screen.findByText('TEST_RESULT');
   expect(screen.getByRole('region', { name: '经营概览' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
-  expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数控件已随投影下线隐藏，原断言：
+  // expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
+  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
   expect(params.has('view')).toBe(false);
@@ -119,14 +121,17 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(document.getElementById('kpi-current-net-profit')).toHaveTextContent('-5.00');
   expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
   expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
-  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
   const profit = screen.getByLabelText('利润');
   const current = within(profit).getByRole('group', { name: '当前' });
-  const projected = within(profit).getByRole('group', { name: '预计最终' });
   expect(current).toHaveTextContent(/净利润-5\.00.*净收入21\.00/);
-  expect(projected).toHaveTextContent(/预计净利润12\.00.*预计净收入36\.00/);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列隐藏，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  // const projected = within(profit).getByRole('group', { name: '预计最终' });
+  // expect(projected).toHaveTextContent(/预计净利润12\.00.*预计净收入36\.00/);
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  expect(within(profit).queryByRole('group', { name: '预计最终' })).toBeNull();
   expect(within(profit).queryByText('预测净利润 · V15')).toBeNull();
-  expect(screen.getByRole('region', { name: '历史风险参考' })).toContainElement(document.getElementById('filter-projection-lookback-days'));
+  expect(screen.queryByRole('region', { name: '历史风险参考' })).toBeNull();
   expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
   expect(screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' })).not.toHaveClass('erp-panel');
@@ -206,17 +211,22 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
   expect(overview.compareDocumentPosition(screen.getByLabelText('按 SPU ID / 标题搜索')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const sample = within(overview).getByRole('region', { name: '历史预测依据' });
-  const profit = within(overview).getByLabelText('利润');
-  expect(profit).toContainElement(document.getElementById('filter-projection-lookback-days'));
-  expect(sample.contains(document.getElementById('filter-projection-lookback-days'))).toBe(false);
-  expect(profit).toContainElement(sample);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据 region 与样本控件归属断言随投影下线移除，原断言：
+  // const sample = within(overview).getByRole('region', { name: '历史预测依据' });
+  // const profit = within(overview).getByLabelText('利润');
+  // expect(profit).toContainElement(document.getElementById('filter-projection-lookback-days'));
+  // expect(sample.contains(document.getElementById('filter-projection-lookback-days'))).toBe(false);
+  // expect(profit).toContainElement(sample);
+  expect(within(overview).queryByRole('region', { name: '历史预测依据' })).toBeNull();
   expect(within(overview).getByLabelText('销售')).toBeInTheDocument();
   expect(within(overview).getByLabelText('成本')).toBeInTheDocument();
   expect(within(overview).getByLabelText('利润')).toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
-  expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
-  expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 KPI/汇总元素随投影下线隐藏，原断言：
+  // expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
+  // expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
+  expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
   expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
 });
 it('switches focused samples without replacing either V15 profit value, current profit or labels', async () => {
@@ -234,25 +244,32 @@ it('switches focused samples without replacing either V15 profit value, current 
     expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
     expect(document.getElementById('sum-net-profit')).toHaveClass('text-accent');
     expect(document.getElementById('sum-net-revenue')).toHaveTextContent('21.00');
-    for (const id of ['kpi-projected-net-profit', 'sum-projected-net-profit']) {
-      const amount = document.getElementById(id)!;
-      expect(amount).toHaveTextContent(/^-8\.25$/);
-      expect(amount).toHaveClass('text-danger');
-      expect(amount.title).toMatch(/部分汇总.*1 单未计入.*补估 1 单.*覆盖 60.00%.*整店.*V15/);
-      expect(amount).toHaveAttribute('aria-description', amount.title);
-    }
-    expect(screen.getAllByText('预计净利润')).toHaveLength(2);
+    // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 KPI/汇总元素与样本切换交互随投影下线，原断言：
+    // for (const id of ['kpi-projected-net-profit', 'sum-projected-net-profit']) {
+    //   const amount = document.getElementById(id)!;
+    //   expect(amount).toHaveTextContent(/^-8\.25$/);
+    //   expect(amount).toHaveClass('text-danger');
+    //   expect(amount.title).toMatch(/部分汇总.*1 单未计入.*补估 1 单.*覆盖 60.00%.*整店.*V15/);
+    //   expect(amount).toHaveAttribute('aria-description', amount.title);
+    // }
+    // expect(screen.getAllByText('预计净利润')).toHaveLength(2);
+    expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
+    expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+    expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
     expect(screen.queryByText(/预测净利润 · V15|部分汇总/)).toBeNull();
   };
   checkProfit('30');
-  expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('24.00');
-  await user.click(document.getElementById('filter-projection-lookback-days')!);
-  await user.click(await screen.findByRole('option', { name: '90 天' }));
-  await waitFor(() => expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('26.00'));
-  checkProfit('90');
-  await user.click(screen.getByRole('button', { name: '查看预计净利润口径' }));
-  const dialog = await screen.findByRole('dialog');
-  expect(dialog).toHaveTextContent(/部分汇总.*已结算.*V15.*整店广告费.*30\/90 天样本.*不影响预计净利润/);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：样本天数切换与口径弹窗交互随投影下线，原断言：
+  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('24.00');
+  // await user.click(document.getElementById('filter-projection-lookback-days')!);
+  // await user.click(await screen.findByRole('option', { name: '90 天' }));
+  // await waitFor(() => expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('26.00'));
+  // checkProfit('90');
+  // await user.click(screen.getByRole('button', { name: '查看预计净利润口径' }));
+  // const dialog = await screen.findByRole('dialog');
+  // expect(dialog).toHaveTextContent(/部分汇总.*已结算.*V15.*整店广告费.*30\/90 天样本.*不影响预计净利润/);
+  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
+  expect(screen.queryByRole('button', { name: '查看预计净利润口径' })).toBeNull();
 });
 
 it('both page profiles render through the same React owner and keep the server scope', async () => {
@@ -561,7 +578,9 @@ it('renders the server-provided end of model history for all shops', async () =>
   expect(new URL(read.url, location.origin).searchParams.get('through_yesterday')).toBe('true');
   expect(screen.getByText('全部历史 · 截至 2026-12-12（越南时间） · CNY')).toBeVisible();
   expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
-  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影汇总元素随投影下线，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
 });
 
 it('defaults all shops to Vietnam yesterday and preserves closed history across reload and shop switches', async () => {

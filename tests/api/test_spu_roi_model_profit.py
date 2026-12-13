@@ -488,7 +488,9 @@ def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking
     sample = focused["meta"]["projection"]
     assert "V15" in sample["note"]
     assert sample == {**legacy["meta"]["projection"], "note": sample["note"]}
-    assert sample["lookback_days"] == 90
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 为 offline 桩，不再有 lookback_days。
+    assert sample["status"] == "offline"
+    assert "lookback_days" not in sample
     assert [row["spu_pk"] for row in focused["items"]] == [a[1], b[1]]
     first, second = focused["items"]
     assert first["net_profit"] == "51.4000" and first["profit_status"] == "profit"
@@ -510,7 +512,8 @@ def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking
         }
     for filters in ({"q": "TEST_MODEL_SOLD"}, {"limit": 1, "offset": 1}):
         page = roi(**projection, **filters)
-        assert page["meta"]["projection"]["lookback_days"] == 30
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：offline 桩无 lookback_days。
+        assert page["meta"]["projection"]["status"] == "offline"
         assert [row["spu_pk"] for row in page["items"]] == [b[1]]
         assert page["items"][0]["projected_net_profit"] == "8.0000"
         assert page["totals"]["projected_net_profit"] == "-40.0000"
@@ -580,10 +583,12 @@ def test_focused_projection_preserves_today_and_does_not_fill_missing_model(
         [focused["totals"], focused["items"][0]],
         strict=True,
     ):
-        assert old["projected_net_profit"] == actual["net_profit"] == "30.0000"
-        assert (
-            actual["projected_net_revenue"] == old["projected_net_revenue"] == "70.0000"
-        )
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：legacy basis 的行级/汇总投影字段全部置 None，
+        # V15 模型投影的 today 语义仍由 actual 侧断言保留。
+        assert actual["net_profit"] == "30.0000"
+        assert old["projected_net_profit"] is None
+        assert actual["projected_net_revenue"] is None
+        assert old["projected_net_revenue"] is None
         assert actual["profit_status"] == "profit"
         assert actual["projected_net_profit"] is None
         book._quality(actual, missing=1)

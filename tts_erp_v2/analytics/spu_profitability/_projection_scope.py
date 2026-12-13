@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
-from tts_erp_v2.analytics.spu_profitability import _formula_v10
+from tts_erp_v2.analytics.spu_profitability import _formula_v10  # noqa: F401  # 2026-12-13 统计投影下线：公式调用注释保留，待恢复
 from tts_erp_v2.analytics.spu_profitability._assembly import assemble_projection
 from tts_erp_v2.analytics.spu_profitability._assembly import row_int as _row_int
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
@@ -142,11 +142,15 @@ def _projection_scope_aggregate(
             if name in projection_counts_row:
                 sum_fields[name] = _row_int(projection_counts_row[name])
 
-    projection = _formula_v10.calculate_projection(
-        ProjectionInput(**cast(dict[str, Any], sum_fields))
-    )
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：不再对聚合输入做未来损益预测，
+    # 只保留未结/风险敞口等当前事实的求和与 scope 行覆盖。
+    # projection = _formula_v10.calculate_projection(
+    #     ProjectionInput(**cast(dict[str, Any], sum_fields))
+    # )
     fields_out: dict[str, Any] = {
-        "projection_status": projection.status,
+        # 统计投影下线：状态与预测输出键保留但置 None（ProfitabilityTotals 经
+        # **fields_out 构造，键集合必须完整）。
+        "projection_status": None,
         "projection_basis_order_count": sum_fields["projection_basis_order_count"],
         "projection_basis_qty": int(sum_fields["projection_basis_qty"]),
         "projection_basis_sales": sum_fields["projection_basis_sales_cny"],
@@ -221,25 +225,46 @@ def _projection_scope_aggregate(
         "confirmed_unsettled_full_loss_qty": int(
             sum_fields["confirmed_unsettled_full_loss_qty"]
         ),
-        "projection_refund_amount_rate": projection.refund_amount_rate,
-        "completed_full_loss_rate": projection.completed_full_loss_rate,
-        "delivered_full_loss_rate": projection.delivered_full_loss_rate,
-        "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
-        "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
-        "projected_future_full_loss_order_count": projection.projected_future_full_loss_order_count,
-        "projected_future_full_loss_qty": projection.projected_future_full_loss_qty,
-        "projected_terminal_full_loss_qty": projection.projected_terminal_full_loss_qty,
-        "projected_full_loss_cost": projection.projected_full_loss_cost_cny,
-        "projected_unsettled_net": projection.projected_unsettled_net_cny,
-        "projected_net_revenue": projection.projected_net_revenue_cny,
-        "projected_net_profit": projection.projected_net_profit_cny,
-        "projected_roi_real": projection.projected_roi_real,
-        "projected_roi_breakeven": projection.projected_roi_breakeven,
-        "projected_nc_prime": projection.projected_nc_prime_cny,
-        "projected_cogs_kept": projection.projected_cogs_kept_cny,
-        "projected_ad_gmv": projection.projected_ad_gmv_cny,
-        "projected_ad_system_actual_roi": projection.projected_ad_system_actual_roi,
-        "projected_ad_system_max_ad_spend": projection.projected_ad_system_max_ad_spend_cny,
-        "projected_ad_system_breakeven_roi": projection.projected_ad_system_breakeven_roi,
+        # 统计投影下线：成熟样本率与全部 projected_* 预测值不再产出，置 None。
+        # "projection_refund_amount_rate": projection.refund_amount_rate,
+        "projection_refund_amount_rate": None,
+        # "completed_full_loss_rate": projection.completed_full_loss_rate,
+        "completed_full_loss_rate": None,
+        # "delivered_full_loss_rate": projection.delivered_full_loss_rate,
+        "delivered_full_loss_rate": None,
+        # "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
+        "projected_future_refund_amount": None,
+        # "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
+        "projected_terminal_refund_amount": None,
+        # "projected_future_full_loss_order_count": projection.projected_future_full_loss_order_count,
+        "projected_future_full_loss_order_count": None,
+        # "projected_future_full_loss_qty": projection.projected_future_full_loss_qty,
+        "projected_future_full_loss_qty": None,
+        # "projected_terminal_full_loss_qty": projection.projected_terminal_full_loss_qty,
+        "projected_terminal_full_loss_qty": None,
+        # "projected_full_loss_cost": projection.projected_full_loss_cost_cny,
+        "projected_full_loss_cost": None,
+        # "projected_unsettled_net": projection.projected_unsettled_net_cny,
+        "projected_unsettled_net": None,
+        # "projected_net_revenue": projection.projected_net_revenue_cny,
+        "projected_net_revenue": None,
+        # "projected_net_profit": projection.projected_net_profit_cny,
+        "projected_net_profit": None,
+        # "projected_roi_real": projection.projected_roi_real,
+        "projected_roi_real": None,
+        # "projected_roi_breakeven": projection.projected_roi_breakeven,
+        "projected_roi_breakeven": None,
+        # "projected_nc_prime": projection.projected_nc_prime_cny,
+        "projected_nc_prime": None,
+        # "projected_cogs_kept": projection.projected_cogs_kept_cny,
+        "projected_cogs_kept": None,
+        # "projected_ad_gmv": projection.projected_ad_gmv_cny,
+        "projected_ad_gmv": None,
+        # "projected_ad_system_actual_roi": projection.projected_ad_system_actual_roi,
+        "projected_ad_system_actual_roi": None,
+        # "projected_ad_system_max_ad_spend": projection.projected_ad_system_max_ad_spend_cny,
+        "projected_ad_system_max_ad_spend": None,
+        # "projected_ad_system_breakeven_roi": projection.projected_ad_system_breakeven_roi,
+        "projected_ad_system_breakeven_roi": None,
     }
     return fields_out
