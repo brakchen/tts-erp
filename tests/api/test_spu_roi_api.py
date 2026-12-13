@@ -4584,6 +4584,7 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
     summary = _react_profitability_source("Summary.tsx")
     read = _react_profitability_source("useRead.ts")
     contracts = _react_profitability_source("contracts.ts")
+    realtime = _shared_realtime_source()
     source = page + summary
     assert "totals: record(r.totals), meta: record(r.meta)" in contracts
     assert "values[field]" in summary
