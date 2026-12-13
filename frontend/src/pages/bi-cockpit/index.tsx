@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Chip, Input, Label, Tabs, TextField, toast } from '@heroui/react';
+import { Alert, Button, Card, Input, Label, Tabs, TextField, toast } from '@heroui/react';
 import ShopPicker from './ShopPicker';
 import OutstandingProfit from './OutstandingProfit';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
-import { REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import ShopComparison from './ShopComparison';
 import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
@@ -12,15 +11,12 @@ import { CockpitSkeleton } from './LoadingSkeleton';
 import { presets, presetToRange, type Period } from './comparison';
 import {
   decodeCockpit,
-  decodeFreshnessOverview,
   decodeShopOptions,
   type CockpitPayload,
-  type FreshnessOverview,
   type ShopOption,
 } from './contracts';
 import {
   formatDateRange,
-  formatSyncTime,
   timezoneLabel,
   toNumber,
 } from './format';
@@ -50,8 +46,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [payload, setPayload] = useState<CockpitPayload>();
   const [shops, setShops] = useState<ShopOption[]>([]);
-  const [freshness, setFreshness] = useState<FreshnessOverview>();
-  const [freshnessError, setFreshnessError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [optionsError, setOptionsError] = useState('');
@@ -85,15 +79,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       .catch((failure: unknown) => { if (current) setOptionsError(readFailure(failure)); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, optionsRevision]);
-
-  useEffect(() => {
-    let current = true;
-    const controller = new AbortController();
-    requestJson<unknown>(bootstrap.rootPath, '/v2/sync/freshness-overview', { signal: controller.signal })
-      .then(({ data }) => { if (current) { setFreshness(decodeFreshnessOverview(data)); setFreshnessError(false); } })
-      .catch(() => { if (current) { setFreshness(undefined); setFreshnessError(true); } });
-    return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath, refresh]);
 
   useEffect(() => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
@@ -199,33 +184,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && !point.forecast_quality?.total_count && toNumber(point.ad_spend) === 0);
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
-    <Card role="region" aria-label="数据同步进度">
-      <Card.Header>
-        <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步进度</Card.Title>
-        <Card.Description>{REPORTING_TIME_LABEL}</Card.Description>
-      </Card.Header>
-      <Card.Content>
-        {freshnessError && freshness === undefined
-          ? <p className="text-sm text-muted">同步状态加载失败</p>
-          : <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {(freshness?.sources ?? []).map((source) => {
-              const severity = severityMeta(source.severity);
-              const syncTime = formatSyncTime(source.synced_at);
-              return <div key={source.key} data-source={source.key} data-severity={source.severity}>
-                <dt className="flex items-center gap-2 font-medium">
-                  <Chip size="sm" variant="soft" color={severity.color}><Chip.Label>{severity.text}</Chip.Label></Chip>
-                  {source.label}
-                </dt>
-                <dd className="tabular-nums">
-                  <time dateTime={source.synced_at ?? undefined} title={syncTime.title}>{syncTime.label}</time>
-                </dd>
-                <dd className="text-sm text-muted">{source.detail ?? '—'}</dd>
-              </div>;
-            })}
-            {freshness === undefined && <p className="text-sm text-muted">—</p>}
-          </dl>}
-      </Card.Content>
-    </Card>
     <Tabs defaultSelectedKey="business" className="min-w-0">
       <Tabs.ListContainer className="w-fit max-w-full">
         <Tabs.List aria-label="经营视图">
@@ -289,10 +247,4 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       </Tabs.Panel>
     </Tabs>
   </div>;
-}
-
-function severityMeta(severity: string): { color: 'success' | 'danger'; text: string } {
-  return severity === 'ok'
-    ? { color: 'success', text: '正常' }
-    : { color: 'danger', text: '滞后' };
 }

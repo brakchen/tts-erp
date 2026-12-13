@@ -1,7 +1,7 @@
 import { Button } from '@heroui/react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrontendBootstrap } from '../shared/contracts';
 import AppShell from './AppShell';
 
@@ -16,6 +16,23 @@ const bootstrap: FrontendBootstrap = {
     { id: 'intercept-stats', label: '拦截统计', group: '数据工具', href: '/tts/v2/pages/intercept-stats' },
   ],
 };
+
+const syncOverview = {
+  server_time: '2026-12-12T02:00:00+00:00',
+  sources: [
+    { key: 'ad_daily', label: '广告消耗', synced_at: '2026-12-12T02:00:00+00:00', severity: 'ok', last_status: 'ok', detail: null },
+    { key: 'ad_status', label: '广告状态', synced_at: '2026-12-12T02:00:00+00:00', severity: 'ok', last_status: null, detail: null },
+    { key: 'orders', label: '订单', synced_at: '2026-12-12T01:30:00+00:00', severity: 'ok', last_status: null, detail: null },
+    { key: 'after_sales', label: '售后', synced_at: '2026-12-10T12:00:00+00:00', severity: 'crit', last_status: 'failed', detail: null },
+    { key: 'fx', label: '汇率', synced_at: null, severity: 'unknown', last_status: null, detail: null },
+  ],
+};
+
+function stubFetch() {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => String(input).endsWith('/v2/sync/freshness-overview')
+    ? Promise.resolve(new Response(JSON.stringify(syncOverview), { status: 200 }))
+    : Promise.resolve(new Response(JSON.stringify({ detail: 'TEST_not_found' }), { status: 404 }))));
+}
 
 function viewport(width: number) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
@@ -49,7 +66,10 @@ describe('AppShell', () => {
   beforeEach(() => {
     localStorage.clear();
     viewport(1440);
+    stubFetch();
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('keeps fullscreen content in the shared landmarks without hidden interactive workspace controls', () => {
     render(<AppShell bootstrap={bootstrap} title="登录" layout="fullscreen" actions={<Button>TEST_workspace_action</Button>}>
@@ -61,9 +81,11 @@ describe('AppShell', () => {
     expect(screen.getByRole('heading', { level: 1, name: '登录' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    // 同步进度条不进入 fullscreen 页面。
+    expect(document.getElementById('erp-header-extra')).toBeNull();
   });
 
-  it.each([375, 1440, 2560])('shares the header and main without empty business-navigation controls at %ipx', (width) => {
+  it.each([375, 1440, 2560])('shares the header and main without empty business-navigation controls at %ipx', async (width) => {
     viewport(width);
     render(<AppShell bootstrap={{ ...bootstrap, pageId: 'login', navigation: [], roleCapabilities: { readwrite: false, admin: false }, loginNextPath: '/tts/v2/pages/dashboard' }} title="登录"><p>TEST_public_login</p></AppShell>);
     expect(screen.getAllByRole('banner')).toHaveLength(1);
@@ -72,9 +94,11 @@ describe('AppShell', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /侧边栏|主导航/ })).not.toBeInTheDocument();
+    // 同步进度条在任意宽度下都挂在全局 header。
+    await waitFor(() => expect(document.getElementById('erp-header-extra')).toHaveTextContent('广告消耗'));
   });
 
-  it('renders only server navigation with real prefixed hrefs, long labels and current-page semantics', () => {
+  it('renders only server navigation with real prefixed hrefs, long labels and current-page semantics', async () => {
     renderShell();
     const navigation = screen.getByRole('navigation', { name: '主导航' });
     expect(within(navigation).getAllByRole('link')).toHaveLength(3);
@@ -85,9 +109,10 @@ describe('AppShell', () => {
     expect(active).toHaveAttribute('aria-current', 'page');
     expect(within(navigation).getByRole('link', { name: '控制台' })).not.toHaveAttribute('aria-current');
     expect(screen.queryByRole('link', { name: '用户管理' })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById('erp-header-extra')).toHaveTextContent('广告消耗'));
   });
 
-  it('shares header, actions and content between different page consumers without an empty footer', () => {
+  it('shares header, actions and content between different page consumers without an empty footer', async () => {
     const { rerender } = renderShell();
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: '拦截记录' })).toBeVisible();
@@ -95,6 +120,9 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: '刷新列表' })).toBeVisible();
     expect(within(screen.getByRole('main')).getByText('TEST_page_content')).toBeVisible();
     expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+    // 全局 header 挂同步进度条：正常来源与滞后来源同条展示。
+    await waitFor(() => expect(document.getElementById('erp-header-extra')).toHaveTextContent('广告消耗'));
+    expect(document.getElementById('erp-header-extra')).toHaveTextContent('滞后');
     rerender(<AppShell bootstrap={{ ...bootstrap, pageId: 'dashboard' }} title="控制台"><p>TEST_dashboard</p></AppShell>);
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: '控制台' })).toBeVisible();

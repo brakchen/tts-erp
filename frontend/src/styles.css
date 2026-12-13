@@ -5,6 +5,7 @@
 @import "./app/workspace.css";
 @import "./app/navigation-drawer.css";
 @import "./shared/tables.css";
+@import "./shared/sync-freshness.css";
 
 /* Tailwind utilities and preflight share the canonical project font stacks.
  * https://tailwindcss.com/docs/font-family#customizing-your-theme
