@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -112,8 +112,8 @@ def ensure_procurement_account(
         "account_name": account_name,
         "status": status,
         "credential_id": credential_id,
-        "source_updated_at": datetime.utcnow(),
-        "synced_at": datetime.utcnow(),
+        "source_updated_at": datetime.now(UTC),
+        "synced_at": datetime.now(UTC),
     }
     insert_stmt = pg_insert(ProcurementAccount).values(**values)
     upsert_stmt = insert_stmt.on_conflict_do_update(

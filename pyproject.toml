@@ -96,6 +96,11 @@ markers = [
 # 不在本仓 lint 范围；不排除时本地 `ruff check .` 会扫入其历史代码。
 exclude = ["plugins", "uiautomator2"]
 
+[tool.ruff.lint]
+# 显式扩展规则集:不要依赖 ruff 各版本的默认集合(它随发版变化)。
+# DTZ 覆盖 naive datetime 构造;FA 覆盖 `from __future__ import annotations`。
+extend-select = ["DTZ", "FA"]
+
 [tool.ruff.lint.per-file-ignores]
 # tts_erp.py is the LEGACY stdlib service (not the running prod service —
 # FastAPI in tdd/ is). It is scheduled for full retirement in Wave 4 of
@@ -116,3 +121,8 @@ exclude = ["plugins", "uiautomator2"]
 # ``Query(...)/Depends(...)`` defaults. New modules use ``Annotated``; this
 # file is only linted when it is touched.
 "tts_erp_v2/api/v2/analytics.py" = ["B008"]
+# 1688 mtop 解析器:上游 payload 结构不符时抛 ValueError 是模块既有契约
+# (三个 parse_* 的 docstring 明写「结构不符抛 ValueError」,调用方 intake.py 与
+# tests/plugin/alibaba/test_parser.py 都按 ValueError 捕获)。TRY004 要求改成
+# TypeError 会改对外行为;这里登记豁免,不在本次顺带改异常类型。
+"tts_erp_v2/plugin/alibaba/parser.py" = ["TRY004"]

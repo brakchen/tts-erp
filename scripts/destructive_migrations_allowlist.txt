@@ -1,0 +1,26 @@
+# 破坏性迁移白名单
+#
+# 格式: revision_id  # 授权来源
+#
+# scripts/check_destructive_migrations.py 检查每个迁移的 upgrade():出现
+# DROP COLUMN / DROP TABLE / TRUNCATE / DELETE FROM / op.drop_column() /
+# op.drop_table() 时,必须在本文件登记 revision 与授权来源,否则 CI 失败。
+# 只写 revision 不写来源会被判为格式错误——把 id 加进来静音门禁不算出路。
+#
+# 下面 13 条是门禁上线前已经合入 master 的历史迁移(2026-12-13 盘点)。
+# 它们的授权记录在各自的 PR 与 CHANGELOG 里,本次不补录。
+# 新增破坏性迁移时,在这里写明是谁、在哪授权的。
+
+0005_ad_raw_per_unit_day  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0007_analytics_reorg  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0017  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0020_drop_v3_analytics_leftovers  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0025_drop_shops_data_source  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0029  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0033_drop_plugin_raw_log  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0045_miaoshou_package_schema  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0046_drop_unused_tables  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0048_retire_monthly_ad_sync  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0063_publish_authz  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0090_retire_source_prices  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
+0109_retire_ad_today  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
