@@ -316,6 +316,12 @@ jobs:
           uv venv --python 3.13 .venv
           uv pip install --python .venv/bin/python -e '.[dev]' pytest pytest-asyncio pytest-cov
 
+      # M10 生成物一致性:docs/api/_generated/endpoints.md 必须与当前 OpenAPI + 角色矩阵一致。
+      # 只在 0 号分片跑一次;改了路由/模型却忘了重新生成即红。
+      - name: API 契约生成物一致性检查
+        if: matrix.shard == '0'
+        run: .venv/bin/python scripts/dump_api_contract.py --check
+
       # 只有选择含 frontend 阶段(或构建/实时场景)才需要 node_modules;
       # 纯后端 PR 跳过这一次 npm ci。后端测试只用到 node 二进制,
       # publishing/daily 的 .mjs adapter 只 import node 内置模块。

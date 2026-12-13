@@ -1,6 +1,6 @@
 # 前端开发规范：HeroUI 优先与组件复用
 
-> 状态：**用户已确认的开发标准**（2026-10-23）。当前 18 个菜单业务页及登录页均已接入 React 工程；2026-11-02 的基础控件、普通表格及辅助页收口见[控件迁移记录](../plans/2026-11-02-heroui-controls.md)。历史 P0/P1 证据见[实施计划](../plans/frontend-p01-implementation.md)；代码接线和测试不等于生产已部署，本规范不构成后续运行时变更授权。
+> 状态：**用户已确认的开发标准**（2026-10-23）。当前 20 个已注册业务页（`tts_erp_v2/accounts/pages.py::PAGES`）及登录页均已接入 React 工程；2026-11-02 的基础控件、普通表格及辅助页收口见[控件迁移记录](../plans/2026-11-02-heroui-controls.md)。历史 P0/P1 证据见[实施计划](../plans/frontend-p01-implementation.md)；代码接线和测试不等于生产已部署，本规范不构成后续运行时变更授权。
 > 适用：ERP 运营前端的新工程、新增页面和逐步迁移的页面；不要求本次批量重写旧页面。
 > 不适用：`plugins/` 内独立 Chrome 扩展，其技术栈和发布规则由各插件仓库管理。
 > 迁移设计见[前端渐进式迁移技术方案](../plans/frontend-progressive-migration.md)。
@@ -92,6 +92,26 @@
   合并成同一种空列表或跳回首页。
 - 旧页面仍可使用旧技术栈直到其迁移批次验收；一个文档标准不代表线上已经切换。迁移前须与
   相关模块 owner 协调，不得直接推翻正在实施的其他方案。
+
+### 4.1 实时读取统一包 `frontend/src/shared/realtime`
+
+页面级 GET 生命周期（按 key 守卫响应、`Retry-After` 冷却栅栏、条件 304 缓存、感知可见性的轮询、
+请求截止竞争）统一由 `shared/realtime` 的 `useRealtimeRead()` 承担；页面只提供解码器（`decode`）和
+失败文案映射（`message`，返回 `undefined` 回退共享文案）。能力开关：`intervalMs` 轮询周期（0 关闭）、
+`paused` 暂停读取但不丢状态、`etag` 条件请求、`identity` 无损解析数值 identity JSON、
+`revision` 强制重读、`resumeAfterCooldown`（默认 `true`）冷却到期自动恢复。
+
+行为契约（页面不得自行复刻）：
+
+- `2xx` 成功才更新 `data` 并刷新 `checkedAt`；key 变更后的旧响应一律丢弃。
+- `Retry-After` 响应进入冷却栅栏：`retry()` 被抑制，`blocked`/`retryAt` 暴露给页面；冷却到期自动解除，
+  轮询页在 `max(intervalMs, 冷却时长)` 后重排下一次读取；`resumeAfterCooldown: false` 时等到 `revision` 递增才恢复。
+- 401/403/429 无 `Retry-After` 时停止自动轮询；文档隐藏时跳过轮询 tick；`root` 变更时旧栅栏与冷却状态一并重置。
+- 无轮询（`intervalMs: 0`）的页面在冷却到期后只解除封锁，不自动重读，由用户 `retry()` 触发。
+
+新页面需要定时刷新或条件读取时直接复用该包，不得再手写 `useEffect` + `useState` 读取循环；
+现有消费方：dashboard、SPU 盈利、runninghub 请求页、每日视频任务与设备绑定页。包测试见
+`frontend/src/shared/realtime/useRealtimeRead.test.tsx`。
 
 ## 5. 用户体验与验证
 

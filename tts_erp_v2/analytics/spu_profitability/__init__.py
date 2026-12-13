@@ -19,7 +19,8 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, tzinfo
+from dataclasses import replace
+from datetime import datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -182,6 +183,7 @@ def _read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
@@ -211,6 +213,7 @@ def _read_overview_in_snapshot(
         resolve_shop_lines=resolve_shop_lines,
         ad_delivery=ad_delivery,
         model_profit=model_profit,
+        model_projection=model_projection,
     )
 
 
@@ -257,10 +260,23 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
+    through_yesterday: bool = False,
 ) -> ProfitabilityOverview:
-    """Read one typed v10 profitability overview from a consistent snapshot."""
+    """Read one overview. model_projection changes only the profit forecast."""
 
     with consistent_read_snapshot(session) as calculated_at:
+        if (
+            through_yesterday
+            and (model_profit or model_projection)
+            and scope.start_date is None
+            and scope.end_date is None
+        ):
+            # Use the same snapshot clock as the forecast selector, even at midnight.
+            scope = replace(
+                scope,
+                end_date=calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1),
+            )
         return _read_overview_in_snapshot(
             session,
             scope=scope,
@@ -272,6 +288,7 @@ def read_overview(
             tiktok_only=tiktok_only,
             ad_delivery=ad_delivery,
             model_profit=model_profit,
+            model_projection=model_projection,
         )
 
 

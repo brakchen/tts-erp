@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+
 from conftest import request_json
 
 MIN_ROWS = 3  # 少于 3 行时单调性断言没有意义，直接跳过
@@ -108,7 +109,7 @@ def test_ad_daily_rejects_unknown_sort_and_order(query: str, expectation: str) -
 def _spend_cells(page: Any) -> list[str]:
     """渲染出来的「消耗 USD」列（第 5 列，td index 4）。"""
     return page.eval_on_selector_all(
-        ".mld-table tbody tr:not(.mld-detail-row)",
+        "tbody tr",
         "rows => rows.map(r => (((r.querySelectorAll('td')[4] || {}).textContent) || '').trim())",
     )
 
@@ -128,7 +129,7 @@ def _click_and_wait(page: Any, selector: str, query: str) -> dict[str, Any]:
 
     ``wait_for_load_state('networkidle')`` 在首轮就已触发，再点时会立刻返回，
     于是 DOM 还停在上一轮的行序 —— 必须用 expect_response 精确对上「带这组
-    sort/order 的那次请求」，再等两帧让 body 解析 + renderRows 落地。
+    sort/order 的那次请求」，再等两帧让响应解析和 React 渲染落地。
     """
     with page.expect_response(
         lambda resp: "/v2/reporting/ad-daily?" in resp.url and query in resp.url,
@@ -154,12 +155,12 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
         else None,
     )
 
-    assert page.get_attribute('th[data-sort="day"]', "aria-sort") == "descending"
-    assert page.get_attribute('th[data-sort="spend"]', "aria-sort") == "none"
+    assert page.get_attribute('th[data-key="day"]', "aria-sort") == "descending"
+    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "none"
 
     # 首击：消耗列默认降序
-    hit = _click_and_wait(page, 'button[data-sort="spend"]', "sort=spend&order=desc")
-    assert page.get_attribute('th[data-sort="spend"]', "aria-sort") == "descending"
+    hit = _click_and_wait(page, 'th[data-key="spend"]', "sort=spend&order=desc")
+    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "descending"
     assert "sort=spend" in page.url and "order=desc" in page.url, page.url
     assert "sort=spend&order=desc" in hit["url"], hit["url"]
     assert any("sort=spend&order=desc" in url for url in list_requests), list_requests
@@ -170,8 +171,8 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
     assert values == sorted(values, reverse=True), f"降序渲染失效: {values}"
 
     # 再点同一列：翻成升序
-    hit = _click_and_wait(page, 'button[data-sort="spend"]', "sort=spend&order=asc")
-    assert page.get_attribute('th[data-sort="spend"]', "aria-sort") == "ascending"
+    hit = _click_and_wait(page, 'th[data-key="spend"]', "sort=spend&order=asc")
+    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "ascending"
     assert "order=asc" in page.url, page.url
     assert "sort=spend&order=asc" in hit["url"], hit["url"]
     values = _numbers(_spend_cells(page))
@@ -181,19 +182,19 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
     assert values[0] <= max(values), values
 
     # 换列：计划 ID 走该列自然顺序（升序）
-    hit = _click_and_wait(page, 'button[data-sort="campaign"]', "sort=campaign&order=asc")
-    assert page.get_attribute('th[data-sort="campaign"]', "aria-sort") == "ascending"
+    hit = _click_and_wait(page, 'th[data-key="campaign"]', "sort=campaign&order=asc")
+    assert page.get_attribute('th[data-key="campaign"]', "aria-sort") == "ascending"
     assert "sort=campaign" in page.url, page.url
     assert "sort=campaign&order=asc" in hit["url"], hit["url"]
 
     # 刷新后排序保留（URL 是排序的唯一真相来源）
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function(
-        "() => document.getElementById('load-status').dataset.state === 'ok'",
+        "() => document.querySelector('th[data-key=\"campaign\"]')?.getAttribute('aria-sort') === 'ascending'",
         timeout=15_000,
     )
     assert "sort=campaign" in page.url, page.url
-    assert page.get_attribute('th[data-sort="campaign"]', "aria-sort") == "ascending"
+    assert page.get_attribute('th[data-key="campaign"]', "aria-sort") == "ascending"
 
     renderer.assert_read_only()
 
@@ -202,13 +203,13 @@ def test_ad_daily_table_renders_source_rows_not_placeholders(renderer) -> None:
     """明细表必须渲染真实日期列（契约漂移会让页面静默退化成 —）。"""
     page = renderer.open("/v2/pages/ad-daily")
     page.wait_for_load_state("networkidle", timeout=15_000)
-    status_text = page.inner_text("#load-status")
-    match = re.search(r"已读取\s*([\d,]+)\s*行", status_text)
+    status_text = page.inner_text('section[aria-label="全部筛选结果汇总"]')
+    match = re.search(r"记录行数\s*([\d,]+)", status_text)
     assert match is not None, f"加载状态异常: {status_text!r}"
     if int(match.group(1).replace(",", "")) == 0:
         pytest.skip("live 库暂无广告日明细")
 
-    first_day = page.inner_text(".mld-table tbody tr td:first-child").strip()
+    first_day = page.inner_text("tbody tr td:first-child").strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", first_day), (
         f"日期列应渲染 YYYY-MM-DD，实际 {first_day!r}（API 契约或 mock 漂移）"
     )

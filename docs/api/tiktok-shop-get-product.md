@@ -8,25 +8,19 @@ this file wins — open an issue / fix the code, don't paper over the drift.
 Upstream contract reference: `tts-partner-api-docs/Get Product.md`
 (`GET /product/202309/products/{product_id}`).
 
+> 机器可读契约（method / path / 角色 / 参数 / 状态码 / 响应模型字段）见
+> [`_generated/endpoints.md`](_generated/endpoints.md)：由 `scripts/dump_api_contract.py`
+> 从 `app.openapi()` 与 `access/_policy.py::required_role()` 生成，CI 校验一致性。
+> 本文件只保留生成物推不出来的内容：服务端凭据、错误 `detail` 体、示例、语义与实现指针。
+
 ---
 
 ## 1. URL
 
-```
-GET /v2/tiktok-shop/products/{product_id}
-    ?shop_pk={ca_id}
-    &return_under_review_version={bool}        # optional, default false
-    &return_draft_version={bool}              # optional, default false
-    &locale={bcp47}                           # optional, default null
-```
+`GET /v2/tiktok-shop/products/{product_id}?shop_pk={ca_id}[&return_under_review_version=][&return_draft_version=][&locale=]`
 
-| Component | In | Required | Type | Notes |
-| --- | --- | --- | --- | --- |
-| `product_id` | path | yes | string | TikTok product ID. Upstream returns string IDs (`"1729592969712207008"`). |
-| `shop_pk` | query | yes | int ≥ 1 | Internal `commerce.shops.id`. Resolves upstream `shop_id` + `access_token` + `shop_cipher`. Must be `platform='tiktok'`. |
-| `return_under_review_version` | query | no | bool | Upstream flag (see upstream docs). Mutually exclusive with `return_draft_version`. |
-| `return_draft_version` | query | no | bool | Upstream flag. Mutually exclusive with `return_under_review_version`. |
-| `locale` | query | no | BCP-47 string, ≤ 16 chars | Display locale. `None` → upstream uses shop default. |
+`product_id` 是路径参数；`shop_pk` 是必填 query 参数（int ≥ 1，内部 `commerce.shops.id`）。
+其余三个 query 参数的类型、默认值与长度约束以生成物为准。
 
 ---
 
@@ -35,9 +29,11 @@ GET /v2/tiktok-shop/products/{product_id}
 | Layer | Requirement |
 | --- | --- |
 | Header | `Authorization: Bearer <key>` **or** `X-API-Key: <key>` |
-| Cookie | browser session cookie (`tts_session`) — see `docs/archive/browser-login-design.md` |
-| Role | **`readonly`** (the whole `/v2/tiktok-shop/*` prefix is classified readonly in `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES`) |
+| Cookie | browser session cookie (`tts_erp_session`) — see `docs/archive/browser-login-design.md` |
 | Upstream scope (TikTok app side) | **`seller.product.basic`** must be enabled on the Partner App. Missing → upstream returns `code=105005 "Access denied"` → our 502 with `upstream_code=105005`. |
+
+角色档位是 `readonly`，分类来源是 `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES`
+的 `/v2/tiktok-shop/` 前缀；档位本身见生成物。
 
 ---
 
@@ -87,21 +83,22 @@ Abridged example (real payload is far larger — see `tts-partner-api-docs/Get P
 
 ---
 
-## 5. Status code matrix (complete)
+## 5. 错误响应体
 
-| Status | When | `detail` body |
-| --- | --- | --- |
-| **200** | upstream `code == 0` | the upstream `data` dict (verbatim) |
-| **401** | missing / invalid / disabled API key | (auth middleware JSON `{"detail": "..."}`) |
-| **403** | key role < readonly | (auth middleware JSON `{"detail": "requires readonly"}`) |
-| **404** | `shop_pk` not found, OR not `platform='tiktok'`, OR `integration.credentials` row missing, OR `shop_cipher` empty | `{"detail": "<message>"}` |
-| **422** | missing `shop_pk` query param, OR `shop_pk < 1`, OR mutually exclusive flags set together | standard FastAPI validation array OR `{"detail": "return_under_review_version and return_draft_version are mutually exclusive ..."}` |
-| **429** | upstream rate-limit (internal retry budget exhausted: 3 attempts) | `{"detail": "upstream rate limit: ..."}` |
-| **502** | upstream `code != 0` (business error) | `{"detail": {"message": "upstream returned a non-zero business code", "upstream_code": <int>, "upstream_message": <str>, "upstream_request_id": <str \| null>}}` |
-| **502** | upstream auth rejected (401/403 from TikTok) | `{"detail": "upstream auth rejected: ..."}` |
-| **502** | upstream 4xx/5xx (non-retryable) | `{"detail": "upstream http error: ..."}` |
-| **502** | network blip, retry budget exhausted | `{"detail": "transient upstream error: ..."}` |
-| **500** | issuing service_id has no matching App pair, or `TTS_ERP_FERNET_KEY` is unavailable | `{"detail": "signing/config error: ..."}` |
+状态码与触发条件见生成物；下表只保留生成物里没有的 `detail` 体形状。
+
+| Status | `detail` body |
+| --- | --- |
+| **401** | (auth middleware JSON `{"detail": "..."}`) |
+| **403** | (auth middleware JSON `{"detail": "requires readonly"}`) |
+| **404** | `{"detail": "<message>"}` |
+| **422** | standard FastAPI validation array OR `{"detail": "return_under_review_version and return_draft_version are mutually exclusive ..."}` |
+| **429** | `{"detail": "upstream rate limit: ..."}` |
+| **502** | `{"detail": {"message": "upstream returned a non-zero business code", "upstream_code": <int>, "upstream_message": <str>, "upstream_request_id": <str \| null>}}` |
+| **502** | `{"detail": "upstream auth rejected: ..."}` |
+| **502** | `{"detail": "upstream http error: ..."}` |
+| **502** | `{"detail": "transient upstream error: ..."}` |
+| **500** | `{"detail": "signing/config error: ..."}` |
 
 ---
 
@@ -179,18 +176,7 @@ curl -sS -H "X-API-Key: $KEY" \
 
 ---
 
-## 8. Discovery
-
-| Need | Where |
-| --- | --- |
-| Live route list | `GET /endpoints` (operator index, public) |
-| OpenAPI schema (machine-readable) | `GET /openapi.json` (public) |
-| Swagger UI | `GET /docs` (public) |
-| ReDoc UI | `GET /redoc` (public) |
-
----
-
-## 9. Implementation pointers
+## 8. Implementation pointers
 
 | Concern | File |
 | --- | --- |
@@ -199,13 +185,13 @@ curl -sS -H "X-API-Key: $KEY" \
 | HTTP transport (HMAC signing, retry, classification) | `tts_erp_v2/proxy/tts_shop/client.py::TiktokShopClient` |
 | Credential resolve | `tts_erp_v2/proxy/token_service.py::load_credentials` |
 | App-key / app-secret resolve | `tts_erp_v2/proxy/token_service.py::resolve_tiktok_app_credentials` + `tiktok_auth.resolve_tiktok_app_credentials_for_shop` |
-| Role classification (readonly) | `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES` (`/v2/tiktok-shop/`) |
+| Role classification (readonly) | `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES` (`/v2/tiktok-shop/`) |
 | Tests (proxy layer) | `tests/proxy/test_tts_shop_products_api.py` (14 cases) |
 | Tests (API layer) | `tests/api/test_tiktok_shop_get_product.py` (14 + OpenAPI regression cases) |
 
 ---
 
-## 10. Deferred endpoints
+## 9. Deferred endpoints
 
 The 7 other Partner API product-domain GETs in `tts-partner-api-docs/` are
 **not** yet wired:

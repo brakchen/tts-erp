@@ -6,20 +6,23 @@ import { buildZoomOptions, CHART_GRID } from './chart-zoom';
 import { chartColors, chartSeriesColors } from './chart-theme';
 import { formatCompact, formatInteger, formatMoney, toNumber } from './format';
 
+// paletteIndex 绑定 chartSeriesColors() 的固定下标,系列重排时颜色不跟着漂移
+// (卡片文案写死了「玫红色虚线为预测净利」,预测净利必须保持玫红)。
 const SERIES = [
-  { key: 'gmv', label: 'GMV', axis: 0, money: true },
-  { key: 'net_profit', label: '净利', axis: 0, money: true },
-  { key: 'ad_spend', label: '广告花费', axis: 0, money: true },
-  { key: 'order_count', label: '订单数', axis: 1, money: false },
-  { key: 'forecast_profit', label: '预测净利', axis: 0, money: true },
+  { key: 'gmv', label: 'GMV', axis: 0, money: true, paletteIndex: 0 },
+  { key: 'net_profit', label: '净利', axis: 0, money: true, paletteIndex: 1 },
+  { key: 'forecast_profit', label: '预测净利', axis: 0, money: true, paletteIndex: 4 },
+  { key: 'ad_spend', label: '广告花费', axis: 0, money: true, paletteIndex: 2 },
+  { key: 'order_count', label: '订单数', axis: 1, money: false, paletteIndex: 3 },
 ] as const;
 
 /** Pure option builder: ECharts owns drawing, legend toggling and tooltips. */
 export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
   const colors = chartColors();
+  const palette = chartSeriesColors();
   return {
     animation: false,
-    color: chartSeriesColors(),
+    color: palette,
     grid: { ...CHART_GRID },
     legend: {
       top: 0,
@@ -84,7 +87,8 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
       symbol: series.key === 'forecast_profit' ? 'diamond' : 'emptyCircle',
       symbolSize: rows.length === 1 ? 8 : 6,
       emphasis: { focus: 'series' },
-      lineStyle: { width: 2, type: series.key === 'forecast_profit' ? 'dashed' : 'solid' },
+      itemStyle: { color: palette[series.paletteIndex] },
+      lineStyle: { width: 2, type: series.key === 'forecast_profit' ? 'dashed' : 'solid', color: palette[series.paletteIndex] },
       data: rows.map(row => {
         if (series.key === 'order_count') return row.order_count;
         const value = toNumber(row[series.key]);

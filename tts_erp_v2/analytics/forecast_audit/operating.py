@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import batched
 
 from sqlalchemy import BigInteger, and_, any_, bindparam, select, true
@@ -17,7 +18,7 @@ from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder as Predicti
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastOutcome as Outcome
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
 
-from .quality import Valuation
+from .quality import CurrentProfit, Valuation
 from .settlement import (
     _MOVED,
     PACKAGE_LOST,
@@ -69,6 +70,9 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             Outcome.evidence["reason_codes"]
             .bool_op("?")("open_case")
             .label("open_case"),
+            Outcome.evidence["reason_codes"]
+            .bool_op("?")("estimated_cost")
+            .label("estimated_cost"),
         )
         .where(
             Outcome.shop_pk == shop_pk,
@@ -80,6 +84,29 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
         .correlate(SalesOrder)
         .lateral()
     )
+    # A paid adjustment can reduce a sale's cumulative net to zero or below.
+    # That cannot carry the audit label "sale". Retrieve only the inventory
+    # basis and transaction IDs of the last confirmation, never its payout.
+    prior = (
+        select(
+            Outcome.outcome.label("prior_outcome"),
+            Outcome.cost_cny.label("prior_cost"),
+            Outcome.evidence["transaction_pks"].label("prior_transactions"),
+        )
+        .where(
+            outcome.c.status == "provisional",
+            outcome.c.outcome.is_(None),
+            outcome.c.net_vnd <= 0,
+            Outcome.shop_pk == shop_pk,
+            Outcome.order_pk == SalesOrder.id,
+            Outcome.status == "confirmed",
+            Outcome.observed_at < outcome.c.observed_at,
+        )
+        .order_by(Outcome.observed_at.desc())
+        .limit(1)
+        .correlate(SalesOrder, outcome)
+        .lateral()
+    )
     return (
         select(
             SalesOrder.id,
@@ -88,8 +115,21 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             SalesOrder.delivered_at,
             SalesOrder.cancelled_at,
             Prediction.expected_cny,
+            Prediction.cost_cny.label("model_cost"),
+            Prediction.selected_model,
+            Prediction.features["parameters"]["recovery_probability"].astext.label(
+                "recovery_probability"
+            ),
+            Prediction.features["event_times"]
+            .bool_op("?")("cancelled")
+            .label("model_cancelled"),
+            Prediction.features["overseas_age"].astext.label("model_overseas_age"),
+            Prediction.features["parameters"]["statement_net_vnd"].astext.label(
+                "statement_net_vnd"
+            ),
             latest.c.cutoff_at,
             outcome,
+            prior,
         )
         .select_from(SalesOrder)
         .outerjoin(latest, true())
@@ -102,6 +142,7 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             ),
         )
         .outerjoin(outcome, true())
+        .outerjoin(prior, true())
         .where(
             SalesOrder.shop_pk == shop_pk,
             SalesOrder.id
@@ -171,6 +212,49 @@ def _verified_costs(
     return result
 
 
+def _model_cost(row) -> Decimal | None:
+    """Mirror the cost terms in serving.score from the frozen prediction."""
+    cost = row.model_cost
+    if cost is None or cost == 0:
+        return cost
+    try:
+        if row.selected_model == "v14":
+            # Without a recovery probability we still know the archived
+            # contribution, but not the split between revenue and expense.
+            if row.recovery_probability is None:
+                return None
+            recovery = Decimal(row.recovery_probability)
+            if not recovery.is_finite() or not 0 <= recovery <= 1:
+                return None
+            return cost * (1 - recovery)
+        if row.selected_model == "processing" and row.model_cancelled:
+            if row.model_overseas_age is None or row.statement_net_vnd is None:
+                return None
+            net = Decimal(row.statement_net_vnd)
+            if not net.is_finite():
+                return None
+            if int(row.model_overseas_age) < 0 and net == 0:
+                return Decimal(0)
+    except (InvalidOperation, ValueError):
+        return None
+    return cost
+
+
+def _recognized(
+    revenue: Decimal,
+    cost: Decimal,
+    *,
+    provisional: bool = False,
+    default_cost: bool = False,
+    forecast: Valuation | None = None,
+) -> Valuation:
+    """Use one contribution for both columns unless V15 still owns the forecast."""
+    current = CurrentProfit(revenue - cost, cost, default_cost)
+    if forecast is not None:
+        return replace(forecast, current=current)
+    return Valuation(current.contribution, provisional or default_cost, cost, current)
+
+
 def _value(
     row,
     evidence: _Facts,
@@ -185,7 +269,7 @@ def _value(
     sales: Decimal | None,
     fx: Decimal,
 ) -> Valuation:
-    model = Valuation(row.expected_cny)
+    model = Valuation(row.expected_cny, cost=_model_cost(row))
     if evidence.open_case or (row.open_case and evidence.success_refund is None):
         return model
     if confirmed:
@@ -207,39 +291,87 @@ def _value(
             and (bill is None or bill.paid or _processing(bill))
         ):
             net = min(Decimal(0), bill.net_vnd) if bill else Decimal(0)
-            return Valuation(net / fx - cost, estimated=True)
+            return _recognized(
+                net / fx, cost, provisional=True, default_cost=default_cost
+            )
         return model
-    # Recheck losses and successful refunds between audit revisions.
+    # A fully paid, fee-only revision still has a known contribution after
+    # reconciliation. Require the original transactions plus a new one.
+    if (
+        not confirmed
+        and bill is not None
+        and bill.paid
+        and bill.net_vnd <= 0
+        and row.net_vnd == bill.net_vnd
+        and row.prior_outcome == "sale"
+        and row.prior_transactions
+        and set(row.prior_transactions) < set(bill.transaction_pks)
+        and row.fx_vnd_per_cny is not None
+        and not (cancelled or package_lost or evidence.refunded or bill.refund_vnd)
+        and (
+            row.order_status in {"DELIVERED", "COMPLETED"}
+            or row.delivered_at
+            or evidence.delivered
+        )
+    ):
+        # An unclassified payout can still carry a verified price correction.
+        # Never let a missing or estimated quote displace a confirmed cost.
+        revised_cost = (
+            row.cost_cny
+            if row.cost_cny is not None and row.estimated_cost is False
+            else row.prior_cost
+        )
+        return _recognized(bill.net_vnd / fx, revised_cost)
+    # Paid fee adjustments can arrive without a return or a loss event.
+    # Use the revised cumulative net with the original basis. Incomplete
+    # evidence alone cannot supersede an ordinary confirmed payment.
+    recheck = PACKAGE_LOST in evidence.codes or evidence.success_refund is not None
     if (
         confirmed
         and not (package_lost and row.outcome == "recovered")
-        and (bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
+        and (not recheck or bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
     ):
+        net = row.net_vnd
+        if (
+            bill is not None
+            and bill.paid
+            and bill.net_vnd != net
+            and _current_payment(row, bill)
+        ):
+            net = bill.net_vnd
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
-        return Valuation(row.net_vnd / row.fx_vnd_per_cny - locked_cost)
+        return _recognized(net / fx, locked_cost)
 
     # A terminal loss can arrive after the forecast or contradict a model
     # assumption of domestic recovery. The original prediction stays frozen.
     if package_lost and cost is not None:
         if bill is None:
-            return Valuation(-cost, estimated=True)
+            return _recognized(
+                Decimal(0), cost, provisional=True, default_cost=default_cost
+            )
         if _processing(bill):
-            return Valuation(bill.net_vnd / fx - cost, estimated=True)
+            return _recognized(
+                bill.net_vnd / fx, cost, provisional=True, default_cost=default_cost
+            )
 
-    # Otherwise a fresh official forecast takes precedence over provisional cash.
-    if (
-        bill is not None
-        and not bill.paid
-        and (model.amount is not None or not _processing(bill))
-    ):
-        return model
+    # Processing cash is visible today. Keep yesterday's official forecast
+    # intact until payment, even if the bill or FX changed since that run.
+    preferred = None
+    if bill is not None and not bill.paid:
+        if not _processing(bill):
+            return model
+        if model.amount is not None:
+            preferred = model
     if cancelled and not package_lost:
-        if bill is None and model.amount is not None:
+        if bill is None and model.amount is not None and not return_loss:
             return model
         if not return_loss:
             if _recovered(row, evidence, bill):
-                return Valuation(
-                    Decimal(0), estimated=bill is not None and not bill.paid
+                return _recognized(
+                    Decimal(0),
+                    Decimal(0),
+                    provisional=bill is not None and not bill.paid,
+                    forecast=preferred,
                 )
             return model
         # A positive payment contradicts an ordinary overseas return. Only
@@ -256,8 +388,20 @@ def _value(
     if cost is None:
         return model
     if bill is None:
-        return Valuation(-cost, estimated=True) if model.amount is None else model
-    return Valuation(bill.net_vnd / fx - cost, estimated=default_cost or not bill.paid)
+        return _recognized(
+            Decimal(0),
+            cost,
+            provisional=True,
+            default_cost=default_cost,
+            forecast=model if model.amount is not None else None,
+        )
+    return _recognized(
+        bill.net_vnd / fx,
+        cost,
+        provisional=not bill.paid,
+        default_cost=default_cost,
+        forecast=preferred,
+    )
 
 
 def contributions(
@@ -283,12 +427,10 @@ def contributions(
         if row.status == "confirmed"
         and (row.expected_cny is None or row.observed_at >= row.cutoff_at)
     }
-    # The ledger covers orders settled before the first archive and new
-    # payments between a daily forecast and its reconciliation.
-    bills = load_ledger(session, list(rows.keys() - confirmed), now)
-    # Live cases can reopen a payment even for orders which have never had
-    # an audit observation. Reuse the reconciler's case and movement rules.
+    # Even a confirmed order may have a later paid adjustment. Load the
+    # cumulative ledger alongside the reconciler's case and movement facts.
     for batch in batched(sorted(rows), 1000):
+        bills = load_ledger(session, list(batch), now)
         facts = _facts(session, list(batch), now)
         # A delivery recorded on the order supersedes a stale parcel scan
         # for both income and cost. Keep ordinary paid sales on their basis.
@@ -299,17 +441,6 @@ def contributions(
             and not rows[k].delivered_at
             and rows[k].order_status not in {"DELIVERED", "COMPLETED"}
         }
-        # A corrected delivery can bring a new payment before the next
-        # reconciliation. A prior loss scan still warrants checking cash,
-        # even when it no longer proves an inventory loss.
-        recheck = [
-            k
-            for k, f in facts.items()
-            if k in confirmed
-            and (PACKAGE_LOST in f.codes or f.success_refund is not None)
-        ]
-        if recheck:
-            bills.update(load_ledger(session, recheck, now))
         verified = _verified_costs(
             session,
             shop_pk,

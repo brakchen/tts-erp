@@ -4,19 +4,19 @@
 endpoint. If anything in `tts_erp_v2/api/v2/commerce.py` disagrees
 with this file, this file wins.
 
+> 机器可读契约（method / path / 角色 / 参数 / 状态码 / 响应模型字段）见
+> [`_generated/endpoints.md`](_generated/endpoints.md)：由 `scripts/dump_api_contract.py`
+> 从 `app.openapi()` 与 `access/_policy.py::required_role()` 生成，CI 校验一致性。
+> 本文件只保留生成物推不出来的内容：错误 `detail` 体、示例、语义与实现指针。
+
 ---
 
 ## 1. URL
 
-```
-GET /v2/commerce/channel-accounts/by-external/{shop_id}
-    ?platform={platform_string}     # optional, default "tiktok"
-```
+`GET /v2/commerce/channel-accounts/by-external/{shop_id}?platform={platform_string}`
 
-| Component | In | Required | Type | Notes |
-| --- | --- | --- | --- | --- |
-| `shop_id` | path | yes | string | Upstream shop_id (e.g. TikTok shop_id). Example: `7494763368967603447`. |
-| `platform` | query | no | string, ≤ 32 chars | Default `"tiktok"`. **Required for uniqueness** — `shop_id` is only unique within a platform, not globally. |
+`shop_id` 是路径参数；`platform` 是可选 query 参数，默认 `tiktok`、≤ 32 字符。
+参数的类型与约束以生成物为准。
 
 > **2026-09-05 rename**: path param was historically documented as
 > `external_account_id` (when `commerce.shops` had that column). Per
@@ -31,41 +31,29 @@ GET /v2/commerce/channel-accounts/by-external/{shop_id}
 | Layer | Requirement |
 | --- | --- |
 | Header | `Authorization: Bearer <key>` **or** `X-API-Key: <key>` |
-| Role | **`readonly`** (whole `/v2/commerce/*` prefix is classified readonly in `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES`) |
+
+角色档位是 `readonly`，分类来源是 `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES`
+的 `/v2/commerce/` 前缀；档位本身见生成物。
 
 ---
 
 ## 3. 200 response shape
 
-A single `ChannelAccountOut` (see `tts_erp_v2/api/schemas.py`):
+单个 `ChannelAccountOut`；字段清单与类型见生成物的「请求与响应模型」。
 
-```json
-{
-  "id": 314,
-  "platform": "tiktok",
-  "shop_id": "7494763368967603447",
-  "account_name": "Bridge nook",
-  "shop_alias": null,
-  "region": "VN",
-  "seller_type": "CROSS_BORDER",
-  "status": "active",
-  "service_id": null,
-  "synced_at": "2026-09-04T13:22:11Z",
-  "created_at": "2026-08-01T08:00:00Z",
-  "updated_at": "2026-09-04T13:22:11Z"
-}
-```
+响应由 `tts_erp_v2/api/v2/commerce.py::_row_to_channel_account` 构造，键集等于 `ChannelAccountOut` 的 19 个字段。`created_at` / `updated_at` 不由该映射器填充，恒为 `null`；`auth_state` 取 `unauthorized` / `authorized` / `reauthorize` / `unknown`。
 
 ---
 
-## 4. Status code matrix
+## 4. 错误响应体
 
-| Status | When | `detail` body |
-| --- | --- | --- |
-| **200** | row matches `(platform, shop_id)` | the `ChannelAccountOut` object |
-| **401** | missing / invalid / disabled API key | (auth middleware JSON `{"detail": "..."}`) |
-| **403** | key role < readonly | (auth middleware JSON `{"detail": "requires readonly"}`) |
-| **404** | no row matches | `{"detail": "channel account not found for platform='tiktok' shop_id='XYZ'"}` |
+状态码与触发条件见生成物；下表只保留生成物里没有的 `detail` 体形状。
+
+| Status | `detail` body |
+| --- | --- |
+| **401** | (auth middleware JSON `{"detail": "..."}`) |
+| **403** | (auth middleware JSON `{"detail": "requires readonly"}`) |
+| **404** | `{"detail": "channel account not found for platform='tiktok' shop_id='XYZ'"}` |
 
 ---
 
@@ -128,18 +116,7 @@ curl -sS -H "X-API-Key: $KEY" \
 
 ---
 
-## 7. Discovery
-
-| Need | Where |
-| --- | --- |
-| Live route list | `GET /endpoints` |
-| OpenAPI schema | `GET /openapi.json` |
-| Swagger UI | `GET /docs` |
-| ReDoc UI | `GET /redoc` |
-
----
-
-## 8. Implementation pointers
+## 7. Implementation pointers
 
 | Concern | File |
 | --- | --- |
@@ -147,22 +124,17 @@ curl -sS -H "X-API-Key: $KEY" \
 | SQL constant | `tts_erp_v2/api/v2/commerce.py::SQL_GET_CHANNEL_ACCOUNT_BY_EXTERNAL` |
 | Row mapper | `tts_erp_v2/api/v2/commerce.py::_row_to_channel_account` |
 | Response schema | `tts_erp_v2/api/schemas.py::ChannelAccountOut` |
-| Role classification | `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES` (`/v2/commerce/`) |
+| Role classification | `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES` (`/v2/commerce/`) |
 | Tests | `tests/api/test_commerce_by_external.py` (6 functional + 4 OpenAPI regression) |
 
 ---
 
-## 9. Related routes
+## 8. Related routes
 
-| Route | Purpose |
-| --- | --- |
-| `GET /v2/commerce/channel-accounts` | List all accounts (filter `?platform=`) |
-| `GET /v2/commerce/channel-accounts/{shop_pk}` | Look up by internal bigint PK |
-| `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | **This endpoint** — look up by upstream shop_id |
-
-The three together cover both forward and reverse lookup patterns
-without forcing callers to dump the table.
-
+`GET /v2/commerce/channel-accounts`（列表，可按 `?platform=` 过滤）、
+`GET /v2/commerce/channel-accounts/{shop_pk}`（按内部 bigint PK 查）与本端点
+（按上游 shop_id 反查）合起来覆盖正向与反向两种查找，不必让调用方拉全表。
+三条路由的 method / path / 参数见生成物。
 
 ## 店铺接入管理更新（2026-10-31）
 

@@ -1,5 +1,7 @@
 # 重点关注 SPU 页面技术方案
 
+> **2026-12-13 预计净利润**　重点关注页在原 overview 请求上启用 `profit_basis=model_projection`。经营概览和利润卡沿用 `totals.projected_net_profit`，后端使用与标准 SPU ROI 相同的 V15 订单贡献及广告消耗。详见[业务口径](../business/spu-profitability.md#重点关注-spu-的-v15-预计净利润)。当前利润、商品排序、预计净收入、风险样本、筛选与原布局保持不变。
+
 > 状态：Implemented，产品已确认并完成实现
 > 日期：2026-09-29
 > v4 修订：增加 PageProfile、受控 view projection 与演进规则，使两页可差异化而不分叉公共生命周期
@@ -52,7 +54,7 @@
 ├─────────────────────────────────────────────────────────────┤
 │ 重点关注 SPU [多选：搜索 ID/标题或批量粘贴]                 │
 │ 已关注 12 个 · 修改会实时保存                               │
-│ 日期范围（昨天/近 7 天/近 30 天/本月/不限）/ 临时费率 /     │
+│ 日期范围（昨天/近 7 天/近 30 天/本月/全部历史）              │
 │ 含无活动 / 刷新 / 排序状态                                  │
 ├─────────────────────────────────────────────────────────────┤
 │ 同 SPU ROI 页主表与行内钻取面板                             │
@@ -75,7 +77,7 @@
 
 ### 4.4 空状态与过滤状态
 
-- 当前店铺没有关注 SPU：仍请求安全的 `scope=focused`（后端返回空 overview），因此汇总大盘、筛选器、主表、分页和钻取 shell 与普通 SPU ROI 页保持一致；汇总显示 0/—，表格提示在上方多选框添加 SPU，绝不回退整店范围。
+- 当前店铺没有关注 SPU 时仍请求 `scope=focused`。明细为空，表格提示在上方多选框添加 SPU。经营概览仍显示所选店铺的整店汇总。
 - 已关注但当前日期窗口没有活动：保留现有「含无活动」控制；重点关注页默认勾选，尽量让已关注的 ACTIVE SPU 可见。
 - 已关注数量与当前表格命中数量分开展示，例如：`已关注 12 个 · 当前窗口展示 9 个`。
 - 非 ACTIVE 且当前窗口无活动的 SPU 可能不进入 ROI 结果；编辑器仍显示其状态，页面给出未展示数量提示。
@@ -208,9 +210,11 @@ interface 的不变量包括原子性、幂等性、店铺归属、分页顺序�
 GET /v2/analytics/spu-roi
   ?shop_pk=<当前店铺内部主键>
   &scope=focused
+  &profit_basis=model_projection
+  &through_yesterday=<起止日均为空时传 true>
   &w_start=<可选>
   &w_end=<可选>
-  &fee_rate=<可选>
+  &projection_lookback_days=<30 或 90>
   &sort=<当前排序>
   &order=<当前方向>
   &limit=<分页>
@@ -234,7 +238,7 @@ SpuSelection
 - `meta.currency` / `meta.fx`；
 - 店铺实测费率与基线回退；
 - 退款、国内取消、海外取消、全损、已结算/未结算口径；
-- `totals` 在完整关注 scope 内聚合且不受分页影响；
+- `totals` 在完整授权店铺范围内聚合，关注范围和分页只影响商品明细；
 - 订单、结算、售后、广告四类钻取端点。
 
 #### D4.1 selection 的性能契约
@@ -246,7 +250,7 @@ FocusedSelection 的 implementation 必须：
 1. 先形成索引可用的 `selected_spus(spu_pk, shop_pk)` relation；
 2. 将该 relation 下推到广告、订单、退款、全损、成本和 distinct-order 等事实查询，不能先扫全店/全库再在 Python 丢弃；广告事实还必须把店铺 `seller_id` 下推到 `plugin.ad_daily`，以命中 `ix_ad_daily_roi_seller_product_day` 的 `(seller_id, product_id, day)` 访问路径；
 3. 在同一盈利快照中读取关注 membership 与业务事实，避免列表和 totals 跨快照；
-4. 保持 totals 对完整 focused scope 精确计算；不能为了性能偷偷加总数上限或只统计当前页；
+4. 在同一快照下保留完整店铺汇总与关注明细，不能给关注清单加总数上限或只统计当前页；
 5. 在 `tts_erp_v3_test` 使用超过 100 个关注 SPU 的样本记录 `EXPLAIN (ANALYZE, BUFFERS)` 与计算耗时。
 
 公式排序和完整 totals 仍可能要求对全部选中 SPU 执行 v10 公式。若未来规模导致不可接受，应在同一 profitability interface 背后优化 SQL/物化事实，而不是新增 focused 专用公式。

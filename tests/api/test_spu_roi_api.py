@@ -4270,7 +4270,7 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
 
 
 def test_spu_roi_page_remembers_filters_and_enhances_date_range():
-    """URL dates precede local preferences; native date controls use the shop day."""
+    """URL dates precede local preferences; both SPU pages use the Vietnam day."""
     query = _react_profitability_source("query.ts")
     page = _react_profitability_source("index.tsx")
     assert "tts-erp:" in query and ":preferences:v1" in query
@@ -4283,8 +4283,10 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
         assert field in query.split("export function persistQuery", 1)[1]
     for retired in ("includeAll", "feePercent", "include_all", "fee_rate"):
         assert retired not in query
-    assert "REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh'" in query
-    assert "new Intl.DateTimeFormat('en-CA', { timeZone" in query
+    calendar = _react_profitability_source("../../shared/reporting-time.ts")
+    assert "REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh'" in calendar
+    assert "timeZone: REPORTING_TIME_ZONE" in calendar
+    assert "from '../../shared/reporting-time'" in query
     assert "reportingDate(new Date())" in page and "shiftDay(today, -1)" in page
     assert "query.datesTouched" in page and "wStart: yesterday, wEnd: yesterday" in page
     assert 'type="date"' in page and "data-date-preset={id}" in page
@@ -4292,7 +4294,7 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     assert "option.start !== month.start || option.end !== month.end" in query
     assert "销售/退款起始日期（空 = 不限）" in page and "销售/退款截止日期（空 = 不限）" in page
     assert "unknownZone" not in page and "reportingZone(" not in query
-    assert "越南时间（UTC+7）" in page
+    assert "REPORTING_TIME_LABEL" in page and "越南时间（UTC+7）" in calendar
     assert "flatpickr" not in page + query and "bootstrap-datepicker" not in page + query
 
 
@@ -4503,7 +4505,9 @@ def test_spu_roi_js_targets_dashboard_hooks():
     summary = _react_profitability_source("Summary.tsx")
     assert "/v2/analytics/spu-roi?" in page and "useRead(root, path" in page
     assert "requestJson<unknown>(root, path" in read and "parseIdentityJson" in read
-    assert "decodeOverview" in page and "DEFAULT_K1" not in page + summary
+    assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
+    assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
+    assert "DEFAULT_K1" not in page + summary
     assert "/v2/commerce/channel-product-options" in selection
     assert "params.set('spu_ids', q.spuIds.join(','))" in query
     assert "replaceAll('，', ',')" in query
@@ -5126,13 +5130,13 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
         assert call in re.sub(r"\s+", "", preset[1])
     assert "scheduleDates" not in preset[1] and "setTimeout" not in preset[1]
     # 403199cc routes presets through the immediate flush so an old timer cannot
-    # restore a previously typed range after the user has selected "不限".
+    # restore a previously typed range after the user has selected "全部历史".
     compact_flush = re.sub(r"\s+", "", flush[1])
     assert compact_flush.index("clearTimeout(dateTimer.current)") < compact_flush.index("commitDates(start,end)")
     assert "start!==query.wStart||end!==query.wEnd" in compact_flush
     assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true\s*\}\)", page)
     query = _react_profitability_source("query.ts")
-    assert "id: 'all', label: '不限', start: '', end: ''" in query
+    assert "id: 'all', label: '全部历史', start: '', end: ''" in query
     assert "onPress={() => preset(start, end)}" in page
     assert "if (q.wStart) params.set('w_start', q.wStart)" in query
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query

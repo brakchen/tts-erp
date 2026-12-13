@@ -1,4 +1,5 @@
 import { decodeShopAlias } from '../../shared/shop-name';
+import { REPORTING_TIME_ZONE } from '../../shared/reporting-time';
 import { decodeForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 
 /** Server-computed decimal, already formatted to 4 dp; never recompute finance here. */
@@ -371,7 +372,7 @@ export type ForecastMetrics = ReturnType<typeof decodeForecastMetrics>;
 
 export function decodeOutstandingProfit(value: unknown) {
   const data = object(value);
-  if (data.timeZone !== 'Asia/Ho_Chi_Minh' || data.currency !== 'CNY') invalid();
+  if (data.timeZone !== REPORTING_TIME_ZONE || data.currency !== 'CNY') invalid();
   const run = data.run === null ? null : decodeRun(data.run);
   const totals = data.totals === null ? null : decodeForecastMetrics(data.totals);
   const rows = array(data.rows, entry => {

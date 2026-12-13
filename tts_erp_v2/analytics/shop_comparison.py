@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Literal
 
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.forecast_audit.cohort import (
@@ -16,7 +17,7 @@ from tts_erp_v2.analytics.forecast_audit.cohort import (
     order_amounts,
     read_orders,
 )
-from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal
+from tts_erp_v2.analytics.forecast_audit.quality import CurrentProfit, ForecastTotal
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     conversion_rates,
@@ -68,13 +69,14 @@ class Facts:
     orders: int = 0
     ad_gmv: Decimal = ZERO
     ads: Decimal = ZERO
-    revenue: Decimal = ZERO
+    contribution: Decimal = ZERO
     procurement: Decimal = ZERO
     cancelled_full_loss_cost: Decimal = ZERO
     default_price_lines: int = 0
     missing_quantities: int = 0
     missing_sales: int = 0
     unlinked_lines: int = 0
+    missing_revenue: bool = False
     missing_loss_quantities: int = 0
     forecast: ForecastTotal = field(default_factory=ForecastTotal)
 
@@ -83,13 +85,14 @@ class Facts:
         self.orders += other.orders
         self.ad_gmv += other.ad_gmv
         self.ads += other.ads
-        self.revenue += other.revenue
+        self.contribution += other.contribution
         self.procurement += other.procurement
         self.cancelled_full_loss_cost += other.cancelled_full_loss_cost
         self.default_price_lines += other.default_price_lines
         self.missing_quantities += other.missing_quantities
         self.missing_sales += other.missing_sales
         self.unlinked_lines += other.unlinked_lines
+        self.missing_revenue |= other.missing_revenue
         self.missing_loss_quantities += other.missing_loss_quantities
         self.forecast.add(other.forecast)
 
@@ -99,7 +102,11 @@ class Facts:
 
     @property
     def has_revenue_inputs(self) -> bool:
-        return self.missing_sales == 0 and self.unlinked_lines == 0
+        return not self.missing_revenue
+
+    @property
+    def revenue(self) -> Decimal:
+        return self.contribution + self.procurement + self.cancelled_full_loss_cost
 
     @property
     def cost(self) -> Decimal | None:
@@ -109,8 +116,9 @@ class Facts:
 
     @property
     def net_profit(self) -> Decimal | None:
-        cost = self.cost
-        return self.revenue - cost if cost is not None and self.has_revenue_inputs else None
+        if self.cost is None or not self.has_revenue_inputs:
+            return None
+        return self.contribution - self.ads
 
     @property
     def forecast_profit(self) -> Decimal | None:
@@ -124,7 +132,7 @@ class Facts:
             spend_cny=self.ads,
             cogs_kept_cny=ZERO,
             ad_gmv_cny=self.ad_gmv,
-            ad_max_spend_cny=self.revenue - self.procurement - self.cancelled_full_loss_cost,
+            ad_max_spend_cny=self.contribution,
         )
         values = {
             "gmv": self.gmv if self.missing_sales == 0 else None,
@@ -225,6 +233,43 @@ def matrix(shops: list[ShopPeriod]) -> dict:
     return {"rows": rows, "rangeLabel": label, "defaultPurchaseUnitCost": default_price}
 
 
+def _record_order(
+    bucket: Facts,
+    row: RowMapping,
+    current: CurrentProfit | None,
+    *,
+    fallback_revenue: Decimal,
+    cancelled_loss: bool,
+) -> None:
+    """Book exactly one pre-ad contribution, even for multi-product returns."""
+    if row["status"] == "CANCELLED":
+        # Cancelled orders never inflate sales. A loss may still have a
+        # negative payout (freight) or a positive lost-package adjustment.
+        if current is not None:
+            bucket.contribution += current.contribution
+            bucket.cancelled_full_loss_cost += current.cost
+        elif cancelled_loss:
+            bucket.contribution -= row["procurement"]
+            bucket.cancelled_full_loss_cost += row["procurement"]
+            bucket.missing_loss_quantities += row["missing_quantities"]
+        return
+
+    bucket.orders += 1
+    bucket.gmv += row["gmv_vnd"]
+    bucket.missing_sales += row["missing_sales"]
+    bucket.unlinked_lines += row["unlinked_lines"]
+    if current is None or current.default_cost:
+        bucket.default_price_lines += row["default_price_lines"]
+    if current is not None:
+        bucket.contribution += current.contribution
+        bucket.procurement += current.cost
+    else:
+        bucket.contribution += fallback_revenue - row["procurement"]
+        bucket.procurement += row["procurement"]
+        bucket.missing_quantities += row["missing_quantities"]
+        bucket.missing_revenue |= bool(row["missing_sales"] or row["unlinked_lines"])
+
+
 def read_shop_days(
     session: Session,
     shop: dict,
@@ -242,19 +287,6 @@ def read_shop_days(
     pk = int(shop["shop_pk"])
     days: dict[date | None, Facts] = defaultdict(Facts)
     orders = read_orders(session, shop_pk=pk, start=start, end=end, zone=zone)
-    for row in orders:
-        if row["status"] == "CANCELLED":
-            continue
-        bucket = days[row["day"]]
-        bucket.orders += 1
-        bucket.gmv += row["gmv_vnd"]
-        bucket.procurement += row["procurement"]
-        bucket.default_price_lines += row["default_price_lines"]
-        bucket.missing_quantities += row["missing_quantities"]
-        bucket.missing_sales += row["missing_sales"]
-        bucket.unlinked_lines += row["unlinked_lines"]
-    for bucket in days.values():
-        bucket.gmv /= vnd_per_cny
     for row in ad_days(session, seller=shop["shop_id"], start=start, end=end):
         bucket = days[row["day"]]
         bucket.ads = Decimal(row["spend"] or 0) * usd_cny
@@ -266,19 +298,25 @@ def read_shop_days(
         vnd_per_cny=vnd_per_cny,
         reporting_tz=zone,
     )
-    for day, inputs in profit_inputs.items():
-        days[day].revenue = inputs.net_revenue
-        days[day].cancelled_full_loss_cost = inputs.cancelled_full_loss_cost
-        days[day].missing_loss_quantities = inputs.missing_loss_quantities
-    if include_forecast:
-        if forecast_start:
-            orders = [r for r in orders if r["day"] and r["day"] >= forecast_start]
-        losses = {key for item in profit_inputs.values() for key in item.cancelled_loss_orders}
-        amounts = order_amounts(
-            session, shop_pk=pk, now=now, orders=orders, losses=losses, vnd_per_cny=vnd_per_cny,
+    # The display window limits forecast coverage only. Previous periods
+    # and shops without a forecast still use the same settlement evidence.
+    losses = {key for item in profit_inputs.values() for key in item.cancelled_loss_orders}
+    amounts = order_amounts(
+        session, shop_pk=pk, now=now, orders=orders, losses=losses, vnd_per_cny=vnd_per_cny,
+    )
+    for row in orders:
+        day, key = row["day"], row["id"]
+        inputs = profit_inputs.get(day)
+        value = amounts[key]
+        _record_order(
+            days[day], row, value.current,
+            fallback_revenue=inputs.revenue_by_order.get(key, ZERO) if inputs else ZERO,
+            cancelled_loss=key in losses,
         )
-        for row in orders:
-            days[row["day"]].forecast.record(amounts[row["id"]])
+        if include_forecast and (forecast_start is None or (day and day >= forecast_start)):
+            days[day].forecast.record(value)
+    for bucket in days.values():
+        bucket.gmv /= vnd_per_cny
     return dict(days)
 
 

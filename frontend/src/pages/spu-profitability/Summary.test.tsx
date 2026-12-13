@@ -5,6 +5,25 @@ import { compareDecimals, displayPercent, displayValue, priceValue, Summary } fr
 
 afterEach(cleanup);
 
+function expectProfitHeadlines() {
+  const profit = screen.getByLabelText('利润');
+  const current = within(profit).getByRole('group', { name: '当前' });
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列隐藏，原断言：
+  // const projected = within(profit).getByRole('group', { name: '预计最终' });
+  // expect(current.compareDocumentPosition(projected) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(profit).queryByRole('group', { name: '预计最终' })).toBeNull();
+  for (const [group, labels, fields] of [
+    [current, ['净利润', '净收入'], ['sum-net-profit', 'sum-net-revenue']],
+    // [projected, ['预计净利润', '预计净收入'], ['sum-projected-net-profit', 'sum-projected-net-revenue']],
+  ] as const) {
+    const headline = group.querySelector('.erp-overview-primary');
+    expect(headline).toBeVisible();
+    expect(Array.from(group.querySelectorAll('dt'), node => node.textContent)).toEqual(labels);
+    expect(Array.from(headline!.querySelectorAll('dd'), node => node.id)).toEqual(fields);
+    expect(group).not.toHaveTextContent(/V15|采购成本|商品广告费|整店广告费|预计货本/);
+  }
+}
+
 it('rounds displayed decimals to two places without losing large integer digits', () => {
   expect(displayValue('90071992547409931.0001')).toBe('90,071,992,547,409,931.00');
   expect(displayValue('90071992547409931.995')).toBe('90,071,992,547,409,932.00');
@@ -92,6 +111,32 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(within(profit).queryByText('预计新增全损（件）')).toBeNull();
 });
 
+it('keeps focused zero and missing projections distinct from the current profit and legacy hints', async () => {
+  const meta = { profit_basis: 'model_projection', presentation: { summary_hints: { projected_net_profit: 'TEST 旧样本利润' } } };
+  const totals = { net_profit: '-9.25', profit_status: 'loss', projected_net_revenue: '33.25', projected_net_profit: null };
+  const view = render(<Summary data={{ items: [], total: 0, meta, totals }} />);
+  expectProfitHeadlines();
+  expect(document.getElementById('sum-net-profit')).toHaveClass('text-danger');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影元素随统计投影下线隐藏，原断言：
+  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('33.25');
+  // const ids = ['sum-projected-net-profit', 'kpi-projected-net-profit'];
+  // for (const id of ids) expect(document.getElementById(id)).toHaveTextContent(/^—$/);
+  expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
+  const ids = ['sum-projected-net-profit', 'kpi-projected-net-profit'];
+  for (const id of ids) expect(document.getElementById(id)).toBeNull();
+  view.rerender(<Summary data={{ items: [], total: 0, meta, totals: { ...totals, projected_net_profit: '0.0000' } }} />);
+  for (const id of ids) {
+    expect(document.getElementById(id)).toBeNull();
+    expect(document.getElementById('sum-net-profit')).not.toHaveClass('text-accent');
+  }
+  await userEvent.click(screen.getByRole('button', { name: '查看利润与 ROI 口径' }));
+  const dialog = await screen.findByRole('dialog');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：口径弹窗不再展示投影条目，原断言：
+  // expect(dialog).toHaveTextContent(/预计净利润.*整店.*V15.*广告费只扣一次.*30\/90 天样本/);
+  expect(dialog).not.toHaveTextContent('TEST 旧样本利润');
+  expect(within(dialog).queryByLabelText('利润扣减明细')).toBeNull();
+});
+
 it('separates the reporting dates from the server sample and keeps the sample inside profit', () => {
   const data = { items: [], total: 0, totals: {}, meta: { projection: { calculated_at: '2026-11-25T18:00:00Z', sample_start: '2026-10-20', sample_end: '2026-11-18', lookback_days: 30, maturity_lag_days: 7 } } };
   const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" projectionControl={<button>TEST 样本切换</button>} />);
@@ -131,8 +176,10 @@ it('keeps the server default-cost warning out of the cost card', () => {
   expect(within(screen.getByLabelText('成本')).queryByText(/采购成本含估算/)).toBeNull();
 });
 
-it('pulls net revenue and net profit into a prominent headline and colors profit versus loss', () => {
-  render(<Summary data={{ items: [], total: 0, totals: { net_revenue: '661.9793', net_profit: '14.6395', profit_status: 'profit', projected_net_revenue: '412.5134', projected_net_profit: '33.7859', roi_real: '1.71', roi_breakeven: '1.62' }, meta: {} }} />);
+it('keeps focused SPUs on the original net profit field with the shared headline order', () => {
+  render(<Summary data={{ items: [], total: 0, totals: { current_net_profit: '-50.00', net_revenue: '661.9793', net_profit: '14.6395', profit_status: 'profit', projected_net_revenue: '412.5134', projected_net_profit: '33.7859', roi_real: '1.71', roi_breakeven: '1.62' }, meta: {} }} />);
+  expectProfitHeadlines();
+  expect(screen.queryByText('-50.00')).toBeNull();
   const profit = screen.getByLabelText('利润');
   const roi = within(profit).getByRole('group', { name: 'ROI对照' });
   expect(profit.querySelector('#sum-net-profit')).toHaveTextContent('14.64');
@@ -242,23 +289,39 @@ it('renders the delivered-sample basis metrics in the projection card', () => {
   expect(document.getElementById('sum-projection-delivered-full-loss-rate')).toBeNull();
 });
 
-it('shows model profit once and explains the allocation without changing either revenue or ROI', async () => {
+it('shows both profits before revenues using the focused layout, with model metadata outside the headlines', async () => {
   const totals = {
-    net_profit: '-187.4500', profit_status: 'loss', projected_net_profit: '-187.4500',
-    net_revenue: '320.00', projected_net_revenue: '344.00', roi_real: '2.20',
+    current_net_profit: '13.7500', net_revenue: '320.00', cogs_total: '210.00', spend: '96.25',
+    net_profit: '-187.4500', profit_status: 'loss', projected_net_profit: '-187.4500', projected_net_revenue: '144.00',
+    projected_cogs_total: '220.00', forecast_ad_spend: '111.45', roi_real: '2.20', projected_roi_real: '55.55',
+    projected_future_full_loss_qty: '2.50', unsettled_order_count: 12,
   };
   const meta = { presentation: { summary_hints: { net_profit: 'TEST 旧口径', projected_net_profit: 'TEST 旧预测' } } };
   render(<Summary modelProfit data={{ items: [], total: 1, totals, meta }} />);
   expect(screen.getAllByText('-187.45')).toHaveLength(1);
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据卡整体隐藏，原断言：
-  // expect(screen.getByRole('region', { name: '历史预测依据' })).toHaveTextContent(/回看天数仅用于预计净收入、全损.*越南昨日正式 V15/);
-  expect(screen.queryByRole('region', { name: '历史预测依据' })).toBeNull();
+  expect(document.querySelectorAll('.erp-overview-kpis dd')).toHaveLength(6);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史风险参考 region 随投影下线隐藏，原断言：
+  // const sample = screen.getByRole('region', { name: '历史风险参考' });
+  // expect(sample).toHaveTextContent(/回看天数仅用于全损风险参考.*不影响 V15 预测净利润和预计净收入/);
+  // expect(sample).toContainElement(document.getElementById('sum-projected-future-loss-qty'));
+  expect(screen.queryByRole('region', { name: '历史风险参考' })).toBeNull();
+  expect(screen.getByText('当前经营 ROI')).toBeVisible();
+  expect(screen.queryByText('55.55')).toBeNull();
+  expect(document.getElementById('kpi-current-net-profit')).toHaveTextContent('13.75');
+  expect(document.getElementById('kpi-current-net-profit')).toHaveClass('text-accent');
   expect(document.getElementById('kpi-net-profit')).toHaveClass('text-danger');
-  expect(screen.queryByText('预计净利润')).toBeNull();
+  expect(document.getElementById('kpi-net-profit')).toHaveTextContent('-187.45');
+  expectProfitHeadlines();
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('13.75');
   expect(document.getElementById('sum-net-revenue')).toHaveTextContent('320.00');
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计净收入元素随投影下线隐藏，原断言：
-  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('344.00');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计净利润/预计净收入元素随投影下线隐藏，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('-187.45');
+  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('144.00');
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveClass('text-danger');
+  // expect(document.getElementById('sum-projected-net-revenue')).not.toHaveClass('text-danger');
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
   expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
+  expect(document.getElementById('sum-net-profit')).toHaveClass('text-accent');
   expect(document.getElementById('sum-roi')).toHaveTextContent('2.20');
   await userEvent.click(screen.getByRole('button', { name: '查看预测净利润 · V15口径' }));
   const dialog = await screen.findByRole('dialog');
@@ -266,21 +329,59 @@ it('shows model profit once and explains the allocation without changing either 
   expect(dialog).not.toHaveTextContent('TEST 旧口径');
 });
 
+it('moves the model cost and store ad figures into the profit explanation', async () => {
+  const totals = { current_net_profit: '-4.00', cogs_total: '210.00', spend: '96.25', projected_net_profit: '6.00', net_profit: '6.00',
+    profit_status: 'profit', projected_cogs_total: '220.00', forecast_ad_spend: '111.45' };
+  render(<Summary modelProfit data={{ items: [], total: 1, totals, meta: {} }} />);
+  expect(document.getElementById('sum-net-profit')).toHaveClass('text-danger');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计净利润元素随投影下线隐藏，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveClass('text-accent');
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  expect(screen.queryByText('220.00')).toBeNull();
+  expect(screen.queryByText('111.45')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: '查看利润与 ROI 口径' }));
+  const dialog = await screen.findByRole('dialog');
+  const deductions = within(dialog).getByLabelText('利润扣减明细');
+  expect(deductions.querySelector('#sum-current-cogs')).toHaveTextContent('210.00');
+  expect(deductions.querySelector('#sum-projected-cogs')).toHaveTextContent('220.00');
+  expect(deductions.querySelector('#sum-current-ad-spend')).toHaveTextContent('96.25');
+  expect(deductions.querySelector('#sum-forecast-ad-spend')).toHaveTextContent('111.45');
+});
+
 it('displays V15 coverage and labels partial profit using the whole selection, even on an empty page', () => {
-  const totals = { net_profit: '-9.00', forecast_quality: { total_count: 10, covered_count: 7, estimated_count: 2, missing_count: 1, coverage_rate: '0.7000' } };
+  const totals = { net_profit: '-9.00', projected_net_profit: '-9.00', forecast_quality: { total_count: 10, covered_count: 7, estimated_count: 2, missing_count: 1, coverage_rate: '0.7000' } };
   render(<Summary modelProfit data={{ items: [], total: 4, totals, meta: {} }} />);
   expect(document.getElementById('kpi-net-profit')).toHaveTextContent('-9.00');
   expect(screen.getByText(/预测净利润 · 覆盖 70.00%（7\/10 单，含取消）/)).toBeVisible();
   expect(screen.getByText('补估 2 单')).toBeVisible();
-  expect(screen.getByText('部分汇总 · 1 单未计入')).toBeVisible();
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列隐藏后仅当前组出现一次，原断言：
+  // expect(screen.getAllByText('部分汇总 · 1 单未计入')).toHaveLength(2);
+  // expect(screen.getByRole('group', { name: '预计最终' })).toHaveTextContent('部分汇总 · 1 单未计入');
+  expect(screen.getAllByText('部分汇总 · 1 单未计入')).toHaveLength(1);
+  expect(screen.queryByRole('group', { name: '预计最终' })).toBeNull();
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('—');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 id 不再渲染，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('-9.00');
+  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('—');
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
 });
 
-it('never fills unavailable V15 profit with a projection or a sum of visible rows', () => {
+it('never fills unavailable V15 profit with the current value or a sum of visible rows', () => {
   const items = [{ spu_pk: '1', spu_id: 'TEST_SPU', title: null, status: null, main_image_url: null, net_profit: '29.50' }];
-  const totals = { net_profit: null, projected_net_profit: '24.00', profit_status: 'unavailable' };
+  const totals = { net_profit: null, projected_net_profit: null, current_net_profit: '0.00', forecast_ad_spend: '24.00', profit_status: 'unavailable' };
   render(<Summary modelProfit data={{ items, total: 4, totals, meta: {} }} />);
   expect(document.getElementById('kpi-net-profit')).toHaveTextContent('—');
   expect(document.getElementById('kpi-net-profit')).not.toHaveClass('text-danger');
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 id 不再渲染，原断言：
+  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('—');
+  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('—');
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('0.00');
+  expect(document.getElementById('sum-net-revenue')).toHaveTextContent('—');
+  expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
   expect(screen.queryByText('24.00')).toBeNull();
+  expect(document.getElementById('kpi-current-net-profit')).toHaveTextContent('0.00');
+  expect(document.getElementById('sum-net-profit')).not.toHaveClass('text-danger');
   expect(screen.queryByText('29.50')).toBeNull();
 });

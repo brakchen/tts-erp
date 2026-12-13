@@ -79,7 +79,7 @@ def _cleanup_test_sync_jobs(session_factory: sessionmaker) -> Any:
     """Remove every TEST_*-prefixed sync_jobs row after the test.
 
     Used by every test that seeds sync_jobs rows. The test-prefix
-    convention matches the rest of tests/ (AGENTS.md §4: tests
+    convention matches the rest of tests/ (AGENTS.md §8: tests
     must carry the ``TEST_`` prefix on identifiers so cleanup can
     purge without touching real data).
     """

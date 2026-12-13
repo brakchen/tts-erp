@@ -48,3 +48,12 @@ regexes = [
   '''REASON_LABELS_CONFIG_KEY = "after_sales\.reason_labels\.v1"''',
   '''_LABELS_KEY = "after_sales\.reason_labels\.v1"''',
 ]
+
+# ─── 生成物:端点契约文档 ───
+# docs/api/_generated/endpoints.md 由 scripts/dump_api_contract.py 从 app.openapi()
+# 渲染,内容是代码里 Pydantic 字段的类型与默认值镜像。其中
+# `default='env:RUNNINGHUB_API_KEY'` 这类 env 引用会被 generic-api-key 误报;
+# 真正的凭据若出现在这里,也必然出现在被扫描的源码里,不会漏检。
+[[allowlists]]
+description = "Generated API contract doc — mirrors source field defaults; a real secret here would also appear in the scanned source"
+paths = ['''(^|/)docs/api/_generated/''']

@@ -2148,7 +2148,7 @@ COMMENT ON COLUMN integration.credentials.account_label IS '人工可读标签(�
 -- Name: COLUMN credentials.ciphertext; Type: COMMENT; Schema: integration; Owner: -
 --
 
-COMMENT ON COLUMN integration.credentials.ciphertext IS 'Fernet 加密的 access_token;密文,plaintext 只在 process memory(per AGENTS.md §4.1)。';
+COMMENT ON COLUMN integration.credentials.ciphertext IS 'Fernet 加密的 access_token;密文,plaintext 只在 process memory(per AGENTS.md §4)。';
 
 
 --

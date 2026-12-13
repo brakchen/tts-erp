@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     print(f"[config] TIKTOK_SERVICE_ID = {service_id!r}")
 
-    # ── Guard: prod-shape db requires explicit opt-in (AGENTS.md §6) ──
+    # ── Guard: prod-shape db requires explicit opt-in (AGENTS.md §3) ──
     from tts_erp_v2.api.deps import require_destructive_script_guard
 
     require_destructive_script_guard(

@@ -1,7 +1,7 @@
 """TikTok Shop HMAC-SHA256 signing (canonical string + URL builder).
 
 Migrated verbatim from the legacy ``tts_signing.py`` (Wave 5). Canonical
-format follows AGENTS.md §2.2 — verified against production traffic; do
+format follows AGENTS.md §4 (TikTok signing) — verified against production traffic; do
 not edit without a replay test against ``tests/tts_signing_vector``.
 
 The legacy module remains in place for the FastAPI app at :9877 until
@@ -31,7 +31,7 @@ def build_canonical(
 ) -> str:
     """Return the canonical string that gets HMAC'd.
 
-    AGENTS.md §2.2:
+    AGENTS.md §4 (TikTok signing):
         GET (no body):
             {secret}{path}{k1v1}{k2v2}...{secret}
         POST/PUT/PATCH (with body):
@@ -72,4 +72,4 @@ def sign_request(
     return sig
 
 
-__all__ = ["sign_request", "build_canonical"]
+__all__ = ["build_canonical", "sign_request"]

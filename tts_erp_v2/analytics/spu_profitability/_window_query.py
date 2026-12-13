@@ -90,6 +90,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitabilityBasis,
     ProfitabilityOverview,
     ProfitabilityTotals,
+    ProfitComparison,
     ProfitScope,
     # 2026-12-13 统计投影下线：ProjectionBasis 构造与 ProjectionStatus 比较暂不使用，
     # 导入注释保留待恢复
@@ -147,6 +148,7 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
@@ -420,8 +422,9 @@ def _query_spu_roi(
     wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
     contributions: dict[int, ForecastTotal] = {}
     forecast_total = None
+    model_spend = Decimal(0)
     model_total = None
-    if model_profit:
+    if model_profit or model_projection:
         from ._model_profit import read_model_profit
 
         contributions, forecast_total, model_spend = read_model_profit(
@@ -465,7 +468,7 @@ def _query_spu_roi(
             or refund is not None
             or rs is not None
             or facts.strict_full_loss_order_count != 0
-            or pk in contributions
+            or (model_profit and pk in contributions)
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
         if not has_activity and not (
@@ -485,8 +488,14 @@ def _query_spu_roi(
         # 恢复时解开下一行并把行级输出键还原为 projection.* 取值。
         # projection = _formula_v10.calculate_projection(proj_in)
         profit = formula.net_profit_cny
-        if model_profit:
-            profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
+        # 2026-12-13 统计投影下线：原 projection 回退值（projection.projected_net_profit_cny）置 None，
+        # 仅保留 V15 模型预测（forecast_total/contributions）输出。
+        projected_profit = None
+        if forecast_total is not None:
+            projected_profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
+            # Focused rows still rank and display their current trading profit.
+            if model_profit:
+                profit = projected_profit
 
         all_rows.append(
             {
@@ -641,7 +650,8 @@ def _query_spu_roi(
                     proj_in.confirmed_unsettled_full_loss_qty
                 ),
                 # 2026-12-13 统计投影下线（逻辑保留待恢复）：全部 projected_* 预测值不再输出，键保留置 None；
-                # 唯一例外 projected_net_profit：model_profit 模式下继续输出模型预测利润（第一套预测逻辑）。
+                # 例外：projected_net_profit 走 V15 模型预测（forecast_total），
+                # projected_net_revenue 在 model_profit 模式下走模型预测收入。
                 # "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
                 "projected_future_refund_amount": None,
                 # "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
@@ -656,10 +666,15 @@ def _query_spu_roi(
                 "projected_full_loss_cost": None,
                 # "projected_unsettled_net": projection.projected_unsettled_net_cny,
                 "projected_unsettled_net": None,
-                # "projected_net_revenue": projection.projected_net_revenue_cny,
-                "projected_net_revenue": None,
-                # "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
-                "projected_net_profit": profit if model_profit else None,
+                # "projected_net_revenue": (
+                #     contributions[pk].projected_net_revenue
+                #     if model_profit else projection.projected_net_revenue_cny
+                # ),
+                "projected_net_revenue": (
+                    contributions[pk].projected_net_revenue if model_profit else None
+                ),
+                # "projected_net_profit": projected_profit,
+                "projected_net_profit": projected_profit,
                 # "projected_roi_real": projection.projected_roi_real,
                 "projected_roi_real": None,
                 # "projected_roi_breakeven": projection.projected_roi_breakeven,
@@ -812,7 +827,9 @@ def _query_spu_roi(
         projection_counts_row=projection_scope_counts_row,
     )
 
-    if model_profit:
+    if forecast_total is not None:
+        if model_profit:
+            projection_totals_source["projected_net_revenue"] = forecast_total.projected_net_revenue
         projection_totals_source["projected_net_profit"] = model_total
 
     # 行级和大盘共用同一个 v10 订单漏斗公式；大盘只替换为全局去重事实。
@@ -975,14 +992,36 @@ def _query_spu_roi(
 
     page = listing_rows[offset : offset + limit]
     items = tuple(SpuProfitability(**row) for row in page)
+    comparison = None
+    comparison_rows = None
+    if forecast_total is not None:
+        # Preserve the engine's current result separately from the model
+        # used for ranking and the top-line forecast. Filters only affect rows.
+        comparison = ProfitComparison(
+            current_net_profit=sum(
+                (current_by_spu[r["spu_pk"]].net_profit_cny for r in wide_rows),
+                Decimal(0),
+            ),
+            forecast_ad_spend=model_spend,
+            forecast=forecast_total,
+        )
+        comparison_rows = {
+            row.spu_pk: ProfitComparison(
+                current_net_profit=current_by_spu[row.spu_pk].net_profit_cny,
+                forecast_ad_spend=row.spend,
+                forecast=contributions[row.spu_pk],
+            )
+            for row in items
+        }
     return ProfitabilityOverview(
         items=items,
         total=len(listing_rows),
         totals=totals,
         basis=basis,
         price_stats=price_stats,
-        forecast_total=forecast_total,
-        forecast_by_spu=contributions if model_profit else None,
+        forecast_total=comparison,
+        forecast_by_spu=comparison_rows,
+        window_end=w_end,
     )
 
 

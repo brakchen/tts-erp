@@ -190,7 +190,7 @@ def build_proxy_call(
             app_credentials.app_key, app_credentials.app_secret, api_host
         )
 
-        # AGENTS.md §2.3: shop_cipher is always in the query string.
+        # AGENTS.md §4 (TikTok signing): shop_cipher is always in the query string.
         extra_params: dict[str, str] = {"shop_cipher": view.shop_cipher or ""}
         access_token = view.access_token
 

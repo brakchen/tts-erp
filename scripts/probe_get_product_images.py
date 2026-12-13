@@ -11,7 +11,7 @@ then exits.
 
 Does NOT write to DB (no raw_records, no products_spu update). Pure read.
 
-Per AGENTS.md §2: scripts/probe_* one-off, no commit to business dirs.
+Per AGENTS.md §8: scripts/probe_* one-off, no commit to business dirs.
 """
 
 import json
@@ -52,7 +52,7 @@ def main() -> int:
 
     try:
         data = get_product(session=sess, shop_pk=shop_pk, product_id=product_id)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 探针脚本：打印异常类型后退出
         print(f"ERROR calling get_product: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     finally:

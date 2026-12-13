@@ -120,10 +120,13 @@ def read_model_profit(
         for order in orders:
             value = amounts[order["id"]]
             overall.record(value)
+            # Allocate the cost embedded in this valuation using the same
+            # weights as contribution. Current catalog costs can differ.
+            costs = _allocate(order, value.cost)
             for product, share in _allocate(order, value.amount).items():
                 if product is None or product not in products[pk]:
                     continue
-                totals[product].record(Valuation(share, value.estimated))
+                totals[product].record(Valuation(share, value.estimated, costs[product]))
         for ad in ad_days(session, seller=seller, start=start, end=end):
             spend += ad["spend"] * usd_cny
     return totals, overall, spend

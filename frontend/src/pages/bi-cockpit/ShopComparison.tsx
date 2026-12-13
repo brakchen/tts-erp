@@ -87,7 +87,7 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
       {!loading && data && rows.length > 0 && <>
         <p className="text-sm text-muted">{forecastProfitNote}</p>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
-          <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+          <table className="w-full whitespace-nowrap text-center text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标的本期值</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
               {columns.map(k => <th scope="col" key={k} title={k === 'forecast' ? forecastProfitNote : undefined} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>

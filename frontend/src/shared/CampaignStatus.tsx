@@ -1,5 +1,6 @@
 import { Chip } from '@heroui/react';
 import type { CampaignStatus } from './campaign-status';
+import { formatReportingTimestamp, REPORTING_TIME_LABEL } from './reporting-time';
 
 export const campaignStatusNote = '计划状态每 10 分钟同步一次，与所选消耗日期无关。页面显示最近读取的状态，可刷新获取最新结果。';
 
@@ -15,10 +16,6 @@ export function CampaignStatusBadge({ status }: { status: CampaignStatus | null 
 
 export function CampaignStatusTime({ status }: { status: CampaignStatus | null }) {
   if (!status) return <span>—</span>;
-  // Presentation only: preserve the source instant and show the browser's timezone explicitly.
-  const displayTime = new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-    second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-  }).format(new Date(status.observedAt));
-  return <time className="whitespace-nowrap" dateTime={status.observedAt} title={`状态采集时间：${status.observedAt}`}>{displayTime}</time>;
+  const displayTime = formatReportingTimestamp(status.observedAt);
+  return <time className="whitespace-nowrap" dateTime={status.observedAt} title={`状态采集时间 · ${REPORTING_TIME_LABEL} · ${displayTime}`}>{displayTime}</time>;
 }

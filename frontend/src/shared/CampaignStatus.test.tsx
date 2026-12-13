@@ -16,6 +16,15 @@ it('renders the source observation time rather than the upload or spend date', (
   expect(document.querySelector('time')).toHaveAttribute('datetime', status.observedAt);
 });
 
+it('renders both the observation and tooltip in Vietnam time at the year boundary', () => {
+  const observedAt = '2026-12-31T17:00:00Z';
+  render(<CampaignStatusTime status={{ ...status, observedAt }} />);
+  const time = screen.getByText('2027/01/01 00:00:00');
+  expect(time).toHaveAttribute('datetime', observedAt);
+  expect(time.title).toContain('越南时间（UTC+7）');
+  expect(time.title).toContain('2027/01/01 00:00:00');
+});
+
 it('shows a server-marked stale state as the last observation without treating it as current delivery', () => {
   render(<CampaignStatusBadge status={{ ...status, isStale: true }} />);
   expect(screen.getByText('上次：投放中')).toBeVisible();

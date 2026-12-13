@@ -1,7 +1,7 @@
 """tts_erp_v2.analytics — 广告/ROI 看板读侧。
 
 ⚠ 命名历史：本包保留 ``analytics`` 名称，原因是 ``/v2/analytics/sync/*``
-URL 前缀是 Chrome 扩展的 stable 契约（AGENTS.md §9.1），路由文件
+URL 前缀是 Chrome 扩展的 stable 契约，路由文件
 ``api/v2/analytics.py`` 与之同名，本包作为读侧模块沿用同一命名。
 实际数据全部在 ``plugin`` schema（``plugin.ad_daily`` 等），本包只读不写。
 

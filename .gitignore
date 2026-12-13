@@ -74,7 +74,7 @@ tiktok-data-sync-runtime-*.json
 plugins/*/node_modules/
 
 # 仓库根目录的 node_modules（root 级 vite/vitest 等工具缓存）。
-# AGENTS.md §7 提到 worktree 里 git add -A 会把这类未被保护的本地产物卷进提交，
+# AGENTS.md §6 要求 stage 用显式文件路径，git add -A 会把这类未被保护的本地产物卷进提交，
 # 合并 checkout 还可能覆盖别人的环境；这里只忽略，目录本身保留。
 /node_modules/
 

@@ -348,7 +348,7 @@ def _meta_payload(
     result, scope: ProfitScope
 ) -> dict[str, Any]:
     basis = result.basis
-    if scope.start_date is None and scope.end_date is None:
+    if scope.start_date is None and scope.end_date is None and result.window_end is None:
         window_note = (
             "销售/退款=全历史(未裁剪,可传 w_start/w_end)；"
             "概览单量/GMV 按下单状态全量累计"
@@ -548,15 +548,30 @@ def _meta_payload(
     }
 
 
+def _profit_comparison_payload(comparison, *, projection_only: bool) -> dict[str, Any]:
+    if projection_only:
+        # Revenue remains the historical estimate in this profile. Do not
+        # expose model costs as if they reconciled that different estimate.
+        return {"forecast_quality": comparison.forecast.quality()}
+    return {
+        "current_net_profit": _fmt(comparison.current_net_profit, _MONEY_Q),
+        "projected_cogs_total": _fmt(comparison.forecast.projected_cogs_total, _MONEY_Q),
+        "forecast_ad_spend": _fmt(comparison.forecast_ad_spend, _MONEY_Q),
+        "forecast_quality": comparison.forecast.quality(),
+    }
+
+
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None
+    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
     for row in result.items:
         payload = _row_payload(row)
         if result.forecast_by_spu is not None:
-            payload["forecast_quality"] = result.forecast_by_spu[row.spu_pk].quality()
+            payload.update(_profit_comparison_payload(
+                result.forecast_by_spu[row.spu_pk], projection_only=projection_only
+            ))
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
             if stats is not None:
@@ -565,8 +580,13 @@ def _overview_payload(
         items.append(payload)
     totals = _totals_payload(result.totals)
     if result.forecast_total is not None:
-        totals["forecast_quality"] = result.forecast_total.quality()
+        totals.update(_profit_comparison_payload(
+            result.forecast_total, projection_only=projection_only
+        ))
     meta = _meta_payload(result, scope)
+    if result.forecast_total is not None:
+        meta["window"]["start"] = scope.start_date.isoformat() if scope.start_date else None
+        meta["window"]["end"] = result.window_end.isoformat() if result.window_end else None
     if price_stats is not None:
         totals["priceStats"] = _price_stats_payload(price_stats.totals)
         totals["priceCoverage"] = _price_coverage_payload(price_stats.totals.coverage)
@@ -657,10 +677,14 @@ def list_spu_roi(
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
-    profit_basis: Literal["model"] | None = None,
+    profit_basis: Literal["model", "model_projection"] | None = None,
+    through_yesterday: bool = False,
 ) -> Any:
-    if profit_basis == "model" and response_view == "table":
-        raise HTTPException(status_code=422, detail="profit_basis=model requires view=overview")
+    if profit_basis is not None and response_view == "table":
+        raise HTTPException(status_code=422, detail=f"profit_basis={profit_basis} requires view=overview")
+    projection_only = profit_basis == "model_projection"
+    if projection_only and scope != "focused":
+        raise HTTPException(status_code=422, detail="profit_basis=model_projection requires scope=focused")
     if scope == "all" and shop_pk is not None:
         raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
     if listed_only and delisted_only:
@@ -724,9 +748,11 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
-            tiktok_only=scope == "all" or profit_basis == "model",
+            tiktok_only=scope == "all" or profit_basis is not None,
             ad_delivery=ad_delivery,
             model_profit=profit_basis == "model",
+            model_projection=projection_only,
+            through_yesterday=through_yesterday,
         )
     except FxRateUnavailable:
         return _fx_error(request)
@@ -744,12 +770,33 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
+        projection_only=projection_only,
     )
-    if profit_basis == "model":
+    if profit_basis is not None:
         payload["meta"]["profit_basis"] = profit_basis
+    if projection_only:
+        note = "30/90 天样本用于预计净收入和全损等指标，不影响 V15 预计净利润。"
+        payload["meta"]["projection"]["note"] = note
+        forecast_hint = (
+            "整店按订单创建日汇总已结算实际贡献和未结清订单的 V15 客观预测，再扣整店广告费。"
+            "未结清优先使用越南昨日正式批次。缺失订单不计入，全部缺失时显示 —。"
+            + note
+        )
+        presentation = payload["meta"]["presentation"]
+        presentation["summary_hints"] = {**_SUMMARY_HINTS, "projected_net_profit": forecast_hint}
+        presentation["pnl_hints"] = {**_PNL_HINTS, "projected_net_profit": forecast_hint}
+    elif profit_basis == "model":
+        payload["meta"]["projection"]["note"] = (
+            "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。"
+        )
         payload["meta"]["presentation"]["pnl_hints"] = {
             **_PNL_HINTS,
-            "net_profit": "按订单创建日归集已结算实际贡献和未结清 V15 客观预测，按商品销售额占比分摊后扣除商品广告费。",
+            "current_net_profit": "当前净利润 = 当前净收入（含未结算估算）− 当前采购成本 − 广告消耗",
+            "net_profit": "按订单创建日归集已结算实际贡献和未结清 V15 客观预测，再扣除同范围广告消耗。",
+            "projected_net_profit": "预计净利润 = 预计净收入 − 预计消耗货本 − 预测口径广告消耗",
+            "projected_net_revenue": "按与预计净利润相同的订单和估值汇总，未扣货本和广告消耗。",
+            "projected_cogs_total": "各订单估值实际扣除的货本，已计入预计回收。",
+            "forecast_ad_spend": "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。",
             "unsettled": "优先使用越南昨日正式 V15 批次。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
         }
     return payload

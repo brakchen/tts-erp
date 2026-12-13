@@ -39,9 +39,30 @@ it('shows campaign status and observation time independently of the selected his
   expect(await screen.findByText('已暂停')).toBeVisible();
   const table = screen.getByRole('grid', { name: '广告日明细' });
   expect(within(table).getByText(row.day)).toBeVisible();
-  expect(table.querySelector('time')).toHaveAttribute('datetime', '2026-11-29T06:10:00Z');
+  expect(within(table).getByText('2026/11/29 13:10:00')).toHaveAttribute('datetime', '2026-11-29T06:10:00Z');
   expect(within(table).getByRole('columnheader', { name: '状态最后同步' })).toBeVisible();
   expect(screen.getByText(/与所选消耗日期无关/)).toBeVisible();
+});
+it('keeps the ad day and date bounds literal while displaying write times across Vietnam midnight', async () => {
+  const created_at = '2026-09-03T16:59:59Z';
+  const updated_at = '2026-09-04T01:00:00+08:00';
+  history.replaceState(null, '', `/?day_from=${row.day}&day_to=${row.day}`);
+  const fetcher = api({ ...payload, items: [{ ...row, created_at, updated_at }] });
+  await mount();
+  await screen.findByText('TEST_CAMPAIGN');
+  const range = screen.getByLabelText('数据日期范围');
+  expect(range).toHaveTextContent('越南时间（UTC+7）');
+  expect(range).toHaveTextContent(`${row.day} — ${row.day}`);
+  const params = new URL(fetcher.mock.calls.find(([url]) => !url.endsWith('/options'))![0], 'https://test.invalid').searchParams;
+  expect(params.get('day_from')).toBe(row.day);
+  expect(params.get('day_to')).toBe(row.day);
+  const table = screen.getByRole('grid', { name: '广告日明细' });
+  expect(within(table).getByText(row.day)).toBeVisible();
+  expect(within(table).getByText('2026/09/04 00:00:00')).toHaveAttribute('datetime', updated_at);
+  await userEvent.click(screen.getByRole('button', { name: '更多详情 TEST_CAMPAIGN' }));
+  const details = screen.getByRole('region', { name: '记录详情 TEST_CAMPAIGN' });
+  expect(within(details).getByText('2026/09/03 23:59:59')).toHaveAttribute('datetime', created_at);
+  expect(within(details).getByText('2026/09/04 00:00:00')).toHaveAttribute('datetime', updated_at);
 });
 it('preserves every source decimal digit in React spend and server full-filter summary', async () => {
   api({ ...payload, summary: { ...payload.summary, row_count: 999, weighted_roi: '7.1234' } }); await mount();
@@ -58,10 +79,26 @@ it('preserves URL filters, long external seller ID and both remote sort paramete
   for (const [key, value] of new URLSearchParams(location.search)) expect(url.searchParams.get(key)).toBe(value);
   expect(screen.getByRole('button', { name: (name) => name.includes('店铺（外部 Seller ID）') })).toHaveTextContent(row.seller_id);
 });
+it('exposes aria-sort only on the current sort column and moves it after a remote sort', async () => {
+  const fetcher = api(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const table = screen.getByRole('grid', { name: '广告日明细' });
+  const day = within(table).getByRole('columnheader', { name: /日期/ });
+  const spend = within(table).getByRole('columnheader', { name: /消耗 USD/ });
+  expect(day).toHaveAttribute('aria-sort', 'descending');
+  expect(['none', null]).toContain(spend.getAttribute('aria-sort'));
+  expect(within(table).queryAllByRole('columnheader').filter((header) => ['ascending', 'descending'].includes(header.getAttribute('aria-sort') ?? ''))).toHaveLength(1);
+
+  await userEvent.click(screen.getByRole('columnheader', { name: '消耗 USD' }));
+  await vi.waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('sort=spend'));
+  await vi.waitFor(() => expect(spend).toHaveAttribute('aria-sort', 'descending'));
+  expect(['none', null]).toContain(within(table).getByRole('columnheader', { name: /日期/ }).getAttribute('aria-sort'));
+  expect(spend).toHaveAttribute('aria-sort', 'descending');
+  expect(within(table).queryAllByRole('columnheader').filter((header) => ['ascending', 'descending'].includes(header.getAttribute('aria-sort') ?? ''))).toHaveLength(1);
+});
 it.each(['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '归因 GMV USD', '源 ROI', '最近更新'])('requests remote sort for %s without sorting or recomputing locally', async (label) => {
   const fetcher = api(); await mount(); await screen.findByText('TEST_CAMPAIGN');
   const key = ['day','shop','campaign','product','spend','orders','gmv','roi','updated_at'][['日期','店铺','计划','商品','消耗 USD','归因订单','归因 GMV USD','源 ROI','最近更新'].indexOf(label)];
-  await userEvent.click(screen.getByRole('button', { name: `排序：${label}` }));
+  await userEvent.click(screen.getByRole('columnheader', { name: label }));
   await vi.waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain(`sort=${key}`));
   expect(new URL(fetcher.mock.calls.at(-1)![0], 'https://test.invalid').searchParams.get('offset')).toBe('0');
 });
@@ -204,9 +241,9 @@ it('sends chosen endpoint, dates, and page size only on explicit apply', async (
 });
 it('toggles sort direction remotely and supports keyboard detail activation', async () => {
   const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
-  await user.click(screen.getByRole('button', { name: '排序：消耗 USD' }));
+  await user.click(screen.getByRole('columnheader', { name: '消耗 USD' }));
   await vi.waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('order=desc'));
-  await screen.findByText('TEST_CAMPAIGN'); await user.click(screen.getByRole('button', { name: '排序：消耗 USD' }));
+  await screen.findByText('TEST_CAMPAIGN'); await user.click(screen.getByRole('columnheader', { name: '消耗 USD' }));
   await vi.waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('order=asc'));
   const trigger = await screen.findByRole('button', { name: '更多详情 TEST_CAMPAIGN' }); trigger.focus(); await user.keyboard('{Enter}');
   expect(trigger).toHaveAttribute('aria-expanded', 'true'); expect(screen.getByRole('region', { name: '记录详情 TEST_CAMPAIGN' })).toBeVisible();
