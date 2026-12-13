@@ -387,6 +387,22 @@ def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, rea
     _quality(rows[store[0]], covered=1)
 
 
+def test_verified_loss_overrides_pre_loss_forecast_before_payment(db_session, read):
+    store = _store(db_session, 3)
+    db_session.add(ManualProductCost(spu_pk=store[1], unit_cost=68, currency="CNY"))
+    run = _run(db_session, [store[0]], count=2)
+    for created, amount in [(BEFORE, 27), (MIDNIGHT, 0)]:
+        order = _order(db_session, store, created)
+        _predict(db_session, run, order, amount, processing=amount == 0)
+        order.status = "CANCELLED"
+        order.cancelled_at = CUT
+        _event(db_session, order, 100101)
+        if amount == 0:
+            _tx(db_session, order, CUT, 10000, status="PROCESSING")
+    rows = _check_both(read, {store[0]: [0, 0, -68, -66]})
+    _quality(rows[store[0]], estimated=2)
+
+
 def test_processing_cancellations_are_estimates_and_recovery_can_be_zero(
     db_session, read
 ):
@@ -458,6 +474,12 @@ def test_refund_success_estimates_until_the_adjustment_is_in_the_bill(db_session
     # either the requested amount or the CUSTOMER_REFUND component again.
     _tx(db_session, order, CUT + 3 * HOUR, -460000, refund=-500000)
     rows = _check_both(read, {store[0]: [0, 0, -32, 0]})
+    _quality(rows[store[0]], covered=1)
+
+    # A reopened receipt carries the exchange rate from first confirmation.
+    # Even before the next audit, use 4000 rather than today's 5000.
+    _observe(db_session, order, 1, "provisional")
+    rows = _check_both(read, {store[0]: [0, 0, Decimal("-32.5"), 0]})
     _quality(rows[store[0]], covered=1)
 
 

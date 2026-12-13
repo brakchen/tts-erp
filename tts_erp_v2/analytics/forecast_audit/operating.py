@@ -154,6 +154,9 @@ def _value(
     if confirmed:
         cost, fx = row.cost_cny, row.fx_vnd_per_cny
         default_cost = False
+    elif row.status == "provisional" and row.fx_vnd_per_cny is not None:
+        # The reconciler carries the original settlement FX across a reopening.
+        fx = row.fx_vnd_per_cny
     if _refund_pending(evidence, bill):
         # The original PAID receipt can predate a successful full refund.
         # Do not recognize those proceeds or deduct the customer refund twice.
@@ -178,7 +181,15 @@ def _value(
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
         return Valuation(row.net_vnd / row.fx_vnd_per_cny - locked_cost)
 
-    # A fresh official forecast takes precedence over provisional cash.
+    # A terminal loss can arrive after the forecast or contradict a model
+    # assumption of domestic recovery. The original prediction stays frozen.
+    if lost and cost is not None:
+        if bill is None:
+            return Valuation(-cost, estimated=True)
+        if _processing(bill):
+            return Valuation(bill.net_vnd / fx - cost, estimated=True)
+
+    # Otherwise a fresh official forecast takes precedence over provisional cash.
     if (
         bill is not None
         and not bill.paid

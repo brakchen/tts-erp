@@ -545,11 +545,13 @@ def _classify(
         if overseas_return and net is not None and net <= 0:
             reasons.add("overseas_return")
             return "full_loss"
-        if delivered or f.codes & _MOVED or f.refunded or (bill and bill.refund_vnd):
+        if delivered or f.codes & _MOVED or f.refunded:
             return None
-        if net == 0 and 110101 in f.codes:
+        if net == 0 and 110101 in f.codes and bill and not bill.refund_vnd:
             reasons.add("domestic_return")
             return "recovered"
+        # Reversing the buyer's payment on a cancelled, never-shipped
+        # order does not imply a return of shipped inventory.
         if (
             cancelled
             and order.status == "CANCELLED"

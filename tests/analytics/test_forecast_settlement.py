@@ -546,6 +546,35 @@ def test_cancel_needs_positive_evidence(db_session, archived, codes, net, expect
         assert row.net_vnd == 0
 
 
+def test_pre_dispatch_cancellation_with_buyer_refund_clears_on_payment(
+    db_session, archived
+):
+    order, _, _ = archived
+    order.status = "CANCELLED"
+    order.delivered_at = None
+    order.cancelled_at = CUT
+    _add(
+        db_session,
+        Case(
+            shop_pk=order.shop_pk,
+            order_pk=order.id,
+            external_case_id="TEST_CANCEL_BEFORE_SHIPMENT",
+            case_type="CANCELLATION",
+            status="CANCELLATION_REQUEST_COMPLETE",
+            synced_at=CUT,
+        ),
+    )
+    statement, _ = _tx(db_session, order, CUT, 0, refund=-200000, status="PROCESSING")
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    statement.raw_record_id = _status(db_session, statement, CUT + DAY, "PAID").id
+    db_session.flush()
+    assert sync_outcomes(db_session, observed_at=CUT + 2 * DAY) == 1
+    pending, settled = _history(db_session, order)
+    assert pending.status == "provisional"
+    assert settled.status == "confirmed" and settled.outcome == "recovered"
+    assert settled.net_vnd == 0
+
+
 def test_all_packages_lost_then_compensated(db_session, archived):
     order, _, _ = archived
     order.status = "CANCELLED"
