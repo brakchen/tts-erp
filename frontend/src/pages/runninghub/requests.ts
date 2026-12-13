@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ApiError, requestJson } from '../../shared/api/client';
-import { parseIdentityJson } from '../../shared/api/identity-json';
+import { ApiError } from '../../shared/api/client';
+import { useRealtimeRead } from '../../shared/realtime';
 
 const messages: Record<string, string> = {
   ACTIVE_HUMAN_REQUIRED: '请选择在用的人物。',
@@ -25,27 +24,8 @@ export function errorText(error: unknown) {
 }
 
 export function useRead<T>(root: string, path: string | null, revision: number, polling = false) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    setData(undefined);
-    setError('');
-    if (!path) { setLoading(false); return; }
-    const controller = new AbortController();
-    let current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      setLoading(true);
-      try {
-        const response = await requestJson<T>(root, path!, { signal: controller.signal }, parseIdentityJson);
-        if (current) { setData(response.data); setError(''); }
-      } catch (failure) { if (current) setError(errorText(failure)); }
-      finally { if (current) setLoading(false); }
-      if (current && polling) timer = setTimeout(() => { void read(); }, 10000);
-    }
-    void read();
-    return () => { current = false; controller.abort(); clearTimeout(timer); };
-  }, [root, path, revision, polling]);
-  return { data, error, loading };
+  const read = useRealtimeRead<T>({
+    root, path, revision, intervalMs: polling ? 10_000 : 0, identity: true, message: errorText,
+  });
+  return { data: read.data, error: read.error, loading: read.loading };
 }

@@ -370,7 +370,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
       </section>
     </div>
 
-    <BatchRecords batches={batchRows} loading={batches.loading} error={batches.error}
+    <BatchRecords batches={batchRows} loading={batches.loading} error={batches.error ?? ''}
       canWrite={canWrite} busy={busy} offset={batchOffset} onPage={setBatchOffset} onDetail={openBatch}
       onStart={prepareStart} onPause={(current) => { void run('/batches/' + current.id + '/pause'); }} />
 
