@@ -356,6 +356,11 @@ def test_new_paid_fee_after_confirmation_keeps_original_fx_and_cost(
     _check_both(read, amounts, reconciled=True)
     settlement.sync_outcomes(db_session, observed_at=CUT + 3 * HOUR)
     _check_both(read, amounts, reconciled=True)
+    # The payout label can remain provisional while the corrected price
+    # is verified. The original FX and the latest verified cost both apply.
+    prices.quotes[store] = (Decimal(5), "manual", "TEST_CORRECTION")
+    settlement.sync_outcomes(db_session, observed_at=CUT + 4 * HOUR)
+    _check_both(read, {store[0]: [0, 0, Decimal(expected) - 3, 0]}, reconciled=True)
 
 
 def test_payment_since_close_and_reopening_supersede_previous_values(db_session, read):

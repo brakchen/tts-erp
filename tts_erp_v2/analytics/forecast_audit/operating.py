@@ -70,6 +70,9 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             Outcome.evidence["reason_codes"]
             .bool_op("?")("open_case")
             .label("open_case"),
+            Outcome.evidence["reason_codes"]
+            .bool_op("?")("estimated_cost")
+            .label("estimated_cost"),
         )
         .where(
             Outcome.shop_pk == shop_pk,
@@ -311,7 +314,14 @@ def _value(
             or evidence.delivered
         )
     ):
-        return _recognized(bill.net_vnd / fx, row.prior_cost)
+        # An unclassified payout can still carry a verified price correction.
+        # Never let a missing or estimated quote displace a confirmed cost.
+        revised_cost = (
+            row.cost_cny
+            if row.cost_cny is not None and row.estimated_cost is False
+            else row.prior_cost
+        )
+        return _recognized(bill.net_vnd / fx, revised_cost)
     # Paid fee adjustments can arrive without a return or a loss event.
     # Use the revised cumulative net with the original basis. Incomplete
     # evidence alone cannot supersede an ordinary confirmed payment.
