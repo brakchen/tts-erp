@@ -2,7 +2,7 @@
 
 ⚠ 命名历史：本模块及 URL 前缀 ``/v2/analytics/sync/*`` 保留 ``analytics``
 名称，原因是 Chrome 扩展侧已将此路径作为 stable 契约依赖，改 URL 需要
-扩展同步发版（AGENTS.md §9.1）。实际数据全部写入 ``plugin`` schema
+扩展同步发版。实际数据全部写入 ``plugin`` schema
 （``plugin.ad_daily`` / ``ad_raw_log`` / ``plugin_logs``），
 仓储层在 ``tts_erp_v2/plugin/ads/repository.py``。
 ``analytics`` 仅是路由文件名和 URL 前缀层面的历史残留，不代表独立 schema。

@@ -32,7 +32,7 @@
                               └──────────────────────┘         └─────────────────────┘
 ```
 
-> 严格 HTTP 语义（AGENTS.md §2.5）：未写入数据 / 副作用落库之前**禁止**返 200；`empty_response` / `parse_error` 都走 422 PERMANENT（不再是 200 + `data.status` 隐式信号）。详见 §5.6 + `dumps-tts-erp-refactor-proposal.md` Lane B/E。
+> 严格 HTTP 语义（AGENTS.md §4「HTTP success semantics」）：未写入数据 / 副作用落库之前**禁止**返 200；`empty_response` / `parse_error` 都走 422 PERMANENT（不再是 200 + `data.status` 隐式信号）。详见 §5.6 + `dumps-tts-erp-refactor-proposal.md` Lane B/E。
 
 **2 参与者**：
 - **Chrome 插件**：在 Seller Center tab 上拦截 TikTok page fetch，按 `domain` 拆条 POST
@@ -134,7 +134,7 @@
 }
 ```
 
-### 2.3 错误码清单（AGENTS.md §2.5 严格 HTTP 语义）
+### 2.3 错误码清单（AGENTS.md §4「HTTP success semantics」）
 
 **铁律**：2xx 仅在数据/副作用已落库时返；4xx/5xx 必须带 `code`（string）+ `message` + `requestId`。失败语义按 HTTP code 分类，不依赖 `data.status` 隐式信号。
 

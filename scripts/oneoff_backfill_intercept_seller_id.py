@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run and not args.confirm:
         parser.error("pass either --dry-run (preview) or --confirm (execute)")
 
-    # ── Guard: prod-shape db requires explicit opt-in (AGENTS.md §6) ──
+    # ── Guard: prod-shape db requires explicit opt-in (AGENTS.md §3) ──
     # Imported lazily so the script's --help / --dry-run / DB-free preflight
     # don't require psycopg or tts_erp_v2 deps to be importable.
     from tts_erp_v2.api.deps import require_destructive_script_guard

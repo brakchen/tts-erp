@@ -13,7 +13,7 @@ Contract
 * :func:`build_token_registry()` returns a refresher registry that
   wires TikTok refresh into :func:`refresh_if_needed` and yields a
   no-op refresher for ``"miaoshou"`` (the Miaoshou refresh path is
-  not implemented in v2 — see AGENTS.md §10.2).
+  not implemented in v2).
 
 Reference: oauth-receiver/oauth_receiver.py::_call_token_endpoint
 lines ~692-770. We deliberately use the stdlib ``http.client``

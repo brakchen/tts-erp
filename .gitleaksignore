@@ -7,7 +7,7 @@
 # do NOT widen this list without justification.
 
 # ─── Test-only / gitignored creds (never committed, local dev only) ───
-# .env.test is the test-DB stand-in for .env per AGENTS.md §2.4; it holds
+# .env.test is the test-DB stand-in for .env (docs/guides/agent-testing.md); it holds
 # real-looking secrets but is gitignored and never reaches the repo. The
 # keys are TEST_/local-only and only ever present in the developer's
 # filesystem.

@@ -8,7 +8,7 @@
                         ad_raw_log·plugin_logs）
 
 HTTP handler 在 ``tts_erp_v2/api/v2/analytics.py``（``/v2/analytics/sync/*``；
-URL 前缀保持不变 —— 它是插件侧 stable 契约，见 AGENTS.md §9.1）。
+URL 前缀保持不变 —— 它是插件侧 stable 契约）。
 
 注：本包原是 ``tts_erp_v2/analytics/``（schema 名为 ``analytics``）。2026-09-11
 PLUGIN_ARCH_CLEANUP 把插件数据统一收敛到 ``plugin`` schema —— api 同步数据
