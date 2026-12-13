@@ -124,12 +124,10 @@ it('loads the full overview for the standard page with the prediction controls',
   const profit = screen.getByLabelText('利润');
   const current = within(profit).getByRole('group', { name: '当前' });
   expect(current).toHaveTextContent(/净利润-5\.00.*净收入21\.00/);
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列隐藏，原断言：
-  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
-  // const projected = within(profit).getByRole('group', { name: '预计最终' });
-  // expect(projected).toHaveTextContent(/预计净利润12\.00.*预计净收入36\.00/);
-  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
-  expect(within(profit).queryByRole('group', { name: '预计最终' })).toBeNull();
+  // 2026-12-14 恢复 V15 预计净利润展示（统计投影仍下线，仅 modelProfit 渲染）：
+  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  const projected = within(profit).getByRole('group', { name: '预计最终' });
+  expect(projected).toHaveTextContent(/预计净利润12\.00.*预计净收入36\.00/);
   expect(within(profit).queryByText('预测净利润 · V15')).toBeNull();
   expect(screen.queryByRole('region', { name: '历史风险参考' })).toBeNull();
   expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
@@ -575,9 +573,8 @@ it('renders the server-provided end of model history for all shops', async () =>
   expect(new URL(read.url, location.origin).searchParams.get('through_yesterday')).toBe('true');
   expect(screen.getByText('全部历史 · 截至 2026-12-12（越南时间） · CNY')).toBeVisible();
   expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影汇总元素随投影下线，原断言：
-  // expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
-  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  // 2026-12-14 恢复 V15 预计净利润展示（统计投影仍下线，仅 modelProfit 渲染）：
+  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
 });
 
 it('defaults all shops to Vietnam yesterday and preserves closed history across reload and shop switches', async () => {
