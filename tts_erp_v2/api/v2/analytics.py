@@ -8,8 +8,7 @@
 ``analytics`` 仅是路由文件名和 URL 前缀层面的历史残留，不代表独立 schema。
 
 v4 protocol（docs/design/daily-sync-with-coverage.md）：
-- POST /dumps: daily 写结构化表；today 已退役（2026-12-12 chore/retire-ad-today），
-  只归档 ad_raw_log
+- POST /dumps: daily/today 写结构化表，按源观察时间合并快照
 - GET /coverage: 查询 daily 覆盖数据
 - POST /plugin-logs: 插件运行时日志上传
 
@@ -152,6 +151,8 @@ class DumpBodyIn(BaseModel):
     snapshotId: str | None = Field(default=None, min_length=1, max_length=128)
     page: int | None = Field(default=None, ge=1, strict=True)
     pageCount: int | None = Field(default=None, ge=0, strict=True)
+    chunkIndex: int | None = Field(default=None, ge=1, strict=True)
+    chunkCount: int | None = Field(default=None, ge=1, strict=True)
     rows: list[dict[str, Any]] | None = None
     request: dict[str, Any]
     response: dict[str, Any]
@@ -597,6 +598,19 @@ def post_dumps(
     if dump_kind == "campaignSnapshot":
         return _post_campaign_snapshot(payload, sess, request_id, key_prefix)
 
+    if dump_kind == "today" and not payload.dump.snapshotId:
+        return _audit_and_error(
+            request_id=request_id,
+            status=400,
+            code="SCHEMA_INVALID",
+            message="dump.snapshotId is required for kind=today",
+            retryable=False,
+            key_prefix=key_prefix,
+            error_code="SCHEMA_INVALID",
+            method=method,
+            path=_PATH_DUMPS,
+        )
+
     if payload.dump.day is None or payload.dump.campaignId is None:
         return _audit_and_error(
             request_id=request_id,
@@ -617,6 +631,11 @@ def post_dumps(
         upsert_campaign_opt_logs,
         upsert_daily_rows,
         upsert_today_rows,
+    )
+    from tts_erp_v2.plugin.ads.snapshots import (
+        PRODUCT_ENDPOINT,
+        InvalidAdSnapshot,
+        ingest_ad_snapshot,
     )
 
     repo_fn = {"daily": upsert_daily_rows, "today": upsert_today_rows}[dump_kind]
@@ -652,6 +671,8 @@ def post_dumps(
 
     opt_logs_inserted = 0
     try:
+        if dump_kind == "today" and payload.dump.endpoint != PRODUCT_ENDPOINT:
+            raise InvalidAdSnapshot("today supports only post_product_list")
         if (
             payload.dump.endpoint
             == "/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list"
@@ -695,7 +716,35 @@ def post_dumps(
             "source": payload.dump.source,
         }
         common_kwargs["day"] = payload.dump.day
-        inserted = repo_fn(**common_kwargs)
+        snapshot_result = None
+        if product_level:
+            snapshot_result = ingest_ad_snapshot(
+                **common_kwargs,
+                kind=dump_kind,
+                snapshot_id=payload.dump.snapshotId,
+                snapshot_request_id=(
+                    payload.requestId if dump_kind == "daily" else None
+                ),
+                request_method=payload.dump.method,
+                chunk_index=payload.dump.chunkIndex or 1,
+                chunk_count=payload.dump.chunkCount or 1,
+            )
+            inserted = snapshot_result.inserted
+        else:
+            inserted = repo_fn(**common_kwargs)
+    except InvalidAdSnapshot as exc:
+        sess.rollback()
+        return _audit_and_error(
+            request_id=request_id,
+            status=422,
+            code=exc.code,
+            message=str(exc),
+            retryable=False,
+            key_prefix=key_prefix,
+            error_code=exc.code,
+            method=method,
+            path=path,
+        )
     except InvalidAdMetric as exc:
         sess.rollback()
         return _audit_and_error(
@@ -779,6 +828,16 @@ def post_dumps(
     resp_data["day"] = payload.dump.day.isoformat()  # type: ignore[union-attr]
     if not product_level:
         resp_data["status"] = "campaign_level"
+    if snapshot_result is not None:
+        resp_data.update(
+            {
+                "storage": snapshot_result.storage,
+                "assembled": snapshot_result.assembled,
+                "applied": snapshot_result.applied,
+                "snapshotId": snapshot_result.snapshot_id,
+                "observedAt": snapshot_result.observed_at.isoformat(),
+            }
+        )
 
     return JSONResponse(
         status_code=200,
@@ -867,6 +926,216 @@ def _post_campaign_snapshot(
             "requestId": request_id,
             "data": {"kind": "campaignSnapshot"},
         },
+    )
+
+
+class TodayRunStartIn(BaseModel):
+    snapshotId: str = Field(min_length=1, max_length=128)
+    endpoint: str = Field(min_length=1, max_length=512)
+    day: date
+    observedAt: datetime
+    listedCampaignCount: int = Field(ge=0, strict=True)
+    selectedCampaignIds: list[str] = Field(max_length=10000)
+
+    @field_validator("observedAt")
+    @classmethod
+    def _observed_at_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("observedAt must include a timezone")
+        return value
+
+
+class TodayRunStartRequest(BaseModel):
+    protocolVersion: int = Field(default=PROTOCOL_VERSION)
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    scope: ScopeIn
+    run: TodayRunStartIn
+
+
+class TodayRunCompleteIn(BaseModel):
+    observedAt: datetime
+
+    @field_validator("observedAt")
+    @classmethod
+    def _observed_at_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("observedAt must include a timezone")
+        return value
+
+
+class TodayRunCompleteRequest(BaseModel):
+    protocolVersion: int = Field(default=PROTOCOL_VERSION)
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    scope: ScopeIn
+    run: TodayRunCompleteIn
+
+
+def _today_run_data(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "storage": "plugin.ad_sync_runs",
+        "snapshotId": row["snapshot_id"],
+        "startedObservedAt": row["started_observed_at"].isoformat(),
+        "observedAt": row["observed_at"].isoformat(),
+        "listedCampaignCount": row["listed_campaign_count"],
+        "selectedCampaignIds": row["selected_campaign_ids"],
+        "startedAt": row["started_at"].isoformat(),
+        "completedAt": row["completed_at"].isoformat() if row["completed_at"] else None,
+        "completed": row["completed_at"] is not None,
+    }
+
+
+def _today_run_error(
+    *,
+    request: Request,
+    request_id: str,
+    status: int,
+    code: str,
+    message: str,
+) -> JSONResponse:
+    return _audit_and_error(
+        request_id=request_id,
+        status=status,
+        code=code,
+        message=message,
+        retryable=status >= 500,
+        key_prefix=_key_prefix(request),
+        error_code=code,
+        method="POST",
+        path=request.url.path,
+    )
+
+
+@router.post("/today-runs")
+def post_today_run(
+    payload: TodayRunStartRequest,
+    request: Request,
+    sess: Session = Depends(get_session),
+) -> JSONResponse:
+    request_id = _request_id_from_headers(request)
+    if payload.protocolVersion != PROTOCOL_VERSION:
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=400,
+            code="UNSUPPORTED_PROTOCOL_VERSION",
+            message="server supports protocolVersion 4 only",
+        )
+    if not scope_grants(
+        tuple(_scopes(request)),
+        seller_id=payload.scope.sellerId,
+        advertiser_id=payload.scope.advertiserId,
+    ):
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=403,
+            code="SCOPE_DENIED",
+            message="api key does not grant access to this scope",
+        )
+    from tts_erp_v2.plugin.ads.runs import InvalidAdRun, start_today_run
+
+    run = payload.run
+    try:
+        stored = start_today_run(
+            sess,
+            seller_id=payload.scope.sellerId,
+            advertiser_id=payload.scope.advertiserId,
+            snapshot_id=run.snapshotId,
+            endpoint=run.endpoint,
+            day=run.day,
+            observed_at=run.observedAt,
+            listed_campaign_count=run.listedCampaignCount,
+            selected_campaign_ids=run.selectedCampaignIds,
+        )
+    except InvalidAdRun as exc:
+        sess.rollback()
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=422,
+            code=exc.code,
+            message=str(exc),
+        )
+    except Exception as exc:  # noqa: BLE001
+        sess.rollback()
+        log.error("today run start persistence failure: %s", type(exc).__name__)
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=500,
+            code="INTERNAL_ERROR",
+            message="persistence failure (see server logs)",
+        )
+    return JSONResponse(
+        status_code=200,
+        content={"code": 0, "requestId": request_id, "data": _today_run_data(stored)},
+    )
+
+
+@router.post("/today-runs/{snapshot_id}/complete")
+def complete_today_run_endpoint(
+    snapshot_id: str,
+    payload: TodayRunCompleteRequest,
+    request: Request,
+    sess: Session = Depends(get_session),
+) -> JSONResponse:
+    request_id = _request_id_from_headers(request)
+    if payload.protocolVersion != PROTOCOL_VERSION:
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=400,
+            code="UNSUPPORTED_PROTOCOL_VERSION",
+            message="server supports protocolVersion 4 only",
+        )
+    if not scope_grants(
+        tuple(_scopes(request)),
+        seller_id=payload.scope.sellerId,
+        advertiser_id=payload.scope.advertiserId,
+    ):
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=403,
+            code="SCOPE_DENIED",
+            message="api key does not grant access to this scope",
+        )
+    from tts_erp_v2.plugin.ads.runs import (
+        InvalidAdRun,
+        RunNotFound,
+        complete_today_run,
+    )
+
+    try:
+        stored = complete_today_run(
+            sess,
+            seller_id=payload.scope.sellerId,
+            advertiser_id=payload.scope.advertiserId,
+            snapshot_id=snapshot_id,
+            observed_at=payload.run.observedAt,
+        )
+    except InvalidAdRun as exc:
+        sess.rollback()
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=404 if isinstance(exc, RunNotFound) else 422,
+            code=exc.code,
+            message=str(exc),
+        )
+    except Exception as exc:  # noqa: BLE001
+        sess.rollback()
+        log.error("today run complete persistence failure: %s", type(exc).__name__)
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=500,
+            code="INTERNAL_ERROR",
+            message="persistence failure (see server logs)",
+        )
+    return JSONResponse(
+        status_code=200,
+        content={"code": 0, "requestId": request_id, "data": _today_run_data(stored)},
     )
 
 

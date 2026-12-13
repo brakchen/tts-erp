@@ -32,11 +32,32 @@ class _RecordingSession:
         self.commits = 0
 
     def execute(self, statement, parameters):
-        self.calls.append((str(statement), deepcopy(parameters)))
-        return SimpleNamespace(rowcount=1)
+        sql = str(statement)
+        self.calls.append((sql, deepcopy(parameters)))
+        return SimpleNamespace(
+            rowcount=1,
+            first=lambda: None,
+            scalar_one=lambda: None,
+            all=lambda: [1] * (len(parameters) if isinstance(parameters, list) else 1),
+        )
 
     def commit(self) -> None:
         self.commits += 1
+
+
+def _fact_bindings(session: _RecordingSession) -> dict[str, Any]:
+    sql, params = next(
+        call for call in session.calls if "INSERT INTO plugin.ad_daily" in call[0]
+    )
+    assert sql
+    return params[0] if isinstance(params, list) else params
+
+
+def _raw_bindings(session: _RecordingSession) -> dict[str, Any]:
+    _, params = next(
+        call for call in session.calls if "INSERT INTO plugin.ad_raw_log" in call[0]
+    )
+    return params
 
 
 def _write(rows: list[dict[str, Any]], session: _RecordingSession):
@@ -71,13 +92,13 @@ def test_missing_metrics_bind_null_and_leave_raw_rows_unchanged(placeholder):
 
     assert _write(rows, session) == 1
 
-    metrics = session.calls[0][1]
+    metrics = _fact_bindings(session)
     assert {field: metrics[field] for field in _METRIC_FIELDS} == dict.fromkeys(
         _METRIC_FIELDS
     )
     assert rows == original
     assert session.commits == 1
-    archived = json.loads(session.calls[-1][1]["response_body"])
+    archived = json.loads(_raw_bindings(session)["response_body"])
     assert archived["body"]["data"]["table"] == original
 
 
@@ -92,7 +113,7 @@ def test_numeric_zero_remains_zero_with_typed_sql_bindings():
     session = _RecordingSession()
     _write([row], session)
 
-    bindings = session.calls[0][1]
+    bindings = _fact_bindings(session)
     for field in _DECIMAL_FIELDS:
         assert type(bindings[field]) is Decimal
         assert bindings[field] == Decimal(0)
@@ -114,8 +135,8 @@ def test_decimal_metrics_are_parsed_without_binary_float_conversion(raw, expecte
     session = _RecordingSession()
     _write([row], session)
     for field in _DECIMAL_FIELDS:
-        assert type(session.calls[0][1][field]) is Decimal
-        assert session.calls[0][1][field] == expected
+        assert type(_fact_bindings(session)[field]) is Decimal
+        assert _fact_bindings(session)[field] == expected
 
 
 @pytest.mark.parametrize(
@@ -131,8 +152,8 @@ def test_decimal_metrics_are_parsed_without_binary_float_conversion(raw, expecte
 def test_order_counts_are_exact_integers_within_bigint_range(raw, expected):
     session = _RecordingSession()
     _write([{"product_id": "TEST_metric_count", _INTEGER_FIELD: raw}], session)
-    assert type(session.calls[0][1][_INTEGER_FIELD]) is int
-    assert session.calls[0][1][_INTEGER_FIELD] == expected
+    assert type(_fact_bindings(session)[_INTEGER_FIELD]) is int
+    assert _fact_bindings(session)[_INTEGER_FIELD] == expected
 
 
 @pytest.mark.parametrize("field", _METRIC_FIELDS)

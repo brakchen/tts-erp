@@ -21,13 +21,14 @@
 同步 worker 只写 sync_jobs 不读本端点；本端点只读，无任何上游外呼。
 
 ``GET /v2/sync/freshness`` 给 SPU ROI 页头用：当前店铺的广告 / 订单 / 物流
-最近同步时间，以及妙手流水线最近一次成功同步。页头统一在距最近同步
-超过 48 小时时返回 ``crit``，48 小时内返回 ``ok``，无同步时间为
-``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 与红灯
+最近同步时间，以及妙手流水线最近一次成功同步。广告消耗优先取已完成 T+0
+轮次的最大源观察时间，旧数据回退到事实最近写入，使用独立 2 小时 stale 阈值。
+其他页头数据源仍在距最近同步超过 48 小时时返回 ``crit``，48 小时内返回 ``ok``，
+无同步时间为 ``unknown``；不显示黄色，单次失败不改变颜色。``stale_48h`` 与红灯
 使用同一个阈值，不影响控制台按作业周期判灯的规则。
 
 ``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
-全店铺视角的广告消耗（``plugin.ad_daily`` 最近写入，48 小时规则）/ 广告状态
+全店铺视角的广告消耗（已完成轮次最大源观察时间，旧数据回退事实写入，2 小时规则）/ 广告状态
 （``plugin.ad_campaigns`` campaign 快照最近接收，2 小时规则，2026-12-12 用户确认
 数据源——与 SPU ROI「投广中」同源，不再看已停止上报的 ``plugin.ad_today``）/
 订单 / 售后 / 汇率五类。订单、汇率按注册表周期判灯（与 ``/v2/sync/status``
@@ -52,7 +53,7 @@ from tts_erp_v2.commerce.shop_access import (
 )
 from tts_erp_v2.db.models import ChannelAccount
 from tts_erp_v2.db.models.integration import SyncCursor, SyncJob
-from tts_erp_v2.db.models.plugin import AdCampaign, AdDaily
+from tts_erp_v2.db.models.plugin import AdCampaign, AdDaily, AdSyncRun
 from tts_erp_v2.sync_worker.controls import CONTROL_DISABLED, get_job_control_values
 from tts_erp_v2.sync_worker.registry import JOBS
 from tts_erp_v2.sync_worker.shops import NON_PRODUCTION_SHOP_PREFIXES
@@ -289,6 +290,7 @@ _JOB_LOOKBACK = timedelta(days=14)
 # 运行时已发布配置 sync.status_lights.v1 时以配置为准（2026-12-11 用户要求）。
 _STALE_THRESHOLD = DEFAULT_THRESHOLDS.default_stale_after
 _AD_STATUS_STALE_AFTER = DEFAULT_THRESHOLDS.ad_status_stale_after
+_AD_SPEND_STALE_AFTER = timedelta(hours=2)
 _AFTER_SALES_STALE_AFTER = DEFAULT_THRESHOLDS.after_sales_stale_after
 
 
@@ -301,7 +303,7 @@ class FreshnessSourceOut(BaseModel):
     #: shop = 当前店铺；system = 不按店拆（妙手账号级流水线）。
     scope: str
     #: job = sync_jobs 成功完成时间；cursor = 该店游标更新时间；
-    #: rows = 广告事实最近写入；none = 没有可展示的时间。
+    #: runs = 已完成广告轮次最大源观察时间；rows = 广告事实最近写入；none = 没有可展示的时间。
     basis: str
     job_name: str | None = None
     last_status: str | None = None
@@ -455,13 +457,28 @@ def _shop_job_source(
     )
 
 
+def _latest_completed_ad_run(
+    session: Session, shop_id: str | None
+) -> datetime | None:
+    stmt = select(func.max(AdSyncRun.observed_at)).where(
+        AdSyncRun.completed_at.is_not(None)
+    )
+    if shop_id is not None:
+        stmt = stmt.where(AdSyncRun.seller_id == shop_id)
+    stamp = session.execute(stmt).scalar_one()
+    return _as_utc(stamp) if stamp is not None else None
+
+
 def _ads_synced_at(session: Session, shop_id: str | None) -> datetime | None:
-    """广告事实最近写入；shop_id 为 None 时取全店铺（驾驶舱总览用）。"""
+    """Latest completed collection observation, with legacy fact-row fallback."""
+    stamp = _latest_completed_ad_run(session, shop_id)
+    if stamp is not None:
+        return stamp
     stmt = select(func.max(AdDaily.updated_at))
     if shop_id is not None:
         stmt = stmt.where(AdDaily.seller_id == shop_id)
-    stamp = session.execute(stmt).scalar_one()
-    return _as_utc(stamp) if stamp is not None else None
+    legacy_stamp = session.execute(stmt).scalar_one()
+    return _as_utc(legacy_stamp) if legacy_stamp is not None else None
 
 
 def _ads_source(
@@ -471,18 +488,23 @@ def _ads_source(
     stale_after: timedelta = _STALE_THRESHOLD,
 ) -> FreshnessSourceOut:
     synced_at = _ads_synced_at(session, shop_id)
+    has_completed_run = _latest_completed_ad_run(session, shop_id) is not None
     return _source(
         key="ads",
         label="广告",
         scope="shop",
         synced_at=synced_at,
-        basis="rows" if synced_at is not None else "none",
+        basis="runs" if has_completed_run else ("rows" if synced_at is not None else "none"),
         job_name=None,
         last_status=None,
         now=now,
         failed_recently=False,
         stale_after=stale_after,
-        detail="该店广告事实最近写入" if synced_at is not None else "尚未写入广告数据",
+        detail=(
+            "最近完成广告轮次的源观察时间"
+            if has_completed_run
+            else ("该店广告事实最近写入" if synced_at is not None else "尚未写入广告数据")
+        ),
     )
 
 
@@ -603,27 +625,29 @@ def _ads_overview_source(
     *,
     key: str,
     label: str,
-    model: type[AdDaily],
-    table: str,
-    stale_after: timedelta = _STALE_THRESHOLD,
+    stale_after: timedelta = _AD_SPEND_STALE_AFTER,
 ) -> FreshnessSourceOut:
-    stamp = session.execute(select(func.max(model.updated_at))).scalar_one()
-    synced_at = _as_utc(stamp) if stamp is not None else None
+    synced_at = _ads_synced_at(session, None)
+    has_completed_run = _latest_completed_ad_run(session, None) is not None
     return _source(
         key=key,
         label=label,
         scope="system",
         synced_at=synced_at,
-        basis="rows" if synced_at is not None else "none",
+        basis="runs" if has_completed_run else ("rows" if synced_at is not None else "none"),
         job_name=None,
         last_status=None,
         now=now,
         failed_recently=False,
         stale_after=stale_after,
         detail=(
-            f"{table} 最近写入（全店铺）"
-            if synced_at is not None
-            else f"{table} 尚未写入数据"
+            "最近完成广告轮次的源观察时间（全店铺）"
+            if has_completed_run
+            else (
+                "plugin.ad_daily 最近写入（全店铺）"
+                if synced_at is not None
+                else "plugin.ad_daily 尚未写入数据"
+            )
         ),
     )
 
@@ -667,8 +691,8 @@ def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
     now = datetime.now(UTC)
     sources = [
         _ads_overview_source(
-            session, now, key="ad_daily", label="广告消耗", model=AdDaily,
-            table="plugin.ad_daily", stale_after=thresholds.default_stale_after,
+            session, now, key="ad_daily", label="广告消耗",
+            stale_after=_AD_SPEND_STALE_AFTER,
         ),
         _ad_campaigns_overview_source(
             session, now, stale_after=thresholds.ad_status_stale_after
@@ -713,7 +737,7 @@ def sync_freshness(
     now = datetime.now(UTC)
     thresholds = load_status_light_thresholds(session)
     sources = [
-        _ads_source(session, shop.shop_id, now, thresholds.default_stale_after),
+        _ads_source(session, shop.shop_id, now, _AD_SPEND_STALE_AFTER),
         _shop_job_source(
             session,
             key="orders",

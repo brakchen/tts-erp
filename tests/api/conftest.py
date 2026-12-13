@@ -230,6 +230,9 @@ def _wipe_test_rows(db_engine: Engine) -> None:
                 DELETE FROM integration.credentials WHERE external_account_id LIKE 'TEST_%';
                 DELETE FROM integration.sync_issues
                 WHERE job_name LIKE 'TEST_%' OR external_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_sync_snapshot_parts WHERE seller_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_sync_runs WHERE seller_id LIKE 'TEST_%';
+                DELETE FROM plugin.ad_sync_snapshots WHERE seller_id LIKE 'TEST_%';
                 DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%';
                 DELETE FROM plugin.ad_raw_log WHERE seller_id LIKE 'TEST_%';
                 DELETE FROM plugin.plugin_logs WHERE seller_id LIKE 'TEST_%';

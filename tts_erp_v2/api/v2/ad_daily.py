@@ -54,6 +54,9 @@ SELECT
   d.metrics_extra,
   d.created_at,
   d.updated_at,
+  COALESCE(snapshot.last_kind, d.source_kind) AS source_kind,
+  COALESCE(snapshot.last_snapshot_id, d.snapshot_id) AS snapshot_id,
+  COALESCE(snapshot.observed_at, d.observed_at, d.created_at) AS observed_at,
   to_jsonb(campaign) AS campaign_snapshot
 FROM plugin.ad_daily AS d
 LEFT JOIN commerce.shops AS s
@@ -64,6 +67,12 @@ LEFT JOIN plugin.ad_campaigns AS campaign
   ON campaign.seller_id = d.seller_id
   AND campaign.advertiser_id = d.advertiser_id
   AND campaign.campaign_id = d.campaign_id
+LEFT JOIN plugin.ad_sync_snapshots AS snapshot
+  ON snapshot.seller_id = d.seller_id
+  AND snapshot.advertiser_id = d.advertiser_id
+  AND snapshot.endpoint = d.endpoint
+  AND snapshot.campaign_id = d.campaign_id
+  AND snapshot.day = d.day
 """
 
 # 表头排序白名单：key -> 固定 SQL 表达式。用户输入只用来查这张表，
@@ -249,6 +258,10 @@ def _item(row: Any) -> dict[str, Any]:
             row.onsite_mixed_real_roi2_shopping
         ),
         "metrics_extra": row.metrics_extra or {},
+        "sourceKind": row.source_kind,
+        "snapshotId": row.snapshot_id,
+        "observedAt": _iso(row.observed_at),
+        "isProvisional": row.source_kind == "today",
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }

@@ -66,7 +66,7 @@ credential kinds:
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
-| Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps` | readwrite + scope |
+| Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
@@ -78,18 +78,7 @@ credential kinds:
 
 SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-标准页和重点关注页分别使用 `profit_basis=model` 和 `profit_basis=model_projection`。响应的 `meta.profit_basis` 标识对应模式，`meta.window.start/end` 返回生效日期（无界端为 null）。两个页面选择「全部历史」都加 `through_yesterday=true`。仅在这两种模型模式且 `w_start` 和 `w_end` 均未传时，服务端将结束日设为读取快照对应的越南昨日。显式日期及单边界原样保留。未传此开关时保持原日期行为。
-
-标准页的 `items[]` 与 `totals` 均返回下列人民币金额，按未舍入值汇总后各自保留四位小数字符串。
-
-- 当前净利润 `current_net_profit = net_revenue - cogs_total - spend`，含未结算估算。
-- [模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润) `net_profit = projected_net_profit = projected_net_revenue - projected_cogs_total - forecast_ad_spend`。预计净收入与消耗货本使用与利润相同的估值。若贡献已知而货本无法拆分，后两项收支金额 `projected_net_revenue` 和 `projected_cogs_total` 为 null，净利润保留。广告消耗在合计中包含全店未归属商品的部分。
-
-两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时预测净利润为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数影响全损等风险指标，不影响当前及预计最终收支。
-
-重点关注页使用 `shop_pk=...&scope=focused&profit_basis=model_projection`。此模式只将 `totals` 与 `items[]` 的 `projected_net_profit` 换为上述 V15 预计净利润，附带 `forecast_quality`。汇总覆盖所选店铺，明细仅含关注商品。当前 `net_profit`、`profit_status` 和排序保持当前经营口径。`projected_net_revenue` 仍按 30/90 天历史样本估算，不能由它反推 V15 净利润。未能估值的订单见 `forecast_quality.missing_count`，全部缺失时 `projected_net_profit` 返回 null。
-
-未传 `profit_basis` 保留既有口径。`model_projection` 仅支持 `scope=focused`。精简 `view=table` 与任一模型参数组合均返回 422。
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
 Key gotchas (read these before writing code):
 
@@ -426,9 +415,9 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | Endpoint | Role | Notes |
 | --- | --- | --- |
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
-| `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认越南昨日。 |
+| `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API；标准页默认店铺当地 T-1。 |
 | `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与正式 V15 订单贡献。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
-| `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认全部历史至越南昨日。 |
+| `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。共用 React 盈利汇总、表格、分页和五明细；关注清单由既有 focused API 持久化，默认不限经营日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
 | `GET /v2/pages/runtime-configs` | readwrite | 运行配置台：创建草稿、发布/恢复版本及加密 secret 引用。 |
@@ -755,7 +744,7 @@ Query parameters:
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `campaignId`, `day`, `rows` | 已退役（2026-12-12）：不写结构化表，仅归档原始响应到 `plugin.ad_raw_log`，`inserted=0` |
+| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应 |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
@@ -763,6 +752,19 @@ Query parameters:
 兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
 现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
 延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
+
+`daily/today` 以 `observed_at` 防止旧观察回写。商品 daily Coverage 只统计
+`source_kind='daily'`，因此 T+0 不会替代次日 T-1 校准。相同快照重放不推进数据
+新鲜度；相同 `snapshotId` 不同完整内容返回 `422 / SNAPSHOT_CONFLICT`。
+未组装分片返回 `storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`，
+完整快照返回 `storage='plugin.ad_daily'`、`assembled=true`。不同 `snapshotId` 的过期观察仅归档 raw 时，无论单片或多片都返回 `storage='plugin.ad_raw_log'`、`assembled=false`、`applied=false`；旧轮次随即终止并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不表示计划快照已生效或旧轮次可完成。T+0 交付必须校验
+这些字段后才 ack，旧服务端只归档 raw 的 2xx 不代表实时指标已生效。
+
+`POST /v2/analytics/sync/today-runs` 登记 scope/day 轮次及 `selectedCampaignIds`，
+`POST /v2/analytics/sync/today-runs/{snapshotId}/complete` 在全部选中计划的完整
+快照到齐后完成轮次。空选中集合表示完整列表已读取且无需商品明细，也可完成；
+缺计划返回 `RUN_INCOMPLETE`。业务新鲜度按 completed 轮次的最大 `observed_at`
+判断，完整设计见 [广告 T+0 小时级同步](../design/ads-t0-hourly-sync.md)。
 
 `campaignSnapshot` 是 v4 的新增兼容分支，完整请求、校验、状态映射和发布顺序见
 [广告计划状态契约](dumps-data-contract.md#广告计划当前状态快照protocol-v4-扩展2026-11-29)。
@@ -798,6 +800,8 @@ SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计�
 | 401 / 403 `SCOPE_DENIED` | 无凭证、角色或 scope 不匹配 | 修复授权后 |
 | 413 `PAYLOAD_TOO_LARGE` | 整页 body 超过 2 MB | 减小源分页后 |
 | 422 `INVALID_CAMPAIGN_SNAPSHOT` | 源响应失败、结构缺失、分页/状态行/采集时间不合法 | 修复采集后 |
+| 422 `SNAPSHOT_CONFLICT` | 相同快照标识对应不同完整内容 | 保留原文排查，不改写为新快照 |
+| 422 `RUN_INCOMPLETE` | 轮次仍有选中计划或分片未完整持久化 | 完成缺失部分后重试 complete |
 | 429 | 限流 | 按 `Retry-After` |
 | 500 `INTERNAL_ERROR` | 持久化失败，整页回滚 | 是，保留原 `createdAt` |
 
@@ -1353,7 +1357,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
 | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
-| `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
+| `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
 
 Retired endpoints (404; do NOT build on these):
 
@@ -1481,7 +1485,7 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
 驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
-广告花费与每日净利使用与店铺对比相同的实时计算、越南日界和人工维护采购价。日期及店铺范围
+广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围
 相同的情况下，两块净利采用相同口径。`series[].forecast_profit` 为上述每日预测净利（四位小数的人民币字符串或 null）。
 全店预测覆盖对比表内有权查看的 3 至 8 店，单店请求仅计该店。省略参数时保留原接口，不附加预测字段。
 

@@ -36,6 +36,9 @@ ENDPOINT = "/oec_ads/shopping/v1/oec/stat/post_product_list"
 DAY = "2026-08-23"
 
 _CLEANUP_SQL = (
+    "DELETE FROM plugin.ad_sync_snapshot_parts WHERE seller_id = :s",
+    "DELETE FROM plugin.ad_sync_runs WHERE seller_id = :s",
+    "DELETE FROM plugin.ad_sync_snapshots WHERE seller_id = :s",
     "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
     "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
 )
@@ -69,7 +72,10 @@ def _dump_body_v4(request_id: str | None = None) -> dict:
             "day": DAY,
             "campaignId": CAMPAIGN,
             "rows": [{"product_id": "TEST_PROD_1", "mixed_real_cost": "1.00"}],
-            "request": {"url": "http://tiktok.test/...", "body": {}},
+            "request": {
+                "url": "http://tiktok.test/...",
+                "body": {"start_time": DAY, "end_time": DAY},
+            },
             "response": {"status": 200, "body": {"data": {"table": []}}},
             "createdAt": "2026-08-23T00:00:00.000Z",
         },
@@ -177,6 +183,11 @@ def test_dumps_v4_response_is_json_serializable_envelope(api_client, readwrite_k
         "inserted",
         "duplicates",
         "day",
+        "storage",
+        "assembled",
+        "applied",
+        "snapshotId",
+        "observedAt",
     }
     json.dumps(body)
 

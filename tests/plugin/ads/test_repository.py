@@ -29,6 +29,17 @@ def _wipe_analytics_rows(db_engine):
 
 def _wipe(db_engine) -> None:
     with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "DELETE FROM plugin.ad_sync_snapshot_parts WHERE seller_id LIKE 'TEST_%'"
+            )
+        )
+        conn.execute(
+            text("DELETE FROM plugin.ad_sync_runs WHERE seller_id LIKE 'TEST_%'")
+        )
+        conn.execute(
+            text("DELETE FROM plugin.ad_sync_snapshots WHERE seller_id LIKE 'TEST_%'")
+        )
         # pi-lens-ignore: python-sql-injection — literal SQL
         conn.execute(text("DELETE FROM plugin.ad_daily WHERE seller_id LIKE 'TEST_%'"))
         conn.execute(
@@ -141,7 +152,7 @@ def test_upsert_daily_rows_idempotent(db_session):
         source="t",
     )
     assert r1 == 1
-    assert r2 == 1  # conflict update is an accepted/upserted row
+    assert r2 == 0  # same snapshot replay archives raw without rewriting the fact
 
     count = db_session.execute(
         text("SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s"),
@@ -151,12 +162,12 @@ def test_upsert_daily_rows_idempotent(db_session):
 
 
 # ---------------------------------------------------------------------------
-# upsert_today_rows（已退役：只归档 ad_raw_log，不写结构化表）
+# upsert_today_rows（与 daily 共用最新快照合并）
 # ---------------------------------------------------------------------------
 
 
 def test_upsert_today_rows_only_archives(db_session):
-    """v4 today dump 不再写结构化表；每次调用追加 1 行 ad_raw_log，返回 0。"""
+    """Today observations write ad_daily and archive every raw upload."""
     from tts_erp_v2.plugin.ads import repository
 
     rows = [_base_row()]
@@ -193,13 +204,13 @@ def test_upsert_today_rows_only_archives(db_session):
         source="t",
     )
 
-    assert inserted1 == 0
-    assert inserted2 == 0
+    assert inserted1 == 1
+    assert inserted2 == 1
     count = db_session.execute(
         text("SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s"),
         {"s": _SELLER},
     ).scalar()
-    assert count == 0
+    assert count == 1
     raw_count = db_session.execute(
         text(
             "SELECT count(*) FROM plugin.ad_raw_log "
@@ -365,30 +376,31 @@ def test_upsert_daily_rows_campaign_level_only_archives(db_session):
     assert archived["body"]["data"]["table"][0]["change_id"] == "evt-001"
 
 
-def test_upsert_today_rows_campaign_level_only_archives(db_session):
-    """campaign-level + kind=today:结构化表不写,ad_raw_log 写 1 行。"""
+def test_upsert_today_rows_campaign_level_is_rejected(db_session):
+    """campaign-level + kind=today violates the product-only contract."""
     from tts_erp_v2.plugin.ads import repository
+    from tts_erp_v2.plugin.ads.snapshots import InvalidAdSnapshot
 
-    inserted = repository.upsert_today_rows(
-        db_session,
-        seller_id=_SELLER,
-        advertiser_id=_ADV,
-        endpoint=_CAMPAIGN_LEVEL_ENDPOINT,
-        campaign_id=_CAMPAIGN,
-        day=date(2026, 9, 9),
-        rows=_change_event_rows(),
-        request_url="https://x/",
-        request_body={},
-        response_status=200,
-        response_body={
-            "status": 200,
-            "body": {"data": {"table": _change_event_rows()}},
-        },
-        created_at=datetime(2026, 9, 9, 1, 0, 0, tzinfo=UTC),
-        request_id="TEST_req_camp_lvl_today",
-        source="t",
-    )
-    assert inserted == 0
+    with pytest.raises(InvalidAdSnapshot, match="post_product_list"):
+        repository.upsert_today_rows(
+            db_session,
+            seller_id=_SELLER,
+            advertiser_id=_ADV,
+            endpoint=_CAMPAIGN_LEVEL_ENDPOINT,
+            campaign_id=_CAMPAIGN,
+            day=date(2026, 9, 9),
+            rows=_change_event_rows(),
+            request_url="https://x/",
+            request_body={},
+            response_status=200,
+            response_body={
+                "status": 200,
+                "body": {"data": {"table": _change_event_rows()}},
+            },
+            created_at=datetime(2026, 9, 9, 1, 0, 0, tzinfo=UTC),
+            request_id="TEST_req_camp_lvl_today",
+            source="t",
+        )
 
     daily_count = db_session.execute(
         text("SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s"),
@@ -403,7 +415,7 @@ def test_upsert_today_rows_campaign_level_only_archives(db_session):
         ),
         {"s": _SELLER},
     ).scalar()
-    assert raw_count == 1
+    assert raw_count == 0
 
 
 def test_upsert_campaign_opt_logs_skips_bad_opt_time(db_session):
@@ -454,8 +466,7 @@ def test_upsert_daily_rows_sets_empty_table_success(db_session):
     )
     flag = db_session.execute(
         text(
-            "SELECT empty_table_success FROM plugin.ad_raw_log "
-            "WHERE request_id = :rid"
+            "SELECT empty_table_success FROM plugin.ad_raw_log WHERE request_id = :rid"
         ),
         {"rid": "TEST_req_empty_success"},
     ).scalar()
@@ -479,8 +490,7 @@ def test_upsert_daily_rows_sets_empty_table_success(db_session):
     )
     today_flag = db_session.execute(
         text(
-            "SELECT empty_table_success FROM plugin.ad_raw_log "
-            "WHERE request_id = :rid"
+            "SELECT empty_table_success FROM plugin.ad_raw_log WHERE request_id = :rid"
         ),
         {"rid": "TEST_req_today_flag"},
     ).scalar()

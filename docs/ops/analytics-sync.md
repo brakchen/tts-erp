@@ -9,7 +9,9 @@ Chrome 扩展 `ads-data-sync` 将 TikTok Seller Center 的广告分析和变更�
 | 方法和路径 | 用途 |
 | --- | --- |
 | `GET /v2/analytics/sync/coverage` | 分页查询 `kind=daily` 的已覆盖范围，供扩展计划历史补传。 |
-| `POST /v2/analytics/sync/dumps` | 接收一条 protocolVersion 4 dump。 |
+| `POST /v2/analytics/sync/dumps` | 接收一条 protocolVersion 4 dump 或 today 分片。 |
+| `POST /v2/analytics/sync/today-runs` | 登记 scope/day 的 T+0 轮次和选中计划集合。 |
+| `POST /v2/analytics/sync/today-runs/{snapshotId}/complete` | 全部选中计划及分片到齐后完成轮次；空选中集合也可完成。 |
 | `POST /v2/analytics/sync/plugin-logs` | 接收扩展的运行日志。 |
 
 使用 `readwrite` API key，覆盖相应的 `sellerId` 和 `advertiserId` 作用域。
@@ -39,6 +41,21 @@ curl --fail-with-body --get "$BASE_URL/v2/analytics/sync/coverage" \
   [插件广告持久化](../../tts_erp_v2/plugin/ads/repository.py)。测试通过隔离入口执行，
   可按 [coverage 用例](../../tests/api/test_analytics_coverage.py) 或
   [v4 dump 用例](../../tests/api/test_analytics_dumps_v4.py) 选测。
+
+## T+0 小时级指标
+
+T+0 使用 `kind=today` 写 `plugin.ad_daily`，与 T-1 按自然键保存最新 `observed_at`；
+商品 Coverage 只统计 `source_kind='daily'`，临时行不会替代次日历史校准。插件每小时
+重新读取店铺当地今天的完整计划列表，再采集选中计划的全部商品分页。大计划按
+`chunkIndex/chunkCount` 上传，分片未收齐时只完成暂存，不完成计划或轮次。
+
+`today-runs` 是采集完成账本：start 登记选中计划，complete 核对所有选中计划的完整
+快照。空选中集合表示完整列表已读取且没有需要明细的计划，也可完成。排查时区分
+`storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`（分片已暂存）与
+`storage='plugin.ad_daily'`、`assembled=true`（完整快照已生效）。过期分片的
+`storage='plugin.ad_raw_log'`、`applied=false` 仅表示原文归档；不同 `snapshotId` 的过期观察无论单片或多片都终止旧轮次并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不表示指标快照生效或旧轮次可完成。
+轮次数据新鲜度按 completed 轮次的最大 `observed_at` 判断；旧快照重放不刷新数据时间。完整协议见
+[广告 T+0 小时级同步](../design/ads-t0-hourly-sync.md)。
 
 ## 广告计划当前状态
 

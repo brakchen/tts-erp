@@ -1,9 +1,8 @@
 """HTTP 契约测试：POST /v2/analytics/sync/dumps protocol v4。
 
-覆盖（docs/design/daily-sync-with-coverage.md §8.1）：
-- v4 daily 写入 ad_daily + ad_raw_log
-- v4 today 已退役（2026-12-12 chore/retire-ad-today）：不写结构化表，
-  只归档 ad_raw_log，inserted=0（与 campaign-level endpoint 同语义）
+覆盖（docs/design/ads-t0-hourly-sync.md）：
+- v4 daily/today 按最新观察写入 ad_daily + ad_raw_log
+- today 必须携带 snapshotId，重放不重写业务事实
 - monthly dump 被拒绝
 - 重复写入 daily → ON CONFLICT DO UPDATE（inserted=1）
 - 缺 rows → 400
@@ -33,6 +32,9 @@ ENDPOINT = "/oec_ads/shopping/v1/oec/stat/post_product_list"
 def _cleanup(db_engine):
     """Wipe TEST_ data from all analytics tables this test touches."""
     statements = (
+        "DELETE FROM plugin.ad_sync_snapshot_parts WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_sync_runs WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_sync_snapshots WHERE seller_id = :s",
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_coverage_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
@@ -56,6 +58,8 @@ def _dump_body_v4(
     campaign: str = CAMPAIGN,
     rows: list[dict] | None = None,
     endpoint: str = ENDPOINT,
+    snapshot: str | None = None,
+    created_at: str = "2026-09-09T02:00:00.000Z",
 ):
     """Build a protocol v4 dump body."""
     if rows is None:
@@ -72,11 +76,15 @@ def _dump_body_v4(
         "kind": kind,
         "endpoint": endpoint,
         "campaignId": campaign,
+        "snapshotId": snapshot or f"TEST_{kind}_{uuid.uuid4()}",
         "method": "POST",
         "rows": rows,
-        "request": {"url": "http://tiktok.test/", "body": {}},
+        "request": {
+            "url": "http://tiktok.test/",
+            "body": {"start_time": day, "end_time": day},
+        },
         "response": {"status": 200, "body": {"data": {"table": rows}}},
-        "createdAt": "2026-09-09T02:00:00.000Z",
+        "createdAt": created_at,
     }
     dump["day"] = day
     return {
@@ -132,7 +140,7 @@ def test_dumps_v4_daily(api_client, readwrite_key, db_engine):
 
 
 def test_dumps_v4_today(api_client, readwrite_key, db_engine):
-    """POST /dumps v4 kind=today 已退役：不写结构化表，只归档 ad_raw_log。"""
+    """POST /dumps v4 kind=today writes the latest observation to ad_daily."""
     body = _dump_body_v4(kind="today", day="2026-09-09")
     r = _post(api_client, readwrite_key, body)
     assert r.status_code == 200, r.text
@@ -140,8 +148,11 @@ def test_dumps_v4_today(api_client, readwrite_key, db_engine):
     assert data["kind"] == "today"
     assert data["day"] == "2026-09-09"
     assert data["rowCount"] == 1
-    assert data["inserted"] == 0
-    assert _ad_daily_count(db_engine) == 0
+    assert data["inserted"] == 1
+    assert data["storage"] == "plugin.ad_daily"
+    assert data["assembled"] is True
+    assert data["applied"] is True
+    assert _ad_daily_count(db_engine) == 1
     assert _ad_raw_log_count(db_engine) == 1
     with db_engine.connect() as conn:
         archived = conn.execute(
@@ -260,7 +271,12 @@ def test_dumps_v4_daily_correction_updates_existing_natural_key(
     r2 = _post(
         api_client,
         readwrite_key,
-        _dump_body_v4(kind="daily", day="2026-09-08", rows=rows_v2),
+        _dump_body_v4(
+            kind="daily",
+            day="2026-09-08",
+            rows=rows_v2,
+            created_at="2026-09-09T03:00:00.000Z",
+        ),
     )
     assert r2.status_code == 200
     data2 = r2.json()["data"]
@@ -278,7 +294,7 @@ def test_dumps_v4_daily_correction_updates_existing_natural_key(
 
 
 def test_dumps_v4_today_repeat_archives_again(api_client, readwrite_key, db_engine):
-    """重复写入 today：每次追加一条 ad_raw_log 归档，结构化表始终不写。"""
+    """Replaying one today snapshot archives raw again without rewriting facts."""
     rows = [
         {
             "product_id": "TEST_PROD_1",
@@ -288,15 +304,12 @@ def test_dumps_v4_today_repeat_archives_again(api_client, readwrite_key, db_engi
             "onsite_mixed_real_roi2_shopping": "10.00",
         }
     ]
-    for _ in range(2):
-        r = _post(
-            api_client,
-            readwrite_key,
-            _dump_body_v4(kind="today", day="2026-09-09", rows=rows),
-        )
+    body = _dump_body_v4(kind="today", day="2026-09-09", rows=rows)
+    for expected_inserted in (1, 0):
+        r = _post(api_client, readwrite_key, body)
         assert r.status_code == 200
-        assert r.json()["data"]["inserted"] == 0
-    assert _ad_daily_count(db_engine) == 0
+        assert r.json()["data"]["inserted"] == expected_inserted
+    assert _ad_daily_count(db_engine) == 1
     assert _ad_raw_log_count(db_engine) == 2
 
 
@@ -591,7 +604,7 @@ def test_campaign_change_log_coverage_recovers_an_old_partial_archive(
 def test_dumps_v4_today_campaign_change_log_only_archives(
     api_client, readwrite_key, db_engine
 ):
-    """campaign_opt_log_list + kind=today 同样：rows 不进结构化表，只进 ad_raw_log。"""
+    """Today is product-only; campaign change logs remain on the daily stream."""
     body = _dump_body_v4(
         kind="today",
         day="2026-09-09",
@@ -599,9 +612,7 @@ def test_dumps_v4_today_campaign_change_log_only_archives(
         rows=_campaign_change_log_rows(),
     )
     r = _post(api_client, readwrite_key, body)
-    assert r.status_code == 200, r.text
-    data = r.json()["data"]
-    assert data["status"] == "campaign_level", data
-    assert data["inserted"] == 0
+    assert r.status_code == 422
+    assert r.json()["code"] == "INVALID_AD_SNAPSHOT"
     assert _ad_daily_count(db_engine) == 0
-    assert _ad_raw_log_count(db_engine) == 1
+    assert _ad_raw_log_count(db_engine) == 0
