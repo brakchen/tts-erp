@@ -326,6 +326,18 @@ def test_orders_before_the_audit_only_paid_bills_are_actual(db_session, read):
     _quality(rows[store[0]], covered=1, estimated=1)
 
 
+def test_new_paid_fee_after_confirmation_keeps_original_fx_and_cost(db_session, read):
+    store = _store(db_session, 3)
+    sold = _order(db_session, store, BEFORE)
+    _tx(db_session, sold, CUT, 40000)
+    _observe(db_session, sold, 1)
+    _check_both(read, {store[0]: [0, 0, 8, 0]}, reconciled=True)
+    # A negative transaction arrives without any refund case or tracking event.
+    # Revised payment (40000 - 10000) / 4000 less the locked cost of 2.
+    _tx(db_session, sold, CUT + 2 * HOUR, -10000, component=False)
+    _check_both(read, {store[0]: [0, 0, Decimal("5.5"), 0]}, reconciled=True)
+
+
 def test_payment_since_close_and_reopening_supersede_previous_values(db_session, read):
     store = _store(db_session, 3)
     paid = _order(db_session, store, BEFORE)
@@ -503,6 +515,33 @@ def test_loss_keeps_matched_purchase_price_over_default(db_session, read):
         _tx(db_session, order, CUT, 0, status="PROCESSING")
     rows = _check_both(read, {store[0]: [0, 0, -68, -40]})
     _quality(rows[store[0]], estimated=2)
+
+
+def test_unbilled_return_keeps_verified_cost_and_independent_forecast(db_session, read):
+    store = _store(db_session, 3)
+    order = _order(db_session, store, BEFORE)
+    line_pk = db_session.scalar(
+        select(SalesOrderLine.id).where(SalesOrderLine.order_pk == order.id)
+    )
+    _predict(
+        db_session,
+        _run(db_session, [store[0]], count=1),
+        order,
+        -71,
+        cost=68,
+        features={
+            "lines": [
+                {"line_pk": line_pk, "spu_pk": store[1], "qty": 1, "source": "purchase"}
+            ]
+        },
+    )
+    order.status = "CANCELLED"
+    order.cancelled_at = CUT
+    _event(db_session, order, 38301, 80101)
+    rows = _check_both(read, {store[0]: [0, 0, -71, 0]})
+    assert Decimal(rows[store[0]]["current"]["profit"]) == -68
+    assert Decimal(rows[store[0]]["current"]["cost"]) == 68
+    _quality(rows[store[0]], covered=1)
 
 
 def test_paid_order_without_product_link_keeps_its_known_cash(db_session, read):

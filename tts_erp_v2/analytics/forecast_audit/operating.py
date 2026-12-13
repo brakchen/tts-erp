@@ -267,14 +267,25 @@ def _value(
                 net / fx, cost, provisional=True, default_cost=default_cost
             )
         return model
-    # Recheck losses and successful refunds between audit revisions.
+    # Paid fee adjustments can arrive without a return or a loss event.
+    # Use the revised cumulative net with the original basis. Incomplete
+    # evidence alone cannot supersede an ordinary confirmed payment.
+    recheck = PACKAGE_LOST in evidence.codes or evidence.success_refund is not None
     if (
         confirmed
         and not (package_lost and row.outcome == "recovered")
-        and (bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
+        and (not recheck or bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
     ):
+        net = row.net_vnd
+        if (
+            bill is not None
+            and bill.paid
+            and bill.net_vnd != net
+            and _current_payment(row, bill)
+        ):
+            net = bill.net_vnd
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
-        return _recognized(row.net_vnd / row.fx_vnd_per_cny, locked_cost)
+        return _recognized(net / fx, locked_cost)
 
     # A terminal loss can arrive after the forecast or contradict a model
     # assumption of domestic recovery. The original prediction stays frozen.
@@ -297,7 +308,7 @@ def _value(
         if model.amount is not None:
             preferred = model
     if cancelled and not package_lost:
-        if bill is None and model.amount is not None:
+        if bill is None and model.amount is not None and not return_loss:
             return model
         if not return_loss:
             if _recovered(row, evidence, bill):
@@ -322,10 +333,12 @@ def _value(
     if cost is None:
         return model
     if bill is None:
-        return (
-            _recognized(Decimal(0), cost, provisional=True, default_cost=default_cost)
-            if model.amount is None
-            else model
+        return _recognized(
+            Decimal(0),
+            cost,
+            provisional=True,
+            default_cost=default_cost,
+            forecast=model if model.amount is not None else None,
         )
     return _recognized(
         bill.net_vnd / fx,
@@ -359,12 +372,10 @@ def contributions(
         if row.status == "confirmed"
         and (row.expected_cny is None or row.observed_at >= row.cutoff_at)
     }
-    # The ledger covers orders settled before the first archive and new
-    # payments between a daily forecast and its reconciliation.
-    bills = load_ledger(session, list(rows.keys() - confirmed), now)
-    # Live cases can reopen a payment even for orders which have never had
-    # an audit observation. Reuse the reconciler's case and movement rules.
+    # Even a confirmed order may have a later paid adjustment. Load the
+    # cumulative ledger alongside the reconciler's case and movement facts.
     for batch in batched(sorted(rows), 1000):
+        bills = load_ledger(session, list(batch), now)
         facts = _facts(session, list(batch), now)
         # A delivery recorded on the order supersedes a stale parcel scan
         # for both income and cost. Keep ordinary paid sales on their basis.
@@ -375,17 +386,6 @@ def contributions(
             and not rows[k].delivered_at
             and rows[k].order_status not in {"DELIVERED", "COMPLETED"}
         }
-        # A corrected delivery can bring a new payment before the next
-        # reconciliation. A prior loss scan still warrants checking cash,
-        # even when it no longer proves an inventory loss.
-        recheck = [
-            k
-            for k, f in facts.items()
-            if k in confirmed
-            and (PACKAGE_LOST in f.codes or f.success_refund is not None)
-        ]
-        if recheck:
-            bills.update(load_ledger(session, recheck, now))
         verified = _verified_costs(
             session,
             shop_pk,
