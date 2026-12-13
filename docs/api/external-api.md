@@ -80,6 +80,8 @@ SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?sh
 
 传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
+> **2026-12-13 统计投影下线（逻辑保留待恢复）：** SPU ROI 响应中的统计投影已从主流程解耦。其余全部 `projected_*` 与行级 `projection_*` 字段仍返回但值为 `null`；basis 计数与未结算/风险敞口当前事实键不受影响；`meta.projection` 固定为 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。`projection_lookback_days` 仍接受 `30|90`（非法值 422），但对统计投影不再产生作用。`profit_basis=model` 的 `projected_net_profit` 不受影响。口径与恢复步骤见 `docs/business/spu-profitability.md` §6。
+
 Key gotchas (read these before writing code):
 
 - **Filter by internal ids, not shop_id.** v2 list endpoints take
@@ -1490,4 +1492,4 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 全店预测覆盖对比表内有权查看的 3 至 8 店，单店请求仅计该店。省略参数时保留原接口，不附加预测字段。
 
 
-SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone`、`meta.projection.timezone` 声明 `Asia/Ho_Chi_Minh`。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
+SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（统计投影下线期间 `meta.projection` 为 offline 占位，不再携带 `timezone`，见上文 2026-12-13 标注）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。

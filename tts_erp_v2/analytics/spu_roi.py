@@ -424,106 +424,112 @@ def _meta_payload(
             "display": basis.display_currency,
             "native": {"ad": "USD", "sales_refund": "VND", "cost": "CNY"},
         },
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 的完整构造注释保留如下，
+        # 现在只输出下线标记，前端据 status == "offline" 隐藏投影展示区。
+        # "projection": {
+        #     "timezone": REPORTING_TIMEZONE.key,
+        #     "status": (
+        #         basis.projection.status.value
+        #         if basis.projection is not None
+        #         else None
+        #     ),
+        #     "warnings": (
+        #         list(basis.projection.warnings)
+        #         if basis.projection is not None
+        #         else []
+        #     ),
+        #     "as_of": (
+        #         basis.projection.as_of.isoformat()
+        #         if basis.projection is not None
+        #         else None
+        #     ),
+        #     "lookback_days": (
+        #         basis.projection.lookback_days
+        #         if basis.projection is not None
+        #         else 30
+        #     ),
+        #     "maturity_lag_days": (
+        #         basis.projection.maturity_lag_days
+        #         if basis.projection is not None
+        #         else 7
+        #     ),
+        #     "sample_start": (
+        #         basis.projection.sample_start.isoformat()
+        #         if basis.projection is not None
+        #         else None
+        #     ),
+        #     "sample_end": (
+        #         basis.projection.sample_end.isoformat()
+        #         if basis.projection is not None
+        #         else None
+        #     ),
+        #     "basis_order_count": (
+        #         basis.projection.basis_order_count
+        #         if basis.projection is not None
+        #         else 0
+        #     ),
+        #     "basis_full_loss_order_count": (
+        #         basis.projection.basis_full_loss_order_count
+        #         if basis.projection is not None
+        #         else 0
+        #     ),
+        #     "completed_full_loss_rate": (
+        #         _fmt_rate(basis.projection.completed_full_loss_rate)
+        #         if basis.projection is not None
+        #         and basis.projection.completed_full_loss_rate is not None
+        #         else None
+        #     ),
+        #     "delivered_full_loss_rate": (
+        #         _fmt_rate(basis.projection.delivered_full_loss_rate)
+        #         if basis.projection is not None
+        #         and basis.projection.delivered_full_loss_rate is not None
+        #         else None
+        #     ),
+        #     "scope": (
+        #         basis.projection.scope_description
+        #         if basis.projection is not None
+        #         else "shop_pk scope"
+        #     ),
+        #     "calculated_at": (
+        #         _iso_utc(basis.projection.calculated_at)
+        #         if basis.projection is not None
+        #         else _iso_utc(basis.calculated_at)
+        #     ),
+        #     "note": _PROJECTION_NOTE,
+        #     "date_attribution": "COALESCE(order_time, paid_at)",
+        #     "refund_sample": (
+        #         "已送达样本订单：有送达/签收证据的已付款订单，"
+        #         "包含已结算和已送达未结算"
+        #     ),
+        #     "full_loss_sample": (
+        #         "同一送达样本中的终局物流全损、商品到达海外/已送达后"
+        #         "最终全额退款，或完结退货退款（RETURN_AND_REFUND）的订单"
+        #     ),
+        #     "refund_amount_rate_source": (
+        #         "兼容诊断字段：旧物流终态金额率，不参与当前预测"
+        #     ),
+        #     "completed_full_loss_rate_source": (
+        #         "兼容字段：旧已完结口径全损订单数 ÷ 已完结订单数，"
+        #         "不参与当前预测"
+        #     ),
+        #     "full_loss_rate_source": (
+        #         "全损订单数（已送达全损+退货退款） ÷ 已送达样本订单数"
+        #     ),
+        #     "target": "店铺及已应用 SPU 范围内，截至本地 as-of 尚未送达的未结算风险订单，已确认结果只扣一次",
+        #     "refund_target": "待完结风险订单费后收入 × 已送达订单全损率",
+        #     "full_loss_target": (
+        #         "尚未送达的未结算订单；订单状态 DELIVERED/COMPLETED，或物流状态、"
+        #         "delivered_at、50101 事件任一确认已送达时排除；80101 退回卖家证据视为终局全损"
+        #     ),
+        #     "status_labels": {
+        #         "available": "可预测",
+        #         "no_unsettled_orders": "无未结算订单",
+        #         "insufficient_sample": "样本不足",
+        #     },
+        # },
         "projection": {
-            "timezone": REPORTING_TIMEZONE.key,
-            "status": (
-                basis.projection.status.value
-                if basis.projection is not None
-                else None
-            ),
-            "warnings": (
-                list(basis.projection.warnings)
-                if basis.projection is not None
-                else []
-            ),
-            "as_of": (
-                basis.projection.as_of.isoformat()
-                if basis.projection is not None
-                else None
-            ),
-            "lookback_days": (
-                basis.projection.lookback_days
-                if basis.projection is not None
-                else 30
-            ),
-            "maturity_lag_days": (
-                basis.projection.maturity_lag_days
-                if basis.projection is not None
-                else 7
-            ),
-            "sample_start": (
-                basis.projection.sample_start.isoformat()
-                if basis.projection is not None
-                else None
-            ),
-            "sample_end": (
-                basis.projection.sample_end.isoformat()
-                if basis.projection is not None
-                else None
-            ),
-            "basis_order_count": (
-                basis.projection.basis_order_count
-                if basis.projection is not None
-                else 0
-            ),
-            "basis_full_loss_order_count": (
-                basis.projection.basis_full_loss_order_count
-                if basis.projection is not None
-                else 0
-            ),
-            "completed_full_loss_rate": (
-                _fmt_rate(basis.projection.completed_full_loss_rate)
-                if basis.projection is not None
-                and basis.projection.completed_full_loss_rate is not None
-                else None
-            ),
-            "delivered_full_loss_rate": (
-                _fmt_rate(basis.projection.delivered_full_loss_rate)
-                if basis.projection is not None
-                and basis.projection.delivered_full_loss_rate is not None
-                else None
-            ),
-            "scope": (
-                basis.projection.scope_description
-                if basis.projection is not None
-                else "shop_pk scope"
-            ),
-            "calculated_at": (
-                _iso_utc(basis.projection.calculated_at)
-                if basis.projection is not None
-                else _iso_utc(basis.calculated_at)
-            ),
-            "note": _PROJECTION_NOTE,
-            "date_attribution": "COALESCE(order_time, paid_at)",
-            "refund_sample": (
-                "已送达样本订单：有送达/签收证据的已付款订单，"
-                "包含已结算和已送达未结算"
-            ),
-            "full_loss_sample": (
-                "同一送达样本中的终局物流全损、商品到达海外/已送达后"
-                "最终全额退款，或完结退货退款（RETURN_AND_REFUND）的订单"
-            ),
-            "refund_amount_rate_source": (
-                "兼容诊断字段：旧物流终态金额率，不参与当前预测"
-            ),
-            "completed_full_loss_rate_source": (
-                "兼容字段：旧已完结口径全损订单数 ÷ 已完结订单数，"
-                "不参与当前预测"
-            ),
-            "full_loss_rate_source": (
-                "全损订单数（已送达全损+退货退款） ÷ 已送达样本订单数"
-            ),
-            "target": "店铺及已应用 SPU 范围内，截至本地 as-of 尚未送达的未结算风险订单，已确认结果只扣一次",
-            "refund_target": "待完结风险订单费后收入 × 已送达订单全损率",
-            "full_loss_target": (
-                "尚未送达的未结算订单；订单状态 DELIVERED/COMPLETED，或物流状态、"
-                "delivered_at、50101 事件任一确认已送达时排除；80101 退回卖家证据视为终局全损"
-            ),
-            "status_labels": {
-                "available": "可预测",
-                "no_unsettled_orders": "无未结算订单",
-                "insufficient_sample": "样本不足",
-            },
+            "status": "offline",
+            "note": "统计投影已下线，逻辑保留待恢复",
         },
         "ad_system_roi": {
             "actual_formula": "广告归因GMV ÷ 广告实际消耗",

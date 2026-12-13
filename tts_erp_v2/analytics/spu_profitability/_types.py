@@ -368,20 +368,21 @@ class SpuProfitability:
     ad_system_breakeven_roi_status: FormulaStatus
     fee_rate_used: Decimal
     fee_source: str
-    projection_status: ProjectionStatus
-    projection_basis_order_count: int
-    projection_basis_qty: int
-    projection_basis_sales: Decimal
-    projection_basis_refund_amount: Decimal
-    projection_terminal_basis_order_count: int
-    projection_terminal_basis_sales: Decimal
-    projection_terminal_full_loss_sales: Decimal
-    projection_terminal_full_loss_order_count: int
-    projection_terminal_full_loss_qty: int
-    projection_completed_basis_order_count: int
-    projection_completed_full_loss_order_count: int
-    projection_delivered_basis_order_count: int
-    projection_delivered_full_loss_order_count: int
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：行级投影字段不再产出，类型放宽为可空。
+    projection_status: ProjectionStatus | None
+    projection_basis_order_count: int | None
+    projection_basis_qty: int | None
+    projection_basis_sales: Decimal | None
+    projection_basis_refund_amount: Decimal | None
+    projection_terminal_basis_order_count: int | None
+    projection_terminal_basis_sales: Decimal | None
+    projection_terminal_full_loss_sales: Decimal | None
+    projection_terminal_full_loss_order_count: int | None
+    projection_terminal_full_loss_qty: int | None
+    projection_completed_basis_order_count: int | None
+    projection_completed_full_loss_order_count: int | None
+    projection_delivered_basis_order_count: int | None
+    projection_delivered_full_loss_order_count: int | None
     projection_refund_amount_rate: Decimal | None
     completed_full_loss_rate: Decimal | None
     delivered_full_loss_rate: Decimal | None
@@ -476,20 +477,21 @@ class ProfitabilityTotals:
     ad_system_max_ad_spend: Decimal
     ad_system_remaining_ad_spend_capacity: Decimal
     ad_system_breakeven_roi_status: FormulaStatus
-    projection_status: ProjectionStatus
-    projection_basis_order_count: int
-    projection_basis_qty: int
-    projection_basis_sales: Decimal
-    projection_basis_refund_amount: Decimal
-    projection_terminal_basis_order_count: int
-    projection_terminal_basis_sales: Decimal
-    projection_terminal_full_loss_sales: Decimal
-    projection_terminal_full_loss_order_count: int
-    projection_terminal_full_loss_qty: int
-    projection_completed_basis_order_count: int
-    projection_completed_full_loss_order_count: int
-    projection_delivered_basis_order_count: int
-    projection_delivered_full_loss_order_count: int
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：大盘投影字段不再产出，类型放宽为可空。
+    projection_status: ProjectionStatus | None
+    projection_basis_order_count: int | None
+    projection_basis_qty: int | None
+    projection_basis_sales: Decimal | None
+    projection_basis_refund_amount: Decimal | None
+    projection_terminal_basis_order_count: int | None
+    projection_terminal_basis_sales: Decimal | None
+    projection_terminal_full_loss_sales: Decimal | None
+    projection_terminal_full_loss_order_count: int | None
+    projection_terminal_full_loss_qty: int | None
+    projection_completed_basis_order_count: int | None
+    projection_completed_full_loss_order_count: int | None
+    projection_delivered_basis_order_count: int | None
+    projection_delivered_full_loss_order_count: int | None
     projection_refund_amount_rate: Decimal | None
     completed_full_loss_rate: Decimal | None
     delivered_full_loss_rate: Decimal | None

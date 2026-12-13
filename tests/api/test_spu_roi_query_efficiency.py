@@ -134,7 +134,9 @@ def _assert_scope(data: dict[str, Any], selected_pks: tuple[int, ...]) -> None:
     # 送达样本只含有送达证据的两单（DELIVERED 有效单与历史 DELIVERED 单）；
     # 已付款国内取消单无送达证据，保留在旧 completed 口径中。
     assert totals["projection_delivered_basis_order_count"] == 2
-    assert data["meta"]["projection"]["basis_order_count"] == 2
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：
+    # 原断言 data["meta"]["projection"]["basis_order_count"] == 2
+    assert data["meta"]["projection"]["status"] == "offline"
 
 
 def test_overview_reads_each_fact_once_without_losing_historical_sample(
@@ -227,8 +229,9 @@ def test_overview_calculates_current_once_per_selected_spu_and_one_dashboard(
     data = _overview(api_client, readonly_key, shop_pk)
     _assert_scope(data, selected_pks)
     assert len(current_inputs) == len(selected_pks)
-    # Two stable compatibility rows still need their forecasts, plus one dashboard.
-    assert len(projection_inputs) == len(data["items"]) + 1
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：
+    # 原断言 len(projection_inputs) == len(data["items"]) + 1
+    assert projection_inputs == []
 
 
 def test_overview_paging_and_search_keep_the_complete_totals(

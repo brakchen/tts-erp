@@ -99,7 +99,9 @@ it('loads the full overview for the standard page with the prediction controls',
   await screen.findByText('TEST_RESULT');
   expect(screen.getByRole('region', { name: '经营概览' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
-  expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数控件已随投影下线隐藏，原断言：
+  // expect(document.getElementById('filter-projection-lookback-days')).not.toBeNull();
+  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
   expect(params.has('view')).toBe(false);
@@ -154,17 +156,22 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
   expect(overview.compareDocumentPosition(screen.getByLabelText('按 SPU ID / 标题搜索')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const sample = within(overview).getByRole('region', { name: '历史预测依据' });
-  const profit = within(overview).getByLabelText('利润');
-  expect(profit).toContainElement(document.getElementById('filter-projection-lookback-days'));
-  expect(sample.contains(document.getElementById('filter-projection-lookback-days'))).toBe(false);
-  expect(profit).toContainElement(sample);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据 region 与样本控件归属断言随投影下线移除，原断言：
+  // const sample = within(overview).getByRole('region', { name: '历史预测依据' });
+  // const profit = within(overview).getByLabelText('利润');
+  // expect(profit).toContainElement(document.getElementById('filter-projection-lookback-days'));
+  // expect(sample.contains(document.getElementById('filter-projection-lookback-days'))).toBe(false);
+  // expect(profit).toContainElement(sample);
+  expect(within(overview).queryByRole('region', { name: '历史预测依据' })).toBeNull();
   expect(within(overview).getByLabelText('销售')).toBeInTheDocument();
   expect(within(overview).getByLabelText('成本')).toBeInTheDocument();
   expect(within(overview).getByLabelText('利润')).toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
-  expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
-  expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 KPI/汇总元素随投影下线隐藏，原断言：
+  // expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
+  // expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
+  expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
+  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
   expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
 });
 it('both page profiles render through the same React owner and keep the server scope', async () => {

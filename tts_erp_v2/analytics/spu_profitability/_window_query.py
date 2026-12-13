@@ -57,7 +57,8 @@ from tts_erp_v2.analytics.spu_profitability._price_stats import (
 )
 from tts_erp_v2.analytics.spu_profitability._projection import (
     ProjectionPolicy,
-    projection_warning_codes,
+    # 2026-12-13 统计投影下线：投影 warning 码生成暂不使用，导入注释保留待恢复
+    projection_warning_codes,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._projection_scope import (
     _projection_scope_aggregate,
@@ -90,8 +91,10 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitabilityOverview,
     ProfitabilityTotals,
     ProfitScope,
-    ProjectionBasis,
-    ProjectionStatus,
+    # 2026-12-13 统计投影下线：ProjectionBasis 构造与 ProjectionStatus 比较暂不使用，
+    # 导入注释保留待恢复
+    ProjectionBasis,  # noqa: F401
+    ProjectionStatus,  # noqa: F401
     ShopFeeRateEntry,
     SpuProfitability,
     SpuSelection,
@@ -478,7 +481,9 @@ def _query_spu_roi(
             vnd_per_cny=vnd_per_cny,
         )
         proj_in = assembled.input
-        projection = _formula_v10.calculate_projection(proj_in)
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：不再计算行级统计投影，
+        # 恢复时解开下一行并把行级输出键还原为 projection.* 取值。
+        # projection = _formula_v10.calculate_projection(proj_in)
         profit = formula.net_profit_cny
         if model_profit:
             profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
@@ -557,43 +562,41 @@ def _query_spu_roi(
                 "ad_system_breakeven_roi_status": (FormulaStatus.ESTIMATED_KNOWN_COSTS),
                 "fee_rate_used": row_rate,
                 "fee_source": row_fee_source,
-                "projection_status": projection.status,
-                "projection_basis_order_count": proj_in.projection_basis_order_count,
-                "projection_basis_qty": int(proj_in.projection_basis_qty),
-                "projection_basis_sales": proj_in.projection_basis_sales_cny,
-                "projection_basis_refund_amount": (
-                    proj_in.projection_basis_refund_amount_cny
-                ),
-                "projection_terminal_basis_order_count": (
-                    proj_in.projection_terminal_basis_order_count
-                ),
-                "projection_terminal_basis_sales": (
-                    proj_in.projection_terminal_basis_sales_cny
-                ),
-                "projection_terminal_full_loss_sales": (
-                    proj_in.projection_terminal_full_loss_sales_cny
-                ),
-                "projection_terminal_full_loss_order_count": (
-                    proj_in.projection_terminal_full_loss_order_count
-                ),
-                "projection_terminal_full_loss_qty": int(
-                    proj_in.projection_terminal_full_loss_qty
-                ),
-                "projection_completed_basis_order_count": (
-                    proj_in.projection_completed_basis_order_count
-                ),
-                "projection_completed_full_loss_order_count": (
-                    proj_in.projection_completed_full_loss_order_count
-                ),
-                "projection_delivered_basis_order_count": (
-                    proj_in.projection_delivered_basis_order_count
-                ),
-                "projection_delivered_full_loss_order_count": (
-                    proj_in.projection_delivered_full_loss_order_count
-                ),
-                "projection_refund_amount_rate": projection.refund_amount_rate,
-                "completed_full_loss_rate": projection.completed_full_loss_rate,
-                "delivered_full_loss_rate": projection.delivered_full_loss_rate,
+                # 2026-12-13 统计投影下线（逻辑保留待恢复）：成熟样本统计与状态不再输出，键保留置 None。
+                # "projection_status": projection.status,
+                "projection_status": None,
+                # "projection_basis_order_count": proj_in.projection_basis_order_count,
+                "projection_basis_order_count": None,
+                # "projection_basis_qty": int(proj_in.projection_basis_qty),
+                "projection_basis_qty": None,
+                # "projection_basis_sales": proj_in.projection_basis_sales_cny,
+                "projection_basis_sales": None,
+                # "projection_basis_refund_amount": proj_in.projection_basis_refund_amount_cny,
+                "projection_basis_refund_amount": None,
+                # "projection_terminal_basis_order_count": proj_in.projection_terminal_basis_order_count,
+                "projection_terminal_basis_order_count": None,
+                # "projection_terminal_basis_sales": proj_in.projection_terminal_basis_sales_cny,
+                "projection_terminal_basis_sales": None,
+                # "projection_terminal_full_loss_sales": proj_in.projection_terminal_full_loss_sales_cny,
+                "projection_terminal_full_loss_sales": None,
+                # "projection_terminal_full_loss_order_count": proj_in.projection_terminal_full_loss_order_count,
+                "projection_terminal_full_loss_order_count": None,
+                # "projection_terminal_full_loss_qty": int(proj_in.projection_terminal_full_loss_qty),
+                "projection_terminal_full_loss_qty": None,
+                # "projection_completed_basis_order_count": proj_in.projection_completed_basis_order_count,
+                "projection_completed_basis_order_count": None,
+                # "projection_completed_full_loss_order_count": proj_in.projection_completed_full_loss_order_count,
+                "projection_completed_full_loss_order_count": None,
+                # "projection_delivered_basis_order_count": proj_in.projection_delivered_basis_order_count,
+                "projection_delivered_basis_order_count": None,
+                # "projection_delivered_full_loss_order_count": proj_in.projection_delivered_full_loss_order_count,
+                "projection_delivered_full_loss_order_count": None,
+                # "projection_refund_amount_rate": projection.refund_amount_rate,
+                "projection_refund_amount_rate": None,
+                # "completed_full_loss_rate": projection.completed_full_loss_rate,
+                "completed_full_loss_rate": None,
+                # "delivered_full_loss_rate": projection.delivered_full_loss_rate,
+                "delivered_full_loss_rate": None,
                 "unsettled_order_count": proj_in.unsettled_order_count,
                 "delivered_unsettled_order_count": max(
                     0,
@@ -637,43 +640,42 @@ def _query_spu_roi(
                 "confirmed_unsettled_full_loss_qty": int(
                     proj_in.confirmed_unsettled_full_loss_qty
                 ),
-                "projected_future_refund_amount": (
-                    projection.projected_future_refund_amount_cny
-                ),
-                "projected_terminal_refund_amount": (
-                    projection.projected_terminal_refund_amount_cny
-                ),
-                "projected_future_full_loss_order_count": (
-                    projection.projected_future_full_loss_order_count
-                ),
-                "projected_future_full_loss_qty": (
-                    projection.projected_future_full_loss_qty
-                ),
-                "projected_terminal_full_loss_qty": (
-                    projection.projected_terminal_full_loss_qty
-                ),
-                "projected_full_loss_cost": (
-                    projection.projected_full_loss_cost_cny
-                ),
-                "projected_unsettled_net": projection.projected_unsettled_net_cny,
-                "projected_net_revenue": projection.projected_net_revenue_cny,
-                "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
-                "projected_roi_real": projection.projected_roi_real,
-                "projected_roi_breakeven": (
-                    projection.projected_roi_breakeven
-                ),
-                "projected_nc_prime": projection.projected_nc_prime_cny,
-                "projected_cogs_kept": projection.projected_cogs_kept_cny,
-                "projected_ad_gmv": projection.projected_ad_gmv_cny,
-                "projected_ad_system_actual_roi": (
-                    projection.projected_ad_system_actual_roi
-                ),
-                "projected_ad_system_max_ad_spend": (
-                    projection.projected_ad_system_max_ad_spend_cny
-                ),
-                "projected_ad_system_breakeven_roi": (
-                    projection.projected_ad_system_breakeven_roi
-                ),
+                # 2026-12-13 统计投影下线（逻辑保留待恢复）：全部 projected_* 预测值不再输出，键保留置 None；
+                # 唯一例外 projected_net_profit：model_profit 模式下继续输出模型预测利润（第一套预测逻辑）。
+                # "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
+                "projected_future_refund_amount": None,
+                # "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
+                "projected_terminal_refund_amount": None,
+                # "projected_future_full_loss_order_count": projection.projected_future_full_loss_order_count,
+                "projected_future_full_loss_order_count": None,
+                # "projected_future_full_loss_qty": projection.projected_future_full_loss_qty,
+                "projected_future_full_loss_qty": None,
+                # "projected_terminal_full_loss_qty": projection.projected_terminal_full_loss_qty,
+                "projected_terminal_full_loss_qty": None,
+                # "projected_full_loss_cost": projection.projected_full_loss_cost_cny,
+                "projected_full_loss_cost": None,
+                # "projected_unsettled_net": projection.projected_unsettled_net_cny,
+                "projected_unsettled_net": None,
+                # "projected_net_revenue": projection.projected_net_revenue_cny,
+                "projected_net_revenue": None,
+                # "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
+                "projected_net_profit": profit if model_profit else None,
+                # "projected_roi_real": projection.projected_roi_real,
+                "projected_roi_real": None,
+                # "projected_roi_breakeven": projection.projected_roi_breakeven,
+                "projected_roi_breakeven": None,
+                # "projected_nc_prime": projection.projected_nc_prime_cny,
+                "projected_nc_prime": None,
+                # "projected_cogs_kept": projection.projected_cogs_kept_cny,
+                "projected_cogs_kept": None,
+                # "projected_ad_gmv": projection.projected_ad_gmv_cny,
+                "projected_ad_gmv": None,
+                # "projected_ad_system_actual_roi": projection.projected_ad_system_actual_roi,
+                "projected_ad_system_actual_roi": None,
+                # "projected_ad_system_max_ad_spend": projection.projected_ad_system_max_ad_spend_cny,
+                "projected_ad_system_max_ad_spend": None,
+                # "projected_ad_system_breakeven_roi": projection.projected_ad_system_breakeven_roi,
+                "projected_ad_system_breakeven_roi": None,
             }
         )
         if has_activity:
@@ -893,13 +895,14 @@ def _query_spu_roi(
         warnings.append("default_unit_cost_used")
     if any(row["settled_order_count"] < row["order_count"] for row in detail_rows):
         warnings.append("unsettled_orders_estimated")
-    if any(
-        row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
-        for row in detail_rows
-    ):
-        warnings.append("projection_insufficient_sample")
-    if any(row["unsettled_order_count"] > 0 for row in detail_rows):
-        warnings.append("projection_uses_completed_order_full_loss_rate")
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：投影相关 warning 不再产出。
+    # if any(
+    #     row["projection_status"] is ProjectionStatus.INSUFFICIENT_SAMPLE
+    #     for row in detail_rows
+    # ):
+    #     warnings.append("projection_insufficient_sample")
+    # if any(row["unsettled_order_count"] > 0 for row in detail_rows):
+    #     warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
     # 费率 meta：标量 source/rate 在 scope 内口径唯一时可信；多口径混合时
@@ -914,34 +917,36 @@ def _query_spu_roi(
     else:
         meta_fee_source, meta_fee_rate = "mixed", FEE_RATE_BASELINE
 
-    projection_totals = projection_totals_source
-    projection_warnings = list(
-        projection_warning_codes(
-            projection_totals["projection_status"],
-            projection_totals["projection_delivered_basis_order_count"],
-        )
-    )
-    if shop_pk is None:
-        projection_scope = "all shops plus applied SPU selection"
-    elif selection.__class__.__name__ == "ActivitySelection":
-        projection_scope = f"shop_pk={shop_pk}"
-    else:
-        projection_scope = f"shop_pk={shop_pk} plus applied SPU selection"
-    projection_basis = ProjectionBasis(
-        status=projection_totals["projection_status"],
-        warnings=tuple(projection_warnings),
-        as_of=projection_window.as_of,
-        lookback_days=projection_policy.lookback_days,
-        maturity_lag_days=projection_policy.maturity_lag_days,
-        sample_start=projection_window.sample_start,
-        sample_end=projection_window.sample_end,
-        basis_order_count=projection_totals["projection_delivered_basis_order_count"],
-        basis_full_loss_order_count=projection_totals["projection_delivered_full_loss_order_count"],
-        completed_full_loss_rate=projection_totals["completed_full_loss_rate"],
-        delivered_full_loss_rate=projection_totals["delivered_full_loss_rate"],
-        scope_description=projection_scope,
-        calculated_at=calculated_at,
-    )
+    # 2026-12-13 统计投影下线（逻辑保留待恢复）：不再构造 ProjectionBasis，
+    # basis.projection 置 None；meta.projection 由 spu_roi.py 输出下线标记。
+    # projection_totals = projection_totals_source
+    # projection_warnings = list(
+    #     projection_warning_codes(
+    #         projection_totals["projection_status"],
+    #         projection_totals["projection_delivered_basis_order_count"],
+    #     )
+    # )
+    # if shop_pk is None:
+    #     projection_scope = "all shops plus applied SPU selection"
+    # elif selection.__class__.__name__ == "ActivitySelection":
+    #     projection_scope = f"shop_pk={shop_pk}"
+    # else:
+    #     projection_scope = f"shop_pk={shop_pk} plus applied SPU selection"
+    # projection_basis = ProjectionBasis(
+    #     status=projection_totals["projection_status"],
+    #     warnings=tuple(projection_warnings),
+    #     as_of=projection_window.as_of,
+    #     lookback_days=projection_policy.lookback_days,
+    #     maturity_lag_days=projection_policy.maturity_lag_days,
+    #     sample_start=projection_window.sample_start,
+    #     sample_end=projection_window.sample_end,
+    #     basis_order_count=projection_totals["projection_delivered_basis_order_count"],
+    #     basis_full_loss_order_count=projection_totals["projection_delivered_full_loss_order_count"],
+    #     completed_full_loss_rate=projection_totals["completed_full_loss_rate"],
+    #     delivered_full_loss_rate=projection_totals["delivered_full_loss_rate"],
+    #     scope_description=projection_scope,
+    #     calculated_at=calculated_at,
+    # )
 
     basis = ProfitabilityBasis(
         calculated_at=calculated_at,
@@ -964,7 +969,8 @@ def _query_spu_roi(
         unattributed_refund_lines=_row_int(unattributed["n"]) if unattributed else 0,
         warnings=tuple(warnings),
         fee_per_shop=tuple(fee_per_shop),
-        projection=projection_basis,
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：projection 基础信息不再挂载。
+        # projection=projection_basis,
     )
 
     page = listing_rows[offset : offset + limit]
