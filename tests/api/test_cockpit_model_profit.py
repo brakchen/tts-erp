@@ -388,6 +388,15 @@ def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, rea
     rows = _check_both(read, {store[0]: [0, 0, -45, 0]})
     _quality(rows[store[0]], covered=1)
 
+    # Even when the order feed corrects the loss to a delivery before the
+    # tracking feed catches up, a fresh payout must still be visible.
+    lost.status = "COMPLETED"
+    lost.cancelled_at = None
+    lost.delivered_at = CUT + 3 * HOUR
+    _tx(db_session, lost, CUT + 4 * HOUR, 240000)
+    rows = _check_both(read, {store[0]: [0, 0, 15, 0]})
+    _quality(rows[store[0]], covered=1)
+
 
 def test_verified_loss_overrides_pre_loss_forecast_before_payment(db_session, read):
     store = _store(db_session, 3)

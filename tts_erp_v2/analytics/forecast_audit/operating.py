@@ -20,6 +20,7 @@ from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
 from .quality import Valuation
 from .settlement import (
     _MOVED,
+    PACKAGE_LOST,
     Bill,
     _Facts,
     _facts,
@@ -298,10 +299,14 @@ def contributions(
             and not rows[k].delivered_at
             and rows[k].order_status not in {"DELIVERED", "COMPLETED"}
         }
+        # A corrected delivery can bring a new payment before the next
+        # reconciliation. A prior loss scan still warrants checking cash,
+        # even when it no longer proves an inventory loss.
         recheck = [
             k
             for k, f in facts.items()
-            if k in confirmed and (k in lost or f.success_refund is not None)
+            if k in confirmed
+            and (PACKAGE_LOST in f.codes or f.success_refund is not None)
         ]
         if recheck:
             bills.update(load_ledger(session, recheck, now))
