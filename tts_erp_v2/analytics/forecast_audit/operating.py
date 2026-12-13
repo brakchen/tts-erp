@@ -29,6 +29,18 @@ from .settlement import (
 )
 
 
+def _official(now: datetime):
+    return and_(
+        Run.model_version == "stage-eb-v15",
+        Run.strategy == "age_half",
+        Run.valuation_basis == "as_of",
+        Run.manifest["data_flags"].op("?")("production_daily"),
+        Run.cutoff_at <= now,
+        Run.cost_as_of <= now,
+        Run.created_at <= now,
+    )
+
+
 def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
     # Choose the batch BEFORE matching orders. An order which left the pool
     # must not pick up yesterday's prediction from a different snapshot.
@@ -37,13 +49,7 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
         .where(
             Run.as_of_date
             == now.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1),
-            Run.model_version == "stage-eb-v15",
-            Run.strategy == "age_half",
-            Run.valuation_basis == "as_of",
-            Run.manifest["data_flags"].op("?")("production_daily"),
-            Run.cutoff_at <= now,
-            Run.cost_as_of <= now,
-            Run.created_at <= now,
+            _official(now),
         )
         .order_by(Run.created_at.desc(), Run.run_id.desc())
         .limit(1)
@@ -81,8 +87,6 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             SalesOrder.delivered_at,
             SalesOrder.cancelled_at,
             Prediction.expected_cny,
-            Prediction.cost_cny.label("forecast_cost"),
-            Prediction.features["lines"].label("priced_lines"),
             latest.c.cutoff_at,
             outcome,
         )
@@ -131,16 +135,39 @@ def _current_payment(row, bill: Bill) -> bool:
     )
 
 
-def _has_known_cost(row, evidence: _Facts) -> bool:
-    """Only reuse a priced snapshot for the same lines and quantities."""
-    if not row.priced_lines or row.forecast_cost is None:
-        return False
-    lines = {line.id: (line.spu_pk, line.quantity) for line in evidence.lines}
-    return len(lines) == len(row.priced_lines) and all(
-        line.get("source") in {"manual", "purchase"}
-        and lines.get(line.get("line_pk")) == (line.get("spu_pk"), line.get("qty"))
-        for line in row.priced_lines
+def _verified_costs(
+    session: Session, shop_pk: int, now: datetime, orders: dict[int, _Facts]
+) -> dict[int, Decimal]:
+    """Keep verified costs after a paid order leaves the daily forecast pool.
+
+    Deliberately exclude expected profit from this query. A prior receipt can
+    substantiate the same inventory, never the current expected payout.
+    """
+    if not orders:
+        return {}
+    snapshots = (
+        select(Prediction.order_pk, Prediction.cost_cny, Prediction.features["lines"])
+        .join(Run, Run.run_id == Prediction.run_id)
+        .where(
+            Prediction.shop_pk == shop_pk,
+            Prediction.order_pk.in_(orders.keys()),
+            Run.as_of_date < now.astimezone(REPORTING_TIMEZONE).date(),
+            _official(now),
+        )
+        .order_by(Run.as_of_date.desc(), Run.created_at.desc(), Run.run_id.desc())
     )
+    result: dict[int, Decimal] = {}
+    for key, cost, priced in session.execute(snapshots):
+        if key in result or not priced:
+            continue
+        lines = {l.id: (l.spu_pk, l.quantity) for l in orders[key].lines}
+        if len(lines) == len(priced) and lines == {
+            item.get("line_pk"): (item.get("spu_pk"), item.get("qty"))
+            for item in priced
+            if item.get("source") in {"manual", "purchase"}
+        }:
+            result[key] = cost
+    return result
 
 
 def _value(
@@ -170,14 +197,6 @@ def _value(
     elif row.status == "provisional" and row.fx_vnd_per_cny is not None:
         # The reconciler carries the original settlement FX across a reopening.
         fx = row.fx_vnd_per_cny
-    if (
-        default_cost
-        and cost is not None
-        and (lost or loss or evidence.success_refund is not None)
-        and _has_known_cost(row, evidence)
-    ):
-        # A new loss changes the cash assumption, not a verified purchase price.
-        cost, default_cost = row.forecast_cost, False
     if _refund_pending(evidence, bill):
         # The original PAID receipt can predate a successful full refund.
         # Do not recognize those proceeds or deduct the customer refund twice.
@@ -279,6 +298,19 @@ def contributions(
         ]
         if recheck:
             bills.update(load_ledger(session, recheck, now))
+        verified = _verified_costs(
+            session,
+            shop_pk,
+            now,
+            {
+                k: f
+                for k, f in facts.items()
+                if k in default_costs
+                and k not in confirmed
+                and costs[k] is not None
+                and (f.package_lost or k in losses or f.success_refund is not None)
+            },
+        )
         for key, evidence in facts.items():
             values[key] = _value(
                 rows[key],
@@ -287,8 +319,8 @@ def contributions(
                 confirmed=key in confirmed,
                 cancelled=key in cancelled,
                 loss=key in losses,
-                cost=costs[key],
-                default_cost=key in default_costs,
+                cost=verified.get(key, costs[key]),
+                default_cost=key in default_costs and key not in verified,
                 sales=sales.get(key),
                 fx=vnd_per_cny,
             )

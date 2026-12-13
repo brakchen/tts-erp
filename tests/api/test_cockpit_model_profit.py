@@ -434,6 +434,58 @@ def test_loss_keeps_matched_purchase_price_over_default(db_session, read):
     _quality(rows[store[0]], estimated=2)
 
 
+def test_refund_keeps_cost_after_paid_order_leaves_latest_pool(
+    db_session, read, monkeypatch
+):
+    store = _store(db_session, 3)
+    order = _order(db_session, store, BEFORE)
+    line_pk = db_session.scalar(
+        select(SalesOrderLine.id).where(SalesOrderLine.order_pk == order.id)
+    )
+    for hour, cost, official in [(1, 68, True), (2, 90, False)]:
+        _predict(
+            db_session,
+            _run(db_session, [store[0]], count=1, hour=hour, official=official),
+            order,
+            70,
+            cost=cost,
+            features={
+                "lines": [
+                    {
+                        "line_pk": line_pk,
+                        "spu_pk": store[1],
+                        "qty": 1,
+                        "source": "purchase",
+                    }
+                ]
+            },
+        )
+    _tx(db_session, order, CUT + HOUR, 450000)
+    db_session.add(
+        Case(
+            order_pk=order.id,
+            shop_pk=order.shop_pk,
+            external_case_id=f"TEST_{uuid4()}",
+            case_type="REFUND_ONLY",
+            status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+            refund_amount=500000,
+            currency="VND",
+            updated_at_source=CUT + HOUR,
+            synced_at=CUT + 2 * HOUR,
+        )
+    )
+    # The next official batch contains no prediction for this paid order.
+    monkeypatch.setattr("tests.api.test_outstanding_profit.CUT", CUT + DAY)
+    _run(db_session, [store[0]], count=0)
+    for instant in (NOW, NOW + DAY):
+        for module in (cockpit, spu_profitability):
+            monkeypatch.setattr(
+                module, "consistent_read_snapshot", lambda _, t=instant: nullcontext(t)
+            )
+        rows = _check_both(read, {store[0]: [0, 0, -68, 0]})
+        _quality(rows[store[0]], estimated=1)
+
+
 def test_processing_cancellations_are_estimates_and_recovery_can_be_zero(
     db_session, read
 ):
