@@ -103,7 +103,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 | 破坏性操作、迁移、生产、鉴权、凭证 | `docs/guides/agent-safety.md` |
 | 测试与门禁 | `docs/guides/agent-testing.md`;已知常见失败见 `docs/guides/common-bugs.md` |
 | dumps 端点与 HTTP envelope | `docs/api/dumps-data-contract.md` |
-| 对外 API、角色、分页、schema | `docs/api/external-api.md` |
+| 对外 API、角色、分页、schema | `docs/api/external-api.md`；端点清单（method/path/角色/参数/状态码/响应字段）见生成物 `docs/api/_generated/endpoints.md` |
 | TikTok 签名 | `docs/reference/tiktok-hmac-signing.md` |
 | 妙手集成 | `docs/reference/miaoshou-platform.md` |
 | ERP 前端组件、导航/布局、样式、迁移（不含 `plugins/`） | `docs/guides/frontend-development.md`;迁移设计 `docs/plans/frontend-progressive-migration.md` |

@@ -66,7 +66,7 @@ credential kinds:
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
-| Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
+| Analytics coverage / dump ingest (Chrome ext) | `GET /v2/analytics/sync/coverage`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
@@ -263,6 +263,11 @@ dev/internal deploys, `TTS_ERP_CORS_ALLOW_ORIGINS=wildcard` enables `*` — do
 not use in production.
 
 ## Endpoints
+
+> 端点清单（method / path / 角色 / 参数 / 请求体 / 状态码 / 响应模型字段）以
+> [`_generated/endpoints.md`](_generated/endpoints.md) 为准：它由 `scripts/dump_api_contract.py`
+> 从 `app.openapi()` 与 `access/_policy.py::required_role()` 生成，CI 校验一致性。
+> 本节只保留生成物推不出来的语义、护栏、示例与退役说明。
 
 ### Commerce (`/v2/commerce/*`, all readonly GET)
 
@@ -628,81 +633,24 @@ extension. Auth requires **readwrite** role plus a per-seller scope grant
 is the v3 区间聚合方案（2026-09-07 起，插件端 v3 + 服务端双模式）；
 this section is the agent-facing quick reference.
 
-#### `GET /v2/analytics/sync/cursor`
+#### `GET /v2/analytics/sync/coverage`
 
-双模式预检（dump architecture + v3 range-aggregate）：
+批量 coverage 查询（方案 B）：一次返回所有 campaign 的日级覆盖数据。
 
-- **v3 coverage（带 `kind=history|today` + `campaignId`）**：返回该
-  `(scope, endpoint, campaign)` 的 live 行状态 `{kind, hasRow, dayStart,
-  dayEnd, capturedAt}`。plugin 据此决策 history 是否已 settled（无行 / 区间
-  不匹配 → 抓取整段；精确覆盖 → 跳过）。
-- **legacy has-data（无 `kind` + `day`）**：查该
-  `(scope, endpoint, day[, campaignId])` 是否已被覆盖（daily 单日 或 live 区间含该日）。
-  `hasData: true` → 跳过该天的抓取（防风控）。
+Auth：**readwrite** + per-seller scope grant（同 `/dumps`）。
 
-work-list 模式（`items` / `nextRequiredDay` / `pageSize` / `cursor` /
-`timezone`）已随 dump architecture 删除（见 `analytics/dump-architecture.md`）。
-
-Query parameters:
+Query parameters（类型与必填以生成物为准；下表只补充生成物里没有的校验与行为）：
 
 | name | type | notes |
 | --- | --- | --- |
 | `sellerId` | string | required, ≤ 128 chars |
 | `advertiserId` | string | required, ≤ 128 chars |
 | `endpoint` | string | required；必须在 dump 白名单（见下） |
-| `kind` | string | optional；`history`/`today` 时启用 v3 coverage 模式 |
-| `campaignId` | string | coverage 模式必带；legacy 模式可选 |
-| `dayStart` / `dayEnd` | date | optional（coverage 模式请求冗余回显） |
-| `day` | date | legacy 模式必带, `YYYY-MM-DD` |
-
-`endpoint` 白名单（server 据此推导 `storageKey`）：
-
-- `/oec_ads/shopping/v1/oec/stat/post_product_list` → `productAnalyses`
-- `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`
-- `/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list` → `campaignChangeLogs`
-
-白名单外的 endpoint → `400 SCHEMA_INVALID`。coverage 模式缺 `campaignId` /
-非法 `kind` → `400 SCHEMA_INVALID`。
-
-coverage 响应示例（`code: 0`）：
-
-```json
-{
-  "code": 0,
-  "requestId": "req-…",
-  "data": {
-    "endpoint": "…/post_product_list",
-    "storageKey": "productAnalyses",
-    "kind": "history",
-    "hasRow": true,
-    "campaignId": "campaign-1",
-    "dayStart": "2026-07-01",
-    "dayEnd": "2026-09-05",
-    "capturedAt": "2026-09-05T12:00:00.000Z"
-  }
-}
-```
-
-legacy has-data 响应仍为 `{day, endpoint, storageKey, hasData[, campaignId]}`。
-
-#### `GET /v2/analytics/sync/coverage`
-
-批量 coverage 查询（方案 B）：一次返回所有 campaign 的日级覆盖数据。
-
-Auth：**readwrite** + per-seller scope grant（同 `/cursor` 和 `/dumps`）。
-
-Query parameters:
-
-| name | type | notes |
-| --- | --- | --- |
-| `sellerId` | string | required, ≤ 128 chars |
-| `advertiserId` | string | required, ≤ 128 chars |
-| `endpoint` | string | required；必须在 dump 白名单（同 `/cursor`） |
 | `kind` | string | required；仅 `daily` |
 | `startDay` / `endDay` | date | `kind=daily` 时必带，`YYYY-MM-DD`；`startDay` ≤ `endDay` |
 | `campaignId` | string[] | optional；可重复传入本轮完整计划集合。服务端会为没有任何覆盖的计划返回空 `coveredPeriods`，避免冷启动计划被误判为响应缺失 |
 
-`endpoint` 白名单（同 `/cursor` 和 `/dumps`）：
+`endpoint` 白名单（同 `/dumps`）：
 
 - `/oec_ads/shopping/v1/oec/stat/post_product_list` → `productAnalyses`
 - `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`
@@ -1327,14 +1275,6 @@ curl -sS -X POST -H "Authorization: Bearer $KEY" \
   "http://127.0.0.1:9877/v2/reporting/purchase-prices"
 ```
 
-### Analytics cursor has-data poll (Chrome extension pattern)
-
-```bash
-curl -sS -H "X-API-Key: $KEY" \
-  "http://127.0.0.1:9877/v2/analytics/sync/cursor?sellerId=seller-1&advertiserId=adv-1&endpoint=%2Foec_ads%2Fshopping%2Fv1%2Foec%2Fstat%2Fpost_product_list&day=2026-08-23" \
-  | jq -r '.data | [.day, .storageKey, (.hasData|tostring)] | @tsv'
-```
-
 ## Stability matrix
 
 Stable external endpoints (safe to build dashboards / agents on):
@@ -1357,7 +1297,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
 | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
-| `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
+| `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
 
 Retired endpoints (404; do NOT build on these):
 

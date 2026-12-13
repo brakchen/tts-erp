@@ -104,7 +104,9 @@ shop_cipher = cred.shop_cipher
 
 ## 7. External API（外部契约）
 
-**完整活契约**（auth / 限流 / CORS / 分页 / 每端点 schema + curl + Stability matrix）= `docs/api/external-api.md`——加/改任何外部端点前先读它。分页、时间格式、money 序列化、内部主键过滤（`shop_pk`/`spu_pk`）等契约要点与不稳定端点清单均以该文档为准。
+**完整活契约**（auth / 限流 / CORS / 分页 / 语义 / curl / Stability matrix）= `docs/api/external-api.md`——加/改任何外部端点前先读它。分页、时间格式、money 序列化、内部主键过滤（`shop_pk`/`spu_pk`）等契约要点与不稳定端点清单均以该文档为准。
+
+**端点清单**（method / path / 角色 / 参数 / 请求体 / 状态码 / 响应模型字段）= `docs/api/_generated/endpoints.md`，由 `scripts/dump_api_contract.py` 从 `app.openapi()` 与 `access/_policy.py::required_role()` 生成、CI 校验一致性；改了路由或模型要重新生成。
 
 **本机实时清单**：`GET /endpoints`
 
