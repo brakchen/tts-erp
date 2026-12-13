@@ -127,6 +127,8 @@ def _predict(
     amount: int,
     *,
     processing: bool = False,
+    cost: int = 40,
+    features: dict | None = None,
 ) -> None:
     selected = "processing" if processing else "status_mid"
     session.add(
@@ -138,13 +140,13 @@ def _predict(
             signed_age=0,
             bucket="processing" if processing else "unbilled",
             gmv_cny=100,
-            cost_cny=40,
+            cost_cny=cost,
             fx_vnd_per_cny=4000,
             expected_cny=amount,
             stress_cny=amount if processing else amount - 5,
             loss_probability=None if processing else Decimal("0.2"),
             selected_model=selected,
-            features={},
+            features=features or {},
             candidates={
                 selected: {"expected_cny": str(amount)},
                 "v14": {"expected_cny": "999"},
@@ -400,6 +402,35 @@ def test_verified_loss_overrides_pre_loss_forecast_before_payment(db_session, re
         if amount == 0:
             _tx(db_session, order, CUT, 10000, status="PROCESSING")
     rows = _check_both(read, {store[0]: [0, 0, -68, -66]})
+    _quality(rows[store[0]], estimated=2)
+
+
+def test_loss_keeps_matched_purchase_price_over_default(db_session, read):
+    store = _store(db_session, 3)
+    run = _run(db_session, [store[0]], count=2)
+    for day, source in [(BEFORE, "purchase"), (MIDNIGHT, "shop_median")]:
+        order = _order(db_session, store, day)
+        line_pk = db_session.scalar(
+            select(SalesOrderLine.id).where(SalesOrderLine.order_pk == order.id)
+        )
+        _predict(
+            db_session,
+            run,
+            order,
+            0,
+            processing=True,
+            cost=68,
+            features={
+                "lines": [
+                    {"line_pk": line_pk, "spu_pk": store[1], "qty": 1, "source": source}
+                ]
+            },
+        )
+        order.status = "CANCELLED"
+        order.cancelled_at = CUT
+        _event(db_session, order, 100101)
+        _tx(db_session, order, CUT, 0, status="PROCESSING")
+    rows = _check_both(read, {store[0]: [0, 0, -68, -40]})
     _quality(rows[store[0]], estimated=2)
 
 

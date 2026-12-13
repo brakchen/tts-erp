@@ -81,6 +81,8 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             SalesOrder.delivered_at,
             SalesOrder.cancelled_at,
             Prediction.expected_cny,
+            Prediction.cost_cny.label("forecast_cost"),
+            Prediction.features["lines"].label("priced_lines"),
             latest.c.cutoff_at,
             outcome,
         )
@@ -129,6 +131,18 @@ def _current_payment(row, bill: Bill) -> bool:
     )
 
 
+def _has_known_cost(row, evidence: _Facts) -> bool:
+    """Only reuse a priced snapshot for the same lines and quantities."""
+    if not row.priced_lines or row.forecast_cost is None:
+        return False
+    lines = {line.id: (line.spu_pk, line.quantity) for line in evidence.lines}
+    return len(lines) == len(row.priced_lines) and all(
+        line.get("source") in {"manual", "purchase"}
+        and lines.get(line.get("line_pk")) == (line.get("spu_pk"), line.get("qty"))
+        for line in row.priced_lines
+    )
+
+
 def _value(
     row,
     evidence: _Facts,
@@ -156,6 +170,14 @@ def _value(
     elif row.status == "provisional" and row.fx_vnd_per_cny is not None:
         # The reconciler carries the original settlement FX across a reopening.
         fx = row.fx_vnd_per_cny
+    if (
+        default_cost
+        and cost is not None
+        and (lost or loss or evidence.success_refund is not None)
+        and _has_known_cost(row, evidence)
+    ):
+        # A new loss changes the cash assumption, not a verified purchase price.
+        cost, default_cost = row.forecast_cost, False
     if _refund_pending(evidence, bill):
         # The original PAID receipt can predate a successful full refund.
         # Do not recognize those proceeds or deduct the customer refund twice.
