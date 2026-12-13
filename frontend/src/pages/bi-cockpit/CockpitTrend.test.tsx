@@ -28,7 +28,7 @@ type TrendOptionShape = {
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
   legend: { data: string[]; selectedMode: boolean };
   tooltip: { formatter: (params: { seriesName: string; marker: string; value: number | null; name: string; dataIndex?: number }[]) => string };
-  series: { name: string; type: string; yAxisIndex: number; data: (number | null)[] }[];
+  series: { name: string; type: string; yAxisIndex: number; data: (number | null)[]; lineStyle?: { color?: string }; itemStyle?: { color?: string } }[];
   dataZoom: { type?: string; xAxisIndex?: number; yAxisIndex?: number; orient?: string; filterMode?: string }[];
 };
 
@@ -39,26 +39,26 @@ describe('cockpit trend chart', () => {
     render(<CockpitTrend rows={rows} />);
     const option = probe.option as TrendOptionShape;
     expect(option.xAxis.data).toEqual(['11-01', '11-02']);
-    expect(option.legend).toMatchObject({ data: ['GMV', '净利', '广告花费', '订单数', '预测净利'], selectedMode: true });
+    expect(option.legend).toMatchObject({ data: ['GMV', '净利', '预测净利', '广告花费', '订单数'], selectedMode: true });
     expect(option.series).toHaveLength(5);
     expect(screen.getByRole('img', { name: /净利、预测净利/ })).toBeVisible();
     expect(option.series[0]).toMatchObject({ name: 'GMV', type: 'line', yAxisIndex: 0, data: [100, 200] });
     expect(option.series[1]).toMatchObject({ name: '净利', type: 'line', yAxisIndex: 0, data: [30, -5] });
-    expect(option.series[2]).toMatchObject({ name: '广告花费', type: 'line', yAxisIndex: 0, data: [8, 9] });
-    expect(option.series[3]).toMatchObject({ name: '订单数', type: 'line', yAxisIndex: 1, data: [1, 2] });
-    expect(option.series[4]).toMatchObject({
+    expect(option.series[2]).toMatchObject({
       name: '预测净利', type: 'line', yAxisIndex: 0, data: [-17.25, null], lineStyle: { type: 'dashed' },
     });
+    expect(option.series[3]).toMatchObject({ name: '广告花费', type: 'line', yAxisIndex: 0, data: [8, 9] });
+    expect(option.series[4]).toMatchObject({ name: '订单数', type: 'line', yAxisIndex: 1, data: [1, 2] });
     expect(new Set(option.color.slice(0, 5)).size).toBe(5);
   });
 
   it('shows isolated forecast points and keeps missing days distinct from a real zero', () => {
     const option = buildTrendOption([...rows, { ...rows[1], date: '2026-11-03', forecast_profit: '0' }]) as unknown as TrendOptionShape;
-    expect(option.series[4]).toMatchObject({
+    expect(option.series[2]).toMatchObject({
       data: [-17.25, null, 0], connectNulls: false, showSymbol: true, showAllSymbol: true, symbol: 'diamond',
     });
     const day = buildTrendOption([rows[0]]) as unknown as TrendOptionShape;
-    expect(day.series[4]).toMatchObject({ data: [-17.25], showSymbol: true });
+    expect(day.series[2]).toMatchObject({ data: [-17.25], showSymbol: true });
     const tooltip = (value: number | null) => option.tooltip.formatter([
       { name: '11-01', seriesName: '预测净利', value, marker: '' },
     ]);
@@ -74,7 +74,7 @@ describe('cockpit trend chart', () => {
       { ...rows[0], forecast_profit: '0', forecast_quality: partial },
       { ...rows[1], forecast_quality: absent },
     ]) as unknown as TrendOptionShape;
-    expect(option.series[4]).toMatchObject({ data: [{ value: 0, symbol: 'emptyDiamond' }, null], connectNulls: false });
+    expect(option.series[2]).toMatchObject({ data: [{ value: 0, symbol: 'emptyDiamond' }, null], connectNulls: false });
     const tooltip = (dataIndex: number, seriesName = '预测净利') => option.tooltip.formatter([
       { dataIndex, name: '11-01', seriesName, value: dataIndex ? null : 0, marker: '' },
     ]);
@@ -101,6 +101,17 @@ describe('cockpit trend chart', () => {
   it('paints the series with the shared chart palette', () => {
     const option = buildTrendOption(rows) as unknown as TrendOptionShape;
     expect(option.color).toEqual(chartSeriesColors());
+  });
+
+  it('pins each series to its palette color so reordering never moves the rose forecast line', () => {
+    const option = buildTrendOption(rows) as unknown as TrendOptionShape;
+    const palette = chartSeriesColors();
+    for (const series of option.series) {
+      expect(series.itemStyle?.color).toBe(series.lineStyle?.color);
+    }
+    const byName = Object.fromEntries(option.series.map((series) => [series.name, series.lineStyle?.color]));
+    expect(byName).toEqual({ GMV: palette[0], 净利: palette[1], 预测净利: palette[4], 广告花费: palette[2], 订单数: palette[3] });
+    expect(byName['预测净利']).toBe('#e11d48');
   });
 
   it('hides overlapping date labels when the range grows', () => {
