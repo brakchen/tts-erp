@@ -7,6 +7,7 @@ import { ApiError, requestJson } from '../../shared/api/client';
 import { errorCopy, isNetworkError } from '../../shared/api/error-copy';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
+import { useRealtimeRead } from '../../shared/realtime';
 import { decodeBindingList, decodeShopOptions, type DeviceBinding, type ShopOption } from './contracts';
 
 interface Draft { deviceSerial: string; shopPk: string; machineLabel: string; machineIndex: string }
@@ -82,7 +83,10 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
   const [refresh, setRefresh] = useState(0);
-  const [list, setList] = useState<{ loading: boolean; items?: DeviceBinding[]; error?: string }>({ loading: true });
+  const list = useRealtimeRead<DeviceBinding[]>({
+    root: bootstrap.rootPath, path: '/v2/daily-video/device-bindings', decode: (value) => decodeBindingList(value),
+    revision: refresh, intervalMs: 30_000, message: errorCopy,
+  });
   const [shops, setShops] = useState<{ loading: boolean; options?: ShopOption[]; error?: string }>({ loading: true });
   const [shopFilter, setShopFilter] = useState('all');
   const [dialog, setDialog] = useState<Dialog>();
@@ -101,28 +105,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    setList((previous) => ({ ...previous, loading: true, error: undefined }));
-    requestJson<unknown>(bootstrap.rootPath, '/v2/daily-video/device-bindings', { signal: controller.signal })
-      .then(({ data }) => {
-        if (!controller.signal.aborted) {
-          setList({ loading: false, items: decodeBindingList(data) });
-          setSelected([]);
-        }
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setList((previous) => ({ ...previous, loading: false, error: errorCopy(error) }));
-      });
-    return () => controller.abort();
-  }, [bootstrap.rootPath, refresh]);
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') setRefresh((value) => value + 1);
-    }, 30_000);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => { if (list.data) setSelected([]); }, [list.data]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,7 +122,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
 
   const shopByPk = new Map((shops.options ?? []).map((shop) => [shop.id, shop]));
   const shopName = (shopPk: number) => displayShopName(shopByPk.get(shopPk), `shopPk ${shopPk}`);
-  const items = (list.items ?? []).filter((binding) => shopFilter === 'all' || binding.shopPk === Number(shopFilter));
+  const items = (list.data ?? []).filter((binding) => shopFilter === 'all' || binding.shopPk === Number(shopFilter));
   const selectedRows = items.filter((binding) => selected.includes(binding.deviceSerial));
 
   function openCreate() {
@@ -283,7 +266,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   return <div className="erp-page">
     <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计；删除为软删除，会从列表隐藏并释放机号。">
       <div className="erp-device-intro-actions flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-        <Button variant="secondary" className="h-11 w-full sm:w-auto" isDisabled={list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
+        <Button variant="secondary" className="h-11 w-full sm:w-auto" isDisabled={list.loading} onPress={() => list.retry()}>刷新</Button>
         <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
       </div>
     </PageIntro>
@@ -305,9 +288,9 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     </div>
     {shops.error && <Alert status="warning"><Alert.Content><Alert.Title>店铺列表读取失败</Alert.Title><Alert.Description>{shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。</Alert.Description></Alert.Content></Alert>}
     <section aria-label="设备绑定列表" aria-busy={list.loading}>
-      {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => setRefresh((value) => value + 1)}>重试</Button></Alert.Content></Alert>}
+      {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => list.retry()}>重试</Button></Alert.Content></Alert>}
       {list.loading && <p role="status">正在读取设备绑定…</p>}
-      {list.items && <>
+      {list.data && <>
         <div className="grid gap-3 md:hidden">
           {items.length === 0 && <p className="erp-table-empty">暂无设备绑定。点击「新增绑定」登记发布设备。</p>}
           {items.map((binding) => <DeviceBindingCard key={binding.deviceSerial} binding={binding} canWrite={canWrite} canControl={canControl} pending={pending} shopName={shopName}

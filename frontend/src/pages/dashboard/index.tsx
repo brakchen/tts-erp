@@ -1,10 +1,9 @@
 import { decodeShopAlias, displayShopName } from '../../shared/shop-name';
 import PageIntro from '../../shared/PageIntro';
-import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Link, Table } from '@heroui/react';
 import { buttonVariants } from '@heroui/styles';
-import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { pathFor } from '../../shared/api/paths';
+import { useRealtimeRead } from '../../shared/realtime';
 import type { NavigationItem, PageProps } from '../../shared/contracts';
 
 interface Shop { id: number; shop_id: string; account_name: string | null; shop_alias?: string | null; region: string | null; platform: string }
@@ -45,37 +44,8 @@ const decodeSync: Decoder<SyncStatus> = (value) => {
 };
 
 function useDashboardRead<T>(rootPath: string, path: string, decode: Decoder<T>, refreshInterval?: number) {
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<ReadState<T>>({ loading: true });
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    let cooldownTimer: (() => void) | undefined;
-    let refreshTimer = refreshInterval ? scheduleReadDelay(() => setAttempt((value) => value + 1), refreshInterval) : undefined;
-    setState({ loading: true });
-    requestJson<unknown>(rootPath, path, { signal: controller.signal })
-      .then(({ data, headers }) => {
-        const decoded = decode(data, headers);
-        if (current) setState({ data: decoded, loading: false });
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        const message = error instanceof ApiError
-          ? `${error.message} (${error.status})${error.requestId ? ` · 请求 ${error.requestId}` : ''}${error.retryAfter ? ` · 请在 ${error.retryAfter} 秒后重试` : ''}`
-          : error instanceof Error ? error.message : '加载失败，请检查网络';
-        const delay = error instanceof ApiError ? (error.retryAfter ?? 0) * 1000 : 0;
-        setState({ loading: false, error: message, retryBlocked: delay > 0 });
-        if (delay > 0) {
-          cooldownTimer = scheduleReadDelay(() => { if (current) setState((value) => ({ ...value, retryBlocked: false })); }, delay);
-          if (refreshInterval) {
-            refreshTimer?.();
-            refreshTimer = scheduleReadDelay(() => setAttempt((value) => value + 1), Math.max(refreshInterval, delay));
-          }
-        }
-      });
-    return () => { current = false; controller.abort(); cooldownTimer?.(); refreshTimer?.(); };
-  }, [rootPath, path, decode, attempt, refreshInterval]);
-  return { ...state, retry: () => { if (!state.retryBlocked) setAttempt((value) => value + 1); } };
+  const read = useRealtimeRead<T>({ root: rootPath, path, decode, intervalMs: refreshInterval ?? 0 });
+  return { data: read.data, loading: read.loading, error: read.error, retryBlocked: read.blocked, retry: read.retry };
 }
 function ReadFeedback({ state, label }: { state: ReadState<unknown> & { retry: () => void }; label: string }) {
   return <>{state.loading && <p role="status">{label}加载中…</p>}{state.error && <Alert status="danger"><Alert.Content><Alert.Title>{label}加载失败</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.retryBlocked} onPress={state.retry}>重试{label}</Button></Alert.Content></Alert>}</>;
