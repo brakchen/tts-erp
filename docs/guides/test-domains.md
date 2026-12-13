@@ -37,6 +37,8 @@ Every test file carries one or more module-level markers.
 | `domain_sdk` | SDK tests |
 | `domain_frontend` | Vitest components and frontend source/build contracts |
 | `domain_e2e` | Explicit live-service and isolated live-API smoke tests; excluded by `fast` |
+| `domain_publishing` | 每日视频发布（publishing.daily 台账 / 执行器契约 / 前端脚本回归） |
+| `domain_notify` | 飞书通知渠道（notify.feishu_channels） |
 
 `domain_migration` refers only to historical migration coverage and is excluded from agent execution.
 

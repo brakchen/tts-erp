@@ -44,7 +44,7 @@ NODE_PATH=/home/schan/pi-web/node_modules \
 
 ## 覆盖页面
 
-HTML 生成器覆盖当前全部 15 个已注册业务页。布局/字体旧探针下列名单与 mock 范围保持显式，新增 React 状态须用 `bash scripts/test_isolated.sh browser ...` 下的当前编译产物测试验证；看到启动/错误占位不算足量数据巡检通过。
+HTML 生成器覆盖 `tts_erp_v2/accounts/pages.py::PAGES` 的全部 20 个已注册业务页。布局/字体旧探针下列名单与 mock 范围保持显式，新增 React 状态须用 `bash scripts/test_isolated.sh browser ...` 下的当前编译产物测试验证；看到启动/错误占位不算足量数据巡检通过。
 
 `dashboard`、`shops`、`enum-map`、`runtime-configs`、`sync-jobs`、
 `manual-costs`、`intercept-configs`、`intercept-requests`、
@@ -67,7 +67,7 @@ NODE_PATH=/home/schan/pi-web/node_modules \
   node scripts/probe_ui_font_audit.js
 ```
 
-判定标准：12 个页面命中**同一套**字体族（sans / mono / serif 各一支），出现只在
+判定标准：全部已注册页面（当前 20 个）命中**同一套**字体族（sans / mono / serif 各一支），出现只在
 个别页面的族名即为不一致（如 vendor jsoneditor 的 `arial` → `Liberation Sans`）。
 
 ## 已进 e2e 的部分（lane `e2e-ui-render`，2026-10-04）
@@ -75,7 +75,7 @@ NODE_PATH=/home/schan/pi-web/node_modules \
 探针是 mock 驱动、不进 CI；下面两类回归已改由 live e2e 把守，
 跑法 `bash scripts/test_isolated.sh e2e`：
 
-- **多视口横向溢出**：`tests/e2e/test_ui_render_smoke.py`，13 页在 1440、
+- **多视口横向溢出**：`tests/e2e/test_ui_render_smoke.py`，`tests/render_support.py::PAGE_SLUGS` 的 11 页在 1440、
   广告日明细另在 1280/1366/1536/1920/2560 断言 `scrollWidth` 不超视口；
 - **字体栈一致性**：同文件，断言每页含文字元素的 computed `font-family`
   只能来自 `tokens.css` 的 `--sans/--mono/--serif`。

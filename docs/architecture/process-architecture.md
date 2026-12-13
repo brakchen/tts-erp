@@ -47,6 +47,14 @@ tts_erp_v2/
 │                        #   （订单/物流/结算；原 tts_erp_v2/chrome_sync/）
 ├── plugin/ads/          # 插件广告 dump 数据访问层：coverage 查询 / upsert ad_* / plugin_logs
 │                        #   （原 tts_erp_v2/analytics/{domain,repository}.py）
+├── access/              # 部署路径与访问判定；角色矩阵在 access/_policy.py::required_role
+├── accounts/            # 用户账号、服务端会话、页面权限点注册表 pages.py
+├── commerce/            # 店铺元数据与授权规则 shop_access.py
+├── fx/                  # 汇率缓存读服务（只读 fx.* 缓存表；上游只由 sync job 联系）
+├── media/               # 全局媒体资产库、素材包与数字人
+├── notify/              # 飞书通知渠道运行配置
+├── runtime_config/      # 版本化运行配置与枚举映射
+├── runninghub/          # RunningHub 批量生成（独立于 TikTok 发布）
 ├── analytics/ reporting/ storage/
 │                        # analytics/ 只留读侧（spu_roi.py ROI 看板，读 plugin.ad_*）
 ├── publishing/daily/    # 每日发布的控制 API、拉取执行协议与通知 outbox（手工视频发布状态机/Worker 已下线）

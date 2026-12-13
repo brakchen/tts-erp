@@ -35,8 +35,8 @@ GET /v2/tiktok-shop/products/{product_id}
 | Layer | Requirement |
 | --- | --- |
 | Header | `Authorization: Bearer <key>` **or** `X-API-Key: <key>` |
-| Cookie | browser session cookie (`tts_session`) — see `docs/archive/browser-login-design.md` |
-| Role | **`readonly`** (the whole `/v2/tiktok-shop/*` prefix is classified readonly in `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES`) |
+| Cookie | browser session cookie (`tts_erp_session`) — see `docs/archive/browser-login-design.md` |
+| Role | **`readonly`** (the whole `/v2/tiktok-shop/*` prefix is classified readonly in `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES`) |
 | Upstream scope (TikTok app side) | **`seller.product.basic`** must be enabled on the Partner App. Missing → upstream returns `code=105005 "Access denied"` → our 502 with `upstream_code=105005`. |
 
 ---
@@ -199,7 +199,7 @@ curl -sS -H "X-API-Key: $KEY" \
 | HTTP transport (HMAC signing, retry, classification) | `tts_erp_v2/proxy/tts_shop/client.py::TiktokShopClient` |
 | Credential resolve | `tts_erp_v2/proxy/token_service.py::load_credentials` |
 | App-key / app-secret resolve | `tts_erp_v2/proxy/token_service.py::resolve_tiktok_app_credentials` + `tiktok_auth.resolve_tiktok_app_credentials_for_shop` |
-| Role classification (readonly) | `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES` (`/v2/tiktok-shop/`) |
+| Role classification (readonly) | `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES` (`/v2/tiktok-shop/`) |
 | Tests (proxy layer) | `tests/proxy/test_tts_shop_products_api.py` (14 cases) |
 | Tests (API layer) | `tests/api/test_tiktok_shop_get_product.py` (14 + OpenAPI regression cases) |
 

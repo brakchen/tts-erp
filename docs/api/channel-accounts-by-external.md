@@ -31,7 +31,7 @@ GET /v2/commerce/channel-accounts/by-external/{shop_id}
 | Layer | Requirement |
 | --- | --- |
 | Header | `Authorization: Bearer <key>` **or** `X-API-Key: <key>` |
-| Role | **`readonly`** (whole `/v2/commerce/*` prefix is classified readonly in `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES`) |
+| Role | **`readonly`** (whole `/v2/commerce/*` prefix is classified readonly in `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES`) |
 
 ---
 
@@ -44,17 +44,26 @@ A single `ChannelAccountOut` (see `tts_erp_v2/api/schemas.py`):
   "id": 314,
   "platform": "tiktok",
   "shop_id": "7494763368967603447",
+  "shop_code": null,
+  "discovered_at": null,
+  "plugin_sources": [],
+  "auth_state": "authorized",
   "account_name": "Bridge nook",
   "shop_alias": null,
   "region": "VN",
   "seller_type": "CROSS_BORDER",
   "status": "active",
+  "opened_date": null,
+  "credential_id": null,
   "service_id": null,
+  "app_credentials_configured": false,
   "synced_at": "2026-09-04T13:22:11Z",
-  "created_at": "2026-08-01T08:00:00Z",
-  "updated_at": "2026-09-04T13:22:11Z"
+  "created_at": null,
+  "updated_at": null
 }
 ```
+
+响应由 `tts_erp_v2/api/v2/commerce.py::_row_to_channel_account` 构造，键集等于 `ChannelAccountOut` 的 19 个字段。`created_at` / `updated_at` 不由该映射器填充，恒为 `null`；`auth_state` 取 `unauthorized` / `authorized` / `reauthorize` / `unknown`。
 
 ---
 
@@ -147,7 +156,7 @@ curl -sS -H "X-API-Key: $KEY" \
 | SQL constant | `tts_erp_v2/api/v2/commerce.py::SQL_GET_CHANNEL_ACCOUNT_BY_EXTERNAL` |
 | Row mapper | `tts_erp_v2/api/v2/commerce.py::_row_to_channel_account` |
 | Response schema | `tts_erp_v2/api/schemas.py::ChannelAccountOut` |
-| Role classification | `tts_erp_v2/middleware/auth.py::_READONLY_PREFIXES` (`/v2/commerce/`) |
+| Role classification | `tts_erp_v2/access/_policy.py::_READONLY_PREFIXES` (`/v2/commerce/`) |
 | Tests | `tests/api/test_commerce_by_external.py` (6 functional + 4 OpenAPI regression) |
 
 ---
