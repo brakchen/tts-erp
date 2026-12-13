@@ -396,7 +396,7 @@ def _apply_snapshot(
         for row in normalized
     ]
     result = sess.execute(text(_UPSERT_FACT), params)
-    return len(result.all())
+    return result.rowcount
 
 
 def ingest_ad_snapshot(
