@@ -19,11 +19,14 @@ describe('profitability page scope', () => {
   });
   it('keeps focused and exact selection separate and each profile preferences independent', () => {
     const q = initialQuery('focused-spus', '?shop_pk=7');
-    expect(q.wStart).toBe('');
-    expect(queryParams(q, true).get('scope')).toBe('focused');
-    expect(queryParams(q, true).get('profit_basis')).toBe('model_projection');
-    expect(queryParams(q, true).has('through_yesterday')).toBe(false);
-    expect(queryParams(q, true).has('spu_ids')).toBe(false);
+    expect(q).toMatchObject({ wStart: '', wEnd: '', datesTouched: false });
+    const params = queryParams(q, true);
+    expect(Object.fromEntries(params)).toMatchObject({
+      scope: 'focused', shop_pk: '7', profit_basis: 'model_projection', through_yesterday: 'true',
+    });
+    expect(params.has('spu_ids')).toBe(false);
+    expect(params.has('w_start')).toBe(false);
+    expect(params.has('w_end')).toBe(false);
     expect(preferenceKey('focused-spus')).not.toBe(preferenceKey('spu-roi'));
   });
   it.each(['spu-roi', 'focused-spus'] as const)('ignores retired preferences and omits retired filters for %s', (profile) => {
@@ -50,19 +53,22 @@ describe('profitability page scope', () => {
     expect(reportingDate(new Date('2026-10-31T16:59:59Z'))).toBe('2026-10-31');
     expect(reportingDate(new Date('2026-10-31T17:00:00Z'))).toBe('2026-11-01');
   });
-  it('limits model history to yesterday only when both dates are empty', () => {
-    for (const scope of ['?scope=all', '?shop_pk=7']) {
-      const q = initialQuery('spu-roi', scope, { datesTouched: true, wStart: '', wEnd: '' });
-      const params = queryParams(q, false);
-      expect(params.get('through_yesterday')).toBe('true');
-      expect(params.has('w_start')).toBe(false);
-      expect(params.has('w_end')).toBe(false);
-      const start = '2026-12-11', end = '2026-12-13';
-      for (const dates of [{ wStart: start }, { wEnd: end }, { wStart: start, wEnd: end }]) {
-        expect(queryParams({ ...q, ...dates }, false).has('through_yesterday')).toBe(false);
-      }
+  it.each([
+    ['spu-roi', '?scope=all'], ['spu-roi', '?shop_pk=7'], ['focused-spus', '?shop_pk=7'],
+  ] as const)('limits %s %s history to yesterday only when both dates are empty', (profile, scope) => {
+    const focused = profile === 'focused-spus';
+    const q = initialQuery(profile, scope, { datesTouched: true, wStart: '', wEnd: '' });
+    const params = queryParams(q, focused);
+    expect(params.get('through_yesterday')).toBe('true');
+    expect(params.has('w_start')).toBe(false);
+    expect(params.has('w_end')).toBe(false);
+    const start = '2026-12-11', end = '2026-12-13';
+    for (const [wStart, wEnd] of [[start, ''], ['', end], [start, end]]) {
+      const explicit = queryParams({ ...q, wStart, wEnd }, focused);
+      expect(explicit.has('through_yesterday')).toBe(false);
+      expect(explicit.get('w_start')).toBe(wStart || null);
+      expect(explicit.get('w_end')).toBe(wEnd || null);
     }
-    expect(queryParams(initialQuery('focused-spus', '?shop_pk=7'), true).has('through_yesterday')).toBe(false);
   });
   it('deduplicates pasted identifiers', () => {
     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);
@@ -112,7 +118,7 @@ it('reads the full overview with the projection sample window on both profiles',
   const focused = queryParams(initialQuery('focused-spus', '?shop_pk=7', { projectionLookbackDays: 90 }), true);
   expect(focused.has('view')).toBe(false);
   expect(focused.get('profit_basis')).toBe('model_projection');
-  expect(focused.has('through_yesterday')).toBe(false);
+  expect(focused.get('through_yesterday')).toBe('true');
   expect(focused.get('projection_lookback_days')).toBe('90');
 });
 

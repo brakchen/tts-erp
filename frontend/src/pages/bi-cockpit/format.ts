@@ -1,4 +1,6 @@
 import type { DecimalText } from './contracts';
+import { REPORTING_TIME_LABEL, REPORTING_TIME_ZONE } from '../../shared/reporting-time';
+export { formatSyncTime } from '../../shared/reporting-time';
 
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });
@@ -35,24 +37,8 @@ export function formatDateRange(start: string | null, end: string | null): strin
 }
 
 export function timezoneLabel(timezone: string, source: string): string {
-  if (source === 'vietnam') return '越南时间（UTC+7）';
+  if (timezone === REPORTING_TIME_ZONE || source === 'vietnam') return REPORTING_TIME_LABEL;
   if (source === 'all-shops-utc') return '全部店铺 · UTC 日界';
   if (source === 'all-shops-shop-local') return '全部店铺 · 各店本地日界';
   return `店铺本地 · ${timezone}`;
-}
-
-const syncTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Ho_Chi_Minh',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
-/** Sync timestamps render in the reporting timezone (越南时间, UTC+7). */
-export function formatSyncTime(value: string | null): string {
-  if (value === null) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : syncTime.format(date);
 }

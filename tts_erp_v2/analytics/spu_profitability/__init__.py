@@ -266,7 +266,12 @@ def read_overview(
     """Read one overview. model_projection changes only the profit forecast."""
 
     with consistent_read_snapshot(session) as calculated_at:
-        if model_profit and through_yesterday and scope.start_date is None and scope.end_date is None:
+        if (
+            through_yesterday
+            and (model_profit or model_projection)
+            and scope.start_date is None
+            and scope.end_date is None
+        ):
             # Use the same snapshot clock as the forecast selector, even at midnight.
             scope = replace(
                 scope,

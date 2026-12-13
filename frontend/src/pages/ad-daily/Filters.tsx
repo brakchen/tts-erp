@@ -1,4 +1,5 @@
 import { Button, Description, Input, Label, ListBox, Select, TextField } from '@heroui/react';
+import { REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import type { Options } from './contracts';
 import { readQuery, type Query } from './query';
 import './filters.css';
@@ -12,7 +13,7 @@ export default function Filters({ draft, setDraft, options, disabled, validation
   return <form aria-label="广告筛选" className="erp-panel ad-filters" noValidate onSubmit={(event) => { event.preventDefault(); if (!disabled) onApply(); }}>
     <header className="ad-filters-heading">
       <h2 className="erp-section-heading">筛选广告</h2>
-      <p aria-label="数据日期范围" className="ad-filters-range">数据日期范围：{options ? options.min_day && options.max_day ? `${options.min_day} — ${options.max_day}` : '暂无广告日数据' : '—'}</p>
+      <p aria-label="数据日期范围" className="ad-filters-range"><span>{REPORTING_TIME_LABEL}</span> · 数据日期范围：{options ? options.min_day && options.max_day ? `${options.min_day} — ${options.max_day}` : '暂无广告日数据' : '—'}</p>
     </header>
     <fieldset disabled={disabled} className="ad-filters-fields">
       <legend className="sr-only">广告筛选条件</legend>

@@ -271,6 +271,11 @@ def _preagg_table_ready(session: Session) -> bool:
     return ready
 
 
+def _recent_report_start(now: datetime) -> date:
+    """report_day uses Vietnam calendar dates, while freshness age uses instants."""
+    return now.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=_PREAGG_RECENT_DAYS)
+
+
 def _preagg_shops_fresh(
     session: Session, *, shop_pks: list[int], now: datetime
 ) -> bool:
@@ -280,7 +285,7 @@ def _preagg_shops_fresh(
             text(_PREAGG_FRESHNESS_SQL),
             {
                 "shop_pks": shop_pks,
-                "recent_start": (now - timedelta(days=_PREAGG_RECENT_DAYS)).date(),
+                "recent_start": _recent_report_start(now),
             },
         )
         .mappings()
@@ -658,7 +663,7 @@ def _spu_preagg_fresh(
             text(_SPU_PREAGG_FRESHNESS_SQL),
             {
                 "shop_pks": shop_pks,
-                "recent_start": (now - timedelta(days=_PREAGG_RECENT_DAYS)).date(),
+                "recent_start": _recent_report_start(now),
             },
         )
         .mappings()

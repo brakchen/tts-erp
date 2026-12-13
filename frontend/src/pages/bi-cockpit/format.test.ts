@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeCockpit } from './contracts';
+import { presetToRange } from './comparison';
 import { formatInteger, formatMoney, formatRoi, timezoneLabel } from './format';
 
 describe('cockpit display formatting', () => {
@@ -10,9 +11,9 @@ describe('cockpit display formatting', () => {
     expect(formatRoi('1.2345')).toBe('1.23');
   });
 
-  it('labels the all-shops UTC window instead of pretending it is shop-local', () => {
+  it('keeps legacy UTC payloads distinct from the Vietnam calendar', () => {
     expect(timezoneLabel('UTC', 'all-shops-utc')).toContain('UTC');
-    expect(timezoneLabel('Asia/Ho_Chi_Minh', 'shop')).toContain('Asia/Ho_Chi_Minh');
+    expect(timezoneLabel('Asia/Ho_Chi_Minh', 'shop')).toBe('越南时间（UTC+7）');
   });
 
   it('labels the pre-aggregated all-shops window as each shop local day', () => {
@@ -28,4 +29,14 @@ describe('cockpit display formatting', () => {
 
 it('labels the unified Vietnam profitability calendar', () => {
   expect(timezoneLabel('Asia/Ho_Chi_Minh', 'vietnam')).toBe('越南时间（UTC+7）');
+});
+
+it('ends every bounded preset at yesterday in Vietnam, including across a year boundary', () => {
+  const beforeMidnight = new Date('2026-12-31T16:59:59.999Z');
+  const midnight = new Date('2027-01-01T01:00:00+08:00');
+  expect(presetToRange('yesterday', beforeMidnight)).toEqual({ start: '2026-12-30', end: '2026-12-30' });
+  expect(presetToRange('yesterday', midnight)).toEqual({ start: '2026-12-31', end: '2026-12-31' });
+  expect(presetToRange('week', midnight)).toEqual({ start: '2026-12-25', end: '2026-12-31' });
+  expect(presetToRange('month', midnight)).toEqual({ start: '2026-12-02', end: '2026-12-31' });
+  expect(presetToRange('all', midnight)).toBeNull();
 });
