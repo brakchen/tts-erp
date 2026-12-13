@@ -89,6 +89,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitabilityBasis,
     ProfitabilityOverview,
     ProfitabilityTotals,
+    ProfitComparison,
     ProfitScope,
     ProjectionBasis,
     ProjectionStatus,
@@ -417,6 +418,7 @@ def _query_spu_roi(
     wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
     contributions: dict[int, ForecastTotal] = {}
     forecast_total = None
+    model_spend = Decimal(0)
     model_total = None
     if model_profit:
         from ._model_profit import read_model_profit
@@ -656,7 +658,10 @@ def _query_spu_roi(
                     projection.projected_full_loss_cost_cny
                 ),
                 "projected_unsettled_net": projection.projected_unsettled_net_cny,
-                "projected_net_revenue": projection.projected_net_revenue_cny,
+                "projected_net_revenue": (
+                    contributions[pk].projected_net_revenue
+                    if model_profit else projection.projected_net_revenue_cny
+                ),
                 "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
                 "projected_roi_real": projection.projected_roi_real,
                 "projected_roi_breakeven": (
@@ -810,7 +815,8 @@ def _query_spu_roi(
         projection_counts_row=projection_scope_counts_row,
     )
 
-    if model_profit:
+    if forecast_total is not None:
+        projection_totals_source["projected_net_revenue"] = forecast_total.projected_net_revenue
         projection_totals_source["projected_net_profit"] = model_total
 
     # 行级和大盘共用同一个 v10 订单漏斗公式；大盘只替换为全局去重事实。
@@ -969,14 +975,36 @@ def _query_spu_roi(
 
     page = listing_rows[offset : offset + limit]
     items = tuple(SpuProfitability(**row) for row in page)
+    comparison = None
+    comparison_rows = None
+    if forecast_total is not None:
+        # Preserve the engine's current result separately from the model
+        # used for ranking and the top-line forecast. Filters only affect rows.
+        comparison = ProfitComparison(
+            current_net_profit=sum(
+                (current_by_spu[r["spu_pk"]].net_profit_cny for r in wide_rows),
+                Decimal(0),
+            ),
+            forecast_ad_spend=model_spend,
+            forecast=forecast_total,
+        )
+        comparison_rows = {
+            row.spu_pk: ProfitComparison(
+                current_net_profit=current_by_spu[row.spu_pk].net_profit_cny,
+                forecast_ad_spend=row.spend,
+                forecast=contributions[row.spu_pk],
+            )
+            for row in items
+        }
     return ProfitabilityOverview(
         items=items,
         total=len(listing_rows),
         totals=totals,
         basis=basis,
         price_stats=price_stats,
-        forecast_total=forecast_total,
-        forecast_by_spu=contributions if model_profit else None,
+        forecast_total=comparison,
+        forecast_by_spu=comparison_rows,
+        window_end=w_end,
     )
 
 

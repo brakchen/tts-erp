@@ -20,3 +20,15 @@ it('shows no model profit for a legacy response while preserving other SPU data'
   expect(current.totals.net_profit).toBe('9.90');
   expect(current.items[0]).toMatchObject({ net_profit: '9.90', profit_status: 'profit' });
 });
+
+it('retains the server breakdown and distinguishes old sample-based revenue from V15 revenue', () => {
+  const input = { meta: { profit_basis: 'model', window: { end: '2026-12-12' } }, total: 0, items: [] };
+  const legacyTotals = { net_profit: '0.00', projected_net_profit: '0.00', projected_net_revenue: '777.00' };
+  expect(decodeModelOverview({ ...input, totals: legacyTotals }).totals)
+    .toMatchObject({ net_profit: '0.00', projected_net_revenue: null });
+  const totals = { ...legacyTotals, current_net_profit: '-9.00', projected_cogs_total: '750.00', forecast_ad_spend: '27.00' };
+  expect(decodeModelOverview({ ...input, totals }).totals).toEqual(totals);
+  expect(decodeModelOverview({ ...input, totals, meta: {} }).totals).toMatchObject({
+    current_net_profit: null, forecast_ad_spend: null, projected_cogs_total: null, projected_net_revenue: null,
+  });
+});

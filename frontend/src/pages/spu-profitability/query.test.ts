@@ -48,6 +48,20 @@ describe('profitability page scope', () => {
     expect(reportingDate(new Date('2026-10-31T16:59:59Z'))).toBe('2026-10-31');
     expect(reportingDate(new Date('2026-10-31T17:00:00Z'))).toBe('2026-11-01');
   });
+  it('limits model history to yesterday only when both dates are empty', () => {
+    for (const scope of ['?scope=all', '?shop_pk=7']) {
+      const q = initialQuery('spu-roi', scope, { datesTouched: true, wStart: '', wEnd: '' });
+      const params = queryParams(q, false);
+      expect(params.get('through_yesterday')).toBe('true');
+      expect(params.has('w_start')).toBe(false);
+      expect(params.has('w_end')).toBe(false);
+      const start = '2026-12-11', end = '2026-12-13';
+      for (const dates of [{ wStart: start }, { wEnd: end }, { wStart: start, wEnd: end }]) {
+        expect(queryParams({ ...q, ...dates }, false).has('through_yesterday')).toBe(false);
+      }
+    }
+    expect(queryParams(initialQuery('focused-spus', '?shop_pk=7'), true).has('through_yesterday')).toBe(false);
+  });
   it('deduplicates pasted identifiers', () => {
     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);
   });

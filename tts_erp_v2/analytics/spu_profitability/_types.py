@@ -691,6 +691,15 @@ class FormulaConstants:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfitComparison:
+    """Current trading result and the independent forecast for the same window."""
+
+    current_net_profit: Decimal
+    forecast_ad_spend: Decimal
+    forecast: ForecastTotal
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int
@@ -699,5 +708,6 @@ class ProfitabilityOverview:
     # Quantity-weighted price statistics of the same read snapshot; ``None``
     # when the read has no single shop to scope the line observations to.
     price_stats: PriceStatsOverview | None = None
-    forecast_total: ForecastTotal | None = None
-    forecast_by_spu: dict[int, ForecastTotal] | None = None
+    forecast_total: ProfitComparison | None = None
+    forecast_by_spu: dict[int, ProfitComparison] | None = None
+    window_end: date | None = None

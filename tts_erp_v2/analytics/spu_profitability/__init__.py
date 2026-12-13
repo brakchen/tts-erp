@@ -19,7 +19,8 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, tzinfo
+from dataclasses import replace
+from datetime import datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -257,10 +258,17 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    through_yesterday: bool = False,
 ) -> ProfitabilityOverview:
     """Read one typed v10 profitability overview from a consistent snapshot."""
 
     with consistent_read_snapshot(session) as calculated_at:
+        if model_profit and through_yesterday and scope.start_date is None and scope.end_date is None:
+            # Use the same snapshot clock as the forecast selector, even at midnight.
+            scope = replace(
+                scope,
+                end_date=calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1),
+            )
         return _read_overview_in_snapshot(
             session,
             scope=scope,
