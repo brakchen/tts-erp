@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from tts_erp_v2.db.base import get_session_factory
 
+from .comparison import COMPARISON_SCOPES, MAX_DAILY_ROWS, compare_forecasts
 from .records import Forecast, Observation
 from .repository import save_forecast, save_outcomes
 from .review import list_runs, order_history, review_run
@@ -44,6 +45,10 @@ def _dispatch(args: argparse.Namespace):
         with get_session_factory().begin() as session:
             return {"inserted": save_outcomes(session, observations)}
     with get_session_factory()() as session:
+        if args.action == "compare":
+            return compare_forecasts(
+                session, scope=args.scope, shop_pk=args.shop_pk, daily=args.daily
+            )
         if args.action == "runs":
             return list_runs(
                 session,
@@ -76,6 +81,31 @@ def main(argv: list[str] | None = None) -> None:
         commands.add_parser(action, help=description).add_argument("file", type=Path)
     runs = commands.add_parser("runs", help="Find batch IDs")
     runs.add_argument("--date", type=date.fromisoformat)
+    compare = commands.add_parser(
+        "compare",
+        help="Compare official V15 with shadow V16 on paired shop-days",
+        description=(
+            "All-time V15 (age_half) vs V16 (fresh_guard) accuracy uses only fully "
+            "confirmed, nonempty shop-days. In daily details, matched_* covers "
+            "confirmed orders only. "
+            "A null summary means no paired shop-days."
+        ),
+    )
+    compare.add_argument(
+        "--scope",
+        choices=COMPARISON_SCOPES,
+        default="signed_all",
+        help="Defaults to signed_all. signed_d14 selects unbilled orders at signed age 14.",
+    )
+    compare.add_argument("--shop-pk", type=int, help="One shop (defaults to all shops)")
+    compare.add_argument(
+        "--daily",
+        type=int,
+        nargs="?",
+        const=20,
+        metavar="N",
+        help=f"Include newest N shop-days, including pending (default 20, max {MAX_DAILY_ROWS})",
+    )
     review = commands.add_parser(
         "review", help="Compare a batch to outcomes known at a given time"
     )
