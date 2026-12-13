@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照（幂等、可对空库重放）：16 个业务 schema、119 张表 + `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照可对空库重放，含 16 个业务 schema、120 张业务表、2 个视图和 `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -17,9 +17,9 @@
    # 只读 pg_dump；用跑完全部迁移的库（推荐模板库，先确认它在 alembic head）
    python3 scripts/regen_schema.py --db-url "postgresql://postgres@localhost/tts_erp_test_template"
    ```
-   `scripts/regen_schema.py` 只读不写库；它剥掉序列/`\restrict` 等噪音、给
-   `CREATE TABLE`/`CREATE FUNCTION` 加 `IF NOT EXISTS`，使快照可重复执行。
-2. **生成源必须在当前 alembic head**（当前 head：`0113_profit_forecast_audit`）：
+   `scripts/regen_schema.py` 只读不写库，剥掉 `\restrict` 等噪音，保留表、序列、函数和视图。
+   快照用于空库，已有库通过迁移升级，以免重建同名视图和约束时报错。
+2. **生成源必须在当前 alembic head**（当前 head：`0114_profit_forecast_compare`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0113）
+## 3. 数据结构索引（截至 migration 0114）
 
 领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -91,9 +91,14 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `manual_product_costs`（页面维护及文件导入的采购价历史，`valid_to IS NULL` 为当前有效；统一解析器在缺价时使用已核实历史成交价）、
 `procurement_products / procurement_accounts`（货源）、`spu_images`（SPU 图片元数据，DDL 见 `docs/schema/schema_storage.sql`）。
 
-### reporting —— 报表与派生快照（7 表）
+### reporting —— 报表与派生快照（8 表、2 视图）
 `shop_fee_rate_estimates`（店铺费率 `fee-v2` 日快照）、`focused_spus`（重点关注 SPU 集合）为活动模型。
-`profit_forecast_runs`（批次与版本）、`profit_forecast_orders`（逐单输入和候选预测）、`profit_forecast_outcomes`（历次结算观测）供[未结清利润回溯](../business/profit-forecast-audit.md)使用。
+`profit_forecast_purchase_versions`（采购价修订）、`profit_forecast_runs`（批次与版本）、`profit_forecast_orders`（逐单输入和候选预测）、`profit_forecast_outcomes`（历次结算观测）供[未结清利润回溯](../business/profit-forecast-audit.md)使用。
+
+两个普通视图在查询时读取最新结算观测，均只返回汇总值。
+
+- `profit_forecast_comparison_daily` 按越南收盘日、V15 正式批次与 V16 影子批次、店铺和订单范围，列出同批预测、已确认子集及其偏差。整组实际和偏差仅在非空且全部确认时可用。
+- `profit_forecast_comparison_summary` 按范围统计各店和跨店的完整、未完整与空样本店铺日数。`shop_pk IS NULL` 表示跨店汇总。误差、胜负和保守值覆盖率只使用同期生成、非空且全部确认的店铺日。补算日的 `is_backfill` 为真，在汇总中只计入 `backfill_shop_days`。
 
 `product_cost_snapshots` / `product_profit_daily` **仅保留历史物理表及数据**：
 2026-12-03 已删除相关任务、实现、ORM 和查询 API，不再作为成本或盈利来源。

@@ -684,3 +684,150 @@ def test_delivery_day_fifteen_uses_live_risk_and_recent_receipts(db_session, set
     assert response["totals"]["v14ContributionCny"] == "32.50"
     assert response["totals"]["stressContributionCny"] == "40.75"
     assert response["totals"]["actualContributionCny"] is None
+
+
+def test_v16_keeps_the_official_population_and_uses_only_normal_receipt_delta(
+    db_session, setup, monkeypatch
+):
+    from tts_erp_v2.analytics.forecast_audit import shadow
+    from tts_erp_v2.analytics.forecast_audit.receipt import Receipt, Receipts
+    from tts_erp_v2.analytics.outstanding_profit import read_snapshot
+
+    shop, publish, order = setup
+    before = order("shadow_early")
+    signed = order(
+        "shadow_signed", delivered_at=CUT - HOUR, order_time=CUT - 20 * 24 * HOUR
+    )
+    delayed = order(
+        "shadow_old", delivered_at=CUT - 16 * 24 * HOUR, order_time=CUT - 21 * 24 * HOUR
+    )
+    pending = order("shadow_processing", delivered_at=CUT - HOUR)
+    _tx(db_session, pending, CUT - HOUR, 180000, status="PROCESSING")
+    official = UUID(publish()["run_id"])
+    initial = review_run(db_session, official, known_at=CUT)
+    product = db_session.scalar(
+        select(SalesOrderLine.spu_pk).where(SalesOrderLine.order_pk == signed.id)
+    )
+    # A new order and a payment after the close must not change the frozen population.
+    order("shadow_new", order_time=CUT + HOUR)
+    _tx(db_session, signed, CUT + HOUR, 320000)
+    calls = []
+
+    def fit(session, shops, cutoff, ids):
+        calls.append((shops, cutoff, ids))
+        return Receipts(
+            "1" * 64,
+            {
+                (shop.id, signed.id): Receipt(
+                    fresh=True,
+                    fee_rate=Decimal("0.30"),
+                    merchant_vnd=Decimal(420000),
+                    sale_vnd=Decimal(400000),
+                    rate=Decimal("0.68"),
+                    shop_n=45,
+                    spu_n=12,
+                    spu_pk=product,
+                    last_paid_at=CUT - HOUR,
+                    fee_on=CUT.date(),
+                    fee_available_at=CUT - HOUR,
+                )
+            },
+        )
+
+    monkeypatch.setattr(shadow, "fit_receipts", fit)
+    other = shadow.run_shadow(db_session, official, backfill=False)
+    assert other.inserted and other.order_count == 4
+    assert not shadow.run_shadow(db_session, official).inserted
+    assert calls == [([shop.id], CUT, [signed.id])]
+    assert review_run(db_session, official, known_at=CUT) == initial
+    run = db_session.get(ProfitForecastRun, other.run_id)
+    assert (
+        set(run.manifest["data_flags"]) & {"production_daily", "shadow_backfill"}
+        == set()
+    )
+    assert f"baseline:{official}" in run.manifest["data_flags"]
+    baseline = {r["order_pk"]: r for r in initial["orders"]}
+    result = {
+        r["order_pk"]: r
+        for r in review_run(db_session, other.run_id, known_at=CUT)["orders"]
+    }
+    assert baseline.keys() == result.keys()
+    for pk in result:
+        for key in (
+            "gmv_cny",
+            "cost_cny",
+            "fx_vnd_per_cny",
+            "loss_probability",
+            "bucket",
+            "signed_age",
+            "stage",
+        ):
+            assert result[pk][key] == baseline[pk][key]
+    for item in (before, delayed, pending):
+        for key in ("expected_cny", "stress_cny"):
+            assert result[item.id][key] == baseline[item.id][key]
+    assert result[delayed.id]["signed_age"] == 15
+    assert result[delayed.id]["features"]["routing_reason"] == "v15_signed_tail"
+    r = result[signed.id]
+    # V15 normal 75, fee 70, product 71.4, residual loss probability 5%.
+    assert r["expected_cny"] == Decimal("36.915")
+    assert r["stress_cny"] == Decimal("31.915")
+    assert r["features"]["routing_reason"] == "v16_both"
+    assert Decimal(r["features"]["parameters"]["v16_spu_n"]) == 12
+    response = read_snapshot(
+        db_session,
+        [{"shop_pk": shop.id, "shop_alias": "TEST_SHADOW", "account_name": None}],
+        as_of_date=None,
+        run_id=None,
+        known_at=CUT + 2 * HOUR,
+    )
+    assert [item["runId"] for item in response["runs"]] == [str(official)]
+    assert sync_outcomes(db_session, observed_at=CUT + 2 * HOUR) == 4
+    for key in (official, other.run_id):
+        assert (
+            review_run(db_session, key, known_at=CUT + 3 * HOUR)["totals"][
+                "matched_actual_cny"
+            ]
+            == 45
+        )
+
+
+def test_shadow_missing_or_stale_receipt_and_single_leg_fallback(db_session, setup):
+    from tts_erp_v2.analytics.forecast_audit.receipt import Receipt
+    from tts_erp_v2.analytics.forecast_audit.shadow import _frozen, predict, run_shadow
+    from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder as Order
+
+    _, publish, order = setup
+    signed = order("fallback", delivered_at=CUT - HOUR)
+    key = UUID(publish()["run_id"])
+    base = _frozen(db_session.get(Order, (key, signed.id)))
+    for receipt in [
+        Receipt(fresh=True),
+        Receipt(fresh=False, fee_rate=Decimal("0.30")),
+    ]:
+        result = predict(base, receipt)
+        assert result.candidates["fresh_guard"] == base.candidates[base.selected_model]
+    half = predict(base, Receipt(fresh=True, fee_rate=Decimal("0.30")))
+    assert half.candidates["fresh_guard"].expected_cny == Decimal("38.625")
+    assert half.features.routing_reason == "v16_fee_half"
+    # With no raw history the shadow still archives every order and the cause.
+    other = run_shadow(db_session, key)
+    assert (
+        "shadow_backfill"
+        in db_session.get(ProfitForecastRun, other.run_id).manifest["data_flags"]
+    )
+    assert db_session.get(Order, (other.run_id, signed.id)).expected_cny == 41
+    with pytest.raises(ValueError, match="official V15"):
+        run_shadow(db_session, other.run_id)
+
+
+def test_shadow_archives_empty_shop(db_session, setup):
+    from tts_erp_v2.analytics.forecast_audit.shadow import run_shadow
+
+    shop, publish, _ = setup
+    official = UUID(publish()["run_id"])
+    result = run_shadow(db_session, official)
+    assert result.order_count == 0 and result.inserted
+    assert db_session.get(ProfitForecastRun, result.run_id).manifest["shop_pks"] == [
+        shop.id
+    ]

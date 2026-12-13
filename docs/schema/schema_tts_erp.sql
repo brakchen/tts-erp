@@ -3203,6 +3203,252 @@ CREATE TABLE IF NOT EXISTS reporting.profit_forecast_outcomes (
 );
 
 
+-- Name: profit_forecast_runs; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_forecast_runs (
+    run_id uuid NOT NULL,
+    as_of_date date NOT NULL,
+    cutoff_at timestamp with time zone NOT NULL,
+    model_version text NOT NULL,
+    strategy text NOT NULL,
+    valuation_basis text NOT NULL,
+    cost_as_of timestamp with time zone NOT NULL,
+    input_hash text NOT NULL,
+    manifest jsonb NOT NULL,
+    order_count integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_pf_run_basis CHECK (((valuation_basis = ANY (ARRAY['as_of'::text, 'restated'::text])) AND ((valuation_basis = 'restated'::text) OR (cost_as_of <= cutoff_at)))),
+    CONSTRAINT ck_pf_run_count CHECK ((order_count >= 0)),
+    CONSTRAINT ck_pf_run_cutoff CHECK ((cutoff_at = (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))),
+    CONSTRAINT ck_pf_run_hash CHECK ((input_hash ~ '^[0-9a-fA-F]{64}$'::text)),
+    CONSTRAINT ck_pf_run_manifest CHECK ((jsonb_typeof(manifest) = 'object'::text))
+);
+
+
+-- Name: profit_forecast_comparison_daily; Type: VIEW; Schema: reporting; Owner: -
+
+CREATE VIEW reporting.profit_forecast_comparison_daily AS
+ WITH runs AS (
+         SELECT b.as_of_date,
+            b.run_id AS baseline_run_id,
+            s.run_id AS shadow_run_id,
+            b.cutoff_at,
+            b.order_count,
+            (b.manifest -> 'shop_pks'::text) AS shops,
+            ((s.manifest -> 'data_flags'::text) ? 'shadow_backfill'::text) AS is_backfill
+           FROM (reporting.profit_forecast_runs b
+             JOIN reporting.profit_forecast_runs s ON (((s.as_of_date = b.as_of_date) AND (s.cutoff_at = b.cutoff_at) AND (s.cost_as_of = b.cost_as_of) AND (s.order_count = b.order_count) AND ((s.manifest -> 'shop_pks'::text) = (b.manifest -> 'shop_pks'::text)) AND ((s.manifest -> 'data_flags'::text) ? ('baseline:'::text || (b.run_id)::text)))))
+          WHERE ((b.model_version = 'stage-eb-v15'::text) AND (b.strategy = 'age_half'::text) AND (b.valuation_basis = 'as_of'::text) AND ((b.manifest -> 'data_flags'::text) ? 'production_daily'::text) AND (s.model_version = 'stage-eb-v16'::text) AND (s.strategy = 'fresh_guard'::text) AND (s.valuation_basis = 'as_of'::text) AND ((s.manifest -> 'data_flags'::text) ? 'shadow_v16'::text) AND (b.cutoff_at <= CURRENT_TIMESTAMP))
+        ), totals AS (
+         SELECT r.as_of_date,
+            r.baseline_run_id,
+            r.shadow_run_id,
+            r.is_backfill,
+            d.shop_pk,
+            d.scope,
+            d.order_count,
+            d.confirmed_count,
+            d.complete,
+            d.v15_expected_cny,
+            d.v16_expected_cny,
+            d.v15_stress_cny,
+            d.v16_stress_cny,
+            d.actual_cny,
+            d.matched_actual_cny,
+            d.matched_v15_expected_cny,
+            d.matched_v16_expected_cny,
+            d.matched_v15_stress_cny,
+            d.matched_v16_stress_cny
+           FROM (runs r
+             CROSS JOIN LATERAL ( WITH paired AS (
+                         SELECT b.order_pk,
+                            b.shop_pk,
+                            b.bucket,
+                            b.signed_age,
+                            b.expected_cny AS v15,
+                            s.expected_cny AS v16,
+                            b.stress_cny AS stress15,
+                            s.stress_cny AS stress16,
+                            latest.actual
+                           FROM ((( SELECT profit_forecast_orders.run_id,
+                                    profit_forecast_orders.order_pk,
+                                    profit_forecast_orders.shop_pk,
+                                    profit_forecast_orders.stage,
+                                    profit_forecast_orders.bucket,
+                                    profit_forecast_orders.signed_age,
+                                    profit_forecast_orders.gmv_cny,
+                                    profit_forecast_orders.cost_cny,
+                                    profit_forecast_orders.fx_vnd_per_cny,
+                                    profit_forecast_orders.expected_cny,
+                                    profit_forecast_orders.stress_cny,
+                                    profit_forecast_orders.loss_probability,
+                                    profit_forecast_orders.selected_model,
+                                    profit_forecast_orders.features,
+                                    profit_forecast_orders.candidates,
+                                    profit_forecast_orders.created_at,
+                                    profit_forecast_orders.updated_at
+                                   FROM reporting.profit_forecast_orders
+                                  WHERE (profit_forecast_orders.run_id = r.baseline_run_id)) b
+                             FULL JOIN ( SELECT profit_forecast_orders.run_id,
+                                    profit_forecast_orders.order_pk,
+                                    profit_forecast_orders.shop_pk,
+                                    profit_forecast_orders.stage,
+                                    profit_forecast_orders.bucket,
+                                    profit_forecast_orders.signed_age,
+                                    profit_forecast_orders.gmv_cny,
+                                    profit_forecast_orders.cost_cny,
+                                    profit_forecast_orders.fx_vnd_per_cny,
+                                    profit_forecast_orders.expected_cny,
+                                    profit_forecast_orders.stress_cny,
+                                    profit_forecast_orders.loss_probability,
+                                    profit_forecast_orders.selected_model,
+                                    profit_forecast_orders.features,
+                                    profit_forecast_orders.candidates,
+                                    profit_forecast_orders.created_at,
+                                    profit_forecast_orders.updated_at
+                                   FROM reporting.profit_forecast_orders
+                                  WHERE (profit_forecast_orders.run_id = r.shadow_run_id)) s USING (order_pk, shop_pk, stage, bucket, signed_age, gmv_cny, cost_cny, fx_vnd_per_cny))
+                             LEFT JOIN LATERAL ( SELECT
+CASE
+ WHEN (o.status = 'confirmed'::text) THEN ((o.net_vnd / o.fx_vnd_per_cny) -
+ CASE
+  WHEN (o.outcome = 'recovered'::text) THEN (0)::numeric
+  ELSE o.cost_cny
+ END)
+ ELSE NULL::numeric
+END AS actual
+                                   FROM reporting.profit_forecast_outcomes o
+                                  WHERE ((o.order_pk = b.order_pk) AND (o.shop_pk = b.shop_pk) AND (o.observed_at >= r.cutoff_at) AND (o.observed_at <= CURRENT_TIMESTAMP))
+                                  ORDER BY o.observed_at DESC
+                                 LIMIT 1) latest ON (true))
+                        )
+                 SELECT (shop.pk)::bigint AS shop_pk,
+                    sc.scope,
+                    count(p.order_pk) AS order_count,
+                    count(p.actual) AS confirmed_count,
+                    ((count(p.actual) > 0) AND (count(p.actual) = count(p.order_pk))) AS complete,
+                    COALESCE(sum(p.v15), (0)::numeric) AS v15_expected_cny,
+                    COALESCE(sum(p.v16), (0)::numeric) AS v16_expected_cny,
+                    COALESCE(sum(p.stress15), (0)::numeric) AS v15_stress_cny,
+                    COALESCE(sum(p.stress16), (0)::numeric) AS v16_stress_cny,
+                        CASE
+                            WHEN (count(p.actual) = count(p.order_pk)) THEN sum(p.actual)
+                            ELSE NULL::numeric
+                        END AS actual_cny,
+                    sum(p.actual) AS matched_actual_cny,
+                    sum(p.v15) FILTER (WHERE (p.actual IS NOT NULL)) AS matched_v15_expected_cny,
+                    sum(p.v16) FILTER (WHERE (p.actual IS NOT NULL)) AS matched_v16_expected_cny,
+                    sum(p.stress15) FILTER (WHERE (p.actual IS NOT NULL)) AS matched_v15_stress_cny,
+                    sum(p.stress16) FILTER (WHERE (p.actual IS NOT NULL)) AS matched_v16_stress_cny
+                   FROM ((jsonb_array_elements_text(r.shops) shop(pk)
+                     CROSS JOIN ( VALUES ('whole'::text), ('signed_all'::text), ('signed_unbilled'::text), ('signed_d14'::text)) sc(scope))
+                     LEFT JOIN paired p ON (((p.shop_pk = (shop.pk)::bigint) AND
+                        CASE sc.scope
+                            WHEN 'whole'::text THEN true
+                            WHEN 'signed_all'::text THEN (p.signed_age >= 0)
+                            WHEN 'signed_unbilled'::text THEN ((p.bucket = 'unbilled'::text) AND (p.signed_age >= 0))
+                            WHEN 'signed_d14'::text THEN ((p.bucket = 'unbilled'::text) AND (p.signed_age = 14))
+                            ELSE NULL::boolean
+                        END)))
+                  WHERE ( SELECT ((count(*) = r.order_count) AND (count(paired.v15) = r.order_count) AND (count(paired.v16) = r.order_count))
+                           FROM paired)
+                  GROUP BY shop.pk, sc.scope) d)
+        )
+ SELECT as_of_date,
+    baseline_run_id,
+    shadow_run_id,
+    is_backfill,
+    shop_pk,
+    scope,
+    order_count,
+    confirmed_count,
+    complete,
+    v15_expected_cny,
+    v16_expected_cny,
+    v15_stress_cny,
+    v16_stress_cny,
+    actual_cny,
+    matched_actual_cny,
+    matched_v15_expected_cny,
+    matched_v16_expected_cny,
+    matched_v15_stress_cny,
+    matched_v16_stress_cny,
+    (v15_expected_cny - actual_cny) AS v15_bias_cny,
+    (v16_expected_cny - actual_cny) AS v16_bias_cny,
+    abs((v15_expected_cny - actual_cny)) AS v15_abs_error_cny,
+    abs((v16_expected_cny - actual_cny)) AS v16_abs_error_cny,
+    (v15_stress_cny - actual_cny) AS v15_stress_bias_cny,
+    (v16_stress_cny - actual_cny) AS v16_stress_bias_cny,
+    (matched_v15_expected_cny - matched_actual_cny) AS matched_v15_bias_cny,
+    (matched_v16_expected_cny - matched_actual_cny) AS matched_v16_bias_cny,
+    abs((matched_v15_expected_cny - matched_actual_cny)) AS matched_v15_abs_error_cny,
+    abs((matched_v16_expected_cny - matched_actual_cny)) AS matched_v16_abs_error_cny,
+    (matched_v15_stress_cny - matched_actual_cny) AS matched_v15_stress_bias_cny,
+    (matched_v16_stress_cny - matched_actual_cny) AS matched_v16_stress_bias_cny
+   FROM totals;
+
+
+-- Name: profit_forecast_comparison_summary; Type: VIEW; Schema: reporting; Owner: -
+
+CREATE VIEW reporting.profit_forecast_comparison_summary AS
+ WITH samples AS (
+         SELECT profit_forecast_comparison_daily.shop_pk,
+            profit_forecast_comparison_daily.scope,
+            profit_forecast_comparison_daily.is_backfill,
+            profit_forecast_comparison_daily.complete,
+            profit_forecast_comparison_daily.order_count,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.actual_cny
+                    ELSE NULL::numeric
+                END AS actual_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v15_abs_error_cny
+                    ELSE NULL::numeric
+                END AS v15_abs_error_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v16_abs_error_cny
+                    ELSE NULL::numeric
+                END AS v16_abs_error_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v15_bias_cny
+                    ELSE NULL::numeric
+                END AS v15_bias_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v16_bias_cny
+                    ELSE NULL::numeric
+                END AS v16_bias_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v15_stress_bias_cny
+                    ELSE NULL::numeric
+                END AS v15_stress_bias_cny,
+                CASE
+                    WHEN (NOT profit_forecast_comparison_daily.is_backfill) THEN profit_forecast_comparison_daily.v16_stress_bias_cny
+                    ELSE NULL::numeric
+                END AS v16_stress_bias_cny
+           FROM reporting.profit_forecast_comparison_daily
+        )
+ SELECT shop_pk,
+    scope,
+    count(*) FILTER (WHERE is_backfill) AS backfill_shop_days,
+    count(*) FILTER (WHERE ((NOT is_backfill) AND complete)) AS complete_shop_days,
+    count(*) FILTER (WHERE ((NOT is_backfill) AND (NOT complete) AND (order_count > 0))) AS incomplete_shop_days,
+    count(*) FILTER (WHERE ((NOT is_backfill) AND (order_count = 0))) AS empty_shop_days,
+    (((100)::numeric * sum(v15_abs_error_cny)) / NULLIF(sum(abs(actual_cny)), (0)::numeric)) AS v15_wape_pct,
+    (((100)::numeric * sum(v16_abs_error_cny)) / NULLIF(sum(abs(actual_cny)), (0)::numeric)) AS v16_wape_pct,
+    avg(v15_abs_error_cny) AS v15_mae_cny,
+    avg(v16_abs_error_cny) AS v16_mae_cny,
+    avg(v15_bias_cny) AS v15_bias_cny,
+    avg(v16_bias_cny) AS v16_bias_cny,
+    count(*) FILTER (WHERE (v15_abs_error_cny < v16_abs_error_cny)) AS v15_win_shop_days,
+    count(*) FILTER (WHERE (v16_abs_error_cny < v15_abs_error_cny)) AS v16_win_shop_days,
+    count(*) FILTER (WHERE (v15_abs_error_cny = v16_abs_error_cny)) AS tie_shop_days,
+    ((100)::numeric * avg(((v15_stress_bias_cny <= (0)::numeric))::integer)) AS v15_stress_coverage_pct,
+    ((100)::numeric * avg(((v16_stress_bias_cny <= (0)::numeric))::integer)) AS v16_stress_coverage_pct
+   FROM samples
+  GROUP BY GROUPING SETS ((shop_pk, scope), (scope));
+
+
 -- Name: profit_forecast_purchase_versions; Type: TABLE; Schema: reporting; Owner: -
 
 CREATE TABLE IF NOT EXISTS reporting.profit_forecast_purchase_versions (
@@ -3229,29 +3475,6 @@ ALTER TABLE reporting.profit_forecast_purchase_versions ALTER COLUMN id ADD GENE
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
-);
-
-
--- Name: profit_forecast_runs; Type: TABLE; Schema: reporting; Owner: -
-
-CREATE TABLE IF NOT EXISTS reporting.profit_forecast_runs (
-    run_id uuid NOT NULL,
-    as_of_date date NOT NULL,
-    cutoff_at timestamp with time zone NOT NULL,
-    model_version text NOT NULL,
-    strategy text NOT NULL,
-    valuation_basis text NOT NULL,
-    cost_as_of timestamp with time zone NOT NULL,
-    input_hash text NOT NULL,
-    manifest jsonb NOT NULL,
-    order_count integer NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_pf_run_basis CHECK (((valuation_basis = ANY (ARRAY['as_of'::text, 'restated'::text])) AND ((valuation_basis = 'restated'::text) OR (cost_as_of <= cutoff_at)))),
-    CONSTRAINT ck_pf_run_count CHECK ((order_count >= 0)),
-    CONSTRAINT ck_pf_run_cutoff CHECK ((cutoff_at = (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))),
-    CONSTRAINT ck_pf_run_hash CHECK ((input_hash ~ '^[0-9a-fA-F]{64}$'::text)),
-    CONSTRAINT ck_pf_run_manifest CHECK ((jsonb_typeof(manifest) = 'object'::text))
 );
 
 
