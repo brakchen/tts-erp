@@ -195,14 +195,11 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   await screen.findByText('TEST_RESULT');
   const overview = screen.getByRole('region', { name: '经营概览' });
   const filters = screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' });
-  const freshness = document.getElementById('data-freshness')!;
   const details = screen.getByRole('region', { name: '商品经营明细' });
   expect(filters).not.toHaveClass('erp-panel');
   expect(details).not.toHaveClass('erp-panel');
   expect(overview.contains(filters)).toBe(false);
   expect(within(filters).getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
-  expect(overview.compareDocumentPosition(freshness) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(freshness.compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
   expect(overview.compareDocumentPosition(screen.getByLabelText('按 SPU ID / 标题搜索')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -624,47 +621,6 @@ it('flags unapplied standard SPU selections until 查询 applies them', async ()
   await waitFor(() => expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(2));
   const latest = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
   expect(new URL(latest.url, location.origin).searchParams.get('spu_ids')).toBe('TEST_NEW');
-});
-
-it('stacks each sync label above its timestamp without yellow or account scope text', async () => {
-  componentScope.renderSummary = false;
-  const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
-  const sources = ['crit', 'warn', 'ok', 'unknown'].map((severity) => ({
-    key: `TEST_${severity}`, label: `TEST_${severity}`, synced_at: '2026-11-27T00:00:00Z',
-    severity, detail: '最近一次成功同步', job_name: 'TEST_sync', scope: severity === 'ok' ? 'system' : 'shop', stale_48h: false,
-  }));
-  fetcher.mockImplementation((input, init) => String(input).includes('/v2/sync/freshness')
-    ? Promise.resolve(response({ sources }))
-    : original(input, init));
-  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
-  await screen.findByText('TEST_RESULT');
-  const freshness = document.getElementById('data-freshness')!;
-  await waitFor(() => expect(freshness).toHaveTextContent('TEST_crit'));
-  const title = freshness.querySelector('.erp-profit-freshness-title');
-  const content = freshness.querySelector('.erp-profit-freshness-content');
-  const sourceRow = content?.querySelector('.erp-profit-freshness-sources');
-  const fxRow = content?.querySelector('.erp-profit-freshness-fx');
-  expect(title).toHaveTextContent('数据更新');
-  expect(content?.firstElementChild).toBe(sourceRow);
-  expect(content?.lastElementChild).toBe(fxRow);
-  expect(sourceRow?.querySelector('[data-source=fx]')).toBeNull();
-  expect(fxRow?.querySelector('[data-source=fx]')).not.toBeNull();
-  expect(fxRow).toHaveTextContent('汇率快照');
-  expect(freshness).not.toHaveTextContent('全账号');
-  expect(freshness.querySelector('[data-severity="warn"]')).toBeNull();
-  expect(screen.queryByText('数据同步严重滞后')).toBeNull();
-  for (const { key, severity } of sources) {
-    const source = sourceRow?.querySelector(`[data-source="${key}"]`)!;
-    expect(source.querySelector('.erp-freshness-label')).toHaveTextContent(`${key}${severity === 'crit' ? ' · 滞后' : ''}`);
-    expect(source.querySelector('time')).toHaveTextContent('11/27 07:00');
-    expect(source.firstElementChild).toHaveClass('erp-freshness-label');
-    expect(source.lastElementChild?.tagName).toBe('TIME');
-    expect(source).not.toHaveTextContent(/正常|更新滞后|严重滞后|未知|最近一次成功同步/);
-    if (severity !== 'crit') expect(source).not.toHaveTextContent('滞后');
-    expect(source).toHaveAttribute('title', '2026/11/27 07:00:00 · 越南时间（UTC+7）');
-    expect(source).toHaveAttribute('data-severity', severity === 'warn' ? 'unknown' : severity);
-    expect(source.querySelector('.erp-freshness-dot')).not.toBeNull();
-  }
 });
 
 it('shows one persistent danger toast for sources stale over 48 hours', async () => {

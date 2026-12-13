@@ -1,6 +1,5 @@
 import type { DecimalText } from './contracts';
 import { REPORTING_TIME_LABEL, REPORTING_TIME_ZONE } from '../../shared/reporting-time';
-export { formatSyncTime } from '../../shared/reporting-time';
 
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 });

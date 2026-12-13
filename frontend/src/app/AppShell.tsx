@@ -2,6 +2,7 @@ import { Breadcrumbs, Button, Drawer, Link, Toast, Tooltip, buttonVariants } fro
 import { useEffect, useId, useState } from 'react';
 import type { AppShellProps, FrontendBootstrap } from '../shared/contracts';
 import AppBrand from './AppBrand';
+import { SyncFreshness } from '../shared/sync-freshness';
 
 const desktopQuery = '(min-width: 1024px)';
 const collapsedPreference = 'sidebar-collapsed';
@@ -140,7 +141,7 @@ export default function AppShell({ bootstrap, title, description, actions, child
             )}
             {description && <p className="text-muted break-words">{description}</p>}
           </div>
-          {!fullscreen && <div id="erp-header-extra" className="erp-header-extra" />}
+          {!fullscreen && <div id="erp-header-extra" className="erp-header-extra"><SyncFreshness root={bootstrap.rootPath} /></div>}
           {!fullscreen && actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
         <main className={fullscreen ? 'min-h-dvh min-w-0' : 'erp-main'}>{children}</main>

@@ -1,9 +1,8 @@
 import { displayShopName } from '../../shared/shop-name';
-import { formatReportingTimestamp, formatSyncTime, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
+import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useOperationToast } from '../../shared/operation-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeFocusedOverview, decodeModelOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
@@ -33,9 +32,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   // 勾选只在页面层持有：表格分页/换排序会重置已加载行，但用户选中的产品 ID 跨页累积。
   const [pickedIds, setPickedIds] = useState<string[]>([]); const [exporting, setExporting] = useState(false);
   const exportNotice = useOperationToast();
-  const [freshnessHost, setFreshnessHost] = useState<HTMLElement | null>(null);
   const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
-  useEffect(() => { setFreshnessHost(document.getElementById('erp-header-extra')); }, []);
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
   const shop = shops.data?.find((row) => row.id === query.shopPk);
   const allShops = !focused && query.shopPk === ALL_SHOPS && Boolean(shops.data);
@@ -135,7 +132,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const presetOptions = datePresets(today);
   const historyEnd = optionalRecord(meta.window).end;
   const fxTimestamp = optionalRecord(meta.fx).as_of_at;
-  const fxTime = formatSyncTime(fxTimestamp);
   const reportRange = params.has('through_yesterday')
     ? `全部历史 · 截至${typeof historyEnd === 'string' ? ` ${historyEnd}（越南时间）` : '越南昨日'}`
     : `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`;
@@ -153,21 +149,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       {hasShopScope && <Selection key={`${root}:${query.shopPk}:${profile}`} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
     </section>;
   const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label={focused ? '预测样本天数' : '历史风险样本天数'} value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
-  const freshnessSection = <section id="data-freshness" className="erp-profit-freshness" aria-label="数据更新" aria-live="polite">
-    <span className="erp-profit-freshness-title" title={REPORTING_TIME_LABEL}>数据更新</span>
-    <div className="erp-profit-freshness-content">
-      <div className="erp-profit-freshness-sources">{allShops ? <span>选择单个店铺查看同步时间</span> : freshness.error ? <span>同步时间加载失败</span> : Array.isArray(freshness.data?.sources) ? freshness.data.sources.map((raw) => {
-        const source = optionalRecord(raw);
-        const severity = ['ok', 'crit', 'unknown'].includes(String(source.severity)) ? String(source.severity) : 'unknown';
-        const syncTime = formatSyncTime(source.synced_at);
-        return <span className="erp-freshness-source" key={String(source.key)} data-source={String(source.key)} data-severity={severity} title={syncTime.title}>
-          <span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>{text(source.label ?? source.key)}</strong>{severity === 'crit' ? ' · 滞后' : ''}</span>
-          <time dateTime={typeof source.synced_at === 'string' ? source.synced_at : undefined}>{syncTime.label}</time>
-        </span>;
-      }) : <span>—</span>}</div>
-      <div className="erp-profit-freshness-fx"><span className="erp-freshness-source" data-source="fx" data-severity="unknown"><span className="erp-freshness-label"><i className="erp-freshness-dot" aria-hidden="true" /><strong>汇率快照</strong></span><time title={fxTime.title} dateTime={typeof fxTimestamp === 'string' ? fxTimestamp : undefined}>{fxTime.label}</time></span></div>
-    </div>
-  </section>;
   useEffect(() => { setPickedIds([]); }, [query.shopPk]);
   const pickId = useCallback((spuId: string, picked: boolean) => {
     setPickedIds((old) => picked ? (old.includes(spuId) ? old : [...old, spuId]) : old.filter((id) => id !== spuId));
@@ -187,7 +168,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       modelProfit={!focused} projectionControl={projectionControl}
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
     />
-    {freshnessHost ? createPortal(freshnessSection, freshnessHost) : freshnessSection}
     {filterBar}
     <section className="min-w-0 space-y-4" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, !focused)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
       {focused && focusedCount === 0 && <p>尚未关注 SPU，请在上方搜索并添加。当前范围仍为关注清单。</p>}
