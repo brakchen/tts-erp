@@ -22,6 +22,7 @@ from .pricing import Prices, load_prices
 from .records import Features, Forecast, LineCost, Manifest, Prediction
 from .repository import save_forecast
 from .serving import Bundle, load_bundle, score
+from .settlement import _processing
 from .snapshot import MOVE, Snapshot, outstanding
 
 JOBS = ("tiktok.orders", "tiktok.after_sales", "tiktok.logistics", "tiktok.finance")
@@ -156,10 +157,21 @@ def _predict(
         "claims_seen": len(s.claims),
     }
     signals = list(s.signals)
+    pending_full_refund = False
     if s.bill:
         flags.update(s.bill.reason_codes)
         signals.extend(s.bill.signals)
         params["statement_refund_vnd"] = s.bill.refund_vnd
+        if s.success_refund:
+            params["success_refund_vnd"] = s.success_refund
+            pending_full_refund = (
+                "cancelled" not in t
+                and "unpriced_refund" not in flags
+                and gmv > 0
+                and s.refund >= gmv
+                and s.bill.refund_vnd < s.refund
+                and _processing(s.bill)
+            )
     features = Features(
         day_age=age("created"),
         sent_age=age("dispatched"),
@@ -204,6 +216,7 @@ def _predict(
         cost_cny=sum(line.qty * line.unit_cost_cny for line in lines),
         fx=prices.fx,
         statement_vnd=s.bill.net_vnd if s.bill else None,
+        pending_full_refund=pending_full_refund,
     )
 
 

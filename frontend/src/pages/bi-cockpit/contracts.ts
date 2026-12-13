@@ -1,4 +1,5 @@
 import { decodeShopAlias } from '../../shared/shop-name';
+import { decodeForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 
 /** Server-computed decimal, already formatted to 4 dp; never recompute finance here. */
 export type DecimalText = string | null;
@@ -39,6 +40,7 @@ export interface CockpitSeriesPoint {
   ad_spend: DecimalText;
   net_profit: DecimalText;
   forecast_profit: DecimalText;
+  forecast_quality?: ForecastQuality;
   roi_real: DecimalText;
   roi_breakeven: DecimalText;
   ad_system_actual_roi: DecimalText;
@@ -170,6 +172,7 @@ export function decodeSeriesPoint(value: unknown): CockpitSeriesPoint {
     ad_spend: decimalText(row.ad_spend),
     net_profit: decimalText(row.net_profit),
     forecast_profit: decimalText(row.forecast_profit),
+    forecast_quality: decodeForecastQuality(row.forecast_quality),
     roi_real: requiredDecimalText(row.roi_real),
     roi_breakeven: requiredDecimalText(row.roi_breakeven),
     ad_system_actual_roi: requiredDecimalText(row.ad_system_actual_roi),

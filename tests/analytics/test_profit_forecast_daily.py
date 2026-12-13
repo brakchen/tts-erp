@@ -222,6 +222,89 @@ def test_both_paths_and_real_reconciliation(db_session, setup):
     assert check["totals"]["matched_error_components_cny"]["cost"] == 5
 
 
+def test_successful_refund_uses_known_vnd_at_close(db_session, setup):
+    shop, publish, order = setup
+    cases = {}
+    for key, amount, currency in (
+        ("full", 400000, "VND"),
+        ("partial", 100000, "VND"),
+        ("missing", None, "VND"),
+        ("currency", 400000, "USD"),
+    ):
+        item = order(key, delivered_at=CUT - 2 * HOUR)
+        cases[key] = item.id
+        _add(
+            db_session,
+            Case(
+                shop_pk=shop.id,
+                order_pk=item.id,
+                external_case_id=f"TEST_SUCCESS_{key}",
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+                refund_amount=amount,
+                currency=currency,
+                synced_at=CUT - HOUR,
+            ),
+        )
+    report = review_run(db_session, UUID(publish()["run_id"]), known_at=CUT + HOUR)
+    rows = {r["order_pk"]: r for r in report["orders"]}
+    full, partial = rows[cases["full"]], rows[cases["partial"]]
+    assert full["stage"] == "REFUND" and full["expected_cny"] == -35
+    assert partial["stage"] == "PARTIAL"
+    assert Decimal(partial["features"]["refund_ratio"]) == Decimal("0.25")
+    for key in ("missing", "currency"):
+        row = rows[cases[key]]
+        assert row["stage"] == "SIGNED" and row["features"]["claim_live"]
+        assert "unpriced_refund" in row["features"]["quality_flags"]
+
+
+def test_processing_full_refund_caps_stale_proceeds_and_retains_fees(db_session, setup):
+    shop, publish, order = setup
+    orders = {}
+    for key, amount, net, posted in (
+        ("old_sale", 400000, 320000, 0),
+        ("fees", 400000, -8000, -100000),
+        ("posted", 400000, 24000, -400000),
+        ("partial", 100000, 320000, 0),
+    ):
+        item = order(key, delivered_at=CUT - 4 * HOUR)
+        orders[key] = item.id
+        _tx(db_session, item, CUT - 2 * HOUR, net, status="PROCESSING", refund=posted)
+        _add(
+            db_session,
+            Case(
+                shop_pk=shop.id,
+                order_pk=item.id,
+                external_case_id=f"TEST_PROCESSING_{key}",
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+                refund_amount=amount,
+                currency="VND",
+                synced_at=CUT - HOUR,
+            ),
+        )
+    report = review_run(db_session, UUID(publish()["run_id"]), known_at=CUT + HOUR)
+    rows = {r["order_pk"]: r for r in report["orders"]}
+    for key, original, estimated, profit in (
+        ("old_sale", 320000, 0, -30),
+        ("fees", -8000, -8000, -32),
+    ):
+        row = rows[orders[key]]
+        assert row["selected_model"] == "processing"
+        assert row["expected_cny"] == row["stress_cny"] == profit
+        assert row["features"]["routing_reason"] == "full_refund_pending"
+        params = row["features"]["parameters"]
+        assert Decimal(params["success_refund_vnd"]) == 400000
+        assert Decimal(params["statement_net_vnd"]) == original
+        assert Decimal(params["estimated_net_vnd"]) == estimated
+    # Already-reflected refunds (even with compensation) and partial claims
+    # retain the original processing formula, 4000 VND/CNY and cost of 30.
+    for key, profit in (("posted", -24), ("partial", 50)):
+        row = rows[orders[key]]
+        assert row["features"]["routing_reason"] == "visible_statement_net"
+        assert row["expected_cny"] == row["stress_cny"] == profit
+
+
 def test_historical_versions_and_multiple_applications(db_session, setup):
     shop, publish, order = setup
     o = order(

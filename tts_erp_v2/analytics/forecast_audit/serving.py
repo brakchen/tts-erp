@@ -210,6 +210,7 @@ def score(
     cost_cny: Decimal,
     fx: Decimal,
     statement_vnd: Decimal | None = None,
+    pending_full_refund: bool = False,
 ) -> Prediction:
     if day < bundle.fit_day:
         raise ValueError("model fitted after scoring date")
@@ -243,9 +244,16 @@ def score(
         recover = (
             "cancelled" in f.event_times and f.overseas_age < 0 and statement_vnd == 0
         )
-        expected = statement_vnd / fx - (ZERO if recover else cost_cny)
         selected, reason = "processing", "visible_statement_net"
         params["statement_net_vnd"] = statement_vnd
+        net = statement_vnd
+        if pending_full_refund:
+            # Preserve the original receipt and any net fees. The forthcoming
+            # refund removes proceeds, it is not a second charge against net.
+            reason = "full_refund_pending"
+            net = min(ZERO, statement_vnd)
+            params["estimated_net_vnd"] = net
+        expected = net / fx - (ZERO if recover else cost_cny)
         candidates = {
             k: Candidate(expected_cny=expected)
             for k in ("processing", "v14", "cat", "age_half")

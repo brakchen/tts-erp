@@ -27,7 +27,7 @@ type TrendOptionShape = {
   grid: { left: number; right: number; top: number; bottom: number; containLabel: boolean };
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
   legend: { data: string[]; selectedMode: boolean };
-  tooltip: { formatter: (params: { seriesName: string; marker: string; value: number | null; name: string }[]) => string };
+  tooltip: { formatter: (params: { seriesName: string; marker: string; value: number | null; name: string; dataIndex?: number }[]) => string };
   series: { name: string; type: string; yAxisIndex: number; data: (number | null)[] }[];
   dataZoom: { type?: string; xAxisIndex?: number; yAxisIndex?: number; orient?: string; filterMode?: string }[];
 };
@@ -65,6 +65,22 @@ describe('cockpit trend chart', () => {
     expect(tooltip(-17.25)).toContain('预测净利: ¥-17.25');
     expect(tooltip(null)).toContain('预测净利: —');
     expect(tooltip(0)).toContain('预测净利: ¥0.00');
+  });
+
+  it('uses the hovered point for coverage, marks partial zeroes and leaves unavailable days empty', () => {
+    const partial = { total_count: 4, covered_count: 1, estimated_count: 2, missing_count: 1, coverage_rate: '0.2500' };
+    const absent = { total_count: 3, covered_count: 0, estimated_count: 0, missing_count: 3, coverage_rate: '0' };
+    const option = buildTrendOption([
+      { ...rows[0], forecast_profit: '0', forecast_quality: partial },
+      { ...rows[1], forecast_quality: absent },
+    ]) as unknown as TrendOptionShape;
+    expect(option.series[4]).toMatchObject({ data: [{ value: 0, symbol: 'emptyDiamond' }, null], connectNulls: false });
+    const tooltip = (dataIndex: number, seriesName = '预测净利') => option.tooltip.formatter([
+      { dataIndex, name: '11-01', seriesName, value: dataIndex ? null : 0, marker: '' },
+    ]);
+    expect(tooltip(0)).toMatch(/¥0.00.*覆盖 25.00%.*补估 2 单.*部分汇总.*1 单未计入/);
+    expect(tooltip(1)).toMatch(/—.*无法估值.*3 单未计入/);
+    expect(tooltip(0, '净利')).not.toContain('覆盖');
   });
 
   it('zooms the date axis and the money axis while the order-count axis keeps its automatic scale', () => {

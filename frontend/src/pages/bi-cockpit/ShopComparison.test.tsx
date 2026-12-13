@@ -128,6 +128,22 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   expect(fetchMock.mock.calls[0]?.[0]).toContain('period=week');
 });
 
+it('shows server coverage including cancellations and keeps a partially valued profit visible', async () => {
+  const rows = [
+    { ...matrix.rows[2], forecast_quality: { total_count: 8, covered_count: 5, estimated_count: 2, missing_count: 1, coverage_rate: '0.6250' } },
+    { ...matrix.rows[1], forecast_quality: { total_count: 1, covered_count: 0, estimated_count: 0, missing_count: 1, coverage_rate: '0' } },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ rows }))));
+  renderComparison();
+  const table = await screen.findByRole('table');
+  const partial = within(table).getByRole('row', { name: /5店-TEST/ });
+  expect(within(partial).getByText('127.25')).toBeVisible();
+  expect(within(partial).getByText('覆盖 62.50% · 补估 2 单')).toBeVisible();
+  expect(within(partial).getByText('部分汇总 · 1 单未计入')).toBeVisible();
+  expect(within(partial).getByTitle(/5\/8 单，含取消/)).toBeVisible();
+  expect(within(table).getByText('无法估值 · 1 单未计入')).toBeVisible();
+});
+
 it('requests the custom range instead of the preset when range is set', async () => {
   const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ rows: [] })));
   vi.stubGlobal('fetch', fetchMock);

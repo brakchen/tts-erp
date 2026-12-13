@@ -405,12 +405,101 @@ def test_completed_return_case_links_full_loss_without_double_count(
     assert row.evidence["signals"][0]["code"].startswith("case.")
 
 
+def test_success_reopens_paid_sale_until_all_refunds_appear(db_session, archived):
+    order, _, _ = archived
+    _tx(db_session, order, CUT, 160000)
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    for index, amount in enumerate((160000, 40000)):
+        _add(
+            db_session,
+            Case(
+                shop_pk=order.shop_pk,
+                order_pk=order.id,
+                external_case_id=f"TEST_SUCCESS_{index}",
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+                updated_at_source=CUT + DAY,
+                synced_at=CUT + DAY,
+                refund_amount=amount,
+                currency="VND",
+            ),
+        )
+    seen = CUT + 2 * DAY
+    facts = settlement._facts(db_session, [order.id], seen)[order.id]
+    assert not facts.open_case and facts.refunded
+    assert facts.success_refund == facts.refund == 200000
+    assert sync_outcomes(db_session, observed_at=seen) == 1
+    _tx(db_session, order, seen, -40000, refund=-40000)
+    assert sync_outcomes(db_session, observed_at=seen + DAY) == 1
+    _tx(db_session, order, seen + DAY, -122000, refund=-160000)
+    assert sync_outcomes(db_session, observed_at=seen + 2 * DAY) == 1
+    sale, reopened, incomplete, settled = _history(db_session, order)
+    assert sale.status == "confirmed" and sale.net_vnd == 160000
+    for row in (reopened, incomplete):
+        assert row.status == "provisional" and row.outcome is None
+        assert "refund_pending" in row.evidence["reason_codes"]
+    assert settled.status == "confirmed" and settled.outcome == "full_loss"
+    assert settled.net_vnd == -2000
+
+
+@pytest.mark.parametrize(
+    ("amount", "currency", "expected"),
+    [(40000, "VND", "partial"), (None, "VND", None), (40000, "USD", None)],
+)
+def test_success_requires_verified_amount(
+    db_session, archived, amount, currency, expected
+):
+    order, _, _ = archived
+    _add(
+        db_session,
+        Case(
+            shop_pk=order.shop_pk,
+            order_pk=order.id,
+            external_case_id="TEST_SUCCESS",
+            case_type="REFUND_ONLY",
+            status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+            synced_at=CUT,
+            refund_amount=amount,
+            currency=currency,
+        ),
+    )
+    _tx(db_session, order, CUT, 120000, refund=-40000)
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    row = _history(db_session, order)[0]
+    assert row.outcome == expected
+    assert (row.status == "confirmed") == bool(expected)
+    assert row.net_vnd == 120000
+    if expected:
+        # An additional unpriced case makes it impossible to attribute the
+        # single receipt's refund to the SUCCESS case with certainty.
+        _add(
+            db_session,
+            Case(
+                shop_pk=order.shop_pk,
+                order_pk=order.id,
+                external_case_id="TEST_OTHER_REFUND",
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_COMPLETE",
+                synced_at=CUT + DAY,
+            ),
+        )
+        assert sync_outcomes(db_session, observed_at=CUT + 2 * DAY) == 1
+        assert (
+            "refund_pending" in _history(db_session, order)[-1].evidence["reason_codes"]
+        )
+
+
 @pytest.mark.parametrize(
     ("codes", "net", "expected"),
     [
         ([], None, "recovered"),
         ([110101], 0, "recovered"),
         ([38301, 80101], -10000, "full_loss"),
+        ([38301, 100101], 0, "full_loss"),
+        ([100101], -10000, "full_loss"),
+        ([50101, 100101], 0, None),
+        ([110101, 100101], 0, None),
+        ([100101, 38301], 0, None),
         ([38301], 0, None),
     ],
 )
@@ -455,6 +544,115 @@ def test_cancel_needs_positive_evidence(db_session, archived, codes, net, expect
     assert row.outcome == expected
     if expected == "recovered":
         assert row.net_vnd == 0
+
+
+def test_pre_dispatch_cancellation_with_buyer_refund_clears_on_payment(
+    db_session, archived
+):
+    order, _, _ = archived
+    order.status = "CANCELLED"
+    order.delivered_at = None
+    order.cancelled_at = CUT
+    _add(
+        db_session,
+        Case(
+            shop_pk=order.shop_pk,
+            order_pk=order.id,
+            external_case_id="TEST_CANCEL_BEFORE_SHIPMENT",
+            case_type="CANCELLATION",
+            status="CANCELLATION_REQUEST_COMPLETE",
+            synced_at=CUT,
+        ),
+    )
+    statement, _ = _tx(db_session, order, CUT, 0, refund=-200000, status="PROCESSING")
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    statement.raw_record_id = _status(db_session, statement, CUT + DAY, "PAID").id
+    db_session.flush()
+    assert sync_outcomes(db_session, observed_at=CUT + 2 * DAY) == 1
+    pending, settled = _history(db_session, order)
+    assert pending.status == "provisional"
+    assert settled.status == "confirmed" and settled.outcome == "recovered"
+    assert settled.net_vnd == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,  # Both shipment rows, but only the first tracking event is visible.
+        {"packages": [{"id": "TEST_PACKAGE_0"}, {"id": "TEST_PACKAGE_1"}]},
+        {
+            "packages": [{"id": "TEST_PACKAGE_0"}],
+            "line_items": [
+                {"package_id": "TEST_PACKAGE_0"},
+                {"package_id": "TEST_PACKAGE_1"},
+            ],
+        },
+    ],
+)
+def test_all_packages_lost_then_compensated(db_session, archived, payload):
+    order, _, _ = archived
+    order.status = "CANCELLED"
+    order.delivered_at = None
+    order.cancelled_at = CUT
+    if payload:
+        order.raw_record_id = _add(
+            db_session,
+            RawRecord(
+                endpoint="/order/202309/orders/search",
+                external_id=order.order_id,
+                payload={"id": order.order_id, **payload},
+                synced_at=CUT,
+                captured_at=CUT,
+            ),
+        ).id
+    _tx(db_session, order, CUT, 0, refund=-200000)
+    for i in range(2):
+        shipment = _add(
+            db_session,
+            Shipment(
+                order_pk=order.id,
+                external_package_id=f"TEST_PACKAGE_{i}",
+                # Search initially persists just the first stub.
+                synced_at=CUT + i * DAY if payload else CUT,
+            ),
+        )
+        _add(
+            db_session,
+            TrackingEvent(
+                shipment_id=shipment.id,
+                external_event_key=f"TEST_LOST_{i}",
+                action_code=100101,
+                event_at=CUT,
+                synced_at=CUT + i * DAY,
+            ),
+        )
+    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    assert sync_outcomes(db_session, observed_at=CUT + 2 * DAY) == 1
+    _tx(db_session, order, CUT + 2 * DAY, 60000)
+    assert sync_outcomes(db_session, observed_at=CUT + 3 * DAY) == 1
+    assert sync_outcomes(db_session, observed_at=CUT + 4 * DAY) == 0
+    pending, loss, compensated = _history(db_session, order)
+    assert pending.status == "provisional" and pending.outcome is None
+    assert loss.status == "confirmed" and loss.outcome == "full_loss"
+    assert loss.net_vnd == 0 and "package_lost" in loss.evidence["reason_codes"]
+    assert compensated.status == "confirmed" and compensated.outcome == "partial"
+    assert "loss_compensation" in compensated.evidence["reason_codes"]
+    assert compensated.net_vnd / compensated.fx_vnd_per_cny - compensated.cost_cny == -5
+
+
+def test_single_package_declarations_are_not_a_split():
+    assert not settlement._missing_packages(
+        {"TEST_PACKAGE"},
+        [{"id": "TEST_PACKAGE"}],
+        [{"package_id": "TEST_PACKAGE"}, {"package_id": "TEST_PACKAGE"}],
+    )
+    assert not settlement._missing_packages(
+        {"TEST_ORDER_ID"}, [], [{"package_id": "TEST_PACKAGE"}]
+    )
+    assert settlement._missing_packages(
+        {"TEST_PACKAGE"}, [{"id": "TEST_PACKAGE"}, {}], []
+    )
+    assert settlement._missing_packages({"TEST_PACKAGE"}, [{"id": "TEST_OTHER"}], [])
 
 
 def test_return_pending_then_withdrawn_reopens_sale(db_session, archived):

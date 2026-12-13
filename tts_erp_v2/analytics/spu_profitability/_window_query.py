@@ -9,6 +9,7 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal
 from tts_erp_v2.analytics.spu_profitability import (
     _context,
     _formula_v10,
@@ -414,15 +415,17 @@ def _query_spu_roi(
     # 大盘口径（row_count 与 scope 计数）覆盖宽集合里的全部 SPU；建行仍只针对
     # 有活动的 SPU，避免为无活动 SPU 白算公式与投影。
     wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
-    contributions: dict[int, Decimal | None] = {}
+    contributions: dict[int, ForecastTotal] = {}
+    forecast_total = None
     model_total = None
     if model_profit:
         from ._model_profit import read_model_profit
 
-        contributions, model_total = read_model_profit(
+        contributions, forecast_total, model_spend = read_model_profit(
             sess, shop_pk=shop_pk, catalog=wide_cats, start=w_start, end=w_end,
             now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
         )
+        model_total = forecast_total.profit(model_spend)
 
     for cat in wide_cats:
         pk = int(cat["spu_pk"])
@@ -478,8 +481,7 @@ def _query_spu_roi(
         projection = _formula_v10.calculate_projection(proj_in)
         profit = formula.net_profit_cny
         if model_profit:
-            amount = contributions.get(pk, Decimal(0))
-            profit = amount - formula.spend_cny if amount is not None else None
+            profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
 
         all_rows.append(
             {
@@ -973,6 +975,8 @@ def _query_spu_roi(
         totals=totals,
         basis=basis,
         price_stats=price_stats,
+        forecast_total=forecast_total,
+        forecast_by_spu=contributions if model_profit else None,
     )
 
 

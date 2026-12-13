@@ -1,4 +1,6 @@
-export const forecastProfitNote = '按订单创建日统计，预测净利 = 已结算实际利润 + 未结算订单的昨日 V15 客观预测 − 当日广告费。数据不全时显示「—」。';
+import { coverageHint, type ForecastQuality } from '../../shared/forecast-quality';
+
+export const forecastProfitNote = `按订单创建日统计，预测净利 = 已结算实际利润 + 未结算订单的昨日 V15 客观预测 + 补估利润 − 当日广告费。${coverageHint}`;
 
 export const metrics = {
   gmv: 'GMV', orders: '单量', adRoi: '广告 ROI', breakeven: '广告保本 ROI',
@@ -27,11 +29,12 @@ export function presetToRange(period: Period, now = new Date()): { start: string
   start.setDate(start.getDate() - (presetDays[period] - 1));
   return { start: isoDay(start), end: isoDay(end) };
 }
-export type Point = { date: string; values: Values };
+export type Point = { date: string; values: Values; forecast_quality?: ForecastQuality };
 export interface ComparisonRow {
   shopPk: number | null;
   name: string;
   current: Values;
+  forecast_quality?: ForecastQuality;
   defaultPriceLines: number;
   missingSales: number;
   unlinkedLines: number;

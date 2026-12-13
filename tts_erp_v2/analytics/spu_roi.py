@@ -549,6 +549,8 @@ def _overview_payload(
     items: list[dict[str, Any]] = []
     for row in result.items:
         payload = _row_payload(row)
+        if result.forecast_by_spu is not None:
+            payload["forecast_quality"] = result.forecast_by_spu[row.spu_pk].quality()
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
             if stats is not None:
@@ -556,6 +558,8 @@ def _overview_payload(
                 payload["priceCoverage"] = _price_coverage_payload(stats.coverage)
         items.append(payload)
     totals = _totals_payload(result.totals)
+    if result.forecast_total is not None:
+        totals["forecast_quality"] = result.forecast_total.quality()
     meta = _meta_payload(result, scope)
     if price_stats is not None:
         totals["priceStats"] = _price_stats_payload(price_stats.totals)
@@ -740,6 +744,6 @@ def list_spu_roi(
         payload["meta"]["presentation"]["pnl_hints"] = {
             **_PNL_HINTS,
             "net_profit": "按订单创建日归集已结算实际贡献和未结清 V15 客观预测，按商品销售额占比分摊后扣除商品广告费。",
-            "unsettled": "未结清利润使用越南昨日正式 V15 批次，缺少必要数据时显示 —。",
+            "unsettled": "优先使用越南昨日正式 V15 批次。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
         }
     return payload

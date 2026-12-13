@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Card, Disclosure, Modal } from '@heroui/react';
+import { coverageHint, displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type Overview, type RecordValue } from './contracts';
 import { displayDecimal } from '../ad-daily/query';
 import { reportingDate } from './query';
 
 export const modelProfitLabel = '预测净利润 · V15';
-export const modelProfitHint = '按订单创建日统计。已结算订单取实际贡献利润，未结清订单取越南昨日正式 V15 客观预测。同一订单优先按各 SPU 的销售额占比分摊贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。缺少必要数据时显示 —。';
+export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单优先取越南昨日正式 V15 客观预测。同一订单优先按各 SPU 的销售额占比分摊贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
 
 const decimalDisplay = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percentDisplay = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -180,6 +181,7 @@ function ProfitHelp({ meta, modelProfit }: { meta: RecordValue; modelProfit: boo
 }
 
 export function Summary({ data, scope, dataPending, feeFacts, projectionControl, modelProfit = false }: { data: Overview; modelProfit?: boolean; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
+  const quality = modelProfit ? displayForecastQuality(data.totals.forecast_quality) : undefined;
   const projection = optionalRecord(data.meta.projection);
   const presentation = optionalRecord(data.meta.presentation);
   const profitMeta = modelProfit ? { ...data.meta, presentation: {
@@ -189,7 +191,14 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
   return <section id="summaries" className="erp-overview space-y-4" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading"><div><h2 className="erp-section-heading">经营概览</h2></div><span className="erp-report-range">{scope ?? '—'} · CNY</span></header>
-    <div className="erp-overview-kpis"><Metrics values={data.totals} meta={profitMeta} metrics={modelProfit ? modelKpis : kpiMetrics} labels={modelProfit ? { net_profit: modelProfitLabel } : undefined} prefix="kpi-" /></div>
+    <div className="erp-overview-kpis">
+      <Metrics values={data.totals} meta={profitMeta} metrics={modelProfit ? modelKpis : kpiMetrics} labels={modelProfit ? { net_profit: modelProfitLabel } : undefined} prefix="kpi-" />
+      {quality && <p className="flex flex-wrap gap-x-3 pb-3 text-sm text-muted" title={coverageHint}>
+        <span>预测净利润 · {quality.detail}</span>
+        {quality.estimated && <span>{quality.estimated}</span>}
+        {quality.missing && <strong className="text-danger">{quality.missing}</strong>}
+      </p>}
+    </div>
     <div className="erp-overview-grid">
       <Card aria-label="销售"><Card.Header><Card.Title>销售</Card.Title></Card.Header><Card.Content>
         <div className="erp-overview-primary"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} metrics={[[ 'GMV', 'gmv', 'sum-gmv' ]]} /></div>
@@ -205,7 +214,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>
         <section id="projection-basis-card" className="erp-projection-basis" aria-label="历史预测依据">
           <header className="erp-overview-heading"><div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">历史预测依据</h3></div><span className="erp-report-range">计算日 {calculatedDay ?? '—'}</span></header>
-          {modelProfit && <p className="erp-table-meta">回看天数仅用于预计净收入、全损等指标。预测净利润使用越南昨日正式 V15 批次。</p>}
+          {modelProfit && <p className="erp-table-meta">回看天数仅用于预计净收入、全损等指标。未结清订单优先使用越南昨日正式 V15 批次。</p>}
           <div className="erp-projection-window"><p className="op-projection-window erp-table-meta">样本：<span id="projection-sample-window">{text(projection.sample_start)} ~ {text(projection.sample_end)}</span></p><span className="erp-table-meta">跳过最近 {displayValue(projection.maturity_lag_days)} 天</span></div>
           <Metrics values={data.totals} meta={data.meta} metrics={projectedMetrics.filter((item) => ['projection_delivered_basis_order_count', 'projection_delivered_full_loss_order_count', 'delivered_full_loss_rate'].includes(item[1]))} />
         </section>

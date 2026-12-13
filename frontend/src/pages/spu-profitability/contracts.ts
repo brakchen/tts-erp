@@ -1,9 +1,10 @@
 import { decodeShopAlias } from '../../shared/shop-name';
+import { decodeForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 export type RecordValue = Record<string, unknown>;
 export interface Shop { id: string; shop_id: string; account_name: string | null; shop_alias?: string | null; region: string | null }
 export interface Option { spu_id: string; title: string | null; status: string | null }
-export interface ProfitRow extends RecordValue { spu_pk: string; spu_id: string; title: string | null; status: string | null; main_image_url: string | null }
-export interface Overview { items: ProfitRow[]; total: number; totals: RecordValue; meta: RecordValue }
+export interface ProfitRow extends RecordValue { spu_pk: string; spu_id: string; title: string | null; status: string | null; main_image_url: string | null; forecast_quality?: ForecastQuality }
+export interface Overview { items: ProfitRow[]; total: number; totals: RecordValue & { forecast_quality?: ForecastQuality }; meta: RecordValue }
 export function record(value: unknown): RecordValue { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('服务器返回的数据结构不完整'); return value as RecordValue; }
 export function optionalRecord(value: unknown): RecordValue { return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {}; }
 export function identity(value: unknown): string { if (typeof value === 'string' && value || typeof value === 'number' && Number.isSafeInteger(value)) return String(value); throw new Error('服务器未提供有效标识'); }
@@ -19,7 +20,11 @@ export function decodeOverview(value: unknown): Overview {
 /** During a rolling release a legacy response must not be presented as V15. */
 export function decodeModelOverview(value: unknown): Overview {
   const data = decodeOverview(value);
-  if (data.meta.profit_basis === 'model') return data;
+  if (data.meta.profit_basis === 'model') {
+    decodeForecastQuality(data.totals.forecast_quality);
+    for (const row of data.items) decodeForecastQuality(row.forecast_quality);
+    return data;
+  }
   const missing = { net_profit: null, profit_status: 'unavailable' };
   return {
     ...data,

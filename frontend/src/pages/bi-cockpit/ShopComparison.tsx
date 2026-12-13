@@ -3,6 +3,7 @@ import { toast } from '@heroui/react';
 import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
+import { decodeForecastQuality, displayForecastQuality } from '../../shared/forecast-quality';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
@@ -47,11 +48,13 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
       params.set('end_date', range.end);
     } else {
       params.set('period', period);
+      if (period === 'all') params.set('through_yesterday', 'true');
     }
     withinRequestLifetime(controller, signal =>
       requestJson<Comparison>(rootPath, '/v2/bi/shop-comparison?' + params.toString(), { signal }))
       .then(({ data: response }) => {
         if (!Array.isArray(response?.rows)) throw new Error('invalid response');
+        for (const row of response.rows) decodeForecastQuality(row.forecast_quality);
         if (current) {
           lastRowCount.current = response.rows.length;
           setData(response);
@@ -92,8 +95,11 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
               <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
-                return <td key={k} className="px-2 py-0.5 leading-tight">
+                const quality = k === 'forecast' ? displayForecastQuality(row.forecast_quality) : undefined;
+                return <td key={k} className="px-2 py-0.5 leading-tight" title={quality?.detail}>
                   <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                  {quality && <span className="block text-xs font-normal text-muted">{[quality.coverage, quality.estimated].filter(Boolean).join(' · ')}</span>}
+                  {quality?.missing && <span className="block text-xs font-semibold text-danger">{quality.missing}</span>}
                 </td>;
               })}</tr>)}</tbody>
           </table>

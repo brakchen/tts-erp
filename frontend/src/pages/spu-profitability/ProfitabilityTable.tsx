@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
+import { displayForecastQuality } from '../../shared/forecast-quality';
 import { pathFor } from '../../shared/api/paths';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
 import { displayPercent, displayValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
@@ -71,14 +72,33 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
         const tags = document.createElement('div'); tags.className = 'erp-profit-flags'; for (const [show, key, textValue, tip] of flags) if (show) { const span = document.createElement('span'); span.dataset.flag = key; span.textContent = textValue; if (tip) span.title = text(tip); tags.append(span); }
         facts.append(tags); wrap.append(facts); return wrap;
       };
-      const formatter = (cell: Cell) => { const row = cell.getData(); const field = cell.getField(); const output = document.createElement('span'); if (field === 'net_profit' && row.profit_status === 'loss') output.className = 'text-danger'; output.textContent = ['effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field) ? displayPercent(cell.getValue()) : `${field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && cell.getValue() != null ? '≈' : ''}${displayValue(cell.getValue())}`; return output; };
+      const formatter = (cell: Cell) => {
+        const row = cell.getData();
+        const field = cell.getField();
+        const output = document.createElement('span');
+        if (field === 'net_profit' && row.profit_status === 'loss') output.className = 'text-danger';
+        output.textContent = ['effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field)
+          ? displayPercent(cell.getValue())
+          : `${field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && cell.getValue() != null ? '≈' : ''}${displayValue(cell.getValue())}`;
+        const quality = modelProfit && field === 'net_profit' ? displayForecastQuality(row.forecast_quality) : undefined;
+        if (quality) {
+          output.title = quality.detail;
+          for (const line of [quality.coverage, quality.estimated, quality.missing].filter(Boolean)) {
+            const note = document.createElement('small');
+            note.className = 'block whitespace-normal text-xs ' + (line === quality.missing ? 'font-semibold text-danger' : 'text-muted');
+            note.textContent = line;
+            output.append(note);
+          }
+        }
+        return output;
+      };
       const instance = new Tabulator(element, {
         // 原生复选框负责勾选；普通行点击只处理主图放大，不改变导出集合。
         selectableRows: 'highlight',
         columns: [{ title: '', field: 'pick', width: 44, minWidth: 44, maxWidth: 44, frozen: true, headerSort: false, resizable: false, hozAlign: 'center', headerHozAlign: 'center', formatter: 'rowSelection', titleFormatter: 'rowSelection' }, { title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
           ...columns.map(([title, field]) => ({
             title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter,
-            ...(modelProfit && field === 'net_profit' ? { title: modelProfitLabel, minWidth: 136, headerTooltip: modelProfitHint } : {}),
+            ...(modelProfit && field === 'net_profit' ? { title: modelProfitLabel, minWidth: 152, variableHeight: true, headerTooltip: modelProfitHint } : {}),
           })),
           ...priceGroups.map(([title, metric]) => ({ title, headerHozAlign: 'center', columns: ['mean', 'median'].map((kind) => ({ title: kind === 'mean' ? '平均值' : '中位数', field: `priceStats.${metric}.${kind}`, minWidth: 96, visible: state.current.prices, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter: (cell: Cell) => priceValue(cell.getValue(), metric === 'purchase' && optionalRecord(optionalRecord(cell.getData().priceStats)[metric]).estimated === true) })) }))],
         data: [], layout: 'fitColumns', renderVertical: 'basic', maxHeight: 'min(72vh, 880px)', sortMode: 'remote', columnDefaults: { headerWordWrap: true, vertAlign: 'middle' }, placeholder: '暂无商品',

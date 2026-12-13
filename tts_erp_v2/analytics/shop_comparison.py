@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Literal
@@ -16,6 +16,7 @@ from tts_erp_v2.analytics.forecast_audit.cohort import (
     order_amounts,
     read_orders,
 )
+from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal
 from tts_erp_v2.analytics.spu_profitability import (
     ProfitScope,
     conversion_rates,
@@ -57,7 +58,7 @@ class ComparisonWindow:
 
     def label(self) -> str:
         if self.start is None:
-            return "全部历史"
+            return f"全部历史（截至 {self.end}）" if self.end else "全部历史"
         return f"{self.start} 至 {self.end}"
 
 
@@ -75,7 +76,7 @@ class Facts:
     missing_sales: int = 0
     unlinked_lines: int = 0
     missing_loss_quantities: int = 0
-    forecast_contribution: Decimal | None = ZERO
+    forecast: ForecastTotal = field(default_factory=ForecastTotal)
 
     def add(self, other: Facts) -> None:
         self.gmv += other.gmv
@@ -90,10 +91,7 @@ class Facts:
         self.missing_sales += other.missing_sales
         self.unlinked_lines += other.unlinked_lines
         self.missing_loss_quantities += other.missing_loss_quantities
-        if self.forecast_contribution is None or other.forecast_contribution is None:
-            self.forecast_contribution = None
-        else:
-            self.forecast_contribution += other.forecast_contribution
+        self.forecast.add(other.forecast)
 
     @property
     def missing_prices(self) -> int:
@@ -117,7 +115,7 @@ class Facts:
     @property
     def forecast_profit(self) -> Decimal | None:
         # Both the model and confirmed results already include the cost of goods.
-        return None if self.forecast_contribution is None else self.forecast_contribution - self.ads
+        return self.forecast.profit(self.ads)
 
     def values(self) -> dict[str, str | None]:
         cost = self.cost
@@ -167,10 +165,15 @@ def _series(
     if start is None or end is None:
         return []
     days = (start + offset * DAY for offset in range((end - start).days + 1))
-    return [
-        {"date": day.isoformat(), "values": daily.get(day, Facts()).values()}
-        for day in days
-    ]
+    series = []
+    for day in days:
+        facts = daily.get(day, Facts())
+        series.append({
+            "date": day.isoformat(),
+            "values": facts.values(),
+            "forecast_quality": facts.forecast.quality(),
+        })
+    return series
 
 
 def matrix(shops: list[ShopPeriod]) -> dict:
@@ -203,6 +206,7 @@ def matrix(shops: list[ShopPeriod]) -> dict:
                 "shopPk": shop.shop_pk or None,
                 "name": shop.name,
                 "current": shop.current.values(),
+                "forecast_quality": shop.current.forecast.quality(),
                 "missingPrices": shop.current.missing_prices,
                 "defaultPriceLines": shop.current.default_price_lines,
                 "missingSales": shop.current.missing_sales,
@@ -274,14 +278,7 @@ def read_shop_days(
             session, shop_pk=pk, now=now, orders=orders, losses=losses, vnd_per_cny=vnd_per_cny,
         )
         for row in orders:
-            value = amounts[row["id"]]
-            if row["status"] == "CANCELLED" and value == ZERO and row["day"] not in days:
-                continue
-            bucket = days[row["day"]]
-            if value is None:
-                bucket.forecast_contribution = None
-            elif bucket.forecast_contribution is not None:
-                bucket.forecast_contribution += value
+            days[row["day"]].forecast.record(amounts[row["id"]])
     return dict(days)
 
 
@@ -345,8 +342,7 @@ def read_matrix(
     """One comparison matrix.
 
     ``start_date`` / ``end_date`` replace ``period`` with an explicitly chosen
-    window (both must be given together; the caller validates them).  Every shop
-    then uses the same absolute calendar days instead of its own local "today".
+    window. The all-history preset can also supply a common upper bound.
     """
     # Store numbers are business aliases, never internal primary keys.
     selected = []
@@ -358,8 +354,8 @@ def read_matrix(
         return matrix([])
     rates = conversion_rates(session)
     window = (
-        ComparisonWindow.for_range(start_date, end_date)
-        if start_date is not None and end_date is not None
+        ComparisonWindow(start_date, end_date)
+        if end_date is not None
         else None
     )
     periods = [

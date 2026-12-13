@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -31,6 +32,8 @@ from .repository import save_outcomes
 
 _STATEMENTS = "/finance/202309/statements"
 _ZERO = Decimal(0)
+PACKAGE_LOST = 100101
+REFUND_SUCCESS = "RETURN_OR_REFUND_REQUEST_SUCCESS"
 _MOVED = {
     30201,
     38301,
@@ -42,6 +45,7 @@ _MOVED = {
     41901,
     50101,
     80101,
+    PACKAGE_LOST,
     *range(70201, 70209),
 }
 Label = Literal["sale", "partial", "full_loss", "recovered"]
@@ -62,6 +66,15 @@ class Bill:
     reason_codes: tuple[str, ...] = ()
     signals: tuple[Signal, ...] = ()
     source_sha256: str = ""
+
+
+def _processing(bill: Bill) -> bool:
+    flags = set(bill.reason_codes)
+    return (
+        bill.net_vnd is not None
+        and "payment_processing" in flags
+        and flags <= {"payment_paid", "payment_processing", "raw_settlement"}
+    )
 
 
 def _raw_at(endpoint, external_id, cutoff: datetime, owner):
@@ -345,10 +358,56 @@ class _Facts:
     returned: set[int] = field(default_factory=set)
     refund: Decimal = _ZERO
     refunded: bool = False
+    unpriced_complete: bool = False
+    # None: no SUCCESS case. Zero: at least one amount cannot be verified.
+    success_refund: Decimal | None = None
     cancel_complete: bool = False
     delivered: bool = False
     shipped: bool = False
+    package_lost: bool = False
     open_case: bool = False
+
+
+def _refund_amount(amount: Decimal | None, currency: str | None) -> Decimal:
+    if currency == "VND" and amount is not None and Decimal(amount).is_finite():
+        return abs(Decimal(amount))
+    return _ZERO
+
+
+def _refund_pending(f: _Facts, bill: Bill | None) -> bool:
+    """An older paid sale can predate a successful refund by weeks."""
+    # Compare cumulative refunds across all cases. An old partial refund
+    # cannot also cover a subsequent SUCCESS on the same order.
+    return f.success_refund is not None and (
+        f.success_refund == 0
+        or f.unpriced_complete
+        or bill is None
+        or bill.refund_vnd < f.refund
+    )
+
+
+def _missing_packages(recorded: set[str], packages: Any, lines: Any) -> bool:
+    # Order ingestion may materialize just the first package. Check both
+    # declarations, including a split visible only on the order lines.
+    headers = packages if isinstance(packages, list) else []
+    items = lines if isinstance(lines, list) else []
+    declared = {
+        str(key)
+        for entry in headers
+        if isinstance(entry, dict)
+        and (key := entry.get("id") or entry.get("package_id"))
+    }
+    if not declared <= recorded or len(headers) > len(recorded):
+        return True
+    declared.update(
+        str(line["package_id"])
+        for line in items
+        if isinstance(line, dict) and line.get("package_id")
+    )
+    if len(headers) > 1 and len(declared) < len(headers):
+        return True
+    # A single package without a header ID can use the order ID as its stub.
+    return len(declared) > 1 and not declared <= recorded
 
 
 def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Facts]:
@@ -369,16 +428,23 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
     ):
         facts[line.order_pk].lines.append(line)
 
-    for owner, shipped, delivered in session.execute(
-        select(Shipment.order_pk, Shipment.shipped_at, Shipment.delivered_at).where(
-            Shipment.order_pk.in_(ids), Shipment.synced_at < cutoff
-        )
+    shipments: dict[int, dict[int, str]] = defaultdict(dict)
+    for owner, package, external, shipped, delivered in session.execute(
+        select(
+            Shipment.order_pk,
+            Shipment.id,
+            Shipment.external_package_id,
+            Shipment.shipped_at,
+            Shipment.delivered_at,
+        ).where(Shipment.order_pk.in_(ids), Shipment.synced_at < cutoff)
     ):
+        shipments[owner][package] = external
         facts[owner].shipped |= shipped is not None and shipped < cutoff
         facts[owner].delivered |= delivered is not None and delivered < cutoff
     events = (
         select(
             Shipment.order_pk,
+            TrackingEvent.shipment_id,
             TrackingEvent.action_code,
             TrackingEvent.event_at,
             TrackingEvent.synced_at,
@@ -393,9 +459,12 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
         )
         .order_by(TrackingEvent.id)
     )
-    for owner, code, event, seen in session.execute(events):
+    latest: dict[int, tuple[datetime, int]] = {}
+    for owner, package, code, event, seen in session.execute(events):
         f = facts[owner]
         f.codes.add(code)
+        if package not in latest or event >= latest[package][0]:
+            latest[package] = (event, code)
         f.signals.append(
             Signal(
                 code=f"tracking.{code}",
@@ -403,6 +472,30 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
                 first_seen_at=max(event, seen),
             )
         )
+
+    # One lost parcel must not write off an entire split shipment.
+    for owner, packages in shipments.items():
+        f = facts[owner]
+        f.package_lost = (
+            not f.delivered
+            and not f.codes & {50101, 80101, 110101}
+            and all(p in latest and latest[p][1] == PACKAGE_LOST for p in packages)
+        )
+
+    lost = [pk for pk, f in facts.items() if f.package_lost]
+    if lost:
+        raw_orders = (
+            select(SalesOrder.id, Raw.payload["packages"], Raw.payload["line_items"])
+            .join(Raw, Raw.id == SalesOrder.raw_record_id)
+            .where(
+                SalesOrder.id.in_(lost),
+                Raw.synced_at < cutoff,
+                Raw.captured_at < cutoff,
+            )
+        )
+        for owner, headers, items in session.execute(raw_orders):
+            if _missing_packages(set(shipments[owner].values()), headers, items):
+                facts[owner].package_lost = False
 
     cases = (
         select(
@@ -433,10 +526,17 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
             continue
         if case.status == "CANCELLATION_REQUEST_COMPLETE":
             f.cancel_complete = True
-        elif case.status == "RETURN_OR_REFUND_REQUEST_COMPLETE":
+        elif case.status in {"RETURN_OR_REFUND_REQUEST_COMPLETE", REFUND_SUCCESS}:
             f.refunded = True
-            if case.refund_amount and case.currency == "VND":
-                f.refund += abs(case.refund_amount)
+            amount = _refund_amount(case.refund_amount, case.currency)
+            f.refund += amount
+            if case.status == REFUND_SUCCESS:
+                if amount == 0:
+                    f.success_refund = _ZERO
+                elif f.success_refund != 0:
+                    f.success_refund = (f.success_refund or _ZERO) + amount
+            elif not amount:
+                f.unpriced_complete = True
             if case.case_type == "RETURN_AND_REFUND":
                 f.returned.update(
                     r.sales_order_line_id for r in group if r.sales_order_line_id
@@ -469,6 +569,9 @@ def _classify(
     if f.open_case:
         reasons.add("open_case")
         return None
+    if _refund_pending(f, bill):
+        reasons.add("refund_pending")
+        return None
     if bill is not None and bill.net_vnd is None:
         return None
     overseas_return = {38301, 80101} <= f.codes
@@ -479,16 +582,28 @@ def _classify(
         or order.status in {"DELIVERED", "COMPLETED"}
     )
     net = bill.net_vnd if bill else None
+    if f.package_lost and not delivered:
+        reasons.add("package_lost")
+        if net is None:
+            return None
+        if net > 0:
+            # Positive compensation reduces the financial loss. The goods
+            # are still gone: partial keeps the original cost in the P&L.
+            reasons.add("loss_compensation")
+            return "partial"
+        return "full_loss"
     cancelled = order.cancelled_at is not None and order.cancelled_at < cutoff
     if cancelled or order.status == "CANCELLED":
         if overseas_return and net is not None and net <= 0:
             reasons.add("overseas_return")
             return "full_loss"
-        if delivered or f.codes & _MOVED or f.refunded or (bill and bill.refund_vnd):
+        if delivered or f.codes & _MOVED or f.refunded:
             return None
-        if net == 0 and 110101 in f.codes:
+        if net == 0 and 110101 in f.codes and bill and not bill.refund_vnd:
             reasons.add("domestic_return")
             return "recovered"
+        # Reversing the buyer's payment on a cancelled, never-shipped
+        # order does not imply a return of shipped inventory.
         if (
             cancelled
             and order.status == "CANCELLED"
