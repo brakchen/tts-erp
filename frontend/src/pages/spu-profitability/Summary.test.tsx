@@ -97,6 +97,27 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(within(profit).getByText('预计新增全损（件）')).toBeInTheDocument();
 });
 
+it('keeps focused zero and missing projections distinct from the current profit and legacy hints', async () => {
+  const meta = { profit_basis: 'model_projection', presentation: { summary_hints: { projected_net_profit: 'TEST 旧样本利润' } } };
+  const totals = { net_profit: '-9.25', profit_status: 'loss', projected_net_revenue: '33.25', projected_net_profit: null };
+  const view = render(<Summary data={{ items: [], total: 0, meta, totals }} />);
+  expectProfitHeadlines();
+  expect(document.getElementById('sum-net-profit')).toHaveClass('text-danger');
+  expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('33.25');
+  const ids = ['sum-projected-net-profit', 'kpi-projected-net-profit'];
+  for (const id of ids) expect(document.getElementById(id)).toHaveTextContent(/^—$/);
+  view.rerender(<Summary data={{ items: [], total: 0, meta, totals: { ...totals, projected_net_profit: '0.0000' } }} />);
+  for (const id of ids) {
+    expect(document.getElementById(id)).toHaveTextContent(/^0\.00$/);
+    expect(document.getElementById(id)).not.toHaveClass('text-danger');
+  }
+  await userEvent.click(screen.getByRole('button', { name: '查看利润与 ROI 口径' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveTextContent(/预计净利润.*整店.*V15.*广告费只扣一次.*30\/90 天样本/);
+  expect(dialog).not.toHaveTextContent('TEST 旧样本利润');
+  expect(within(dialog).queryByLabelText('利润扣减明细')).toBeNull();
+});
+
 it('separates the reporting dates from the server sample and keeps the sample inside profit', () => {
   const data = { items: [], total: 0, totals: {}, meta: { projection: { calculated_at: '2026-11-25T18:00:00Z', sample_start: '2026-10-20', sample_end: '2026-11-18', lookback_days: 30, maturity_lag_days: 7 } } };
   const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" projectionControl={<button>TEST 样本切换</button>} />);

@@ -542,7 +542,11 @@ def _meta_payload(
     }
 
 
-def _profit_comparison_payload(comparison) -> dict[str, Any]:
+def _profit_comparison_payload(comparison, *, projection_only: bool) -> dict[str, Any]:
+    if projection_only:
+        # Revenue remains the historical estimate in this profile. Do not
+        # expose model costs as if they reconciled that different estimate.
+        return {"forecast_quality": comparison.forecast.quality()}
     return {
         "current_net_profit": _fmt(comparison.current_net_profit, _MONEY_Q),
         "projected_cogs_total": _fmt(comparison.forecast.projected_cogs_total, _MONEY_Q),
@@ -552,14 +556,16 @@ def _profit_comparison_payload(comparison) -> dict[str, Any]:
 
 
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None
+    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
     for row in result.items:
         payload = _row_payload(row)
         if result.forecast_by_spu is not None:
-            payload.update(_profit_comparison_payload(result.forecast_by_spu[row.spu_pk]))
+            payload.update(_profit_comparison_payload(
+                result.forecast_by_spu[row.spu_pk], projection_only=projection_only
+            ))
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
             if stats is not None:
@@ -568,7 +574,9 @@ def _overview_payload(
         items.append(payload)
     totals = _totals_payload(result.totals)
     if result.forecast_total is not None:
-        totals.update(_profit_comparison_payload(result.forecast_total))
+        totals.update(_profit_comparison_payload(
+            result.forecast_total, projection_only=projection_only
+        ))
     meta = _meta_payload(result, scope)
     if result.forecast_total is not None:
         meta["window"]["start"] = scope.start_date.isoformat() if scope.start_date else None
@@ -663,11 +671,14 @@ def list_spu_roi(
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
-    profit_basis: Literal["model"] | None = None,
+    profit_basis: Literal["model", "model_projection"] | None = None,
     through_yesterday: bool = False,
 ) -> Any:
-    if profit_basis == "model" and response_view == "table":
-        raise HTTPException(status_code=422, detail="profit_basis=model requires view=overview")
+    if profit_basis is not None and response_view == "table":
+        raise HTTPException(status_code=422, detail=f"profit_basis={profit_basis} requires view=overview")
+    projection_only = profit_basis == "model_projection"
+    if projection_only and scope != "focused":
+        raise HTTPException(status_code=422, detail="profit_basis=model_projection requires scope=focused")
     if scope == "all" and shop_pk is not None:
         raise HTTPException(status_code=422, detail="scope=all and shop_pk cannot be combined")
     if listed_only and delisted_only:
@@ -731,9 +742,10 @@ def list_spu_roi(
             listed_only=listed_only,
             delisted_only=delisted_only,
             projection_lookback_days=projection_lookback_days,
-            tiktok_only=scope == "all" or profit_basis == "model",
+            tiktok_only=scope == "all" or profit_basis is not None,
             ad_delivery=ad_delivery,
             model_profit=profit_basis == "model",
+            model_projection=projection_only,
             through_yesterday=through_yesterday,
         )
     except FxRateUnavailable:
@@ -752,9 +764,22 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
+        projection_only=projection_only,
     )
-    if profit_basis == "model":
+    if profit_basis is not None:
         payload["meta"]["profit_basis"] = profit_basis
+    if projection_only:
+        note = "30/90 天样本用于预计净收入和全损等指标，不影响 V15 预计净利润。"
+        payload["meta"]["projection"]["note"] = note
+        forecast_hint = (
+            "整店按订单创建日汇总已结算实际贡献和未结清订单的 V15 客观预测，再扣整店广告费。"
+            "未结清优先使用越南昨日正式批次。缺失订单不计入，全部缺失时显示 —。"
+            + note
+        )
+        presentation = payload["meta"]["presentation"]
+        presentation["summary_hints"] = {**_SUMMARY_HINTS, "projected_net_profit": forecast_hint}
+        presentation["pnl_hints"] = {**_PNL_HINTS, "projected_net_profit": forecast_hint}
+    elif profit_basis == "model":
         payload["meta"]["projection"]["note"] = (
             "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。"
         )

@@ -12,12 +12,13 @@ from sqlalchemy.orm import Session
 from tests.analytics.test_forecast_settlement import _tx
 from tests.api import test_cockpit_model_profit as book
 from tests.api.test_bi_cockpit import _seed_ad, _seed_spu
-from tests.api.test_outstanding_profit import _observe, _run
+from tests.api.test_outstanding_profit import _observe, _run, _shop
 from tts_erp_v2.db.models import ChannelAccount, ChannelProduct, SalesOrderLine
 from tts_erp_v2.db.models.profit_forecast import (
     ProfitForecastOrder,
     ProfitForecastOutcome,
 )
+from tts_erp_v2.db.models.reporting import FocusedSpu
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 # Share the real ERP session, FX rates, authorization and fixed Vietnam clock.
@@ -31,7 +32,7 @@ def roi(cockpit_read, api_client, readonly_key, db_session):
     def get(*, day: str | None = DAY, model: bool = True, **params):
         db_session.flush()
         if model:
-            params["profit_basis"] = "model"
+            params.setdefault("profit_basis", "model")
         dates = {"w_start": day, "w_end": day} if day else {}
         response = api_client.get(
             URL,
@@ -40,8 +41,8 @@ def roi(cockpit_read, api_client, readonly_key, db_session):
         )
         assert response.status_code == 200, response.text
         body = response.json()
-        if model:
-            assert body["meta"]["profit_basis"] == "model"
+        if "profit_basis" in params:
+            assert body["meta"]["profit_basis"] == params["profit_basis"]
         return body
 
     return get
@@ -49,6 +50,13 @@ def roi(cockpit_read, api_client, readonly_key, db_session):
 
 def _extra(session: Session, shop: int, name: str) -> tuple[int, int]:
     return shop, _seed_spu(session, shop, spu_id=f"TEST_MODEL_{name}")
+
+
+def _focus(session: Session, *products: tuple[int, int]) -> None:
+    for shop, pk in products:
+        session.add(
+            FocusedSpu(shop_pk=shop, spu_id=session.get(ChannelProduct, pk).spu_id)
+        )
 
 
 def _profit(row: dict, expected: str | None, status: str) -> None:
@@ -424,3 +432,132 @@ def test_legacy_table_view_rejects_a_model_basis(api_client, readonly_key):
         headers={"X-API-Key": readonly_key},
     )
     assert response.status_code == 422
+
+
+def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking(
+    db_session, roi
+):
+    a, outside = (book._store(db_session, n) for n in (3, 4))
+    b, hidden = (_extra(db_session, a[0], name) for name in ("SOLD", "OTHER"))
+    mixed = book._order(db_session, a, book.BEFORE, lines=2)
+    db_session.add(
+        SalesOrderLine(
+            order_pk=mixed.id,
+            external_line_id="TEST_UNFOCUSED_SHARE",
+            spu_pk=hidden[1],
+            quantity=2,
+            unit_price=500000,
+            currency="VND",
+            synced_at=book.BEFORE,
+        )
+    )
+    sold = book._order(db_session, b, book.BEFORE)
+    run = _run(db_session, [a[0], outside[0]], count=3)
+    book._predict(db_session, run, mixed, -20)
+    book._predict(db_session, run, sold, 99)
+    _observe(db_session, sold, 2)
+    book._predict(db_session, run, book._order(db_session, outside, book.BEFORE), 999)
+    book._ad(db_session, a, 10, 1)
+    book._ad(db_session, hidden, 10, 2)
+    _seed_ad(
+        db_session,
+        day=date.fromisoformat(DAY),
+        spend="1",
+        seller=db_session.get(ChannelAccount, a[0]).shop_id,
+        product="TEST_UNLINKED_FOCUS_AD",
+    )
+    _focus(db_session, outside)
+    params = {
+        "scope": "focused",
+        "shop_pk": a[0],
+        "sort": "net_profit",
+        "order": "desc",
+    }
+    projection = {**params, "profit_basis": "model_projection"}
+    empty = roi(**projection)
+    assert empty["total"] == 0 and empty["items"] == []
+    # Whole shop even with no members. Confirmed 8 replaces 99, and the
+    # unmatched ad is charged once, along with both products' spend.
+    assert empty["totals"]["projected_net_profit"] == "-40.0000"
+    book._quality(empty["totals"], covered=2)
+
+    _focus(db_session, a, b)
+    legacy = roi(**params, model=False, projection_lookback_days=90)
+    focused = roi(**projection, projection_lookback_days=90)
+    standard = roi(shop_pk=a[0])
+    sample = focused["meta"]["projection"]
+    assert "V15" in sample["note"]
+    assert sample == {**legacy["meta"]["projection"], "note": sample["note"]}
+    assert sample["lookback_days"] == 90
+    assert [row["spu_pk"] for row in focused["items"]] == [a[1], b[1]]
+    first, second = focused["items"]
+    assert first["net_profit"] == "51.4000" and first["profit_status"] == "profit"
+    # A gets half of the -20 order and pays 7 in advertising. Sorting by
+    # projected profit instead of current profit would reverse these rows.
+    assert first["projected_net_profit"] == "-17.0000"
+    assert second["projected_net_profit"] == "8.0000"
+    model_rows = {row["spu_pk"]: row for row in standard["items"]}
+    for old, actual in zip(
+        [legacy["totals"], *legacy["items"]],
+        [focused["totals"], *focused["items"]],
+        strict=True,
+    ):
+        source = model_rows[old["spu_pk"]] if "spu_pk" in old else standard["totals"]
+        assert actual == {
+            **old,
+            "projected_net_profit": source["projected_net_profit"],
+            "forecast_quality": source["forecast_quality"],
+        }
+    for filters in ({"q": "TEST_MODEL_SOLD"}, {"limit": 1, "offset": 1}):
+        page = roi(**projection, **filters)
+        assert page["meta"]["projection"]["lookback_days"] == 30
+        assert [row["spu_pk"] for row in page["items"]] == [b[1]]
+        assert page["items"][0]["projected_net_profit"] == "8.0000"
+        assert page["totals"]["projected_net_profit"] == "-40.0000"
+        book._quality(page["totals"], covered=2)
+
+
+def test_focused_projection_preserves_today_and_does_not_fill_missing_model(
+    db_session, roi
+):
+    store = book._store(db_session, 3)
+    _focus(db_session, store)
+    today = book._order(db_session, store, book.CUT)
+    # The legacy formula sees the component. A failed statement is not
+    # verified income and no official prediction covers this order.
+    _tx(db_session, today, book.CUT + book.HOUR, 350000, status="FAILED")
+    params = {"scope": "focused", "shop_pk": store[0], "day": None}
+    legacy = roi(**params, model=False)
+    focused = roi(**params, profit_basis="model_projection")
+    for old, actual in zip(
+        [legacy["totals"], legacy["items"][0]],
+        [focused["totals"], focused["items"][0]],
+        strict=True,
+    ):
+        assert old["projected_net_profit"] == actual["net_profit"] == "30.0000"
+        assert (
+            actual["projected_net_revenue"] == old["projected_net_revenue"] == "70.0000"
+        )
+        assert actual["profit_status"] == "profit"
+        assert actual["projected_net_profit"] is None
+        book._quality(actual, missing=1)
+
+
+def test_focused_projection_requires_authorized_shop_and_overview(
+    db_session, cockpit_read, api_client, readonly_key
+):
+    shop, _ = book._store(db_session, 3)
+    blocked = _shop(db_session, "TEST_FOCUS_BLOCKED", authorized=False)
+    headers = {"X-API-Key": readonly_key}
+    params = {"profit_basis": "model_projection"}
+    for invalid in (
+        {"shop_pk": shop},
+        {"scope": "all"},
+        {"scope": "focused"},
+        {"scope": "focused", "shop_pk": shop, "view": "table"},
+    ):
+        response = api_client.get(URL, params={**params, **invalid}, headers=headers)
+        assert response.status_code == 422
+    params.update(scope="focused", shop_pk=blocked)
+    assert api_client.get(URL, params=params, headers=headers).status_code == 404
+    assert api_client.get(URL, params=params).status_code == 401

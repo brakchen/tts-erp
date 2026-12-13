@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
-import { decodeModelOverview, decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
+import { decodeFocusedOverview, decodeModelOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
 import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
@@ -47,7 +47,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const automaticDatesReady = focused || query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
   const path = hasShopScope && !dateInverted && automaticDatesReady && (!focused || focusedCount !== null) ? `/v2/analytics/spu-roi?${params}` : null;
-  const overview = useRead(root, path, focused ? decodeOverview : decodeModelOverview, revision);
+  const overview = useRead(root, path, focused ? decodeFocusedOverview : decodeModelOverview, revision);
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
   const data = overview.data; const blocked = overview.blocked || shops.blocked;
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再

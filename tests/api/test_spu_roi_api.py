@@ -4382,7 +4382,9 @@ def test_spu_roi_js_targets_dashboard_hooks():
     summary = _react_profitability_source("Summary.tsx")
     assert "/v2/analytics/spu-roi?" in page and "useRead(root, path" in page
     assert "requestJson<unknown>(root, path" in read and "parseIdentityJson" in read
-    assert "decodeOverview" in page and "DEFAULT_K1" not in page + summary
+    assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
+    assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
+    assert "DEFAULT_K1" not in page + summary
     assert "/v2/commerce/channel-product-options" in selection
     assert "params.set('spu_ids', q.spuIds.join(','))" in query
     assert "replaceAll('，', ',')" in query
