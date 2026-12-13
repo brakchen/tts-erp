@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal
     from tts_erp_v2.analytics.spu_profitability._price_stats import PriceStatsOverview
 
 
@@ -698,3 +699,5 @@ class ProfitabilityOverview:
     # Quantity-weighted price statistics of the same read snapshot; ``None``
     # when the read has no single shop to scope the line observations to.
     price_stats: PriceStatsOverview | None = None
+    forecast_total: ForecastTotal | None = None
+    forecast_by_spu: dict[int, ForecastTotal] | None = None

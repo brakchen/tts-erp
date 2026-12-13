@@ -1,5 +1,6 @@
 import type { EChartsOption } from 'echarts';
 import * as echarts from 'echarts/core';
+import { displayForecastQuality } from '../../shared/forecast-quality';
 import type { CockpitSeriesPoint } from './contracts';
 import { buildZoomOptions, CHART_GRID } from './chart-zoom';
 import { chartColors, chartSeriesColors } from './chart-theme';
@@ -40,7 +41,12 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
           const meta = SERIES.find((series) => series.label === item.seriesName);
           const value = item.value === null || item.value === undefined ? null : String(item.value);
           const text = meta?.money ? formatMoney(value) : formatInteger(Number(value));
-          return `${item.marker}${echarts.format.encodeHTML(String(item.seriesName))}: ${text}`;
+          const line = `${item.marker}${echarts.format.encodeHTML(String(item.seriesName))}: ${text}`;
+          const quality = meta?.key === 'forecast_profit'
+            ? displayForecastQuality(rows[item.dataIndex]?.forecast_quality) : undefined;
+          if (!quality) return line;
+          return [line, ...[quality.detail, quality.estimated, quality.missing]
+            .filter(Boolean).map(value => echarts.format.encodeHTML(value))].join('<br/>');
         });
         return [echarts.format.encodeHTML(String(title)), ...lines].join('<br/>');
       },
@@ -79,7 +85,12 @@ export function buildTrendOption(rows: CockpitSeriesPoint[]): EChartsOption {
       symbolSize: rows.length === 1 ? 8 : 6,
       emphasis: { focus: 'series' },
       lineStyle: { width: 2, type: series.key === 'forecast_profit' ? 'dashed' : 'solid' },
-      data: rows.map(row => series.key === 'order_count' ? row.order_count : toNumber(row[series.key])),
+      data: rows.map(row => {
+        if (series.key === 'order_count') return row.order_count;
+        const value = toNumber(row[series.key]);
+        return series.key === 'forecast_profit' && value !== null && row.forecast_quality?.missing_count
+          ? { value, symbol: 'emptyDiamond', symbolSize: 9 } : value;
+      }),
     })),
   };
 }

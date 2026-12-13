@@ -120,8 +120,23 @@ def _seed_two_days(db_engine: Engine, book: dict[str, int]) -> None:
         session.commit()
 
 
+def _unavailable_forecast(basis: str | None, orders: int) -> dict[str, Any]:
+    if basis != "shop_comparison":
+        return {}
+    return {
+        "forecast_profit": None,
+        "forecast_quality": {
+            "total_count": orders,
+            "covered_count": 0,
+            "estimated_count": 0,
+            "missing_count": orders,
+            "coverage_rate": "0" if orders else None,
+        },
+    }
+
+
 def _assert_two_days(body: dict[str, Any]) -> None:
-    missing = {"forecast_profit": None} if body["profit_basis"] == "shop_comparison" else {}
+    missing = _unavailable_forecast(body["profit_basis"], 1)
     assert body["totals"] == {
         "gmv": "1500.0000",
         "sales": "1500.0000",
@@ -494,7 +509,7 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
             "net_profit": "620.0000"
             if stored and profit_basis is None
             else "1320.0000",
-            **({"forecast_profit": None} if profit_basis == "shop_comparison" else {}),
+            **_unavailable_forecast(profit_basis, 1),
             "roi_real": "8.0000",
             "roi_breakeven": "1.1111" if stored else "1.0526",
             "ad_system_actual_roi": "5.0000",
@@ -658,7 +673,8 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
             "order_count": 2,
             "ad_spend": "400.0000",
             "net_profit": "680.0000",
-            **({"forecast_profit": None} if profit_basis == "shop_comparison" else {}),
+            # Neither alias is in the all-shop comparison scope.
+            **_unavailable_forecast(profit_basis, 0),
             "roi_real": "3.0000",
             "roi_breakeven": "1.1111",
             "ad_system_actual_roi": "5.0000",

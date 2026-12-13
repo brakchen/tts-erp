@@ -41,7 +41,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   // 店铺与日期都只改草稿，点「查询」统一提交；预设按钮即点即生效。
   const [appliedPeriod, setAppliedPeriod] = useState<Period>('week');
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
-  // 自选输入回填当前生效预设的换算区间，让生效日期可见；「全部时间」无界，保持为空。
+  // 「全部时间」由服务端确定历史起点和越南昨日，保持自选输入为空。
   const [draftRange, setDraftRange] = useState(() => presetToRange('week') ?? { start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
@@ -99,11 +99,13 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     let current = true;
     const controller = new AbortController();
     const params = new URLSearchParams({ profit_basis: 'shop_comparison' });
-    // 预设周期换算成越南日历下的绝对日期；「全部时间」不传日期（保持全历史口径）。
+    // 所有预设截至越南昨日，自选区间按原样提交。
     const effectiveRange = appliedRange ?? presetToRange(appliedPeriod);
     if (effectiveRange !== null) {
       params.set('start_date', effectiveRange.start);
       params.set('end_date', effectiveRange.end);
+    } else {
+      params.set('through_yesterday', 'true');
     }
     if (shopPk !== null) params.set('shop_pk', String(shopPk));
     setLoading(true);
@@ -193,7 +195,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
 
   const totals = payload?.totals;
   const empty = payload !== undefined && totals !== undefined
-    && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && toNumber(point.ad_spend) === 0);
+    && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && !point.forecast_quality?.total_count && toNumber(point.ad_spend) === 0);
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
     <Card role="region" aria-label="数据同步进度">
@@ -263,7 +265,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             <Card>
               <Card.Header>
                 <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
-                <Card.Description>玫红色虚线为预测净利，按订单创建日统计。订单结算后用实际利润更新，数据不全时断线。</Card.Description>
+                <Card.Description>玫红色虚线为预测净利，按订单创建日统计，结算后更新为实际利润。空心菱形表示部分汇总，当日订单均无法估值时断线。悬停可查看覆盖率和补估单量。</Card.Description>
                 <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
               </Card.Header>
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>

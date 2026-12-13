@@ -29,6 +29,13 @@ describe('cockpit daily series decoding', () => {
     expect(() => decodeSeriesPoint({ ...point, forecast_profit: 'bad' })).toThrow();
   });
 
+  it('keeps server forecast coverage, including the empty denominator, and rejects malformed counts', () => {
+    const quality = { total_count: 0, covered_count: 0, estimated_count: 0, missing_count: 0, coverage_rate: null };
+    expect(decodeSeriesPoint({ ...point, forecast_quality: quality }).forecast_quality).toEqual(quality);
+    expect(() => decodeSeriesPoint({ ...point, forecast_quality: { ...quality, estimated_count: -1 } })).toThrow();
+    expect(() => decodeSeriesPoint({ ...point, forecast_quality: { ...quality, coverage_rate: '2.0' } })).toThrow();
+  });
+
   it('keeps a day without a sample as an explicit null', () => {
     const decoded = decodeSeriesPoint({ ...point, roi_real: null, ad_system_breakeven_roi: null });
     expect(decoded.roi_real).toBeNull();

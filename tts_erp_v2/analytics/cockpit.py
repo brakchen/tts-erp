@@ -1408,6 +1408,7 @@ def get_shop_comparison(
     period: shop_comparison.Period = "week",
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
+    through_yesterday: bool = False,
 ) -> Any:
     """Preset windows, or one explicitly chosen range.
 
@@ -1423,6 +1424,8 @@ def get_shop_comparison(
         raise HTTPException(status_code=422, detail="start_date must be <= end_date")
     try:
         with consistent_read_snapshot(session) as calculated_at:
+            if through_yesterday and period == "all" and start_date is None:
+                end_date = calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1)
             shops = _shop_rows(session, shop_pk=None,
                                authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}")
             return shop_comparison.read_matrix(
@@ -1447,10 +1450,13 @@ def get_cockpit(
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
     profit_basis: Literal["shop_comparison"] | None = None,
+    through_yesterday: bool = False,
 ) -> Any:
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:
         with consistent_read_snapshot(session) as calculated_at:
+            if through_yesterday and start_date is None and end_date is None:
+                end_date = calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1)
             return _cockpit_payload(
                 session,
                 calculated_at=calculated_at,
@@ -1717,6 +1723,7 @@ def _cockpit_payload(
                 row["forecast_profit"] = _money(
                     forecast_days[day].forecast_profit if forecast_scope else None
                 )
+                row["forecast_quality"] = forecast_days[day].forecast.quality()
 
     # Preaggregated and live profitability share the Vietnam calendar.
     totals_source = "preagg" if spu_preagg is not None else "engine"

@@ -402,19 +402,23 @@ describe('business cockpit page', () => {
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => url.includes('start_date=2026-11-05'))).toBe(true));
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('start_date=2026-11-05'))
+      .every(url => !url.includes('through_yesterday'))).toBe(true);
 
     await userEvent.click(screen.getByRole('button', { name: '全部时间' }));
     await waitFor(() => {
       const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
       const latest = cockpitCalls.at(-1) ?? '';
+      expect(latest).toContain('through_yesterday=true');
       expect(latest).not.toContain('start_date=');
       expect(latest).not.toContain('end_date=');
     });
     const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
     expect(comparisonCalls.at(-1)).toContain('period=all');
+    expect(comparisonCalls.at(-1)).toContain('through_yesterday=true');
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
-    // 「全部时间」无界，自选输入清空。
+    // 「全部时间」由服务端截至越南昨日，自选输入清空。
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
 
@@ -429,6 +433,7 @@ describe('business cockpit page', () => {
     await waitFor(() => {
       const calls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
       expect(calls.at(-1)).toContain('period=month');
+      expect(calls.at(-1)).not.toContain('through_yesterday');
     });
     expect(screen.getByRole('button', { name: '最近一个月' })).toHaveAttribute('aria-pressed', 'true');
   });

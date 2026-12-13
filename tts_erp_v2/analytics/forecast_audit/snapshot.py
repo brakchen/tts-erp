@@ -21,9 +21,9 @@ from tts_erp_v2.jobs.tiktok.after_sales import _parse_case
 from tts_erp_v2.jobs.tiktok.orders import _parse_line_payload, _parse_order_payload
 
 from .records import Signal
-from .settlement import Bill, load_ledger
+from .settlement import PACKAGE_LOST, REFUND_SUCCESS, Bill, _refund_amount, load_ledger
 
-RETURN = {*range(70201, 70209), 80101, 100101, 110101}
+RETURN = {*range(70201, 70209), 80101, PACKAGE_LOST, 110101}
 MOVE = {
     30201,
     38301,
@@ -450,7 +450,16 @@ def _claims(session: Session, rows: dict[int, Snapshot], cut: datetime) -> None:
                 )
             )
         s.times[f"case_{c.id}_seen"] = changed
-        if state == COMPLETE:
+        if state == REFUND_SUCCESS:
+            # The case amount is the customer refund, not a second charge
+            # on top of its lines. Unpriced claims remain risk signals.
+            refund = _refund_amount(amount, currency)
+            if not refund:
+                s.flags.add("unpriced_refund")
+                continue
+            s.refunded = True
+            s.refund += refund
+        elif state == COMPLETE:
             s.refunded = True
             lines = items[c.id]
             if (amount and currency != "VND") or any(

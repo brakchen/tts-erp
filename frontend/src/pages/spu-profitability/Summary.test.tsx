@@ -234,6 +234,15 @@ it('shows model profit once and explains the allocation without changing either 
   expect(dialog).not.toHaveTextContent('TEST 旧口径');
 });
 
+it('displays V15 coverage and labels partial profit using the whole selection, even on an empty page', () => {
+  const totals = { net_profit: '-9.00', forecast_quality: { total_count: 10, covered_count: 7, estimated_count: 2, missing_count: 1, coverage_rate: '0.7000' } };
+  render(<Summary modelProfit data={{ items: [], total: 4, totals, meta: {} }} />);
+  expect(document.getElementById('kpi-net-profit')).toHaveTextContent('-9.00');
+  expect(screen.getByText(/预测净利润 · 覆盖 70.00%（7\/10 单，含取消）/)).toBeVisible();
+  expect(screen.getByText('补估 2 单')).toBeVisible();
+  expect(screen.getByText('部分汇总 · 1 单未计入')).toBeVisible();
+});
+
 it('never fills unavailable V15 profit with a projection or a sum of visible rows', () => {
   const items = [{ spu_pk: '1', spu_id: 'TEST_SPU', title: null, status: null, main_image_url: null, net_profit: '29.50' }];
   const totals = { net_profit: null, projected_net_profit: '24.00', profit_status: 'unavailable' };

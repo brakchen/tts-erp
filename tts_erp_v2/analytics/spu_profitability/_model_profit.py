@@ -15,6 +15,7 @@ from tts_erp_v2.analytics.forecast_audit.cohort import (
     order_amounts,
     read_orders,
 )
+from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal, Valuation
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 from ._calendar import REPORTING_TIMEZONE
@@ -72,8 +73,8 @@ def read_model_profit(
     now: datetime,
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
-) -> tuple[dict[int, Decimal | None], Decimal | None]:
-    """Return advertising-exclusive SPU contributions and whole-shop net profit.
+) -> tuple[dict[int, ForecastTotal], ForecastTotal, Decimal]:
+    """Return SPU contributions, whole-shop contributions and shop spend.
 
     The table already has product spend. The summary uses all shop ads and
     orders, even if their product has not been imported into the catalog yet.
@@ -81,8 +82,9 @@ def read_model_profit(
     products: dict[int, set[int]] = defaultdict(set)
     for item in catalog:
         products[int(item["shop_pk"])].add(int(item["spu_pk"]))
-    totals: dict[int, Decimal | None] = {}
-    net: Decimal | None = ZERO
+    totals: dict[int, ForecastTotal] = defaultdict(ForecastTotal)
+    overall = ForecastTotal()
+    spend = ZERO
     ws, we = _window_dates(start, end, REPORTING_TIMEZONE)
     for pk, seller in session.execute(_SHOPS, {"shop_pk": shop_pk}):
         orders = read_orders(
@@ -117,16 +119,11 @@ def read_model_profit(
         )
         for order in orders:
             value = amounts[order["id"]]
-            if net is not None:
-                net = None if value is None else net + value
-            for product, share in _allocate(order, value).items():
+            overall.record(value)
+            for product, share in _allocate(order, value.amount).items():
                 if product is None or product not in products[pk]:
                     continue
-                current = totals.get(product, ZERO)
-                totals[product] = (
-                    None if share is None or current is None else current + share
-                )
-        if net is not None:
-            for ad in ad_days(session, seller=seller, start=start, end=end):
-                net -= ad["spend"] * usd_cny
-    return totals, net
+                totals[product].record(Valuation(share, value.estimated))
+        for ad in ad_days(session, seller=seller, start=start, end=end):
+            spend += ad["spend"] * usd_cny
+    return totals, overall, spend

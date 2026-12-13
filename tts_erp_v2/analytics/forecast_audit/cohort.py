@@ -15,6 +15,7 @@ from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 from tts_erp_v2.reporting.purchase_cost import DEFAULT_PURCHASE_UNIT_COST_CNY
 
 from .operating import contributions
+from .quality import Valuation
 
 DAY = timedelta(days=1)
 
@@ -30,6 +31,7 @@ WITH cohort AS (
 )
 SELECT o.id, o.day, o.status, {{line_fields}}
        coalesce(sum(l.quantity * l.unit_price), 0) AS gmv_vnd,
+       bool_and(l.currency IS NOT DISTINCT FROM 'VND') AS all_vnd,
        coalesce(sum(l.quantity * coalesce(m.unit_cost, :default_unit_cost)), 0) AS procurement,
        count(*) FILTER (WHERE l.quantity <> 0 AND m.unit_cost IS NULL) AS default_price_lines,
        count(*) FILTER (WHERE l.quantity IS NULL) AS missing_quantities,
@@ -103,7 +105,7 @@ def order_amounts(
     orders: Sequence[RowMapping],
     losses: set[int],
     vnd_per_cny: Decimal,
-) -> dict[int, Decimal | None]:
+) -> dict[int, Valuation]:
     """Obtain each order's contribution once, before any product allocation."""
     return contributions(
         session,
@@ -114,6 +116,12 @@ def order_amounts(
         costs={
             r["id"]: None if r["missing_quantities"] else r["procurement"]
             for r in orders
+        },
+        default_costs={r["id"] for r in orders if r["default_price_lines"]},
+        sales={
+            r["id"]: r["gmv_vnd"]
+            for r in orders
+            if not r["missing_sales"] and r["all_vnd"]
         },
         cancelled={r["id"] for r in orders if r["status"] == "CANCELLED"},
         losses=losses,

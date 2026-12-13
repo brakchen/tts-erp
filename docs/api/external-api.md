@@ -78,7 +78,7 @@ credential kinds:
 
 SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。必要证据缺失时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
 Key gotchas (read these before writing code):
 
@@ -1440,6 +1440,7 @@ current price even when it comes from retained transaction history.
 两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 week）按各店当地自然日切分；数据 T+1，
 week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截至当前。
+页面选择「全部时间」时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 同传 `through_yesterday=true`，统一截至越南昨日。省略该参数时保留原行为，显式日期优先。
 本期最后一天不早于该店当地今天时，`rangeLabel` 追加「本期含今日截至当前」。
 接口只计算本期窗口，不返回上期指标、上期计数或上期差额。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
@@ -1460,9 +1461,13 @@ week/month 分别为截至昨天的 7/30 日（不含今天）。`today` 为截�
 `days[].values.forecast` 是按越南订单创建日归属的预测净利，`current.forecast` 汇总所选期间。
 每单只取一份广告前贡献。已确认结果使用留档的实际净收入、汇率和成本，已回收货品免扣货本。
 留档前的历史订单、刚支付的账单和因估价暂未确认的已结清销售按完整 PAID 流水核对，使用当前驾驶舱汇率及采购成本。
-有进行中售后时保留对应模型值，缺少预测则返回 null。取消单按已确认回收、发货前取消或严格全损证据处理，仅凭付款或订单头缺少发货时间无法认定货本已回收。
-未结清订单取越南昨日正式 V15 批次的 `expected_cny`，含处理中金额。两类贡献均已计入货本，合并后按店铺日扣一次广告费。
-无活动日为零，纯广告日为负广告费。缺少必要预测或结清依据时，该店当日、包含该日的期间和对应跨店合计为 null。
+有进行中售后时保留对应模型值。取消单按已确认回收、发货前取消或严格全损证据处理，仅凭付款或订单头缺少发货时间无法认定货本已回收。
+未结清订单优先取越南昨日正式 V15 批次的 `expected_cny`。[丢件赔付、成功退款及处理中流水](../business/profit-forecast-audit.md#经营概览的预测净利)按证据核算或补估。合并后按店铺日扣一次广告费。
+无活动日为零，纯广告日为负广告费。有订单且全部无法估值时显示 null。部分缺失时保留已计入订单的金额，广告费仍扣全额。
+
+`rows[]`、`rows[].days[]` 和下述 `series[]` 均附带 `forecast_quality`。按订单计数，含取消单，可能与经营单量不同。
+`total_count` 等于已核算或正式预测的 `covered_count`、补估的 `estimated_count` 及未计入的 `missing_count` 之和。
+`coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
 驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
 广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围

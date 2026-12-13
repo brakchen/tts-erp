@@ -87,11 +87,14 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     _profit(products[a[1]], "-1.0000", "loss")
     _profit(products[extra[1]], "53.0000", "profit")
     _profit(single["totals"], "52.0000", "profit")
+    for entry in (products[a[1]], products[extra[1]], single["totals"]):
+        book._quality(entry, covered=1)
     all_shops = roi(scope="all")
     sold_item = next(item for item in all_shops["items"] if item["spu_pk"] == b[1])
     # Confirmed contribution 40000 / 4000 - 2 supersedes 99. Ads cost 7.
     _profit(sold_item, "1.0000", "profit")
     _profit(all_shops["totals"], "53.0000", "profit")
+    book._quality(all_shops["totals"], covered=2)
     comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
     by_shop = {r["shopPk"]: r["current"]["forecast"] for r in comparison["rows"]}
     for shop, result in ((a[0], single), (None, all_shops)):
@@ -121,7 +124,7 @@ def test_net_profit_sort_ranks_all_model_rows_before_paging(db_session, roi):
         _profit(page["totals"], "18.0000", "profit")
 
 
-def test_missing_model_leaves_gap_without_changing_default_profit(db_session, roi):
+def test_one_unpriced_spu_leaves_other_profit_visible_across_pages(db_session, roi):
     a = book._store(db_session, 3)
     b = _extra(db_session, a[0], "NO_MODEL")
     first = book._order(db_session, a, book.BEFORE)
@@ -133,16 +136,55 @@ def test_missing_model_leaves_gap_without_changing_default_profit(db_session, ro
     items = {r["spu_pk"]: r for r in body["items"]}
     _profit(items[a[1]], "19.0000", "profit")
     _profit(items[b[1]], None, "unavailable")
-    _profit(body["totals"], None, "unavailable")
+    _profit(body["totals"], "19.0000", "profit")
+    book._quality(items[a[1]], covered=1)
+    book._quality(items[b[1]], missing=1)
+    book._quality(body["totals"], covered=1, missing=1)
     # Legacy fee estimate and default per-unit cost still apply without opt-in.
     legacy = roi(shop_pk=a[0], model=False)
+    assert "forecast_quality" not in legacy["totals"]
+    assert all("forecast_quality" not in row for row in legacy["items"])
     assert legacy["totals"]["net_profit"] == "58.4000"
     assert {r["net_profit"] for r in legacy["items"]} == {"29.2000"}
     # Unavailable values always sort after real amounts, even for losses.
     for direction in ("asc", "desc"):
         page = roi(shop_pk=a[0], sort="net_profit", order=direction, limit=1)
         assert page["items"][0]["spu_pk"] == a[1]
-        _profit(page["totals"], None, "unavailable")
+        _profit(page["totals"], "19.0000", "profit")
+        book._quality(page["totals"], covered=1, missing=1)
+
+
+def test_same_product_retains_priced_orders_with_one_missing_and_one_estimate(
+    db_session, roi, cockpit_read
+):
+    store = book._store(db_session, 3)
+    missing = book._order(db_session, store, book.BEFORE, lines=2)
+    book._ad(db_session, store, 10, 1)
+    empty = roi(shop_pk=store[0])
+    for row in (empty["items"][0], empty["totals"]):
+        _profit(row, None, "unavailable")
+        book._quality(row, missing=1)
+    run = _run(db_session, [store[0]], count=2)
+    model = book._order(db_session, store, book.BEFORE)
+    book._predict(db_session, run, model, 19)
+    # A processing statement may estimate an unpriced order but must not
+    # replace the official contribution of an order in the current batch.
+    _tx(db_session, model, book.CUT, 500000, status="PROCESSING")
+    sold = book._order(db_session, store, book.BEFORE)
+    book._predict(db_session, run, sold, 100)
+    _observe(db_session, sold, 2)
+    pending = book._order(db_session, store, book.BEFORE)
+    _tx(db_session, pending, book.CUT, 300000, status="PROCESSING")
+    # Missing amount is not a reliable processing estimate.
+    _tx(db_session, missing, book.CUT, None, status="PROCESSING")
+    result = roi(shop_pk=store[0])
+    comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
+    # V15 19 + confirmed 8 + (300000 / 5000 - 40) - 7 ad spend.
+    for row in (result["items"][0], result["totals"]):
+        _profit(row, "40.0000", "profit")
+        book._quality(row, covered=2, estimated=1, missing=1)
+        assert row["forecast_quality"] == comparison["rows"][0]["forecast_quality"]
+    assert Decimal(comparison["rows"][0]["current"]["forecast"]) == 40
 
 
 def test_model_preserves_unknown_shares_and_unmatched_shop_ads(
@@ -179,8 +221,23 @@ def test_model_preserves_unknown_shares_and_unmatched_shop_ads(
     settled = roi(shop_pk=store[0])
     _profit(settled["items"][0], "10.0000", "profit")
     _profit(settled["totals"], "-1.0000", "loss")
+    book._quality(settled["totals"], estimated=1)
     comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
     assert Decimal(comparison["rows"][0]["current"]["forecast"]) == -1
+
+
+def test_lost_parcel_only_product_is_not_hidden_by_zero_sales(db_session, roi):
+    store = book._store(db_session, 3)
+    order = book._order(db_session, store, book.BEFORE)
+    order.status = "CANCELLED"
+    order.cancelled_at = book.CUT
+    book._event(db_session, order, 38301, 100101)
+    _tx(db_session, order, book.CUT, 0, refund=-500000)
+    result = roi(shop_pk=store[0])
+    assert [r["spu_pk"] for r in result["items"]] == [store[1]]
+    for row in (result["items"][0], result["totals"]):
+        _profit(row, "-40.0000", "loss")
+        book._quality(row, estimated=1)  # default purchase cost
 
 
 def test_zero_gmv_uses_quantity_and_filter_does_not_redistribute_profit(
@@ -226,6 +283,7 @@ def test_snapshot_only_product_and_advertising_only_product(db_session, roi):
     rows = {row["spu_pk"]: row for row in result["items"]}
     _profit(rows[store[1]], "14.0000", "profit")
     _profit(rows[advertised[1]], "-14.0000", "loss")
+    book._quality(rows[advertised[1]])
     _profit(result["totals"], "0.0000", "break_even")
 
 

@@ -117,6 +117,12 @@ it('uses the original net_profit sort key and loss color in the V15 column', asy
   expect(cell('-3.40', 'loss')).toHaveClass('text-danger');
   expect(cell('0.00', 'break_even')).toHaveTextContent('0.00');
   expect(cell(null, 'unavailable')).toHaveTextContent('—');
+  const forecast_quality = { total_count: 4, covered_count: 1, estimated_count: 1, missing_count: 2, coverage_rate: '0.2500' };
+  const partial = formatter({
+    getData: () => ({ ...base, forecast_quality }), getField: () => 'net_profit', getValue: () => '3.40',
+  });
+  expect(partial).toHaveTextContent(/3.40.*覆盖 25.00%.*补估 1 单.*部分汇总 · 2 单未计入/);
+  expect(partial.title).toMatch(/1\/4 单，含取消/);
   handlers.dataSorting([{ field: 'net_profit', dir: 'desc' }]);
   await waitFor(() => expect(onSort).toHaveBeenCalledWith('net_profit', 'desc'));
 });
