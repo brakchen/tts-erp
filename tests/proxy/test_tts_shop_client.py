@@ -225,7 +225,7 @@ def test_post_sends_json_body(
     monkeypatch: pytest.MonkeyPatch, client: tts_client.TiktokShopClient
 ) -> None:
     """POST with body — body is the raw JSON string and is part of the
-    HMAC canonical (per AGENTS.md §2.2)."""
+    HMAC canonical (per AGENTS.md §4, TikTok signing)."""
     fake = _FakeConn(
         status=200,
         body=json.dumps({"code": 0, "data": {"id": "O2"}}).encode(),

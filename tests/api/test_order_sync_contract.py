@@ -526,14 +526,14 @@ def test_dumps_order_inserted(api_client, readwrite_key):
     body = r.json()
     assert body["code"] == 0
     assert body["message"] == "success"
-    # AGENTS.md §2.5: 4 字段 envelope（data 可为空 dict）
+    # AGENTS.md §4 (HTTP success semantics): 4 字段 envelope（data 可为空 dict）
     assert body["data"] == {}
 
 
 def test_dumps_order_with_no_parsed_rows_is_not_reported_as_inserted(
     api_client, readwrite_key
 ):
-    # AGENTS.md §2.5: 解析成功但 0 行 → 200 + empty data
+    # AGENTS.md §4 (HTTP success semantics): 解析成功但 0 行 → 200 + empty data
     # （原 rowsWritten=0 hack 删除，HTTP code 不再作为 parse-error 信号）
     r = api_client.post(
         "/v2/order-sync/dumps",
@@ -551,7 +551,7 @@ def test_dumps_order_with_no_parsed_rows_is_not_reported_as_inserted(
 
 
 def test_dumps_empty_response_returns_422(api_client, readwrite_key):
-    """AGENTS.md §2.5: response.body=null → 422 EMPTY_RESPONSE_BODY（PERMANENT）。"""
+    """AGENTS.md §4 (HTTP success semantics): response.body=null → 422 EMPTY_RESPONSE_BODY（PERMANENT）。"""
     r = api_client.post(
         "/v2/order-sync/dumps",
         headers={"Authorization": f"Bearer {readwrite_key}"},
@@ -837,7 +837,7 @@ def test_dumps_health_counter_logs_successful_dump(api_client, readwrite_key):
 
 
 def test_dumps_health_counter_logs_failed_dump(api_client, readwrite_key):
-    """AGENTS.md §2.5: parse_error dump 应写入 plugin_logs（level=warn，422）。"""
+    """AGENTS.md §4 (HTTP success semantics): parse_error dump 应写入 plugin_logs（level=warn，422）。"""
     # 用 logistics 域缺 mainOrderId 触发真 parse_error
     r = api_client.post(
         "/v2/order-sync/dumps",
@@ -944,7 +944,7 @@ def test_dumps_order_idempotent_replay(api_client, readwrite_key):
 def test_dumps_logistics_missing_main_order_id_returns_422(
     api_client, readwrite_key
 ):
-    """AGENTS.md §2.5: logistics 域缺 mainOrderId → 422 PARSE_ERROR。"""
+    """AGENTS.md §4 (HTTP success semantics): logistics 域缺 mainOrderId → 422 PARSE_ERROR。"""
     r = api_client.post(
         "/v2/order-sync/dumps",
         headers={"Authorization": f"Bearer {readwrite_key}"},

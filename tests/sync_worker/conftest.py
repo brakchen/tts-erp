@@ -16,7 +16,7 @@ Tests in ``sync_worker/`` historically used
 ``sessionmaker(bind=get_engine())`` and committed ``SyncJob`` /
 ``Credentials`` rows directly. ``get_engine()`` returns the
 process-wide cached engine which talks to ``tts_erp`` — the **same
-database the running prod API uses** (AGENTS.md §1: dev and prod
+database the running prod API uses** (see docs/guides/agent-safety.md §1: dev and prod
 share a single PG instance and a single database). So every test
 commit goes to the production DB; only the ``TEST_`` prefix and
 explicit cleanup keep the data distinguishable from real rows.
@@ -34,9 +34,8 @@ Why per-directory, not top-level conftest.py
 --------------------------------------------
 ``tests/conftest.py`` is shared with the
 ``fix/fx-test-isolation`` lane (and the master WT has uncommitted
-WIP from other lanes touching adjacent files). Per AGENTS.md §11
-"lane 冲突处理", we avoid cross-lane edits to the shared conftest by
-scoping this wipe to ``sync_worker/`` only. The ``api/`` subtree
+WIP from other lanes touching adjacent files). To avoid cross-lane edits to the shared conftest,
+this wipe is scoped to ``sync_worker/`` only. The ``api/`` subtree
 already has an equivalent autouse fixture in
 ``tests/api/conftest.py::_isolate_state``.
 
@@ -68,10 +67,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import delete, text
-
-from tts_erp_v2.db.base import get_engine
-from tts_erp_v2.db.models import Credentials, SyncJob
+from sqlalchemy import text
 
 # pi-lens-ignore: python-sql-injection — literal SQL, bound LIKE param only
 _WIPE_SYNC_JOBS = text("DELETE FROM integration.sync_jobs WHERE job_name LIKE 'TEST_%'")

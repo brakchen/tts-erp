@@ -154,7 +154,7 @@ _CORE_METRIC_KEYS: frozenset[str] = frozenset(
 # 解决：在 upsert_*_rows 入口判断 endpoint：白名单内 = product-level 写结构化表，
 # 不在白名单 = campaign-level 只写 ad_raw_log（rows 原样存进 response.body 备查）。
 # 新增 endpoint 默认走 product-level，保守暴露 KeyError 让开发者知道要补白名单
-# （AGENTS.md §6 「fail loud」）。
+# （fail loud）。
 #
 # 配套：chrome-plugins/ads-data-sync/entrypoints/background.ts 的
 # executeSingle*DumpV4 在 campaign-level endpoint 时 dump.rows=[]，

@@ -20,7 +20,7 @@ fail-fast at boot with an actionable error rather than crashing
 mid-tick when the first DB call or credential decryption blows up.
 
 The Fernet key is read from ``TTS_ERP_FERNET_KEY`` (the v2 canonical
-name per AGENTS.md §6). If you're bootstrapping from a deployment that
+name for v2). If you're bootstrapping from a deployment that
 previously only set ``OAUTH_DB_ENCRYPTION_KEY`` (the legacy oauth-
 receiver name), mirror it into ``TTS_ERP_FERNET_KEY`` — the ciphertext
 in ``integration.credentials`` was encrypted with that key.

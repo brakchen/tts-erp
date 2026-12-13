@@ -14,7 +14,7 @@ Why this lives in its own module
   the proxy_call / sync-worker layers never have to import urllib or
   http.client.
 * The Miaoshou refresh path is intentionally NOT wired here (per
-  AGENTS.md §10.2, v2 has no Miaoshou refresh implementation yet).
+  design, v2 has no Miaoshou refresh implementation yet).
   ``build_token_registry`` returns a no-op refresher for the
   ``"miaoshou"`` provider so the per-row loop in
   :mod:`tts_erp_v2.jobs.token_refresh` still completes without

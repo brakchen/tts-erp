@@ -114,7 +114,7 @@ def ok_response(
     request_id: str,
     data: dict[str, Any],
 ) -> JSONResponse:
-    """AGENTS.md §2.5: 4-field envelope (code/message/requestId/data)."""
+    """AGENTS.md §4 (HTTP success semantics): 4-field envelope (code/message/requestId/data)."""
     return JSONResponse(
         status_code=200,
         content={

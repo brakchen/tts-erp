@@ -122,7 +122,7 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(admin.router, prefix="/v2/admin")
     # analytics (Chrome extension ad-data upload + coverage + cursor)。
     # ⚠ 命名历史：URL 前缀 /v2/analytics/sync/* 是 Chrome 扩展的 stable 契约，
-    # 改路径需扩展同步发版，故保留 analytics 命名（AGENTS.md §9.1）。
+    # 改路径需扩展同步发版，故保留 analytics 命名。
     # 实际数据 2026-09-11 起全部写入 plugin schema（plugin.ad_* 等），
     # 存储层已迁到 tts_erp_v2/plugin/ads/repository.py；
     # 路由 handler 仍在 tts_erp_v2/api/v2/analytics.py（仅文件名层面残留）。
@@ -299,7 +299,7 @@ def build_app() -> FastAPI:
     # --- Middleware registration (LAST = OUTERMOST) ---
     # Innermost first, then Auth (next layer out), then CORS, then
     # AccessLog on the outside so it sees the final status + total
-    # duration. Per AGENTS.md §9.3, Auth must sit between RateLimit
+    # duration. Per docs/guides/agent-safety.md §6, Auth must sit between RateLimit
     # and the handler so the limiter can bucket by authenticated key.
     app.add_middleware(RateLimitMiddleware)
     app.add_middleware(AuthMiddleware)
