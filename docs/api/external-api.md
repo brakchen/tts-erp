@@ -744,7 +744,7 @@ Query parameters:
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应 |
+| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应。旧版显式 `source='tiktok-shop-data-sync'` 无 `snapshotId` 时仅归档 raw log |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，

@@ -396,7 +396,7 @@ def _apply_snapshot(
         for row in normalized
     ]
     result = sess.execute(text(_UPSERT_FACT), params)
-    return len(result.all())
+    return result.rowcount
 
 
 def ingest_ad_snapshot(
@@ -595,6 +595,22 @@ def ingest_ad_snapshot(
         or existing_part.total_count != total_count
     ):
         raise SnapshotConflict("chunk identity already identifies different content")
+    if request_id is not None:
+        duplicate_request = sess.execute(
+            text(
+                "SELECT chunk_index FROM plugin.ad_sync_snapshot_parts "
+                f"WHERE snapshot_id = :snapshot_id AND {_STATE_KEY} "
+                "AND request_id = :request_id AND chunk_index <> :chunk_index LIMIT 1"
+            ),
+            {
+                **scope,
+                "snapshot_id": resolved_snapshot_id,
+                "request_id": request_id,
+                "chunk_index": chunk_index,
+            },
+        ).first()
+        if duplicate_request is not None:
+            raise InvalidAdSnapshot("requestId already identifies another chunk")
     if existing_part is None:
         sess.execute(
             text(
