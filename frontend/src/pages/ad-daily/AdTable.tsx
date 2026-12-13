@@ -47,9 +47,11 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
   return <div className="space-y-3">
     <p className="text-sm" role="note">{campaignStatusNote}</p>
     <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="广告明细表格滚动区域" tabIndex={0}>
-      <Table.Content aria-label="广告日明细" className="w-full min-w-[1520px] text-sm erp-table-content">
-        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} className="p-3 text-left whitespace-nowrap erp-table-column" aria-sort={query.sort === key ? query.order === 'asc' ? 'ascending' : 'descending' : 'none'}>
-          <Button className="erp-table-action" size="sm" variant="ghost" isDisabled={disabled} aria-label={`排序：${columnLabels[index]}`} onPress={() => onSort(key)}>{columnLabels[index]}{query.sort === key ? query.order === 'asc' ? ' ↑' : ' ↓' : ''}</Button>
+      <Table.Content aria-label="广告日明细" className="w-full min-w-[1520px] text-sm erp-table-content"
+        sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
+        onSortChange={(descriptor) => { if (!disabled) onSort(descriptor.column as Sort); }}>
+        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} className="p-3 text-left whitespace-nowrap erp-table-column" allowsSorting={!disabled}>
+          {({ sortDirection }) => <Table.SortableColumnHeader className="erp-table-action justify-start gap-1" sortDirection={sortDirection}>{columnLabels[index]}</Table.SortableColumnHeader>}
         </Table.Column>)}<Table.Column id="campaignStatus" className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
         <Table.Body className="erp-table-body">{items.map((item) => <Table.Row key={item.id} id={String(item.id)} className="border-b align-top erp-table-row">
           <Table.Cell className="p-3 whitespace-nowrap erp-table-cell">{item.day ?? '—'}</Table.Cell>
