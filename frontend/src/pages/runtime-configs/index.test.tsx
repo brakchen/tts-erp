@@ -37,7 +37,7 @@ async function revealJsonText(label = '配置内容') {
 }
 async function edit() { await open(); fireEvent.click(screen.getByRole('button', { name: '继续编辑草稿' })); await revealJsonText(); }
 const text = () => screen.getByLabelText('配置内容 JSON 文本');
-async function openHistory() { await userEvent.click(screen.getByRole('button', { name: '配置选项' })); await userEvent.click(await screen.findByRole('menuitem', { name: '发布历史' })); }
+async function openHistory() { await userEvent.click(screen.getByRole('button', { name: '发布历史' })); }
 async function review() { fireEvent.click(screen.getByRole('button', { name: '检查变更' })); await screen.findByRole('button', { name: '确认发布' }); }
 beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/runtime-configs'); });
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

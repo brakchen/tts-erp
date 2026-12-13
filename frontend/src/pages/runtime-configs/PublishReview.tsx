@@ -28,6 +28,6 @@ export default function PublishReview({ review, comment, disabled, changeComment
     </Disclosure.Body></Disclosure.Content></Disclosure>
     <TextField value={comment} isDisabled={disabled} onChange={changeComment}><Label>发布说明</Label><Input maxLength={2000} placeholder="选填：说明本次修改的目的" /></TextField>
     <p>确认后将保存本次内容并发布新版本。后续读取将使用此版本，正在运行的任务不会因此自动重新执行。</p>
-    <div className="runtime-config-actions"><Button variant="ghost" isDisabled={disabled} onPress={back}>返回修改</Button><Button isDisabled={disabled || !review.hasChanges} onPress={publish}>确认发布</Button></div>
+    <div className="runtime-config-actions"><Button variant="secondary" isDisabled={disabled} onPress={back}>返回修改</Button><Button isDisabled={disabled || !review.hasChanges} onPress={publish}>确认发布</Button></div>
   </section>;
 }
