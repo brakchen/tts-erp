@@ -15,6 +15,8 @@ from tests.analytics.test_forecast_settlement import _tx
 from tests.api.test_bi_cockpit import _seed_ad, _seed_cancelled_full_loss, _seed_spu
 from tests.api.test_outstanding_profit import CUT, HOUR, NOW, _observe, _run, _shop
 from tts_erp_v2.analytics import cockpit, shop_comparison, spu_profitability
+from tts_erp_v2.analytics.forecast_audit import settlement
+from tts_erp_v2.analytics.forecast_audit.pricing import Prices
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -326,16 +328,34 @@ def test_orders_before_the_audit_only_paid_bills_are_actual(db_session, read):
     _quality(rows[store[0]], covered=1, estimated=1)
 
 
-def test_new_paid_fee_after_confirmation_keeps_original_fx_and_cost(db_session, read):
+@pytest.mark.parametrize(
+    "fee, expected", [(-10000, "5.5"), (-40000, "-2"), (-50000, "-4.5")]
+)
+def test_new_paid_fee_after_confirmation_keeps_original_fx_and_cost(
+    db_session, read, monkeypatch, fee, expected
+):
     store = _store(db_session, 3)
     sold = _order(db_session, store, BEFORE)
+    _predict(db_session, _run(db_session, [store[0]], count=1), sold, 77)
+    prices = Prices(
+        Decimal(4000),
+        "TEST_FX",
+        CUT,
+        "TEST_COSTS",
+        {},
+        {store: (Decimal(2), "manual", "TEST_MANUAL")},
+        {},
+    )
+    monkeypatch.setattr(settlement, "load_prices", lambda *_: prices)
     _tx(db_session, sold, CUT, 40000)
-    _observe(db_session, sold, 1)
+    settlement.sync_outcomes(db_session, observed_at=CUT + HOUR)
     _check_both(read, {store[0]: [0, 0, 8, 0]}, reconciled=True)
     # A negative transaction arrives without any refund case or tracking event.
-    # Revised payment (40000 - 10000) / 4000 less the locked cost of 2.
-    _tx(db_session, sold, CUT + 2 * HOUR, -10000, component=False)
-    _check_both(read, {store[0]: [0, 0, Decimal("5.5"), 0]}, reconciled=True)
+    _tx(db_session, sold, CUT + 2 * HOUR, fee, component=False)
+    amounts = {store[0]: [0, 0, Decimal(expected), 0]}
+    _check_both(read, amounts, reconciled=True)
+    settlement.sync_outcomes(db_session, observed_at=CUT + 3 * HOUR)
+    _check_both(read, amounts, reconciled=True)
 
 
 def test_payment_since_close_and_reopening_supersede_previous_values(db_session, read):

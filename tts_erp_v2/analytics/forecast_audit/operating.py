@@ -81,6 +81,29 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
         .correlate(SalesOrder)
         .lateral()
     )
+    # A paid adjustment can reduce a sale's cumulative net to zero or below.
+    # That cannot carry the audit label "sale". Retrieve only the inventory
+    # basis and transaction IDs of the last confirmation, never its payout.
+    prior = (
+        select(
+            Outcome.outcome.label("prior_outcome"),
+            Outcome.cost_cny.label("prior_cost"),
+            Outcome.evidence["transaction_pks"].label("prior_transactions"),
+        )
+        .where(
+            outcome.c.status == "provisional",
+            outcome.c.outcome.is_(None),
+            outcome.c.net_vnd <= 0,
+            Outcome.shop_pk == shop_pk,
+            Outcome.order_pk == SalesOrder.id,
+            Outcome.status == "confirmed",
+            Outcome.observed_at < outcome.c.observed_at,
+        )
+        .order_by(Outcome.observed_at.desc())
+        .limit(1)
+        .correlate(SalesOrder, outcome)
+        .lateral()
+    )
     return (
         select(
             SalesOrder.id,
@@ -103,6 +126,7 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             ),
             latest.c.cutoff_at,
             outcome,
+            prior,
         )
         .select_from(SalesOrder)
         .outerjoin(latest, true())
@@ -115,6 +139,7 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             ),
         )
         .outerjoin(outcome, true())
+        .outerjoin(prior, true())
         .where(
             SalesOrder.shop_pk == shop_pk,
             SalesOrder.id
@@ -267,6 +292,26 @@ def _value(
                 net / fx, cost, provisional=True, default_cost=default_cost
             )
         return model
+    # A fully paid, fee-only revision still has a known contribution after
+    # reconciliation. Require the original transactions plus a new one.
+    if (
+        not confirmed
+        and bill is not None
+        and bill.paid
+        and bill.net_vnd <= 0
+        and row.net_vnd == bill.net_vnd
+        and row.prior_outcome == "sale"
+        and row.prior_transactions
+        and set(row.prior_transactions) < set(bill.transaction_pks)
+        and row.fx_vnd_per_cny is not None
+        and not (cancelled or package_lost or evidence.refunded or bill.refund_vnd)
+        and (
+            row.order_status in {"DELIVERED", "COMPLETED"}
+            or row.delivered_at
+            or evidence.delivered
+        )
+    ):
+        return _recognized(bill.net_vnd / fx, row.prior_cost)
     # Paid fee adjustments can arrive without a return or a loss event.
     # Use the revised cumulative net with the original basis. Incomplete
     # evidence alone cannot supersede an ordinary confirmed payment.
