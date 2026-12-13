@@ -19,7 +19,6 @@ from tts_erp_v2.plugin.ads.coverage import (
     upsert_ad_coverage_from_archive,
 )
 from tts_erp_v2.plugin.ads.empty_table_success import compute_empty_table_success
-from tts_erp_v2.plugin.ads.metrics import normalize_ad_metrics
 
 log = logging.getLogger("tts_erp_v2.plugin.ads.repository")
 
@@ -31,6 +30,7 @@ SELECT campaign_id, array_agg(DISTINCT day ORDER BY day) AS days
 FROM plugin.ad_daily
 WHERE seller_id = :seller_id AND advertiser_id = :advertiser_id
   AND endpoint = :endpoint
+  AND source_kind = 'daily'
   AND day BETWEEN :start_day AND :end_day
 GROUP BY campaign_id
 ORDER BY campaign_id
@@ -42,6 +42,7 @@ SELECT count(DISTINCT campaign_id) AS total
 FROM plugin.ad_daily
 WHERE seller_id = :seller_id AND advertiser_id = :advertiser_id
   AND endpoint = :endpoint
+  AND source_kind = 'daily'
   AND day BETWEEN :start_day AND :end_day
 """
 
@@ -49,11 +50,13 @@ SQL_UPSERT_DAILY_ROW = """
 INSERT INTO plugin.ad_daily (
     seller_id, advertiser_id, campaign_id, product_id, endpoint, day,
     mixed_real_cost, onsite_roi2_shopping_sku, onsite_roi2_shopping_value,
-    onsite_mixed_real_roi2_shopping, metrics_extra, created_at
+    onsite_mixed_real_roi2_shopping, metrics_extra,
+    observed_at, source_kind, snapshot_id, created_at
 ) VALUES (
     :seller_id, :advertiser_id, :campaign_id, :product_id, :endpoint, :day,
     :mixed_real_cost, :onsite_roi2_shopping_sku, :onsite_roi2_shopping_value,
-    :onsite_mixed_real_roi2_shopping, CAST(:metrics_extra AS JSONB), :created_at
+    :onsite_mixed_real_roi2_shopping, CAST(:metrics_extra AS JSONB),
+    :observed_at, :source_kind, :snapshot_id, :created_at
 )
 ON CONFLICT ON CONSTRAINT uq_ad_daily DO UPDATE SET
     mixed_real_cost = EXCLUDED.mixed_real_cost,
@@ -61,7 +64,11 @@ ON CONFLICT ON CONSTRAINT uq_ad_daily DO UPDATE SET
     onsite_roi2_shopping_value = EXCLUDED.onsite_roi2_shopping_value,
     onsite_mixed_real_roi2_shopping = EXCLUDED.onsite_mixed_real_roi2_shopping,
     metrics_extra = EXCLUDED.metrics_extra,
+    observed_at = EXCLUDED.observed_at,
+    source_kind = EXCLUDED.source_kind,
+    snapshot_id = EXCLUDED.snapshot_id,
     updated_at = now()
+WHERE COALESCE(ad_daily.observed_at, ad_daily.created_at) < EXCLUDED.observed_at
 RETURNING id
 """
 
@@ -189,9 +196,8 @@ def _archive_raw_log_only(
 ) -> int:
     """Archive a raw-only dump and return zero structured inserts.
 
-    Used by campaign-level endpoints and the retired kind=today dump.
-    Keeping this in the repository preserves one transaction and one
-    raw-log representation.
+    Used by campaign-level endpoints. Keeping this in the repository preserves one
+    transaction and one raw-log representation.
     """
     # Raw-only records represent one request, not one product row. Keep
     # product_id NULL so downstream SPU joins cannot treat them as daily facts.
@@ -355,57 +361,30 @@ def upsert_daily_rows(
             day=day,
         )
 
-    first_product_id = rows[0]["product_id"] if rows else None
-    inserted = 0
+    from tts_erp_v2.plugin.ads.snapshots import ingest_ad_snapshot
 
-    for row_index, row in enumerate(rows):
-        product_id = row["product_id"]
-        metrics = normalize_ad_metrics(row, row_index=row_index)
-
-        metrics_extra = {k: v for k, v in row.items() if k not in _CORE_METRIC_KEYS}
-
-        # pi-lens-ignore: python-sql-injection
-        result = sess.execute(
-            text(SQL_UPSERT_DAILY_ROW),
-            {
-                "seller_id": seller_id,
-                "advertiser_id": advertiser_id,
-                "campaign_id": campaign_id,
-                "product_id": product_id,
-                "endpoint": endpoint,
-                "day": day,
-                **metrics,
-                "metrics_extra": json.dumps(metrics_extra, ensure_ascii=False),
-                "created_at": created_at,
-            },
-        )
-        if result.rowcount > 0:
-            inserted += 1
-
-    # INSERT ad_raw_log
-    # pi-lens-ignore: python-sql-injection
-    sess.execute(
-        text(SQL_INSERT_RAW_LOG),
-        _ad_raw_log_params(
-            seller_id=seller_id,
-            advertiser_id=advertiser_id,
-            endpoint=endpoint,
-            campaign_id=campaign_id,
-            product_id=first_product_id,
-            kind="daily",
-            day=day,
-            request_url=request_url,
-            request_body=request_body,
-            response_status=response_status,
-            response_body=response_body,
-            created_at=created_at,
-            request_id=request_id,
-            source=source,
-        ),
+    result = ingest_ad_snapshot(
+        sess,
+        seller_id=seller_id,
+        advertiser_id=advertiser_id,
+        endpoint=endpoint,
+        campaign_id=campaign_id,
+        day=day,
+        kind="daily",
+        snapshot_id=None,
+        snapshot_request_id=request_id,
+        rows=rows,
+        request_url=request_url,
+        request_method="POST",
+        request_body=request_body or {},
+        response_status=response_status,
+        response_body=response_body or {},
+        created_at=created_at,
+        request_id=request_id,
+        source=source,
+        validate_source=False,
     )
-
-    sess.commit()
-    return inserted
+    return result.inserted
 
 
 def upsert_today_rows(
@@ -425,29 +404,31 @@ def upsert_today_rows(
     request_id: str | None,
     source: str | None,
 ) -> int:
-    """kind=today dump 已退役（2026-12-12 chore/retire-ad-today）：不再写结构化表。
+    """Write a rolling product observation through the shared snapshot merger."""
+    from tts_erp_v2.plugin.ads.snapshots import ingest_ad_snapshot
 
-    plugin.ad_today 自 2026-09-19 起无新写入且表已下线（DROP TABLE），
-    today dump 与 campaign-level endpoint 一样只归档 ad_raw_log，返回 0。
-    历史数据靠 daily dump 按天固化进 plugin.ad_daily。
-    """
-    return _archive_raw_log_only(
+    result = ingest_ad_snapshot(
         sess,
         seller_id=seller_id,
         advertiser_id=advertiser_id,
         endpoint=endpoint,
         campaign_id=campaign_id,
+        day=day,
+        kind="today",
+        snapshot_id=None,
+        snapshot_request_id=request_id,
         rows=rows,
         request_url=request_url,
-        request_body=request_body,
+        request_method="POST",
+        request_body=request_body or {},
         response_status=response_status,
-        response_body=response_body,
+        response_body=response_body or {},
         created_at=created_at,
         request_id=request_id,
         source=source,
-        kind="today",
-        day=day,
+        validate_source=False,
     )
+    return result.inserted
 
 
 def insert_plugin_logs(sess: Session, *, logs: list[dict[str, Any]]) -> int:

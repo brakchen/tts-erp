@@ -1,5 +1,21 @@
 # tts-erp CHANGELOG
 
+## 2026-12-13 — 广告 T+0 小时级快照同步
+
+- 新增 `0115_ads_t0_hourly_sync`：`plugin.ad_daily` 增加 `observed_at/source_kind/snapshot_id`，
+  新增 `plugin.ad_sync_snapshots`、`plugin.ad_sync_runs` 和
+  `plugin.ad_sync_snapshot_parts`。T+0 与 T-1 按自然键保存最新观察，商品 Coverage
+  只统计 `source_kind='daily'`，不恢复已退役的 `ad_today`。
+- `/v2/analytics/sync/dumps` 的 `kind=today` 支持完整快照、2 MiB 分片暂存与组装、
+  重放/冲突/乱序处理；新增 `/v2/analytics/sync/today-runs` 及 complete 端点，
+  只有全部选中计划到齐才完成轮次，零选中计划也可完成。
+- 广告日明细增加来源元数据；广告消耗新鲜度优先读取 completed 轮次的最大源观察时间，
+  使用独立 2 小时阈值。设计见 `docs/design/ads-t0-hourly-sync.md`。
+- `ads-data-sync` 升至 0.1.263：每小时只查店铺当地今天，计划列表和商品明细均使用
+  `page_size=100`，Outbox 升级至 schema v4，支持 stream FIFO、T+0 优先、分片恢复、
+  raw-only 旧轮次终止与新快照重采。插件 60 个测试文件、852 个测试通过；后端隔离
+  pytest 仍需在具备项目 Python/WSL/PostgreSQL 的环境及 PR CI 验证。
+
 ## 2026-12-12 — 删除 v1→v2 切换期脚本目录 `prod-switch`
 
 - `prod-switch/` 的 6 个脚本（preflight / switch-to-v2 / rollback / postswitch-smoke /
