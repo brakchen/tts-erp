@@ -130,65 +130,29 @@ const roiPairs = [0, 2].map((offset) => ({
   actual: currentRoiMetrics[offset],
   breakeven: currentRoiMetrics[offset + 1],
 }));
-function ModelProfitHeadline({ totals }: { totals: Overview['totals'] }) {
-  const quality = displayForecastQuality(totals.forecast_quality);
-  const columns = [
-    {
-      title: '当前', label: '当前净利润', amount: totals.current_net_profit, id: 'sum-net-profit',
-      note: '含未结清订单的估算收入，结算后会更新。', warning: undefined,
-      lines: [
-        ['净收入', 'net_revenue', 'sum-net-revenue'],
-        ['− 采购成本', 'cogs_total', 'sum-current-cogs'],
-        ['− 商品广告费', 'spend', 'sum-current-ad-spend'],
-      ],
-    },
-    {
-      title: '预计最终', label: modelProfitLabel, amount: totals.projected_net_profit, id: 'sum-projected-net-profit',
-      note: '按订单核算或预测，整店广告费含未关联商品的消耗。', warning: quality?.missing,
-      lines: [
-        ['预计净收入', 'projected_net_revenue', 'sum-projected-net-revenue'],
-        ['− 预计货本', 'projected_cogs_total', 'sum-projected-cogs'],
-        ['− 整店广告费', 'forecast_ad_spend', 'sum-forecast-ad-spend'],
-      ],
-    },
-  ] as const;
-  return <div className="erp-overview-comparison">
-    {columns.map(column => <div key={column.id} role="group" aria-label={column.title}
-      className="border-default min-[901px]:last:border-l min-[901px]:last:pl-5">
-      <h4>{column.title}</h4>
-      <dl className="space-y-2 tabular-nums">
-        {column.lines.map(([label, field, id]) => <div key={field} className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <dt className="text-sm text-muted">{label}</dt>
-          <dd id={id} className={revenueClass(totals[field])}>{displayValue(totals[field])}</dd>
-        </div>)}
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-default pt-2 font-semibold">
-          <dt>{column.label}</dt>
-          <dd id={column.id} className={`text-xl ${signedProfitClass(column.amount) ?? ''}`}>{displayValue(column.amount)}</dd>
-        </div>
-      </dl>
-      <p className="erp-table-meta mt-1">{column.note}</p>
-      {column.warning && <strong className="text-xs text-danger">{column.warning}</strong>}
-    </div>)}
-  </div>;
-}
-
-function ProfitHeadline({ data, showMissingNote }: { data: Overview; showMissingNote: boolean }) {
+function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning }: {
+  data: Overview; modelProfit: boolean; showMissingNote: boolean; forecastWarning?: string;
+}) {
   const totals = data.totals;
+  // In model mode net_profit and profit_status describe the forecast.
+  const current = modelProfit ? totals.current_net_profit : totals.net_profit;
+  const currentClass = modelProfit ? signedProfitClass(current) : currentProfitClass(totals.profit_status);
   const missingRevenue = showMissingNote && (totals.net_revenue == null || totals.net_revenue === '');
   return <div className="erp-overview-comparison">
-    <div>
+    <div role="group" aria-label="当前">
       <h4>当前</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>净利润</dt><dd id="sum-net-profit" className={currentProfitClass(totals.profit_status)}>{displayValue(totals.net_profit)}</dd></div>
+        <div><dt>净利润</dt><dd id="sum-net-profit" className={currentClass}>{displayValue(current)}</dd></div>
         <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
       </dl></div>
     </div>
-    <div>
+    <div role="group" aria-label="预计最终">
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
         <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" className={signedProfitClass(totals.projected_net_profit)}>{displayValue(totals.projected_net_profit)}</dd></div>
         <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
       </dl></div>
+      {forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
     </div>
   </div>;
 }
@@ -212,7 +176,8 @@ function ProfitComparison({ data }: { data: Overview }) {
   </div>;
 }
 
-function ProfitHelp({ meta, modelProfit }: { meta: RecordValue; modelProfit: boolean }) {
+function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Overview['totals'] }) {
+  const modelProfit = Boolean(modelTotals);
   const presentation = optionalRecord(meta.presentation);
   const hints = optionalRecord(presentation.summary_hints);
   const pnl = optionalRecord(presentation.pnl_hints);
@@ -230,10 +195,18 @@ function ProfitHelp({ meta, modelProfit }: { meta: RecordValue; modelProfit: boo
     <Modal.Backdrop><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭利润与 ROI 口径" />
       <Modal.Header><Modal.Heading>利润与 ROI 口径</Modal.Heading></Modal.Header>
-      <Modal.Body><dl className="grid gap-3">{items.map(([label, field]) => <div key={field}>
-        <dt className="font-semibold">{label}</dt>
-        <dd>{text(hints[field] ?? (field === 'net_profit' ? pnl.net_profit : undefined) ?? metricHints[field])}</dd>
-      </div>)}</dl></Modal.Body>
+      <Modal.Body>
+        {modelTotals && <dl aria-label="利润扣减明细" className="grid grid-cols-2 gap-3 border-b border-default pb-3 tabular-nums">
+          <div><dt>当前采购成本</dt><dd id="sum-current-cogs">{displayValue(modelTotals.cogs_total)}</dd></div>
+          <div><dt>预计货本</dt><dd id="sum-projected-cogs">{displayValue(modelTotals.projected_cogs_total)}</dd></div>
+          <div><dt>商品广告费</dt><dd id="sum-current-ad-spend">{displayValue(modelTotals.spend)}</dd></div>
+          <div><dt>整店广告费</dt><dd id="sum-forecast-ad-spend">{displayValue(modelTotals.forecast_ad_spend)}</dd></div>
+        </dl>}
+        <dl className="grid gap-3">{items.map(([label, field]) => <div key={field}>
+          <dt className="font-semibold">{label}</dt>
+          <dd>{text(hints[field] ?? (field === 'net_profit' ? pnl.net_profit : undefined) ?? metricHints[field])}</dd>
+        </div>)}</dl>
+      </Modal.Body>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
   </Modal.Root>;
 }
@@ -269,9 +242,9 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
         {feeFacts}
       </Card.Content></Card>
-      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{!modelProfit && projectionControl}<ProfitHelp meta={profitMeta} modelProfit={modelProfit} /></div></Card.Header><Card.Content className="space-y-4">
-        {modelProfit ? <ModelProfitHeadline totals={data.totals} /> : <ProfitHeadline data={data} showMissingNote={!dataPending} />}
-        {modelProfit && <h3 className="border-t border-default pt-3 text-sm font-semibold">当前经营 ROI</h3>}
+      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{!modelProfit && projectionControl}<ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
+        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} />
+        {modelProfit && <h3 className="text-sm font-semibold">当前经营 ROI</h3>}
         <ProfitComparison data={data} />
         {!modelProfit && exposure}
         <section id="projection-basis-card" className="erp-projection-basis" aria-label={sampleTitle}>

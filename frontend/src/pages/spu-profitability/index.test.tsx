@@ -66,7 +66,7 @@ beforeEach(() => {
       if (params.get('profit_basis') === 'model') {
         result.meta.profit_basis = 'model';
         if (params.get('through_yesterday') === 'true') result.meta.window = { end: '2026-12-12' };
-        Object.assign(result.totals, { current_net_profit: '-5.00', projected_net_profit: '12.00',
+        Object.assign(result.totals, { current_net_profit: '-5.00', net_revenue: '21.00', projected_net_profit: '12.00',
           projected_net_revenue: '36.00', projected_cogs_total: '19.00', forecast_ad_spend: '5.00' });
       }
       if (Number(params.get('offset')) >= result.total) result.items = [];
@@ -110,11 +110,17 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(params.has('view')).toBe(false);
   expect(params.get('projection_lookback_days')).toBe('30');
   expect(params.get('profit_basis')).toBe('model');
-  expect(screen.getAllByText('预测净利润 · V15')).toHaveLength(2);
+  expect(screen.getByText('预测净利润 · V15')).toBeVisible();
   expect(document.getElementById('kpi-current-net-profit')).toHaveTextContent('-5.00');
   expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
   expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
   expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  const profit = screen.getByLabelText('利润');
+  const current = within(profit).getByRole('group', { name: '当前' });
+  const projected = within(profit).getByRole('group', { name: '预计最终' });
+  expect(current).toHaveTextContent(/净利润-5\.00.*净收入21\.00/);
+  expect(projected).toHaveTextContent(/预计净利润12\.00.*预计净收入36\.00/);
+  expect(within(profit).queryByText('预测净利润 · V15')).toBeNull();
   expect(screen.getByRole('region', { name: '历史风险参考' })).toContainElement(document.getElementById('filter-projection-lookback-days'));
   expect(calls.some((call) => call.url.includes('/reporting/focused-spus/'))).toBe(false);
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
