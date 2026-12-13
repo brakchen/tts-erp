@@ -575,16 +575,46 @@ def test_pre_dispatch_cancellation_with_buyer_refund_clears_on_payment(
     assert settled.net_vnd == 0
 
 
-def test_all_packages_lost_then_compensated(db_session, archived):
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,  # Both shipment rows, but only the first tracking event is visible.
+        {"packages": [{"id": "TEST_PACKAGE_0"}, {"id": "TEST_PACKAGE_1"}]},
+        {
+            "packages": [{"id": "TEST_PACKAGE_0"}],
+            "line_items": [
+                {"package_id": "TEST_PACKAGE_0"},
+                {"package_id": "TEST_PACKAGE_1"},
+            ],
+        },
+    ],
+)
+def test_all_packages_lost_then_compensated(db_session, archived, payload):
     order, _, _ = archived
     order.status = "CANCELLED"
     order.delivered_at = None
     order.cancelled_at = CUT
+    if payload:
+        order.raw_record_id = _add(
+            db_session,
+            RawRecord(
+                endpoint="/order/202309/orders/search",
+                external_id=order.order_id,
+                payload={"id": order.order_id, **payload},
+                synced_at=CUT,
+                captured_at=CUT,
+            ),
+        ).id
     _tx(db_session, order, CUT, 0, refund=-200000)
     for i in range(2):
         shipment = _add(
             db_session,
-            Shipment(order_pk=order.id, external_package_id=f"TEST_PACKAGE_{i}"),
+            Shipment(
+                order_pk=order.id,
+                external_package_id=f"TEST_PACKAGE_{i}",
+                # Search initially persists just the first stub.
+                synced_at=CUT + i * DAY if payload else CUT,
+            ),
         )
         _add(
             db_session,
@@ -608,6 +638,21 @@ def test_all_packages_lost_then_compensated(db_session, archived):
     assert compensated.status == "confirmed" and compensated.outcome == "partial"
     assert "loss_compensation" in compensated.evidence["reason_codes"]
     assert compensated.net_vnd / compensated.fx_vnd_per_cny - compensated.cost_cny == -5
+
+
+def test_single_package_declarations_are_not_a_split():
+    assert not settlement._missing_packages(
+        {"TEST_PACKAGE"},
+        [{"id": "TEST_PACKAGE"}],
+        [{"package_id": "TEST_PACKAGE"}, {"package_id": "TEST_PACKAGE"}],
+    )
+    assert not settlement._missing_packages(
+        {"TEST_ORDER_ID"}, [], [{"package_id": "TEST_PACKAGE"}]
+    )
+    assert settlement._missing_packages(
+        {"TEST_PACKAGE"}, [{"id": "TEST_PACKAGE"}, {}], []
+    )
+    assert settlement._missing_packages({"TEST_PACKAGE"}, [{"id": "TEST_OTHER"}], [])
 
 
 def test_return_pending_then_withdrawn_reopens_sale(db_session, archived):

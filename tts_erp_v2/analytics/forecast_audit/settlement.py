@@ -68,6 +68,15 @@ class Bill:
     source_sha256: str = ""
 
 
+def _processing(bill: Bill) -> bool:
+    flags = set(bill.reason_codes)
+    return (
+        bill.net_vnd is not None
+        and "payment_processing" in flags
+        and flags <= {"payment_paid", "payment_processing", "raw_settlement"}
+    )
+
+
 def _raw_at(endpoint, external_id, cutoff: datetime, owner):
     # Legacy finance ingestion pointed A -> B -> A back to the FIRST A.
     # Use that pointer only if the link was already visible at cutoff and
@@ -377,6 +386,30 @@ def _refund_pending(f: _Facts, bill: Bill | None) -> bool:
     )
 
 
+def _missing_packages(recorded: set[str], packages: Any, lines: Any) -> bool:
+    # Order ingestion may materialize just the first package. Check both
+    # declarations, including a split visible only on the order lines.
+    headers = packages if isinstance(packages, list) else []
+    items = lines if isinstance(lines, list) else []
+    declared = {
+        str(key)
+        for entry in headers
+        if isinstance(entry, dict)
+        and (key := entry.get("id") or entry.get("package_id"))
+    }
+    if not declared <= recorded or len(headers) > len(recorded):
+        return True
+    declared.update(
+        str(line["package_id"])
+        for line in items
+        if isinstance(line, dict) and line.get("package_id")
+    )
+    if len(headers) > 1 and len(declared) < len(headers):
+        return True
+    # A single package without a header ID can use the order ID as its stub.
+    return len(declared) > 1 and not declared <= recorded
+
+
 def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Facts]:
     facts = {pk: _Facts() for pk in ids}
     for line in session.scalars(
@@ -395,13 +428,17 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
     ):
         facts[line.order_pk].lines.append(line)
 
-    shipments: dict[int, set[int]] = defaultdict(set)
-    for owner, package, shipped, delivered in session.execute(
+    shipments: dict[int, dict[int, str]] = defaultdict(dict)
+    for owner, package, external, shipped, delivered in session.execute(
         select(
-            Shipment.order_pk, Shipment.id, Shipment.shipped_at, Shipment.delivered_at
+            Shipment.order_pk,
+            Shipment.id,
+            Shipment.external_package_id,
+            Shipment.shipped_at,
+            Shipment.delivered_at,
         ).where(Shipment.order_pk.in_(ids), Shipment.synced_at < cutoff)
     ):
-        shipments[owner].add(package)
+        shipments[owner][package] = external
         facts[owner].shipped |= shipped is not None and shipped < cutoff
         facts[owner].delivered |= delivered is not None and delivered < cutoff
     events = (
@@ -444,6 +481,21 @@ def _facts(session: Session, ids: list[int], cutoff: datetime) -> dict[int, _Fac
             and not f.codes & {50101, 80101, 110101}
             and all(p in latest and latest[p][1] == PACKAGE_LOST for p in packages)
         )
+
+    lost = [pk for pk, f in facts.items() if f.package_lost]
+    if lost:
+        raw_orders = (
+            select(SalesOrder.id, Raw.payload["packages"], Raw.payload["line_items"])
+            .join(Raw, Raw.id == SalesOrder.raw_record_id)
+            .where(
+                SalesOrder.id.in_(lost),
+                Raw.synced_at < cutoff,
+                Raw.captured_at < cutoff,
+            )
+        )
+        for owner, headers, items in session.execute(raw_orders):
+            if _missing_packages(set(shipments[owner].values()), headers, items):
+                facts[owner].package_lost = False
 
     cases = (
         select(

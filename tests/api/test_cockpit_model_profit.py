@@ -434,6 +434,56 @@ def test_processing_cancellations_are_estimates_and_recovery_can_be_zero(
         _quality(entry, estimated=1)
 
 
+def test_processing_zero_survives_an_inconclusive_audit(db_session, read):
+    store = _store(db_session, 3)
+    db_session.add(ManualProductCost(spu_pk=store[1], unit_cost=30, currency="CNY"))
+    order = _order(db_session, store, BEFORE)
+    _tx(db_session, order, CUT, 0, status="PROCESSING")
+    db_session.add(
+        ProfitForecastOutcome(
+            order_pk=order.id,
+            shop_pk=order.shop_pk,
+            observed_at=CUT + HOUR,
+            status="provisional",
+            net_vnd=0,
+            cost_cny=30,
+            evidence={"reason_codes": ["payment_processing", "unresolved_outcome"]},
+        )
+    )
+    rows = _check_both(read, {store[0]: [0, 0, -30, 0]})
+    _quality(rows[store[0]], estimated=1)
+
+
+def test_cancelled_success_pending_needs_loss_evidence(db_session, read):
+    store = _store(db_session, 3)
+    db_session.add(ManualProductCost(spu_pk=store[1], unit_cost=30, currency="CNY"))
+    for day in (BEFORE, MIDNIGHT):
+        order = _order(db_session, store, day)
+        order.status = "CANCELLED"
+        order.cancelled_at = CUT
+        order.shipped_at = CUT - 2 * HOUR
+        if day == BEFORE:
+            _event(db_session, order, 100101)
+        _tx(db_session, order, CUT, 450000)
+        db_session.add(
+            Case(
+                order_pk=order.id,
+                shop_pk=order.shop_pk,
+                external_case_id=f"TEST_{uuid4()}",
+                case_type="REFUND_ONLY",
+                status="RETURN_OR_REFUND_REQUEST_SUCCESS",
+                refund_amount=500000,
+                currency="VND",
+                updated_at_source=CUT + HOUR,
+                synced_at=CUT + 2 * HOUR,
+            )
+        )
+    rows = _check_both(
+        read, {store[0]: [0, 0, -30, None]}, partial_totals={store[0]: -30}
+    )
+    _quality(rows[store[0]], estimated=1, missing=1)
+
+
 def test_processing_requires_a_usable_amount_currency_and_quantity(db_session, read):
     store = _store(db_session, 3)
     wrong_currency = _order(db_session, store, BEFORE)

@@ -18,7 +18,15 @@ from tts_erp_v2.db.models.profit_forecast import ProfitForecastOutcome as Outcom
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
 
 from .quality import Valuation
-from .settlement import _MOVED, Bill, _Facts, _facts, _refund_pending, load_ledger
+from .settlement import (
+    _MOVED,
+    Bill,
+    _Facts,
+    _facts,
+    _processing,
+    _refund_pending,
+    load_ledger,
+)
 
 
 def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
@@ -121,15 +129,6 @@ def _current_payment(row, bill: Bill) -> bool:
     )
 
 
-def _processing(bill: Bill) -> bool:
-    flags = set(bill.reason_codes)
-    return (
-        bill.net_vnd is not None
-        and "payment_processing" in flags
-        and flags <= {"payment_paid", "payment_processing", "raw_settlement"}
-    )
-
-
 def _value(
     row,
     evidence: _Facts,
@@ -166,7 +165,7 @@ def _value(
             and sales > 0
             and evidence.refund >= sales
             and cost is not None
-            and not cancelled
+            and (not cancelled or lost or loss)
             and (bill is None or bill.paid or _processing(bill))
         ):
             net = min(Decimal(0), bill.net_vnd) if bill else Decimal(0)
@@ -209,7 +208,9 @@ def _value(
         # a documented lost package supports a positive compensation amount.
         if bill is not None and bill.net_vnd > 0:
             return model
-    elif not lost and (bill is None or not _current_payment(row, bill)):
+    # Only PAID receipts need evidence of a fresh payment after reopening.
+    # A validated PROCESSING bill remains an estimate across audit runs.
+    elif not lost and (bill is None or (bill.paid and not _current_payment(row, bill))):
         return model
 
     if cost is None:

@@ -61,6 +61,7 @@ class Snapshot:
     returned: set[int] = field(default_factory=set)
     refunded: bool = False
     refund: Decimal = Decimal(0)
+    success_refund: Decimal = Decimal(0)
 
     def track(self, code: int, happened: datetime, seen: datetime) -> None:
         first = max(seen, happened)
@@ -459,6 +460,7 @@ def _claims(session: Session, rows: dict[int, Snapshot], cut: datetime) -> None:
                 continue
             s.refunded = True
             s.refund += refund
+            s.success_refund += refund
         elif state == COMPLETE:
             s.refunded = True
             lines = items[c.id]
