@@ -1,6 +1,6 @@
 # SPU 盈利技术方案
 
-> **2026-12-13 标准页利润更新**　标准 SPU ROI 使用 `profit_basis=model` 的完整 overview。经营概览合并重复的利润指标，明细和汇总统一展示「预测净利润 · V15」。`forecast_audit/cohort.py` 与驾驶舱共享订单和广告事实，`spu_profitability/_model_profit.py` 在同一读取快照内分摊订单贡献。`_window_query.py` 在排序与分页前写入利润。口径见[标准页的 V15 预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)。重点关注页、常规 v10 调用、预聚合及精简列表保持原有口径。
+> **2026-12-13 标准页利润更新**　标准 SPU ROI 使用 `profit_basis=model` 的完整 overview。「全部历史」传 `through_yesterday=true`，在同一读取快照中按越南昨日截断经营窗口。经营概览对照展示当前收支与 V15 预计最终收支。`forecast_audit/cohort.py` 与驾驶舱共享订单和广告事实，`spu_profitability/_model_profit.py` 按相同权重分摊订单贡献与估值所用货本。`_window_query.py` 在排序与分页前写入模型利润，单独保留当前净利润。口径见[标准页的 V15 预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)。重点关注页、常规 v10 调用、预聚合及精简列表保持原有口径。
 
 > **文档状态：当前实现契约（30/90 独立预测已交付）；可用于维护和验收。**
 >

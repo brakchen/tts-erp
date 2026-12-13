@@ -23,12 +23,18 @@ export function decodeModelOverview(value: unknown): Overview {
   if (data.meta.profit_basis === 'model') {
     decodeForecastQuality(data.totals.forecast_quality);
     for (const row of data.items) decodeForecastQuality(row.forecast_quality);
+    // The earlier model response mixed sample-based net revenue with V15 profit.
+    // Only the new breakdown carries revenue and costs for the same set of orders.
+    if (!('projected_cogs_total' in data.totals)) {
+      return { ...data, totals: { ...data.totals, projected_net_revenue: null } };
+    }
     return data;
   }
   const missing = { net_profit: null, profit_status: 'unavailable' };
   return {
     ...data,
-    totals: { ...data.totals, ...missing, projected_net_profit: null },
+    totals: { ...data.totals, ...missing, current_net_profit: null, projected_net_profit: null,
+      projected_net_revenue: null, projected_cogs_total: null, forecast_ad_spend: null, forecast_quality: undefined },
     items: data.items.map(row => ({ ...row, ...missing })),
   };
 }

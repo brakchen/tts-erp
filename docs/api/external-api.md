@@ -78,7 +78,14 @@ credential kinds:
 
 SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`，`meta.window.start/end` 返回生效日期（无界端为 null）。标准页选择全部历史时加 `through_yesterday=true`，仅在模型模式且 `w_start` 和 `w_end` 均未传时将结束日设为越南昨日。显式日期及单边界原样保留。未传此开关时保持原日期行为。
+
+`items[]` 与 `totals` 均返回下列人民币金额，按未舍入值汇总后各自保留四位小数字符串。
+
+- 当前净利润 `current_net_profit = net_revenue - cogs_total - spend`，含未结算估算。
+- [模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润) `net_profit = projected_net_profit = projected_net_revenue - projected_cogs_total - forecast_ad_spend`。预计净收入与消耗货本使用与利润相同的估值。若贡献已知而货本无法拆分，后两项收支金额 `projected_net_revenue` 和 `projected_cogs_total` 为 null，净利润保留。广告消耗在合计中包含全店未归属商品的部分。
+
+两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时预测净利润为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数影响全损等风险指标，不影响当前及预计最终收支。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
 Key gotchas (read these before writing code):
 

@@ -14,6 +14,10 @@ from tests.api import test_cockpit_model_profit as book
 from tests.api.test_bi_cockpit import _seed_ad, _seed_spu
 from tests.api.test_outstanding_profit import _observe, _run
 from tts_erp_v2.db.models import ChannelAccount, ChannelProduct, SalesOrderLine
+from tts_erp_v2.db.models.profit_forecast import (
+    ProfitForecastOrder,
+    ProfitForecastOutcome,
+)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 # Share the real ERP session, FX rates, authorization and fixed Vietnam clock.
@@ -24,13 +28,14 @@ DAY = "2026-12-10"
 
 @pytest.fixture
 def roi(cockpit_read, api_client, readonly_key, db_session):
-    def get(*, day: str = DAY, model: bool = True, **params):
+    def get(*, day: str | None = DAY, model: bool = True, **params):
         db_session.flush()
         if model:
             params["profit_basis"] = "model"
+        dates = {"w_start": day, "w_end": day} if day else {}
         response = api_client.get(
             URL,
-            params={"w_start": day, "w_end": day, **params},
+            params={**dates, **params},
             headers={"X-API-Key": readonly_key},
         )
         assert response.status_code == 200, response.text
@@ -49,6 +54,24 @@ def _extra(session: Session, shop: int, name: str) -> tuple[int, int]:
 def _profit(row: dict, expected: str | None, status: str) -> None:
     assert row["net_profit"] == row["projected_net_profit"] == expected
     assert row["profit_status"] == status
+    current = (
+        Decimal(row["net_revenue"]) - Decimal(row["cogs_total"]) - Decimal(row["spend"])
+    )
+    assert row["current_net_profit"] == f"{current:.4f}"
+    if expected is None:
+        assert row["projected_net_revenue"] is row["projected_cogs_total"] is None
+    else:
+        assert Decimal(row["projected_net_revenue"]) == (
+            Decimal(expected)
+            + Decimal(row["projected_cogs_total"])
+            + Decimal(row["forecast_ad_spend"])
+        )
+
+
+def _forecast_parts(row: dict, revenue: int, cogs: int, spend: int) -> None:
+    assert row["projected_net_revenue"] == f"{revenue:.4f}"
+    assert row["projected_cogs_total"] == f"{cogs:.4f}"
+    assert row["forecast_ad_spend"] == f"{spend:.4f}"
 
 
 def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
@@ -72,7 +95,15 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     # Same UTC date as the other two orders, next creation day in Vietnam.
     next_day = book._order(db_session, a, book.MIDNIGHT)
     run = _run(db_session, [a[0], b[0]], count=3)
-    book._predict(db_session, run, mixed, 80)
+    # A non-v14 route can still contain v14's recovery prior. Only the
+    # selected model should determine the projected cost.
+    book._predict(
+        db_session,
+        run,
+        mixed,
+        80,
+        features={"parameters": {"recovery_probability": "0.25"}},
+    )
     book._predict(db_session, run, sold, 99)
     book._predict(db_session, run, next_day, 7, processing=True)
     _observe(db_session, sold, 2)
@@ -87,6 +118,11 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     _profit(products[a[1]], "-1.0000", "loss")
     _profit(products[extra[1]], "53.0000", "profit")
     _profit(single["totals"], "52.0000", "profit")
+    # Snapshot cost is 40 across both products, current cost is 4 * 40.
+    _forecast_parts(products[a[1]], 30, 10, 21)
+    _forecast_parts(products[extra[1]], 90, 30, 7)
+    _forecast_parts(single["totals"], 120, 40, 28)
+    assert single["totals"]["current_net_profit"] == "88.8000"
     for entry in (products[a[1]], products[extra[1]], single["totals"]):
         book._quality(entry, covered=1)
     all_shops = roi(scope="all")
@@ -94,6 +130,8 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     # Confirmed contribution 40000 / 4000 - 2 supersedes 99. Ads cost 7.
     _profit(sold_item, "1.0000", "profit")
     _profit(all_shops["totals"], "53.0000", "profit")
+    _forecast_parts(sold_item, 10, 2, 7)
+    _forecast_parts(all_shops["totals"], 130, 42, 35)
     book._quality(all_shops["totals"], covered=2)
     comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
     by_shop = {r["shopPk"]: r["current"]["forecast"] for r in comparison["rows"]}
@@ -101,6 +139,87 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
         assert Decimal(result["totals"]["net_profit"]) == Decimal(by_shop[shop])
     tomorrow = roi(shop_pk=a[0], day="2026-12-11")
     _profit(tomorrow["totals"], "0.0000", "break_even")
+    _forecast_parts(tomorrow["totals"], 47, 40, 7)
+
+
+def test_all_history_can_end_at_vietnam_yesterday_for_model_only(db_session, roi):
+    a, b = (book._store(db_session, n) for n in (3, 4))
+    run = _run(db_session, [a[0], b[0]], count=2)
+    book._predict(db_session, run, book._order(db_session, a, book.BEFORE), 25)
+    book._predict(db_session, run, book._order(db_session, b, book.CUT - book.HOUR), -5)
+    # CUT is midnight on Dec 12 in Vietnam but still Dec 11 UTC.
+    book._order(db_session, a, book.CUT)
+    book._ad(db_session, b, 11, 1)
+    book._ad(db_session, a, 12, 2)
+    history = roi(scope="all", day=None, through_yesterday=True)
+    assert history["meta"]["window"]["end"] == "2026-12-11"
+    _profit(history["totals"], "13.0000", "profit")
+    _forecast_parts(history["totals"], 100, 80, 7)
+    book._quality(history["totals"], covered=2)
+    assert history["totals"]["current_net_profit"] == "51.4000"
+    # Without opt-in, and with explicit dates, the Dec 12 order and spend remain.
+    for params in (
+        {},
+        {"w_start": DAY, "through_yesterday": True},
+        {"w_end": "2026-12-12", "through_yesterday": True},
+        {"w_start": DAY, "w_end": "2026-12-12", "through_yesterday": True},
+    ):
+        result = roi(scope="all", day=None, **params)
+        _profit(result["totals"], "-1.0000", "loss")
+        book._quality(result["totals"], covered=2, missing=1)
+        assert result["totals"]["current_net_profit"] == "66.6000"
+    legacy = roi(scope="all", day=None, through_yesterday=True, model=False)
+    assert legacy["totals"]["net_profit"] == "66.6000"
+
+
+def test_recovered_goods_and_v14_probability_reduce_only_projected_cost(
+    db_session, roi
+):
+    a = book._store(db_session, 3)
+    b = _extra(db_session, a[0], "RECOVERED")
+    pending = book._order(db_session, a, book.BEFORE)
+    pending.status = "IN_TRANSIT"
+    recovered = book._order(db_session, b, book.BEFORE)
+    recovered.status = "CANCELLED"
+    recovered.cancelled_at = book.CUT
+    db_session.add(
+        ProfitForecastOrder(
+            run_id=_run(db_session, [a[0]], count=1),
+            shop_pk=a[0],
+            order_pk=pending.id,
+            stage="RETURN",
+            signed_age=-1,
+            bucket="unbilled",
+            gmv_cny=100,
+            cost_cny=60,
+            fx_vnd_per_cny=4000,
+            expected_cny=-5,
+            stress_cny=-10,
+            loss_probability=Decimal("0.2"),
+            selected_model="v14",
+            features={"parameters": {"recovery_probability": "0.25"}},
+            candidates={"v14": {"expected_cny": "-5"}},
+        )
+    )
+    db_session.add(
+        ProfitForecastOutcome(
+            order_pk=recovered.id,
+            shop_pk=a[0],
+            observed_at=book.CUT + book.HOUR,
+            status="confirmed",
+            outcome="recovered",
+            net_vnd=0,
+            cost_cny=50,
+            fx_vnd_per_cny=4000,
+            evidence={"source": "TEST_RECOVERED"},
+        )
+    )
+    result = roi(shop_pk=a[0])
+    rows = {row["spu_pk"]: row for row in result["items"]}
+    _forecast_parts(rows[b[1]], 0, 0, 0)
+    _forecast_parts(rows[a[1]], 40, 45, 0)
+    _forecast_parts(result["totals"], 40, 45, 0)
+    _profit(result["totals"], "-5.0000", "loss")
 
 
 def test_net_profit_sort_ranks_all_model_rows_before_paging(db_session, roi):
@@ -142,8 +261,14 @@ def test_one_unpriced_spu_leaves_other_profit_visible_across_pages(db_session, r
     book._quality(body["totals"], covered=1, missing=1)
     # Legacy fee estimate and default per-unit cost still apply without opt-in.
     legacy = roi(shop_pk=a[0], model=False)
-    assert "forecast_quality" not in legacy["totals"]
-    assert all("forecast_quality" not in row for row in legacy["items"])
+    model_fields = {
+        "forecast_quality",
+        "current_net_profit",
+        "projected_cogs_total",
+        "forecast_ad_spend",
+    }
+    for row in [legacy["totals"], *legacy["items"]]:
+        assert model_fields.isdisjoint(row)
     assert legacy["totals"]["net_profit"] == "58.4000"
     assert {r["net_profit"] for r in legacy["items"]} == {"29.2000"}
     # Unavailable values always sort after real amounts, even for losses.
@@ -163,6 +288,7 @@ def test_same_product_retains_priced_orders_with_one_missing_and_one_estimate(
     empty = roi(shop_pk=store[0])
     for row in (empty["items"][0], empty["totals"]):
         _profit(row, None, "unavailable")
+        assert row["forecast_ad_spend"] == "7.0000"
         book._quality(row, missing=1)
     run = _run(db_session, [store[0]], count=2)
     model = book._order(db_session, store, book.BEFORE)
@@ -214,6 +340,8 @@ def test_model_preserves_unknown_shares_and_unmatched_shop_ads(
     # Half of the order and all of the shop-only ads stay out of the known row.
     _profit(result["items"][0], "14.0000", "profit")
     _profit(result["totals"], "7.0000", "profit")
+    _forecast_parts(result["items"][0], 34, 20, 0)
+    _forecast_parts(result["totals"], 68, 40, 21)
 
     # A new payment supersedes the model. Both lines have known quantities,
     # so the shop contribution is 500000 / 5000 - 2 * 40, even pre-sync.
@@ -221,6 +349,7 @@ def test_model_preserves_unknown_shares_and_unmatched_shop_ads(
     settled = roi(shop_pk=store[0])
     _profit(settled["items"][0], "10.0000", "profit")
     _profit(settled["totals"], "-1.0000", "loss")
+    _forecast_parts(settled["totals"], 100, 80, 21)
     book._quality(settled["totals"], estimated=1)
     comparison = cockpit_read("shop-comparison", start_date=DAY, end_date=DAY)
     assert Decimal(comparison["rows"][0]["current"]["forecast"]) == -1
@@ -283,6 +412,7 @@ def test_snapshot_only_product_and_advertising_only_product(db_session, roi):
     rows = {row["spu_pk"]: row for row in result["items"]}
     _profit(rows[store[1]], "14.0000", "profit")
     _profit(rows[advertised[1]], "-14.0000", "loss")
+    _forecast_parts(rows[advertised[1]], 0, 0, 14)
     book._quality(rows[advertised[1]])
     _profit(result["totals"], "0.0000", "break_even")
 

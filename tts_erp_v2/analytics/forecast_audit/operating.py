@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import batched
 
 from sqlalchemy import BigInteger, and_, any_, bindparam, select, true
@@ -88,6 +88,18 @@ def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
             SalesOrder.delivered_at,
             SalesOrder.cancelled_at,
             Prediction.expected_cny,
+            Prediction.cost_cny.label("model_cost"),
+            Prediction.selected_model,
+            Prediction.features["parameters"]["recovery_probability"].astext.label(
+                "recovery_probability"
+            ),
+            Prediction.features["event_times"]
+            .bool_op("?")("cancelled")
+            .label("model_cancelled"),
+            Prediction.features["overseas_age"].astext.label("model_overseas_age"),
+            Prediction.features["parameters"]["statement_net_vnd"].astext.label(
+                "statement_net_vnd"
+            ),
             latest.c.cutoff_at,
             outcome,
         )
@@ -171,6 +183,34 @@ def _verified_costs(
     return result
 
 
+def _model_cost(row) -> Decimal | None:
+    """Mirror the cost terms in serving.score from the frozen prediction."""
+    cost = row.model_cost
+    if cost is None or cost == 0:
+        return cost
+    try:
+        if row.selected_model == "v14":
+            # Without a recovery probability we still know the archived
+            # contribution, but not the split between revenue and expense.
+            if row.recovery_probability is None:
+                return None
+            recovery = Decimal(row.recovery_probability)
+            if not recovery.is_finite() or not 0 <= recovery <= 1:
+                return None
+            return cost * (1 - recovery)
+        if row.selected_model == "processing" and row.model_cancelled:
+            if row.model_overseas_age is None or row.statement_net_vnd is None:
+                return None
+            net = Decimal(row.statement_net_vnd)
+            if not net.is_finite():
+                return None
+            if int(row.model_overseas_age) < 0 and net == 0:
+                return Decimal(0)
+    except (InvalidOperation, ValueError):
+        return None
+    return cost
+
+
 def _value(
     row,
     evidence: _Facts,
@@ -185,7 +225,7 @@ def _value(
     sales: Decimal | None,
     fx: Decimal,
 ) -> Valuation:
-    model = Valuation(row.expected_cny)
+    model = Valuation(row.expected_cny, cost=_model_cost(row))
     if evidence.open_case or (row.open_case and evidence.success_refund is None):
         return model
     if confirmed:
@@ -207,7 +247,7 @@ def _value(
             and (bill is None or bill.paid or _processing(bill))
         ):
             net = min(Decimal(0), bill.net_vnd) if bill else Decimal(0)
-            return Valuation(net / fx - cost, estimated=True)
+            return Valuation(net / fx - cost, estimated=True, cost=cost)
         return model
     # Recheck losses and successful refunds between audit revisions.
     if (
@@ -216,15 +256,17 @@ def _value(
         and (bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
     ):
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
-        return Valuation(row.net_vnd / row.fx_vnd_per_cny - locked_cost)
+        return Valuation(
+            row.net_vnd / row.fx_vnd_per_cny - locked_cost, cost=locked_cost
+        )
 
     # A terminal loss can arrive after the forecast or contradict a model
     # assumption of domestic recovery. The original prediction stays frozen.
     if package_lost and cost is not None:
         if bill is None:
-            return Valuation(-cost, estimated=True)
+            return Valuation(-cost, estimated=True, cost=cost)
         if _processing(bill):
-            return Valuation(bill.net_vnd / fx - cost, estimated=True)
+            return Valuation(bill.net_vnd / fx - cost, estimated=True, cost=cost)
 
     # Otherwise a fresh official forecast takes precedence over provisional cash.
     if (
@@ -239,7 +281,9 @@ def _value(
         if not return_loss:
             if _recovered(row, evidence, bill):
                 return Valuation(
-                    Decimal(0), estimated=bill is not None and not bill.paid
+                    Decimal(0),
+                    estimated=bill is not None and not bill.paid,
+                    cost=Decimal(0),
                 )
             return model
         # A positive payment contradicts an ordinary overseas return. Only
@@ -256,8 +300,14 @@ def _value(
     if cost is None:
         return model
     if bill is None:
-        return Valuation(-cost, estimated=True) if model.amount is None else model
-    return Valuation(bill.net_vnd / fx - cost, estimated=default_cost or not bill.paid)
+        return (
+            Valuation(-cost, estimated=True, cost=cost)
+            if model.amount is None
+            else model
+        )
+    return Valuation(
+        bill.net_vnd / fx - cost, estimated=default_cost or not bill.paid, cost=cost
+    )
 
 
 def contributions(
