@@ -68,6 +68,11 @@ beforeEach(() => {
         if (params.get('through_yesterday') === 'true') result.meta.window = { end: '2026-12-12' };
         Object.assign(result.totals, { current_net_profit: '-5.00', net_revenue: '21.00', projected_net_profit: '12.00',
           projected_net_revenue: '36.00', projected_cogs_total: '19.00', forecast_ad_spend: '5.00' });
+      } else if (params.get('profit_basis') === 'model_projection') {
+        result.meta.profit_basis = 'model_projection';
+        Object.assign(result.totals, { profit_status: 'profit', net_revenue: '21.00', projected_net_profit: '-8.25',
+          projected_net_revenue: params.get('projection_lookback_days') === '90' ? '26.00' : '24.00',
+          forecast_quality: { total_count: 5, covered_count: 3, estimated_count: 1, missing_count: 1, coverage_rate: '0.60' } });
       }
       if (Number(params.get('offset')) >= result.total) result.items = [];
       return response(result);
@@ -181,6 +186,40 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
   expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
 });
+it('switches focused samples without replacing either V15 profit value, current profit or labels', async () => {
+  const user = userEvent.setup();
+  render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  const checkProfit = () => {
+    expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
+    expect(document.getElementById('sum-net-profit')).toHaveClass('text-accent');
+    expect(document.getElementById('sum-net-revenue')).toHaveTextContent('21.00');
+    for (const id of ['kpi-projected-net-profit', 'sum-projected-net-profit']) {
+      const amount = document.getElementById(id)!;
+      expect(amount).toHaveTextContent(/^-8\.25$/);
+      expect(amount).toHaveClass('text-danger');
+      expect(amount.title).toMatch(/部分汇总.*1 单未计入.*补估 1 单.*覆盖 60.00%.*整店.*V15/);
+      expect(amount).toHaveAttribute('aria-description', amount.title);
+    }
+    expect(screen.getAllByText('预计净利润')).toHaveLength(2);
+    expect(screen.queryByText(/预测净利润 · V15|部分汇总/)).toBeNull();
+  };
+  checkProfit();
+  expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('24.00');
+  await user.click(document.getElementById('filter-projection-lookback-days')!);
+  await user.click(await screen.findByRole('option', { name: '90 天' }));
+  await waitFor(() => expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('26.00'));
+  checkProfit();
+  const lastRead = calls.filter(call => call.url.includes('/analytics/spu-roi?')).at(-1)!;
+  const params = new URL(lastRead.url, location.origin).searchParams;
+  expect(params.get('projection_lookback_days')).toBe('90');
+  expect(params.get('profit_basis')).toBe('model_projection');
+  expect(params.has('through_yesterday')).toBe(false);
+  await user.click(screen.getByRole('button', { name: '查看预计净利润口径' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveTextContent(/部分汇总.*已结算.*V15.*整店广告费.*30\/90 天样本.*不影响预计净利润/);
+});
+
 it('both page profiles render through the same React owner and keep the server scope', async () => {
   // This case owns request scope; Summary.test.tsx owns metric rendering.
   // Layout cases above continue rendering the real Summary.
@@ -189,7 +228,8 @@ it('both page profiles render through the same React owner and keep the server s
   await screen.findByText('TEST_RESULT');
   const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
   expect(reads.length).toBeGreaterThan(0); const query = new URL(reads.at(-1)!.url, location.origin).searchParams;
-  expect(query.has('profit_basis')).toBe(false);
+  expect(query.get('profit_basis')).toBe('model_projection');
+  expect(query.has('through_yesterday')).toBe(false);
   expect(query.get('scope')).toBe('focused'); expect(query.has('spu_ids')).toBe(false); expect(query.has('w_start')).toBe(false);
   expect(calls.filter((call) => call.url.includes('channel-accounts'))).toHaveLength(1);
 });

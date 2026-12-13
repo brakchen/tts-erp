@@ -85,7 +85,11 @@ SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?sh
 - 当前净利润 `current_net_profit = net_revenue - cogs_total - spend`，含未结算估算。
 - [模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润) `net_profit = projected_net_profit = projected_net_revenue - projected_cogs_total - forecast_ad_spend`。预计净收入与消耗货本使用与利润相同的估值。若贡献已知而货本无法拆分，后两项收支金额 `projected_net_revenue` 和 `projected_cogs_total` 为 null，净利润保留。广告消耗在合计中包含全店未归属商品的部分。
 
-两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时预测净利润为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数影响全损等风险指标，不影响当前及预计最终收支。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时预测净利润为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数影响全损等风险指标，不影响当前及预计最终收支。
+
+重点关注页使用 `shop_pk=...&scope=focused&profit_basis=model_projection`。此模式只将 `totals` 与 `items[]` 的 `projected_net_profit` 换为上述 V15 预计净利润，附带 `forecast_quality`，`meta.profit_basis` 为 `model_projection`。汇总覆盖所选店铺，明细仅含关注商品。当前 `net_profit`、`profit_status` 和排序保持当前经营口径。`projected_net_revenue` 仍按 30/90 天历史样本估算，不能由它反推 V15 净利润。日期不限时保留原完整窗口，未能估值的订单见 `forecast_quality.missing_count`，全部缺失时 `projected_net_profit` 返回 null。
+
+未传 `profit_basis` 保留既有口径。`model_projection` 仅支持 `scope=focused`。精简 `view=table` 与任一模型参数组合均返回 422。
 
 Key gotchas (read these before writing code):
 

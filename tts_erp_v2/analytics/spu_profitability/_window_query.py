@@ -145,6 +145,7 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
@@ -420,7 +421,7 @@ def _query_spu_roi(
     forecast_total = None
     model_spend = Decimal(0)
     model_total = None
-    if model_profit:
+    if model_profit or model_projection:
         from ._model_profit import read_model_profit
 
         contributions, forecast_total, model_spend = read_model_profit(
@@ -464,7 +465,7 @@ def _query_spu_roi(
             or refund is not None
             or rs is not None
             or facts.strict_full_loss_order_count != 0
-            or pk in contributions
+            or (model_profit and pk in contributions)
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
         if not has_activity and not (
@@ -482,8 +483,12 @@ def _query_spu_roi(
         proj_in = assembled.input
         projection = _formula_v10.calculate_projection(proj_in)
         profit = formula.net_profit_cny
-        if model_profit:
-            profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
+        projected_profit = projection.projected_net_profit_cny
+        if forecast_total is not None:
+            projected_profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
+            # Focused rows still rank and display their current trading profit.
+            if model_profit:
+                profit = projected_profit
 
         all_rows.append(
             {
@@ -662,7 +667,7 @@ def _query_spu_roi(
                     contributions[pk].projected_net_revenue
                     if model_profit else projection.projected_net_revenue_cny
                 ),
-                "projected_net_profit": profit if model_profit else projection.projected_net_profit_cny,
+                "projected_net_profit": projected_profit,
                 "projected_roi_real": projection.projected_roi_real,
                 "projected_roi_breakeven": (
                     projection.projected_roi_breakeven
@@ -816,7 +821,8 @@ def _query_spu_roi(
     )
 
     if forecast_total is not None:
-        projection_totals_source["projected_net_revenue"] = forecast_total.projected_net_revenue
+        if model_profit:
+            projection_totals_source["projected_net_revenue"] = forecast_total.projected_net_revenue
         projection_totals_source["projected_net_profit"] = model_total
 
     # 行级和大盘共用同一个 v10 订单漏斗公式；大盘只替换为全局去重事实。

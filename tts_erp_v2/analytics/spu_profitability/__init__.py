@@ -183,6 +183,7 @@ def _read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
@@ -212,6 +213,7 @@ def _read_overview_in_snapshot(
         resolve_shop_lines=resolve_shop_lines,
         ad_delivery=ad_delivery,
         model_profit=model_profit,
+        model_projection=model_projection,
     )
 
 
@@ -258,9 +260,10 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    model_projection: bool = False,
     through_yesterday: bool = False,
 ) -> ProfitabilityOverview:
-    """Read one typed v10 profitability overview from a consistent snapshot."""
+    """Read one overview. model_projection changes only the profit forecast."""
 
     with consistent_read_snapshot(session) as calculated_at:
         if model_profit and through_yesterday and scope.start_date is None and scope.end_date is None:
@@ -280,6 +283,7 @@ def read_overview(
             tiktok_only=tiktok_only,
             ad_delivery=ad_delivery,
             model_profit=model_profit,
+            model_projection=model_projection,
         )
 
 

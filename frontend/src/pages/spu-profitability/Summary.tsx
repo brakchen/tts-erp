@@ -44,6 +44,27 @@ function signedProfitClass(value: unknown): string | undefined {
 function revenueClass(value: unknown): string | undefined {
   return numericPolarity(value) === 'negative' ? 'text-danger' : undefined;
 }
+function focusedProfitHint(data: Overview): string {
+  if (data.meta.profit_basis !== 'model_projection') return '未收到 V15 预计净利润，本次显示 —。';
+  const quality = displayForecastQuality(data.totals.forecast_quality);
+  return [
+    [quality?.missing, quality?.estimated, quality?.detail].filter(Boolean).join(' · '),
+    '预计净利润按订单创建日汇总整店订单。已结算订单取实际贡献，未结清订单优先取越南昨日正式 V15 客观预测，整店广告费只扣一次。明细表仅展示关注的 SPU。',
+    '30/90 天样本用于预计净收入及全损风险等指标，不影响预计净利润。',
+    coverageHint,
+  ].filter(Boolean).join(' ');
+}
+
+/** Preserve the existing number and layout. A dotted underline flags incomplete totals. */
+function projectedAmountProps(hint: unknown, quality: Overview['totals']['forecast_quality'], color?: string) {
+  const description = typeof hint === 'string' ? hint : undefined;
+  return {
+    title: description,
+    'aria-description': description,
+    className: quality?.missing_count ? `${color ?? ''} underline decoration-dotted underline-offset-4` : color,
+  };
+}
+
 function metricProfitClass(field: string, values: RecordValue): string | undefined {
   if (field === 'current_net_profit') return signedProfitClass(values[field]);
   if (field === 'net_profit') return currentProfitClass(values.profit_status);
@@ -104,9 +125,21 @@ export const metricHints: Record<string, string> = {
   projection_status: '预测可用性由服务端决定，不因切换样本天数自动视为可用。', projection_delivered_basis_order_count: '独立成熟样本窗口内有送达/签收证据的已付款订单数，包含已结算和已送达未结算，与当前经营日期窗口分开。', projection_delivered_full_loss_order_count: '同一已送达样本中全损的订单数：终局物流全损、到达海外/送达后最终全额退款，或完结退货退款（RETURN_AND_REFUND）的订单。', delivered_full_loss_rate: '全损订单数（已送达全损+退货退款）占已送达样本订单数的比例。', unsettled_order_count: '当前经营范围内尚未结算的订单数。', delivered_unsettled_order_count: '未结算但已送达或已完成的订单，不再预测未来拒收或配送失败。', full_loss_exposure_unsettled_order_count: '当前经营范围内尚未送达、尚未确认终局全损的未结算风险订单。', projected_future_full_loss_qty: '服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。',
   projected_net_revenue: '服务端提供的预计最终净收入，已结算实际、已送达未结算估算与待完结风险池分开处理。', projected_net_profit: '当前经营范围的预计最终净利润；货本与广告不重复扣除。', projected_roi_real: '预计最终 ROI，仅在大盘展示，不作为单个 SPU 的预测。', projected_roi_breakeven: '服务端按预计净收入与保留货本给出的保本 ROI；样本不足或无解显示 —。', projected_ad_system_actual_roi: '预计广告 ROI 使用服务端归因 GMV 与广告消耗；不由浏览器调整归因金额。', projected_ad_system_breakeven_roi: '服务端给出的预计广告保本 ROI；分母不可用时显示 —。',
 };
-export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = {}, labels = {}, missingNotes = {}, showHints = true }: { values: RecordValue; metrics?: typeof currentMetrics; prefix?: string; meta?: RecordValue; labels?: Record<string, string>; missingNotes?: Record<string, string>; showHints?: boolean }) {
+export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = {}, labels = {}, missingNotes = {}, showHints = true }: { values: Overview['totals']; metrics?: typeof currentMetrics; prefix?: string; meta?: RecordValue; labels?: Record<string, string>; missingNotes?: Record<string, string>; showHints?: boolean }) {
   const [hint, setHint] = useState<{ label: string; body: string }>(); const presentation = optionalRecord(meta.presentation); const hints = optionalRecord(presentation.summary_hints); const pnl = optionalRecord(presentation.pnl_hints);
-  return <><dl className="erp-profit-metrics">{metrics.map(([originalLabel, field, id, percent]) => { const label = labels[field] ?? originalLabel; const missing = values[field] == null || values[field] === ''; return <div key={field}><dt className="flex items-center gap-1">{label}{showHints && <Button size="sm" variant="ghost" className="erp-metric-hint" aria-label={`查看${label}口径`} onPress={() => setHint({ label, body: text(hints[field] ?? (field === 'net_profit' ? pnl.net_profit : field === 'spend' ? pnl.ad_spend : field === 'cogs_total' ? pnl.cogs : undefined) ?? metricHints[field]) })}>?</Button>}</dt><dd id={prefix + id} className={metricProfitClass(field, values)}>{field === 'ad_system_breakeven_roi' && values.ad_system_breakeven_roi_status === 'estimated_known_costs' && values[field] != null ? '≈' : ''}{percent ? displayPercent(values[field]) : displayValue(values[field])}</dd>{missing && missingNotes[field] && <small className="erp-overview-missing">{missingNotes[field]}</small>}</div>; })}</dl>
+  return <><dl className="erp-profit-metrics">{metrics.map(([originalLabel, field, id, percent]) => {
+    const label = labels[field] ?? originalLabel;
+    const missing = values[field] == null || values[field] === '';
+    const color = metricProfitClass(field, values);
+    const amountProps = field === 'projected_net_profit'
+      ? projectedAmountProps(hints[field], values.forecast_quality, color)
+      : { className: color };
+    return <div key={field}>
+      <dt className="flex items-center gap-1">{label}{showHints && <Button size="sm" variant="ghost" className="erp-metric-hint" aria-label={`查看${label}口径`} onPress={() => setHint({ label, body: text(hints[field] ?? (field === 'net_profit' ? pnl.net_profit : field === 'spend' ? pnl.ad_spend : field === 'cogs_total' ? pnl.cogs : undefined) ?? metricHints[field]) })}>?</Button>}</dt>
+      <dd id={prefix + id} {...amountProps}>{field === 'ad_system_breakeven_roi' && values.ad_system_breakeven_roi_status === 'estimated_known_costs' && values[field] != null ? '≈' : ''}{percent ? displayPercent(values[field]) : displayValue(values[field])}</dd>
+      {missing && missingNotes[field] && <small className="erp-overview-missing">{missingNotes[field]}</small>}
+    </div>;
+  })}</dl>
     <Modal.Backdrop isOpen={Boolean(hint)} onOpenChange={(open) => { if (!open) setHint(undefined); }}><Modal.Container><Modal.Dialog><Modal.CloseTrigger aria-label="关闭指标说明" /><Modal.Header><Modal.Heading>{hint?.label}口径</Modal.Heading></Modal.Header><Modal.Body><p>{hint?.body}</p></Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop></>;
 }
 const overviewLabels = { projected_future_full_loss_qty: '预计新增全损（件）', unsettled_order_count: '未结算', delivered_unsettled_order_count: '已送达未结算', full_loss_exposure_unsettled_order_count: '待完结风险' };
@@ -130,8 +163,8 @@ const roiPairs = [0, 2].map((offset) => ({
   actual: currentRoiMetrics[offset],
   breakeven: currentRoiMetrics[offset + 1],
 }));
-function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning }: {
-  data: Overview; modelProfit: boolean; showMissingNote: boolean; forecastWarning?: string;
+function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning, projectionHint }: {
+  data: Overview; modelProfit: boolean; showMissingNote: boolean; forecastWarning?: string; projectionHint?: string;
 }) {
   const totals = data.totals;
   // In model mode net_profit and profit_status describe the forecast.
@@ -149,7 +182,7 @@ function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning }:
     <div role="group" aria-label="预计最终">
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" className={signedProfitClass(totals.projected_net_profit)}>{displayValue(totals.projected_net_profit)}</dd></div>
+        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" {...projectedAmountProps(projectionHint, modelProfit ? undefined : totals.forecast_quality, signedProfitClass(totals.projected_net_profit))}>{displayValue(totals.projected_net_profit)}</dd></div>
         <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
       </dl></div>
       {forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
@@ -215,9 +248,11 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   const quality = modelProfit ? displayForecastQuality(data.totals.forecast_quality) : undefined;
   const projection = optionalRecord(data.meta.projection);
   const presentation = optionalRecord(data.meta.presentation);
-  const profitMeta = modelProfit ? { ...data.meta, presentation: {
-    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...modelHints },
-  } } : data.meta;
+  const projectionHint = modelProfit ? undefined : focusedProfitHint(data);
+  const profitMeta = { ...data.meta, presentation: {
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints),
+      ...(modelProfit ? modelHints : { projected_net_profit: projectionHint }) },
+  } };
   const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
   const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
   const sampleTitle = modelProfit ? '历史风险参考' : '历史预测依据';
@@ -243,7 +278,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         {feeFacts}
       </Card.Content></Card>
       <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{!modelProfit && projectionControl}<ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} />
+        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} projectionHint={projectionHint} />
         {modelProfit && <h3 className="text-sm font-semibold">当前经营 ROI</h3>}
         <ProfitComparison data={data} />
         {!modelProfit && exposure}
