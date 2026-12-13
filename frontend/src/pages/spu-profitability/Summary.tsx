@@ -182,16 +182,16 @@ function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning, p
         <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
       </dl></div>
     </div>
-    {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列整体隐藏
-    <div role="group" aria-label="预计最终">
+    {/* 2026-12-14 恢复 V15 预计净利润展示（统计投影仍下线，仅 modelProfit 渲染；focused 页统计投影保持隐藏）：
+        modelProfit 模式下 totals.projected_net_profit / projected_net_revenue 即 V15 模型大盘汇总。 */}
+    {modelProfit && <div role="group" aria-label="预计最终">
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" {...projectedAmountProps(projectionHint, modelProfit ? undefined : totals.forecast_quality, signedProfitClass(totals.projected_net_profit))}>{displayValue(totals.projected_net_profit)}</dd></div>
+        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" {...projectedAmountProps(undefined, totals.forecast_quality, signedProfitClass(totals.projected_net_profit))}>{displayValue(totals.projected_net_profit)}</dd></div>
         <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
       </dl></div>
       {forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
-    </div>
-    */}
+    </div>}
   </div>;
 }
 
@@ -288,7 +288,8 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数控件隐藏
         {!modelProfit && projectionControl} */}
         <ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} />
+        {/* 2026-12-14 恢复 V15 预计净利润展示：forecastWarning 恢复传入（统计投影其余部分仍下线） */}
+        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} />
         {modelProfit && <h3 className="text-sm font-semibold">当前经营 ROI</h3>}
         <ProfitComparison data={data} />
         {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：敞口指标块隐藏
