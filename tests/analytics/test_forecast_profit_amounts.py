@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from tts_erp_v2.analytics.forecast_audit.operating import _model_cost, _value
-from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal, Valuation
+from tts_erp_v2.analytics.forecast_audit.quality import (
+    CurrentProfit,
+    ForecastTotal,
+    Valuation,
+)
 from tts_erp_v2.analytics.forecast_audit.settlement import Bill, _Facts
 
 
@@ -74,17 +78,25 @@ def test_confirmed_and_provisional_costs_follow_the_selected_valuation():
         "fx": Decimal(5000),
     }
     assert _value(row, _Facts(), None, confirmed=True, **kwargs) == Valuation(
-        Decimal(30), cost=Decimal(10)
+        Decimal(30), cost=Decimal(10), current=CurrentProfit(Decimal(30), Decimal(10))
     )
     row.outcome = "recovered"
     row.net_vnd = Decimal(0)
     assert _value(row, _Facts(), None, confirmed=True, **kwargs) == Valuation(
-        Decimal(0), cost=Decimal(0)
+        Decimal(0), cost=Decimal(0), current=CurrentProfit(Decimal(0), Decimal(0))
     )
     row.model_cost = row.expected_cny = None
     bill = Bill(False, Decimal(100000), (), reason_codes=("payment_processing",))
     assert _value(row, _Facts(), bill, confirmed=False, **kwargs) == Valuation(
-        Decimal(-10), estimated=True, cost=Decimal(30)
+        Decimal(-10),
+        estimated=True,
+        cost=Decimal(30),
+        current=CurrentProfit(Decimal(-10), Decimal(30)),
+    )
+    row.expected_cny = Decimal(14)
+    row.model_cost = Decimal(24)
+    assert _value(row, _Facts(), bill, confirmed=False, **kwargs) == Valuation(
+        Decimal(14), cost=Decimal(24), current=CurrentProfit(Decimal(-10), Decimal(30))
     )
 
 

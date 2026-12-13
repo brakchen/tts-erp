@@ -13,7 +13,6 @@ from tts_erp_v2.analytics.spu_profitability import _context, _query_reader
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._context import (
     MAX_ESTIMATE_AGE_DAYS,
-    _costs_from_prices,
     _window_dates,
 )
 from tts_erp_v2.analytics.spu_profitability._daily import (
@@ -30,17 +29,11 @@ from tts_erp_v2.analytics.spu_profitability._sql import (
 from tts_erp_v2.analytics.spu_profitability._types import (
     ProfitScope,
 )
-from tts_erp_v2.reporting.purchase_cost import (
-    effective_purchase_prices_query,
-    purchase_prices_from_rows,
-)
 
 
 @dataclass
 class ShopDailyProfitInputs:
-    net_revenue: Decimal = Decimal(0)
-    cancelled_full_loss_cost: Decimal = Decimal(0)
-    missing_loss_quantities: int = 0
+    revenue_by_order: dict[int, Decimal] = field(default_factory=dict)
     cancelled_loss_orders: set[int] = field(default_factory=set)
 
 
@@ -72,22 +65,15 @@ def shop_daily_profit_inputs(
     queries = {
         "sales": ReadQuery(_SQL_SHOP_DAILY_REVENUE, params),
         "losses": ReadQuery(_SQL_SHOP_DAILY_FULL_LOSS, params),
-        "costs": ReadQuery(*effective_purchase_prices_query(selected_pks, manual_only=True)),
     }
     rows = _query_reader.read_batch(sess, queries)
-    costs = _costs_from_prices(purchase_prices_from_rows(rows["costs"]), selected_pks)
     result: dict[date | None, ShopDailyProfitInputs] = defaultdict(ShopDailyProfitInputs)
     for r in rows["sales"]:
         net = Decimal(r["settled_net_vnd"] or 0) / vnd_per_cny + unsettled_net(
             Decimal(r["unsettled_sales_vnd"] or 0), Decimal(r["confirmed_unsettled_refund_vnd"] or 0),
             fee, vnd_per_cny)
-        result[r["report_day"]].net_revenue += net
+        result[r["report_day"]].revenue_by_order[r["order_pk"]] = net
     for r in rows["losses"]:
-        quantity = r["full_loss_cancelled_qty"]
-        missing = r["full_loss_cancelled_missing_qty"]
-        if quantity or missing:
-            day = result[r["report_day"]]
-            day.cancelled_loss_orders.update(r["cancelled_loss_orders"] or ())
-            day.cancelled_full_loss_cost += quantity * costs[int(r["spu_pk"])][0]
-            day.missing_loss_quantities += missing
+        if r["cancelled_loss_orders"]:
+            result[r["report_day"]].cancelled_loss_orders.update(r["cancelled_loss_orders"])
     return dict(result)

@@ -223,12 +223,15 @@ _SQL_ROI_SALES = text(
 # 以及同时有 38301 与 80101 的货到付款取消单货本损失；
 # 国内取消进入分母但不进入分子。该订单全损率应用于尚未送达的未结算风险池，
 # 同时预测订单数、件数和费后收入折损。
-_SQL_ROI_SALES_DAILY = text(
+_DAILY_SALES_LINES = (
     _SQL_ROI_SALES_BODY
     + _SQL_ROI_SALES_DAILY_DAY_COLUMN
     + _SQL_ROI_SALES_LINES_FROM
     + _SQL_ROI_SALES_DAILY_SO_JOIN
     + _SQL_ROI_SALES_LINES_TAIL
+)
+_SQL_ROI_SALES_DAILY = text(
+    _DAILY_SALES_LINES
     + _SQL_ROI_SALES_SELECT
     + _SQL_ROI_SALES_DAILY_SELECT_DAY
     + _SQL_ROI_SALES_AGGREGATES
@@ -1027,7 +1030,13 @@ _SQL_ROI_UNATTRIBUTED = text(
 )
 
 
-_SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(_SQL_ROI_SALES_DAILY)
+# A receipt replaces the whole order, including every product on that order.
+_SQL_SHOP_DAILY_REVENUE = with_resolved_shop_lines(text(
+    _DAILY_SALES_LINES
+    + " SELECT order_pk, report_day,"
+    + _SQL_ROI_SALES_AGGREGATES
+    + " GROUP BY order_pk, report_day"
+))
 # Only the cockpit needs per-order keys to avoid charging confirmed losses twice.
 _SQL_SHOP_DAILY_FULL_LOSS = with_resolved_shop_lines(text(
     _SQL_ROI_PROJECTION_BODY + _DAILY_LOSS_SELECT.format(order_ids="""
