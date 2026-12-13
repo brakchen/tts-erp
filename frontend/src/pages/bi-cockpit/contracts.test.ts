@@ -58,4 +58,3 @@ describe('cockpit daily series decoding', () => {
     expect(() => decodeSeriesPoint(malformed)).toThrow('数据格式不符合约定');
   });
 });
-
