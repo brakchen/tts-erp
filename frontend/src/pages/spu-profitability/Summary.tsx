@@ -149,14 +149,17 @@ const profitExposureFields = ['unsettled_order_count', 'delivered_unsettled_orde
 /** Headline band above the cards. Detail
  * stays in the cards below; both read the same server-computed totals. */
 const kpiMetrics: [string, string, string, boolean?][] = [
-  ['净利润', 'net_profit', 'net-profit'], ['预计净利润', 'projected_net_profit', 'projected-net-profit'],
+  ['净利润', 'net_profit', 'net-profit'],
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：
+  // ['预计净利润', 'projected_net_profit', 'projected-net-profit'],
   ['实际ROI', 'roi_real', 'roi-real'], ['广告消耗', 'spend', 'spend'],
   ['有效GMV', 'effective_sales', 'effective-sales'], ['退款率', 'refund_rate', 'refund-rate', true],
 ];
 
 const modelKpis: typeof kpiMetrics = [
   ['当前净利润', 'current_net_profit', 'current-net-profit'], [modelProfitLabel, 'net_profit', 'net-profit'],
-  ...kpiMetrics.slice(2),
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：kpiMetrics 已注释投影 KPI，起点从 slice(2) 前移为 slice(1)
+  ...kpiMetrics.slice(1),
 ];
 
 const roiPairs = [0, 2].map((offset) => ({
@@ -179,6 +182,7 @@ function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning, p
         <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
       </dl></div>
     </div>
+    {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：预计最终列整体隐藏
     <div role="group" aria-label="预计最终">
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
@@ -187,6 +191,7 @@ function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning, p
       </dl></div>
       {forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
     </div>
+    */}
   </div>;
 }
 
@@ -216,12 +221,13 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
   const pnl = optionalRecord(presentation.pnl_hints);
   const items = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit'], ['当前净收入', 'net_revenue'],
-    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], ['整店广告费', 'forecast_ad_spend']] : [['预计净利润', 'projected_net_profit']]),
-    ['预计净收入', 'projected_net_revenue'],
+    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], ['整店广告费', 'forecast_ad_spend']] : []),
+    // 2026-12-13 统计投影下线（逻辑保留待恢复）：口径弹窗隐藏投影条目
+    // ...(modelProfit ? [] : projectedRoiMetrics.map(([label, field]) => [label, field])),
+    // ['预计净收入', 'projected_net_revenue'],
     ...currentRoiMetrics.map(([label, field]) => [label, field]),
-    ...(modelProfit ? [] : projectedRoiMetrics.map(([label, field]) => [label, field])),
-    ...projectedMetrics.filter(([, field]) => profitExposureFields.includes(field) || field === 'projected_future_full_loss_qty')
-      .map(([label, field]) => [overviewLabels[field as keyof typeof overviewLabels] ?? label, field]),
+    // ...projectedMetrics.filter(([, field]) => profitExposureFields.includes(field) || field === 'projected_future_full_loss_qty')
+    //   .map(([label, field]) => [overviewLabels[field as keyof typeof overviewLabels] ?? label, field]),
   ];
   return <Modal.Root>
     <Button size="sm" variant="ghost" className="erp-metric-hint" aria-label="查看利润与 ROI 口径">?</Button>
@@ -246,17 +252,18 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
 
 export function Summary({ data, scope, dataPending, feeFacts, projectionControl, modelProfit = false }: { data: Overview; modelProfit?: boolean; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
   const quality = modelProfit ? displayForecastQuality(data.totals.forecast_quality) : undefined;
-  const projection = optionalRecord(data.meta.projection);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 meta 与计算日仅被下线区块使用
+  // const projection = optionalRecord(data.meta.projection);
   const presentation = optionalRecord(data.meta.presentation);
-  const projectionHint = modelProfit ? undefined : focusedProfitHint(data);
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影口径提示、计算日与样本标题不再使用
+  // const projectionHint = modelProfit ? undefined : focusedProfitHint(data);
   const profitMeta = { ...data.meta, presentation: {
-    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints),
-      ...(modelProfit ? modelHints : { projected_net_profit: projectionHint }) },
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : {}) },
   } };
-  const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
-  const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
-  const sampleTitle = modelProfit ? '历史风险参考' : '历史预测依据';
-  const exposure = <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>;
+  // const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
+  // const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
+  // const sampleTitle = modelProfit ? '历史风险参考' : '历史预测依据';
+  // const exposure = <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>;
   return <section id="summaries" className="erp-overview space-y-4" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading"><div><h2 className="erp-section-heading">经营概览</h2></div><span className="erp-report-range">{scope ?? '—'} · CNY</span></header>
     <div className="erp-overview-kpis">
@@ -277,11 +284,16 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         <Metrics values={data.totals} meta={data.meta} metrics={[[ '其中：全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost' ], ...currentMetrics.filter((item) => ['strict_full_loss_order_count', 'strict_full_loss_rate'].includes(item[1]))]} />
         {feeFacts}
       </Card.Content></Card>
-      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">{!modelProfit && projectionControl}<ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
-        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} projectionHint={projectionHint} />
+      <Card className="erp-overview-profit" aria-label="利润"><Card.Header className="flex-row flex-wrap items-center justify-between gap-3"><Card.Title>利润</Card.Title><div className="flex flex-wrap items-center gap-3">
+        {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数控件隐藏
+        {!modelProfit && projectionControl} */}
+        <ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
+        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} />
         {modelProfit && <h3 className="text-sm font-semibold">当前经营 ROI</h3>}
         <ProfitComparison data={data} />
-        {!modelProfit && exposure}
+        {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：敞口指标块隐藏
+        {!modelProfit && exposure} */}
+        {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据卡整体隐藏
         <section id="projection-basis-card" className="erp-projection-basis" aria-label={sampleTitle}>
           <header className="erp-overview-heading">
             <div><p className="erp-time-label">按当前时间回看</p><h3 className="erp-section-heading">{sampleTitle}</h3></div>
@@ -294,7 +306,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
             <h4 className="mt-3 text-sm font-semibold">所选日期内的未结算订单及预计新增全损</h4>
             {exposure}
           </>}
-        </section>
+        </section> */}
       </Card.Content></Card>
     </div>
   </section>;

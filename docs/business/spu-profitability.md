@@ -421,6 +421,15 @@ ad_system_breakeven_roi
 
 ## 6. 大盘预测开发口径
 
+> **2026-12-13 统计投影下线（逻辑保留待恢复）：** 经用户确认，本节定义的统计投影（`calculate_projection`：基于 30/90 天成熟样本全损率 `p` 的未来损益预测）已从主流程解耦。实现整体注释保留在 `tts_erp_v2/analytics/spu_profitability/_window_query.py`，恢复时解注释并把行级/totals 的 `projection_*` / `projected_*` 键还原为活值即可。当前行为：
+>
+> - 接口仍返回全部 `projection_*` / `projected_*` 字段键，但值均为 `null`；例外：`profit_basis=model` 时 totals 与行级 `projected_net_profit` 仍输出模型预测值（§标准页的 V15 预测净利润）。
+> - `items[]` 与 `totals` 的 basis 计数键（如 `projection_completed_basis_order_count`、`projection_delivered_basis_order_count`）与未结算/风险敞口当前事实键仍输出活值（空范围为 0）。
+> - `meta.projection` 固定返回 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。
+> - `projection_lookback_days` 仍接受 `30|90` 并执行 422 校验，但对统计投影不再产生作用；前端已隐藏预测状态、预计金额与历史预测依据展示。
+>
+> 以下小节内容为下线前的原口径，供恢复时对照。
+
 ### 6.1 展示与范围
 
 - 预测仅返回和展示在大盘 `totals`；`items[]` 没有产品意义上的预测内容。
