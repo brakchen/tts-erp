@@ -488,13 +488,17 @@ SQLAlchemy/数据库异常向上抛出，由 adapter 映射为 `500 INTERNAL_ERR
 
 | 表 | 用途 | 字段命名 | 协议 |
 | --- | --- | --- | --- |
-| `plugin.ad_daily` | 历史天级可校准 | TikTok API 原名（`mixed_real_cost` / `onsite_roi2_shopping_sku` 等）| v4 daily dump |
+| `plugin.ad_daily` | 天级广告事实；T+0 滚动观察与 T-1 历史校准按自然键保存最新值 | TikTok API 原名（`mixed_real_cost` / `onsite_roi2_shopping_sku` 等）| v4 daily/today dump |
+| `plugin.ad_sync_snapshots` | 每计划/端点/日期的最新快照、内容哈希和重放边界 | 快照元数据 | v4 daily/today dump |
+| `plugin.ad_sync_runs` | scope/day 采集轮次及完成状态，包含零选中计划轮次 | 轮次元数据 | today-runs API |
+| `plugin.ad_sync_snapshot_parts` | 大计划分片的未组装暂存区，不参与报表查询 | 分片 rows 与 hash | v4 today dump |
 | `plugin.ad_raw_log` | 原始 dump（含 today / monthly）| 完整 request+response | dump 协议 |
 | `plugin.plugin_logs` | 扩展运行日志 | — | 内部 |
 
-> `plugin.ad_today` 已于 2026-12-12 退役 DROP（迁移 `0109_retire_ad_today`）：
-> 插件自 2026-09-19 起不再上报 kind=today，`today` dump 只归档
-> `plugin.ad_raw_log`，不写结构化表，响应 `inserted=0`。
+> `plugin.ad_today` 已于 2026-12-12 退役 DROP（迁移 `0109_retire_ad_today`），不恢复该表。
+> 现行 T+0 使用 `kind=today` 写 `plugin.ad_daily`，通过 `observed_at` 防止旧快照回写，
+> 并以 `source_kind` 区分滚动观察与历史校准。商品 daily Coverage 只统计
+> `source_kind='daily'`，避免 T+0 行让次日 T-1 校准被跳过。
 
 coverage 支持商品分析和变更日志端点：
 
@@ -513,7 +517,9 @@ POST /oec_ads/shopping/v1/oec/stat/campaign_opt_log_list
 | 路径 | 处理方式 |
 | --- | --- |
 | `GET /v2/analytics/sync/coverage` | 只接受 `kind=daily`，按作用域和 endpoint 查询。支持日期范围、重复的 `campaignId` 参数及 `page` / `pageSize`。用响应的 `pagination.hasMore` 继续查询。 |
-| `POST /v2/analytics/sync/dumps` | 每个请求一个 v4 dump。解析和契约要求的持久化完成后返回 2xx。 |
+| `POST /v2/analytics/sync/dumps` | 每个请求一个 v4 dump 或一个 today 分片。解析和契约要求的持久化完成后返回 2xx。 |
+| `POST /v2/analytics/sync/today-runs` | 登记 scope/day 轮次、完整列表数和选中计划集合。 |
+| `POST /v2/analytics/sync/today-runs/{snapshotId}/complete` | 核对全部选中计划的完整快照后完成轮次；空选中集合合法。 |
 | `POST /v2/analytics/sync/plugin-logs` | 接收扩展运行日志。 |
 
 ### 6.3 v4 dumps 请求与持久化
@@ -524,7 +530,9 @@ POST /oec_ads/shopping/v1/oec/stat/campaign_opt_log_list
 可对照 [v4 样例](../../tests/api/_fixtures/cross-repo-analytics-v4-dump.json) 和
 [服务端路由](../../tts_erp_v2/api/v2/analytics.py)。
 
-- `today` 和 `daily` 写入相应结构化表，`monthly` 只写 `plugin.ad_raw_log`。
+- `daily` 与 `today` 都写 `plugin.ad_daily`，按 `(seller, advertiser, endpoint, campaign, product, day)` 自然键保存 `observed_at` 最新的观察；`monthly` 只写 `plugin.ad_raw_log`。
+- `today` 必须携带 `snapshotId`。单计划完整 rows 超过单请求上限时使用 `chunkIndex/chunkCount` 分片；分片先持久化到 `plugin.ad_sync_snapshot_parts`，收齐并组装成功后才推进计划快照。未组装分片返回 `storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`；完整快照返回 `storage='plugin.ad_daily'`、`assembled=true`。不同 `snapshotId` 的过期观察若仅归档 raw，则返回 `storage='plugin.ad_raw_log'`、`assembled=false`、`applied=false`，不区分单片或多片；该回执只允许按 raw-only ack，旧轮次随即终止并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不能与过期观察混淆。
+- 相同快照重放不推进数据新鲜度；相同 `snapshotId` 不同完整内容返回 `422 / SNAPSHOT_CONFLICT`。完整空快照推进计划状态但不删除已有日累计事实。scope/day 的业务新鲜度以 completed 轮次的最大 `observed_at` 为准，零选中计划也可完成轮次。
 - 商品分析行的消耗、成交金额、ROI 和订单量在结构化写入前统一规范化：
   `null`、空白字符串和 `"-"` 表示该指标未知，写入 SQL `NULL`；真实 `0` 保留。
   金额和 ROI 必须是能由 `NUMERIC(20,4)` 表达的有限数，订单量必须是

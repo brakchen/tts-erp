@@ -1,6 +1,7 @@
 """GET /v2/sync/freshness-overview — 经营驾驶舱顶部五类同步进度。
 
-全店铺视角：广告消耗取 plugin.ad_daily 最近写入（48h 规则）；广告状态取
+全店铺视角：广告消耗优先取 completed runs 最大源观察时间（旧数据回退事实写入，
+独立 2h 规则）；广告状态取
 plugin.ad_campaigns campaign 快照最近接收（2h 规则，2026-12-12 用户确认
 数据源）；订单 / 汇率取 sync_jobs 最近一次成功（注册表周期红灯规则）；
 售后取最近一次成功，超过 12 小时才算滞后（2026-12-11 用户要求）。
@@ -20,6 +21,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.v2.sync_status import (
+    _AD_SPEND_STALE_AFTER,
     _AD_STATUS_STALE_AFTER,
     _AFTER_SALES_STALE_AFTER,
     _freshness_severity,
@@ -70,7 +72,7 @@ def seeded(db_engine) -> Iterator[dict[str, datetime]]:
                     product_id="TEST_p",
                     endpoint="TEST_ep",
                     day=date(2026, 10, 1),
-                    updated_at=stamps["ad_at"] - timedelta(hours=2),
+                    updated_at=stamps["ad_at"],
                 ),
                 AdCampaign(
                     seller_id=SHOP_ID,
@@ -117,6 +119,17 @@ def test_ad_status_severity_turns_red_over_two_hours(
     now = datetime(2026, 12, 11, 12, tzinfo=UTC)
     assert _AD_STATUS_STALE_AFTER == timedelta(hours=2)
     assert _freshness_severity(now - lag, now, _AD_STATUS_STALE_AFTER) == expected
+
+
+def test_ad_spend_uses_independent_two_hour_stale_threshold() -> None:
+    now = datetime(2026, 12, 13, 12, tzinfo=UTC)
+    assert _AD_SPEND_STALE_AFTER == timedelta(hours=2)
+    assert _freshness_severity(
+        now - timedelta(hours=2), now, _AD_SPEND_STALE_AFTER
+    ) == "ok"
+    assert _freshness_severity(
+        now - timedelta(hours=2, microseconds=1), now, _AD_SPEND_STALE_AFTER
+    ) == "crit"
 
 
 @pytest.mark.parametrize(
@@ -319,9 +332,7 @@ def test_overview_reports_seeded_runs(
     assert ad_daily["severity"] == "ok"
     assert "plugin.ad_daily" in ad_daily["detail"]
     # 共享库可能有更新的广告行，只要求不早于种子时间。
-    assert _parse(ad_daily["synced_at"]) >= seeded["ad_at"] - timedelta(
-        hours=2, seconds=2
-    )
+    assert _parse(ad_daily["synced_at"]) >= seeded["ad_at"] - timedelta(seconds=2)
 
     ad_status = by_key["ad_status"]
     assert ad_status["basis"] == "rows"

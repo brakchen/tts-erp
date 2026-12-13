@@ -66,7 +66,7 @@ credential kinds:
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
-| Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps` | readwrite + scope |
+| Analytics cursor has-data / dump ingest (Chrome ext) | `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
@@ -744,7 +744,7 @@ Query parameters:
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `campaignId`, `day`, `rows` | 已退役（2026-12-12）：不写结构化表，仅归档原始响应到 `plugin.ad_raw_log`，`inserted=0` |
+| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应 |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
@@ -752,6 +752,19 @@ Query parameters:
 兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
 现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
 延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
+
+`daily/today` 以 `observed_at` 防止旧观察回写。商品 daily Coverage 只统计
+`source_kind='daily'`，因此 T+0 不会替代次日 T-1 校准。相同快照重放不推进数据
+新鲜度；相同 `snapshotId` 不同完整内容返回 `422 / SNAPSHOT_CONFLICT`。
+未组装分片返回 `storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`，
+完整快照返回 `storage='plugin.ad_daily'`、`assembled=true`。不同 `snapshotId` 的过期观察仅归档 raw 时，无论单片或多片都返回 `storage='plugin.ad_raw_log'`、`assembled=false`、`applied=false`；旧轮次随即终止并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不表示计划快照已生效或旧轮次可完成。T+0 交付必须校验
+这些字段后才 ack，旧服务端只归档 raw 的 2xx 不代表实时指标已生效。
+
+`POST /v2/analytics/sync/today-runs` 登记 scope/day 轮次及 `selectedCampaignIds`，
+`POST /v2/analytics/sync/today-runs/{snapshotId}/complete` 在全部选中计划的完整
+快照到齐后完成轮次。空选中集合表示完整列表已读取且无需商品明细，也可完成；
+缺计划返回 `RUN_INCOMPLETE`。业务新鲜度按 completed 轮次的最大 `observed_at`
+判断，完整设计见 [广告 T+0 小时级同步](../design/ads-t0-hourly-sync.md)。
 
 `campaignSnapshot` 是 v4 的新增兼容分支，完整请求、校验、状态映射和发布顺序见
 [广告计划状态契约](dumps-data-contract.md#广告计划当前状态快照protocol-v4-扩展2026-11-29)。
@@ -787,6 +800,8 @@ SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计�
 | 401 / 403 `SCOPE_DENIED` | 无凭证、角色或 scope 不匹配 | 修复授权后 |
 | 413 `PAYLOAD_TOO_LARGE` | 整页 body 超过 2 MB | 减小源分页后 |
 | 422 `INVALID_CAMPAIGN_SNAPSHOT` | 源响应失败、结构缺失、分页/状态行/采集时间不合法 | 修复采集后 |
+| 422 `SNAPSHOT_CONFLICT` | 相同快照标识对应不同完整内容 | 保留原文排查，不改写为新快照 |
+| 422 `RUN_INCOMPLETE` | 轮次仍有选中计划或分片未完整持久化 | 完成缺失部分后重试 complete |
 | 429 | 限流 | 按 `Retry-After` |
 | 500 `INTERNAL_ERROR` | 持久化失败，整页回滚 | 是，保留原 `createdAt` |
 
@@ -1342,7 +1357,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
 | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
-| `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
+| `GET /v2/analytics/sync/cursor`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |
 
 Retired endpoints (404; do NOT build on these):
 
