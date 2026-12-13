@@ -98,6 +98,27 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 
 实现非平凡功能前先找现成方案：先搜本仓库，再搜官方文档、GitHub 与对应包生态（Python 用 PyPI，JavaScript/TypeScript 用 npm）。优先级依次是仓库既有代码、官方 SDK 与维护中的库、对成熟上游实现的小幅可审计改造，确无合适方案时才自研。找到合适的库或 SDK 时直接采用，无需人工确认；采用前核对与本仓库的兼容性、许可证、维护状态、安全姿态与依赖体积，并固定或约束版本，把上游 URL、版本或 commit 与许可证记在代码注释或技术文档里。不要重复实现成熟依赖已提供的功能；琐碎逻辑不要为此新增依赖或照抄上游代码。
 
+### 6.3 本地调试账号（回环实例页面调试）
+
+手动验证页面时用固定本地账号 + 长会话，免反复登录；会话与登录机制见 `tts_erp_v2/middleware/session_auth.py`。只做一次：
+
+1. 对本地测试库建固定账号（密码策略：≥6 位且同时含大写/小写字母和数字；密码只走 stdin，不进 shell 历史或文档）：
+
+   ```bash
+   python -m tts_erp_v2.accounts.cli create-user devadmin --name "本地调试" --role admin --password-stdin
+   ```
+
+2. 本地 `.env`（gitignored，禁止提交）加两行，再启动回环实例（启动方式见 `docs/guides/agent-testing.md` §6.2）：
+
+   ```
+   TTS_ERP_SESSION_SECURE=0    # 本地 http 必须，否则 cookie 不生效
+   TTS_ERP_SESSION_TTL=604800  # 会话 7 天（默认 12h），免反复登录
+   ```
+
+3. 浏览器登录一次 `http://127.0.0.1:9877/v2/auth/login`；会话存本地库 `security.user_sessions`，跨实例重启有效。本地脚本若反复登录触发 429，调 `TTS_ERP_LOGIN_RATE_LIMIT`（默认 10 次/分钟）。
+
+边界：建号只允许对本地/测试库执行，禁止对生产库或任何生产形态库名执行；该账号的密码不得写入代码、文档或密钥文件。纯接口调试不需要账号，用 `TTS_ERP_SERVICE_KEY` Bearer（约定见 `tests/e2e/conftest.py`）。
+
 ## 7. Required context by task
 
 按任务类型先读对应文档；§3 的红线在任何场景下都生效。
