@@ -602,6 +602,7 @@ def post_dumps(
         dump_kind == "today"
         and not payload.dump.snapshotId
         and payload.dump.source == "tiktok-shop-data-sync"
+        and "source" in payload.dump.model_fields_set
     )
     if dump_kind == "today" and not payload.dump.snapshotId and not legacy_today:
         return _audit_and_error(
