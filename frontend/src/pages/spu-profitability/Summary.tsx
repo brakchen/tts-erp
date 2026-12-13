@@ -150,16 +150,14 @@ const profitExposureFields = ['unsettled_order_count', 'delivered_unsettled_orde
  * stays in the cards below; both read the same server-computed totals. */
 const kpiMetrics: [string, string, string, boolean?][] = [
   ['净利润', 'net_profit', 'net-profit'],
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：
-  // ['预计净利润', 'projected_net_profit', 'projected-net-profit'],
+  ['预计净利润', 'projected_net_profit', 'projected-net-profit'],
   ['实际ROI', 'roi_real', 'roi-real'], ['广告消耗', 'spend', 'spend'],
   ['有效GMV', 'effective_sales', 'effective-sales'], ['退款率', 'refund_rate', 'refund-rate', true],
 ];
 
 const modelKpis: typeof kpiMetrics = [
   ['当前净利润', 'current_net_profit', 'current-net-profit'], [modelProfitLabel, 'net_profit', 'net-profit'],
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：kpiMetrics 已注释投影 KPI，起点从 slice(2) 前移为 slice(1)
-  ...kpiMetrics.slice(1),
+  ...kpiMetrics.slice(2),
 ];
 
 const roiPairs = [0, 2].map((offset) => ({
@@ -182,16 +180,16 @@ function ProfitHeadline({ data, modelProfit, showMissingNote, forecastWarning, p
         <div><dt>净收入</dt><dd id="sum-net-revenue" className={revenueClass(totals.net_revenue)}>{displayValue(totals.net_revenue)}</dd>{missingRevenue && <small className="erp-overview-missing">未提供汇总；净利润为服务端结果</small>}</div>
       </dl></div>
     </div>
-    {/* 2026-12-14 恢复 V15 预计净利润展示（统计投影仍下线，仅 modelProfit 渲染；focused 页统计投影保持隐藏）：
-        modelProfit 模式下 totals.projected_net_profit / projected_net_revenue 即 V15 模型大盘汇总。 */}
-    {modelProfit && <div role="group" aria-label="预计最终">
+    {/* 2026-12-14 恢复 V15 预计净利润（focused 与 modelProfit 均渲染）；统计投影（预计净收入、
+        forecastWarning、投影 ROI 等）保持下线，仅 modelProfit 渲染。 */}
+    <div role="group" aria-label="预计最终">
       <h4>预计最终</h4>
       <div className="erp-overview-primary"><dl className="erp-profit-metrics">
-        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" {...projectedAmountProps(undefined, totals.forecast_quality, signedProfitClass(totals.projected_net_profit))}>{displayValue(totals.projected_net_profit)}</dd></div>
-        <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>
+        <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" {...projectedAmountProps(projectionHint, totals.forecast_quality, signedProfitClass(totals.projected_net_profit))}>{displayValue(totals.projected_net_profit)}</dd></div>
+        {modelProfit && <div><dt>预计净收入</dt><dd id="sum-projected-net-revenue" className={revenueClass(totals.projected_net_revenue)}>{displayValue(totals.projected_net_revenue)}</dd></div>}
       </dl></div>
-      {forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
-    </div>}
+      {modelProfit && forecastWarning && <strong className="text-xs text-danger">{forecastWarning}</strong>}
+    </div>
   </div>;
 }
 
@@ -222,7 +220,8 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
   const items = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit'], ['当前净收入', 'net_revenue'],
     ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], ['整店广告费', 'forecast_ad_spend']] : []),
-    // 2026-12-13 统计投影下线（逻辑保留待恢复）：口径弹窗隐藏投影条目
+    // 2026-12-14 恢复 focused 页 V15 预计净利润：口径弹窗恢复预计净利润条目（统计投影其余条目保持下线）
+    ...(modelProfit ? [] : [['预计净利润', 'projected_net_profit'] as const]),
     // ...(modelProfit ? [] : projectedRoiMetrics.map(([label, field]) => [label, field])),
     // ['预计净收入', 'projected_net_revenue'],
     ...currentRoiMetrics.map(([label, field]) => [label, field]),
@@ -251,14 +250,14 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
 }
 
 export function Summary({ data, scope, dataPending, feeFacts, projectionControl, modelProfit = false }: { data: Overview; modelProfit?: boolean; scope?: string; dataPending?: boolean; feeFacts?: ReactNode; projectionControl?: ReactNode }) {
-  const quality = modelProfit ? displayForecastQuality(data.totals.forecast_quality) : undefined;
+  const quality = displayForecastQuality(data.totals.forecast_quality);
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 meta 与计算日仅被下线区块使用
   // const projection = optionalRecord(data.meta.projection);
   const presentation = optionalRecord(data.meta.presentation);
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影口径提示、计算日与样本标题不再使用
-  // const projectionHint = modelProfit ? undefined : focusedProfitHint(data);
+  // 2026-12-14 恢复 focused 页 V15 预计净利润：口径提示用 focusedProfitHint（30/90 天样本说明）
+  const projectionHint = modelProfit ? undefined : focusedProfitHint(data);
   const profitMeta = { ...data.meta, presentation: {
-    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : {}) },
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : { projected_net_profit: projectionHint }) },
   } };
   // const calculatedAt = typeof projection.calculated_at === 'string' ? new Date(projection.calculated_at) : undefined;
   // const calculatedDay = calculatedAt && Number.isFinite(calculatedAt.getTime()) ? reportingDate(calculatedAt) : null;
@@ -289,7 +288,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         {!modelProfit && projectionControl} */}
         <ProfitHelp meta={profitMeta} modelTotals={modelProfit ? data.totals : undefined} /></div></Card.Header><Card.Content className="space-y-4">
         {/* 2026-12-14 恢复 V15 预计净利润展示：forecastWarning 恢复传入（统计投影其余部分仍下线） */}
-        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} />
+        <ProfitHeadline data={data} modelProfit={modelProfit} showMissingNote={!dataPending} forecastWarning={quality?.missing} projectionHint={projectionHint} />
         {modelProfit && <h3 className="text-sm font-semibold">当前经营 ROI</h3>}
         <ProfitComparison data={data} />
         {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：敞口指标块隐藏

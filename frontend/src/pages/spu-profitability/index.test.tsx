@@ -217,11 +217,9 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(within(overview).getByLabelText('成本')).toBeInTheDocument();
   expect(within(overview).getByLabelText('利润')).toBeInTheDocument();
   expect(document.getElementById('kpi-net-profit')).not.toBeNull();
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 KPI/汇总元素随投影下线隐藏，原断言：
-  // expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
-  // expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
-  expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
-  expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+  // 2026-12-14 恢复 focused 页 V15 预计净利润展示（统计投影：历史预测依据 region 保持隐藏）：
+  expect(document.getElementById('kpi-projected-net-profit')).not.toBeNull();
+  expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
   expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
 });
 it('switches focused samples without replacing either V15 profit value, current profit or labels', async () => {
@@ -239,32 +237,34 @@ it('switches focused samples without replacing either V15 profit value, current 
     expect(document.getElementById('kpi-net-profit')).toHaveTextContent('12.00');
     expect(document.getElementById('sum-net-profit')).toHaveClass('text-accent');
     expect(document.getElementById('sum-net-revenue')).toHaveTextContent('21.00');
-    // 2026-12-13 统计投影下线（逻辑保留待恢复）：投影 KPI/汇总元素与样本切换交互随投影下线，原断言：
-    // for (const id of ['kpi-projected-net-profit', 'sum-projected-net-profit']) {
-    //   const amount = document.getElementById(id)!;
-    //   expect(amount).toHaveTextContent(/^-8\.25$/);
-    //   expect(amount).toHaveClass('text-danger');
-    //   expect(amount.title).toMatch(/部分汇总.*1 单未计入.*补估 1 单.*覆盖 60.00%.*整店.*V15/);
-    //   expect(amount).toHaveAttribute('aria-description', amount.title);
-    // }
-    // expect(screen.getAllByText('预计净利润')).toHaveLength(2);
-    expect(document.getElementById('kpi-projected-net-profit')).toBeNull();
-    expect(document.getElementById('sum-projected-net-profit')).toBeNull();
+    // 2026-12-14 恢复 focused 页 V15 预计净利润：投影 KPI/汇总元素与口径按钮随恢复出现；
+    // 预计净收入属于统计投影口径，保持下线（sum-projected-net-revenue 仅 modelProfit 渲染）。
+    for (const id of ['kpi-projected-net-profit', 'sum-projected-net-profit']) {
+      const amount = document.getElementById(id)!;
+      expect(amount).toHaveTextContent(/^-8\.25$/);
+      expect(amount).toHaveClass('text-danger');
+      expect(amount.title).toMatch(/部分汇总.*1 单未计入.*补估 1 单.*覆盖 60.00%.*整店.*V15/);
+      expect(amount).toHaveAttribute('aria-description', amount.title);
+    }
+    expect(screen.getAllByText('预计净利润')).toHaveLength(2);
     expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
-    expect(screen.queryByText(/预测净利润 · V15|部分汇总/)).toBeNull();
+    // quality 段落在 focused 页恢复渲染（V15 模式标签“预测净利润 · V15”仅 modelProfit 存在）
+    expect(screen.getByText(/预测净利润 · 覆盖 60\.00%/)).toBeInTheDocument();
+    expect(screen.getByText('部分汇总 · 1 单未计入')).toBeInTheDocument();
+    expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
   };
   checkProfit('30');
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：样本天数切换与口径弹窗交互随投影下线，原断言：
+  // 2026-12-13 统计投影下线（逻辑保留待恢复）：样本天数切换与预计净收入数值断言随投影下线，原断言：
   // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('24.00');
   // await user.click(document.getElementById('filter-projection-lookback-days')!);
   // await user.click(await screen.findByRole('option', { name: '90 天' }));
   // await waitFor(() => expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('26.00'));
   // checkProfit('90');
-  // await user.click(screen.getByRole('button', { name: '查看预计净利润口径' }));
-  // const dialog = await screen.findByRole('dialog');
-  // expect(dialog).toHaveTextContent(/部分汇总.*已结算.*V15.*整店广告费.*30\/90 天样本.*不影响预计净利润/);
+  // 2026-12-14 恢复 focused 页 V15 预计净利润：KPI 口径弹窗随恢复可用（hint 取 focusedProfitHint）
+  await user.click(screen.getByRole('button', { name: '查看预计净利润口径' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveTextContent(/部分汇总.*已结算.*V15.*整店广告费只扣一次.*30\/90 天样本.*不影响预计净利润/);
   expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
-  expect(screen.queryByRole('button', { name: '查看预计净利润口径' })).toBeNull();
 });
 
 it('both page profiles render through the same React owner and keep the server scope', async () => {
