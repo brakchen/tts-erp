@@ -1,4 +1,4 @@
-"""Hourly T-1 forecast and independent reconciliation of prior predictions."""
+"""Publish V15, compare against settlements and append its independent V16 shadow."""
 
 from __future__ import annotations
 
@@ -65,10 +65,28 @@ def run_scheduled(session: Session) -> dict[str, Any]:
             result["outcomes_inserted"] = count
         except Exception:  # noqa: BLE001 - never log raw transaction parameters
             failures.append("settlement")
+        # A failed shadow must never prevent publishing or reconciling the official
+        # forecast. Also try an already-published batch on every hourly retry.
+        if result["run_id"] and os.getenv("TTS_ERP_FORECAST_V16_ENABLED", "1") != "0":
+            try:
+                from tts_erp_v2.analytics.forecast_audit.shadow import run_shadow
+
+                with session.begin():
+                    shadow = run_shadow(
+                        session, UUID(result["run_id"]), backfill=not result["inserted"]
+                    )
+                result["shadow_run_id"] = str(shadow.run_id)
+                result["shadow_order_count"] = shadow.order_count
+                result["shadow_inserted"] = shadow.inserted
+            except Exception:  # noqa: BLE001 - redact receipt data and SQL parameters
+                failures.append("shadow")
         job.rows_total = result["order_count"] + result["outcomes_inserted"]
         job.rows_inserted = result["outcomes_inserted"] + (
             result["order_count"] if result["inserted"] else 0
         )
+        job.rows_total += result.get("shadow_order_count", 0)
+        if result.get("shadow_inserted"):
+            job.rows_inserted += result["shadow_order_count"]
         job.extra = result
         if failures:
             result["failed_stages"] = failures

@@ -32,6 +32,7 @@ def isolated_job(monkeypatch):
     monkeypatch.setattr(job, "JOB_NAME", "TEST_" + SPEC.job_name)
     monkeypatch.setenv(MODEL, PATH)
     monkeypatch.setenv(SHA, DIGEST.upper())
+    monkeypatch.setenv("TTS_ERP_FORECAST_V16_ENABLED", "0")
 
 
 def _audit(session):
@@ -187,3 +188,65 @@ def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, f
     output = f"{error.value} {row.error_message} {row.extra} {caplog.text}"
     assert not any(s in output for s in (PRIVATE, PATH, DIGEST))
     assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize("failed", [None, "shadow", "settlement"])
+def test_shadow_runs_after_official_commit_even_on_retry(
+    db_session, monkeypatch, failed
+):
+    from tts_erp_v2.analytics.forecast_audit import shadow
+
+    monkeypatch.delenv("TTS_ERP_FORECAST_V16_ENABLED")
+    official, other = uuid4(), uuid4()
+    seen = []
+
+    def record(session, name):
+        seen.append((name, session.get_transaction()))
+        session.add(
+            SyncJob(
+                job_name="TEST_WRITTEN_" + name,
+                started_at=datetime.now(UTC),
+                status="succeeded",
+            )
+        )
+        session.flush()
+        if name == failed:
+            raise ValueError(PRIVATE)
+
+    def daily(session, *args):
+        record(session, "forecast")
+        return {"run_id": str(official), "order_count": 3, "inserted": False}
+
+    def settle(session, **kwargs):
+        record(session, "settlement")
+        return 1
+
+    def publish(session, baseline_id, *, backfill):
+        assert baseline_id == official
+        assert backfill
+        record(session, "shadow")
+        return shadow.ShadowResult(other, 3, True)
+
+    monkeypatch.setattr(job, "_forecast", daily)
+    monkeypatch.setattr(job, "sync_outcomes", settle)
+    monkeypatch.setattr(shadow, "run_shadow", publish)
+    if failed:
+        with pytest.raises(RuntimeError, match="stage failed: " + failed):
+            job.run_scheduled(db_session)
+    else:
+        job.run_scheduled(db_session)
+    row = _audit(db_session)
+    assert [n for n, _ in seen] == ["forecast", "settlement", "shadow"]
+    assert len({tx for _, tx in seen}) == 3
+    assert row.extra["run_id"] == str(official)
+    assert row.extra.get("shadow_run_id") == (
+        None if failed == "shadow" else str(other)
+    )
+    assert row.rows_inserted == {None: 4, "shadow": 1, "settlement": 3}[failed]
+    assert PRIVATE not in str(row.extra) + str(row.error_message)
+    saved = set(
+        db_session.scalars(
+            select(SyncJob.job_name).where(SyncJob.job_name.like("TEST_WRITTEN_%"))
+        )
+    )
+    assert saved == {"TEST_WRITTEN_" + name for name, _ in seen if name != failed}
