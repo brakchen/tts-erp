@@ -82,7 +82,12 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 
 ## 6. Development workflow
 
-1. 从当前 `origin/master` 建任务分支，推送后开 PR 到 `master`。
+1. **Worktree-first（强制）**：agent 开始任何开发前，先从当前 `origin/master` 创建独立 worktree 并在其中切出任务分支，所有编辑、提交、测试都在 worktree 内完成后推送分支并开 PR 到 `master`；主仓（master checkout）永远保持在 `master`，禁止在主仓新建或切换分支、禁止直接在主仓写代码：
+   ```bash
+   git fetch origin
+   git worktree add .worktrees/<slug> -b <prefix>/<slug> origin/master
+   ```
+   分支命名用 `fix/`、`feature/`、`redesign/`、`chore/`、`docs/` 前缀加 kebab-case 主题；PR 合并后清理对应 worktree（`git worktree remove .worktrees/<slug>`）与已合并分支。`.worktrees/` 已被 gitignore。多 agent 协作与完整生命周期见 [`docs/guides/agent-git-workflow.md`](docs/guides/agent-git-workflow.md)。
 2. 完成定义：CI 对应 job 全绿（`backend` 是正式基线门禁，不允许引入新的稳定失败）；例外是变更全部落在 `docs/` 下时不触发 CI、可直接合并（见 §5）；受影响的契约与运维文档已同步更新；没有混入密钥、生产数据、无关 WIP 或他人文件。
 3. 合并到 master 即触发自动部署；需要回到旧版本时，用 `deploy.yml` 手动触发并填入旧 SHA。
 4. 禁止使用仓库级破坏性 Git 命令（§3）；stage 一律用显式文件路径，不用 `git add -A` / `git add .`。

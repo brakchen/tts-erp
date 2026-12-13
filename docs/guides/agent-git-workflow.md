@@ -127,7 +127,7 @@ Before the first task edit:
 1. Read the canonical board, current lane records and child reservations. Confirm no draft/active/blocked owner reserves the required paths. For overlapping historical claims, obtain explicit owner reconciliation rather than assuming the import released them.
 2. `git fetch origin`, inspect `git status --short --branch` and `git worktree list`. Do not modify, stash, stage, restore, or remove foreign WIP.
 3. Under the short lane registry lock, send a draft record with real owner, intended branch/worktree, precise scope, UTC time, and source master SHA. Read it back and confirm no competing registration. No registry-only Git commit or push is required.
-4. Create a dedicated worktree/branch from current `origin/master` (or an explicitly recorded ready predecessor commit). Do not implement in the main master worktree. Use `fix/`, `feature/`, `redesign/`, `chore/`, or `docs/` plus a kebab-case topic.
+4. Create a dedicated worktree/branch from current `origin/master` (or an explicitly recorded ready predecessor commit). Do not implement in the main master worktree: the main checkout stays on `master` at all times and must not carry task branches or task edits. Use `fix/`, `feature/`, `redesign/`, `chore/`, or `docs/` plus a kebab-case topic.
 5. Record active status before starting. If creation fails, retain an honest blocked/abandoned record instead of leaving a phantom active checkout.
 
 ```bash
