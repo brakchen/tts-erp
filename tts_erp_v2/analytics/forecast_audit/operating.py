@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import batched
@@ -17,7 +18,7 @@ from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder as Predicti
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastOutcome as Outcome
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
 
-from .quality import Valuation
+from .quality import CurrentProfit, Valuation
 from .settlement import (
     _MOVED,
     PACKAGE_LOST,
@@ -211,6 +212,21 @@ def _model_cost(row) -> Decimal | None:
     return cost
 
 
+def _recognized(
+    revenue: Decimal,
+    cost: Decimal,
+    *,
+    provisional: bool = False,
+    default_cost: bool = False,
+    forecast: Valuation | None = None,
+) -> Valuation:
+    """Use one contribution for both columns unless V15 still owns the forecast."""
+    current = CurrentProfit(revenue - cost, cost, default_cost)
+    if forecast is not None:
+        return replace(forecast, current=current)
+    return Valuation(current.contribution, provisional or default_cost, cost, current)
+
+
 def _value(
     row,
     evidence: _Facts,
@@ -247,7 +263,9 @@ def _value(
             and (bill is None or bill.paid or _processing(bill))
         ):
             net = min(Decimal(0), bill.net_vnd) if bill else Decimal(0)
-            return Valuation(net / fx - cost, estimated=True, cost=cost)
+            return _recognized(
+                net / fx, cost, provisional=True, default_cost=default_cost
+            )
         return model
     # Recheck losses and successful refunds between audit revisions.
     if (
@@ -256,34 +274,38 @@ def _value(
         and (bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
     ):
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
-        return Valuation(
-            row.net_vnd / row.fx_vnd_per_cny - locked_cost, cost=locked_cost
-        )
+        return _recognized(row.net_vnd / row.fx_vnd_per_cny, locked_cost)
 
     # A terminal loss can arrive after the forecast or contradict a model
     # assumption of domestic recovery. The original prediction stays frozen.
     if package_lost and cost is not None:
         if bill is None:
-            return Valuation(-cost, estimated=True, cost=cost)
+            return _recognized(
+                Decimal(0), cost, provisional=True, default_cost=default_cost
+            )
         if _processing(bill):
-            return Valuation(bill.net_vnd / fx - cost, estimated=True, cost=cost)
+            return _recognized(
+                bill.net_vnd / fx, cost, provisional=True, default_cost=default_cost
+            )
 
-    # Otherwise a fresh official forecast takes precedence over provisional cash.
-    if (
-        bill is not None
-        and not bill.paid
-        and (model.amount is not None or not _processing(bill))
-    ):
-        return model
+    # Processing cash is visible today. Keep yesterday's official forecast
+    # intact until payment, even if the bill or FX changed since that run.
+    preferred = None
+    if bill is not None and not bill.paid:
+        if not _processing(bill):
+            return model
+        if model.amount is not None:
+            preferred = model
     if cancelled and not package_lost:
         if bill is None and model.amount is not None:
             return model
         if not return_loss:
             if _recovered(row, evidence, bill):
-                return Valuation(
+                return _recognized(
                     Decimal(0),
-                    estimated=bill is not None and not bill.paid,
-                    cost=Decimal(0),
+                    Decimal(0),
+                    provisional=bill is not None and not bill.paid,
+                    forecast=preferred,
                 )
             return model
         # A positive payment contradicts an ordinary overseas return. Only
@@ -301,12 +323,16 @@ def _value(
         return model
     if bill is None:
         return (
-            Valuation(-cost, estimated=True, cost=cost)
+            _recognized(Decimal(0), cost, provisional=True, default_cost=default_cost)
             if model.amount is None
             else model
         )
-    return Valuation(
-        bill.net_vnd / fx - cost, estimated=default_cost or not bill.paid, cost=cost
+    return _recognized(
+        bill.net_vnd / fx,
+        cost,
+        provisional=not bill.paid,
+        default_cost=default_cost,
+        forecast=preferred,
     )
 
 

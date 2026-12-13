@@ -7,11 +7,23 @@ from decimal import Decimal
 
 
 @dataclass(frozen=True, slots=True)
+class CurrentProfit:
+    """Evidence available to ordinary profit, independent of model coverage."""
+
+    contribution: Decimal
+    cost: Decimal
+    default_cost: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Valuation:
     amount: Decimal | None
     estimated: bool = False
     # Inventory consumed by this exact contribution, net of recovery.
     cost: Decimal | None = None
+    # A model can be covered without a receipt. A paid order can conversely
+    # be estimated solely because it used a default purchase price.
+    current: CurrentProfit | None = None
 
 
 @dataclass

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tests.analytics.test_forecast_settlement import _tx
 from tests.api.test_bi_cockpit import _seed_ad, _seed_cancelled_full_loss, _seed_spu
 from tests.api.test_outstanding_profit import CUT, HOUR, NOW, _observe, _run, _shop
-from tts_erp_v2.analytics import cockpit, spu_profitability
+from tts_erp_v2.analytics import cockpit, shop_comparison, spu_profitability
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.db.models import (
     ChannelAccount,
@@ -188,6 +188,7 @@ def _check_both(
     expected: dict[int | None, list[int | Decimal | None]],
     *,
     partial_totals: dict[int | None, int] | None = None,
+    reconciled: bool = False,
 ) -> dict[int | None, dict]:
     rows = {row["shopPk"]: row for row in read("shop-comparison")["rows"]}
     for shop, amounts in expected.items():
@@ -212,12 +213,24 @@ def _check_both(
                     == Decimal(entry["values"]["forecast"])
                     == value
                 )
+                if reconciled:
+                    assert (
+                        Decimal(point["net_profit"])
+                        == Decimal(entry["values"]["profit"])
+                        == value
+                    )
         if partial_totals and shop in partial_totals:
             assert Decimal(row["current"]["forecast"]) == partial_totals[shop]
         elif None in amounts:
             assert row["current"]["forecast"] is None
         else:
             assert Decimal(row["current"]["forecast"]) == sum(amounts)
+        if reconciled:
+            assert (
+                Decimal(dashboard["totals"]["net_profit"])
+                == Decimal(row["current"]["profit"])
+                == Decimal(row["current"]["forecast"])
+            )
     return rows
 
 
@@ -267,6 +280,11 @@ def test_latest_official_orders_and_actuals_reconcile_across_shops_and_days(
     _quality(rows[None], covered=4)
     _quality(rows[None]["days"][1])  # ad-only day
     _quality(rows[None]["days"][2], covered=2)
+    # Only the unbilled order uses the baseline fee on the ordinary side.
+    # Locked sale 8 + (200 * 0.692 - 80) - 7 ads, versus 8 + 22 - 7.
+    mixed = rows[a[0]]["days"][2]["values"]
+    assert Decimal(mixed["profit"]) == Decimal("59.4")
+    assert Decimal(mixed["forecast"]) == 23
 
 
 def test_missing_order_preserves_other_shops_days_and_ad_spend(db_session, read):
@@ -300,7 +318,9 @@ def test_orders_before_the_audit_only_paid_bills_are_actual(db_session, read):
     _ad(db_session, store, 10, 1)
     # 500000 / current 5000 - 40 purchase cost - 7 ad spend.
     # The refund is already included in the settlement net.
-    rows = _check_both(read, {store[0]: [0, 0, 53, 60], None: [0, 0, 53, 60]})
+    rows = _check_both(
+        read, {store[0]: [0, 0, 53, 60], None: [0, 0, 53, 60]}, reconciled=True
+    )
     _quality(rows[None]["days"][2], covered=1)
     _quality(rows[None]["days"][3], estimated=1)
     _quality(rows[store[0]], covered=1, estimated=1)
@@ -354,6 +374,48 @@ def _case(session, order, *, cancelled=False):
     )
 
 
+def test_paid_cancelled_return_and_locked_sale_share_one_ad_charge(db_session, read):
+    store = _store(db_session, 3)
+    db_session.add(ManualProductCost(spu_pk=store[1], unit_cost=30, currency="CNY"))
+    _observe(db_session, _order(db_session, store, BEFORE), 2)
+    returned = _order(db_session, store, BEFORE)
+    returned.status = "CANCELLED"
+    returned.cancelled_at = CUT
+    _event(db_session, returned, 38301, 80101)
+    _tx(db_session, returned, CUT, 500000)
+    _tx(db_session, returned, CUT + HOUR, -522500, refund=-500000, component=False)
+    _ad(db_session, store, 10, 1)
+
+    # Locked sale 40000/4000 - 2, raw adjustment leaves -22500/5000,
+    # lost inventory costs 30 and the shop pays 7 in ads once.
+    expected = [0, 0, Decimal("-33.5"), 0]
+    rows = _check_both(read, {store[0]: expected, None: expected}, reconciled=True)
+    _quality(rows[store[0]], covered=2)
+    assert rows[store[0]]["current"]["orders"] == "1"
+    assert Decimal(rows[store[0]]["current"]["cost"]) == 39
+
+    # Restricting forecast coverage must not undo the accounting correction.
+    day = date(2026, 12, 10)
+    shop = {
+        "shop_pk": store[0],
+        "shop_id": db_session.get(ChannelAccount, store[0]).shop_id,
+    }
+    for include, start in ((False, None), (True, day + DAY)):
+        days = shop_comparison.read_shop_days(
+            db_session,
+            shop,
+            start=day,
+            end=day + DAY,
+            now=NOW,
+            zone=spu_profitability.REPORTING_TIMEZONE,
+            rates=(Decimal(7), Decimal(5000)),
+            include_forecast=include,
+            forecast_start=start,
+        )
+        assert days[day].net_profit == Decimal("-33.5")
+        assert days[day].forecast.quality()["total_count"] == 0
+
+
 def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, read):
     store = _store(db_session, 3)
     db_session.add(ManualProductCost(spu_pk=store[1], unit_cost=68, currency="CNY"))
@@ -365,7 +427,7 @@ def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, rea
     _case(db_session, lost, cancelled=True)
     _tx(db_session, lost, CUT, 0, refund=-500000)
     _ad(db_session, store, 10, 1)
-    rows = _check_both(read, {store[0]: [0, 0, -75, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, -75, 0]}, reconciled=True)
     assert rows[store[0]]["current"]["orders"] == "0"
     _quality(rows[store[0]], covered=1)
 
@@ -385,7 +447,7 @@ def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, rea
         )
     )
     _tx(db_session, lost, CUT + 3 * HOUR, 120000)
-    rows = _check_both(read, {store[0]: [0, 0, -45, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, -45, 0]}, reconciled=True)
     _quality(rows[store[0]], covered=1)
 
     # Even when the order feed corrects the loss to a delivery before the
@@ -394,7 +456,7 @@ def test_lost_parcel_cost_and_later_compensation_on_creation_day(db_session, rea
     lost.cancelled_at = None
     lost.delivered_at = CUT + 3 * HOUR
     _tx(db_session, lost, CUT + 4 * HOUR, 240000)
-    rows = _check_both(read, {store[0]: [0, 0, 15, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, 15, 0]}, reconciled=True)
     _quality(rows[store[0]], covered=1)
 
 
@@ -443,6 +505,20 @@ def test_loss_keeps_matched_purchase_price_over_default(db_session, read):
     _quality(rows[store[0]], estimated=2)
 
 
+def test_paid_order_without_product_link_keeps_its_known_cash(db_session, read):
+    store = _store(db_session, 3)
+    order = _order(db_session, store, BEFORE)
+    line = db_session.scalar(
+        select(SalesOrderLine).where(SalesOrderLine.order_pk == order.id)
+    )
+    line.spu_pk = None
+    _tx(db_session, order, CUT, 450000, component=False)
+    # A raw-only paid sale still uses the default cost (90 - 40).
+    rows = _check_both(read, {store[0]: [0, 0, 50, 0]}, reconciled=True)
+    assert rows[store[0]]["unlinkedLines"] == rows[store[0]]["defaultPriceLines"] == 1
+    _quality(rows[store[0]], estimated=1)
+
+
 def test_stale_parcel_scan_cannot_reprice_completed_sale(db_session, read):
     store = _store(db_session, 3)
     order = _order(db_session, store, BEFORE)
@@ -465,7 +541,7 @@ def test_stale_parcel_scan_cannot_reprice_completed_sale(db_session, read):
     _event(db_session, order, 100101)
     _tx(db_session, order, CUT, 450000)
     # Ordinary sales keep current cockpit pricing (90 - 40).
-    rows = _check_both(read, {store[0]: [0, 0, 50, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, 50, 0]}, reconciled=True)
     _quality(rows[store[0]], estimated=1)
 
 
@@ -636,18 +712,18 @@ def test_refund_success_estimates_until_the_adjustment_is_in_the_bill(db_session
             synced_at=CUT + 2 * HOUR,
         )
     )
-    rows = _check_both(read, {store[0]: [0, 0, -30, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, -30, 0]}, reconciled=True)
     _quality(rows[store[0]], estimated=1)
     # Updated net includes the refund and a 10000 VND fee. Never deduct
     # either the requested amount or the CUSTOMER_REFUND component again.
     _tx(db_session, order, CUT + 3 * HOUR, -460000, refund=-500000)
-    rows = _check_both(read, {store[0]: [0, 0, -32, 0]})
+    rows = _check_both(read, {store[0]: [0, 0, -32, 0]}, reconciled=True)
     _quality(rows[store[0]], covered=1)
 
     # A reopened receipt carries the exchange rate from first confirmation.
     # Even before the next audit, use 4000 rather than today's 5000.
     _observe(db_session, order, 1, "provisional")
-    rows = _check_both(read, {store[0]: [0, 0, Decimal("-32.5"), 0]})
+    rows = _check_both(read, {store[0]: [0, 0, Decimal("-32.5"), 0]}, reconciled=True)
     _quality(rows[store[0]], covered=1)
 
 
