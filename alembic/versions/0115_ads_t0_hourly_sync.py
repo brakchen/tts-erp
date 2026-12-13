@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0114_ads_t0_hourly_sync"
-down_revision: str = "0113_profit_forecast_audit"
+revision: str = "0115_ads_t0_hourly_sync"
+down_revision: str = "0114_profit_forecast_compare"
 branch_labels = None
 depends_on = None
 

@@ -2,7 +2,7 @@
 
 ## 2026-12-13 — 广告 T+0 小时级快照同步
 
-- 新增 `0114_ads_t0_hourly_sync`：`plugin.ad_daily` 增加 `observed_at/source_kind/snapshot_id`，
+- 新增 `0115_ads_t0_hourly_sync`：`plugin.ad_daily` 增加 `observed_at/source_kind/snapshot_id`，
   新增 `plugin.ad_sync_snapshots`、`plugin.ad_sync_runs` 和
   `plugin.ad_sync_snapshot_parts`。T+0 与 T-1 按自然键保存最新观察，商品 Coverage
   只统计 `source_kind='daily'`，不恢复已退役的 `ad_today`。
