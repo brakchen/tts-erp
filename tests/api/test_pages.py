@@ -109,12 +109,15 @@ def test_spu_profiles_share_workspace_navigation_without_losing_content(
     assert f"'{page_id}': () => import('../pages/spu-profitability')" in loader
     assert "data-page-profile={focused ? 'focused-spus' : 'standard-roi'}" in page
     assert profile in ("focused-spus", "standard-roi")
-    for duplicate in ("<AppShell", "<header", 'aria-label="主导航"', "SessionActions", "sidebar-toggle"):
+    for duplicate in ("<AppShell", "<header", 'aria-label="主导航"', "SessionActions", "sidebar-toggle", "<SyncFreshness"):
         assert duplicate not in page
-    for hook in ("shop-switcher", "data-freshness", "filter-limit"):
+    for hook in ("shop-switcher", "filter-limit"):
         assert page.count(f'id="{hook}"') == 1
-    assert "['ok', 'crit', 'unknown']" in page
-    assert 'data-source="fx"' in page
+    assert shell.count("<SyncFreshness") == 1 and 'id="erp-header-extra"' in shell
+    shared_freshness = (root / "frontend/src/shared/sync-freshness.tsx").read_text(encoding="utf-8")
+    assert 'data-source={source.key}' in shared_freshness
+    assert 'data-severity={source.severity}' in shared_freshness
+    assert "数据同步严重滞后" in page
 
 
 def test_workspace_navigation_has_one_stylesheet_owner():
