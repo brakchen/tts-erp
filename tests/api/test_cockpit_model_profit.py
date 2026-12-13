@@ -434,6 +434,32 @@ def test_loss_keeps_matched_purchase_price_over_default(db_session, read):
     _quality(rows[store[0]], estimated=2)
 
 
+def test_stale_parcel_scan_cannot_reprice_completed_sale(db_session, read):
+    store = _store(db_session, 3)
+    order = _order(db_session, store, BEFORE)
+    order.status = "COMPLETED"
+    line_pk = db_session.scalar(
+        select(SalesOrderLine.id).where(SalesOrderLine.order_pk == order.id)
+    )
+    _predict(
+        db_session,
+        _run(db_session, [store[0]], count=1),
+        order,
+        5,
+        cost=68,
+        features={
+            "lines": [
+                {"line_pk": line_pk, "spu_pk": store[1], "qty": 1, "source": "purchase"}
+            ]
+        },
+    )
+    _event(db_session, order, 100101)
+    _tx(db_session, order, CUT, 450000)
+    # Ordinary sales keep current cockpit pricing (90 - 40).
+    rows = _check_both(read, {store[0]: [0, 0, 50, 0]})
+    _quality(rows[store[0]], estimated=1)
+
+
 def test_refund_keeps_cost_after_paid_order_leaves_latest_pool(
     db_session, read, monkeypatch
 ):

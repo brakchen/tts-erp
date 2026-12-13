@@ -177,7 +177,8 @@ def _value(
     *,
     confirmed: bool,
     cancelled: bool,
-    loss: bool,
+    package_lost: bool,
+    return_loss: bool,
     cost: Decimal | None,
     default_cost: bool,
     sales: Decimal | None,
@@ -186,11 +187,6 @@ def _value(
     model = Valuation(row.expected_cny)
     if evidence.open_case or (row.open_case and evidence.success_refund is None):
         return model
-    lost = (
-        evidence.package_lost
-        and not row.delivered_at
-        and row.order_status not in {"DELIVERED", "COMPLETED"}
-    )
     if confirmed:
         cost, fx = row.cost_cny, row.fx_vnd_per_cny
         default_cost = False
@@ -206,7 +202,7 @@ def _value(
             and sales > 0
             and evidence.refund >= sales
             and cost is not None
-            and (not cancelled or lost or loss)
+            and (not cancelled or package_lost or return_loss)
             and (bill is None or bill.paid or _processing(bill))
         ):
             net = min(Decimal(0), bill.net_vnd) if bill else Decimal(0)
@@ -215,7 +211,7 @@ def _value(
     # Recheck losses and successful refunds between audit revisions.
     if (
         confirmed
-        and not (lost and row.outcome == "recovered")
+        and not (package_lost and row.outcome == "recovered")
         and (bill is None or (bill.paid and bill.net_vnd == row.net_vnd))
     ):
         locked_cost = Decimal(0) if row.outcome == "recovered" else row.cost_cny
@@ -223,7 +219,7 @@ def _value(
 
     # A terminal loss can arrive after the forecast or contradict a model
     # assumption of domestic recovery. The original prediction stays frozen.
-    if lost and cost is not None:
+    if package_lost and cost is not None:
         if bill is None:
             return Valuation(-cost, estimated=True)
         if _processing(bill):
@@ -236,10 +232,10 @@ def _value(
         and (model.amount is not None or not _processing(bill))
     ):
         return model
-    if cancelled and not lost:
+    if cancelled and not package_lost:
         if bill is None and model.amount is not None:
             return model
-        if not loss:
+        if not return_loss:
             if _recovered(row, evidence, bill):
                 return Valuation(
                     Decimal(0), estimated=bill is not None and not bill.paid
@@ -251,7 +247,9 @@ def _value(
             return model
     # Only PAID receipts need evidence of a fresh payment after reopening.
     # A validated PROCESSING bill remains an estimate across audit runs.
-    elif not lost and (bill is None or (bill.paid and not _current_payment(row, bill))):
+    elif not package_lost and (
+        bill is None or (bill.paid and not _current_payment(row, bill))
+    ):
         return model
 
     if cost is None:
@@ -291,10 +289,19 @@ def contributions(
     # an audit observation. Reuse the reconciler's case and movement rules.
     for batch in batched(sorted(rows), 1000):
         facts = _facts(session, list(batch), now)
+        # A delivery recorded on the order supersedes a stale parcel scan
+        # for both income and cost. Keep ordinary paid sales on their basis.
+        lost = {
+            k
+            for k, f in facts.items()
+            if f.package_lost
+            and not rows[k].delivered_at
+            and rows[k].order_status not in {"DELIVERED", "COMPLETED"}
+        }
         recheck = [
             k
             for k, f in facts.items()
-            if k in confirmed and (f.package_lost or f.success_refund is not None)
+            if k in confirmed and (k in lost or f.success_refund is not None)
         ]
         if recheck:
             bills.update(load_ledger(session, recheck, now))
@@ -308,7 +315,7 @@ def contributions(
                 if k in default_costs
                 and k not in confirmed
                 and costs[k] is not None
-                and (f.package_lost or k in losses or f.success_refund is not None)
+                and (k in lost or k in losses or f.success_refund is not None)
             },
         )
         for key, evidence in facts.items():
@@ -318,7 +325,8 @@ def contributions(
                 bills.get(key),
                 confirmed=key in confirmed,
                 cancelled=key in cancelled,
-                loss=key in losses,
+                package_lost=key in lost,
+                return_loss=key in losses,
                 cost=verified.get(key, costs[key]),
                 default_cost=key in default_costs and key not in verified,
                 sales=sales.get(key),
