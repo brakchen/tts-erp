@@ -78,6 +78,7 @@ Agents must not enable these production override variables.
 
 - Agents may create and validate migrations only through `scripts/test_isolated.sh`, against `tts_erp_test_template` and its ephemeral `tts_erp_test_*` clones.
 - Agents never run production `alembic upgrade head` manually.
+- CI 的 `scripts/check_destructive_migrations.py` 会拒绝未在 `scripts/destructive_migrations_allowlist.txt` 登记 revision 与授权来源的破坏性 `upgrade()`（`DROP COLUMN` / `DROP TABLE` / `TRUNCATE` / `DELETE FROM` / `op.drop_column()` / `op.drop_table()`）；只检查 `upgrade()`，`downgrade()` 不算。
 - Pending production migrations are applied automatically by the deploy pipeline: on a forward deploy (target commit is a descendant of the deployed commit) with changes under `alembic/versions`, `prod_deploy.sh` runs `alembic upgrade head` on the production host before restarting the service, and aborts without restart on failure. Rollback deploys (old SHA) do not migrate, and downgrades are never executed.
 - Production schema renames and data-moving migrations are manually coordinated with service restart.
 - Do not restore or execute migration suites under `docs/archive/migrate-v1-to-v2-2026-08-29/`.

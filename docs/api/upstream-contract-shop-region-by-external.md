@@ -6,7 +6,7 @@
 
 - 契约版本：**v2**（2026-09-06，反映 2026-09-05 命名重构后的线上行为）
 - 服务端实现：TTS-ERP `/v2/commerce/*`（read-only）
-- 验证状态：本契约所有示例均为线上 `2026-09-06` 实测响应（店铺 id=314）
+- 验证状态：错误示例为线上 `2026-09-06` 实测响应（店铺 id=314）；200 响应键集与公网基址于 2026-12-13 按服务端代码与实测可达性更新（`chen.daqiangplatform.com/tts/healthz` 返回 200，旧基址 `daqiang.nat100.top` 返回 404）
 
 ---
 
@@ -19,7 +19,7 @@ Authorization: Bearer <API Key>      # 或 X-API-Key: <API Key>
 
 | 组件 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
-| `{base}` | — | 是 | URL | 公网网关基址 = `https://daqiang.nat100.top/tts`（**带 `/tts` 前缀**）。直连调试可用 `http://127.0.0.1:9877`（无 `/tts`） |
+| `{base}` | — | 是 | URL | 公网网关基址 = `https://chen.daqiangplatform.com/tts`（**带 `/tts` 前缀**；旧基址 `daqiang.nat100.top` 已不可达）。直连调试可用 `http://127.0.0.1:9877`（无 `/tts`） |
 | `shop_id` | path | 是 | string | **上游店铺 ID**（TikTok shop_id），如 `7494763368967603447`。即旧契约中的 `external_account_id`，值不变 |
 | `platform` | query | 否 | string, ≤32 | 默认 `"tiktok"`。店铺 ID 仅在平台内唯一，**调用时必须显式传 `platform=tiktok`** |
 | 鉴权头 | header | 是 | — | `Authorization: Bearer <key>` 或 `X-API-Key: <key>`；所需角色 = `readonly` 及以上 |
@@ -31,7 +31,7 @@ Authorization: Bearer <API Key>      # 或 X-API-Key: <API Key>
 
 ```bash
 curl -sS -H "Authorization: Bearer <API Key>" \
-  "https://daqiang.nat100.top/tts/v2/commerce/channel-accounts/by-external/7494763368967603447?platform=tiktok"
+  "https://chen.daqiangplatform.com/tts/v2/commerce/channel-accounts/by-external/7494763368967603447?platform=tiktok"
 ```
 
 ---
@@ -39,17 +39,26 @@ curl -sS -H "Authorization: Bearer <API Key>" \
 ## 2. 200 响应（成功）
 
 **顶层 JSON 对象**（不包裹在 `data` 内），`Content-Type: application/json`。
-线上实测完整响应：
+当前响应键集（`ChannelAccountOut`，由 `tts_erp_v2/api/v2/commerce.py::_row_to_channel_account` 构造）：
 
 ```json
 {
   "id": 314,
   "platform": "tiktok",
   "shop_id": "7494763368967603447",
+  "shop_code": null,
+  "discovered_at": null,
+  "plugin_sources": [],
+  "auth_state": "authorized",
   "account_name": "Bridge nook",
+  "shop_alias": null,
   "region": "VN",
   "seller_type": "CROSS_BORDER",
   "status": "active",
+  "opened_date": null,
+  "credential_id": null,
+  "service_id": null,
+  "app_credentials_configured": false,
   "synced_at": "2026-08-31T02:57:36.981124Z",
   "created_at": null,
   "updated_at": null
@@ -63,10 +72,17 @@ curl -sS -H "Authorization: Bearer <API Key>" \
 | `id` | integer | 否 | 内部主键（`shop_pk`），与店铺 ID 一一对应 |
 | `platform` | string | 否 | 恒为 `"tiktok"`（当前仅 tiktok 渠道在库） |
 | `shop_id` | string | 否 | **上游店铺 ID**，值 === 请求 path 中的 `shop_id`（旧字段名 `external_account_id`） |
+| `shop_code` | string | 是 | 店铺编码（`commerce.shops.shop_code`） |
+| `discovered_at` | string(datetime) | 是 | 店铺被登记/发现的时间 |
+| `plugin_sources` | array | 否 | 插件来源列表，元素含 `source` / `last_received_at` / `observed_at` / `plugin_version` |
+| `auth_state` | string | 否 | `unauthorized` / `authorized` / `reauthorize` / `unknown` |
 | `account_name` | string | 是 | 店铺名（可能为 null） |
 | `region` | string | 是 | **ISO 3166-1 alpha-2 大写国家码**，如 `"VN"`。见 §4 时区语义。可能为 null |
 | `seller_type` | string | 是 | 卖家类型，实测 `"CROSS_BORDER"`（非封闭枚举） |
 | `status` | string | 是 | 实测 `"active"`（非封闭枚举） |
+| `opened_date` | string(date) | 是 | 开店日期 |
+| `credential_id` | integer | 是 | 关联的凭据行 id |
+| `app_credentials_configured` | boolean | 否 | 该店铺是否已有自己的 App Key/Secret 对（不暴露明文） |
 | `synced_at` | string(datetime) | 是 | ISO-8601 UTC（带 `Z`），末次同步时间 |
 | `created_at` / `updated_at` | string(datetime) | 是 | 当前恒为 `null`（内部审计时间，未填充） |
 
