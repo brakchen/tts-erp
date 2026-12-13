@@ -3753,6 +3753,10 @@ def _react_profitability_source(name: str):
     from pathlib import Path
     return (Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability" / name).read_text(encoding="utf-8")
 
+def _shared_realtime_source(name: str = "useRealtimeRead.ts"):
+    from pathlib import Path
+    return (Path(__file__).resolve().parents[2] / "frontend/src/shared/realtime" / name).read_text(encoding="utf-8")
+
 def _react_profitability_metrics(name: str):
     source = _react_profitability_source("Summary.tsx")
     match = re.search(rf"\bconst\s+{re.escape(name)}\b[^=]*=\s*\[(.*?)\n\];", source, re.DOTALL)
@@ -4504,7 +4508,10 @@ def test_spu_roi_js_targets_dashboard_hooks():
     read = _react_profitability_source("useRead.ts")
     summary = _react_profitability_source("Summary.tsx")
     assert "/v2/analytics/spu-roi?" in page and "useRead(root, path" in page
-    assert "requestJson<unknown>(root, path" in read and "parseIdentityJson" in read
+    # GET 生命周期收敛在 shared/realtime 统一包；页面只保留解码器与文案映射。
+    realtime = _shared_realtime_source()
+    assert "requestJson<unknown>(root, path" in realtime and "parseIdentityJson" in realtime
+    assert "identity: true" in read
     assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
     assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
     assert "DEFAULT_K1" not in page + summary
@@ -4512,7 +4519,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     assert "params.set('spu_ids', q.spuIds.join(','))" in query
     assert "replaceAll('，', ',')" in query
     assert "resolveIds" in selection and "scope?.signal.aborted" in selection
-    assert "controller.abort()" in selection and "controller.abort()" in read
+    assert "controller.abort()" in selection and "controller.abort()" in realtime
     assert "onApply([])" in selection and "onApply(draft)" in selection
     assert "url.searchParams.set('spu_ids'" in page and "url.searchParams.delete('spu_ids')" in page
     assert "params.get('spu_ids')" in query
@@ -4698,12 +4705,14 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
     summary = _react_profitability_source("Summary.tsx")
     read = _react_profitability_source("useRead.ts")
     contracts = _react_profitability_source("contracts.ts")
+    realtime = _shared_realtime_source()
     source = page + summary
     assert "totals: record(r.totals), meta: record(r.meta)" in contracts
     assert "values[field]" in summary
     assert "error.code === 'FX_RATE_UNAVAILABLE'" in read
     assert "汇率数据缺失，无法计算结果" in read
-    assert "setState({ key, error: message, loading: false" in read
+    assert "message: spuMessage" in read
+    assert "setState({ key, error: messageRef.current?.(error) ?? defaultCopy(error), loading: false" in realtime
     assert "data={data ?? emptyOverview}" in page
     assert "totals: {}, meta: {}" in page
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
