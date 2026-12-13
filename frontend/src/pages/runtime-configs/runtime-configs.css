@@ -1,11 +1,15 @@
 .runtime-config-page { gap: 16px; }
 .runtime-config-title { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; }
 .runtime-config-editor { height: clamp(18rem, 42vh, 30rem); }
-.runtime-config-actions { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--surface); }
+.runtime-config-actions { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--surface); }
 .runtime-config-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--paper); white-space: nowrap; }
 .runtime-config-table { width: 100%; min-width: 0; table-layout: fixed; }
 .runtime-config-name { width: 40%; overflow-wrap: anywhere; }
 .runtime-config-time { overflow-wrap: anywhere; }
+.runtime-config-rev-version { width: 10%; }
+.runtime-config-rev-time { width: 26%; }
+.runtime-config-rev-comment { overflow-wrap: anywhere; }
+.runtime-config-rev-operator { width: 16%; overflow-wrap: anywhere; }
 .runtime-config-diff { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .runtime-config-table, .runtime-config-body { display: block; }

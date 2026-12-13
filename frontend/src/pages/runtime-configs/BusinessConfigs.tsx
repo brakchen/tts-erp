@@ -255,7 +255,8 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       <div className="min-w-0"><h2 ref={heading} tabIndex={-1} className="text-lg font-semibold break-all">{detail && !['list', 'create', 'secrets'].includes(state.view) ? detail.displayName : viewTitles[state.view]}</h2>{detail && !['list', 'create', 'secrets'].includes(state.view) && <code className="block break-all text-muted">{detail.configKey}</code>}</div>
       <div className="flex flex-wrap items-center gap-3">
         {state.view === 'list' && <><Button variant="ghost" isDisabled={disabled} onPress={() => protect(() => navigate('secrets'))}>管理凭证</Button><Button isDisabled={disabled} onPress={() => protect(() => navigate('create'))}>新建配置</Button></>}
-        {['create', 'secrets', 'history'].includes(state.view) && <Button variant="ghost" isDisabled={commands.pending || loading} onPress={() => protect(() => navigate(state.view === 'history' ? 'overview' : 'list'))}>{state.view === 'history' ? '返回配置概览' : '返回配置列表'}</Button>}
+        {state.view === 'overview' && <Button variant="secondary" isDisabled={commands.pending || loading} onPress={() => protect(() => navigate('list'))}>返回配置列表</Button>}
+        {['create', 'secrets', 'history'].includes(state.view) && <Button variant="secondary" isDisabled={commands.pending || loading} onPress={() => protect(() => navigate(state.view === 'history' ? 'overview' : 'list'))}>{state.view === 'history' ? '返回配置概览' : '返回配置列表'}</Button>}
         {(state.view === 'list' || state.view === 'secrets') && <Dropdown><Button variant="ghost" aria-label="列表选项" isDisabled={disabled}>列表选项</Button><Dropdown.Popover><Dropdown.Menu onAction={(key) => {
           if (key === 'refresh') { if (state.view === 'list') void loadList(); else void loadSecrets(); }
           else if (state.view === 'list') { setConfigRetired(!configRetired); void loadList(!configRetired); }
