@@ -517,6 +517,52 @@ def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking
         book._quality(page["totals"], covered=2)
 
 
+def test_focused_history_matches_standard_and_explicit_vietnam_cutoff(db_session, roi):
+    store = book._store(db_session, 3)
+    _focus(db_session, store)
+    run = _run(db_session, [store[0]], count=1)
+    book._predict(
+        db_session, run, book._order(db_session, store, book.CUT - book.HOUR), 25
+    )
+    # Both orders are on Dec 11 UTC, but the second is Dec 12 in Vietnam.
+    book._order(db_session, store, book.CUT)
+    book._ad(db_session, store, 11, 1)
+    book._ad(db_session, store, 12, 2)
+    params = {
+        "shop_pk": store[0],
+        "scope": "focused",
+        "day": None,
+        "profit_basis": "model_projection",
+    }
+    history = roi(**params, through_yesterday=True)
+    explicit = roi(**params, w_end="2026-12-11")
+    standard = roi(shop_pk=store[0], day=None, through_yesterday=True)
+    assert history["meta"]["window"] == standard["meta"]["window"]
+    assert history["meta"]["window"]["start"] is None
+    assert history["meta"]["window"]["end"] == "2026-12-11"
+    assert history["totals"] == explicit["totals"]
+    assert history["items"] == explicit["items"]
+    for focused, regular in (
+        (history["totals"], standard["totals"]),
+        (history["items"][0], standard["items"][0]),
+    ):
+        assert focused["spend"] == "7.0000"
+        assert focused["net_profit"] == regular["current_net_profit"]
+        assert focused["projected_net_profit"] == regular["net_profit"] == "18.0000"
+        book._quality(focused, covered=1)
+
+    # Explicit dates take precedence, including one-sided ranges.
+    for bounds in (
+        {"w_start": DAY},
+        {"w_end": "2026-12-12"},
+        {"w_start": DAY, "w_end": "2026-12-12"},
+    ):
+        result = roi(**params, through_yesterday=True, **bounds)
+        assert result["meta"]["window"]["end"] == bounds.get("w_end")
+        assert result["totals"]["spend"] == "21.0000"
+        book._quality(result["totals"], covered=1, missing=1)
+
+
 def test_focused_projection_preserves_today_and_does_not_fill_missing_model(
     db_session, roi
 ):

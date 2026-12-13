@@ -56,6 +56,9 @@ describe('未结清利润', () => {
     await screen.findByRole('table', { name: '各店预计最终利润' });
     expect(fetchMock.mock.calls[0][0]).toBe('/tts/v2/bi/outstanding-profit');
     expect(screen.getByLabelText('越南收盘日期')).toHaveValue('2026-12-11');
+    expect(screen.getByText(/生成于/)).toHaveTextContent(
+      '生成于 2026/12/12 01:10 · 成本截至 2026/12/11 23:55 · 结算核对截至 2026/12/23 07:00 · 越南时间（UTC+7）',
+    );
     const totals = within(screen.getByRole('table', { name: '各店预计最终利润' })).getByRole('row', { name: /总计/ });
     expect(totals).toHaveTextContent('¥128.85');
     for (const value of ['¥128.85', '¥103.20', '¥100.02', '25.00%', '¥28.85']) {

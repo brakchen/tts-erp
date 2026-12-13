@@ -305,6 +305,10 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     const section = await screen.findByRole('region', { name: '数据同步进度' });
+    expect(within(section).getByText('越南时间（UTC+7）')).toBeVisible();
+    const afterSales = await within(section).findByText('12/11 03:00');
+    expect(afterSales).toHaveAttribute('title', '2026/12/11 03:00:00 · 越南时间（UTC+7）');
+    expect(afterSales).toHaveAttribute('datetime', '2026-12-10T20:00:00+00:00');
     for (const label of ['广告消耗', '广告状态', '订单', '售后', '汇率']) {
       expect(within(section).getByText(label)).toBeVisible();
     }

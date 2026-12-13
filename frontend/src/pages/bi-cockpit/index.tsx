@@ -4,6 +4,7 @@ import ShopPicker from './ShopPicker';
 import OutstandingProfit from './OutstandingProfit';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
+import { REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import ShopComparison from './ShopComparison';
 import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
@@ -201,6 +202,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     <Card role="region" aria-label="数据同步进度">
       <Card.Header>
         <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">数据同步进度</Card.Title>
+        <Card.Description>{REPORTING_TIME_LABEL}</Card.Description>
       </Card.Header>
       <Card.Content>
         {freshnessError && freshness === undefined
@@ -208,13 +210,14 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           : <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {(freshness?.sources ?? []).map((source) => {
               const severity = severityMeta(source.severity);
+              const syncTime = formatSyncTime(source.synced_at);
               return <div key={source.key} data-source={source.key} data-severity={source.severity}>
                 <dt className="flex items-center gap-2 font-medium">
                   <Chip size="sm" variant="soft" color={severity.color}><Chip.Label>{severity.text}</Chip.Label></Chip>
                   {source.label}
                 </dt>
                 <dd className="tabular-nums">
-                  <time dateTime={source.synced_at ?? undefined} title={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at)}</time>
+                  <time dateTime={source.synced_at ?? undefined} title={syncTime.title}>{syncTime.label}</time>
                 </dd>
                 <dd className="text-sm text-muted">{source.detail ?? '—'}</dd>
               </div>;

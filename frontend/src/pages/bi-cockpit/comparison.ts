@@ -1,4 +1,5 @@
 import { coverageHint, type ForecastQuality } from '../../shared/forecast-quality';
+import { reportingDate, shiftDay } from '../../shared/reporting-time';
 
 export const forecastProfitNote = `按订单创建日统计，预测净利 = 已结算实际利润 + 未结算订单的昨日 V15 客观预测 + 补估利润 − 当日广告费。${coverageHint}`;
 
@@ -14,20 +15,11 @@ export type Period = keyof typeof presets;
 // 与后端 ComparisonWindow.for_shop 同一套口径：数据 T+1，所有预设档都截至昨天。
 const presetDays: Record<Exclude<Period, 'all'>, number> = { yesterday: 1, week: 7, month: 30 };
 
-function isoDay(day: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
-}
-
 /** 预设周期换算成越南日历（UTC+7）下的绝对区间；「全部时间」返回 null（不传日期）。 */
 export function presetToRange(period: Period, now = new Date()): { start: string; end: string } | null {
   if (period === 'all') return null;
-  const vietnamNow = new Date(now.getTime() + (7 * 60 + now.getTimezoneOffset()) * 60_000);
-  const end = new Date(vietnamNow.getFullYear(), vietnamNow.getMonth(), vietnamNow.getDate());
-  end.setDate(end.getDate() - 1);
-  const start = new Date(end);
-  start.setDate(start.getDate() - (presetDays[period] - 1));
-  return { start: isoDay(start), end: isoDay(end) };
+  const today = reportingDate(now);
+  return { start: shiftDay(today, -presetDays[period]), end: shiftDay(today, -1) };
 }
 export type Point = { date: string; values: Values; forecast_quality?: ForecastQuality };
 export interface ComparisonRow {

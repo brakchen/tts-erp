@@ -2,17 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Table } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { CampaignStatusBadge, CampaignStatusTime, campaignStatusNote } from '../../shared/CampaignStatus';
+import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import type { AdRow } from './contracts';
 import { displayDecimal, sorts, type Query, type Sort } from './query';
 export const columnLabels = ['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '归因 GMV USD', '源 ROI', '最近更新'];
 export function displayRoi(value: string | null) { return value === null ? '—' : `${displayDecimal(value)}×`; }
+function AdTime({ value }: { value: string | null }) {
+  const displayTime = formatReportingTimestamp(value);
+  if (!value || displayTime === '—') return <>—</>;
+  return <time className="whitespace-nowrap" dateTime={value} title={REPORTING_TIME_LABEL}>{displayTime}</time>;
+}
 function AdDetails({ item, close }: { item: AdRow; close: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return <section id={`ad-detail-${item.id}`} aria-labelledby={`ad-detail-title-${item.id}`} className="erp-panel space-y-3" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
     <h2 ref={heading} tabIndex={-1} id={`ad-detail-title-${item.id}`}>记录详情 {item.campaign_id}</h2>
     <Button size="sm" variant="secondary" onPress={close}>关闭记录详情 {item.campaign_id}</Button>
-    <dl className="grid gap-2 sm:grid-cols-2"><div><dt>数据接口</dt><dd className="break-all">{item.endpoint}</dd></div><div><dt>记录 ID</dt><dd>{item.id}</dd></div><div><dt>首次写入</dt><dd>{item.created_at ?? '—'}</dd></div><div><dt>最近更新</dt><dd>{item.updated_at ?? '—'}</dd></div></dl>
+    <dl className="grid gap-2 sm:grid-cols-2"><div><dt>数据接口</dt><dd className="break-all">{item.endpoint}</dd></div><div><dt>记录 ID</dt><dd>{item.id}</dd></div><div><dt>首次写入</dt><dd><AdTime value={item.created_at} /></dd></div><div><dt>最近更新</dt><dd><AdTime value={item.updated_at} /></dd></div></dl>
     <h3 className="font-semibold">额外采集指标</h3><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(item.metrics_extra, null, 2)}</pre>
   </section>;
 }
@@ -54,7 +60,7 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
           <Table.Cell className="p-3 text-right erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_sku)}</Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_value)}</Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayRoi(item.onsite_mixed_real_roi2_shopping)}</Table.Cell>
-          <Table.Cell className="p-3 erp-table-cell">{item.updated_at ?? '—'}</Table.Cell>
+          <Table.Cell className="p-3 erp-table-cell"><AdTime value={item.updated_at} /></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><CampaignStatusBadge status={item.campaignStatus} /></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><CampaignStatusTime status={item.campaignStatus} /></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell" focusMode="child"><Button className="erp-table-action" ref={(element) => { if (element) triggers.current.set(String(item.id), element); else triggers.current.delete(String(item.id)); }} size="sm" variant="secondary" aria-expanded={expanded.has(String(item.id))} aria-controls={`ad-detail-${item.id}`} aria-label={`更多详情 ${item.campaign_id}`} onPress={() => expanded.has(String(item.id)) ? close(String(item.id)) : toggle(String(item.id))}>{expanded.has(String(item.id)) ? '收起' : '更多'}</Button></Table.Cell>

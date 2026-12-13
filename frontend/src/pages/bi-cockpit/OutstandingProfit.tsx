@@ -3,6 +3,7 @@ import { Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } f
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
+import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import { decodeOutstandingProfit, type ForecastRun, type OutstandingProfitSnapshot, type ShopOption } from './contracts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import ForecastTables from './ForecastTables';
@@ -14,14 +15,8 @@ interface Query {
   runId: string | null;
 }
 
-const vietnam = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hour12: false,
-});
-
 function time(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : vietnam.format(date);
+  return formatReportingTimestamp(value).slice(0, 16);
 }
 
 function basis(run: ForecastRun) {
@@ -68,7 +63,7 @@ function Snapshot({ data }: { data: OutstandingProfitSnapshot }) {
         <span className="text-sm text-muted">覆盖 {data.rows.length} 家店铺 · 仅汇总本批次可见店铺</span>
       </div>
       <p className="text-sm text-muted">
-        生成于 {time(run.createdAt)} · 成本截至 {time(run.costAsOf)} · 结算核对截至 {time(knownAt)}（越南时间）
+        生成于 {time(run.createdAt)} · 成本截至 {time(run.costAsOf)} · 结算核对截至 {time(knownAt)} · {REPORTING_TIME_LABEL}
       </p>
       {!run.isOfficial && <p className="text-sm">{run.valuationBasis === 'restated'
         ? '本批次按后补成本重估，原正式预测保持不变。' : '本批次仅供离线复盘。'}</p>}

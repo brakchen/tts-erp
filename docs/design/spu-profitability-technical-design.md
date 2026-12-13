@@ -2,7 +2,7 @@
 
 > **2026-12-13 标准页利润更新**　标准 SPU ROI 使用 `profit_basis=model` 的完整 overview。「全部历史」传 `through_yesterday=true`，在同一读取快照中按越南昨日截断经营窗口。经营概览对照展示当前收支与 V15 预计最终收支。`forecast_audit/cohort.py` 与驾驶舱共享订单和广告事实，`spu_profitability/_model_profit.py` 按相同权重分摊订单贡献与估值所用货本。`_window_query.py` 在排序与分页前写入模型利润，单独保留当前净利润。口径见[标准页的 V15 预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)。
 >
-> 重点关注页使用 `scope=focused&profit_basis=model_projection`。同一读取快照内只替换 `projected_net_profit`，保留原日期、当前利润、排序和历史风险样本。常规 v10 调用、预聚合及精简列表保持原有口径。
+> 重点关注页使用 `scope=focused&profit_basis=model_projection`。「全部历史」同样传 `through_yesterday=true`，整店汇总和商品明细共用越南昨日截止日。相同窗口下只替换 `projected_net_profit`，保留当前利润、排序和历史风险样本。常规 v10 调用、预聚合及精简列表保持原有口径。
 
 > **文档状态：当前实现契约（30/90 独立预测已交付）；可用于维护和验收。**
 >
@@ -54,8 +54,8 @@
 | 主题 | 当前代码（基线事实） | 目标实现（本方案） |
 | --- | --- | --- |
 | 深模块 | `read_overview()`；SQL 在 `_implementation.py`，纯公式在 `_formula_v10.py`，公式/投影装配在 `_assembly.py`，日事实核心在 `_daily.py` | 保持公开 seam，补齐投影 policy 和 basis 传递 |
-| 经营窗口 | `w_start/w_end` 进入主表、广告和证据查询 | 店铺本地日半开区间；主表和证据保持此行为 |
-| 预测窗口 | 店铺本地 `A=T-1`、7 天成熟等待期和 `projection_lookback_days=30|90` 形成独立成熟样本 | 已交付；样本 basis 独立于 `w_start/w_end`，风险池、当前基线和预计最终 totals 跟随经营窗口 |
+| 经营窗口 | `w_start/w_end` 进入主表、广告和证据查询 | 越南自然日半开区间；主表和证据保持此行为 |
+| 预测窗口 | 越南日历 `A=T-1`、7 天成熟等待期和 `projection_lookback_days=30|90` 形成独立成熟样本 | 已交付；样本 basis 独立于 `w_start/w_end`，风险池、当前基线和预计最终 totals 跟随经营窗口 |
 | 预测行字段 | `SpuProfitability` 与 wire row 仍包含大量 projection 字段 | 页面预测展示只读取 `totals`/`meta.projection` |
 | 当前未结算收入 | 已按经营窗口聚合未结算销售与已确认退款 | 已交付：只扣同一经营窗口内未结算订单的已确认退款；未来损失仅进 projection |
 | 全损判定 | 当前与预测均要求 paid/payment evidence，且有终局 80101 或海外暴露后的最终全额退款 | 已交付；UNPAID/ON_HOLD 取消单不得因 80101 stray event 进入严格样本，paid-then-cancelled 可进入 |
@@ -681,7 +681,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 - `currency.display` 固定 `CNY`；`native.ad=USD`、`native.sales_refund=VND`、`native.cost=CNY`。
 - `fx`：`snapshot_id` int、`usd_cny/cny_usd/usd_vnd/cny_vnd/vnd_cny` Decimal 字符串、`as_of/as_of_at`、`source=fx-cache`。缺完整 snapshot 返回 503。
 - `fee`：`mode` 保留旧 alias（固定 baseline），`override` 固定 null；`source=shop_estimate|baseline|mixed`；`rate` 4 位；`degraded` bool；`fallback_message`；`per_shop[]` 的 `shop_pk/shop_name/rate/source/fallback_reason/estimate`。
-- `window`：广告和 coverage 的首尾日期、窗口说明，并明确 `w_start/w_end` 的店铺本地解释。
+- `window`：广告和 coverage 的首尾日期、窗口说明，并明确 `w_start/w_end` 的越南自然日解释。
 - `warnings[]`：当前代码实际可能有 `default_unit_cost_used`、`unsettled_orders_estimated`、projection warning；未知 warning 原样显示。
 - `presentation`：`rubric_label`、退款警戒阈值、默认成本/未结算提示、`pnl_hints`；`summary_hints.cogs_total/strict_full_loss_cost` 分别解释总采购成本及其中全部全损货本，区别于钻取的取消件货本说明；前端只显示。
 - `projection` 当前包含 `status`、`lookback_days`、`maturity_lag_days`、`as_of`、`sample_start/end`、basis counts、范围说明、warning 和 status labels；预测展示以该 meta 与 totals 为准。

@@ -176,6 +176,7 @@ PostgreSQL 回滚，不留半成品。
 - 返回 `timezone_source=vietnam`，页面标注“越南时间（UTC+7）”；日期起止转换为越南零点对应的 UTC 半开区间。
 - 店铺日级及 SPU 日级预聚合版本分别升级为 `bi-preagg-v3-vietnam` 与 `bi-spu-preagg-v2-vietnam`。旧版本不参与新口径读取；覆盖不足时沿原路径回退现算，后续由原定时重算修复旧版本。
 - 原始 UTC 时间戳不变，广告日事实仍按 `day` 日期标签读取，不重写历史事实。
+- 经营驾驶舱、重点关注 SPU、SPU ROI 和广告日明细共用 `frontend/src/shared/reporting-time.ts`。快捷日期、同步时间、汇率快照、预测批次、广告写入与更新时间均按 `Asia/Ho_Chi_Minh` 展示。日历计算与浏览器所在地区和夏令时无关。预聚合的最近报表日范围也在越南零点切换。
 
 ## 6. 权限与页面
 

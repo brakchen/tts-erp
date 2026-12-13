@@ -4,15 +4,14 @@
 * 覆盖完整且快照新鲜时，series / shops / previous 读指标表，totals / top_spus 仍由
   利润引擎现算；
 * 单店口径下预聚合值与现算路径逐字段一致；
-* 全店口径按各店本地日界（AGENTS.md §4），并把 ``timezone_source`` 标成
-  ``all-shops-shop-local``；现算路径仍是 UTC 日界；
+* 单店和全店的现算及预聚合均按越南日界，``timezone_source`` 为 ``vietnam``；
 * 窗口覆盖不全、快照过旧、开关关闭时整窗回退现算，不做混合；
 * 零填充行不会把没有业务的店铺带进 shops，也不会把「不传日期」的有效区间撑大。
 """
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -44,6 +43,14 @@ MORNING_AT = datetime(2026, 10, 5, 8, 0, tzinfo=UTC)
 # 18:00Z 在 Asia/Ho_Chi_Minh（UTC+7）是 DAY_A 当天的 01:00：它落在店铺本地日的
 # 窗口里，却落在 UTC 日界的窗口之外（UTC 窗口从 2026-10-05T00:00Z 起）。
 EARLY_AT = datetime(2026, 10, 4, 18, 0, tzinfo=UTC)
+
+
+def test_preagg_recent_days_advance_at_vietnam_midnight() -> None:
+    midnight = datetime(2026, 12, 31, 17, tzinfo=UTC)
+    span = timedelta(days=cockpit_mod._PREAGG_RECENT_DAYS)
+    before = midnight - timedelta(microseconds=1)
+    assert cockpit_mod._recent_report_start(before) == date(2026, 12, 31) - span
+    assert cockpit_mod._recent_report_start(midnight) == date(2027, 1, 1) - span
 
 
 def _freeze(monkeypatch, moment: datetime) -> None:
