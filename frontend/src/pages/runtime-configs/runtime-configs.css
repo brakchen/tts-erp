@@ -11,6 +11,7 @@
 .runtime-config-rev-comment { overflow-wrap: anywhere; }
 .runtime-config-rev-operator { width: 16%; overflow-wrap: anywhere; }
 .runtime-config-diff { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.runtime-config-view-pre { min-width: 0; max-height: 60vh; overflow: auto; margin: 0; padding: 12px; border-radius: 8px; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 640px) {
   .runtime-config-table, .runtime-config-body { display: block; }
   .runtime-config-head { display: none; }

@@ -1,4 +1,5 @@
-import { Button, Disclosure, Table } from '@heroui/react';
+import { useState } from 'react';
+import { Button, Modal, Table } from '@heroui/react';
 import type { Revision } from './contracts';
 import { stringifyRuntime } from './json';
 
@@ -8,6 +9,7 @@ function displayTime(value: string) {
 }
 
 export default function RevisionHistory({ rows, disabled, useRevision }: { rows: Revision[]; disabled: boolean; useRevision: (row: Revision) => void }) {
+  const [viewing, setViewing] = useState<Revision | null>(null);
   return <section className="erp-panel space-y-4" aria-label="发布历史">
     <div className="space-y-1">
       <h2 className="text-xl font-semibold">发布历史</h2>
@@ -21,10 +23,24 @@ export default function RevisionHistory({ rows, disabled, useRevision }: { rows:
         <Table.Cell className="erp-table-cell runtime-config-rev-comment"><span className="break-all">{row.comment ?? '无发布说明'}</span></Table.Cell>
         <Table.Cell className="erp-table-cell runtime-config-rev-operator">{row.createdBy}</Table.Cell>
         <Table.Cell className="erp-table-cell"><div className="flex items-center gap-2">
-          <Disclosure><Disclosure.Heading><Disclosure.Trigger type="button">查看 v{row.version} 内容<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body><pre className="whitespace-pre-wrap break-all">{stringifyRuntime(row.payload, 2)}</pre></Disclosure.Body></Disclosure.Content></Disclosure>
+          <Button size="sm" variant="secondary" aria-label={`查看 v${row.version} 内容`} onPress={() => setViewing(row)}>查看内容</Button>
           <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => useRevision(row)}>使用 v{row.version} 内容</Button>
         </div></Table.Cell>
       </Table.Row>)}</Table.Body>
     </Table.Content></Table.ScrollContainer></Table>
+    <Modal.Backdrop isOpen={viewing !== null} onOpenChange={(open) => { if (!open) setViewing(null); }}>
+      <Modal.Container scroll="inside"><Modal.Dialog>
+        <Modal.CloseTrigger aria-label={viewing ? `关闭 v${viewing.version} 内容` : '关闭版本内容'} />
+        <Modal.Header><Modal.Heading>{viewing ? `v${viewing.version} 内容` : ''}</Modal.Heading></Modal.Header>
+        {viewing && <Modal.Body className="space-y-3">
+          <p className="text-sm text-muted"><time dateTime={viewing.createdAt}>{displayTime(viewing.createdAt)}</time> · {viewing.createdBy} · {viewing.comment ?? '无发布说明'}</p>
+          <pre className="runtime-config-view-pre" aria-label={`v${viewing.version} 配置内容`}>{stringifyRuntime(viewing.payload, 2)}</pre>
+        </Modal.Body>}
+        {viewing && <Modal.Footer>
+          <Button variant="secondary" onPress={() => setViewing(null)}>关闭</Button>
+          <Button isDisabled={disabled} onPress={() => { useRevision(viewing); setViewing(null); }}>使用 v{viewing.version} 内容</Button>
+        </Modal.Footer>}
+      </Modal.Dialog></Modal.Container>
+    </Modal.Backdrop>
   </section>;
 }

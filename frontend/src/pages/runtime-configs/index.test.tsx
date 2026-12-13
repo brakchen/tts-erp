@@ -62,6 +62,19 @@ describe('runtime config guided workflow', () => {
   it('uses historical content as input rather than directly publishing', async () => {
     const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); await openHistory(); fireEvent.click(await screen.findByRole('button', { name: '使用 v1 内容' })); await revealJsonText(); expect(text()).toHaveValue('{\n  "enabled": true\n}'); expect(writes(f)).toHaveLength(0); await review(); expect(f.mock.calls.find(([url]) => url.endsWith('/preview'))?.[1]?.body).toContain('"sourceRevisionVersion":1');
   });
+  it('opens revision content in a scrollable modal instead of expanding the row', async () => {
+    const f = api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); await openHistory();
+    fireEvent.click(await screen.findByRole('button', { name: '查看 v1 内容' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'v1 内容' })).toBeVisible();
+    expect(within(dialog).getByText(/TEST 历史/)).toBeVisible();
+    expect(within(dialog).getByLabelText('v1 配置内容')).toHaveTextContent('"enabled": true');
+    fireEvent.click(within(dialog).getByRole('button', { name: '使用 v1 内容' }));
+    await revealJsonText();
+    expect(text()).toHaveValue('{\n  "enabled": true\n}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(f)).toHaveLength(0);
+  });
   it('obeys the server no-change decision', async () => {
     api(async () => json({ configKey: initial.configKey, draftVersion: 3, publishedVersion: 1, hasChanges: false, publishedText: '{}', candidateText: '{}', sourceRevisionVersion: null })); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await edit(); await review(); expect(screen.getByRole('button', { name: '确认发布' })).toBeDisabled(); expect(screen.getByText(/无需重复发布/)).toBeVisible();
   });
