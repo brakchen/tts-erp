@@ -446,7 +446,7 @@ def ingest_ad_snapshot(
         campaign_id=campaign_id,
         day=day,
     )
-    lock_identity = "\0".join(str(value) for value in scope.values())
+    lock_identity = json.dumps(list(scope.values()), ensure_ascii=False, separators=(",", ":"))
     sess.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
         {"identity": lock_identity},
