@@ -517,6 +517,17 @@ def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_ads(
         assert response.status_code == 200, response.text
         rows = response.json()["rows"]
         assert [row["shopPk"] for row in rows] == [None, pk]
+        business = api_client.get("/v2/bi/business", params=bounds, headers=headers)
+        assert business.status_code == 200, business.text
+        panel = business.json()
+        assert panel["comparison"]["rows"] == [
+            {k: v for k, v in row.items() if k != "days"} for row in rows
+        ]
+        assert "top_spus" not in panel and "previous" not in panel
+        assert panel["series"] and not panel["empty"]
+        roi = api_client.get("/v2/bi/roi-daily", params=bounds, headers=headers)
+        assert roi.status_code == 200, roi.text
+        assert "roi_real" in roi.json()["series"][0]
         for row in rows:
             current = row["current"]
             spend = ad_usd * USD_CNY
@@ -1247,3 +1258,18 @@ def test_comparison_custom_range_uses_the_explicit_window(
             "/v2/bi/shop-comparison", params=params, headers=headers
         )
         assert invalid.status_code == 422, invalid.text
+
+
+def test_business_history_round_trip_preserves_forecast_and_nulls():
+    import json
+
+    from tts_erp_v2.analytics import business_history, shop_comparison
+
+    day = date(2026, 11, 4)
+    facts = shop_comparison.Facts(orders=3, gmv=Decimal("4.22506"), ads=Decimal("7.316"))
+    facts.forecast.estimated = 1
+    facts.forecast.missing = 2
+    facts.forecast.contribution = Decimal("-2.33505")
+    facts.forecast._cost = None
+    encoded = business_history.encode({day: facts})
+    assert business_history.decode(json.loads(encoded)) == {day: facts}

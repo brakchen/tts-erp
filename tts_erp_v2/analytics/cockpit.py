@@ -390,6 +390,7 @@ def _preagg_facts(
     now: datetime,
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
+    include_previous: bool = True,
 ) -> _PreaggFacts | None:
     """Read one window from ``bi_shop_daily``; ``None`` means fall back."""
     if not _preagg_shops_fresh(session, shop_pks=shop_pks, now=now):
@@ -405,7 +406,7 @@ def _preagg_facts(
     # 所以一次查询就能覆盖两段：按 [previous.start, end] 取回后，按 report_day 切回
     # 各自的窗口。覆盖判定仍然逐窗口做——任一段缺行或版本不符就整窗回退引擎。
     previous: _Window | None = None
-    if start_date is not None and end_date is not None:
+    if include_previous and start_date is not None and end_date is not None:
         previous = _Window(
             start=start, end=end, zone=REPORTING_TIMEZONE, zone_name=REPORTING_TIMEZONE.key
         ).previous()
@@ -1801,3 +1802,144 @@ def _cockpit_payload(
             else None
         ),
     }
+
+
+def _panel_range(start, end, points):
+    first = start or min(points, default=None)
+    last = end or max(points, default=None)
+    size = (last - first).days + 1 if first and last else 0
+    return {
+        "start": first, "end": last, "days": size, "timezone": REPORTING_TIMEZONE.key,
+        "timezone_source": "vietnam", "preset": "custom" if start else "all",
+    }, [first + timedelta(days=i) for i in range(size)]
+
+
+def _business(session, shops, shop_pk, start, end, now, rates):
+    from . import business_history as history
+    from .forecast_audit.freshness import source_status
+
+    sc = shop_comparison
+    today = now.astimezone(REPORTING_TIMEZONE).date()
+    window = sc.ComparisonWindow(start, end)
+    targets = [s for s in shops if shop_pk is None or s["shop_pk"] == shop_pk
+               or sc.comparison_number(s) is not None]
+    pks = [int(shop["shop_pk"]) for shop in targets]
+    cached, stamp = {}, None
+    if _preagg_read_enabled() and (start or not _spu_preagg_has_undated_paid_orders(session, shop_pks=pks)):
+        cached, stamp = history.load(session, pks, now, rates, start, end)
+    periods = []
+    daily = defaultdict(sc.Facts)
+    forecast = defaultdict(sc.Facts)
+    has_forecast = False
+    for shop in targets:
+        pk = int(shop["shop_pk"])
+        number = sc.comparison_number(shop)
+        days = cached.get(pk, {})
+        if not stamp or not end or end >= today:
+            days.update(sc.read_shop_days(
+                session, shop, start=today if stamp else start, end=end,
+                zone=reporting_timezone(session, shop_pk=pk), now=now, rates=rates,
+            ))
+        if number is not None:
+            periods.append((number, pk, sc.ShopPeriod(
+                pk, shop["shop_alias"] or shop["account_name"], window, {},
+                sc.window_totals(days, start, end),
+            )))
+        if shop_pk is not None and shop_pk != pk:
+            continue
+        include = shop_pk is not None or number is not None
+        has_forecast |= include
+        for day, fact in days.items():
+            if day is not None:
+                daily[day].add(fact)
+                if include:
+                    forecast[day].add(fact)
+    bounds, dates = _panel_range(start, end, daily)
+    series = []
+    for day in dates:
+        fact = daily[day]
+        series.append({
+            "date": day, "gmv": _money(fact.gmv) if not fact.missing_sales else None,
+            "order_count": fact.orders, "ad_spend": _money(fact.ads), "net_profit": _money(fact.net_profit),
+            "forecast_profit": _money(forecast[day].forecast_profit) if has_forecast else None,
+            "forecast_quality": forecast[day].forecast.quality(),
+        })
+    return {
+        "range": bounds, "series": series, "history_at": stamp, "calculated_at": now,
+        "comparison": sc.matrix([p for _, _, p in sorted(periods)], include_days=False),
+        "forecast_quality": sc.window_totals(forecast, start, end).forecast.quality(),
+        "sources": source_status(session, shop_pk, now, start, end),
+        "empty": not any(f.orders or f.ads or f.forecast.quality()["total_count"] for f in daily.values()),
+    }
+
+
+def _roi_panel(session, shops, shop_pk, start, end, now, rates):
+    pks = [int(s["shop_pk"]) for s in shops if shop_pk is None or s["shop_pk"] == shop_pk]
+    agg = None
+    if pks and _preagg_table_ready(session):
+        agg = _preagg_facts(session, shop_pks=pks, start_date=start, end_date=end, now=now,
+                             usd_cny=rates[0], vnd_per_cny=rates[1], include_previous=False)
+    if agg and session.scalar(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM plugin.ad_daily a
+            JOIN commerce.shops s ON s.shop_id = a.seller_id
+            LEFT JOIN analytics.bi_shop_daily d ON d.shop_pk = s.id AND d.report_day = a.day
+            WHERE s.id = ANY(CAST(:pks AS bigint[])) AND a.endpoint = :endpoint
+              AND (CAST(:start AS date) IS NULL OR a.day BETWEEN CAST(:start AS date) AND CAST(:end AS date))
+              AND (d.calculated_at IS NULL OR a.updated_at > d.calculated_at)
+        )
+    """), {"pks": pks, "endpoint": _AD_DAILY_ENDPOINT, "start": start, "end": end}):
+        agg = None
+    if agg:
+        points = agg.roi_by_day
+    elif pks:
+        data = read_daily_profit_and_roi_in_snapshot(
+            session, scope=ProfitScope(shop_pk=shop_pk, start_date=start, end_date=end),
+            calculated_at=now,
+        )
+        points = {item.day: item for item in data.roi}
+    else:
+        points = {}
+    bounds, dates = _panel_range(start, end, points)
+    return {"range": bounds, "calculated_at": agg.calculated_at if agg else now,
+                "data_source": "preagg" if agg else "engine",
+                "series": [{"date": d, **_roi_payload(points.get(d))} for d in dates]}
+
+
+def _panel(request, session, shop_pk, start, end, build):
+    if (start is None) != (end is None) or (start and end and start > end):
+        raise HTTPException(status_code=422, detail="invalid date range")
+    try:
+        with consistent_read_snapshot(session) as now:
+            shops = _shop_rows(session, shop_pk=None, authorized=authorized_shop_clause("s"))
+            if shop_pk is not None and not any(s["shop_pk"] == shop_pk for s in shops):
+                raise HTTPException(status_code=404, detail="shop not found or not authorized")
+            return build(session, shops, shop_pk, start, end, now, conversion_rates(session))
+    except FxRateUnavailable:
+        return _fx_error(request)
+    except ReportingTimezoneUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/business")
+def get_business(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    shop_pk: Annotated[int | None, Query(ge=1)] = None,
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+) -> Any:
+    """Shop comparison and operating trend from shared daily facts."""
+    return _panel(request, session, shop_pk, start_date, end_date, _business)
+
+
+@router.get("/roi-daily")
+def get_roi_daily(
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    shop_pk: Annotated[int | None, Query(ge=1)] = None,
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+) -> Any:
+    """Four daily ROI ratios for the selected window."""
+    return _panel(request, session, shop_pk, start_date, end_date, _roi_panel)

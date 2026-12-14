@@ -285,6 +285,12 @@ RULES: tuple[RoutePageRule, ...] = (
         READ_METHODS, "/v2/bi/outstanding-profit", (), _codes("bi-cockpit"), "经营驾驶舱未结清利润",
     ),
     RoutePageRule(
+        READ_METHODS, "/v2/bi/business", (), _codes("bi-cockpit"), "经营驾驶舱经营数据",
+    ),
+    RoutePageRule(
+        READ_METHODS, "/v2/bi/roi-daily", (), _codes("bi-cockpit"), "经营驾驶舱每日 ROI",
+    ),
+    RoutePageRule(
         READ_METHODS, "/v2/bi/shop-comparison", (), _codes("bi-cockpit"), "经营驾驶舱店铺对比",
     ),
     RoutePageRule(
