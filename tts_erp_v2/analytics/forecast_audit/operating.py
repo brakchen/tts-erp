@@ -50,7 +50,9 @@ def latest_batch(now: datetime):
         .where(
             _eligible(now),
             (
-                (Run.as_of_date == today)
+                # The previous day's last pool bridges midnight until close.
+                # Both the official close and today's runs have later cutoffs.
+                (Run.as_of_date.in_((today, today - timedelta(days=1))))
                 & Run.manifest["data_flags"].bool_op("?")("production_intraday")
             )
             | (

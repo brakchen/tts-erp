@@ -168,12 +168,21 @@ def test_build_scheduler_interval_trigger_uses_spec_seconds(
 ) -> None:
     """For each job, the IntervalTrigger's ``interval`` is exactly the
     JobSpec's interval_seconds; jitter is the configured value."""
+    from datetime import UTC, datetime, timedelta
+
     fake_factory = MagicMock(name="session_factory")
     sched = build_scheduler(session_factory=fake_factory, jitter_seconds=42)
 
     by_id = {job.id: job for job in sched.get_jobs()}
     for name, spec in JOBS.items():
         trigger = by_id[name].trigger
+        if name == "analytics.profit_forecast":
+            assert str(trigger.timezone) == "Asia/Ho_Chi_Minh"
+            assert trigger.jitter is None
+            start = datetime(2026, 12, 14, 17, 4, 55, tzinfo=UTC)
+            assert trigger.get_next_fire_time(None, start) == start + timedelta(seconds=5)
+            assert trigger.get_next_fire_time(None, start + timedelta(minutes=55)) == start + timedelta(minutes=55, seconds=5)
+            continue
         assert trigger.interval.total_seconds() == spec.interval_seconds
         assert trigger.jitter == 42
 
