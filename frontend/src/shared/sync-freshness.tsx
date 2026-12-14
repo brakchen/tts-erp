@@ -129,7 +129,7 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
         <time dateTime={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at).label}</time>
       </Button>
       <Popover.Content isNonModal placement="bottom" offset={0} className="erp-sync-bridge">
-        <Panel className="erp-sync-body" onMouseEnter={cancelClose} onMouseLeave={leave} aria-label={source.label + '同步情况'}>
+        <Panel className="erp-sync-body" aria-label={source.label + '同步情况'}>
           <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
             <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
             <div className="erp-sync-list" tabIndex={0}>
