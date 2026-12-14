@@ -7,3 +7,4 @@
 后端使用 tts_erp_v2.analytics.finance.queries.query(session, report, Scope(shop_pks))。shop_pks 必须来自服务端授权范围，日期左闭右开。payouts 和 payout_check 按付款时间，statements、statement_check、transactions、components 按账单时间，orders 按订单时间。as_of 限定已发布版本。订单净额只汇总 SETTLEMENT，按付款状态分列，赔付独立追踪。跨币种不得合计。
 
 同一只读 REPEATABLE READ 事务调用 acceptance.audit(session, shop_pks) 按同截点比对。当前增量路径不负责历史覆盖。未完成历史核对前不切换 BI、ROI、费率及预测审计。
+历史初始化使用 python -m scripts.oneoff_seed_finance_next，默认只读预览。仅在核对候选和授权维护窗口后使用 --apply。按旧订单和已关联打款判定店铺，无归属、冲突或原文缺失的记录跳过。仅复制当前原文引用，不重构过去修订。单事务导入期间暂停并行采集，完成后再次预览确认无剩余可导入项。

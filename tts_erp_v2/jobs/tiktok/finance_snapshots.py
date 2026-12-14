@@ -36,7 +36,7 @@ def _insert(session, table, data):
     )
 
 
-def _revision(session, table, key, shop, external, payload, observed):
+def _revision(session, table, key, shop, external, payload, observed, *, seed=False):
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
@@ -49,7 +49,7 @@ def _revision(session, table, key, shop, external, payload, observed):
         WHERE shop_pk=:shop AND {key}=:ext ORDER BY revision DESC LIMIT 1"""),
         {"shop": shop, "ext": external},
     ).first()
-    if last and (last.source_digest == digest or last.observed_at > observed):
+    if last and (seed or last.source_digest == digest or last.observed_at > observed):
         return None, last
     return dict(
         shop_pk=shop,
@@ -60,10 +60,17 @@ def _revision(session, table, key, shop, external, payload, observed):
     ), last
 
 
-def payout(session, shop, raw, raw_id, observed):
+def payout(session, shop, raw, raw_id, observed, *, seed=False):
     external = str(raw.get("payment_id") or raw["id"])
     data, _ = _revision(
-        session, "payouts", "external_payout_id", shop, external, raw, observed
+        session,
+        "payouts",
+        "external_payout_id",
+        shop,
+        external,
+        raw,
+        observed,
+        seed=seed,
     )
     if not data:
         return
@@ -92,7 +99,9 @@ def payout(session, shop, raw, raw_id, observed):
     _insert(session, "payouts", data)
 
 
-def statement(session, shop, raw, children, observed, *, evidence="SYNC_SCOPE"):
+def statement(
+    session, shop, raw, children, observed, *, evidence="SYNC_SCOPE", raw_ids=None
+):
     from . import finance as source
 
     ext = str(raw.get("id") or raw["statement_id"])
@@ -109,6 +118,7 @@ def statement(session, shop, raw, children, observed, *, evidence="SYNC_SCOPE"):
         ext,
         [raw, tx],
         observed,
+        seed=raw_ids is not None,
     )
     if not data:
         return
@@ -134,7 +144,9 @@ def statement(session, shop, raw, children, observed, *, evidence="SYNC_SCOPE"):
         shop_evidence=evidence,
         period_start=period.get("start_date"),
         period_end=period.get("end_date"),
-        raw_record_id=source._store_raw(
+        raw_record_id=raw_ids[0]
+        if raw_ids
+        else source._store_raw(
             session, endpoint=source.STATEMENTS_ENDPOINT, external_id=ext, payload=raw
         ).id,
     )
@@ -164,7 +176,9 @@ def statement(session, shop, raw, children, observed, *, evidence="SYNC_SCOPE"):
                 "currency": unit,
                 "transaction_time": _time(row.get("transaction_time")),
                 "order_created_at": _time(row.get("order_create_time")),
-                "raw_record_id": source._store_raw(
+                "raw_record_id": raw_ids[1][key]
+                if raw_ids
+                else source._store_raw(
                     session, endpoint=endpoint, external_id=key, payload=row
                 ).id,
             },
