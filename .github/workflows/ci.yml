@@ -69,6 +69,11 @@ jobs:
       - name: 破坏性迁移授权检查
         run: python scripts/check_destructive_migrations.py
 
+      # 枚举文档里声明了机器来源(DB constraint / db/constants.py 常量)的文件,
+      # 其 ✅ 行值集必须与代码完全一致;没有机器来源的文件会打印 skipped 后跳过。
+      - name: 枚举文档值集一致性检查
+        run: python scripts/check_enum_values.py
+
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
 

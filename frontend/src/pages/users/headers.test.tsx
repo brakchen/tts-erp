@@ -1,3 +1,4 @@
+import { Toast, toastQueue } from '@heroui/react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -27,12 +28,12 @@ async function passwordDialog() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   return dialog;
 }
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it('retains the full read 429 header cooldown with a stalled body, refresh guards and no expiry request', async () => {
   const limited = stalledError(429); let throttle = false;
   const fetcher = vi.fn(async (url: string) => url.endsWith('/roles') ? json({ roles: [], allPermissions: [] }) : throttle ? limited.response : json({ users: [person] }));
-  vi.stubGlobal('fetch', fetcher); render(<Users bootstrap={bootstrap} />); await screen.findByText('test_user');
+  vi.stubGlobal('fetch', fetcher); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>); await screen.findByText('test_user');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }); throttle = true;
   await click(document.body, '刷新用户');
   expect(screen.getByText(/读取失败（HTTP 429）/)).toBeVisible();
@@ -53,7 +54,7 @@ it('retains a password draft and captured mutation target throughout the full st
     if (init.method !== 'GET') { attempts++; return attempts === 1 ? limited.response : json({ ok: true }); }
     return json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] });
   });
-  vi.stubGlobal('fetch', fetcher); render(<Users bootstrap={bootstrap} />); const dialog = await passwordDialog();
+  vi.stubGlobal('fetch', fetcher); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>); const dialog = await passwordDialog();
   await submit(dialog);
   expect(within(dialog).getByText(/操作太频繁/)).toBeVisible();
   expect(within(dialog).queryByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/)).toBeNull();
@@ -78,7 +79,7 @@ it('keeps a password draft after a determined network failure and allows an expl
     if (init.method !== 'GET') throw new TypeError('TEST transport failure');
     return json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] });
   });
-  vi.stubGlobal('fetch', fetcher); render(<Users bootstrap={bootstrap} />); const dialog = await passwordDialog();
+  vi.stubGlobal('fetch', fetcher); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>); const dialog = await passwordDialog();
   await submit(dialog);
   expect(within(dialog).getByText('网络已断开，请检查网络后重试')).toBeVisible();
   expect(within(dialog).queryByRole('button', { name: '查询公开状态' })).toBeNull();
@@ -91,7 +92,7 @@ it('keeps a password draft after a determined network failure and allows an expl
 it('reports received mutation 403 immediately rather than treating its stalled body as an uncertain write', async () => {
   const forbidden = stalledError(403);
   const fetcher = vi.fn(async (url: string, init: RequestInit) => init.method !== 'GET' ? forbidden.response : json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] }));
-  vi.stubGlobal('fetch', fetcher); render(<Users bootstrap={bootstrap} />); const dialog = await passwordDialog();
+  vi.stubGlobal('fetch', fetcher); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>); const dialog = await passwordDialog();
   await submit(dialog);
   expect(within(dialog).getByText('没有权限执行此操作')).toBeVisible();
   expect(within(dialog).queryByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/)).toBeNull();

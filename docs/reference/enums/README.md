@@ -161,3 +161,4 @@
 
 > 随时手补：`scripts/annotate_enums.py` 顶部 `PER_FILE_STATUS` dict 是状态知识库的唯一来源。
 > 运行 `python3 scripts/annotate_enums.py` 可重新写入等级列；`python3 scripts/add_unfixed_summary.py` 重生成速查段。
+> `python scripts/check_enum_values.py` 是值集门禁（CI 的 lint job 也跑）：文档"## 来源"里写了 `DB constraint:` 或 `固化常量:` 的文件，其 ✅ 行值集必须与 `tts_erp_v2/db/models/` 的 CheckConstraint / `db/constants.py` 常量完全一致；没有机器来源的文件打印 `skipped (no machine source)` 后跳过。

@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useState } from 'react';
 import { Button, Chip, ProgressBar, Table } from '@heroui/react';
@@ -33,7 +34,7 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
           aria-pressed={filter === id} onPress={() => setFilter(id)}>{label}</Button>)}
       </div>
     </div>
-    {error && <p role="alert">{error}</p>}
+    <ReadToast title="读取失败" error={error} />
     <Table variant="secondary" className="erp-table erp-compact-table">
       <Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="批次记录表格滚动区域" tabIndex={0}>
         <Table.Content aria-label="批次记录" className="erp-table-content min-w-[31rem]">
@@ -44,7 +45,7 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
             <Table.Column className="erp-table-column">操作</Table.Column>
           </Table.Header>
           <Table.Body className="erp-table-body" renderEmptyState={() => (
-            <div className="erp-table-empty">{loading ? '正在读取批次…' : error ? '批次读取失败' : '当前页暂无批次'}</div>
+            loading || error ? null : <div className="erp-table-empty">当前页暂无批次</div>
           )}>
             {visible.map((batch) => {
               const done = batch.counts.SUCCEEDED ?? 0;

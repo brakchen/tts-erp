@@ -1,3 +1,4 @@
+import { ReadCooldown, ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import PageIntro from '../../shared/PageIntro';
 import { useEffect, useRef, useState } from 'react';
@@ -159,15 +160,15 @@ export default function SyncJobs({ bootstrap }: PageProps) {
       <Button variant="secondary" isDisabled={!canRead || loading || pending || cooldown || recovery?.phase === 'checking'} onPress={refreshJobs}>刷新任务</Button></div>
     <p>立即执行和启停周期调度均需要 readwrite 权限。停用周期调度不影响立即执行，权限以服务端判定为准。</p>
     {!canRead && <p role="alert">需要 readwrite 或 admin 才能读取任务管理数据。</p>}
-    {loading && <p role="status">加载任务中…</p>}{readError && <p role="alert">{readError}</p>}
+    <ReadToast loading={loading} title="加载任务中…" /><ReadToast title="读取失败" error={readError} />
     {scopeReset && <p role="status">原执行店铺已不可用，已重置为全部授权店铺；请重新选择执行店铺，或通过全店铺确认明确执行。</p>}
     {pending && <p role="status">提交中，请勿重复操作…</p>}
     {failure && <div role="alert"><p>{failure.message}</p>{Object.values(failure.fieldErrors).map((text) => <p key={text}>{text}</p>)}</div>}
-    {cooldown && <p role="status">服务端指定冷却中，读取和提交均暂停；到期不会自动重试。</p>}
+    {cooldown && <ReadCooldown message="服务端指定冷却中，读取和提交均暂停；到期不会自动重试。" />}
     {recovery && <section aria-label="命令核对" className="erp-panel space-y-2">
       <p className="break-all">原操作：{recovery.attempt.job_name} · {recovery.attempt.kind === 'enabled' ? (recovery.attempt.enabled ? '启用' : '停用') : `执行 / ${recovery.attempt.shop_id ?? '全部店铺或系统级'}`}</p>
       <Button isDisabled={cooldown || loading || recovery.phase === 'checking' || !canRead} onPress={() => { void verify(); }}>查询核对</Button>
-      {recovery.phase === 'checking' && <p role="status">核对中…</p>}
+      <ReadToast loading={recovery.phase === 'checking'} title="核对中…" />
       {recovery.phase === 'failed' && <p role="status">核对未完成，请明确重试查询。</p>}
       {recovery.phase === 'checked' && <><p role="status">已读取当前公开任务状态；不能证明原命令是否生效。重新执行可能重复上游同步，请明确决定。</p><Button isDisabled={loading || pending || cooldown || denied || !canRead || (recovery.attempt.kind === 'enabled' && !canAdmin)} onPress={retry}>核对后明确重试原操作</Button></>}
     </section>}

@@ -381,9 +381,9 @@ it('blocks deletion with fresh archived references', async () => {
   const confirm = confirmation.getByRole('button', { name: '确认删除' });
   expect(confirm).toBeDisabled();
   finishImpact(json({}, 503));
-  expect(await confirmation.findByText('素材引用不可用')).toBeVisible();
+  expect(await screen.findByText('素材引用不可用')).toBeVisible();
   expect(confirm).toBeDisabled();
-  await user.click(confirmation.getByRole('button', { name: '重试素材引用' }));
+  await user.click(screen.getByRole('button', { name: '重试素材引用' }));
   expect(await confirmation.findByText(/请解除关联后再删除/)).toBeVisible();
   expect(confirm).toBeDisabled();
   expect(fetcher.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(false);
@@ -810,7 +810,7 @@ it.each([false, true])('waits for the post-upload profile read before a partial 
     expect(await screen.findByText('目标档案不可用')).toBeVisible();
     expect(button('确认添加（2）')).toBeDisabled();
     expect(writes).toEqual(['4']);
-    await user.click(button('重试目标档案'));
+    await user.click(await findButton('重试目标档案'));
   }
   await waitFor(() => expect(button('确认添加（2）')).toBeEnabled());
   await user.click(button('确认添加（2）'));
