@@ -7,7 +7,7 @@ import { displayDecimal } from '../ad-daily/query';
 import { forecastSourceDetails } from '../../shared/ForecastSources';
 
 export const modelProfitLabel = '预测净利润 · V15';
-export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
+export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单可按已确认的丢件等证据补估。使用模型时优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
 const modelHints = {
   current_net_profit: '当前净收入减去当前采购成本和商品广告费。含未结清订单的估算收入，实际结算后会更新。',
   net_profit: modelProfitHint,
@@ -48,7 +48,7 @@ function revenueClass(value: unknown): string | undefined {
 function focusedProfitHint(data: Overview): string {
   if (data.meta.profit_basis !== 'model_projection') return '未收到 V15 预计净利润，本次显示 —。';
   return [
-    '预计净利润按订单创建日汇总整店订单。已结算订单取实际贡献，未结清订单优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，整店广告费只扣一次。明细表仅展示关注的 SPU。',
+    '预计净利润按订单创建日汇总整店订单。已结算订单取实际贡献，未结清订单可按已确认的丢件等证据补估。使用模型时优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，整店广告费只扣一次。明细表仅展示关注的 SPU。',
     '30/90 天样本用于预计净收入及全损风险等指标，不影响预计净利润。',
     coverageHint,
   ].filter(Boolean).join(' ');
@@ -158,7 +158,7 @@ export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = 
       : field === 'spend' && advertising ? `${advertising}（越南时间）` : undefined;
     const note = missing ? missingNotes[field] : undefined;
     const summary = projected && (field === 'net_profit' || meta.profit_basis === 'model_projection')
-      ? '已结算订单按实际贡献计算，未结清订单用 V15 预测。合计扣除整店广告费。'
+      ? '已结算订单按实际贡献计算，未结清订单用 V15 预测或按订单证据补估。合计扣除整店广告费。'
       : detail;
     return <div key={field}>
       <dt>{label}</dt>

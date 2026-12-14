@@ -344,6 +344,7 @@ it('displays V15 coverage and labels partial profit using the whole selection, e
   await user.hover(screen.getByRole('button', { name: /查看预测净利润 · V15口径/ }));
   const tip = await screen.findByRole('tooltip');
   expect(tip).toHaveTextContent('覆盖 70.00%（7/10 单，含取消）');
+  expect(tip).toHaveTextContent('V15 预测或按订单证据补估');
   expect(tip).toHaveTextContent('补估 2 单');
   expect(screen.getByText('部分汇总 · 1 单未计入')).toBeVisible();
   expect(document.getElementById('sum-projected-net-profit')).toHaveClass('underline');
