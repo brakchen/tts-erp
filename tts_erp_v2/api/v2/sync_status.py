@@ -297,6 +297,20 @@ _AD_SPEND_STALE_AFTER = timedelta(hours=2)
 _AFTER_SALES_STALE_AFTER = DEFAULT_THRESHOLDS.after_sales_stale_after
 
 
+class ShopFreshnessOut(BaseModel):
+    shop_id: str
+    name: str
+    synced_at: datetime | None
+    severity: str
+
+
+class ShopSummaryOut(BaseModel):
+    shops: list[ShopFreshnessOut]
+    healthy: int
+    badge: str
+    threshold_minutes: int
+
+
 class FreshnessSourceOut(BaseModel):
     """一个数据源的最近同步时间。"""
 
@@ -315,6 +329,7 @@ class FreshnessSourceOut(BaseModel):
     #: 字面 48 小时口径（距最近同步 >48h），与各来源自己的 severity 阈值
     #: （如广告 2 小时）解耦；前端只按它弹「已超过 48 小时」滞后提醒。
     stale_48h: bool
+    shop_summary: ShopSummaryOut | None = None
 
 
 class SyncFreshnessOut(BaseModel):
@@ -624,69 +639,82 @@ def _overview_job_source(
     )
 
 
-def _ads_overview_source(
-    session: Session,
+def _ad_summary(
+    shops: list[SyncJobShopOut],
+    stamps: dict[str, datetime],
     now: datetime,
+    stale_after: timedelta,
     *,
     key: str,
     label: str,
-    stale_after: timedelta = _AD_SPEND_STALE_AFTER,
+    table: str,
+    runs: dict[str, datetime] | None = None,
 ) -> FreshnessSourceOut:
-    synced_at = _ads_synced_at(session, None)
-    has_completed_run = _latest_completed_ad_run(session, None) is not None
-    return _source(
-        key=key,
-        label=label,
-        scope="system",
-        synced_at=synced_at,
-        basis="runs" if has_completed_run else ("rows" if synced_at is not None else "none"),
-        job_name=None,
-        last_status=None,
-        now=now,
-        failed_recently=False,
-        stale_after=stale_after,
-        detail=(
-            "最近完成广告轮次的源观察时间（全店铺）"
-            if has_completed_run
-            else (
-                "plugin.ad_daily 最近写入（全店铺）"
-                if synced_at is not None
-                else "plugin.ad_daily 尚未写入数据"
-            )
+    rows = []
+    for shop in shops:
+        stamp = stamps.get(shop.shop_id)
+        synced = _as_utc(stamp) if stamp is not None else None
+        rows.append(ShopFreshnessOut(
+            shop_id=shop.shop_id,
+            name=shop.shop_alias or shop.account_name or shop.shop_id,
+            synced_at=synced,
+            severity=_freshness_severity(synced, now, stale_after),
+        ))
+    priority = {"crit": 0, "unknown": 1, "ok": 2}
+    rows.sort(key=lambda row: (priority[row.severity], row.name))
+    healthy = sum(row.severity == "ok" for row in rows)
+    latest = max((row for row in rows if row.synced_at is not None),
+                 key=lambda row: row.synced_at or now, default=None)
+    if latest is None:
+        severity, badge = "unknown", "暂无数据"
+    elif healthy == len(rows):
+        severity, badge = "ok", "正常"
+    elif all(row.severity == "crit" for row in rows):
+        severity, badge = "crit", "全部超时"
+    else:
+        severity, badge = "warn", f"{len(rows) - healthy} 店异常"
+    synced_at = latest.synced_at if latest else None
+    from_run = latest and runs and latest.shop_id in runs
+    return FreshnessSourceOut(
+        key=key, label=label, scope="system", synced_at=synced_at,
+        basis="runs" if from_run else ("rows" if latest else "none"),
+        severity=severity, stale_48h=_is_stale_48h(synced_at, now),
+        detail="最近完成广告轮次的源观察时间" if from_run else f"{table} 最近写入",
+        shop_summary=ShopSummaryOut(
+            shops=rows, healthy=healthy, badge=badge,
+            threshold_minutes=int(stale_after.total_seconds() / 60),
         ),
     )
 
 
-def _ad_campaigns_overview_source(
-    session: Session,
-    now: datetime,
-    *,
-    stale_after: timedelta,
-) -> FreshnessSourceOut:
-    """广告状态：campaign 快照最近接收时间（plugin.ad_campaigns）。
-
-    2026-12-12 用户确认数据源：广告状态看 campaign 快照（与 SPU ROI
-    「投广中」同源），不再看已停止上报的 plugin.ad_today。
-    """
-    stamp = session.execute(select(func.max(AdCampaign.received_at))).scalar_one()
-    synced_at = _as_utc(stamp) if stamp is not None else None
-    return _source(
-        key="ad_status",
-        label="广告状态",
-        scope="system",
-        synced_at=synced_at,
-        basis="rows" if synced_at is not None else "none",
-        job_name=None,
-        last_status=None,
-        now=now,
-        failed_recently=False,
-        stale_after=stale_after,
-        detail=(
-            "plugin.ad_campaigns 最近写入（全店铺）"
-            if synced_at is not None
-            else "plugin.ad_campaigns 尚未写入数据"
-        ),
-    )
+def _ad_overviews(
+    session: Session, now: datetime, status_threshold: timedelta
+) -> list[FreshnessSourceOut]:
+    shops = _list_tiktok_shops(session)
+    ids = [shop.shop_id for shop in shops]
+    runs = {seller: stamp for seller, stamp in session.execute(
+        select(AdSyncRun.seller_id, func.max(AdSyncRun.observed_at))
+        .where(AdSyncRun.completed_at.is_not(None), AdSyncRun.seller_id.in_(ids))
+        .group_by(AdSyncRun.seller_id)
+    )}
+    # Only read legacy facts for sellers without a completed run.
+    missing = [seller for seller in ids if seller not in runs]
+    spend = runs.copy()
+    if missing:
+        spend.update({seller: stamp for seller, stamp in session.execute(
+            select(AdDaily.seller_id, func.max(AdDaily.updated_at))
+            .where(AdDaily.seller_id.in_(missing)).group_by(AdDaily.seller_id)
+        )})
+    campaigns = {seller: stamp for seller, stamp in session.execute(
+        select(AdCampaign.seller_id, func.max(AdCampaign.received_at))
+        .where(AdCampaign.seller_id.in_(ids)).group_by(AdCampaign.seller_id)
+    )}
+    return [
+        _ad_summary(shops, spend, now, _AD_SPEND_STALE_AFTER, key="ad_daily",
+                    label="广告消耗", table="plugin.ad_daily", runs=runs),
+        _ad_summary(shops, campaigns, now, status_threshold, key="ad_status",
+                    label="广告状态", table="plugin.ad_campaigns"),
+    ]
 
 
 @router.get("/freshness-overview", response_model=FreshnessOverviewOut)
@@ -695,13 +723,7 @@ def sync_freshness_overview(session: SessionDep) -> FreshnessOverviewOut:
     thresholds = load_status_light_thresholds(session)
     now = datetime.now(UTC)
     sources = [
-        _ads_overview_source(
-            session, now, key="ad_daily", label="广告消耗",
-            stale_after=_AD_SPEND_STALE_AFTER,
-        ),
-        _ad_campaigns_overview_source(
-            session, now, stale_after=thresholds.ad_status_stale_after
-        ),
+        *_ad_overviews(session, now, thresholds.ad_status_stale_after),
         _overview_job_source(
             session, key="orders", label="订单", job_name="tiktok.orders", now=now,
             thresholds=thresholds,
