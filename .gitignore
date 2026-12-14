@@ -84,3 +84,8 @@ plugins/*/node_modules/
 /frontend/.hmr-probe/
 /frontend/coverage/
 /tts_erp_v2/static/frontend/
+
+# kimi-code 本地 agent 技能目录与锁文件（本机工具产物，不入库；
+# .agents/ 下其余内容如 ao/handoff 正常入库）
+.agents/skills/
+skills-lock.json
