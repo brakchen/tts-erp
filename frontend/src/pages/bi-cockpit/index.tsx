@@ -288,15 +288,17 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             </Card>
 
           </>}
-          {roi &&
-            <Card>
-              <Card.Header>
+          <Card>
+            <Card.Header>
+              <div className="flex items-center justify-between gap-3">
                 <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
-                <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}{roi.calculatedAt && ` · 更新于 ${new Date(roi.calculatedAt).toLocaleString()}`} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
-              </Card.Header>
-              <Card.Content><CockpitRoiTrend rows={roi.series} /></Card.Content>
-            </Card>
-          }
+                <Button size="sm" variant="ghost" isDisabled={retryBlocked || (!roi && !roiError)}
+                  onPress={() => setRoiRetry(v => v + 1)}>刷新 ROI</Button>
+              </div>
+              {roi && <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}{roi.calculatedAt && ` · 更新于 ${new Date(roi.calculatedAt).toLocaleString()}`} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>}
+            </Card.Header>
+            <Card.Content>{roi ? <CockpitRoiTrend rows={roi.series} /> : <div aria-busy={!roiError} className="min-h-48">—</div>}</Card.Content>
+          </Card>
         </div>
       </Tabs.Panel>
       <Tabs.Panel id="outstanding" className="min-w-0">

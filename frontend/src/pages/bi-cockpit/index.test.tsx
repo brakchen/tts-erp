@@ -323,7 +323,9 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
-    await userEvent.click(await screen.findByRole('button', { name: '重试 ROI' }));
+    await screen.findByRole('button', { name: '重试 ROI' });
+    act(() => { toastQueue.clear(); });
+    await userEvent.click(screen.getByRole('button', { name: '刷新 ROI' }));
     expect(await screen.findByRole('img', { name: /ROI 趋势图占位/ })).toBeVisible();
     expect(fetchMock.mock.calls.filter(([url]) => url.includes('/business'))).toHaveLength(1);
   });
