@@ -939,7 +939,7 @@ def test_today_refresh_fills_product_status_and_source_roi_without_double_counti
     assert item["isProvisional"] is True
     assert item["metrics_extra"]["product_status"] == "excluded"
     assert item["onsite_mixed_real_roi2_shopping"] == "2.9876"
-    assert Decimal(item["mixed_real_cost"]) == Decimal("10")
+    assert Decimal(item["mixed_real_cost"]) == Decimal(10)
 
 
 def test_ad_daily_source_metadata_comes_from_latest_empty_snapshot(
