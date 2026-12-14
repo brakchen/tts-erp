@@ -24,6 +24,8 @@ from tts_erp_v2.api.v2.sync_status import (
     _AD_SPEND_STALE_AFTER,
     _AD_STATUS_STALE_AFTER,
     _AFTER_SALES_STALE_AFTER,
+    SyncJobShopOut,
+    _ad_summary,
     _freshness_severity,
     _overview_job_source,
 )
@@ -318,8 +320,13 @@ def test_overview_returns_five_sources_in_order(api_client, readonly_key) -> Non
 
 
 def test_overview_reports_seeded_runs(
-    api_client, readonly_key, seeded: dict[str, datetime]
+    api_client, readonly_key, seeded: dict[str, datetime], monkeypatch
 ) -> None:
+    # TEST_ sellers are deliberately excluded by the production shop picker.
+    monkeypatch.setattr(
+        "tts_erp_v2.api.v2.sync_status._list_tiktok_shops",
+        lambda session: [SyncJobShopOut(shop_pk=1, shop_id=SHOP_ID)],
+    )
     response = api_client.get(
         "/v2/sync/freshness-overview",
         headers={"Authorization": f"Bearer {readonly_key}"},
@@ -376,3 +383,28 @@ def test_overview_job_source_handles_never_run(db_engine) -> None:
     assert out.basis == "none"
     assert out.last_status is None
     assert out.detail == "尚未同步"
+
+
+@pytest.mark.parametrize(
+    ("lags", "severity", "badge", "states"),
+    [
+        ([], "unknown", "暂无数据", []),
+        ([None], "unknown", "暂无数据", ["unknown"]),
+        ([120, 0], "ok", "正常", ["ok", "ok"]),
+        ([121, 180], "crit", "全部超时", ["crit", "crit"]),
+        ([0, None, 121], "warn", "2 店异常", ["crit", "unknown", "ok"]),
+    ],
+)
+def test_shop_summary(lags, severity, badge, states) -> None:
+    now = datetime.now(UTC)
+    shops = [SyncJobShopOut(shop_pk=i, shop_id=f"TEST_{i}") for i in range(len(lags))]
+    stamps = {f"TEST_{i}": now - timedelta(minutes=lag)
+              for i, lag in enumerate(lags) if lag is not None}
+    stamps["TEST_outside"] = now
+    out = _ad_summary(shops, stamps, now, timedelta(hours=2), key="ad_status",
+                      label="广告状态", table="plugin.ad_campaigns")
+    assert out.severity == severity
+    assert out.shop_summary is not None
+    assert out.shop_summary.badge == badge
+    assert out.shop_summary.healthy == states.count("ok")
+    assert [shop.severity for shop in out.shop_summary.shops] == states
