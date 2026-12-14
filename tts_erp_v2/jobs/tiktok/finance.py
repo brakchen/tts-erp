@@ -305,6 +305,11 @@ def _walk_pages(
                 f"{endpoint} non-zero code={code} message={resp.get('message')!r}"
             )
         data = resp.get("data") or {}
+        if items_key == "statement_transactions" and os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1":
+            if not isinstance(data, dict) or not isinstance(data.get(items_key), list):
+                raise UpstreamJobError("Missing or invalid finance transaction list")
+            if any(not isinstance(item, dict) for item in data[items_key]):
+                raise UpstreamJobError("Invalid finance transaction row")
         yield from data.get(items_key) or []
         next_token = data.get("next_page_token") or None
         if not next_token:
@@ -491,9 +496,7 @@ def _store_raw(
             RawRecord.external_id == external_id,
         )
     )
-    if endpoint == STATEMENTS_ENDPOINT or endpoint.startswith(
-        STATEMENTS_ENDPOINT + "/"
-    ):
+    if endpoint.startswith(("finance_next/", STATEMENTS_ENDPOINT + "/")) or endpoint == STATEMENTS_ENDPOINT:
         lookup = lookup.order_by(RawRecord.captured_at.desc(), RawRecord.id.desc())
     else:
         lookup = lookup.where(RawRecord.payload_hash == payload_hash).order_by(

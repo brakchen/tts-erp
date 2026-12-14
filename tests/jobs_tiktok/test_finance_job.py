@@ -1444,3 +1444,16 @@ def test_parallel_snapshot_replay(db_session):
     assert not writer.capture(db_session, shop, "TEST_NEXT", writer.statement, header, [], datetime.now(UTC))
     assert query(db_session,"statements",scope).one().revision == 2
     assert audit(db_session,(shop,))["counts"]["components"] == 1
+
+
+def test_parallel_requires_transaction_list(monkeypatch):
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+    pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
+                                      "next_page_token": "more"}},
+                  {"code": 0, "data": {}}])
+    with pytest.raises(finance_job.UpstreamJobError, match="transaction list"):
+        list(finance_job._walk_pages(
+            lambda *a, **kw: next(pages),
+            endpoint=finance_job.STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id="TEST_BILL"),
+            base_body={}, items_key="statement_transactions",
+        ))
