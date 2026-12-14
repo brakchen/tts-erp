@@ -873,3 +873,64 @@ def test_shadow_archives_empty_shop(db_session, setup):
     assert db_session.get(ProfitForecastRun, result.run_id).manifest["shop_pks"] == [
         shop.id
     ]
+
+
+def test_vietnam_rollover_retry_and_batch_precedence(
+    db_session, setup, monkeypatch, caplog
+):
+    from tts_erp_v2.analytics.forecast_audit.freshness import source_status
+    from tts_erp_v2.analytics.forecast_audit.operating import latest_batch
+    from tts_erp_v2.sync_worker.forecast_schedule import JOB, due
+
+    monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
+    monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "1" * 64)
+    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
+    shop, publish, order = setup
+    order("before", order_time=CUT - HOUR)
+    prior = publish(intraday=True, now=CUT - HOUR / 4)
+    order("after", order_time=CUT + timedelta(minutes=1))
+    assert not due(db_session, CUT + timedelta(minutes=4))
+    assert str(db_session.scalar(latest_batch(CUT))) == prior["run_id"]
+    assert (
+        source_status(db_session, shop.id, CUT, None, None)["basis"]
+        == "previous_intraday"
+    )
+    assert db_session.scalar(latest_batch(CUT + 24 * HOUR)) is None
+    # A previous tick finishing after midnight cannot suppress the new slot.
+    _add(
+        db_session,
+        SyncJob(
+            job_name=JOB,
+            started_at=CUT - HOUR / 4,
+            finished_at=CUT + timedelta(minutes=6),
+            status="succeeded",
+            extra={"forecast_enabled": True},
+        ),
+    )
+    start = CUT + timedelta(minutes=5)
+    assert due(db_session, start)
+    assert "missing completed hours" not in caplog.text
+    close = publish(now=start)
+    assert str(db_session.scalar(latest_batch(start))) == close["run_id"]
+    assert source_status(db_session, shop.id, start, None, None)["basis"] == "daily"
+    _add(
+        db_session,
+        SyncJob(
+            job_name=JOB,
+            started_at=start,
+            finished_at=start + timedelta(minutes=1),
+            status="succeeded",
+            extra={"forecast_enabled": True},
+        ),
+    )
+    retry = start + timedelta(minutes=5)
+    assert due(db_session, retry)
+    new = publish(intraday=True, now=retry)
+    assert new["order_count"] == 2
+    assert not due(db_session, retry + timedelta(minutes=5))
+    assert str(db_session.scalar(latest_batch(retry))) == new["run_id"]
+    assert due(db_session, CUT + HOUR)
+    assert due(db_session, CUT + 2 * HOUR)
+    assert "missing completed hours" in caplog.text
+    assert "2099-10-10T01+07:00" in caplog.text
+    assert not publish(intraday=True, now=retry + timedelta(minutes=20))["inserted"]

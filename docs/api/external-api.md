@@ -1397,7 +1397,7 @@ current price even when it comes from retained transaction history.
 两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 `week`）按越南自然日切分。`week` 和 `month` 分别取含今天的 7 日和 30 日，`today` 取当天已有数据。
 点击「今天」时，页面向 `shop-comparison` 和 `cockpit` 传入相同的 `start_date` 和 `end_date`，两者都取点击时的越南日期。
-经营概览 `profit_basis=shop_comparison` 返回 `sources` 和 `forecast_quality`，SPU ROI 和重点关注的模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
+经营概览 `profit_basis=shop_comparison` 返回 `sources` 和 `forecast_quality`，SPU ROI 和重点关注的模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
 
 页面选择「全部时间」时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。旧客户端显式传 `through_yesterday=true` 时仍可截到昨日，显式日期优先。
 本期截止日不早于越南当天时，`rangeLabel` 追加「本期含今日截至当前」。
@@ -1428,7 +1428,7 @@ current price even when it comes from retained transaction history.
 每单只取一份广告前贡献。已确认结果使用留档的实际净收入、汇率和成本，已回收货品免扣货本。
 留档前的历史订单、刚支付的账单和因估价暂未确认的已结清销售按完整 PAID 流水核对，使用当前驾驶舱汇率及采购成本。
 有进行中售后时保留对应模型值。取消单按已确认回收、发货前取消或严格全损证据处理，仅凭付款或订单头缺少发货时间无法认定货本已回收。
-未结清订单优先取今日最新盘中批次，暂无盘中批次时取越南昨日正式 V15 批次的 `expected_cny`。[丢件赔付、成功退款及处理中流水](../business/profit-forecast-audit.md#经营概览的预测净利)按证据核算或补估。合并后按店铺日扣一次广告费。
+未结清订单优先取今日最新盘中批次，暂无盘中批次时取越南昨日正式 V15 批次的 `expected_cny`。两者均缺时取昨日最后一次盘中快照，标记为 `previous_intraday`。[丢件赔付、成功退款及处理中流水](../business/profit-forecast-audit.md#经营概览的预测净利)按证据核算或补估。合并后按店铺日扣一次广告费。
 无活动日为零，纯广告日为负广告费。有订单且全部无法估值时显示 null。部分缺失时保留已计入订单的金额，广告费仍扣全额。
 
 `rows[]`、`rows[].days[]` 和下述 `series[]` 均附带 `forecast_quality`。按订单计数，含取消单，可能与经营单量不同。

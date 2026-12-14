@@ -15,11 +15,13 @@ from datetime import UTC, datetime, timedelta
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.integration import SyncJob
+from tts_erp_v2.sync_worker import forecast_schedule
 from tts_erp_v2.sync_worker.child_process import _run_scheduled_job_child
 from tts_erp_v2.sync_worker.controls import (
     CONTROL_DISABLED,
@@ -60,6 +62,10 @@ def _make_executor(
         if not _is_job_enabled_in_factory(session_factory, spec.job_name):
             log.info("[%s] disabled by operator — skipping tick", spec.job_name)
             return
+        if spec.job_name == forecast_schedule.JOB:
+            with session_factory() as session:
+                if not forecast_schedule.due(session, datetime.now(UTC)):
+                    return
         _run_scheduled_job_child(spec.job_name, session_factory)
 
     return run
@@ -148,14 +154,17 @@ def build_scheduler(
     for name, spec in JOBS.items():
         extra: dict = {}
         first_fire = overdue_runs.get(name)
-        if first_fire is not None:
-            extra["next_run_time"] = first_fire
+        if name == forecast_schedule.JOB:
+            # Only the inexpensive slot check runs every five minutes. No jitter
+            # and no startup-relative offset, even after several deployments.
+            trigger = CronTrigger(minute="*/5", second=0, timezone=forecast_schedule.REPORTING_TIMEZONE)
+        else:
+            if first_fire is not None:
+                extra["next_run_time"] = first_fire
+            trigger = IntervalTrigger(seconds=spec.interval_seconds, jitter=jitter_seconds)
         sched.add_job(
             _make_executor(spec, session_factory),
-            trigger=IntervalTrigger(
-                seconds=spec.interval_seconds,
-                jitter=jitter_seconds,
-            ),
+            trigger=trigger,
             id=name,
             name=name,
             executor=_executor_for_job(spec),

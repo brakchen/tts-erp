@@ -1,7 +1,7 @@
 import { coverageHint, type ForecastQuality } from '../../shared/forecast-quality';
 import { reportingDate, shiftDay } from '../../shared/reporting-time';
 
-export const forecastProfitNote = `按订单创建日统计。预测净利 = 已结算实际利润 + 未结算订单预测利润 + 补估利润 − 广告费。\n优先采用 V15 盘中预测，暂无时使用昨日收盘预测。\n${coverageHint}`;
+export const forecastProfitNote = `按订单创建日统计。预测净利 = 已结算实际利润 + 未结算订单预测利润 + 补估利润 − 广告费。\n优先采用 V15 盘中预测，暂无时使用昨日收盘预测。昨日正式批次未就绪时，暂用昨日最后一次盘中预测。\n${coverageHint}`;
 
 export const metrics = {
   gmv: 'GMV', orders: '单量', adRoi: '广告 ROI', breakeven: '广告保本 ROI',

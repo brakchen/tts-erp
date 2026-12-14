@@ -280,7 +280,9 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             </div>
           </Card.Content>
         </Card>
-        {source.warnings && <p className="text-sm font-medium text-danger">{source.warnings}</p>}
+        {(source.warnings || source.incomplete) && <p className="text-sm font-medium text-danger">
+          {[source.warnings, source.incomplete].filter(Boolean).join(' · ')}
+        </p>}
         <ComparisonTable data={payload?.comparison} loading={loading} failed={!!error} shopPk={shopPk} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
