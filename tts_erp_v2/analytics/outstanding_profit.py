@@ -58,6 +58,7 @@ def _metrics(rows: list[Row]) -> Row:
     )
     actual = summary["actual_cny"]
     confirmed = summary["confirmed_count"]
+    statuses = summary["status_counts"]
     return {
         "outstandingOrderCount": len(rows),
         "unbilledOrderCount": len(opened),
@@ -88,6 +89,9 @@ def _metrics(rows: list[Row]) -> Row:
             for line in r["features"].get("lines", [])
         ),
         "confirmedOrderCount": confirmed,
+        "pendingOrderCount": statuses.get("pending", 0),
+        "provisionalOrderCount": statuses.get("provisional", 0),
+        "missingObservationCount": statuses.get("missing", 0),
         "confirmationRate": _number(Decimal(confirmed) / len(rows), _RATE)
         if rows
         else None,
@@ -97,6 +101,7 @@ def _metrics(rows: list[Row]) -> Row:
         "v14MinusActualCny": _number(
             v14 - actual if v14 is not None and actual is not None else None
         ),
+        "matchedExpectedCny": _number(summary["matched_expected_cny"]),
         "matchedActualCny": _number(summary["matched_actual_cny"]),
         "matchedExpectedMinusActualCny": _number(
             summary["matched_expected_minus_actual_cny"]

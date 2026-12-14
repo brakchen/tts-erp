@@ -304,12 +304,15 @@ function decodeForecastMetrics(value: unknown) {
   const m = object(value);
   const outstandingOrderCount = count(m.outstandingOrderCount);
   const confirmedOrderCount = count(m.confirmedOrderCount);
-  if (confirmedOrderCount > outstandingOrderCount) invalid();
+  const pendingOrderCount = count(m.pendingOrderCount);
+  const provisionalOrderCount = count(m.provisionalOrderCount);
+  const missingObservationCount = count(m.missingObservationCount);
+  if (confirmedOrderCount + pendingOrderCount + provisionalOrderCount + missingObservationCount !== outstandingOrderCount) invalid();
   // 部分确认只能核对 matched* 同一批订单，整批实际与偏差必须留空。
   const fullSample = (entry: unknown) =>
     confirmedOrderCount < outstandingOrderCount && entry !== null ? invalid() : forecastSample(entry);
   return {
-    outstandingOrderCount, confirmedOrderCount,
+    outstandingOrderCount, confirmedOrderCount, pendingOrderCount, provisionalOrderCount, missingObservationCount,
     unbilledOrderCount: count(m.unbilledOrderCount),
     processingOrderCount: count(m.processingOrderCount),
     signedOutstandingOrderCount: count(m.signedOutstandingOrderCount),
@@ -334,6 +337,7 @@ function decodeForecastMetrics(value: unknown) {
     expectedMinusActualCny: fullSample(m.expectedMinusActualCny),
     stressMinusActualCny: fullSample(m.stressMinusActualCny),
     v14MinusActualCny: fullSample(m.v14MinusActualCny),
+    matchedExpectedCny: forecastSample(m.matchedExpectedCny),
     matchedActualCny: forecastSample(m.matchedActualCny),
     matchedExpectedMinusActualCny: forecastSample(m.matchedExpectedMinusActualCny),
     matchedStressMinusActualCny: forecastSample(m.matchedStressMinusActualCny),

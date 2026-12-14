@@ -1384,6 +1384,8 @@ current price even when it comes from retained transaction history.
 | `signedUnbilledFullLossRate`、`signedApplicationRiskOrderCount` | 签收未出账的预计全损率，以及其中处于普通签收阶段且有活跃售后申请的单量 |
 | `ageOver21OrderCount`、`fallbackCostLineCount` | 创建超过 21 天的单量、采用店铺中位价或默认价的商品行数 |
 | `confirmedOrderCount`、`confirmationRate` | 截至 `knownAt` 已确认的订单数及其占原批次所选范围的比例 |
+| `pendingOrderCount`、`provisionalOrderCount`、`missingObservationCount` | 同一核对时点待出账、有账待核、缺少适用记录的单量。三者与已确认单数之和等于快照总单量 |
+| `matchedExpectedCny` | 已确认订单在所选批次中的客观预测合计，无确认时为 null |
 | `actualContributionCny`、`expectedMinusActualCny`、`stressMinusActualCny`、`v14MinusActualCny` | 全部确认后给出实际贡献及三种预测减实际的差额，未齐时均为 null |
 | `matchedActualCny`、`matchedExpectedMinusActualCny`、`matchedStressMinusActualCny`、`matchedV14MinusActualCny` | 仅取已确认订单，对同一集合核对实际与三种差额。无确认时均为 null |
 

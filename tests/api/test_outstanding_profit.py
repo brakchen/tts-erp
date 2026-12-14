@@ -244,6 +244,11 @@ def test_authorized_same_pool_and_rounding(get, db_session):
     assert t["stressContributionCny"] == "3.00"
     assert t["v14ContributionCny"] == "7.00"
     assert t["confirmedOrderCount"] == 1 and t["confirmationRate"] == "0.33333333"
+    assert t["pendingOrderCount"] == 0
+    assert t["provisionalOrderCount"] == t["missingObservationCount"] == 1
+    assert data["rows"][0]["provisionalOrderCount"] == 0
+    assert data["rows"][1]["matchedExpectedCny"] is None
+    assert t["matchedExpectedCny"] == "10.00"
     assert t["actualContributionCny"] is t["expectedMinusActualCny"] is None
     assert t["stressMinusActualCny"] is t["v14MinusActualCny"] is None
     assert t["matchedActualCny"] == "8.00"
@@ -257,13 +262,16 @@ def test_authorized_same_pool_and_rounding(get, db_session):
     _observe(db_session, partial, 4)
     _observe(db_session, booked, 5)
     final = get().json()["totals"]
+    assert final["pendingOrderCount"] == final["provisionalOrderCount"] == 0
+    assert final["missingObservationCount"] == 0
+    assert final["matchedExpectedCny"] == final["expectedContributionCny"]
     assert final["actualContributionCny"] == "24.00"
     assert final["expectedMinusActualCny"] == "-11.00"
     assert final["stressMinusActualCny"] == "-21.00"
     assert final["v14MinusActualCny"] == "-17.00"
 
 
-def test_latest_state_before_cutoff_carries_only_open_bills(db_session):
+def test_latest_state_before_cutoff_carries_only_open_bills(get, db_session):
     shop = _shop(db_session, "HISTORY")
     run = _run(db_session, [shop], count=3)
     for status in ("pending", "provisional", "confirmed"):
@@ -280,3 +288,7 @@ def test_latest_state_before_cutoff_carries_only_open_bills(db_session):
         "missing": 1,
     }
     assert report["totals"]["confirmed_count"] == 0
+    totals = get().json()["totals"]
+    assert totals["pendingOrderCount"] == totals["provisionalOrderCount"] == 1
+    assert totals["missingObservationCount"] == 1
+    assert totals["matchedExpectedCny"] is totals["matchedActualCny"] is None
