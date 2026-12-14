@@ -379,48 +379,11 @@ def _upsert_sales_order_line(
 # ─── Page walk ────────────────────────────────────────────────────
 
 
-def _walk_pages(
-    proxy_call: ProxyCall,
-    *,
-    base_body: dict[str, Any],
-):
-    """Yield every order across every page (driven by next_page_token).
+def _walk_pages(proxy_call, *, base_body):
+    from .pagination import SearchCaller, walk
 
-    A generator, not a list builder: the caller consumes one page at a time,
-    so the walk's memory cost is one page instead of the whole result set
-    (the previous ``collected.extend(...)`` kept every order of every page
-    alive until the walk ended).
-
-    Raises :class:`UpstreamJobError` if any page returns ``code != 0``, and
-    when the upstream keeps handing back a ``next_page_token`` we already
-    walked: a pagination loop is an upstream defect and must fail loudly
-    (one failed tick) instead of running forever.
-    """
-    seen_tokens: set[str] = set()
-    next_token: str | None = None
-    body = dict(base_body)
-    while True:
-        page_body = dict(body)
-        if next_token:
-            page_body["next_page_token"] = next_token
-        resp = proxy_call("POST", ENDPOINT, body=page_body)
-        code = resp.get("code", -1)
-        if code != 0:
-            raise UpstreamJobError(
-                f"upstream returned non-zero code={code} message={resp.get('message')!r}"
-            )
-        data = resp.get("data") or {}
-        orders = data.get("orders") or []
-        yield from orders
-        next_token = data.get("next_page_token") or None
-        if not next_token:
-            break
-        if next_token in seen_tokens:
-            raise UpstreamJobError(
-                "upstream pagination did not advance: next_page_token repeated "
-                "(upstream loop); aborting the walk instead of running forever"
-            )
-        seen_tokens.add(next_token)
+    caller = SearchCaller(proxy_call, ENDPOINT, "orders", base_body, UpstreamJobError)
+    yield from walk(caller, UpstreamJobError)
 
 
 # ─── Main job entry ───────────────────────────────────────────────

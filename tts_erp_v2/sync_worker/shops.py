@@ -18,7 +18,7 @@ log = logging.getLogger("tts_erp_v2.sync_worker.scheduler")
 NON_PRODUCTION_SHOP_PREFIXES = ("MOCK_", "TEST_")
 
 
-def _enumerate_tiktok_shops(session: Session) -> list[str]:
+def _enumerate_tiktok_shops(session: Session, *, strict: bool = False) -> list[str]:
     """Return sorted shops whose own linked credential and App are eligible.
 
     Plugin discovery or an unrelated historical token cannot activate sync.
@@ -34,6 +34,8 @@ def _enumerate_tiktok_shops(session: Session) -> list[str]:
             .order_by(ChannelAccount.shop_id)
         ).all()
     except Exception:
+        if strict:
+            raise
         log.exception("_enumerate_tiktok_shops failed; returning empty list")
         return []
     return [

@@ -258,9 +258,9 @@ def test_run_one_job_dispatches_tiktok_job(
         lambda *a, **k: fake_factory,
     )
 
-    rc = main_mod._run_one_job("tiktok.orders")
+    rc = main_mod._run_one_job("tiktok.logistics")
     assert rc == 0
-    assert seen["spec"].job_name == "tiktok.orders"
+    assert seen["spec"].job_name == "tiktok.logistics"
     assert seen["sf"] is fake_factory
 
 

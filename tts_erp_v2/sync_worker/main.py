@@ -204,7 +204,13 @@ def _run_one_job(name: str) -> int:
 
     session_factory = get_session_factory()
     try:
-        run_scheduled_job_once(name, session_factory=session_factory)
+        if JOBS[name].queued:
+            from .queue import submit, wait_for_run
+            run_id = submit(session_factory, name, "cli")
+            print(f"submitted run {run_id}", flush=True)
+            wait_for_run(session_factory, run_id)
+        else:
+            run_scheduled_job_once(name, session_factory=session_factory)
     except Exception:
         logging.getLogger(__name__).exception("[%s] one-shot run failed", name)
         return 1
@@ -220,6 +226,11 @@ def _run_daemon() -> int:
 
     session_factory = get_session_factory()
     sched = build_scheduler(session_factory)
+    from .queue import dispatch
+    for name, spec in JOBS.items():
+        if spec.queued:
+            sched.add_job(dispatch, "interval", seconds=2, args=(session_factory,name),
+                          id=f"dispatch:{name}", executor="tiktok", max_instances=1, coalesce=True)
 
     def _shutdown(signum, _frame):
         log.info("received signal %d, shutting down", signum)
