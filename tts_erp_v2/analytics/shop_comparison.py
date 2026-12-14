@@ -182,14 +182,14 @@ def _series(
     return series
 
 
-def matrix(shops: list[ShopPeriod]) -> dict:
+def matrix(shops: list[ShopPeriod], *, include_days: bool = True) -> dict:
     default_price = str(DEFAULT_PURCHASE_UNIT_COST_CNY)
     if not shops:
         return {"rows": [], "rangeLabel": "按店铺当地日历", "defaultPurchaseUnitCost": default_price}
     # Align bounded periods by relative day even if local dates differ across shops.
     first = shops[0].window
     daily_parts: dict[date, list[Facts]] = defaultdict(list)
-    for shop in shops:
+    for shop in shops if include_days else ():
         shift = (
             first.end - shop.window.end
             if first.end is not None and shop.window.end is not None
@@ -218,11 +218,11 @@ def matrix(shops: list[ShopPeriod]) -> dict:
                 "missingSales": shop.current.missing_sales,
                 "unlinkedLines": shop.current.unlinked_lines,
                 "missingLossQuantities": shop.current.missing_loss_quantities,
-                "days": _series(
+                **({"days": _series(
                     w.start or min(shop.daily, default=None),
                     w.end or max(shop.daily, default=None),
                     shop.daily,
-                ),
+                )} if include_days else {}),
             }
         )
     label = (

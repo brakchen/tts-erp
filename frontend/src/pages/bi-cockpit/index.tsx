@@ -1,3 +1,4 @@
+import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { useReportingDay } from '../../shared/useReportingDay';
 import { ForecastSources } from '../../shared/ForecastSources';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -6,21 +7,21 @@ import ShopPicker from './ShopPicker';
 import OutstandingProfit from './OutstandingProfit';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
-import ShopComparison from './ShopComparison';
+import { ComparisonTable } from './ShopComparison';
 import CockpitTrend from './CockpitTrend';
 import CockpitRoiTrend from './CockpitRoiTrend';
 import { CockpitSkeleton } from './LoadingSkeleton';
 import { presets, presetToRange, type Period } from './comparison';
 import {
-  decodeCockpit,
+  decodeBusiness, decodeRoi,
   decodeShopOptions,
-  type CockpitPayload,
+
   type ShopOption,
 } from './contracts';
 import {
   formatDateRange,
   timezoneLabel,
-  toNumber,
+
 } from './format';
 
 function readFailure(error: unknown): string {
@@ -45,8 +46,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [preset, setPreset] = useState(() => resolvePreset('week'));
   const appliedPeriod = preset.period;
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
-  // 「今天」两次请求共用点击时的越南日期，避免跨零点后对比表和趋势图落在不同天。
-  const comparisonRange = appliedRange ?? (appliedPeriod === 'today' ? preset.range : null);
   // 「全部时间」由服务端确定历史起点，保持自选输入为空。
   const [draftRange, setDraftRange] = useState(() => preset.range ?? { start: '', end: '' });
   const day = useReportingDay();
@@ -65,7 +64,11 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [draftShopPk, setDraftShopPk] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [payload, setPayload] = useState<CockpitPayload>();
+  const [payload, setPayload] = useState<ReturnType<typeof decodeBusiness>>();
+  const [roi, setRoi] = useState<ReturnType<typeof decodeRoi>>();
+  const [roiError, setRoiError] = useState('');
+  const [roiRetry, setRoiRetry] = useState(0);
+  const [businessRetry, setBusinessRetry] = useState(0);
   const [shops, setShops] = useState<ShopOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -89,7 +92,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
 
   const retry = useCallback(() => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
-    setRefresh((value) => value + 1);
+    setBusinessRetry(value => value + 1);
   }, []);
 
   useEffect(() => {
@@ -101,22 +104,40 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, optionsRevision]);
 
+  const params = new URLSearchParams();
+  const effectiveRange = appliedRange ?? preset.range;
+  if (effectiveRange) {
+    params.set('start_date', effectiveRange.start);
+    params.set('end_date', effectiveRange.end);
+  }
+  if (shopPk !== null) params.set('shop_pk', String(shopPk));
+  const query = params.toString();
   useEffect(() => {
-    if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
+    const controller = new AbortController();
+    let current = true;
+    setRoi(undefined);
+    setRoiError('');
+    withinRequestLifetime(controller, signal =>
+      requestJson<unknown>(bootstrap.rootPath, `/v2/bi/roi-daily?${query}`, { signal }))
+      .then(({ data }) => { if (current) setRoi(decodeRoi(data)); })
+      .catch((failure: unknown) => {
+        if (!current) return;
+        setRoiError(readFailure(failure));
+        blockReads(failure);
+      });
+    return () => { current = false; controller.abort(); };
+  }, [bootstrap.rootPath, query, refresh, roiRetry, blockReads]);
+
+  useEffect(() => {
     let current = true;
     const controller = new AbortController();
-    const params = new URLSearchParams({ profit_basis: 'shop_comparison' });
-    const effectiveRange = comparisonRange ?? presetToRange(appliedPeriod);
-    if (effectiveRange !== null) {
-      params.set('start_date', effectiveRange.start);
-      params.set('end_date', effectiveRange.end);
-    }
-    if (shopPk !== null) params.set('shop_pk', String(shopPk));
+    setPayload(undefined);
     setLoading(true);
     setError('');
-    requestJson<unknown>(bootstrap.rootPath, `/v2/bi/cockpit?${params}`, { signal: controller.signal })
+    withinRequestLifetime(controller, signal =>
+      requestJson<unknown>(bootstrap.rootPath, `/v2/bi/business?${query}`, { signal }))
       .then(({ data }) => {
-        const decoded = decodeCockpit(data);
+        const decoded = decodeBusiness(data);
         if (current) {
           setPayload(decoded);
           setLoading(false);
@@ -130,7 +151,23 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         blockReads(failure);
       });
     return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath, appliedPeriod, comparisonRange, shopPk, refresh, blockReads]);
+  }, [bootstrap.rootPath, query, refresh, businessRetry, blockReads]);
+
+  useEffect(() => {
+    if (roi) return;
+    const id = roiError
+      ? toast.danger('ROI 加载失败', {
+          description: roiError, timeout: 0,
+          actionProps: {
+            children: '重试 ROI', isDisabled: retryBlocked,
+            onPress: () => {
+              if (performance.now() >= (cooldown.current?.deadline ?? 0)) setRoiRetry(v => v + 1);
+            },
+          },
+        })
+      : toast('正在加载 ROI 趋势', { isLoading: true, timeout: 0 });
+    return () => { toast.close(id); };
+  }, [roi, roiError, retryBlocked]);
 
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再保留内联提示文案；
   // 重试入口放在 toast 的 action 上。空结果、数据占位（—）等内容展示仍内联。
@@ -197,9 +234,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setDateError('');
   };
 
-  const totals = payload?.totals;
-  const empty = payload !== undefined && totals !== undefined
-    && totals.spu_count === 0 && payload.series.every((point) => point.order_count === 0 && !point.forecast_quality?.total_count && toNumber(point.ad_spend) === 0);
+  const empty = payload?.empty;
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
     <Tabs defaultSelectedKey="business" className="min-w-0">
@@ -236,10 +271,11 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           </Card.Content>
         </Card>
         {!loading && payload && <ForecastSources value={payload.sources} quality={payload.forecast_quality} />}
-        <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={comparisonRange} shopPk={shopPk} refresh={refresh} />
+        {payload?.historyAt && <small>历史数据更新于 {new Date(payload.historyAt).toLocaleString()}</small>}
+        <ComparisonTable data={payload?.comparison} loading={loading} failed={!!error} shopPk={shopPk} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
-          {loading ? <CockpitSkeleton /> : payload && totals && <>
+          {loading ? <CockpitSkeleton /> : payload && <>
             {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
 
             <Card>
@@ -251,14 +287,18 @@ export default function BiCockpit({ bootstrap }: PageProps) {
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
             </Card>
 
-            <Card>
-              <Card.Header>
-                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
-                <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>
-              </Card.Header>
-              <Card.Content><CockpitRoiTrend rows={payload.series} /></Card.Content>
-            </Card>
           </>}
+          <Card>
+            <Card.Header>
+              <div className="flex items-center justify-between gap-3">
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
+                <Button size="sm" variant="ghost" isDisabled={retryBlocked || (!roi && !roiError)}
+                  onPress={() => setRoiRetry(v => v + 1)}>刷新 ROI</Button>
+              </div>
+              {roi && <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}{roi.calculatedAt && ` · 更新于 ${new Date(roi.calculatedAt).toLocaleString()}`} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>}
+            </Card.Header>
+            <Card.Content>{roi ? <CockpitRoiTrend rows={roi.series} /> : <div aria-busy={!roiError} className="min-h-48">—</div>}</Card.Content>
+          </Card>
         </div>
       </Tabs.Panel>
       <Tabs.Panel id="outstanding" className="min-w-0">
