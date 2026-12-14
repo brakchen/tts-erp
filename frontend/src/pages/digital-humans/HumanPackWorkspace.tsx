@@ -37,7 +37,7 @@ export default function HumanPackWorkspace({ bootstrap, id, revision, canWrite, 
       </Button>}
       {human.description && <Disclosure className="media-box">
         <Disclosure.Heading>
-          <Disclosure.Trigger>人设说明<Disclosure.Indicator /></Disclosure.Trigger>
+          <Disclosure.Trigger className="inline-flex items-center gap-2 text-left">人设说明<Disclosure.Indicator /></Disclosure.Trigger>
         </Disclosure.Heading>
         <Disclosure.Content>
           <Disclosure.Body>
