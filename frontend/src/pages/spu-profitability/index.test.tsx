@@ -708,7 +708,7 @@ it.each(['spu-roi', 'focused-spus'])('shows calculation notes on the %s page', a
   expect(screen.getByText('计算依据与数据说明')).toBeVisible();
 });
 
-it.each(['spu-roi', 'focused-spus'])('shows fee basis on the %s page', async (pageId) => {
+it.each(['spu-roi', 'focused-spus'])('shows commission without fee details on the %s page', async (pageId) => {
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
@@ -719,8 +719,8 @@ it.each(['spu-roi', 'focused-spus'])('shows fee basis on the %s page', async (pa
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   expect(document.getElementById('fee-card')).not.toBeNull();
-  expect(screen.getByLabelText('本次费率依据')).toBeVisible();
-  expect(screen.getByRole('button', { name: '费率依据' })).toBeInTheDocument();
+  expect(screen.getByLabelText('本次佣金率')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '费率依据' })).not.toBeInTheDocument();
 });
 
 it.each(['spu-roi', 'focused-spus'])('%s 切换店铺清空导出勾选，避免混入其他店铺产品', async (pageId) => {

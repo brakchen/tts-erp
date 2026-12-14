@@ -22,7 +22,7 @@ export default function PublishReview({ review, comment, disabled, changeComment
         return !change.added && !change.removed && lines > 8 ? <details key={index}><summary>展开未变内容（{lines} 行）</summary>{content}</details> : <div key={index}>{content}</div>;
       })}</div> : <p>差异过大，未生成高亮；请检查下方完整内容。</p>}
     </section>
-    <Disclosure><Disclosure.Heading><Disclosure.Trigger type="button">查看当前生效内容和准备发布的完整内容<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="grid min-w-0 gap-4 lg:grid-cols-2">
+    <Disclosure><Disclosure.Heading><Disclosure.Trigger type="button" className="inline-flex items-center gap-2 text-left">查看当前生效内容和准备发布的完整内容<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="grid min-w-0 gap-4 lg:grid-cols-2">
       <section className="min-w-0"><h3 className="font-semibold">当前生效内容</h3><pre className="whitespace-pre-wrap break-all">{review.publishedText ?? '尚未发布'}</pre></section>
       <section className="min-w-0"><h3 className="font-semibold">准备发布的内容</h3><pre className="whitespace-pre-wrap break-all">{review.candidateText}</pre></section>
     </Disclosure.Body></Disclosure.Content></Disclosure>
