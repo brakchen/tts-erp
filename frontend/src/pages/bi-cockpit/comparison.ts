@@ -7,19 +7,21 @@ export const metrics = {
   gmv: 'GMV', orders: '单量', adRoi: '广告 ROI', breakeven: '广告保本 ROI',
   ads: '广告成本', procurement: '采购成本', cost: '总成本', profit: '净利', forecast: '预测净利',
 } as const;
-export const presets = { yesterday: '昨天', week: '最近 7 日', month: '最近一个月', all: '全部时间' };
+export const presets = { today: '今天', yesterday: '昨天', week: '最近 7 日', month: '最近一个月', all: '全部时间' };
 export type Metric = keyof typeof metrics;
 export type Values = Record<Metric, string | null>;
 export type Period = keyof typeof presets;
 
-// 与后端 ComparisonWindow.for_shop 同一套口径：数据 T+1，所有预设档都截至昨天。
-const presetDays: Record<Exclude<Period, 'all'>, number> = { yesterday: 1, week: 7, month: 30 };
+// 今天和滚动窗口均含越南当天，昨天保留为独立完整日。
+const presetDays: Record<Exclude<Period, 'today' | 'all'>, number> = { yesterday: 1, week: 7, month: 30 };
 
 /** 预设周期换算成越南日历（UTC+7）下的绝对区间；「全部时间」返回 null（不传日期）。 */
 export function presetToRange(period: Period, now = new Date()): { start: string; end: string } | null {
   if (period === 'all') return null;
   const today = reportingDate(now);
-  return { start: shiftDay(today, -presetDays[period]), end: shiftDay(today, -1) };
+  if (period === 'today') return { start: today, end: today };
+  const end = period === 'yesterday' ? shiftDay(today, -1) : today;
+  return { start: shiftDay(end, 1 - presetDays[period]), end };
 }
 export type Point = { date: string; values: Values; forecast_quality?: ForecastQuality };
 export interface ComparisonRow {

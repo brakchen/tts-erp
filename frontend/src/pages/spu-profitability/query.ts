@@ -44,16 +44,24 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
 export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
 export function datePresets(today: string | null): { id: string; label: string; start: string; end: string }[] {
   if (!today) return [];
-  const end = shiftDay(today, -1);
-  const options = [{ id: '1', label: '昨天', start: end, end }, { id: '7', label: '近 7 天', start: shiftDay(end, -6), end }, { id: '30', label: '近 30 天', start: shiftDay(end, -29), end }, { id: 'month', label: '本月', start: end.slice(0, 8) + '01', end }, { id: 'all', label: '全部历史', start: '', end: '' }];
+  const end = today;
+  const yesterday = shiftDay(today, -1);
+  const options = [
+    { id: 'today', label: '今天', start: today, end: today },
+    { id: '1', label: '昨天', start: yesterday, end: yesterday },
+    { id: '7', label: '近 7 天', start: shiftDay(end, -6), end },
+    { id: '30', label: '近 30 天', start: shiftDay(end, -29), end },
+    { id: 'month', label: '本月', start: end.slice(0, 8) + '01', end },
+    { id: 'all', label: '全部历史', start: '', end: '' },
+  ];
   const month = options.find((option) => option.id === 'month')!;
+  if (month.start === today) return options.filter((option) => option.id !== 'month');
   return options.filter((option) => option.id === 'month' || option.start !== month.start || option.end !== month.end);
 }
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
   const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
   params.set('projection_lookback_days', String(q.projectionLookbackDays));
   params.set('profit_basis', focused ? 'model_projection' : 'model');
-  if (!q.wStart && !q.wEnd) params.set('through_yesterday', 'true');
   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
   if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);

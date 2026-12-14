@@ -54,6 +54,14 @@ describe('cockpit ROI trend chart', () => {
     expect(option.series.every((series) => series.yAxisIndex === 0)).toBe(true);
   });
 
+  it('shows single-day ROI points without adding markers to multi-day trends', () => {
+    const single = buildRoiOption(rows.slice(0, 1)) as unknown as RoiOptionShape;
+    const multi = buildRoiOption(rows) as unknown as RoiOptionShape;
+    expect(single.series.map(series => series.data)).toEqual([[3.75], [4.2], [2.1], [1.95]]);
+    for (const series of single.series) expect(series).toMatchObject({ showSymbol: true });
+    for (const series of multi.series) expect(series).toMatchObject({ showSymbol: false });
+  });
+
   it('shares the trend chart zoom configuration for the date axis and the ROI axis', () => {
     const roi = buildRoiOption(rows) as unknown as RoiOptionShape;
     const trend = buildTrendOption(rows) as unknown as RoiOptionShape;

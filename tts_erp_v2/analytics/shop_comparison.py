@@ -42,9 +42,7 @@ class ComparisonWindow:
         if period == "all":
             return cls(None, None)
         days = {"today": 1, "yesterday": 1, "week": 7, "month": 30}[period]
-        # 数据 T+1：滚动档（week/month）与「昨天」都截至昨天，今天尚未同步完整，
-        # 不进本期；只有「今天」档位仍然看当天（截至当前）。
-        end = today if period == "today" else today - DAY
+        end = today - DAY if period == "yesterday" else today
         start = end - (days - 1) * DAY
         return cls(start, end)
 

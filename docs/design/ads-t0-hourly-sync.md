@@ -16,7 +16,7 @@
 - 新增小型 `plugin.ad_sync_snapshots` 状态表，记录每个计划、接口、日期的最新快照、内容哈希和空结果心跳；新增 `plugin.ad_sync_runs` 记录 scope/day 级轮次完成状态，覆盖全部零活动但没有商品 dump 的场景。
 - 不恢复已经退役的 `ad_today`，不增加读侧 `UNION ALL` 或合并视图。现有广告日明细、SPU ROI、驾驶舱、店铺对比和预聚合继续读取 `ad_daily`。
 - 商品 daily Coverage 必须只认 `source_kind='daily'`，防止今天的临时行让次日 T-1 校准被跳过。
-- 插件每小时只查店铺当地今天。计划列表和商品明细均使用 `page_size=500` 单页拉全、均不加状态过滤（依据与完整性取舍见 2.6）；先读取计划当天指标，再对本轮非零/未知、上一周期有活动或已有当日事实的计划查询商品明细（商品明细按 `campaign_id` 查询、无状态维度）；T-1 全量同步（同样不加状态过滤）继续承担最终完整性校准。
+- 插件每小时查询店铺当地当天的报表。计划列表和商品明细均使用 `page_size=500`，不加状态过滤（见 2.6）。先读取计划当天指标，再对本轮指标非零或未知、上一周期有活动或已有当日事实的计划按 `campaign_id` 查询商品明细。次日 T-1 全量同步同样不加状态过滤，负责最终校准。
 - 同一自然键的轮次快照是**替换**，不是累加；不同日期和不同商品的消耗、订单、GMV 再由后端求和。ROI 必须用 `SUM(GMV) / SUM(cost)` 重算。
 
 ## 1. 现状调研
@@ -558,6 +558,10 @@ weighted_roi = SUM(onsite_roi2_shopping_value) / SUM(mixed_real_cost)
 现有 BI 预聚合每 10 分钟重算最近 30 天且已经包含今天，见 `tts_erp_v2/analytics/bi_preagg.py:119-126`。T+0 写入不逐 dump 触发利润重算；即时查询立即可见，预聚合最多增加一个运行周期的延迟。
 
 ## 8. 插件侧必要配合
+
+`ads-data-sync` 0.1.267 起，`todayMetrics` 在 §2.3 调研时的商品字段基础上增加 `product_status` 和 `onsite_mixed_real_roi2_shopping`。`post_product_list` 的 `query_list` 包含 `product_id`、`product_status`、`mixed_real_cost`、`onsite_roi2_shopping_sku`、`onsite_roi2_shopping_value` 和 `onsite_mixed_real_roi2_shopping`。商品状态用于判定投放链接，源 ROI 用于日明细核对。计划选取规则不变，汇总 ROI 仍按 §6.3 计算。
+
+小时轮次合并请求当天 V2 计划列表中的状态、名称、起止时间和活动指标。逐页按 `campaignSnapshot` 上报，复用同一批完整响应筛选需查商品的计划。商品状态与源 ROI 仅随商品 `today` 快照上报。其余时段保留每 10 分钟的状态同步。独立 V2 POST 状态查询新轮次优先用 500 条一页。大页不兼容时新轮次可退回 10 条；已有分页检查点按原大小恢复，待确认的页仍重放原报文。存在待重放页或上游不支持合并字段时可回退到独立查询，两个确认流程互不替代。
 
 1. 新增独立 `todayMetrics` 60 分钟流水线，与 T-1 full/local 和 10 分钟状态快照分开。
 2. 每轮固定一个 `shopToday`，列表和全部明细均使用 `start_time=end_time=shopToday`。

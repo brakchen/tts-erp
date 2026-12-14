@@ -234,6 +234,9 @@ def test_spu_ad_delivery_aggregation_unit():
     assert mixed["code"] == "active"
     assert mixed["activeCampaignCount"] == 1
     assert mixed["linkedCampaignCount"] == 2
+    hourly = {**fresh, "source_kind": "today"}
+    assert spu_ad_delivery_view([hourly])["code"] == "unobserved"
+    assert spu_ad_delivery_view([hourly, fresh])["code"] == "active"
     removed = {**fresh, "product_status": "excluded"}
     removed_view = spu_ad_delivery_view([removed], now=now)
     assert removed_view["code"] == "inactive"
@@ -252,6 +255,11 @@ def test_spu_ad_delivery_aggregation_unit():
         ("available", "excluded", True, "active"),
         ("available", None, False, "active"),
         ("available", "TEST_UNKNOWN_STATUS", False, "active"),
+        ("excluded", None, False, "inactive"),
+        ("excluded", "TEST_UNKNOWN_STATUS", False, "inactive"),
+        ("available", "unavailable", False, "active"),
+        ("excluded", "unavailable", False, "inactive"),
+        ("unavailable", "available", False, "active"),
     ],
     ids=[
         "removed",
@@ -259,6 +267,11 @@ def test_spu_ad_delivery_aggregation_unit():
         "another-active-plan",
         "legacy-status",
         "unknown-status",
+        "hourly-missing-preserves-removal",
+        "unknown-preserves-removal",
+        "unavailable-does-not-remove",
+        "unavailable-does-not-readd",
+        "available-again",
     ],
 )
 def test_latest_product_membership_preserves_historical_spend(

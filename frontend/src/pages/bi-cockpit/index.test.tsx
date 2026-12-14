@@ -81,7 +81,7 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
   return current;
 }
 
-afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('business cockpit page', () => {
   it('renders the trend cards without the data quality card', async () => {
@@ -347,6 +347,36 @@ describe('business cockpit page', () => {
     expect(reads('/v2/bi/shop-comparison')[1]).toContain('period=week');
   });
 
+  it('uses one Vietnam day for both requests when 今天 is clicked, even after midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T16:59:59Z'));
+    const fetchMock = vi.fn(async (url: string) => responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('img', { name: '趋势图占位' });
+    const buttons = within(screen.getByRole('group', { name: '对比周期' })).getAllByRole('button');
+    expect(buttons[0]).toHaveAccessibleName('今天');
+    expect(buttons[1]).toHaveAccessibleName('昨天');
+    const checkDay = async (day: string) => {
+      await userEvent.click(buttons[0]);
+      expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByLabelText('开始日期')).toHaveValue(day);
+      expect(screen.getByLabelText('结束日期')).toHaveValue(day);
+      await waitFor(() => {
+        for (const path of ['/v2/bi/cockpit', '/v2/bi/shop-comparison']) {
+          const request = fetchMock.mock.calls.filter(([url]) => url.includes(path)).at(-1);
+          const params = new URL(request?.[0] ?? '', location.origin).searchParams;
+          expect(params.get('start_date')).toBe(day);
+          expect(params.get('end_date')).toBe(day);
+          expect(params.has('through_yesterday')).toBe(false);
+        }
+      });
+    };
+    await checkDay('2026-12-31');
+    vi.setSystemTime(new Date('2026-12-31T17:00:00Z'));
+    await checkDay('2027-01-01');
+  });
+
   it('applies a preset immediately to both sections and backfills the range inputs', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
@@ -365,16 +395,16 @@ describe('business cockpit page', () => {
     await waitFor(() => {
       const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
       const latest = cockpitCalls.at(-1) ?? '';
-      expect(latest).toContain('through_yesterday=true');
+      expect(latest).not.toContain('through_yesterday');
       expect(latest).not.toContain('start_date=');
       expect(latest).not.toContain('end_date=');
     });
     const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
     expect(comparisonCalls.at(-1)).toContain('period=all');
-    expect(comparisonCalls.at(-1)).toContain('through_yesterday=true');
+    expect(comparisonCalls.at(-1)).not.toContain('through_yesterday');
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
-    // 「全部时间」由服务端截至越南昨日，自选输入清空。
+    // 「全部时间」含越南当天，自选输入清空。
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
 

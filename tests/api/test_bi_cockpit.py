@@ -1022,9 +1022,7 @@ def test_comparison_missing_model_never_falls_back_to_mature_samples(
                 point = points[day]
                 assert money(Decimal(point["profit"])) == money(revenue_vnd / VND_PER_CNY - cost - ads * USD_CNY)
                 assert point["forecast"] is None
-            # 数据 T+1：滚动档截至昨天，今天不进本期，也就不进图表。
-            assert "2026-09-02" not in points
-            assert max(points) == "2026-09-01"
+            assert max(points) == "2026-09-02"
         shop_comparison.read_matrix(session, shops, "month", now)
         for row in shop_comparison.read_matrix(session, shops, "all", now)["rows"]:
             assert "previous" not in row and "previousDays" not in row
@@ -1145,18 +1143,17 @@ def test_comparison_http_reconciles_ads_sales_costs_and_missing_data(
         assert row["defaultPriceLines"] == 0
         assert row["days"][0]["values"]["profit"] == row["current"]["profit"]
 
-    # 数据 T+1：week/month 截至昨天，今天（09-01）的订单与广告不进本期；
-    # 本期只剩 08-31 那一单和 08-31 的广告。
-    for period in ("week", "month"):
+    for period, length in (("week", 7), ("month", 30)):
         row = get_rows(period)[0]
-        assert row["current"]["orders"] == "1"
-        assert Decimal(row["current"]["ads"]) == 5 * USD_CNY
+        assert row["current"]["orders"] == "2"
+        assert Decimal(row["current"]["ads"]) == 20 * USD_CNY
         assert row["missingPrices"] == row["defaultPriceLines"] == 1
-        assert Decimal(row["current"]["procurement"]) == 40
-        assert Decimal(row["current"]["cost"]) == 40 + 5 * USD_CNY
+        assert Decimal(row["current"]["procurement"]) == 90
+        assert Decimal(row["current"]["cost"]) == 90 + 20 * USD_CNY
         assert row["current"]["profit"] is not None
         assert row["current"]["forecast"] is None
-        assert [point["date"] for point in row["days"]][-1] == "2026-08-31"
+        assert len(row["days"]) == length
+        assert row["days"][-1]["date"] == "2026-09-01"
     row = get_rows("all")[0]
     assert row["current"]["orders"] == "2"
     assert Decimal(row["current"]["ads"]) == 20 * USD_CNY

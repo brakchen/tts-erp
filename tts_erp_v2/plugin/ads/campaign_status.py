@@ -320,7 +320,7 @@ def spu_ad_delivery_view(
     interpretation stays with :func:`campaign_status_view`; this aggregation
     only composes it and never re-implements the mapping. A linked product's
     latest explicit ``excluded`` status overrides that campaign for this SPU;
-    missing or unknown product status keeps the legacy campaign interpretation.
+    an hourly row without any membership evidence cannot confirm delivery.
     """
     snaps = list(snapshots)
     linked = len(snaps)
@@ -329,8 +329,11 @@ def spu_ad_delivery_view(
     for snapshot in snaps:
         view = campaign_status_view(snapshot, now=current)
         if view is not None:
-            if snapshot is not None and snapshot.get("product_status") == "excluded":
+            status = snapshot.get("product_status") if snapshot is not None else None
+            if status == "excluded":
                 view = {**view, "code": "excluded", "label": "已移除", "detail": None}
+            elif status != "available" and snapshot is not None and snapshot.get("source_kind") == "today":
+                continue
             observed.append(view)
     if not observed:
         return {

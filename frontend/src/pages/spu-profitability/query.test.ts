@@ -22,7 +22,7 @@ describe('profitability page scope', () => {
     expect(q).toMatchObject({ wStart: '', wEnd: '', datesTouched: false });
     const params = queryParams(q, true);
     expect(Object.fromEntries(params)).toMatchObject({
-      scope: 'focused', shop_pk: '7', profit_basis: 'model_projection', through_yesterday: 'true',
+      scope: 'focused', shop_pk: '7', profit_basis: 'model_projection',
     });
     expect(params.has('spu_ids')).toBe(false);
     expect(params.has('w_start')).toBe(false);
@@ -55,11 +55,11 @@ describe('profitability page scope', () => {
   });
   it.each([
     ['spu-roi', '?scope=all'], ['spu-roi', '?shop_pk=7'], ['focused-spus', '?shop_pk=7'],
-  ] as const)('limits %s %s history to yesterday only when both dates are empty', (profile, scope) => {
+  ] as const)('includes today in %s %s history and respects explicit dates', (profile, scope) => {
     const focused = profile === 'focused-spus';
     const q = initialQuery(profile, scope, { datesTouched: true, wStart: '', wEnd: '' });
     const params = queryParams(q, focused);
-    expect(params.get('through_yesterday')).toBe('true');
+    expect(params.get('through_yesterday')).toBeNull();
     expect(params.has('w_start')).toBe(false);
     expect(params.has('w_end')).toBe(false);
     const start = '2026-12-11', end = '2026-12-13';
@@ -92,8 +92,17 @@ describe('profitability page scope', () => {
     expect(parseAdDelivery('inactive')).toBe('inactive');
     expect(parseAdDelivery('')).toBe('all');
   });
+  it('keeps 今天 on the first of a month and counts rolling days inclusively', () => {
+    const options = datePresets('2027-01-01');
+    expect(options[0]).toMatchObject({ label: '今天', start: '2027-01-01', end: '2027-01-01' });
+    expect(options.find(({ id }) => id === '1')).toMatchObject({ start: '2026-12-31', end: '2026-12-31' });
+    expect(options.find(({ id }) => id === '7')).toMatchObject({ start: '2026-12-26', end: '2027-01-01' });
+    expect(options.find(({ id }) => id === '30')).toMatchObject({ start: '2026-12-03', end: '2027-01-01' });
+  });
   it('keeps one preset when month-to-date equals a rolling window', () => {
-    const presets = datePresets('2026-11-08');
+    const presets = datePresets('2026-11-07');
+    expect(presets.map(option => option.label)).toEqual(['今天', '昨天', '近 30 天', '本月', '全部历史']);
+    expect(presets[0]).toMatchObject({ start: '2026-11-07', end: '2026-11-07' });
     expect(presets.some((preset) => preset.id === '7')).toBe(false);
     expect(presets.find((preset) => preset.id === 'month')).toMatchObject({ start: '2026-11-01', end: '2026-11-07' });
   });
@@ -118,7 +127,7 @@ it('reads the full overview with the projection sample window on both profiles',
   const focused = queryParams(initialQuery('focused-spus', '?shop_pk=7', { projectionLookbackDays: 90 }), true);
   expect(focused.has('view')).toBe(false);
   expect(focused.get('profit_basis')).toBe('model_projection');
-  expect(focused.get('through_yesterday')).toBe('true');
+  expect(focused.get('through_yesterday')).toBeNull();
   expect(focused.get('projection_lookback_days')).toBe('90');
 });
 

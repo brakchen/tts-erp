@@ -4291,8 +4291,8 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     assert "REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh'" in calendar
     assert "timeZone: REPORTING_TIME_ZONE" in calendar
     assert "from '../../shared/reporting-time'" in query
-    assert "reportingDate(new Date())" in page and "shiftDay(today, -1)" in page
-    assert "query.datesTouched" in page and "wStart: yesterday, wEnd: yesterday" in page
+    assert "reportingDate(new Date())" in page and "shiftDay(today, -1)" in query
+    assert "query.datesTouched" in page and "wStart: today, wEnd: today" in page
     assert 'type="date"' in page and "data-date-preset={id}" in page
     assert "datePresets(today)" in page
     assert "option.start !== month.start || option.end !== month.end" in query
@@ -5146,7 +5146,7 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
     assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true\s*\}\)", page)
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '全部历史', start: '', end: ''" in query
-    assert "onPress={() => preset(start, end)}" in page
+    assert "id === 'today' ? selectToday : () => preset(start, end)" in page
     assert "if (q.wStart) params.set('w_start', q.wStart)" in query
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query
 
