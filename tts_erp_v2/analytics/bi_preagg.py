@@ -1158,6 +1158,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from tts_erp_v2.db.base import get_session_factory
 
         result = run(get_session_factory(), days=args.days, context=context)
+        if not result.skipped:
+            from .business_history import refresh
+
+            context.stage = "business_history"
+            refresh(get_session_factory())
     except Exception as error:  # noqa: BLE001 - 不把 SQL/连接串写进 journal
         print(
             json.dumps(

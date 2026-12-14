@@ -1,0 +1,62 @@
+name: visual
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'frontend/**'
+      - 'scripts/visual/**'
+      - 'tts_erp_v2/static/vendor/tabulator*'
+      - '.github/workflows/visual.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium and CJK fonts
+        run: |
+          python -m pip install playwright==1.66.0 Pillow==12.2.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Build baseline and candidate
+        run: |
+          npm ci --prefix reference/frontend
+          npm --prefix reference/frontend run build
+          npm ci --prefix frontend
+          npm --prefix frontend run build
+      - name: Capture PR base
+        run: python scripts/visual/check.py --root reference --out visual/base
+      - name: Verify candidate
+        if: ${{ !cancelled() }}
+        run: python scripts/visual/check.py --out visual/candidate --baseline visual/base
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: visual-chromium
+          path: visual/
+          retention-days: 7
+          if-no-files-found: error

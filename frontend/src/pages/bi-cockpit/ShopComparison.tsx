@@ -72,6 +72,12 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
       });
     return () => { current = false; controller.abort(); toast.close(loadingToast); if (failure) toast.close(failure); };
   }, [rootPath, period, range, refresh, revision]);
+  return <ComparisonTable data={data} shopPk={shopPk} loading={loading} failed={failed} rowCount={lastRowCount.current} />;
+}
+
+export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }: {
+  data?: Comparison; shopPk: number | null; loading: boolean; failed: boolean; rowCount?: number;
+}) {
   // 选中单店时只保留总计行与该店行（纯展示过滤；服务端始终返回全店矩阵）。
   const rows = data?.rows.filter(row => shopPk === null || row.shopPk === null || row.shopPk === shopPk) ?? [];
   // 表格是纯展示：缺失提示按可见店铺逐行列出，不依赖选中店铺之外的行。
@@ -82,7 +88,7 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
   return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
     <h1 className="text-lg font-semibold">店铺经营对比</h1>
     <div aria-busy={loading} className="grid min-w-0 gap-3">
-      {loading || failed ? <ComparisonSkeleton rowCount={lastRowCount.current} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
+      {loading || failed ? <ComparisonSkeleton rowCount={rowCount} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
       {!loading && data && rows.length > 0 && <>
         <p className="text-sm text-muted">{forecastProfitNote}</p>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">

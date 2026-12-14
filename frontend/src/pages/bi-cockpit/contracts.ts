@@ -359,3 +359,30 @@ export function decodeOutstandingProfit(value: unknown) {
 }
 
 export type OutstandingProfitSnapshot = ReturnType<typeof decodeOutstandingProfit>;
+
+
+export function decodeBusiness(value: unknown) {
+  const row = object(value);
+  const comparison = object(row.comparison) as unknown as import('./comparison').Comparison;
+  if (!Array.isArray(comparison.rows) || typeof row.empty !== 'boolean') return invalid();
+  for (const item of comparison.rows) {
+    object(item.current);
+    decodeForecastQuality(item.forecast_quality);
+  }
+  return {
+    comparison, empty: row.empty, sources: row.sources, historyAt: nullableText(row.history_at),
+    forecast_quality: decodeForecastQuality(row.forecast_quality), range: decodeRange(row.range),
+    series: array(row.series, item => decodeSeriesPoint({
+      roi_real: null, roi_breakeven: null, ad_system_actual_roi: null, ad_system_breakeven_roi: null,
+      ...object(item),
+    })),
+  };
+}
+
+export function decodeRoi(value: unknown) {
+  const row = object(value);
+  return {
+    range: decodeRange(row.range), calculatedAt: nullableText(row.calculated_at),
+    series: array(row.series, item => decodeSeriesPoint({ order_count: 0, ...object(item) })),
+  };
+}

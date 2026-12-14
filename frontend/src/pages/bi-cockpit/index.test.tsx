@@ -27,6 +27,7 @@ const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', 
 const Cockpit = (properties: PageProps) => <><BiCockpit {...properties} /><Toast.Provider /></>;
 
 const payload = {
+  empty: false, comparison: { rows: [], defaultPurchaseUnitCost: '40' },
   range: {
     start: '2026-11-01', end: '2026-11-30', days: 30, preset: 'custom',
     timezone: 'Asia/Ho_Chi_Minh', timezone_source: 'shop',
@@ -56,9 +57,9 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 }
 
 function responses(url: string) {
-  if (url.includes('/v2/bi/shop-comparison')) return json({ rows: [], rangeLabel: '按店铺当地日历' });
+  if (url.includes('/v2/bi/roi-daily')) return json(payload);
   if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
-  if (url.includes('/v2/bi/cockpit')) return json(payload);
+  if (url.includes('/v2/bi/business')) return json(payload);
   throw new Error(`Unexpected request ${url}`);
 }
 
@@ -110,7 +111,7 @@ describe('business cockpit page', () => {
   it('requests the default 最近 7 日 range and shows an actionable error with retry', async () => {
     let calls = 0;
     const fetchMock = vi.fn(async (url: string) => {
-      if (!url.includes('/v2/bi/cockpit')) return responses(url);
+      if (!url.includes('/v2/bi/business')) return responses(url);
       calls += 1;
       return calls === 1 ? json({ detail: 'TEST upstream failure' }, 500) : json(payload);
     });
@@ -119,16 +120,16 @@ describe('business cockpit page', () => {
 
     expect(await screen.findByText('经营数据加载失败')).toBeVisible();
     expect(screen.getByText(/HTTP 500/)).toBeVisible();
-    const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/cockpit'));
+    const cockpitCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/business'));
     expect(cockpitCall).toBeDefined();
-    expect(cockpitCall).toContain('profit_basis=shop_comparison');
+    expect(cockpitCall).not.toContain('profit_basis=');
     expect(cockpitCall).not.toContain('preset=');
     // 默认周期是「最近 7 日」：换算成越南日历下的绝对日期传给 cockpit。
     const week = presetToRange('week');
     expect(cockpitCall).toContain(`start_date=${week?.start}`);
     expect(cockpitCall).toContain(`end_date=${week?.end}`);
-    const comparisonCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/shop-comparison'));
-    expect(comparisonCall).toContain('period=week');
+    const comparisonCall = fetchMock.mock.calls.map(([url]) => String(url)).find((url) => url.includes('/v2/bi/roi-daily'));
+    expect(comparisonCall).toContain('start_date=');
 
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByRole('img', { name: '趋势图占位' })).toBeVisible();
@@ -142,7 +143,7 @@ describe('business cockpit page', () => {
         { ...payload.shops[0], shop_pk: 2, shop_id: 'TEST_SHOP_2', account_name: '第二店铺' },
       ],
     };
-    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(twoShops) : responses(url)));
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/business') ? json(twoShops) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
@@ -157,7 +158,7 @@ describe('business cockpit page', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
-    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+    const cockpitReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
@@ -172,7 +173,7 @@ describe('business cockpit page', () => {
     // 一次点击只发一次经营数据请求。
     expect(cockpitReads()).toHaveLength(2);
     // 同一组条件同时驱动店铺对比：对比请求也换成自选区间。
-    const comparisonReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
+    const comparisonReads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
     const latestComparison = comparisonReads().at(-1) ?? '';
     expect(latestComparison).toContain('start_date=2026-11-05');
     expect(latestComparison).toContain('end_date=2026-11-10');
@@ -204,7 +205,7 @@ describe('business cockpit page', () => {
       previous: null,
       series: [],
     };
-    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(unrestricted) : responses(url)));
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/business') ? json(unrestricted) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
@@ -232,7 +233,7 @@ describe('business cockpit page', () => {
   it('shows a loading toast while the cockpit computes and closes it once data arrives', async () => {
     let finish!: () => void;
     const fetchMock = vi.fn((url: string) => {
-      if (!url.includes('/v2/bi/cockpit')) return Promise.resolve(responses(url));
+      if (!url.includes('/v2/bi/business')) return Promise.resolve(responses(url));
       return new Promise<Response>((resolve) => { finish = () => { resolve(json(payload)); }; });
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -256,7 +257,7 @@ describe('business cockpit page', () => {
     let finish!: () => void;
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (!url.includes('/v2/bi/cockpit') || ++calls === 1) return Promise.resolve(responses(url));
+      if (!url.includes('/v2/bi/business') || ++calls === 1) return Promise.resolve(responses(url));
       return new Promise<Response>(resolve => { finish = () => resolve(json({}, 500)); });
     }));
     render(<Cockpit {...props} />);
@@ -264,7 +265,7 @@ describe('business cockpit page', () => {
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(document.querySelector('[data-cockpit-skeleton]')).toBeVisible();
     expect(screen.queryByRole('img', { name: '趋势图占位' })).toBeNull();
-    expect(screen.queryByRole('img', { name: /ROI 趋势图占位/ })).toBeNull();
+    expect(await screen.findByRole('img', { name: /ROI 趋势图占位/ })).toBeVisible();
     await act(async () => { finish(); });
     expect(await screen.findByText('经营数据加载失败')).toBeVisible();
     expect(document.querySelector('[data-cockpit-skeleton]')).toBeNull();
@@ -282,9 +283,9 @@ describe('business cockpit page', () => {
     expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
 
     const urls = fetchMock.mock.calls.map(([url]) => String(url));
-    expect(urls.filter((url) => url.includes('/v2/bi/cockpit'))).toHaveLength(1);
-    expect(urls.every((url) => url.includes('/v2/bi/cockpit')
-      || url.includes('/v2/bi/shop-comparison')
+    expect(urls.filter((url) => url.includes('/v2/bi/business'))).toHaveLength(1);
+    expect(urls.every((url) => url.includes('/v2/bi/business')
+      || url.includes('/v2/bi/roi-daily')
       || url.includes('/v2/commerce/channel-accounts'))).toBe(true);
   });
 
@@ -305,14 +306,28 @@ describe('business cockpit page', () => {
   });
 
   it('shows the daily empty state when the range has no rows', async () => {
-    const empty = { ...payload, series: [] };
-    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/cockpit') ? json(empty) : responses(url)));
+    const empty = { ...payload, empty: true, series: [] };
+    const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/') ? json(empty) : responses(url)));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
-    expect(screen.queryByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeNull();
+    expect(screen.queryByRole('img', { name: /ROI 趋势图占位/ })).toBeNull();
+  });
+
+  it('retries ROI alone while retaining business results', async () => {
+    let reads = 0;
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes('/roi-daily') && ++reads === 1 ? json({}, 500) : responses(url));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('img', { name: '趋势图占位' });
+    await screen.findByRole('button', { name: '重试 ROI' });
+    act(() => { toastQueue.clear(); });
+    await userEvent.click(screen.getByRole('button', { name: '刷新 ROI' }));
+    expect(await screen.findByRole('img', { name: /ROI 趋势图占位/ })).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes('/business'))).toHaveLength(1);
   });
 
   it('exposes a single 查询 action instead of separate apply and refresh buttons', async () => {
@@ -332,19 +347,19 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
     const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(path));
-    expect(reads('/v2/bi/cockpit')).toHaveLength(1);
-    expect(reads('/v2/bi/shop-comparison')).toHaveLength(1);
+    expect(reads('/v2/bi/business')).toHaveLength(1);
+    expect(reads('/v2/bi/roi-daily')).toHaveLength(1);
 
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(reads('/v2/bi/cockpit')).toHaveLength(2));
-    await waitFor(() => expect(reads('/v2/bi/shop-comparison')).toHaveLength(2));
+    await waitFor(() => expect(reads('/v2/bi/business')).toHaveLength(2));
+    await waitFor(() => expect(reads('/v2/bi/roi-daily')).toHaveLength(2));
     // 默认「最近 7 日」：重查仍带同一组换算日期，不带店铺过滤。
     const week = presetToRange('week');
-    const latest = reads('/v2/bi/cockpit')[1];
+    const latest = reads('/v2/bi/business')[1];
     expect(latest).toContain(`start_date=${week?.start}`);
     expect(latest).toContain(`end_date=${week?.end}`);
     expect(latest).not.toContain('shop_pk=');
-    expect(reads('/v2/bi/shop-comparison')[1]).toContain('period=week');
+    expect(reads('/v2/bi/roi-daily')[1]).toContain('start_date=');
   });
 
   it('uses one Vietnam day for both requests when 今天 is clicked, even after midnight', async () => {
@@ -363,7 +378,7 @@ describe('business cockpit page', () => {
       expect(screen.getByLabelText('开始日期')).toHaveValue(day);
       expect(screen.getByLabelText('结束日期')).toHaveValue(day);
       await waitFor(() => {
-        for (const path of ['/v2/bi/cockpit', '/v2/bi/shop-comparison']) {
+        for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
           const request = fetchMock.mock.calls.filter(([url]) => url.includes(path)).at(-1);
           const params = new URL(request?.[0] ?? '', location.origin).searchParams;
           expect(params.get('start_date')).toBe(day);
@@ -393,14 +408,14 @@ describe('business cockpit page', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '全部时间' }));
     await waitFor(() => {
-      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
       const latest = cockpitCalls.at(-1) ?? '';
       expect(latest).not.toContain('through_yesterday');
       expect(latest).not.toContain('start_date=');
       expect(latest).not.toContain('end_date=');
     });
-    const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
-    expect(comparisonCalls.at(-1)).toContain('period=all');
+    const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
+    expect(comparisonCalls.at(-1)).not.toContain('start_date=');
     expect(comparisonCalls.at(-1)).not.toContain('through_yesterday');
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
@@ -417,8 +432,8 @@ describe('business cockpit page', () => {
     // 回填后直接点「查询」仍是预设模式：对比请求发 period，不自选区间。
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() => {
-      const calls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
-      expect(calls.at(-1)).toContain('period=month');
+      const calls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
+      expect(calls.at(-1)).toContain('start_date=');
       expect(calls.at(-1)).not.toContain('through_yesterday');
     });
     expect(screen.getByRole('button', { name: '最近一个月' })).toHaveAttribute('aria-pressed', 'true');
@@ -428,11 +443,11 @@ describe('business cockpit page', () => {
     const values = { gmv: '100', orders: '5', adRoi: '3', breakeven: null, ads: '10', procurement: '40', cost: '50', profit: '-5', forecast: null };
     const row = { current: values, defaultPriceLines: 0, missingSales: 0, unlinkedLines: 0, missingLossQuantities: 0, days: [] };
     const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes('/v2/bi/shop-comparison')) return json({ defaultPurchaseUnitCost: '40', rows: [
+      if (url.includes('/v2/bi/business')) return json({ ...payload, comparison: { defaultPurchaseUnitCost: '40', rows: [
         { ...row, name: '全部店铺', shopPk: null },
         { ...row, name: '测试店铺', shopPk: 1 },
         { ...row, name: '第二店铺', shopPk: 2 },
-      ] });
+      ] } });
       return responses(url);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -447,7 +462,7 @@ describe('business cockpit page', () => {
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
 
     await waitFor(() => {
-      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
+      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
       expect(cockpitCalls.at(-1)).toContain('shop_pk=1');
     });
     // 对比表只保留总计行与选中店铺行。
