@@ -53,9 +53,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
     assets = {
         "/assets/" + p.name: p for p in (dist / "assets").iterdir() if p.is_file()
     }
-    assets["/static/vendor/tabulator.min.js"] = (
-        root / "tts_erp_v2/static/vendor/tabulator.min.js"
-    )
+    # Only a pre-migration reference build can request the retired renderer.
+    if root.resolve() != ROOT:
+        assets["/static/vendor/tabulator.min.js"] = (
+            root / "tts_erp_v2/static/vendor/tabulator.min.js"
+        )
 
     def respond(route: Route):
         req = route.request
@@ -74,16 +76,29 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
     page.route("**/*", respond)
     page.clock.set_fixed_time("2026-12-12T02:00:00Z")
     page.goto(ORIGIN + path + ("?shop_pk=1" if slug == "spu-roi" else ""))
+    if slug == "spu-roi":
+        page.locator("#rows").wait_for(state="attached")
     page.evaluate("document.fonts.ready.then(()=>true)")
 
 
-def check(page: Page, slug: str, out: Path):
+def check(page: Page, slug: str, out: Path, reference: bool = False):
     if slug == "bi-cockpit":
         targets = page.locator('main [role="img"] canvas')
         targets.nth(1).wait_for()
-    elif slug == "spu-roi":
+    elif (
+        slug == "spu-roi"
+        and reference
+        and not page.locator("#rows.erp-table-scroll").count()
+    ):
         page.locator(".tabulator-row").filter(has_text="TEST_RESULT").first.wait_for()
-        targets = page.locator(".tabulator").first
+        targets = page.locator("#rows.tabulator")
+
+    elif slug == "spu-roi":
+        page.locator("#rows tbody tr").filter(has_text="TEST_RESULT").first.wait_for()
+        targets = page.locator("#rows.erp-table-scroll")
+        page.get_by_role("checkbox", name="导出选择 TEST_RESULT").wait_for(
+            state="attached"
+        )
     else:
         page.locator("tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
         targets = page.locator(".erp-table-scroll").first
@@ -111,6 +126,15 @@ def check(page: Page, slug: str, out: Path):
             check_lines(path, i)
         else:
             check_table(target, slug, out)
+            if slug == "spu-roi" and target.evaluate(
+                "el=>el.matches('.erp-table-scroll')"
+            ):
+                target.locator("tbody .erp-profit-pick label").first.click()
+                page.get_by_role("button", name="导出已选的 1 个产品 ID").wait_for()
+                target.locator("thead .erp-profit-pick label").click()
+                page.get_by_role(
+                    "button", name="导出产品 ID（请先勾选商品）"
+                ).wait_for()
 
 
 def check_lines(path: Path, index: int):
@@ -131,8 +155,12 @@ def check_lines(path: Path, index: int):
 
 
 def check_table(target, slug: str, out: Path):
-    spu = slug == "spu-roi"
+    spu = slug == "spu-roi" and target.evaluate("el=>el.matches('.tabulator')")
     holder = target.locator(".tabulator-tableholder") if spu else target
+    product = target.locator('tbody [data-field="spu_id"]').first
+    sticky = slug == "spu-roi" and not spu
+    if sticky:
+        initial = product.bounding_box()["x"]
     for end in (False, True):
         if end:
             holder.evaluate("el=>el.scrollLeft=el.scrollWidth")
@@ -140,6 +168,10 @@ def check_table(target, slug: str, out: Path):
                 "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
             )
             target.screenshot(path=out / "end.png", animations="disabled")
+            if sticky:
+                assert abs(product.bounding_box()["x"] - initial) <= 1, (
+                    "product moved on scroll"
+                )
         result = target.evaluate(
             """(table,[spu,end])=>{
             const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
@@ -172,7 +204,10 @@ def compare(out: Path, base: Path):
         if before.size != after.size or changed > size[0] * size[1] * 0.002:
             diff.save(out / ("diff-" + path.name))
             failures.append((path.name, before.size, after.size, changed))
-    assert not failures, failures
+    if failures and out.name.startswith("spu-roi-") and (base / "legacy.txt").exists():
+        print("Review SPU renderer migration diffs", failures)
+    else:
+        assert not failures, failures
 
 
 def main():
@@ -194,6 +229,7 @@ def main():
             for slug in PAGES:
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)
+                (out / "legacy.txt").unlink(missing_ok=True)
                 page = browser.new_page(
                     viewport={"width": width, "height": 950},
                     locale="zh-CN",
@@ -205,8 +241,14 @@ def main():
                 errors = []
                 try:
                     load(page, args.root, slug, errors)
-                    check(page, slug, out)
+                    check(page, slug, out, args.root.resolve() != ROOT)
                     assert not errors, errors
+                    if (
+                        args.root.resolve() != ROOT
+                        and slug == "spu-roi"
+                        and page.locator("#rows.tabulator").count()
+                    ):
+                        (out / "legacy.txt").write_text("Tabulator", encoding="utf8")
                     if args.baseline:
                         compare(out, args.baseline / out.name)
                     print("PASS", out.name, flush=True)
