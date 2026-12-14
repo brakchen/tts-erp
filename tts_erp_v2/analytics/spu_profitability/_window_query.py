@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -124,6 +125,13 @@ log = logging.getLogger(__name__)
 # ═════════════════════════════════════════════════════════════════════
 
 
+def ranking_key(value, spend, spu_pk, ascending):
+    """Same null ordering and tie breaks for both overview and cached pages."""
+    if value is None:
+        return True, Decimal(0), Decimal(0), int(spu_pk)
+    return False, value if ascending else -value, -spend if ascending else spend, int(spu_pk)
+
+
 def _query_spu_roi(
     sess: Session,
     *,
@@ -149,6 +157,7 @@ def _query_spu_roi(
     ad_delivery: str = "all",
     model_profit: bool = False,
     model_projection: bool = False,
+    publish_current=None,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
@@ -426,7 +435,18 @@ def _query_spu_roi(
     model_spend = Decimal(0)
     model_total = None
     sources = None
-    if model_profit or model_projection:
+    groups = None
+    model_products = set()
+    if publish_current is not None:
+        from ._model_profit import order_groups
+
+        groups = list(order_groups(sess, shop_pk, w_start, w_end))
+        # _allocate always returns every product key, even for missing valuations.
+        model_products = {
+            key for _, _, orders in groups for order in orders
+            for key in order["product_pks"] if key is not None
+        }
+    elif model_profit or model_projection:
         from tts_erp_v2.analytics.forecast_audit.freshness import source_status
 
         sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
@@ -438,6 +458,7 @@ def _query_spu_roi(
         )
         model_total = forecast_total.profit(model_spend)
 
+    active_pks = set()
     for cat in wide_cats:
         pk = int(cat["spu_pk"])
         ad = ad_map.get(pk)
@@ -473,10 +494,12 @@ def _query_spu_roi(
             or refund is not None
             or rs is not None
             or facts.strict_full_loss_order_count != 0
-            or (model_profit and pk in contributions)
+            or (model_profit and (pk in contributions or pk in model_products))
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
-        if not has_activity and not (
+        if has_activity:
+            active_pks.add(pk)
+        if publish_current is None and not has_activity and not (
             include_without_activity and pk in detail_pks
         ):
             continue
@@ -676,7 +699,7 @@ def _query_spu_roi(
                 #     if model_profit else projection.projected_net_revenue_cny
                 # ),
                 "projected_net_revenue": (
-                    contributions[pk].projected_net_revenue if model_profit else None
+                    contributions[pk].projected_net_revenue if model_profit and forecast_total is not None else None
                 ),
                 # "projected_net_profit": projected_profit,
                 "projected_net_profit": projected_profit,
@@ -707,6 +730,8 @@ def _query_spu_roi(
     # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
     detail_rows = [row for row in all_rows if int(row["spu_pk"]) in detail_pks]
     wide_rows = [row for row in all_rows if int(row["spu_pk"]) in wide_pks]
+    if publish_current is not None:
+        wide_rows = [row for row in wide_rows if row["spu_pk"] in active_pks]
     # 搜索只改变明细行，不改变大盘 totals。
     listing_rows = detail_rows
     if q and shop_pk is not None:
@@ -724,11 +749,7 @@ def _query_spu_roi(
             v = price_sort_value(price_stats, sort_field, int(r["spu_pk"]))
         else:
             v = r[sort_field]
-        if v is None:
-            return (True, Decimal(0), Decimal(0), int(r["spu_pk"]))
-        primary = v if ascending else -v
-        tie = -r["spend"] if ascending else r["spend"]
-        return (False, primary, tie, int(r["spu_pk"]))
+        return ranking_key(v, r["spend"], r["spu_pk"], ascending)
 
     # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
     if ad_delivery != "all":
@@ -740,7 +761,8 @@ def _query_spu_roi(
             )
         ]
 
-    listing_rows.sort(key=_key)
+    if publish_current is None:
+        listing_rows.sort(key=_key)
 
     # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
     # 大盘口径按大盘集合（wide_rows）加总，与明细行数无关。
@@ -995,6 +1017,38 @@ def _query_spu_roi(
         # projection=projection_basis,
     )
 
+    if publish_current is not None:
+        from tts_erp_v2.analytics.forecast_audit.freshness import source_status
+
+        from ._model_profit import read_model_profit
+
+        # Publish immutable current values before the expensive ledger valuation.
+        # No temporary trading profit may appear in the model profit column.
+        current_profit = sum(
+            (current_by_spu[r["spu_pk"]].net_profit_cny for r in wide_rows), Decimal(0)
+        )
+        publish_current(ProfitabilityOverview(
+            items=tuple(SpuProfitability(**{**row, "net_profit": None}) for row in listing_rows),
+            total=len(listing_rows), totals=totals, basis=basis, price_stats=price_stats,
+            window_end=w_end,
+        ), current_profit, active_pks)
+        sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
+        contributions, forecast_total, model_spend = read_model_profit(
+            sess, shop_pk=shop_pk, catalog=wide_cats, start=w_start, end=w_end,
+            now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny, groups=groups,
+        )
+        model_total = forecast_total.profit(model_spend)
+        totals = replace(
+            totals, net_profit=model_total, projected_net_profit=model_total,
+            projected_net_revenue=forecast_total.projected_net_revenue,
+        )
+        for row in listing_rows:
+            value = contributions.setdefault(row["spu_pk"], ForecastTotal())
+            row["net_profit"] = row["projected_net_profit"] = value.profit(row["spend"])
+            row["projected_net_revenue"] = value.projected_net_revenue
+        # The staged reader owns pagination, including global forecast ranking.
+        limit = len(listing_rows)
+        offset = 0
     page = listing_rows[offset : offset + limit]
     items = tuple(SpuProfitability(**row) for row in page)
     comparison = None

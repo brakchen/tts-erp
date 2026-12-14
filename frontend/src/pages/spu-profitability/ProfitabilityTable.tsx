@@ -14,6 +14,7 @@ interface Cell { getValue(): unknown; getData(): ProfitRow; getField(): string }
 interface Row { getData(): ProfitRow }
 interface Table {
   on(name: string, handler: (...args: any[]) => void): void;
+  updateData(rows: ProfitRow[]): Promise<unknown>;
   replaceData(rows: ProfitRow[]): Promise<unknown>; setSort(sorters: { column: string; dir: string }[]): void;
   getColumns(): { getDefinition(): { field?: string }; show(): void; hide(): void }[];
   updateColumnDefinition(field: string, definition: Record<string, unknown>): Promise<unknown>;
@@ -48,6 +49,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
   const [attempt, setAttempt] = useState(0);
   const state = useRef({ rows, sort, order, prices, showShops, meta, selected, notify, onSelect, onSort, onZoom }); state.current = { rows, sort, order, prices, showShops, meta, selected, notify, onSelect, onSort, onZoom };
   // 勾选状态由页面持有（跨翻页累积），表格只负责把当前已加载行的勾选与它对齐。
+  const previewBatch = useRef<unknown>(null);
   const syncSelection = useRef<() => void>(() => {});
   const frozenWidth = (width: number) => width < 600 ? Math.max(100, Math.min(160, width - 156)) : 280;
   useEffect(() => {
@@ -94,7 +96,7 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
       };
       const instance = new Tabulator(element, {
         // 原生复选框负责勾选；普通行点击只处理主图放大，不改变导出集合。
-        selectableRows: 'highlight',
+        index: 'spu_pk', selectableRows: 'highlight',
         columns: [{ title: '', field: 'pick', width: 44, minWidth: 44, maxWidth: 44, frozen: true, headerSort: false, resizable: false, hozAlign: 'center', headerHozAlign: 'center', formatter: 'rowSelection', titleFormatter: 'rowSelection' }, { title: '商品', field: 'spu_id', frozen: true, width: frozenWidth(element.clientWidth), minWidth: 100, widthShrink: 0, variableHeight: true, headerSort: false, formatter: product },
           ...columns.map(([title, field]) => ({
             title, field, minWidth: 96, hozAlign: 'right', headerHozAlign: 'right', headerSort: true, formatter,
@@ -143,6 +145,16 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
   useEffect(() => {
     if (!ready || !table.current) return;
     const instance = table.current;
+    const previous = previewBatch.current;
+    previewBatch.current = meta.forecast_pending ? meta.batch : null;
+    // Only patch an already rendered preview of this exact page and row order.
+    if (previous && previous === meta.batch && !meta.forecast_pending && rows.length) {
+      const visible = instance.getRows();
+      if (visible.length === rows.length && visible.every((row, i) => row.getData().spu_pk === rows[i].spu_pk)) {
+        void instance.updateData(rows).then(() => syncSelection.current()).catch(() => setFailed('表格更新失败，请刷新重试'));
+        return;
+      }
+    }
     suppress.current = true;
     let field = sort; for (const [, metric, prefix] of priceGroups) for (const kind of ['mean', 'median']) if (sort === prefix + (kind === 'mean' ? 'Mean' : 'Median')) field = `priceStats.${metric}.${kind}`;
     instance.setSort(field === 'roi_real' ? [] : [{ column: field, dir: order }]); suppress.current = false;

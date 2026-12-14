@@ -76,7 +76,13 @@ credential kinds:
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
-SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+未指定 `stage` 的调用继续读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+
+标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、`through_yesterday=true`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
+
+- `meta.forecast_pending=true` 时，`current_net_profit` 已就绪，预测金额为空，按预测利润排序时暂不出行。最终响应整页替换预览，禁止将当前净利润当作模型值。分阶段模式仅返回展示列、必要标识和行级质量，商品预测净利润取 `items[].net_profit`。
+- `stage=rows` 复用批次，支持切换商品 ID、上下架、投广、排序与分页。汇总仍覆盖授权范围。批次按用户、授权店铺与日期隔离，每次重读校验授权，完成后最多保留 60 秒、每进程 16 批。失效时 rows 自动重算。主动查询换新标识。跨进程不共享缓存，多进程部署需要同批次粘性路由才能保证预览和复用。
+- 完整 overview 兼容契约如下。
 
 传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 

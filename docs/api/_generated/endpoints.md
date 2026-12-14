@@ -365,6 +365,8 @@ Queue one immediate run in the API process background task runner.
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
 | through_yesterday | query | 否 | boolean | default=False |
+| stage | query | 否 | string enum[current, forecast, rows] nullable | — |
+| batch | query | 否 | string nullable | minLength=16, maxLength=64 |
 
 响应：
 
