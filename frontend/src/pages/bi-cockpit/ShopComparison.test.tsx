@@ -144,7 +144,9 @@ it('shows server coverage including cancellations and keeps a partially valued p
   expect(within(partial).getByText('127.25')).toBeVisible();
   expect(within(partial).getByText('覆盖 62.50% · 补估 2 单')).toBeVisible();
   expect(within(partial).getByText('部分汇总 · 1 单未计入')).toBeVisible();
-  expect(within(partial).getByTitle(/5\/8 单，含取消/)).toBeVisible();
+  await userEvent.click(within(partial).getByRole('button', { name: '127.25' }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('5/8 单，含取消');
+  await userEvent.click(screen.getByRole('button', { name: '关闭说明' }));
   expect(within(table).getByText('无法估值 · 1 单未计入')).toBeVisible();
 });
 

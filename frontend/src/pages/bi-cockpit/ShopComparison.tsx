@@ -101,8 +101,10 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
                 const quality = k === 'forecast' ? displayForecastQuality(row.forecast_quality) : undefined;
-                return <td key={k} className="px-2 py-0.5 leading-tight" title={quality && [quality.detail, quality.estimated].filter(Boolean).join(' · ')}>
-                  <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                return <td key={k} className="px-2 py-0.5 leading-tight">
+                  <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{quality
+                    ? <Hint label={formatValue(n, k)} detail={[row.name + ' · 预测净利', quality.detail, quality.estimated, quality.missing].filter(Boolean).join('\n')} />
+                    : formatValue(n, k)}</span>
                   {quality?.missing && <span className="block text-xs font-normal text-muted">{[quality.coverage, quality.estimated].filter(Boolean).join(' · ')}</span>}
                   {quality?.missing && <span className="block text-xs font-semibold text-danger">{quality.missing}</span>}
                 </td>;
