@@ -1115,6 +1115,17 @@ def post_collection_lease(
         generation=generation,
         action=payload.action,
     )
+    if payload.action in ("acquire", "release") or not data["owned"]:
+        log.info(
+            "ad_collection_lease action=%s seller=%r advertiser=%r instance=%s version=%s owned=%s generation=%s",
+            payload.action,
+            payload.scope.sellerId,
+            payload.scope.advertiserId,
+            collector["instanceId"],
+            collector["pluginVersion"],
+            data["owned"],
+            data["generation"],
+        )
     return JSONResponse(content={"code": 0, "requestId": request_id, "data": data})
 
 

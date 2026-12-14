@@ -57,7 +57,22 @@ T+0 使用 `kind=today` 写 `plugin.ad_daily`，与 T-1 按自然键保存最新
 轮次数据新鲜度按 completed 轮次的最大 `observed_at` 判断；旧快照重放不刷新数据时间。完整协议见
 [广告 T+0 小时级同步](../design/ads-t0-hourly-sync.md)。
 
-### 多设备排查
+### 0.1.269 起的主备采集
+
+部署包含 0116_ad_collection_leases 的 ERP 后，再更新广告插件。每个卖家和广告账户共用一条 plugin.ad_collection_leases。先在 6 店两台设备更新，核对弹窗角色、实例编号和日志 ad_collection_lease 中的 acquire 结果。两端均需绑定正确且已登录的广告页。首个申请成功的实例成为主设备，续约约 30 秒一次，租约 180 秒有效。备用设备正常情况下每分钟检查一次。主设备关闭浏览器或断电后通常在 3～4 分钟内接管，后台休眠、网络中断或页面不可用会推迟接管。恢复的设备不抢占。弹窗主动释放后冷却 3 分钟。
+
+默认 enforced=false 仅放行无授权序号的旧插件。新版始终检查授权。核对两端的版本和实例、观察至少一轮完整小时任务、确认不再有旧插件请求后，由生产运维按 seller_id 和 advertiser_id 将该行 enforced 设为 true。切换前后保留本行，禁止重置 lease_generation。回退旧插件前先将该行 enforced 改回 false。旧版仍能访问平台，强制校验只能阻止其写入 ERP。
+
+```sql
+SELECT seller_id, advertiser_id, instance_id, plugin_version, lease_generation,
+       enforced, heartbeat_at, expires_at, expires_at > now() AS live, task_success_at
+FROM plugin.ad_collection_leases WHERE seller_id = :seller AND advertiser_id = :advertiser;
+```
+
+接管后使用已完成的小时、状态和发现时间调度。历史补采按已有覆盖和本地计划清单检查，首次接管缺少清单时重新发现。未完成的受控小时任务在交接时标记 superseded_at，过期队列不会以新身份重放。排查时检查 plugin.ad_sync_runs 的 instance_id、lease_generation、completed_at、superseded_at。租约过期时先查绑定页、ERP 连通性及浏览器是否休眠。
+
+### 旧版多设备排查
+
 
 从插件 0.1.268 起，导出诊断的 `instanceId` 可与下方原始上报按安装实例核对。空值表示未收到有效标识。版本反映发送时的插件，旧队列可能跨版本重放。若浏览器配置被整份复制，实例 ID 也可能相同。开始和结束请求可在服务端 `today_run` 日志中按 snapshot_id 关联。
 
