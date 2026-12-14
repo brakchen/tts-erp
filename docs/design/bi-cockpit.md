@@ -231,6 +231,6 @@ PostgreSQL 回滚，不留半成品。
 
 页面并行读取 GET /v2/bi/business 和 GET /v2/bi/roi-daily。两者共用可选 shop_pk 和成对的 start_date、end_date，越南自然日，省略日期表示全部历史。各自返回 range、series 和 calculated_at。经营响应另含 comparison、empty、sources、forecast_quality、history_at。单店仅筛选趋势和表格可见行，保留授权 3 至 8 店总计。对比表省略 days。旧接口仍可用。
 
-bi_preagg 命令在日常任务之后用独立只读快照计算截至越南昨日的每日经营分量，按店写入 analytics.bi_business_history，整批提交。全量更新覆盖历史修正，成本随历史增长。观察定时任务耗时和 business_history 阶段失败日志。新旧汇率、预测运行、日期、覆盖店铺或批次不匹配、超过 15 分钟、无日期已支付订单影响全部历史时回退实时。今天实时估值。历史可能滞后一轮，history_at 显示历史快照时间。TTS_ERP_BI_PREAGG_READ=0 可禁用两条接口的汇总读取。
+bi_preagg 命令在日常任务之后用独立只读快照计算截至越南昨日的每日经营分量，按店写入 analytics.bi_business_history，整批提交。全量更新覆盖历史修正，成本随历史增长。观察定时任务耗时和 business_history 阶段失败日志。新旧汇率、预测运行、日期、覆盖店铺或批次不匹配、超过 15 分钟、无日期已支付或取消订单影响全部历史时回退实时。今天实时估值。历史可能滞后一轮，history_at 显示历史快照时间。TTS_ERP_BI_PREAGG_READ=0 可禁用两条接口的汇总读取。
 
 ROI 只校验本期，广告写入晚于日汇总时回退日级引擎。两个响应分别使用只读事务，不保证跨请求同一数据库快照。回退前端可恢复原版，旧接口及旧响应不依赖新表。

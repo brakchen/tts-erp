@@ -1315,8 +1315,25 @@ def test_business_history_matches_live_and_skips_historical_valuation(
     def unexpected_read(*args, **kwargs):
         pytest.fail("covered historical days should not read orders again")
 
-    monkeypatch.setattr(shop_comparison, "read_shop_days", unexpected_read)
-    cached = panel()
+    with monkeypatch.context() as guard:
+        guard.setattr(shop_comparison, "read_shop_days", unexpected_read)
+        cached = panel()
     assert cached["history_at"] is not None
     assert cached["series"] == live["series"]
     assert cached["comparison"] == live["comparison"]
+
+    with Session(db_engine) as session:
+        _seed_cancelled_full_loss(
+            session, shop_pk=seeded["shop_pk"], spu_pk=seeded["spu_pk"],
+            order_id="TEST_COCKPIT_UNDATED_LOSS", at=datetime(2026, 9, 1, 8, tzinfo=UTC),
+        )
+        session.execute(text("""
+            UPDATE commerce.sales_orders SET order_time = NULL, paid_at = NULL
+            WHERE order_id = 'TEST_COCKPIT_UNDATED_LOSS' AND shop_pk = :pk
+        """), {"pk": seeded["shop_pk"]})
+        session.commit()
+    headers = {"X-API-Key": readonly_key}
+    unbounded = api_client.get("/v2/bi/business", headers=headers).json()
+    assert unbounded["history_at"] is None
+    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    assert unbounded["comparison"] == api_client.get("/v2/bi/business", headers=headers).json()["comparison"]

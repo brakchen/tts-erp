@@ -1825,7 +1825,12 @@ def _business(session, shops, shop_pk, start, end, now, rates):
                or sc.comparison_number(s) is not None]
     pks = [int(shop["shop_pk"]) for shop in targets]
     cached, stamp = {}, None
-    if _preagg_read_enabled() and (start or not _spu_preagg_has_undated_paid_orders(session, shop_pks=pks)):
+    # Comparison includes cancellations as well as paid orders. Undated
+    # losses belong in all-time totals but cannot occupy a calendar bucket.
+    if _preagg_read_enabled() and (start or not session.scalar(
+        text(_SPU_PREAGG_UNDATED_ORDERS_SQL),
+        {"shop_pks": pks, "paid_statuses": [*PAID_SALES_ORDER_STATUSES, "CANCELLED"]},
+    )):
         cached, stamp = history.load(session, pks, now, rates, start, end)
     periods = []
     daily = defaultdict(sc.Facts)
