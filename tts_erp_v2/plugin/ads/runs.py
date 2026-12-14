@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+from tts_erp_v2.plugin.ads.leases import mark_success
 
 
 class InvalidAdRun(ValueError):
@@ -33,6 +36,8 @@ def start_today_run(
     observed_at: datetime,
     listed_campaign_count: int,
     selected_campaign_ids: list[str],
+    instance_id: UUID | None = None,
+    generation: int | None = None,
 ) -> dict[str, Any]:
     selected = sorted(selected_campaign_ids)
     if endpoint != "/oec_ads/shopping/v1/oec/stat/post_product_list":
@@ -55,6 +60,8 @@ def start_today_run(
         "observed_at": observed_at,
         "listed_campaign_count": listed_campaign_count,
         "selected_campaign_ids": selected,
+        "instance_id": instance_id,
+        "lease_generation": generation,
     }
     sess.execute(
         text(
@@ -62,11 +69,11 @@ def start_today_run(
             INSERT INTO plugin.ad_sync_runs (
                 snapshot_id, seller_id, advertiser_id, endpoint, day,
                 started_observed_at, observed_at,
-                listed_campaign_count, selected_campaign_ids
+                listed_campaign_count, selected_campaign_ids, instance_id, lease_generation
             ) VALUES (
                 :snapshot_id, :seller_id, :advertiser_id, :endpoint, :day,
                 :started_observed_at, :observed_at,
-                :listed_campaign_count, CAST(:selected_campaign_ids AS JSONB)
+                :listed_campaign_count, CAST(:selected_campaign_ids AS JSONB), :instance_id, :lease_generation
             ) ON CONFLICT (snapshot_id) DO NOTHING
             """
         ),
@@ -78,6 +85,18 @@ def start_today_run(
         ),
         {"snapshot_id": snapshot_id},
     ).one()
+    if row.superseded_at is not None or row.lease_generation != generation:
+        raise InvalidAdRun("collection run was superseded")
+    if generation is not None and row.instance_id != instance_id:
+        raise InvalidAdRun("different collector")
+    if generation is not None and row.completed_at is None:
+        sess.execute(
+            text("""
+            UPDATE plugin.ad_collection_leases SET task_success_at=task_success_at - 'today'
+            WHERE seller_id=:seller_id AND advertiser_id=:advertiser_id
+        """),
+            params,
+        )
     for field in (
         "seller_id",
         "advertiser_id",
@@ -102,6 +121,7 @@ def complete_today_run(
     advertiser_id: str,
     snapshot_id: str,
     observed_at: datetime,
+    generation: int | None = None,
 ) -> dict[str, Any]:
     row = sess.execute(
         text(
@@ -111,6 +131,8 @@ def complete_today_run(
     ).first()
     if row is None or row.seller_id != seller_id or row.advertiser_id != advertiser_id:
         raise RunNotFound("today run was not found in the requested scope")
+    if row.superseded_at is not None or row.lease_generation != generation:
+        raise InvalidAdRun("collection run was superseded")
     if observed_at < row.started_observed_at:
         raise InvalidAdRun(
             "complete observedAt cannot precede the run start observation"
@@ -156,6 +178,8 @@ def complete_today_run(
         ),
         {"snapshot_id": snapshot_id, "observed_at": observed_at},
     ).one()
+    if generation is not None:
+        mark_success(sess, {"seller": seller_id, "advertiser": advertiser_id}, "today")
     sess.commit()
     return dict(completed._mapping)
 

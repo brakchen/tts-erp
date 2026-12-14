@@ -88,6 +88,7 @@ DEFAULT_CORS_ALLOW_HEADERS = [
     "X-Protocol-Version",
     "X-Plugin-Version",
     "X-Plugin-Instance-Id",
+    "X-Collection-Generation",
     "Content-Type",
 ]
 
