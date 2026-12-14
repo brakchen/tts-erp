@@ -1,6 +1,7 @@
+import { ReadToast } from '../../shared/read-toast';
 import PageIntro from '../../shared/PageIntro';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Table } from '@heroui/react';
+import { Button, Table } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 
@@ -46,8 +47,8 @@ export default function BuyAssistantRefunds({ bootstrap }: PageProps) {
     <PageIntro eyebrow="BUY ASSISTANT" title="退款记录台账" description="buy-assistant 插件「退款管理」上报的退款订单，按订单号去重，全站共享。" />
     <div className="erp-toolbar"><Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>刷新记录</Button>
     <p>按创建时间倒序，最多展示最近 5000 条。「自动记录」来自插件点「取消出货信息」。</p></div>
-    {state.loading && <p role="status">加载退款记录中…</p>}
-    {state.error && <Alert status="danger"><Alert.Content><Alert.Title>退款记录不可用</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>重试加载</Button></Alert.Content></Alert>}
+    <ReadToast loading={state.loading} title="加载退款记录中…" />
+    <ReadToast title="退款记录不可用" error={state.error} blocked={state.blocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试加载" />
     {rows && <section className="min-w-0 space-y-2"><h2>退款记录（{rows.length} 条）</h2>
       <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="退款记录">
         <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>订单号</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">来源</Table.Column><Table.Column className="erp-table-column">创建者</Table.Column><Table.Column className="erp-table-column">创建时间</Table.Column><Table.Column className="erp-table-column">更新时间</Table.Column></Table.Header>

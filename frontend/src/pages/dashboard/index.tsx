@@ -1,6 +1,7 @@
+import { ReadToast } from '../../shared/read-toast';
 import { decodeShopAlias, displayShopName } from '../../shared/shop-name';
 import PageIntro from '../../shared/PageIntro';
-import { Alert, Button, Card, Link, Table } from '@heroui/react';
+import { Button, Card, Link, Table } from '@heroui/react';
 import { buttonVariants } from '@heroui/styles';
 import { pathFor } from '../../shared/api/paths';
 import { useRealtimeRead } from '../../shared/realtime';
@@ -45,10 +46,10 @@ const decodeSync: Decoder<SyncStatus> = (value) => {
 
 function useDashboardRead<T>(rootPath: string, path: string, decode: Decoder<T>, refreshInterval?: number) {
   const read = useRealtimeRead<T>({ root: rootPath, path, decode, intervalMs: refreshInterval ?? 0 });
-  return { data: read.data, loading: read.loading, error: read.error, retryBlocked: read.blocked, retry: read.retry };
+  return { data: read.data, loading: read.loading && !read.background, error: read.error, retryBlocked: read.blocked, retry: read.retry };
 }
 function ReadFeedback({ state, label }: { state: ReadState<unknown> & { retry: () => void }; label: string }) {
-  return <>{state.loading && <p role="status">{label}加载中…</p>}{state.error && <Alert status="danger"><Alert.Content><Alert.Title>{label}加载失败</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.retryBlocked} onPress={state.retry}>重试{label}</Button></Alert.Content></Alert>}</>;
+  return <><ReadToast loading={state.loading} title={`${label}加载中…`} /><ReadToast title={`${label}加载失败`} error={state.error} blocked={state.retryBlocked} retry={state.retry} retryLabel={`重试${label}`} /></>;
 }
 function formatTime(value: string | null | undefined) {
   return !value || Number.isNaN(Date.parse(value)) ? '—' : new Date(value).toLocaleString();

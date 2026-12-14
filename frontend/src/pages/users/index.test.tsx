@@ -111,5 +111,5 @@ it.each([undefined, { admin: false, readwrite: false }])('fails closed on capabi
   expect(screen.getByText(/维护需要 readwrite 权限/)).toBeVisible();
 });
 it('distinguishes forbidden list from empty list and never renders raw server errors', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'TEST_RAW_SECRET' }, 403))); await mount(); expect(await within(screen.getByRole('tabpanel', { name: '用户' })).findByText(/读取失败（HTTP 403）/)).toBeVisible(); expect(screen.queryByText('暂无用户')).toBeNull(); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET');
+  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'TEST_RAW_SECRET' }, 403))); await mount(); expect((await screen.findAllByText(/读取失败（HTTP 403）/))[0]).toBeVisible(); expect(screen.queryByText('暂无用户')).toBeNull(); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET');
 });

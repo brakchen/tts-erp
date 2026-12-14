@@ -1,3 +1,4 @@
+import { Toast, toastQueue } from '@heroui/react';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,12 +24,12 @@ function responses(url: string) {
   if (url.endsWith('/sync/status')) return json({ server_time: '2026-10-23T10:00:00Z', jobs: [job] });
   throw new Error(`Unexpected request ${url}`);
 }
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { toastQueue.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('dashboard page', () => {
   it('exposes grouped quick actions and labelled shop columns without flattening the overview', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => responses(url)));
-    render(<Dashboard {...props} />);
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
     await screen.findByText(shop.shop_id);
     const actions = screen.getByRole('navigation', { name: '快速导航' });
     expect(within(actions).getAllByRole('link')).toHaveLength(props.bootstrap.navigation.length);
@@ -46,7 +47,7 @@ describe('dashboard page', () => {
       if (++polls === 1) return json({ detail: 'TEST throttled' }, 429, { 'Retry-After': String(seconds) });
       return responses(url);
     }));
-    const view = render(<Dashboard {...props} />);
+    const view = render(<><Dashboard {...props} /><Toast.Provider /></>);
     await act(async () => {});
     expect(screen.getByRole('button', { name: '重试同步状态' })).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(seconds * 500); });
@@ -71,7 +72,7 @@ describe('dashboard page', () => {
       return json({ server_time: '2026-10-23T10:00:00Z', jobs: [{ ...job, job_name: polls === 1 ? 'TEST_initial' : 'TEST_current' }] });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const view = render(<Dashboard {...props} />);
+    const view = render(<><Dashboard {...props} /><Toast.Provider /></>);
     await act(async () => {});
     expect(screen.getByText('TEST_initial')).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -89,7 +90,7 @@ describe('dashboard page', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('channel-accounts')
       ? json([shop], 200, header === null ? {} : { 'X-Total-Count': header })
       : url.endsWith('/coverage') ? json({ missing_cost_spus: null }) : responses(url)));
-    render(<Dashboard {...props} />);
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
     await screen.findByText(shop.shop_id);
     expect(screen.getByRole('region', { name: '已注册店铺总数' })).toHaveTextContent('—');
     expect(screen.getByRole('region', { name: 'SPU 总数' })).toHaveTextContent('—');
@@ -105,7 +106,7 @@ describe('dashboard page', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
-    render(<Dashboard {...props} />);
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 403/)).toBeVisible();
     expect(screen.getByText(/HTTP 503/)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/TEST shops denied|TEST coverage unavailable/);
@@ -127,7 +128,7 @@ describe('dashboard page', () => {
       return responses(url);
     }));
     const user = userEvent.setup();
-    render(<Dashboard {...props} />);
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 500/)).toBeVisible();
     expect(screen.getByText(/HTTP 429/)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/TEST health error|TEST sync limit/);
@@ -144,9 +145,10 @@ describe('dashboard page', () => {
     const stale = new Promise<Response>((resolve) => { release = resolve; });
     const fetchMock = vi.fn(async (url: string) => url.startsWith('/tts/') ? stale : responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    const view = render(<Dashboard {...props} />);
-    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
-    view.rerender(<Dashboard bootstrap={{ ...props.bootstrap, rootPath: '', navigation: [] }} />);
+    const view = render(<><Dashboard {...props} /><Toast.Provider /></>);
+    expect(await screen.findByText('店铺加载中…')).toBeVisible();
+    expect(view.container.querySelector('p[role="status"]')).toBeNull();
+    view.rerender(<><Dashboard bootstrap={{ ...props.bootstrap, rootPath: '', navigation: [] }} /><Toast.Provider /></>);
     await screen.findByText(shop.shop_id);
     await act(async () => release(json({}))) ;
     expect(screen.getByRole('region', { name: 'SPU 总数' })).toHaveTextContent('4299');
@@ -157,7 +159,7 @@ describe('dashboard page', () => {
   it('renders authorized links, header shop total, backend coverage and honest health/sync using GET only', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
-    render(<Dashboard {...props} />);
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(shop.shop_id)).toBeVisible();
     expect(screen.getByText('全店铺 (812)')).toBeVisible();
     expect(screen.getByRole('region', { name: '已注册店铺总数' })).toHaveTextContent('812');
@@ -186,7 +188,7 @@ describe('dashboard page', () => {
 it.each(['TEST_alias', '', null])('uses alias or platform name in the dashboard (%s)', async (shop_alias) => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('channel-accounts')
     ? json([{ ...shop, shop_alias }], 200, { 'X-Total-Count': '1' }) : responses(url)));
-  render(<Dashboard {...props} />);
+  render(<><Dashboard {...props} /><Toast.Provider /></>);
   const grid = await screen.findByRole('grid', { name: '已注册店铺' });
   // React Aria 的 Table 集合行在表壳挂载后的下一个渲染 pass 才出现，getByText 会与之竞态。
   expect(await within(grid).findByText(shop_alias || shop.account_name)).toBeVisible();

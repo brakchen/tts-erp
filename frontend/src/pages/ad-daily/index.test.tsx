@@ -139,7 +139,7 @@ it('distinguishes null from zero, empty results and malformed successes', async 
   api({ ...payload, items: [{ ...row, mixed_real_cost: null }] }); const view = await mount(); await screen.findByText('TEST_CAMPAIGN');
   expect(within(screen.getByRole('grid')).getAllByText('—').length).toBeGreaterThan(0); view.unmount();
   api({ ...payload, items: [], total: 0 }); const empty = await mount(); expect(await screen.findByText('暂无广告日数据')).toBeVisible(); empty.unmount();
-  api({}); await mount(); expect(await screen.findByRole('alert')).toHaveTextContent('数据格式不符合约定');
+  api({}); await mount(); expect(await screen.findByText(/数据格式不符合约定/)).toBeVisible();
 });
 it.each([401,403,429,500])('shows safe HTTP %s failure, manual retry only, never raw response detail', async (status) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -207,7 +207,7 @@ it('keeps options errors separate from usable rows and retries options explicitl
   let optionsCalls = 0;
   const fetcher = vi.fn(async (url: string) => url.endsWith('/options') && ++optionsCalls === 1 ? new Response('{}', { status: 403 }) : json(url.endsWith('/options') ? options : payload));
   vi.stubGlobal('fetch', fetcher); await mount(); expect(await screen.findByText('TEST_CAMPAIGN')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('筛选项');
+  expect(await screen.findByText(/筛选项：/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '刷新数据' }));
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull()); expect(optionsCalls).toBe(2);
 });

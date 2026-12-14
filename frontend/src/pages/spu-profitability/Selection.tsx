@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Tag, TagGroup, TextField } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -13,6 +14,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
 }) {
   const [draft, setDraft] = useState<string[]>(applied); const [choices, setChoices] = useState<Option[]>([]);
   const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(false); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('');
   const notify = useOperationToast();
   const [revision, setRevision] = useState(0); const [needsCheck, setNeedsCheck] = useState(() => focused && performance.now() < fence.current); const [cooldown, setCooldown] = useState(() => performance.now() < fence.current);
@@ -53,22 +55,25 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
     // An applied standard selection has a separate effect; only shop/profile invalidates this lifetime.
   }, [root, shopPk, focused, revision]);
   useEffect(() => {
+    setSearching(false);
     if (!shopPk || !query.trim() || busy || needsCheck || performance.now() < notBefore.current) return;
     const controller = new AbortController(); const timer = setTimeout(() => {
+      setSearching(true);
       const params = new URLSearchParams({ shop_pk: shopPk, q: query, limit: '50' });
       void withinRequestLifetime(controller, (signal) => requestJson<unknown>(root, `${optionsPath}?${params}`, { signal }, parseIdentityJson)).then(({ data }) => {
         const result = decodeOptions(data); if (!controller.signal.aborted) setChoices((old) => [...new Map([...old.filter((item) => draft.includes(item.spu_id)), ...result].map((item) => [item.spu_id, item])).values()]);
-      }).catch((error: unknown) => { if (!controller.signal.aborted) { hold(error); setNotice(error instanceof Error ? error.message : '商品搜索失败'); } });
+      }).catch((error: unknown) => { if (!controller.signal.aborted) { hold(error); notify.failure('商品搜索失败', error instanceof Error ? error.message : undefined); } })
+        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [root, shopPk, query, draft, busy, needsCheck]);
+  }, [root, shopPk, query, draft, busy, needsCheck, notify]);
   async function change(next: string[]): Promise<boolean> {
     if (pending.current || loading || cooldown || needsCheck || blocked || performance.now() < notBefore.current) return false;
     if (!focused) { if (next.length > 100) { notify.warning('最多选择 100 个 SPU'); return false; } setDraft(next); setNotice(''); return true; }
     if (!canWrite || !shopPk || forbidden) return false;
     const add = next.filter((id) => !draft.includes(id)); const remove = draft.filter((id) => !next.includes(id));
     if (!add.length && !remove.length) return true;
-    pending.current = true; setBusy(true); setNotice('正在保存…'); const scope = lifetime.current;
+    pending.current = true; setBusy(true); setNotice(''); const scope = lifetime.current;
     try {
       // One explicit mutation at a time; never replay a failed or uncertain PATCH.
       const { data: raw } = await withinRequestLifetime(new AbortController(), (signal) => requestJson<unknown>(root, `/v2/reporting/focused-spus/${shopPk}`, { method: 'PATCH', signal, body: JSON.stringify({ addSpuIds: add, removeSpuIds: remove }) }, parseIdentityJson), scope?.signal);
@@ -144,7 +149,11 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
     {query.trim() && <fieldset id={focused ? 'focused-spu-select' : 'filter-spu-ids'} aria-label={focused ? '重点关注 SPU 多选' : '批量选择 SPU'} disabled={disabled} className="space-y-2"><legend className="sr-only">搜索结果</legend><div className="max-h-48 space-y-2 overflow-y-auto">{options.map((item) => <Checkbox key={item.spu_id} isSelected={draft.includes(item.spu_id)} isDisabled={disabled} onChange={(checked) => { void change(checked ? [...draft, item.spu_id] : draft.filter((id) => id !== item.spu_id)); }}><Checkbox.Content className="min-w-0 break-all"><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>{item.spu_id} · {item.title ?? '无标题'} · {item.status ?? '未知状态'}</Checkbox.Content></Checkbox>)}</div></fieldset>}
     {focused && !canWrite && <p>当前为只读权限；可浏览关注商品，修改需要 readwrite。</p>}
     {forbidden && <p role="alert">服务端拒绝修改此店铺的关注清单；重新读取事实不会解除写权限限制。</p>}
-    {loading && <p role="status">正在读取完整关注清单…</p>}{notice && <p id="spu-filter-feedback" role={needsCheck ? 'alert' : 'status'} className="break-all">{notice}</p>}
-    {focused && needsCheck && <Button variant="secondary" isDisabled={busy || cooldown} onPress={() => { if (performance.now() >= notBefore.current) setRevision((value) => value + 1); }}>重新读取关注事实</Button>}
+    <ReadToast loading={searching} title="正在搜索商品…" />
+    <ReadToast loading={loading} title="正在读取完整关注清单…" />
+    {!needsCheck && <ReadToast title="SPU 选择提示" error={notice} />}
+    {focused && needsCheck && !notice && <Button variant="secondary" isDisabled={busy || cooldown} onPress={() => { if (performance.now() >= notBefore.current) setRevision((value) => value + 1); }}>重新读取关注事实</Button>}
+    {focused && needsCheck && notice && <ReadToast title="关注清单需要核对" error={notice} blocked={busy || cooldown}
+      retry={() => { if (performance.now() >= notBefore.current) setRevision((value) => value + 1); }} retryLabel="重新读取关注事实" />}
   </section>;
 }

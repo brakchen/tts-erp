@@ -1,8 +1,9 @@
-import { Alert, Button } from '@heroui/react';
+import { ReadToast } from '../../shared/read-toast';
+import { Button } from '@heroui/react';
 import type { Batch, Counts, Hold } from './contracts';
 
 export function ReadError({ name, error }: { name: string; error?: string }) {
-  return error && <Alert status="danger"><Alert.Content><Alert.Title>{name}暂不可用</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>;
+  return <ReadToast title={`${name}暂不可用`} error={error} />;
 }
 export function Facts({ items }: { items: [string, string | number | null | undefined][] }) {
   return <dl className="grid min-w-0 gap-x-6 gap-y-2 sm:grid-cols-2">{items.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-sm text-muted">{label}</dt><dd className="break-words">{value ?? '—'}</dd></div>)}</dl>;

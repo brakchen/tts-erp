@@ -1,3 +1,4 @@
+import { Toast, toastQueue } from '@heroui/react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,8 +19,8 @@ const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.st
 const mockFetch = () => vi.fn().mockImplementation((url: string) => Promise.resolve(json(
   String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
     : String(url).includes('/statuses') ? statuses : page)));
-async function mount() { const { default: Page } = await pageLoader('after-sales')(); return render(<Page {...props} />); }
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+async function mount() { const { default: Page } = await pageLoader('after-sales')(); return render(<><Page {...props} /><Toast.Provider /></>); }
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('after-sales page', () => {
   it('renders case list with type/status/reason labels and escapes line content', async () => {

@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Chip, Drawer, Label, TextArea, TextField, buttonVariants } from '@heroui/react';
@@ -23,9 +24,11 @@ function ClipPreview({ jobId, root, first }: { jobId: string; root: string; firs
   const title = first ? '首段成片' : '成片预览';
   return <section aria-label={title} className="space-y-2">
     <h3 className="erp-section-heading">{title}</h3>
-    {artifacts.loading && <p role="status">正在读取成片…</p>}
-    {(artifacts.error || failed || (artifacts.data && !final)) && <div className="rh-empty space-y-2">
-      <p role="status">{artifacts.error || '成片暂时无法预览。'}</p>
+    <ReadToast loading={artifacts.loading} title="正在读取成片…" />
+    <ReadToast title="成片读取失败" error={artifacts.error} retryLabel="重新读取成片"
+      retry={() => { setFailed(false); setRevision((n) => n + 1); }} />
+    {!artifacts.error && (failed || (artifacts.data && !final)) && <div className="rh-empty space-y-2">
+      <p role="status">成片暂时无法预览。</p>
       <Button size="sm" variant="secondary" onPress={() => { setFailed(false); setRevision((n) => n + 1); }}>重新读取成片</Button>
     </div>}
     {final && !failed && <video aria-label={title} className="mx-auto max-h-72 max-w-full" controls playsInline
@@ -65,7 +68,7 @@ function JobDetail({ jobId, root, revision, canWrite, admin, stopping, run }: {
   const job = detail.data;
   return <section className="space-y-3 rounded-xl border p-4" aria-label="单任务详情">
     <h3 className="erp-section-heading">单任务详情</h3>
-    {detail.loading && !job && <p role="status">正在读取任务…</p>}{detail.error && <p role="alert">{detail.error}</p>}
+    <ReadToast loading={(detail.loading && !detail.background) || artifacts.loading} title="正在读取任务…" /><ReadToast title="读取失败" error={detail.error} />
     {job && <><p className="break-all">{job.identity.originalFilename} · {job.identity.humanName} · {job.identity.templateName}{job.identity.clip}</p>
       <p>{statuses[job.status] ?? job.status} · seed {job.seed}</p>{job.error && <p role="status">{job.error}</p>}
       {canWrite && ['DOWNLOAD_FAILED', 'FINALIZE_FAILED', 'TRACKING_INTERRUPTED'].includes(job.status) && <Button onPress={() => { void run('/jobs/' + job.id + '/recover'); }}>{stopping && job.status === 'TRACKING_INTERRUPTED' ? '继续核对终止' : '恢复原任务'}</Button>}
@@ -76,7 +79,7 @@ function JobDetail({ jobId, root, revision, canWrite, admin, stopping, run }: {
           <Check label="我已核实云端未创建任务" selected={notCreated} onChange={setNotCreated} />
           <Button isDisabled={!note.trim() || (notCreated ? Boolean(taskId) : !taskId.trim())} onPress={() => { void run('/jobs/' + job.id + '/resolve', { taskId: taskId || null, confirmedNotCreated: notCreated, note }); }}>保存核对结果</Button></>}
       </div>}
-      {artifacts.error && <p role="alert">{artifacts.error}</p>}
+      <ReadToast title="读取失败" error={artifacts.error} />
       {artifacts.data?.items.map((item) => <div key={item.id} className="space-y-2">
         <p>{item.kind === 'final' ? '校验成片' : '原始生成视频'}</p>
         {item.kind === 'final' && <video className="max-h-96 max-w-full" controls preload="metadata" src={item.url} />}
@@ -279,7 +282,13 @@ export default function RunningHub({ bootstrap }: PageProps) {
       <Button variant="secondary" isDisabled={busy || !profile} onPress={openConfig}>工作流配置</Button>
     </PageIntro>
     {!canWrite && <p role="status">当前为只读权限。</p>}
-    {[config.error, templates.error, assets.error, decodeError].filter(Boolean).map((error, index) => <p role="alert" key={index}>{error}</p>)}
+    <ReadToast loading={assets.loading} title="正在读取图片…" />
+    <ReadToast loading={templates.loading} title="正在读取模板…" />
+    <ReadToast loading={config.loading} title="正在读取工作流…" />
+    <ReadToast title="工作流读取失败" error={config.error} />
+    <ReadToast title="图片读取失败" error={assets.error} />
+    <ReadToast title="模板读取失败" error={templates.error} />
+    <ReadToast title="数据解析失败" error={decodeError} />
     {profile?.dispatchPausedReason && <p className="rh-empty" role="status">
       账户新任务派发已暂停：{profile.dispatchPausedReason}。已受理任务继续跟踪。
     </p>}
@@ -307,9 +316,9 @@ export default function RunningHub({ bootstrap }: PageProps) {
                 : <span>图片素材</span>}</span>
               <span className="rh-tile-name" title={asset.filename}>{asset.filename}</span>
             </SelectTile>
-          ))}</div> : <p className="rh-empty">{assets.loading ? '正在读取图片…' : assets.error ? '图片读取失败。' : <>
+          ))}</div> : assets.loading || assets.error ? null : <p className="rh-empty">
             {search ? '没有匹配的就绪图片。' : <>没有就绪图片。请先到 <a className="underline" href={pathFor(root, '/v2/pages/media-assets')}>资产管理</a> 上传服装图。</>}
-          </>}</p>}
+          </p>}
           {(offset > 0 || imageRows.length === imagePageSize) &&
             <OffsetPagination label="图片分页" offset={offset} pageSize={imagePageSize} hasNext={imageRows.length >= imagePageSize}
               disabled={disabled || assets.loading} onPage={setOffset} />}
@@ -342,7 +351,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
               </span>
               <span className="block px-1 text-xs text-muted">{template.clips.length} 段 · {template.version ? 'v' + template.version : template.id.slice(0, 8)}</span>
             </SelectTile>
-          ))}</div> : <p className="rh-empty">{templates.loading ? '正在读取模板…' : templates.error ? '模板读取失败。' : '暂无人物模板。可使用数字人素材库中已挂载的参考视频新建模板。'}</p>}
+          ))}</div> : templates.loading || templates.error ? null : <p className="rh-empty">暂无人物模板。可使用数字人素材库中已挂载的参考视频新建模板。</p>}
         </section>
         <div className="border-t pt-3"><Check label="仅跑首段" selected={single} onChange={setSingle} disabled={disabled} /></div>
       </section>
@@ -362,7 +371,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
         <div className="rh-specs">{specs.map((spec) => <span key={spec}>{spec}</span>)}</div>
         <p className="mt-3 break-all text-xs">{profile
           ? profile.instanceType + ' · 并发 ' + profile.concurrency + ' · ' + (profile.workflowVersionId ? '已校验版本' : '待检查工作流')
-          : config.loading ? '正在读取工作流…' : '工作流配置暂不可用'}</p>
+          : config.loading || config.error ? null : '工作流配置暂不可用'}</p>
         <div className="rh-plan-action">
           {canWrite && <Button className="rh-plan-button" isDisabled={disabled || Boolean(selectionHint)} onPress={() => { void previewPlan(); }}>预览计划 <span aria-hidden="true">→</span></Button>}
           <p className="mt-2 text-xs">{canWrite ? selectionHint || trialHint || '预览后保存批次，启动时确认付费。' : '由有操作权限的人员创建并启动批次。'}</p>
@@ -370,6 +379,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
       </section>
     </div>
 
+    <ReadToast loading={batches.loading && !batches.background} title="正在读取批次记录…" />
     <BatchRecords batches={batchRows} loading={batches.loading} error={batches.error ?? ''}
       canWrite={canWrite} busy={busy} offset={batchOffset} onPage={setBatchOffset} onDetail={openBatch}
       onStart={prepareStart} onPause={(current) => { void run('/batches/' + current.id + '/pause'); }} />
@@ -379,7 +389,6 @@ export default function RunningHub({ bootstrap }: PageProps) {
         <p className="break-all">工作流 <strong>{profile?.workflowId ?? '—'}</strong></p>
         <p>{profile?.workflowVersionId ? '已校验版本' : '待管理员检查工作流'}</p>
       </div>
-      {config.error && <p role="alert">{config.error}</p>}
       {admin && profile && <>
         <h4 className="font-semibold">账户与运行配置</h4>
         <Field label="凭据引用" value={credentialRef} onChange={setCredentialRef} disabled={busy} />
@@ -461,8 +470,9 @@ export default function RunningHub({ bootstrap }: PageProps) {
         <Drawer.Dialog>
           <Drawer.Header><Drawer.Heading>{archiveView ? '归档预览' : firstClipReady ? '查看首段' : '批次详情'}</Drawer.Heading>{!busy && <Drawer.CloseTrigger aria-label="关闭批次详情" />}</Drawer.Header>
           <Drawer.Body className="space-y-3">
-            {(batch.error || jobs.error) && <p role="alert">{batch.error || jobs.error}</p>}
-            {batch.loading && !selectedBatch && <p role="status">正在读取批次…</p>}
+            <ReadToast title="批次详情读取失败" error={batch.error || jobs.error} />
+            <ReadToast loading={jobs.loading && !jobs.background} title="正在读取任务列表…" />
+            <ReadToast loading={batch.loading && !batch.background} title="正在读取批次…" />
             {selectedBatch && <>
               <p className="break-all font-mono text-xs">{selectedBatch.id}</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
