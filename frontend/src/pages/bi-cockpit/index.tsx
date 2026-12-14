@@ -153,6 +153,22 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, query, refresh, businessRetry, blockReads]);
 
+  useEffect(() => {
+    if (roi) return;
+    const id = roiError
+      ? toast.danger('ROI 加载失败', {
+          description: roiError, timeout: 0,
+          actionProps: {
+            children: '重试 ROI', isDisabled: retryBlocked,
+            onPress: () => {
+              if (performance.now() >= (cooldown.current?.deadline ?? 0)) setRoiRetry(v => v + 1);
+            },
+          },
+        })
+      : toast('正在加载 ROI 趋势', { isLoading: true, timeout: 0 });
+    return () => { toast.close(id); };
+  }, [roi, roiError, retryBlocked]);
+
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再保留内联提示文案；
   // 重试入口放在 toast 的 action 上。空结果、数据占位（—）等内容展示仍内联。
   useEffect(() => {
@@ -272,9 +288,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             </Card>
 
           </>}
-          {roiError ? <div role="alert">ROI 加载失败，{roiError}
-            <Button isDisabled={retryBlocked} onPress={() => setRoiRetry(v => v + 1)}>重试 ROI</Button>
-          </div> : !roi ? <p role="status">正在加载 ROI 趋势…</p> :
+          {roi &&
             <Card>
               <Card.Header>
                 <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
