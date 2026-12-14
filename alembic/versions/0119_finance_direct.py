@@ -48,6 +48,7 @@ def upgrade() -> None:
   currency currency_code NOT NULL,
   settlement_amount money_value, revenue_amount money_value, fee_amount money_value,
   adjustment_amount money_value, net_sales_amount money_value, shipping_cost_amount money_value,
+  details_verified boolean NOT NULL DEFAULT false,
   detail_count integer NOT NULL CHECK (detail_count>=0),
   shop_evidence text NOT NULL CHECK (shop_evidence IN ('SYNC_SCOPE','ORDER','PAYOUT','VERIFIED')),
   raw_record_id bigint NOT NULL REFERENCES integration.raw_records(id),
@@ -97,7 +98,7 @@ def upgrade() -> None:
 )""")
     op.execute("""CREATE INDEX component_by_code ON settlement_components(component_code,transaction_id) INCLUDE (amount)""")
     op.execute("""COMMENT ON TABLE settlement_components IS '只存来源明确给出的金额，含显式零。禁止跨费用码直接相加。'""")
-    op.execute("""COMMENT ON COLUMN settlement_statements.detail_count IS '完整分页后去重的交易数。零表示成功返回空集。'""")
+    op.execute("""COMMENT ON COLUMN settlement_statements.detail_count IS '当前抓取的明细数，完整性另看 details_verified。'""")
     op.execute("""COMMENT ON COLUMN settlement_statements.external_payout_id IS '平台原始引用。同店同编号动态匹配，允许打款晚到。'""")
     op.execute("""COMMENT ON COLUMN settlement_transactions.transaction_time IS '仅存上游真实交易时间，不用订单创建时间代填。'""")
     op.execute("""COMMENT ON COLUMN payouts.amount IS '平台打款金额，按打款币种记录。不能代表银行流水已到账。'""")

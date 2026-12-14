@@ -89,6 +89,7 @@ def seed(session, *, apply=False):
             counts["already_present"] += 1
             continue
         counts["candidate_statements"] += 1
+        counts["unverified_details"] += 1
         counts["candidate_transactions"] += len(items)
         if not items:
             counts["without_details"] += 1

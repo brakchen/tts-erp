@@ -104,6 +104,7 @@ def statement(
 ):
     from . import finance as source
 
+    namespace = f"finance_next/{shop}"
     ext = str(raw.get("id") or raw["statement_id"])
     tx = {}
     for row in children:
@@ -116,7 +117,7 @@ def statement(
         "external_statement_id",
         shop,
         ext,
-        [raw, tx],
+        [raw, tx, raw_ids is None],
         observed,
         seed=raw_ids is not None,
     )
@@ -141,13 +142,17 @@ def statement(
         external_payout_id=str(raw["payment_id"]) if raw.get("payment_id") else None,
         currency=currency,
         detail_count=len(tx),
+        details_verified=raw_ids is None,
         shop_evidence=evidence,
         period_start=period.get("start_date"),
         period_end=period.get("end_date"),
         raw_record_id=raw_ids[0]
         if raw_ids
         else source._store_raw(
-            session, endpoint=source.STATEMENTS_ENDPOINT, external_id=ext, payload=raw
+            session,
+            endpoint=namespace + source.STATEMENTS_ENDPOINT,
+            external_id=ext,
+            payload=raw,
         ).id,
     )
     for k in (
@@ -179,7 +184,7 @@ def statement(
                 "raw_record_id": raw_ids[1][key]
                 if raw_ids
                 else source._store_raw(
-                    session, endpoint=endpoint, external_id=key, payload=row
+                    session, endpoint=namespace + endpoint, external_id=key, payload=row
                 ).id,
             },
         )

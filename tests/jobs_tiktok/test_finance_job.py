@@ -332,9 +332,11 @@ def test_finance_payouts_statements_transactions_components(db_session, monkeypa
         assert seed(db_session)["candidate_statements"] == 1
         assert audit(db_session, (account.id,))["counts"] == counts
         seed(db_session, apply=True)
+        from tts_erp_v2.analytics.finance.queries import Scope, query
+        assert query(db_session, "statement_check", Scope((account.id,))).one().check_state == "UNVERIFIED"
     assert seed(db_session, apply=True)["candidate_statements"] == 0
     assert audit(db_session, (account.id,))["counts"] == {
-        "payouts": 1, "statements": 1, "transactions": 1, "components": 1
+        "payouts": 1, "statements": 1, "transactions": int(parallel), "components": int(parallel)
     }
 
 
@@ -1421,7 +1423,7 @@ def test_parallel_snapshot_replay(db_session):
     shop = _make_account(db_session).id
     scope = Scope((shop,))
     header = {**_statement_payload("TEST_NEXT"), "payment_status": "PROCESSING"}
-    item = {"id":"TEST_TX", "type":"ORDER", "order_id":"TEST_ORDER", "settlement_amount":"0"}
+    item = {"order_create_time": 1700000000, "id":"TEST_TX", "type":"ORDER", "order_id":"TEST_ORDER", "settlement_amount":"0"}
     def publish():
         writer.statement(db_session, shop, header, [item], datetime.now(UTC))
     publish()
@@ -1433,6 +1435,12 @@ def test_parallel_snapshot_replay(db_session):
     publish()
     assert query(db_session,"statements",scope).one().link_state == "WAITING"
     assert query(db_session,"orders",scope).one().paid_net == -11
+    from sqlalchemy import text
+    assert not db_session.scalar(text("""
+        SELECT count(*) FROM integration.raw_records WHERE external_id IN ('TEST_NEXT','TEST_TX')
+        AND endpoint LIKE '/finance/%'"""))
+    dated = Scope((shop,), start=datetime(2023, 1, 1, tzinfo=UTC))
+    assert query(db_session, "orders", dated).one().paid_net == -11
     assert not writer.capture(db_session, shop, "TEST_NEXT", writer.statement, header, [], datetime.now(UTC))
     assert query(db_session,"statements",scope).one().revision == 2
     assert audit(db_session,(shop,))["counts"]["components"] == 1

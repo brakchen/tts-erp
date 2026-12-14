@@ -69,12 +69,13 @@ WITH grouped AS (
  FROM tx_detail GROUP BY statement_version_id
 )
 SELECT s.id,s.shop_pk,s.external_statement_id,s.currency,s.payment_status,s.link_state,
- s.settlement_amount,s.detail_count,coalesce(g.n,0) AS actual_count,
+ s.settlement_amount,s.details_verified,s.detail_count,coalesce(g.n,0) AS actual_count,
  coalesce(g.priced,0) AS priced_count,g.formula_issues,
  s.settlement_amount-s.revenue_amount-s.fee_amount-s.adjustment_amount AS header_formula_delta,
- CASE WHEN g.n=s.detail_count AND g.priced=g.n THEN g.tx_sum END AS detail_net,
- CASE WHEN g.n=s.detail_count AND g.priced=g.n THEN s.settlement_amount-g.tx_sum END AS delta,
- CASE WHEN s.detail_count<>coalesce(g.n,0) THEN 'COUNT_MISMATCH'
+ CASE WHEN s.details_verified AND g.n=s.detail_count AND g.priced=g.n THEN g.tx_sum END AS detail_net,
+ CASE WHEN s.details_verified AND g.n=s.detail_count AND g.priced=g.n THEN s.settlement_amount-g.tx_sum END AS delta,
+ CASE WHEN NOT s.details_verified THEN 'UNVERIFIED'
+      WHEN s.detail_count<>coalesce(g.n,0) THEN 'COUNT_MISMATCH'
       WHEN g.n IS NULL THEN 'NO_DETAILS'
       WHEN s.settlement_amount IS NULL OR g.priced<>g.n THEN 'MISSING_AMOUNT'
       WHEN s.settlement_amount<>g.tx_sum THEN 'AMOUNT_MISMATCH'
@@ -186,7 +187,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
         )
     elif report == "orders":
         # 不用出账日期裁剪同一订单的结算。按交易主键和金额码点查净额。
-        order_filter = window("coalesce(o.order_time,o.paid_at)")
+        order_filter = window("coalesce(o.order_time,o.paid_at,t.order_created_at)")
         if scope.order_pks is not None:
             params["orders"] = list(scope.order_pks)
             order_filter += " AND o.id = ANY(CAST(:orders AS bigint[]))"
@@ -200,7 +201,7 @@ JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
 LEFT JOIN commerce.sales_orders o ON o.shop_pk=s.shop_pk AND o.order_id=t.external_order_id
 LEFT JOIN finance_next.settlement_components c
   ON c.transaction_id=t.id AND c.component_code='SETTLEMENT'
-WHERE t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
+WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
             + order_filter,
         )
         body = _ORDER_TOTALS
@@ -212,7 +213,13 @@ WHERE t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
         )
         add(
             "selected_bills",
-            f"SELECT * FROM {source} WHERE true" + window("statement_time"),
+            f"SELECT * FROM {source} WHERE true"
+            + window("statement_time")
+            + (
+                " AND details_verified"
+                if report in ("transactions", "components")
+                else ""
+            ),
         )
         if report in ("transactions", "statement_check"):
             add("tx_detail", _DETAIL)

@@ -4,7 +4,9 @@
 
 每次完整抓取账单后按店铺和编号串行发布，最新摘要相同则跳过，交易减少则拒绝发布。金额独立于付款编号写入。失败以 FINANCE_SNAPSHOT_DEFERRED 记入 integration.sync_issues，需检查后重新抓取对应账单。并行模式会暂存单张账单的完整分页数据，启用前关注最大账单和 worker 内存。
 
-后端使用 tts_erp_v2.analytics.finance.queries.query(session, report, Scope(shop_pks))。shop_pks 必须来自服务端授权范围，日期左闭右开。payouts 和 payout_check 按付款时间，statements、statement_check、transactions、components 按账单时间，orders 按订单时间。as_of 限定已发布版本。订单净额只汇总 SETTLEMENT，按付款状态分列，赔付独立追踪。跨币种不得合计。
+后端使用 tts_erp_v2.analytics.finance.queries.query(session, report, Scope(shop_pks))。shop_pks 必须来自服务端授权范围，日期左闭右开。payouts 和 payout_check 按付款时间，statements、statement_check、transactions、components 按账单时间，orders 按 ERP 订单时间、付款时间、上游订单创建时间依次取值。as_of 限定已发布版本。订单净额只汇总 SETTLEMENT，按付款状态分列，赔付独立追踪。跨币种不得合计。
 
 同一只读 REPEATABLE READ 事务调用 acceptance.audit(session, shop_pks) 按同截点比对。当前增量路径不负责历史覆盖。未完成历史核对前不切换 BI、ROI、费率及预测审计。
 历史初始化使用 python -m scripts.oneoff_seed_finance_next，默认只读预览。仅在核对候选和授权维护窗口后使用 --apply。按旧订单和已关联打款判定店铺，无归属、冲突或原文缺失的记录跳过。仅复制当前原文引用，不重构过去修订。单事务导入期间暂停并行采集，完成后再次预览确认无剩余可导入项。
+
+历史数据没有分页完成证据，初始化的账单标为 UNVERIFIED。账单头可核对，交易、订单及费用查询只使用完整重新拉取过的版本。完整采集成功后即使金额没有变化也会生成已核实版本。上线前需逐店重新抓取历史账单并核对未验证数量。新采集的账单和交易原文使用 finance_next/{shop_pk} 前缀，以免进入旧预测审计的时间序列。
