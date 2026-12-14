@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 196 |
-| 操作（method × path） | 223 |
+| 路径 | 198 |
+| 操作（method × path） | 225 |
 | 模型（components.schemas） | 115 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 90 / readwrite 127
+角色分布：公开 6 / readonly 92 / readwrite 127
 
 ## 端点
 
@@ -596,6 +596,32 @@ on a path NGINX actually serves).
 会话状态（公开；自校验 cookie + 回库复查，吊销/禁用即时反映）.
 ```
 
+### `GET /v2/bi/business` — Get Business
+
+- 角色：`readonly`
+- 标签：bi
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| shop_pk | query | 否 | integer nullable | min=1 |
+| start_date | query | 否 | string(date) nullable | — |
+| end_date | query | 否 | string(date) nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+Shop comparison and operating trend from shared daily facts.
+```
+
 ### `GET /v2/bi/cockpit` — Get Cockpit
 
 - 角色：`readonly`
@@ -648,6 +674,32 @@ One cockpit payload: window totals, daily series, shop split, top SPUs.
 
 ```text
 Frozen Vietnam-close contributions before ads, with same-order reconciliation.
+```
+
+### `GET /v2/bi/roi-daily` — Get Roi Daily
+
+- 角色：`readonly`
+- 标签：bi
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| shop_pk | query | 否 | integer nullable | min=1 |
+| start_date | query | 否 | string(date) nullable | — |
+| end_date | query | 否 | string(date) nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+Four daily ROI ratios for the selected window.
 ```
 
 ### `GET /v2/bi/shop-comparison` — Get Shop Comparison

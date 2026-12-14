@@ -1,0 +1,213 @@
+"""Offline visual regression checks against a Vite production build."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import traceback
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PIL import Image, ImageChops
+from playwright.sync_api import Page, Route, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = json.loads(Path(__file__).with_name("data.json").read_text(encoding="utf8"))
+DATA["/v2/sync/freshness"] = {}
+PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU ROI", "ad-daily": "广告日明细"}
+ORIGIN = "https://test.invalid"
+
+
+def load(page: Page, root: Path, slug: str, errors: list[str]):
+    dist = root / "frontend/dist"
+    entry = json.loads((dist / ".vite/manifest.json").read_text(encoding="utf8"))[
+        "src/main.tsx"
+    ]
+    boot = {
+        "pageId": slug,
+        "rootPath": "",
+        "releaseId": "TEST_visual",
+        "navigation": [
+            {"id": k, "label": v, "group": "TEST", "href": "/v2/pages/" + k}
+            for k, v in PAGES.items()
+        ],
+    }
+    css = "".join(f'<link rel="stylesheet" href="/{file}">' for file in entry["css"])
+    html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">{css}
+    <div id="frontend-root"></div><script id="frontend-bootstrap" type="application/json">
+    {json.dumps(boot)}</script><script type="module" src="/{entry["file"]}"></script></html>"""
+    path = "/v2/pages/" + slug
+    assets = {
+        "/assets/" + p.name: p for p in (dist / "assets").iterdir() if p.is_file()
+    }
+    assets["/static/vendor/tabulator.min.js"] = (
+        root / "tts_erp_v2/static/vendor/tabulator.min.js"
+    )
+
+    def respond(route: Route):
+        req = route.request
+        key = urlsplit(req.url).path
+        if req.url.startswith(ORIGIN + "/") and req.method == "GET":
+            if key == path:
+                return route.fulfill(content_type="text/html", body=html)
+            if key in assets:
+                return route.fulfill(path=assets[key])
+            if key in DATA:
+                return route.fulfill(json=DATA[key])
+        errors.append(f"unexpected {req.method} {key}")
+        route.abort()
+
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.route("**/*", respond)
+    page.clock.set_fixed_time("2026-12-12T02:00:00Z")
+    page.goto(ORIGIN + path + ("?shop_pk=1" if slug == "spu-roi" else ""))
+    page.evaluate("document.fonts.ready.then(()=>true)")
+
+
+def check(page: Page, slug: str, out: Path):
+    if slug == "bi-cockpit":
+        targets = page.locator('main [role="img"] canvas')
+        targets.nth(1).wait_for()
+    elif slug == "spu-roi":
+        page.locator(".tabulator-row").filter(has_text="TEST_RESULT").first.wait_for()
+        targets = page.locator(".tabulator").first
+    else:
+        page.locator("tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
+        targets = page.locator(".erp-table-scroll").first
+    page.evaluate("document.fonts.ready.then(()=>true)")
+    page.evaluate(
+        "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
+    )
+    page.screenshot(path=out / "full.png", full_page=True, animations="disabled")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (
+        "page overflows"
+    )
+    button = page.get_by_role(
+        "button", name="应用筛选" if slug == "ad-daily" else "查询", exact=True
+    ).first
+    button.click(trial=True)
+    assert button.evaluate("""el=>{
+        const r=el.getBoundingClientRect();
+        return r.left>=0 && r.right<=innerWidth && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+    }"""), "query control clipped or covered"
+    for i in range(2 if slug == "bi-cockpit" else 1):
+        target = targets.nth(i)
+        path = out / f"region-{i}.png"
+        target.screenshot(path=path, animations="disabled")
+        if slug == "bi-cockpit":
+            check_lines(path, i)
+        else:
+            check_table(target, slug, out)
+
+
+def check_lines(path: Path, index: int):
+    # Exclude legends, axes and zoom handles. Count near-solid strokes only.
+    im = Image.open(path).convert("RGB")
+    assert im.width >= 240 and 300 <= im.height <= 301, im.size
+    plot = im.crop((38, 48, im.width - 64, im.height - 80))
+    colors = plot.getcolors(plot.width * plot.height)
+    palette = ["214f43", "8b5cf6", "f59e0b", "10b981"]
+    if index == 0:
+        palette.append("e11d48")
+    for hex_color in palette:
+        rgb = bytes.fromhex(hex_color)
+        count = sum(
+            n for n, c in colors if max(abs(c[j] - rgb[j]) for j in range(3)) <= 12
+        )
+        assert count >= 30, f"{path}: missing series #{hex_color} ({count} pixels)"
+
+
+def check_table(target, slug: str, out: Path):
+    spu = slug == "spu-roi"
+    holder = target.locator(".tabulator-tableholder") if spu else target
+    for end in (False, True):
+        if end:
+            holder.evaluate("el=>el.scrollLeft=el.scrollWidth")
+            target.page.evaluate(
+                "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
+            )
+            target.screenshot(path=out / "end.png", animations="disabled")
+        result = target.evaluate(
+            """(table,[spu,end])=>{
+            const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
+            const heads=rects(spu?'.tabulator-col[tabulator-field]':'thead th');
+            const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':'tbody tr:first-child > *');
+            if(heads.length<10 || heads.length!==cells.length) return [heads.length,cells.length];
+            for(let i=0;i<heads.length;i++){
+                const a=heads[i],b=cells[i];
+                if(Math.abs(a.left-b.left)>2 || Math.abs(a.right-b.right)>2) return [i,a.left,b.left,a.right,b.right];
+            }
+            const last=cells.at(-1);
+            if(end && last.right>table.getBoundingClientRect().right+2) return ['unreachable last column',last.right];
+            return null;
+        }""",
+            [spu, end],
+        )
+        assert result is None, f"table geometry: {result}"
+
+
+def compare(out: Path, base: Path):
+    failures = []
+    for path in [*out.glob("region-*.png"), *out.glob("end.png")]:
+        before = Image.open(base / path.name).convert("RGB")
+        after = Image.open(path).convert("RGB")
+        size = (max(before.width, after.width), max(before.height, after.height))
+        box = (0, 0, *size)
+        diff = ImageChops.difference(before.crop(box), after.crop(box))
+        mask = diff.convert("L").point(lambda x: 255 if x > 24 else 0)
+        changed = mask.histogram()[255]
+        if before.size != after.size or changed > size[0] * size[1] * 0.002:
+            diff.save(out / ("diff-" + path.name))
+            failures.append((path.name, before.size, after.size, changed))
+    assert not failures, failures
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--chrome", action="store_true")
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--width", type=int)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Assertions must be enabled")
+    if args.baseline and args.out.resolve() == args.baseline.resolve():
+        parser.error("Use separate baseline and candidate directories")
+    failed = 0
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome" if args.chrome else None)
+        for width in [args.width] if args.width else [390, 1440, 2560]:
+            for slug in PAGES:
+                out = args.out / f"{slug}-{width}"
+                out.mkdir(parents=True, exist_ok=True)
+                page = browser.new_page(
+                    viewport={"width": width, "height": 950},
+                    locale="zh-CN",
+                    timezone_id="Asia/Ho_Chi_Minh",
+                    reduced_motion="reduce",
+                    service_workers="block",
+                )
+                page.set_default_timeout(12000)
+                errors = []
+                try:
+                    load(page, args.root, slug, errors)
+                    check(page, slug, out)
+                    assert not errors, errors
+                    if args.baseline:
+                        compare(out, args.baseline / out.name)
+                    print("PASS", out.name, flush=True)
+                except Exception:  # noqa: BLE001 - collect every failing viewport before exiting
+                    failed += 1
+                    print(slug, width, errors, out, flush=True)
+                    traceback.print_exc(limit=3)
+                    page.screenshot(path=out / "failure.png")
+                finally:
+                    page.close()
+        browser.close()
+    return int(failed > 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

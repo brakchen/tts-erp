@@ -17,6 +17,28 @@
 - `tests/e2e/` 改动只在其获批环境中运行受影响的 smoke，不把浏览器 smoke 当成常规开工前置。
 - 新增测试时跟随现有测试目录、命名和数据规则；测试数据统一加 `TEST_` 前缀。
 
+## 2.1 前端视觉验收
+
+改动图表、表格、弹窗、响应式布局、共享导航或全局样式时，检查当前编译产物的手机、普通桌面和超宽屏效果。PR 的独立 [visual 工作流](../../.github/workflows/visual.yml) 在前端、巡检脚本、Tabulator 资源或工作流本身变化时运行。试运行期间单独报告结果，不改变现有发布条件。未覆盖的页面和状态仍按[前端指南](frontend-development.md)逐项复核。
+
+- [离线巡检](../../scripts/visual/check.py) 使用 Playwright + Chromium，固定时间、语言、时区和合成数据。390、1440、2560 三种宽度下检查全页溢出、查询按钮可点击性（试验点击，不提交请求）及下列内容。浏览器加载真实 Vite 构建和本地 Tabulator，初始化信息与接口响应由测试提供，未知请求直接失败，无需登录、数据库或线上服务。
+- BI 驾驶舱必须画出每日趋势与 ROI 两张图，检查绘图区内五条和四条线的颜色证据。SPU ROI 和广告日明细必须出现指定商品，检查表头与数据列的位置、横滚后的对齐及末列可达性。允许表格内部滚动。加载占位或意外空态不算通过。
+- 同一运行器分别构建 PR 基准提交和候选版本，用同一套样本比较图表与表格首尾区域。尺寸变化或亮度差超过 24 的像素占比超过 0.2% 时失败。查看 visual-chromium 附件中 base、candidate 的 full.png、局部图及失败时的 diff-*.png。全页图用于人工复核，检查文字截断、信息层级和图表可读性。预期设计变更也会产生差异，在 PR 中说明并复核，禁止自动覆盖基准或放宽阈值。
+- 交付时列明页面、视口、数据状态和证据。浏览器缺失、跳过、未触发或构建失败均标明「视觉未验证」。离线样本不覆盖真实权限、接口、查询提交和线上数据。live smoke 仍遵守 §6.2。
+
+本地复核可在独立环境安装工作流固定版本的 Playwright 与 Pillow，并执行 python -m playwright install chromium，确保有中文字体。以下入口仅用于不连接数据库的静态巡检。应用测试仍走 §5 隔离入口。
+
+```bash
+npm ci --prefix frontend
+npm --prefix frontend run build
+python scripts/visual/check.py --out frontend/.cache/visual/current
+# 可选，BASE 指向另一个已构建的基准 checkout，两次使用相同环境和候选脚本
+python scripts/visual/check.py --root "$BASE" --out frontend/.cache/visual/base
+python scripts/visual/check.py --out frontend/.cache/visual/candidate --baseline frontend/.cache/visual/base
+```
+
+仅排查单一宽度可加 --width 390。安装了 Chrome 的机器可加 --chrome 本地诊断，不能跨浏览器复用基准。每次使用干净的输出目录。
+
 ## 3. 结果判断与失败处理
 
 - 结果只有成功和失败：成功表示没有引入新的稳定失败；失败时先定位直接原因，再修代码或修正测试前提。
