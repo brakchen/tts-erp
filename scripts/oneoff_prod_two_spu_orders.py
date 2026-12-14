@@ -75,15 +75,18 @@ try:
             if r[0]
         ]
         print("  distinct order sns:", len(all_sns), all_sns[:5])
-        hit = 0
-        for sn in all_sns:
-            n = s.execute(
+        hit = (
+            s.execute(
                 text(
-                    "select count(*) from miaoshou.purchase_order_raw_records where payload::text like :p"
+                    "select count(*) from miaoshou.purchase_order_raw_records "
+                    "where exists (select 1 from jsonb_path_query(payload, '$.opOrderPackageList[*]') as pkg(item) "
+                    "where pkg.item->>'platformOrderSn' = any(cast(:sns as text[])))"
                 ),
-                {"p": f"%{sn}%"},
+                {"sns": all_sns},
             ).scalar()
-            hit += n
+            if all_sns
+            else 0
+        )
         print("  purchase_order_raw_records 命中这些订单号:", hit)
 finally:
     s.rollback()

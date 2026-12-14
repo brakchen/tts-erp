@@ -25,9 +25,9 @@ try:
             s.execute(
                 text(
                     "select id, external_purchase_order_id, endpoint, captured_at, payload "
-                    "from miaoshou.purchase_order_raw_records where payload::text like :p order by captured_at desc"
+                    "from miaoshou.purchase_order_raw_records where external_purchase_order_id = :sn order by captured_at desc"
                 ),
-                {"p": f"%{sn}%"},
+                {"sn": sn},
             )
             .mappings()
             .all()

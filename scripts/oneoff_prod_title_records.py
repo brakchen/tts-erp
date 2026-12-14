@@ -8,6 +8,8 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument("--title", required=True, help="商品标题片段")
 args = parser.parse_args()
+if not args.title.strip():
+    parser.error("标题片段不能为空")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import text
@@ -20,9 +22,10 @@ try:
         s.execute(
             text(
                 "select id, external_purchase_order_id, captured_at, payload from miaoshou.purchase_order_raw_records "
-                "where payload::text like :p order by captured_at desc"
+                "where exists (select 1 from jsonb_path_query(payload, '$.**.purchaseItems[*].title') as t(title) "
+                "where strpos(t.title #>> '{}', :title) > 0) order by captured_at desc"
             ),
-            {"p": f"%{args.title}%"},
+            {"title": args.title},
         )
         .mappings()
         .all()
