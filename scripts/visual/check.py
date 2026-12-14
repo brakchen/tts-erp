@@ -14,18 +14,6 @@ from playwright.sync_api import Page, Route, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 DATA = json.loads(Path(__file__).with_name("data.json").read_text(encoding="utf8"))
 DATA["/v2/sync/freshness"] = {}
-# Both builds must see the same dates and values across the dashboard API split.
-_cockpit = DATA["/v2/bi/cockpit"]
-DATA["/v2/bi/business"] = {
-    "comparison": DATA["/v2/bi/shop-comparison"],
-    "empty": False,
-    "range": _cockpit["range"],
-    "series": _cockpit["series"],
-}
-DATA["/v2/bi/roi-daily"] = {
-    "range": _cockpit["range"],
-    "series": _cockpit["series"],
-}
 PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU ROI", "ad-daily": "广告日明细"}
 ORIGIN = "https://test.invalid"
 
