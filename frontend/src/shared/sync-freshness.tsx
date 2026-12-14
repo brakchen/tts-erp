@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
+import { Button, Popover } from '@heroui/react';
 import { useRealtimeRead } from './realtime';
 import { formatSyncTime } from './reporting-time';
 import './sync-freshness.css';
@@ -93,44 +94,38 @@ const shopStates: Record<string, string> = { ok: '正常', crit: '超时', unkno
 const badgeColors: Record<string, string> = { ok: 'success', warn: 'warning', crit: 'danger', unknown: 'neutral' };
 
 function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: ShopSummary }) {
-  const id = useId();
-  const [left, setLeft] = useState<number | null>(null);
-  const open = (element: HTMLElement) => {
-    const rect = element.getBoundingClientRect();
-    setLeft(Math.max(12, Math.min((rect.left + rect.right - 400) / 2, window.innerWidth - 412)));
-  };
+  const [open, setOpen] = useState(false);
   const minutes = summary.thresholdMinutes;
   const threshold = minutes % 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`;
-  return <div className="erp-sync-anchor" onMouseEnter={event => open(event.currentTarget)}
-    onMouseLeave={() => setLeft(null)}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setLeft(null); }}
-    onKeyDown={event => { if (event.key === 'Escape') setLeft(null); }}>
-    <button type="button" className="erp-sync-freshness-item" data-source={source.key} data-severity={source.severity}
-      aria-expanded={left !== null} aria-controls={left !== null ? id : undefined}
-      onFocus={event => open(event.currentTarget)} onClick={event => open(event.currentTarget)}>
-      <span className="erp-sync-freshness-chip" data-color={badgeColors[source.severity]}>{summary.badge}</span>
-      <span className="erp-sync-freshness-label">{source.label}</span>
-      <time dateTime={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at).label}</time>
-    </button>
-    {left !== null && <div className="erp-sync-bridge" style={{ left }} id={id}>
-      <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
-        <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
-        <div className="erp-sync-list" tabIndex={0}>
-          <table><thead><tr><th>店铺</th><th>最近同步时间</th><th>状态</th></tr></thead>
-            <tbody>{summary.shops.map(shop => {
-              const time = formatSyncTime(shop.syncedAt);
-              return <tr key={shop.id}>
-                <td title={shop.id}>{shop.name}</td>
-                <td><time dateTime={shop.syncedAt ?? undefined} title={time.title}>{time.label}</time></td>
-                <td><span className="erp-sync-freshness-chip" data-color={badgeColors[shop.severity]}>{shopStates[shop.severity]}</span></td>
-              </tr>;
-            })}</tbody>
-          </table>
-          {!summary.shops.length && <p>暂无可查看的店铺</p>}
-        </div>
-        <small>越南时间（UTC+7） · 超过 {threshold} 未同步视为超时</small>
-      </section>
-    </div>}
+  return <div className="erp-sync-anchor" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <Popover isOpen={open} onOpenChange={setOpen}>
+      <Button variant="ghost" size="sm" className="erp-sync-freshness-item" data-source={source.key} data-severity={source.severity}>
+        <span className="erp-sync-freshness-chip" data-color={badgeColors[source.severity]}>{summary.badge}</span>
+        <span className="erp-sync-freshness-label">{source.label}</span>
+        <time dateTime={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at).label}</time>
+        </Button>
+        <Popover.Content isNonModal placement="bottom" offset={0} className="erp-sync-bridge">
+        <Popover.Dialog aria-label={source.label + '同步情况'}>
+          <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
+            <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
+            <div className="erp-sync-list" tabIndex={0}>
+              <table><thead><tr><th>店铺</th><th>最近同步时间</th><th>状态</th></tr></thead>
+                <tbody>{summary.shops.map(shop => {
+                  const time = formatSyncTime(shop.syncedAt);
+                  return <tr key={shop.id}>
+                    <td title={shop.id}>{shop.name}</td>
+                    <td><time dateTime={shop.syncedAt ?? undefined} title={time.title}>{time.label}</time></td>
+                    <td><span className="erp-sync-freshness-chip" data-color={badgeColors[shop.severity]}>{shopStates[shop.severity]}</span></td>
+                  </tr>;
+                })}</tbody>
+              </table>
+              {!summary.shops.length && <p>暂无可查看的店铺</p>}
+            </div>
+            <small>越南时间（UTC+7） · 超过 {threshold} 未同步视为超时</small>
+          </section>
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
   </div>;
 }
 

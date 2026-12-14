@@ -25,7 +25,7 @@
 | --- | --- |
 | 路径 | 196 |
 | 操作（method × path） | 223 |
-| 模型（components.schemas） | 113 |
+| 模型（components.schemas） | 115 |
 | 未进入 OpenAPI 的路由 | 10 |
 
 角色分布：公开 6 / readonly 90 / readwrite 127
@@ -5065,6 +5065,7 @@ Lifecycle of one digital-human (persona) record.
 | severity | string | 是 | — |
 | detail | string nullable | 否 | — |
 | stale_48h | boolean | 是 | — |
+| shop_summary | `ShopSummaryOut` | 否 | — |
 
 ### `FxConvertOut`
 
@@ -5570,6 +5571,15 @@ admin that triggered a particular change.
 | tabUrl | string nullable | 否 | — |
 | startedAt | string(date-time) | 是 | — |
 
+### `ShopFreshnessOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop_id | string | 是 | — |
+| name | string | 是 | — |
+| synced_at | string(date-time) nullable | 是 | — |
+| severity | string | 是 | — |
+
 ### `ShopOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5627,6 +5637,15 @@ POST body for ``/v2/admin/shops/register``.
 | --- | --- | --- | --- |
 | created | boolean | 是 | — |
 | shop | `ShopOut` | 是 | — |
+
+### `ShopSummaryOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shops | array<`ShopFreshnessOut`> | 是 | — |
+| healthy | integer | 是 | — |
+| badge | string | 是 | — |
+| threshold_minutes | integer | 是 | — |
 
 ### `ShopUpdateBody`
 
