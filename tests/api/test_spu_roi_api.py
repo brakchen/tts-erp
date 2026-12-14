@@ -5135,18 +5135,18 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
     preset = re.search(r"function preset\([^)]*\)\s*\{([^}]+)\}", page)
     flush = re.search(r"function flushDates\([^)]*\)\s*\{([^}]+)\}", page)
     assert preset is not None and flush is not None
-    for call in ("setDateStart(start)", "setDateEnd(end)", "flushDates(start,end)"):
+    for call in ("setDateStart(start)", "setDateEnd(end)", "flushDates(start,end,presetId)"):
         assert call in re.sub(r"\s+", "", preset[1])
     assert "scheduleDates" not in preset[1] and "setTimeout" not in preset[1]
     # 403199cc routes presets through the immediate flush so an old timer cannot
     # restore a previously typed range after the user has selected "全部历史".
     compact_flush = re.sub(r"\s+", "", flush[1])
-    assert compact_flush.index("clearTimeout(dateTimer.current)") < compact_flush.index("commitDates(start,end)")
+    assert compact_flush.index("clearTimeout(dateTimer.current)") < compact_flush.index("commitDates(start,end,presetId)")
     assert "start!==query.wStart||end!==query.wEnd" in compact_flush
-    assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true\s*\}\)", page)
+    assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true,\s*presetId\s*\}\)", page)
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '全部历史', start: '', end: ''" in query
-    assert "id === 'today' ? selectToday : () => preset(start, end)" in page
+    assert "id === 'today' ? selectToday : () => preset(start, end, id)" in page
     assert "if (q.wStart) params.set('w_start', q.wStart)" in query
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query
 

@@ -123,21 +123,20 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     if (blocked) return;
     update({ spuIds: ids }); setRevision((value) => value + 1); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
-  function commitDates(start: string, end: string) { update({ wStart: start, wEnd: end, datesTouched: true, presetId: undefined }); }
+  function commitDates(start: string, end: string, presetId?: string) { update({ wStart: start, wEnd: end, datesTouched: true, presetId }); }
   // Typing a date range is one gesture; commit once after the input settles
   // instead of firing a full recompute per keystroke. Blur commits immediately.
   function scheduleDates(start: string, end: string) {
     clearTimeout(dateTimer.current);
     dateTimer.current = setTimeout(() => commitDates(start, end), 400);
   }
-  function flushDates(start: string, end: string) {
+  function flushDates(start: string, end: string, presetId?: string) {
     clearTimeout(dateTimer.current);
-    if (start !== query.wStart || end !== query.wEnd) commitDates(start, end);
+    if (start !== query.wStart || end !== query.wEnd || (presetId && presetId !== query.presetId)) commitDates(start, end, presetId);
   }
   function preset(start: string, end: string, presetId: string) {
-    clearTimeout(dateTimer.current);
     setDateStart(start); setDateEnd(end);
-    update({ wStart: start, wEnd: end, datesTouched: true, presetId });
+    flushDates(start, end, presetId);
   }
   function selectToday() {
     // The page may have stayed open across Vietnam midnight.
