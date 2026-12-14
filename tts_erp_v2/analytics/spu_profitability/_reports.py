@@ -9,6 +9,7 @@ from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 
 from fastapi import HTTPException
+from sqlalchemy import text
 
 from tts_erp_v2.db.constants import DELISTED_PRODUCT_STATUSES
 from tts_erp_v2.plugin.ads.campaign_status import ad_delivery_filter_matches
@@ -122,6 +123,11 @@ def read_report(
     if owner:
         try:
             with consistent_read_snapshot(session) as now:
+                # The fact pipeline binds arrays ranging from one to thousands
+                # of products. Re-plan for the actual cardinality; a generic
+                # prepared plan regressed repeated full-shop reads by seconds.
+                # SET LOCAL expires with this read-only transaction.
+                session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
                 report.shops = tuple(
                     session.execute(_SHOPS, {"shop_pk": scope.shop_pk})
                 )
@@ -156,7 +162,9 @@ def read_report(
             if not _waiters.acquire(blocking=False):
                 raise HTTPException(503, "Report busy")
             try:
-                if not event.wait(15):
+                # A view change replaces the original forecast subscription.
+                # Keep that subscriber alive for the full browser request budget.
+                if not event.wait(15 if stage == "current" else 30):
                     raise HTTPException(503, "Report not ready")
             finally:
                 _waiters.release()

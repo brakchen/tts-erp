@@ -142,9 +142,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   function applyIds(ids: string[]) {
     if (blocked) return;
-    if (ids.length === query.spuIds.length && ids.every((id, i) => query.spuIds[i] === id)) {
-      setRevision(value => value + 1);
-    }
+    // Explicit 查询 must include newly synced orders even if the selection changed.
+    setRevision(value => value + 1);
     update({ spuIds: ids }); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
   function commitDates(start: string, end: string, presetId?: string) { update({ wStart: start, wEnd: end, datesTouched: true, presetId }); }

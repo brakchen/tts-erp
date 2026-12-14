@@ -148,7 +148,9 @@ export function ProfitabilityTable({ root, rows, sort, order, prices, showShops 
     const previous = previewBatch.current;
     previewBatch.current = meta.forecast_pending ? meta.batch : null;
     // Only patch an already rendered preview of this exact page and row order.
-    if (previous && previous === meta.batch && !meta.forecast_pending && rows.length) {
+    // A null-to-null profit does not trigger Tabulator's formatter. Rebuild
+    // that page so new coverage warnings are visible even without a value.
+    if (previous && previous === meta.batch && !meta.forecast_pending && rows.length && rows.every(row => row.net_profit != null)) {
       const visible = instance.getRows();
       if (visible.length === rows.length && visible.every((row, i) => row.getData().spu_pk === rows[i].spu_pk)) {
         void instance.updateData(rows).then(() => syncSelection.current()).catch(() => setFailed('表格更新失败，请刷新重试'));
