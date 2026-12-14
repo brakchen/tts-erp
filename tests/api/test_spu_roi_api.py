@@ -4534,11 +4534,14 @@ def test_spu_roi_projection_render_tolerates_stale_html_shell():
     contracts = _react_profitability_source("contracts.ts")
     # Summary.test.tsx exercises null/empty/absent values in the rendered component.
     # cba16971 retired the status badge; server amounts and missing values remain.
-    assert "optionalRecord(data.meta.projection)" in summary
+    # The overview renders both amounts via Metrics, independent of projection metadata.
     projected_fields = {field for _, field, _ in _react_profitability_metrics("projectedMetrics")}
     assert {"projected_net_revenue", "projected_net_profit", "projected_future_full_loss_qty"} <= projected_fields
-    for field in ("projected_net_revenue", "projected_net_profit"):
-        assert re.search(rf"displayValue\(\s*totals\.{field}\s*\)", summary)
+    headline = summary.split("function ProfitHeadline(", 1)[1].split("function ProfitComparison(", 1)[0]
+    assert "'projected_net_revenue', 'sum-projected-net-revenue'" in headline
+    assert "'projected_net_profit', 'sum-projected-net-profit'" in headline
+    assert "modelProfitLabel, 'net_profit', 'sum-projected-net-profit'" in headline
+    assert "<Metrics values={totals} meta={meta} metrics={projected}" in headline
     assert "displayValue(values[field])" in summary and "id={prefix + id}" in summary
     assert 'id="sum-projection-status"' not in summary
     assert "document.querySelector" not in summary and "getElementById" not in summary
@@ -4594,7 +4597,8 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
     assert {field for _, field, _ in current + projected} | {"projection_status"} <= hint_fields
     assert "查看" in summary and "口径" in summary and "aria-label=" in summary
     assert "metricHints[field]" in summary and "presentation.summary_hints" in summary
-    assert "<Modal.Backdrop isOpen={Boolean(hint)}" in summary
+    assert "<Tooltip.Content" in summary and "<HintValue label={label}" in summary
+    assert "<Modal.Backdrop isOpen onOpenChange={setOpen}" in summary
     assert "广告实际ROI = 广告归因GMV ÷ 广告实际消耗" in summary
     assert "广告保本ROI = 广告归因GMV ÷ 最大可承受广告费" in summary
     assert 'id="sum-projection-status"' not in summary

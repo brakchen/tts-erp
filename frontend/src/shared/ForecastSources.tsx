@@ -8,9 +8,9 @@ interface Sources {
   ads?: { latest: string | null; oldest: string | null; missing: number; stale: number };
 }
 
-export function ForecastSources({ value, quality }: { value: unknown; quality?: ForecastQuality }) {
-  if (!value || typeof value !== 'object') return null;
-  const { basis, cutoff, stale, ads } = value as Sources;
+export function forecastSourceDetails(value: unknown, quality?: ForecastQuality) {
+  const sources = value && typeof value === 'object' ? value as Sources : undefined;
+  const { basis, cutoff, stale, ads } = sources ?? {};
   const time = (stamp: string) => formatReportingTimestamp(stamp).slice(0, 16);
   const coverage = displayForecastQuality(quality);
   const warnings = [
@@ -20,13 +20,22 @@ export function ForecastSources({ value, quality }: { value: unknown; quality?: 
     ads && basis !== 'intraday' && '今日盘中预测暂缺',
     coverage?.missing,
   ].filter(Boolean);
+  const batch = basis === 'intraday' ? 'V15 盘中预测' : basis === 'daily' ? 'V15 昨日收盘' : '暂无 V15 批次';
+  const forecast = sources ? [batch, cutoff && time(cutoff)].filter(Boolean).join(' ') : '';
+  const advertising = ads?.latest ? `广告最近采集 ${time(ads.latest)}${ads.oldest && ads.oldest !== ads.latest ? `（最早 ${time(ads.oldest)}）` : ''}` : '';
+  return { forecast, advertising, coverage, warnings: warnings.join(' · ') };
+}
+
+export function ForecastSources({ value, quality }: { value: unknown; quality?: ForecastQuality }) {
+  if (!value || typeof value !== 'object') return null;
+  const { forecast, advertising, coverage, warnings } = forecastSourceDetails(value, quality);
   return <section aria-label="预测与广告更新情况" className="grid gap-1 text-sm">
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
-      <span>{basis === 'intraday' ? 'V15 盘中预测' : basis === 'daily' ? 'V15 昨日收盘' : '暂无 V15 批次'} {cutoff && time(cutoff)}</span>
+      <span>{forecast}</span>
       {coverage && <span>{coverage.detail} · 补估 {quality?.estimated_count} 单</span>}
-      {ads?.latest && <span>广告最近采集 {time(ads.latest)}{ads.oldest && ads.oldest !== ads.latest && '（最早 ' + time(ads.oldest) + '）'}</span>}
+      {advertising && <span>{advertising}</span>}
       <span>越南时间</span>
     </div>
-    {warnings.length > 0 && <p className="font-medium text-danger">{warnings.join(' · ')}</p>}
+    {warnings && <p className="font-medium text-danger">{warnings}</p>}
   </section>;
 }
