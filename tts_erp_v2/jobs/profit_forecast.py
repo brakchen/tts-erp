@@ -18,14 +18,20 @@ JOB_NAME = "analytics.profit_forecast"
 
 
 def _forecast(
-    session: Session, now: datetime, path: str, sha256: str
+    session: Session, now: datetime, path: str, sha256: str, *, intraday: bool = False
 ) -> dict[str, Any]:
     # The worker must still reconcile when the prediction bundle is not installed.
     from tts_erp_v2.analytics.forecast_audit.daily import run_daily
 
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise ValueError("invalid model digest")
-    result = run_daily(session, now=now, model_path=Path(path), expected_sha256=sha256)
+    result = run_daily(
+        session,
+        now=now,
+        model_path=Path(path),
+        expected_sha256=sha256,
+        intraday=intraday,
+    )
     # The scheduler logs the entire return value. Never forward runtime
     # diagnostics, inputs or raw exception messages into logs or sync_jobs.
     return {
@@ -80,6 +86,16 @@ def run_scheduled(session: Session) -> dict[str, Any]:
                 result["shadow_inserted"] = shadow.inserted
             except Exception:  # noqa: BLE001 - redact receipt data and SQL parameters
                 failures.append("shadow")
+        if (
+            result["forecast_enabled"]
+            and os.getenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1") != "0"
+        ):
+            try:
+                with session.begin():
+                    hourly = _forecast(session, now, path, digest, intraday=True)
+                result["intraday"] = hourly
+            except Exception:  # noqa: BLE001 - isolate hourly failures and redact SQL
+                failures.append("intraday")
         job.rows_total = result["order_count"] + result["outcomes_inserted"]
         job.rows_inserted = result["outcomes_inserted"] + (
             result["order_count"] if result["inserted"] else 0
@@ -87,6 +103,10 @@ def run_scheduled(session: Session) -> dict[str, Any]:
         job.rows_total += result.get("shadow_order_count", 0)
         if result.get("shadow_inserted"):
             job.rows_inserted += result["shadow_order_count"]
+        if "intraday" in result:
+            job.rows_total += result["intraday"]["order_count"]
+            if result["intraday"]["inserted"]:
+                job.rows_inserted += result["intraday"]["order_count"]
         job.extra = result
         if failures:
             result["failed_stages"] = failures

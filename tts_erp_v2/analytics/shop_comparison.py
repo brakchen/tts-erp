@@ -399,8 +399,7 @@ def read_matrix(
         for _, _, shop in sorted(selected)
     ]
     result = matrix(periods)
-    # 只有本期最后一天不早于今天时才需要这句说明：预设里只剩「今天」，
-    # 自选区间与滚动档（截至昨天）都是完整自然日。
+    # 滚动预设和自选区间均可能含越南当天。
     if periods and all(item.includes_today for item in periods):
         result["rangeLabel"] += " · 本期含今日截至当前"
     return result

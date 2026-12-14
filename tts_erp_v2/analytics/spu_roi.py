@@ -774,12 +774,13 @@ def list_spu_roi(
     )
     if profit_basis is not None:
         payload["meta"]["profit_basis"] = profit_basis
+        payload["meta"]["sources"] = result.sources
     if projection_only:
         note = "30/90 天样本用于预计净收入和全损等指标，不影响 V15 预计净利润。"
         payload["meta"]["projection"]["note"] = note
         forecast_hint = (
             "整店按订单创建日汇总已结算实际贡献和未结清订单的 V15 客观预测，再扣整店广告费。"
-            "未结清优先使用越南昨日正式批次。缺失订单不计入，全部缺失时显示 —。"
+            "未结清优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式批次。缺失订单不计入，全部缺失时显示 —。"
             + note
         )
         presentation = payload["meta"]["presentation"]
@@ -797,6 +798,6 @@ def list_spu_roi(
             "projected_net_revenue": "按与预计净利润相同的订单和估值汇总，未扣货本和广告消耗。",
             "projected_cogs_total": "各订单估值实际扣除的货本，已计入预计回收。",
             "forecast_ad_spend": "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。",
-            "unsettled": "优先使用越南昨日正式 V15 批次。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
+            "unsettled": "优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式 V15 批次。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
         }
     return payload

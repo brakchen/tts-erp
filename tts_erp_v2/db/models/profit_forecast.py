@@ -56,7 +56,7 @@ class ProfitForecastPurchaseVersion(_Timestamps, Base):
 
 
 class ProfitForecastRun(_Timestamps, Base):
-    """One frozen order pool at Vietnam close, including the valuation basis."""
+    """One frozen order pool at Vietnam close or an intraday observation, including the valuation basis."""
 
     __tablename__ = "profit_forecast_runs"
     __table_args__ = (
@@ -64,7 +64,12 @@ class ProfitForecastRun(_Timestamps, Base):
         CheckConstraint("input_hash ~ '^[0-9a-fA-F]{64}$'", name="ck_pf_run_hash"),
         CheckConstraint("jsonb_typeof(manifest) = 'object'", name="ck_pf_run_manifest"),
         CheckConstraint(
-            "cutoff_at = (CAST(as_of_date + 1 AS timestamp) AT TIME ZONE 'Asia/Ho_Chi_Minh')",
+            """CASE WHEN (manifest->'data_flags') ? 'production_intraday' THEN
+            valuation_basis = 'as_of' AND model_version = 'stage-eb-v15'
+            AND strategy = 'age_half' AND NOT ((manifest->'data_flags') ? 'production_daily')
+            AND cutoff_at > (CAST(as_of_date AS timestamp) AT TIME ZONE 'Asia/Ho_Chi_Minh')
+            AND cutoff_at < (CAST(as_of_date + 1 AS timestamp) AT TIME ZONE 'Asia/Ho_Chi_Minh')
+            ELSE cutoff_at = (CAST(as_of_date + 1 AS timestamp) AT TIME ZONE 'Asia/Ho_Chi_Minh') END""",
             name="ck_pf_run_cutoff",
         ),
         CheckConstraint(

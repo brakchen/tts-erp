@@ -1,3 +1,5 @@
+import { useReportingDay } from '../../shared/useReportingDay';
+import { ForecastSources } from '../../shared/ForecastSources';
 import { displayShopName } from '../../shared/shop-name';
 import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import OffsetPagination from '../../shared/OffsetPagination';
@@ -6,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeFocusedOverview, decodeModelOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
-import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, type Profile, type Query } from './query';
+import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, rollingRange, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import Selection from './Selection';
 import { FeeFacts, Summary } from './Summary';
@@ -37,7 +39,16 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const shop = shops.data?.find((row) => row.id === query.shopPk);
   const allShops = !focused && query.shopPk === ALL_SHOPS && Boolean(shops.data);
   const hasShopScope = Boolean(shop) || allShops;
-  const today = hasShopScope ? reportingDate(new Date()) : null;
+  const day = useReportingDay();
+  const today = hasShopScope ? day : null;
+  useEffect(() => {
+    if (!query.presetId || !today) return;
+    const next = rollingRange(query.presetId, today);
+    if (!next || (next.start === query.wStart && next.end === query.wEnd)) return;
+    setQuery(old => ({ ...old, wStart: next.start, wEnd: next.end, offset: 0 }));
+    setDateStart(next.start);
+    setDateEnd(next.end);
+  }, [today, query.presetId, query.wStart, query.wEnd]);
   // Reflect inversion from the inputs being edited, not the committed query, so
   // the alert is immediate even while the debounced commit below is pending.
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
@@ -112,7 +123,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     if (blocked) return;
     update({ spuIds: ids }); setRevision((value) => value + 1); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
-  function commitDates(start: string, end: string) { update({ wStart: start, wEnd: end, datesTouched: true }); }
+  function commitDates(start: string, end: string) { update({ wStart: start, wEnd: end, datesTouched: true, presetId: undefined }); }
   // Typing a date range is one gesture; commit once after the input settles
   // instead of firing a full recompute per keystroke. Blur commits immediately.
   function scheduleDates(start: string, end: string) {
@@ -123,13 +134,15 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     clearTimeout(dateTimer.current);
     if (start !== query.wStart || end !== query.wEnd) commitDates(start, end);
   }
-  function preset(start: string, end: string) {
-    setDateStart(start); setDateEnd(end); flushDates(start, end);
+  function preset(start: string, end: string, presetId: string) {
+    clearTimeout(dateTimer.current);
+    setDateStart(start); setDateEnd(end);
+    update({ wStart: start, wEnd: end, datesTouched: true, presetId });
   }
   function selectToday() {
     // The page may have stayed open across Vietnam midnight.
     const day = reportingDate(new Date());
-    preset(day, day);
+    preset(day, day, 'today');
   }
   const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
   const presetOptions = datePresets(today);
@@ -143,7 +156,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${allShops ? ALL_SHOPS : shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{!focused && <ListBox.Item id={`choice:${ALL_SHOPS}`} textValue="全部店铺">全部店铺</ListBox.Item>}{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
       </div>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end)}>{label}</Button>)}</div>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
       <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       </div>
@@ -168,6 +181,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：projectionControl={projectionControl} */}
+    {data && <ForecastSources value={data.meta.sources} quality={data.totals.forecast_quality} />}
     <Summary data={data ?? emptyOverview} dataPending={!data} scope={reportRange}
       modelProfit={!focused}
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}

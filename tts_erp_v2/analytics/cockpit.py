@@ -72,6 +72,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     reporting_timezone,
     scope_overall_ratios,
 )
+from tts_erp_v2.analytics.spu_profitability._calendar import history_end
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2._common import error_response, request_id
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
@@ -1429,8 +1430,7 @@ def get_shop_comparison(
         raise HTTPException(status_code=422, detail="start_date must be <= end_date")
     try:
         with consistent_read_snapshot(session) as calculated_at:
-            if through_yesterday and period == "all" and start_date is None:
-                end_date = calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1)
+            end_date = history_end(calculated_at, start_date, end_date, legacy=through_yesterday and period == "all")
             shops = _shop_rows(session, shop_pk=None,
                                authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}")
             return shop_comparison.read_matrix(
@@ -1460,8 +1460,7 @@ def get_cockpit(
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:
         with consistent_read_snapshot(session) as calculated_at:
-            if through_yesterday and start_date is None and end_date is None:
-                end_date = calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1)
+            end_date = history_end(calculated_at, start_date, end_date, legacy=through_yesterday)
             return _cockpit_payload(
                 session,
                 calculated_at=calculated_at,
@@ -1744,7 +1743,18 @@ def _cockpit_payload(
         else shop_meta
     )
 
+    status = {}
+    if profit_basis == "shop_comparison":
+        from .forecast_audit.freshness import source_status
+
+        status = {
+            "sources": source_status(session, shop_pk, calculated_at, start_date, end_date),
+            "forecast_quality": shop_comparison.window_totals(
+                forecast_days, start_date, end_date
+            ).forecast.quality(),
+        }
     return {
+        **status,
         "range": {
             "start": effective_start.isoformat() if effective_start else None,
             "end": effective_end.isoformat() if effective_end else None,

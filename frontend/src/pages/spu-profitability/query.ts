@@ -1,4 +1,4 @@
-import { shiftDay } from '../../shared/reporting-time';
+import { reportingDate, shiftDay } from '../../shared/reporting-time';
 
 export { reportingDate, shiftDay } from '../../shared/reporting-time';
 
@@ -11,7 +11,7 @@ export const AD_DELIVERY_OPTIONS: { value: AdDeliveryFilter; label: string }[] =
 export function parseListingStatus(value: string): ListingStatus { return LISTING_STATUS_OPTIONS.some((option) => option.value === value) ? value as ListingStatus : 'all'; }
 export function parseAdDelivery(value: string): AdDeliveryFilter { return AD_DELIVERY_OPTIONS.some((option) => option.value === value) ? value as AdDeliveryFilter : 'all'; }
 export interface Query {
-  shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
+  presetId?: string; shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
   listingStatus: ListingStatus; adDelivery: AdDeliveryFilter; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
   projectionLookbackDays: 30 | 90;
 }
@@ -27,12 +27,14 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const datesValid = (!saved.wStart || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wStart))) && (!saved.wEnd || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wEnd))) && (!saved.wStart || !saved.wEnd || text(saved.wStart) <= text(saved.wEnd));
   const touched = saved.datesTouched === true && datesValid;
   const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk);
+  const preset = !explicitDates && touched ? rollingRange(text(saved.presetId), reportingDate(new Date())) : undefined;
   const sort = typeof saved.sort === 'string' && sortable.has(saved.sort) ? saved.sort : 'roi_real';
   return {
     shopPk,
     spuIds: profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
-    wStart: explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : '',
-    wEnd: explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : '',
+    presetId: preset?.id,
+    wStart: preset?.start ?? (explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : ''),
+    wEnd: preset?.end ?? (explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : ''),
     datesTouched: explicitDates || touched,
     // 上架状态与投广状态每次进入页面都从「全部」开始：旧的勾选式偏好不再恢复。
     listingStatus: 'all', adDelivery: 'all',
@@ -42,8 +44,10 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   };
 }
 export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
-export function datePresets(today: string | null): { id: string; label: string; start: string; end: string }[] {
-  if (!today) return [];
+export function rollingRange(id: string, today: string) {
+  return ranges(today).find(option => option.id === id);
+}
+function ranges(today: string) {
   const end = today;
   const yesterday = shiftDay(today, -1);
   const options = [
@@ -54,6 +58,11 @@ export function datePresets(today: string | null): { id: string; label: string; 
     { id: 'month', label: '本月', start: end.slice(0, 8) + '01', end },
     { id: 'all', label: '全部历史', start: '', end: '' },
   ];
+  return options;
+}
+export function datePresets(today: string | null) {
+  if (!today) return [];
+  const options = ranges(today);
   const month = options.find((option) => option.id === 'month')!;
   if (month.start === today) return options.filter((option) => option.id !== 'month');
   return options.filter((option) => option.id === 'month' || option.start !== month.start || option.end !== month.end);
@@ -68,5 +77,5 @@ export function queryParams(q: Query, focused: boolean): URLSearchParams {
   return params;
 }
 export function persistQuery(profile: Profile, q: Query) {
-  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
+  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ presetId: q.presetId, shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
 }

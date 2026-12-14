@@ -75,6 +75,8 @@ export interface CockpitSpuRow {
 }
 
 export interface CockpitPayload {
+  sources?: unknown;
+  forecast_quality?: ForecastQuality;
   range: CockpitRange;
   scope: { shop_pk: number | null; shop_count: number };
   currency: { display: string; usd_cny: string; vnd_cny: string; as_of: string };
@@ -228,6 +230,7 @@ export function decodeCockpit(value: unknown): CockpitPayload {
   const scope = object(row.scope);
   const currency = object(row.currency);
   return {
+    sources: row.sources, forecast_quality: decodeForecastQuality(row.forecast_quality),
     range: decodeRange(row.range),
     scope: {
       shop_pk: scope.shop_pk === null || scope.shop_pk === undefined ? null : identity(scope.shop_pk),
@@ -268,6 +271,7 @@ export interface ForecastRun {
   strategy: string;
   valuationBasis: 'as_of' | 'restated';
   isOfficial: boolean;
+  isIntraday?: boolean;
   cutoffExclusive: string;
   costAsOf: string;
   createdAt: string;
@@ -279,7 +283,7 @@ function decodeRun(value: unknown): ForecastRun {
   if (typeof run.isOfficial !== 'boolean' || (run.isOfficial && run.valuationBasis !== 'as_of')) invalid();
   return {
     runId: text(run.runId), modelVersion: text(run.modelVersion), strategy: text(run.strategy),
-    valuationBasis: run.valuationBasis, isOfficial: run.isOfficial, cutoffExclusive: text(run.cutoffExclusive),
+    isIntraday: run.isIntraday === true, valuationBasis: run.valuationBasis, isOfficial: run.isOfficial, cutoffExclusive: text(run.cutoffExclusive),
     costAsOf: text(run.costAsOf), createdAt: text(run.createdAt),
   };
 }

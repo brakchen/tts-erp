@@ -30,6 +30,7 @@ SPEC = JOBS["analytics.profit_forecast"]
 @pytest.fixture(autouse=True)
 def isolated_job(monkeypatch):
     monkeypatch.setattr(job, "JOB_NAME", "TEST_" + SPEC.job_name)
+    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "0")
     monkeypatch.setenv(MODEL, PATH)
     monkeypatch.setenv(SHA, DIGEST.upper())
     monkeypatch.setenv("TTS_ERP_FORECAST_V16_ENABLED", "0")
@@ -85,12 +86,34 @@ def test_incomplete_configuration_still_reconciles(db_session, monkeypatch, miss
     assert row.rows_inserted == row.rows_total == 4
 
 
+def test_hourly_is_separate_and_counted(db_session, monkeypatch):
+    monkeypatch.delenv("TTS_ERP_FORECAST_INTRADAY_ENABLED")
+    stages = []
+
+    def publish(session, now, path, digest, *, intraday=False):
+        stages.append((intraday, session.get_transaction()))
+        return {
+            "run_id": str(uuid4()),
+            "inserted": True,
+            "order_count": 3 if intraday else 1,
+        }
+
+    monkeypatch.setattr(job, "_forecast", publish)
+    monkeypatch.setattr(job, "sync_outcomes", lambda *a, **kw: 2)
+    result = job.run_scheduled(db_session)
+    assert result["intraday"]["order_count"] == 3
+    assert _audit(db_session).rows_inserted == 6
+    assert [entry[0] for entry in stages] == [False, True]
+    assert stages[0][1] is not stages[1][1]
+
+
 @pytest.mark.parametrize("inserted", [True, False])
 def test_daily_once_and_outcome_counts(db_session, monkeypatch, inserted):
     run_id = str(uuid4())
     seen = []
 
-    def daily(session, *, now, model_path, expected_sha256):
+    def daily(session, *, now, model_path, expected_sha256, intraday):
+        assert not intraday
         assert now.tzinfo is UTC and model_path == Path(PATH)
         assert expected_sha256 == DIGEST
         seen.append((now, session.get_transaction()))

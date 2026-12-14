@@ -82,6 +82,77 @@ def _forecast_parts(row: dict, revenue: int, cogs: int, spend: int) -> None:
     assert row["forecast_ad_spend"] == f"{spend:.4f}"
 
 
+def test_today_intraday_shared_by_all_three_pages(db_session, roi, cockpit_read):
+    from uuid import uuid4
+
+    from tts_erp_v2.db.models.plugin import AdSyncRun
+    from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
+
+    store = book._store(db_session, 4)
+    _focus(db_session, store)
+    today = (book.NOW + 7 * book.HOUR).date().isoformat()
+    fresh = book._order(db_session, store, book.CUT + book.HOUR)
+    _run(db_session, [store[0]])
+    assert roi(shop_pk=store[0], day=today)["meta"]["sources"]["basis"] == "daily"
+    key = uuid4()
+    at = book.NOW - book.HOUR
+    db_session.add(
+        ProfitForecastRun(
+            run_id=key,
+            as_of_date=(book.NOW + 7 * book.HOUR).date(),
+            cutoff_at=at,
+            cost_as_of=at,
+            created_at=at,
+            model_version="stage-eb-v15",
+            strategy="age_half",
+            valuation_basis="as_of",
+            order_count=1,
+            input_hash="b" * 64,
+            manifest={"data_flags": ["production_intraday"], "shop_pks": [store[0]]},
+        )
+    )
+    db_session.flush()
+    book._predict(db_session, key, fresh, 33)
+    book._ad(db_session, store, 12, 1)
+    regular = roi(shop_pk=store[0], day=today)
+    focused = roi(
+        shop_pk=store[0], day=today, scope="focused", profit_basis="model_projection"
+    )
+    for page in (regular, focused):
+        assert page["meta"]["sources"]["basis"] == "intraday"
+        assert page["meta"]["sources"]["ads"]["missing"] == 1
+        assert page["totals"]["projected_net_profit"] == "26.0000"
+        book._quality(page["totals"], covered=1)
+    dashboard = cockpit_read(
+        "cockpit",
+        shop_pk=store[0],
+        start_date=today,
+        end_date=today,
+        profit_basis="shop_comparison",
+    )
+    assert dashboard["sources"] == regular["meta"]["sources"]
+    assert Decimal(dashboard["series"][0]["forecast_profit"]) == 26
+    book._quality(dashboard, covered=1)
+    for age, expected in [(2, 1), (1, 0)]:
+        observed = book.NOW - book.HOUR * age
+        db_session.add(
+            AdSyncRun(
+                snapshot_id=f"TEST_HOURLY_{age}",
+                seller_id=db_session.get(ChannelAccount, store[0]).shop_id,
+                advertiser_id="TEST_ADS",
+                day=(book.NOW + 7 * book.HOUR).date(),
+                endpoint="/oec_ads/shopping/v1/oec/stat/post_product_list",
+                observed_at=observed,
+                started_observed_at=observed,
+                completed_at=observed,
+                listed_campaign_count=0,
+                selected_campaign_ids=[],
+            )
+        )
+        ads = roi(shop_pk=store[0], day=today)["meta"]["sources"]["ads"]
+        assert ads["missing"] == 0 and ads["stale"] == expected
+
+
 def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     db_session, roi, cockpit_read
 ):

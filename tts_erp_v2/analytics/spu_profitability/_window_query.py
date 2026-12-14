@@ -425,7 +425,11 @@ def _query_spu_roi(
     forecast_total = None
     model_spend = Decimal(0)
     model_total = None
+    sources = None
     if model_profit or model_projection:
+        from tts_erp_v2.analytics.forecast_audit.freshness import source_status
+
+        sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
         from ._model_profit import read_model_profit
 
         contributions, forecast_total, model_spend = read_model_profit(
@@ -1020,6 +1024,7 @@ def _query_spu_roi(
         totals=totals,
         basis=basis,
         price_stats=price_stats,
+        sources=sources,
         forecast_total=comparison,
         forecast_by_spu=comparison_rows,
         window_end=w_end,

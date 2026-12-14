@@ -159,6 +159,17 @@ class Forecast(Record):
         boundary = datetime.combine(
             self.as_of_date + timedelta(days=1), time.min, REPORTING_TIMEZONE
         )
+        flags = self.manifest.data_flags
+        if "production_intraday" in flags:
+            if (
+                "production_daily" in flags
+                or self.valuation_basis != "as_of"
+                or self.model_version != "stage-eb-v15"
+                or self.strategy != "age_half"
+                or not boundary - timedelta(days=1) < self.cutoff_at < boundary
+            ):
+                raise ValueError("invalid Vietnam intraday cutoff")
+            boundary = self.cutoff_at
         if self.cutoff_at != boundary:
             raise ValueError("cutoff must be the exclusive Vietnam day boundary")
         if self.valuation_basis == "as_of" and self.cost_as_of > boundary:

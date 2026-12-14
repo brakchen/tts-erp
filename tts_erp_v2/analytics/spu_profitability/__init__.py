@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -32,7 +32,10 @@ from tts_erp_v2.analytics.spu_profitability import (
     _shop_daily,
     _window_query,
 )
-from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
+from tts_erp_v2.analytics.spu_profitability._calendar import (
+    REPORTING_TIMEZONE,
+    history_end,
+)
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     ScopeOverallRatios,
     SpuDailySums,
@@ -266,17 +269,10 @@ def read_overview(
     """Read one overview. model_projection changes only the profit forecast."""
 
     with consistent_read_snapshot(session) as calculated_at:
-        if (
-            through_yesterday
-            and (model_profit or model_projection)
-            and scope.start_date is None
-            and scope.end_date is None
-        ):
-            # Use the same snapshot clock as the forecast selector, even at midnight.
-            scope = replace(
-                scope,
-                end_date=calculated_at.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1),
-            )
+        if model_profit or model_projection:
+            scope = replace(scope, end_date=history_end(
+                calculated_at, scope.start_date, scope.end_date, legacy=through_yesterday
+            ))
         return _read_overview_in_snapshot(
             session,
             scope=scope,

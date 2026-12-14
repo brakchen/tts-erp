@@ -1,3 +1,5 @@
+import { useReportingDay } from '../../shared/useReportingDay';
+import { ForecastSources } from '../../shared/ForecastSources';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Input, Label, Tabs, TextField, toast } from '@heroui/react';
 import ShopPicker from './ShopPicker';
@@ -47,6 +49,18 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const comparisonRange = appliedRange ?? (appliedPeriod === 'today' ? preset.range : null);
   // 「全部时间」由服务端确定历史起点，保持自选输入为空。
   const [draftRange, setDraftRange] = useState(() => preset.range ?? { start: '', end: '' });
+  const day = useReportingDay();
+  const priorDay = useRef(day);
+  useEffect(() => {
+    if (day === priorDay.current) return;
+    priorDay.current = day;
+    if (appliedRange) return;
+    const next = resolvePreset(appliedPeriod);
+    setPreset(next);
+    setDraftRange(old => old.start === preset.range?.start && old.end === preset.range?.end
+      ? next.range ?? old : old);
+    setRefresh(value => value + 1);
+  }, [day, appliedPeriod, appliedRange, preset.range]);
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [draftShopPk, setDraftShopPk] = useState<number | null>(null);
@@ -221,6 +235,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             </div>
           </Card.Content>
         </Card>
+        {!loading && payload && <ForecastSources value={payload.sources} quality={payload.forecast_quality} />}
         <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={comparisonRange} shopPk={shopPk} refresh={refresh} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">

@@ -6,7 +6,7 @@ import { displayDecimal } from '../ad-daily/query';
 import { reportingDate } from './query';
 
 export const modelProfitLabel = '预测净利润 · V15';
-export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单优先取越南昨日正式 V15 客观预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
+export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
 const modelHints = {
   current_net_profit: '当前净收入减去当前采购成本和商品广告费。含未结清订单的估算收入，实际结算后会更新。',
   net_profit: modelProfitHint,
@@ -49,7 +49,7 @@ function focusedProfitHint(data: Overview): string {
   const quality = displayForecastQuality(data.totals.forecast_quality);
   return [
     [quality?.missing, quality?.estimated, quality?.detail].filter(Boolean).join(' · '),
-    '预计净利润按订单创建日汇总整店订单。已结算订单取实际贡献，未结清订单优先取越南昨日正式 V15 客观预测，整店广告费只扣一次。明细表仅展示关注的 SPU。',
+    '预计净利润按订单创建日汇总整店订单。已结算订单取实际贡献，未结清订单优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，整店广告费只扣一次。明细表仅展示关注的 SPU。',
     '30/90 天样本用于预计净收入及全损风险等指标，不影响预计净利润。',
     coverageHint,
   ].filter(Boolean).join(' ');

@@ -141,11 +141,12 @@ def setup(db_session, tmp_path):
         )
     path = tmp_path / "bundle.json"
 
-    def publish(model=None):
+    def publish(model=None, *, intraday=False, now=CUT + HOUR):
         path.write_text(json.dumps(model or _model(shop.id)), encoding="utf8")
         return run_daily(
             s,
-            now=CUT + HOUR,
+            now=now,
+            intraday=intraday,
             model_path=path,
             expected_sha256=sha256(path.read_bytes()).hexdigest(),
         )
@@ -176,6 +177,47 @@ def setup(db_session, tmp_path):
         return o
 
     return shop, publish, order
+
+
+def test_intraday_freezes_new_orders_and_keeps_close(db_session, setup):
+    from tts_erp_v2.analytics.forecast_audit.operating import latest_batch
+    from tts_erp_v2.analytics.outstanding_profit import read_snapshot
+
+    shop, publish, order = setup
+    fresh = order("fresh", order_time=CUT + HOUR / 4)
+    order("later", order_time=CUT + HOUR * 1.2)
+    close = publish()
+    assert close["order_count"] == 0
+    early = publish(intraday=True, now=CUT + HOUR / 2)
+    assert early["inserted"] and early["order_count"] == 1
+    assert not publish(intraday=True, now=CUT + HOUR * 0.75)["inserted"]
+    late = publish(intraday=True, now=CUT + HOUR * 1.4)
+    assert late["order_count"] == 2
+    assert str(db_session.scalar(latest_batch(CUT + HOUR))) == early["run_id"]
+    assert str(db_session.scalar(latest_batch(CUT + HOUR * 2))) == late["run_id"]
+    assert publish()["run_id"] == close["run_id"]
+    report = review_run(db_session, UUID(early["run_id"]), known_at=CUT + HOUR * 2)
+    assert report["orders"][0]["order_pk"] == fresh.id
+    snapshot = read_snapshot(
+        db_session,
+        [{"shop_pk": shop.id, "shop_alias": "test"}],
+        as_of_date=(CUT + HOUR * 7).date(),
+        run_id=None,
+        known_at=CUT + HOUR * 2,
+    )
+    assert snapshot["run"]["isIntraday"]
+    assert snapshot["run"]["runId"] == late["run_id"]
+    assert report["orders"][0]["features"]["day_age"] == 0
+    _tx(db_session, fresh, CUT + HOUR * 2, 320000)
+    sync_outcomes(db_session, observed_at=CUT + HOUR * 3)
+    for batch in (early, late):
+        settled = review_run(db_session, UUID(batch["run_id"]), known_at=CUT + HOUR * 4)
+        assert settled["totals"]["confirmed_count"] == 1
+        matched = next(row for row in settled["orders"] if row["order_pk"] == fresh.id)
+        assert (
+            matched["expected_minus_actual_cny"]
+            == matched["expected_cny"] - matched["actual_cny"]
+        )
 
 
 def test_both_paths_and_real_reconciliation(db_session, setup):

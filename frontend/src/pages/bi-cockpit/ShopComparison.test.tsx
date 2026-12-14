@@ -110,7 +110,7 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   const allRow = within(table).getByRole('row', { name: /全部店铺/ });
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
   const forecast = within(table).getByRole('columnheader', { name: '预测净利' });
-  expect(forecast.title).toMatch(/订单创建日.*已结算实际利润.*未结算订单的昨日 V15 客观预测.*广告费/);
+  expect(forecast.title).toMatch(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
   expect(screen.getByText(forecast.title)).toBeVisible();
   expect(within(allRow).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });

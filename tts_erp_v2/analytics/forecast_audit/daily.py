@@ -1,4 +1,4 @@
-"""Publish the first complete Vietnam-close forecast once, independently of reconciliation."""
+"""Publish immutable Vietnam closing and intraday forecasts independently of settlement."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def _predict(
     s: Snapshot, cut: datetime, prices: Prices, model: Bundle, connected: bool
 ) -> Prediction:
     t = s.times
-    day = cut.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1)
+    day = (cut - timedelta(microseconds=1)).astimezone(REPORTING_TIMEZONE).date()
 
     def age(name: str) -> int:
         return (
@@ -221,24 +221,48 @@ def _predict(
 
 
 def run_daily(
-    session: Session, *, now: datetime, model_path: Path, expected_sha256: str
+    session: Session,
+    *,
+    now: datetime,
+    model_path: Path,
+    expected_sha256: str,
+    intraday: bool = False,
 ) -> dict[str, Any]:
     """Called hourly in an outer transaction. Never replace a published T-1 batch."""
     if now.utcoffset() is None:
         raise ValueError("timezone required")
-    cut = datetime.combine(
-        now.astimezone(REPORTING_TIMEZONE).date(), time.min, REPORTING_TIMEZONE
-    )
+    local = now.astimezone(REPORTING_TIMEZONE)
+    cut = datetime.combine(local.date(), time.min, REPORTING_TIMEZONE)
     day = cut.date() - timedelta(days=1)
     key = uuid5(NAMESPACE_URL, f"tts-erp/outstanding-profit/production_daily/{day}")
-    session.execute(select(func.pg_advisory_xact_lock(140151, day.toordinal())))
+    tag = "production_daily"
+    if intraday:
+        tag = "production_intraday"
+        day = local.date()
+        # Freeze the actual observation instant, even on retries within an hour.
+        cut = local
+        if cut.time() == time.min:
+            return {
+                "as_of_date": day.isoformat(),
+                "run_id": None,
+                "inserted": False,
+                "order_count": 0,
+            }
+        key = uuid5(
+            NAMESPACE_URL, f"tts-erp/outstanding-profit/{tag}/{day}/{local.hour}"
+        )
+    session.execute(
+        select(
+            func.pg_advisory_xact_lock(140152 if intraday else 140151, day.toordinal())
+        )
+    )
     saved = session.get(Run, key)
     result = {"as_of_date": day.isoformat(), "run_id": str(key), "inserted": False}
     if saved is not None:
         if (
             saved.as_of_date != day
             or saved.valuation_basis != "as_of"
-            or "production_daily" not in saved.manifest["data_flags"]
+            or tag not in saved.manifest["data_flags"]
         ):
             raise ValueError("conflicting daily batch")
         return {**result, "order_count": saved.order_count}
@@ -249,7 +273,8 @@ def run_daily(
         # postdate the last close. Do not publish a zero or backdate prices.
         # A replacement that strands an existing series must still alert.
         if (
-            available < now
+            not intraday
+            and available < now
             and session.scalar(
                 select(Run.run_id)
                 .where(Run.manifest["data_flags"].op("?")("production_daily"))
@@ -267,7 +292,7 @@ def run_daily(
     shops, marks, connected = _coverage(session, bundle, cut)
     prices = load_prices(session, shops, cut)
     marks["fx"] = prices.fx_at
-    flags = {"production_daily"}
+    flags = {tag}
     if set(shops) != connected:
         flags.add("claims_incomplete")
     pool = outstanding(session, shops, cut)

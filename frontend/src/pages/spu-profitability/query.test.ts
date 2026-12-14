@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { datePresets, initialQuery, parseAdDelivery, parseListingStatus, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
 
 describe('profitability page scope', () => {
+  it('resolves stored presets again while preserving fixed dates', () => {
+    const saved = { datesTouched: true, wStart: '2020-01-01', wEnd: '2020-01-01' };
+    const today = reportingDate(new Date());
+    for (const profile of ['focused-spus', 'spu-roi'] as const) {
+      expect(initialQuery(profile, '', { ...saved, presetId: 'today' })).toMatchObject({ wStart: today, wEnd: today });
+      expect(initialQuery(profile, '', { ...saved, presetId: '7' }).wEnd).toBe(today);
+      expect(initialQuery(profile, '', saved)).toMatchObject(saved);
+    }
+  });
   it('restores effective order rate sorting and sends it to the backend', () => {
     const q = initialQuery('spu-roi', '', { sort: 'effective_order_rate', order: 'desc' });
     expect(q.sort).toBe('effective_order_rate');

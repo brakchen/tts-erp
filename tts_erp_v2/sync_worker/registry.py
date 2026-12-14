@@ -123,7 +123,7 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
-    # One snapshot per Vietnam business date; later ticks reconcile old orders.
+    # Freeze one V15 intraday pool per hour, retain daily closes and reconcile outcomes.
     "analytics.profit_forecast": JobSpec(
         job_name="analytics.profit_forecast",
         module_path="tts_erp_v2.jobs.profit_forecast",
