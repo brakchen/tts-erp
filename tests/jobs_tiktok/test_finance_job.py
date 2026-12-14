@@ -1457,3 +1457,21 @@ def test_parallel_requires_transaction_list(monkeypatch):
             endpoint=finance_job.STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id="TEST_BILL"),
             base_body={}, items_key="statement_transactions",
         ))
+
+
+def test_parallel_bad_recheck_does_not_block_next(db_session, monkeypatch):
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+    shop = _make_account(db_session).id
+    headers = [_statement_payload(f"TEST_SCAN_{i}") for i in range(2)]
+    ids = [finance_job._save_statement_header(
+        db_session, finance_job._parse_statement(h, None), h
+    ) for h in headers]
+    db_session.commit()
+    pages = iter([{"code": 0, "data": {}}, {"code": 0, "data": {
+        "statement_transactions": [_transaction_payload("TEST_SECOND")]
+    }}])
+    result = finance_job._apply_statements(
+        db_session, proxy_call=lambda *a, **kw: next(pages), account_id=shop, page_size=100,
+        statements=zip(headers, ids, strict=True), watermark_ms=None,
+    )
+    assert (result.rows_failed, result.rows_inserted) == (1, 1)

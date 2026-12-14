@@ -206,6 +206,10 @@ class UpstreamJobError(RuntimeError):
     pass
 
 
+class InvalidTransactionPage(UpstreamJobError):
+    """A successful response lacks a usable detail list."""
+
+
 class ParseError(ValueError):
     pass
 
@@ -307,9 +311,9 @@ def _walk_pages(
         data = resp.get("data") or {}
         if items_key == "statement_transactions" and os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1":
             if not isinstance(data, dict) or not isinstance(data.get(items_key), list):
-                raise UpstreamJobError("Missing or invalid finance transaction list")
+                raise InvalidTransactionPage("Missing or invalid finance transaction list")
             if any(not isinstance(item, dict) for item in data[items_key]):
-                raise UpstreamJobError("Invalid finance transaction row")
+                raise InvalidTransactionPage("Invalid finance transaction row")
         yield from data.get(items_key) or []
         next_token = data.get("next_page_token") or None
         if not next_token:
@@ -1084,7 +1088,19 @@ def _apply_statements(
                         SettlementTransaction.settlement_statement_id == prior_id
                     )
                 ))
-            raw_txns = list(raw_txns)
+            try:
+                raw_txns = list(raw_txns)
+            except InvalidTransactionPage:
+                # Leave this header open but let the recheck feed checkpoint.
+                failed += 1
+                with session.begin():
+                    session.add(SyncIssue(
+                        job_name=JOB_NAME,
+                        issue_type="INVALID_TRANSACTION_PAGE",
+                        external_id=external_id,
+                        details={"shop_pk": account_id},
+                    ))
+                continue
             seen_ids = {str(t.get("transaction_id") or t.get("id") or "") for t in raw_txns}
             if not raw_txns or not expected_ids.issubset(seen_ids):
                 failed += 1
