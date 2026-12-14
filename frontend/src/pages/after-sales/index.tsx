@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import PageIntro from '../../shared/PageIntro';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useEffect, useMemo, useState } from 'react';
@@ -190,8 +191,8 @@ export default function AfterSales({ bootstrap }: PageProps) {
       <Button onPress={applySearch}>应用筛选</Button>
       <Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
     </div>
-    {state.loading && <p role="status">加载售后案例中…</p>}
-    {state.error && <Alert status="danger"><Alert.Content><Alert.Title>售后案例不可用</Alert.Title><Alert.Description>{state.error}</Alert.Description><Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>重试加载</Button></Alert.Content></Alert>}
+    <ReadToast loading={state.loading} title="加载售后案例中…" />
+    <ReadToast title="售后案例不可用" error={state.error} blocked={state.blocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试加载" />
     {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
     {rows && <section className="min-w-0 space-y-2">
       <h2>售后案例（共 {rows.total} 条）</h2>

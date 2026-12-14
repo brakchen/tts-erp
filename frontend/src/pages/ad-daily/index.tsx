@@ -1,3 +1,4 @@
+import { ReadCooldown, ReadToast } from '../../shared/read-toast';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ export default function AdDaily({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<AdList>();
   const [options, setOptions] = useState<Options>();
+  const [optionsLoading, setOptionsLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [optionsError, setOptionsError] = useState('');
@@ -43,12 +45,13 @@ export default function AdDaily({ bootstrap }: PageProps) {
     window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop);
   }, []);
   useEffect(() => {
-    if (performance.now() < deadline.current) return;
+    if (performance.now() < deadline.current) { setOptionsLoading(false); return; }
     let current = true; const controller = new AbortController();
-    setOptionsError('');
+    setOptionsLoading(true); setOptionsError('');
     requestJson<unknown>(bootstrap.rootPath, '/v2/reporting/ad-daily/options', { signal: controller.signal })
       .then(({ data }) => { const decoded = decodeOptions(data); if (current) setOptions(decoded); })
-      .catch((error: unknown) => { if (current) { setOptions(undefined); setOptionsError(`筛选项：${readFailure(error)}`); blockReads(error); } });
+      .catch((error: unknown) => { if (current) { setOptions(undefined); setOptionsError(`筛选项：${readFailure(error)}`); blockReads(error); } })
+      .finally(() => { if (current) setOptionsLoading(false); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, refresh, blockReads]);
   useEffect(() => {
@@ -89,10 +92,10 @@ export default function AdDaily({ bootstrap }: PageProps) {
     <PageIntro eyebrow="ADVERTISING INSIGHTS" title="看清每一份广告投入" description="按账户、日期与商品筛选，结合服务端汇总评估广告表现。" />
     <p>检查插件采集的原始广告事实。金额保持 TikTok 广告源币种 USD，不套用盈利看板汇率。</p>
     <Filters draft={draft} setDraft={(next) => { setDraft(next); setValidation(''); }} options={options} disabled={disabled} validation={validation} onApply={apply} onReset={() => { if (!disabled) { setValidation(''); setQuery({ ...readQuery(''), sort: query.sort, order: query.order }); } }} onRefresh={() => { if (!disabled) setRefresh((value) => value + 1); }} />
-    {optionsError && <p role="alert">{optionsError}</p>}
-    {error && <p role="alert">{error}</p>}
-    {blocked && <p role="status">服务端等待期内，读取暂不可用。等待结束后请手动重试。</p>}
-    {loading && <p role="status">正在读取广告明细…</p>}
+    <ReadToast title="读取失败" error={optionsError} />
+    <ReadToast title="读取失败" error={error} />
+    {blocked && <ReadCooldown message="服务端等待期内，读取暂不可用。等待结束后请手动重试。" />}
+    <ReadToast loading={loading || optionsLoading} title="正在读取广告明细…" />
     {data && <>
       <section aria-label="全部筛选结果汇总" className="erp-panel space-y-3 rounded-xl border p-4">
         <h2 className="text-lg font-semibold">全部筛选结果汇总</h2><p>服务端汇总全部匹配行，不仅是当前页；源币种 USD。</p>

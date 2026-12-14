@@ -1,3 +1,4 @@
+import { Toast, toastQueue } from '@heroui/react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,8 +12,8 @@ const rows = [
 ];
 const envelope = { code: 0, message: 'ok', requestId: 'req-TEST', data: { records: rows } };
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
-async function mount() { const { default: Page } = await pageLoader('buy-assistant-refunds')(); return render(<Page {...props} />); }
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+async function mount() { const { default: Page } = await pageLoader('buy-assistant-refunds')(); return render(<><Page {...props} /><Toast.Provider /></>); }
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('buy-assistant refunds page', () => {
   it('renders the shared refund ledger with a single GET and escapes record content', async () => {

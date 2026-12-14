@@ -1,5 +1,6 @@
+import { ReadCooldown, ReadToast } from '../../shared/read-toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, Tooltip, toast } from '@heroui/react';
+import { Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, Tooltip, toast } from '@heroui/react';
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
@@ -42,6 +43,7 @@ function errorMessage(error: unknown): string {
 
 export default function PurchasePrices({ bootstrap }: PageProps) {
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
+  const [shopsLoading, setShopsLoading] = useState(false);
   const [shops, setShops] = useState<Shop[]>(); const [shopError, setShopError] = useState(''); const [shopRefresh, setShopRefresh] = useState(0);
   const [shopId, setShopId] = useState(''); const [view, setView] = useState<View>('all');
   const [searchInput, setSearchInput] = useState(''); const [query, setQuery] = useState(''); const [offset, setOffset] = useState(0);
@@ -65,11 +67,12 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     if (saveToast.current) toast.close(saveToast.current);
   }; }, []);
   useEffect(() => {
-    if (performance.now() < notBefore.current) return;
-    const controller = new AbortController(); let current = true; setShopError('');
+    if (performance.now() < notBefore.current) { setShopsLoading(false); return; }
+    const controller = new AbortController(); let current = true; setShopsLoading(true); setShopError('');
     void requestJson<unknown>(bootstrap.rootPath, shopPath, { signal: controller.signal }, parseIdentityJson).then(({ data }) => {
       const result = decodeShops(data); if (current) setShops(result);
-    }).catch((error: unknown) => { if (current) { setShopError(errorMessage(error)); gate(error); } });
+    }).catch((error: unknown) => { if (current) { setShopError(errorMessage(error)); gate(error); } })
+      .finally(() => { if (current) setShopsLoading(false); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, shopRefresh, gate]);
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -172,9 +175,9 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
           {currentList.totalPhoto != null && <span className="erp-table-meta">缺图总数 {currentList.totalPhoto}</span>}
         </div>}
       </form>
-      {shopError && <Alert status="danger"><Alert.Content><Alert.Title>店铺读取失败</Alert.Title><Alert.Description>{shopError}</Alert.Description><Button variant="secondary" isDisabled={cooldown || pending} onPress={() => setShopRefresh((value) => value + 1)}>重试店铺</Button></Alert.Content></Alert>}
+      <ReadToast title="店铺读取失败" error={shopError} blocked={cooldown || pending} retry={() => setShopRefresh((value) => value + 1)} retryLabel="重试店铺" />
       {!canWrite && <p>当前仅浏览</p>}
-      {cooldown && <p role="status">请求频繁，请稍后再操作。</p>}
+      {cooldown && <ReadCooldown message="请求频繁，请稍后再操作。" />}
     </section>
     <div className="erp-toolbar justify-between">
       <h2 className="erp-section-heading">{view === 'missing' ? '待补全采购价的商品' : view === 'recent' ? '最近提交记录' : '商品采购价明细'}</h2>
@@ -190,7 +193,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
           onImported={() => setRefresh((value) => value + 1)} />
       </div>
     </div>
-    {currentList.loading && <p role="status">加载列表中…</p>}{currentList.error && <Alert status="danger"><Alert.Content><Alert.Title>列表不可用</Alert.Title><Alert.Description>{currentList.error}</Alert.Description><Button isDisabled={cooldown || pending} onPress={() => setRefresh((value) => value + 1)}>重试列表</Button></Alert.Content></Alert>}
+    <ReadToast loading={shopsLoading || currentList.loading} title="正在读取成本数据…" /><ReadToast title="列表不可用" error={currentList.error} blocked={cooldown || pending} retry={() => setRefresh((value) => value + 1)} retryLabel="重试列表" />
     {currentList.products && <Table variant="secondary" className="erp-table">
       <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域">
         <Table.Content aria-label="SPU 采购价工作台" className="min-w-[96rem] erp-table-content"

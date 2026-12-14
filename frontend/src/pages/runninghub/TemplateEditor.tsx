@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { useState } from 'react';
 import { Button, buttonVariants } from '@heroui/react';
 import { pathFor } from '../../shared/api/paths';
@@ -59,10 +60,8 @@ export default function TemplateEditor({ root, busy, close, save }: {
       <Choice label="模板名称" value={name} onChange={setName} disabled={busy}
         options={['A', 'B', 'C'].map((id) => ({ id, name: id }))} />
     </div>
-    {error && <div className="rh-empty space-y-2"><p role="alert">{error}</p>
-      <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setRevision((n) => n + 1)}>重新读取</Button>
-    </div>}
-    {!error && (people.loading || person.loading) && <p role="status">{people.loading ? '正在读取人物…' : '正在读取参考视频…'}</p>}
+    <ReadToast loading={!error && (people.loading || person.loading)} title={error ? '模板素材读取失败' : people.loading ? '正在读取人物…' : '正在读取参考视频…'}
+      error={error} blocked={busy} retry={() => setRevision((n) => n + 1)} retryLabel="重新读取" />
     {!error && people.data !== undefined && !peopleRows.length && <p className="rh-empty">暂无在用人物。请先在数字人素材库创建人物。</p>}
     {!error && peopleRows.length > 0 && !humanId && <p className="rh-empty">选中人物后查看其就绪参考视频。</p>}
     {!error && currentPerson && !videos.length && <div className="rh-empty space-y-2">

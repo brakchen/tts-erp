@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react';
 import type { Asset, DigitalHuman, FeedPage, MediaPack } from './contracts';
@@ -58,7 +59,8 @@ export function CursorTail({ hasMore, extending, error, loadMore, retry, paused 
   }, [paused, hasMore, extending, error]);
   if (!hasMore) return null;
   return <div ref={tail} className="media-feed-tail">
-    {error ? <><p role="alert">{error}</p><Button variant="ghost" isDisabled={paused} onPress={retry}>重试加载</Button></>
+    <ReadToast loading={extending} title="正在加载更多素材…" />
+    {error ? <ReadToast title="加载更多失败" error={error} blocked={paused} retry={retry} retryLabel="重试加载" />
       : <Button variant="ghost" isDisabled={paused} isPending={extending} onPress={loadMore}>加载更多</Button>}
   </div>;
 }

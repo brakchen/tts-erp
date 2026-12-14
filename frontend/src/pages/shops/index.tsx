@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
@@ -227,8 +228,8 @@ export default function Shops({ bootstrap }: PageProps) {
     {!canWrite && <p className="erp-table-meta">当前为只读权限，配置和授权需要写入权限。</p>}
     {!dialog && Object.keys(failures).map((key) => <div key={key}>{feedback(key)}</div>)}
     <section className="shops-list" aria-labelledby="shops-list-heading" aria-busy={list.loading}>
-    <header className="shops-list-header"><div><h3 id="shops-list-heading" className="erp-section-heading">店铺列表</h3><p className="erp-table-meta">已登记 {list.total ?? '—'} 家店铺 · 未授权店铺仅在此页展示</p></div>{list.loading && <p role="status" className="erp-table-meta">正在读取店铺…</p>}</header>
-    {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" isDisabled={readBlocked} onPress={() => setRefresh((value) => value + 1)}>重试</Button></Alert.Content></Alert>}
+    <header className="shops-list-header"><div><h3 id="shops-list-heading" className="erp-section-heading">店铺列表</h3><p className="erp-table-meta">已登记 {list.total ?? '—'} 家店铺 · 未授权店铺仅在此页展示</p></div><ReadToast loading={list.loading} title="正在读取店铺…" /></header>
+    <ReadToast title="列表读取失败" error={list.error} blocked={readBlocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试" />
     {list.shops && <Table variant="secondary" className="erp-table shops-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="店铺表格"><Table.Content aria-label="店铺接入列表" className="erp-table-content shops-table-content"><Table.Header className="erp-table-head">
       {['店铺', '区域 / 开店日期', '插件资料同步', 'App 配置', 'OAuth 授权', '操作'].map((name, index) => <Table.Column className={`erp-table-column shops-column-${index}`} key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
     </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">没有符合条件的店铺。绑定插件后会自动登记，也可以手工补录。</div>}>{list.shops.map((shop) => <Table.Row className="erp-table-row" key={shop.id} id={shop.id}>

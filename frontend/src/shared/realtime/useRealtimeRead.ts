@@ -27,6 +27,8 @@ export interface RealtimeReadOptions<T> {
 export interface RealtimeReadResult<T> {
   data?: T;
   loading: boolean;
+  /** True only for a timer refresh with existing data. */
+  background?: boolean;
   error?: string;
   /** A Retry-After fence is active; explicit retry is suppressed until it clears. */
   blocked: boolean;
@@ -37,7 +39,7 @@ export interface RealtimeReadResult<T> {
   retry(): void;
 }
 
-interface ReadState<T> { key: string | null; data?: T; error?: string; loading: boolean; checkedAt?: string }
+interface ReadState<T> { key: string | null; data?: T; error?: string; loading: boolean; background?: boolean; checkedAt?: string }
 
 function defaultCopy(error: unknown) {
   if (error instanceof ApiError) {
@@ -80,10 +82,14 @@ export function useRealtimeRead<T>(options: RealtimeReadOptions<T>): RealtimeRea
   const cooldownCancelRef = useRef<(() => void) | undefined>(undefined);
   const key = path === null ? null : `${root}\n${path}`;
   const [attempt, setAttempt] = useState(0);
+  const [poll, setPoll] = useState(0);
+  const lastPoll = useRef(0);
   const [state, setState] = useState<ReadState<T>>({ key: null, loading: false });
   const [cooldown, setCooldown] = useState<{ blocked: boolean; retryAt?: number }>({ blocked: false });
 
   useEffect(() => {
+    const fromTimer = lastPoll.current !== poll;
+    lastPoll.current = poll;
     if (path === null) return;
     if (fence.current.root !== root) {
       fence.current = { root, active: false, notBefore: 0, explicitAfter: undefined };
@@ -102,9 +108,10 @@ export function useRealtimeRead<T>(options: RealtimeReadOptions<T>): RealtimeRea
     }
     cooldownCancelRef.current = undefined;
     setCooldown((old) => old.blocked ? { blocked: false, retryAt: undefined } : old);
-    setState((old) => ({ ...(old.key === key ? old : { key }), loading: true, error: undefined }));
+    setState((old) => ({ ...(old.key === key ? old : { key }), loading: true, error: undefined,
+      background: fromTimer && old.key === key && old.data !== undefined }));
     let interval: ReturnType<typeof setInterval> | undefined;
-    if (intervalMs > 0) interval = setInterval(() => { if (!document.hidden) setAttempt((n) => n + 1); }, intervalMs);
+    if (intervalMs > 0) interval = setInterval(() => { if (!document.hidden) setPoll((n) => n + 1); }, intervalMs);
     const controller = new AbortController();
     let active = true;
     const previous = etag && cache.current?.key === key ? cache.current : undefined;
@@ -151,7 +158,7 @@ export function useRealtimeRead<T>(options: RealtimeReadOptions<T>): RealtimeRea
       cooldownCancelRef.current?.();
       cooldownCancelRef.current = undefined;
     };
-  }, [root, path, key, revision, attempt, intervalMs, paused, etag, identity, resumeAfterCooldown]);
+  }, [root, path, key, revision, attempt, poll, intervalMs, paused, etag, identity, resumeAfterCooldown]);
   useEffect(() => () => { cooldownCancelRef.current?.(); }, []);
 
   const retry = useCallback(() => {

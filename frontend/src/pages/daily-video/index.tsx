@@ -1,3 +1,4 @@
+import { ReadCooldown, ReadToast } from '../../shared/read-toast';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Label, ListBox, Modal, Select, Table, buttonVariants } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
@@ -100,7 +101,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <a className={buttonVariants({ variant: 'tertiary' })} href={pathFor(root, '/v2/pages/runtime-configs')}>通知与运行配置</a>
       <p className="text-sm text-muted">页面隐藏时暂停刷新。通知渠道在运行配置中管理。</p>
     </div>
-    {readBlocked && <p role="status">读取暂时受限，请等待后再刷新。</p>}
+    {readBlocked && <ReadCooldown message="读取暂时受限，请等待后再刷新。" />}
     {command.failure && <Alert status="warning"><Alert.Content><Alert.Title>操作需要核对</Alert.Title><Alert.Description>{command.failure.message}</Alert.Description></Alert.Content></Alert>}
     {command.failure?.needsCheck && <section aria-label="核对原操作" className="erp-panel space-y-3"><p>{command.fact?.label}：查询当前状态后，再决定下一步。系统不会自动重新提交原操作。</p><Button isDisabled={command.pending || command.cooldown} onPress={() => { void checkFact(); }}>查询当前事实</Button></section>}
     {command.cooldown && <p role="status">操作暂时受限，等待结束后也不会自动重试。</p>}
@@ -109,7 +110,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <h2 className="text-xl font-semibold">需要人工处理</h2>
       <p>验证码必须在手机上由人完成。接手、请求检查和通知投递状态分别记录。</p>
       <ReadError name="人工待办" error={holds.error} />
-      {holds.loading && !holds.data && <p role="status">正在读取人工待办…</p>}
+      <ReadToast loading={holds.loading && !holds.background} title="正在读取人工待办…" />
       {holds.data && <>{holds.data.items.length === 0 && <p>当前没有需要人工处理的待办。</p>}
         <div className="grid min-w-0 gap-4 xl:grid-cols-2">{holds.data.items.map((hold) => <HoldCard key={hold.incidentId} hold={hold} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={(row) => setSelectedHold(row.incidentId)} onControl={canWrite ? (row) => setControl({ target: { incidentId: row.incidentId }, title: `${row.deviceLabel} 远程操控` }) : undefined} />)}</div>
         <Pagination name="人工待办" {...holds} />
@@ -120,7 +121,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <div className="flex flex-wrap items-end justify-between gap-3"><h2 className="text-xl font-semibold">每日批次</h2>
         <Select className="w-48" value={`status:${filter}`} onChange={(key) => { if (typeof key === 'string') setFilter(key.slice(7)); }}><Label>批次状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{filters.map(([value, label]) => <ListBox.Item key={value} id={`status:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       </div>
-      <ReadError name="批次列表" error={batches.error} />{batches.loading && !batches.data && <p role="status">正在读取每日批次…</p>}
+      <ReadError name="批次列表" error={batches.error} /><ReadToast loading={batches.loading && !batches.background} title="正在读取每日批次…" />
       {batches.data && <><p className="text-sm text-muted">最近核对：{batches.checkedAt ?? '—'}。统计来自完整计划，独立于下方视频明细的分页。</p>
         <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="每日批次表格滚动区域"><Table.Content aria-label="每日视频批次" className="min-w-[72rem] erp-table-content"><Table.Header className="erp-table-head">
           {['业务日期 / 店铺', '当前状态', '计划 / 已提交', '平台确认', '提交待确认 / 结果未知', '音乐异常 / 待确认', '设备收尾', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}
@@ -139,7 +140,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     </section>
 
     <section aria-label="设备状态" className="erp-panel space-y-4"><h2 className="text-xl font-semibold">设备状态</h2><ReadError name="设备状态" error={resources.error} />
-      {resources.loading && !resources.data && <p role="status">正在读取设备状态…</p>}
+      <ReadToast loading={resources.loading && !resources.background} title="正在读取设备状态…" />
       {resources.data && <>{resources.data.items.length === 0 && <p>暂无设备记录。</p>}<div className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">{resources.data.items.map((resource) => <article key={resource.resourceId} className="space-y-3 rounded-lg border border-default p-4"><h3 className="font-semibold">{resource.label}</h3><Facts items={[
         ['设备标识', resource.deviceSerialMasked], ['状态', resource.statusLabel], ['当前任务', resource.activeTaskLabel], ['暂停或等待原因', resource.pauseReason], ['设备收尾', resource.closeoutStatusLabel], ['最近心跳', resource.lastHeartbeatAt], ['执行者最近在线', resource.lastExecutorSeenAt],
       ]} />{canWrite && <Button size="sm" variant="secondary" onPress={() => setControl({ target: { resourceId: resource.resourceId }, title: `${resource.label} 远程操控` })}>远程操控</Button>}</article>)}</div><Pagination name="设备" {...resources} /></>}
@@ -147,12 +148,12 @@ function DailyVideoContent({ bootstrap }: PageProps) {
 
     <Modal.Backdrop isOpen={selectedBatch !== null} onOpenChange={(open) => { if (!open) setSelectedBatch(null); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭批次详情" /><Modal.Header><Modal.Heading>批次详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-5">
-        <ReadError name="批次详情" error={detail.error} />{detail.loading && !detail.data && <p role="status">正在读取批次…</p>}
+        <ReadError name="批次详情" error={detail.error} /><ReadToast loading={detail.loading && !detail.background} title="正在读取批次…" />
         {detail.data && detail.data.batchId !== selectedBatch && <p role="alert">批次身份不匹配，请重新查询。</p>}
         {detail.data && detail.data.batchId === selectedBatch && <><BatchFacts batch={detail.data} /><BatchActions batch={detail.data} />
           <p className="text-sm">暂停仅针对这个批次，已在途动作仍需完成取证；设备上的手工任务不会因此被强制停止。</p></>}
         <section aria-label="视频明细" className="space-y-3"><h3 className="text-lg font-semibold">视频明细</h3><ReadError name="视频明细" error={videos.error} />
-          {videos.loading && !videos.data && <p role="status">正在读取视频明细…</p>}
+          <ReadToast loading={videos.loading && !videos.background} title="正在读取视频明细…" />
           {videos.data && <><Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="视频明细滚动区域"><Table.Content aria-label="批次视频明细" className="min-w-[68rem] erp-table-content"><Table.Header className="erp-table-head">
             {['视频 / 商品', '设备 / 账号', '执行进展', '提交', '平台确认', '音乐', '待处理原因 / 最近证据'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}
           </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">此批次暂无视频明细。</div>}>{videos.data.items.map((video) => <Table.Row className="erp-table-row" key={video.videoId} id={video.videoId}>
@@ -164,7 +165,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
 
     <Modal.Backdrop isOpen={selectedHold !== null} onOpenChange={(open) => { if (!open) setSelectedHold(null); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭人工待办" /><Modal.Header><Modal.Heading>人工待办详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-4"><ReadError name="人工待办详情" error={holdDetail.error} />
-        {holdDetail.loading && !holdDetail.data && <p role="status">正在读取人工待办…</p>}
+        <ReadToast loading={holdDetail.loading && !holdDetail.background} title="正在读取人工待办…" />
         {holdDetail.data && holdDetail.data.incidentId !== selectedHold && <p role="alert">待办身份不匹配，请重新查询。</p>}
         {holdDetail.data && holdDetail.data.incidentId === selectedHold && <HoldCard hold={holdDetail.data} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={() => refresh()} onControl={canWrite ? (row) => setControl({ target: { incidentId: row.incidentId }, title: `${row.deviceLabel} 远程操控` }) : undefined} />}
       </Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>

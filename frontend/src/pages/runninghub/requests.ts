@@ -27,5 +27,5 @@ export function useRead<T>(root: string, path: string | null, revision: number, 
   const read = useRealtimeRead<T>({
     root, path, revision, intervalMs: polling ? 10_000 : 0, identity: true, message: errorText,
   });
-  return { data: read.data, error: read.error, loading: read.loading };
+  return { data: read.data, error: read.error, loading: read.loading, background: read.background };
 }

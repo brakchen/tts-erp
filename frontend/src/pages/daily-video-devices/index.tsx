@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
 import PageIntro from '../../shared/PageIntro';
@@ -286,10 +287,11 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       <p role="status">已选 {selectedRows.length} 条</p>
       <Button variant="danger" className="h-11" isDisabled={!canWrite || pending || selectedRows.length === 0} onPress={() => openDelete(selectedRows)}>批量删除</Button>
     </div>
-    {shops.error && <Alert status="warning"><Alert.Content><Alert.Title>店铺列表读取失败</Alert.Title><Alert.Description>{shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。</Alert.Description></Alert.Content></Alert>}
+    <ReadToast loading={shops.loading} title="正在读取店铺…" />
+    <ReadToast title="店铺列表读取失败" error={shops.error && `${shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。`} />
     <section aria-label="设备绑定列表" aria-busy={list.loading}>
-      {list.error && <Alert status="danger"><Alert.Content><Alert.Title>列表读取失败</Alert.Title><Alert.Description>{list.error}</Alert.Description><Button variant="secondary" onPress={() => list.retry()}>重试</Button></Alert.Content></Alert>}
-      {list.loading && <p role="status">正在读取设备绑定…</p>}
+      <ReadToast title="列表读取失败" error={list.error} retry={() => list.retry()} retryLabel="重试" />
+      <ReadToast loading={list.loading && !list.background} title="正在读取设备绑定…" />
       {list.data && <>
         <div className="grid gap-3 md:hidden">
           {items.length === 0 && <p className="erp-table-empty">暂无设备绑定。点击「新增绑定」登记发布设备。</p>}

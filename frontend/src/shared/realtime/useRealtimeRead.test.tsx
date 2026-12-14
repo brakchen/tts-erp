@@ -13,6 +13,19 @@ const resolveIn = async (times = 0) => { await act(async () => { await vi.advanc
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('useRealtimeRead', () => {
+  it('distinguishes a timer refresh from initial and manual reads', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(json({ id: 'TEST_row' })).mockImplementation(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetcher);
+    const { result } = renderHook(() => useRealtimeRead<Row>({ root: '/tts', path: '/v2/test', decode, intervalMs: 5000 }));
+    expect(result.current.background).toBeFalsy();
+    await resolveIn();
+    await resolveIn(5000);
+    expect(result.current).toMatchObject({ loading: true, background: true });
+    act(() => result.current.retry());
+    expect(result.current).toMatchObject({ loading: true, background: false });
+  });
+
   it('reads once and exposes the decoded payload', async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue(json({ id: 'TEST_row' })); vi.stubGlobal('fetch', fetcher);

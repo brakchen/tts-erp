@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDialog, Button, Chip, ListBox, Label, Select } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
@@ -132,12 +133,7 @@ export function recordLink(bootstrap: FrontendBootstrap, page: string, parameter
 export function ReadStatus({ title, loading, error, onRetry }: {
   title: string; loading: boolean; error?: string; onRetry: () => void;
 }) {
-  if (error) return <Alert role="alert" status="danger" className="media-error shadow-none"><Alert.Content>
-    <Alert.Title>{title}不可用</Alert.Title><Alert.Description className="text-inherit [overflow-wrap:anywhere]">{error}</Alert.Description>
-    <Button variant="secondary" onPress={onRetry}>重试{title}</Button>
-  </Alert.Content></Alert>;
-  if (loading) return <p role="status">正在加载{title}…</p>;
-  return null;
+  return <ReadToast loading={loading} title={loading ? `正在加载${title}…` : `${title}不可用`} error={error} retry={onRetry} retryLabel={`重试${title}`} />;
 }
 
 export function ActionError({ message }: { message: string }) {
