@@ -157,10 +157,8 @@ def _print_jobs() -> None:
     print("-" * 82)
     for job in jobs:
         spec = JOBS[job.id]
-        try:
-            secs = int(job.trigger.interval.total_seconds())
-        except (TypeError, ValueError):
-            secs = 0
+        # Report the business cadence, independent of the retry clock.
+        secs = spec.interval_seconds
         print(f"{job.id:<22} {_fmt_duration(secs):>10}  {spec.module_path}")
     print()
     print("next-fire preview (UTC):")
