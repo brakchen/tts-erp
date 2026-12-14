@@ -1,0 +1,630 @@
+diff --git a/docs/api/external-api.md b/docs/api/external-api.md
+index a9110675..b8105548 100644
+--- a/docs/api/external-api.md
++++ b/docs/api/external-api.md
+@@ -594,7 +594,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
+ 
+ | Endpoint | Role | Purpose |
+ | --- | --- | --- |
+-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view` |
++| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view`。查询参数 `ad_delivery`（`all` 默认 / `active` 只看投放中 / `inactive` 看其余全部）只收窄明细行与明细总数，不改变整店大盘 `totals` |
+ | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
+ | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
+ 
+diff --git a/docs/design/spu-profitability-technical-design.md b/docs/design/spu-profitability-technical-design.md
+index 4b910f40..dba48dde 100644
+--- a/docs/design/spu-profitability-technical-design.md
++++ b/docs/design/spu-profitability-technical-design.md
+@@ -250,7 +250,8 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择
+ - 默认明细不按目录状态裁剪；精确 SPU、搜索和关注范围均可包含 ACTIVATE、SELLER_DEACTIVATED、DEACTIVATE、DELETED 及其他状态。默认活动范围只含窗口内有活动的 SPU；精确 `spu_ids` 与关注范围保留无活动目录行。状态与活动两个维度独立。
+ - `listed_only=true` 独立限定目录状态为 ACTIVATE（已上架）：默认行范围（按活动裁剪）叠加后只返回已上架且有活动的 SPU；默认 false 不限制状态。
+ - `delisted_only=true` 只含统一常量 `DELISTED_PRODUCT_STATUSES` 定义的下架状态（DEACTIVATE、SELLER_DEACTIVATED、DELETED、SUSPENDED、ARCHIVED，不区分大小写），空值、草稿和未知状态不算下架。过滤在目录选择阶段执行，与店铺、精确 SPU / 关注范围相交，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。默认活动范围仍按活动裁剪明细；精确 / 关注范围保留无活动的下架商品。两个状态参数默认 false，同时为 true 返回 422。
+-- 两张共享盈利页在「仅展示已上架」旁提供「只看下架」，勾选任一项自动取消另一项、重置分页并立即读取；均不勾选时不限制商品状态。选择按页面独立保存，刷新后恢复。
++- 两张共享盈利页把商品状态做成单选下拉「上架状态」（全部 / 上架 / 下架，默认全部），分别映射到 `listed_only` / `delisted_only`；切换后重置分页并立即读取。两个下拉都不写入本地偏好，每次进入页面都从「全部」开始。
++- 两张共享盈利页另有单选下拉「投广状态」（全部 / 投广中 / 未投广，默认全部），对应 `ad_delivery`。投广中 = 行 `ad_delivery.code` 为 `active`；未投广 = 其余全部（`inactive` / `unobserved` / `none`），与投广中严格互补。它是行级筛选：先对全部候选 SPU 读当前投放状态再筛，限定明细与明细总数；整店大盘 `totals` 仍使用原有宽集合。判定唯一出口是 `plugin.ads.campaign_status.ad_delivery_filter_matches`。
+ - `limit` 1..500，默认 100；`offset≥0`；页面 UI 只提供 50/100/200。
+ - sort 是 `SortField` 代码；相同值以 spend、最终 `spu_pk ASC` 稳定排序。总数和 totals 在分页前计算。
+ - 预测范围跟随店铺和已应用 exact/focused SPU scope；搜索、排序、分页不改变 prediction totals。
+@@ -279,6 +280,7 @@ canonical 价格观察关系显式 `MATERIALIZED`，保证低估行数、选择
+ | `limit`/`offset` | 1..500 / ≥0 | 分页 |
+ | `listed_only` | bool，默认 false | 只含 ACTIVATE（已上架）目录状态 |
+ | `delisted_only` | bool，默认 false | 只含统一下架白名单；与 `listed_only` 互斥；精确 / 关注范围保留无活动商品 |
++| `ad_delivery` | `all` / `active` / `inactive`，默认 `all` | 只收窄明细行与明细总数：`active` 只含当前投放中，`inactive` 含未投放 / 尚未同步 / 无投放记录；不改大盘 `totals` |
+ | `shop_pk` | int≥1 | 内部店铺 PK |
+ | `w_start`/`w_end` | ISO date | 经营窗口；越南当地日含结束日 |
+ | `projection_lookback_days` | `30|90`，默认30 | 仅改变独立成熟样本与风险率，非法值 422；不复用 `w_start/w_end` |
+diff --git a/frontend/src/pages/spu-profitability/index.test.tsx b/frontend/src/pages/spu-profitability/index.test.tsx
+index 418bd7d6..c0227f33 100644
+--- a/frontend/src/pages/spu-profitability/index.test.tsx
++++ b/frontend/src/pages/spu-profitability/index.test.tsx
+@@ -139,43 +139,50 @@ it('both page profiles render through the same React owner and keep the server s
+   expect(query.get('scope')).toBe('focused'); expect(query.has('spu_ids')).toBe(false); expect(query.has('w_start')).toBe(false);
+   expect(calls.filter((call) => call.url.includes('channel-accounts'))).toHaveLength(1);
+ });
+-it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing filters exclusively and resets pagination', async (pageId) => {
++it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing and delivery filters through dropdowns and resets pagination', async (pageId) => {
+   componentScope.renderSummary = false;
+   overviewTotal = 201;
++  const user = userEvent.setup();
+   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
+   await screen.findByText('TEST_RESULT');
+   const latestParams = () => new URL(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
++  const choose = async (label: string, option: string) => {
++    await user.click(screen.getByRole('button', { name: (name) => name.includes(label) }));
++    await user.click(await screen.findByText(option, { selector: '[role=option]' }));
++  };
+   expect(latestParams().get('listed_only')).toBe('false');
+-  const listed = screen.getByRole('checkbox', { name: '仅展示已上架' });
+-  const delisted = screen.getByRole('checkbox', { name: '只看下架' });
+-  fireEvent.click(listed);
++  expect(latestParams().get('delisted_only')).toBe('false');
++  expect(latestParams().get('ad_delivery')).toBe('all');
++  expect(screen.queryByRole('checkbox', { name: '仅展示已上架' })).toBeNull();
++  expect(screen.queryByRole('checkbox', { name: '只看下架' })).toBeNull();
++  await choose('上架状态', '上架');
+   await waitFor(() => expect(latestParams().get('listed_only')).toBe('true'));
+   const next = within(screen.getByRole('navigation', { name: 'SPU ROI 分页' })).getByRole('button', { name: '下一页' });
+   await waitFor(() => expect(next).toBeEnabled());
+-  fireEvent.click(next);
++  await user.click(next);
+   await waitFor(() => expect(latestParams().get('offset')).toBe('100'));
+-  fireEvent.click(delisted);
++  await choose('上架状态', '下架');
+   await waitFor(() => expect(latestParams().get('delisted_only')).toBe('true'));
+   expect(latestParams().get('offset')).toBe('0');
+   expect(latestParams().get('listed_only')).toBe('false');
+-  expect(listed).not.toBeChecked();
+-  expect(delisted).toBeChecked();
++  await choose('上架状态', '全部');
++  await waitFor(() => expect(latestParams().get('delisted_only')).toBe('false'));
++  expect(latestParams().get('listed_only')).toBe('false');
++  await choose('投广状态', '投广中');
++  await waitFor(() => expect(latestParams().get('ad_delivery')).toBe('active'));
++  await choose('投广状态', '未投广');
++  await waitFor(() => expect(latestParams().get('ad_delivery')).toBe('inactive'));
++  await choose('投广状态', '全部');
++  await waitFor(() => expect(latestParams().get('ad_delivery')).toBe('all'));
++  expect(latestParams().get('offset')).toBe('0');
+   expect(latestParams().has('include_all')).toBe(false);
+   expect(latestParams().has('fee_rate')).toBe(false);
+   expect(screen.queryByRole('button', { name: /更多/ })).not.toBeInTheDocument();
+   expect(screen.queryByLabelText('临时覆写平台佣金费率（百分比）')).not.toBeInTheDocument();
+   expect(screen.queryByText('含无活动 SPU')).not.toBeInTheDocument();
+-  expect(JSON.parse(localStorage.getItem(`tts-erp:${pageId}:preferences:v1`)!)).toMatchObject({ delistedOnly: true, listedOnly: false });
+-  fireEvent.click(listed);
+-  await waitFor(() => expect(latestParams().get('listed_only')).toBe('true'));
+-  expect(latestParams().get('delisted_only')).toBe('false');
+-  expect(delisted).not.toBeChecked();
+-  fireEvent.click(delisted);
+-  await waitFor(() => expect(latestParams().get('delisted_only')).toBe('true'));
+-  fireEvent.click(delisted);
+-  await waitFor(() => expect(latestParams().get('delisted_only')).toBe('false'));
+-  expect(latestParams().get('listed_only')).toBe('false');
+-  expect(latestParams().get('offset')).toBe('0');
++  const saved = JSON.parse(localStorage.getItem(`tts-erp:${pageId}:preferences:v1`)!);
++  expect(saved).not.toHaveProperty('listedOnly');
++  expect(saved).not.toHaveProperty('delistedOnly');
+ });
+ it('adding one focused search result never implicitly removes existing subscriptions', async () => {
+   // Keep the real Summary in this mutation → refreshed-overview integration.
+diff --git a/frontend/src/pages/spu-profitability/index.tsx b/frontend/src/pages/spu-profitability/index.tsx
+index ba857b77..588c2ce7 100644
+--- a/frontend/src/pages/spu-profitability/index.tsx
++++ b/frontend/src/pages/spu-profitability/index.tsx
+@@ -3,10 +3,10 @@ import OffsetPagination from '../../shared/OffsetPagination';
+ import { useOperationToast } from '../../shared/operation-toast';
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { createPortal } from 'react-dom';
+-import { Button, Checkbox, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
++import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
+ import type { PageProps } from '../../shared/contracts';
+ import { decodeListing, decodeOverview, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
+-import { ALL_SHOPS, datePresets, initialQuery, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
++import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, REPORTING_TIME_ZONE, shiftDay, type Profile, type Query } from './query';
+ import { useRead } from './useRead';
+ import Selection from './Selection';
+ import { FeeFacts, Summary } from './Summary';
+@@ -138,8 +138,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
+       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
+       </div>
+       {focused && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={() => preset(start, end)}>{label}</Button>)}</div>}
+-      <Checkbox id="filter-listed-only" isSelected={query.listedOnly} isDisabled={blocked} onChange={(checked) => update({ listedOnly: checked, delistedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅展示已上架</Checkbox.Content></Checkbox>
+-      <Checkbox id="filter-delisted-only" isSelected={query.delistedOnly} isDisabled={blocked} onChange={(checked) => update({ delistedOnly: checked, listedOnly: false })}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>只看下架</Checkbox.Content></Checkbox>
++      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
++      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
+       </div>
+ 
+       {hasShopScope && <Selection key={`${root}:${query.shopPk}:${profile}`} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
+diff --git a/frontend/src/pages/spu-profitability/query.test.ts b/frontend/src/pages/spu-profitability/query.test.ts
+index 64761eab..e2acdc79 100644
+--- a/frontend/src/pages/spu-profitability/query.test.ts
++++ b/frontend/src/pages/spu-profitability/query.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
++import { datePresets, initialQuery, parseAdDelivery, parseListingStatus, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
+ 
+ describe('profitability page scope', () => {
+   it('restores effective order rate sorting and sends it to the backend', () => {
+@@ -51,27 +51,39 @@ describe('profitability page scope', () => {
+   it('deduplicates pasted identifiers', () => {
+     expect(parseIds(' A，B A\n90071992547409931 ')).toEqual(['A', 'B', '90071992547409931']);
+   });
+-  it('persists the listed-only filter and sends it as a server scope parameter', () => {
+-    const q = initialQuery('spu-roi', '?shop_pk=7', { listedOnly: true });
+-    expect(q.listedOnly).toBe(true);
+-    expect(queryParams(q, false).get('listed_only')).toBe('true');
+-    const fallback = initialQuery('spu-roi', '?shop_pk=7');
+-    expect(fallback.listedOnly).toBe(false);
+-    expect(queryParams(fallback, false).get('listed_only')).toBe('false');
++  it('starts both dropdown filters at 全部 and maps the listing choice to server scope parameters', () => {
++    const q = initialQuery('spu-roi', '?shop_pk=7', { listedOnly: true, delistedOnly: true });
++    expect(q.listingStatus).toBe('all');
++    expect(q.adDelivery).toBe('all');
++    const params = queryParams(q, false);
++    expect(params.get('listed_only')).toBe('false');
++    expect(params.get('delisted_only')).toBe('false');
++    expect(params.get('ad_delivery')).toBe('all');
++    expect(queryParams({ ...q, listingStatus: 'listed' }, false).get('listed_only')).toBe('true');
++    expect(queryParams({ ...q, listingStatus: 'delisted' }, false).get('delisted_only')).toBe('true');
++    expect(queryParams({ ...q, adDelivery: 'active' }, false).get('ad_delivery')).toBe('active');
++    expect(queryParams({ ...q, adDelivery: 'inactive' }, false).get('ad_delivery')).toBe('inactive');
++  });
++  it('falls back to 全部 for unknown dropdown values', () => {
++    expect(parseListingStatus('listed')).toBe('listed');
++    expect(parseListingStatus('TEST_unknown')).toBe('all');
++    expect(parseAdDelivery('inactive')).toBe('inactive');
++    expect(parseAdDelivery('')).toBe('all');
+   });
+   it('keeps one preset when month-to-date equals a rolling window', () => {
+     const presets = datePresets('2026-11-08');
+     expect(presets.some((preset) => preset.id === '7')).toBe(false);
+     expect(presets.find((preset) => preset.id === 'month')).toMatchObject({ start: '2026-11-01', end: '2026-11-07' });
+   });
+-  it.each(['spu-roi', 'focused-spus'] as const)('restores the delisted filter for %s without conflicting with listed-only', (profile) => {
+-    const q = initialQuery(profile, '?shop_pk=7', { delistedOnly: true });
+-    persistQuery(profile, q);
+-    const restored = initialQuery(profile, '', readPreferences(profile));
+-    expect(restored).toMatchObject({ delistedOnly: true, listedOnly: false });
+-    expect(queryParams(restored, profile === 'focused-spus').get('delisted_only')).toBe('true');
+-    expect(initialQuery(profile, '', { listedOnly: true, delistedOnly: true })).toMatchObject({ listedOnly: true, delistedOnly: false });
+-    expect(queryParams(initialQuery(profile, ''), false).get('delisted_only')).toBe('false');
++  it.each(['spu-roi', 'focused-spus'] as const)('never restores %s dropdown filters from saved preferences', (profile) => {
++    const q = initialQuery(profile, '?shop_pk=7');
++    persistQuery(profile, { ...q, listingStatus: 'delisted', adDelivery: 'active' });
++    const saved = readPreferences(profile);
++    expect(saved).not.toHaveProperty('listedOnly');
++    expect(saved).not.toHaveProperty('delistedOnly');
++    const restored = initialQuery(profile, '', saved);
++    expect(restored).toMatchObject({ listingStatus: 'all', adDelivery: 'all' });
++    expect(queryParams(restored, profile === 'focused-spus').get('delisted_only')).toBe('false');
+     localStorage.removeItem(preferenceKey(profile));
+   });
+ });
+diff --git a/frontend/src/pages/spu-profitability/query.ts b/frontend/src/pages/spu-profitability/query.ts
+index 70a5ea13..0cf76e6e 100644
+--- a/frontend/src/pages/spu-profitability/query.ts
++++ b/frontend/src/pages/spu-profitability/query.ts
+@@ -1,8 +1,14 @@
+ export const ALL_SHOPS = 'all';
+ export type Profile = 'spu-roi' | 'focused-spus';
++export type ListingStatus = 'all' | 'listed' | 'delisted';
++export type AdDeliveryFilter = 'all' | 'active' | 'inactive';
++export const LISTING_STATUS_OPTIONS: { value: ListingStatus; label: string }[] = [{ value: 'all', label: '全部' }, { value: 'listed', label: '上架' }, { value: 'delisted', label: '下架' }];
++export const AD_DELIVERY_OPTIONS: { value: AdDeliveryFilter; label: string }[] = [{ value: 'all', label: '全部' }, { value: 'active', label: '投广中' }, { value: 'inactive', label: '未投广' }];
++export function parseListingStatus(value: string): ListingStatus { return LISTING_STATUS_OPTIONS.some((option) => option.value === value) ? value as ListingStatus : 'all'; }
++export function parseAdDelivery(value: string): AdDeliveryFilter { return AD_DELIVERY_OPTIONS.some((option) => option.value === value) ? value as AdDeliveryFilter : 'all'; }
+ export interface Query {
+   shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
+-  listedOnly: boolean; delistedOnly: boolean; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
++  listingStatus: ListingStatus; adDelivery: AdDeliveryFilter; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
+   projectionLookbackDays: 30 | 90;
+ }
+ export const REPORTING_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+@@ -25,8 +31,8 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
+     wStart: explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : '',
+     wEnd: explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : '',
+     datesTouched: explicitDates || touched,
+-    listedOnly: saved.listedOnly === true,
+-    delistedOnly: saved.delistedOnly === true && saved.listedOnly !== true,
++    // 上架状态与投广状态每次进入页面都从「全部」开始：旧的勾选式偏好不再恢复。
++    listingStatus: 'all', adDelivery: 'all',
+     limit: [50, 100, 200].includes(Number(saved.limit)) ? Number(saved.limit) : 100,
+     offset: 0, sort: shopPk === ALL_SHOPS && /Price(Mean|Median)$/.test(sort) ? 'roi_real' : sort,
+     order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
+@@ -50,7 +56,7 @@ export function shiftDay(day: string, days: number): string {
+   return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
+ }
+ export function queryParams(q: Query, focused: boolean): URLSearchParams {
+-  const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listedOnly), delisted_only: String(q.delistedOnly) });
++  const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
+   if (focused) params.set('projection_lookback_days', String(q.projectionLookbackDays));
+   else params.set('view', 'table');
+   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
+@@ -59,5 +65,5 @@ export function queryParams(q: Query, focused: boolean): URLSearchParams {
+   return params;
+ }
+ export function persistQuery(profile: Profile, q: Query) {
+-  try { const { shopPk, wStart, wEnd, datesTouched, listedOnly, delistedOnly, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ shopPk, wStart, wEnd, datesTouched, listedOnly, delistedOnly, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
++  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
+ }
+diff --git a/tests/api/test_spu_roi_ad_delivery.py b/tests/api/test_spu_roi_ad_delivery.py
+index 8f3eda21..7c677946 100644
+--- a/tests/api/test_spu_roi_ad_delivery.py
++++ b/tests/api/test_spu_roi_ad_delivery.py
+@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
+ 
+ from tests.api import test_spu_roi_api as seeds
+ from tts_erp_v2.plugin.ads.campaign_status import (
++    ad_delivery_filter_matches,
+     campaign_status_view,
+     spu_ad_delivery_view,
+ )
+@@ -345,3 +346,96 @@ def test_latest_product_membership_preserves_historical_spend(
+             {"seller": SELLER, "product": product},
+         ).one()
+     assert historical == (2 + other_active, Decimal("30" if other_active else "20"))
++
++
++def test_ad_delivery_filter_predicate():
++    assert ad_delivery_filter_matches("active", "all") is True
++    assert ad_delivery_filter_matches("active", "active") is True
++    assert ad_delivery_filter_matches("active", "inactive") is False
++    for code in ("inactive", "unobserved", "none"):
++        assert ad_delivery_filter_matches(code, "all") is True
++        assert ad_delivery_filter_matches(code, "active") is False
++        assert ad_delivery_filter_matches(code, "inactive") is True
++    with pytest.raises(ValueError):
++        ad_delivery_filter_matches("active", "TEST_unsupported")
++
++
++@pytest.mark.parametrize("view", ["table", "overview"])
++def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
++    api_client, readonly_key, db_engine, view
++):
++    now = datetime.now(UTC)
++    with Session(db_engine) as sess:
++        shop_pk = seeds._seed_shop(sess, SELLER)
++        spu_active = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_ACTIVE")
++        spu_paused = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_PAUSED")
++        spu_none = seeds._seed_spu(sess, shop_pk, "TEST_AD_FILTER_NONE")
++        _seed_linked(sess, campaign=CAMPAIGN, product="TEST_AD_FILTER_ACTIVE")
++        _seed_linked(
++            sess,
++            campaign="TEST_AD_FILTER_CAMPAIGN_PAUSED",
++            product="TEST_AD_FILTER_PAUSED",
++        )
++        _seed_snapshot(
++            sess,
++            campaign=CAMPAIGN,
++            primary="delivery_ok",
++            status="campaign_delivery_ok",
++            observed_at=now - timedelta(minutes=3),
++        )
++        _seed_snapshot(
++            sess,
++            campaign="TEST_AD_FILTER_CAMPAIGN_PAUSED",
++            primary="disable",
++            status="campaign_disable",
++            observed_at=now - timedelta(minutes=5),
++        )
++        sess.commit()
++
++    headers = {"Authorization": f"Bearer {readonly_key}"}
++    base = {
++        "shop_pk": shop_pk,
++        "w_start": "2026-09-01",
++        "w_end": "2026-09-30",
++        "spu_ids": "TEST_AD_FILTER_ACTIVE,TEST_AD_FILTER_PAUSED,TEST_AD_FILTER_NONE",
++        "view": view,
++    }
++
++    def read(ad_delivery: str) -> dict:
++        response = api_client.get(
++            "/v2/analytics/spu-roi",
++            headers=headers,
++            params={**base, "ad_delivery": ad_delivery},
++        )
++        assert response.status_code == 200, response.text
++        return response.json()
++
++    everything = read("all")
++    active = read("active")
++    inactive = read("inactive")
++
++    assert {item["spu_pk"] for item in everything["items"]} == {
++        spu_active,
++        spu_paused,
++        spu_none,
++    }
++    assert everything["total"] == 3
++    assert {item["spu_pk"] for item in active["items"]} == {spu_active}
++    assert active["total"] == 1
++    assert {item["spu_pk"] for item in inactive["items"]} == {
++        spu_paused,
++        spu_none,
++    }
++    assert inactive["total"] == 2
++    # 明细筛选不改变整店大盘 totals。
++    if view == "overview":
++        assert active["totals"] == everything["totals"]
++        assert inactive["totals"] == everything["totals"]
++
++    rejected = api_client.get(
++        "/v2/analytics/spu-roi",
++        headers=headers,
++        params={**base, "ad_delivery": "TEST_unsupported"},
++    )
++    assert rejected.status_code == 422
++
+diff --git a/tts_erp_v2/analytics/spu_profitability/__init__.py b/tts_erp_v2/analytics/spu_profitability/__init__.py
+index ba83122f..9ad34015 100644
+--- a/tts_erp_v2/analytics/spu_profitability/__init__.py
++++ b/tts_erp_v2/analytics/spu_profitability/__init__.py
+@@ -175,6 +175,7 @@ def _read_overview_in_snapshot(
+     wide_totals: bool = True,
+     manual_costs_only: bool = False,
+     resolve_shop_lines: bool = False,
++    ad_delivery: str = "all",
+ ) -> ProfitabilityOverview:
+     active_only, include_without_activity = _implementation._scope_catalog_flags(
+         scope,
+@@ -202,6 +203,7 @@ def _read_overview_in_snapshot(
+         wide_totals=wide_totals,
+         manual_costs_only=manual_costs_only,
+         resolve_shop_lines=resolve_shop_lines,
++        ad_delivery=ad_delivery,
+     )
+ 
+ 
+@@ -246,6 +248,7 @@ def read_overview(
+     delisted_only: bool = False,
+     projection_lookback_days: int = 30,
+     tiktok_only: bool = False,
++    ad_delivery: str = "all",
+ ) -> ProfitabilityOverview:
+     """Read one typed v10 profitability overview from a consistent snapshot."""
+ 
+@@ -259,6 +262,7 @@ def read_overview(
+             delisted_only=delisted_only,
+             projection_lookback_days=projection_lookback_days,
+             tiktok_only=tiktok_only,
++            ad_delivery=ad_delivery,
+         )
+ 
+ 
+@@ -420,6 +424,7 @@ def read_listing(
+     view: RowView,
+     listed_only: bool = False,
+     delisted_only: bool = False,
++    ad_delivery: str = "all",
+     tiktok_only: bool = False,
+ ) -> ProfitabilityListing:
+     """Read only standard-table data, preserving scope-wide metric ordering."""
+@@ -429,5 +434,5 @@ def read_listing(
+         return read_listing_in_snapshot(
+             session, scope=scope, view=view, calculated_at=calculated_at,
+             listed_only=listed_only, delisted_only=delisted_only,
+-            tiktok_only=tiktok_only,
++            ad_delivery=ad_delivery, tiktok_only=tiktok_only,
+         )
+diff --git a/tts_erp_v2/analytics/spu_profitability/_implementation.py b/tts_erp_v2/analytics/spu_profitability/_implementation.py
+index ff2ded43..50ee9654 100644
+--- a/tts_erp_v2/analytics/spu_profitability/_implementation.py
++++ b/tts_erp_v2/analytics/spu_profitability/_implementation.py
+@@ -96,6 +96,7 @@ from tts_erp_v2.db.constants import (
+ )
+ from tts_erp_v2.fx.rates import load_rate_map
+ from tts_erp_v2.plugin.ads.campaign_status import (
++    ad_delivery_filter_matches,
+     spu_ad_delivery_view,
+ )
+ from tts_erp_v2.reporting.purchase_cost import (
+@@ -1778,6 +1779,7 @@ def _query_spu_roi(
+     wide_totals: bool = True,
+     manual_costs_only: bool = False,
+     resolve_shop_lines: bool = False,
++    ad_delivery: str = "all",
+ ) -> ProfitabilityOverview:
+     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
+     fee_fresh_before = (
+@@ -2327,6 +2329,16 @@ def _query_spu_roi(
+         tie = -r["spend"] if ascending else r["spend"]
+         return (False, primary, tie, int(r["spu_pk"]))
+ 
++    # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
++    if ad_delivery != "all":
++        listing_rows = [
++            row
++            for row in listing_rows
++            if ad_delivery_filter_matches(
++                row["ad_delivery"]["code"], ad_delivery
++            )
++        ]
++
+     listing_rows.sort(key=_key)
+ 
+     # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
+diff --git a/tts_erp_v2/analytics/spu_profitability/_listing.py b/tts_erp_v2/analytics/spu_profitability/_listing.py
+index a0451437..fea66221 100644
+--- a/tts_erp_v2/analytics/spu_profitability/_listing.py
++++ b/tts_erp_v2/analytics/spu_profitability/_listing.py
+@@ -7,7 +7,7 @@ The v10 calculator and existing fact SQL remain the business-rule owners.
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import Mapping
++from collections.abc import Mapping, Sequence
+ from dataclasses import dataclass
+ from datetime import datetime, timedelta
+ from decimal import Decimal
+@@ -49,7 +49,10 @@ from tts_erp_v2.db.constants import (
+     PAID_SALES_ORDER_STATUSES,
+     SHOP_FEE_RATE_CALCULATION_VERSION,
+ )
+-from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
++from tts_erp_v2.plugin.ads.campaign_status import (
++    ad_delivery_filter_matches,
++    spu_ad_delivery_view,
++)
+ from tts_erp_v2.reporting.purchase_cost import (
+     effective_purchase_prices_query,
+     purchase_prices_from_rows,
+@@ -77,6 +80,18 @@ TABLE_SORT_FIELDS = frozenset(
+ )
+ 
+ 
++def _ad_status_snapshots(
++    rows: Sequence[Mapping[str, Any]],
++) -> dict[int, list[dict[str, Any] | None]]:
++    """Group latest campaign observations by SPU, keeping unobserved links."""
++    snapshots: dict[int, list[dict[str, Any] | None]] = {}
++    for row in rows:
++        snapshots.setdefault(int(row["spu_pk"]), []).append(
++            row if row["observed_at"] is not None else None
++        )
++    return snapshots
++
++
+ @dataclass(frozen=True)
+ class ProfitabilityListing:
+     items: tuple[dict[str, Any], ...]
+@@ -118,6 +133,7 @@ def read_listing_in_snapshot(
+     calculated_at: datetime,
+     listed_only: bool,
+     delisted_only: bool,
++    ad_delivery: str = "all",
+     tiktok_only: bool = False,
+ ) -> ProfitabilityListing:
+     if scope.shop_pk is None and not tiktok_only:
+@@ -297,6 +313,35 @@ def read_listing_in_snapshot(
+     ]
+     rows = [make_row(cat) for cat in eligible]
+ 
++    # The delivery filter narrows the row set itself, so the current campaign
++    # state is read once for every candidate SPU before ranking. The page
++    # enrichment below then reuses the same snapshots instead of asking again.
++    ad_status_snapshots: dict[int, list[dict[str, Any] | None]] | None = None
++    if ad_delivery != "all" and rows:
++        status_rows = _query_reader.read_batch(
++            session,
++            {
++                "ad_status": ReadQuery(
++                    impl._SQL_ROI_AD_STATUS,
++                    {
++                        **common,
++                        "selected_pks": [int(row["spu_pk"]) for row in rows],
++                    },
++                )
++            },
++        )["ad_status"]
++        ad_status_snapshots = _ad_status_snapshots(status_rows)
++        rows = [
++            row
++            for row in rows
++            if ad_delivery_filter_matches(
++                spu_ad_delivery_view(
++                    ad_status_snapshots.get(int(row["spu_pk"]), [])
++                )["code"],
++                ad_delivery,
++            )
++        ]
++
+     def prices(selected: list[int]) -> PriceStatsOverview:
+         request = PriceStatsRequest(
+             shop_pk=scope.shop_pk,
+@@ -357,10 +402,11 @@ def read_listing_in_snapshot(
+             for name, query in queries.items()
+             if name not in facts
+         }
+-        enrichment["ad_status"] = ReadQuery(
+-            impl._SQL_ROI_AD_STATUS,
+-            {**common, "selected_pks": page_pks},
+-        )
++        if ad_status_snapshots is None:
++            enrichment["ad_status"] = ReadQuery(
++                impl._SQL_ROI_AD_STATUS,
++                {**common, "selected_pks": page_pks},
++            )
+         page_facts = _query_reader.read_batch(session, enrichment)
+         for name, by_pk in maps.items():
+             by_pk.update({int(row["spu_pk"]): row for row in page_facts.get(name, [])})
+@@ -374,12 +420,11 @@ def read_listing_in_snapshot(
+         # are available. The partial ranking records never leave this module.
+         cat_by_pk = {int(cat["spu_pk"]): cat for cat in eligible}
+         page = [make_row(cat_by_pk[pk]) for pk in page_pks]
+-        status_rows = page_facts["ad_status"]
+-        snapshots: dict[int, list[dict[str, Any] | None]] = {}
+-        for row in status_rows:
+-            snapshots.setdefault(int(row["spu_pk"]), []).append(
+-                row if row["observed_at"] is not None else None
+-            )
++        snapshots = (
++            _ad_status_snapshots(page_facts["ad_status"])
++            if ad_status_snapshots is None
++            else ad_status_snapshots
++        )
+         for row in page:
+             status = spu_ad_delivery_view(snapshots.get(int(row["spu_pk"]), []))
+             row["ad_delivery"] = {"code": status["code"]}
+diff --git a/tts_erp_v2/analytics/spu_roi.py b/tts_erp_v2/analytics/spu_roi.py
+index 6c9bbb61..55141168 100644
+--- a/tts_erp_v2/analytics/spu_roi.py
++++ b/tts_erp_v2/analytics/spu_roi.py
+@@ -641,6 +641,7 @@ def list_spu_roi(
+     offset: int = Query(default=0, ge=0),
+     listed_only: bool = Query(default=False),
+     delisted_only: bool = Query(default=False),
++    ad_delivery: Literal["all", "active", "inactive"] = Query(default="all"),
+     shop_pk: int | None = Query(default=None, ge=1),
+     w_start: date | None = Query(default=None),  # noqa: B008
+     w_end: date | None = Query(default=None),  # noqa: B008
+@@ -701,7 +702,7 @@ def list_spu_roi(
+             return _listing_payload(read_listing(
+                 sess, scope=profit_scope, view=view,
+                 listed_only=listed_only, delisted_only=delisted_only,
+-                tiktok_only=scope == "all",
++                ad_delivery=ad_delivery, tiktok_only=scope == "all",
+             ))
+         result = read_overview(
+             sess,
+@@ -711,6 +712,7 @@ def list_spu_roi(
+             delisted_only=delisted_only,
+             projection_lookback_days=projection_lookback_days,
+             tiktok_only=scope == "all",
++            ad_delivery=ad_delivery,
+         )
+     except FxRateUnavailable:
+         return _fx_error(request)
+diff --git a/tts_erp_v2/plugin/ads/campaign_status.py b/tts_erp_v2/plugin/ads/campaign_status.py
+index 6b08c80d..0dd4239f 100644
+--- a/tts_erp_v2/plugin/ads/campaign_status.py
++++ b/tts_erp_v2/plugin/ads/campaign_status.py
+@@ -289,6 +289,27 @@ def campaign_status_view(
+     }
+ 
+ 
++AD_DELIVERY_FILTERS = ("all", "active", "inactive")
++
++
++def ad_delivery_filter_matches(code: str, ad_delivery: str) -> bool:
++    """Whether one SPU delivery code passes the requested row filter.
++
++    "active" keeps only SPUs currently delivering. "inactive" is its exact
++    complement — not delivering, never linked, or linked but not yet
++    observed — so "all" is always "active" + "inactive" with no SPU left
++    between them. The per-SPU code itself stays owned by
++    spu_ad_delivery_view.
++    """
++    if ad_delivery == "all":
++        return True
++    if ad_delivery == "active":
++        return code == "active"
++    if ad_delivery == "inactive":
++        return code != "active"
++    raise ValueError(f"unsupported ad_delivery filter: {ad_delivery}")
++
++
+ def spu_ad_delivery_view(
+     snapshots: Iterable[Mapping[str, Any] | None], *, now: datetime | None = None
+ ) -> dict[str, Any]:

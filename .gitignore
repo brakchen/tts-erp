@@ -84,3 +84,7 @@ plugins/*/node_modules/
 /frontend/.hmr-probe/
 /frontend/coverage/
 /tts_erp_v2/static/frontend/
+
+# 算法目录只维护训练笔记，离线实验目录和输出留在本地。
+/docs/algorithms/*
+!/docs/algorithms/*.md
