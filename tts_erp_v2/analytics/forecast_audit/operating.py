@@ -31,32 +31,40 @@ from .settlement import (
 )
 
 
-def _official(now: datetime):
+def _eligible(now: datetime):
     return and_(
         Run.model_version == "stage-eb-v15",
         Run.strategy == "age_half",
         Run.valuation_basis == "as_of",
-        Run.manifest["data_flags"].op("?")("production_daily"),
         Run.cutoff_at <= now,
         Run.cost_as_of <= now,
         Run.created_at <= now,
     )
 
 
-def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
-    # Choose the batch BEFORE matching orders. An order which left the pool
-    # must not pick up yesterday's prediction from a different snapshot.
-    latest = (
-        select(Run.run_id, Run.cutoff_at)
+def latest_batch(now: datetime):
+    """One complete pool, never resurrect individual orders from older snapshots."""
+    today = now.astimezone(REPORTING_TIMEZONE).date()
+    return (
+        select(Run.run_id, Run.cutoff_at, Run.as_of_date)
         .where(
-            Run.as_of_date
-            == now.astimezone(REPORTING_TIMEZONE).date() - timedelta(days=1),
-            _official(now),
+            _eligible(now),
+            (
+                (Run.as_of_date == today)
+                & Run.manifest["data_flags"].bool_op("?")("production_intraday")
+            )
+            | (
+                (Run.as_of_date == today - timedelta(days=1))
+                & Run.manifest["data_flags"].bool_op("?")("production_daily")
+            ),
         )
-        .order_by(Run.created_at.desc(), Run.run_id.desc())
+        .order_by(Run.cutoff_at.desc(), Run.created_at.desc(), Run.run_id.desc())
         .limit(1)
-        .subquery()
     )
+
+
+def _valuations(shop_pk: int, keys: Collection[int], now: datetime):
+    latest = latest_batch(now).subquery()
     # Only one revision per order. A subsequent reopening supersedes an
     # earlier confirmation, including a payment followed by a chargeback.
     outcome = (
@@ -194,7 +202,8 @@ def _verified_costs(
             Prediction.shop_pk == shop_pk,
             Prediction.order_pk.in_(orders.keys()),
             Run.as_of_date < now.astimezone(REPORTING_TIMEZONE).date(),
-            _official(now),
+            _eligible(now),
+            Run.manifest["data_flags"].bool_op("?")("production_daily"),
         )
         .order_by(Run.as_of_date.desc(), Run.created_at.desc(), Run.run_id.desc())
     )

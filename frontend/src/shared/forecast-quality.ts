@@ -19,7 +19,7 @@ export function decodeForecastQuality(value: unknown): ForecastQuality | undefin
   return quality;
 }
 
-export const coverageHint = '覆盖率指已核算或有正式 V15 预测的订单占比，含取消单。补估计入利润，缺失订单不计入。';
+export const coverageHint = '覆盖率指已核算或有 V15 盘中或正式预测的订单占比，含取消单。补估计入利润，缺失订单不计入。';
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 });
 
 export function displayForecastQuality(quality: ForecastQuality | undefined) {

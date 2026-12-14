@@ -710,6 +710,7 @@ class ProfitabilityOverview:
     # Quantity-weighted price statistics of the same read snapshot; ``None``
     # when the read has no single shop to scope the line observations to.
     price_stats: PriceStatsOverview | None = None
+    sources: dict[str, object] | None = None
     forecast_total: ProfitComparison | None = None
     forecast_by_spu: dict[int, ProfitComparison] | None = None
     window_end: date | None = None

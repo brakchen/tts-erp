@@ -49,6 +49,19 @@ function shopRow(table: RegExp) {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 describe('未结清利润', () => {
+  it('selects the current Vietnam hourly pool and returns to the close', async () => {
+    const hourly = { ...official, isOfficial: false, isIntraday: true };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const day = new URL(url, location.origin).searchParams.get('as_of_date');
+      return Response.json(day ? { ...response(partial, hourly), runs: [hourly], asOfDate: day } : response());
+    }));
+    page();
+    await screen.findByText('正式批次');
+    fireEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+    expect(await screen.findByText('盘中批次')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
+    expect(await screen.findByText('正式批次')).toBeVisible();
+  });
   it('keeps partial-order reconciliation separate from full-batch values', async () => {
     const fetchMock = vi.fn(async (_url: string) => Response.json(response()));
     vi.stubGlobal('fetch', fetchMock);

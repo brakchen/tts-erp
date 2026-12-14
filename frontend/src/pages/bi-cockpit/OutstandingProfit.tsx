@@ -3,7 +3,7 @@ import { Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } f
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
-import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
+import { reportingDate, formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import { decodeOutstandingProfit, type ForecastRun, type OutstandingProfitSnapshot, type ShopOption } from './contracts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import ForecastTables from './ForecastTables';
@@ -20,7 +20,7 @@ function time(value: string) {
 }
 
 function basis(run: ForecastRun) {
-  return run.isOfficial ? '正式' : run.valuationBasis === 'restated' ? '重估' : '离线';
+  return run.isIntraday ? '盘中' : run.isOfficial ? '正式' : run.valuationBasis === 'restated' ? '重估' : '离线';
 }
 
 function BatchPicker({ snapshot, disabled, onChange }: {
@@ -48,9 +48,9 @@ function Snapshot({ data }: { data: OutstandingProfitSnapshot }) {
   const { run, asOfDate, knownAt } = data;
   if (!run) {
     return <div className="py-6 text-center">
-      <h2 className="font-semibold">{asOfDate} · 当前店铺范围暂无正式预测</h2>
+      <h2 className="font-semibold">{asOfDate} · 当前店铺范围暂无{asOfDate === reportingDate(new Date()) ? '盘中' : '正式'}预测</h2>
       <p className="mt-1 text-sm text-muted">{data.runs.length > 0
-        ? '可在预测批次中选择离线或重估结果。' : '该日没有可用批次，可切换日期或店铺。'}</p>
+        ? '可在预测批次中选择盘中、离线或重估结果。' : '该日没有可用批次，可切换日期或店铺。'}</p>
     </div>;
   }
   return <>
@@ -59,13 +59,13 @@ function Snapshot({ data }: { data: OutstandingProfitSnapshot }) {
         <Chip variant="soft" size="sm" color={run.isOfficial ? 'success' : 'warning'}>
           <Chip.Label>{basis(run)}批次</Chip.Label>
         </Chip>
-        <strong>{asOfDate} 越南日末 · V15</strong>
+        <strong>{asOfDate} {run.isIntraday ? '越南盘中' : '越南日末'} · V15</strong>
         <span className="text-sm text-muted">覆盖 {data.rows.length} 家店铺 · 仅汇总本批次可见店铺</span>
       </div>
       <p className="text-sm text-muted">
         生成于 {time(run.createdAt)} · 成本截至 {time(run.costAsOf)} · 结算核对截至 {time(knownAt)} · {REPORTING_TIME_LABEL}
       </p>
-      {!run.isOfficial && <p className="text-sm">{run.valuationBasis === 'restated'
+      {!run.isOfficial && !run.isIntraday && <p className="text-sm">{run.valuationBasis === 'restated'
         ? '本批次按后补成本重估，原正式预测保持不变。' : '本批次仅供离线复盘。'}</p>}
     </div>
     <ForecastTables snapshot={data} />
@@ -109,7 +109,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
         if (!active) return;
         const result = decodeOutstandingProfit(data);
         if ((query.day && query.day !== result.asOfDate)
-          || (query.runId ? query.runId !== result.run?.runId : result.run && !result.run.isOfficial)
+          || (query.runId ? query.runId !== result.run?.runId : result.run && !result.run.isOfficial && !result.run.isIntraday)
           || (query.shopPk !== null && result.rows.some(row => row.shopPk !== query.shopPk))) {
           throw new Error('预测结果与筛选范围不符');
         }
@@ -165,6 +165,12 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
             setDraftDay(undefined);
             setQuery({ day: '', shopPk: draftShop, runId: null });
           }}>昨日收盘</Button>
+          <Button variant="secondary" isDisabled={blocked} onPress={() => {
+            const day = reportingDate(new Date());
+            setDateError(false);
+            setDraftDay(day);
+            setQuery({ day, shopPk: draftShop, runId: null });
+          }}>今日动态预测</Button>
           {snapshot && snapshot.runs.length > 0 && <BatchPicker snapshot={snapshot} disabled={changed || blocked}
             onChange={runId => setQuery({ ...query, day: snapshot.asOfDate, runId })} />}
         </div>

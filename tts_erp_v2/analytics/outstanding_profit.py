@@ -123,6 +123,7 @@ def _run_info(run: Run) -> Row:
         "strategy": run.strategy,
         "valuationBasis": run.valuation_basis,
         "isOfficial": _official(run),
+        **({"isIntraday": True} if "production_intraday" in run.manifest.get("data_flags", []) else {}),
         "cutoffExclusive": run.cutoff_at.astimezone(REPORTING_TIMEZONE).isoformat(),
         "costAsOf": run.cost_as_of.astimezone(REPORTING_TIMEZONE).isoformat(),
         "createdAt": run.created_at.isoformat(),
@@ -143,7 +144,7 @@ def _visible_runs(
             Run.model_version == "stage-eb-v15",
             Run.strategy == "age_half",
         )
-        .order_by(Run.created_at.desc(), Run.run_id.desc())
+        .order_by(Run.cutoff_at.desc(), Run.created_at.desc(), Run.run_id.desc())
     ).all()
     # Only explicit coverage can establish a genuine zero. Legacy snapshots
     # can prove coverage for shops with at least one order only.
@@ -189,7 +190,12 @@ def read_snapshot(
         "rows": [],
     }
     for run, scope in visible:
-        if (run_id is None and _official(run)) or run_id == run.run_id:
+        default = (
+            "production_intraday" in run.manifest.get("data_flags", [])
+            if day == known_at.astimezone(REPORTING_TIMEZONE).date()
+            else _official(run)
+        )
+        if (run_id is None and default) or run_id == run.run_id:
             break
     else:
         if run_id is not None:
