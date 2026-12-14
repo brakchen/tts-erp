@@ -257,7 +257,8 @@ def test_spu_ad_delivery_aggregation_unit():
         ("available", "TEST_UNKNOWN_STATUS", False, "active"),
         ("excluded", None, False, "inactive"),
         ("excluded", "TEST_UNKNOWN_STATUS", False, "inactive"),
-        ("available", "unavailable", False, "inactive"),
+        ("available", "unavailable", False, "active"),
+        ("excluded", "unavailable", False, "inactive"),
         ("unavailable", "available", False, "active"),
     ],
     ids=[
@@ -268,7 +269,8 @@ def test_spu_ad_delivery_aggregation_unit():
         "unknown-status",
         "hourly-missing-preserves-removal",
         "unknown-preserves-removal",
-        "unavailable-product",
+        "unavailable-does-not-remove",
+        "unavailable-does-not-readd",
         "available-again",
     ],
 )
@@ -343,8 +345,7 @@ def test_latest_product_membership_preserves_historical_spend(
     assert delivery["activeCampaignCount"] == (expected_code == "active")
     assert delivery["linkedCampaignCount"] == 1 + other_active
     if expected_code == "inactive":
-        expected_detail = "商品不可用×1" if latest_status == "unavailable" else "已移除×1"
-        assert delivery["detail"] == expected_detail
+        assert delivery["detail"] == "已移除×1"
     expected_spend = seeds.cny4_from_usd("20" if other_active else "10")
     assert row["spend"] == expected_spend
     assert data["totals"]["spend"] == expected_spend

@@ -632,10 +632,10 @@ projected_ad_system_breakeven_roi
 `plugin.ad_daily` 的 campaign→SPU 链接和 `plugin.ad_campaigns` 的最新计划观察，
 不受 `w_start` / `w_end` 影响，也不改变历史消耗、归因 GMV、出单量或日明细。
 
-- 每个店铺、广告账户、计划、商品的链接优先取 `available`、`excluded`、`unavailable` 中按 `day DESC, updated_at DESC, id DESC` 排序的最新明确状态；
+- 每个店铺、广告账户、计划、商品的链接优先取 `available`、`excluded` 中按 `day DESC, updated_at DESC, id DESC` 排序的最新明确状态；
   不以历史补采的写入先后或最新计划列表缺席推断商品已移除。
 - 最新 `product_status=excluded` 表示该商品已从对应计划移除，不计入在投；重新变为
-  `available` 后恢复按计划状态判定。`unavailable` 为商品不可用，单独说明。旧版小时数据缺少商品状态时回看该链接最近明确状态。没有明确状态且最新行为小时数据时按尚未同步处理。只有旧历史日报时兼容原计划判定。
+  `available` 后恢复按计划状态判定。`unavailable` 不代表从计划移除或重新加入。遇到该值、缺失或未知状态时回看该链接最近明确状态。没有明确状态且最新行为小时数据时按尚未同步处理。只有旧历史日报时兼容原计划判定。
 - 单个计划的原始状态只能由 `campaign_status_view` 解释，SPU 聚合只能由
   `spu_ad_delivery_view` 组合；SQL、API adapter 和前端不得复制原始状态映射。
 - 商品从某个计划移除不改变计划本身状态，也不影响其他计划或其他商品。未采集到计划
@@ -775,7 +775,7 @@ warning：
 18. 同一响应所有 basis 共享同一个 `calculated_at`；
 19. 同一计划观察快照下，改变 `w_start/w_end` 不改变 `ad_delivery`，历史广告金额仍按窗口计算；
 20. `ad_delivery` 正确区分 active、inactive、unobserved、none，并在任一未移除关联计划在投时聚合为 active；
-21. 最新商品状态为 excluded 时不计入在投，重新 available 后恢复；缺失或未知商品状态沿用计划状态，历史消耗不回溯删除；
+21. 最新商品状态为 excluded 时不计入在投，重新 available 后恢复；缺失或未知商品状态优先回看最近明确状态，小时数据无依据时不确认在投，历史消耗不回溯删除；
 22. 仅 `ad_delivery.code=active` 展示“投广中”标签，聚合计数、详情、观察时间和过期标记与服务端统一解释一致。
 
 数据库测试只能通过 `bash scripts/test_isolated.sh ...` 运行；禁止直接调用 pytest 或生产形状数据库。

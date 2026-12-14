@@ -332,8 +332,6 @@ def spu_ad_delivery_view(
             status = snapshot.get("product_status") if snapshot is not None else None
             if status == "excluded":
                 view = {**view, "code": "excluded", "label": "已移除", "detail": None}
-            elif status == "unavailable":
-                view = {**view, "code": "unavailable", "label": "商品不可用", "detail": None}
             elif status != "available" and snapshot is not None and snapshot.get("source_kind") == "today":
                 continue
             observed.append(view)

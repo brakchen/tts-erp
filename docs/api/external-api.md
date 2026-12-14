@@ -733,12 +733,12 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计划的聚合
 （任一未被移除的关联计划 active 即 `active`；有关联无 active 为 `inactive`；
 从未消耗链接为 `none`；有链接但全部无观察为 `unobserved`），
-每个店铺、广告账户、计划、商品的链接按 `day DESC, updated_at DESC, id DESC` 取最新日报，
+每个店铺、广告账户、计划、商品的链接按 `day DESC, updated_at DESC, id DESC` 优先取最近的明确状态（`available` 或 `excluded`），
 不受报表日期窗口影响；不以历史补采的写入先后或最新列表缺席推断移除。
 聚合函数 `spu_ad_delivery_view` 组合 `campaign_status_view`，并将最新商品状态
 `product_status=excluded` 的链接视为已移除（不计入 `activeCampaignCount`，
 仍保留链接计数，有计划状态观察时可在 `detail` 展示“已移除×N”）。重新加入后的
-`available` 恢复按计划状态判定；商品状态缺失或未知时兼容原计划判定。
+`available` 恢复按计划状态判定；`unavailable`、缺失或未知值不表示移除或重新加入。如没有明确状态，最新行来自小时快照时按尚未同步处理，仅有旧日报时兼容原计划判定。
 未采集到计划状态仍是 `unobserved`，不会据商品状态补造计划观察。
 该商品从某个计划移除不改变计划本身状态，也不影响其他计划或其他商品。
 旧广告金额、指标和时间筛选保持原语义。SPU 广告明细新增 `seller_id/advertiser_id`

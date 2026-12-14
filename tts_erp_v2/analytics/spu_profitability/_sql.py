@@ -74,7 +74,7 @@ _SQL_ROI_AD_DAILY = text(
 )
 
 # 当前广告投放状态(v11 新增):与日期窗口无关的"当前态"。链接复用
-# _SQL_ROI_AD 同一链路(ad_daily product 维度 → shops/products_spu),每个完整
+# _SQL_ROI_AD 同一链路(ad_daily product 维度 → shops/products_spu),
 # 按归属键优先取最近的明确商品状态。旧版小时快照缺失状态时保留此前的投放证据。
 # 状态取 plugin.ad_campaigns 最新观察(LEFT JOIN 保留"有链接但从未观察"),
 # 原始码解释统一走 plugin.ads.campaign_status 的 campaign_status_view /
@@ -101,7 +101,7 @@ _SQL_ROI_AD_STATUS = text(
           AND d.seller_id = ANY(CAST(:selected_seller_ids AS text[]))
           AND cp.id = ANY(CAST(:selected_pks AS bigint[]))
         ORDER BY cp.id, d.advertiser_id, d.campaign_id,
-                 COALESCE((d.metrics_extra ->> 'product_status') IN ('available', 'excluded', 'unavailable'), FALSE) DESC,
+                 COALESCE((d.metrics_extra ->> 'product_status') IN ('available', 'excluded'), FALSE) DESC,
                  d.day DESC, d.updated_at DESC, d.id DESC
     ) d
     LEFT JOIN plugin.ad_campaigns ac
