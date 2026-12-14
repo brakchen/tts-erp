@@ -4598,7 +4598,9 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
     assert "广告实际ROI = 广告归因GMV ÷ 广告实际消耗" in summary
     assert "广告保本ROI = 广告归因GMV ÷ 最大可承受广告费" in summary
     assert 'id="sum-projection-status"' not in summary
-    assert "metrics={projectedMetrics.filter(" in summary and "<Disclosure" in summary
+    assert "metrics={projectedMetrics.filter(" in summary
+    assert 'id="fee-card-rate"' in summary
+    assert 'id="fee-card-estimate"' not in summary
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
     for retired in ("sum-n", "sum-projected-terminal-loss-qty", "预计拒收金额率", "预计财务ROI"):
         assert f"'{retired}'" not in summary and f'id="{retired}"' not in summary
