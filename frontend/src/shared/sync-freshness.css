@@ -14,8 +14,9 @@
 .erp-sync-anchor > button { font: inherit; height: auto; color: inherit; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .erp-sync-anchor > button:is(:hover, :focus-visible) .erp-sync-freshness-label { text-decoration: underline; text-underline-offset: 3px; }
 .erp-sync-bridge { width: min(400px, 100vw - 24px); max-width: none; overflow-y: auto; }
+.erp-sync-body { padding: 14px; }
 .erp-sync-panel {
-  font: 12px/1.4 var(--sans, sans-serif); color: var(--ink-soft);
+  font: 12px/1.4 var(--sans); color: var(--ink-soft);
   text-align: left; white-space: normal;
 }
 .erp-sync-panel > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }

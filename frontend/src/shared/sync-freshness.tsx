@@ -94,18 +94,21 @@ const shopStates: Record<string, string> = { ok: '正常', crit: '超时', unkno
 const badgeColors: Record<string, string> = { ok: 'success', warn: 'warning', crit: 'danger', unknown: 'neutral' };
 
 function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: ShopSummary }) {
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'hover' | 'press' | null>(null);
+  // A hover preview must leave focus in the current page input.
+  const Panel = mode === 'hover' ? 'div' : Popover.Dialog;
   const minutes = summary.thresholdMinutes;
   const threshold = minutes % 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`;
-  return <div className="erp-sync-anchor" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-    <Popover isOpen={open} onOpenChange={setOpen}>
+  return <div className="erp-sync-anchor" onMouseEnter={() => setMode(current => current ?? 'hover')}
+    onMouseLeave={() => setMode(current => current === 'hover' ? null : current)}>
+    <Popover isOpen={mode !== null} onOpenChange={open => setMode(open ? 'press' : null)}>
       <Button variant="ghost" size="sm" className="erp-sync-freshness-item" data-source={source.key} data-severity={source.severity}>
         <span className="erp-sync-freshness-chip" data-color={badgeColors[source.severity]}>{summary.badge}</span>
         <span className="erp-sync-freshness-label">{source.label}</span>
         <time dateTime={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at).label}</time>
-        </Button>
-        <Popover.Content isNonModal placement="bottom" offset={0} className="erp-sync-bridge">
-        <Popover.Dialog aria-label={source.label + '同步情况'}>
+      </Button>
+      <Popover.Content isNonModal placement="bottom" offset={0} className="erp-sync-bridge">
+        <Panel className="erp-sync-body" aria-label={source.label + '同步情况'}>
           <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
             <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
             <div className="erp-sync-list" tabIndex={0}>
@@ -123,7 +126,7 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
             </div>
             <small>越南时间（UTC+7） · 超过 {threshold} 未同步视为超时</small>
           </section>
-        </Popover.Dialog>
+        </Panel>
       </Popover.Content>
     </Popover>
   </div>;
