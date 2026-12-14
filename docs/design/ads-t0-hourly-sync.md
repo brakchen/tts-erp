@@ -561,7 +561,7 @@ weighted_roi = SUM(onsite_roi2_shopping_value) / SUM(mixed_real_cost)
 
 `ads-data-sync` 0.1.267 起，`todayMetrics` 在 §2.3 调研时的商品字段基础上增加 `product_status` 和 `onsite_mixed_real_roi2_shopping`。`post_product_list` 的 `query_list` 包含 `product_id`、`product_status`、`mixed_real_cost`、`onsite_roi2_shopping_sku`、`onsite_roi2_shopping_value` 和 `onsite_mixed_real_roi2_shopping`。商品状态用于判定投放链接，源 ROI 用于日明细核对。计划选取规则不变，汇总 ROI 仍按 §6.3 计算。
 
-小时轮次合并请求当天 V2 计划列表中的状态、名称、起止时间和活动指标。逐页按 `campaignSnapshot` 上报，复用同一批完整响应筛选需查商品的计划。商品状态与源 ROI 仅随商品 `today` 快照上报。其余时段保留每 10 分钟的状态同步。存在待重放页或上游不支持合并字段时可回退到独立查询，两个确认流程互不替代。
+小时轮次合并请求当天 V2 计划列表中的状态、名称、起止时间和活动指标。逐页按 `campaignSnapshot` 上报，复用同一批完整响应筛选需查商品的计划。商品状态与源 ROI 仅随商品 `today` 快照上报。其余时段保留每 10 分钟的状态同步。独立 V2 POST 状态查询新轮次优先用 500 条一页。大页不兼容时新轮次可退回 10 条；已有分页检查点按原大小恢复，待确认的页仍重放原报文。存在待重放页或上游不支持合并字段时可回退到独立查询，两个确认流程互不替代。
 
 1. 新增独立 `todayMetrics` 60 分钟流水线，与 T-1 full/local 和 10 分钟状态快照分开。
 2. 每轮固定一个 `shopToday`，列表和全部明细均使用 `start_time=end_time=shopToday`。
