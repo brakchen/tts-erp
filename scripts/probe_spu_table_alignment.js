@@ -149,7 +149,7 @@ async function main() {
 
   await installRoutes(page);
   await page.goto(`${origin}/v2/pages/spu-roi?shop_pk=7`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#rows .tabulator-row", { timeout: 20000 });
+  await page.waitForSelector("#rows tbody tr", { timeout: 20000 });
   await sleep(600);
 
   const report = await page.evaluate(() => {
@@ -163,34 +163,34 @@ async function main() {
       const el = document.querySelector(sel);
       if (el) sections[sel] = { rect: rect(el), pad: getComputedStyle(el).paddingLeft + "/" + getComputedStyle(el).paddingRight, cls: el.className };
     }
-    const headRow = host.querySelector(".tabulator-header .tabulator-header-contents .tabulator-headers");
-    const firstBodyRow = host.querySelector(".tabulator-tableholder .tabulator-row");
+    const headRow = host.querySelector("thead tr");
+    const firstBodyRow = host.querySelector("tbody tr");
     const out = {
       sections,
       host: rect(host),
       hostOverflow: host.scrollWidth - host.clientWidth,
       headerRow: headRow ? rect(headRow) : null,
       bodyRow: firstBodyRow ? rect(firstBodyRow) : null,
-      headerHolder: host.querySelector(".tabulator-tableholder") ? rect(host.querySelector(".tabulator-tableholder")) : null,
+      headerHolder: rect(host),
       cols: [],
     };
-    const hcols = [...host.querySelectorAll(".tabulator-header .tabulator-col")];
-    const bcells = firstBodyRow ? [...firstBodyRow.querySelectorAll(".tabulator-cell")] : [];
+    const hcols = [...host.querySelectorAll("thead th")];
+    const bcells = firstBodyRow ? [...firstBodyRow.querySelectorAll(":scope > *")] : [];
     hcols.forEach((hc, i) => {
       const bc = bcells[i];
       out.cols.push({
-        title: (hc.querySelector(".tabulator-col-title") || {}).textContent || "",
+        title: hc.textContent || "",
         header: rect(hc),
         body: bc ? rect(bc) : null,
         delta: bc ? +(rect(bc).l - rect(hc).l).toFixed(1) : null,
         deltaR: bc ? +(rect(bc).r - rect(hc).r).toFixed(1) : null,
-        frozen: hc.classList.contains("tabulator-frozen"),
+        frozen: hc.matches(".erp-profit-pick, .erp-profit-frozen"),
         hStyle: hc.getAttribute("style"),
         bStyle: bc ? bc.getAttribute("style") : null,
       });
     });
     out.headerScroll = (() => {
-      const h = host.querySelector(".tabulator-header-contents");
+      const h = host;
       return h ? { rect: rect(h), scrollLeft: h.scrollLeft } : null;
     })();
     return out;

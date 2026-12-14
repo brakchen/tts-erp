@@ -92,29 +92,21 @@
   .erp-overview .erp-profit-metrics dt { font-size: 12px; }
   .erp-overview-profit .erp-profit-metrics > div + div { gap: 0 4px; }
 }
-.erp-profit-grid { min-width: 0; max-width: 100%; border: 1px solid var(--rule); border-radius: 12px; font-family: var(--sans); font-size: 13px; }
-.erp-profit-grid.tabulator, .erp-profit-grid .tabulator-tableholder { background: var(--surface); }
-.erp-profit-grid.tabulator .tabulator-header {
-  background: var(--table-heading);
-  color: var(--ink-soft);
-  border-bottom: 1px solid var(--rule);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.6;
+.erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; max-height: min(72vh, 880px); overflow: auto; }
+.erp-profit-grid .erp-table-column { position: sticky; top: 0; z-index: 2; }
+.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; }
+.erp-profit-grid .erp-profit-pick { left: 0; width: var(--pick-width); min-width: var(--pick-width); padding-inline: 10px; text-align: center; }
+.erp-profit-grid .erp-profit-frozen { left: var(--pick-width); width: var(--product-width); min-width: var(--product-width); max-width: var(--product-width); border-right: 1px solid var(--rule); }
+.erp-profit-grid .erp-table-cell.erp-profit-frozen { background: var(--surface); }
+.erp-profit-grid .erp-table-column:is(.erp-profit-pick, .erp-profit-frozen) { z-index: 3; }
+.erp-profit-grid .erp-table-number { min-width: 100px; }
+.erp-profit-grid .erp-table-action { padding-inline: 0; }
+@media (max-width: 767px) {
+  .erp-profit-grid { --product-width: clamp(112px, 42vw, 180px); }
+  .erp-profit-grid .erp-profit-frozen { padding-inline: 6px; }
+  .erp-profit-id-row { flex-wrap: wrap; }
 }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col {
-  background: var(--table-heading);
-  border-right-color: var(--table-line);
-}
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col[aria-sort]:hover { background: var(--table-hover); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-group-cols { border-top-color: var(--table-line); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-frozen.tabulator-frozen-left { border-right: 1px solid var(--rule); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-sorter { color: var(--muted); }
-.erp-profit-grid .tabulator-row { background: var(--surface); color: var(--ink); }
-.erp-profit-grid .tabulator-cell { padding: 14px; border-right-color: var(--rule); }
-.erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left { background: var(--surface); border-right: 1px solid var(--rule); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-content { padding: 6px 10px; }
-.erp-profit-product { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.erp-profit-product { display: flex; overflow-wrap: anywhere; align-items: center; gap: 12px; min-width: 0; }
 .erp-profit-product-facts { flex: 1 1 0; min-width: 0; }
 .erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
@@ -136,10 +128,10 @@
   .erp-profit-metrics dd { font-size: 19px; }
   .erp-profit-product { gap: 6px; }
   .erp-profit-product img { width: 32px; height: 32px; }
-  .erp-profit-product > button, .erp-profit-no-image { flex-basis: 32px; }
+  .erp-profit-product > button { flex-basis: 32px; }
+  .erp-profit-no-image { flex-basis: 36px; white-space: nowrap; }
 }
 
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-size: 12px; font-weight: 600; line-height: 1.3; }
 
 /* 商品列：SPU ID 与单行复制按钮同一行，ID 可换行、按钮不被压缩。 */
 .erp-profit-id-row { display: flex; align-items: center; gap: 6px; min-width: 0; }

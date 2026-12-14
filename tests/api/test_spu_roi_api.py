@@ -3777,16 +3777,16 @@ def _spu_react_document(api_client, readonly_key):
 
 
 def test_spu_roi_sort_binding_is_declarative_and_delegated():
-    """Tabulator's declared metric fields drive the backend remote-sort callback."""
+    """HeroUI's declared metric fields drive the backend remote-sort callback."""
     table = _react_profitability_source("ProfitabilityTable.tsx")
     query = _react_profitability_source("query.ts")
     page = _react_profitability_source("index.tsx")
     assert "export const columns = [" in table and "columns.map(([title, field])" in table
-    assert "headerSort: true" in table and "sortMode: 'remote'" in table
-    assert "instance.on('dataSorting'" in table and "state.current.onSort(field, direction)" in table
+    assert "allowsSorting" in table and "sortDescriptor=" in table
+    assert "onSortChange=" in table and "onSort(String(column), direction" in table
     assert "onSort={(sort, order) => update({ sort, order })}" in page
     assert "sort: q.sort, order: q.order" in query
-    assert "priceStats." in table and "priceGroups.map" in table
+    assert "priceStats." in table and "priceGroups.flatMap" in table
 
 
 def test_spu_roi_totals_roi_real_native_reconciliation(
@@ -4359,9 +4359,9 @@ def test_spu_roi_page_uses_bootstrap_responsive_layout(api_client, readonly_key)
     assert "erp-page" in page and "erp-panel" in page
     assert "flex flex-wrap" in page and "@media (max-width: 767px)" in css
     assert "minmax(0, 1fr)" in css
-    assert "frozen: true" in table and "variableHeight: true" in table
+    assert "erp-profit-frozen" in table and "position: sticky" in css
     assert "bootstrap.min" not in body and "row-cols-" not in page
-    assert "column.hide()" in table and "key?.startsWith('priceStats.')" in table
+    assert "prices ? [...metrics, ...priceColumns] : metrics" in table and "visible.map" in table
 
 
 def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, readonly_key):
@@ -4383,12 +4383,12 @@ def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, 
 def test_spu_roi_mobile_sticky_product_cells_use_opaque_backgrounds():
     css = _react_profitability_source("profitability.css")
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    for selector in (".erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left",):
+    for selector in (".erp-profit-grid .erp-table-cell.erp-profit-frozen",):
         match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
         assert match is not None, selector
         assert "background: var(--surface)" in match[1]
         assert "transparent" not in match[1] and "rgba(" not in match[1]
-    assert "frozen: true" in table and "ResizeObserver" in table
+    assert "erp-profit-frozen" in table and "--product-width: clamp(" in css
     assert ".erp-profit-title" in css and "overflow-wrap: anywhere" in css
 
 
@@ -4482,7 +4482,7 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
     """Keep the approved cost warning while retired risk badges stay absent."""
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    definitions = table.split("const flags:", 1)[1].split("const tags", 1)[0]
+    definitions = table.split("const flags:", 1)[1].split("];", 1)[0]
     flags = {
         key: (re.sub(r"\s+", " ", condition.strip()), label, tip.strip())
         for condition, key, label, tip in re.findall(
@@ -4496,8 +4496,8 @@ def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
     assert flags["missing-cost"] == (
         "row.uses_default_unit_cost === true", "缺成本", "presentation.default_cost_alert_message",
     )
-    assert "span.dataset.flag = key" in table and "span.textContent = textValue" in table
-    assert "if (tip) span.title = text(tip)" in table
+    assert "data-flag={key}" in table and "{label}</span>" in table
+    assert "title={tip ? text(tip) : undefined}" in table
     assert "'⚠'" not in table and '"⚠"' not in table
 
 
@@ -4701,7 +4701,7 @@ def test_spu_roi_js_review_fixes_present():
     assert "row.uses_default_unit_cost === true" in table
     for retired_flag in ("row.refund_rate_alert", "row.has_unsettled_orders"):
         assert retired_flag not in table
-    assert "instance.on('rowClick'" in table
+    assert "onClick={() => onZoom(url)}" in table
     assert "values[field]" in summary and "'roi_real', 'sum-roi'" in summary
     assert "coverage_first_day" in page and "query.datesTouched" in page
 
@@ -4869,7 +4869,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
     assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "净利润", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
-    assert "title: '商品', field: 'spu_id'" in table
+    assert 'id="spu_id" isRowHeader' in table and '>商品</Table.Column>' in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels
     assert "col-hidden" not in table
@@ -5157,7 +5157,7 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query
 
 
-def test_spu_roi_tabulator_does_not_mark_loss_rows_with_borders():
+def test_spu_roi_heroui_does_not_mark_loss_rows_with_borders():
     table = _react_profitability_source("ProfitabilityTable.tsx")
     css = _react_profitability_source("profitability.css")
     assert "erp-profit-loss" not in table + css
@@ -5165,12 +5165,12 @@ def test_spu_roi_tabulator_does_not_mark_loss_rows_with_borders():
     assert "field === 'net_profit' && row.profit_status === 'loss'" in table
 
 
-def test_spu_roi_tabulator_fills_container_width():
+def test_spu_roi_heroui_fills_container_width():
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    options = table.split("new Tabulator(element, {", 1)[1].split("}); table.current", 1)[0]
-    assert "layout: 'fitColumns'" in options and "layout: 'fitData'" not in options
-    assert "frozen: true" in options and "widthShrink: 0" in options
-    assert "ResizeObserver" in table and "updateColumnDefinition('spu_id'" in table
+    css = _react_profitability_source("profitability.css")
+    assert "<Table.ScrollContainer" in table and "erp-table-content w-full" in table
+    assert "position: sticky" in css and "left: var(--pick-width)" in css
+    assert "min-width: var(--product-width)" in css and "overflow: auto" in css
 
 
 def test_spu_roi_table_wrap_content_insets_match_toolbar():
