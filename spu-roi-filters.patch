@@ -3,14 +3,14 @@ index a9110675..b8105548 100644
 --- a/docs/api/external-api.md
 +++ b/docs/api/external-api.md
 @@ -594,7 +594,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
- 
+
  | Endpoint | Role | Purpose |
  | --- | --- | --- |
 -| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view` |
 +| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view`。查询参数 `ad_delivery`（`all` 默认 / `active` 只看投放中 / `inactive` 看其余全部）只收窄明细行与明细总数，不改变整店大盘 `totals` |
  | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
  | `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
- 
+
 diff --git a/docs/design/spu-profitability-technical-design.md b/docs/design/spu-profitability-technical-design.md
 index 4b910f40..dba48dde 100644
 --- a/docs/design/spu-profitability-technical-design.md
@@ -133,7 +133,7 @@ index ba857b77..588c2ce7 100644
 +      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
 +      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
        </div>
- 
+
        {hasShopScope && <Selection key={`${root}:${query.shopPk}:${profile}`} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={focused} canWrite={bootstrap.roleCapabilities?.readwrite === true} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={focusedChanged} />}
 diff --git a/frontend/src/pages/spu-profitability/query.test.ts b/frontend/src/pages/spu-profitability/query.test.ts
 index 64761eab..e2acdc79 100644
@@ -143,7 +143,7 @@ index 64761eab..e2acdc79 100644
  import { describe, expect, it } from 'vitest';
 -import { datePresets, initialQuery, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
 +import { datePresets, initialQuery, parseAdDelivery, parseListingStatus, queryParams, preferenceKey, persistQuery, readPreferences, reportingDate, parseIds } from './query';
- 
+
  describe('profitability page scope', () => {
    it('restores effective order rate sorting and sends it to the backend', () => {
 @@ -51,27 +51,39 @@ describe('profitability page scope', () => {
@@ -253,7 +253,7 @@ index 8f3eda21..7c677946 100644
 --- a/tests/api/test_spu_roi_ad_delivery.py
 +++ b/tests/api/test_spu_roi_ad_delivery.py
 @@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
- 
+
  from tests.api import test_spu_roi_api as seeds
  from tts_erp_v2.plugin.ads.campaign_status import (
 +    ad_delivery_filter_matches,
@@ -375,8 +375,8 @@ index ba83122f..9ad34015 100644
          resolve_shop_lines=resolve_shop_lines,
 +        ad_delivery=ad_delivery,
      )
- 
- 
+
+
 @@ -246,6 +248,7 @@ def read_overview(
      delisted_only: bool = False,
      projection_lookback_days: int = 30,
@@ -384,15 +384,15 @@ index ba83122f..9ad34015 100644
 +    ad_delivery: str = "all",
  ) -> ProfitabilityOverview:
      """Read one typed v10 profitability overview from a consistent snapshot."""
- 
+
 @@ -259,6 +262,7 @@ def read_overview(
              delisted_only=delisted_only,
              projection_lookback_days=projection_lookback_days,
              tiktok_only=tiktok_only,
 +            ad_delivery=ad_delivery,
          )
- 
- 
+
+
 @@ -420,6 +424,7 @@ def read_listing(
      view: RowView,
      listed_only: bool = False,
@@ -431,7 +431,7 @@ index ff2ded43..50ee9654 100644
 @@ -2327,6 +2329,16 @@ def _query_spu_roi(
          tie = -r["spend"] if ascending else r["spend"]
          return (False, primary, tie, int(r["spu_pk"]))
- 
+
 +    # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
 +    if ad_delivery != "all":
 +        listing_rows = [
@@ -443,16 +443,16 @@ index ff2ded43..50ee9654 100644
 +        ]
 +
      listing_rows.sort(key=_key)
- 
+
      # totals（§3.3：跨分页/当前筛选；行级 CNY 服务端加总）
 diff --git a/tts_erp_v2/analytics/spu_profitability/_listing.py b/tts_erp_v2/analytics/spu_profitability/_listing.py
 index a0451437..fea66221 100644
 --- a/tts_erp_v2/analytics/spu_profitability/_listing.py
 +++ b/tts_erp_v2/analytics/spu_profitability/_listing.py
 @@ -7,7 +7,7 @@ The v10 calculator and existing fact SQL remain the business-rule owners.
- 
+
  from __future__ import annotations
- 
+
 -from collections.abc import Mapping
 +from collections.abc import Mapping, Sequence
  from dataclasses import dataclass
@@ -472,8 +472,8 @@ index a0451437..fea66221 100644
      purchase_prices_from_rows,
 @@ -77,6 +80,18 @@ TABLE_SORT_FIELDS = frozenset(
  )
- 
- 
+
+
 +def _ad_status_snapshots(
 +    rows: Sequence[Mapping[str, Any]],
 +) -> dict[int, list[dict[str, Any] | None]]:
@@ -500,7 +500,7 @@ index a0451437..fea66221 100644
 @@ -297,6 +313,35 @@ def read_listing_in_snapshot(
      ]
      rows = [make_row(cat) for cat in eligible]
- 
+
 +    # The delivery filter narrows the row set itself, so the current campaign
 +    # state is read once for every candidate SPU before ranking. The page
 +    # enrichment below then reuses the same snapshots instead of asking again.
@@ -602,8 +602,8 @@ index 6b08c80d..0dd4239f 100644
 +++ b/tts_erp_v2/plugin/ads/campaign_status.py
 @@ -289,6 +289,27 @@ def campaign_status_view(
      }
- 
- 
+
+
 +AD_DELIVERY_FILTERS = ("all", "active", "inactive")
 +
 +
