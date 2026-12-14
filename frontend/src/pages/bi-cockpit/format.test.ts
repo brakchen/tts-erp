@@ -38,7 +38,7 @@ it('distinguishes today from complete Vietnam days across a year boundary', () =
   expect(presetToRange('today', midnight)).toEqual({ start: '2027-01-01', end: '2027-01-01' });
   expect(presetToRange('yesterday', beforeMidnight)).toEqual({ start: '2026-12-30', end: '2026-12-30' });
   expect(presetToRange('yesterday', midnight)).toEqual({ start: '2026-12-31', end: '2026-12-31' });
-  expect(presetToRange('week', midnight)).toEqual({ start: '2026-12-25', end: '2026-12-31' });
-  expect(presetToRange('month', midnight)).toEqual({ start: '2026-12-02', end: '2026-12-31' });
+  expect(presetToRange('week', midnight)).toEqual({ start: '2026-12-26', end: '2027-01-01' });
+  expect(presetToRange('month', midnight)).toEqual({ start: '2026-12-03', end: '2027-01-01' });
   expect(presetToRange('all', midnight)).toBeNull();
 });

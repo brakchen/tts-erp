@@ -12,7 +12,7 @@ export type Metric = keyof typeof metrics;
 export type Values = Record<Metric, string | null>;
 export type Period = keyof typeof presets;
 
-// 历史预设只含完整的越南自然日。
+// 今天和滚动窗口均含越南当天，昨天保留为独立完整日。
 const presetDays: Record<Exclude<Period, 'today' | 'all'>, number> = { yesterday: 1, week: 7, month: 30 };
 
 /** 预设周期换算成越南日历（UTC+7）下的绝对区间；「全部时间」返回 null（不传日期）。 */
@@ -20,7 +20,8 @@ export function presetToRange(period: Period, now = new Date()): { start: string
   if (period === 'all') return null;
   const today = reportingDate(now);
   if (period === 'today') return { start: today, end: today };
-  return { start: shiftDay(today, -presetDays[period]), end: shiftDay(today, -1) };
+  const end = period === 'yesterday' ? shiftDay(today, -1) : today;
+  return { start: shiftDay(end, 1 - presetDays[period]), end };
 }
 export type Point = { date: string; values: Values; forecast_quality?: ForecastQuality };
 export interface ComparisonRow {

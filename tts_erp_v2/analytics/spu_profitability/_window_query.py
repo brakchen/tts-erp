@@ -356,6 +356,7 @@ def _query_spu_roi(
         snapshot = (
             {
                 "product_status": r["product_status"],
+                "source_kind": r.get("source_kind"),
                 "raw_primary_status": r["raw_primary_status"],
                 "raw_status": r["raw_status"],
                 "raw_opt_status": r["raw_opt_status"],

@@ -48,7 +48,6 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
       params.set('end_date', range.end);
     } else {
       params.set('period', period);
-      if (period === 'all') params.set('through_yesterday', 'true');
     }
     withinRequestLifetime(controller, signal =>
       requestJson<Comparison>(rootPath, '/v2/bi/shop-comparison?' + params.toString(), { signal }))

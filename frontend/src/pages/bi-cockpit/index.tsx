@@ -45,7 +45,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
   // 「今天」两次请求共用点击时的越南日期，避免跨零点后对比表和趋势图落在不同天。
   const comparisonRange = appliedRange ?? (appliedPeriod === 'today' ? preset.range : null);
-  // 「全部时间」由服务端确定历史起点和越南昨日，保持自选输入为空。
+  // 「全部时间」由服务端确定历史起点，保持自选输入为空。
   const [draftRange, setDraftRange] = useState(() => preset.range ?? { start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
@@ -96,8 +96,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     if (effectiveRange !== null) {
       params.set('start_date', effectiveRange.start);
       params.set('end_date', effectiveRange.end);
-    } else {
-      params.set('through_yesterday', 'true');
     }
     if (shopPk !== null) params.set('shop_pk', String(shopPk));
     setLoading(true);

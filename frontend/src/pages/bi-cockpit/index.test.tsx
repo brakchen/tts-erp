@@ -395,16 +395,16 @@ describe('business cockpit page', () => {
     await waitFor(() => {
       const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/cockpit'));
       const latest = cockpitCalls.at(-1) ?? '';
-      expect(latest).toContain('through_yesterday=true');
+      expect(latest).not.toContain('through_yesterday');
       expect(latest).not.toContain('start_date=');
       expect(latest).not.toContain('end_date=');
     });
     const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/shop-comparison'));
     expect(comparisonCalls.at(-1)).toContain('period=all');
-    expect(comparisonCalls.at(-1)).toContain('through_yesterday=true');
+    expect(comparisonCalls.at(-1)).not.toContain('through_yesterday');
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
-    // 「全部时间」由服务端截至越南昨日，自选输入清空。
+    // 「全部时间」含越南当天，自选输入清空。
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
 
