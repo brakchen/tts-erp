@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { Button, Chip, Modal, Tooltip } from '@heroui/react';
 import type { ForecastMetrics, OutstandingProfitSnapshot } from './contracts';
 import { formatInteger, formatMoney, toNumber } from './format';
@@ -158,15 +159,18 @@ export default function ForecastTables({ snapshot }: { snapshot: OutstandingProf
   const incomplete = totals.confirmedOrderCount < totals.outstandingOrderCount;
   const hasFinal = confirmed.some(m => m.confirmedOrderCount === m.outstandingOrderCount);
   const reconciliation = [...progress, ...(incomplete ? waiting : []), ...(hasFinal ? finalAmounts : [])];
-  const reviewNote = !totals.outstandingOrderCount ? '本批没有未结清订单，无需复盘。'
-    : !confirmed.length ? '本批还没有订单确认实际利润。可选择更早的收盘日期查询，或稍后重新核对。'
-    : incomplete ? '下表按最新核对结果列出未确认原因。每行全部确认后才显示整批实际利润与偏差。'
-    : '本批订单已全部确认。' + direction;
+  const reviewNote = incomplete ? '按最新核对结果列出未确认原因。每行全部确认后才显示整批实际利润与偏差。'
+    : totals.outstandingOrderCount ? '本批订单已全部确认。' + direction : '本批没有未结清订单，无需复盘。';
   return <>
     <ForecastSummary totals={totals} />
     <ForecastTable title="各店预计最终利润" columns={forecast} rows={rows}
       note="客观利润包含未出账和账单处理中两部分。保守利润不保证下限。悬停或点击虚线表头查看说明。" />
-    <ForecastTable title="整批结算复盘" columns={reconciliation} rows={rows} note={reviewNote} />
+    <div className="grid min-w-0 gap-2">
+      <ForecastTable title="整批结算复盘" columns={reconciliation} rows={rows} note={reviewNote} />
+      {incomplete && !confirmed.length && <p className="text-sm text-muted">
+        本批还没有订单确认实际利润。可选择更早的收盘日期查询，或稍后重新核对。
+      </p>}
+    </div>
     {incomplete && confirmed.length > 0 && <ForecastTable title="部分确认批次 · 仅核对已确认订单" columns={matched} rows={confirmed}
       note={'仅比较同一批已确认订单，不能推算整批结果。' + direction} />}
     <ForecastTable title="已签收订单" columns={signed} rows={rows}

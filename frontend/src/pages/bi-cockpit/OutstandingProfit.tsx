@@ -178,7 +178,9 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
     </Card>
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h1 className="text-lg font-semibold">未结清利润</h1>
-      <p className="text-sm text-muted">人民币贡献利润，未扣广告与固定费用。同一订单可能跨日出现，请勿累加。</p>
+      <p className="mt-1 text-sm text-muted">
+        从创建日起计入所有尚未结清的订单，跨日不可累加。贡献利润以人民币计，未扣广告与固定费用。
+      </p>
     </div>
     <div className="grid min-w-0 gap-4" aria-busy={loading}>
       {snapshot ? <Snapshot data={snapshot} /> : <ComparisonSkeleton isLoading={loading} />}

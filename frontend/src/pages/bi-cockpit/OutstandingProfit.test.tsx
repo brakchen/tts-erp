@@ -98,11 +98,13 @@ describe('未结清利润', () => {
     vi.stubGlobal('fetch', async () => Response.json(response()));
     page();
     const button = await screen.findByRole('button', { name: '成本回退行数' });
-    await userEvent.hover(button);
+    const user = userEvent.setup();
+    await user.hover(document.body);
+    await user.hover(button);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('一笔订单可能有多行');
-    await userEvent.click(button);
+    await user.click(button);
     expect(await screen.findByRole('dialog')).toHaveTextContent('店铺中位价或默认价');
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
