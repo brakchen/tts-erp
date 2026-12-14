@@ -706,15 +706,24 @@ def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monk
     book._predict(db_session, _run(db_session, [store[0]], count=1), order, 19)
     original = _model_profit.order_amounts
     calls = []
+    previews = []
 
     def count(*args, **kw):
         calls.append(kw["shop_pk"])
+        # The current view is available before the first order valuation.
+        previews.append(roi(**params, stage="current"))
+        assert not roi(**params, stage="current", sort="net_profit")["items"]
         return original(*args, **kw)
 
     monkeypatch.setattr(_model_profit, "order_amounts", count)
     params = {"shop_pk": store[0], "batch": f"TEST_shared_report_{store[0]}"}
     full = roi(**params, stage="forecast")
     assert full["total"] == 1
+    assert previews[0]["meta"]["forecast_pending"] is True
+    assert previews[0]["items"][0]["net_profit"] is None
+    assert previews[0]["items"][0]["spu_pk"] == full["items"][0]["spu_pk"]
+    assert previews[0]["totals"]["current_net_profit"] == full["totals"]["current_net_profit"]
+    assert full["meta"]["forecast_pending"] is False
     assert roi(**params, stage="rows", offset=1)["items"] == []
     assert roi(**params, stage="rows", ad_delivery="active")["items"] == []
     selected = roi(**params, stage="rows", spu_ids="TEST_MODEL_IDLE")
