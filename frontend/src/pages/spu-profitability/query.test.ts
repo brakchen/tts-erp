@@ -94,6 +94,8 @@ describe('profitability page scope', () => {
   });
   it('keeps one preset when month-to-date equals a rolling window', () => {
     const presets = datePresets('2026-11-08');
+    expect(presets.map(option => option.label)).toEqual(['今天', '昨天', '近 30 天', '本月', '全部历史']);
+    expect(presets[0]).toMatchObject({ start: '2026-11-08', end: '2026-11-08' });
     expect(presets.some((preset) => preset.id === '7')).toBe(false);
     expect(presets.find((preset) => preset.id === 'month')).toMatchObject({ start: '2026-11-01', end: '2026-11-07' });
   });

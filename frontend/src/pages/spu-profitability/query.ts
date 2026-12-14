@@ -45,7 +45,14 @@ export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'a
 export function datePresets(today: string | null): { id: string; label: string; start: string; end: string }[] {
   if (!today) return [];
   const end = shiftDay(today, -1);
-  const options = [{ id: '1', label: '昨天', start: end, end }, { id: '7', label: '近 7 天', start: shiftDay(end, -6), end }, { id: '30', label: '近 30 天', start: shiftDay(end, -29), end }, { id: 'month', label: '本月', start: end.slice(0, 8) + '01', end }, { id: 'all', label: '全部历史', start: '', end: '' }];
+  const options = [
+    { id: 'today', label: '今天', start: today, end: today },
+    { id: '1', label: '昨天', start: end, end },
+    { id: '7', label: '近 7 天', start: shiftDay(end, -6), end },
+    { id: '30', label: '近 30 天', start: shiftDay(end, -29), end },
+    { id: 'month', label: '本月', start: end.slice(0, 8) + '01', end },
+    { id: 'all', label: '全部历史', start: '', end: '' },
+  ];
   const month = options.find((option) => option.id === 'month')!;
   return options.filter((option) => option.id === 'month' || option.start !== month.start || option.end !== month.end);
 }

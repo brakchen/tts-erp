@@ -915,6 +915,33 @@ def test_run_replay_conflict_and_auth_scope(
     assert denied_complete.json()["code"] == "SCOPE_DENIED"
 
 
+def test_today_refresh_fills_product_status_and_source_roi_without_double_counting(
+    api_client, readwrite_key, readonly_key
+):
+    old_row = _row()
+    old_row.pop("onsite_mixed_real_roi2_shopping")
+    assert _post(api_client, readwrite_key, _dump(rows=[old_row])).status_code == 200
+    # Source ROI is intentionally different from the GMV / spend ratio.
+    refreshed = _dump(
+        snapshot="TEST_t0_snapshot_2",
+        observed="2026-12-13T04:00:00Z",
+        rows=[_row(product_status="excluded", onsite_mixed_real_roi2_shopping="2.9876")],
+    )
+    result = _post(api_client, readwrite_key, refreshed)
+    assert result.status_code == 200, result.text
+    response = api_client.get(
+        "/v2/reporting/ad-daily",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        params={"seller_id": SELLER, "day_from": DAY, "day_to": DAY},
+    )
+    assert response.status_code == 200, response.text
+    (item,) = response.json()["items"]
+    assert item["isProvisional"] is True
+    assert item["metrics_extra"]["product_status"] == "excluded"
+    assert item["onsite_mixed_real_roi2_shopping"] == "2.9876"
+    assert Decimal(item["mixed_real_cost"]) == Decimal("10")
+
+
 def test_ad_daily_source_metadata_comes_from_latest_empty_snapshot(
     api_client, readwrite_key, readonly_key, db_engine
 ):

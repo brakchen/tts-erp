@@ -1,5 +1,10 @@
 # tts-erp CHANGELOG
 
+## 2026-12-14 — 增加「今天」快捷日期，补齐 T+0 商品状态和源 ROI
+
+- SPU ROI、重点关注 SPU 和经营驾驶舱的「经营概览」均可一键查看越南当天的数据。默认范围和历史预设不变。驾驶舱的单日 ROI 趋势用标记显示有效数据点。
+- `ads-data-sync` 0.1.266 在每小时的商品明细请求中增加 `product_status` 和 `onsite_mixed_real_roi2_shopping`，沿用现有存储字段。计划列表、采集频率和汇总 ROI 公式不变。
+
 ## 2026-12-14 — 修复 freshness `stale_48h` 误报「已超过 48 小时」
 
 - `GET /v2/sync/freshness` 各来源的 `stale_48h` 曾直接取 `severity == "crit"`，

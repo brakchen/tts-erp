@@ -5146,7 +5146,7 @@ def test_spu_roi_all_date_preset_clears_both_bounds():
     assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true\s*\}\)", page)
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '全部历史', start: '', end: ''" in query
-    assert "onPress={() => preset(start, end)}" in page
+    assert "id === 'today' ? selectToday : () => preset(start, end)" in page
     assert "if (q.wStart) params.set('w_start', q.wStart)" in query
     assert "if (q.wEnd) params.set('w_end', q.wEnd)" in query
 

@@ -33,13 +33,20 @@ function readFailure(error: unknown): string {
   return `${label}（HTTP ${error.status}）`;
 }
 
+function resolvePreset(period: Period) {
+  return { period, range: presetToRange(period) };
+}
+
 export default function BiCockpit({ bootstrap }: PageProps) {
   // 一条筛选栏驱动整页：预设周期与自选区间互斥（appliedRange 非空时覆盖 appliedPeriod），
   // 店铺与日期都只改草稿，点「查询」统一提交；预设按钮即点即生效。
-  const [appliedPeriod, setAppliedPeriod] = useState<Period>('week');
+  const [preset, setPreset] = useState(() => resolvePreset('week'));
+  const appliedPeriod = preset.period;
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
+  // 「今天」两次请求共用点击时的越南日期，避免跨零点后对比表和趋势图落在不同天。
+  const comparisonRange = appliedRange ?? (appliedPeriod === 'today' ? preset.range : null);
   // 「全部时间」由服务端确定历史起点和越南昨日，保持自选输入为空。
-  const [draftRange, setDraftRange] = useState(() => presetToRange('week') ?? { start: '', end: '' });
+  const [draftRange, setDraftRange] = useState(() => preset.range ?? { start: '', end: '' });
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [draftShopPk, setDraftShopPk] = useState<number | null>(null);
@@ -85,8 +92,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     let current = true;
     const controller = new AbortController();
     const params = new URLSearchParams({ profit_basis: 'shop_comparison' });
-    // 所有预设截至越南昨日，自选区间按原样提交。
-    const effectiveRange = appliedRange ?? presetToRange(appliedPeriod);
+    const effectiveRange = comparisonRange ?? presetToRange(appliedPeriod);
     if (effectiveRange !== null) {
       params.set('start_date', effectiveRange.start);
       params.set('end_date', effectiveRange.end);
@@ -112,7 +118,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
         blockReads(failure);
       });
     return () => { current = false; controller.abort(); };
-  }, [bootstrap.rootPath, appliedPeriod, appliedRange, shopPk, refresh, blockReads]);
+  }, [bootstrap.rootPath, appliedPeriod, comparisonRange, shopPk, refresh, blockReads]);
 
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再保留内联提示文案；
   // 重试入口放在 toast 的 action 上。空结果、数据占位（—）等内容展示仍内联。
@@ -157,14 +163,13 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       return;
     }
     setDateError('');
-    if (draftRange.start && draftRange.end) {
-      // 草稿与当前预设的换算区间一致时保持预设模式，避免点「查询」反而取消预设高亮。
-      const presetRange = appliedRange === null ? presetToRange(appliedPeriod) : null;
-      setAppliedRange(presetRange?.start === draftRange.start && presetRange.end === draftRange.end
-        ? null
-        : { start: draftRange.start, end: draftRange.end });
-    } else {
+    // 草稿与当前预设的换算区间一致时保持预设模式，避免点「查询」反而取消预设高亮。
+    const selected = resolvePreset(appliedPeriod);
+    if (!draftRange.start || (appliedRange === null && selected.range?.start === draftRange.start && selected.range.end === draftRange.end)) {
+      setPreset(selected);
       setAppliedRange(null);
+    } else {
+      setAppliedRange({ start: draftRange.start, end: draftRange.end });
     }
     setShopPk(draftShopPk);
     setRefresh((value) => value + 1);
@@ -173,9 +178,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   // 预设周期与自选区间互斥：点预设即点即生效，并把换算后的区间回填到自选输入。
   const usePreset = (next: Period) => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
-    setAppliedPeriod(next);
+    const selected = resolvePreset(next);
+    setPreset(selected);
     setAppliedRange(null);
-    setDraftRange(presetToRange(next) ?? { start: '', end: '' });
+    setDraftRange(selected.range ?? { start: '', end: '' });
     setDateError('');
   };
 
@@ -217,7 +223,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             </div>
           </Card.Content>
         </Card>
-        <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={appliedRange} shopPk={shopPk} refresh={refresh} />
+        <ShopComparison rootPath={bootstrap.rootPath} period={appliedPeriod} range={comparisonRange} shopPk={shopPk} refresh={refresh} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
           {loading ? <CockpitSkeleton /> : payload && totals && <>

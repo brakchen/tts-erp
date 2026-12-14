@@ -31,9 +31,11 @@ it('labels the unified Vietnam profitability calendar', () => {
   expect(timezoneLabel('Asia/Ho_Chi_Minh', 'vietnam')).toBe('越南时间（UTC+7）');
 });
 
-it('ends every bounded preset at yesterday in Vietnam, including across a year boundary', () => {
+it('distinguishes today from complete Vietnam days across a year boundary', () => {
   const beforeMidnight = new Date('2026-12-31T16:59:59.999Z');
   const midnight = new Date('2027-01-01T01:00:00+08:00');
+  expect(presetToRange('today', beforeMidnight)).toEqual({ start: '2026-12-31', end: '2026-12-31' });
+  expect(presetToRange('today', midnight)).toEqual({ start: '2027-01-01', end: '2027-01-01' });
   expect(presetToRange('yesterday', beforeMidnight)).toEqual({ start: '2026-12-30', end: '2026-12-30' });
   expect(presetToRange('yesterday', midnight)).toEqual({ start: '2026-12-31', end: '2026-12-31' });
   expect(presetToRange('week', midnight)).toEqual({ start: '2026-12-25', end: '2026-12-31' });

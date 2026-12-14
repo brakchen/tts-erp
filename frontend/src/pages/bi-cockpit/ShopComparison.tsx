@@ -19,9 +19,9 @@ function missingDetails(row: ComparisonRow) {
 
 interface ShopComparisonProps {
   rootPath: string;
-  /** 生效的预设周期；range 非空时被自选区间覆盖。 */
+  /** 未指定绝对日期时使用的预设周期。 */
   period: Period;
-  /** 生效的自选区间；为 null 时按 period 查询。 */
+  /** 自选区间或「今天」锁定的越南日期。 */
   range: { start: string; end: string } | null;
   /** 选中的店铺；null 为全部店铺。对比接口不支持单店过滤，命中时只展示总计行与该店行。 */
   shopPk: number | null;

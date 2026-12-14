@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Page from './index';
 import Selection from './Selection';
 import type { FrontendBootstrap } from '../../shared/contracts';
-import { datePresets, reportingDate } from './query';
+import { datePresets, reportingDate, shiftDay } from './query';
 
 vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
 const exportActions = vi.hoisted(() => ({ build: vi.fn(), download: vi.fn() }));
@@ -90,7 +90,7 @@ it.each(['', '&w_start=2026-09-01&w_end=2026-09-30'])('loads the standard overvi
   expect(reads).toHaveLength(1);
   expect(reads[0].init?.signal?.aborted).toBe(false);
   const params = new URL(reads[0].url, location.origin).searchParams;
-  const yesterday = datePresets(reportingDate(new Date())).find(option => option.id === '1')!.end;
+  const yesterday = shiftDay(reportingDate(new Date()), -1);
   expect(params.get('w_start')).toBe(dates ? '2026-09-01' : yesterday);
   expect(params.get('w_end')).toBe(dates ? '2026-09-30' : yesterday);
 });
@@ -134,6 +134,33 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(screen.getByRole('region', { name: '商品经营明细' })).toContainElement(screen.getByLabelText('TEST 盈利行'));
   expect(screen.getByRole('region', { name: '店铺、日期与 SPU 筛选' })).not.toHaveClass('erp-panel');
   expect(screen.getByRole('region', { name: '商品经营明细' })).not.toHaveClass('erp-panel');
+});
+it.each([
+  ['spu-roi', 'shop_pk=7', null, '2026-10-31'],
+  ['spu-roi', 'scope=all', 'all', '2026-11-01'],
+  ['focused-spus', 'shop_pk=7', 'focused', '2026-11-01'],
+] as const)('%s %s sends the Vietnam day at the time 今天 is clicked', async (pageId, search, scope, expectedDay) => {
+  componentScope.renderSummary = false;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-10-31T16:59:59Z'));
+  history.replaceState(null, '', `/v2/pages/${pageId}?${search}`);
+  const user = userEvent.setup();
+  render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  const group = within(screen.getByRole('group', { name: '快捷日期范围' }));
+  const today = group.getByRole('button', { name: '今天' });
+  if (expectedDay === '2026-11-01') vi.setSystemTime(new Date('2026-10-31T17:00:00Z'));
+  await user.click(today);
+  const latest = () => new URL(calls.filter(call => call.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
+  await waitFor(() => expect(latest().get('w_start')).toBe(expectedDay));
+  expect(latest().get('w_end')).toBe(expectedDay);
+  expect(latest().has('through_yesterday')).toBe(false);
+  expect(latest().get('scope')).toBe(scope);
+  expect(latest().get('shop_pk')).toBe(scope === 'all' ? null : '7');
+  expect(latest().get('profit_basis')).toBe(pageId === 'focused-spus' ? 'model_projection' : 'model');
+  expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue(expectedDay);
+  expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(expectedDay);
+  expect(today).toHaveAttribute('aria-pressed', 'true');
 });
 it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs and query the matching range', async (pageId) => {
   componentScope.renderSummary = false;
@@ -589,7 +616,7 @@ it('defaults all shops to Vietnam yesterday and preserves closed history across 
   const reads = calls.filter(call => call.url.includes('/analytics/spu-roi?'));
   expect(reads).toHaveLength(1);
   const params = new URL(reads[0].url, location.origin).searchParams;
-  const yesterday = datePresets(reportingDate(new Date())).find(option => option.id === '1')!.end;
+  const yesterday = shiftDay(reportingDate(new Date()), -1);
   expect(params.get('w_start')).toBe(yesterday);
   expect(params.get('w_end')).toBe(yesterday);
   expect(params.get('profit_basis')).toBe('model');
