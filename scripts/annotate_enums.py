@@ -18,7 +18,7 @@ import re
 import sys
 from pathlib import Path
 
-ENUM_DIR = Path(__file__).resolve().parent.parent / "tech-doc" / "enums"
+ENUM_DIR = Path(__file__).resolve().parent.parent / "docs" / "reference" / "enums"
 
 # ─────────────────────────────────────────────────────────────────────
 # 知识库：每个文件 → 列表 of (值字符串, 等级)
@@ -41,6 +41,7 @@ PER_FILE_STATUS: dict[str, list[tuple[str, str]]] = {
     "product-status.md": [
         ("`ACTIVATE`", "✅"),
         ("`DEACTIVATE`", "✅"),
+        ("`SELLER_DEACTIVATED`", "✅"),
         ("`DELETED`", "✅"),
         ("`SUSPENDED`", "✅"),
         ("`ARCHIVED`", "✅"),
@@ -62,7 +63,7 @@ PER_FILE_STATUS: dict[str, list[tuple[str, str]]] = {
     "ad-raw-log-kind.md": [
         ("`daily`", "✅"),
         ("`today`", "✅"),
-        ("`monthly`", "✅"),
+        ("`campaignSnapshot`", "✅"),
     ],
     "plugin-log-level.md": [
         ("`info`", "✅"),

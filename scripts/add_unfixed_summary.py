@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-ENUM_DIR = Path(__file__).resolve().parent.parent / "tech-doc" / "enums"
+ENUM_DIR = Path(__file__).resolve().parent.parent / "docs" / "reference" / "enums"
 
 TAKE_VALUES_HEADING_RE = re.compile(r"^(#{1,3})\s*(.*?取值|实测样本|已知值|实测)")
 
@@ -137,7 +137,7 @@ def main() -> int:
         print(msg)
         if changed:
             files_changed += 1
-    print(f"\n=== 总结 ===")
+    print("\n=== 总结 ===")
     print(f"变更文件: {files_changed}")
     if dry_run:
         print("(dry-run 模式，未实际写文件)")
