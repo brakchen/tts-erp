@@ -7,7 +7,6 @@ import { chartColors, chartSeriesColors } from './chart-theme';
 import { formatCompact, formatInteger, formatMoney, toNumber } from './format';
 
 // paletteIndex 绑定 chartSeriesColors() 的固定下标,系列重排时颜色不跟着漂移
-// (卡片文案写死了「玫红色虚线为预测净利」,预测净利必须保持玫红)。
 const SERIES = [
   { key: 'gmv', label: 'GMV', axis: 0, money: true, paletteIndex: 0 },
   { key: 'net_profit', label: '净利', axis: 0, money: true, paletteIndex: 1 },

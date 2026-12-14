@@ -60,7 +60,7 @@ function Snapshot({ data }: { data: OutstandingProfitSnapshot }) {
           <Chip.Label>{basis(run)}批次</Chip.Label>
         </Chip>
         <strong>{asOfDate} {run.isIntraday ? '越南盘中' : '越南日末'} · V15</strong>
-        <span className="text-sm text-muted">覆盖 {data.rows.length} 家店铺 · 仅汇总本批次可见店铺</span>
+        <span className="text-sm text-muted">覆盖 {data.rows.length} 家店铺</span>
       </div>
       <p className="text-sm text-muted">
         生成于 {time(run.createdAt)} · 成本截至 {time(run.costAsOf)} · 结算核对截至 {time(knownAt)} · {REPORTING_TIME_LABEL}
@@ -179,7 +179,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
     <div>
       <h1 className="text-lg font-semibold">未结清利润</h1>
       <p className="mt-1 text-sm text-muted">
-        从创建日起计入所有尚未结清的订单，跨日不可累加。贡献利润以人民币计，未扣广告与固定费用。
+        人民币 · 未扣广告费和固定费用 · 跨日不可累加
       </p>
     </div>
     <div className="grid min-w-0 gap-6" aria-busy={loading}>
