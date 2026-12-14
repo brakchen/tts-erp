@@ -1394,3 +1394,30 @@ def test_finance_payout_cursor_falls_back_to_create_time(db_session) -> None:
     )
     # create_time = 1_700_001_000 (seconds) → epoch ms.
     assert cursor == 1_700_001_000_000
+
+
+def test_parallel_snapshot_replay(db_session):
+    from datetime import UTC, datetime
+
+    from tts_erp_v2.analytics.finance.acceptance import audit
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    scope = Scope((shop,))
+    header = {**_statement_payload("TEST_NEXT"), "payment_status": "PROCESSING"}
+    item = {"id":"TEST_TX", "type":"ORDER", "order_id":"TEST_ORDER", "settlement_amount":"0"}
+    def publish():
+        writer.statement(db_session, shop, header, [item], datetime.now(UTC))
+    publish()
+    publish()
+    assert query(db_session,"statements",scope).one().revision == 1
+    assert query(db_session,"orders",scope).one().processing_net == 0
+    header.update(payment_status="PAID", payment_id="TEST_PAYOUT")
+    item["settlement_amount"]="-11"
+    publish()
+    assert query(db_session,"statements",scope).one().link_state == "WAITING"
+    assert query(db_session,"orders",scope).one().paid_net == -11
+    assert not writer.capture(db_session, shop, "TEST_NEXT", writer.statement, header, [], datetime.now(UTC))
+    assert query(db_session,"statements",scope).one().revision == 2
+    assert audit(db_session,(shop,))["counts"]["components"] == 1
