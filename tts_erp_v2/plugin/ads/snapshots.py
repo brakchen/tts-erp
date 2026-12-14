@@ -229,8 +229,25 @@ ON CONFLICT ON CONSTRAINT uq_ad_daily DO UPDATE SET
     mixed_real_cost = EXCLUDED.mixed_real_cost,
     onsite_roi2_shopping_sku = EXCLUDED.onsite_roi2_shopping_sku,
     onsite_roi2_shopping_value = EXCLUDED.onsite_roi2_shopping_value,
-    onsite_mixed_real_roi2_shopping = EXCLUDED.onsite_mixed_real_roi2_shopping,
-    metrics_extra = EXCLUDED.metrics_extra,
+    -- Older hourly clients omit both fields. Never carry a ratio across a
+    -- change to its inputs or derive a replacement for the source value.
+    onsite_mixed_real_roi2_shopping = CASE
+        WHEN EXCLUDED.source_kind = 'today'
+         AND EXCLUDED.onsite_mixed_real_roi2_shopping IS NULL
+         AND ad_daily.mixed_real_cost = EXCLUDED.mixed_real_cost
+         AND ad_daily.onsite_roi2_shopping_value = EXCLUDED.onsite_roi2_shopping_value
+        THEN ad_daily.onsite_mixed_real_roi2_shopping
+        ELSE EXCLUDED.onsite_mixed_real_roi2_shopping
+    END,
+    metrics_extra = CASE
+        WHEN EXCLUDED.source_kind = 'today'
+         AND COALESCE(btrim(EXCLUDED.metrics_extra ->> 'product_status'), '') IN ('', '-', '--')
+         AND ad_daily.metrics_extra ->> 'product_status' IN ('available', 'excluded', 'unavailable')
+        THEN EXCLUDED.metrics_extra || jsonb_build_object(
+            'product_status', ad_daily.metrics_extra -> 'product_status'
+        )
+        ELSE EXCLUDED.metrics_extra
+    END,
     observed_at = EXCLUDED.observed_at,
     source_kind = EXCLUDED.source_kind,
     snapshot_id = EXCLUDED.snapshot_id,
@@ -366,7 +383,13 @@ def _apply_snapshot(
     )
     if not normalized:
         return 0
-    if state is not None and state.payload_hash == payload_hash:
+    # A daily reconciliation must replace fields carried forward by a today
+    # upload even if the two raw payloads have the same hash.
+    if (
+        state is not None
+        and state.last_kind == kind
+        and state.payload_hash == payload_hash
+    ):
         result = sess.execute(
             text(_UPDATE_FACT_METADATA),
             {

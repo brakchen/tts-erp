@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import uuid
 from datetime import date, datetime
@@ -595,6 +596,12 @@ def post_dumps(
             path=_PATH_DUMPS,
         )
 
+    # Reserved archive metadata. Keep the source request body, snapshot hash
+    # and all business keys independent of the uploading installation.
+    payload.dump.request.pop("collector", None)
+    if collector := _collector_metadata(request):
+        payload.dump.request["collector"] = collector
+
     if dump_kind == "campaignSnapshot":
         return _post_campaign_snapshot(payload, sess, request_id, key_prefix)
 
@@ -1043,6 +1050,7 @@ def post_today_run(
     from tts_erp_v2.plugin.ads.runs import InvalidAdRun, start_today_run
 
     run = payload.run
+    _log_run_collector(request, "start", run.snapshotId)
     try:
         stored = start_today_run(
             sess,
@@ -1114,6 +1122,7 @@ def complete_today_run_endpoint(
         complete_today_run,
     )
 
+    _log_run_collector(request, "complete", snapshot_id)
     try:
         stored = complete_today_run(
             sess,
@@ -1158,6 +1167,30 @@ def _parse_content_length(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
+
+
+def _collector_metadata(request: Request) -> dict[str, str]:
+    result = {}
+    version = request.headers.get("x-plugin-version", "")
+    if re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){1,3}", version):
+        result["pluginVersion"] = version
+    instance = request.headers.get("x-plugin-instance-id", "").lower()
+    if re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", instance
+    ):
+        result["instanceId"] = instance
+    return result
+
+
+def _log_run_collector(request: Request, phase: str, snapshot_id: str) -> None:
+    if collector := _collector_metadata(request):
+        log.info(
+            "today_run phase=%s snapshot_id=%r plugin_version=%s instance_id=%s",
+            phase,
+            snapshot_id,
+            collector.get("pluginVersion"),
+            collector.get("instanceId"),
+        )
 
 
 def _request_id_from_headers(request: Request) -> str:

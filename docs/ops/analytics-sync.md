@@ -57,6 +57,22 @@ T+0 使用 `kind=today` 写 `plugin.ad_daily`，与 T-1 按自然键保存最新
 轮次数据新鲜度按 completed 轮次的最大 `observed_at` 判断；旧快照重放不刷新数据时间。完整协议见
 [广告 T+0 小时级同步](../design/ads-t0-hourly-sync.md)。
 
+### 多设备排查
+
+从插件 0.1.268 起，导出诊断的 `instanceId` 可与下方原始上报按安装实例核对。空值表示未收到有效标识。版本反映发送时的插件，旧队列可能跨版本重放。若浏览器配置被整份复制，实例 ID 也可能相同。开始和结束请求可在服务端 `today_run` 日志中按 snapshot_id 关联。
+
+```sql
+SELECT created_at, kind, campaign_id,
+       request_body #>> '{collector,pluginVersion}' AS version,
+       request_body #>> '{collector,instanceId}' AS instance_id,
+       request_body #>> '{snapshot,snapshotId}' AS snapshot_id
+FROM plugin.ad_raw_log
+WHERE seller_id = :seller AND day = :day
+ORDER BY created_at DESC LIMIT 100;
+```
+
+消耗取 `plugin.ad_daily`，不可累加原始上报。重复采集会增加平台请求与原始归档量。两台设备若交错完成同一计划，较早的任务可能因最新快照已替换而收到 422 `RUN_INCOMPLETE`，反复重试完成确认。建议同店仅启用一台自动采集，备用设备按需启用。
+
 ## 广告计划当前状态
 
 计划状态使用独立的 `campaignSnapshot` 转储；插件每 10 分钟采集一轮，
