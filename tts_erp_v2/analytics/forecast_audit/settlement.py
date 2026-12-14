@@ -771,7 +771,9 @@ def _observation(
     )
 
 
-def sync_outcomes(session: Session, *, observed_at: datetime) -> int:
+def sync_outcomes(
+    session: Session, *, observed_at: datetime, order_pks: set[int] | None = None
+) -> int:
     """Revisit every archived order, including confirmed ones with late adjustments.
 
     The caller controls the transaction. No mutable settlement flag is written
@@ -798,6 +800,8 @@ def sync_outcomes(session: Session, *, observed_at: datetime) -> int:
             Order.order_pk == SalesOrder.id,
         )
     )
+    if order_pks is not None:
+        archived = archived.where(Order.order_pk.in_(order_pks))
     orders = session.scalars(
         select(SalesOrder)
         .options(

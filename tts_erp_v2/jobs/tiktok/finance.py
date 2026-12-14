@@ -87,7 +87,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, load_only
 
@@ -113,6 +113,7 @@ PAYOUTS_JOB_NAME = "tiktok.finance.payouts"
 STATEMENTS_JOB_NAME = "tiktok.finance.statements"
 _RECHECK_SCOPE = "tiktok.finance.statement_recheck"
 _RECHECK_LIMIT = 3
+_RECHECK_PADDING = 86400
 
 # TikTok 202309 finance endpoints (verified live 2026-08-30):
 #   GET /finance/202309/payments                     → data.payments
@@ -397,6 +398,11 @@ def _upsert_payout(
 def _upsert_statement(session, *, fields: dict, raw_record_id: int) -> int:
     insert_values = {**fields, "raw_record_id": raw_record_id}
     update_cols = {k: insert_values[k] for k in fields if k != "payout_id"}
+    # A processing statement can acquire its first payout after issuance.
+    if fields.get("payout_id") is not None:
+        update_cols["payout_id"] = func.coalesce(
+            SettlementStatement.payout_id, fields["payout_id"]
+        )
     update_cols["raw_record_id"] = raw_record_id
     # V3 §14.3：冲突键改 external_statement_id（上游全局唯一）。
     # 原 (payout_id, external_statement_id) 复合键在 payout_id=NULL
@@ -837,15 +843,15 @@ def _recheck_feed(
     for pk, external_id, timestamp, previous in targets:
         windows.setdefault(int(timestamp.timestamp()), {})[external_id] = (pk, previous)
     for second, wanted in windows.items():
-        # 202309 statements supports an inclusive lower and exclusive upper
-        # bound in Unix seconds. Other IDs in the same second are out of scope.
+        # A one-second query can return an empty page even for a known ID.
+        # Pad both boundaries but retain exact ID and timestamp matching below.
         for raw in _walk_pages(
             proxy_call,
             endpoint=STATEMENTS_ENDPOINT,
             base_body={
                 "page_size": page_size,
-                "statement_time_ge": second,
-                "statement_time_lt": second + 1,
+                "statement_time_ge": max(0, second - _RECHECK_PADDING),
+                "statement_time_lt": second + _RECHECK_PADDING,
             },
             items_key="statements",
         ):
@@ -860,6 +866,17 @@ def _recheck_feed(
                 yield raw, pk
             if not wanted:
                 break
+        if wanted:
+            with session.begin():
+                for missing_id in wanted:
+                    session.add(
+                        SyncIssue(
+                            job_name=JOB_NAME,
+                            issue_type="STATEMENT_RECHECK_MISSING",
+                            external_id=missing_id,
+                            details={"section": "statement_recheck", "statement_time": second},
+                        )
+                    )
     if targets:
         # A scan position, not a completion watermark: unresolved IDs remain
         # eligible after wraparound, even when the upstream omits one of them.
@@ -1044,6 +1061,19 @@ def _apply_statements(
             base_body={"page_size": page_size},
             items_key="statement_transactions",
         )
+        if prior_id is not None:
+            # Do not publish PAID from an empty or incomplete detail refresh.
+            with session.begin():
+                expected_ids = set(session.scalars(
+                    select(SettlementTransaction.external_transaction_id).where(
+                        SettlementTransaction.settlement_statement_id == prior_id
+                    )
+                ))
+            raw_txns = list(raw_txns)
+            seen_ids = {str(t.get("transaction_id") or t.get("id") or "") for t in raw_txns}
+            if not raw_txns or not expected_ids.issubset(seen_ids):
+                failed += 1
+                continue
         child_failures = _persist_statement_transactions(
             session,
             raw_txns=raw_txns,
