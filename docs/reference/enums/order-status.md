@@ -8,6 +8,7 @@
 - 类型: **text**
 - 上游: TikTok OpenAPI `/order/202309/orders/search` 响应 `status` 字段
 - 文档锚点: `docs/business/order-domain-business-rules.md §1`
+- 固化常量: `PAID_SALES_ORDER_STATUSES`, `UNPAID_SALES_ORDER_STATUSES`（`tts_erp_v2/db/constants.py`）
 
 ## 取值（✅ 固化）
 
