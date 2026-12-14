@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Popover } from '@heroui/react';
 import { useRealtimeRead } from './realtime';
 import { formatSyncTime } from './reporting-time';
@@ -95,12 +95,33 @@ const badgeColors: Record<string, string> = { ok: 'success', warn: 'warning', cr
 
 function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: ShopSummary }) {
   const [mode, setMode] = useState<'hover' | 'press' | null>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const cancelClose = () => window.clearTimeout(closeTimer.current);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+  useEffect(() => {
+    if (mode !== 'hover') return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMode(null);
+    }
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [mode]);
+  function preview() {
+    cancelClose();
+    setMode(current => current ?? 'hover');
+  }
+  function leave() {
+    cancelClose();
+    // Allow the pointer to cross the gap into the portalled panel.
+    closeTimer.current = window.setTimeout(() => {
+      setMode(current => current === 'hover' ? null : current);
+    }, 150);
+  }
   // A hover preview must leave focus in the current page input.
   const Panel = mode === 'hover' ? 'div' : Popover.Dialog;
   const minutes = summary.thresholdMinutes;
   const threshold = minutes % 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`;
-  return <div className="erp-sync-anchor" onMouseEnter={() => setMode(current => current ?? 'hover')}
-    onMouseLeave={() => setMode(current => current === 'hover' ? null : current)}>
+  return <div className="erp-sync-anchor" onMouseEnter={preview} onMouseLeave={leave}>
     <Popover isOpen={mode !== null} onOpenChange={open => setMode(open ? 'press' : null)}>
       <Button variant="ghost" size="sm" className="erp-sync-freshness-item" data-source={source.key} data-severity={source.severity}>
         <span className="erp-sync-freshness-chip" data-color={badgeColors[source.severity]}>{summary.badge}</span>
@@ -108,7 +129,7 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
         <time dateTime={source.synced_at ?? undefined}>{formatSyncTime(source.synced_at).label}</time>
       </Button>
       <Popover.Content isNonModal placement="bottom" offset={0} className="erp-sync-bridge">
-        <Panel className="erp-sync-body" aria-label={source.label + '同步情况'}>
+        <Panel className="erp-sync-body" onMouseEnter={cancelClose} onMouseLeave={leave} aria-label={source.label + '同步情况'}>
           <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
             <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
             <div className="erp-sync-list" tabIndex={0}>

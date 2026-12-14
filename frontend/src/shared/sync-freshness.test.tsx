@@ -119,7 +119,10 @@ it.each([['ad_daily', '广告消耗'], ['ad_status', '广告状态']])('shows sh
   expect(panel).toHaveTextContent('TEST 乙店12/12 09:00正常');
   expect(panel).toHaveTextContent('90 分钟');
   fireEvent.mouseLeave(panel);
-  expect(panel).not.toBeInTheDocument();
+  await waitFor(() => expect(panel).not.toBeInTheDocument());
+  fireEvent.mouseEnter(trigger);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
