@@ -80,8 +80,8 @@ Navigation visuals (brand, groups, menu rows, active indicator and global header
 `tts_erp_v2/static/css/navigation.css`, imported once by React. Both profitability URLs load
 `src/pages/spu-profitability/`, including profile defaults, exact/persistent SPU scopes, all
 current and projected metrics, nested price statistics and five evidence views. React owns
-filters, requests and detail content; the existing self-hosted Tabulator 6.3.1 MIT instance
-owns only its empty ref container, preserving frozen columns and server sorting. It does not
+filters, requests and detail content; the HeroUI Table shared by both SPU views uses the same slots as ad daily,
+with sticky product and checkbox columns, page selection and server sorting. It does not
 mount the retired whole-page kernel. Dates and scope controls precede summaries; detailed
 metrics remain available through disclosures. See the [SPU migration record](../docs/plans/spu-react-migration-2026-11-01.md).
 

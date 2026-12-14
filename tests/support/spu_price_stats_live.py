@@ -92,7 +92,7 @@ SPU_B3 = f"{PREFIX_TEST}_SPU_B3"
 SHOP_A_SELLER = f"{PREFIX_TEST}_SELLER_A"
 SHOP_B_SELLER = f"{PREFIX_TEST}_SELLER_B"
 
-# 页面上价格六指标的 DOM 契约（grouped columns 的 tabulator-field）。
+# 页面上价格六指标的 DOM 契约（价格列的 data-field）。
 PRICE_FIELDS = (
     "priceStats.purchase.mean",
     "priceStats.purchase.median",
@@ -794,17 +794,17 @@ _PRICE_CELLS_JS = """() => {
 
 # 商品格的 textContent 含 SPU id + 标题 + ≈ 标记，因此行身份用「包含且只命中一个
 # 期望 id」判定：既能认出行，也能抓出多余的未知行（长度/命中数都不符即失败）。
-_ROW_MATCH_JS = """(expected) => Array.from(document.querySelectorAll('.tabulator-row'))
+_ROW_MATCH_JS = """(expected) => Array.from(document.querySelectorAll('#rows tbody tr'))
   .map((row) => {
-    const cell = row.querySelector(".tabulator-cell[tabulator-field='spu_id']");
+    const cell = row.querySelector("[data-field='spu_id']");
     const text = cell ? cell.textContent : '';
     const matches = expected.filter((id) => text.includes(id));
     return matches.length === 1 ? matches[0] : null;
   })"""
 
 _ROW_ORDER_WAIT_JS = """(expected) => {
-  const got = Array.from(document.querySelectorAll('.tabulator-row')).map((row) => {
-    const cell = row.querySelector(".tabulator-cell[tabulator-field='spu_id']");
+  const got = Array.from(document.querySelectorAll('#rows tbody tr')).map((row) => {
+    const cell = row.querySelector("[data-field='spu_id']");
     const text = cell ? cell.textContent : '';
     const hits = expected.filter((id) => text.includes(id));
     return hits.length === 1 ? hits[0] : null;
@@ -814,8 +814,8 @@ _ROW_ORDER_WAIT_JS = """(expected) => {
 }"""
 
 _ROWS_SET_WAIT_JS = """(expected) => {
-  const got = Array.from(document.querySelectorAll('.tabulator-row')).map((row) => {
-    const cell = row.querySelector(".tabulator-cell[tabulator-field='spu_id']");
+  const got = Array.from(document.querySelectorAll('#rows tbody tr')).map((row) => {
+    const cell = row.querySelector("[data-field='spu_id']");
     const text = cell ? cell.textContent : '';
     const hits = expected.filter((id) => text.includes(id));
     return hits.length === 1 ? hits[0] : null;
@@ -826,20 +826,20 @@ _ROWS_SET_WAIT_JS = """(expected) => {
 }"""
 
 _ROW_CELL_JS = """([spuId, field]) => {
-  const rows = Array.from(document.querySelectorAll('.tabulator-row')).filter((row) => {
-    const idCell = row.querySelector(".tabulator-cell[tabulator-field='spu_id']");
+  const rows = Array.from(document.querySelectorAll('#rows tbody tr')).filter((row) => {
+    const idCell = row.querySelector("[data-field='spu_id']");
     return Boolean(idCell) && idCell.textContent.includes(spuId);
   });
   if (rows.length !== 1) return null;
-  const cell = rows[0].querySelector('.tabulator-cell[tabulator-field="' + field + '"]');
+  const cell = rows[0].querySelector('[data-field="' + field + '"]');
   return cell ? cell.textContent.trim() : null;
 }"""
 
 _MOBILE_LAYOUT_JS = """() => ({
   documentOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-  tableOverflow: document.querySelector('.tabulator-tableholder').scrollWidth
-    > document.querySelector('.tabulator-tableholder').clientWidth,
-  productFrozen: Boolean(document.querySelector('.tabulator-cell.tabulator-frozen')),
+  tableOverflow: document.querySelector('#rows').scrollWidth
+    > document.querySelector('#rows').clientWidth,
+  productFrozen: Boolean(document.querySelector('#rows tbody .erp-profit-frozen')),
 })"""
 
 SPU_ROI_API_PATTERN = re.compile(r"/v2/analytics/spu-roi(\?.*)?$")
@@ -959,13 +959,13 @@ class LivePage:
         return str(value)
 
     def price_header(self, field: str) -> Any:
-        return self.page.locator(f'.tabulator-header [tabulator-field="{field}"]')
+        return self.page.locator(f'#rows thead [data-field="{field}"]')
 
     def price_field_count(self, field: str) -> int:
         return int(self.price_header(field).count())
 
     def header_text(self) -> str:
-        return self.page.locator(".tabulator-header").inner_text()
+        return self.page.locator("#rows thead").inner_text()
 
     def retry_link(self) -> Any:
         return self.page.locator("#retry-link")

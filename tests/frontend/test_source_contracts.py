@@ -20,7 +20,9 @@ def test_profitability_pages_do_not_keep_a_separate_palette():
     assert "./app/workspace.css" in styles and "./shared/tables.css" in styles
     assert ":root" not in page_css
     assert "rgba(184, 57, 14" not in page_css
-    assert "var(--table-heading)" in page_css
+    table = (root / "frontend/src/pages/spu-profitability/ProfitabilityTable.tsx").read_text(encoding="utf-8")
+    assert 'className="erp-table-column"' in table and 'className="erp-table-head"' in table
+    assert ".erp-table-head { background: var(--table-heading);" in shared_tables
     assert "var(--surface)" in page_css
     assert "var(--rule)" in page_css
     assert "var(--table-hover)" in shared_tables
@@ -70,4 +72,9 @@ def test_focused_spus_profile_uses_realtime_inline_multi_select() -> None:
 
 def test_profitability_kernel_uses_remote_sort_mode() -> None:
     source = Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability/ProfitabilityTable.tsx"
-    assert "sortMode: 'remote'" in source.read_text(encoding="utf-8")
+    table = source.read_text(encoding="utf-8")
+    assert "<Table.Content" in table and "sortDescriptor={{ column: sort" in table
+    assert "onSortChange={({ column, direction }) => onSort(String(column)" in table
+    assert "rows.map(" in table and ".sort(" not in table and ".toSorted(" not in table
+    page = source.with_name("index.tsx").read_text(encoding="utf-8")
+    assert "onSort={(sort, order) => update({ sort, order })}" in page
