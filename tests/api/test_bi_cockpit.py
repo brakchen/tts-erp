@@ -1273,3 +1273,50 @@ def test_business_history_round_trip_preserves_forecast_and_nulls():
     facts.forecast._cost = None
     encoded = business_history.encode({day: facts})
     assert business_history.decode(json.loads(encoded)) == {day: facts}
+
+
+def test_business_history_matches_live_and_skips_historical_valuation(
+    db_engine, api_client, readonly_key, seeded, monkeypatch,
+):
+    from sqlalchemy import inspect
+    from sqlalchemy.orm import sessionmaker
+
+    from tests.analytics.test_bi_preagg import _apply_migration
+    from tts_erp_v2.analytics import business_history, shop_comparison
+    from tts_erp_v2.analytics.spu_profitability import _snapshot
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 9, 3, 1, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(_snapshot, "datetime", Clock)
+    with db_engine.begin() as connection:
+        if not inspect(connection).has_table("bi_business_history", schema="analytics"):
+            _apply_migration(connection, "0118_bi_business_daily.py")
+        connection.execute(text("UPDATE commerce.shops SET shop_alias='3店-TEST' WHERE id=:pk"),
+                           {"pk": seeded["shop_pk"]})
+
+    def panel():
+        response = api_client.get(
+            "/v2/bi/business",
+            params={"start_date": "2026-08-31", "end_date": "2026-09-01"},
+            headers={"X-API-Key": readonly_key},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    live = panel()
+    assert live["history_at"] is None
+    business_history.refresh(sessionmaker(bind=db_engine))
+    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("covered historical days should not read orders again")
+
+    monkeypatch.setattr(shop_comparison, "read_shop_days", unexpected_read)
+    cached = panel()
+    assert cached["history_at"] is not None
+    assert cached["series"] == live["series"]
+    assert cached["comparison"] == live["comparison"]

@@ -1,3 +1,4 @@
+import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { useReportingDay } from '../../shared/useReportingDay';
 import { ForecastSources } from '../../shared/ForecastSources';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -113,16 +114,18 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   const query = params.toString();
   useEffect(() => {
     const controller = new AbortController();
+    let current = true;
     setRoi(undefined);
     setRoiError('');
-    requestJson<unknown>(bootstrap.rootPath, `/v2/bi/roi-daily?${query}`, { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setRoi(decodeRoi(data)); })
+    withinRequestLifetime(controller, signal =>
+      requestJson<unknown>(bootstrap.rootPath, `/v2/bi/roi-daily?${query}`, { signal }))
+      .then(({ data }) => { if (current) setRoi(decodeRoi(data)); })
       .catch((failure: unknown) => {
-        if (controller.signal.aborted) return;
+        if (!current) return;
         setRoiError(readFailure(failure));
         blockReads(failure);
       });
-    return () => controller.abort();
+    return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, query, refresh, roiRetry, blockReads]);
 
   useEffect(() => {
@@ -131,7 +134,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setPayload(undefined);
     setLoading(true);
     setError('');
-    requestJson<unknown>(bootstrap.rootPath, `/v2/bi/business?${query}`, { signal: controller.signal })
+    withinRequestLifetime(controller, signal =>
+      requestJson<unknown>(bootstrap.rootPath, `/v2/bi/business?${query}`, { signal }))
       .then(({ data }) => {
         const decoded = decodeBusiness(data);
         if (current) {
