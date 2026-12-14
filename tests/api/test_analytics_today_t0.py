@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -22,6 +23,7 @@ def _cleanup(db_engine):
     statements = (
         "DELETE FROM plugin.ad_sync_snapshot_parts WHERE seller_id = :s",
         "DELETE FROM plugin.ad_sync_runs WHERE seller_id = :s",
+        "DELETE FROM plugin.ad_collection_leases WHERE seller_id = :s",
         "DELETE FROM plugin.ad_sync_snapshots WHERE seller_id = :s",
         "DELETE FROM plugin.ad_daily WHERE seller_id = :s",
         "DELETE FROM plugin.ad_raw_log WHERE seller_id = :s",
@@ -91,10 +93,10 @@ def _dump(
     }
 
 
-def _post(api_client, key: str, body: dict):
+def _post(api_client, key: str, body: dict, **headers):
     return api_client.post(
         "/v2/analytics/sync/dumps",
-        headers={"Authorization": f"Bearer {key}"},
+        headers={"Authorization": f"Bearer {key}", **headers},
         json=body,
     )
 
@@ -124,11 +126,11 @@ def _run_complete(snapshot: str, observed: str) -> dict:
     }
 
 
-def _post_run(api_client, key: str, body: dict, snapshot: str | None = None):
+def _post_run(api_client, key: str, body: dict, snapshot: str | None = None, **headers):
     suffix = f"/{snapshot}/complete" if snapshot else ""
     return api_client.post(
         f"/v2/analytics/sync/today-runs{suffix}",
-        headers={"Authorization": f"Bearer {key}"},
+        headers={"Authorization": f"Bearer {key}", **headers},
         json=body,
     )
 
@@ -925,7 +927,9 @@ def test_today_refresh_fills_product_status_and_source_roi_without_double_counti
     refreshed = _dump(
         snapshot="TEST_t0_snapshot_2",
         observed="2026-12-13T04:00:00Z",
-        rows=[_row(product_status="excluded", onsite_mixed_real_roi2_shopping="2.9876")],
+        rows=[
+            _row(product_status="excluded", onsite_mixed_real_roi2_shopping="2.9876")
+        ],
     )
     result = _post(api_client, readwrite_key, refreshed)
     assert result.status_code == 200, result.text
@@ -940,6 +944,160 @@ def test_today_refresh_fills_product_status_and_source_roi_without_double_counti
     assert item["metrics_extra"]["product_status"] == "excluded"
     assert item["onsite_mixed_real_roi2_shopping"] == "2.9876"
     assert Decimal(item["mixed_real_cost"]) == Decimal(10)
+
+
+def test_mixed_collectors_keep_only_compatible_hourly_fields(
+    api_client, readwrite_key, db_engine
+):
+    def upload(hour, rows, kind="today"):
+        payload = _dump(
+            kind=kind,
+            snapshot=f"TEST_mix_{hour}",
+            observed=f"2026-12-13T{hour:02d}:00:00Z",
+            rows=rows,
+        )
+        response = _post(api_client, readwrite_key, payload)
+        assert response.status_code == 200, response.text
+
+    def fact(product):
+        return _one(
+            db_engine,
+            "SELECT mixed_real_cost, metrics_extra, onsite_mixed_real_roi2_shopping "
+            "FROM plugin.ad_daily WHERE seller_id=:s AND product_id=:p",
+            s=SELLER,
+            p=product,
+        )
+
+    upload(
+        3,
+        [
+            _row(
+                p,
+                product_status="excluded",
+                onsite_mixed_real_roi2_shopping="2.9876",
+                title="old",
+            )
+            for p in ("a", "b", "c")
+        ],
+    )
+    legacy = [
+        _row("a", title="new"),
+        _row("b", "12"),
+        _row("c", onsite_roi2_shopping_value="31"),
+        _row("d"),
+    ]
+    for row in legacy:
+        del row["onsite_mixed_real_roi2_shopping"]
+    upload(4, legacy)
+    assert tuple(fact("a")) == (
+        10,
+        {"product_status": "excluded", "title": "new"},
+        Decimal("2.9876"),
+    )
+    assert tuple(fact("b")) == (12, {"product_status": "excluded"}, None)
+    assert tuple(fact("c")) == (10, {"product_status": "excluded"}, None)
+    assert tuple(fact("d")) == (10, {}, None)
+
+    upload(
+        5, [_row("a", product_status="available", onsite_mixed_real_roi2_shopping="0")]
+    )
+    assert tuple(fact("a")) == (10, {"product_status": "available"}, 0)
+    upload(6, legacy)
+    assert fact("a").metrics_extra["product_status"] == "available"
+    upload(7, legacy, kind="daily")
+    assert tuple(fact("a")) == (10, {"title": "new"}, None)
+
+
+def test_simultaneous_installations_share_facts_but_keep_raw_identity(
+    api_client, readwrite_key, db_engine
+):
+    ids = [f"12345678-1234-4321-8123-12345678901{i}" for i in range(2)]
+
+    def post_device(i):
+        return _post(
+            api_client,
+            readwrite_key,
+            _dump(
+                snapshot=f"TEST_device_{i}",
+                observed=f"2026-12-13T03:0{i}:00Z",
+                rows=[_row(cost=str(10 + i), product_status="available")],
+            ),
+            **{"X-Plugin-Version": "0.1.268", "X-Plugin-Instance-Id": ids[i]},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for response in pool.map(post_device, range(2)):
+            assert response.status_code == 200, response.text
+
+    assert tuple(
+        _one(
+            db_engine,
+            "SELECT count(*), sum(mixed_real_cost) FROM plugin.ad_daily WHERE seller_id=:s",
+            s=SELLER,
+        )
+    ) == (1, 11)
+    assert (
+        _scalar(
+            db_engine,
+            "SELECT array_agg(request_body #>> '{collector,instanceId}' ORDER BY created_at) "
+            "FROM plugin.ad_raw_log WHERE seller_id=:s AND request_body #>> '{collector,pluginVersion}'='0.1.268'",
+            s=SELLER,
+        )
+        == ids
+    )
+    assert post_device(0).json()["data"]["applied"] is False
+    assert post_device(1).status_code == 200
+    equal = _dump(
+        snapshot="TEST_equal", observed="2026-12-13T03:01:00Z", rows=[_row(cost="99")]
+    )
+    equal["dump"]["request"]["collector"] = {"instanceId": "bogus"}
+    response = _post(
+        api_client, readwrite_key, equal, **{"X-Plugin-Version": "invalid"}
+    )
+    assert response.json()["data"]["applied"] is False
+    assert (
+        _scalar(
+            db_engine,
+            "SELECT request_body -> 'collector' FROM plugin.ad_raw_log WHERE request_id=:r",
+            r=equal["requestId"],
+        )
+        is None
+    )
+    assert (
+        _scalar(
+            db_engine,
+            "SELECT sum(mixed_real_cost) FROM plugin.ad_daily WHERE seller_id=:s",
+            s=SELLER,
+        )
+        == 11
+    )
+
+
+def test_second_installation_can_supersede_first_before_completion(
+    api_client, readwrite_key
+):
+    runs = [
+        ("TEST_first", "2026-12-13T03:00:00Z"),
+        ("TEST_second", "2026-12-13T03:01:00Z"),
+    ]
+    for snapshot, observed in runs:
+        start = _run_start(snapshot, [CAMPAIGN], observed)
+        assert _post_run(api_client, readwrite_key, start).status_code == 200
+        assert (
+            _post(
+                api_client, readwrite_key, _dump(snapshot=snapshot, observed=observed)
+            ).status_code
+            == 200
+        )
+    first, second = [
+        _post_run(
+            api_client, readwrite_key, _run_complete(snapshot, observed), snapshot
+        )
+        for snapshot, observed in runs
+    ]
+    assert first.status_code == 422
+    assert first.json()["code"] == "RUN_INCOMPLETE"
+    assert second.status_code == 200
 
 
 def test_ad_daily_source_metadata_comes_from_latest_empty_snapshot(
@@ -1026,3 +1184,108 @@ def test_completed_runs_drive_ad_freshness_without_replay_regression(db_session)
         },
     )
     assert _ads_synced_at(db_session, SELLER) == now - timedelta(minutes=5)
+
+
+def _device(i, generation=None):
+    headers = {
+        "X-Plugin-Version": "0.1.269",
+        "X-Plugin-Instance-Id": f"12345678-1234-4321-8123-12345678901{i}",
+    }
+    if generation is not None:
+        headers["X-Collection-Generation"] = str(generation)
+    return headers
+
+
+def _lease(client, key, i, action="acquire", generation=None, advertiser=ADVERTISER):
+    return client.post(
+        "/v2/analytics/sync/collection-lease",
+        headers={"Authorization": f"Bearer {key}", **_device(i, generation)},
+        json={
+            "action": action,
+            "scope": {"sellerId": SELLER, "advertiserId": advertiser},
+        },
+    )
+
+
+def test_lease_competition_is_scoped_and_expiry_fences_old_work(
+    api_client, readwrite_key, db_engine
+):
+    c, k = api_client, readwrite_key
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda i: _lease(c, k, i).json()["data"], range(2)))
+    assert sorted(item["owned"] for item in results) == [False, True]
+    a = int(results[1]["owned"])
+    b = 1 - a
+    assert results[a]["generation"] == 1
+    assert _lease(c, k, b, advertiser="TEST_other").json()["data"]["owned"]
+    assert _lease(c, k, a, "renew", 1).json()["data"]["owned"]
+    assert not _lease(c, k, b, "release", 1).json()["data"]["owned"]
+    assert not _lease(c, k, b).json()["data"]["owned"]
+    snap, at = "TEST_takeover", "2026-12-13T03:00:00Z"
+    start = _run_start(snap, [CAMPAIGN], at)
+    assert _post_run(c, k, start, **_device(a, 1)).status_code == 200
+    assert _post(c, k, _dump(snapshot=snap), **_device(a, 1)).status_code == 200
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE plugin.ad_collection_leases SET expires_at=now()-interval '1 second' WHERE seller_id=:s"
+            ),
+            {"s": SELLER},
+        )
+    assert not _lease(c, k, a, "renew", 1).json()["data"]["owned"]
+    assert _lease(c, k, b).json()["data"]["generation"] == 2
+    assert _scalar(
+        db_engine,
+        "SELECT superseded_at IS NOT NULL FROM plugin.ad_sync_runs WHERE snapshot_id=:id",
+        id=snap,
+    )
+    assert (
+        _post_run(c, k, _run_complete(snap, at), snap, **_device(a, 1)).status_code
+        == 409
+    )
+    assert _post(c, k, _dump(snapshot=snap), **_device(b, 2)).status_code == 409
+    assert _post(c, k, _dump(kind="daily"), **_device(a, 1)).status_code == 409
+    assert _post(c, k, _dump(kind="daily"), **_device(a, 2)).status_code == 409
+    assert not _lease(c, k, a).json()["data"]["owned"]
+    second = "TEST_success"
+    assert (
+        _post_run(c, k, _run_start(second, [], at), **_device(b, 2)).status_code == 200
+    )
+    assert (
+        _post_run(c, k, _run_complete(second, at), second, **_device(b, 2)).status_code
+        == 200
+    )
+    assert not _lease(c, k, b, "release", 2).json()["data"]["owned"]
+    next_owner = _lease(c, k, a).json()["data"]
+    assert next_owner["generation"] == 3
+    assert next_owner["lastSuccess"]["today"]
+    assert _post(c, k, _dump(kind="daily"), **_device(a, 1)).status_code == 409
+
+
+def test_lease_legacy_rollout_and_bad_headers(api_client, readwrite_key, db_engine):
+    c, k = api_client, readwrite_key
+    assert _lease(c, k, 1, "renew").status_code == 400
+    assert _lease(c, k, 1).json()["data"]["owned"]
+    assert _post(c, k, _dump()).status_code == 200
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE plugin.ad_collection_leases SET enforced=true WHERE seller_id=:s"
+            ),
+            {"s": SELLER},
+        )
+    assert _post(c, k, _dump()).json()["code"] == "LEASE_LOST"
+    assert _post(c, k, _dump(kind="daily"), **_device(1, "bogus")).status_code == 409
+    assert (
+        _post_run(c, k, _run_start("TEST_old", [], "2026-12-13T03:00:00Z")).status_code
+        == 409
+    )
+    assert (
+        _post(
+            c,
+            k,
+            _dump(kind="daily", snapshot="TEST_daily", observed="2026-12-13T05:00:00Z"),
+            **_device(1, 1),
+        ).status_code
+        == 200
+    )

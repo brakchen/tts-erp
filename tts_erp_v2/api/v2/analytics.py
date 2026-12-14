@@ -23,17 +23,20 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
+from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session
+from tts_erp_v2.plugin.ads import leases
 
 # ─── Config ───────────────────────────────────────────────────────────
 
@@ -595,6 +598,18 @@ def post_dumps(
             path=_PATH_DUMPS,
         )
 
+    snapshot = (payload.dump.snapshotId or "") if dump_kind == "today" else None
+    if rejection := _reject_stale(request, sess, payload.scope, snapshot):
+        return rejection
+
+    # Reserved archive metadata. Keep the source request body, snapshot hash
+    # and all business keys independent of the uploading installation.
+    payload.dump.request.pop("collector", None)
+    if collector := _collector_metadata(request):
+        payload.dump.request["collector"] = collector
+        if (generation := _generation(request)) is not None:
+            payload.dump.request["collector"]["generation"] = generation
+
     if dump_kind == "campaignSnapshot":
         return _post_campaign_snapshot(payload, sess, request_id, key_prefix)
 
@@ -1013,6 +1028,107 @@ def _today_run_error(
     )
 
 
+class LeaseRequest(BaseModel):
+    scope: ScopeIn
+    action: Literal["acquire", "renew", "release", "discovery"]
+
+
+def _lease_scope(scope: ScopeIn) -> dict[str, str]:
+    return {"seller": scope.sellerId, "advertiser": scope.advertiserId}
+
+
+def _generation(request: Request) -> int | None:
+    value = request.headers.get("x-collection-generation")
+    if value is None:
+        return None
+    return int(value) if re.fullmatch("[1-9][0-9]{0,17}", value) else -1
+
+
+def _reject_stale(
+    request: Request, sess: Session, scope: ScopeIn, snapshot: str | None = None
+) -> JSONResponse | None:
+    generation = _generation(request)
+    identity = _collector_metadata(request)
+    ok = leases.authorized(
+        sess, _lease_scope(scope), identity.get("instanceId"), generation
+    )
+    if ok and generation is not None and snapshot is not None:
+        ok = bool(
+            sess.scalar(
+                sql_text("""
+            SELECT 1 FROM plugin.ad_sync_runs
+            WHERE seller_id=:seller AND advertiser_id=:advertiser AND snapshot_id=:snapshot
+              AND lease_generation=:generation AND superseded_at IS NULL
+        """),
+                {**_lease_scope(scope), "snapshot": snapshot, "generation": generation},
+            )
+        )
+    if ok:
+        return None
+    sess.rollback()
+    return _today_run_error(
+        request=request,
+        request_id=_request_id_from_headers(request),
+        status=409,
+        code="LEASE_LOST",
+        message="collection lease is missing or superseded",
+    )
+
+
+@router.post("/collection-lease")
+def post_collection_lease(
+    payload: LeaseRequest, request: Request, sess: Session = Depends(get_session)
+) -> JSONResponse:
+    """Acquire, renew or release the caller's current shop advertising lease."""
+    request_id = _request_id_from_headers(request)
+    if not scope_grants(
+        tuple(_scopes(request)),
+        seller_id=payload.scope.sellerId,
+        advertiser_id=payload.scope.advertiserId,
+    ):
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=403,
+            code="SCOPE_DENIED",
+            message="scope denied",
+        )
+    collector = _collector_metadata(request)
+    generation = _generation(request)
+    if (
+        len(collector) != 2
+        or generation == -1
+        or (payload.action == "acquire") != (generation is None)
+    ):
+        return _today_run_error(
+            request=request,
+            request_id=request_id,
+            status=400,
+            code="INVALID_COLLECTOR",
+            message="invalid collector headers",
+        )
+    data = leases.heartbeat(
+        sess,
+        _lease_scope(payload.scope),
+        instance=collector["instanceId"],
+        version=collector["pluginVersion"],
+        generation=generation,
+        action=payload.action,
+    )
+    if payload.action in ("acquire", "release") or not data["owned"]:
+        log.info(
+            "ad_collection_lease action=%s seller=%r advertiser=%r instance=%s version=%s owned=%s generation=%s",
+            payload.action,
+            payload.scope.sellerId,
+            payload.scope.advertiserId,
+            collector["instanceId"],
+            collector["pluginVersion"],
+            data["owned"],
+            data["generation"],
+        )
+    return JSONResponse(content={"code": 0, "requestId": request_id, "data": data})
+
+
 @router.post("/today-runs")
 def post_today_run(
     payload: TodayRunStartRequest,
@@ -1042,7 +1158,10 @@ def post_today_run(
         )
     from tts_erp_v2.plugin.ads.runs import InvalidAdRun, start_today_run
 
+    if rejection := _reject_stale(request, sess, payload.scope):
+        return rejection
     run = payload.run
+    _log_run_collector(request, "start", run.snapshotId)
     try:
         stored = start_today_run(
             sess,
@@ -1054,6 +1173,10 @@ def post_today_run(
             observed_at=run.observedAt,
             listed_campaign_count=run.listedCampaignCount,
             selected_campaign_ids=run.selectedCampaignIds,
+            instance_id=uuid.UUID(value)
+            if (value := _collector_metadata(request).get("instanceId"))
+            else None,
+            generation=_generation(request),
         )
     except InvalidAdRun as exc:
         sess.rollback()
@@ -1114,6 +1237,9 @@ def complete_today_run_endpoint(
         complete_today_run,
     )
 
+    if rejection := _reject_stale(request, sess, payload.scope):
+        return rejection
+    _log_run_collector(request, "complete", snapshot_id)
     try:
         stored = complete_today_run(
             sess,
@@ -1121,6 +1247,7 @@ def complete_today_run_endpoint(
             advertiser_id=payload.scope.advertiserId,
             snapshot_id=snapshot_id,
             observed_at=payload.run.observedAt,
+            generation=_generation(request),
         )
     except InvalidAdRun as exc:
         sess.rollback()
@@ -1158,6 +1285,30 @@ def _parse_content_length(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
+
+
+def _collector_metadata(request: Request) -> dict[str, str]:
+    result = {}
+    version = request.headers.get("x-plugin-version", "")
+    if re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){1,3}", version):
+        result["pluginVersion"] = version
+    instance = request.headers.get("x-plugin-instance-id", "").lower()
+    if re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", instance
+    ):
+        result["instanceId"] = instance
+    return result
+
+
+def _log_run_collector(request: Request, phase: str, snapshot_id: str) -> None:
+    if collector := _collector_metadata(request):
+        log.info(
+            "today_run phase=%s snapshot_id=%r plugin_version=%s instance_id=%s",
+            phase,
+            snapshot_id,
+            collector.get("pluginVersion"),
+            collector.get("instanceId"),
+        )
 
 
 def _request_id_from_headers(request: Request) -> str:

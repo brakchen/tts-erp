@@ -58,6 +58,12 @@
 
 ## §2 dumps 请求 schema
 
+广告插件 0.1.268 起可在广告 dumps 和 today-runs 请求附加 `X-Plugin-Version`（点分版本）与 `X-Plugin-Instance-Id`（本地随机 UUID v4）。ERP 忽略无效值，并将有效值记到广告原始归档的 `request_body.collector`，字段为 `pluginVersion`、`instanceId`。该对象由服务器根据请求头生成，仅供排查，不参与授权、快照哈希或业务唯一键。旧插件不需要补头。
+
+同一商品键收到更新的 today 累计值时，若缺少商品状态或返回空占位符，保留上次已知状态。明确的新状态直接替换。仅当消耗、归因 GMV 均非空且分别不变时，缺失的源 ROI 才沿用已有值。daily 校准按源数据覆盖，原始归档保留实际收到的行。
+
+插件 0.1.269 起，使用同一授权及 scope 调用 `POST /v2/analytics/sync/collection-lease`。请求体为 `{"scope":{"sellerId":"…","advertiserId":"…"},"action":"acquire"}`。必须携带上述两个实例请求头。acquire 不带授权号，renew、release、discovery（成功发现计划后）以及所有广告 dumps、today-runs 传 `X-Collection-Generation`。响应 data 含 owned、generation、serverTime、expiresAt、enforced、lastSuccess。仅 owned=true 且在有效期内可采集。服务端使用数据库时间，校验持有者与授权号并锁定当前行直到数据写入结束。过期、串店、被接管的授权不得重放，写入返回 409 LEASE_LOST。原始归档的 collector.generation 仅供核对。无授权号的旧客户端在该账户 enforced=true 后同样被拒绝。授权号不替代 API 身份和 scope 校验。
+
 ### 2.1 端到端 schema（Python Pydantic ↔ TypeScript Zod 镜像）
 
 | 字段 | 类型 | 必填 | Pydantic 校验（server `tts_erp_v2/api/v2/order_sync.py:125-170`） | Zod 校验（plugin `src/core/order-sync-schemas.ts:46-65`） |

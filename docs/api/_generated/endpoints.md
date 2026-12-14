@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 195 |
-| 操作（method × path） | 222 |
-| 模型（components.schemas） | 112 |
+| 路径 | 196 |
+| 操作（method × path） | 223 |
+| 模型（components.schemas） | 113 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 90 / readwrite 126
+角色分布：公开 6 / readonly 90 / readwrite 127
 
 ## 端点
 
@@ -372,6 +372,26 @@ Queue one immediate run in the API process background task runner.
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/analytics/sync/collection-lease` — Post Collection Lease
+
+- 角色：`readwrite`
+- 标签：analytics
+
+请求体（必填）：`application/json` → `LeaseRequest`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+Acquire, renew or release the caller's current shop advertising lease.
+```
 
 ### `GET /v2/analytics/sync/coverage` — Get Coverage Endpoint
 
@@ -5216,6 +5236,13 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | businessContext | object nullable | 否 | — |
 | pagination | object nullable | 否 | — |
 | capturedAt | string(date-time) | 是 | — |
+
+### `LeaseRequest`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| scope | `ScopeIn` | 是 | — |
+| action | string enum[acquire, renew, release, discovery] | 是 | — |
 
 ### `LinkAssetIn`
 

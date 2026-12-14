@@ -85,6 +85,10 @@ DEFAULT_CORS_ALLOW_HEADERS = [
     "Authorization",
     "X-API-Key",
     "X-Request-Id",
+    "X-Protocol-Version",
+    "X-Plugin-Version",
+    "X-Plugin-Instance-Id",
+    "X-Collection-Generation",
     "Content-Type",
 ]
 

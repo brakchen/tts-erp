@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -575,6 +576,23 @@ class AdSyncSnapshot(Base):
     payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class AdCollectionLease(Base):
+    __tablename__ = "ad_collection_leases"
+    __table_args__ = ({"schema": "plugin"},)
+
+    seller_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    advertiser_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    instance_id: Mapped[UUID | None]
+    plugin_version: Mapped[str | None] = mapped_column(Text)
+    lease_generation: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    acquired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    enforced: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    task_success_at: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
 class AdSyncRun(Base):
     __tablename__ = "ad_sync_runs"
     __table_args__ = (
@@ -602,6 +620,9 @@ class AdSyncRun(Base):
     advertiser_id: Mapped[str] = mapped_column(Text, nullable=False)
     endpoint: Mapped[str] = mapped_column(Text, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
+    instance_id: Mapped[UUID | None]
+    lease_generation: Mapped[int | None] = mapped_column(BigInteger)
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_observed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

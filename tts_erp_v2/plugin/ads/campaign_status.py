@@ -246,6 +246,9 @@ def upsert_campaign_snapshot(
             source=source,
         ),
     )
+    if page == page_count and request.get("collector", {}).get("generation") is not None:
+        from tts_erp_v2.plugin.ads.leases import mark_success
+        mark_success(sess, {"seller":seller_id,"advertiser":advertiser_id}, "status")
     sess.commit()
 
 
