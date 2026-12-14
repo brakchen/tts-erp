@@ -17,11 +17,22 @@ def upgrade() -> None:
             targets text[] NOT NULL,
             status text NOT NULL DEFAULT 'queued',
             queued_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now(),
             started_at timestamptz,
             finished_at timestamptz,
             successes integer NOT NULL DEFAULT 0,
             failures integer NOT NULL DEFAULT 0
         )
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_sync_runs_touch BEFORE UPDATE ON integration.sync_runs
+        FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at()
+    """)
+    op.execute("""
+        COMMENT ON COLUMN integration.sync_runs.updated_at IS '批次状态最近变更时间'
+    """)
+    op.execute("""
+        COMMENT ON COLUMN integration.sync_runs.queued_at IS '执行请求入队时间'
     """)
     op.execute("""
         CREATE UNIQUE INDEX sync_runs_active ON integration.sync_runs(job_name)
