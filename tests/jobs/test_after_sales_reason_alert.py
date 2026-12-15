@@ -291,8 +291,19 @@ def test_v2_cycle_and_delivery(db_session):
 
         token, _ = send(range(5))
         assert send(range(5)) is None
-        assert reserve(db, shop, "TEST_shop", "fit", 2, set(range(5)),
-                       now + timedelta(hours=1), config) is None
+        assert (
+            reserve(
+                db,
+                shop,
+                "TEST_shop",
+                "fit",
+                2,
+                set(range(5)),
+                now + timedelta(hours=1),
+                config,
+            )
+            is None
+        )
         db.execute(
             text(
                 "UPDATE after_sales.monitor_outbox SET status='failed' WHERE token=:token"
@@ -420,6 +431,7 @@ def test_v2_published_switch(db_session, monkeypatch, alert_config):
         ("lost", "needs_review"),
         ("ledger", "needs_review"),
         ("rejected", "failed"),
+        ("oversize", "failed"),
         ("success", "succeeded"),
         ("empty", "skipped"),
         ("preview", "skipped"),
@@ -444,6 +456,8 @@ def test_queued_alert_boundaries(db_session, monkeypatch, alert_config, case, ex
         calls.append(args[-1])
         if case in ("lost", "outbox_lost"):
             raise TimeoutError("TEST_private")
+        if case == "oversize":
+            raise NotificationError("WEBHOOK_PAYLOAD_TOO_LARGE")
         if case == "rejected":
             raise NotificationError("FEISHU_SIGNATURE_REJECTED")
         return 200
@@ -514,6 +528,26 @@ def test_queued_alert_boundaries(db_session, monkeypatch, alert_config, case, ex
     if expected == "needs_review":
         with pytest.raises(queue.Busy):
             queue.submit(factory, job.JOB_NAME, "scheduled")
+        with factory.begin() as s:
+            assert job.reconcile_delivery(s, rid, delivered=True)
+            if case == "outbox_lost":
+                assert (
+                    s.scalar(
+                        text(
+                            "select status from after_sales.monitor_outbox where token='TEST_notice'"
+                        )
+                    )
+                    == "sent"
+                )
+            else:
+                assert (
+                    s.scalar(
+                        text("""SELECT count(*) FROM after_sales.reason_alert_send_cases c
+                               JOIN after_sales.reason_alert_sends s ON s.id=c.send_id
+                               WHERE s.sent_at=:attempted"""), {"attempted":_NOW}
+                    )
+                    >= 2
+                )
     if case == "success":
         queue.submit(factory, job.JOB_NAME, "scheduled")
         queue.dispatch(factory, job.JOB_NAME)

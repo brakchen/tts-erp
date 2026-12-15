@@ -148,11 +148,15 @@ def test_sync_job_row_recorded(db_session) -> None:
     [
         ("ok", "succeeded"),
         ("preflight", "failed"),
+        ("dns", "failed"),
+        ("refused", "failed"),
         ("lost", "needs_review"),
         ("commit", "needs_review"),
     ],
 )
 def test_refresh_queue_outcomes(db_session, monkeypatch, case, expected):
+    import socket
+
     from sqlalchemy.exc import OperationalError
     from sqlalchemy.orm import sessionmaker
 
@@ -167,7 +171,7 @@ def test_refresh_queue_outcomes(db_session, monkeypatch, case, expected):
         bind=db_session.connection(), join_transaction_mode="create_savepoint"
     )
     secret = "TEST_sensitive"
-    failure = {"lost": TimeoutError(secret), "preflight": SigningError(secret)}.get(
+    failure = {"lost": TimeoutError(secret), "preflight": SigningError(secret), "dns":socket.gaierror(secret),"refused":ConnectionRefusedError(secret)}.get(
         case
     )
     registry = _FakeRefresher(raise_exc=failure)
