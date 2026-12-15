@@ -191,3 +191,4 @@ __all__ = [
 def load_all_metadata() -> MetaData:
     """Idempotently return Base.metadata (imports have already run above)."""
     return Base.metadata
+from tts_erp_v2.db.models import device_agents as device_agents
