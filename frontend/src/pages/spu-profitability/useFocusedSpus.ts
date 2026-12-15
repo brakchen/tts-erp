@@ -3,8 +3,9 @@ import { ApiError, requestJson } from '../../shared/api/client';
 import { parseIdentityJson } from '../../shared/api/identity-json';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { array, decodeOptions, identity, record, type Option } from './contracts';
+import { ALL_SHOPS } from './query';
 
-type Change = { id: string; active: boolean; version: string };
+type Change = { shop: string; id: string; active: boolean; version: string };
 const endpoint = (shop: string) => '/v2/reporting/focused-spus/' + shop;
 function read(root: string, path: string, signal: AbortSignal) {
   return withinRequestLifetime(new AbortController(), child => requestJson<unknown>(root, path, {signal: child}, parseIdentityJson), signal);
@@ -45,16 +46,26 @@ async function members(root: string, shop: string, signal: AbortSignal) {
 
 export function useFocusedSpus(root: string, shop: string, writable: boolean, refresh: () => void, fence: {current: number}) {
   const [openShop, setOpenShop] = useState('');
-  const open = !!shop && openShop === shop;
-  const setOpen = (next: boolean) => setOpenShop(next ? shop : '');
+  const open = !!openShop;
+  const managedShop = openShop === ALL_SHOPS ? '' : openShop;
+  function selectShop(next: string) {
+    if (next === openShop) return;
+    setList(undefined); setNotice(''); setUndo(undefined);
+    if (!uncertain) setError('');
+    setOpenShop(next);
+  }
+  const setOpen = (next: boolean) => {
+    if (next) selectShop(uncertain || shop);
+    else setOpenShop('');
+  };
   const [version, setVersion] = useState(0);
   const [list, setList] = useState<Map<string, Option>>();
   const [error, setError] = useState('');
   const [owner, setOwner] = useState(shop);
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<Change>();
-  const [uncertain, setUncertain] = useState(false);
-  const [denied, setDenied] = useState(false);
+  const [uncertain, setUncertain] = useState('');
+  const [denied, setDenied] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [cooling, setCooling] = useState(false);
   const lifetime = useRef<AbortController | undefined>(undefined);
@@ -64,7 +75,7 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     setOwner(shop); lifetime.current = controller;
     pending.current = false;
     setList(undefined); setError(''); setOpen(false); setUndo(undefined);
-    setUncertain(false); setDenied(false); setBusy(false); setNotice('');
+    setUncertain(''); setDenied(new Set()); setBusy(false); setNotice('');
     return () => controller.abort();
   }, [shop, root]);
   useEffect(() => {
@@ -83,48 +94,48 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     const timer = setTimeout(() => setCooling(false), Math.max(0, fence.current - performance.now()));
     return () => clearTimeout(timer);
   }, [cooling, fence]);
-  const shouldRead = open || uncertain;
+  const readShop = uncertain || managedShop;
   useEffect(() => {
-    if (!shop || !shouldRead) return;
+    if (!readShop) return;
     const controller = new AbortController();
     setList(undefined); setError('');
     if (performance.now() < fence.current) { setError('服务端冷却中，请稍后重试'); return; }
-    void members(root, shop, controller.signal).then(items => {
-      if (!controller.signal.aborted) { setList(items); setUncertain(false); }
+    void members(root, readShop, controller.signal).then(items => {
+      if (!controller.signal.aborted) { setList(items); setUncertain(''); }
     }).catch(reason => {
       if (!controller.signal.aborted) { hold(reason); setError('关注清单读取失败'); }
     });
     return () => controller.abort();
-  }, [root, shop, shouldRead, version]);
-  const disabled = !writable || busy || uncertain || denied || cooling || (open && !list);
-  async function save(addSpuIds: string[], removeSpuIds: string[], single = false, undoIfUpdatedAt?: string) {
+  }, [root, readShop, version]);
+  const disabled = !writable || busy || !!uncertain || denied.has(managedShop || shop) || cooling || (open && !list);
+  async function save(addSpuIds: string[], removeSpuIds: string[], single = false, undoIfUpdatedAt?: string, target = managedShop || shop) {
     const signal = lifetime.current?.signal;
-    if (!shop || !signal || signal.aborted || disabled || pending.current || performance.now() < fence.current) return;
+    if (!target || target === ALL_SHOPS || denied.has(target) || !signal || signal.aborted || disabled || pending.current || performance.now() < fence.current) return;
     pending.current = true; setBusy(true); setUndo(undefined); setNotice('');
     try {
-      const {data} = await withinRequestLifetime(new AbortController(), child => requestJson<unknown>(root, endpoint(shop), {
+      const {data} = await withinRequestLifetime(new AbortController(), child => requestJson<unknown>(root, endpoint(target), {
         method:'PATCH', signal:child, body:JSON.stringify({addSpuIds, removeSpuIds, undoIfUpdatedAt}),
       }, parseIdentityJson), signal);
       if (signal.aborted) return;
       const result = record(data);
-      if (identity(result.shopPk) !== shop) throw new Error();
+      if (identity(result.shopPk) !== target) throw new Error();
       const changes = array(result.changes).map(raw => {
         const item = record(raw);
         const id = identity(item.spuId);
         if (typeof item.active !== 'boolean' || !(item.active ? addSpuIds : removeSpuIds).includes(id)
             || typeof item.updatedAt !== 'string' || !item.updatedAt) throw new Error();
-        return {id, active: item.active, version: item.updatedAt};
+        return {shop: target, id, active: item.active, version: item.updatedAt};
       });
       if (single && changes.length === 1) setUndo(changes[0]);
-      setNotice(changes.length ? '本店共享关注已更新' : '关注清单没有变化');
+      setNotice(changes.length ? '关注清单已更新' : '关注清单没有变化');
       return changes.length;
     } catch (reason) {
       if (signal.aborted) return;
       hold(reason);
-      if (reason instanceof ApiError && reason.status === 403) { setDenied(true); setNotice('服务端拒绝修改此店铺的关注清单'); }
+      if (reason instanceof ApiError && reason.status === 403) { setDenied(old => new Set(old).add(target)); setNotice('服务端拒绝修改此店铺的关注清单'); }
       else {
         setNotice(reason instanceof ApiError && reason.status === 409 ? '关注已被修改，撤销未生效' : '保存结果待核对，请检查最新关注清单');
-        setUncertain(true);
+        setUncertain(target);
       }
     } finally {
       if (!signal.aborted) {
@@ -132,8 +143,8 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
       }
     }
   }
-  return {open, setOpen, list, error: owner === shop ? error : '', notice: owner === shop ? notice : '',
+  return {open, setOpen, managedShop, selectShop, uncertain, denied, list, error: owner === shop ? error : '', notice: owner === shop ? notice : '',
     busy: owner === shop && busy, disabled, hold, cooling, retry: () => setVersion(n => n + 1), save,
-    toggle: (id: string, active: boolean) => save(active ? [] : [id], active ? [id] : [], true),
-    undo: owner === shop && undo ? () => save(undo.active ? [] : [undo.id], undo.active ? [undo.id] : [], false, undo.version) : undefined};
+    toggle: (id: string, active: boolean, target?: string) => save(active ? [] : [id], active ? [id] : [], true, undefined, target),
+    undo: owner === shop && undo ? () => save(undo.active ? [] : [undo.id], undo.active ? [undo.id] : [], false, undo.version, undo.shop) : undefined};
 }

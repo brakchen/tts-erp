@@ -4267,7 +4267,7 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     assert "onPaste=" in selection and "onApply(draft," in selection and "onApply([])" in selection
     assert page.count('id="filter-limit"') == 1
     assert page.index('id="filter-limit"') > page.index("<ProfitabilityTable ")
-    assert '<OffsetPagination label="SPU ROI 分页"' in page
+    assert '<OffsetPagination label="SPU 管理 分页"' in page
     assert "tom-select" not in body and "bootstrap.min" not in body
     for forbidden in ("onchange=", "onclick=", "onsubmit="):
         assert forbidden not in body
@@ -4566,7 +4566,7 @@ def test_spu_roi_filter_actions_keep_a_stable_mobile_layout():
 def test_spu_roi_pagination_uses_shared_heroui_navigation():
     """SPU applies offsets and page size through the shared HeroUI pager."""
     page = _react_profitability_source("index.tsx")
-    assert '<OffsetPagination label="SPU ROI 分页"' in page
+    assert '<OffsetPagination label="SPU 管理 分页"' in page
     assert "offset={query.offset} pageSize={query.limit} total={data?.total}" in page
     assert "onPage={(offset) => update({ offset })}" in page
     assert page.count('id="filter-limit"') == 1

@@ -140,7 +140,7 @@ class ExactIdsSelection:
 
 @dataclass(frozen=True, slots=True)
 class FocusedSelection:
-    """The unbounded active membership stored for one shop."""
+    """Active memberships, always keyed by shop and SPU."""
 
 
 SpuSelection = ActivitySelection | ExactIdsSelection | FocusedSelection
@@ -175,8 +175,6 @@ class ProfitScope:
             raise ValueError("spu_ids and selection cannot be combined")
         if self.spu_ids is not None:
             ExactIdsSelection(self.spu_ids)
-        if isinstance(self.selection, FocusedSelection) and self.shop_pk is None:
-            raise ValueError("shop_pk is required with focused selection")
         if (
             self.start_date is not None
             and self.end_date is not None
@@ -705,6 +703,7 @@ class ProfitComparison:
 @dataclass(frozen=True, slots=True)
 class ReportInfo:
     kind: str
+    shop_by_spu: dict[int, int]
     focused_pks: frozenset[int]
     active_pks: frozenset[int]
     base_count: int
@@ -714,7 +713,7 @@ class ReportInfo:
 
 @dataclass(frozen=True, slots=True)
 class EmptyFocusedOverview:
-    shop_pk: int
+    shop_pk: int | None
     start_date: date | None
     end_date: date | None
     calculated_at: datetime

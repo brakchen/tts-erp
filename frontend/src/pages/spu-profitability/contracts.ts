@@ -3,7 +3,7 @@ import { decodeForecastQuality, type ForecastQuality } from '../../shared/foreca
 export type RecordValue = Record<string, unknown>;
 export interface Shop { id: string; shop_id: string; account_name: string | null; shop_alias?: string | null; region: string | null }
 export interface Option { spu_id: string; title: string | null; status: string | null }
-export interface ProfitRow extends RecordValue { spu_pk: string; spu_id: string; title: string | null; status: string | null; main_image_url: string | null; forecast_quality?: ForecastQuality }
+export interface ProfitRow extends RecordValue { shopPk?: string; spu_pk: string; spu_id: string; title: string | null; status: string | null; main_image_url: string | null; forecast_quality?: ForecastQuality }
 export interface Overview { items: ProfitRow[]; total: number; totals: RecordValue & { forecast_quality?: ForecastQuality }; meta: RecordValue }
 export function record(value: unknown): RecordValue { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('服务器返回的数据结构不完整'); return value as RecordValue; }
 export function optionalRecord(value: unknown): RecordValue { return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {}; }
@@ -68,11 +68,12 @@ export function decodeReportV2(value: unknown, params: URLSearchParams): Overvie
   const data = decodeOverview(value);
   const scope = record(data.meta.reportScope);
   const window = record(data.meta.window);
-  const kind = params.get('scope') ?? 'shop';
+  const all = params.get('scope') === 'all';
+  const kind = all && params.get('focus') === 'only' ? 'focused' : params.get('scope') ?? 'shop';
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
   if (scope.version !== 2 || scope.kind !== kind || scope.shopPk !== params.get('shop_pk')
       || data.meta.profit_basis !== 'model' || !count(scope.baseCount) || data.total > scope.baseCount
-      || (kind === 'all' ? scope.focusedCount !== null : !count(scope.focusedCount))
+      || !count(scope.focusedCount)
       || (kind === 'focused' ? scope.focusedCount !== scope.baseCount || !count(scope.idleCount)
           || scope.idleCount > scope.baseCount : scope.idleCount !== null)
       || scope.emptyFocus !== (kind === 'focused' && scope.focusedCount === 0)
@@ -84,7 +85,8 @@ export function decodeReportV2(value: unknown, params: URLSearchParams): Overvie
     return data;
   }
   if (data.items.some(row => typeof row.hasActivity !== 'boolean'
-      || (kind === 'all' ? row.isFocused !== null : typeof row.isFocused !== 'boolean')
+      || typeof row.isFocused !== 'boolean'
+      || (all && (typeof row.shopPk !== 'string' || !/^[1-9]\d*$/.test(row.shopPk)))
       || (kind === 'focused' && !row.isFocused))) throw new Error('商品范围不匹配');
   return decodeModelOverview(data);
 }

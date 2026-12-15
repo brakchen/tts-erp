@@ -774,6 +774,7 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | w_end | query | 否 | string(date) nullable | — |
 | projection_lookback_days | query | 否 | integer | default=30 |
 | report_version | query | 否 | string const='2' nullable | — |
+| focus | query | 否 | string enum[include, only] nullable | — |
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
 | through_yesterday | query | 否 | boolean | default=False |
