@@ -134,7 +134,11 @@ describe("analysis workspace",()=>{
  })
  it("opens four tabs and keeps filters when moving between views",async()=>{
   const {default:Page}=await import('./Workspace')
-  const watermark={stale:true,completeThrough:null,revision:"TEST_1"}
+  const watermark={stale:true,completeThrough:null,revision:"TEST_1",
+    coverage:{mode:"UNAVAILABLE",authorizedCount:1,includedCount:0,includedShopPks:[],
+      shops:[{shopPk:1,state:"MISSING",missingSources:["logistics"],staleSources:[],failedSources:[],
+        sourceTimes:{orders:null,after_sales:null,logistics:null},
+        logistics:{updating:false,lastOutcome:null,failedOrders:null,unprocessedOrders:null}}]}}
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("/shops")?json({shops:{1:"TEST_shop",2:"TEST_ready"},readyShopPks:[2]}):url.includes("/overview")?json({watermark,summary:{cases:4,withdrawn:0,validOrders:1,monitoredOrders:1},matrix:[]}):url.includes("/cohorts")?json({detail:"MISSING_SOURCE_WATERMARK"},503):url.includes("/statuses")?json(statuses):url.includes("/cases")?json(page):json({watermark,items:[],total:0})))
   render(<><Page {...props}/><Toast.Provider/></>)
   expect(await screen.findByText(/同步滞后/)).toBeVisible()
@@ -143,6 +147,7 @@ describe("analysis workspace",()=>{
   await user.click(screen.getByRole("button",{name:/shopPk/}));await user.click(await screen.findByRole("option",{name:"TEST_shop"}))
   await user.click(screen.getByRole("button",{name:"签收批次"}))
   expect(await screen.findByRole("alert")).toHaveTextContent("同步水位不足")
+  expect(await screen.findByText(/缺少物流完整记录/)).toBeVisible()
   await user.click(screen.getByRole("button",{name:"TEST_ready"}))
   expect(location.search).toContain("shopPk=2")
   await user.click(screen.getByRole("button",{name:"售后明细"}))

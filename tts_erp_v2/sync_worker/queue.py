@@ -187,8 +187,34 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
 def _execute_shops(
     spec: JobSpec, factory, run_id: int, targets: list[str], token: str
 ) -> tuple[str, int, int]:
+    from tts_erp_v2.proxy.tts_shop.tracking_pacing import Gate, round_gate
+
     from .execution import _run_tiktok_job_for_shop
 
+    gate = Gate()
+    if spec.job_name == "tiktok.logistics":
+        def check(session, shop, *, publishing=False):
+            if not progress(factory, run_id, token):
+                raise RuntimeError("Lost run ownership")
+            if shop not in _enumerate_tiktok_shops(session, strict=True):
+                raise RuntimeError("Shop authorization revoked")
+            if publishing and not session.scalar(text("""
+                SELECT id FROM integration.sync_runs
+                WHERE id=:rid AND status='running' AND claim_id=:claim FOR UPDATE
+            """), {"rid": run_id, "claim": token}):
+                raise RuntimeError("Lost run ownership")
+
+        gate.check = check
+        with factory() as session:
+            remaining = session.scalar(text("""
+                SELECT extract(epoch FROM max((extra->'logisticsV2'->>'cooldownUntil')::timestamptz)
+                       - clock_timestamp())
+                FROM integration.sync_jobs
+                WHERE job_name='tiktok.logistics' AND extra->'logisticsV2'->>'cooldownUntil' IS NOT NULL
+            """))
+            if remaining and remaining > 0:
+                gate.stopped = True
+                gate.blocked_until = gate.clock() + float(remaining)
     successes = 0
     for index, shop in enumerate(targets, 1):
         if not progress(factory, run_id, token, f"shop {index}/{len(targets)}"):
@@ -197,6 +223,7 @@ def _execute_shops(
             eligible = _enumerate_tiktok_shops(session, strict=True)
         if shop not in eligible:
             continue
+        marker = round_gate.set(gate if spec.job_name == "tiktok.logistics" else None)
         try:
             result = _run_tiktok_job_for_shop(
                 spec, factory, shop_id=shop, run_id=run_id
@@ -205,6 +232,8 @@ def _execute_shops(
                 successes += 1
         except Exception:
             log.exception("run %s failed one shop", run_id)
+        finally:
+            round_gate.reset(marker)
     failures = len(targets) - successes
     status = "succeeded" if not failures else ("partial" if successes else "failed")
     return status, successes, failures

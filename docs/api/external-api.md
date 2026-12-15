@@ -1413,3 +1413,9 @@ current price even when it comes from retained transaction history.
 
 
 SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（统计投影下线期间 `meta.projection` 为 offline 占位，不再携带 `timezone`，见上文 2026-12-13 标注）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
+
+## 售后签收统计覆盖范围
+
+GET /v2/after-sales/cohorts 与 /v2/after-sales/cohorts/evidence 保留原响应，watermark.coverage 新增 mode、authorizedCount、includedCount、includedShopPks 和 shops。FULL 表示授权范围全部新鲜。PARTIAL 仅纳入新鲜店并返回 PARTIAL_COVERAGE 警告。HISTORICAL 仅返回有完整历史的店，stale 为真。UNAVAILABLE 返回 HTTP 503，保留 detail 并附 watermark。
+
+每店包含 shopPk、state、completeThrough、sourceTimes、missingSources、staleSources、failedSources 和 logistics。三路键为 orders、after_sales、logistics。时间为带时区时间或 null。超过 30 分钟或存在未恢复失败时为 STALE，任一缺失或无效时为 MISSING，其余为 READY。物流更新中标记不改变 revision。全店证据需传 allScope=true、原 revision、signedTo、period 和相同窗口，范围变化返回 409。申请监控保留授权集合。
