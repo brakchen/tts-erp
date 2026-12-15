@@ -103,7 +103,7 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     pending.current = true; setBusy(true); setUndo(undefined); setNotice('');
     try {
       const {data} = await withinRequestLifetime(new AbortController(), child => requestJson<unknown>(root, endpoint(target), {
-        method: 'PATCH', signal: child, body: JSON.stringify(body),
+        method:'PATCH', signal: child, body: JSON.stringify(body),
       }, parseIdentityJson), signal);
       if (!signal.aborted) return decode(record(data));
     } catch (reason) {
