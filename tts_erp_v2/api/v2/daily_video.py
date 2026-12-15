@@ -436,8 +436,12 @@ def inventory_days(request: Request, session: SessionDep, businessDate: str | No
 @router.get("/days/{batch_id}/shops/{shop_pk}")
 def inventory_shop(batch_id: str, shop_pk: int, request: Request, session: SessionDep, deviceSerial: str | None = None):
     from tts_erp_v2.publishing.daily.inventory_read import check_shop, overview
+    from tts_erp_v2.publishing.daily.shop_video import scope_status
+
     batch = check_shop(session, actor(request), batch_id, shop_pk)
+
     data = overview(session, actor(request), batch.business_date.isoformat(), shop_pk)["shops"][0]
+    data["shopAnalytics"] = scope_status(session, shop_pk)
     if deviceSerial:
         data["deviceRuns"] = [d for d in data["deviceRuns"] if d["deviceSerial"] == deviceSerial]
     return _inventory_response(request, data)
@@ -450,3 +454,13 @@ def inventory_items(batch_id: str, shop_pk: int, request: Request, session: Sess
     from tts_erp_v2.publishing.daily.inventory_read import items
     return _inventory_response(request, items(session, actor(request), batch_id, shop_pk, serial=deviceSerial,
                                slot=accountSlot, product=productId, category=bucket, cursor=cursor, limit=limit))
+
+
+@router.get("/days/{batch_id}/shops/{shop_pk}/items/{publication_key}/shop-video")
+def shop_video_candidate(batch_id: str, shop_pk: int, publication_key: str, request: Request, session: SessionDep):
+    """Explicit read of a pending video's Shop Analytics candidate. Never confirms or publishes."""
+    from tts_erp_v2.publishing.daily.shop_video import lookup
+
+    require_role_at_least(request, "readwrite")
+    result = lookup(session, actor(request), batch_id, shop_pk, publication_key)
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})

@@ -1,18 +1,22 @@
 import { Button, Table } from '@heroui/react';
 import { useState } from 'react';
+import { requestJson } from '../../shared/api/client';
 import { Pagination } from './Facts';
 import type { DailyOverview, DeviceRun, InventoryItem, Page, ShopRow } from './contracts';
 import { useDailyPage } from './useDailyPage';
 import { useVideoRead } from './useVideoRead';
 
 type Props = { root: string; revision: number; auto: boolean; visible: boolean; control?: (serial: string) => void };
-type Detail = ShopRow & {deviceRuns: DeviceRun[]; currentDevices?: import('../daily-video-devices/contracts').DeviceBinding[]; unassigned: number};
+type Detail = ShopRow & {shopAnalytics?: string; deviceRuns: DeviceRun[]; currentDevices?: import('../daily-video-devices/contracts').DeviceBinding[]; unassigned: number};
 const labels: Record<string, string> = {
   not_started: '未启动', pending: '待清点', scanning: '清点中', failed: '清点失败', ready: '已清点',
   legacy: '未记录', empty: '无素材', waiting_devices: '等待可用设备', waiting_original_device: '等待原机',
   material_blocked: '素材受阻', publishing: '发布中', finished: '已结束', verifying: '待核对',
   confirmed: '已确认', unsent: '未发', pendingVerification: '待核对', ORIGINAL_DEVICE_OFFLINE: '原机离线',
   BINDING_CHANGED: '绑定已变更', HUMAN_REQUIRED: '需要人工处理', PENDING_VERIFICATION: '等待作品核验',
+  auth_rejected: '平台拒绝授权，请检查店铺凭据', granted: '已记录分析权限', not_authorized: '店铺未授权', expired: '店铺授权已过期', unknown_scope: '授权范围未记录',
+  missing_scope: '缺少店铺分析权限', unavailable: '店铺查询暂不可用', incomplete: '店铺数据不完整',
+  not_found: '未查到匹配作品，分析数据可能延迟', ambiguous: '匹配不唯一', invalid_marker: '缺少有效标记',
   DISPLAY_NOT_CONFIGURED: '缺少作品查询授权', DISPLAY_UNAVAILABLE: '作品查询暂不可用',
   DISPLAY_NOT_UNIQUE_OR_MISSING: '未找到唯一公开作品', PLATFORM_ID_CONFLICT: '作品 ID 已归属其他视频',
   PLATFORM_PROOF_REQUIRED: '等待平台凭据', PLATFORM_PROOF_TIME_MISMATCH: '作品时间与原运行不符',
@@ -24,6 +28,26 @@ function decode(value: unknown): DailyOverview {
   if (!Array.isArray(data?.shops) || !data.businessDate || data.shops.some(s => !s.devices || !s.closeout))
     throw new Error('每日任务响应格式错误');
   return data;
+}
+
+function ShopLookup({root, path}: {root: string; path: string}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const lookup = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const {data} = await requestJson<{state: string; candidateId?: string}>(root, path, {cache: 'no-store'});
+      setMessage(data.state === 'candidate' && typeof data.candidateId === 'string' && /^[1-9][0-9]{0,19}$/.test(data.candidateId)
+        ? '候选作品 ID ' + data.candidateId + ' · 仍待核验' : labels[data.state] ?? '无法核对店铺数据');
+    } catch {
+      setMessage('查询失败，请核对权限和任务状态');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <span><Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void lookup()}>
+    {busy ? '查询中' : '查店铺作品 ID'}</Button> <span role="status">{message}</span></span>;
 }
 
 function Files({ root, revision, auto, visible, path, control, shop }: Props & {path: string; shop: ShopRow}) {
@@ -41,6 +65,7 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
   return <section className="erp-panel space-y-3" aria-label="店铺清单">
     <h3 className="text-lg font-semibold">{shop.shopName} · 设备与账号</h3>
     {(detail.error || files.error) && <p role="alert">详情刷新失败，数据可能过期。</p>}
+    {control && detail.data?.shopAnalytics && <p>店铺视频分析 · {labels[detail.data.shopAnalytics] ?? '未知'}</p>}
     {detail.data && <p>尚未分配 {detail.data.unassigned} 条</p>}
     {detail.data?.currentDevices?.map(d => <div key={d.deviceSerial}>
       {d.machineLabel} · {d.connectionHost || '主机未上报'} · {d.currentOperation || d.resourceState} {d.controlReason}
@@ -65,6 +90,8 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
       {!!i.evidenceRefs?.length && <details><summary>核验凭据</summary>
         {i.evidenceRefs.map(ref => <code key={ref} className="block break-all">{ref}</code>)}</details>}
       {i.bucket === 'pendingVerification' && <span>仅核验原记录，请勿重发</span>}
+      {control && !detail.error && !files.error && detail.data?.shopAnalytics === 'granted' && i.bucket === 'pendingVerification' &&
+        <ShopLookup root={root} path={path + '/items/' + encodeURIComponent(i.publicationKey) + '/shop-video'} />}
       {i.issueCode && <span>素材异常或执行错误 · {labels[i.issueCode] ?? i.issueCode}</span>}
       {i.musicStatus && <span>音乐 · {i.musicStatus}</span>}
     </div>)}
