@@ -88,3 +88,6 @@ TTS_AGENT_TRAY_SMOKE=1 go test -timeout 20s -v ./internal/tray 本机真实隐�
 
 ## T22 WAIT-HW · feature/astra · T21 49df3a39
 internal/tray/{index.html,check_ui.py}、internal/agent/{controller,controller_test,delivery,runtime}.go。接入本机服务并持久化最近服务器回执。go vet ./...、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、T21 五构建通过。python internal/tray/check_ui.py 在 Edge 模拟 100/125/150% 通过，覆盖键盘、策略锁定、待授权、冲突、拒绝、离线、空表。Go 测试覆盖本地越权拒绝。尚待安装服务后真机双通道、重开、系统 DPI 和远控中断验证。下一卡 T23。
+
+## T23 WAIT-HW · feature/astra · T22 72f706b6
+.gitattributes、tools/device_bridge/deploy、scripts/envsetup/install-device-agent.sh，复用 T19 agentctl。go vet ./...、go test -count=1 ./...、T21 五构建通过。WSL bash -n、dry-run 成功，check 如期报未安装。隔离挂载 bash tools/device_bridge/deploy/check-headless.sh <agent> <agentctl> 实跑无 DISPLAY、非 root、未授权用户拒绝、强杀后手动重启保留暂停、SIGTERM 通过。模拟 systemctl 和账户后二次安装、检查和移除保留身份通过。未在宿主安装。待干净 VM 验 systemd 实际拉起、重启和 USB 授权。下一卡 T24。
