@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { pathFor } from '../../shared/api/paths';
 import { ApiError } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
-import { agents, type Detail, type Hosts, type Phone, type Ticket } from './api';
+import { agents, type Detail, type Hosts, type Phone } from './api';
 import type { ShopOption } from './contracts';
 
 const limit = 20;
 const time = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN') : '暂无';
-type Action = { kind: 'policy'; host: Detail; sourceKey: string } | { kind: 'pair' } | { kind: 'revoke'; host: Detail } | { kind: 'route'; host: Detail; phone: Phone };
+type Action = { kind: 'policy'; host: Detail; sourceKey: string } | { kind: 'revoke'; host: Detail } | { kind: 'route'; host: Detail; phone: Phone };
 
 export default function AgentsPanel({ root, shops, changed, editConfig }: {
   editConfig: boolean; root: string; shops: ShopOption[]; changed: () => void;
@@ -23,10 +23,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
   const [notice, setNotice] = useState('');
   const [action, setAction] = useState<Action>();
   const [name, setName] = useState('');
-  const [scope, setScope] = useState<number[]>([]);
-  const [ticket, setTicket] = useState<Ticket>();
   const prompt = useRef<HTMLElement>(null);
-  useEffect(() => { if (action || ticket) prompt.current?.focus(); }, [action, ticket]);
+  useEffect(() => { if (action) prompt.current?.focus(); }, [action]);
   const [pending, setPending] = useState(false);
   const label = (pk: number) => {
     const shop = shops.find(s => s.id === pk);
@@ -53,42 +51,31 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [root, offset, id, revision]);
-  useEffect(() => {
-    if (!ticket) return;
-    const handle = setTimeout(() => setTicket(undefined), Math.max(0, Date.parse(ticket.expiresAt) - Date.now()));
-    return () => clearTimeout(handle);
-  }, [ticket]);
-
   async function submit() {
     if (!action || pending) return;
     setPending(true);
     setNotice('');
     setError('');
     try {
-      if (action.kind === 'pair') {
-        const result = await agents<Ticket>(root, '/enrollments', 'POST', { displayName: name.trim(), shopPks: scope });
-        if (typeof result.code !== "string" || !result.code || !Number.isFinite(Date.parse(result.expiresAt))) throw new Error();
-        setTicket(result);
+      const path = '/' + encodeURIComponent(action.host.agentId);
+      if (action.kind === 'policy') {
+        await agents(root, path + '/policy', 'PUT', {
+          sourceKey: action.sourceKey, expectedAssignmentVersion: action.host.assignmentVersion,
+        });
+      } else if (action.kind === 'revoke') {
+        if (name !== action.host.displayName) return;
+        await agents(root, path + '/revoke', 'POST', { reason: 'ADMIN_REVOKE' });
       } else {
-        const path = '/' + encodeURIComponent(action.host.agentId);
-        if (action.kind === 'policy') {
-          await agents(root, path + '/policy', 'PUT', {
-            sourceKey: action.sourceKey, expectedAssignmentVersion: action.host.assignmentVersion,
-          });
-        } else if (action.kind === 'revoke') {
-          if (name !== action.host.displayName) return;
-          await agents(root, path + '/revoke', 'POST', { reason: 'ADMIN_REVOKE' });
-        } else {
-          const d = action.phone;
-          await agents(root, path + '/routes/' + encodeURIComponent(d.deviceSerial), 'PUT', {
-            expectedGeneration: d.routeGeneration, expectedBindingVersion: d.bindingVersion,
-            reason: d.routeGeneration ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
-          });
-        }
-        setNotice('操作成功，正在更新客户机状态。');
-        changed();
-        refresh(n => n + 1);
+        const d = action.phone;
+        await agents(root, path + '/routes/' + encodeURIComponent(d.deviceSerial), 'PUT', {
+          expectedGeneration: d.routeGeneration, expectedBindingVersion: d.bindingVersion,
+          reason: d.routeGeneration ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
+        });
       }
+      setNotice('操作成功，正在更新客户机状态。');
+      changed();
+      refresh(n => n + 1);
+
       setAction(undefined);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -98,32 +85,18 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
       } else setError(e instanceof DOMException && e.name === "TimeoutError" ? "请求超时，请刷新核对操作结果。" : errorCopy(e));
     } finally { setPending(false); }
   }
-  const locked = !!action || !!ticket || pending;
-  const host = action && action.kind !== 'pair' ? action.host : undefined;
+  const locked = !!action || pending;
+  const host = action?.host;
   return <section aria-label="客户机管理" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap gap-2">
-      <Button isDisabled={locked} onPress={() => { setName(''); setScope([]); setAction({ kind: 'pair' }); }}>配对客户机</Button>
+      <Button isDisabled={locked} onPress={() => { setNotice('在目标电脑打开设备助手管理窗口，输入管理员 API Token，选择店铺并确认注册。完成后刷新客户机列表，再指派配置。'); }}>配对客户机</Button>
       <Button variant="secondary" isDisabled={locked || loading} onPress={() => refresh(n => n + 1)}>刷新客户机</Button>
       {id && <Button variant="secondary" isDisabled={locked} onPress={() => setId('')}>返回列表</Button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {ticket && <article tabIndex={-1} ref={prompt} className="space-y-3 rounded-xl border p-4">
-      <h3>一次性注册码</h3><code className="break-all">{ticket.code}</code>
-      <p>仅显示一次，请在 {time(ticket.expiresAt)} 前在目标主机输入。</p>
-      <Button onPress={() => setTicket(undefined)}>已记录，关闭</Button>
-    </article>}
     {action && <article tabIndex={-1} ref={prompt} className="space-y-3 rounded-xl border p-4">
-      {action.kind === 'pair' ? <>
-        <TextField value={name} onChange={setName} maxLength={64}><Label>客户机名称</Label><Input /></TextField>
-        <fieldset><legend>授权店铺</legend>
-          {!shops.length && <p>暂无可授权店铺，请检查店铺权限。</p>}
-          {shops.map(s => <label key={s.id} className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" checked={scope.includes(s.id)} onChange={e => setScope(e.target.checked ? [...scope, s.id] : scope.filter(pk => pk !== s.id))} />
-            {label(s.id)} #{s.id}
-          </label>)}
-        </fieldset><p>确认名称和店铺后生成注册码，同一授权的旧码将失效。</p>
-      </> : action.kind === 'policy' ? <p>确认将 {host?.displayName} 指派到 {action.sourceKey}？实际生效以客户机回执为准。</p>
+      {action.kind === 'policy' ? <p>确认将 {host?.displayName} 指派到 {action.sourceKey}？实际生效以客户机回执为准。</p>
         : action.kind === 'revoke' ? <>
         <p>将断开会话并撤销 {host?.displayName} 的凭证，保留绑定记录。</p>
         <TextField value={name} onChange={setName}><Label>输入完整主机名称确认</Label><Input /></TextField>
@@ -132,9 +105,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" isDisabled={pending} onPress={() => { setAction(undefined); setError(''); }}>取消</Button>
         <Button variant={action.kind === 'revoke' ? 'danger' : 'primary'} isDisabled={pending ||
-          (action.kind === 'pair' && (!name.trim() || !scope.length)) ||
           (action.kind === 'revoke' && name !== host?.displayName)} onPress={() => void submit()}>
-          {action.kind === 'pair' ? '确认生成注册码' : action.kind === 'policy' ? '确认指派' : action.kind === 'route' ? '确认归属' : '确认撤销'}
+          {action.kind === 'policy' ? '确认指派' : action.kind === 'route' ? '确认归属' : '确认撤销'}
         </Button>
       </div>
     </article>}

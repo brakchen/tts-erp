@@ -118,19 +118,12 @@ describe('客户机管理', () => {
     return user;
   }
   const shops = [{ id: 4, shop_id: 'TEST', shop_alias: 'TEST店铺', account_name: null }];
-  it('一次性码关闭后不可见且不进浏览器存储', async () => {
-    api(async (url) => url.endsWith('/enrollments')
-      ? json({ code: 'TEST_CODE', expiresAt: new Date(Date.now() + 600000).toISOString() }, 201)
-      : json({ items: [], total: 0 }), shops);
+  it('首次注册由客户端完成，网页不收集密钥', async () => {
+    api(async () => json({ items: [], total: 0 }), shops);
     const user = await open();
     await user.click(await screen.findByText('配对客户机'));
-    await user.type(screen.getByLabelText('客户机名称'), 'TEST');
-    await user.click(await screen.findByText(/TEST店铺/));
-    await user.click(screen.getByText('确认生成注册码'));
-    await screen.findByText('TEST_CODE');
-    await user.click(screen.getByText('已记录，关闭'));
-    expect(screen.queryByText('TEST_CODE')).toBeNull();
-    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('TEST_CODE');
+    expect(await screen.findByText(/管理员 API Token/)).toBeVisible();
+    expect(document.querySelector('input[type=password]')).toBeNull();
   });
   it('原绑定新增和停用仍使用绑定版本', async () => {
     const writes: string[] = [];
