@@ -126,7 +126,8 @@
   position: sticky;
   left: 0;
   background: var(--paper);
-  max-width: 44vw;
+  min-width: 6.5rem;
+  max-width: min(44vw, 18rem);
   overflow-wrap: anywhere;
   white-space: normal;
 }

@@ -72,10 +72,10 @@ export function useFinance<K extends keyof Resources>(
   const key = JSON.stringify([root, url, revision]);
   const [state, set] = useState<Read<Resources[K]>>({ key: '' });
   useEffect(() => {
+    set({ key });
     if (!url) return;
     const controller = new AbortController();
     const signal = controller.signal;
-    set({ key });
     requestJson<unknown>(root, url, { signal })
       .then(({ data }) => {
         if (signal.aborted) return;
@@ -89,7 +89,7 @@ export function useFinance<K extends keyof Resources>(
           e instanceof ApiError
             ? (errors[e.status] || '读取失败') + (e.requestId ? ' · ' + e.requestId : '')
             : '网络或数据格式异常';
-        const seconds = e instanceof ApiError && e.status === 429 ? e.retryAfter || 30 : 0;
+        const seconds = e instanceof ApiError ? (e.retryAfter ?? (e.status === 429 ? 30 : 0)) : 0;
         set({ key, error, until: Date.now() + seconds * 1000 });
       });
     return () => controller.abort();

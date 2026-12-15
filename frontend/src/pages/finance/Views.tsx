@@ -362,6 +362,10 @@ export function detail(
     const b = data.item;
     body = (
       <>
+        <p>
+          出账日 {day(b.statementTime)} · 付款日 {day(data.paymentTime)} · 声明明细 {data.detailCount ?? '—'}{' '}
+          笔
+        </p>
         {formula(data.revenue, data.fee, data.adjustment, b.net, b.formulaDelta)}
         <p>
           {label(b.check)} · 明细合计 {amount(data.detailNet)} · 差额 {amount(b.delta)} · 公式异常或缺项{' '}
@@ -382,6 +386,9 @@ export function detail(
       order = t.orderId || t.adjustmentOrderId;
     body = (
       <>
+        <p>
+          {label(t.type)} · 出账日 {day(t.statementTime)} · 交易日 {day(t.transactionTime)}
+        </p>
         {formula(t.revenue, t.fee, t.adjustment, t.net, t.formulaDelta)}
         <button onClick={() => open('statement', { shop_pk, statement_id: t.statementId })}>
           账单 {t.statementId} ›
@@ -402,8 +409,13 @@ export function detail(
     body = (
       <>
         <p>
-          当前已付净额 {amount(o.allObservedPaidNet)} · 原订单 {o.txCount} 笔
+          下单日 {day(o.orderTime)} · 原订单 {o.txCount} 笔 · 缺失金额 {o.missingCount} 笔
         </p>
+        <Grid
+          titles="已付款部分|处理中部分|当前已付净额"
+          rows={[[o.paidNet, o.processingNet, o.allObservedPaidNet].map(amount)]}
+        />
+        <p>仅含已核验的订单交易</p>
         <label>
           <input type="checkbox" checked={adjust} onChange={toggle} /> 包含关联调整（不计入订单净额）
         </label>
@@ -414,7 +426,8 @@ export function detail(
   return (
     <>
       <p>
-        {item.shop.label} · {item.currency} · {label(item.status)}
+        {item.shop.label} · {item.currency} · {label(item.status)}{' '}
+        {item.status === 'OTHER' && 'rawStatus' in item ? item.rawStatus : ''}
       </p>
       <button onClick={() => navigator.clipboard.writeText(id)}>{id} · 复制</button>
       {body}
