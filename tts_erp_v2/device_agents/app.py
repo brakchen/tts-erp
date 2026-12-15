@@ -16,6 +16,8 @@ from tts_erp_v2.device_agents.auth import Budget
 from tts_erp_v2.device_agents.boots import router as lifecycle
 from tts_erp_v2.device_agents.config import router as configuration
 from tts_erp_v2.device_agents.enroll import router
+from tts_erp_v2.device_agents.gateway import Hub
+from tts_erp_v2.device_agents.gateway import router as channels
 from tts_erp_v2.device_agents.heartbeat import router as reports
 
 PREFIX = "/v2/device-agents"
@@ -89,6 +91,8 @@ def create_app(*, enabled: bool) -> FastAPI:
     if not enabled:
         return service
     service.add_middleware(Guard)
+    service.state.hub = Hub()
+    service.include_router(channels, prefix=PREFIX)
     service.state.codes = Budget(10)
     service.state.nodes = Budget(180)
     service.include_router(router, prefix=PREFIX)

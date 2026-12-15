@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/channel"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
@@ -136,6 +137,22 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 			c.Stop(c.SID)
 		}
 	}
+	startChannel := func() func() {
+		child, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		client := channel.Client{Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, State: func(id string) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.ChannelID = id
+			if id == "" && c.Stop != nil {
+				c.Stop(c.SID)
+			}
+		}}
+		go func() { defer close(done); client.Run(child) }()
+		return func() { stop(); <-done }
+	}
+	stopChannel := startChannel()
+	defer func() { stopChannel() }()
 	worker.Pause(cfg.Paused)
 	defer worker.block()
 	defer func() { *seq = reporter.Seq }()
@@ -143,9 +160,11 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	defer tick.Stop()
 	for {
 		if m.Due() {
+			stopChannel()
 			if err := m.Rotate(ctx); err != nil {
 				return err
 			}
+			stopChannel = startChannel()
 		}
 		now := time.Now()
 		if err := worker.Step(ctx, now); err != nil {

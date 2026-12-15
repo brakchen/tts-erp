@@ -1,0 +1,127 @@
+package channel
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"math/rand/v2"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
+	"github.com/gorilla/websocket"
+)
+
+type Client struct {
+	Base          string
+	Epoch         int64
+	Authorization func() string
+	TLS           *tls.Config
+	Changed       func()
+	State         func(string)
+}
+
+var invalid = errors.New("CHANNEL_UNAVAILABLE")
+var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+func (c Client) dial(ctx context.Context, suffix string) (*websocket.Conn, error) {
+	if !erp.ValidBase(c.Base) || c.Epoch <= 0 {
+		return nil, invalid
+	}
+	url := "wss" + strings.TrimSuffix(strings.TrimPrefix(c.Base, "https"), "/") + "/v2/device-agents/me/" + suffix
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, TLSClientConfig: c.TLS}
+	ws, res, err := dialer.DialContext(ctx, url, http.Header{"Authorization": []string{c.Authorization()}})
+	if err != nil {
+		if res != nil {
+			res.Body.Close()
+		}
+		return nil, invalid
+	}
+	ws.SetReadLimit(8192)
+	return ws, nil
+}
+func send(ws *websocket.Conn, body any) error {
+	ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return ws.WriteJSON(body)
+}
+func read(ws *websocket.Conn) ([]byte, error) {
+	kind, b, e := ws.ReadMessage()
+	if e != nil || kind != websocket.TextMessage || !json.Valid(b) {
+		return nil, invalid
+	}
+	return b, nil
+}
+func (c Client) connect(ctx context.Context) error {
+	ws, err := c.dial(ctx, "channel")
+	if err != nil {
+		return err
+	}
+	defer ws.Close()
+	stop := context.AfterFunc(ctx, func() { ws.Close() })
+	defer stop()
+	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if send(ws, map[string]any{"type": "hello", "protocol": 1, "epoch": c.Epoch}) != nil {
+		return invalid
+	}
+	var reply struct {
+		Type, ChannelID string
+		Epoch           int64
+	}
+	raw, e := read(ws)
+	if e != nil || json.Unmarshal(raw, &reply) != nil || reply.Type != "ready" || !uuid.MatchString(reply.ChannelID) || reply.Epoch != c.Epoch {
+		return invalid
+	}
+	c.State(reply.ChannelID)
+	defer c.State("")
+	quit := make(chan struct{})
+	defer close(quit)
+	go func() {
+		tick := time.NewTicker(10 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-tick.C:
+				if send(ws, map[string]string{"type": "ping"}) != nil {
+					ws.Close()
+					return
+				}
+			}
+		}
+	}()
+	ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+	for {
+		raw, e = read(ws)
+		var msg struct{ Type string }
+		if e != nil || json.Unmarshal(raw, &msg) != nil {
+			return invalid
+		}
+		switch msg.Type {
+		case "pong":
+			ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		case "configChanged":
+			c.Changed()
+		default:
+			return invalid
+		}
+	}
+}
+func (c Client) Run(ctx context.Context) {
+	for attempt := 0; ctx.Err() == nil; attempt++ {
+		start := time.Now()
+		_ = c.connect(ctx)
+		if time.Since(start) > 30*time.Second {
+			attempt = 0
+		}
+		delay := time.Second << min(attempt, 5)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay + rand.N(delay/5)):
+		}
+	}
+}

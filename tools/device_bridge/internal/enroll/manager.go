@@ -229,3 +229,10 @@ func (m *Manager) promote(expiry time.Time) error {
 	id.Expires = expiry
 	return m.save(id)
 }
+
+// ChannelAuthorization snapshots the current identity for one channel lifecycle.
+// Rotation cancels that lifecycle before replacing the credential.
+func (m *Manager) ChannelAuthorization() func() string {
+	value := "Bearer " + m.id.Token
+	return func() string { return value }
+}

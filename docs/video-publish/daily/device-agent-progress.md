@@ -106,3 +106,6 @@ internal/control/{session,input,input_test}.go、internal/agent/{stream,stream_t
 
 ## T28 PASS · feature/astra · T27 15b992e7
 publishing/daily/device_control.py、device_agents/tickets.py、tests/device_agents/test_readiness.py、device-agent-leases.md。三入口加锁、单次摘要票、续租续票复查、过期与迟到释放拒绝、事务提交后可见的抢占事件。复用既有 daily_video.call 和权限，无 schema 变更。python -B check.py 7 通过、dump_api_contract.py --check 一致、ruff check 通过。scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast 使用 T25 联调记录相同完整参数，95 通过，含旧桥接、强抢、hold、授权和代次。未连真实网关。下一卡 T29。
+
+## T29 PASS · feature/astra · T28 b4361346
+device_agents/{gateway,app}.py、tests/device_agents/test_gateway.py、internal/channel、internal/agent/{runtime,controller}.go 和 internal/enroll/manager.go。单实例持有信令表，独立 Bearer、连接 ID 条件清理、配置提示与 WSS 重连。隔离 fast 同 T25 完整参数，96 通过。首次并发共用测试事务导致跨节点检查失败，测试夹具串行化单连接并保护断线清理，复跑两次通过，含新 ASGI 实例重连。Go 本地 TLS 模拟重连及 go vet ./...、go test -count=1 ./... 和 T21 五构建通过。未测公网和宿主崩溃，异常退出健康陈旧最多 30 秒。下一卡 T30。
