@@ -863,7 +863,12 @@ def sync_outcomes(
         updates = []
         for order in part:
             pk = order.id
-            if FINANCE_NEXT_READ and pk in locked and pk not in ledger:
+            if (
+                FINANCE_NEXT_READ
+                and pk not in ledger
+                and pk in locked
+                and locked[pk].evidence.get("transaction_pks")
+            ):
                 continue
             prior = previous.get(pk)
             if prior and prior.observed_at > observed_at:
