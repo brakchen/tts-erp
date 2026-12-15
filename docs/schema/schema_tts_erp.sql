@@ -3269,6 +3269,30 @@ CREATE TABLE IF NOT EXISTS publishing.daily_holds (
 );
 
 
+-- Name: daily_inventory_items; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_inventory_items (
+    id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    shop_pk bigint NOT NULL,
+    source_id text NOT NULL,
+    relative_path text NOT NULL,
+    product_id text NOT NULL,
+    product_order integer NOT NULL,
+    video_index integer NOT NULL,
+    sha256 text,
+    size_bytes bigint,
+    material jsonb DEFAULT '{}'::jsonb NOT NULL,
+    issue_code text,
+    issue_detail jsonb,
+    task_id uuid,
+    device_order integer,
+    CONSTRAINT daily_inventory_issue CHECK (((issue_code IS NULL) OR (task_id IS NULL))),
+    CONSTRAINT daily_inventory_order CHECK (((product_order > 0) AND (video_index > 0) AND (device_order > 0))),
+    CONSTRAINT daily_inventory_pair CHECK (((task_id IS NULL) = (device_order IS NULL)))
+);
+
+
 -- Name: daily_notifications; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_notifications (
@@ -3301,6 +3325,38 @@ CREATE TABLE IF NOT EXISTS publishing.daily_resource_leases (
     state text NOT NULL,
     lease_expires_at timestamp with time zone,
     CONSTRAINT daily_resource_state_check CHECK ((state = ANY (ARRAY['idle'::text, 'leased'::text, 'quarantined'::text])))
+);
+
+
+-- Name: daily_shop_runs; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_shop_runs (
+    batch_id uuid NOT NULL,
+    shop_pk bigint NOT NULL,
+    shop_name text NOT NULL,
+    scan_state text DEFAULT 'pending'::text NOT NULL,
+    scan_attempt integer DEFAULT 0 NOT NULL,
+    scan_started_at timestamp with time zone,
+    scanned_at timestamp with time zone,
+    scan_error jsonb,
+    manifest_hash text,
+    manifest_version integer DEFAULT 1 NOT NULL,
+    probe_round integer DEFAULT 0 NOT NULL,
+    probe_deadline timestamp with time zone,
+    probe_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
+    device_blocks jsonb DEFAULT '{}'::jsonb NOT NULL,
+    assigned_at timestamp with time zone,
+    plan_hash text,
+    plan_snapshot jsonb,
+    block_code text,
+    closed_at timestamp with time zone,
+    close_reason text,
+    row_version integer DEFAULT 1 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT daily_plan_complete CHECK ((num_nonnulls(assigned_at, plan_hash, plan_snapshot) = ANY (ARRAY[0, 3]))),
+    CONSTRAINT daily_plan_ready CHECK (((assigned_at IS NULL) OR (scan_state = 'ready'::text))),
+    CONSTRAINT daily_ready_hash CHECK (((scan_state <> 'ready'::text) OR (manifest_hash IS NOT NULL))),
+    CONSTRAINT daily_scan_state CHECK ((scan_state = ANY (ARRAY['pending'::text, 'scanning'::text, 'failed'::text, 'ready'::text])))
 );
 
 
@@ -5252,6 +5308,12 @@ ALTER TABLE ONLY publishing.daily_holds
     ADD CONSTRAINT daily_holds_pkey PRIMARY KEY (id);
 
 
+-- Name: daily_inventory_items daily_inventory_items_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_pkey PRIMARY KEY (id);
+
+
 -- Name: daily_notifications daily_notifications_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_notifications
@@ -5262,6 +5324,12 @@ ALTER TABLE ONLY publishing.daily_notifications
 
 ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_pkey PRIMARY KEY (resource_key);
+
+
+-- Name: daily_shop_runs daily_shop_runs_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_pkey PRIMARY KEY (batch_id, shop_pk);
 
 
 -- Name: daily_video_tasks daily_video_tasks_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -5304,6 +5372,24 @@ ALTER TABLE ONLY publishing.daily_event_outbox
 
 ALTER TABLE ONLY publishing.daily_events
     ADD CONSTRAINT uq_daily_event_sequence UNIQUE (action_id, sequence);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_path; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_path UNIQUE (batch_id, shop_pk, source_id, relative_path);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_task; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_task UNIQUE (task_id);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_video; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_video UNIQUE (batch_id, shop_pk, product_id, video_index);
 
 
 -- Name: daily_notifications uq_daily_notification_dedupe; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -6331,9 +6417,19 @@ CREATE INDEX IF NOT EXISTS ix_daily_actions_queued ON publishing.daily_actions U
 CREATE INDEX IF NOT EXISTS ix_daily_device_control_expires_at ON publishing.daily_device_control_leases USING btree (expires_at);
 
 
+-- Name: ix_daily_device_status; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_device_status ON publishing.daily_video_tasks USING btree (batch_id, shop_pk, device_serial, publish_status);
+
+
 -- Name: ix_daily_event_outbox_pending; Type: INDEX; Schema: publishing; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_daily_event_outbox_pending ON publishing.daily_event_outbox USING btree (id) WHERE (published_at IS NULL);
+
+
+-- Name: ix_daily_inventory_order; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_inventory_order ON publishing.daily_inventory_items USING btree (batch_id, shop_pk, product_order, video_index);
 
 
 -- Name: ix_publishing_daily_actions_batch_id; Type: INDEX; Schema: publishing; Owner: -
@@ -7506,6 +7602,18 @@ ALTER TABLE ONLY publishing.daily_holds
     ADD CONSTRAINT daily_holds_source_action_id_fkey FOREIGN KEY (source_action_id) REFERENCES publishing.daily_actions(id) ON DELETE RESTRICT;
 
 
+-- Name: daily_inventory_items daily_inventory_items_batch_id_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_batch_id_shop_pk_fkey FOREIGN KEY (batch_id, shop_pk) REFERENCES publishing.daily_shop_runs(batch_id, shop_pk) ON DELETE RESTRICT;
+
+
+-- Name: daily_inventory_items daily_inventory_items_task_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_task_id_fkey FOREIGN KEY (task_id) REFERENCES publishing.daily_video_tasks(id) ON DELETE RESTRICT;
+
+
 -- Name: daily_notifications daily_notifications_event_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_notifications
@@ -7528,6 +7636,18 @@ ALTER TABLE ONLY publishing.daily_resource_leases
 
 ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_execution_session_id_fkey FOREIGN KEY (execution_session_id) REFERENCES publishing.daily_execution_sessions(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_shop_runs daily_shop_runs_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_shop_runs daily_shop_runs_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
 
 
 -- Name: daily_video_tasks daily_video_tasks_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
