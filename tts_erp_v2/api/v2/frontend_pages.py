@@ -303,11 +303,12 @@ def _load_assets(root_path: str) -> tuple[_Assets, str | None]:
 # as an intentional splash instead of raw unstyled text.
 _STARTUP_STYLE = '''<style>
 body{margin:0}
-#frontend-startup{box-sizing:border-box;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center;background:#f9fafb;color:#374151}
-#frontend-startup::before{content:"";width:32px;height:32px;border-radius:50%;border:3px solid #e5e7eb;border-top-color:#2563eb;animation:startup-spin .8s linear infinite}
-#frontend-startup h1{margin:0;font-size:18px;font-weight:600;color:#111827}
-#frontend-startup p{margin:0;max-width:34em;font-size:14px;line-height:1.7;color:#6b7280}
-#frontend-startup a{font-size:14px;color:#2563eb;text-decoration:none}
+#frontend-startup{box-sizing:border-box;position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(460px,calc(100% - 32px));display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:14px 20px;font:14px/1.45 system-ui,sans-serif;border-radius:28px;background:white;color:#20372f;box-shadow:0 3px 20px #0002}
+#frontend-startup::before{content:"";grid-row:1/3;width:12px;height:12px;border-radius:50%;border:2px solid #e5e7eb;border-top-color:#215447;animation:startup-spin .8s linear infinite}
+#frontend-startup h1{grid-column:2;margin:0;font:inherit;font-weight:600}
+#frontend-startup p{grid-column:2;margin:0;color:#546b61}
+#frontend-startup a{grid-column:3;grid-row:1/3;color:#215447;text-decoration:none}
+#frontend-startup[role="alert"]::before{visibility:hidden;animation:none}
 #frontend-startup a:hover{text-decoration:underline}
 @keyframes startup-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){#frontend-startup::before{animation:none}}
@@ -326,6 +327,9 @@ _STARTUP_WATCHDOG = '''<script>
     if (!el || !el.isConnected) return;
     try {
       if (window.sessionStorage.getItem(GUARD)) {
+        el.setAttribute('role', 'alert');
+        var title = el.querySelector('h1');
+        if (title) title.textContent = '页面加载失败';
         var p = el.querySelector('p');
         if (p) p.textContent = '页面资源加载失败。请检查网络后手动刷新；如仍失败，请联系管理员。';
         return;
