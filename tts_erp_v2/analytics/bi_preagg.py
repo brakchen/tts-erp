@@ -99,7 +99,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     reporting_timezone,
 )
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
-from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ, PAID_SALES_ORDER_STATUSES
 
 log = logging.getLogger("tts_erp_v2.analytics.bi_preagg")
 
@@ -110,10 +110,10 @@ SPU_TABLE = "analytics.bi_spu_daily"
 #: scope 级日级计数表（alembic 0104_bi_spu_daily）。
 SCOPE_TABLE = "analytics.bi_scope_daily"
 #: 口径版本；读侧据此判断快照是否可用。
-CALCULATION_VERSION = "bi-preagg-v3-vietnam"
+CALCULATION_VERSION = "bi-next-v1" if FINANCE_NEXT_READ else "bi-preagg-v3-vietnam"
 #: SPU / scope 日级预聚合的口径版本；读侧据此判断快照是否可用。
 #: 与店铺日级的 CALCULATION_VERSION 分开：两张表的版本互不牵连。
-SPU_CALCULATION_VERSION = "bi-spu-preagg-v2-vietnam"
+SPU_CALCULATION_VERSION = "spu-next-v1" if FINANCE_NEXT_READ else "bi-spu-preagg-v2-vietnam"
 #: 单轮旧版本日修复的上限（(店, 天) 对）。有界，避免每 10 分钟重算全历史。
 STALE_REPAIR_MAX_PAIRS = 64
 #: 重算窗口（天，含今天）。方案决策：30 天。

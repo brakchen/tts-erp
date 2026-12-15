@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlalchemy import text
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
+from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, TX_SOURCE
 from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
 
 # ═════════════════════════════════════════════════════════════════════
@@ -120,7 +121,7 @@ _AD_DELIVERY_NONE = spu_ad_delivery_view(())
 # each selected order, including other SPUs and unattributed lines.
 # 销售事实（窗口/日共用主体）── WITH … lines CTE 到最终聚合列，窗口/日版只差
 # 归属日 report_day 维度与 GROUP BY；差异片段组合在下方两个常量里。
-_SQL_ROI_SALES_BODY = """
+_SQL_ROI_SALES_BODY = f"""
     WITH selected_orders AS (
         SELECT DISTINCT sl.order_pk
         FROM commerce.sales_order_lines sl
@@ -135,8 +136,8 @@ _SQL_ROI_SALES_BODY = """
     order_settlement AS (
         SELECT st.order_pk, SUM(sc.amount) AS settlement_vnd
         FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc
+        JOIN {TX_SOURCE} st ON st.order_pk = selected.order_pk
+        JOIN {COMPONENT_SOURCE} sc
           ON sc.transaction_id = st.id AND sc.component_code = 'SETTLEMENT'
         GROUP BY st.order_pk
     ),
@@ -246,7 +247,7 @@ _SQL_ROI_SALES_DAILY = text(
 # 单条查询 16,485 ms → 199 ms，payload 逐字段一致。line_facts 保持不物化
 # （多物化一层实测 216 ms，无收益）。依据见
 # docs/testing/cockpit-projection-performance-2026-12-07.md。
-_SQL_ROI_PROJECTION_BODY = """
+_SQL_ROI_PROJECTION_BODY = f"""
     WITH selected_orders AS (
         SELECT DISTINCT order_pk
         FROM commerce.sales_order_lines
@@ -258,8 +259,8 @@ _SQL_ROI_PROJECTION_BODY = """
                    WHERE sc.component_code = 'CUSTOMER_REFUND'), 0)
                    AS customer_refund_vnd
         FROM selected_orders selected
-        JOIN finance.settlement_transactions st ON st.order_pk = selected.order_pk
-        JOIN finance.settlement_components sc ON sc.transaction_id = st.id
+        JOIN {TX_SOURCE} st ON st.order_pk = selected.order_pk
+        JOIN {COMPONENT_SOURCE} sc ON sc.transaction_id = st.id
         GROUP BY st.order_pk
         HAVING count(*) FILTER (WHERE sc.component_code = 'SETTLEMENT') > 0
     ),

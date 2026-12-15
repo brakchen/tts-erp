@@ -21,3 +21,9 @@
 - 订单只合并同店同币订单交易，详情可另外查看调整流水。页面无法证明银行到账、利润或全量采集。数据导出、历史修订比较和逐用户店铺授权不在本次范围。
 
 验收时使用隔离库 tests/jobs_tiktok/test_finance_job.py 中 test_finance_center_read_models 核对跨期差额、分页与 93 天窗口。tests/api/test_finance_bootstrap.py 覆盖参数及空库，tests/api/test_frontend_pages.py 覆盖会话角色。前端在 frontend 目录执行 npm run test:unit -- src/pages/finance src/app/page-loader.test.ts。路由字段见 docs/api/_generated/endpoints.md。
+
+## 经营报表切换
+
+API、Worker、BI 预聚合定时器共用 TTS_ERP_FINANCE_NEXT_READ=1，在进程启动时生效。先开启 TTS_ERP_FINANCE_PARALLEL=1，核对订单覆盖，再切读并重算费率和经营汇总。关闭读开关并重启可切回旧查询。保留旧数据和历史预测记录。
+
+SPU ROI、重点关注及驾驶舱的已结算口径只用同店最新核实版本中的 VND 订单 PAID 部分。预测账本按发布时间截点读取并保留 PROCESSING 状态。新凭证 ID 使用 2^60 偏移以隔离历史证据。新旧费率、BI 预聚合、经营日历史版本分开，失效时回源。历史账单没有发布前的可见性，不能将事后核实结果倒灌到历史预测。

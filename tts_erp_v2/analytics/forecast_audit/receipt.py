@@ -13,8 +13,9 @@ from itertools import batched, groupby
 from sqlalchemy import BigInteger, and_, case, func, select
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.finance import source as finance_source
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
-from tts_erp_v2.db.constants import SHOP_FEE_RATE_CALCULATION_VERSION
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ, SHOP_FEE_RATE_CALCULATION_VERSION
 from tts_erp_v2.db.models.commerce import ChannelProduct as Product
 from tts_erp_v2.db.models.commerce import SalesOrder as Order
 from tts_erp_v2.db.models.finance import SettlementStatement as Statement
@@ -171,6 +172,19 @@ def _payments(
 ) -> Iterator[tuple[int, datetime, Decimal | None]]:
     """Yield a training net per order and the last qualifying payment, independently."""
     if not ids:
+        return
+    if FINANCE_NEXT_READ:
+        for owner, group in groupby(finance_source.ledger(session, ids, cutoff), key=lambda r: r.owner):
+            rows_next = list(group)
+            eligible = []
+            for row in rows_next:
+                bill = _bill([row])
+                if (bill.paid and bill.net_vnd is not None and bill.net_vnd > 0
+                        and not bill.refund_vnd and row.fee and row.tx_matches and row.order_matches):
+                    eligible.append((row.seen, bill.net_vnd))
+            if eligible:
+                amount = sum((v for _, v in eligible), Decimal(0)) if len(eligible) == len(rows_next) else None
+                yield owner, max(stamp for stamp, _ in eligible), amount
         return
     query = _ledger_query(ids, cutoff).add_columns(
         Statement.id.label("sid"),

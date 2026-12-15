@@ -8,6 +8,8 @@ from decimal import Decimal
 
 from sqlalchemy import text
 
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ
+
 from .forecast_audit.operating import latest_batch
 from .forecast_audit.quality import ForecastTotal
 from .shop_comparison import Facts, read_shop_days
@@ -21,7 +23,7 @@ from .spu_profitability import (
 
 def _basis(session, now, rates):
     run = session.execute(latest_batch(now)).first()
-    return json.dumps(["v1", str(run.run_id) if run else None, *map(str, rates)])
+    return json.dumps(["next-v1" if FINANCE_NEXT_READ else "v1", str(run.run_id) if run else None, *map(str, rates)])
 
 
 def encode(days):
