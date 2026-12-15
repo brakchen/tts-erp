@@ -312,3 +312,40 @@ def test_competing_decisions_record_only_one(db_engine):
             JOIN integration.sync_run_reviews a ON r.id=a.run_id WHERE r.id=:id"""),
             {"id": rid},
         ).one() == (results[0], results[0], "user:TEST_" + results[0])
+
+
+def test_partial_mirror_resolution(api_client, db_engine, admin_key):
+    name = "spu.image_mirror"
+    factory = sessionmaker(bind=db_engine)
+    rid = queue.submit(factory, name, "manual")
+    root = f"/v2/admin/sync-jobs/{name}/runs/{rid}"
+    admin = headers(admin_key)
+    _, token = queue.claim(factory, name)
+    stop = {"claim_id": token, "stop_evidence": "TEST_stopped"}
+    assert (
+        api_client.post(root + "/review", headers=admin, json=stop).status_code == 200
+    )
+    proof = dict(
+        **stop,
+        outcome="partial",
+        failures=0,
+        audit_evidence="TEST_audit",
+        business_evidence="TEST_verified",
+        external_evidence="TEST_objects",
+    )
+    assert (
+        api_client.post(root + "/resolve", headers=admin, json=proof).status_code == 409
+    )
+    with db_engine.begin() as c:
+        c.execute(
+            text("""insert into integration.sync_jobs
+            (job_name,status,finished_at,rows_total,rows_inserted,rows_failed,extra)
+            values (:name,'succeeded',now(),5,2,1,
+            jsonb_build_object('queue_run_id',cast(:rid as bigint),'queue_attempt',1))"""),
+            {"name": name, "rid": rid},
+        )
+    response = api_client.post(root + "/resolve", headers=admin, json=proof)
+    assert response.status_code == 200
+    run = response.json()
+    assert (run["status"], run["successes"], run["failures"]) == ("partial", 0, 0)
+    assert api_client.get(root, headers=admin).json()["recovery_action"] is None

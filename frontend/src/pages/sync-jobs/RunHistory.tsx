@@ -119,7 +119,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
             {!t.attempts.length && <p>暂无执行记录</p>}
             {t.attempts.map(a => <p key={a.attempt}>第 {a.attempt} 次 · {t.target === 'system' && detail.status === 'partial' && a.status === 'succeeded' ? states.partial : states[a.status] ?? a.status} · 总行数 {a.rows_total} · 写入行 {a.rows_inserted} · 失败行 {a.rows_failed} {a.reason}</p>)}
           </div>)}
-          {detail.recovery_action && <RecoveryForm action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
+          {detail.recovery_action && <RecoveryForm mirror={name === 'spu.image_mirror'} action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
           {detail.status === 'queued'  && detail.actions.includes('cancel') && <>
             <TextField value={reason} onChange={setReason} isDisabled={pending} maxLength={300}><Label>取消理由</Label><Input /></TextField>
             <Button variant="danger" isDisabled={pending || !reason.trim()} onPress={() => void cancel()}>确认取消排队</Button>
@@ -136,12 +136,13 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
   </Modal.Backdrop>;
 }
 
-function RecoveryForm({ action, total, pending, submit }: {
+function RecoveryForm({ mirror, action, total, pending, submit }: {
+  mirror: boolean;
   action: RecoveryAction; total: number; pending: boolean;
   submit: (action: RecoveryAction, evidence: Record<string, string | number>) => Promise<void>;
 }) {
   const [fields, setFields] = useState<Record<string, string>>({});
-  const [choice, setChoice] = useState<'succeeded' | 'failed'>();
+  const [choice, setChoice] = useState<'succeeded' | 'failed' | 'partial'>();
   const labels: Record<string, string> = action === 'replay'
     ? { reason: '补跑理由' }
     : action === 'resolve'
@@ -161,6 +162,7 @@ function RecoveryForm({ action, total, pending, submit }: {
     {action === 'resolve' && <>
       <div className="flex gap-2">
         <Button isDisabled={pending} variant={choice === 'succeeded' ? 'primary' : 'secondary'} onPress={() => setChoice('succeeded')}>核实成功</Button>
+        {mirror && <Button isDisabled={pending} variant={choice === 'partial' ? 'primary' : 'secondary'} onPress={() => setChoice('partial')}>核实部分完成</Button>}
         <Button isDisabled={pending} variant={choice === 'failed' ? 'primary' : 'secondary'} onPress={() => setChoice('failed')}>核实失败</Button>
       </div>
       {choice === 'failed' && <TextField isDisabled={pending} value={fields.failures ?? ''}

@@ -574,3 +574,24 @@ def test_boolean_row_count_requires_review():
 
     result = {"rows_total": 1, "rows_inserted": 0, "rows_failed": True}
     assert queue._system_status(mirror.JOB_NAME, result) == "needs_review"
+
+
+def test_unavailable_bucket_fails_before_scan(db_session, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.sync_worker import queue
+
+    def unavailable():
+        raise RuntimeError("TEST_unavailable")
+
+    store = FakeMinio()
+    monkeypatch.setattr(store, "ensure_bucket", unavailable)
+    monkeypatch.setattr(mirror.MinioClient, "from_env", lambda: store)
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    rid = queue.submit(factory, mirror.JOB_NAME, "scheduled")
+    assert (
+        queue._execute_system(queue.JOBS[mirror.JOB_NAME], factory, rid, ["system"])
+        == "failed"
+    )

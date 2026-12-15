@@ -6387,7 +6387,7 @@ admin that triggered a particular change.
 | --- | --- | --- | --- |
 | claim_id | string nullable | 是 | — |
 | stop_evidence | string | 是 | minLength=1, maxLength=600 |
-| outcome | string enum[succeeded, failed] | 是 | — |
+| outcome | string enum[succeeded, failed, partial] | 是 | — |
 | failures | integer | 是 | min=0.0 |
 | audit_evidence | string | 是 | minLength=1, maxLength=600 |
 | business_evidence | string | 是 | minLength=1, maxLength=600 |

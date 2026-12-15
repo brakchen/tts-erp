@@ -186,9 +186,12 @@ def run(
     """
     if downloader is None:
         downloader = _default_downloader()
-    if minio is None:
-        minio = MinioClient.from_env()
-    minio.ensure_bucket()
+    try:
+        if minio is None:
+            minio = MinioClient.from_env()
+        minio.ensure_bucket()
+    except Exception as exc:
+        raise ValueError("mirror storage initialization failed") from exc
 
     rows_total = 0
     rows_inserted = 0  # mirrored (or confirmed current)
