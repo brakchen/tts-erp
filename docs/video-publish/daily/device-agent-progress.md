@@ -268,3 +268,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.10 T21 原生托盘与按需窗口分离，关闭窗口退出 WebView 宿主，Windows 隐藏渲染与托盘测试通过，下一项 T22。
 - 2.0.10 T22 注册界面改用 API Token 与授权店铺，清除输入和超时限制，Edge 三档及托盘通过，下一项 T24。
 - 2.0.10 T24 ERP 配对入口引导客户端直接注册，11 项组件测试与 typecheck 通过，下一项 T25。
+- 2.0.10 T25 隔离 ERP 与 Windows 节点 TLS 直连测试通过，shops 200、register 201、独立启动与网关连接、配置 v1 applied 回执通过。证据 package-2.0.10/e2e/run.log，下一项 T33。
