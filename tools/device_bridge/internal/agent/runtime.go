@@ -29,6 +29,7 @@ func Serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	startPackagedADB(ctx, c.Local.Port)
 	c.record("start")
 	defer func() { c.mu.Lock(); defer c.mu.Unlock(); c.record("stop") }()
 	ctx, cancel := context.WithCancel(ctx)

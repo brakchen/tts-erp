@@ -1,0 +1,17 @@
+# TTS 设备助手 x64
+
+本目录只含设备助手。保留原桥接，禁止让两个上报源同时管理同一部设备。发行前由组织独立核对安装脚本、签名和外部校验值。DEVELOPMENT 表示未签名，仅限隔离测试。包内无 ERP Key、配对码、机器身份或管理员密码。注册使用 ERP 客户机页的短期注册码。
+
+## Windows
+
+需要 PowerShell 7.2+、管理员权限和 WebView2 Evergreen x64。离线环境预先准备微软签名的独立运行时，缺少时安装程序会停止。退出旧托盘，在解压目录运行 pwsh -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
+
+默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。仅将获授权的桌面用户加入 TtsDeviceAgentUsers，重新登录启动托盘。本机管理写操作需管理员令牌。升级后重新登录再用新托盘。
+
+## Linux
+
+需要 systemd、bash、coreutils、util-linux 和 glibc x64。解压到仅管理员可写的目录。正式包使用预先独立部署的 /etc/tts-device-agent-publisher.gpg 与 SHA256SUMS.sig，先独立验证脚本签名。执行 sudo bash install-device-agent.sh dry-run，再用 apply、check、repair、rollback 或 uninstall。仅在隔离开发机可显式使用 sudo ALLOW_DEVELOPMENT=1 bash install-device-agent.sh apply。保留 /var/lib/tts-device-agent 和专用账户。CLI 操作见 linux.md。
+
+## 离线组件
+
+平台工具 37.0.3 的 adb、所需库和 NOTICE 位于 platform-tools。只使用本机 ADB 服务，已有共享服务不重启。设备需在服务账户下完成 USB 授权，或配置经授权内网 IP 的 5555 端口。不要把 ADB 端口暴露到公网。scrcpy-server 3.3.3 位于 assets，许可证及 Go 依赖许可位于 licenses。离线不要求 Go、Node 或外部下载。保留各组件的使用和再分发条款，正式交付前须完成许可审查。

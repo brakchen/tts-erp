@@ -45,7 +45,13 @@ echo 'tts-device-agent:x:65531:65531::/var/lib/tts-device-agent:/usr/sbin/nologi
 echo 'tts-device-agent:x:65531:' >> /run/group
 mount --bind /run/passwd /etc/passwd
 mount --bind /run/group /etc/group
-systemctl() { echo "mock systemctl $*"; }
+systemctl() {
+    echo "mock systemctl $*"
+    if [[ $1 == restart && -e /run/fail-once ]]; then
+        rm /run/fail-once
+        return 1
+    fi
+}
 useradd() { exit 1; }
 groupadd() { exit 1; }
 export -f systemctl useradd groupadd
@@ -54,6 +60,11 @@ bash "$installer" apply /run/dist
 echo TEST > /var/lib/tts-device-agent/identity
 bash "$installer" apply /run/dist
 bash "$installer" check
+active=$(readlink /usr/local/lib/tts-device-agent/agent)
+touch /run/fail-once
+if bash "$installer" apply /run/dist; then exit 1; fi
+[[ $(readlink /usr/local/lib/tts-device-agent/agent) == "$active" ]]
+echo MOCK_RECOVERY_OK
 bash "$installer" uninstall
 [[ ! -e /usr/local/bin/agentctl && ! -e /etc/systemd/system/tts-device-agent.service ]]
 grep -qx TEST /var/lib/tts-device-agent/identity
