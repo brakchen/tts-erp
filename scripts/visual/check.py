@@ -32,6 +32,15 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
             for k, v in PAGES.items()
         ],
     }
+    if slug == "spu-roi":
+        boot["pageCapabilities"] = {
+            "runtimeConfigs": False,
+            "interceptConfigs": False,
+            "interceptStats": False,
+            "interceptRequests": False,
+            "spuStore": True,
+            "spuFocus": True,
+        }
     css = "".join(f'<link rel="stylesheet" href="/{file}">' for file in entry["css"])
     html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">{css}
@@ -55,6 +64,44 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(content_type="text/html", body=html)
             if key in assets:
                 return route.fulfill(path=assets[key])
+            if key == "/v2/analytics/spu-roi" and "report_version=2" in req.url:
+                data = DATA[key]
+                quality = {
+                    "total_count": 7,
+                    "covered_count": 7,
+                    "estimated_count": 0,
+                    "missing_count": 0,
+                    "coverage_rate": "1.0000",
+                }
+                return route.fulfill(
+                    json={
+                        **data,
+                        "items": [
+                            dict(
+                                row,
+                                hasActivity=True,
+                                isFocused=False,
+                                forecast_quality=quality,
+                            )
+                            for row in data["items"]
+                        ],
+                        "totals": dict(data["totals"], forecast_quality=quality),
+                        "meta": dict(
+                            data["meta"],
+                            profit_basis="model",
+                            window={"start": "2026-12-12", "end": "2026-12-12"},
+                            reportScope={
+                                "version": 2,
+                                "kind": "shop",
+                                "shopPk": "1",
+                                "baseCount": 1,
+                                "focusedCount": 0,
+                                "idleCount": None,
+                                "emptyFocus": False,
+                            },
+                        ),
+                    }
+                )
             if key in DATA:
                 return route.fulfill(json=DATA[key])
         errors.append(f"unexpected {req.method} {key}")
@@ -83,6 +130,12 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
 
     elif slug == "spu-roi":
         page.locator("#rows tbody tr").filter(has_text="TEST_RESULT").first.wait_for()
+        if not reference:
+            page.get_by_role("button", name="全店经营", exact=True).wait_for()
+            for title in ("当前净利润", "预测净利润"):
+                page.locator("#rows thead").get_by_text(
+                    title, exact=False
+                ).first.wait_for()
         targets = page.locator("#rows.erp-table-scroll")
         page.get_by_role("checkbox", name="导出选择 TEST_RESULT").wait_for(
             state="attached"
@@ -234,9 +287,13 @@ def main():
                     if (
                         args.root.resolve() != ROOT
                         and slug == "spu-roi"
-                        and page.locator("#rows.tabulator").count()
+                        and not page.locator("#rows thead")
+                        .get_by_text("当前净利润")
+                        .count()
                     ):
-                        (out / "legacy.txt").write_text("Tabulator", encoding="utf8")
+                        (out / "legacy.txt").write_text(
+                            "Pre dual-profit table", encoding="utf8"
+                        )
                     if args.baseline:
                         compare(out, args.baseline / out.name)
                     print("PASS", out.name, flush=True)

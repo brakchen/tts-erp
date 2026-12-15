@@ -139,7 +139,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
             onPaste={(event) => {
               const value = event.clipboardData.getData('text').trim();
               const ids = parseIds(value);
-              if (!ids.length || (!focused && !/[,，\r\n\t]/.test(value) && !ids.every((id) => /^\d+$/.test(id)))) return;
+              if (!ids.length || (!/[,，\r\n\t]/.test(value) && !ids.every((id) => /^\d+$/.test(id) || (focused && /^[A-Za-z0-9]+[_-][A-Za-z0-9_-]+$/.test(id))))) return;
               event.preventDefault();
               void resolveIds(ids, true);
             }}

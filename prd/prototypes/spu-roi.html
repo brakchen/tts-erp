@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SPU ROI · 店铺经营与重点关注 | 交互原型</title>
 <style>
@@ -23,6 +24,8 @@ h1{font-size:22px}.top{gap:14px}.tabs{margin:10px 0 18px;padding:0;gap:6px}.tabs
 @media(max-width:900px){.block{padding:13px 12px}.kpi{padding:13px}.tabs>div{gap:15px}.line{gap:4px}}
 @media(max-width:760px){.breakdown{grid-template-columns:1fr 1fr}.risk{grid-column:1/-1;border-top:1px solid var(--rule)!important}.block:nth-child(2){border:0}.kpi b{font-size:21px}.kpi small{font-size:12px}.kpi small b{font-size:12px}.kpi{padding:10px}.scopeTitle{font-size:15px}.filters #query{width:100%}.foot{font-size:11px}.tab{font-size:14px}.tabs{margin:4px 0 13px}.tabs>div{gap:10px}.top>.row{gap:6px}.top h1{font-size:20px}.filters .row{gap:5px}.product{gap:4px}.product strong{max-width:118px}td:first-child{max-width:185px}.product small{white-space:normal}.line{line-height:1.7}.seg button{padding:4px 10px}.scopeTitle small{display:block;font-size:12px;margin-top:2px}#detailHelp{font-size:12px}.block h3{margin-bottom:4px}}
 </style>
+</head>
+<body>
 <nav><strong>⊤ &nbsp;tts <em>/ erp</em></strong><small>经营分析</small><div>·　BI 驾驶舱</div><div class="current">·　SPU ROI</div><div>·　广告日明细</div><footer>SHOP OPERATIONS</footer></nav>
 <main>
 <header><span>经营分析　 /　 <b>SPU ROI</b></span><div class="row"><small>交互原型 · 模拟数据</small><button class="bare" id="reset">重置演示</button></div></header>
@@ -170,4 +173,5 @@ $('query').oninput=$('status').onchange=()=>{picked.clear();show()};$('clear').o
 $('reset').onclick=()=>{hide();saved=initial();s=d=$('shop').selectedIndex=0;f=preferred=false;resetFilters();persist()}
 if(new URLSearchParams(location.search).get('scope')==='focused'){if(s===2)s=0;f=preferred=true}
 $('shop').selectedIndex=s;resetFilters();show()
-</script></html>
+</script></body>
+</html>

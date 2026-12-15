@@ -484,7 +484,8 @@ it('a mixed bulk lookup keeps an uncertain focused save visible instead of overw
   fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   const input = screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' });
-  fireEvent.paste(input, { clipboardData: { getData: () => 'TEST_NEW, TEST_MISSING' } });
+  expect(fireEvent.paste(input, { clipboardData: { getData: () => 'Travel Bag' } })).toBe(true);
+  fireEvent.paste(input, { clipboardData: { getData: () => 'TEST_NEW TEST_MISSING' } });
   await screen.findByRole('button', { name: '重新读取关注事实' });
   expect(await screen.findByText(/原选择保留。请先重新读取关注事实/)).toBeVisible();
   expect(input).toHaveValue('TEST_NEW, TEST_MISSING');

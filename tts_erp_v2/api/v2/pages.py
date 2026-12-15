@@ -301,7 +301,9 @@ def focused_spus_page(request: Request) -> RedirectResponse:
     params["shop_pk"] = shop
   for key in ("w_start", "w_end"):
     value = request.query_params.get(key)
-    if value:
+    if value == "":
+      params[key] = value
+    elif value:
       try:
         params[key] = date.fromisoformat(value).isoformat()
       except ValueError:

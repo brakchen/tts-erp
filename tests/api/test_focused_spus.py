@@ -58,6 +58,12 @@ def test_focused_spus_page_uses_shared_profitability_kernel(api_client, readonly
     assert response.headers["content-type"].startswith("text/html")
     assert response.headers["cache-control"] == "private, no-store"
     bootstrap = _bootstrap(response.text)
+    history = api_client.get(
+        "/v2/pages/focused-spus?shop_pk=42&w_start=&w_end=",
+        follow_redirects=True,
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert dict(history.url.params) == {"scope": "focused", "shop_pk": "42", "w_start": "", "w_end": ""}
     assert response.history[0].status_code == 307
     assert dict(response.url.params) == {"scope": "focused", "shop_pk": "42", "w_start": "2026-12-01"}
     assert bootstrap["pageId"] == "spu-roi"
