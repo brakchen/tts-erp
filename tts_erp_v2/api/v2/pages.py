@@ -292,9 +292,15 @@ def spu_roi_page(request: Request) -> HTMLResponse:
 
 
 @router.get("/focused-spus", response_class=HTMLResponse)
-def focused_spus_page(request: Request) -> HTMLResponse:
+def focused_spus_page(request: Request) -> RedirectResponse:
   """Shared React profitability page; all business values remain API-owned."""
-  return frontend_pages.render_frontend_page(request, "focused-spus")
+  prefix = request.scope.get("root_path", "").rstrip("/")
+  params = {"scope": "focused"}
+  for key in ("shop_pk", "w_start", "w_end", "q", "sort", "order", "limit"):
+    if request.query_params.get(key):
+      params[key] = request.query_params[key]
+  return RedirectResponse(f"{prefix}/v2/pages/spu-roi?{urlencode(params)}",
+                          status_code=307, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/manual-costs", response_class=HTMLResponse)

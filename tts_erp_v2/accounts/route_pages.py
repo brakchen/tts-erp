@@ -304,17 +304,15 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(
         READ_METHODS,
         "/v2/analytics/spu-roi",
-        (("scope", "focused"),),
+        (("scope", "focused"), ("report_version", "2")),
         _SPU_ROI_PAGES,
-        "focused 变体。方案 §4.3 B 标注「需拍板」：本轮取 any-of，避免只有 "
-        "page:spu-roi 的角色在页面内切到 focused 视图时 403；收紧为仅 "
-        "page:focused-spus 只需把 pages 改掉",
+        "仅 V2 关注汇总对原关注角色开放",
     ),
     RoutePageRule(
         READ_METHODS,
         "/v2/analytics/spu-roi",
         (),
-        _SPU_ROI_PAGES,
+        _codes("spu-roi"),
         "SPU ROI 主表",
     ),
     # ── /v2/config ────────────────────────────────────────────────────
