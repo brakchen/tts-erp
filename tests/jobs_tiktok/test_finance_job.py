@@ -1563,3 +1563,42 @@ def test_parallel_bad_recheck_does_not_block_next(db_session, monkeypatch):
         statements=zip(headers, ids, strict=True), watermark_ms=None,
     )
     assert (result.rows_failed, result.rows_inserted) == (1, 1)
+
+
+def test_next_profit_readers(db_session, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance import source
+    from tts_erp_v2.analytics.forecast_audit import receipt, settlement
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    monkeypatch.setattr(settlement, "FINANCE_NEXT_READ", True)
+    monkeypatch.setattr(receipt, "FINANCE_NEXT_READ", True)
+    shop = _make_account(db_session)
+    order = _make_sales_order(db_session, shop, "TEST_READ_ORDER")
+    header = {**_statement_payload("TEST_READ"), "currency": "VND", "payment_status": "PROCESSING"}
+    row = {"id": "TEST_READ_TX", "type": "ORDER", "order_id": order.order_id,
+           "settlement_amount": "100", "fee_amount": "-20", "currency": "VND"}
+    now = datetime.now(UTC)
+    query = text(f"SELECT id FROM {source._NEXT_TX} st WHERE order_pk=:pk")
+    writer.statement(db_session, shop.id, header, [row], now)
+    assert db_session.scalar(query, {"pk": order.id}) is None
+    header["payment_status"] = "PAID"
+    writer.statement(db_session, shop.id, header, [row], now)
+    assert db_session.scalar(query, {"pk": order.id})
+    cutoff = now + timedelta(days=1)
+    assert not settlement.load_ledger(db_session, [order.id], now - timedelta(days=1))
+    bill = settlement.load_ledger(db_session, [order.id], cutoff)[order.id]
+    assert bill.paid and bill.net_vnd == 100
+    assert db_session.execute(source.evidence(bill.transaction_pks)).one()[1] == order.id
+    assert next(iter(receipt._payments(db_session, (order.id,), cutoff)))[2] == 100
+    original = next(receipt._payments(db_session, (order.id,), cutoff))[1]
+    charge = {**row, "id": "TEST_ADJUST", "settlement_amount": "-110"}
+    writer.statement(db_session, shop.id, header, [row, charge], now)
+    revised = settlement.load_ledger(db_session, [order.id], cutoff)[order.id]
+    assert revised.net_vnd == -10
+    monkeypatch.setattr(source, "FINANCE_NEXT_READ", True)
+    assert source.added_charge(db_session, bill.transaction_pks, revised.transaction_pks)
+    assert next(receipt._payments(db_session, (order.id,), cutoff))[1] == original
