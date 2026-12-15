@@ -61,3 +61,7 @@ tools/device_bridge/{presence.go,go.mod,internal/adb,internal/agent,cmd/agent}�
 ## T15 PASS 本地 · T14 aa3c5509
 tools/device_bridge/cmd/agent、internal/{agent/runtime,credential,enroll,erp}。先落盘再兑换；Windows 当前身份 DPAPI，Linux 权限和属主检查。保留 /tts、禁重定向，响应丢失重试，临时换证双凭证探测，重启沿用安装身份，明确吊销后须管理员重新配对（新身份需重新批准路由）。注册操作由 T19 接本机管理。
 T14 vet/test 和双平台构建通过；go test -c GOOS=linux 后 WSL 执行 credential、enroll、agent 三包 5 项通过。模拟 TLS，未验真实服务账户 DPAPI、ACL 和生产网络。下一卡 T16，需双链路。
+
+## T16 PASS 模拟 · T15 ffc5b7cd
+internal/adb/{list,scan,scan_test}.go、internal/agent/{report,report_test,runtime}.go。USB 和 Wi-Fi 5555 同时枚举，无线通过限定 transport 读取 ro.serialno 去重，优先在线 USB。自动连接仅限本机管理员列出的内网 IPv4 默认端口，不扫描网段。未能确认硬件身份的离线无线地址不绑定。按白名单全量上报，单在途、秒级合并、失败时只传未知原因，退避后取最新状态。local.dat 由 T19 管理。
+E04/E05 模拟双路径、两台→空→失败、429、未纳管过滤、格式损坏。T14 vet/test、双平台构建通过，交付包 check.py 7 通过。5037 仍仅 offline，真机待验证。下一卡 T17。

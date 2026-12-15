@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"time"
 )
 
@@ -14,6 +16,7 @@ import (
 func Serve(ctx context.Context, dir string) error {
 	m := enroll.New(dir, HTTPClient())
 	var retry int
+	var seq int64
 	for ctx.Err() == nil {
 		err := m.Resume(ctx)
 		if err == nil && m.Due() {
@@ -21,6 +24,13 @@ func Serve(ctx context.Context, dir string) error {
 		}
 		if err == nil && m.Epoch == 0 {
 			err = m.Boot(ctx)
+		}
+		if err == nil {
+			err = connected(ctx, dir, m, &seq)
+		}
+		if errors.Is(err, ErrStale) {
+			slog.Warn("stale instance stopped")
+			return Wait(ctx)
 		}
 		delay := time.Hour
 		if err != nil {
@@ -47,4 +57,35 @@ func backoff(attempt int) time.Duration {
 	schedule := [...]int{1, 2, 4, 8, 15, 30, 60}
 	base := time.Duration(schedule[min(attempt, len(schedule)-1)]) * time.Second
 	return base + rand.N(base/5)
+}
+
+func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) error {
+	var cfg Local
+	if err := credential.Load(dir, "local.dat", &cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
+	reporter := newReporter(m, scanner)
+	reporter.Seq = *seq
+	defer func() { *seq = reporter.Seq }()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		if m.Due() {
+			if err := m.Rotate(ctx); err != nil {
+				return err
+			}
+		}
+		if err := reporter.Step(ctx, time.Now(), cfg); err != nil {
+			if errors.Is(err, enroll.ErrRepair) {
+				return m.Disable()
+			}
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
 }

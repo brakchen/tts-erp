@@ -51,6 +51,9 @@ func Parse(payload string) []Device {
 // queryADBDevices speaks the ADB smart-socket protocol directly so presence
 // does not depend on the adb CLI being on PATH.
 func List(ctx context.Context, host string, port int) ([]Device, error) {
+	return query(ctx, host, port, false)
+}
+func query(ctx context.Context, host string, port int, validate bool) ([]Device, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(port))
 	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -80,6 +83,9 @@ func List(ctx context.Context, host string, port int) ([]Device, error) {
 	}
 	if string(status) != "OKAY" {
 		return nil, fmt.Errorf("adb devices failed: %s", strings.TrimSpace(string(payload)))
+	}
+	if validate {
+		return strict(string(payload))
 	}
 	return Parse(string(payload)), nil
 }
