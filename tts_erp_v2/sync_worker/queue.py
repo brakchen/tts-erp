@@ -121,6 +121,19 @@ def _system_status(name: str, result: object) -> str:
             return "succeeded"
         if status == "skipped":
             return "skipped"
+    if name == "buy_assistant.supplier_retention" and "status" not in result:
+        # The job reports only rows soft-deleted in its single transaction.
+        total = result.get("rows_total")
+        updated = result.get("rows_updated")
+        inserted = result.get("rows_inserted")
+        failed = result.get("rows_failed")
+        if (
+            all(type(n) is int for n in (total, updated, inserted, failed))
+            and total == updated >= 0
+            and inserted == failed == 0
+        ):
+            return "succeeded"
+        return "needs_review"
     if name == "spu.image_mirror" and "status" not in result:
         total = result.get("rows_total")
         inserted = result.get("rows_inserted")

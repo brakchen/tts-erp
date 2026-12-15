@@ -162,6 +162,7 @@ JOBS: dict[str, JobSpec] = {
     # 插件重新上报同一身份时自动复活（见 jobs/buy_assistant_supplier_retention）。
     "buy_assistant.supplier_retention": JobSpec(
         job_name="buy_assistant.supplier_retention",
+        queued=True,
         module_path="tts_erp_v2.jobs.buy_assistant_supplier_retention",
         interval_seconds=3600,
         is_tiktok=False,

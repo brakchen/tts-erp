@@ -262,3 +262,20 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 核对当前 URL 派生键与数据库键的匹配率、未关闭镜像问题及抽样对象可读性。回写中断后先检查对象，已有且大小合法时复用，查询异常时保留问题且不覆盖。结果不明先核查，避免重复执行。回滚前暂停该任务触发，排空批次并处理待核查记录，再一起回退调度、Worker、API 和页面。保留对象及历史审计。
 
 若业务审计已完成而批次落库中断，管理员核对停止依据和对象后可选“核实部分完成”。仅接受最新关联审计已成功结束且行数表明部分失败的镜像任务。核查表 action=succeeded 表示确认该业务审计，evidence.outcome 和批次状态均为 partial，不开放失败批次补跑。
+
+### 采购助手供应商过期清理
+
+`buy_assistant.supplier_retention` 每小时提交一个 system 目标。手动触发保留 readwrite 及以上权限与 Cookie CSRF 校验，拒绝指定店铺，不接受自定义保留期或物理删除指令。只软删未删除且更新时间严格早于 7 天前的记录。恰好 7 天仍有效，重新上报可恢复。每次尝试沿用原业务审计，rows_total 和 rows_updated 都是本次软删量，零行成功。
+
+上线前和上线后连续 7 个完整日，在批次结束后用同一口径记录以下只读统计。核对清理后残留，注意区分扫描后才跨过边界的记录。
+
+```sql
+SELECT count(*) FILTER (WHERE deleted_at IS NULL AND updated_at >= now() - interval '168 hours') AS valid,
+       count(*) FILTER (WHERE deleted_at IS NULL AND updated_at < now() - interval '168 hours') AS expired,
+       count(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted
+FROM plugin.buy_assistant_suppliers;
+```
+
+同值复活不写字段变更日志。若仅本任务软删、仅上报恢复、无物理删除或导入，且区间内无跨界执行、审计完整，则复活次数等于期初 deleted 加期间成功审计 rows_updated 合计减期末 deleted。按实际次数统计，同一供应商可能重复复活。条件不满足时标注未知，核对异常批次及业务记录。
+
+回滚前暂停触发，排空运行中和排队批次，处理待核查记录，再一起回退 Worker 和 API。保留已有软删状态与历史审计。
