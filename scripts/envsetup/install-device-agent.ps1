@@ -4,6 +4,7 @@ param(
     [ValidateSet('Check','DryRun','Apply')][string]$Mode='Check',
     [string]$InstallDir=(Join-Path $env:ProgramFiles 'TtsDeviceAgent'),
     [string]$AgentPath=(Join-Path $InstallDir 'agent.exe'),
+    [switch]$NoLoginTray,
     [switch]$Check,
     [switch]$DryRun
 )
@@ -34,7 +35,10 @@ $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
 $issues=[Collections.Generic.List[string]]::new()
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { $issues.Add('AGENT_NOT_INSTALLED') }
 if (!(Test-Path -LiteralPath $tray -PathType Leaf)) { $issues.Add("TRAY_MISSING") }
-if ((Get-ItemProperty -LiteralPath $startup -ErrorAction SilentlyContinue).$name -ne $trayCommand) { $issues.Add("TRAY_STARTUP_MISSING") }
+$serviceKey="HKLM:\SYSTEM\CurrentControlSet\Services\$name"
+$disabled=(Get-ItemProperty -LiteralPath $serviceKey -ErrorAction SilentlyContinue).TrayLoginDisabled -eq 1
+$expected=if (!$disabled) { $trayCommand }
+if ((Get-ItemProperty -LiteralPath $startup -ErrorAction SilentlyContinue).$name -ne $expected) { $issues.Add("TRAY_STARTUP_MISSING") }
 if (!$service) { $issues.Add('SERVICE_MISSING') }
 else {
     if ($service.StartName -ne $account) { $issues.Add('ACCOUNT_MISMATCH') }
@@ -92,7 +96,12 @@ foreach ($id in @('S-1-5-18','S-1-5-32-544',$account)) {
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,'ContainerInherit,ObjectInherit','None','Allow'))
 }
 Set-Acl -LiteralPath $data -AclObject $acl
-if (Test-Path -LiteralPath $tray -PathType Leaf) {
+New-ItemProperty -LiteralPath $serviceKey -Name TrayLoginDisabled -PropertyType DWord -Value ([int]$NoLoginTray.IsPresent) -Force | Out-Null
+if ($NoLoginTray) {
+    if ($null -ne (Get-ItemProperty -LiteralPath $startup).$name) {
+        Remove-ItemProperty -LiteralPath $startup -Name $name
+    }
+} elseif (Test-Path -LiteralPath $tray -PathType Leaf) {
     New-ItemProperty -LiteralPath $startup -Name $name -PropertyType String -Value $trayCommand -Force | Out-Null
 }
 Start-Service -Name $name

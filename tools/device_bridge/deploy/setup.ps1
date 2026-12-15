@@ -4,6 +4,8 @@ param(
     [ValidateSet('Wizard','Check','DryRun','Apply','Repair','Rollback','Uninstall')][string]$Mode='Wizard',
     [switch]$Relocate,
     [switch]$LaunchTray,
+    [switch]$OpenWindow,
+    [switch]$NoLoginTray,
     [switch]$AllowDevelopment,
     [string]$TrustedThumbprint,
     [string]$InstallDir
@@ -97,80 +99,25 @@ function Start-AgentTray([string]$Dir) {
     }
     return $false
 }
-function Send-AgentPairing([string]$Dir,[string]$Address,[string]$Code) {
-    $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $Dir 'agentctl.exe'),'enroll')
-    $info.UseShellExecute=$false
-    $info.CreateNoWindow=$true
-    $info.RedirectStandardInput=$true
-    $info.RedirectStandardOutput=$true
-    $info.RedirectStandardError=$true
-    $p=[Diagnostics.Process]::Start($info)
-    try {
-        $json=@{base=$Address.Trim();code=$Code.Trim();confirm=$true} | ConvertTo-Json -Compress
-        $bytes=[Text.Encoding]::UTF8.GetBytes($json+"`n")
-        $p.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
-        $p.StandardInput.Close()
-        if (!$p.WaitForExit(8000)) { $p.Kill(); return $false }
-        return $p.ExitCode -eq 0
-    } finally { $p.Dispose() }
-}
-function Show-AgentPairing([string]$Dir) {
-    Add-Type -AssemblyName System.Windows.Forms
-    $form=[Windows.Forms.Form]::new()
-    try {
-        $form.Text='TTS ERP · 注册本机'
-        $form.Font=[Drawing.Font]::new('Microsoft YaHei UI',10)
-        $form.AutoScaleMode='Dpi'
-        $form.ClientSize=[Drawing.Size]::new(500,345)
-        $form.StartPosition='CenterScreen'
-        $form.FormBorderStyle='FixedDialog'
-        $form.MaximizeBox=$false
-        function Add-PairControl($Control,$Text,$X,$Y,$W,$H) {
-            $Control.Text=$Text
-            $Control.SetBounds($X,$Y,$W,$H)
-            $form.Controls.Add($Control)
-            return $Control
-        }
-        $null=Add-PairControl ([Windows.Forms.Label]::new()) '设备助手已安装。请输入 ERP 地址和一次性注册码。' 22 18 460 32
-        $null=Add-PairControl ([Windows.Forms.Label]::new()) 'ERP 地址' 22 60 450 24
-        $address=Add-PairControl ([Windows.Forms.TextBox]::new()) 'https://chen.daqiangplatform.com/tts' 22 86 456 30
-        $address.MaxLength=1024
-        $null=Add-PairControl ([Windows.Forms.Label]::new()) '一次性注册码' 22 126 450 24
-        $secret=Add-PairControl ([Windows.Forms.TextBox]::new()) '' 22 152 456 30
-        $secret.UseSystemPasswordChar=$true
-        $secret.MaxLength=256
-        $confirm=Add-PairControl ([Windows.Forms.CheckBox]::new()) '已核对服务器地址，确认注册这台电脑' 22 192 456 30
-        $feedback=Add-PairControl ([Windows.Forms.Label]::new()) '' 22 231 456 50
-        $later=Add-PairControl ([Windows.Forms.Button]::new()) '稍后配对' 228 289 118 36
-        $later.DialogResult='Cancel'
-        $form.CancelButton=$later
-        $submit=Add-PairControl ([Windows.Forms.Button]::new()) '注册本机' 358 289 120 36
-        $form.AcceptButton=$submit
-        $submit.Add_Click({
-            if (!$confirm.Checked -or !$address.Text.Trim() -or !$secret.Text.Trim()) {
-                $feedback.Text='请填写地址、注册码并勾选确认。'
-                return
-            }
-            try {
-                $submit.Enabled=$false
-                if (Send-AgentPairing $Dir $address.Text $secret.Text) { $form.DialogResult='OK' }
-                else { $feedback.Text='未能提交，请核对地址、注册码及服务状态。' }
-            } catch { $feedback.Text='提交失败，请检查本机服务。' }
-            finally { $secret.Clear(); $submit.Enabled=$true }
-        })
-        $form.Add_Shown({$form.Activate(); $secret.Select()})
-        if ($form.ShowDialog() -eq 'OK') { return 'SUBMITTED' }
-        return 'SKIPPED'
-    } finally { $form.Dispose() }
-}
 function Start-AgentDesktop([string]$Dir,[bool]$Register) {
-    $tray='TRAY_FAILED'
-    try { if (Start-AgentTray $Dir) { $tray='TRAY_OK' } } catch {}
-    $pair='PAIRED'
-    if ($Register) {
-        try { $pair=Show-AgentPairing $Dir } catch { $pair='PAIR_FAILED' }
-    }
-    return "$tray $pair"
+    try {
+        if (!(Start-AgentTray $Dir)) {return 'TRAY_FAILED'}
+        if ($OpenWindow -or $Mode -eq 'Wizard') {
+            $exe=Join-Path $Dir 'tray.exe'
+            if ($Register -and (Get-DesktopOperator).Value -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+                # Use this already approved administrator token only for the registration window.
+                $launch=[Diagnostics.ProcessStartInfo]::new($exe,'--manage')
+                $launch.UseShellExecute=$true
+                $launch.WorkingDirectory=$Dir
+                $null=[Diagnostics.Process]::Start($launch)
+            } else {
+                $windows=(New-Object -ComObject Shell.Application).Windows()
+                $desktop=$windows.FindWindowSW([ref]([object]0),[ref]([object]0),8,[ref]([int]0),1)
+                $desktop.Document.Application.ShellExecute($exe,'--window',$Dir,'open',1)
+            }
+        }
+        return 'TRAY_OK'
+    } catch { return 'TRAY_FAILED' }
 }
 
 function Get-DesktopOperator {
@@ -201,10 +148,26 @@ function Stop-InstalledTray([string]$Dir) {
     $target=Join-Path $Dir 'tray.exe'
     $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
     $running=@(Get-Process -Name tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target })
+    if (($running.Count -and !$LaunchTray -and $Mode -ne 'Wizard') -or ($running | Where-Object {$_.SessionId -ne $session})) { throw 'TRAY_IN_USE' }
+    if ($LaunchTray -or $Mode -eq 'Wizard') {
+        $active=$false
+        if ((Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
+            try {
+                Confirm-AgentPackage $Dir
+                $state=& "$Dir/agentctl.exe" status 2>$null
+                $failed=$LASTEXITCODE -ne 0
+                $info=($state | ConvertFrom-Json).data
+                $active=$failed -or !$info.state -or $info.activeSession -or $info.sessions.Count
+            } catch { $active=$true }
+        }
+        $oldUI=($running | Where-Object {$_.MainWindowHandle -ne 0})
+        if ($active -or $oldUI) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $reason=if ($active) {'远控进行中或服务状态无法确认，继续会中断连接。'} else {'设备助手窗口已打开，未保存的设置可能丢失。'}
+            if ([Windows.Forms.MessageBox]::Show("$reason 确定关闭并继续吗？",'设备助手','YesNo','Question','Button2') -ne 'Yes') { throw 'USER_CANCELLED' }
+        }
+    }
     if (!$running.Count) {return}
-    if ((!$LaunchTray -and $Mode -ne 'Wizard') -or ($running | Where-Object {$_.SessionId -ne $session})) { throw 'TRAY_IN_USE' }
-    Add-Type -AssemblyName System.Windows.Forms
-    if ([Windows.Forms.MessageBox]::Show("需要关闭本桌面上的旧版设备助手托盘及其管理窗口。未保存的修改会丢失，是否继续？",'设备助手','YesNo','Question','Button2') -ne 'Yes') { throw 'USER_CANCELLED' }
     foreach ($proc in $running) {
         if (!$proc.HasExited -and $proc.Path -eq $target) {
             $proc.Kill()
@@ -259,14 +222,14 @@ function Copy-VerifiedVersion([string]$Source,[string]$Target) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -Recurse }
     }
 }
-function Invoke-AgentSwitch([string]$Dir) {
+function Invoke-AgentSwitch([string]$Dir,[bool]$SkipLogin) {
     Confirm-AgentPackage $Dir
     $service=Get-Service -Name $name -ErrorAction SilentlyContinue
     if ($service -and $service.Status -ne 'Stopped') {
         Stop-Service -Name $name
         $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
     }
-    & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir ([IO.Directory]::GetParent($Dir).Parent.FullName) -AgentPath "$Dir/agent.exe"
+    & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -NoLoginTray:$SkipLogin -InstallDir ([IO.Directory]::GetParent($Dir).Parent.FullName) -AgentPath "$Dir/agent.exe"
     # SCM Running precedes the first IPC accept on cold ADB startup.
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $status=$null
@@ -289,6 +252,8 @@ $version=(Get-Content -LiteralPath "$PSScriptRoot/VERSION" -Raw).Trim()
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$') { throw 'INVALID_VERSION' }
 $webview=Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients','HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.name -like '*WebView2*' -and $_.pv -and $_.pv -ne '0.0.0.0' }
 $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
+$previouslyDisabled=(Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -ErrorAction SilentlyContinue).TrayLoginDisabled -eq 1
+if (!$PSBoundParameters.ContainsKey('NoLoginTray') -and !$LaunchTray) { $NoLoginTray=$previouslyDisabled }
 $current=$null
 $moving=$false
 if ($service) {
@@ -421,12 +386,12 @@ Confirm-AgentPackage $next
         $added=$true
     }
     $attempted=$true
-    Invoke-AgentSwitch $next
+    Invoke-AgentSwitch $next $NoLoginTray
     if ($current) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
     if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }
     if ($attempted) {
-        if ($current) { Invoke-AgentSwitch $current }
+        if ($current) { Invoke-AgentSwitch $current $previouslyDisabled }
         else { Undo-FirstInstall $next }
     }
     if ($restoreTray -and $current) { $null=Start-AgentTray $current }

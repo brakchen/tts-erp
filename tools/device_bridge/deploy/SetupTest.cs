@@ -66,7 +66,7 @@ internal static class SetupTest {
             ? dir : Path.Combine(dir,"TtsDeviceAgent");
     }
 
-    static string Run(string mode, string path, bool relocate=false) {
+    static string Run(string mode, string path, bool relocate=false, bool open=false, bool login=true) {
         path=Destination(path);
         if (!File.Exists(Shell))
             throw new Exception("未找到系统自带的 Windows PowerShell 5.1 x64，请联系管理员。");
@@ -77,7 +77,7 @@ internal static class SetupTest {
         try {
             Extract(folder);
             var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -File \"" +
-                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"||mode=="Uninstall"?" -LaunchTray":"") + (relocate?" -Relocate":""));
+                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"||mode=="Uninstall"?" -LaunchTray":"") + (relocate?" -Relocate":"") + (open?" -OpenWindow":"") + (!login?" -NoLoginTray":""));
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
@@ -115,31 +115,46 @@ internal static class SetupTest {
         }
     }
 
-    static string DesktopStatus(string output) {
-        string last=output.Substring(output.LastIndexOf('\n')+1);
-        string tray=last.StartsWith("TRAY_OK ",StringComparison.Ordinal)?"托盘已启动。":"未确认托盘启动，请打开安装版本目录的 tray.exe。";
-        string pair=last.EndsWith(" SUBMITTED")?"已提交注册，请核对连接状态。":
-            last.EndsWith(" SKIPPED")?"已跳过配对，可再次运行安装向导注册。":
-            last.EndsWith(" PAIRED")?"":"配对窗口未打开，请重新运行向导。";
-        return "安装成功。"+tray+pair;
+    static int Perform(string mode, string target, bool move, bool open, bool login) {
+        try {
+            string result=Run(mode,target,move,open,login);
+            if (mode=="Apply" && !result.EndsWith("TRAY_OK")) return 3;
+            return 0;
+        } catch (Exception ex) {
+            MessageBox.Show(ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return 1;
+        }
     }
-
+    static int Execute(string mode,string target,bool move,bool open,bool login) {
+        if (Admin) return Perform(mode,target,move,open,login);
+        string path=Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(target));
+        string flags=(move?"1":"0")+(open?"1":"0")+(login?"1":"0");
+        using(var proc=Process.Start(new ProcessStartInfo(Application.ExecutablePath,
+            "--perform "+mode+" "+flags+" "+path){Verb="runas",UseShellExecute=true})) {
+            proc.WaitForExit();
+            return proc.ExitCode;
+        }
+    }
     [STAThread]
     static int Main(string[] args) {
         string installed=InstalledRoot();
         string initial=installed ?? Path.Combine(Programs,"TtsDeviceAgent");
-        if (args.Length==2 && args[0]=="--directory") {
-            try { initial=Destination(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(args[1]))); }
-            catch(Exception) { return 2; }
-        } else if (args.Length != 0) {
+        if(args.Length==4 && args[0]=="--perform" && Admin &&
+            (args[1]=="Apply"||args[1]=="Uninstall") &&
+            System.Text.RegularExpressions.Regex.IsMatch(args[2],"^[01]{3}$")) {
+            string target;
+            try {target=Destination(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(args[3])));}
+            catch(Exception){return 2;}
+            if(args[1]=="Uninstall" && !String.Equals(target,installed,StringComparison.OrdinalIgnoreCase)) return 2;
+            return Perform(args[1],target,args[2][0]=='1',args[2][1]=='1',args[2][2]=='1');
+        }
+        if(args.Length!=0){
             if ((args.Length != 2 && args.Length != 3) || args[0] != "--check" || args[1] != "--allow-development") return 2;
             try {
-                string target = Destination(args.Length==3?args[2]:initial);
+                string target=Destination(args.Length==3?args[2]:initial);
                 Run("DryRun",target,installed!=null && !String.Equals(target,installed,StringComparison.OrdinalIgnoreCase));
                 return 0;
-            }
-            catch (InvalidDataException) { return 3; }
-            catch (Exception) { return 1; }
+            } catch(Exception){return 1;}
         }
         Application.EnableVisualStyles();
         var form = new Form { Text=Title, ClientSize=new Size(536,452), StartPosition=FormStartPosition.CenterScreen,
@@ -147,8 +162,14 @@ internal static class SetupTest {
             Font=new Font("Microsoft YaHei UI",10), AutoScaleMode=AutoScaleMode.Dpi };
         var header = new Label { Text="TTS ERP  /  安卓设备助手", Location=new Point(24,20),
             Size=new Size(490,40), Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold), ForeColor=Color.FromArgb(24,52,94) };
-        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后当前桌面用户可查看设备、暂停及断开远控。\n安装和卸载需要管理员权限，操作前请保存托盘设置。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
-            Location=new Point(26,67), Size=new Size(488,115) };
+        string version=null;
+        if(installed!=null){
+            string image=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\TtsDeviceAgent","ImagePath","") as string;
+            if(!String.IsNullOrEmpty(image))version=Path.GetFileName(Path.GetDirectoryName(image.Trim('"'))).Split('-')[0];
+        }
+        var intro = new Label { Text=(version==null?"Windows x64   ·   @VERSION@":"已安装 "+version+"     /     本次 @VERSION@")+
+            "\n\n安装后台服务及投屏组件，服务开机自动运行。\n当前桌面用户可查看设备、暂停和断开远控。\n未签名内部测试版，请核对来源和摘要后仅在测试机使用。",
+            Location=new Point(26,67),Size=new Size(490,112)};
         var label=new Label {Text=installed==null?"安装位置（选择父目录）":"安装位置（可更换目录）",Location=new Point(26,182),Size=new Size(486,25)};
         var location=new TextBox {Text=initial,ReadOnly=true,Location=new Point(26,212),Size=new Size(387,30),BackColor=Color.White};
         var browse=new Button {Text="浏览…",Location=new Point(420,209),Size=new Size(88,33)};
@@ -162,65 +183,55 @@ internal static class SetupTest {
                 catch(Exception ex) {MessageBox.Show(ex.Message,Title);}
             }
         };
-        var consent = new CheckBox { Text="我已核对文件来源及摘要，确认仅在测试机使用", Location=new Point(26,283),Size=new Size(490,32) };
-        var status = new Label { Text="可先检查安装包和运行环境，不会安装服务。",Location=new Point(26,322), Size=new Size(488,58) };
-        var check = new Button { Text="检查环境",Location=new Point(26,386),Size=new Size(108,40) };
-        var remove = new Button { Text="卸载",Location=new Point(146,386),Size=new Size(90,40) };
-        var install = new Button { Text="安装 / 更新",Location=new Point(365,386), Size=new Size(142,40), FlatStyle=FlatStyle.Flat,
-            BackColor=Color.FromArgb(22,83,180), ForeColor=Color.White };
-        form.Controls.AddRange(new Control[]{header,intro,label,location,browse,reset,hint,consent,status,check,remove,install});
+        bool autoLogin=installed==null || Microsoft.Win32.Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run","TtsDeviceAgent",null)!=null;
+        var login=new CheckBox{Text="登录后启动托盘",Checked=autoLogin,Location=new Point(26,279),Size=new Size(190,32)};
+        var open=new CheckBox{Text="完成后打开设备助手",Checked=true,Location=new Point(224,279),Size=new Size(260,32)};
+        var status=new Label{Text="将自动检查安装环境。",Location=new Point(26,318),Size=new Size(488,40)};
+        var progress=new ProgressBar{Location=new Point(28,358),Size=new Size(480,5),Visible=false,Style=ProgressBarStyle.Marquee};
+        var remove=new Button{Text="卸载",Location=new Point(26,386),Size=new Size(86,40),Visible=installed!=null};
+        var install=new Button{Location=new Point(365,386),Size=new Size(142,40),FlatStyle=FlatStyle.Flat,
+            BackColor=Color.FromArgb(22,83,180),ForeColor=Color.White};
+        form.Controls.AddRange(new Control[]{header,intro,label,location,browse,reset,hint,login,open,status,progress,remove,install});
         Func<bool> moving=()=>installed!=null && !String.Equals(location.Text,installed,StringComparison.OrdinalIgnoreCase);
-        Action refreshLocation=()=>{
+        Action update=()=>{
             reset.Text=installed==null?"恢复默认":"恢复原址";
-            install.Text=moving()?"迁移并更新":"安装 / 更新";
-            remove.Enabled=installed!=null && !moving();
+            install.Text=moving()?"迁移并更新":installed==null?"立即安装":version=="@VERSION@"?"修复安装":"立即更新";
+            remove.Enabled=!moving();
         };
-        location.TextChanged+=(o,e)=>refreshLocation();
-        refreshLocation();
+        location.TextChanged+=(o,e)=>update();
+        update();
         bool busy=false;
-        form.FormClosing += (o,e)=>{e.Cancel=busy;};
+        form.FormClosing+=(o,e)=>{e.Cancel=busy;};
         EventHandler action=async (o,e)=>{
-            if (!consent.Checked) { status.Text="请先核对文件并勾选测试版确认框。"; return; }
-            string mode=o==check?"DryRun":o==remove?"Uninstall":"Apply";
-            string destination=location.Text;
-            if (mode!="DryRun" && !Admin) {
-                if (MessageBox.Show("将以管理员身份重新打开向导，请再次确认操作。",Title,MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
-                try {
-                    Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--directory "+Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(destination))){Verb="runas",UseShellExecute=true});
-                    form.Close();
-                } catch(Exception ex){status.Text=ex.Message;}
-                return;
-            }
-            if (mode=="Apply" && moving() && MessageBox.Show(form,
-                "将切换设备助手的安装位置，服务会短暂中断。请保存托盘中的修改。\n\n原位置："+installed+
-                "\n新位置："+destination+"\n\n原目录文件保留为备份，配对和设置不变。确认继续？",Title,
-                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-            if (mode=="Uninstall" && MessageBox.Show("停止并卸载本机设备助手的所有版本？将保留身份及数据。",Title,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-            browse.Enabled=reset.Enabled=false;
-            busy=true;
-            check.Enabled=install.Enabled=remove.Enabled=consent.Enabled=false;
-            status.Text=mode=="Apply"?"正在安装。若本机尚未配对，请在弹出的注册窗口中操作。":"处理中，请稍候…";
+            if(busy)return;
+            bool uninstall=o==remove,move=moving(),show=open.Checked,auto=login.Checked;
+            string target=location.Text;
+            if(move && MessageBox.Show(form,"迁移到 "+target+"？原目录保留备份，配对和设置不变。",Title,
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(uninstall && MessageBox.Show(form,"卸载设备助手？本机身份与配置将保留。",Title,
+                MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            busy=progress.Visible=true;
+            install.Enabled=remove.Enabled=login.Enabled=open.Enabled=browse.Enabled=reset.Enabled=false;
+            status.Text=uninstall?"正在卸载…":"正在检查环境并安装，请稍候…";
+            bool done=false;
             try {
-                bool relocate=moving() && mode!="Uninstall";
-                string result=await Task.Run(()=>Run(mode,destination,relocate));
-                if (mode!="DryRun") {
-                    installed=InstalledRoot();
-                    hint.Visible=installed!=null;
-                    if (installed!=null) location.Text=installed;
-                    label.Text=installed==null?"安装位置（选择父目录）":"安装位置（可更换目录）";
-                }
-                status.Text=mode=="DryRun"?"基础检查通过。实际服务启动仍需安装验证。":mode=="Uninstall"?"已卸载，保留本机身份。":DesktopStatus(result);
-            } catch(Exception ex) {
-                status.Text="操作未完成。";
-                MessageBox.Show(ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
-            } finally {
-                browse.Enabled=reset.Enabled=true;
-                busy=false;
-                check.Enabled=install.Enabled=consent.Enabled=true;
-                refreshLocation();
+                int result=await Task.Run(()=>Execute(uninstall?"Uninstall":"Apply",target,move,show,auto));
+                done=result==0 || result==3;
+                if(result==3)MessageBox.Show(form,"服务已安装，托盘启动未确认。请打开安装目录中的 tray.exe。",Title);
+                if(!done)status.Text="操作未完成，可重试。";
+            } catch(System.ComponentModel.Win32Exception ex){
+                status.Text=ex.NativeErrorCode==1223?"已取消管理员授权。":ex.Message;
+            } catch(Exception ex){status.Text=ex.Message;}
+            finally {
+                busy=progress.Visible=false;
+                install.Enabled=login.Enabled=open.Enabled=browse.Enabled=reset.Enabled=true;
+                update();
             }
+            if(done)form.Close();
         };
-        check.Click+=action; install.Click+=action; remove.Click+=action;
+        install.Click+=action; remove.Click+=action;
+        form.AcceptButton=install;
         Application.Run(form);
         return 0;
     }
