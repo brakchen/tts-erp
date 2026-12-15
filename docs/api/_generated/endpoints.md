@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 228 |
-| 操作（method × path） | 255 |
-| 模型（components.schemas） | 150 |
+| 路径 | 225 |
+| 操作（method × path） | 250 |
+| 模型（components.schemas） | 147 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 115 / readwrite 131 / admin 3
+角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
 
 ## 端点
 
@@ -1135,82 +1135,6 @@ Preset windows, or one explicitly chosen range.
 ``start_date`` and ``end_date`` must be sent together; they replace
 ``period`` with an absolute window shared by every shop.
 ```
-
-### `GET /v2/buy-assistant/refunds` — Get Refunds
-
-- 角色：`readonly`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| limit | query | 否 | integer | default=1000, min=1, max=5000 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/buy-assistant/refunds` — Post Refunds
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-请求体（必填）：`application/json` → `RefundAddRequest`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-批量添加退款记录；已存在的订单号跳过且不覆盖其状态。
-```
-
-### `PATCH /v2/buy-assistant/refunds/{order_no}` — Patch Refund
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| order_no | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `RefundPatchRequest`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `DELETE /v2/buy-assistant/refunds/{order_no}` — Delete Refund Endpoint
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| order_no | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/buy-assistant/suppliers` — Get Suppliers
 
@@ -4025,26 +3949,6 @@ tiktok.after_sales 同步任务每 15 分钟更新）。
 经营驾驶舱；窗口汇总、日趋势与店铺拆分均由 /v2/bi/cockpit 服务端计算。
 ```
 
-### `GET /v2/pages/buy-assistant-refunds` — Buy Assistant Refunds Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `text/html` → string |
-
-说明：
-
-```text
-buy-assistant 退款记录查看页。
-
-功能：插件「退款管理」上报的退款订单台账（订单号/已退货/来源/创建者/时间）。
-已迁移内容在 frontend/src/pages/buy-assistant-refunds/。
-```
-
 ### `GET /v2/pages/daily-video` — Daily Video Page
 
 - 角色：`readonly`
@@ -6428,27 +6332,6 @@ Response shape for ``GET /v2/admin/rate-limit`` (read-only).
 | env_var_current_value | string nullable | 是 | — |
 | env_var_effective_value | integer nullable | 是 | — |
 | middleware_initialized | boolean | 是 | — |
-
-### `RefundAddRequest`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| records | array<`RefundRecordInBody`> | 是 | minItems=1, maxItems=500 |
-
-### `RefundPatchRequest`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| returned | boolean | 是 | — |
-
-### `RefundRecordInBody`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| orderNo | string | 是 | minLength=1, maxLength=64 |
-| returned | boolean | 否 | default=False |
-| source | string enum[hook, manual] | 否 | default='manual' |
-| createdAt | string(date-time) nullable | 否 | — |
 
 ### `Replay`
 

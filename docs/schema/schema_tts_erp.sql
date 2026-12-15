@@ -58,6 +58,11 @@ CREATE SCHEMA config;
 CREATE SCHEMA finance;
 
 
+-- Name: finance_next; Type: SCHEMA; Schema: -; Owner: -
+
+CREATE SCHEMA finance_next;
+
+
 -- Name: fulfillment; Type: SCHEMA; Schema: -; Owner: -
 
 CREATE SCHEMA fulfillment;
@@ -114,6 +119,24 @@ CREATE SCHEMA security;
 
 
 
+
+
+-- Name: currency_code; Type: DOMAIN; Schema: finance_next; Owner: -
+
+CREATE DOMAIN finance_next.currency_code AS text
+	CONSTRAINT currency_code_check CHECK ((VALUE ~ '^[A-Z]{3}$'::text));
+
+
+-- Name: money_value; Type: DOMAIN; Schema: finance_next; Owner: -
+
+CREATE DOMAIN finance_next.money_value AS numeric(20,4)
+	CONSTRAINT money_value_check CHECK ((VALUE <> ALL (ARRAY['NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric])));
+
+
+-- Name: source_key; Type: DOMAIN; Schema: finance_next; Owner: -
+
+CREATE DOMAIN finance_next.source_key AS text
+	CONSTRAINT source_key_check CHECK (((VALUE <> ''::text) AND (VALUE = btrim(VALUE))));
 
 
 -- Name: fn_touch_intercept_configs_updated_at(); Type: FUNCTION; Schema: public; Owner: -
@@ -310,6 +333,113 @@ ALTER TABLE after_sales.cases ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 );
 
 
+-- Name: monitor_changes; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.monitor_changes (
+    id bigint NOT NULL,
+    event_id bigint,
+    actor text NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: monitor_changes_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
+
+ALTER TABLE after_sales.monitor_changes ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME after_sales.monitor_changes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: monitor_events; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.monitor_events (
+    id bigint NOT NULL,
+    group_key text NOT NULL,
+    scope text NOT NULL,
+    shop_pk bigint NOT NULL,
+    spu_pk bigint,
+    reason_group text NOT NULL,
+    cycle integer NOT NULL,
+    state text DEFAULT 'OPEN'::text NOT NULL,
+    owner text,
+    subtype text,
+    note text,
+    review_on date,
+    actor text,
+    last_change text,
+    opened_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_new_order_at timestamp with time zone NOT NULL,
+    closed_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    rule_version integer NOT NULL,
+    close_suggested boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT monitor_events_check CHECK ((((scope = 'shop'::text) AND (spu_pk IS NULL)) OR ((scope = 'spu'::text) AND (spu_pk IS NOT NULL)))),
+    CONSTRAINT monitor_events_state_check CHECK ((state = ANY (ARRAY['OPEN'::text, 'IN_PROGRESS'::text, 'OBSERVING'::text, 'CLOSED'::text])))
+);
+
+
+-- Name: monitor_events_id_seq; Type: SEQUENCE; Schema: after_sales; Owner: -
+
+ALTER TABLE after_sales.monitor_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME after_sales.monitor_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: monitor_evidence; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.monitor_evidence (
+    event_id bigint NOT NULL,
+    case_pk bigint NOT NULL,
+    order_pk bigint NOT NULL,
+    snapshot jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: monitor_outbox; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.monitor_outbox (
+    token text NOT NULL,
+    shop_pk bigint NOT NULL,
+    reason text NOT NULL,
+    level integer NOT NULL,
+    orders bigint[] NOT NULL,
+    status text NOT NULL,
+    reserved_at timestamp with time zone NOT NULL,
+    sent_at timestamp with time zone,
+    message text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: monitor_ticks; Type: TABLE; Schema: after_sales; Owner: -
+
+CREATE TABLE IF NOT EXISTS after_sales.monitor_ticks (
+    shop_pk bigint NOT NULL,
+    version integer NOT NULL,
+    watermark text NOT NULL,
+    unchanged integer NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
 -- Name: reason_alert_send_cases; Type: TABLE; Schema: after_sales; Owner: -
 
 CREATE TABLE IF NOT EXISTS after_sales.reason_alert_send_cases (
@@ -347,6 +477,16 @@ ALTER TABLE after_sales.reason_alert_sends ALTER COLUMN id ADD GENERATED ALWAYS 
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+-- Name: bi_business_history; Type: TABLE; Schema: analytics; Owner: -
+
+CREATE TABLE IF NOT EXISTS analytics.bi_business_history (
+    shop_pk bigint NOT NULL,
+    calculated_at timestamp with time zone NOT NULL,
+    basis text NOT NULL,
+    daily jsonb NOT NULL
 );
 
 
@@ -895,6 +1035,158 @@ ALTER TABLE finance.settlement_transactions ALTER COLUMN id ADD GENERATED ALWAYS
 );
 
 
+-- Name: component_types; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.component_types (
+    component_code text NOT NULL,
+    source_field text NOT NULL,
+    label_zh text NOT NULL,
+    category text NOT NULL,
+    amount_role text NOT NULL,
+    source_order smallint NOT NULL,
+    CONSTRAINT component_types_amount_role_check CHECK ((amount_role = ANY (ARRAY['NET'::text, 'BRIDGE'::text, 'DETAIL'::text]))),
+    CONSTRAINT component_types_check CHECK ((component_code = upper(regexp_replace(source_field, '_amount$'::text, ''::text)))),
+    CONSTRAINT component_types_check1 CHECK (((amount_role = 'NET'::text) = (component_code = 'SETTLEMENT'::text))),
+    CONSTRAINT component_types_check2 CHECK (((amount_role = 'BRIDGE'::text) = (component_code = ANY (ARRAY['REVENUE'::text, 'FEE'::text, 'ADJUSTMENT'::text])))),
+    CONSTRAINT component_types_component_code_check CHECK ((component_code ~ '^[A-Z0-9_]+$'::text)),
+    CONSTRAINT component_types_source_order_check CHECK ((source_order >= 0))
+);
+
+
+-- Name: payouts; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.payouts (
+    id bigint NOT NULL,
+    shop_pk bigint NOT NULL,
+    external_payout_id finance_next.source_key NOT NULL,
+    revision integer NOT NULL,
+    status finance_next.source_key NOT NULL,
+    amount finance_next.money_value,
+    currency finance_next.currency_code,
+    settlement_amount finance_next.money_value,
+    settlement_currency finance_next.currency_code,
+    before_exchange_amount finance_next.money_value,
+    before_exchange_currency finance_next.currency_code,
+    reserve_amount finance_next.money_value,
+    reserve_currency finance_next.currency_code,
+    exchange_rate numeric(30,12),
+    source_created_at timestamp with time zone,
+    source_updated_at timestamp with time zone,
+    paid_at timestamp with time zone,
+    raw_record_id bigint NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    source_digest text NOT NULL,
+    CONSTRAINT payouts_check CHECK (((amount IS NULL) = (currency IS NULL))),
+    CONSTRAINT payouts_check1 CHECK (((settlement_amount IS NULL) = (settlement_currency IS NULL))),
+    CONSTRAINT payouts_check2 CHECK (((before_exchange_amount IS NULL) = (before_exchange_currency IS NULL))),
+    CONSTRAINT payouts_check3 CHECK (((reserve_amount IS NULL) = (reserve_currency IS NULL))),
+    CONSTRAINT payouts_check4 CHECK ((observed_at <= published_at)),
+    CONSTRAINT payouts_exchange_rate_check CHECK (((exchange_rate > (0)::numeric) AND (exchange_rate < 'Infinity'::numeric))),
+    CONSTRAINT payouts_revision_check CHECK ((revision > 0)),
+    CONSTRAINT payouts_source_digest_check CHECK ((source_digest ~ '^[a-f0-9]{64}$'::text))
+);
+
+
+-- Name: payouts_id_seq; Type: SEQUENCE; Schema: finance_next; Owner: -
+
+ALTER TABLE finance_next.payouts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME finance_next.payouts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: settlement_components; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.settlement_components (
+    transaction_id bigint NOT NULL,
+    component_code text NOT NULL,
+    amount finance_next.money_value NOT NULL,
+    currency finance_next.currency_code NOT NULL
+);
+
+
+-- Name: settlement_statements; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.settlement_statements (
+    id bigint NOT NULL,
+    shop_pk bigint NOT NULL,
+    external_statement_id finance_next.source_key NOT NULL,
+    revision integer NOT NULL,
+    external_payout_id finance_next.source_key,
+    payment_status finance_next.source_key,
+    statement_time timestamp with time zone NOT NULL,
+    payment_time timestamp with time zone,
+    period_start date,
+    period_end date,
+    currency finance_next.currency_code NOT NULL,
+    settlement_amount finance_next.money_value,
+    revenue_amount finance_next.money_value,
+    fee_amount finance_next.money_value,
+    adjustment_amount finance_next.money_value,
+    net_sales_amount finance_next.money_value,
+    shipping_cost_amount finance_next.money_value,
+    details_verified boolean DEFAULT false NOT NULL,
+    detail_count integer NOT NULL,
+    shop_evidence text NOT NULL,
+    raw_record_id bigint NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    source_digest text NOT NULL,
+    CONSTRAINT settlement_statements_check CHECK ((period_end >= period_start)),
+    CONSTRAINT settlement_statements_check1 CHECK ((observed_at <= published_at)),
+    CONSTRAINT settlement_statements_detail_count_check CHECK ((detail_count >= 0)),
+    CONSTRAINT settlement_statements_revision_check CHECK ((revision > 0)),
+    CONSTRAINT settlement_statements_shop_evidence_check CHECK ((shop_evidence = ANY (ARRAY['SYNC_SCOPE'::text, 'ORDER'::text, 'PAYOUT'::text, 'VERIFIED'::text]))),
+    CONSTRAINT settlement_statements_source_digest_check CHECK ((source_digest ~ '^[a-f0-9]{64}$'::text))
+);
+
+
+-- Name: settlement_statements_id_seq; Type: SEQUENCE; Schema: finance_next; Owner: -
+
+ALTER TABLE finance_next.settlement_statements ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME finance_next.settlement_statements_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: settlement_transactions; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.settlement_transactions (
+    id bigint NOT NULL,
+    statement_version_id bigint NOT NULL,
+    external_transaction_id finance_next.source_key NOT NULL,
+    transaction_type finance_next.source_key NOT NULL,
+    external_order_id finance_next.source_key,
+    adjustment_order_id finance_next.source_key,
+    adjustment_id finance_next.source_key,
+    transaction_time timestamp with time zone,
+    order_created_at timestamp with time zone,
+    currency finance_next.currency_code NOT NULL,
+    raw_record_id bigint NOT NULL
+);
+
+
+-- Name: settlement_transactions_id_seq; Type: SEQUENCE; Schema: finance_next; Owner: -
+
+ALTER TABLE finance_next.settlement_transactions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME finance_next.settlement_transactions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
 -- Name: shipments; Type: TABLE; Schema: fulfillment; Owner: -
 
 CREATE TABLE IF NOT EXISTS fulfillment.shipments (
@@ -1166,6 +1458,83 @@ CREATE TABLE IF NOT EXISTS integration.sync_jobs (
 
 ALTER TABLE integration.sync_jobs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME integration.sync_jobs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: sync_run_cancellations; Type: TABLE; Schema: integration; Owner: -
+
+CREATE TABLE IF NOT EXISTS integration.sync_run_cancellations (
+    run_id bigint NOT NULL,
+    actor text NOT NULL,
+    reason text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    cancelled_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sync_run_cancellations_reason_check CHECK (((length(btrim(reason)) >= 1) AND (length(btrim(reason)) <= 300)))
+);
+
+
+-- Name: sync_run_reviews; Type: TABLE; Schema: integration; Owner: -
+
+CREATE TABLE IF NOT EXISTS integration.sync_run_reviews (
+    id bigint NOT NULL,
+    run_id bigint NOT NULL,
+    claim_id text,
+    action text NOT NULL,
+    actor text NOT NULL,
+    evidence jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sync_run_reviews_action_check CHECK ((action = ANY (ARRAY['review'::text, 'succeeded'::text, 'failed'::text, 'replay'::text])))
+);
+
+
+-- Name: sync_run_reviews_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
+
+ALTER TABLE integration.sync_run_reviews ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME integration.sync_run_reviews_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: sync_runs; Type: TABLE; Schema: integration; Owner: -
+
+CREATE TABLE IF NOT EXISTS integration.sync_runs (
+    id bigint NOT NULL,
+    job_name text NOT NULL,
+    source text NOT NULL,
+    targets text[] NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    queued_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    successes integer DEFAULT 0 NOT NULL,
+    failures integer DEFAULT 0 NOT NULL,
+    worker_instance text,
+    claim_id text,
+    child_pid integer,
+    heartbeat_at timestamp with time zone,
+    progress_at timestamp with time zone,
+    progress text,
+    replay_of bigint
+);
+
+
+-- Name: sync_runs_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
+
+ALTER TABLE integration.sync_runs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME integration.sync_runs_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1631,6 +2000,23 @@ CREATE TABLE IF NOT EXISTS plugin.ad_campaigns (
 );
 
 
+-- Name: ad_collection_leases; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_collection_leases (
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    instance_id uuid,
+    plugin_version text,
+    lease_generation bigint DEFAULT 0 NOT NULL,
+    acquired_at timestamp with time zone,
+    heartbeat_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    enforced boolean DEFAULT false NOT NULL,
+    task_success_at jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
 -- Name: ad_coverage_daily; Type: TABLE; Schema: plugin; Owner: -
 
 CREATE TABLE IF NOT EXISTS plugin.ad_coverage_daily (
@@ -1678,7 +2064,10 @@ CREATE TABLE IF NOT EXISTS plugin.ad_daily (
     onsite_mixed_real_roi2_shopping numeric(20,4),
     metrics_extra jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    observed_at timestamp with time zone,
+    source_kind text DEFAULT 'daily'::text NOT NULL,
+    snapshot_id text
 );
 
 
@@ -1731,6 +2120,75 @@ ALTER TABLE plugin.ad_raw_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+-- Name: ad_sync_runs; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_sync_runs (
+    snapshot_id text NOT NULL,
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    endpoint text NOT NULL,
+    day date NOT NULL,
+    started_observed_at timestamp with time zone NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    listed_campaign_count integer NOT NULL,
+    selected_campaign_ids jsonb NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    instance_id uuid,
+    lease_generation bigint,
+    superseded_at timestamp with time zone,
+    CONSTRAINT ck_ad_sync_runs_listed_count CHECK ((listed_campaign_count >= 0)),
+    CONSTRAINT ck_ad_sync_runs_selected_type CHECK ((jsonb_typeof(selected_campaign_ids) = 'array'::text))
+);
+
+
+-- Name: ad_sync_snapshot_parts; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_sync_snapshot_parts (
+    snapshot_id text NOT NULL,
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    endpoint text NOT NULL,
+    campaign_id text NOT NULL,
+    day date NOT NULL,
+    chunk_index integer NOT NULL,
+    chunk_count integer NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    request_id text,
+    payload_hash text NOT NULL,
+    rows jsonb NOT NULL,
+    total_count integer,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_ad_sync_snapshot_parts_chunk CHECK (((chunk_index >= 1) AND (chunk_count >= 1) AND (chunk_index <= chunk_count))),
+    CONSTRAINT ck_ad_sync_snapshot_parts_hash CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT ck_ad_sync_snapshot_parts_rows CHECK ((jsonb_typeof(rows) = 'array'::text)),
+    CONSTRAINT ck_ad_sync_snapshot_parts_total_count CHECK ((total_count >= 0))
+);
+
+
+-- Name: ad_sync_snapshots; Type: TABLE; Schema: plugin; Owner: -
+
+CREATE TABLE IF NOT EXISTS plugin.ad_sync_snapshots (
+    seller_id text NOT NULL,
+    advertiser_id text NOT NULL,
+    endpoint text NOT NULL,
+    campaign_id text NOT NULL,
+    day date NOT NULL,
+    last_kind text NOT NULL,
+    last_snapshot_id text NOT NULL,
+    last_request_id text,
+    observed_at timestamp with time zone NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_replay_at timestamp with time zone,
+    row_count integer NOT NULL,
+    payload_hash text NOT NULL,
+    CONSTRAINT ck_ad_sync_snapshots_hash CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT ck_ad_sync_snapshots_kind CHECK ((last_kind = ANY (ARRAY['daily'::text, 'today'::text]))),
+    CONSTRAINT ck_ad_sync_snapshots_row_count CHECK ((row_count >= 0))
 );
 
 
@@ -1887,33 +2345,6 @@ CREATE TABLE IF NOT EXISTS plugin.alibaba_refunds (
 
 ALTER TABLE plugin.alibaba_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME plugin.alibaba_refunds_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
--- Name: buy_assistant_refunds; Type: TABLE; Schema: plugin; Owner: -
-
-CREATE TABLE IF NOT EXISTS plugin.buy_assistant_refunds (
-    id bigint NOT NULL,
-    order_no text NOT NULL,
-    returned boolean DEFAULT false NOT NULL,
-    source text DEFAULT 'manual'::text NOT NULL,
-    created_by text DEFAULT ''::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_buy_assistant_refunds_order_no_length CHECK (((length(order_no) >= 1) AND (length(order_no) <= 64))),
-    CONSTRAINT ck_buy_assistant_refunds_source CHECK ((source = ANY (ARRAY['hook'::text, 'manual'::text])))
-);
-
-
--- Name: buy_assistant_refunds_id_seq; Type: SEQUENCE; Schema: plugin; Owner: -
-
-ALTER TABLE plugin.buy_assistant_refunds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME plugin.buy_assistant_refunds_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3220,7 +3651,11 @@ CREATE TABLE IF NOT EXISTS reporting.profit_forecast_runs (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_pf_run_basis CHECK (((valuation_basis = ANY (ARRAY['as_of'::text, 'restated'::text])) AND ((valuation_basis = 'restated'::text) OR (cost_as_of <= cutoff_at)))),
     CONSTRAINT ck_pf_run_count CHECK ((order_count >= 0)),
-    CONSTRAINT ck_pf_run_cutoff CHECK ((cutoff_at = (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))),
+    CONSTRAINT ck_pf_run_cutoff CHECK (
+CASE
+    WHEN ((manifest -> 'data_flags'::text) ? 'production_intraday'::text) THEN ((valuation_basis = 'as_of'::text) AND (model_version = 'stage-eb-v15'::text) AND (strategy = 'age_half'::text) AND (NOT ((manifest -> 'data_flags'::text) ? 'production_daily'::text)) AND (cutoff_at > ((as_of_date)::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text)) AND (cutoff_at < (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text)))
+    ELSE (cutoff_at = (((as_of_date + 1))::timestamp without time zone AT TIME ZONE 'Asia/Ho_Chi_Minh'::text))
+END),
     CONSTRAINT ck_pf_run_hash CHECK ((input_hash ~ '^[0-9a-fA-F]{64}$'::text)),
     CONSTRAINT ck_pf_run_manifest CHECK ((jsonb_typeof(manifest) = 'object'::text))
 );
@@ -3797,6 +4232,42 @@ ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT cases_pkey PRIMARY KEY (id);
 
 
+-- Name: monitor_changes monitor_changes_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_changes
+    ADD CONSTRAINT monitor_changes_pkey PRIMARY KEY (id);
+
+
+-- Name: monitor_events monitor_events_group_key_cycle_key; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_events
+    ADD CONSTRAINT monitor_events_group_key_cycle_key UNIQUE (group_key, cycle);
+
+
+-- Name: monitor_events monitor_events_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_events
+    ADD CONSTRAINT monitor_events_pkey PRIMARY KEY (id);
+
+
+-- Name: monitor_evidence monitor_evidence_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_evidence
+    ADD CONSTRAINT monitor_evidence_pkey PRIMARY KEY (event_id, case_pk);
+
+
+-- Name: monitor_outbox monitor_outbox_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_outbox
+    ADD CONSTRAINT monitor_outbox_pkey PRIMARY KEY (token);
+
+
+-- Name: monitor_ticks monitor_ticks_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_ticks
+    ADD CONSTRAINT monitor_ticks_pkey PRIMARY KEY (shop_pk);
+
+
 -- Name: reason_alert_send_cases reason_alert_send_cases_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
 
 ALTER TABLE ONLY after_sales.reason_alert_send_cases
@@ -3819,6 +4290,12 @@ ALTER TABLE ONLY after_sales.case_lines
 
 ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT uq_cases_account_ext UNIQUE (shop_pk, external_case_id);
+
+
+-- Name: bi_business_history bi_business_history_pkey; Type: CONSTRAINT; Schema: analytics; Owner: -
+
+ALTER TABLE ONLY analytics.bi_business_history
+    ADD CONSTRAINT bi_business_history_pkey PRIMARY KEY (shop_pk);
 
 
 -- Name: bi_scope_daily pk_bi_scope_daily; Type: CONSTRAINT; Schema: analytics; Owner: -
@@ -4001,6 +4478,78 @@ ALTER TABLE ONLY finance.settlement_transactions
     ADD CONSTRAINT uq_settlement_txn_stmt_ext UNIQUE (settlement_statement_id, external_transaction_id);
 
 
+-- Name: component_types component_types_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.component_types
+    ADD CONSTRAINT component_types_pkey PRIMARY KEY (component_code);
+
+
+-- Name: component_types component_types_source_field_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.component_types
+    ADD CONSTRAINT component_types_source_field_key UNIQUE (source_field);
+
+
+-- Name: component_types component_types_source_order_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.component_types
+    ADD CONSTRAINT component_types_source_order_key UNIQUE (source_order);
+
+
+-- Name: payouts payouts_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.payouts
+    ADD CONSTRAINT payouts_pkey PRIMARY KEY (id);
+
+
+-- Name: payouts payouts_shop_pk_external_payout_id_revision_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.payouts
+    ADD CONSTRAINT payouts_shop_pk_external_payout_id_revision_key UNIQUE (shop_pk, external_payout_id, revision);
+
+
+-- Name: settlement_components settlement_components_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_components
+    ADD CONSTRAINT settlement_components_pkey PRIMARY KEY (transaction_id, component_code);
+
+
+-- Name: settlement_statements settlement_statements_id_currency_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_statements
+    ADD CONSTRAINT settlement_statements_id_currency_key UNIQUE (id, currency);
+
+
+-- Name: settlement_statements settlement_statements_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_statements
+    ADD CONSTRAINT settlement_statements_pkey PRIMARY KEY (id);
+
+
+-- Name: settlement_statements settlement_statements_shop_pk_external_statement_id_revisio_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_statements
+    ADD CONSTRAINT settlement_statements_shop_pk_external_statement_id_revisio_key UNIQUE (shop_pk, external_statement_id, revision);
+
+
+-- Name: settlement_transactions settlement_transactions_id_currency_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_transactions
+    ADD CONSTRAINT settlement_transactions_id_currency_key UNIQUE (id, currency);
+
+
+-- Name: settlement_transactions settlement_transactions_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_transactions
+    ADD CONSTRAINT settlement_transactions_pkey PRIMARY KEY (id);
+
+
+-- Name: settlement_transactions settlement_transactions_statement_version_id_external_trans_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_transactions
+    ADD CONSTRAINT settlement_transactions_statement_version_id_external_trans_key UNIQUE (statement_version_id, external_transaction_id);
+
+
 -- Name: shipments shipments_pkey; Type: CONSTRAINT; Schema: fulfillment; Owner: -
 
 ALTER TABLE ONLY fulfillment.shipments
@@ -4083,6 +4632,36 @@ ALTER TABLE ONLY integration.sync_issues
 
 ALTER TABLE ONLY integration.sync_jobs
     ADD CONSTRAINT sync_jobs_pkey PRIMARY KEY (id);
+
+
+-- Name: sync_run_cancellations sync_run_cancellations_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_cancellations
+    ADD CONSTRAINT sync_run_cancellations_pkey PRIMARY KEY (run_id);
+
+
+-- Name: sync_run_reviews sync_run_reviews_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_pkey PRIMARY KEY (id);
+
+
+-- Name: sync_run_reviews sync_run_reviews_run_id_action_key; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_run_id_action_key UNIQUE (run_id, action);
+
+
+-- Name: sync_runs sync_runs_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_runs
+    ADD CONSTRAINT sync_runs_pkey PRIMARY KEY (id);
+
+
+-- Name: sync_runs sync_runs_replay_of_key; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_runs
+    ADD CONSTRAINT sync_runs_replay_of_key UNIQUE (replay_of);
 
 
 -- Name: tiktok_app_credentials tiktok_app_credentials_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
@@ -4253,6 +4832,12 @@ ALTER TABLE ONLY plugin.ad_campaigns
     ADD CONSTRAINT ad_campaigns_pkey PRIMARY KEY (seller_id, advertiser_id, campaign_id);
 
 
+-- Name: ad_collection_leases ad_collection_leases_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_collection_leases
+    ADD CONSTRAINT ad_collection_leases_pkey PRIMARY KEY (seller_id, advertiser_id);
+
+
 -- Name: ad_coverage_daily ad_coverage_daily_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.ad_coverage_daily
@@ -4269,6 +4854,12 @@ ALTER TABLE ONLY plugin.ad_daily
 
 ALTER TABLE ONLY plugin.ad_raw_log
     ADD CONSTRAINT ad_raw_log_pkey PRIMARY KEY (id);
+
+
+-- Name: ad_sync_runs ad_sync_runs_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_sync_runs
+    ADD CONSTRAINT ad_sync_runs_pkey PRIMARY KEY (snapshot_id);
 
 
 -- Name: after_sale_items after_sale_items_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -4301,12 +4892,6 @@ ALTER TABLE ONLY plugin.alibaba_refunds
     ADD CONSTRAINT alibaba_refunds_pkey PRIMARY KEY (id);
 
 
--- Name: buy_assistant_refunds buy_assistant_refunds_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.buy_assistant_refunds
-    ADD CONSTRAINT buy_assistant_refunds_pkey PRIMARY KEY (id);
-
-
 -- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
@@ -4329,6 +4914,12 @@ ALTER TABLE ONLY plugin.campaign_opt_logs
 
 ALTER TABLE ONLY plugin.campaign_opt_logs
     ADD CONSTRAINT campaign_opt_logs_pkey PRIMARY KEY (id);
+
+
+-- Name: ad_daily ck_ad_daily_source_kind; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE plugin.ad_daily
+    ADD CONSTRAINT ck_ad_daily_source_kind CHECK ((source_kind = ANY (ARRAY['daily'::text, 'today'::text]))) NOT VALID;
 
 
 -- Name: ad_raw_log ck_ad_raw_log_kind; Type: CHECK CONSTRAINT; Schema: plugin; Owner: -
@@ -4415,6 +5006,18 @@ ALTER TABLE ONLY plugin.orders
     ADD CONSTRAINT orders_pkey PRIMARY KEY (id);
 
 
+-- Name: ad_sync_snapshot_parts pk_ad_sync_snapshot_parts; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_sync_snapshot_parts
+    ADD CONSTRAINT pk_ad_sync_snapshot_parts PRIMARY KEY (snapshot_id, seller_id, advertiser_id, endpoint, campaign_id, day, chunk_index);
+
+
+-- Name: ad_sync_snapshots pk_ad_sync_snapshots; Type: CONSTRAINT; Schema: plugin; Owner: -
+
+ALTER TABLE ONLY plugin.ad_sync_snapshots
+    ADD CONSTRAINT pk_ad_sync_snapshots PRIMARY KEY (seller_id, advertiser_id, endpoint, campaign_id, day);
+
+
 -- Name: plugin_logs plugin_logs_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.plugin_logs
@@ -4485,12 +5088,6 @@ ALTER TABLE ONLY plugin.alibaba_orders
 
 ALTER TABLE ONLY plugin.alibaba_refunds
     ADD CONSTRAINT uq_alibaba_refunds_account_refund UNIQUE (account_id, refund_id);
-
-
--- Name: buy_assistant_refunds uq_buy_assistant_refunds_order_no; Type: CONSTRAINT; Schema: plugin; Owner: -
-
-ALTER TABLE ONLY plugin.buy_assistant_refunds
-    ADD CONSTRAINT uq_buy_assistant_refunds_order_no UNIQUE (order_no);
 
 
 -- Name: order_details uq_order_details_shop_order; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -5034,6 +5631,21 @@ CREATE INDEX IF NOT EXISTS ix_cases_shop_status ON after_sales.cases USING btree
 CREATE INDEX IF NOT EXISTS ix_reason_alert_sends_key_day ON after_sales.reason_alert_sends USING btree (spu_pk, reason_code, sent_at);
 
 
+-- Name: monitor_recent; Type: INDEX; Schema: after_sales; Owner: -
+
+CREATE INDEX IF NOT EXISTS monitor_recent ON after_sales.monitor_outbox USING btree (shop_pk, reason, reserved_at DESC);
+
+
+-- Name: monitor_shop_open; Type: INDEX; Schema: after_sales; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS monitor_shop_open ON after_sales.monitor_events USING btree (shop_pk, reason_group) WHERE ((spu_pk IS NULL) AND (state <> 'CLOSED'::text));
+
+
+-- Name: monitor_spu_open; Type: INDEX; Schema: after_sales; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS monitor_spu_open ON after_sales.monitor_events USING btree (shop_pk, spu_pk, reason_group) WHERE ((spu_pk IS NOT NULL) AND (state <> 'CLOSED'::text));
+
+
 -- Name: ix_bi_scope_daily_report_day; Type: INDEX; Schema: analytics; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_bi_scope_daily_report_day ON analytics.bi_scope_daily USING btree (report_day);
@@ -5189,6 +5801,36 @@ CREATE INDEX IF NOT EXISTS ix_settlement_txn_sales_order ON finance.settlement_t
 CREATE UNIQUE INDEX IF NOT EXISTS uq_settlement_statements_ext ON finance.settlement_statements USING btree (external_statement_id);
 
 
+-- Name: component_by_code; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS component_by_code ON finance_next.settlement_components USING btree (component_code, transaction_id) INCLUDE (amount);
+
+
+-- Name: payouts_shop_paid; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS payouts_shop_paid ON finance_next.payouts USING btree (shop_pk, paid_at DESC);
+
+
+-- Name: stmt_payout; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS stmt_payout ON finance_next.settlement_statements USING btree (shop_pk, external_payout_id) WHERE (external_payout_id IS NOT NULL);
+
+
+-- Name: stmt_shop_day; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS stmt_shop_day ON finance_next.settlement_statements USING btree (shop_pk, statement_time DESC);
+
+
+-- Name: txn_adjust_order; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS txn_adjust_order ON finance_next.settlement_transactions USING btree (adjustment_order_id) WHERE (adjustment_order_id IS NOT NULL);
+
+
+-- Name: txn_order; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS txn_order ON finance_next.settlement_transactions USING btree (external_order_id, statement_version_id) WHERE (external_order_id IS NOT NULL);
+
+
 -- Name: ix_shipments_status; Type: INDEX; Schema: fulfillment; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_shipments_status ON fulfillment.shipments USING btree (status);
@@ -5272,6 +5914,11 @@ CREATE INDEX IF NOT EXISTS ix_sync_jobs_name_started ON integration.sync_jobs US
 -- Name: ix_tiktok_app_credentials_shop_service_revision; Type: INDEX; Schema: integration; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_tiktok_app_credentials_shop_service_revision ON integration.tiktok_app_credentials USING btree (shop_pk, service_id, revision);
+
+
+-- Name: sync_runs_active; Type: INDEX; Schema: integration; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS sync_runs_active ON integration.sync_runs USING btree (job_name) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text, 'needs_review'::text]));
 
 
 -- Name: ix_digital_human_assets_asset; Type: INDEX; Schema: media; Owner: -
@@ -5519,6 +6166,16 @@ CREATE INDEX IF NOT EXISTS ix_ad_daily_seller_endpoint_day ON plugin.ad_daily US
 CREATE INDEX IF NOT EXISTS ix_ad_raw_log_empty_observation ON plugin.ad_raw_log USING btree (seller_id, endpoint, kind, day) INCLUDE (advertiser_id, campaign_id) WHERE ((empty_table_success IS TRUE) AND (campaign_id IS NOT NULL));
 
 
+-- Name: ix_ad_sync_runs_scope_day_observed; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_ad_sync_runs_scope_day_observed ON plugin.ad_sync_runs USING btree (seller_id, advertiser_id, endpoint, day, observed_at DESC) WHERE (completed_at IS NOT NULL);
+
+
+-- Name: ix_ad_sync_snapshots_seller_received; Type: INDEX; Schema: plugin; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_ad_sync_snapshots_seller_received ON plugin.ad_sync_snapshots USING btree (seller_id, received_at DESC);
+
+
 -- Name: ix_after_sale_items_shop_cancel; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_after_sale_items_shop_cancel ON plugin.after_sale_items USING btree (shop_id, cancel_id);
@@ -5562,11 +6219,6 @@ CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_account ON plugin.alibaba_refunds 
 -- Name: ix_alibaba_refunds_order; Type: INDEX; Schema: plugin; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_alibaba_refunds_order ON plugin.alibaba_refunds USING btree (account_id, order_id);
-
-
--- Name: ix_buy_assistant_refunds_created; Type: INDEX; Schema: plugin; Owner: -
-
-CREATE INDEX IF NOT EXISTS ix_buy_assistant_refunds_created ON plugin.buy_assistant_refunds USING btree (created_at DESC);
 
 
 -- Name: ix_buy_assistant_supplier_logs_created; Type: INDEX; Schema: plugin; Owner: -
@@ -5854,6 +6506,31 @@ CREATE OR REPLACE TRIGGER trg_after_sales_case_lines_touch BEFORE UPDATE ON afte
 CREATE OR REPLACE TRIGGER trg_after_sales_cases_touch BEFORE UPDATE ON after_sales.cases FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: monitor_changes trg_after_sales_monitor_changes_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_monitor_changes_touch BEFORE UPDATE ON after_sales.monitor_changes FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: monitor_events trg_after_sales_monitor_events_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_monitor_events_touch BEFORE UPDATE ON after_sales.monitor_events FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: monitor_evidence trg_after_sales_monitor_evidence_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_monitor_evidence_touch BEFORE UPDATE ON after_sales.monitor_evidence FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: monitor_outbox trg_after_sales_monitor_outbox_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_monitor_outbox_touch BEFORE UPDATE ON after_sales.monitor_outbox FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: monitor_ticks trg_after_sales_monitor_ticks_touch; Type: TRIGGER; Schema: after_sales; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_after_sales_monitor_ticks_touch BEFORE UPDATE ON after_sales.monitor_ticks FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: reason_alert_send_cases trg_after_sales_reason_alert_send_cases_touch; Type: TRIGGER; Schema: after_sales; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_after_sales_reason_alert_send_cases_touch BEFORE UPDATE ON after_sales.reason_alert_send_cases FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -5984,6 +6661,21 @@ CREATE OR REPLACE TRIGGER trg_integration_sync_jobs_touch BEFORE UPDATE ON integ
 CREATE OR REPLACE TRIGGER trg_integration_tiktok_app_credentials_touch BEFORE UPDATE ON integration.tiktok_app_credentials FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: sync_run_cancellations trg_sync_run_cancellations_touch; Type: TRIGGER; Schema: integration; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_sync_run_cancellations_touch BEFORE UPDATE ON integration.sync_run_cancellations FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: sync_run_reviews trg_sync_run_reviews_touch; Type: TRIGGER; Schema: integration; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_sync_run_reviews_touch BEFORE UPDATE ON integration.sync_run_reviews FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: sync_runs trg_sync_runs_touch; Type: TRIGGER; Schema: integration; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_sync_runs_touch BEFORE UPDATE ON integration.sync_runs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: digital_human_assets trg_digital_human_assets_touch; Type: TRIGGER; Schema: media; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_digital_human_assets_touch BEFORE UPDATE ON media.digital_human_assets FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -6092,11 +6784,6 @@ CREATE OR REPLACE TRIGGER trg_plugin_alibaba_orders_touch BEFORE UPDATE ON plugi
 -- Name: alibaba_refunds trg_plugin_alibaba_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_plugin_alibaba_refunds_touch BEFORE UPDATE ON plugin.alibaba_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: buy_assistant_refunds trg_plugin_buy_assistant_refunds_touch; Type: TRIGGER; Schema: plugin; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_plugin_buy_assistant_refunds_touch BEFORE UPDATE ON plugin.buy_assistant_refunds FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: buy_assistant_suppliers trg_plugin_buy_assistant_suppliers_touch; Type: TRIGGER; Schema: plugin; Owner: -
@@ -6277,6 +6964,18 @@ ALTER TABLE ONLY after_sales.cases
 
 ALTER TABLE ONLY after_sales.cases
     ADD CONSTRAINT cases_sales_order_id_fkey FOREIGN KEY (order_pk) REFERENCES commerce.sales_orders(id) ON DELETE RESTRICT;
+
+
+-- Name: monitor_changes monitor_changes_event_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_changes
+    ADD CONSTRAINT monitor_changes_event_id_fkey FOREIGN KEY (event_id) REFERENCES after_sales.monitor_events(id);
+
+
+-- Name: monitor_evidence monitor_evidence_event_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
+
+ALTER TABLE ONLY after_sales.monitor_evidence
+    ADD CONSTRAINT monitor_evidence_event_id_fkey FOREIGN KEY (event_id) REFERENCES after_sales.monitor_events(id);
 
 
 -- Name: reason_alert_send_cases reason_alert_send_cases_case_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
@@ -6471,6 +7170,54 @@ ALTER TABLE ONLY finance.settlement_transactions
     ADD CONSTRAINT settlement_transactions_settlement_statement_id_fkey FOREIGN KEY (settlement_statement_id) REFERENCES finance.settlement_statements(id) ON DELETE RESTRICT;
 
 
+-- Name: payouts payouts_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.payouts
+    ADD CONSTRAINT payouts_raw_record_id_fkey FOREIGN KEY (raw_record_id) REFERENCES integration.raw_records(id);
+
+
+-- Name: payouts payouts_shop_pk_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.payouts
+    ADD CONSTRAINT payouts_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id);
+
+
+-- Name: settlement_components settlement_components_component_code_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_components
+    ADD CONSTRAINT settlement_components_component_code_fkey FOREIGN KEY (component_code) REFERENCES finance_next.component_types(component_code);
+
+
+-- Name: settlement_components settlement_components_transaction_id_currency_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_components
+    ADD CONSTRAINT settlement_components_transaction_id_currency_fkey FOREIGN KEY (transaction_id, currency) REFERENCES finance_next.settlement_transactions(id, currency);
+
+
+-- Name: settlement_statements settlement_statements_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_statements
+    ADD CONSTRAINT settlement_statements_raw_record_id_fkey FOREIGN KEY (raw_record_id) REFERENCES integration.raw_records(id);
+
+
+-- Name: settlement_statements settlement_statements_shop_pk_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_statements
+    ADD CONSTRAINT settlement_statements_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id);
+
+
+-- Name: settlement_transactions settlement_transactions_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_transactions
+    ADD CONSTRAINT settlement_transactions_raw_record_id_fkey FOREIGN KEY (raw_record_id) REFERENCES integration.raw_records(id);
+
+
+-- Name: settlement_transactions settlement_transactions_statement_version_id_currency_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.settlement_transactions
+    ADD CONSTRAINT settlement_transactions_statement_version_id_currency_fkey FOREIGN KEY (statement_version_id, currency) REFERENCES finance_next.settlement_statements(id, currency);
+
+
 -- Name: shipments shipments_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: fulfillment; Owner: -
 
 ALTER TABLE ONLY fulfillment.shipments
@@ -6505,6 +7252,24 @@ ALTER TABLE ONLY integration.raw_records
 
 ALTER TABLE ONLY integration.sync_jobs
     ADD CONSTRAINT sync_jobs_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES integration.credentials(id) ON DELETE SET NULL;
+
+
+-- Name: sync_run_cancellations sync_run_cancellations_run_id_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_cancellations
+    ADD CONSTRAINT sync_run_cancellations_run_id_fkey FOREIGN KEY (run_id) REFERENCES integration.sync_runs(id);
+
+
+-- Name: sync_run_reviews sync_run_reviews_run_id_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_run_id_fkey FOREIGN KEY (run_id) REFERENCES integration.sync_runs(id);
+
+
+-- Name: sync_runs sync_runs_replay_of_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_runs
+    ADD CONSTRAINT sync_runs_replay_of_fkey FOREIGN KEY (replay_of) REFERENCES integration.sync_runs(id);
 
 
 -- Name: tiktok_app_credentials tiktok_app_credentials_shop_pk_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -

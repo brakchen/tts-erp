@@ -143,7 +143,7 @@ def _build_routes(app: FastAPI) -> None:
     # 详见 docs/archive/chrome-ext-order-sync-design.md。
     app.include_router(order_sync.router)
     app.include_router(alibaba_refunds.router)
-    # buy-assistant 插件（妙手 ERP 采购助手）退款管理台账（GET readonly，写 readwrite）。
+    # buy-assistant 插件（妙手 ERP 采购助手）支揽率供应商台账（GET readonly，写 readwrite）。
     app.include_router(buy_assistant.router)
     # alibaba-collector 插件（1688 买家订单采集）数据同步（readwrite；与 order-sync 同级）。
     # 接口逆向分析见 miaoshou 仓库 docs/1688-order-api.md。

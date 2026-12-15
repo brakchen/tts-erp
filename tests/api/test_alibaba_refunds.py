@@ -125,13 +125,16 @@ def test_gate(
                 ).status_code
                 == 403
             )
-    old = ua_role_factory(
-        "test_ua_old", api_tier="readwrite", permissions=("page:buy-assistant-refunds",)
-    )
     new = ua_role_factory(
         "test_ua_new", api_tier="readonly", permissions=("page:alibaba-refunds",)
     )
-    for role in ("viewer", "operator", old, new, "admin"):
+    supplier = ua_role_factory(
+        "test_ua_supplier",
+        api_tier="readwrite",
+        permissions=("page:buy-assistant-suppliers",),
+    )
+    denied = ua_role_factory("test_ua_denied", api_tier="readwrite", permissions=())
+    for role in ("viewer", "operator", new, "admin", supplier, denied):
         user = ua_user_factory("test_ua_" + role, roles=(role,))
         api_client.cookies.set(SESSION_COOKIE_NAME, ua_session_factory(user.user_id))
         for path in paths:
@@ -139,10 +142,33 @@ def test_gate(
             assert api_client.get(path).status_code == (
                 expected if role in (new, "admin") else 403
             )
-        if role == old:
-            assert api_client.get("/v2/pages/buy-assistant-refunds").status_code == 200
-        if role == new:
-            assert api_client.get("/v2/buy-assistant/refunds").status_code == 403
+
+        assert api_client.get(
+            "/v2/buy-assistant/suppliers?names=TEST_shop"
+        ).status_code == (200 if role in ("admin", "operator", supplier) else 403)
+
+
+def test_retired_ledger(api_client, admin_key, db_session):
+    from sqlalchemy import text
+
+    assert (
+        db_session.scalar(text("select to_regclass('plugin.buy_assistant_refunds')"))
+        is None
+    )
+    assert (
+        db_session.scalar(
+            text(
+                "select count(*) from security.permissions where code='page:buy-assistant-refunds'"
+            )
+        )
+        == 0
+    )
+    headers = {"Authorization": "Bearer " + admin_key}
+    for path in ("/v2/pages/buy-assistant-refunds", "/v2/buy-assistant/refunds"):
+        assert api_client.get(path, headers=headers).status_code == 404
+    assert not any(
+        "/buy-assistant/refunds" in path for path in api_client.app.openapi()["paths"]
+    )
 
 
 @pytest.fixture

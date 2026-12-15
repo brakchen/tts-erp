@@ -70,7 +70,6 @@ credential kinds:
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`（后两项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
-| 采购助手退货标记（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
 | buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
@@ -765,55 +764,12 @@ SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计�
 生产上线先由人工执行 `0078_ad_campaign_status` 迁移及 API 发布，再发布插件。
 旧插件 `daily/today` 无需同步升级；新插件遇旧服务端拒绝须保留失败，不得记录成功。
 
-### buy-assistant 退款管理（`/v2/buy-assistant/refunds`）
-
-buy-assistant（妙手 ERP 采购助手）插件「退款管理」tab 的后台留存。
-记录是**运营手工维护的台账**（点「取消出货信息」自动记录或手工录入订单号），
-与 TikTok 抓取的售后事实（plugin.after_sales）无关。全站共享一份列表：
-ERP 数据查看页（cookie 会话）与插件（API key）读写同一份台账；
-`createdBy` 记录创建者（`user:<用户名>` 或 `key:<哈希前缀>`），仅用于展示溯源。
-GET 需 **readonly**，写需 **readwrite**。
-
-#### `GET /v2/buy-assistant/refunds?limit=1000`
-
-按创建时间倒序返回记录（上限 5000）。响应 `data.records[]`：
-
-```json
-{"orderNo": "5789...", "returned": false, "source": "hook",
- "createdBy": "key:<哈希前8位>",
- "createdAt": "2026-11-30T08:00:00+00:00", "updatedAt": "..."}
-```
-
-`source` ∈ `{hook, manual}`：hook = 「取消出货信息」点击自动记录。
-
-#### `POST /v2/buy-assistant/refunds`
-
-批量添加，按 `order_no` 幂等去重；已存在的订单号跳过，
-不覆盖其 `returned` 状态。Body：
-
-```json
-{"records": [{"orderNo": "5789...", "source": "hook",
-              "createdAt": "2026-11-30T08:00:00Z"}]}
-```
-
-- `records` 1–500 条；`createdAt` 可选（须带时区，缺省为服务器时间），
-  用于插件本地历史记录迁移时保留原始时间
-- 响应 `data`：`{"added": [...], "existing": [...]}`（按输入顺序）
-
-#### `PATCH /v2/buy-assistant/refunds/{orderNo}`
-
-Body `{"returned": true}`；记录不存在返回 404 `NOT_FOUND`。
-
-#### `DELETE /v2/buy-assistant/refunds/{orderNo}`
-
-删除一条记录；不存在返回 404 `NOT_FOUND`。
-
 ### buy-assistant 支揽率供应商台账（`/v2/buy-assistant/suppliers`）
 
 buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽率」按钮，
 点击后调详情页 shopcard 接口拿到支揽率等店铺指标并上报本端点留存；
 图搜页扫描时按店铺名批量 GET，有记录直接展示，没有才显示按钮。
-全站共享一份台账（与退款台账同策略），GET 需 **readonly**，写需 **readwrite**。
+全站共享一份台账（站点会话需 `page:buy-assistant-suppliers`，仅继承已有供应商访问授权，插件凭据沿用原档位），GET 需 **readonly**，写需 **readwrite**。
 
 身份键是稳定的卖家身份：有数字 `sellerUserId` 时用 user:<sellerUserId>（同一卖家
 `b2b-...` 后缀变化不会新增行），否则用登录名 member:<sellerMemberId>。
