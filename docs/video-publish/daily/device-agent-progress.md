@@ -260,3 +260,5 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 本地临时证书、测试账号与绑定、临时节点身份，挂载 ERP 构建资源及测试页面外壳，非控制辅助数据用替身。两个 Edge 标签页走真实登录、设备绑定查询、领票、WSS 网关、ERP 心跳和释放。Windows Go 测试进程用 runConnected，注入临时 TLS 信任与日志，执行节点启动、配置拉取回执、ADB 发现、真实控制和续租。无手工续租和时钟推进。
 - 2 个会话，10 次心跳 HTTP 200，两个节点端会话各成功续租 5 次。数据库按时点采样到两路各 4、5 次延期，首路第 5 次后先关闭。第 94 秒同一 sid 和代次剩余约 73、75 秒，均能按键且对方前台不变。单路释放后另一台仍可操作。两条租约均清理，手机仍保持 ADB Wi-Fi 连接。未改生产或安装包。
 - 下一步仍为 T34 的 Windows 干净虚机安装回退、CI、签名和长稳等未验收项，本次不覆盖生产反向代理或已安装 SCM 服务。
+### T33 2.0.9 桌面账户默认授权
+- feature/astra 基线 1696908d。交互安装和更新默认授予当前桌面账户操作员权限，保留失败回退、管理员操作边界和静默模式。注册契约未变。PowerShell 函数替身测试首次、重复、静默及无法识别桌面通过。go test ./internal/localapi ./internal/enroll ./internal/agent 和离线构建、EXE --check --allow-development 通过。Windows-EXE-2.0.9 未签名测试包 SHA256 a1c4223152fc018ba1f9aeb1bd168a45fa35b974e57e0074063c9a0f6e54bd80。下一项 T34 干净机 UAC 与账户组写入实测，未变更本机安装。

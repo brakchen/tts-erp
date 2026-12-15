@@ -6,7 +6,7 @@
 
 安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略、管理员权限和 WebView2 Evergreen x64。离线环境预先准备微软签名的独立运行时，缺少时安装程序会停止。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
 
-默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，后续登录仍自动启动。服务报告需要注册时，管理员向导弹出注册窗口，可稍后处理。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。安装时管理员可核对并授权当前桌面用户加入本机 TtsDeviceAgentUsers。选择否不会新增权限。服务启动时读取直接用户成员，若组无法枚举或使用嵌套组，需重新登录。组成员变动后重启服务并重新登录以刷新访问权限。操作员能查看、暂停和断开。管理操作需右键托盘并选「以管理员身份打开管理窗口」，使用结束后关闭该窗口。
+默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，后续登录仍自动启动。服务报告需要注册时，管理员向导弹出注册窗口，可稍后处理。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。交互安装或更新默认将当前桌面用户加入本机 TtsDeviceAgentUsers，无需单独确认。静默安装未指定 -LaunchTray 时不自动授权。服务启动时读取直接用户成员，若组无法枚举或使用嵌套组，需重新登录。组成员变动后重启服务并重新登录以刷新访问权限。操作员能查看、暂停和断开。管理操作需右键托盘并选「以管理员身份打开管理窗口」，使用结束后关闭该窗口。
 
 ## Linux
 

@@ -186,18 +186,14 @@ function Get-DesktopOperator {
     if ($ids.Count -eq 1) { return [Security.Principal.SecurityIdentifier]::new($ids[0]) }
 }
 
-function Request-Operator {
+function Get-PendingDesktopOperator {
     if (!$LaunchTray -and $Mode -ne 'Wizard') { return }
-    Add-Type -AssemblyName System.Windows.Forms
+    # Resolve Explorer's account, including when UAC used a different administrator.
     $sid=Get-DesktopOperator
     if (!$sid) { throw 'DESKTOP_ACCOUNT_UNKNOWN' }
     $group=Get-LocalGroup -Name TtsDeviceAgentUsers -ErrorAction SilentlyContinue
     if ($group -and (Get-LocalGroupMember -Group $group | Where-Object { $_.SID.Value -eq $sid.Value })) { return }
-    $account=$sid.Translate([Security.Principal.NTAccount]).Value
-    $answer=[Windows.Forms.MessageBox]::Show("允许当前桌面用户 $account 查看设备、暂停及断开远控吗？`n`n选择「是」会将此账户加入本机 TtsDeviceAgentUsers 组。管理设置仍需管理员权限。`n选择「否」只安装，不新增操作员权限。",'设备助手 · 授权本机账户','YesNoCancel','Question','Button2')
-    if ($answer -eq 'Cancel') { throw 'USER_CANCELLED' }
-    if ($answer -eq 'Yes') { return $sid }
-    $script:operatorDeclined=$true
+    return $sid
 }
 
 function Stop-InstalledTray([string]$Dir) {
@@ -393,7 +389,7 @@ if ($Mode -eq 'Uninstall') {
     return
 }
 $operatorSid=$null
-if ($Mode -in 'Apply','Wizard') { $operatorSid=Request-Operator }
+if ($Mode -in 'Apply','Wizard') { $operatorSid=Get-PendingDesktopOperator }
 $added=$false
 $attempted=$false
 try {
@@ -440,6 +436,5 @@ Write-Output "ACTIVE $next"
 # Desktop failures must never roll back a healthy service.
 if ($Mode -eq 'Wizard' -or ($Mode -eq 'Apply' -and $LaunchTray)) {
     $desktopResult=Start-AgentDesktop $next $script:needsPairing
-    if ($operatorDeclined) { $desktopResult+=' NO_OPERATOR' }
     Write-Output $desktopResult
 }

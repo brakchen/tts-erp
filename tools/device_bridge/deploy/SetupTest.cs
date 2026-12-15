@@ -117,13 +117,11 @@ internal static class SetupTest {
 
     static string DesktopStatus(string output) {
         string last=output.Substring(output.LastIndexOf('\n')+1);
-        bool declined=last.EndsWith(" NO_OPERATOR");
-        if (declined) last=last.Substring(0,last.Length-" NO_OPERATOR".Length);
         string tray=last.StartsWith("TRAY_OK ",StringComparison.Ordinal)?"托盘已启动。":"未确认托盘启动，请打开安装版本目录的 tray.exe。";
         string pair=last.EndsWith(" SUBMITTED")?"已提交注册，请核对连接状态。":
             last.EndsWith(" SKIPPED")?"已跳过配对，可再次运行安装向导注册。":
             last.EndsWith(" PAIRED")?"":"配对窗口未打开，请重新运行向导。";
-        return "安装成功。"+tray+pair+(declined?"未新增桌面账户授权。":"");
+        return "安装成功。"+tray+pair;
     }
 
     [STAThread]
@@ -149,7 +147,7 @@ internal static class SetupTest {
             Font=new Font("Microsoft YaHei UI",10), AutoScaleMode=AutoScaleMode.Dpi };
         var header = new Label { Text="TTS ERP  /  安卓设备助手", Location=new Point(24,20),
             Size=new Size(490,40), Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold), ForeColor=Color.FromArgb(24,52,94) };
-        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装和卸载需要管理员权限，操作前请保存托盘设置。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
+        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后当前桌面用户可查看设备、暂停及断开远控。\n安装和卸载需要管理员权限，操作前请保存托盘设置。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
             Location=new Point(26,67), Size=new Size(488,115) };
         var label=new Label {Text=installed==null?"安装位置（选择父目录）":"安装位置（可更换目录）",Location=new Point(26,182),Size=new Size(486,25)};
         var location=new TextBox {Text=initial,ReadOnly=true,Location=new Point(26,212),Size=new Size(387,30),BackColor=Color.White};
