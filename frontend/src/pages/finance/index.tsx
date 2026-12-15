@@ -16,7 +16,6 @@ import {
   type Entity,
   type Open,
   type Go,
-  type TrendMode,
 } from './Views';
 import './finance.css';
 
@@ -127,7 +126,6 @@ function Center({
   const [draft, edit] = useState(range),
     [word, type] = useState(filters.q || ''),
     [query, search] = useState('');
-  const [mode, setMode] = useState<TrendMode>('paidAmount');
   const [past, remember] = useState<Screen[]>([]);
   const pastRef = useRef<Screen[]>([]);
   const scrolls = useRef<number[]>([]);
@@ -522,7 +520,7 @@ function Center({
       ) : data.meta.coverage === 'NO_ROWS' ? (
         <p>尚未观察到新财务数据</p>
       ) : 'days' in data ? (
-        <Overview data={data} go={go} mode={mode} set={setMode} />
+        <Overview data={data} go={go} />
       ) : (
         <section
           className="fc-box"
