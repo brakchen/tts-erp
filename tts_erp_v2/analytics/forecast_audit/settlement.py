@@ -867,7 +867,7 @@ def sync_outcomes(
                 FINANCE_NEXT_READ
                 and pk not in ledger
                 and pk in locked
-                and locked[pk].evidence.get("transaction_pks")
+                and locked[pk].evidence.get("source") != "erp_cancellation"
             ):
                 continue
             prior = previous.get(pk)
