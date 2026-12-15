@@ -152,3 +152,8 @@ scripts/envsetup/adb_wifi.py、scripts/smoke_adb_wifi.py、adb-wifi.md 和 deplo
 
 ## T26 补验 · feature/astra · b9a7ef13 · E12 部分通过
 2026-12-15 两台 MI 6 走无线，B 已拔 USB，A 仍有 Windows USB 接口但 ADB 仅无线。工作区 outputs/astra-evidence 中 live_video_test.go 经 go test -overlay <video_overlay.json> -c -o <live_video.exe> ./internal/control 构建，执行 live_video.exe -test.run=TestLiveWiFiVideo -test.v。首轮 A/B 的 Open 到 H.264 首帧 1.170/1.004 秒，定向断开 B 的 ADB TCP 会话后重新启动测试，Scanner 自动重连 B，A 连接代次不变，二轮 0.875/1.111 秒。两轮均为逐台 576×1024，反向错配硬件号均拒绝，关闭后未发现 tts-*.jar 或 scrcpy 进程。仅保存计时元数据 live-video-first.log、live-video.log。不含物理断网、常驻进程重连、ERP 浏览器端到端播放、触控或双主机并发。
+
+## T25/T26/T27/T31 补验 · feature/astra · 9fa06c29
+2026-12-15 E12 部分真机。工作区 outputs/astra-evidence 的 pipe、license、rotate 三组临时 Go overlay 由 tools/device_bridge 下 go test -overlay <name>_overlay.json -c -o <name>.exe ./internal/control 构建。frontend 下 python play_live.py 在 Edge ERP 构建页分别解码两机各 8 包，576×1024。python license.py 在 B 机 Android 许可页转发网页点击，独立构造滑动序列后内容区摘要变化，网页返回退出到 Wi-Fi 设置页（未直接回桌面）。点击无独立状态断言。python rotate.py 验证同一会话画布 576×1024 → 1024×576 → 576×1024。已恢复 B 机旋转原值 1/0 和桌面，未留存屏幕图像。python scripts/check-agent-playback.py 合成回归通过。页面接口和 WebSocket 使用本机测试替身，未覆盖完整网关链路。
+
+配置隔离测试使用 policy_overlay.json 替换 TestPolicyLoop 的空扫描为两台真实 Wi-Fi 手机身份核对，Windows Go 进程由 WSL 隔离测试驱动。ASTRA_LOOP_BIN=<policy_real.exe> PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents/test_policy_real_tmp.py。首次 60 秒限制超时，测试进程改 240 秒后 1 项通过，调用 49.59 秒。虚拟调度时间、模拟心跳发送及断网，实际拉取与进程配置应用、ASGI 回执、PostgreSQL 校验，A 周期 30→15→30，B 保持 20。未验证双物理主机、真实网络分区、长期运行或正式安装。下次应补齐隔离网关全链路。
