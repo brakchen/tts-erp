@@ -17,7 +17,9 @@ vi.mock('./Summary', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./Summary')>();
   return { ...actual, Summary: (props: Parameters<typeof actual.Summary>[0]) => componentScope.renderSummary ? <actual.Summary {...props} /> : null };
 });
-const bootstrap: FrontendBootstrap = { pageId: 'spu-roi', rootPath: '', releaseId: 'TEST_release', navigation: [], roleCapabilities: { readwrite: true, admin: false } };
+const bootstrap: FrontendBootstrap = { preferenceSubject: 'tester', pageCapabilities: {
+  spuStore: true, spuFocus: true, interceptConfigs: false, runtimeConfigs: false, interceptStats: false, interceptRequests: false,
+}, pageId: 'spu-roi', rootPath: '', releaseId: 'TEST_release', navigation: [], roleCapabilities: { readwrite: true, admin: false } };
 const shop = { id: 7, shop_id: '90071992547409931', account_name: 'TEST 店铺', region: 'VN' };
 const product = { spu_pk: 101, spu_id: 'TEST_OLD', title: 'TEST 原商品', status: 'ACTIVATE', main_image_url: null };
 const payload = (id = 'TEST_RESULT') => ({ items: [{ ...product, spu_id: id }], total: overviewTotal, totals: { net_profit: '12.0000', spend: '3.0000' }, meta: {} as Record<string, unknown> });
@@ -28,6 +30,15 @@ let overviewError: { code: string } | undefined;
 let overviewTotal: number;
 let shopRows: typeof shop[];
 let limitedFocusedShop: string | undefined;
+function asReport(result: ReturnType<typeof payload>, params: URLSearchParams) {
+  const kind = params.get('scope') ?? 'shop';
+  Object.assign(result.meta, { profit_basis: 'model', window: {start: params.get('w_start'), end: params.get('w_end')},
+    reportScope: { kind, version: 2, shopPk: params.get('shop_pk'), baseCount: result.total,
+      idleCount: kind === 'focused' ? 0 : null, emptyFocus: false,
+      focusedCount: kind === 'all' ? null : kind === 'focused' ? result.total : stored.length } });
+  result.items.forEach(item => Object.assign(item, {isFocused: kind === 'all' ? null : kind === 'focused', hasActivity: true}));
+  return result;
+}
 function response(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }); }
 async function clickWithFakeTimers(user: ReturnType<typeof userEvent.setup>, target: HTMLElement) {
   await act(async () => {
@@ -74,7 +85,7 @@ beforeEach(() => {
           forecast_quality: { total_count: 5, covered_count: 3, estimated_count: 1, missing_count: 1, coverage_rate: '0.60' } });
       }
       if (Number(params.get('offset')) >= result.total) result.items = [];
-      return response(result);
+      return response(asReport(result, params));
     }
     return response({});
   }));
@@ -113,7 +124,7 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
-  expect(params.has('view')).toBe(false);
+  expect(params.get('view')).toBe('overview');
   expect(params.get('projection_lookback_days')).toBe('30');
   expect(params.get('profit_basis')).toBe('model');
   expect(screen.getByText('预测净利润 · V15')).toBeVisible();
@@ -157,7 +168,7 @@ it.each([
   expect(latest().has('through_yesterday')).toBe(false);
   expect(latest().get('scope')).toBe(scope);
   expect(latest().get('shop_pk')).toBe(scope === 'all' ? null : '7');
-  expect(latest().get('profit_basis')).toBe(pageId === 'focused-spus' ? 'model_projection' : 'model');
+  expect(latest().get('profit_basis')).toBe('model');
   expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(today).toHaveAttribute('aria-pressed', 'true');
@@ -186,7 +197,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs a
   expect(lastParams().has('w_end')).toBe(false);
   expect(lastParams().get('through_yesterday')).toBeNull();
   expect(lastParams().get('scope')).toBe(pageId === 'focused-spus' ? 'focused' : null);
-  expect(lastParams().get('profit_basis')).toBe(pageId === 'focused-spus' ? 'model_projection' : 'model');
+  expect(lastParams().get('profit_basis')).toBe('model');
   expect(start).toHaveValue('');
   expect(end).toHaveValue('');
 });
@@ -347,7 +358,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing and delivery 
   expect(screen.queryByRole('button', { name: /更多/ })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('临时覆写平台佣金费率（百分比）')).not.toBeInTheDocument();
   expect(screen.queryByText('含无活动 SPU')).not.toBeInTheDocument();
-  const saved = JSON.parse(localStorage.getItem(`tts-erp:${pageId}:preferences:v1`)!);
+  const saved = JSON.parse(localStorage.getItem('tts-erp:spu-roi:v2::tester')!);
   expect(saved).not.toHaveProperty('listedOnly');
   expect(saved).not.toHaveProperty('delistedOnly');
 });
@@ -794,4 +805,39 @@ it('queries a shop with an unknown region using the fixed Vietnam calendar', asy
   expect(screen.getByRole('tooltip')).toHaveTextContent('起止日期均为空时，统计全部历史（含今天）');
   expect(calls.some((call) => call.url.includes('/analytics/spu-roi?'))).toBe(true);
   expect(screen.queryByText('当前店铺地区无法确定报表时区')).toBeNull();
+});
+
+it('discards late shop and focused results even after switching back to the same URL', async () => {
+  componentScope.renderSummary = false;
+  const pending: ((id: string) => void)[] = [];
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    if (!String(input).includes('/analytics/spu-roi?')) return original(input, init);
+    const params = new URL(String(input), location.origin).searchParams;
+    return new Promise(resolve => pending.push(id => resolve(response(asReport(payload(id), params)))));
+  });
+  render(<Page bootstrap={bootstrap} />);
+  await waitFor(() => expect(pending).toHaveLength(1));
+  fireEvent.click(screen.getByRole('button', {name: /重点关注/}));
+  await waitFor(() => expect(pending).toHaveLength(2));
+  fireEvent.click(screen.getByRole('button', {name:'全店经营'}));
+  await waitFor(() => expect(pending).toHaveLength(3));
+  await act(async () => { pending[2]('TEST_NEW'); pending[1]('TEST_FOCUS'); pending[0]('TEST_STALE'); });
+  expect(await screen.findByText('TEST_NEW')).toBeVisible();
+  expect(screen.queryByText('TEST_STALE')).toBeNull();
+  expect(screen.queryByText('TEST_FOCUS')).toBeNull();
+});
+
+it('remembers a personal view without exposing it to another account', async () => {
+  componentScope.renderSummary = false;
+  const first = render(<Page bootstrap={bootstrap} />);
+  await screen.findByText('TEST_RESULT');
+  fireEvent.click(screen.getByRole('button', {name: /重点关注/}));
+  await screen.findByText('TEST_RESULT');
+  first.unmount();
+  history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7');
+  const second = render(<Page bootstrap={bootstrap} />);
+  expect(screen.getByRole('button', {name: /重点关注/})).toHaveAttribute('aria-pressed', 'true');
+  second.rerender(<Page bootstrap={{...bootstrap, preferenceSubject: 'other'}} />);
+  expect(screen.getByRole('button', {name: '全店经营'})).toHaveAttribute('aria-pressed', 'true');
 });

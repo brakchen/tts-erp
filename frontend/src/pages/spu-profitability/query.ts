@@ -11,14 +11,14 @@ export const AD_DELIVERY_OPTIONS: { value: AdDeliveryFilter; label: string }[] =
 export function parseListingStatus(value: string): ListingStatus { return LISTING_STATUS_OPTIONS.some((option) => option.value === value) ? value as ListingStatus : 'all'; }
 export function parseAdDelivery(value: string): AdDeliveryFilter { return AD_DELIVERY_OPTIONS.some((option) => option.value === value) ? value as AdDeliveryFilter : 'all'; }
 export interface Query {
-  presetId?: string; shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
+  keyword?: string; singleShopView?: 'focused' | 'shop'; presetId?: string; shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
   listingStatus: ListingStatus; adDelivery: AdDeliveryFilter; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
   projectionLookbackDays: 30 | 90;
 }
 export const preferenceKey = (profile: Profile) => `tts-erp:${profile}:preferences:v1`;
 export function parseIds(raw: string): string[] { return [...new Set(raw.replaceAll('，', ',').split(/[\s,]+/).map((value) => value.trim()).filter(Boolean))]; }
-export function readPreferences(profile: Profile): Record<string, unknown> {
-  try { const value: unknown = JSON.parse(localStorage.getItem(preferenceKey(profile)) ?? '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { return {}; }
+export function readPreferences(profile: Profile, key = preferenceKey(profile)): Record<string, unknown> {
+  try { const value: unknown = JSON.parse(localStorage.getItem(key) ?? '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { return {}; }
 }
 export function initialQuery(profile: Profile, search: string, saved: Record<string, unknown> = {}): Query {
   const params = new URLSearchParams(search);
@@ -31,7 +31,10 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const sort = typeof saved.sort === 'string' && sortable.has(saved.sort) ? saved.sort : 'roi_real';
   return {
     shopPk,
-    spuIds: profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
+    keyword: params.has('spu_ids') ? '' : params.get('q') ?? '',
+    singleShopView: profile === 'focused-spus' || params.get('scope') === 'focused' ||
+      (!params.has('spu_ids') && saved.singleShopView === 'focused') ? 'focused' : 'shop',
+    spuIds: params.get('scope') !== 'focused' && profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
     presetId: preset?.id,
     wStart: preset?.start ?? (explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : ''),
     wEnd: preset?.end ?? (explicitDates ? params.get('w_end') ?? '' : touched ? text(saved.wEnd) : ''),
@@ -43,7 +46,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
   };
 }
-export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
+export const sortable = new Set(['current_net_profit', 'refund_rate', 'roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
 export function rollingRange(id: string, today: string) {
   return ranges(today).find(option => option.id === id);
 }
@@ -70,12 +73,15 @@ export function datePresets(today: string | null) {
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
   const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
   params.set('projection_lookback_days', String(q.projectionLookbackDays));
-  params.set('profit_basis', focused ? 'model_projection' : 'model');
+  params.set('profit_basis', 'model');
+  params.set('report_version', '2');
+  params.set('view', 'overview');
+  if (q.keyword && !q.spuIds.length) params.set('q', q.keyword);
   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
   if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);
   return params;
 }
-export function persistQuery(profile: Profile, q: Query) {
-  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ presetId: q.presetId, shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
+export function persistQuery(profile: Profile, q: Query, key = preferenceKey(profile)) {
+  try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(key, JSON.stringify({ singleShopView: q.singleShopView, presetId: q.presetId, shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
 }

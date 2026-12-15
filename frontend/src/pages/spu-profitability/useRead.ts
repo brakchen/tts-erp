@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { ApiError } from '../../shared/api/client';
 import { useRealtimeRead } from '../../shared/realtime';
 
@@ -13,13 +13,14 @@ function spuMessage(error: unknown) {
 
 export function useRead<T>(root: string, path: string | null, decode: (value: unknown) => T, revision = 0, interval = 0) {
   const decoder = useRef(decode); decoder.current = decode;
-  const read = useRealtimeRead<T>({
-    root, path, decode: (value) => decoder.current(value), revision, intervalMs: interval,
+  const generation = useMemo(() => ({}), [root, path, revision]);
+  const read = useRealtimeRead<{ generation: object; value: T }>({
+    root, path, decode: (value) => ({ generation, value: decoder.current(value) }), revision, intervalMs: interval,
     identity: true, resumeAfterCooldown: true, message: spuMessage,
   });
   return {
     key: path === null ? null : root + path,
-    data: read.data, error: read.error, loading: read.loading,
+    data: read.data?.generation === generation && !read.error ? read.data.value : undefined, error: read.error, loading: read.loading,
     retryAt: read.retryAt, blocked: read.blocked,
   };
 }
