@@ -33,3 +33,7 @@ E02/E03 部分。WSL PG_DOCKER='' bash scripts/test_isolated.sh --template-db tt
 ## T08 PASS 本地 · T07 d3c46c5e
 device_agents/{boots,app}.py、api/v2/device_agents.py、access/_policy.py、accounts/route_pages.py、tests/device_agents/test_lifecycle.py、API 说明和 endpoints.md。主机行锁分配代次，重试不激活旧代；事务换证、吊销、通道清理与事件。ERP 新管理前缀只允许管理员，未触碰旧远控。
 E02/E03 同 T07 命令 44 通过（~/astra8final.log），含过期、并发、丢响应、重复吊销、带 If-None-Match 的已撤销请求 403。Ruff 和契约 --check 通过。T13 再以真实配置 ETag 验证，网关断开待 T29–32。下一卡 T09。
+
+## T09 PASS 本地 · T08 db17715c
+device_agents/{app,heartbeat}.py、tests/device_agents/test_heartbeat.py、device-agent-api.md。先校验整批再鉴权锁主机，按代次序号更新，last_reply_json 保存响应和失败码。未写旧表、未改 ERP 路由。T12 接入发布源重算，当前读取策略目标版本。
+E04/E05 部分。交付包 python -B check.py 7 通过，Ruff 通过，WSL 同 T07 命令加 tests/publishing_daily/test_device_presence.py 48 通过（~/astra9final.log）。两节点、空、失败保留观测、重放、乱序、超量、地址拒绝通过。89/90 秒待状态读取验证。下一卡 T10。

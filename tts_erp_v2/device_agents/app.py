@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tts_erp_v2.device_agents.auth import Budget
 from tts_erp_v2.device_agents.boots import router as lifecycle
 from tts_erp_v2.device_agents.enroll import router
+from tts_erp_v2.device_agents.heartbeat import router as reports
 
 PREFIX = "/v2/device-agents"
 LIMIT = 256 * 1024
@@ -91,6 +92,7 @@ def create_app(*, enabled: bool) -> FastAPI:
     service.state.nodes = Budget(180)
     service.include_router(router, prefix=PREFIX)
     service.include_router(lifecycle, prefix=PREFIX)
+    service.include_router(reports, prefix=PREFIX)
 
     @service.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

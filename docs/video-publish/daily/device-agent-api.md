@@ -13,3 +13,9 @@ POST /v2/device-agents/enroll 仅接受一次性码。JSON 为 requestId、insta
 POST /v2/device-agents/me/credentials/rotate 提交 requestId 和 newTokenHash，返回 credentialExpiresAt。先安全暂存新令牌。响应丢失时用新令牌核对身份，确认未切换后才用旧令牌重试。旧凭证一经换出不可复用。
 
 管理员在 ERP 入口 POST /v2/device-agents/{agentId}/revoke，提交 requestId 和 reason 原因码。保留主机和审计，关闭凭证和通道，写入一次 revoked 事件。实际网关断流由网关接入后验证。
+
+## 全量心跳
+
+POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId、epoch、seq、os、agentVersion、localRemoteAllowed、appliedVersion 与 scan。成功时 scan 为 ok，devices 为 0 至 200 个唯一硬件序列号的完整列表，每项包含 deviceSerial、adbState、remoteAllowed。无线连接地址不作为设备标识。缺席只影响该节点。失败时 scan 为 error，只附 reasonCode，不附 devices，不延长设备观测时间。旧 device-presence 的空数组规则不变。
+
+响应包含 epoch、acceptedSeq、serverTime、targetVersion、syncRequired。重试保留原正文，完全相同的最后一笔返回原响应。STALE_EPOCH 需停止旧实例，STALE_SEQ 和 SEQ_CONFLICT 不得覆盖既有状态。心跳的 appliedVersion 仅作同步提示依据，不能充当配置回执。
