@@ -238,7 +238,7 @@ APScheduler's periodic tick path in the sync-worker process.
 说明：
 
 ```text
-Queue one immediate run in the API process background task runner.
+Submit queued shop runs to the worker and keep legacy dispatch otherwise.
 ```
 
 ### `GET /v2/after-sales/cases` — Get After Sales Cases
@@ -5829,6 +5829,7 @@ TikTok shop that can be selected for a per-shop manual run.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| run_id | integer nullable | 否 | — |
 | accepted | boolean | 是 | — |
 | job_name | string | 是 | — |
 | shop_id | string nullable | 是 | — |

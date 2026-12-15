@@ -96,7 +96,16 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `child_process.py`：定时子进程启动、等待退出及孤立 running 审计补偿。
 - `job_runner.py`：继续适配 `jobs.runner` 的审计生命周期，不增加第二套 owner。
 
-定时路径为 `scheduler → child_process → CLI → execution → jobs`。三个独立线程池分别等待
+订单、商品（JobSpec.queued）由定时、手动和 CLI 共用 queue.submit，冻结授权店铺。
+Worker 在原 TikTok 池内每两秒尝试领取，子进程 execute_run 按批次逐店复核授权，
+以 sync_jobs.extra.run_id 和 attempt 关联明细。CLI 等待最多一小时，超时不取消。
+迁移 0120 需先于新版 Worker 和 API。跨队列版本须一起发布 API 和 Worker。systemd 仅向主进程发送停止信号，调度器停止调度并等待子进程完成，最长 600 秒。超时强停后需核对未完成批次。
+同任务已有活动批次时跳过重叠 tick，手动返回 409。无目标记 skipped。
+子进程异常未收尾时记 needs_review，父进程意外终止可能留下 running。
+两者都会阻止新执行。运维需以批次号核实子进程已退出、业务水位与逐店审计，
+经确认后再按变更流程封存失败批次，禁止对不确定结果自动重放。
+
+其余任务的定时路径为 `scheduler → child_process → CLI → execution → jobs`。三个独立线程池分别等待
 一次性子进程，TK 为 3 并发、系统为 2 并发、妙手为 2 并发，合计最多 7 个。
 `JobSpec.is_tiktok` 的任务进入 `tiktok` 池，`miaoshou.*` 进入 `miaoshou` 池，
 其余任务进入系统池（APScheduler 的 `default`）。图片镜像虽在 `jobs/tiktok/` 下，

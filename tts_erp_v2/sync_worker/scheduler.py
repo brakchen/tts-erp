@@ -66,6 +66,13 @@ def _make_executor(
             with session_factory() as session:
                 if not forecast_schedule.due(session, datetime.now(UTC)):
                     return
+        if spec.queued:
+            from .queue import Busy, submit
+            try:
+                submit(session_factory, spec.job_name, "scheduled")
+            except Busy:
+                log.warning("[%s] active run; skipping overlapping tick", spec.job_name)
+            return
         _run_scheduled_job_child(spec.job_name, session_factory)
 
     return run

@@ -258,9 +258,9 @@ def test_run_one_job_dispatches_tiktok_job(
         lambda *a, **k: fake_factory,
     )
 
-    rc = main_mod._run_one_job("tiktok.orders")
+    rc = main_mod._run_one_job("tiktok.logistics")
     assert rc == 0
-    assert seen["spec"].job_name == "tiktok.orders"
+    assert seen["spec"].job_name == "tiktok.logistics"
     assert seen["sf"] is fake_factory
 
 
@@ -339,8 +339,7 @@ def test_main_daemon_registers_signal_handlers_and_starts(
 def test_main_daemon_signal_handler_shuts_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The handler installed for SIGTERM/SIGINT should call sched.shutdown
-    and sys.exit(0) — that is what lets systemd stop the worker cleanly."""
+    """SIGTERM drains outside the scheduler thread, even on repeated signals."""
     monkeypatch.setenv("TTS_ERP_DB_URL", "postgresql+psycopg://x/y")
     monkeypatch.setenv("TTS_ERP_FERNET_KEY", "abc")
 
@@ -364,12 +363,21 @@ def test_main_daemon_signal_handler_shuts_down(
         lambda signum, handler: captured_handler.setdefault(signum, handler),
     )
 
-    main([])
-    handler = captured_handler[15]  # SIGTERM
-    with pytest.raises(SystemExit) as exc:
+    from threading import current_thread
+
+    scheduler_thread = current_thread()
+
+    def interrupt():
+        handler = captured_handler[15]
         handler(15, None)
-    assert exc.value.code == 0
-    fake_sched.shutdown.assert_called_once()
+        handler(15, None)
+
+    threads = []
+    fake_sched.shutdown.side_effect = lambda wait: threads.append(current_thread())
+    fake_sched.start.side_effect = interrupt
+    assert main([]) == 0
+    assert threads[0] is not scheduler_thread
+    fake_sched.shutdown.assert_called_once_with(wait=True)
 
 
 def test_main_list_runs_without_db(

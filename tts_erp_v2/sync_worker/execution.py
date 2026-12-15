@@ -53,7 +53,8 @@ def _run_tiktok_job_for_shop(
     *,
     shop_id: str,
     mod=None,
-) -> None:
+    run_id: int | None = None,
+) -> JobResult:
     """Run one explicit shop, with the original two-attempt retry policy."""
     if mod is None:
         mod = importlib.import_module(spec.module_path)
@@ -70,7 +71,7 @@ def _run_tiktok_job_for_shop(
                 _row, result = run_with_sync_job(
                     session,
                     job_name=spec.job_name,
-                    extra={"shop_id": shop_id},
+                    extra={"shop_id": shop_id, **({"run_id": run_id, "attempt": attempt + 1} if run_id is not None else {})},
                     inner=inner,
                 )
             log.info(
@@ -81,7 +82,7 @@ def _run_tiktok_job_for_shop(
                 result.rows_inserted,
                 result.rows_failed,
             )
-            return
+            return result
         except Exception as exc:
             if attempt:
                 log.exception(

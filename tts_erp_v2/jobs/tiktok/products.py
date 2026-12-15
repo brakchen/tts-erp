@@ -139,40 +139,10 @@ def _extract_sku_image_url(raw_sku: dict) -> str | None:
 
 
 def _walk_pages(proxy_call, *, base_body):
-    """Walk every page of the product search, yielding items page by page.
+    from .pagination import SearchCaller, walk
 
-    A generator, not a list builder. The caller materialises it with
-    ``list(...)`` because it needs two passes (image fetch first, then
-    persist) — the product catalogue is bounded (hundreds of SKUs), so the
-    materialised list is small; what this shape removes is the *unbounded*
-    part: a runaway upstream pagination can no longer grow the list
-    forever, it now fails the tick loudly (see the repeated-token guard).
-    """
-    seen_tokens: set[str] = set()
-    next_token: str | None = None
-    body = dict(base_body)
-    while True:
-        page_body = dict(body)
-        if next_token:
-            page_body["next_page_token"] = next_token
-        resp = proxy_call("POST", ENDPOINT, body=page_body)
-        code = resp.get("code", -1)
-        if code != 0:
-            raise UpstreamJobError(
-                f"upstream returned non-zero code={code} message={resp.get('message')!r}"
-            )
-        data = resp.get("data") or {}
-        products = data.get("products") or []
-        yield from products
-        next_token = data.get("next_page_token") or None
-        if not next_token:
-            break
-        if next_token in seen_tokens:
-            raise UpstreamJobError(
-                "upstream pagination did not advance: next_page_token repeated "
-                "(upstream loop); aborting the walk instead of running forever"
-            )
-        seen_tokens.add(next_token)
+    caller = SearchCaller(proxy_call, ENDPOINT, "products", base_body, UpstreamJobError)
+    yield from walk(caller, UpstreamJobError)
 
 
 def _parse_product(raw: dict) -> dict:

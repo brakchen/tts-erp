@@ -271,3 +271,35 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
     assert row["shop_alias"] == shop_alias
     assert row["account_name"] == "TEST sync name"
     assert row["shop_id"] == "TEST_SYNC_ALIAS"
+
+
+@pytest.mark.parametrize("name", ["tiktok.orders", "tiktok.products"])
+def test_pilot_submits_to_worker_without_api_execution(
+    api_client, readwrite_key, monkeypatch, name
+):
+    from tts_erp_v2.sync_worker import queue
+
+    seen = []
+
+    def submit(factory, job, source, shop):
+        if seen:
+            raise queue.Busy(job)
+        seen.append((job, source, shop))
+        return 42
+
+    monkeypatch.setattr(queue, "submit", submit)
+    monkeypatch.setattr(
+        admin_module,
+        "run_scheduled_job_once",
+        lambda *a, **kw: pytest.fail("API executed job"),
+    )
+    url = f"/v2/admin/sync-jobs/{name}/trigger"
+    headers = {
+        "Authorization": f"Bearer {readwrite_key}",
+        "X-Requested-With": "tts-erp",
+    }
+    result = api_client.post(url, headers=headers, json={})
+    assert result.status_code == 200
+    assert result.json()["run_id"] == 42
+    assert seen == [(name, "manual", None)]
+    assert api_client.post(url, headers=headers, json={}).status_code == 409

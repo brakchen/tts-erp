@@ -26,11 +26,13 @@ class JobSpec:
     is_tiktok: bool = True
     entrypoint: str = "run"
     needs_token_registry: bool = False
+    queued: bool = False
 
 
 JOBS: dict[str, JobSpec] = {
     "tiktok.orders": JobSpec(
         job_name="tiktok.orders",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.orders",
         interval_seconds=600,  # 10 min — orders change all day
     ),
@@ -41,6 +43,7 @@ JOBS: dict[str, JobSpec] = {
     ),
     "tiktok.products": JobSpec(
         job_name="tiktok.products",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.products",
         # 6h→10min since 2026-09-05: refresh per-SPU product details and images.
         interval_seconds=600,
