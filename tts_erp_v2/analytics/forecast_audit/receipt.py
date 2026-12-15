@@ -21,7 +21,7 @@ from tts_erp_v2.db.models.commerce import SalesOrder as Order
 from tts_erp_v2.db.models.finance import SettlementStatement as Statement
 from tts_erp_v2.db.models.finance import SettlementTransaction as Tx
 from tts_erp_v2.db.models.integration import RawRecord as Raw
-from tts_erp_v2.db.models.reporting import ShopFeeRateEstimate as Fee
+from tts_erp_v2.db.models.reporting import NextShopFeeRateEstimate, ShopFeeRateEstimate
 
 from .settlement import _STATEMENTS, _bill, _digest, _ledger_query, _number
 
@@ -66,6 +66,9 @@ class _Totals:
         self.n += 1
         self.net += net
         self.merchant += merchant
+
+
+Fee = NextShopFeeRateEstimate if FINANCE_NEXT_READ else ShopFeeRateEstimate
 
 
 def _fees(
@@ -180,8 +183,9 @@ def _payments(
             for row in rows_next:
                 bill = _bill([row])
                 if (bill.paid and bill.net_vnd is not None and bill.net_vnd > 0
-                        and not bill.refund_vnd and row.fee and row.tx_matches and row.order_matches):
-                    eligible.append((row.seen, bill.net_vnd))
+                        and not bill.refund_vnd and row.fee and row.tx_matches and row.order_matches
+                        and row.first_paid and row.first_paid < cutoff):
+                    eligible.append((row.first_paid, bill.net_vnd))
             if eligible:
                 amount = sum((v for _, v in eligible), Decimal(0)) if len(eligible) == len(rows_next) else None
                 yield owner, max(stamp for stamp, _ in eligible), amount

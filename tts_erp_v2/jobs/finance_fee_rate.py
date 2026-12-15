@@ -64,7 +64,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, TX_SOURCE
+from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, RATE_TABLE, TX_SOURCE
 from tts_erp_v2.db.constants import SHOP_FEE_RATE_CALCULATION_VERSION
 from tts_erp_v2.jobs.runner import run_job
 
@@ -107,7 +107,7 @@ _SQL_SHOP_FEE_RATE = text(
           AND COALESCE(st.transaction_time, st.synced_at) >= :window_start
           AND COALESCE(st.transaction_time, st.synced_at) <  :window_end
     ),
-    order_totals AS (
+    order_totals AS MATERIALIZED (
         SELECT st.order_pk AS order_pk,
                SUM(ABS(sc.amount)) FILTER (WHERE sc.component_code = 'FEE')
                    AS total_fee,
@@ -124,6 +124,7 @@ _SQL_SHOP_FEE_RATE = text(
                    AS fee_currency
         FROM {TX_SOURCE} st
         JOIN {COMPONENT_SOURCE} sc ON sc.transaction_id = st.id
+          AND sc.component_code IN ('FEE', 'CUSTOMER_REFUND')
         JOIN settled_orders so ON so.order_pk = st.order_pk
         GROUP BY st.order_pk
     ),
@@ -165,8 +166,8 @@ _SQL_SHOP_FEE_RATE = text(
 )
 
 _SQL_UPSERT = text(
-    """
-    INSERT INTO reporting.shop_fee_rate_estimates
+    f"""
+    INSERT INTO {RATE_TABLE}
         (shop_pk, calculated_on, lookback_days, fee_rate, kept_order_count,
          kept_line_gmv, window_line_gmv, kept_share, total_fee,
          currency, calculation_version, calculated_at)

@@ -1594,3 +1594,11 @@ def test_next_profit_readers(db_session, monkeypatch):
     assert bill.paid and bill.net_vnd == 100
     assert db_session.execute(source.evidence(bill.transaction_pks)).one()[1] == order.id
     assert next(iter(receipt._payments(db_session, (order.id,), cutoff)))[2] == 100
+    original = next(receipt._payments(db_session, (order.id,), cutoff))[1]
+    charge = {**row, "id": "TEST_ADJUST", "settlement_amount": "-110"}
+    writer.statement(db_session, shop.id, header, [row, charge], now)
+    revised = settlement.load_ledger(db_session, [order.id], cutoff)[order.id]
+    assert revised.net_vnd == -10
+    monkeypatch.setattr(source, "FINANCE_NEXT_READ", True)
+    assert source.added_charge(db_session, bill.transaction_pks, revised.transaction_pks)
+    assert next(receipt._payments(db_session, (order.id,), cutoff))[1] == original

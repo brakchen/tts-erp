@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import text
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
-from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, TX_SOURCE
+from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, RATE_TABLE, TX_SOURCE
 from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
 
 # ═════════════════════════════════════════════════════════════════════
@@ -960,12 +960,12 @@ _SQL_ROI_WINDOW = text(
 # 店铺级平台抽成费率日快照（analytics.shop_fee_rate 任务产出）。
 # 取每店最新一行；读取侧按 MAX_ESTIMATE_AGE_DAYS 判过期后回退基线。
 _SQL_SHOP_FEE_RATES = text(
-    """
+    f"""
     SELECT DISTINCT ON (shop_pk)
            shop_pk, fee_rate, calculated_on, calculated_at, lookback_days,
            kept_order_count, kept_line_gmv, window_line_gmv,
            kept_share, total_fee, currency
-    FROM reporting.shop_fee_rate_estimates
+    FROM {RATE_TABLE}
     WHERE calculation_version = :calculation_version
     ORDER BY shop_pk, calculated_at DESC
     """
@@ -976,7 +976,7 @@ _SQL_SHOP_FEE_RATES = text(
 # 事务（后续查询全部 "current transaction is aborted"）—— 那样「回退基线」
 # 反而会把整页打挂。
 _SQL_SHOP_FEE_TABLE_EXISTS = text(
-    "SELECT to_regclass('reporting.shop_fee_rate_estimates') IS NOT NULL"
+    f"SELECT to_regclass('{RATE_TABLE}') IS NOT NULL"
 )
 
 # 覆盖窗口（最早/最晚经营日）。两个分支用 UNION ALL：外层只取 min(d)/max(d)，
