@@ -113,3 +113,38 @@ func TestTruncatedDisconnect(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+type observeDeadline struct {
+	net.Conn
+	next chan time.Time
+}
+
+func (d observeDeadline) SetReadDeadline(v time.Time) error {
+	d.next <- v
+	return d.Conn.SetReadDeadline(v)
+}
+func TestStillFrame(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	deadlines := make(chan time.Time, 2)
+	s := Session{video: observeDeadline{a, deadlines}, done: make(chan struct{})}
+	defer s.Close()
+	s.decoder.meta.DisplayVersion = 1
+	done := make(chan struct{})
+	go func() { defer close(done); s.Read() }()
+	if !(<-deadlines).IsZero() {
+		t.Fatal("idle frame incorrectly timed out")
+	}
+	if _, err := b.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	if (<-deadlines).IsZero() {
+		t.Fatal("partial frame unbounded")
+	}
+	s.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("close did not unblock")
+	}
+}

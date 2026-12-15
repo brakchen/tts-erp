@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -147,6 +148,7 @@ type Session struct {
 	video, input, process net.Conn
 	closeOnce             sync.Once
 	decoder               Decoder
+	frames                *bufio.Reader
 	done                  chan struct{}
 }
 
@@ -168,8 +170,20 @@ func (s *Session) Close() {
 	})
 }
 func (s *Session) Read() (*Meta, []byte, error) {
+	if s.frames == nil {
+		s.frames = bufio.NewReader(s.video)
+	}
+	// After a keyframe scrcpy may stay silent on a static screen. Lease expiry,
+	// cancellation and device removal close the socket independently.
+	if s.decoder.meta.DisplayVersion > 0 && !s.decoder.waiting {
+		s.video.SetReadDeadline(time.Time{})
+		if _, err := s.frames.Peek(1); err != nil {
+			s.Close()
+			return nil, nil, err
+		}
+	}
 	s.video.SetReadDeadline(time.Now().Add(15 * time.Second))
-	m, b, e := s.decoder.Read(s.video)
+	m, b, e := s.decoder.Read(s.frames)
 	if e == nil && m != nil {
 		e = s.changeDisplay(*m)
 	}
