@@ -201,9 +201,10 @@ def test_relay(db_session, monkeypatch):
             b.close()
             assert channel.receive_json()["type"] == "close"
             assert sorted([a.receive()["code"], b.receive()["code"]]) == [4003, 4004]
-        assert db.get(DailyDeviceControlLease, serial) is None
-        result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
-        db.commit()
+        with app.state.gateway_db() as db:
+            assert db.get(DailyDeviceControlLease, serial) is None
+            result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
+            db.commit()
         attach["ticket"] = result["ticket"]
         with client.websocket_connect(viewer, headers=origin) as browser:
             browser.send_json(attach)
@@ -242,7 +243,8 @@ def test_relay(db_session, monkeypatch):
                 browser.send_json(key | {"seq": 2, "serial": "TESTPHONE1"})
                 assert browser.receive()["code"] == 4004
                 assert channel.receive_json()["type"] == "close"
-            assert db.get(DailyDeviceControlLease, serial) is None
+            with app.state.gateway_db() as db:
+                assert db.get(DailyDeviceControlLease, serial) is None
             with client.websocket_connect(stream, headers=headers) as late:
                 late.send_json(bind)
                 assert late.receive()["code"] == 4003

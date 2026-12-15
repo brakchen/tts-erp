@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -179,6 +180,11 @@ with sync_playwright() as p:
             messages[-1]["phase"] == "up" and messages[-1]["displayVersion"] == version
         )
         assert abs(messages[-1]["x"] - 0.5) < 0.02
+        page.get_by_role("button", name="返回", exact=True).first.tap()
+        page.wait_for_timeout(100)
+        assert messages[-1]["key"] == "back"
+        if evidence := os.environ.get("ASTRA_EVIDENCE"):
+            page.screenshot(path=Path(evidence) / f"E12-synthetic-{w}x{h}.png")
         print(w, h, "decoded and touched")
     page.get_by_role("button", name="关闭", exact=True).first.tap()
     page.wait_for_timeout(300)

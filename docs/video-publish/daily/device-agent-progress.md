@@ -115,3 +115,8 @@ device_agents/{relay,gateway,app}.py、tests/device_agents/{test_gateway,test_re
 
 ## T31 WAIT-HW · feature/astra · T30 c4d763f0
 frontend/src/shared/device-control/{AgentStream.ts,AgentStream.test.tsx,DeviceControlDialog.tsx,websocket-adb.ts}、daily-video-devices/{contracts.ts,index.tsx} 和 scripts/check-agent-playback.py。Agent WSS 首帧认证、WebCodecs、触控与三键、退避换票、终止码和 pagehide 释放。旧 Tango 路径保留。npm run typecheck、npm run build、npm run test:unit（89 文件 952 项）通过，最终关闭逻辑另复跑 src/shared/device-control 7 项通过。python scripts/check-agent-playback.py 在 Edge 触控视口实际解码 FFmpeg 合成横竖屏、中心触控、释放通过。未测真机长播、物理拔线和公网。下一卡 T32。
+
+## T32 WAIT-HW · feature/astra · T31 1b72d8ea
+tests/device_agents/{test_gateway,test_matrix}.py、frontend/src/pages/daily-video/index.test.tsx、frontend/scripts/check-agent-playback.py。隔离 fast 同 T25 完整参数，在 fast 后加 -s；首轮测试事务竞争与 UUID 类型错误修正后重跑，无失败。go vet ./...、go test -count=1 ./...、T21 五构建、npm run typecheck、npm run build、npm run test:unit 89 文件 954 项通过。
+E12–14 模拟时间线（2026-12-15 18:06，变更发起到浏览器关闭，单位秒）A1 暂停 4003/0.472 → 单机禁用 4003/0.465 → 拔线 4004/0.468 → 绑定停用 4003/0.470 → 强抢 4001/0.464 → 撤销 4003/0.461。每次独立重申请，拒绝旧释放，强抢后可按新身份释放。B1 同时在线，逐次核对六个 home 序号，未收到 A1 的 back。A2、B2 无租约。网关新实例更换 ID，旧节点过期拒绝。每日发布事件/资源入口测试、设备页 python scripts/check-agent-playback.py 返回键与旋转通过。合成截图保存在工作区 outputs/astra-evidence/E12-synthetic-{640x360,360x640}.png。
+真机栏：adb devices -l 仅一条 offline。未做两主机四手机、真机断网、网关进程崩溃、生产发布。下一卡 T33。

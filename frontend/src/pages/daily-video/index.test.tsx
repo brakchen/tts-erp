@@ -172,3 +172,21 @@ describe('daily projection contracts', () => {
     expect(decoded.notification.status).toBe('delivered');
   });
 });
+
+it.each([
+  ['需要人工处理', { incidentId: hold.incidentId }],
+  ['设备状态', { resourceId: example.resource.resourceId }],
+] as const)('从%s进入远控时只提交该入口身份，设备不可用时不重试发布', async (region, target) => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  reads((url, init) => {
+    if (init.method !== 'POST') return;
+    writes.push([url, JSON.parse(String(init.body))]);
+    return json({ detail: { code: 'DEVICE_DISABLED' } }, 409);
+  });
+  show();
+  const area = within(await screen.findByRole('region', { name: region }));
+  await user.click(await area.findByRole('button', { name: '远程操控' }));
+  await screen.findByText('设备已停用，请先在设备绑定管理中启用。');
+  expect(writes).toEqual([['/tts/v2/daily-video/device-control/session', { ...target, force: false }]]);
+});
