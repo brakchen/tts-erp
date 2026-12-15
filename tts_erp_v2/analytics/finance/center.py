@@ -13,7 +13,7 @@ from sqlalchemy import text
 from .queries import Scope, build
 
 VN = timezone(timedelta(hours=7))
-STATUS = "CASE WHEN {s} IN ('PAID','FAILED','PROCESSING') THEN {s} WHEN {s} IS NULL THEN 'UNKNOWN' ELSE 'OTHER' END"
+STATUS = "CASE WHEN {s} IN ('PAID','FAILED','PROCESSING','UNKNOWN') THEN {s} WHEN {s} IS NULL THEN 'UNKNOWN' ELSE 'OTHER' END"
 BASIS = {
     "overview": "MIXED",
     "payouts": "PAID_AT",
@@ -279,7 +279,18 @@ class Reader:
                WHERE c.transaction_id=:pk ORDER BY d.source_order""",
                 {"pk": row["tx_pk"]},
             )
-            return result | {"parts": [self.item("part", part) for part in parts]}
+            linked = row["order_id"] if row["type"] == "ORDER" else None
+            if not linked and row["adjustment_order_id"]:
+                orders, args = records(self.scope, "orders")
+                match = self.rows(
+                    f"SELECT order_id FROM ({orders}) o WHERE order_id=:target AND currency=:ccy",
+                    {**args, "target": row["adjustment_order_id"], "ccy": row["currency"]},
+                )
+                linked = match[0].order_id if match else None
+            return result | {
+                "parts": [self.item("part", part) for part in parts],
+                "linkedOrderId": linked,
+            }
         if resource == "payout":
             fields["exchangeRate"] = (
                 str(row["exchange_rate"]) if row["exchange_rate"] is not None else None

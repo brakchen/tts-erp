@@ -6491,6 +6491,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | meta | `Meta` | 是 | — |
 | item | `Transaction` | 是 | — |
 | parts | array<`Part`> | 是 | — |
+| linkedOrderId | string nullable | 是 | — |
 
 ### `TransactionList`
 

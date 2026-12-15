@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ApiError, requestJson } from '../../shared/api/client';
+import { useRealtimeRead } from '../../shared/realtime/useRealtimeRead';
+import { ApiError } from '../../shared/api/client';
 import shapes from './shape.json';
 import type * as F from './contracts';
 
@@ -51,7 +51,6 @@ export function path(resource: string, q: Query) {
   p.sort();
   return '/v2/finance/' + resource + (p.size ? '?' + p : '');
 }
-type Read<T> = { key: string; data?: T; error?: string; until?: number };
 const errors: Record<number, string> = {
   401: '登录已失效',
   403: '无财务权限',
@@ -68,33 +67,23 @@ export function useFinance<K extends keyof Resources>(
   revision: number,
   onDenied?: () => void,
 ) {
-  const url = q ? path(k, q) : '';
-  const key = JSON.stringify([root, url, revision]);
-  const [state, set] = useState<Read<Resources[K]>>({ key: '' });
-  useEffect(() => {
-    set({ key });
-    if (!url) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    requestJson<unknown>(root, url, { signal })
-      .then(({ data }) => {
-        if (signal.aborted) return;
-        if (!valid(models[k], data)) throw Error('schema');
-        set({ key, data: data as Resources[K] });
-      })
-      .catch((e) => {
-        if (signal.aborted) return;
-        if (e instanceof ApiError && [401, 403].includes(e.status)) onDenied?.();
-        const error =
-          e instanceof ApiError
-            ? (errors[e.status] || '读取失败') + (e.requestId ? ' · ' + e.requestId : '')
-            : '网络或数据格式异常';
-        const seconds = e instanceof ApiError ? (e.retryAfter ?? (e.status === 429 ? 30 : 0)) : 0;
-        set({ key, error, until: Date.now() + seconds * 1000 });
-      });
-    return () => controller.abort();
-  }, [key, url, root, k, onDenied]);
-  return state.key === key ? state : { key };
+  const read = useRealtimeRead<Resources[K]>({
+    root,
+    path: q ? path(k, q) : null,
+    revision,
+    intervalMs: 0,
+    decode(value) {
+      if (!valid(models[k], value)) throw Error('财务数据格式异常');
+      return value as Resources[K];
+    },
+    message(error) {
+      if (!(error instanceof ApiError)) return undefined;
+      if ([401, 403].includes(error.status)) onDenied?.();
+      const copy = errors[error.status];
+      return copy ? copy + (error.requestId ? ' · ' + error.requestId : '') : undefined;
+    },
+  });
+  return { ...read, data: read.loading || read.error ? undefined : read.data };
 }
 export function amount(v: string | null) {
   if (v === null) return '—';

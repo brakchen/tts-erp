@@ -182,7 +182,8 @@
   "TransactionDetail": {
     "meta": "Meta",
     "item": "Transaction",
-    "parts": "Part[]"
+    "parts": "Part[]",
+    "linkedOrderId": "Id?"
   },
   "OrderDetail": {
     "meta": "Meta",

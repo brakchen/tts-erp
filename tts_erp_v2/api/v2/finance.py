@@ -54,7 +54,8 @@ def coverage(selected: int, observed: int, unverified: bool) -> Coverage:
 def visible_shops(session: Session) -> list[Shop]:
     rows = session.execute(
         text(f"""
-        SELECT s.id, coalesce(nullif(trim(s.shop_code),''),cast(s.id as text)) AS label
+        SELECT s.id, coalesce(nullif(trim(s.shop_alias),''),nullif(trim(s.account_name),''),
+            nullif(trim(s.shop_code),''),cast(s.id as text)) AS label
         FROM commerce.shops s
         WHERE s.platform='tiktok' AND {authorized_shop_clause("s")}
         ORDER BY s.id

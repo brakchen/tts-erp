@@ -1,3 +1,4 @@
+import { Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
 import { type ReactNode } from 'react';
 import { amount, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
@@ -22,26 +23,35 @@ export const mismatch = {
 export const paid = { status: 'PAID', currency_basis: 'PAYMENT' };
 export function Grid({ titles, rows }: { titles: string; rows: ReactNode[][] }) {
   return rows.length ? (
-    <div className="fc-scroll">
-      <table>
-        <thead>
-          <tr>
-            {titles.split('|').map((t) => (
-              <th key={t}>{t}</th>
+    <Table variant="secondary" className="erp-table">
+      <Table.ScrollContainer
+        className="erp-table-scroll fc-scroll"
+        role="region"
+        aria-label="财务表格横向滚动区域"
+        tabIndex={0}
+      >
+        <Table.Content className="erp-table-content" aria-label={titles.split('|')[0] + '明细'}>
+          <Table.Header>
+            {titles.split('|').map((t, i) => (
+              <Table.Column key={t} isRowHeader={i === 0} className="erp-table-column">
+                {t}
+              </Table.Column>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((v, j) => (
-                <td key={j}>{v}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </Table.Header>
+          <Table.Body className="erp-table-body">
+            {rows.map((row, i) => (
+              <Table.Row className="erp-table-row" id={String(i)} key={i}>
+                {row.map((v, j) => (
+                  <Table.Cell className="erp-table-cell" key={j}>
+                    {v}
+                  </Table.Cell>
+                ))}
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </Table.Content>
+      </Table.ScrollContainer>
+    </Table>
   ) : (
     <p className="fc-muted">当前条件下无记录</p>
   );
@@ -93,10 +103,15 @@ export function Overview({
         <section className="fc-box">
           <div className="fc-row">
             <h3>每日趋势</h3>
-            <select aria-label="趋势指标" value={mode} onChange={(e) => set(e.target.value as typeof mode)}>
-              <option value="paidAmount">平台已打款</option>
-              <option value="billedAmount">账单结算额</option>
-            </select>
+            <Picker
+              title="趋势指标"
+              value={mode}
+              onChange={(v) => set(v as TrendMode)}
+              options={[
+                ['paidAmount', '平台已打款'],
+                ['billedAmount', '账单结算额'],
+              ]}
+            />
           </div>
           <div className="fc-bars">
             {data.days.map(({ day, totals }) => {
@@ -383,7 +398,7 @@ export function detail(
     );
   } else if ('parts' in data) {
     const t = data.item,
-      order = t.orderId || t.adjustmentOrderId;
+      order = data.linkedOrderId;
     body = (
       <>
         <p>
@@ -416,9 +431,7 @@ export function detail(
           rows={[[o.paidNet, o.processingNet, o.allObservedPaidNet].map(amount)]}
         />
         <p>仅含已核验的订单交易</p>
-        <label>
-          <input type="checkbox" checked={adjust} onChange={toggle} /> 包含关联调整（不计入订单净额）
-        </label>
+        <Toggle value={adjust} onChange={toggle} title="包含关联调整（不计入订单净额）" />
         {flow(data.items, open)}
       </>
     );
@@ -432,5 +445,61 @@ export function detail(
       <button onClick={() => navigator.clipboard.writeText(id)}>{id} · 复制</button>
       {body}
     </>
+  );
+}
+
+export function Picker({
+  title,
+  value,
+  options,
+  onChange,
+}: {
+  title: string;
+  value: string;
+  options: [string, string][];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <Select
+      aria-label={title}
+      value={value || '__all'}
+      onChange={(k) => {
+        if (typeof k === 'string') onChange(k === '__all' ? '' : k);
+      }}
+    >
+      <Select.Trigger>
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox>
+          {options.map(([id, text]) => (
+            <ListBox.Item key={id || '__all'} id={id || '__all'} textValue={text}>
+              {text}
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  );
+}
+export function Toggle({
+  value,
+  title,
+  onChange,
+}: {
+  value: boolean;
+  title: string;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <Checkbox isSelected={value} onChange={onChange}>
+      <Checkbox.Content>
+        <Checkbox.Control>
+          <Checkbox.Indicator />
+        </Checkbox.Control>
+        <Label>{title}</Label>
+      </Checkbox.Content>
+    </Checkbox>
   );
 }

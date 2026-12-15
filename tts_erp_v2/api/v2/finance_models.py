@@ -207,6 +207,7 @@ class TransactionDetail(BaseModel):
     meta: Meta
     item: Transaction
     parts: list[Part]
+    linkedOrderId: str | None
 
 
 class OrderDetail(BaseModel):

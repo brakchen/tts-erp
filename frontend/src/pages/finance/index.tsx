@@ -1,5 +1,7 @@
 import { pushPageEntry } from '../../app/router';
-import { Button, Input } from '@heroui/react';
+import { ReadToast } from '../../shared/read-toast';
+import { Picker, Toggle } from './Views';
+import { Button, Input, Drawer } from '@heroui/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PageProps } from '../../shared/contracts';
 import type { Bootstrap } from './contracts';
@@ -80,26 +82,6 @@ function Pager({
     </div>
   );
 }
-function Notice({ error, until, retry }: { error?: string; until?: number; retry: () => void }) {
-  const [now, tick] = useState(Date.now);
-  useEffect(() => {
-    if (!until) return;
-    const id = setTimeout(() => tick(Date.now()), Math.max(0, until - Date.now() + 50));
-    return () => clearTimeout(id);
-  }, [until]);
-  return error ? (
-    <div role="alert">
-      {error}{' '}
-      <Button size="sm" isDisabled={!!until && now < until} onPress={retry}>
-        刷新
-      </Button>
-    </div>
-  ) : (
-    <div className="fc-loading" aria-busy>
-      正在读取财务数据…
-    </div>
-  );
-}
 export default function Finance({ bootstrap }: PageProps) {
   const [rev, setRev] = useState(0);
   const [denied, deny] = useState(false);
@@ -114,11 +96,20 @@ export default function Finance({ bootstrap }: PageProps) {
   return (
     <div className="fc">
       {denied ? (
-        <Notice error="登录失效或无财务权限" retry={refresh} />
+        <ReadToast title="财务中心" error="登录失效或无财务权限" retry={refresh} />
       ) : !b ? (
-        <Notice error={init.error} until={init.until} retry={refresh} />
+        <ReadToast
+          title="财务中心"
+          loading={init.loading}
+          error={init.error}
+          blocked={init.blocked}
+          retry={refresh}
+        />
       ) : !b.shops.length || !b.currencies.length ? (
-        <Notice error={!b.shops.length ? '暂无可用店铺' : '尚未观察到新财务数据'} retry={refresh} />
+        <div className="fc-row">
+          {!b.shops.length ? '暂无可用店铺' : '尚未观察到新财务数据'}
+          <Button onPress={refresh}>刷新</Button>
+        </div>
       ) : (
         <Center
           root={bootstrap.rootPath}
@@ -178,7 +169,7 @@ function Center({
   };
   const [stack, frames] = useState<Frame[]>([]);
   const current = stack.at(-1);
-  const dialog = useRef<HTMLDialogElement>(null),
+  const dialog = useRef<HTMLDivElement>(null),
     lookup = useRef<HTMLInputElement>(null);
   const request = useFinance(
     root,
@@ -214,7 +205,7 @@ function Center({
     function key(e: KeyboardEvent) {
       if (
         e.key === '/' &&
-        !dialog.current?.open &&
+        !dialog.current &&
         !(e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')
       ) {
         e.preventDefault();
@@ -229,13 +220,7 @@ function Center({
     };
   }, []);
   useEffect(() => {
-    const el = dialog.current!;
-    if (!current) {
-      el.close();
-      return;
-    }
-    if (!el.open) el.showModal();
-    if (stack.length >= lastDepth.current) el.scrollTop = 0;
+    if (dialog.current && stack.length >= lastDepth.current) dialog.current.scrollTop = 0;
   }, [current, stack.length]);
   useEffect(() => {
     if (!child.data) return;
@@ -284,17 +269,18 @@ function Center({
   const filter = (update: Query) => change({ ...screen, filters: { ...filters, ...update }, cursors: [] });
   const dirty = JSON.stringify(draft) !== JSON.stringify(range);
   const choose = (key: string, title: string, values: string) => (
-    <select aria-label={title} value={filters[key] || ''} onChange={(e) => filter({ [key]: e.target.value })}>
-      <option value="">{title}</option>
-      {values
-        .split(' ')
-        .filter((v) => v !== 'selectedAmount' || filters.component_code)
-        .map((v) => (
-          <option key={v} value={v}>
-            {names[v] || label(v)}
-          </option>
-        ))}
-    </select>
+    <Picker
+      title={title}
+      value={filters[key] || ''}
+      onChange={(v) => filter({ [key]: v })}
+      options={[
+        ['', title],
+        ...values
+          .split(' ')
+          .filter((v) => v !== 'selectedAmount' || filters.component_code)
+          .map((v): [string, string] => [v, names[v] || label(v)]),
+      ]}
+    />
   );
   const dateTitle =
     tab === 'orders'
@@ -333,7 +319,7 @@ function Center({
           <Button type="submit" variant="secondary">
             查单
           </Button>
-          <Button variant="secondary" onPress={reload}>
+          <Button variant="secondary" isDisabled={request.blocked || child.blocked} onPress={reload}>
             刷新
           </Button>
         </form>
@@ -362,27 +348,18 @@ function Center({
           apply(draft);
         }}
       >
-        <select
-          aria-label="店铺"
+        <Picker
+          title="店铺"
           value={draft.shop_pk}
-          onChange={(e) => edit({ ...draft, shop_pk: e.target.value })}
-        >
-          <option value="">全部店铺</option>
-          {b.shops.map((s) => (
-            <option key={s.shopPk} value={s.shopPk}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="币种"
+          onChange={(v) => edit({ ...draft, shop_pk: v })}
+          options={[['', '全部店铺'], ...b.shops.map((s): [string, string] => [s.shopPk, s.label])]}
+        />
+        <Picker
+          title="币种"
           value={draft.currency}
-          onChange={(e) => edit({ ...draft, currency: e.target.value })}
-        >
-          {b.currencies.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
+          onChange={(v) => edit({ ...draft, currency: v })}
+          options={b.currencies.map((c) => [c, c])}
+        />
         {dateTitle}
         {['start', 'end'].map((k) => (
           <input
@@ -502,14 +479,11 @@ function Center({
           {tab === 'components' &&
             choose('category', '全部分类', '收入 费用佣金 物流履约 税费 结算 调整 退款 折扣')}
           {tab === 'components' && (
-            <label>
-              <input
-                type="checkbox"
-                checked={filters.nonzero !== 'false'}
-                onChange={(e) => filter({ nonzero: String(e.target.checked) })}
-              />{' '}
-              仅非零
-            </label>
+            <Toggle
+              title="仅非零"
+              value={filters.nonzero !== 'false'}
+              onChange={(v) => filter({ nonzero: String(v) })}
+            />
           )}
           {choose('sort', '默认排序', sorts[tab])}
           {choose('direction', '默认方向', 'asc desc')}
@@ -519,7 +493,13 @@ function Center({
         </form>
       )}
       {!data ? (
-        <Notice error={request.error} until={request.until} retry={reload} />
+        <ReadToast
+          title={tabs[tab]}
+          loading={request.loading}
+          error={request.error}
+          blocked={request.blocked}
+          retry={reload}
+        />
       ) : data.meta.coverage === 'NO_ROWS' ? (
         <p>尚未观察到新财务数据</p>
       ) : 'days' in data ? (
@@ -530,61 +510,71 @@ function Center({
           <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
         </section>
       )}
-      <dialog
-        ref={dialog}
-        aria-label="单据详情"
-        onCancel={(e) => {
-          e.preventDefault();
-          history.back();
+      <Drawer.Backdrop
+        isOpen={!!current}
+        onOpenChange={(v) => {
+          if (!v && current) history.back();
         }}
       >
-        {current && (
-          <>
-            <div className="fc-row">
-              {stack.length > 1 && (
-                <Button size="sm" variant="secondary" onPress={() => history.back()}>
-                  返回
-                </Button>
+        <Drawer.Content placement="right">
+          <Drawer.Dialog className="fc-sheet" aria-label="单据详情">
+            <Drawer.Body ref={dialog} className="fc fc-detail">
+              {current && (
+                <>
+                  <div className="fc-row">
+                    {stack.length > 1 && (
+                      <Button size="sm" variant="secondary" onPress={() => history.back()}>
+                        返回
+                      </Button>
+                    )}
+                    <h3>{current.k === 'lookup' ? '跨日期查单' : label(current.k.toUpperCase()) + '详情'}</h3>
+                    <Button
+                      className="fc-end"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => history.go(-stack.length)}
+                    >
+                      关闭
+                    </Button>
+                  </div>
+                  {child.data ? (
+                    <>
+                      {detail(child.data, open, range, current.q.include_adjustments === 'true', () =>
+                        frames([
+                          ...stack.slice(0, -1),
+                          {
+                            ...current,
+                            q: {
+                              ...current.q,
+                              include_adjustments: String(current.q.include_adjustments !== 'true'),
+                            },
+                            cursors: [],
+                          },
+                        ]),
+                      )}
+                      {'items' in child.data && (
+                        <Pager
+                          list={child.data}
+                          cursors={current.cursors}
+                          set={(c) => frames([...stack.slice(0, -1), { ...current, cursors: c }])}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <ReadToast
+                      title="单据详情"
+                      loading={child.loading}
+                      error={child.error}
+                      blocked={child.blocked}
+                      retry={child.retry}
+                    />
+                  )}
+                </>
               )}
-              <h3>{current.k === 'lookup' ? '跨日期查单' : label(current.k.toUpperCase()) + '详情'}</h3>
-              <Button
-                className="fc-end"
-                size="sm"
-                variant="secondary"
-                onPress={() => history.go(-stack.length)}
-              >
-                关闭
-              </Button>
-            </div>
-            {child.data ? (
-              <>
-                {detail(child.data, open, range, current.q.include_adjustments === 'true', () =>
-                  frames([
-                    ...stack.slice(0, -1),
-                    {
-                      ...current,
-                      q: {
-                        ...current.q,
-                        include_adjustments: String(current.q.include_adjustments !== 'true'),
-                      },
-                      cursors: [],
-                    },
-                  ]),
-                )}
-                {'items' in child.data && (
-                  <Pager
-                    list={child.data}
-                    cursors={current.cursors}
-                    set={(c) => frames([...stack.slice(0, -1), { ...current, cursors: c }])}
-                  />
-                )}
-              </>
-            ) : (
-              <Notice error={child.error} until={child.until} retry={reload} />
-            )}
-          </>
-        )}
-      </dialog>
+            </Drawer.Body>
+          </Drawer.Dialog>
+        </Drawer.Content>
+      </Drawer.Backdrop>
     </>
   );
 }

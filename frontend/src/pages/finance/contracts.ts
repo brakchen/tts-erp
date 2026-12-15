@@ -207,6 +207,7 @@ export interface TransactionDetail {
   meta: Meta;
   item: Transaction;
   parts: Part[];
+  linkedOrderId: Id | null;
 }
 export interface OrderDetail {
   meta: Meta;

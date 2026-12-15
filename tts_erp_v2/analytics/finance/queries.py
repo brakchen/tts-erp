@@ -196,7 +196,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
             "order_money",
             """
 SELECT s.shop_pk,t.external_order_id,o.id AS order_pk,t.currency,
-       coalesce(o.order_time,o.paid_at,min(t.order_created_at) OVER (PARTITION BY s.shop_pk,t.external_order_id,t.currency)) AS order_time,
+       coalesce(o.order_time,min(t.order_created_at) OVER (PARTITION BY s.shop_pk,t.external_order_id,t.currency),o.paid_at) AS order_time,
        s.payment_status,c.amount AS settlement_amount
 FROM stmt_current s
 JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
