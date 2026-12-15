@@ -278,7 +278,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   const riskMetrics: typeof currentMetrics = report.version === 2 ? [
     ...legacyRiskMetrics.slice(0, 2),
     ['其中退货退款', 'returnRefundOrderCount', 'sum-return-count'],
-    ['占总单量', 'returnRefundRate', 'sum-return-rate', true],
+    ['退货退款率', 'returnRefundRate', 'sum-return-rate', true],
     ...legacyRiskMetrics.slice(2),
   ] : legacyRiskMetrics;
   const hints = focused ? { ...modelHints,
@@ -308,7 +308,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         </Button>
       </div>
     </header>
-    {focused && Number(report.idleCount) > 0 && <p>{String(report.idleCount)} 个关注商品当期无活动，已保留在明细中。</p>}
+    {focused && Number(report.idleCount) > 0 && <p className="erp-table-meta">{String(report.idleCount)} 个关注商品当期无活动，已保留在明细中。</p>}
     <Card className="erp-overview-panel">
       <div className="erp-overview-profit" aria-label="利润" role="group">
         <section>
@@ -331,7 +331,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
           {feeFacts}
         </section>
         <section className="erp-order-risk" aria-label="订单风险">
-          <h3>订单风险{report.version === 2 && <small> · 占总单量</small>}</h3>
+          <h3>订单风险{report.version === 2 && <small> · 比率按总单量计算</small>}</h3>
           <Metrics values={totals} meta={meta} metrics={riskMetrics} />
         </section>
       </div>

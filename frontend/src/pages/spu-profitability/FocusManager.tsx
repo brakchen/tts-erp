@@ -59,17 +59,17 @@ export default function FocusManager({focus, root, shop, name, write, show}: {
       <Modal.Body className="space-y-3">
         <p>本店共享 · 已关注 {focus.list?.size ?? '—'} 个。{write ? '增删后立即保存。' : '当前为只读权限。'}</p>
         <FocusStatus focus={focus} />
-        {write && <><textarea aria-label="批量添加 SPU ID" className="w-full rounded-lg border p-2" disabled={disabled} value={raw} onChange={event => setRaw(event.target.value)} placeholder="粘贴 SPU ID，用空格、换行或逗号分隔" />
+        {write && <><textarea aria-label="批量添加 SPU ID" className="block w-full rounded-lg border p-2" disabled={disabled} value={raw} onChange={event => setRaw(event.target.value)} placeholder="粘贴 SPU ID，用空格、换行或逗号分隔" />
           <Button isDisabled={disabled} onPress={() => void add()}>{checking ? '正在校验…' : '校验并添加'}</Button>
-          <p role="status">{message}</p></>}
-        <Input aria-label="查找本店商品" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder="按 ID 或标题搜索本店完整目录" />
+          {message && <p role="status">{message}</p>}</>}
+        <Input fullWidth aria-label="查找本店商品" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder="按 ID 或标题搜索本店完整目录" />
         {options.error ? <p role="alert">{options.error}</p> : !focus.list || options.loading || query.trim() !== search ? <p>正在读取商品…</p> :
           items.length === 0 ? <p>{search ? '没有匹配的本店商品' : '本店还没有重点关注的 SPU'}</p> : items.map(item => {
             const active = focus.list!.has(item.spu_id);
             const label = active ? '取消关注' : '关注';
             return <div key={item.spu_id} className="flex items-center justify-between gap-3 border-b py-2">
               <div className="min-w-0 break-all">{item.title}<small className="block">{item.spu_id}</small></div>
-              {write ? <Button size="sm" aria-label={label + ' ' + (item.title || item.spu_id)} isDisabled={disabled} onPress={() => void focus.toggle(item.spu_id, active)}>{label}</Button> : active && '已关注'}
+              {write ? <Button className="shrink-0" size="sm" aria-label={label + ' ' + (item.title || item.spu_id)} isDisabled={disabled} onPress={() => void focus.toggle(item.spu_id, active)}>{label}</Button> : active && '已关注'}
             </div>;
           })}
         {items.length === 100 && search && <p>仅显示前 100 个匹配项，请缩小搜索范围。</p>}
