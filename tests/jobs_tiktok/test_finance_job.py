@@ -1593,4 +1593,4 @@ def test_next_profit_readers(db_session, monkeypatch):
     bill = settlement.load_ledger(db_session, [order.id], cutoff)[order.id]
     assert bill.paid and bill.net_vnd == 100
     assert db_session.execute(source.evidence(bill.transaction_pks)).one()[1] == order.id
-    assert list(receipt._payments(db_session, (order.id,), cutoff))[0][2] == 100
+    assert next(iter(receipt._payments(db_session, (order.id,), cutoff)))[2] == 100
