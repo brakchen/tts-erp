@@ -18,6 +18,7 @@ from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observa
 from tts_erp_v2.db.models.device_agents import DeviceAgentShop as Scope
 from tts_erp_v2.db.models.device_routes import (
     DeviceAdminRequest,
+    DeviceAgentAck,
     DeviceAgentEvent,
 )
 from tts_erp_v2.db.models.device_routes import DeviceAgentPolicy as Policy
@@ -193,6 +194,25 @@ def read_hosts(
             }
         )
     items = [summary(node, p, counts[node.id], now) for node, p in rows]
+    successes = dict(
+        session.execute(
+            select(DeviceAgentAck.agent_id, func.min(DeviceAgentAck.received_at))
+            .join(
+                Policy,
+                and_(
+                    Policy.agent_id == DeviceAgentAck.agent_id,
+                    Policy.applied_version == DeviceAgentAck.target_version,
+                ),
+            )
+            .where(
+                DeviceAgentAck.agent_id.in_(nodes.keys()),
+                DeviceAgentAck.result == "applied",
+            )
+            .group_by(DeviceAgentAck.agent_id)
+        ).all()
+    )
+    for entry in items:
+        entry["lastAppliedAt"] = successes.get(entry["agentId"])
     if not agent_id:
         return {
             "items": items,

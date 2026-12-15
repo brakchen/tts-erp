@@ -49,3 +49,7 @@ E01/E05/E13 部分。同 T10 命令 81 通过（~/astra11final.log），100 行�
 ## T12 PASS 本地 · T11 8337489f
 runtime_config/{validation,repository}.py、api/v2/{config,device_agents}.py、device_agents/{policy,heartbeat,readiness}.py、tests/api/test_device_policy.py、tests/device_agents/test_readiness.py、首份 draft JSON、接口说明和生成物。复用配置中心创建/发布/回滚。首份草稿仅在隔离库创建，未变更生产。发布事务标记不可用并发事件，按主机锁物化，旧分发不覆盖。
 E07/E08 服务端部分。同 T10 增加 tests/api/test_device_policy.py tests/api/test_runtime_config.py 共 93 通过（~/astra12final.log），含并发、同版换模板、归档恢复、回滚。Ruff、契约 --check 通过。下一卡 T13。
+
+## T13 PASS 本地 · T12 f2334a31
+device_agents/{app,config,routes}.py、tests/device_agents/test_config.py、device-agent-api.md。单节点 GET、条件请求、回执去重、历史隔离、管理端 lastAppliedAt。未挂 ERP 公共路由，无迁移。E07/E08 服务器部分。
+交付包 check.py 7 通过。WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py tests/api/test_device_agent_boundary.py tests/api/test_device_policy.py tests/api/test_runtime_config.py tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 94 通过（~/astra13final.log）。Ruff 通过。未验实际调度，T17–18 必须接入。下一卡 T14 基于 T01。主线迁移分叉未整合，未合并、发布或运行远端 CI。

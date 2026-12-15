@@ -29,3 +29,7 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 ## 配置源和分发版本
 
 使用现有 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的首份草稿。默认 30 秒上报、60 秒拉取、关闭远控。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，首次为 0。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。
+
+## 节点配置
+
+GET /v2/device-agents/me/config 仅返回 items 下的 device.agent.v1，包含 version 和 payload。鉴权与源校验通过后，匹配本节点 ETag 的 If-None-Match 返回空 304，未发布或归档返回 404。POST /v2/device-agents/me/config-acks 提交 requestId、targetVersion、appliedVersion、result。applied 要求版本相等，rejected 附 reasonCode 并保留旧版本。仅在实际运行参数切换完成后发送成功。200 表示收到回执。管理数据 lastAppliedAt 记录当前已应用版本的首次成功时间。

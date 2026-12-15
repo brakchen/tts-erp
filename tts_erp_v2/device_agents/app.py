@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tts_erp_v2.device_agents.auth import Budget
 from tts_erp_v2.device_agents.boots import router as lifecycle
+from tts_erp_v2.device_agents.config import router as configuration
 from tts_erp_v2.device_agents.enroll import router
 from tts_erp_v2.device_agents.heartbeat import router as reports
 
@@ -39,7 +40,7 @@ class Guard:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["x-request-id"] = str(uuid4())
-                headers["cache-control"] = "no-store"
+                headers.setdefault("cache-control", "no-store")
             await send(message)
 
         request = Request(scope)
@@ -93,6 +94,7 @@ def create_app(*, enabled: bool) -> FastAPI:
     service.include_router(router, prefix=PREFIX)
     service.include_router(lifecycle, prefix=PREFIX)
     service.include_router(reports, prefix=PREFIX)
+    service.include_router(configuration, prefix=PREFIX)
 
     @service.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
