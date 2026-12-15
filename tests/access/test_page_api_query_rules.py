@@ -121,19 +121,19 @@ def test_management_view_also_applies_to_the_detail_path() -> None:
 
 
 def test_scope_focused_has_an_explicit_rule() -> None:
-    rule = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused"})
+    rule = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused", "report_version": "2"})
     assert rule is not None
-    assert rule.query == (("scope", "focused"),)
-    # 口径待拍板（方案 §4.3 B）：本轮取 any-of，见 route_pages 里的 note。
+    assert rule.query == (("scope", "focused"), ("report_version", "2"))
     assert set(rule.pages) == {"page:spu-roi", "page:focused-spus"}
 
 
-def test_spu_roi_without_scope_keeps_the_same_any_of() -> None:
+def test_spu_roi_legacy_requires_store() -> None:
     base = classify("GET", "/v2/analytics/spu-roi", {})
-    focused = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused"})
+    focused = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused", "report_version": "2"})
     assert base is not None and focused is not None
     assert base is not focused
-    assert set(base.pages) == set(focused.pages)
+    assert set(base.pages) == {"page:spu-roi"}
+    assert classify("GET", "/v2/analytics/spu-roi", {"scope": "focused"}) is base
 
 
 def test_only_two_query_rules_exist_today() -> None:
@@ -143,5 +143,5 @@ def test_only_two_query_rules_exist_today() -> None:
     assert {(rule.path, rule.query) for rule in with_query} == {
         ("/v2/commerce/channel-accounts", (("view", "management"),)),
         ("/v2/commerce/channel-accounts/", (("view", "management"),)),
-        ("/v2/analytics/spu-roi", (("scope", "focused"),)),
+        ("/v2/analytics/spu-roi", (("scope", "focused"), ("report_version", "2"))),
     }

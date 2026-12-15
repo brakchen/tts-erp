@@ -46,7 +46,7 @@ Do not edit production `.env`, open wildcard CORS, or expose keys through `VITE_
 
 The React business pages share the workspace shell, `PageIntro`, and `app/workspace.css` layout
 classes. The shared palette is imported from `tts_erp_v2/static/css/tokens.css`, also consumed by
-the shared `focused-spus` and `spu-roi` profitability module. The desktop navigation is dark green; surfaces,
+the unified `spu-roi` page. The old `focused-spus` URL redirects to its focused view. The desktop navigation is dark green; surfaces,
 filter panels, tables, and responsive content spacing use the same light theme. Component
 interaction and state styling remain owned by HeroUI. No API or financial calculation is moved
 into the presentation layer.

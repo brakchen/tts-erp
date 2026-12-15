@@ -63,3 +63,28 @@ export function decodeListing(value: unknown): Overview {
   const r = record(value);
   return decodeOverview({ ...r, totals: {} });
 }
+
+export function decodeReportV2(value: unknown, params: URLSearchParams): Overview {
+  const data = decodeOverview(value);
+  const scope = record(data.meta.reportScope);
+  const window = record(data.meta.window);
+  const kind = params.get('scope') ?? 'shop';
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (scope.version !== 2 || scope.kind !== kind || scope.shopPk !== params.get('shop_pk')
+      || data.meta.profit_basis !== 'model' || !count(scope.baseCount) || data.total > scope.baseCount
+      || (kind === 'all' ? scope.focusedCount !== null : !count(scope.focusedCount))
+      || (kind === 'focused' ? scope.focusedCount !== scope.baseCount || !count(scope.idleCount)
+          || scope.idleCount > scope.baseCount : scope.idleCount !== null)
+      || scope.emptyFocus !== (kind === 'focused' && scope.focusedCount === 0)
+      || window.start !== params.get('w_start') || window.end !== params.get('w_end')) {
+    throw new Error('报表版本、店铺、日期或经营范围不匹配，请刷新页面');
+  }
+  if (scope.emptyFocus) {
+    if (data.items.length || data.total || Object.keys(data.totals).length) throw new Error('空关注清单数据冲突');
+    return data;
+  }
+  if (data.items.some(row => typeof row.hasActivity !== 'boolean'
+      || (kind === 'all' ? row.isFocused !== null : typeof row.isFocused !== 'boolean')
+      || (kind === 'focused' && !row.isFocused))) throw new Error('商品范围不匹配');
+  return decodeModelOverview(data);
+}

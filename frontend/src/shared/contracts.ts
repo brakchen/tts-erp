@@ -17,6 +17,8 @@ export interface PageCapabilities {
   interceptConfigs: boolean;
   interceptStats: boolean;
   interceptRequests: boolean;
+  spuStore?: boolean;
+  spuFocus?: boolean;
 }
 
 /** Presentation-only documents outside the permission/navigation catalog. */
@@ -47,6 +49,7 @@ export interface FrontendBootstrap {
   /** Backend role-gate hints only; APIs remain authoritative for every command. */
   roleCapabilities?: RoleCapabilities;
   /** Backend-owned section visibility; API gates remain authoritative. */
+  preferenceSubject?: string;
   pageCapabilities?: PageCapabilities;
 }
 

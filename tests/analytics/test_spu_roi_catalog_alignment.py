@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -48,6 +49,7 @@ def catalog_calls(monkeypatch) -> list[dict[str, Any]]:
 
     def _fake_query_spu_roi(session, **kwargs):
         calls.append(kwargs)
+        return Mock(spec=spu_profitability.ProfitabilityOverview)
 
     monkeypatch.setattr(_window_query, "_query_spu_roi", _fake_query_spu_roi)
     monkeypatch.setattr(spu_profitability, "consistent_read_snapshot", _fake_snapshot)

@@ -1,32 +1,33 @@
 # SPU 盈利查询与响应
 
-适用于 `GET /v2/analytics/spu-roi`。金额定义见[业务契约](../business/spu-profitability.md)。标准页与[关注页](focused-spus.md)共用查询入口，二者传参不同。旧版查证面板及四个钻取接口已移除。
+适用于 `GET /v2/analytics/spu-roi`。金额定义见[业务契约](../business/spu-profitability.md)。全店经营与[重点关注](focused-spus.md)共用一个页面。旧版查证面板及四个钻取接口已移除。
 
 ## 复现页面请求
 
-下表以内部店铺主键 7 为示例。示例中的单日范围可替换为实际越南自然日。页面会恢复已保存的日期或 URL 条件，核对时以实际请求为准。
+以下用内部店铺主键 7 和越南日期举例。请求时将查询串接在路径后的 `?` 之后。页面会恢复已保存的日期或 URL 条件，核对时以实际请求为准。
 
 | 目标 | 查询字符串 |
 | --- | --- |
-| 单店标准页，指定一天 | `shop_pk=7&profit_basis=model&w_start=2026-12-15&w_end=2026-12-15` |
-| 同店同日的关注页 | `shop_pk=7&scope=focused&profit_basis=model_projection&w_start=2026-12-15&w_end=2026-12-15` |
-| 全部店铺，全部历史 | `scope=all&profit_basis=model` |
-| 单店精简列表，不带模型预测 | `shop_pk=7&view=table` |
+| 单店全店，指定一天 | `report_version=2&view=overview&profit_basis=model&shop_pk=7&w_start=2026-12-15&w_end=2026-12-15` |
+| 同店同日，完整关注名单 | `report_version=2&view=overview&profit_basis=model&shop_pk=7&scope=focused&w_start=2026-12-15&w_end=2026-12-15` |
+| 全部授权店铺，全部历史 | `report_version=2&view=overview&profit_basis=model&scope=all` |
 
-- `view` 默认 `overview`。标准页初始日期为越南今天，关注页初始为全部历史。清空日期后不传两端，含今天。页面默认日期不等于服务端的隐式过滤。
-- `scope=all` 与 `shop_pk` 互斥。`scope=focused` 需要 `shop_pk`。`spu_ids` 仅用于单店，不得与关注范围或非空 `q` 同传。
-- `profit_basis=model_projection` 要求 `scope=focused`。两种模型模式均不接受 `view=table`。只传 `shop_pk` 无法复现标准页的 V15 字段。
+- 两个视图的初始日期均为越南今天。清空日期后不传两端，含今天。只传店铺时服务端不会替调用方补今天。
+- `scope=all` 与 `shop_pk` 互斥。`scope=focused` 需要 `shop_pk`。临时 `spu_ids` 只用于单店全店明细，不得与 `q` 同传。明细筛选不改变汇总。
+- V2 需要 `profit_basis=model` 和 `view=overview`（默认），拒绝 `through_yesterday=true`。仅有关注授权的会话需要明确传 `report_version=2&scope=focused`，见[权限表](../api/external-api.md#spu-roi-报表-v2)。
 - `listed_only` 与 `delisted_only` 互斥。`ad_delivery=inactive` 包含所有非投放中状态。默认排序为 `roi_real` 升序，`limit` 默认 100、最大 500，`offset` 从 0 开始。
 - 参数冲突返回 422。通用汇率缺失返回 503 `FX_RATE_UNAVAILABLE`，价格统计汇率错误返回 503 `PRICE_FX_UNAVAILABLE`。
+
+无版本的 `shop_pk=7&view=table` 为旧精简列表，不能带模型参数。旧 `shop_pk=7&scope=focused&profit_basis=model_projection` 只替换预计净利润，保留整店预测和原 `net_profit`。二者均需整店权限。
 
 ## 如何解读响应
 
 | 字段 | 含义 |
 | --- | --- |
 | `items`、`total`、`totals` | 本页行、匹配行数和后端汇总。分页不能用于重建汇总。 |
-| `meta.profit_basis`、`meta.sources` | 指定模型模式时返回。先检查请求模式与来源时间。 |
+| `meta.profit_basis`、`meta.sources` | 非空模型报表返回。先检查请求模式与来源时间。 |
 | `profit_basis=model` | `current_net_profit` 为当前净利润，`net_profit` 与 `projected_net_profit` 为模型口径。预计收入、预计货本及预测广告费与当前指标分别展示。 |
-| `profit_basis=model_projection` | `net_profit` 保持原口径。关注页读取 `totals.projected_net_profit` 表示整店预计净利润，不能以关注明细替代。 |
+| `meta.reportScope` | 核对范围、店铺、名单数和无活动数。`emptyFocus=true` 时返回空数组和空的 `totals` 对象，不提供估值来源。 |
 | `forecast_quality` | 用于判断估值覆盖、缺失和补估。`meta.projection.status=offline` 是已退役的统计投影标志。 |
 | `priceStats`、`priceCoverage` | 见[单店价格统计](spu-price-statistics.md)。缺测不能当作零价格。 |
 

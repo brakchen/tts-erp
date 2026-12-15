@@ -8,7 +8,7 @@
 
 | 需求 | 入口与判断依据 |
 | --- | --- |
-| 看今天的经营情况 | 经营驾驶舱看跨店趋势，SPU ROI 看商品明细，重点关注 SPU 管理店内关注集合。先检查同步进度，再比较相同越南日期范围。 |
+| 看今天的经营情况 | 经营驾驶舱看跨店趋势，在 SPU ROI 内切换「全店经营」和「重点关注」，查看商品明细并维护关注名单。先检查同步进度，再比较相同越南日期范围。 |
 | 查一笔钱 | 财务中心从订单追到交易、账单与打款。单独核对 1688 采购退款时进入「1688 退款核对」。 |
 | 查售后异常 | 售后管理查看异常、签收批次与证据。跟进记录保存在 ERP。 |
 | 维护采购与采集 | 采购工作台维护采购价，广告日明细核查采集，运行配置维护规则，拦截监控查记录。 |
@@ -31,7 +31,7 @@
 ### 对账前先确定三个范围
 
 1. **时间。** SPU 和驾驶舱按越南自然日归属订单，日期区间包含结束日。今天的数据会更新。财务中心首屏看最近七个完整日，账单按出账时间、打款按付款时间。跨期查单请保留店铺和订单编号。
-2. **金额。** 当前净利润、V15 预计净利润、账单结算额和打款金额回答不同问题。整店预测扣整店广告费，包含未归属商品的消耗。关注商品明细求和不能还原整店预测。成本优先用有效维护价，再用同店同 SPU 已核实的最新采购成交价，缺失时按 40 CNY/件估算。详见[盈利公式](docs/business/spu-profitability.md)和[财务数据来源](docs/design/finance-direct.md)。
+2. **金额。** 当前净利润、V15 预计净利润、账单结算额和打款金额回答不同问题。整店预测扣整店广告费，包含未归属商品的消耗。关注视图按当前完整名单回看所选日期，汇总只扣名单内商品的广告费。搜索和翻页只改变明细。成本优先用有效维护价，再用同店同 SPU 已核实的最新采购成交价，缺失时按 40 CNY/件估算。详见[盈利公式](docs/business/spu-profitability.md)和[财务数据来源](docs/design/finance-direct.md)。
 3. **完整性。** 先看全局同步进度，再查对应来源。广告看[已完成轮次](docs/ops/analytics-sync.md)，售后看[订单、物流和售后共同水位](docs/ops/after-sales-v2.md)，财务查已核实的账单版本。服务健康或任务成功本身不能证明某店的数据已齐。
 
 ## 本地快速开始
@@ -77,16 +77,18 @@ curl -fsS -H "Authorization: Bearer ${TTS_ERP_KEY:?请设置本地只读密钥}"
 curl -fsS -H "Authorization: Bearer $TTS_ERP_KEY" \
   "$base/v2/commerce/sales-orders?shop_pk=${SHOP_PK:?请选择店铺}&limit=20"
 curl -fsS -H "Authorization: Bearer $TTS_ERP_KEY" \
-  "$base/v2/analytics/spu-roi?shop_pk=$SHOP_PK&profit_basis=model&limit=20"
+  "$base/v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model&shop_pk=$SHOP_PK&limit=20"
 ```
 
 | 现象 | 先查什么 |
 | --- | --- |
 | 401 或跳回登录页 | 会话是否过期、请求是否带有效凭据、本地 HTTP 的 Cookie 配置 |
 | 403 | 角色、页面权限、是否仅支持会话，以及写请求的 CSRF 头。生成清单中的角色只覆盖路由策略 |
-| 422 | 参数组合，例如 `scope=all` 和 `shop_pk` 互斥。关注页预测须同时指定 `scope=focused` 和店铺 |
+| 422 | 参数组合，例如 `scope=all` 和 `shop_pk` 互斥。关注报表在上面的 V2 单店请求后追加 `&scope=focused` |
 | 503 或空白指标 | 核对错误码、汇率快照、数据水位和估值覆盖。缺失值不能填零 |
 | 手动触发后数据没变 | 先看任务是否仅被受理。按批次号查目标和业务尝试，再核对实际数据时间。遇到 409 先刷新，避免重复提交 |
+
+`/v2` 是 API 路径前缀，SPU 报表还需要 `report_version=2`。核对结果时先看 `meta.reportScope`。无版本的旧关注查询可能返回整店预测，详见[范围与权限](docs/api/external-api.md#spu-roi-报表-v2)。
 
 参数表见[生成的端点清单](docs/api/_generated/endpoints.md)，访问限制、分页、错误和示例见[外部 API](docs/api/external-api.md)。运行实例的 `GET /endpoints` 可核对已挂载的路由。
 

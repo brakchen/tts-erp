@@ -467,10 +467,10 @@ def test_anonymous_and_denied_session_keep_original_gates(
     assert login.status_code == 200
     permitted = api_client.get("/v2/pages/dashboard")
     assert permitted.status_code == 200
+    assert _bootstrap(permitted.text)["preferenceSubject"]
     assert {p["id"] for p in _bootstrap(permitted.text)["navigation"]} == {
         "dashboard",
         "bi-cockpit",
-        "focused-spus",
         "spu-roi",
         "ad-daily",
         "intercept-stats",
@@ -505,7 +505,7 @@ def test_every_registered_page_is_migrated(api_client, readonly_key):
         f"{sorted(registered - migrated)}"
     )
     # login 由 auth.py 的独立分支拥有，不在 pages.py 的注册表里。
-    assert migrated - registered == {"login"}
+    assert migrated - registered == {"login", "focused-spus"}  # 兼容旧加载器
 
     for page_id in sorted(registered):
         response = api_client.get(
@@ -536,3 +536,32 @@ def test_finance_page_and_reads_require_session_permission(
         assert "finance" in {item["id"] for item in _bootstrap(page.text)["navigation"]}
     response = api_client.get("/v2/finance/bootstrap")
     assert response.status_code == expected
+
+
+@pytest.mark.parametrize("grant", ["focused-spus", "spu-roi"])
+def test_spu_access(api_client, ua_user_factory, ua_role_factory, release, grant):
+    role = ua_role_factory("test_ua_spu", api_tier="readonly", permissions=(f"page:{grant}",))
+    user = ua_user_factory("test_ua_spu", roles=(role,))
+    assert api_client.post("/v2/auth/login", json={"username": user.username, "password": user.password}).is_success
+    data = _bootstrap(api_client.get("/v2/pages/spu-roi").text)
+    assert [p["id"] for p in data["navigation"]] == ["spu-roi"]
+    assert data["pageCapabilities"]["spuFocus"] and data["preferenceSubject"]
+    assert data["pageCapabilities"]["spuStore"] == (grant == "spu-roi")
+    old = api_client.get("/v2/pages/focused-spus?shop_pk=42&scope=all&spu_ids=1&w_start=2026-12-15",
+                         follow_redirects=False)
+    assert old.status_code == 307
+    assert old.headers["location"] == "/v2/pages/spu-roi?scope=focused&shop_pk=42&w_start=2026-12-15"
+    if grant == "focused-spus":
+        for query in ["scope=all", "scope=focused&shop_pk=1", "shop_pk=1"]:
+            assert api_client.get("/v2/analytics/spu-roi?" + query).status_code == 403
+        assert api_client.get("/v2/analytics/spu-roi?scope=focused&report_version=2").status_code == 422
+
+
+
+def test_focused_link_with_prefix(prefixed_client, readonly_key):
+    response = prefixed_client.get(
+        "/v2/pages/focused-spus?shop_pk=7&w_start=&w_end=&next=https://invalid.example",
+        headers={"X-API-Key": readonly_key}, follow_redirects=False,
+    )
+    assert response.status_code == 307
+    assert response.headers["location"] == "/tts/v2/pages/spu-roi?scope=focused&shop_pk=7&w_start=&w_end="

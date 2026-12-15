@@ -1,16 +1,22 @@
-# 重点关注 SPU
+# SPU ROI 重点关注视图 V2
 
-`/v2/pages/focused-spus` 和 `/v2/pages/spu-roi` 是两个授权入口，复用 [React 盈利页面](../../frontend/src/pages/spu-profitability/)。关注页按单店管理集合。普通 ROI 页的临时筛选不会改动关注关系。
+统一入口和完整交互见 [SPU ROI](../../prd/pages/spu-roi.md)，金额口径见[计算契约](../business/spu-profitability.md)，兼容参数见[接口文档](../api/external-api.md)。
 
-## 读写关注集合
+- 侧栏使用 SPU ROI 一个入口。持有 `page:spu-roi` 或 `page:focused-spus` 即可查看关注视图。全店和无版本的报表需要 `page:spu-roi`。名单修改另需 readwrite、有效的店铺授权及会话写入所需的 CSRF 头。
+- 首屏一次 overview，响应自带名单数和星标。管理关注按需分页读名单。经营范围切换保留日期，丢弃旧请求结果。个人偏好按部署前缀和用户标识隔离。
+- 沿用 `reporting.focused_spus` 的唯一键和软移除。增删通过 `RETURNING` 记录真实变化，撤销先锁行并校验 `updated_at` 和方向。
+- 发布和回退均使用匹配的前后端。本次合并入口未新增迁移，保留授权、关注清单和已确认的编辑。回退时需验证仅有关注权限的角色无法读取整店数据。
 
-1. 选定店铺后，[Selection.tsx](../../frontend/src/pages/spu-profitability/Selection.tsx) 分页请求 `GET /v2/reporting/focused-spus/{shop_pk}`。店铺使用内部主键，商品 ID 保持字符串。
-2. 搜索、粘贴或逐项选择时，普通添加保留其他已关注商品。只有明确移除才取消关注。readonly 可读，写入需要 readwrite 及相应页面权限。
-3. 对同一路径发 PATCH，提交 `addSpuIds` 与 `removeSpuIds` 差量。切店后丢弃旧请求结果。保存结果不明时先重新读取，核实后再操作。
-4. 空关注清单显示空明细。清空日期恢复全部历史，含越南今天。近 7 天、近 30 天及本月均含今天。没有活动的关注商品仍可保留。
+## 范围、日期与权限
 
-## 盈利范围
+旧书签 `/v2/pages/focused-spus` 通过 307 重定向到 `/v2/pages/spu-roi?scope=focused`，保留部署前缀和指定店铺、日期等受支持参数。未指定日期且没有已保存偏好时默认越南今天。明确的关注链接优先于个人全店偏好。仅有 `page:focused-spus` 的会话只可读 V2 单店关注报表。跨店不合并名单。
 
-[请求参数](../../frontend/src/pages/spu-profitability/query.ts)对关注页使用 `profit_basis=model_projection`，标准页使用 `model`。关注清单、搜索与分页只缩小明细范围。关注页经营概览和利润卡取同一 `totals.projected_net_profit`，与相同店铺和日期的标准页 V15 预测对齐。当前净利润和排序继续按原口径。30/90 天样本不改变预计净利润。
+[前端请求](../../frontend/src/pages/spu-profitability/query.ts)在两个视图中均传 `report_version=2&view=overview&profit_basis=model`。单店关注再传 `shop_pk` 和 `scope=focused`。大盘取当前完整关注名单，按所选日期回看，保留当期无活动商品。空名单返回空明细与空大盘。搜索、排序和分页不改变汇总。
 
-验证时分别覆盖空集合、只读用户、切店、保存失败后重读、跨越南零点，以及同店同窗口的两页汇总。金额与估值缺失规则见[盈利契约](../business/spu-profitability.md)，旧 Jinja 与 PageProfile 设计见[历史记录](../archive/2026-12-15/design/focused-spus.md)。
+## 管理关注
+
+1. [管理抽屉](../../frontend/src/pages/spu-profitability/FocusManager.tsx)按需分页读取 `GET /v2/reporting/focused-spus/{shop_pk}`。店铺使用内部主键，商品 ID 保持字符串。
+2. 星标和批量编辑提交 `PATCH` 差量，每次最多 500 个 ID。普通添加保留其他已关注商品。关注范围的名单发生变化后，重读大盘与明细。全店视图的星标变化不改变全店指标。
+3. 仅根据 `changes` 中实际发生的变化提供撤销，单项撤销携带原始 `updatedAt` 作为 `undoIfUpdatedAt`。遇到 409 或结果不明先重新读取，避免覆盖其他成员的更新。
+
+[验证记录](../validation/spu-roi-v2/README.md)包含权限、双范围、交互与性能检查。[历史方案](../archive/2026-12-15/design/focused-spus.md)保留独立菜单时期的设计。

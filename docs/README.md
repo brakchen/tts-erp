@@ -17,13 +17,14 @@
 | [api](api/) | 外部协议、权限、错误与请求示例 | [接口契约](api/external-api.md)、[端点清单](api/_generated/endpoints.md)、[插件接入](api/dumps-data-contract.md) |
 | [architecture](architecture/) | 进程、系统边界和架构决策 | [概览](architecture/architecture-overview.md)、[事务](architecture/sync-transaction-boundaries.md)、[ADR](architecture/adr/) |
 | [schema](schema/) | 数据表、视图、快照与迁移差异 | [结构索引](schema/README.md) |
-| [design](design/) | 已实现模块的查询流程与技术选择 | [财务直查](design/finance-direct.md)、[SPU 查询](design/spu-profitability-technical-design.md)、[访问策略](design/access-policy-module.md) |
+| [design](design/) | 已实现模块的查询流程与技术选择 | [财务直查](design/finance-direct.md)、[SPU 查询](design/spu-profitability-technical-design.md)、[关注名单](design/focused-spus.md)、[访问策略](design/access-policy-module.md) |
 | [guides](guides/) | 开发、协作、测试和排障步骤 | [开发命令](guides/commands-reference.md)、[安全边界](guides/agent-safety.md)、[常见问题](guides/common-bugs.md) |
 | [ops](ops/) | 运行配置、发布恢复、观察项与事故记录 | [生产手册](ops/tts-erp.md)、[运行配置](ops/runtime-config-management.md)、[上线观察](ops/rollout-followups.md) |
 | [plugins](plugins/) | 扩展专属接口调查、接入和验证 | [Monitor 遥测](plugins/monitor/zabbix-monitor.md)、[广告扩展](plugins/ads-data-sync/) |
 | [video-publish/daily](video-publish/daily/) | 每日发布、执行设备与通知 | [架构](video-publish/daily/architecture.md)、[运行](video-publish/daily/operations.md) |
 | [reference](reference/) | 枚举、上游资料与特定样本分析 | [枚举](reference/enums/README.md)、[妙手](reference/miaoshou-platform.md)、[订单样本](reference/plugin-order-data-analysis.md) |
 | [testing](testing/) | 测试基线、固定样本、历史实测结果 | [测试执行指南](guides/agent-testing.md)、[测试域](guides/test-domains.md) |
+| [validation](validation/) | 特定版本的验收证据与截图 | [SPU ROI V2 验收记录](validation/spu-roi-v2/README.md) |
 | [plans](plans/) | 尚待验证的设计或计划中未实施的部分 | [插件店铺分析提案](plans/plugin-sourced-shop-analytics.md) |
 | [handoff](handoff/) 与 [aegis](aegis/) | 协作入口、按日期保留的工作记录和验证证据 | [交接说明](handoff/README.md)、[Git 流程](guides/agent-git-workflow.md) |
 | [archive](archive/) | 退役功能、替换前的架构与旧操作手册 | [历史资料与现行入口对照](archive/README.md) |

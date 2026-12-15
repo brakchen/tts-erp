@@ -15,6 +15,7 @@ from tts_erp_v2.api.deps import (
 )
 from tts_erp_v2.reporting.focused_spus import (
     FocusedShopNotFound,
+    FocusedSpuChanged,
     FocusedSpuError,
     FocusedSpuNotFoundInShop,
     FocusedSpuPatch,
@@ -53,9 +54,17 @@ class FocusedSpuPageOut(_CamelModel):
 class FocusedSpuPatchIn(_CamelModel):
     add_spu_ids: list[str] = Field(default_factory=list, alias="addSpuIds")
     remove_spu_ids: list[str] = Field(default_factory=list, alias="removeSpuIds")
+    undo_if_updated_at: datetime | None = Field(None, alias="undoIfUpdatedAt")
+
+
+class FocusChangeOut(_CamelModel):
+    spu_id: str = Field(alias="spuId")
+    active: bool
+    updated_at: datetime = Field(alias="updatedAt")
 
 
 class FocusedSpuPatchOut(_CamelModel):
+    changes: list[FocusChangeOut]
     shop_pk: int = Field(alias="shopPk")
     total: int
     added_spu_ids: list[str] = Field(alias="addedSpuIds")
@@ -132,6 +141,7 @@ def patch_focused_spus(
             patch=FocusedSpuPatch(
                 add_spu_ids=tuple(body.add_spu_ids),
                 remove_spu_ids=tuple(body.remove_spu_ids),
+                undo_if_updated_at=body.undo_if_updated_at,
             ),
             actor=caller_key_hash(request),
         )
@@ -139,6 +149,8 @@ def patch_focused_spus(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FocusedSpuNotFoundInShop as exc:
         raise _domain_error("SPU_NOT_FOUND_IN_SHOP", str(exc)) from exc
+    except FocusedSpuChanged as exc:
+        raise HTTPException(409, detail={"code": "FOCUSED_SPU_CHANGED", "message": str(exc)}) from exc
     except FocusedSpuPatchConflict as exc:
         raise _domain_error("FOCUSED_SPU_PATCH_CONFLICT", str(exc)) from exc
     except FocusedSpuPatchTooLarge as exc:
@@ -151,4 +163,6 @@ def patch_focused_spus(
         total=result.total,
         addedSpuIds=list(result.added_spu_ids),
         removedSpuIds=list(result.removed_spu_ids),
+        changes=[FocusChangeOut(spuId=c.spu_id, active=c.active, updatedAt=c.updated_at)
+                 for c in result.changes],
     )
