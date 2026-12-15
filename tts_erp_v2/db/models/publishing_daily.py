@@ -137,6 +137,10 @@ class DailyDeviceControlLease(Base):
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     forced_from_session_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    agent_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    agent_epoch: Mapped[int | None] = mapped_column(BigInteger)
+    route_generation: Mapped[int | None] = mapped_column(BigInteger)
+    channel_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     forced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

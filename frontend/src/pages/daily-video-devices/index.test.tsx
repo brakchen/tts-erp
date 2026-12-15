@@ -14,14 +14,14 @@ const binding = (serial: string, index: number) => ({
 const rows = [binding('TESTDEV1', 1), binding('TESTDEV2', 2)];
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
-function api(command: (url: string, init: RequestInit) => Promise<Response>) {
+function api(command: (url: string, init: RequestInit) => Promise<Response>, shops: unknown[] = []) {
   const fetcher = vi.fn((url: string, init: RequestInit) => {
     const method = init.method ?? 'GET';
     if (method === 'GET' && url === listUrl) {
       return Promise.resolve(json({ items: rows, serverTime: '2026-12-06T10:00:00+08:00' }));
     }
     if (method === 'GET' && url.startsWith('/tts/v2/commerce/channel-accounts')) {
-      return Promise.resolve(json([]));
+      return Promise.resolve(json(shops));
     }
     return command(url, init);
   });
@@ -104,4 +104,122 @@ describe('daily-video-devices batch soft delete', () => {
     expect(calls).toHaveLength(1);
     expect(screen.getByRole('dialog')).toBeVisible();
   });
+});
+
+describe('客户机管理', () => {
+  const admin = { ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } };
+  const host = { agentId: 'TEST01', displayName: 'TEST主机', shopPks: [4], status: 'active' };
+  const phone = { deviceSerial: 'TEST001', shopPk: 4, present: true, adbState: 'device',
+    bindingVersion: 2, routeGeneration: 3, routeState: 'pending' };
+  async function open() {
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices bootstrap={admin} />);
+    await user.click(screen.getByRole('button', { name: '客户机' }));
+    return user;
+  }
+  const shops = [{ id: 4, shop_id: 'TEST', shop_alias: 'TEST店铺', account_name: null }];
+  it('首次注册由客户端完成，网页不收集密钥', async () => {
+    api(async () => json({ items: [], total: 0 }), shops);
+    const user = await open();
+    await user.click(await screen.findByText('连接客户机'));
+    expect(await screen.findByText(/管理员 API Token.*连接 ERP.*后台管理手机和店铺绑定/)).toBeVisible();
+    expect(document.querySelector('input[type=password]')).toBeNull();
+  });
+  it('原绑定新增和停用仍使用绑定版本', async () => {
+    const writes: string[] = [];
+    api(async (_, init) => { writes.push(String(init.body)); return json({}); }, shops);
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices {...props} />);
+    const grid = await table();
+    await user.click(grid.getAllByText('停用解绑')[0]);
+    await user.click(await screen.findByText('确认停用'));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(JSON.parse(writes[0])).toMatchObject({ enabled: false, expectedVersion: 1 });
+    await user.click(screen.getByText('新增绑定'));
+    const form = within(await screen.findByRole('form', { name: '设备绑定表单' }));
+    await user.type(form.getByRole('textbox', { name: /设备序列号/ }), 'TEST123');
+    await user.click(form.getByRole('button', { name: /绑定店铺/ }));
+    await user.click(await screen.findByRole('option', { name: /TEST店铺/ }));
+    await user.type(form.getByRole('textbox', { name: /机号标签/ }), 'TEST');
+    await user.type(form.getByRole('textbox', { name: /^机号$/ }), '3');
+    await user.click(form.getByText('保存'));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(JSON.parse(writes[1])).toMatchObject({ enabled: true, expectedVersion: 0 });
+  });
+  it('只读角色不加载客户机', async () => {
+    const fetcher = api(async () => json({}, 403));
+    mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
+    await table();
+    expect(screen.queryByText('客户机')).toBeNull();
+    expect(fetcher.mock.calls.some(([url]) => url.includes('device-agents'))).toBe(false);
+  });
+  it('超时重试和空态', async () => {
+    let count = 0;
+    api(async () => {
+      if (!count++) throw new DOMException('timeout', 'TimeoutError');
+      return json({ items: [], total: 0 });
+    });
+    const user = await open();
+    await screen.findByRole('alert');
+    await user.click(screen.getByText('刷新客户机'));
+    await screen.findByText('暂无客户机');
+  });
+  it('重复上报消失后允许管理员重新审批，仍冲突的设备不可审批', async () => {
+    api(async url => url.endsWith('/TEST01')
+      ? json({ ...host, devices: [
+        { ...phone, routeState: 'conflict', canReapprove: true },
+        { ...phone, deviceSerial: 'OTHER', routeState: 'conflict', canReapprove: false },
+      ] })
+      : json({ items: [host], total: 1 }));
+    const user = await open();
+    await user.click(await screen.findByText('查看详情'));
+    expect(await screen.findByText('重新审批归属')).toBeEnabled();
+    expect(screen.getByText('移机')).toBeDisabled();
+    await user.click(screen.getByText('重新审批归属'));
+    expect(screen.getByText('确认归属')).toBeVisible();
+  });
+  it('跨店过滤、移机版本冲突重载、撤销须输入名称', async () => {
+    let reads = 0;
+    const writes: string[] = [];
+    api(async (url, init) => {
+      if (init.method === 'PUT') { writes.push(String(init.body)); return json({}, 409); }
+      if (url.endsWith('/TEST01')) {
+        reads++;
+        return json({ ...host, devices: [phone, { ...phone, deviceSerial: 'OTHER', shopPk: 8 }] });
+      }
+      return json({ items: [host], total: 1 });
+    });
+    const user = await open();
+    await user.click(await screen.findByText('查看详情'));
+    await user.click(await screen.findByText('移机'));
+    expect(screen.queryByText(/OTHER/)).toBeNull();
+    await user.click(screen.getByText('确认归属'));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(JSON.parse(writes[0]!)).toMatchObject({ expectedGeneration: 3, expectedBindingVersion: 2 });
+    await user.click(await screen.findByText('撤销客户机'));
+    expect(screen.getByText('确认撤销')).toBeDisabled();
+    await user.type(screen.getByLabelText('输入完整主机名称确认'), host.displayName);
+    expect(screen.getByText('确认撤销')).toBeEnabled();
+  });
+});
+
+it('指派只提交已发布模板和指派版本，回执由详情刷新', async () => {
+  const user = userEvent.setup();
+  const host = { agentId: 'TEST01', displayName: 'TEST', devices: [], shopPks: [],
+    assignmentVersion: 5, targetVersion: 8, appliedVersion: 7, reasonCode: 'CACHE_WRITE_FAILED',
+    templates: [{ sourceKey: 'device.agent.v1', sourceVersion: 4 }] };
+  const writes: string[] = [];
+  api(async (url, init) => {
+    if (init.method === 'PUT') { writes.push(String(init.body)); return json({ targetVersion: 9 }); }
+    return json(url.endsWith('/TEST01') ? host : { items: [host], total: 1 });
+  });
+  mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } }} />);
+  await user.click(screen.getByText('客户机'));
+  await user.click(await screen.findByText('查看详情'));
+  await screen.findByText(/CACHE_WRITE_FAILED/);
+  await user.click(screen.getByText('指派模板'));
+  await user.click(screen.getByText('确认指派'));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(JSON.parse(writes[0])).toMatchObject({ expectedAssignmentVersion: 5, sourceKey: 'device.agent.v1' });
+  await screen.findByText(/目标 v8 · 已应用 v7/);
 });

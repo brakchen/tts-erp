@@ -160,10 +160,10 @@ def device_binding_map(session: Session) -> dict[str, tuple[int, bool]]:
     return {serial: (shop_pk, enabled) for serial, shop_pk, enabled in rows}
 
 
-def manual_task_busy(session: Session, serial: str) -> bool:
+def manual_busy_serials(session: Session, serials: list[str]) -> set[str]:
     """Expired manual leases do not prove a physical operation has stopped."""
-    query = select(VideoPublishTask.id).where(
-        VideoPublishTask.target_device_serial == serial,
+    query = select(VideoPublishTask.target_device_serial).where(
+        VideoPublishTask.target_device_serial.in_(serials),
         (VideoPublishTask.status == "running")
         | VideoPublishTask.device_cleanup_status.in_(["pending", "failed"])
         | VideoPublishTask.cleanup_lease_owner.is_not(None)
@@ -171,8 +171,12 @@ def manual_task_busy(session: Session, serial: str) -> bool:
             VideoPublishAttempt.task_id == VideoPublishTask.id,
             VideoPublishAttempt.status.in_(["created", "submitting", "queued", "running", "unknown"]),
         ).exists(),
-    ).limit(1)
-    return session.scalar(query) is not None
+    ).distinct()
+    return {item for item in session.scalars(query) if item is not None}
+
+
+def manual_task_busy(session: Session, serial: str) -> bool:
+    return serial in manual_busy_serials(session, [serial])
 
 
 def active_device_control(session: Session, serial: str) -> DailyDeviceControlLease | None:

@@ -54,6 +54,7 @@ from tts_erp_v2.api.v2 import (
     buy_assistant,
     commerce,
     daily_video,
+    device_agents,
     finance,
     focused_spus,
     fx,
@@ -121,6 +122,8 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(auth.router)  # browser login + session cookie
     app.include_router(users.router)  # 用户/角色管理 API（需 page:users）
     app.include_router(daily_video.router)
+    app.include_router(device_agents.registration)
+    app.include_router(device_agents.router)
     # Operational endpoints (rate-limit hot-reload, etc.).
     # All paths under /v2/admin are gated to readwrite role both by the
     # auth middleware (default deny for unknown paths) and by an

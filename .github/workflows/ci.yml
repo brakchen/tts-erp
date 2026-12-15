@@ -178,6 +178,16 @@ jobs:
           GOARCH: amd64
         run: go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/bridge.exe .
 
+      - name: Build device agent (Windows and Linux)
+        working-directory: tools/device_bridge
+        run: |
+          bash -n ../../scripts/envsetup/install-device-agent.sh
+          GOOS=windows GOARCH=amd64 go build -o /tmp/agentctl.exe ./cmd/agentctl
+          GOOS=windows GOARCH=amd64 go build -o /tmp/agent.exe ./cmd/agent
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/tray.exe ./cmd/tray
+          GOOS=linux GOARCH=amd64 go build -o /tmp/agent ./cmd/agent
+          GOOS=linux GOARCH=amd64 go build -o /tmp/agentctl ./cmd/agentctl
+
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
   # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。
   backend_plan:

@@ -1,0 +1,78 @@
+package control
+
+import (
+	"bytes"
+	"encoding/binary"
+	"net"
+	"testing"
+	"time"
+)
+
+type sink struct {
+	net.Conn
+	buf bytes.Buffer
+}
+
+func (c *sink) Write(b []byte) (int, error)      { return c.buf.Write(b) }
+func (c *sink) SetWriteDeadline(time.Time) error { return nil }
+func (c *sink) Close() error                     { return nil }
+func TestWhitelist(t *testing.T) {
+	c := &sink{}
+	s := Session{inputState: inputState{serial: "TEST01"}, input: c, done: make(chan struct{})}
+	defer s.Close()
+	id := Identity{"sid", "stream", "TEST01"}
+	other := Identity{"sid", "stream", "TEST02"}
+	if s.Bind(other, time.Now().Add(time.Minute)) == nil || s.Bind(id, time.Now().Add(-time.Second)) == nil || s.Bind(id, time.Now().Add(time.Minute)) != nil {
+		t.Fatal("identity")
+	}
+	s.changeDisplay(Meta{Width: 640, Height: 360, DisplayVersion: 1})
+	down := []byte(`{"type":"touch","phase":"down","x":0.5,"y":1,"displayVersion":1,"seq":1}`)
+	if s.Input(other, down) == nil || c.buf.Len() != 0 || s.Input(id, down) != nil || s.Input(id, down) == nil {
+		t.Fatal("target or sequence")
+	}
+	b := c.buf.Bytes()
+	if len(b) != 32 || binary.BigEndian.Uint32(b[10:]) != 320 || binary.BigEndian.Uint32(b[14:]) != 359 {
+		t.Fatal("coordinates")
+	}
+	s.changeDisplay(Meta{Width: 360, Height: 640, DisplayVersion: 2})
+	if c.buf.Len() != 64 || c.buf.Bytes()[33] != 3 {
+		t.Fatal("pointer not released")
+	}
+	for _, raw := range []string{
+		`{"type":"touch","phase":"down","x":0,"y":1,"displayVersion":1,"seq":2}`,
+		`{"type":"touch","phase":"down","x":-1,"y":1,"displayVersion":2,"seq":3}`,
+		`{"type":"key","key":"home","seq":4,"serial":"TEST02"}`,
+		`{"type":"key","key":"power","seq":5}`,
+		`{"type":"shell","seq":6}`, string(make([]byte, 8193)),
+	} {
+		if s.Input(id, []byte(raw)) == nil || c.buf.Len() != 64 {
+			t.Fatal("invalid input")
+		}
+	}
+	key := []byte(`{"type":"key","key":"back","seq":7}`)
+	if s.Input(id, key) != nil || c.buf.Len() != 92 || c.buf.Bytes()[69] != 4 || c.buf.Bytes()[79] != 1 {
+		t.Fatal("key pair")
+	}
+	if s.Input(id, []byte(`{"type":"touch","phase":"down","x":0,"y":1,"displayVersion":2,"seq":8}`)) != nil {
+		t.Fatal("second touch")
+	}
+	s.Close()
+	if s.Input(id, []byte(`{"type":"key","key":"home","seq":9}`)) == nil || c.buf.Len() != 156 || c.buf.Bytes()[125] != 3 {
+		t.Fatal("queued input")
+	}
+}
+func TestHardExpiry(t *testing.T) {
+	s := Session{inputState: inputState{serial: "TEST01"}, input: &sink{}, done: make(chan struct{})}
+	id := Identity{"sid", "stream", "TEST01"}
+	if s.Bind(id, time.Now().Add(50*time.Millisecond)) != nil {
+		t.Fatal("bind")
+	}
+	select {
+	case <-s.Done():
+	case <-time.After(time.Second):
+		t.Fatal("timer")
+	}
+	if s.Renew(id, time.Now().Add(time.Minute)) == nil {
+		t.Fatal("revived")
+	}
+}

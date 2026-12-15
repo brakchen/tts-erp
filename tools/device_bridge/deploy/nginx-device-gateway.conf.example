@@ -1,0 +1,44 @@
+# Include in http context. Substitute host and certificate paths.
+map $http_upgrade $agent_connection {
+    default upgrade;
+    "" close;
+}
+server {
+    listen 443 ssl;
+    server_name gateway.example.invalid;
+    ssl_certificate /etc/tts-erp/tls/fullchain.pem;
+    ssl_certificate_key /etc/tts-erp/tls/key.pem;
+    access_log off;
+    error_log /dev/null;
+    # The desktop uses the same HTTPS base for registration and device traffic.
+    # Forward only registration to the ERP API, retaining its /tts prefix.
+    location ~ ^/tts/v2/device-agents/register(/shops)?$ {
+        if ($args != "") { return 400; }
+        client_max_body_size 256k;
+        proxy_pass http://127.0.0.1:9878;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_next_upstream off;
+    }
+    location ~ ^/tts/v2/device-agents/(enroll|viewer|me/(boots|credentials/rotate|heartbeat|config|config-acks|channel|stream))$ {
+        access_log off;
+        error_log /dev/null;
+        if ($args != "") { return 400; }
+        client_max_body_size 256k;
+        client_body_buffer_size 256k;
+        rewrite ^/tts/(.*)$ /$1 break;
+        proxy_pass http://127.0.0.1:15039;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $agent_connection;
+        proxy_read_timeout 100s;
+        proxy_send_timeout 30s;
+        proxy_buffering off;
+        proxy_next_upstream off;
+    }
+    location / { return 404; }
+}

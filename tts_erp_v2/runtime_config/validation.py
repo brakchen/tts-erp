@@ -8,6 +8,18 @@ from typing import Any
 
 _SECRET_NAME = re.compile(r"^[a-z0-9_.-]+$")
 _UNSET = object()
+DEVICE_KEY = "device.agent.v1"
+DEVICE_PATTERN = r"^device[.]agent[.]v1([.][a-z0-9_]{1,32})?$"
+DEVICE_SCHEMA = {
+  "type": "object",
+  "additionalProperties": False,
+  "required": ["presenceSeconds", "pollSeconds", "remoteAllowed"],
+  "properties": {
+    "presenceSeconds": {"type": "integer", "minimum": 10, "maximum": 30},
+    "pollSeconds": {"type": "integer", "minimum": 30, "maximum": 600},
+    "remoteAllowed": {"type": "boolean"}
+  }
+}
 
 
 class ConfigValidationError(ValueError):
@@ -128,6 +140,13 @@ def validate_runtime_mutation(
     """Dispatch the maintained business contracts for reserved runtime keys."""
     from tts_erp_v2.runtime_config.enum_map import validate_enum_map_runtime
 
+    if config_key == DEVICE_KEY or config_key.startswith(DEVICE_KEY + "."):
+        if not re.fullmatch(DEVICE_PATTERN, config_key) or rollout:
+            raise ConfigValidationError("invalid device policy key or rollout")
+        if json_schema is not _UNSET and json_schema != DEVICE_SCHEMA:
+            raise ConfigValidationError("device policies require the fixed device.agent.v1 schema")
+        if payload is not _UNSET:
+            validate_payload(payload, DEVICE_SCHEMA)
     enum_arguments: dict[str, Any] = {"rollout": rollout}
     if json_schema is not _UNSET:
         enum_arguments["json_schema"] = json_schema

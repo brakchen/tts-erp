@@ -1,3 +1,4 @@
+import AgentsPanel from './AgentsPanel';
 import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
@@ -25,6 +26,17 @@ function localTime(value: string) {
   return Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN') : value;
 }
 
+const reasons: Record<string, string> = {
+  DEVICE_BUSY: '自动任务占用，可申请强抢', DEVICE_CONTROL_OCCUPIED: '有人操控，可申请强抢',
+  NO_PERMISSION: '无远控权限', BINDING_DISABLED: '绑定已停用', ROUTE_PENDING: '归属待审批',
+  ROUTE_CONFLICT: '归属冲突', HOST_OFFLINE: '主机离线', SCAN_FAILED: '扫描失败',
+  DEVICE_UNAUTHORIZED: '设备未授权', DEVICE_OFFLINE: '设备离线', POLICY_PENDING: '等待策略生效',
+  POLICY_DISABLED: '策略已禁用', LOCAL_PAUSED: '本机暂停', CHANNEL_OFFLINE: '通道离线',
+};
+function ControlReason({ binding }: { binding: DeviceBinding }) {
+  return binding.canControl === false
+    ? <small className="block">{reasons[binding.controlReason ?? ''] ?? '当前不可远控'}</small> : null;
+}
 function PresenceChip({ binding }: { binding: DeviceBinding }) {
   if (binding.online) return <Chip size="sm" variant="soft" color="success">在线</Chip>;
   if (binding.adbState === 'unauthorized') return <Chip size="sm" variant="soft" color="warning">未授权</Chip>;
@@ -63,7 +75,7 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip>
-        <PresenceChip binding={binding} />
+        <PresenceChip binding={binding} /><ControlReason binding={binding} />
       </div>
     </div>
     <dl className="grid grid-cols-1 gap-3 text-sm">
@@ -72,7 +84,7 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
       <div className="min-w-0"><dt className="text-xs text-muted">最近更新</dt><dd className="erp-table-meta">{localTime(binding.updatedAt)}</dd></div>
     </dl>
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || !canControl || pending || !binding.enabled} onPress={() => onControl(binding)}>远程操控</Button>
+      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || !canControl || pending || !binding.enabled || (binding.canControl === false && !binding.canForce)} onPress={() => onControl(binding)}>远程操控</Button>
       <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onEdit(binding)}>编辑</Button>
       <Button variant={binding.enabled ? 'danger' : 'secondary'} className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
       <Button variant="danger" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onDelete(binding)}>删除</Button>
@@ -81,6 +93,7 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
 }
 
 export default function DailyVideoDevices({ bootstrap }: PageProps) {
+  const [agentsOpen, showAgents] = useState(false);
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
   const [refresh, setRefresh] = useState(0);
@@ -264,6 +277,15 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     }
   }
 
+  const tabs = bootstrap.roleCapabilities?.admin && <nav aria-label="设备管理" className="flex flex-wrap gap-2">
+    <Button variant={agentsOpen ? 'secondary' : 'primary'} onPress={() => showAgents(false)}>设备绑定</Button>
+    <Button variant={agentsOpen ? 'primary' : 'secondary'} onPress={() => showAgents(true)}>客户机</Button>
+  </nav>;
+  if (agentsOpen && bootstrap.roleCapabilities?.admin) return <div className="erp-page">
+    <PageIntro eyebrow="DAILY VIDEO" title="客户机管理" description="配对设备助手，检查主机健康与设备归属。" />
+    {tabs}
+    <AgentsPanel editConfig={bootstrap.pageCapabilities?.runtimeConfigs === true} root={bootstrap.rootPath} shops={shops.options ?? []} changed={() => list.retry()} />
+  </div>;
   return <div className="erp-page">
     <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计；删除为软删除，会从列表隐藏并释放机号。">
       <div className="erp-device-intro-actions flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -271,6 +293,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
       </div>
     </PageIntro>
+    {tabs}
     <div className="erp-filters erp-device-filters">
       <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-full max-w-full sm:w-72">
         <Label>店铺筛选</Label>
@@ -320,10 +343,10 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell"><p className="erp-table-id">{binding.deviceSerial}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="font-medium">{shopName(binding.shopPk)}</p><p className="erp-table-meta">shopPk {binding.shopPk}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip></Table.Cell>
-        <Table.Cell className="erp-table-cell"><PresenceChip binding={binding} /></Table.Cell>
+        <Table.Cell className="erp-table-cell"><PresenceChip binding={binding} /><ControlReason binding={binding} /></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" isDisabled={!canWrite || !canControl || pending || !binding.enabled} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
+          <Button variant="secondary" size="sm" isDisabled={!canWrite || !canControl || pending || !binding.enabled || (binding.canControl === false && !binding.canForce)} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
           <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
           <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
           <Button variant="danger" size="sm" isDisabled={!canWrite || pending} onPress={() => openDelete([binding])}>删除</Button>

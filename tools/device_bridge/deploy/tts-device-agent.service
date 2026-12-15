@@ -1,0 +1,34 @@
+[Unit]
+Description=TTS ERP Android Device Agent
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+User=tts-device-agent
+Group=tts-device-agent
+StateDirectory=tts-device-agent
+StateDirectoryMode=0700
+RuntimeDirectory=tts-device-agent
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/local/lib/tts-device-agent/agent
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30
+LogRateLimitBurst=100
+
+[Install]
+WantedBy=multi-user.target

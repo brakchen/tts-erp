@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
 	"io"
 	"log"
 	"os"
@@ -14,7 +15,7 @@ import (
 )
 
 const (
-	scrcpyServerVersion = "3.3.3"
+	scrcpyServerVersion = control.Version
 	defaultListenHost   = "127.0.0.1"
 	defaultListenPort   = 15038
 	defaultADBHost      = "127.0.0.1"

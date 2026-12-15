@@ -1,0 +1,150 @@
+package channel
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
+	"github.com/gorilla/websocket"
+)
+
+// Anchor to the start of hello so network delay cannot extend a lease.
+func (c Client) deadline(until time.Time) time.Time {
+	if c.serverTime.IsZero() {
+		return until
+	}
+	return c.helloAt.Add(until.Sub(c.serverTime))
+}
+
+type openRequest struct {
+	Type, SID, Serial, StreamID, ChannelID, ActorLabel string
+	Epoch, Generation, RouteGeneration                 int64
+	LeaseUntil                                         time.Time
+}
+type Device interface {
+	Read() (*control.Meta, []byte, error)
+	Input(control.Identity, []byte) error
+	Renew(control.Identity, time.Time) error
+	Done() <-chan struct{}
+	Close()
+}
+type Start func(context.Context, control.Identity, string, time.Time) (Device, error)
+type running struct {
+	sid    string
+	cancel context.CancelFunc
+}
+type streams struct {
+	sync.Mutex
+	active map[string]running
+}
+
+func (s *streams) stop() {
+	s.Lock()
+	defer s.Unlock()
+	for _, r := range s.active {
+		r.cancel()
+	}
+}
+func (s *streams) handle(ctx context.Context, c Client, channelID string, raw []byte) error {
+	var req openRequest
+	if localapi.Decode(raw, &req) != nil || !uuid.MatchString(req.StreamID) || !uuid.MatchString(req.SID) {
+		return invalid
+	}
+	s.Lock()
+	defer s.Unlock()
+	previous, ok := s.active[req.StreamID]
+	if req.Type == "close" {
+		if ok && previous.sid == req.SID {
+			previous.cancel()
+		}
+		return nil
+	}
+	req.LeaseUntil = c.deadline(req.LeaseUntil)
+	if c.Start == nil || ok || len(s.active) >= 200 || req.ChannelID != channelID || req.Epoch != c.Epoch || req.Generation < 1 || req.RouteGeneration < 1 || req.Serial == "" || time.Until(req.LeaseUntil) <= 0 || time.Until(req.LeaseUntil) > 90*time.Second {
+		return invalid
+	}
+	child, cancel := context.WithCancel(ctx)
+	s.active[req.StreamID] = running{req.SID, cancel}
+	go func() {
+		defer cancel()
+		c.stream(child, req)
+		s.Lock()
+		delete(s.active, req.StreamID)
+		s.Unlock()
+	}()
+	return nil
+}
+func (c Client) stream(parent context.Context, req openRequest) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	id := control.Identity{SID: req.SID, StreamID: req.StreamID, Serial: req.Serial}
+	bound := false
+	defer func() {
+		if !bound && parent.Err() == nil && c.denied != nil {
+			c.denied(req)
+		}
+	}()
+	device, e := c.Start(ctx, id, req.ActorLabel, req.LeaseUntil)
+	if e != nil {
+		return
+	}
+	defer device.Close()
+	ws, e := c.dial(ctx, "stream")
+	if e != nil {
+		return
+	}
+	defer ws.Close()
+	if send(ws, map[string]any{"type": "bind", "streamId": req.StreamID, "channelId": req.ChannelID, "sid": req.SID, "generation": req.Generation, "epoch": req.Epoch}) != nil {
+		return
+	}
+	bound = true
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-device.Done():
+		}
+		ws.Close()
+		device.Close()
+	}()
+	go func() {
+		defer cancel()
+		for {
+			raw, e := read(ws)
+			if e != nil {
+				return
+			}
+			var msg struct {
+				Type       string
+				LeaseUntil time.Time
+			}
+			if json.Unmarshal(raw, &msg) != nil {
+				return
+			}
+			if msg.Type == "lease" {
+				if localapi.Decode(raw, &msg) != nil || device.Renew(id, c.deadline(msg.LeaseUntil)) != nil {
+					return
+				}
+			} else if device.Input(id, raw) != nil {
+				continue
+			}
+		}
+	}()
+	for ctx.Err() == nil {
+		meta, frame, e := device.Read()
+		if e != nil {
+			return
+		}
+		if meta != nil && send(ws, meta) != nil {
+			return
+		}
+		if len(frame) > 0 {
+			ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			if len(frame) > control.MaxFrame || ws.WriteMessage(websocket.BinaryMessage, frame) != nil {
+				return
+			}
+		}
+	}
+}

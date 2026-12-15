@@ -8,6 +8,10 @@ export interface DeviceBinding {
   updatedAt: string;
   /** Bridge-reported presence; absent on upsert responses. */
   online?: boolean;
+  canControl?: boolean;
+  canForce?: boolean;
+  transport?: 'legacy' | 'agent-stream-v1';
+  controlReason?: string;
   adbState?: string | null;
   lastSeenAt?: string | null;
 }
@@ -37,6 +41,10 @@ export function decodeBinding(value: unknown): DeviceBinding {
     machineIndex: value.machineIndex, enabled: value.enabled,
     rowVersion: value.rowVersion as number, updatedAt: value.updatedAt,
     online: value.online === true,
+    canForce: value.canForce === true,
+    transport: value.transport === 'agent-stream-v1' ? value.transport : 'legacy',
+    canControl: typeof value.canControl === 'boolean' ? value.canControl : undefined,
+    controlReason: typeof value.controlReason === 'string' ? value.controlReason : undefined,
     adbState: typeof value.adbState === 'string' ? value.adbState : null,
     lastSeenAt: typeof value.lastSeenAt === 'string' ? value.lastSeenAt : null,
   };
