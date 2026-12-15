@@ -185,3 +185,24 @@ it.each(['TEST_alias', '', null])('uses the shop label while preserving the trig
   const label = shop_alias || data.tiktok_shops[0].account_name;
   expect(screen.getByRole('option', { name: (name) => name.includes(label) && name.includes(data.tiktok_shops[0].shop_id) })).toBeVisible();
 });
+
+
+it('查看排队批次并填写理由取消', async () => {
+  const user = userEvent.setup();
+  const batch = { run_id: 42, source: 'manual', status: 'queued', queued_at: stamp, started_at: null, finished_at: null, target_count: 1, successes: 0, failures: 0, actions: ['cancel'] };
+  const api = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(), queued: true }] });
+    if (url.endsWith('/runs')) return json({ items: [batch], next_cursor: null });
+    if (url.endsWith('/42')) return json({ ...batch, targets: [{ target: 'TEST_shop', attempts: [] }] });
+    if (url.endsWith('/42/cancel') && init.method === 'POST') return json({ ...batch, status: 'cancelled', actions: [], finished_at: stamp });
+    return json({}, 404);
+  });
+  vi.stubGlobal('fetch', api);
+  await mount();
+  await user.click(await screen.findByRole('button', { name: '查看批次 tiktok.orders' }));
+  await user.click(await screen.findByRole('button', { name: '查看批次 #42' }));
+  await user.type(await screen.findByRole('textbox', { name: '取消理由' }), 'TEST_cancel');
+  await user.click(screen.getByRole('button', { name: '确认取消排队' }));
+  expect(await screen.findByText('已取消')).toBeVisible();
+  expect(api.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ reason: 'TEST_cancel' }));
+});

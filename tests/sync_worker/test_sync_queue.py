@@ -342,7 +342,7 @@ def test_system_switch_and_manual_cli(pilot, monkeypatch, name):
 
 @pytest.mark.parametrize(
     "status,code",
-    [("succeeded", 0), ("skipped", 0), ("failed", 1), ("needs_review", 1)],
+    [("succeeded", 0), ("skipped", 0), ("failed", 1), ("needs_review", 1), ("cancelled", 1)],
 )
 def test_cli_wait(pilot, monkeypatch, status, code):
     from tts_erp_v2.sync_worker import main

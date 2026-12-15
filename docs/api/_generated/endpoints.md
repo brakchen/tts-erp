@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 222 |
-| 操作（method × path） | 249 |
-| 模型（components.schemas） | 141 |
+| 路径 | 225 |
+| 操作（method × path） | 252 |
+| 模型（components.schemas） | 147 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 115 / readwrite 128
+角色分布：公开 6 / readonly 115 / readwrite 131
 
 ## 端点
 
@@ -214,6 +214,81 @@ Persistently enable/disable scheduled ticks for a registered job.
 
 Manual triggers are still allowed while disabled; the flag only affects
 APScheduler's periodic tick path in the sync-worker process.
+```
+
+### `GET /v2/admin/sync-jobs/{job_name}/runs` — List Runs
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+| cursor | query | 否 | integer nullable | max=9223372036854775807, exclusiveMin=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `RunPage` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按批次号倒序读取，下一页不重复游标所在行。
+```
+
+### `GET /v2/admin/sync-jobs/{job_name}/runs/{run_id}` — Run Detail
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Detail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按快照目标列出业务尝试，只返回安全摘要。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/cancel` — Cancel Run
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Cancel`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+只取消尚未领取的批次。重复取消保留首次操作记录。
 ```
 
 ### `POST /v2/admin/sync-jobs/{job_name}/trigger` — 立即触发一次周期任务（readwrite+）
@@ -5427,6 +5502,18 @@ size mismatched; the row is kept for operator inspection.
 | description | string nullable | 否 | maxLength=2000 |
 | tags | array<string> nullable | 否 | — |
 
+### `Attempt`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| attempt | integer | 是 | — |
+| status | string | 是 | — |
+| started_at | string(date-time) | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| rows_total | integer | 是 | — |
+| rows_failed | integer | 是 | — |
+| reason | string nullable | 是 | — |
+
 ### `BatchIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5448,6 +5535,12 @@ size mismatched; the row is kept for operator inspection.
 | shops | array<`Shop`> | 是 | — |
 | currencies | array<string> | 是 | — |
 | coverage | string enum[NO_SHOPS, NO_ROWS, PARTIAL, OBSERVED] | 是 | — |
+
+### `Cancel`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| reason | string | 是 | minLength=1, maxLength=300 |
 
 ### `CaseHandledIn`
 
@@ -5596,6 +5689,22 @@ Historical derived-table versions are not part of this live read model.
 | missing_cost_spus | integer | 是 | — |
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
+
+### `Detail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
+| queued_at | string(date-time) | 是 | — |
+| started_at | string(date-time) nullable | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| target_count | integer | 是 | — |
+| successes | integer | 是 | — |
+| failures | integer | 是 | — |
+| actions | array<string const='cancel'> | 是 | — |
+| targets | array<`Target`> | 是 | — |
 
 ### `DigitalHumanDetailOut`
 
@@ -6293,6 +6402,28 @@ admin that triggered a particular change.
 | apiTier | string nullable | 否 | — |
 | permissions | array<string> nullable | 否 | — |
 
+### `Run`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
+| queued_at | string(date-time) | 是 | — |
+| started_at | string(date-time) nullable | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| target_count | integer | 是 | — |
+| successes | integer | 是 | — |
+| failures | integer | 是 | — |
+| actions | array<string const='cancel'> | 是 | — |
+
+### `RunPage`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| items | array<`Run`> | 是 | — |
+| next_cursor | integer nullable | 是 | — |
+
 ### `RuntimeCandidatePreview`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6601,6 +6732,7 @@ Registered scheduler job plus operator control state.
 | module_path | string | 是 | — |
 | entrypoint | string | 是 | — |
 | interval_seconds | integer | 是 | — |
+| queued | boolean | 是 | — |
 | is_tiktok | boolean | 是 | — |
 | enabled | boolean | 是 | — |
 | scope_type | string | 是 | — |
@@ -6684,6 +6816,13 @@ TikTok shop that can be selected for a per-shop manual run.
 | --- | --- | --- | --- |
 | server_time | string(date-time) | 是 | — |
 | jobs | array<`SyncJobStatusOut`> | 是 | — |
+
+### `Target`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| target | string | 是 | — |
+| attempts | array<`Attempt`> | 否 | — |
 
 ### `TemplateIn`
 

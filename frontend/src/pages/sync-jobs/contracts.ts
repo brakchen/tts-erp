@@ -6,7 +6,7 @@ export interface JobStatus {
 }
 export interface Job {
   job_name: string; module_path: string; entrypoint: string; interval_seconds: number;
-  is_tiktok: boolean; enabled: boolean; scope_type: string; last_status: JobStatus;
+  queued?: boolean; is_tiktok: boolean; enabled: boolean; scope_type: string; last_status: JobStatus;
 }
 export interface JobsData {
   server_time: string; jobs: Job[];

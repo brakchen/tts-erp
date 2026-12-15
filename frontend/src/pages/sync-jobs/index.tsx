@@ -7,6 +7,7 @@ import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/clien
 import { commandFailure, type CommandFailure } from '../../shared/api/command-errors';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
+import { RunHistory } from './RunHistory';
 import { decodeAcknowledgement, decodeJobs, type Attempt, type Job, type JobsData } from './contracts';
 
 type Recovery = { attempt: Attempt; phase: 'waiting' | 'checking' | 'checked' | 'failed' };
@@ -22,6 +23,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [scopeReset, setScopeReset] = useState(false);
+  const [history, setHistory] = useState<string>();
   const [confirmation, setConfirmation] = useState<Attempt>();
   const [pending, setPending] = useState(false);
   const [cooldown, setCooldown] = useState(false);
@@ -176,7 +178,8 @@ export default function SyncJobs({ bootstrap }: PageProps) {
       <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="任务表格"><Table.Content aria-label="定时任务" className="min-w-[75rem] erp-table-content"><Table.Header className="erp-table-head">
         <Table.Column className="erp-table-column" isRowHeader>任务</Table.Column><Table.Column className="erp-table-column">周期</Table.Column><Table.Column className="erp-table-column">范围</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">上次运行</Table.Column><Table.Column className="erp-table-column">周期调度</Table.Column><Table.Column className="erp-table-column">立即执行</Table.Column>
       </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无注册任务'}</div>}>{data.jobs.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
-        <Table.Cell className="erp-table-cell"><div className="w-52 break-all"><p className="font-semibold">{job.job_name}</p><p>{job.module_path} · {job.entrypoint}</p></div></Table.Cell>
+        <Table.Cell className="erp-table-cell"><div className="w-52 break-all"><p className="font-semibold">{job.job_name}</p><p>{job.module_path} · {job.entrypoint}</p>
+          {job.queued === true && <Button size="sm" variant="secondary" isDisabled={blocked} aria-label={`查看批次 ${job.job_name}`} onPress={() => setHistory(job.job_name)}>批次记录</Button>}</div></Table.Cell>
         <Table.Cell className="erp-table-cell">{job.interval_seconds} 秒</Table.Cell><Table.Cell className="erp-table-cell"><p>{job.is_tiktok ? 'TikTok 店铺' : '系统级'}</p><p>{job.scope_type}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{job.last_status.severity}</p><p>{job.last_status.last_status ?? '从未运行'}</p><p>落后周期：{job.last_status.cycles_late ?? '—'}</p><p>间隔秒数：{job.last_status.lag_seconds ?? '—'}</p>{job.last_status.last_error !== null && <p>存在运行错误；详情暂不公开</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell"><p>开始：{displayTime(job.last_status.last_run_at)}</p><p>结束：{displayTime(job.last_status.last_finished_at)}</p><p>下次预计：{displayTime(job.last_status.next_expected_at)}</p></Table.Cell>
@@ -186,6 +189,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
         }}><Label>执行店铺</Label><Select.Trigger aria-label={`执行店铺 ${job.job_name}`}><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="all" textValue="全部授权店铺">全部授权店铺</ListBox.Item>{data.tiktok_shops.map((s) => <ListBox.Item key={s.shop_id} id={s.shop_id} textValue={`${displayShopName(s, '未命名')} · ${s.shop_id}`}>{displayShopName(s, '未命名')} · {s.shop_id}{s.status === null ? '' : ` · ${s.status}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>}
         <Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked} aria-label={`执行 ${job.job_name}`} onPress={() => trigger(job)}>执行</Button></div></Table.Cell>
       </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table></>}
+    {canRead && history && <RunHistory key={history} name={history} root={bootstrap.rootPath} close={() => setHistory(undefined)} />}
     <Modal.Backdrop isOpen={confirmation !== undefined} onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}><Modal.Container><Modal.Dialog>
       <Modal.Header><Modal.Heading>确认全店铺执行</Modal.Heading></Modal.Header><Modal.Body><p className="break-all">将立即执行 {confirmation?.job_name} 的全部授权店铺，可能触发多店铺上游同步，确定继续吗？</p></Modal.Body>
       <Modal.Footer><Button variant="secondary" onPress={() => setConfirmation(undefined)}>取消</Button><Button isDisabled={blocked} onPress={() => { const attempt = confirmation; setConfirmation(undefined); if (attempt) void submit(attempt); }}>确认全店铺执行</Button></Modal.Footer>
