@@ -21,3 +21,41 @@ describe('finance screens', () => {
     expect(shift('2024-03-01', -1)).toBe('2024-02-29');
   });
 });
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { vi } from 'vitest';
+import { useFinance } from './api';
+import * as client from '../../shared/api/client';
+
+it('clears the old scope immediately and ignores a late response', async () => {
+  const pending: Array<(data: unknown) => void> = [];
+  const spy = vi.spyOn(client, 'requestJson').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        pending.push((data) => resolve({ data, status: 200, headers: new Headers() }));
+      }),
+  );
+  const sample = (id: string) => ({
+    shops: [{ shopPk: id, label: 'TEST' }],
+    currencies: ['USD'],
+    asOf: '2026-12-15T00:00:00Z',
+    today: '2026-12-15',
+    latestBillDay: null,
+    coverage: 'OBSERVED',
+  });
+  try {
+    const { result, rerender } = renderHook((rev: number) => useFinance('/tts', 'bootstrap', {}, rev), {
+      initialProps: 0,
+    });
+    await act(async () => pending[0](sample('1')));
+    expect(result.current.data?.shops[0].shopPk).toBe('1');
+    rerender(1);
+    expect(result.current.data).toBeUndefined();
+    rerender(2);
+    await act(async () => pending[2](sample('3')));
+    await act(async () => pending[1](sample('2')));
+    await waitFor(() => expect(result.current.data?.shops[0].shopPk).toBe('3'));
+  } finally {
+    spy.mockRestore();
+  }
+});

@@ -4,7 +4,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PageProps } from '../../shared/contracts';
 import type { Bootstrap } from './contracts';
 import { useFinance, shift, label, type Query } from './api';
-import { Overview, detail, hit, listing, tabs, type Tab, type Entity, type Open, type Go } from './Views';
+import {
+  Overview,
+  detail,
+  hit,
+  listing,
+  tabs,
+  type Tab,
+  type Entity,
+  type Open,
+  type Go,
+  type TrendMode,
+} from './Views';
 import './finance.css';
 
 type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[] };
@@ -149,7 +160,22 @@ function Center({
   const [draft, edit] = useState(range),
     [word, type] = useState(filters.q || ''),
     [query, search] = useState('');
+  const [mode, setMode] = useState<TrendMode>('paidAmount');
   const [past, remember] = useState<Screen[]>([]);
+  const pastRef = useRef<Screen[]>([]);
+  const scrolls = useRef<number[]>([]);
+  const restore = useRef<number | null>(null);
+  const drawerScroll = useRef<number[]>([]);
+  const lastDepth = useRef(0);
+  const previous = (depth: number) => {
+    const list = pastRef.current;
+    if (depth >= list.length) return;
+    restore.current = scrolls.current[depth] ?? 0;
+    scrolls.current.length = depth;
+    change(list[depth]);
+    pastRef.current = list.slice(0, depth);
+    remember(pastRef.current);
+  };
   const [stack, frames] = useState<Frame[]>([]);
   const current = stack.at(-1);
   const dialog = useRef<HTMLDialogElement>(null),
@@ -170,16 +196,21 @@ function Center({
     onDenied,
   );
   const open: Open = (k, q) => {
-    const i = stack.findIndex((f) => f.k === k && JSON.stringify(f.q) === JSON.stringify(q));
+    const i = stack.findIndex((f) => f.k === k && Object.keys(q).every((key) => q[key] === f.q[key]));
+    if (i === stack.length - 1 && i >= 0) return;
     if (i >= 0) {
       history.go(i - stack.length + 1);
       return;
     }
-    pushPageEntry({ financeDepth: stack.length + 1 }, location.href);
+    drawerScroll.current[stack.length] = dialog.current?.scrollTop || 0;
+    pushPageEntry({ financeDepth: stack.length + 1, financePast: past.length }, location.href);
     frames([...stack, { k, q, cursors: [] }]);
   };
   useEffect(() => {
-    const pop = (e: PopStateEvent) => frames((old) => old.slice(0, e.state?.financeDepth || 0));
+    const pop = (e: PopStateEvent) => {
+      frames((old) => old.slice(0, e.state?.financeDepth || 0));
+      previous(e.state?.financePast || 0);
+    };
     function key(e: KeyboardEvent) {
       if (
         e.key === '/' &&
@@ -204,8 +235,20 @@ function Center({
       return;
     }
     if (!el.open) el.showModal();
-    el.scrollTop = 0;
-  }, [current]);
+    if (stack.length >= lastDepth.current) el.scrollTop = 0;
+  }, [current, stack.length]);
+  useEffect(() => {
+    if (!child.data) return;
+    if (lastDepth.current > stack.length && dialog.current)
+      dialog.current.scrollTop = drawerScroll.current[stack.length] || 0;
+    lastDepth.current = stack.length;
+  }, [child.data, stack.length]);
+  useEffect(() => {
+    if (data && restore.current !== null) {
+      window.scrollTo(0, restore.current);
+      restore.current = null;
+    }
+  }, [data]);
   useEffect(() => {
     if (
       child.data &&
@@ -226,10 +269,15 @@ function Center({
     save({ ...s, cursors: [] });
   };
   const go: Go = (tab, filters, extra) => {
-    remember([...past, screen]);
+    scrolls.current.push(window.scrollY);
+    pastRef.current = [...past, screen];
+    remember(pastRef.current);
+    pushPageEntry({ financePast: past.length + 1 }, location.href);
     change({ tab, filters, range: { ...range, ...extra }, cursors: [] });
   };
   const apply = (r: Query) => {
+    pastRef.current = [];
+    scrolls.current = [];
     remember([]);
     change({ ...screen, range: r, cursors: [] });
   };
@@ -297,6 +345,8 @@ function Center({
             size="sm"
             variant={tab === k ? 'primary' : 'ghost'}
             onPress={() => {
+              pastRef.current = [];
+              scrolls.current = [];
               remember([]);
               change({ tab: k, range, filters: {}, cursors: [] });
             }}
@@ -340,6 +390,8 @@ function Center({
             aria-label={k === 'start' ? '开始日期' : '结束日期'}
             key={k}
             type="date"
+            min={k === 'end' ? draft.start : undefined}
+            max={k === 'end' && draft.start ? shift(draft.start, 92) : undefined}
             value={draft[k]}
             onChange={(e) => edit({ ...draft, [k]: e.target.value })}
           />
@@ -372,15 +424,14 @@ function Center({
             size="sm"
             variant="secondary"
             onPress={() => {
-              change(past.at(-1)!);
-              remember(past.slice(0, -1));
+              history.back();
             }}
           >
             返回{tabs[past.at(-1)!.tab]}
           </Button>
         )}
         {range.currency} · {dateTitle} {range.start} — {range.end} {range.end === b.today ? '进行中' : ''}
-        {data && (
+        {data && data.meta.coverage !== 'NO_ROWS' && (
           <span>
             {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}
             {data.meta.observedShops}/{data.meta.selectedShops}{' '}
@@ -448,6 +499,8 @@ function Center({
               {filters.component_code}
             </>
           )}
+          {tab === 'components' &&
+            choose('category', '全部分类', '收入 费用佣金 物流履约 税费 结算 调整 退款 折扣')}
           {tab === 'components' && (
             <label>
               <input
@@ -470,7 +523,7 @@ function Center({
       ) : data.meta.coverage === 'NO_ROWS' ? (
         <p>尚未观察到新财务数据</p>
       ) : 'days' in data ? (
-        <Overview data={data} go={go} />
+        <Overview data={data} go={go} mode={mode} set={setMode} />
       ) : (
         <section className="fc-box">
           {listing(data, open, go, filters)}

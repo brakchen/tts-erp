@@ -518,3 +518,21 @@ def test_every_registered_page_is_migrated(api_client, readonly_key):
             assert "frontend-bootstrap" in response.text, (
                 f"{page_id} did not render through the React renderer"
             )
+
+
+@pytest.mark.parametrize("role,expected", [("admin", 200), ("operator", 403), ("viewer", 403)])
+def test_finance_page_and_reads_require_session_permission(
+    api_client, admin_key, ua_user_factory, release, role, expected
+):
+    for path in ("/v2/pages/finance", "/v2/finance/bootstrap"):
+        assert api_client.get(path, headers={"X-API-Key": admin_key}).status_code == 403
+    user = ua_user_factory("test_ua_finance_page", roles=(role,))
+    login = api_client.post("/v2/auth/login", json={"username": user.username, "password": user.password})
+    assert login.status_code == 200
+    page = api_client.get("/v2/pages/finance")
+    assert page.status_code == expected, page.text
+    if expected == 200:
+        assert _bootstrap(page.text)["pageId"] == "finance"
+        assert "finance" in {item["id"] for item in _bootstrap(page.text)["navigation"]}
+    response = api_client.get("/v2/finance/bootstrap")
+    assert response.status_code == expected

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { amount, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
 export type Tab = 'overview' | 'payouts' | 'statements' | 'orders' | 'transactions' | 'components';
@@ -46,8 +46,18 @@ export function Grid({ titles, rows }: { titles: string; rows: ReactNode[][] }) 
     <p className="fc-muted">当前条件下无记录</p>
   );
 }
-export function Overview({ data, go }: { data: F.Overview; go: Go }) {
-  const [mode, set] = useState<'paidAmount' | 'billedAmount'>('paidAmount');
+export type TrendMode = 'paidAmount' | 'billedAmount';
+export function Overview({
+  data,
+  go,
+  mode,
+  set,
+}: {
+  data: F.Overview;
+  go: Go;
+  mode: TrendMode;
+  set: (m: TrendMode) => void;
+}) {
   const m = data.totals;
   if (!m) return <p>当前条件下无记录</p>;
   const cards: [string, F.Money | null, number, Tab, Query][] = [

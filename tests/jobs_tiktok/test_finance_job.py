@@ -1491,6 +1491,35 @@ def test_finance_center_read_models(db_session):
         model(meta=meta, **reader.detail(kind))
     assert m.HitList(meta=meta, **reader.lookup()).total == 1
 
+    # A wider interval with an additional empty shop keeps one grouped query.
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from fastapi import HTTPException
+
+    wide = {**q, "start": q["start"] - timedelta(days=92), "lo": q["lo"] - timedelta(days=92)}
+    stores = {**shops, 9223372036854775807: m.Shop(shopPk="9223372036854775807", label="TEST_empty")}
+    aggregate = Reader(db_session, stores, wide, 1)
+    with patch.object(aggregate, "rows", wraps=aggregate.rows) as execute:
+        overview = aggregate.overview()
+        assert execute.call_count == 1
+    assert len(overview["days"]) == 93
+    assert len(overview["byShop"]) == 2
+    assert overview["totals"]["signedDelta"] == "20.0000"
+    assert overview["totals"]["billedAmount"] == "300.0000"
+    detail_params = {"as_of": q["as_of"], "resource": "payout", "payout_id": "TEST_PAY", "limit": 1}
+    first = Reader(db_session, shops, detail_params, 1).detail("payout")
+    assert first["total"] == 2
+    assert first["item"]["billNet"] == "300.0000"
+    more = {**detail_params, "cursor": first["nextCursor"]}
+    last = Reader(db_session, shops, more, 1).detail("payout")
+    assert last["nextCursor"] is None
+    assert first["items"][0]["statementId"] != last["items"][0]["statementId"]
+    assert last["item"] == first["item"]
+    with pytest.raises(HTTPException) as stale:
+        Reader(db_session, shops, more, 2)
+    assert stale.value.status_code == 409
+
 
 def test_parallel_requires_transaction_list(monkeypatch):
     monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
