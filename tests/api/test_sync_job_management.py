@@ -161,7 +161,7 @@ def test_readonly_cannot_toggle_job(
         )
 
 
-@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast"])
+@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast", "token.refresh"])
 def test_readonly_cannot_trigger_job(api_client, readonly_key, name) -> None:
     r = api_client.post(
         f"/v2/admin/sync-jobs/{name}/trigger",
@@ -201,7 +201,7 @@ def test_readwrite_can_trigger_queues_background_task(
     assert calls == [("analytics.profit_forecast", None)]
 
 
-@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast"])
+@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast", "token.refresh"])
 def test_trigger_rejects_shop_for_system_job(api_client, admin_key, name) -> None:
     r = api_client.post(
         f"/v2/admin/sync-jobs/{name}/trigger",
@@ -295,6 +295,7 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
         "buy_assistant.supplier_retention",
         "raw.cold_archive",
         "analytics.profit_forecast",
+        "token.refresh",
     ],
 )
 def test_pilot_submits_to_worker_without_api_execution(

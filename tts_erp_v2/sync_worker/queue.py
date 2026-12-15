@@ -130,6 +130,14 @@ def dispatch(factory, name: str, stopping=None) -> None:
 def _system_status(name: str, result: object) -> str:
     if not isinstance(result, dict):
         return "needs_review"
+    if name == "token.refresh":
+        counts = [result.get(key) for key in ("scanned", "refreshed", "skipped", "failed", "uncertain")]
+        if not all(type(n) is int and n >= 0 for n in counts):
+            return "needs_review"
+        scanned, refreshed, skipped, failed, uncertain = counts
+        if uncertain or scanned != refreshed + skipped + failed:
+            return "needs_review"
+        return "failed" if failed else "succeeded"
     status = result.get("status")
     if status == "failed":
         return "failed"
@@ -196,6 +204,8 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
     try:
         result = _run_system_job(spec, factory, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - unknown outcomes must block replay
+        if spec.job_name == "token.refresh":
+            return "needs_review"
         if spec.job_name == "analytics.profit_forecast":
             from tts_erp_v2.jobs.profit_forecast import ForecastStageError
 
