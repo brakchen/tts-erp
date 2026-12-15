@@ -222,6 +222,8 @@ PostgreSQL 回滚，不留半成品。
 | `expectedContributionCny`、`stressContributionCny`、`v14ContributionCny` | 原批次客观、保守与 V14 贡献利润。缺少完整 V14 候选时对照可空。金额为人民币元十进制字符串 |
 | `unbilledFullLossRate`、`signedUnbilledFullLossRate`、`confirmationRate` | 0 到 1 的十进制字符串，分母为零时为 `null`。确认覆盖率按单数，已签收为原未结清范围的子集 |
 | `actualContributionCny`、`expectedMinusActualCny`、`stressMinusActualCny`、`v14MinusActualCny` | 只显示整批全部确认后的实际与三项偏差。正值为高估，负值为低估 |
+| `pendingOrderCount`、`provisionalOrderCount`、`missingObservationCount` | 复盘时点最新的待出账、有账待核、无适用结算记录单数，含重开后的状态。与已确认数合计须等于原批单数。预测时的未出账及处理中单数保持冻结 |
+| `matchedExpectedCny` | 与已确认实际利润同一订单集合的原客观预测，按分舍入。未确认任何订单时为空 |
 | `matchedActualCny`、`matchedExpectedMinusActualCny`、`matchedStressMinusActualCny`、`matchedV14MinusActualCny` | 仅比较同一批已确认订单。部分确认时单表展示，不能填到整批字段 |
 
 金额、比率、总计和差值均直接使用服务端结果。前端只做日期、单位和精度格式化。读取沿用共享请求等待预算、取消机制、冷却与手动重试。接口只提供店铺级汇总。页面不读取订单证据、原始账单或模型特征。
