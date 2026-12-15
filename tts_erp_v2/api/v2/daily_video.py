@@ -263,7 +263,8 @@ def reconcile(action_id: str, body: Payload, request: Request, session: SessionD
 
 @router.get("/device-bindings")
 def device_bindings(request: Request, session: SessionDep, shopPk: int | None = None):
-    return call(session, request, "list_device_bindings", {"shopPk": shopPk})
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    return call(session, request, "list_device_bindings", {"shopPk": shopPk, "mayControl": allowed})
 
 
 @router.put("/device-bindings/{serial}")

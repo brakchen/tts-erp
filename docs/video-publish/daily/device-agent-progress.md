@@ -41,3 +41,7 @@ E04/E05 部分。交付包 python -B check.py 7 通过，Ruff 通过，WSL 同 T
 ## T10 PASS 本地 · T09 59740150
 device_agents/{routes,heartbeat}.py、api/v2/device_agents.py、access/_policy.py、accounts/route_pages.py、tests/device_agents/test_approval.py、API 说明和 endpoints.md。管理分页与详情、显式批准、冲突交集和提交后独立事务标记。详情补充 bindingVersion 供版本校验。回退旧路由仍需独立受控运维。未联调 UI。
 E03/E05/E06/E13 部分。WSL 同 T07 加 tests/publishing_daily/test_device_{presence,control,bindings}.py，80 通过（~/astra10final.log），含 89/90 和 29/30 边界、越界隔离、冲突、占用、旧版本与移机。Ruff、契约 --check 通过。下一卡 T11。
+
+## T11 PASS 本地 · T10 e12a869d
+api/v2/daily_video.py、publishing/daily/{service,repository,device_control}.py、device_agents/readiness.py、tests/device_agents/test_readiness.py。GET /v2/daily-video/device-bindings 保留原字段，增加 transport、routeState、主机和网关状态、canControl、controlReason、canForce。仅匹配范围且有控制权限返回节点信息。旧路由继续用 presence_wire，新路由在 T28 接入前拒发旧票，force 不绕过。
+E01/E05/E13 部分。同 T10 命令 81 通过（~/astra11final.log），100 行查询 ≤14，含离线禁回退、状态与禁控优先级；交付包 check.py 7 通过，Ruff 通过。T12 需校验实时配置源。下一卡 T12。

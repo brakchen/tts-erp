@@ -167,6 +167,11 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     # Same per-device advisory slot as automated claim/cleanup. It serializes
     # this short transaction; the persisted control row then blocks later claims.
     _lock_device_slot(session, serial)
+    from tts_erp_v2.db.models.device_routes import DeviceRoute
+
+    route = session.get(DeviceRoute, serial)
+    if route is not None and route.state != "legacy":
+        raise DailyError("ROUTE_PENDING", 409)
     now = database_now(session)
     hold = _active_hold(session, serial)
     automation_busy = _automation_busy(session, serial, hold)
