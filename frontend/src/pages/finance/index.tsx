@@ -324,11 +324,12 @@ function Center({
           </Button>
         </form>
       </div>
-      <nav className="fc-row">
+      <nav className="fc-row" aria-label="财务报表">
         {(Object.keys(tabs) as Tab[]).map((k) => (
           <Button
             key={k}
             size="sm"
+            aria-current={tab === k ? 'page' : undefined}
             variant={tab === k ? 'primary' : 'ghost'}
             onPress={() => {
               pastRef.current = [];
@@ -342,7 +343,7 @@ function Center({
         ))}
       </nav>
       <form
-        className="fc-box fc-row"
+        className="fc-box fc-row fc-filters"
         onSubmit={(e) => {
           e.preventDefault();
           apply(draft);
@@ -360,7 +361,7 @@ function Center({
           onChange={(v) => edit({ ...draft, currency: v })}
           options={b.currencies.map((c) => [c, c])}
         />
-        {dateTitle}
+        <span className="fc-date-title">{dateTitle}</span>
         {['start', 'end'].map((k) => (
           <input
             required

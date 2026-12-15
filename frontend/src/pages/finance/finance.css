@@ -220,11 +220,43 @@
   .fc th {
     padding: 9px;
   }
-  .fc nav {
-    flex-wrap: nowrap;
-    overflow: auto;
+  .fc nav,
+  .fc-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
-  .fc nav button {
-    flex-shrink: 0;
+  .fc nav button,
+  .fc-filters > button {
+    width: 100%;
+    min-height: 36px;
+    padding-inline: 4px;
+  }
+  .fc-filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .fc-filters > * {
+    min-width: 0;
+    grid-column: span 2;
+  }
+  .fc-filters > div:first-of-type {
+    grid-column: span 4;
+  }
+  .fc-filters > div button {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+  .fc-filters > .fc-date-title,
+  .fc-filters > b {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .fc .fc-filters input[type='date'] {
+    grid-column: span 3;
+    width: 100%;
+    padding-inline: 4px;
   }
 }

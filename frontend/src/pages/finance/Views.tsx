@@ -468,7 +468,7 @@ export function Picker({
       }}
     >
       <Select.Trigger>
-        <Select.Value />
+        <Select.Value className="truncate" />
         <Select.Indicator />
       </Select.Trigger>
       <Select.Popover>

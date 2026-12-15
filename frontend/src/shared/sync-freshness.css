@@ -34,7 +34,7 @@
 .erp-header-extra:has(.erp-sync-details) { flex-basis: auto; justify-content: flex-start; }
 .erp-header-extra:has(.erp-sync-details[open]) { flex-basis: 100%; }
 .erp-sync-details { width: 100%; }
-.erp-sync-details summary { cursor: pointer; color: var(--accent); font-size: 13px; line-height: 40px; }
+.erp-sync-details summary { cursor: pointer; color: var(--accent); font-size: 14px; line-height: 1.6; padding-block: 10px; }
 .erp-sync-details .erp-sync-freshness { display: grid; gap: 0; padding-bottom: 6px; }
 .erp-sync-details .erp-sync-freshness-item { width: 100%; min-height: 36px; }
 .erp-sync-details time { margin-left: auto; }
