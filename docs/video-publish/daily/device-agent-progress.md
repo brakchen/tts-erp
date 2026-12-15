@@ -284,3 +284,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.12 T19 删除本机管道和 CLI 读取店铺命令，保留管理员鉴权和原配对兼容。agent、localapi 与 agentctl 检查通过，下一项 T22。
 - 2.0.12 T22 原生界面改为填 Token 一次连接，移除授权店铺、二次确认与未配对代码显示。原生控件三档布局、Token 自动清理、单击请求测试通过，下一项 T24。
 - 2.0.12 T24 ERP 后台统一引导连接和绑定，设备页 11 项测试、typecheck、build 通过，下一项 T25。
+- 2.0.12 T25 单次注册 TLS 集成通过，register 201，无 shops 请求，临时库继承授权、独立凭证启动、网关连接、配置 v1 applied 及回执成功。证据 package-2.0.12/e2e/run.log。下一项 T33。
