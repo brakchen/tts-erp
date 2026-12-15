@@ -182,6 +182,7 @@ def items(db, actor, batch_id, shop, *, serial=None, slot=None, product=None, ca
     if not 1 <= limit <= 200:
         raise DailyError("INVALID_LIMIT", 422)
     rows = []
+    page_tasks = {}
     found = cursor is None
     for i, t in db.execute(_rows(batch.id, [shop])):
         snap = t.snapshot if t else {}
@@ -196,10 +197,19 @@ def items(db, actor, batch_id, shop, *, serial=None, slot=None, product=None, ca
                      "expectedAccount": snap.get("expectedAccount"), "accountSlot": snap.get("accountSlot"),
                      "deviceOrder": i.device_order, "bucket": bucket(t), "issueCode": i.issue_code or (t.last_error if t else None),
                      "publishStatus": t.publish_status if t else None, "musicStatus": t.music_status if t else None,
-                     "platformVideoId": t.platform_video_id if t else None})
+                     "verifiedAt": t.verified_at.isoformat() if t and t.verified_at else None,
+                     "evidenceRefs": [], "platformVideoId": t.platform_video_id if t else None})
+        if t and t.verified_at:
+            page_tasks[t.id] = rows[-1]
         if len(rows) > limit:
             break
     if not found:
         raise DailyError("INVALID_CURSOR", 422)
+    if page_tasks:
+        for task_id, refs in db.execute(select(DailyAction.video_task_id, DailyAction.result["verifiedRefs"]).where(
+                DailyAction.batch_id == batch.id, DailyAction.shop_pk == shop,
+                DailyAction.video_task_id.in_(page_tasks))):
+            if refs:
+                page_tasks[task_id]["evidenceRefs"] = refs
     return {"items": rows[:limit], "nextCursor": rows[limit - 1]["publicationKey"] if len(rows) > limit else None,
             "asOf": database_now(db).isoformat()}

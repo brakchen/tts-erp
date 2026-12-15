@@ -221,6 +221,34 @@ class ExecutionClient:
     def context(self, session_id: str, action: dict[str, Any]) -> ActionContext:
         return ActionContext(self, session_id, action)
 
+    def submit_proof(self, action_id: str, reference: str) -> dict[str, Any]:
+        """Replay a verified journal receipt without any physical handback assertion."""
+        from uuid import UUID
+
+        from .domain import published_evidence
+        from .evidence_archive import export_receipt
+
+        action_id = str(UUID(action_id))
+        proof = export_receipt(self.journal, reference)["receipt"]
+        with self.journal.transaction() as data:
+            action = data["actions"].get(action_id, {}).get("action") or {}
+            prepare = data["steps"].get(f"{action_id}:{action.get('ownerGeneration')}:prepare", {})
+        snapshot = action.get("input", {})
+        if (action.get("operation") != "publish_one" or snapshot.get("executionMode") != "inventory_v2"
+                or action.get("inputHash") != input_hash(snapshot)):
+            raise ExecutionError("ORIGINAL_PUBLICATION_REQUIRED")
+        run = prepare.get("result", {}).get("runId")
+        if not run or prepare.get("status") != "finished" or run != proof.get("runId"):
+            raise ExecutionError("PROOF_IDENTITY_MISMATCH")
+        facts = {k: proof.get(k) for k in ("deviceSerial", "runId", "publicationMarker",
+                                           "observedAccount", "platformVideoId")}
+        facts.update(platformProof=proof, evidenceRunId=run, verdict="published",
+                     uniqueMatch=True, evidenceRefs=[reference])
+        published_evidence(facts, {**snapshot, "runId": run}, facts)
+        return self._post(f"/actions/{action_id}/reconcile", {
+            "evidenceOnly": True, "facts": facts, "evidenceRefs": [reference],
+        }, f"platform-proof:{action_id}:{reference}")
+
     def reconcile(self, action_id: str, *, facts: dict[str, Any], evidence_refs: list[str], request_key: str) -> dict[str, Any]:
         """Prove a crashed executor stopped so the server can release its phone.
 
@@ -428,6 +456,16 @@ class ActionContext:
 
     def finish(self, outcome: str, *, reason_code: str | None = None,
                facts: dict[str, Any] | None = None, evidence_refs: list[str] | None = None) -> dict[str, Any]:
+        if self.inventory and facts and facts.get("platformProof") and facts.get("verdict") == "published":
+            from .domain import DailyError, published_evidence
+            try:
+                published_evidence(facts, self.action["input"], {"evidenceRefs": evidence_refs})
+            except DailyError:
+                outcome = "unknown"
+                facts = {**facts, "verdict": "inconclusive", "reasonCode": "INVALID_PUBLICATION_EVIDENCE"}
+                evidence_refs = None
+            else:
+                self.client.journal.save_evidence(facts["platformProof"])
         evidence_refs = evidence_refs or [self.evidence(f"finish:{outcome}", facts or {})]
         with self.client.journal.transaction() as data:
             sequence = max(int(self.action.get("lastSequence", 0)), max(

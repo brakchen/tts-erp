@@ -270,10 +270,47 @@ def expire(db: Session, batch: DailyBatch) -> None:
     db.flush()
 
 
-def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, params: dict, recovery: bool) -> dict:
+def _confirm(db, actor, action, task, run, facts, params, now):
     from sqlalchemy.exc import IntegrityError
 
-    from .domain import published_evidence, require_evidence
+    from .domain import published_evidence
+
+    platform = published_evidence(facts, {**task.snapshot, "runId": run}, params)
+    original = action
+    if action.operation == "verify_submission":
+        observed = (action.result or {}).get("observeFacts", {})
+        if observed.get("platformProof") != facts.get("platformProof") or observed.get("verdict") != "published":
+            raise DailyError("PLATFORM_OBSERVATION_MISMATCH")
+        original = db.get(DailyAction, identifier(action.input["originalActionId"]))
+    proof = facts["platformProof"]
+    if (not original or original.video_task_id != task.id or not original.write_intent
+            or (original.result or {}).get("prepareFacts", {}).get("runId") != run
+            or not original.started_at or proof["attemptedAt"] < int(original.started_at.timestamp())
+            or proof["createdAt"] > int(now.timestamp())):
+        raise DailyError("PLATFORM_PROOF_TIME_MISMATCH")
+    if task.publish_status == "published_verified":
+        if task.platform_video_id != platform:
+            raise DailyError("CONTRADICTORY_PLATFORM_PROOF")
+        return
+    refs = params["evidenceRefs"]
+    try:
+        with db.begin_nested():
+            task.platform_video_id, task.verified_at = platform, now
+            task.publish_status, task.last_error = "published_verified", None
+            action.result = {**(action.result or {}), "verifiedRefs": refs, "verifiedProof": proof}
+            db.flush()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != "uq_daily_platform_publication":
+            raise
+        task.publish_status, task.last_error = "unknown", "PLATFORM_ID_CONFLICT"
+    queue_event(db, actor=actor, batch_id=action.batch_id, action_id=action.id,
+                kind="publication.verified" if task.platform_video_id else "publication.conflict",
+                payload={"shopPk": task.shop_pk, "publicationKey": task.snapshot["publicationKey"],
+                         "deviceSerial": task.device_serial, "runId": run, "evidenceRefs": refs})
+
+
+def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, params: dict, recovery: bool) -> dict:
+    from .domain import require_evidence
 
     facts = params.get("facts", {})
     refs = require_evidence(params)
@@ -321,19 +358,17 @@ def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, par
         pending = action.write_intent or action.operation == "verify_submission"
         if task.publish_status != "published_verified" and pending:
             try:
-                platform = published_evidence(facts, {**task.snapshot, "runId": run}, params)
-            except DailyError:
+                _confirm(db, actor, action, task, run, facts, params, now)
+            except DailyError as exc:
+                if facts.get("verdict") == "published":
+                    task.last_error = exc.code
+                elif facts.get("reasonCode") in ("DISPLAY_NOT_CONFIGURED", "DISPLAY_UNAVAILABLE",
+                                                 "DISPLAY_NOT_UNIQUE_OR_MISSING"):
+                    task.last_error = facts["reasonCode"]
                 if task.publish_status != "submitted_unconfirmed":
                     task.publish_status = "unknown"
             else:
-                try:
-                    with db.begin_nested():
-                        task.platform_video_id, task.verified_at = platform, now
-                        task.publish_status = "published_verified"
-                        db.flush()
-                except IntegrityError:
-                    task.publish_status = "unknown"
-                    task.last_error = "PLATFORM_ID_CONFLICT"
+                if task.last_error == "PLATFORM_ID_CONFLICT" and idle:
                     action.status = "blocked"
             if (task.publish_status != "published_verified" and idle and run and action.status == "settled"
                     and now < datetime.fromisoformat(batch.policy["stopAt"])):
@@ -386,6 +421,21 @@ def reconcile(db: Session, actor: str, params: dict) -> dict:
 
     def execute() -> dict:
         batch = db.get(DailyBatch, action.batch_id)
+        if params.get("evidenceOnly") is True:
+            if not {f"daily-shop:{action.shop_pk}", f"device:{action.device_serial}"}.intersection(grant.resources):
+                raise DailyError("RECOVERY_FORBIDDEN", 403)
+            # A late receipt belongs to the original task, never to today's lease.
+            if (action.operation != "publish_one" or not action.write_intent
+                    or action.status not in {"orphaned", "settled", "blocked"}
+                    or not isinstance(params.get("facts"), dict)):
+                raise DailyError("ACTION_NOT_RECOVERABLE")
+            task = db.get(DailyVideoTask, action.video_task_id, with_for_update=True, populate_existing=True)
+            if not task or task.publish_status not in {"unknown", "submitted_unconfirmed", "published_verified"}:
+                raise DailyError("ACTION_NOT_RECOVERABLE")
+            run = (action.result or {}).get("prepareFacts", {}).get("runId")
+            _confirm(db, actor, action, task, run, params["facts"], params, database_now(db))
+            return {"actionId": str(action.id), "status": action.status,
+                    "publishStatus": task.publish_status, "issueCode": task.last_error}
         if action.status != "orphaned" or any(r.state != "quarantined" or r.action_id != action.id
                                               for r in lock_resources(db, action.resources)):
             raise DailyError("ACTION_NOT_RECOVERABLE")

@@ -17,7 +17,7 @@ def run_cli(*arguments):
            if key not in {"TTS_ERP_URL", "TTS_ERP_EXECUTOR_TOKEN"}}
     return subprocess.run(
         [sys.executable, "-m", "tts_erp_v2.publishing.daily.client_cli", *arguments],
-        capture_output=True, text=True, encoding="utf-8", timeout=15, env=env,
+        check=False, capture_output=True, text=True, encoding="utf-8", timeout=15, env=env,
     )
 
 
@@ -41,3 +41,40 @@ def test_cli_evidence_export_requires_journal_without_creating_api_client():
     result = run_cli("export-evidence", "--ref", "urn:sha256:missing")
     assert result.returncode == 2
     assert json.loads(result.stdout) == {"error": {"code": "JOURNAL_REQUIRED"}}
+
+
+def test_lookup_saved_no_write(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    from tts_erp_v2.publishing.daily import client_cli
+    from tts_erp_v2.publishing.daily.evidence_archive import export_receipt
+
+    from .test_execution_client import action
+
+    result = json.loads(Path(__file__).with_name("TEST_display_receipt.json").read_text())
+    journal = DurableJournal(tmp_path / "journal.json")
+    original = action(input={"deviceSerial": "TEST01", "executionMode": "inventory_v2",
+                              "publicationMarker": result["publicationMarker"], "expectedAccount": "one"})
+    identity = original["actionId"]
+    with journal.transaction() as data:
+        data["actions"][identity] = {"action": original}
+        data["steps"][identity + ":1:prepare"] = {"status": "finished", "result": {"runId": "TEST_run"}}
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"legacyPhoneRoot": str(tmp_path)}))
+    args = ["--journal", str(journal.path), "lookup-proof", "--action-id", identity, "--config", str(config)]
+    api = Mock()
+    api.lookup_saved_proof.return_value = result
+    load = Mock(return_value=api)
+    monkeypatch.setattr(client_cli, "_lookup_api", load)
+    monkeypatch.setattr(client_cli, "ExecutionClient", Mock(side_effect=AssertionError("no ERP requests")))
+    monkeypatch.setattr(sys.stdout.__class__, "reconfigure", lambda *a, **kw: None, raising=False)
+    assert client_cli.main(args) == 0
+    load.assert_not_called()
+    assert client_cli.main([*args, "--live"]) == 0
+    api.lookup_saved_proof.assert_called_once_with("TEST01", "TEST_run", expected_account="one",
+                                                   publication_marker=result["publicationMarker"])
+    assert export_receipt(journal, result["evidenceRefs"][0])["receipt"] == result["platformProof"]
+    assert "TEST_run" not in capsys.readouterr().out
+    api.lookup_saved_proof.return_value = dict(result, runId="wrong")
+    assert client_cli.main([*args, "--live"]) == 2

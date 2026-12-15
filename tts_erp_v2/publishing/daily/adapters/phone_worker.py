@@ -161,17 +161,15 @@ def main() -> int:
                 try:
                     if inventory:
                         inventory_phone.hardware(adb, serial)
-                        proof = phone.verify_by_run_id(run_id, expected_account=payload["expectedAccount"],
-                                                       publication_marker=payload["publicationMarker"])
-                        return {**facts, **proof, **idle_observation(), "evidenceRunId": proof["runId"],
-                                "verdict": "published" if proof.get("status") == "verified" else "inconclusive"}
+                        proof = inventory_phone.display_observation(phone, payload)
+                        return {**facts, **proof, **idle_observation()}
                     code, state = phone.verify(run_id)
                 except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
                     # A missing submission marker, a dead run directory or a legacy
                     # crash all mean the post cannot be judged. The device still can.
                     return {**facts, "runId": run_id, "verdict": "inconclusive",
                             "reasonCode": "VERIFY_UNAVAILABLE",
-                            "verifyError": f"{type(error).__name__}: {error}", **idle}
+                            "verifyError": type(error).__name__ if inventory else f"{type(error).__name__}: {error}", **idle}
                 observation = publication_observation(state, None, code)
                 return {**facts, "runId": run_id, "legacyCode": code, **observation,
                         **idle,
@@ -233,7 +231,11 @@ def main() -> int:
                 code, state = phone.publish(run_id, before_submit=before_submit,
                                             before_observe=before_observe)
                 facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
-                facts.update(publication_observation(state, None, code))
+                observation = publication_observation(state, payload.get("expectedAccount") if inventory else None, code)
+                if inventory:
+                    observation.pop("uiReceipt", None)
+                    observation.update(verdict="inconclusive", platformVideoId=None, **idle_observation())
+                facts.update(observation)
                 # A UI receipt without a platform ID cannot establish exact platform identity.
                 result = {"outcome": "submitted" if facts["submissionAttempted"] else "unknown", "facts": facts}
             elif operation == "verify_submission":

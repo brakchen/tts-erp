@@ -32,7 +32,7 @@ def ready(db, count=2):
                                   machine_index=i + 1, created_by=ACTOR, updated_by=ACTOR))
     db.add(DailyInventoryItem(batch_id=row.batch_id, shop_pk=SHOP, product_id="01", id=uuid4(),
                               source_id="TEST", relative_path="01/1.mp4", product_order=1, video_index=1,
-                              sha256="a" * 64, size_bytes=3, material={"caption": "TEST"}))
+                              sha256="a" * 64, size_bytes=3, material={"caption": "TEST", "publicationMarker": "#tkd" + "a" * 32}))
     db.flush()
     return row
 

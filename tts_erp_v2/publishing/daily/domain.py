@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -78,7 +79,20 @@ def published_evidence(facts: dict, snapshot: dict, params: dict) -> str:
             matches = username_key(facts.get("observedAccount")) == username_key(snapshot.get("expectedAccount"))
         except ValueError:
             matches = False
-        if (not matches or not snapshot.get("runId") or not snapshot.get("publicationMarker")
+        proof = facts.get("platformProof")
+        if not isinstance(proof, dict):
+            raise DailyError("PLATFORM_PROOF_REQUIRED")
+        attempted, created = proof.get("attemptedAt"), proof.get("createdAt")
+        platform = facts.get("platformVideoId")
+        if (not matches or not isinstance(platform, str) or not re.fullmatch("[1-9][0-9]{0,19}", platform)
+                or type(attempted) is not int or type(created) is not int or not 0 < attempted <= created
+                or proof != {"source": "tiktok_display_v1", "deviceSerial": snapshot.get("deviceSerial"),
+                             "runId": snapshot.get("runId"), "observedAccount": username_key(snapshot["expectedAccount"]),
+                             "publicationMarker": snapshot.get("publicationMarker"), "platformVideoId": platform,
+                             "attemptedAt": attempted, "createdAt": created}
+                or params["evidenceRefs"] != ["urn:tts-daily:evidence:sha256:" + canonical_hash(proof)]
+                or not snapshot.get("runId") or not snapshot.get("deviceSerial")
+                or not re.fullmatch("#tkd[0-9a-f]{32}", str(snapshot.get("publicationMarker")))
                 or any(facts.get(k) != snapshot[k] for k in ("runId", "deviceSerial", "publicationMarker"))
                 or facts.get("uniqueMatch") is not True or facts.get("evidenceRunId") != snapshot["runId"]
                 or facts.get("evidenceRefs") != params["evidenceRefs"]

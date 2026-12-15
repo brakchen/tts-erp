@@ -7,7 +7,7 @@ from typing import Any
 from ..allocation import username_key
 from .phone_controls import closeout
 
-REQUIRED = ("roster", "switch_by_username", "expected_identity", "click_receipt", "verify_by_run_id")
+REQUIRED = ("roster", "switch_by_username", "expected_identity", "click_receipt", "verify_by_run_id", "display_proof")
 
 
 def negotiate(api: Any) -> None:
@@ -62,3 +62,16 @@ def roster(phone: Any, adb: Any, serial: str, originals: dict) -> dict:
         else:
             result.update(deviceReady=False, reasonCode="PRECHECK_RESTORE_FAILED")
     return result
+
+
+def display_observation(phone: Any, payload: dict) -> dict:
+    """Keep platform identity separate from the leased device's idle observation."""
+    serial, run = payload["deviceSerial"], payload["runId"]
+    proof = phone.verify_by_run_id(run, expected_account=payload["expectedAccount"],
+                                   publication_marker=payload["publicationMarker"])
+    if proof.get("serial") != serial or proof.get("runId") != run:
+        raise RuntimeError("PROOF_IDENTITY_MISMATCH")
+    fields = ("runId", "observedAccount", "publicationMarker", "platformVideoId", "uniqueMatch",
+              "platformProof", "evidenceRunId", "evidenceRefs", "reasonCode")
+    return {"deviceSerial": serial, **{k: proof[k] for k in fields if k in proof},
+            "verdict": "published" if proof.get("status") == "verified" else "inconclusive"}
