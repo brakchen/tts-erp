@@ -280,3 +280,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - WSL scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents/test_live211.py -s 通过。2.0.11 Windows 测试节点使用临时 TLS、身份和日志，Edge 两个标签页加载当前 ERP 构建与测试页面外壳，使用真实登录、租约、网关、ADB 和两台手机，非控制辅助请求使用替身。90 秒初始期限后，第 94 秒同会话和代次剩余 71.5/75.0 秒，配置 v1 applied，10 次心跳成功，节点各续租 5 次，按键互不干扰，两路先后正常释放，临时数据库已回收。
 - 证据 outputs/astra-evidence/package-2.0.11/dual/upgrade.json、verification.json、run.log。后续待本机完成授权注册后验证实际 Windows 服务与线上 ERP。未合并、未部署。
 - 2.0.12 T06 服务端按管理员 API Token 自动继承当前可用店铺，旧客户端仅允许授权子集，重试不扩权。隔离库 test_api_registration 与 ruff 通过，下一项 T15。
+- 2.0.12 T15 注册仅发送一次 POST，不查询或存储店铺列表。enroll 测试覆盖失败重放、不保存 ERP Token 和已注册保护。下一项 T19 更新调用端。

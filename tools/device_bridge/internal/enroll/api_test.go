@@ -19,13 +19,12 @@ func TestRegisterERP(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer "+key {
 			t.Error("auth")
 		}
-		if strings.HasSuffix(r.URL.Path, "/shops") {
-			json.NewEncoder(w).Encode(Shops{[]Shop{{7, "test"}}})
-			return
+		if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/register") {
+			t.Error("unexpected registration request")
 		}
 		var data map[string]any
 		json.NewDecoder(r.Body).Decode(&data)
-		if data["code"] != nil || data["tokenHash"] == key {
+		if data["shopPks"] != nil || data["code"] != nil || data["tokenHash"] == key {
 			t.Error("unexpected payload")
 		}
 		raw, _ := json.Marshal(data)
@@ -42,12 +41,9 @@ func TestRegisterERP(t *testing.T) {
 	}))
 	defer server.Close()
 	m := New(dir, server.Client())
-	shops, err := m.Shops(t.Context(), server.URL, key)
-	if err != nil || len(shops.Items) != 1 {
-		t.Fatal(err)
-	}
+	var err error
 	for i := 0; i < 2; i++ {
-		err = New(dir, server.Client()).Register(t.Context(), server.URL, key, "TEST", []int64{7})
+		err = New(dir, server.Client()).Register(t.Context(), server.URL, key, "TEST")
 		if (i == 0) != (err != nil) {
 			t.Fatal(i, err)
 		}
@@ -63,7 +59,7 @@ func TestRegisterERP(t *testing.T) {
 	if m.Resume(t.Context()) != nil || m.AgentID() != node {
 		t.Fatal("resume")
 	}
-	if m.Register(t.Context(), server.URL, key, "TEST", []int64{7}) == nil {
+	if m.Register(t.Context(), server.URL, key, "TEST") == nil {
 		t.Fatal("replace")
 	}
 }
