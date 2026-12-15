@@ -1,3 +1,4 @@
+import AgentsPanel from './AgentsPanel';
 import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
@@ -81,6 +82,7 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
 }
 
 export default function DailyVideoDevices({ bootstrap }: PageProps) {
+  const [agentsOpen, showAgents] = useState(false);
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
   const [refresh, setRefresh] = useState(0);
@@ -264,6 +266,15 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     }
   }
 
+  const tabs = bootstrap.roleCapabilities?.admin && <nav aria-label="设备管理" className="flex flex-wrap gap-2">
+    <Button variant={agentsOpen ? 'secondary' : 'primary'} onPress={() => showAgents(false)}>设备绑定</Button>
+    <Button variant={agentsOpen ? 'primary' : 'secondary'} onPress={() => showAgents(true)}>客户机</Button>
+  </nav>;
+  if (agentsOpen && bootstrap.roleCapabilities?.admin) return <div className="erp-page">
+    <PageIntro eyebrow="DAILY VIDEO" title="客户机管理" description="配对设备助手，检查主机健康与设备归属。" />
+    {tabs}
+    <AgentsPanel root={bootstrap.rootPath} shops={shops.options ?? []} changed={() => list.retry()} />
+  </div>;
   return <div className="erp-page">
     <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计；删除为软删除，会从列表隐藏并释放机号。">
       <div className="erp-device-intro-actions flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -271,6 +282,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
       </div>
     </PageIntro>
+    {tabs}
     <div className="erp-filters erp-device-filters">
       <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-full max-w-full sm:w-72">
         <Label>店铺筛选</Label>

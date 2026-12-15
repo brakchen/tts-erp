@@ -91,3 +91,6 @@ internal/tray/{index.html,check_ui.py}、internal/agent/{controller,controller_t
 
 ## T23 WAIT-HW · feature/astra · T22 72f706b6
 .gitattributes、tools/device_bridge/deploy、scripts/envsetup/install-device-agent.sh，复用 T19 agentctl。go vet ./...、go test -count=1 ./...、T21 五构建通过。WSL bash -n、dry-run 成功，check 如期报未安装。隔离挂载 bash tools/device_bridge/deploy/check-headless.sh <agent> <agentctl> 实跑无 DISPLAY、非 root、未授权用户拒绝、强杀后手动重启保留暂停、SIGTERM 通过。模拟 systemctl 和账户后二次安装、检查和移除保留身份通过。未在宿主安装。待干净 VM 验 systemd 实际拉起、重启和 USB 授权。下一卡 T24。
+
+## T24 PASS · feature/astra · T23 5078ca5d
+frontend/src/pages/daily-video-devices/{index,index.test,AgentsPanel}.tsx、api.ts 和 frontend/scripts/check-agents-mobile.py。客户机分页、详情、配对、审批移机和撤销。npm ci 后 npm run typecheck、npm run test:unit（88 文件 949 通过，含设备页 10 项）、npm run build 通过（分包大小提示）。python scripts/check-agents-mobile.py 用 Edge 375×812 模拟触控检查七步无溢出。管理员、只读、跨店、冲突、超时、空态、一次性码、原绑定增停删均为模拟 API，未接生产。下一卡 T25。
