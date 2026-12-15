@@ -77,7 +77,7 @@ internal static class SetupTest {
         try {
             Extract(folder);
             var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -File \"" +
-                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"?" -LaunchTray":"") + (relocate?" -Relocate":""));
+                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"||mode=="Uninstall"?" -LaunchTray":"") + (relocate?" -Relocate":""));
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
@@ -91,6 +91,11 @@ internal static class SetupTest {
                 string error = p.StandardError.ReadToEnd();
                 p.WaitForExit();
                 if (p.ExitCode != 0) {
+                    if (error.Contains("USER_CANCELLED")) throw new Exception("已取消操作。");
+                    if (error.Contains("TRAY_IN_USE")) throw new Exception("其他桌面仍在运行设备助手，请退出该托盘后重试。");
+                    if (error.Contains("INSTALL_FILES_BUSY")) throw new Exception("安装文件被占用，已停止卸载。请关闭使用该目录的程序后重试。");
+                    if (error.Contains("UNINSTALL_CLEANUP_PENDING")) throw new Exception("服务已卸载，但部分文件仍被占用。请检查原安装目录中的 .uninstall- 文件夹。");
+                    if (error.Contains("DESKTOP_ACCOUNT_UNKNOWN")) throw new Exception("无法确认桌面账户，请在目标用户的 Windows 桌面运行安装程序。");
                     if (error.Contains("WEBVIEW2_MISSING")) throw new Exception("请安装 Microsoft Edge WebView2 Evergreen x64 后重试。");
                     if (error.Contains("INSTALL_LOCATION_CONFLICT")) throw new Exception("安装位置已发生变化，请重新打开向导后确认目标目录。");
                     if (error.Contains("SOURCE_MISSING")) throw new Exception("找不到原安装文件，请先在原目录修复安装。");
@@ -112,11 +117,13 @@ internal static class SetupTest {
 
     static string DesktopStatus(string output) {
         string last=output.Substring(output.LastIndexOf('\n')+1);
+        bool declined=last.EndsWith(" NO_OPERATOR");
+        if (declined) last=last.Substring(0,last.Length-" NO_OPERATOR".Length);
         string tray=last.StartsWith("TRAY_OK ",StringComparison.Ordinal)?"托盘已启动。":"未确认托盘启动，请打开安装版本目录的 tray.exe。";
         string pair=last.EndsWith(" SUBMITTED")?"已提交注册，请核对连接状态。":
             last.EndsWith(" SKIPPED")?"已跳过配对，可再次运行安装向导注册。":
             last.EndsWith(" PAIRED")?"":"配对窗口未打开，请重新运行向导。";
-        return "安装成功。"+tray+pair;
+        return "安装成功。"+tray+pair+(declined?"未新增桌面账户授权。":"");
     }
 
     [STAThread]
@@ -138,7 +145,7 @@ internal static class SetupTest {
             Font=new Font("Microsoft YaHei UI",10), AutoScaleMode=AutoScaleMode.Dpi };
         var header = new Label { Text="TTS ERP  /  安卓设备助手", Location=new Point(24,20),
             Size=new Size(490,40), Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold), ForeColor=Color.FromArgb(24,52,94) };
-        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装及卸载需要管理员权限，请先退出已有托盘。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
+        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装和卸载需要管理员权限，操作前请保存托盘设置。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
             Location=new Point(26,67), Size=new Size(488,115) };
         var label=new Label {Text=installed==null?"安装位置（选择父目录）":"安装位置（可更换目录）",Location=new Point(26,182),Size=new Size(486,25)};
         var location=new TextBox {Text=initial,ReadOnly=true,Location=new Point(26,212),Size=new Size(387,30),BackColor=Color.White};
@@ -183,7 +190,7 @@ internal static class SetupTest {
                 return;
             }
             if (mode=="Apply" && moving() && MessageBox.Show(form,
-                "将切换设备助手的安装位置，服务会短暂中断。请先退出旧托盘。\n\n原位置："+installed+
+                "将切换设备助手的安装位置，服务会短暂中断。请保存托盘中的修改。\n\n原位置："+installed+
                 "\n新位置："+destination+"\n\n原目录文件保留为备份，配对和设置不变。确认继续？",Title,
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
             if (mode=="Uninstall" && MessageBox.Show("停止并卸载本机设备助手的所有版本？将保留身份及数据。",Title,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;

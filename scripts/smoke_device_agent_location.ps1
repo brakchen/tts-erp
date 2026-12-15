@@ -47,11 +47,12 @@ $current="C:\Program Files\TtsDeviceAgent\versions\2.0.0-$id"
 $versions=Join-Path $custom versions
 $next=Join-Path $versions "2.0.4-$id"
 $prior=Join-Path $custom previous.txt
-function Copy-Item($LiteralPath,$Destination,[switch]$Recurse,[switch]$Force) {
+function Stop-InstalledTray($Dir) {}
+function Copy-VerifiedVersion($LiteralPath,$Destination) {
     if ($LiteralPath -ne $current -or (Split-Path $Destination) -ne $versions) { throw 'COPY' }
     $script:copied=$Destination
 }
-function Confirm-AgentPackage($Dir) { if ($Dir -ne $script:copied) { throw 'VERIFY' } }
+function Confirm-AgentPackage($Dir) { if ($Dir -ne $next) { throw 'VERIFY' } }
 function Set-Content($LiteralPath,$Value,$Encoding) {
     if ($LiteralPath -ne $prior -or $Value -ne $script:copied) { throw 'PREVIOUS' }
     $script:recorded=$true

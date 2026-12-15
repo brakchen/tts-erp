@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$CacheDirectory,
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.0',
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.7',
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
@@ -66,6 +66,7 @@ try {
         } finally { $archive.Dispose() }
         foreach($cmd in $cmds) {
             $flags=if($cmd -eq 'tray'){'-s -w -H=windowsgui'}else{'-s -w'}
+            $flags+=" -X github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll.Version=$Version"
             go build -trimpath -ldflags $flags -o "$dir/$cmd$suffix" "./cmd/$cmd"
             if ($LASTEXITCODE) { throw "BUILD_FAILED $cmd" }
         }

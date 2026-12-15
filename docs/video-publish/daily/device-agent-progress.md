@@ -223,3 +223,10 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - T26 补充修复（基线 548b0828）静止画面由租约与传输关闭管理。保留首帧和半帧读取超时，control 和 channel 测试通过。下一项 T30。
 
 - T30 补充修复（基线 eb766431）网关静帧等待保留租约与断线机制。独立模拟静止 21 秒后恢复视频并断开通过，Ruff、Go vet/test 通过，WSL scripts/test_isolated.sh fast tests/device_agents/test_gateway.py 排队待回收。下一项 T33。
+
+### 2.0.7 · T33 与审查清单回归
+- feature/astra 在基线 44d5cc07 上依次提交 T16 d30a2e95、T18 aea2b724、T19 fa2460c4、T21 edcc1946、T22 548b0828、T26 eb766431、T30 9baad3da。T33 新增桌面账户确认、托盘退出确认、初装补偿、残留核验、卸载占用预检、分阶段复制及版本注入。未签名内部测试 EXE 在 Windows-EXE-2.0.7，SHA-256 1374694d524a8262795c82a0ac9394c06f3f1cdd1f75bb256631c6f69c02ff14。
+- T30 回收 WSL ~/astra-review-207 隔离测试，PG_DOCKER 为空，ASTRA_LOOP_BIN 指向本次交叉编译的 Linux internal/agent 测试程序。bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py 通过 55 项。初次缺测试程序跳过一项，补编译并等本机 PG 就绪后整组重跑通过。双进程拉取、应用、回执、隔离与恢复已执行，临时数据库已回收。证据 package-2.0.7/isolated.log。
+- Go vet、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、三档 Edge UI、Ruff 检查通过。Windows/Linux agent --version 均为 2.0.7。EXE、安装路径、浏览、交互表单替身、迁移失败、首次安装失败及成员回退模拟、临时文件占用、无服务且现有版本残留预检通过。桌面用户识别、临时管道读写与授权边界通过。
+- 实机为两台 Wi-Fi 手机，未配对逻辑连续 3 次均识别 2 台，禁止远控。USB 混合异常用模拟验证。独立视频测试模拟 17 秒静止、续租恢复、过期断开，网关模拟静止 21 秒恢复通过。
+- 下一步 WAIT-HW/CI：干净 Windows 真正 UAC、账户授权、SCM 安装与卸载、故障回滚，完整客户端与新版网关真机复核，正式签名与远端 CI。未改本机现有安装、未合并、未部署。双物理主机及 24 小时稳定性仍未执行。

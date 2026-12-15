@@ -17,7 +17,9 @@ import (
 	"time"
 )
 
-const Version = "2.0.0"
+// Overridden with the package version by the release builder.
+var Version = "2.0.7"
+
 const file = "identity.dat"
 
 var ErrUnpaired = errors.New("UNPAIRED")

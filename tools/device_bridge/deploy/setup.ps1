@@ -173,6 +173,96 @@ function Start-AgentDesktop([string]$Dir,[bool]$Register) {
     return "$tray $pair"
 }
 
+function Get-DesktopOperator {
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    if (!$session) { return }
+    $owners=@(foreach ($process in Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$session") {
+        if ($process.ExecutablePath -eq "$env:windir\explorer.exe") {
+            $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+            if ($owner.ReturnValue -eq 0) { $owner.Sid }
+        }
+    })
+    $ids=@($owners | Sort-Object -Unique)
+    if ($ids.Count -eq 1) { return [Security.Principal.SecurityIdentifier]::new($ids[0]) }
+}
+
+function Request-Operator {
+    if (!$LaunchTray -and $Mode -ne 'Wizard') { return }
+    Add-Type -AssemblyName System.Windows.Forms
+    $sid=Get-DesktopOperator
+    if (!$sid) { throw 'DESKTOP_ACCOUNT_UNKNOWN' }
+    $group=Get-LocalGroup -Name TtsDeviceAgentUsers -ErrorAction SilentlyContinue
+    if ($group -and (Get-LocalGroupMember -Group $group | Where-Object { $_.SID.Value -eq $sid.Value })) { return }
+    $account=$sid.Translate([Security.Principal.NTAccount]).Value
+    $answer=[Windows.Forms.MessageBox]::Show("允许当前桌面用户 $account 查看设备、暂停及断开远控吗？`n`n选择「是」会将此账户加入本机 TtsDeviceAgentUsers 组。管理设置仍需管理员权限。`n选择「否」只安装，不新增操作员权限。",'设备助手 · 授权本机账户','YesNoCancel','Question','Button2')
+    if ($answer -eq 'Cancel') { throw 'USER_CANCELLED' }
+    if ($answer -eq 'Yes') { return $sid }
+    $script:operatorDeclined=$true
+}
+
+function Stop-InstalledTray([string]$Dir) {
+    if (!$Dir) { return }
+    $target=Join-Path $Dir 'tray.exe'
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $running=@(Get-Process -Name tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target })
+    if (!$running.Count) {return}
+    if ((!$LaunchTray -and $Mode -ne 'Wizard') -or ($running | Where-Object {$_.SessionId -ne $session})) { throw 'TRAY_IN_USE' }
+    Add-Type -AssemblyName System.Windows.Forms
+    if ([Windows.Forms.MessageBox]::Show("需要关闭本桌面上的旧版设备助手托盘及其管理窗口。未保存的修改会丢失，是否继续？",'设备助手','YesNo','Question','Button2') -ne 'Yes') { throw 'USER_CANCELLED' }
+    foreach ($proc in $running) {
+        if (!$proc.HasExited -and $proc.Path -eq $target) {
+            $proc.Kill()
+            if (!$proc.WaitForExit(5000)) {throw 'TRAY_IN_USE'}
+        }
+    }
+    $script:restoreTray=$true
+}
+
+function Get-VerifiedVersions([string]$Dir) {
+    if (!(Test-Path -LiteralPath $Dir)) {return}
+    if ((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+    foreach ($item in Get-ChildItem -LiteralPath $Dir -Force) {
+        if (!$item.PSIsContainer -or $item.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$' -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
+        Confirm-AgentPackage $item.FullName
+        $item.FullName
+    }
+}
+
+function Test-RemovalReady([string]$Dir) {
+    if (!(Test-Path -LiteralPath $Dir)) {return}
+    foreach ($file in Get-ChildItem -LiteralPath $Dir -File -Recurse -Force) {
+        try { [IO.File]::Open($file.FullName,'Open','ReadWrite','None').Dispose() }
+        catch { throw 'INSTALL_FILES_BUSY' }
+    }
+}
+
+function Undo-FirstInstall([string]$Dir) {
+    # Only undo registration if it points to the unique version from this attempt.
+    $created=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
+    if ($created -and $created.PathName.Trim('"') -eq (Join-Path $Dir agent.exe) -and $created.StartName -eq "NT SERVICE\$name") {
+        if ($created.State -ne 'Stopped') { Stop-Service -Name $name }
+        & "$env:SystemRoot/System32/sc.exe" delete $name | Out-Null
+        if ($LASTEXITCODE) { throw 'DELETE_SERVICE_FAILED' }
+    }
+    $key='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+    $run=(Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).$name
+    if ($run -eq ('"'+(Join-Path $Dir tray.exe)+'" --background')) {
+        Remove-ItemProperty -LiteralPath $key -Name $name
+    }
+}
+
+function Copy-VerifiedVersion([string]$Source,[string]$Target) {
+    $stage=Join-Path $root ('.staging-'+[guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $stage) {throw 'INSTALL_DIR_OCCUPIED'}
+    try {
+        Copy-Item -LiteralPath $Source -Destination $stage -Recurse -Force
+        Confirm-AgentPackage $stage
+        [IO.Directory]::Move($stage,$Target)
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -Recurse }
+    }
+}
 function Invoke-AgentSwitch([string]$Dir) {
     Confirm-AgentPackage $Dir
     $service=Get-Service -Name $name -ErrorAction SilentlyContinue
@@ -223,20 +313,15 @@ $versions=Join-Path $root versions
 $prior=Join-Path $root previous.txt
 if (Test-Path -LiteralPath $root) {
     Assert-AgentRoot $root
-    if ($moving) {
-        # Permit a return to an earlier location only if it contains verified agent versions.
+    if ($moving -or !$current) {
+        # A prior failed registration may have left complete, verified versions.
         foreach ($entry in Get-ChildItem -LiteralPath $root -Force) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
             if ($entry.Name -eq 'previous.txt' -and !$entry.PSIsContainer) { continue }
             if ($entry.Name -ne 'versions' -or !$entry.PSIsContainer) { throw 'INSTALL_DIR_OCCUPIED' }
-            foreach ($old in Get-ChildItem -LiteralPath $entry.FullName -Force) {
-                if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                    $old.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$') { throw 'INSTALL_DIR_OCCUPIED' }
-                Confirm-AgentPackage $old.FullName
-            }
+            $null=Get-VerifiedVersions $versions
         }
     }
-    if (!$current -and (Get-ChildItem -Force -LiteralPath $root | Select-Object -First 1)) { throw 'INSTALL_DIR_OCCUPIED' }
 }
 foreach ($entry in $versions,$prior,$current) {
     if ($entry -and (Test-Path -LiteralPath $entry) -and ((Get-Item -Force -LiteralPath $entry).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
@@ -261,28 +346,41 @@ foreach($dir in $root,$versions) {
     if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
 }
 if ($Mode -eq 'Uninstall') {
-    $owned=@()
-    if (Test-Path -LiteralPath $versions) {
-        foreach ($item in Get-ChildItem -LiteralPath $versions -Force) {
-            if (!$item.PSIsContainer -or $item.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$' -or
-                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
-            Confirm-AgentPackage $item.FullName
-            $owned+=$item.FullName
+    $owned=@(Get-VerifiedVersions $versions)
+    $detached=Join-Path $root ('.uninstall-'+[guid]::NewGuid().ToString('N'))
+    $wasRunning=$service.State -eq 'Running'
+    Stop-InstalledTray $current
+    $staged=$false
+    try {
+        if ($wasRunning) { Stop-Service -Name $name }
+        Test-RemovalReady $versions
+        if (Test-Path -LiteralPath $versions) {
+            [IO.Directory]::Move($versions,$detached)
+            $staged=$true
         }
-    }
-    if ($service) {
-        Stop-Service -Name $name
-        & "$env:SystemRoot/System32/sc.exe" delete $name
+        & "$env:SystemRoot/System32/sc.exe" delete $name | Out-Null
         if ($LASTEXITCODE) { throw 'DELETE_SERVICE_FAILED' }
-        Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $name -ErrorAction SilentlyContinue
+    } catch {
+        if ($staged) { [IO.Directory]::Move($detached,$versions) }
+        if ($wasRunning -and (Get-Service -Name $name).Status -eq 'Stopped') { Start-Service -Name $name }
+        if ($restoreTray) { $null=Start-AgentTray $current }
+        throw
     }
-    if (Test-Path -LiteralPath $versions) {
-        foreach ($folder in $owned) { Remove-Item -LiteralPath $folder -Recurse -Force }
-        [IO.Directory]::Delete($versions)
-    }
+    Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $name -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $prior -ErrorAction SilentlyContinue
+    if ($staged) {
+        try {
+            foreach ($folder in $owned) {
+                $path=Join-Path $detached ([IO.Path]::GetFileName($folder))
+                Remove-Item -LiteralPath $path -Recurse -Force
+            }
+            [IO.Directory]::Delete($detached)
+        } catch {throw "UNINSTALL_CLEANUP_PENDING $detached"}
+    }
     return
 }
+$operatorSid=$null
+if ($Mode -in 'Apply','Wizard') { $operatorSid=Request-Operator }
 if ($Mode -eq 'Rollback') {
     $next=[IO.Path]::GetFullPath((Get-Content -LiteralPath $prior -Raw -Encoding UTF8).Trim())
     if ([IO.Path]::GetDirectoryName($next) -ne $versions -or
@@ -292,25 +390,43 @@ if ($Mode -eq 'Rollback') {
     Assert-AgentRoot $root
     [IO.Directory]::CreateDirectory($versions) | Out-Null
     $next=Join-Path $versions "$version-$([guid]::NewGuid().ToString('N'))"
-    Copy-Item -LiteralPath $PSScriptRoot -Destination $next -Recurse
+    Copy-VerifiedVersion $PSScriptRoot $next
 }
 $previous=$current
 if ($moving) {
     # Keep rollback local to the destination even if the old disk goes offline.
     $leaf=[IO.Path]::GetFileName($current) -replace '-[0-9a-f]{32}$',''
     $previous=Join-Path $versions "$leaf-$([guid]::NewGuid().ToString('N'))"
-    Copy-Item -LiteralPath $current -Destination $previous -Recurse -Force
-    Confirm-AgentPackage $previous
+    Copy-VerifiedVersion $current $previous
 }
+Confirm-AgentPackage $next
+$added=$false
+$attempted=$false
 try {
+    Stop-InstalledTray $current
+    if ($operatorSid) {
+        if (!(Get-LocalGroup -Name TtsDeviceAgentUsers -ErrorAction SilentlyContinue)) {
+            New-LocalGroup -Name TtsDeviceAgentUsers -Description 'Local device agent operators' | Out-Null
+        }
+        Add-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value
+        $added=$true
+    }
+    $attempted=$true
     Invoke-AgentSwitch $next
     if ($current) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
-    if ($current) { Invoke-AgentSwitch $current }
+    if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }
+    if ($attempted) {
+        if ($current) { Invoke-AgentSwitch $current }
+        else { Undo-FirstInstall $next }
+    }
+    if ($restoreTray -and $current) { $null=Start-AgentTray $current }
     throw
 }
 Write-Output "ACTIVE $next"
 # Desktop failures must never roll back a healthy service.
 if ($Mode -eq 'Wizard' -or ($Mode -eq 'Apply' -and $LaunchTray)) {
-    Write-Output (Start-AgentDesktop $next $script:needsPairing)
+    $desktopResult=Start-AgentDesktop $next $script:needsPairing
+    if ($operatorDeclined) { $desktopResult+=' NO_OPERATOR' }
+    Write-Output $desktopResult
 }
