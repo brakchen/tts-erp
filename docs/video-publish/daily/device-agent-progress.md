@@ -275,3 +275,7 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.11 T22 迁移注册、设备和多路会话、配置回执、日志及诊断页面，原生消息测试三档缩放与全量 Go 测试、vet、双平台构建通过。隔离 Controller 使用 adb.Scanner 识别两台 Wi-Fi 真机，配置写入与回读、暂停恢复及导出通过，回执为测试输入。现有服务返回 FORBIDDEN，拒绝提示正确，未变更权限。证据 package-2.0.11/native.log。下一项 T33。
 - 2.0.11 T33 安装预检去除浏览器运行时检查并验证 Windigo 许可，2.0.11 EXE 11785216 字节，tray.exe 3387392 字节。离线打包、Go 全测及 vet、双端编译、ZIP 全条目 CRC 与默认和中文路径预检通过，UNC 与缺参数被拒。WAIT-HW 干净系统实际升级回退卸载。下一项 T34。
 - 2.0.11 T34 验收与交付记录，feature/astra T21 d53b56a3、T22 c1c05a33、T33 f095534c。未签名 EXE SHA256 6878cb4e37a5bfa2d096b62cd07fc26331167c81b41638c2c404bc39ede9a27f。隐藏窗口进程树专用内存 45.6 / 92.9 / 46.9 MiB，浏览器进程 0。成品后台启动退出通过。隔离 fast tests/device_agents 与 publishing_daily 的 device_presence、device_control、device_bindings 共 56 项通过。frontend typecheck 和 build 通过，test:unit 首跑 952/954，page-loader 两项超时，原阈值单文件复跑 11/11 通过。证据 package-2.0.11/report.md 与测试日志。后续为干净 Windows 安装及有权服务双机联调，未执行 24h、未合并部署。
+### 2.0.11 T34 本机覆盖安装与双 Wi-Fi 续租复验
+- feature/astra 94f8c3a2。用户授权本机 2.0.4 → 2.0.11，使用原目录和 EXE 的 UAC Apply 更新入口，退出 0。25 项安装文件与 ZIP 一致，保留旧版回退目录，服务自动启动、托盘进程与登录项、操作员读取正常，未重新登录。服务显示 UNPAIRED，2 台在线、0 台纳管，未接入线上 ERP。
+- WSL scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents/test_live211.py -s 通过。2.0.11 Windows 测试节点使用临时 TLS、身份和日志，Edge 两个标签页加载当前 ERP 构建与测试页面外壳，使用真实登录、租约、网关、ADB 和两台手机，非控制辅助请求使用替身。90 秒初始期限后，第 94 秒同会话和代次剩余 71.5/75.0 秒，配置 v1 applied，10 次心跳成功，节点各续租 5 次，按键互不干扰，两路先后正常释放，临时数据库已回收。
+- 证据 outputs/astra-evidence/package-2.0.11/dual/upgrade.json、verification.json、run.log。后续待本机完成授权注册后验证实际 Windows 服务与线上 ERP。未合并、未部署。
