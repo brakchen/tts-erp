@@ -242,6 +242,9 @@ def test_focused_spus_cookie_patch_requires_csrf_header(
     )
     assert denied.status_code == 403
     assert "X-Requested-With" in denied.text
+    assert api_client.patch(
+        "/v2/reporting/focused-spus/all", json={"addSpuIds": ["TEST_FOCUSED_A_1"]},
+    ).status_code == 403
 
     allowed = api_client.patch(
         path,
@@ -269,3 +272,60 @@ def test_conditional_undo(api_client, readwrite_key, db_engine):
     stale = change(False, first)
     assert stale.status_code == 409 and "FOCUSED_SPU_CHANGED" in stale.text
     assert change(True).json()["changes"] == []
+
+
+def test_cross_shop_membership(api_client, readonly_key, readwrite_key, db_engine):
+    a, b = _seed_shop_and_products(db_engine)
+    path = "/v2/reporting/focused-spus/all"
+    ro = {"X-API-Key": readonly_key}
+    rw = {"X-API-Key": readwrite_key}
+    ids = ["TEST_FOCUSED_A_1", "TEST_FOCUSED_B_1"]
+    assert api_client.get(path).status_code == 401
+    assert api_client.patch(path, headers=ro, json={"addSpuIds": ids}).status_code == 403
+    assert api_client.get(path, headers=ro).json()["total"] == 0
+    result = api_client.patch(path, headers=rw, json={"addSpuIds": [*ids, ids[0], "TEST_UNKNOWN"]})
+    assert result.json() == {"changed": 2, "unmatchedSpuIds": ["TEST_UNKNOWN"], "ambiguousSpuIds": []}
+    assert api_client.patch(path, headers=rw, json={"addSpuIds": ids}).json()["changed"] == 0
+    page = api_client.get(path, headers=ro).json()
+    assert page["total"] == 2
+    assert {item["shopPk"] for item in page["items"]} == {str(a), str(b)}
+    assert all(row["shopName"] and row["isFocused"] for row in page["items"])
+    assert api_client.get(path, headers=ro, params={"q": "Alpha"}).json()["total"] == 1
+    assert api_client.get(path, headers=ro, params={"limit": 1, "offset": 1}).json()["items"] == page["items"][1:]
+    pks = [item["spuPk"] for item in page["items"]]
+    for body in [
+        {"removeSpuPks": [*pks, "999999999999"]},
+        {"addSpuPks": pks, "removeSpuPks": pks},
+        {"removeSpuPks": list(range(1, 502))},
+        {"removeSpuPks": [True]},
+        {"removeSpuPks": [float(pks[0])]},
+        {},
+    ]:
+        assert api_client.patch(path, headers=rw, json=body).status_code == 422
+    assert api_client.get(path, headers=ro).json()["total"] == 2
+    assert api_client.patch(path, headers=rw, json={"removeSpuPks": pks}).json()["changed"] == 2
+    assert api_client.get(path, headers=ro).json()["items"] == []
+    assert api_client.patch(path, headers=rw, json={"addSpuPks": pks}).json()["changed"] == 2
+
+
+def test_cross_shop_ambiguous_ids_and_authorization(api_client, readwrite_key, db_engine):
+    a, b = _seed_shop_and_products(db_engine)
+    with db_engine.begin() as conn:
+        hidden = conn.scalar(text(
+            "INSERT INTO commerce.shops (platform, shop_id, account_name, status) "
+            "VALUES ('tiktok', 'TEST_HIDDEN', 'TEST_HIDDEN', 'active') RETURNING id"
+        ))
+        for shop, code in [(a, "TEST_SAME"), (b, "TEST_SAME"), (hidden, "TEST_SECRET")]:
+            pk = conn.scalar(text(
+                "INSERT INTO commerce.products_spu (shop_pk, spu_id, title, status) "
+                "VALUES (:shop, :code, :code, 'ACTIVATE') RETURNING id"
+            ), {"shop": shop, "code": code})
+    path = "/v2/reporting/focused-spus/all"
+    headers = {"X-API-Key": readwrite_key}
+    result = api_client.patch(path, headers=headers, json={"addSpuIds": ["TEST_SAME", "TEST_SECRET"]})
+    assert result.json() == {"changed": 0, "ambiguousSpuIds": ["TEST_SAME"], "unmatchedSpuIds": ["TEST_SECRET"]}
+    assert api_client.patch(path, headers=headers, json={"addSpuPks": [pk]}).status_code == 422
+    items = api_client.get(path, headers=headers, params={"catalog": True, "q": "TEST_SAME"}).json()["items"]
+    assert len(items) == 2 and not any(item["isFocused"] for item in items)
+    assert api_client.patch(path, headers=headers, json={"addSpuPks": [items[0]["spuPk"]]}).json()["changed"] == 1
+    assert api_client.get(path, headers=headers).json()["items"] == [{**items[0], "isFocused": True}]

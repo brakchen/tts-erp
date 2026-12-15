@@ -46,7 +46,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const selectionFence = useRef(0);
   const [image, setImage] = useState<string>(); const [priceCapability, setPriceCapability] = useState<boolean>();
   // 勾选只在页面层持有：表格分页/换排序会重置已加载行，但用户选中的产品 ID 跨页累积。
-  const [pickedIds, setPickedIds] = useState<string[]>([]); const [exporting, setExporting] = useState(false);
+  const [picks, setPicks] = useState(() => new Map<string, string>());
+  const pickedKeys = [...picks.keys()];
+  const pickedIds = [...picks.values()]; const [exporting, setExporting] = useState(false);
   const exportNotice = useOperationToast();
   const staleToast = useRef<{ key: string; id: string } | undefined>(undefined);
   const shops = useRead(root, '/v2/commerce/channel-accounts?platform=tiktok&limit=500', decodeShops, shopRevision);
@@ -214,7 +216,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const [filterKey, setFilterKey] = useState(0);
   const write = bootstrap.roleCapabilities?.readwrite === true;
   const focus = useFocusedSpus(root, allShops ? ALL_SHOPS : shop?.id ?? '', write, () => {
-    setPickedIds([]); setQuery(old => ({ ...old, offset: 0 })); setRevision(n => n + 1);
+    setPicks(new Map()); setQuery(old => ({ ...old, offset: 0 })); setRevision(n => n + 1);
   }, selectionFence);
   const rowWriteDisabled = focus.disabled || !data || blocked || overview.loading;
   const report = optionalRecord(meta.reportScope);
@@ -234,9 +236,13 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     </section>;
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数选择控件随统计投影下线隐藏
   // const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label={focused ? '预测样本天数' : '历史风险样本天数'} value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
-  useEffect(() => { setPickedIds([]); }, [query.shopPk, focused, query.wStart, query.wEnd, query.keyword, query.spuIds, query.adDelivery, query.listingStatus]);
-  const pickId = useCallback((spuId: string, picked: boolean) => {
-    setPickedIds((old) => picked ? (old.includes(spuId) ? old : [...old, spuId]) : old.filter((id) => id !== spuId));
+  useEffect(() => { setPicks(new Map()); }, [query.shopPk, focused, query.wStart, query.wEnd, query.keyword, query.spuIds, query.adDelivery, query.listingStatus]);
+  const pickId = useCallback((key: string, picked: boolean, spuId = key) => {
+    setPicks(old => {
+      const next = new Map(old);
+      if (picked) next.set(key, spuId); else next.delete(key);
+      return next;
+    });
   }, []);
   async function exportPickedIds() {
     if (exporting || pickedIds.length === 0) return;
@@ -253,7 +259,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     {filterBar}
     <ReportScopeBar all={allShops} focused={focused} store={canStore} disabled={!hasShopScope || blocked} count={report.focusedCount} change={changeScope}
       manage={hasShopScope && shops.data?.length ? () => focus.setOpen(true) : undefined} />
-    {hasShopScope && (focus.open ? <FocusManager root={root} shops={allShops ? shops.data : undefined}
+    {hasShopScope && (focus.open ? <FocusManager root={root} allShops={allShops}
       name={shop && displayShopName(shop, shop.shop_id)} write={write} focus={focus}
       show={() => { focus.setOpen(false); changeScope(true); }} /> : <FocusStatus focus={focus} />)}
     {empty ? <section className="erp-panel erp-focus-empty"><h2>{allShops ? '全部店铺暂无重点关注的 SPU' : '本店还没有重点关注的 SPU'}</h2>
@@ -278,12 +284,18 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
         <Selection key={query.shopPk + filterKey} root={root} shopPk={shop?.id ?? ''} keyword={query.keyword}
           blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} />)}
       </div>
-    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="erp-detail-heading flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
+    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="erp-detail-heading flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPicks(new Map())}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
 
       {data && data.total === 0 && <p className="flex flex-wrap items-center gap-2">没有符合筛选条件的商品
         <Button onPress={() => { setFilterKey(n => n + 1); update({ ...clearFilters, spuIds: [] }); applyIds([]); }}>清空筛选</Button></p>}
-      {shop && write && !focused && pickedIds.length > 0 && <Button isDisabled={rowWriteDisabled || pickedIds.length > 500} onPress={() => void focus.save(pickedIds, [])}>关注已选 {pickedIds.length} 个</Button>}
-      <ProfitabilityTable modelProfit toggle={hasShopScope && write ? focus.toggle : undefined} saving={rowWriteDisabled} denied={focus.denied} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
+      {hasShopScope && write && pickedKeys.length > 0 && <div className="flex flex-wrap items-center gap-2">
+        <Button isDisabled={rowWriteDisabled || pickedKeys.length > 500} onPress={() => {
+          if (allShops) void focus.bulk(focused ? { removeSpuPks: pickedKeys } : { addSpuPks: pickedKeys });
+          else void focus.save(focused ? [] : pickedIds, focused ? pickedIds : []);
+        }}>{focused ? '取消关注已选' : '关注已选'} {pickedKeys.length} 个</Button>
+        {pickedKeys.length > 500 && <span>每次最多操作 500 个商品</span>}
+      </div>}
+      <ProfitabilityTable modelProfit toggle={hasShopScope && write ? focus.toggle : undefined} saving={rowWriteDisabled} denied={focus.denied} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedKeys} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU 管理 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || !data || (overview.loading && query.sort === 'net_profit')} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />

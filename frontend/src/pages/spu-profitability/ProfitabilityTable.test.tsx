@@ -36,6 +36,16 @@ it('targets the row shop for a cross-shop star and shows a non-interactive star 
   expect(screen.queryByRole('button', {name: /取消关注/})).toBeNull();
 });
 
+it('keeps cross-shop selection separate by product PK even with identical external IDs', async () => {
+  const rows = [{...base, spu_pk: '7'}, {...base, spu_pk: '8'}];
+  render(<ProfitabilityTable {...props} rows={rows} showShops selected={['7']} />);
+  const boxes = screen.getAllByRole('checkbox', {name: '导出选择 TEST_SPU'});
+  expect(boxes[0]).toBeChecked();
+  expect(boxes[1]).not.toBeChecked();
+  await userEvent.click(screen.getByLabelText('全选本页商品'));
+  expect(props.onSelect).toHaveBeenCalledWith('8', true, 'TEST_SPU');
+});
+
 it('copies exact IDs and zooms without selecting the row', async () => {
   const user = userEvent.setup();
   const url = '/TEST_image';

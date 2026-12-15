@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 233 |
-| 操作（method × path） | 258 |
-| 模型（components.schemas） | 156 |
+| 路径 | 234 |
+| 操作（method × path） | 260 |
+| 模型（components.schemas） | 160 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 113 / readwrite 128 / admin 11
+角色分布：公开 6 / readonly 114 / readwrite 129 / admin 11
 
 ## 端点
 
@@ -4544,6 +4544,41 @@ Route-level authentication and readonly access remain required.
 Aggregate coverage / health snapshot.
 ```
 
+### `GET /v2/reporting/focused-spus/all` — Get All Focused Spus
+
+- 角色：`readonly`
+- 标签：focused-spus
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| q | query | 否 | string nullable | maxLength=200 |
+| limit | query | 否 | integer | default=50, min=1, max=500 |
+| offset | query | 否 | integer | default=0, min=0 |
+| catalog | query | 否 | boolean | default=False |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `CrossShopPage` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PATCH /v2/reporting/focused-spus/all` — Patch All Focused Spus
+
+- 角色：`readwrite`
+- 标签：focused-spus
+
+请求体（必填）：`application/json` → `CrossShopPatch`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `CrossShopResult` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `GET /v2/reporting/focused-spus/{shop_pk}` — Get Focused Spus
 
 - 角色：`readonly`
@@ -5860,6 +5895,41 @@ Historical derived-table versions are not part of this live read model.
 | missing_cost_spus | integer | 是 | — |
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
+
+### `CrossShopItem`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shopPk | string | 是 | — |
+| shopName | string | 是 | — |
+| shopId | string | 是 | — |
+| spuPk | string | 是 | — |
+| spuId | string | 是 | — |
+| title | string nullable | 是 | — |
+| isFocused | boolean | 是 | — |
+
+### `CrossShopPage`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| total | integer | 是 | — |
+| items | array<`CrossShopItem`> | 是 | — |
+
+### `CrossShopPatch`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| addSpuIds | array<string> | 否 | maxItems=500 |
+| addSpuPks | array<integer> | 否 | maxItems=500 |
+| removeSpuPks | array<integer> | 否 | maxItems=500 |
+
+### `CrossShopResult`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| changed | integer | 是 | — |
+| unmatchedSpuIds | array<string> | 是 | — |
+| ambiguousSpuIds | array<string> | 是 | — |
 
 ### `Detail`
 

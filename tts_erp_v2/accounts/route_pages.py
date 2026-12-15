@@ -247,6 +247,13 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         ALL_METHODS,
+        "/v2/reporting/focused-spus/all",
+        (),
+        _codes("spu-roi"),
+        "SPU 管理跨店关注清单与批量编辑",
+    ),
+    RoutePageRule(
+        ALL_METHODS,
         "/v2/reporting/focused-spus/",
         (),
         _SPU_ROI_PAGES,

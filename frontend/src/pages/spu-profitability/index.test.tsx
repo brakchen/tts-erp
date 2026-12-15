@@ -52,6 +52,15 @@ beforeEach(() => {
     calls.push({ url, init });
     if (url.includes('channel-accounts')) return response(shopRows);
     if (url.includes('channel-product-options')) return response([{ spu_id: 'TEST_NEW', title: 'TEST 新商品', status: 'ACTIVATE' }]);
+    if (url.includes('/reporting/focused-spus/all')) {
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body));
+        return response({changed: 2, unmatchedSpuIds: body.addSpuIds ? ['TEST_MISSING'] : [], ambiguousSpuIds: []});
+      }
+      const q = new URL(url, location.origin).searchParams.get('q') || '';
+      const rows = crossRows.filter(row => [row.shopName, row.spuId, row.title].some(value => value.includes(q)));
+      return response({total: rows.length, items: rows.map(r => ({...r, isFocused: !url.includes('catalog=true')}))});
+    }
     if (url.includes('/reporting/focused-spus/')) {
       const shopPk = new URL(url, location.origin).pathname.split('/').at(-1)!;
       if (init?.method === 'PATCH') {
@@ -554,43 +563,81 @@ it('keeps focus and dates when switching between one shop and all shops', async 
   expect(calls.some(c => c.url.includes('/focused-spus/'))).toBe(false);
 });
 
-it('manages a specific shop and undoes changes without leaving all shops', async () => {
+const crossRows = [
+  { shopPk: '7', shopName: 'TEST 店铺七', shopId: 'TEST_7', spuPk: '90071992547409932', title: 'TEST 商品甲', spuId: 'TEST_SAME', isFocused: true },
+  { shopPk: '8', shopName: 'TEST 店铺八', shopId: 'TEST_8', spuPk: '90071992547409933', title: 'TEST 商品乙', spuId: 'TEST_SAME', isFocused: true },
+];
+
+async function openCrossShop(write = true) {
   componentScope.renderSummary = false;
-  shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
   history.replaceState(null, '', '/v2/pages/spu-roi?scope=all&focus=only');
   const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
+  render(<Page bootstrap={{...bootstrap, roleCapabilities: {readwrite: write, admin: false}}} />);
   await screen.findByText('TEST_RESULT');
-  await user.click(screen.getByRole('button', {name: '管理关注'}));
-  await user.click(await screen.findByRole('button', {name: /管理店铺/}));
-  await user.click(await screen.findByRole('option', {name: /TEST 店铺八/}));
-  await user.click(await screen.findByRole('button', {name: '取消关注 TEST 原商品'}));
+  await user.click(screen.getByRole('button', { name: '管理关注' }));
+  await screen.findByText('TEST 商品甲');
+  expect(screen.getByText('TEST 商品乙')).toBeVisible();
+  expect(screen.queryByText('管理店铺')).toBeNull();
+  return user;
+}
+
+it('opens all memberships immediately, targets one shop for a row change and undo', async () => {
+  const user = await openCrossShop();
+  expect(calls.filter(c => c.url.includes('/focused-spus/'))).toHaveLength(1);
+  await user.click(screen.getByRole('button', {name: /取消关注 TEST 商品乙/}));
   await user.click(await screen.findByRole('button', {name: '撤销'}));
   expect(calls.filter(c => c.init?.method === 'PATCH').map(c => c.url)).toEqual([
     '/v2/reporting/focused-spus/8', '/v2/reporting/focused-spus/8',
   ]);
   expect(location.search).toBe('?scope=all&focus=only');
-  expect(calls.some(c => c.url.includes('/focused-spus/all') || c.url.includes('shop_pk=all'))).toBe(false);
 });
 
-it('keeps a denied shop isolated from the other shop in the all-shops drawer', async () => {
-  componentScope.renderSummary = false;
-  shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
-  history.replaceState(null, '', '/v2/pages/spu-roi?scope=all');
-  const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
-  await screen.findByText('TEST_RESULT');
-  await user.click(screen.getByRole('button', {name: '管理关注'}));
-  const select = async (name: RegExp) => {
-    await user.click(await screen.findByRole('button', {name: /管理店铺/}));
-    await user.click(await screen.findByRole('option', {name}));
-    return screen.findByRole('button', {name: '取消关注 TEST 原商品'});
-  };
+it('keeps denied shop rows disabled independently', async () => {
+  const user = await openCrossShop();
   patchFailure = 403;
-  await user.click(await select(/TEST 店铺八/));
+  await user.click(screen.getByRole('button', {name: /取消关注 TEST 商品乙/}));
   await screen.findByText(/服务端拒绝修改/);
-  expect(await select(/90071992547409931/)).toBeEnabled();
-  expect(await select(/TEST 店铺八/)).toBeDisabled();
+  expect(await screen.findByRole('button', {name: /取消关注 TEST 商品甲/})).toBeEnabled();
+  expect(screen.getByRole('button', {name: /取消关注 TEST 商品乙/})).toBeDisabled();
+});
+
+it('removes same-ID products from two shops in one request and refreshes the report', async () => {
+  const user = await openCrossShop();
+  await user.click(screen.getByRole('checkbox', {name: /选择 TEST 商品甲/}));
+  expect(screen.getByRole('checkbox', {name: /选择 TEST 商品乙/})).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText('搜索跨店商品'), {target: {value: '店铺八'}});
+  await screen.findByText(/已选商品包含其他页/);
+  expect(screen.queryByText('TEST 商品甲')).toBeNull();
+  await user.click(screen.getByRole('checkbox', {name: /选择 TEST 商品乙/}));
+  await user.click(screen.getByRole('button', {name: '取消关注（2）'}));
+  await screen.findByText('取消关注 2 个');
+  const writes = calls.filter(c => c.init?.method === 'PATCH');
+  expect(writes.map(w => w.url)).toEqual(['/v2/reporting/focused-spus/all']);
+  expect(JSON.parse(String(writes[0].init?.body))).toEqual({removeSpuPks: crossRows.map(r => r.spuPk)});
+  expect(calls.filter(c => c.url.includes('focus=only'))).toHaveLength(2);
+});
+
+it('adds from the catalog across stores and preserves unmatched pasted IDs', async () => {
+  const user = await openCrossShop();
+  await user.click(screen.getByRole('button', {name: '添加关注'}));
+  const input = screen.getByLabelText('批量添加 SPU ID');
+  fireEvent.change(input, {target: {value:'0001，TEST_X TEST_X TEST_MISSING'}});
+  await user.click(await screen.findByRole('button', {name: '批量添加'}));
+  await waitFor(() => expect(input).toHaveValue('TEST_MISSING'));
+  await user.click(screen.getByRole('checkbox', {name: '全选本页可操作商品'}));
+  await user.click(screen.getByRole('button', {name: '关注已选（2）'}));
+  await screen.findByText('新增关注 2 个');
+  expect(calls.filter(c => c.init?.method === 'PATCH').map(c => JSON.parse(String(c.init?.body)))).toEqual([
+    {addSpuIds:['0001', 'TEST_X', 'TEST_MISSING']}, {addSpuPks:crossRows.map(r => r.spuPk)},
+  ]);
+});
+
+it('offers no cross-shop edits for readers', async () => {
+  await openCrossShop(false);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.queryByRole('checkbox')).toBeNull();
+  expect(dialog.queryByText('添加关注')).toBeNull();
+  expect(dialog.queryByText('取消关注')).toBeNull();
 });
 
 it('renders the server-provided end of model history for all shops', async () => {

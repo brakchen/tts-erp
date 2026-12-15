@@ -15,7 +15,7 @@
 
 ## 管理关注
 
-1. [管理抽屉](../../frontend/src/pages/spu-profitability/FocusManager.tsx)按需分页读取 `GET /v2/reporting/focused-spus/{shop_pk}`。跨店时，抽屉内独立选择管理店铺，切店清空输入和旧名单。行星标和撤销使用该行的 `shopPk`，不改变报表店铺选择。商品 ID 保持字符串。
+1. [管理抽屉](../../frontend/src/pages/spu-profitability/FocusManager.tsx)按需分页读取 `GET /v2/reporting/focused-spus/{shop_pk}`。全部店铺直接分页读取 `GET /v2/reporting/focused-spus/all`，默认列出已授权店铺的关注商品。添加关注时用 `catalog=true` 搜索全部商品。主表和抽屉跨店勾选均以 `spuPk` 区分同 ID 商品，提交一次 `PATCH /all`，服务端按所属店铺分组，在同一事务内写入。粘贴的 ID 只添加能唯一匹配的商品，多店匹配项由用户在列表勾选。行星标和撤销使用该行的 `shopPk`，不改变报表店铺选择。商品 ID 保持字符串。
 2. 星标和批量编辑提交 `PATCH` 差量，每次最多 500 个 ID。普通添加保留其他已关注商品。关注范围的名单发生变化后，重读大盘与明细。全店视图的星标变化不改变全店指标。
 3. 仅根据 `changes` 中实际发生的变化提供撤销，单项撤销携带原始 `updatedAt` 作为 `undoIfUpdatedAt`。遇到 409 或结果不明先重新读取，避免覆盖其他成员的更新。
 
