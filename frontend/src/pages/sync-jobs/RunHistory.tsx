@@ -10,18 +10,25 @@ type Run = {
 type Page = { items: Run[]; next_cursor: number | null };
 type RecoveryAction = 'review' | 'resolve' | 'replay';
 type Detail = Run & {
+  reviews?: { action:string; created_at:string }[];
   recovery_action: RecoveryAction | null; claim_id: string | null; worker_instance: string | null;
   heartbeat_at: string | null; progress_at: string | null; progress: string | null;
   child_pid: number | null; replay_of: number | null;
   targets: { target: string; attempts: {
   attempt: number; status: string; display_status?: string; rows_total: number; rows_inserted: number; rows_failed: number; reason: string | null;
 }[] }[] };
-const states: Record<string, string> = {
+export const states: Record<string, string> = {
   queued: '排队中', running: '执行中', succeeded: '成功', partial: '部分失败',
   failed: '失败', skipped: '已跳过', needs_review: '待核查', cancelled: '已取消',
 };
-const sources: Record<string, string> = { scheduled: '定时', manual: '手动', cli: '命令行', replay: '人工补跑' };
+export const sources: Record<string, string> = { scheduled: '定时', manual: '手动', cli: '命令行', replay: '人工补跑' };
 const time = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
+
+function duration(start:string|null, end:string|null) {
+  if (!start) return '—';
+  const seconds = Math.floor((Date.parse(end ?? new Date().toISOString()) - Date.parse(start))/1000);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds + ' 秒' : '—';
+}
 
 export function RunHistory({ root, name, close }: { root: string; name: string; close: () => void }) {
   const base = `/v2/admin/sync-jobs/${encodeURIComponent(name)}/runs`;
@@ -60,9 +67,8 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
       setRefresh(n => n + 1);
     } catch (err) {
       setDetail(undefined);
-      setError(err instanceof ApiError && err.status === 409
-        ? '执行可能仍在继续，或批次状态已变化。请刷新核查。'
-        : '未能确认操作结果。请刷新核对，不要重复提交。');
+      if (err instanceof ApiError && err.status === 409) { setRefresh(n=>n+1); return; }
+      setError('未能确认操作结果。请刷新核对，不要重复提交。');
     } finally {
       busy.current = false; setPending(false);
     }
@@ -79,14 +85,15 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
       setDetail({ ...detail, ...data, actions: [] });
     } catch (err) {
       setDetail(undefined);
-      setError(err instanceof ApiError && err.status === 409 ? '批次已离开队列，无法取消。请刷新查看进度。' : '未能确认取消结果，请刷新核对。');
+      if (err instanceof ApiError && err.status === 409) { setRefresh(n=>n+1); return; }
+      setError('未能确认取消结果，请刷新核对。');
     } finally {
       busy.current = false; setPending(false);
     }
   }
 
   return <Modal.Backdrop isOpen isDismissable={!pending} onOpenChange={open => { if (!open && !busy.current) close(); }}>
-    <Modal.Container><Modal.Dialog>
+    <Modal.Container className="!justify-end !items-end !p-0"><Modal.Dialog className="!m-0 !ml-auto !h-dvh !max-h-dvh w-full sm:!max-w-xl">
       <Modal.Header><Modal.Heading>批次记录 · {name}</Modal.Heading></Modal.Header>
       <Modal.Body>
         <p>停用周期调度只阻止后续定时提交，已排队批次仍会执行。</p>
@@ -107,6 +114,11 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
         {detail && <>
           <h3 className="font-semibold">#{id} · <span>{states[detail.status] ?? detail.status}</span></h3>
           <p>开始 {time(detail.started_at)} · 结束 {time(detail.finished_at)}</p>
+          <p>排队耗时 {duration(detail.queued_at, detail.started_at ?? detail.finished_at)} · 执行耗时 {duration(detail.started_at, detail.finished_at)}</p>
+          {detail.reviews && <details><summary className="cursor-pointer">查看核查记录</summary>
+            {!detail.reviews.length && <p>暂无可见记录</p>}
+            {detail.reviews.map(r => <p key={r.action}>{time(r.created_at)} · {states[r.action] ?? (r.action === 'review' ? '转待核查' : '补跑')}</p>)}
+          </details>}
           {detail.replay_of && <p>补跑来源 #{detail.replay_of}</p>}
           {detail.worker_instance && <p className="break-all">执行实例 {detail.worker_instance} · 子进程 {detail.child_pid ?? '未登记'}</p>}
           {detail.progress && <p>最近进度 {detail.progress} · {time(detail.progress_at)}</p>}
@@ -122,7 +134,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
           {detail.recovery_action && <RecoveryForm allowPartial={name === 'spu.image_mirror' || name === 'raw.cold_archive'} action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
           {detail.status === 'queued'  && detail.actions.includes('cancel') && <>
             <TextField value={reason} onChange={setReason} isDisabled={pending} maxLength={300}><Label>取消理由</Label><Input /></TextField>
-            <Button variant="danger" isDisabled={pending || !reason.trim()} onPress={() => void cancel()}>确认取消排队</Button>
+            <Button variant="danger" isDisabled={pending || !reason.trim()} onPress={() => void cancel()} aria-label="确认取消排队">取消排队</Button>
           </>}
         </>}
       </Modal.Body>

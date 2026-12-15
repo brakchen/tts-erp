@@ -103,8 +103,16 @@ class SyncStatusOut(BaseModel):
     jobs: list[SyncJobStatusOut]
 
 
+class LatestRunOut(BaseModel):
+    run_id: int
+    source: str
+    status: str
+
+
 class SyncJobDefinitionOut(BaseModel):
     """Registered scheduler job plus operator control state."""
+
+    latest_run: LatestRunOut | None = None
 
     job_name: str
     module_path: str
@@ -259,6 +267,14 @@ def sync_status(session: SessionDep) -> SyncStatusOut:
     "/jobs", response_model=SyncJobsOut, dependencies=[Depends(_require_readwrite)]
 )
 def sync_jobs(session: SessionDep) -> SyncJobsOut:
+    runs = {
+        row.job_name: LatestRunOut(run_id=row.id, source=row.source, status=row.status)
+        for row in session.execute(text("""
+            SELECT DISTINCT ON (job_name) job_name,id,source,status
+            FROM integration.sync_runs
+            ORDER BY job_name,(status IN ('queued','running','needs_review')) DESC,id DESC
+        """))
+    }
     """返回周期任务定义、启停状态、最近运行状态和可选店铺。"""
     latest_by_name = _latest_sync_jobs(session)
     controls = get_job_control_values(session)
@@ -271,6 +287,7 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
             entrypoint=spec.entrypoint,
             interval_seconds=spec.interval_seconds,
             queued=spec.queued,
+            latest_run=runs.get(name),
             is_tiktok=spec.is_tiktok,
             enabled=controls.get(name) != CONTROL_DISABLED,
             scope_type="tiktok_shop" if spec.is_tiktok else "system",

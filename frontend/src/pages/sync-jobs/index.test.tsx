@@ -203,7 +203,7 @@ it('查看排队批次并填写理由取消', async () => {
   await user.click(await screen.findByRole('button', { name: '查看批次 #42' }));
   await user.type(await screen.findByRole('textbox', { name: '取消理由' }), 'TEST_cancel');
   await user.click(screen.getByRole('button', { name: '确认取消排队' }));
-  expect(await screen.findByText('已取消')).toBeVisible();
+  expect(await within(screen.getByRole('dialog')).findByText('已取消')).toBeVisible();
   expect(api.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ reason: 'TEST_cancel' }));
 });
 
@@ -259,4 +259,45 @@ it.each([
   expect(await screen.findByText('部分完成目标 1')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '查看批次 #61' }));
   expect(await screen.findByText(/第 1 次 · 部分失败 · 总行数 10 · 写入行 3 · 失败行 2/)).toBeVisible();
+});
+
+it('filters active batches and keeps paused jobs visible without allowing duplicate execution', async () => {
+  mockApi(undefined, async () => json({...data, jobs:[{...job(), queued:true, latest_run:{run_id:73,status:'running',source:'scheduled'}},job('TEST_system',false)]}));
+  await mount();
+  const first=await row();
+  expect(within(first).getByText(/#73/)).toBeVisible();
+  expect(within(first).getByRole('button',{name:'执行 tiktok.orders'})).toBeDisabled();
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'orders'}});
+  expect(screen.queryByText('TEST_system')).toBeNull();
+});
+
+it('refreshes the current batch on conflict and polls only when visible', async () => {
+  let reads = 0;
+  const fetcher = mockApi(async () => json({},409), async () => json({...data, jobs:[{
+    ...job('TEST_system',false), queued:true,
+    latest_run: ++reads === 1 ? null : {run_id:91,status:'running',source:'manual'}
+  }]}));
+  await mount();
+  const user=userEvent.setup();
+  await user.click(within(await row('TEST_system')).getByRole('button',{name:'执行 TEST_system'}));
+  expect(await screen.findByText(/#91/)).toBeVisible();
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
+  fireEvent(document,new Event('visibilitychange'));
+  expect(reads).toBe(2);
+  visibility.mockReturnValue('visible');
+  await act(async()=>{fireEvent(document,new Event('visibilitychange'));});
+  expect(reads).toBe(3);
+  expect(writes(fetcher)).toHaveLength(1);
+});
+
+it('blocks empty TikTok targets and shows the submitted batch for a system job', async () => {
+  const fetcher=mockApi(async()=>json({job_name:'TEST_system',accepted:true,shop_id:null,accepted_at:stamp,message:'ok',run_id:88}),
+    async()=>json({...data,tiktok_shops:[],jobs:data.jobs.map(j=>({...j,queued:true}))}));
+  await mount();
+  expect(within(await row()).getByRole('button',{name:'执行 tiktok.orders'})).toBeDisabled();
+  const button=within(await row('TEST_system')).getByRole('button',{name:'执行 TEST_system'});
+  button.focus();
+  await userEvent.setup().keyboard('{Enter}');
+  expect(await screen.findByText(/已提交批次 #88/)).toBeVisible();
+  expect(writes(fetcher)).toHaveLength(1);
 });

@@ -293,3 +293,7 @@ ORDER BY j.started_at, x.kind;
 检查 V15 的 stage-eb-v15、age_half、as_of 和产物类型。production_daily 对应越南昨日，cutoff 是今日零点。production_intraday 对应当天，cutoff 为该小时内实际观测时刻。日结重复引用相同 UUID 属正常情况。盘中关闭不要求盘中产物，模型未完整配置时只核对结算。首次模型晚于日结时检查 pending_first_close，不倒填。影子模型单独核对。检查失败阶段和已提交产物，当前时段缺项等待下个 tick，过期时段仅记录缺口。未知结果先核查，不强制重跑。
 
 回退前暂停该任务的触发，排空在途批次并核实待核查项，同步回退 API 和 Worker。保留已发布预测、结算结果、原业务审计和队列记录。
+
+### 系统任务迁移后复查
+
+按[定时任务长期复查清单](system-jobs-followups.md)记录自然批次、换日、负载和外部副作用。未取得发布授权前只做隔离验证。
