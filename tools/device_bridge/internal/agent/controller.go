@@ -82,7 +82,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	if cfg.Port == 0 {
 		cfg.Port = 5037
 	}
-	if r.Op != "device.set" && r.Op != "enroll" && r.Op != "settings.set" && r.Op != "disconnect" && localapi.Decode(a, &struct{}{}) != nil {
+	if r.Op != "device.set" && r.Op != "enroll.shops" && r.Op != "enroll" && r.Op != "settings.set" && r.Op != "disconnect" && localapi.Decode(a, &struct{}{}) != nil {
 		return nil, bad
 	}
 	switch r.Op {
@@ -90,6 +90,12 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		host, _ := os.Hostname()
 		return map[string]any{"state": c.State, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
 			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
+	case "enroll.shops":
+		var args struct{ Base, Token string }
+		if !c.Register || localapi.Decode(a, &args) != nil {
+			return nil, bad
+		}
+		return enroll.New(c.Dir, HTTPClient()).Shops(ctx, args.Base, args.Token)
 	case "config.show":
 		exe, _ := os.Executable()
 		cfg.ADBDir = filepath.Join(filepath.Dir(exe), "platform-tools")
@@ -138,13 +144,29 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	switch r.Op {
 	case "enroll":
 		var args struct {
-			Base, Code string
-			Confirm    bool
+			Base, Code, Token, DisplayName string
+			ShopPks                        []int64
+			Confirm                        bool
 		}
 		if !c.Register || localapi.Decode(a, &args) != nil || !args.Confirm {
 			return nil, bad
 		}
 		manager := enroll.New(c.Dir, HTTPClient())
+		if args.Token != "" {
+			if args.Code != "" {
+				return nil, bad
+			}
+			if err := manager.Register(ctx, args.Base, args.Token, args.DisplayName, args.ShopPks); err != nil {
+				return nil, err
+			}
+			c.Register = false
+			select {
+			case c.Wake <- struct{}{}:
+			default:
+			}
+			c.record(r.Op)
+			return map[string]bool{"registered": true}, nil
+		}
 		if err := manager.Stage(args.Base, args.Code); err != nil {
 			return nil, err
 		}
