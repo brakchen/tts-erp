@@ -133,6 +133,17 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     }"""), "query control clipped or covered"
     for i in range(2 if slug == "bi-cockpit" else 1):
         target = targets.nth(i)
+        if slug == "spu-roi":
+            # Changes to the filter height can move the table by a fractional pixel.
+            # Align both crops to the pixel grid without changing table dimensions.
+            page.evaluate("window.scrollTo(0, 0)")
+            width = target.bounding_box()["width"]
+            target.evaluate("el => { el.style.display = 'none'; void el.offsetHeight; }")
+            pin = page.add_style_tag(content=(
+                "#rows { position: fixed; top: 12px; left: 0; z-index: 1000; transform: translateZ(0);"
+                f"width: {width}px; background: var(--surface) }}"
+            ))
+            target.evaluate("el => el.style.removeProperty('display')")
         path = out / f"region-{i}.png"
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
@@ -142,6 +153,9 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
             ):
+                pin.evaluate("el => el.remove()")
+                if not reference and page.viewport_size["width"] == 390:
+                    check_spu_mobile_controls(page)
                 capture_spu_columns(target, out, reference)
                 target.locator("tbody .erp-profit-pick label").first.click()
                 page.get_by_role("button", name="导出已选的 1 个产品 ID").wait_for()
@@ -149,6 +163,31 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
                 page.get_by_role(
                     "button", name="导出产品 ID（请先勾选商品）"
                 ).wait_for()
+
+
+def check_spu_mobile_controls(page: Page) -> None:
+    """Verify complete dates and aligned actions on narrow phones."""
+    original = page.viewport_size
+    try:
+        for width in (320, 360, 390):
+            page.set_viewport_size({"width": width, "height": original["height"]})
+            dates = page.locator(".erp-profit-dates input")
+            assert dates.count() == 2
+            assert dates.evaluate_all("els=>els.every(el=>el.clientWidth >= 124)"), width
+            presets = page.get_by_role("group", name="快捷日期范围").get_by_role("button")
+            boxes = presets.evaluate_all("els=>els.map(el=>el.getBoundingClientRect().toJSON())")
+            assert len(boxes) == 6
+            for index, box in enumerate(boxes):
+                assert abs(box["width"] - boxes[0]["width"]) <= 1
+                assert abs(box["x"] - boxes[index % 3]["x"]) <= 1
+                assert abs(box["y"] - boxes[index // 3 * 3]["y"]) <= 1
+            assert boxes[3]["y"] >= boxes[0]["bottom"]
+            apply = page.locator("#btn-spu-apply").bounding_box()
+            clear = page.locator("#btn-spu-clear").bounding_box()
+            assert abs(apply["y"] - clear["y"]) <= 1 and abs(apply["width"] - clear["width"]) <= 1
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    finally:
+        page.set_viewport_size(original)
 
 
 def capture_spu_columns(target, out: Path, reference: bool):

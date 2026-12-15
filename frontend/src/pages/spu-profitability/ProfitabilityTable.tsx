@@ -18,13 +18,14 @@ type Props = {
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 };
 
-function Product({ row, showShops, meta, onZoom }: Pick<Props, 'showShops' | 'meta' | 'onZoom'> & { row: ProfitRow }) {
+function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, 'showShops' | 'meta' | 'onZoom' | 'toggle' | 'saving'> & { row: ProfitRow }) {
   const notify = useOperationToast();
   const [failedUrl, setFailedUrl] = useState<string>();
   const url = row.main_image_url;
   const presentation = optionalRecord(meta.presentation);
   const flags: [boolean, string, string, unknown][] = [
     [row.refund_rate_alert === true, 'refund', '退款率偏高', presentation.refund_rate_alert_message],
+    [row.hasActivity === false, 'idle', '当期无活动', undefined],
     [row.status === 'ACTIVATE', 'listed', '已上架', undefined],
     [row.uses_default_unit_cost === true, 'missing-cost', '缺成本', presentation.default_cost_alert_message],
     [optionalRecord(row.ad_delivery).code === 'active', 'ad-delivery', '投广中', undefined],
@@ -33,12 +34,18 @@ function Product({ row, showShops, meta, onZoom }: Pick<Props, 'showShops' | 'me
     try { await navigator.clipboard.writeText(row.spu_id); notify.success('已复制'); }
     catch { notify.failure('复制失败', '请手动选择 ID'); }
   }
-  return <div className="erp-profit-product">
-    {url && failedUrl !== url
+  const image = url && failedUrl !== url
       ? <button type="button" aria-label={`放大图片 ${row.spu_id}`} onClick={() => onZoom(url)}>
           <img src={url} alt="" width={48} height={48} onError={() => setFailedUrl(url)} />
         </button>
-      : <span className="erp-profit-no-image">无主图</span>}
+      : <span className="erp-profit-no-image">无主图</span>;
+  return <div className="erp-profit-product">
+    {toggle ? <div className="erp-product-media">
+      <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
+        aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
+        onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>
+      {image}
+    </div> : image}
     <div className="erp-profit-product-facts">
       <div className="erp-profit-id-row">
         <span className="erp-table-id">{row.spu_id}</span>
@@ -108,11 +115,7 @@ export function ProfitabilityTable({ toggle, saving, rows, sort, order, prices, 
               </Checkbox>
             </Table.Cell>
             <Table.Cell data-field="spu_id" className="erp-table-cell erp-profit-frozen">
-              {toggle && <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
-                aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
-                onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>}
-              {row.hasActivity === false && <small>当期无活动</small>}
-              <Product row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
+              <Product toggle={toggle} saving={saving} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
             </Table.Cell>
             {visible.map(col => {
               const stats = 'metric' in col ? optionalRecord(optionalRecord(row.priceStats)[col.metric]) : {};

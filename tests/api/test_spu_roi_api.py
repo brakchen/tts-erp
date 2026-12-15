@@ -4490,7 +4490,8 @@ def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
             definitions,
         )
     }
-    assert set(flags) == {"listed", "missing-cost", "refund"}
+    assert set(flags) == {"listed", "missing-cost", "refund", "idle"}
+    assert flags["idle"] == ("row.hasActivity === false", "当期无活动", "undefined")
     assert flags["refund"] == ("row.refund_rate_alert === true", "退款率偏高", "presentation.refund_rate_alert_message")
     assert flags["listed"] == ("row.status === 'ACTIVATE'", "已上架", "undefined")
     assert flags["missing-cost"] == (
