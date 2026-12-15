@@ -107,67 +107,69 @@ export function DailyTrend({ records, all, go }: {
     Math.max(peak, Math.abs(Number(totals.billedAmount)), Math.abs(Number(totals.paidAmount))), 0) || 1;
   const compact = all && days.length > 5;
   return (
-    <>
-      <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
-        {days.map(({ day, totals }) => {
-          const values = series.map((item) => {
-            const value = totals[item.key];
-            const missing = value === null && totals[item.count] > 0;
-            const display = missing ? '金额暂不可用' : amount(value);
-            return { ...item, value, missing, display };
-          });
-          const range = { start: day, end: day };
-          return (
-            <div className="fc-day" key={day}>
-              {values.map(({ key, label, value, missing, display }) => {
-                if (value === null && !missing) return null;
-                const positive = Number(value) >= 0;
-                return (
-                  <Tooltip key={key} delay={0} closeDelay={0}>
-                    <Button
-                      variant="ghost"
-                      className={key}
-                      aria-label={day + ' · ' + label + ' · ' + display}
-                      onPress={() => key === 'paidAmount'
-                        ? go('payouts', paid, range)
-                        : go('statements', {}, range)}
-                    >
-                      <i style={{
-                        height: missing ? 4 : Math.max(1, Math.abs(Number(value)) / max * 74),
-                        bottom: positive ? '50%' : undefined,
-                        top: positive ? undefined : '50%',
-                        background: missing ? 'var(--muted)' : 'var(--bar)',
-                      }} />
-                    </Button>
-                    <Tooltip.Content placement="top" className="pointer-events-none px-3 py-2">
-                      <div className="text-xs">{day}</div>
-                      {values.map((item) => (
-                        <div key={item.key} className="tabular-nums">
-                          {item.label}（{item.date}） <strong>{item.display}</strong>
-                        </div>
-                      ))}
-                    </Tooltip.Content>
-                  </Tooltip>
-                );
-              })}
-              {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
-            </div>
-          );
-        })}
-      </div>
-      {compact && (
-        <div className="fc-axis" aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((tick) => {
-            const index = Math.round((days.length - 1) * tick / 4);
+    <div className="fc-trend-scroll">
+      <div style={compact ? { minWidth: days.length * 40 } : undefined}>
+        <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
+          {days.map(({ day, totals }) => {
+            const values = series.map((item) => {
+              const value = totals[item.key];
+              const missing = value === null && totals[item.count] > 0;
+              const display = missing ? '金额暂不可用' : amount(value);
+              return { ...item, value, missing, display };
+            });
+            const range = { start: day, end: day };
             return (
-              <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
-                {days[index].day.slice(2)}
-              </span>
+              <div className="fc-day" key={day}>
+                {values.map(({ key, label, value, missing, display }) => {
+                  if (value === null && !missing) return null;
+                  const positive = Number(value) >= 0;
+                  return (
+                    <Tooltip key={key} delay={0} closeDelay={0}>
+                      <Button
+                        variant="ghost"
+                        className={key}
+                        aria-label={day + ' · ' + label + ' · ' + display}
+                        onPress={() => key === 'paidAmount'
+                          ? go('payouts', paid, range)
+                          : go('statements', {}, range)}
+                      >
+                        <i style={{
+                          height: missing ? 4 : Math.max(1, Math.abs(Number(value)) / max * 74),
+                          bottom: positive ? '50%' : undefined,
+                          top: positive ? undefined : '50%',
+                          background: missing ? 'var(--muted)' : 'var(--bar)',
+                        }} />
+                      </Button>
+                      <Tooltip.Content placement="top" className="pointer-events-none px-3 py-2">
+                        <div className="text-xs">{day}</div>
+                        {values.map((item) => (
+                          <div key={item.key} className="tabular-nums">
+                            {item.label}（{item.date}） <strong>{item.display}</strong>
+                          </div>
+                        ))}
+                      </Tooltip.Content>
+                    </Tooltip>
+                  );
+                })}
+                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
+              </div>
             );
           })}
         </div>
-      )}
-    </>
+        {compact && (
+          <div className="fc-axis" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((tick) => {
+              const index = Math.round((days.length - 1) * tick / 4);
+              return (
+                <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
+                  {days[index].day.slice(2)}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
