@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
@@ -102,7 +103,7 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   await screen.findByRole('rowheader', { name: '全部店铺' });
   const table = screen.getByRole('table');
   // 纯展示：表头和单元格都不是按钮，也不渲染较上期差额。
-  expect(within(table).queryAllByRole('button')).toHaveLength(0);
+  expect(within(table).queryAllByRole('button')).toHaveLength(1);
   expect(table.querySelectorAll('small')).toHaveLength(0);
   expect(within(table).getAllByRole('columnheader')).toHaveLength(10);
   expect(screen.queryByText(/TEST 范围|金额单位/)).not.toBeInTheDocument();
@@ -110,8 +111,11 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   const allRow = within(table).getByRole('row', { name: /全部店铺/ });
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
   const forecast = within(table).getByRole('columnheader', { name: '预测净利' });
-  expect(forecast.title).toMatch(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
-  expect(screen.getByText(forecast.title)).toBeVisible();
+  expect(screen.queryByText(/订单创建日/)).toBeNull();
+  const user = userEvent.setup();
+  await user.hover(document.body);
+  await user.hover(within(forecast).getByRole('button'));
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(/订单创建日.*已结算实际利润.*广告费/);
   expect(within(allRow).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(modelShop).getAllByRole('cell').at(-1)).toHaveTextContent('127.25');
@@ -140,7 +144,9 @@ it('shows server coverage including cancellations and keeps a partially valued p
   expect(within(partial).getByText('127.25')).toBeVisible();
   expect(within(partial).getByText('覆盖 62.50% · 补估 2 单')).toBeVisible();
   expect(within(partial).getByText('部分汇总 · 1 单未计入')).toBeVisible();
-  expect(within(partial).getByTitle(/5\/8 单，含取消/)).toBeVisible();
+  await userEvent.click(within(partial).getByRole('button', { name: '127.25' }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('5/8 单，含取消');
+  await userEvent.click(screen.getByRole('button', { name: '关闭说明' }));
   expect(within(table).getByText('无法估值 · 1 单未计入')).toBeVisible();
 });
 

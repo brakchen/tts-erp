@@ -1,6 +1,8 @@
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { useReportingDay } from '../../shared/useReportingDay';
-import { ForecastSources } from '../../shared/ForecastSources';
+import { forecastSourceDetails } from '../../shared/ForecastSources';
+import { formatReportingTimestamp } from '../../shared/reporting-time';
+import Hint from './Hint';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Input, Label, Tabs, TextField, toast } from '@heroui/react';
 import ShopPicker from './ShopPicker';
@@ -235,6 +237,13 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   };
 
   const empty = payload?.empty;
+  const source = forecastSourceDetails(payload?.sources, payload?.forecast_quality);
+  const updates = [
+    source.forecast, source.advertising,
+    payload?.historyAt && '历史汇总 ' + formatReportingTimestamp(payload.historyAt),
+    roi?.calculatedAt && 'ROI 更新 ' + formatReportingTimestamp(roi.calculatedAt),
+    source.coverage?.detail, source.coverage?.estimated,
+  ].filter(Boolean).join('\n');
 
   return <div className="erp-page grid-cols-[minmax(0,1fr)]">
     <Tabs defaultSelectedKey="business" className="min-w-0">
@@ -267,22 +276,25 @@ export default function BiCockpit({ bootstrap }: PageProps) {
               <p className="ml-auto text-sm text-muted">
                 {!loading && payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
               </p>
+              {updates && <Hint label="数据更新" detail={updates + '\n越南时间（UTC+7）'} />}
             </div>
           </Card.Content>
         </Card>
-        {!loading && payload && <ForecastSources value={payload.sources} quality={payload.forecast_quality} />}
-        {payload?.historyAt && <small>历史数据更新于 {new Date(payload.historyAt).toLocaleString()}</small>}
+        {(source.warnings || source.incomplete) && <p className="text-sm font-medium text-danger">
+          {[source.warnings, source.incomplete].filter(Boolean).join(' · ')}
+        </p>}
         <ComparisonTable data={payload?.comparison} loading={loading} failed={!!error} shopPk={shopPk} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
           {loading ? <CockpitSkeleton /> : payload && <>
-            {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title><Alert.Description>可切换店铺或扩大时间范围；同步任务完成后会自动出现新数据。</Alert.Description></Alert.Content></Alert>}
+            {empty && <Alert status="default"><Alert.Content><Alert.Title>当前范围暂无经营数据</Alert.Title></Alert.Content></Alert>}
 
             <Card>
               <Card.Header>
-                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
-                <Card.Description>玫红色虚线为预测净利，按订单创建日统计，结算后更新为实际利润。空心菱形表示部分汇总，当日订单均无法估值时断线。悬停可查看覆盖率和补估单量。</Card.Description>
-                <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
+                <div className="flex items-center gap-2">
+                  <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
+                  <Hint label="图例说明" detail="虚线为预测净利，按订单创建日统计，结算后改用实际利润。空心菱形表示部分订单未计入，断线表示当天无法估值。" />
+                </div>
               </Card.Header>
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
             </Card>
@@ -291,11 +303,12 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Card>
             <Card.Header>
               <div className="flex items-center justify-between gap-3">
-                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">ROI 趋势</Card.Title>
                 <Button size="sm" variant="ghost" isDisabled={retryBlocked || (!roi && !roiError)}
                   onPress={() => setRoiRetry(v => v + 1)}>刷新 ROI</Button>
               </div>
-              {roi && <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}{roi.calculatedAt && ` · 更新于 ${new Date(roi.calculatedAt).toLocaleString()}`} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>}
+              {roi && (!payload || roi.range.start !== payload.range.start || roi.range.end !== payload.range.end) &&
+                <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}</Card.Description>}
             </Card.Header>
             <Card.Content>{roi ? <CockpitRoiTrend rows={roi.series} /> : <div aria-busy={!roiError} className="min-h-48">—</div>}</Card.Content>
           </Card>

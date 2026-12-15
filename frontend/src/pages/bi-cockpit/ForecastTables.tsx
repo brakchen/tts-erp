@@ -1,3 +1,4 @@
+import Hint from './Hint';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Chip, Modal, Tooltip } from '@heroui/react';
@@ -130,8 +131,10 @@ function ForecastSummary({ totals: m }: { totals: ForecastMetrics }) {
 
 function ForecastTable({ title, note, rows, columns }: { title: string; note: string; rows: Row[]; columns: Column[] }) {
   return <section className="grid min-w-0 gap-2">
-    <h2 className="text-base font-semibold">{title}</h2>
-    <p className="text-sm text-muted">{note}</p>
+    <div className="flex items-center gap-2">
+      <h2 className="text-base font-semibold">{title}</h2>
+      <Hint label="计算说明" detail={note} />
+    </div>
     <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label={title + '表格滚动区域'}>
       <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
         <caption className="sr-only">{title}</caption>

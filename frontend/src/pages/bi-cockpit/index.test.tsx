@@ -91,7 +91,11 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getByText(/虚线为预测净利.*订单创建日.*结算后.*断线/)).toBeVisible();
+    expect(screen.queryByText(/虚线为预测净利/)).toBeNull();
+    const user = userEvent.setup();
+    await user.hover(document.body);
+    await user.hover(screen.getByRole('button', { name: '图例说明' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/虚线为预测净利.*订单创建日.*结算后.*断线/);
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
@@ -278,7 +282,7 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
+    expect(screen.getByText('ROI 趋势')).toBeVisible();
     expect(screen.getByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeVisible();
     expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
 
@@ -296,7 +300,7 @@ describe('business cockpit page', () => {
 
     await screen.findByRole('img', { name: '趋势图占位' });
     const trend = screen.getByRole('heading', { name: '每日趋势' });
-    const roi = screen.getByRole('heading', { name: '四个 ROI 每日趋势' });
+    const roi = screen.getByRole('heading', { name: 'ROI 趋势' });
 
     // Same container plus an immediate sibling: a swap or an inserted card fails.
     const container = commonContainer(trend, roi);
