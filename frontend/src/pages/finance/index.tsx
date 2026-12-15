@@ -1,0 +1,580 @@
+import { pushPageEntry } from '../../app/router';
+import { ReadToast } from '../../shared/read-toast';
+import { Picker, Toggle } from './Views';
+import { Button, Input, Drawer } from '@heroui/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PageProps } from '../../shared/contracts';
+import type { Bootstrap } from './contracts';
+import { useFinance, shift, label, type Query } from './api';
+import {
+  Overview,
+  detail,
+  hit,
+  listing,
+  tabs,
+  type Tab,
+  type Entity,
+  type Open,
+  type Go,
+  type TrendMode,
+} from './Views';
+import './finance.css';
+
+type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[] };
+type Frame = { k: Entity; q: Query; cursors: string[] };
+const sorts = {
+  payouts: 'paidAt settlementAmount delta absDelta',
+  statements: 'statementTime net delta',
+  orders: 'orderTime paidNet processingNet',
+  transactions: 'statementTime net selectedAmount',
+  components: 'sourceOrder paid processing nonzeroCount',
+  overview: '',
+};
+const names: Query = {
+  paidAt: '付款时间',
+  statementTime: '出账时间',
+  orderTime: '下单时间',
+  settlementAmount: '结算币金额',
+  net: '净额',
+  delta: '差额',
+  absDelta: '绝对差额',
+  paidNet: '已付净额',
+  processingNet: '处理中净额',
+  selectedAmount: '所选分项',
+  sourceOrder: '字典顺序',
+  paid: '已付',
+  processing: '处理中',
+  nonzeroCount: '非零笔数',
+  asc: '升序',
+  desc: '降序',
+  PAYMENT: '实际打款币',
+  SETTLEMENT: '结算币',
+};
+function Pager({
+  list,
+  cursors,
+  set,
+}: {
+  list: { total: number | null; nextCursor: string | null };
+  cursors: string[];
+  set: (c: string[]) => void;
+}) {
+  if (list.total === null) return null;
+  return (
+    <div className="fc-row fc-pager">
+      共 {list.total} 条 · 第 {cursors.length + 1} 页
+      <Button
+        size="sm"
+        variant="secondary"
+        isDisabled={!cursors.length}
+        onPress={() => set(cursors.slice(0, -1))}
+      >
+        上一页
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        isDisabled={!list.nextCursor}
+        onPress={() => set([...cursors, list.nextCursor!])}
+      >
+        下一页
+      </Button>
+    </div>
+  );
+}
+export default function Finance({ bootstrap }: PageProps) {
+  const [rev, setRev] = useState(0);
+  const [denied, deny] = useState(false);
+  const onDenied = useCallback(() => deny(true), []);
+  const refresh = () => {
+    deny(false);
+    setRev((v) => v + 1);
+  };
+  const init = useFinance(bootstrap.rootPath, 'bootstrap', {}, rev);
+  const [saved, save] = useState<Screen>();
+  const b = init.data;
+  return (
+    <div className="fc">
+      {denied ? (
+        <ReadToast title="财务中心" error="登录失效或无财务权限" retry={refresh} />
+      ) : !b ? (
+        <ReadToast
+          title="财务中心"
+          loading={init.loading}
+          error={init.error}
+          blocked={init.blocked}
+          retry={refresh}
+        />
+      ) : !b.shops.length || !b.currencies.length ? (
+        <div className="fc-row">
+          {!b.shops.length ? '暂无可用店铺' : '尚未观察到新财务数据'}
+          <Button onPress={refresh}>刷新</Button>
+        </div>
+      ) : (
+        <Center
+          root={bootstrap.rootPath}
+          b={b}
+          refresh={refresh}
+          onDenied={onDenied}
+          saved={saved}
+          save={save}
+        />
+      )}
+    </div>
+  );
+}
+function Center({
+  root,
+  b,
+  refresh,
+  onDenied,
+  saved,
+  save,
+}: {
+  root: string;
+  b: Bootstrap;
+  refresh: () => void;
+  onDenied: () => void;
+  saved?: Screen;
+  save: (s: Screen) => void;
+}) {
+  const initial: Query = {
+    start: shift(b.today, -7),
+    end: shift(b.today, -1),
+    currency: b.currencies.includes('VND') ? 'VND' : b.currencies[0],
+    shop_pk: '',
+  };
+  const [screen, set] = useState<Screen>(
+    saved || { tab: 'overview', range: initial, filters: {}, cursors: [] },
+  );
+  const { tab, range, filters, cursors } = screen;
+  const [draft, edit] = useState(range),
+    [word, type] = useState(filters.q || ''),
+    [query, search] = useState('');
+  const [mode, setMode] = useState<TrendMode>('paidAmount');
+  const [past, remember] = useState<Screen[]>([]);
+  const pastRef = useRef<Screen[]>([]);
+  const scrolls = useRef<number[]>([]);
+  const restore = useRef<number | null>(null);
+  const drawerScroll = useRef<number[]>([]);
+  const lastDepth = useRef(0);
+  const previous = (depth: number) => {
+    const list = pastRef.current;
+    if (depth >= list.length) return;
+    restore.current = scrolls.current[depth] ?? 0;
+    scrolls.current.length = depth;
+    change(list[depth]);
+    pastRef.current = list.slice(0, depth);
+    remember(pastRef.current);
+  };
+  const [stack, frames] = useState<Frame[]>([]);
+  const current = stack.at(-1);
+  const dialog = useRef<HTMLDivElement>(null),
+    lookup = useRef<HTMLInputElement>(null);
+  const request = useFinance(
+    root,
+    tab,
+    { ...range, ...filters, as_of: b.asOf, cursor: cursors.at(-1) || '' },
+    0,
+    onDenied,
+  );
+  const data = request.data;
+  const child = useFinance(
+    root,
+    current?.k || 'lookup',
+    current ? { ...current.q, as_of: b.asOf, cursor: current.cursors.at(-1) || '' } : null,
+    0,
+    onDenied,
+  );
+  const open: Open = (k, q) => {
+    const i = stack.findIndex((f) => f.k === k && Object.keys(q).every((key) => q[key] === f.q[key]));
+    if (i === stack.length - 1 && i >= 0) return;
+    if (i >= 0) {
+      history.go(i - stack.length + 1);
+      return;
+    }
+    drawerScroll.current[stack.length] = dialog.current?.scrollTop || 0;
+    pushPageEntry({ financeDepth: stack.length + 1, financePast: past.length }, location.href);
+    frames([...stack, { k, q, cursors: [] }]);
+  };
+  useEffect(() => {
+    const pop = (e: PopStateEvent) => {
+      frames((old) => old.slice(0, e.state?.financeDepth || 0));
+      previous(e.state?.financePast || 0);
+    };
+    function key(e: KeyboardEvent) {
+      if (
+        e.key === '/' &&
+        !dialog.current &&
+        !(e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')
+      ) {
+        e.preventDefault();
+        lookup.current?.focus();
+      }
+    }
+    window.addEventListener('popstate', pop);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('popstate', pop);
+      window.removeEventListener('keydown', key);
+    };
+  }, []);
+  useEffect(() => {
+    if (dialog.current && stack.length >= lastDepth.current) dialog.current.scrollTop = 0;
+  }, [current, stack.length]);
+  useEffect(() => {
+    if (!child.data) return;
+    if (lastDepth.current > stack.length && dialog.current)
+      dialog.current.scrollTop = drawerScroll.current[stack.length] || 0;
+    lastDepth.current = stack.length;
+  }, [child.data, stack.length]);
+  useEffect(() => {
+    if (data && restore.current !== null) {
+      window.scrollTo(0, restore.current);
+      restore.current = null;
+    }
+  }, [data]);
+  useEffect(() => {
+    if (
+      child.data &&
+      'total' in child.data &&
+      !('item' in child.data) &&
+      child.data.total === 1 &&
+      child.data.items[0]
+    ) {
+      hit(child.data.items[0], (k, q) => frames((old) => [...old.slice(0, -1), { k, q, cursors: [] }]));
+    }
+  }, [child.data]);
+  const change = (s: Screen) => {
+    set(s);
+    edit(s.range);
+    type(s.filters.q || '');
+    search('');
+    frames([]);
+    save({ ...s, cursors: [] });
+  };
+  const go: Go = (tab, filters, extra) => {
+    scrolls.current.push(window.scrollY);
+    pastRef.current = [...past, screen];
+    remember(pastRef.current);
+    pushPageEntry({ financePast: past.length + 1 }, location.href);
+    change({ tab, filters, range: { ...range, ...extra }, cursors: [] });
+  };
+  const apply = (r: Query) => {
+    pastRef.current = [];
+    scrolls.current = [];
+    remember([]);
+    change({ ...screen, range: r, cursors: [] });
+  };
+  const filter = (update: Query) => change({ ...screen, filters: { ...filters, ...update }, cursors: [] });
+  const dirty = JSON.stringify(draft) !== JSON.stringify(range);
+  const choose = (key: string, title: string, values: string) => (
+    <Picker
+      title={title}
+      value={filters[key] || ''}
+      onChange={(v) => filter({ [key]: v })}
+      options={[
+        ['', title],
+        ...values
+          .split(' ')
+          .filter((v) => v !== 'selectedAmount' || filters.component_code)
+          .map((v): [string, string] => [v, names[v] || label(v)]),
+      ]}
+    />
+  );
+  const dateTitle =
+    tab === 'orders'
+      ? '下单日'
+      : tab === 'payouts'
+        ? '付款日'
+        : tab === 'overview'
+          ? '付款日 / 出账日'
+          : '出账日';
+  const first = b.today.slice(0, 8) + '01',
+    last = shift(first, -1);
+  const reload = () => {
+    if (stack.length) history.go(-stack.length);
+    refresh();
+  };
+  return (
+    <>
+      <div className="fc-row">
+        <h2>财务中心</h2>
+        <small>越南时间 · 最新出账 {b.latestBillDay || '—'}</small>
+        <form
+          className="fc-row fc-end"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (query.trim()) open('lookup', { q: query.trim(), shop_pk: range.shop_pk });
+          }}
+        >
+          <Input
+            ref={lookup}
+            aria-label="跨日期查单"
+            placeholder="输入完整单号  /"
+            value={query}
+            maxLength={128}
+            onChange={(e) => search(e.target.value)}
+          />
+          <Button type="submit" variant="secondary">
+            查单
+          </Button>
+          <Button variant="secondary" isDisabled={request.blocked || child.blocked} onPress={reload}>
+            刷新
+          </Button>
+        </form>
+      </div>
+      <nav className="fc-row">
+        {(Object.keys(tabs) as Tab[]).map((k) => (
+          <Button
+            key={k}
+            size="sm"
+            variant={tab === k ? 'primary' : 'ghost'}
+            onPress={() => {
+              pastRef.current = [];
+              scrolls.current = [];
+              remember([]);
+              change({ tab: k, range, filters: {}, cursors: [] });
+            }}
+          >
+            {tabs[k]}
+          </Button>
+        ))}
+      </nav>
+      <form
+        className="fc-box fc-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          apply(draft);
+        }}
+      >
+        <Picker
+          title="店铺"
+          value={draft.shop_pk}
+          onChange={(v) => edit({ ...draft, shop_pk: v })}
+          options={[['', '全部店铺'], ...b.shops.map((s): [string, string] => [s.shopPk, s.label])]}
+        />
+        <Picker
+          title="币种"
+          value={draft.currency}
+          onChange={(v) => edit({ ...draft, currency: v })}
+          options={b.currencies.map((c) => [c, c])}
+        />
+        {dateTitle}
+        {['start', 'end'].map((k) => (
+          <input
+            required
+            aria-label={k === 'start' ? '开始日期' : '结束日期'}
+            key={k}
+            type="date"
+            min={k === 'end' ? draft.start : undefined}
+            max={k === 'end' && draft.start ? shift(draft.start, 92) : undefined}
+            value={draft[k]}
+            onChange={(e) => edit({ ...draft, [k]: e.target.value })}
+          />
+        ))}
+        <Button type="submit" size="sm">
+          查询
+        </Button>
+        {[
+          ['昨日', initial.end, initial.end],
+          ['近7天', initial.start, initial.end],
+          ['近30天', shift(b.today, -30), initial.end],
+          ['本月', first, b.today],
+          ['上月', last.slice(0, 8) + '01', last],
+        ].map(([name, start, end]) => (
+          <Button
+            size="sm"
+            key={name}
+            variant="ghost"
+            isDisabled={draft.shop_pk !== range.shop_pk || draft.currency !== range.currency}
+            onPress={() => apply({ ...range, start, end })}
+          >
+            {name}
+          </Button>
+        ))}
+        {dirty && <b>筛选未应用</b>}
+      </form>
+      <div className="fc-row fc-muted">
+        {past.length > 0 && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => {
+              history.back();
+            }}
+          >
+            返回{tabs[past.at(-1)!.tab]}
+          </Button>
+        )}
+        {range.currency} · {dateTitle} {range.start} — {range.end} {range.end === b.today ? '进行中' : ''}
+        {data && data.meta.coverage !== 'NO_ROWS' && (
+          <span>
+            {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}
+            {data.meta.observedShops}/{data.meta.selectedShops}{' '}
+            {data.meta.bills !== null && (
+              <>
+                {' '}
+                · 已核验 {data.meta.verifiedBills}/{data.meta.bills} 张{' '}
+                <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
+              </>
+            )}
+          </span>
+        )}
+        <small className="fc-end">
+          数据截点 {new Date(b.asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+        </small>
+      </div>
+      {tab !== 'overview' && (
+        <form
+          className="fc-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            filter({ q: word.trim() });
+          }}
+        >
+          <Input
+            aria-label="列表检索"
+            value={word}
+            onChange={(e) => type(e.target.value)}
+            placeholder={tab === 'components' ? '名称或字段码' : '精确单号'}
+          />
+          <Button size="sm" type="submit">
+            搜索
+          </Button>
+          {tab !== 'components' &&
+            choose(
+              'status',
+              '全部状态',
+              tab === 'orders'
+                ? 'PAID PROCESSING MIXED OTHER INCOMPLETE'
+                : 'PAID PROCESSING FAILED OTHER UNKNOWN',
+            )}
+          {tab === 'payouts' && (
+            <>
+              {choose('currency_basis', '默认结算币', 'SETTLEMENT PAYMENT')}
+              {choose(
+                'check',
+                '打款核对',
+                'MATCH AMOUNT_MISMATCH MISSING_AMOUNT CURRENCY_MISMATCH NO_BILLS INCOMPARABLE',
+              )}
+            </>
+          )}
+          {tab === 'statements' && (
+            <>
+              {choose(
+                'check',
+                '明细核对',
+                'MATCH UNVERIFIED BILL_ISSUE NO_DETAILS AMOUNT_MISMATCH COUNT_MISMATCH MISSING_AMOUNT',
+              )}
+              {choose('link', '打款关联', 'LINKED WAITING NO_REFERENCE')}
+            </>
+          )}
+          {tab === 'transactions' && (
+            <>
+              {choose('type', '交易类型', 'ORDER PLATFORM_REIMBURSEMENT LOGISTICS_REIMBURSEMENT')}
+              {filters.component_code}
+            </>
+          )}
+          {tab === 'components' &&
+            choose('category', '全部分类', '收入 费用佣金 物流履约 税费 结算 调整 退款 折扣')}
+          {tab === 'components' && (
+            <Toggle
+              title="仅非零"
+              value={filters.nonzero !== 'false'}
+              onChange={(v) => filter({ nonzero: String(v) })}
+            />
+          )}
+          {choose('sort', '默认排序', sorts[tab])}
+          {choose('direction', '默认方向', 'asc desc')}
+          <Button variant="ghost" size="sm" onPress={() => change({ ...screen, filters: {}, cursors: [] })}>
+            清除条件
+          </Button>
+        </form>
+      )}
+      {!data ? (
+        <ReadToast
+          title={tabs[tab]}
+          loading={request.loading}
+          error={request.error}
+          blocked={request.blocked}
+          retry={reload}
+        />
+      ) : data.meta.coverage === 'NO_ROWS' ? (
+        <p>尚未观察到新财务数据</p>
+      ) : 'days' in data ? (
+        <Overview data={data} go={go} mode={mode} set={setMode} />
+      ) : (
+        <section className="fc-box">
+          {listing(data, open, go, filters)}
+          <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
+        </section>
+      )}
+      <Drawer.Backdrop
+        isOpen={!!current}
+        onOpenChange={(v) => {
+          if (!v && current) history.back();
+        }}
+      >
+        <Drawer.Content placement="right">
+          <Drawer.Dialog className="fc-sheet" aria-label="单据详情">
+            <Drawer.Body ref={dialog} className="fc fc-detail">
+              {current && (
+                <>
+                  <div className="fc-row">
+                    {stack.length > 1 && (
+                      <Button size="sm" variant="secondary" onPress={() => history.back()}>
+                        返回
+                      </Button>
+                    )}
+                    <h3>{current.k === 'lookup' ? '跨日期查单' : label(current.k.toUpperCase()) + '详情'}</h3>
+                    <Button
+                      className="fc-end"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => history.go(-stack.length)}
+                    >
+                      关闭
+                    </Button>
+                  </div>
+                  {child.data ? (
+                    <>
+                      {detail(child.data, open, range, current.q.include_adjustments === 'true', () =>
+                        frames([
+                          ...stack.slice(0, -1),
+                          {
+                            ...current,
+                            q: {
+                              ...current.q,
+                              include_adjustments: String(current.q.include_adjustments !== 'true'),
+                            },
+                            cursors: [],
+                          },
+                        ]),
+                      )}
+                      {'items' in child.data && (
+                        <Pager
+                          list={child.data}
+                          cursors={current.cursors}
+                          set={(c) => frames([...stack.slice(0, -1), { ...current, cursors: c }])}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <ReadToast
+                      title="单据详情"
+                      loading={child.loading}
+                      error={child.error}
+                      blocked={child.blocked}
+                      retry={child.retry}
+                    />
+                  )}
+                </>
+              )}
+            </Drawer.Body>
+          </Drawer.Dialog>
+        </Drawer.Content>
+      </Drawer.Backdrop>
+    </>
+  );
+}

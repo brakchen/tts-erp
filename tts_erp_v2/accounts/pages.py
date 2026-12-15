@@ -26,6 +26,7 @@ class PageDef:
 PAGES: tuple[PageDef, ...] = (
     PageDef("dashboard", "台", "控制台", "总览"),
     PageDef("bi-cockpit", "舱", "经营驾驶舱", "经营分析"),
+    PageDef("finance", "财", "财务中心", "经营分析"),
     PageDef("focused-spus", "关", "重点关注 SPU", "经营分析"),
     PageDef("spu-roi", "益", "SPU ROI", "经营分析"),
     PageDef("ad-daily", "广", "广告日明细", "经营分析"),
@@ -110,7 +111,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance"}),
     ),
     "viewer": (
         "readonly",
