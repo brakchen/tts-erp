@@ -22,31 +22,7 @@ import './finance.css';
 
 type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[] };
 type Frame = { k: Entity; q: Query; cursors: string[] };
-const sorts = {
-  payouts: 'paidAt settlementAmount delta absDelta',
-  statements: 'statementTime net delta',
-  orders: 'orderTime paidNet processingNet',
-  transactions: 'statementTime net selectedAmount',
-  components: 'sourceOrder paid processing nonzeroCount',
-  overview: '',
-};
 const names: Query = {
-  paidAt: '付款时间',
-  statementTime: '出账时间',
-  orderTime: '下单时间',
-  settlementAmount: '结算币金额',
-  net: '净额',
-  delta: '差额',
-  absDelta: '绝对差额',
-  paidNet: '已付净额',
-  processingNet: '处理中净额',
-  selectedAmount: '所选分项',
-  sourceOrder: '字典顺序',
-  paid: '已付',
-  processing: '处理中',
-  nonzeroCount: '非零笔数',
-  asc: '升序',
-  desc: '降序',
   PAYMENT: '实际打款币',
   SETTLEMENT: '结算币',
 };
@@ -506,8 +482,6 @@ function Center({
               onChange={(v) => filter({ nonzero: String(v) })}
             />
           )}
-          {choose('sort', '默认排序', sorts[tab])}
-          {choose('direction', '默认方向', 'asc desc')}
           <Button variant="ghost" size="sm" onPress={() => change({ ...screen, filters: {}, cursors: [] })}>
             清除条件
           </Button>
@@ -527,7 +501,7 @@ function Center({
         <Overview data={data} go={go} mode={mode} set={setMode} />
       ) : (
         <section className="fc-box">
-          {listing(data, open, go, filters)}
+          {listing(data, open, go, filters, filter)}
           <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
         </section>
       )}

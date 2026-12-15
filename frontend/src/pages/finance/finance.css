@@ -263,3 +263,25 @@
     padding-inline: 4px;
   }
 }
+
+.fc-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fc-sort + .fc-sort {
+  margin-left: 12px;
+}
+.fc-sort span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.fc-sort:hover,
+.fc-sort[aria-pressed='true'],
+.fc-sort[aria-pressed='true'] span {
+  color: var(--accent);
+  font-weight: 700;
+}
