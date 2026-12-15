@@ -64,7 +64,7 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `controls.py`：持久启停开关；只拦截定时触发，手动运行仍可执行禁用任务。
 - `shops.py`：可同步店铺枚举，复用 `commerce.shop_access` 的授权资格判断并过滤测试前缀。
 - `queue.py` 接收定时、API 和 CLI 提交。六项 TikTok 按授权店铺快照执行并复核资格。
-  `fx.sync`、`analytics.shop_fee_rate` 和 `spu.image_mirror` 只提交一个 `system` 目标，拒绝指定店铺。
+  `fx.sync`、`analytics.shop_fee_rate`、`spu.image_mirror` 和 `buy_assistant.supplier_retention` 只提交一个 `system` 目标，拒绝指定店铺。
   每两秒按原任务线程池领取，子进程按批次 ID 执行。CLI 等待超时不会撤销批次。
   开关仅影响后续定时提交，已排队批次仍会执行。
 - `ownership.py` 为每次领取生成 UUID，子进程须同时匹配批次、running、领取标识和未启动条件。

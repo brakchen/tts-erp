@@ -161,9 +161,10 @@ def test_readonly_cannot_toggle_job(
         )
 
 
-def test_readonly_cannot_trigger_job(api_client, readonly_key) -> None:
+@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention"])
+def test_readonly_cannot_trigger_job(api_client, readonly_key, name) -> None:
     r = api_client.post(
-        "/v2/admin/sync-jobs/fx.sync/trigger",
+        f"/v2/admin/sync-jobs/{name}/trigger",
         headers={
             "Authorization": f"Bearer {readonly_key}",
             "X-Requested-With": "tts-erp",
@@ -195,7 +196,7 @@ def test_readwrite_can_trigger_queues_background_task(
     assert calls == [("raw.cold_archive", None)]
 
 
-@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror"])
+@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention"])
 def test_trigger_rejects_shop_for_system_job(api_client, admin_key, name) -> None:
     r = api_client.post(
         f"/v2/admin/sync-jobs/{name}/trigger",
@@ -286,6 +287,7 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
         "fx.sync",
         "analytics.shop_fee_rate",
         "spu.image_mirror",
+        "buy_assistant.supplier_retention",
     ],
 )
 def test_pilot_submits_to_worker_without_api_execution(
