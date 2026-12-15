@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 206 |
-| 操作（method × path） | 233 |
-| 模型（components.schemas） | 118 |
+| 路径 | 207 |
+| 操作（method × path） | 234 |
+| 模型（components.schemas） | 119 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 98 / readwrite 128 / admin 1
+角色分布：公开 6 / readonly 98 / readwrite 128 / admin 2
 
 ## 端点
 
@@ -2376,6 +2376,25 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 201 | Successful Response | `application/json` → `EnrollmentIssued` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/device-agents/{agentId}/revoke` — Revoke
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+请求体（必填）：`application/json` → `Revoke`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/fx/convert` — Convert Fx
@@ -5728,6 +5747,13 @@ admin that triggered a particular change.
 | taskId | string nullable | 否 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | confirmedNotCreated | boolean | 否 | default=False |
 | note | string | 是 | minLength=1, maxLength=500 |
+
+### `Revoke`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
 
 ### `RoleCreate`
 

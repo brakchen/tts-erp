@@ -17,8 +17,14 @@ from sqlalchemy import select, update
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.commerce.shop_access import require_authorized_shop
+from tts_erp_v2.db.models.device_agents import DeviceAgent
 from tts_erp_v2.db.models.device_agents import DeviceAgentEnrollment as Enrollment
-from tts_erp_v2.db.models.device_routes import DeviceAdminRequest
+from tts_erp_v2.db.models.device_routes import (
+    DeviceAdminRequest,
+    DeviceAgentCredential,
+    DeviceAgentEvent,
+)
+from tts_erp_v2.device_agents.boots import Command, clear_channel
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
 
@@ -149,3 +155,57 @@ def create_enrollment(
     session.commit()
     response.headers["Cache-Control"] = "no-store"
     return issued
+
+
+class Revoke(Command):
+    reason: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
+
+
+@router.post("/{agentId}/revoke")
+def revoke(agentId: UUID, body: Revoke, request: Request, session: SessionDep) -> dict:
+    actor = f"user:{request.scope['user_id']}"
+    advisory_lock(session, f"agent:revoke:{actor}:{body.request_id}")
+    prior = session.get(DeviceAdminRequest, (actor, "revoke", body.request_id))
+    target = str(agentId)
+    if prior:
+        if prior.body_hash != body.digest() or prior.reply_json["agentId"] != target:
+            raise HTTPException(409, {"code": "IDEMPOTENCY_CONFLICT"})
+        return prior.reply_json
+    node = session.get(DeviceAgent, agentId, with_for_update=True)
+    if not node:
+        raise HTTPException(404, {"code": "NOT_FOUND"})
+    if node.status != "revoked":
+        node.status = "revoked"
+        node.revoked_at = database_now(session)
+        node.epoch += 1
+        node.local_remote_allowed = False
+        clear_channel(node)
+        session.execute(
+            update(DeviceAgentCredential)
+            .where(
+                DeviceAgentCredential.agent_id == node.id,
+                DeviceAgentCredential.revoked_at.is_(None),
+            )
+            .values(revoked_at=node.revoked_at)
+        )
+        session.add(
+            DeviceAgentEvent(
+                event_type="revoked",
+                target=target,
+                actor=actor,
+                reason_code=body.reason,
+                request_id=body.request_id,
+            )
+        )
+    reply = {"agentId": target, "status": "revoked"}
+    session.add(
+        DeviceAdminRequest(
+            actor=actor,
+            operation="revoke",
+            request_id=body.request_id,
+            body_hash=body.digest(),
+            reply_json=reply,
+        )
+    )
+    session.commit()
+    return reply

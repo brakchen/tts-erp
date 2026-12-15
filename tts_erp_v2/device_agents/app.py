@@ -13,6 +13,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tts_erp_v2.device_agents.auth import Budget
+from tts_erp_v2.device_agents.boots import router as lifecycle
 from tts_erp_v2.device_agents.enroll import router
 
 PREFIX = "/v2/device-agents"
@@ -89,6 +90,7 @@ def create_app(*, enabled: bool) -> FastAPI:
     service.state.codes = Budget(10)
     service.state.nodes = Budget(180)
     service.include_router(router, prefix=PREFIX)
+    service.include_router(lifecycle, prefix=PREFIX)
 
     @service.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:

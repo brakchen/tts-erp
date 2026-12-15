@@ -29,3 +29,7 @@ E02/E03 部分。tests/device_agents/test_enrollments.py 先红后绿。WSL ~/as
 ## T07 PASS 本地 · T06 81785bc5
 tts_erp_v2/device_agents/{app,auth,enroll,__init__}.py、tests/device_agents/test_auth.py、tests/api/test_device_agent_boundary.py、device-agent-api.md。独立入口默认禁用，锁行兑换及同请求重取，凭证哈希校验。限速暂定每分钟 IP 30、码 10、节点 180，单 worker。无 ERP OpenAPI 或迁移变化。
 E02/E03 部分。WSL PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/api/test_device_agent_boundary.py tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 42 通过（~/astra7.log），含真实并发事务、摘要拒绝、过期、Cookie、限流与 413。Ruff 通过。未联调反代和远程 CI。下一卡 T08。
+
+## T08 PASS 本地 · T07 d3c46c5e
+device_agents/{boots,app}.py、api/v2/device_agents.py、access/_policy.py、accounts/route_pages.py、tests/device_agents/test_lifecycle.py、API 说明和 endpoints.md。主机行锁分配代次，重试不激活旧代；事务换证、吊销、通道清理与事件。ERP 新管理前缀只允许管理员，未触碰旧远控。
+E02/E03 同 T07 命令 44 通过（~/astra8final.log），含过期、并发、丢响应、重复吊销、带 If-None-Match 的已撤销请求 403。Ruff 和契约 --check 通过。T13 再以真实配置 ETag 验证，网关断开待 T29–32。下一卡 T09。
