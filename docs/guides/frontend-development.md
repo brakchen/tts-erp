@@ -129,11 +129,21 @@
 
 ### 提示信息反馈（Toast）
 
-需要提示用户的信息统一走 toast（全站共用的 AppShell 内 `Toast.Provider`），页面内不再保留「加载中…」「加载失败」「冷却结束后可重试」这类内联提示文案；重试等动作入口放在 toast 的 `actionProps` 上。空结果、空清单、面板内的数据占位（如「—」）属于内容展示，仍内联呈现。所有页面、抽屉和弹窗的加载提示都使用 Toast，禁止另加页内加载文案或为提示预留高度。普通读取复用 `ReadToast` / `useLoadingToast`，分阶段计算、上传等使用 `useProgressToast` 原位更新同一条提示。测试需覆盖慢请求期间正文无重复提示、完成或卸载时关闭。
+**全站所有加载提示必须使用 Toast。** 新页面、旧页面和性能优化新增的中间阶段都遵守这条规则。页面、表格、卡片、抽屉和弹窗共用 AppShell 的 `Toast.Provider`，业务组件不得重复挂载。桌面端在底部展示，窄屏在顶部展示，避免遮挡抽屉底部操作。React 启动前的资源下载提示由服务端输出同位置的浮动提示。
 
-写操作的一次性结果反馈统一走 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`：成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失；流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+#### 加载提示的实现与验收
 
-持续性状态（加载中、冷却中、校验未通过）用不自动消失（`timeout: 0`）的 toast，状态消失时在 effect cleanup 里关闭；请求等待状态也可用 `pending()`（带加载指示，请求结束后调用返回的关闭句柄）。表单字段校验提醒走 toast，字段仅保留标红。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
+- **禁止内联提示。** 不得在 `div`、`p`、`span`、表格行或按钮中显示“加载中”“正在重新计算”等等待文案，也不得用独立转圈、遮罩或预留高度的提示块替代 Toast。提示出现和消失时，正文位置应保持稳定。
+- **一次操作只显示一条加载提示。** 首次读取、筛选、分页、搜索和刷新复用 [ReadToast 或 useLoadingToast](../../frontend/src/shared/read-toast.tsx)。分阶段计算和上传使用同文件的 `useProgressToast` 原位更新。例如 SPU ROI 从读取经营数据进入预计利润计算时，只更新原 Toast 的说明，预览数据继续展示。
+- **请求结束即清理。** 等待期间使用 `isLoading: true` 和 `timeout: 0`。成功、失败、取消、请求被替换或组件卸载时，关闭对应的加载提示。失败和冷却信息也使用 Toast，重试入口放在 `actionProps` 中。
+- **保留内容和操作。** 数据占位“—”、真实空结果、上传百分比进度条和中止按钮可以留在原位。请求期间保留防重复提交和 `aria-busy` 等可访问性状态，不把尚未返回的数据判为空结果。
+- **用慢请求验证。** 测试应让请求保持挂起，断言提示位于 Toast 内，正文没有重复文案或额外占位。再验证阶段切换不叠加提示，结束或卸载后无残留。[跨页面检查](../../frontend/src/test/loading-feedback.test.ts)覆盖直接写入 JSX 的常见文案，动态文案和条件分支需补充[组件测试](../../frontend/src/pages/spu-profitability/index.test.tsx)。
+
+#### 操作结果与其他提示
+
+写操作的一次性结果反馈统一使用 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`。成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失。流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+
+冷却中、校验未通过等持续性状态使用不自动消失的 Toast（`timeout: 0`），状态解除时在 effect cleanup 中关闭。写请求等待时也可用 `pending()`（带加载指示，请求结束后调用返回的关闭句柄）。表单字段校验提醒走 toast，字段仅保留标红。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
 
 HeroUI 内容槽有自身布局默认值，例如 Card.Content 默认纵向排列；页面应通过公开 API 或内层布局容器
 表达所需排列，不全局改库样式。按钮式链接按[官方组合方式](https://heroui.com/en/docs/react/getting-started/composition)
@@ -197,6 +207,7 @@ SPU ROI 已移除「临时佣金费率」「含无活动 SPU」及已无内容�
 - [ ] 是否避免机械包装控件、过度抽象和大量样式覆盖？
 - [ ] 自建部分是否区分通用与页面专用，并说明原生能力缺口？
 - [ ] 业务计算、权限和路径是否仍各有一个权威所有者？
+- [ ] 同一操作的加载提示是否只在 Toast 中出现，正文无重复提示、无提示占位，阶段切换和结束时无残留？
 - [ ] 验证是否包含真实内容、交互状态、权限、窄屏和键盘，而不只是构建成功？
 - [ ] 对旧脚本、样式、适配层是否有明确退出条件，未删除其他页面仍依赖的公共资源？
 
