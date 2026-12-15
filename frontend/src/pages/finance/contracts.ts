@@ -28,6 +28,10 @@ export interface Shop {
   label: Text;
 }
 export interface Meta {
+  displayCurrency: 'CNY';
+  fxUpdatedAt: string | null;
+  fxStale: boolean;
+  missingRates: string[];
   asOf: Time;
   basis: Basis;
   start: Day | null;

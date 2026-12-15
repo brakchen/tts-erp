@@ -12,6 +12,10 @@ class Shop(BaseModel):
 
 
 class Meta(BaseModel):
+    displayCurrency: Literal["CNY"] | None = None
+    fxUpdatedAt: str | None = None
+    fxStale: bool = False
+    missingRates: list[str] = Field(default_factory=list)
     asOf: str
     basis: Literal["MIXED", "PAID_AT", "STATEMENT_TIME", "ORDER_TIME", "ALL_TIME"]
     start: str | None
@@ -261,8 +265,14 @@ class HitList(BaseModel):
     nextCursor: str | None
 
 
-class OverviewParams(BaseModel):
+class DisplayParams(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    display_currency: Literal["CNY"] | None = Field(
+        default=None, description="Convert money fields to CNY. Currency identifiers remain source keys."
+    )
+
+
+class OverviewParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date
@@ -270,8 +280,7 @@ class OverviewParams(BaseModel):
     currency: str = Field(pattern="^[A-Z]{3}$")
 
 
-class PayoutsParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class PayoutsParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date
@@ -301,8 +310,7 @@ class PayoutsParams(BaseModel):
     currency_basis: Literal["SETTLEMENT", "PAYMENT"] | None = Field(default=None)
 
 
-class StatementsParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class StatementsParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date
@@ -331,8 +339,7 @@ class StatementsParams(BaseModel):
     sort: Literal["statementTime", "net", "delta"] | None = Field(default=None)
 
 
-class PayoutParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class PayoutParams(DisplayParams):
     shop_pk: str = Field(pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     payout_id: str = Field(min_length=1, max_length=128)
@@ -340,8 +347,7 @@ class PayoutParams(BaseModel):
     cursor: str | None = Field(default=None)
 
 
-class StatementParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class StatementParams(DisplayParams):
     shop_pk: str = Field(pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     statement_id: str = Field(min_length=1, max_length=128)
@@ -349,16 +355,14 @@ class StatementParams(BaseModel):
     cursor: str | None = Field(default=None)
 
 
-class TransactionParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class TransactionParams(DisplayParams):
     shop_pk: str = Field(pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     statement_id: str = Field(min_length=1, max_length=128)
     transaction_id: str = Field(min_length=1, max_length=128)
 
 
-class LookupParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class LookupParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     q: str = Field(min_length=1, max_length=128)
@@ -369,8 +373,7 @@ class LookupParams(BaseModel):
     cursor: str | None = Field(default=None)
 
 
-class OrdersParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class OrdersParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date
@@ -386,8 +389,7 @@ class OrdersParams(BaseModel):
     sort: Literal["orderTime", "paidNet", "processingNet"] | None = Field(default=None)
 
 
-class OrderParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class OrderParams(DisplayParams):
     shop_pk: str = Field(pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     order_id: str = Field(min_length=1, max_length=128)
@@ -397,8 +399,7 @@ class OrderParams(BaseModel):
     cursor: str | None = Field(default=None)
 
 
-class TransactionsParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class TransactionsParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date
@@ -417,8 +418,7 @@ class TransactionsParams(BaseModel):
     sort: Literal["statementTime", "net", "selectedAmount"] | None = Field(default=None)
 
 
-class ComponentsParams(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+class ComponentsParams(DisplayParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     start: date

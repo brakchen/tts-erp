@@ -98,8 +98,8 @@ def bootstrap(request: Request, response: Response, session: SessionDep) -> Boot
             SELECT shop_pk, currency, NULL, statement_time, NOT details_verified FROM ({bills}) b
         )
         SELECT count(distinct shop_pk) AS observed, bool_or(unverified) AS pending,
-               max(bill_time) AS latest, array_agg(distinct currency) AS currencies,
-               array_agg(distinct settlement_currency) AS settlement
+               max(bill_time) AS latest, array_agg(distinct cast(currency as text)) AS currencies,
+               array_agg(distinct cast(settlement_currency as text)) AS settlement
         FROM facts
     """),
         {**params, **bill_params},
@@ -281,4 +281,9 @@ def read(
         meta["currency"] = (
             result["item"].get("settlementCurrency") or result["item"]["currency"]
         )
+    if q.get("display_currency") == "CNY":
+        from tts_erp_v2.analytics.finance.display import display_cny
+        from tts_erp_v2.fx.rates import load_rate_map
+
+        display_cny(result, meta, load_rate_map(session, as_of=q["as_of"]))
     return dict(meta=meta, **result)

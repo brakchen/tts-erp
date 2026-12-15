@@ -4,6 +4,10 @@
     "label": "Text"
   },
   "Meta": {
+    "displayCurrency": "CNY",
+    "fxUpdatedAt": "Time?",
+    "fxStale": "Bool",
+    "missingRates": "Text[]",
     "asOf": "Time",
     "basis": "Basis",
     "start": "Day?",

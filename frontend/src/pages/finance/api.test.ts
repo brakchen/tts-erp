@@ -4,8 +4,11 @@ import { paid, mismatch } from './Views';
 
 describe('finance screens', () => {
   it('keeps identifiers and decimals exact', () => {
-    expect(amount('-90071992547409931.3400')).toBe('-90,071,992,547,409,931.34');
-    expect(amount('0.0000')).toBe('0');
+    expect(amount('-90071992547409931.3400')).toBe('¥-90,071,992,547,409,931.34');
+    expect(amount('0.0000')).toBe('¥0.00');
+    expect(amount('0.0003')).toBe('¥0.0003');
+    expect(valid('Currency', '{')).toBe(false);
+    expect(valid('CNY', 'VND')).toBe(false);
     expect(amount(null)).toBe('—');
     expect(valid('Money', 0)).toBe(false);
     expect(valid('Shop', { shopPk: 8, label: 'TEST' })).toBe(false);

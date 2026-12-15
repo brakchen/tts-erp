@@ -181,7 +181,7 @@ export function bills(items: F.Statement[], open: Open, range?: Query) {
           </button>,
           b.shop.label,
           d + (range && (d < range.start || d > range.end) ? ' · 跨期' : ''),
-          amount(b.net) + ' ' + b.currency,
+          amount(b.net),
           label(b.status),
           label(b.link),
           label(b.check),
@@ -269,7 +269,7 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
   if ('payoutId' in first)
     return (
       <Grid
-        titles="打款号|店铺|付款日|平台状态|实际打款|账单合计|结算币金额|差额|核对"
+        titles="打款号|店铺|付款日|平台状态|实际打款|账单合计|结算金额|差额|核对"
         rows={(data.items as F.Payout[]).map((p) => [
           <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
@@ -277,9 +277,9 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
           p.shop.label,
           day(p.paidAt),
           label(p.status),
-          amount(p.amount) + ' ' + (p.currency || ''),
+          amount(p.amount),
           amount(p.billNet),
-          amount(p.settlementAmount) + ' ' + (p.settlementCurrency || ''),
+          amount(p.settlementAmount),
           amount(p.delta),
           label(p.check),
         ])}
@@ -323,7 +323,7 @@ export function detail(
   if (!('item' in data))
     return data.items.length ? (
       <Grid
-        titles="单号|店铺|类型|日期|币种"
+        titles="单号|店铺|类型|日期|原币"
         rows={data.items.map((h) => [
           <button onClick={() => hit(h, open)}>{h.externalId}</button>,
           h.shop.label,
@@ -362,12 +362,10 @@ export function detail(
           {day(p.paidAt)} · {label(p.check)}
         </p>
         <Grid titles="账单合计|结算金额|差额" rows={[[p.billNet, p.settlementAmount, p.delta].map(amount)]} />
+        <p>实际打款 {amount(p.amount)}</p>
         <p>
-          结算币 {p.settlementCurrency} · 实际打款 {amount(p.amount)} {p.currency}
-        </p>
-        <p>
-          换汇前 {amount(i.beforeExchangeAmount)} {i.beforeExchangeCurrency} · 汇率 {i.exchangeRate || '—'} ·
-          预留金 {amount(i.reserveAmount)} {i.reserveCurrency}
+          换汇前折合 {amount(i.beforeExchangeAmount)} · 平台原始汇率 {i.exchangeRate || '—'} · 预留金{' '}
+          {amount(i.reserveAmount)}
         </p>
         <h3>关联账单 · {p.openBills} 张未付款</h3>
         {bills(data.items, open, range)}
@@ -439,7 +437,7 @@ export function detail(
   return (
     <>
       <p>
-        {item.shop.label} · {item.currency} · {label(item.status)}{' '}
+        {item.shop.label} · 人民币 CNY · {label(item.status)}{' '}
         {item.status === 'OTHER' && 'rawStatus' in item ? item.rawStatus : ''}
       </p>
       <button onClick={() => navigator.clipboard.writeText(id)}>{id} · 复制</button>
