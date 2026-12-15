@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -14,13 +14,11 @@ from tts_erp_v2.analytics.finance.queries import Scope, build
 from tts_erp_v2.api.deps import SessionDep
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
+from . import finance_models as models
+from .finance_models import Shop
+
 VN = timezone(timedelta(hours=7))
 Coverage = Literal["NO_SHOPS", "NO_ROWS", "PARTIAL", "OBSERVED"]
-
-
-class Shop(BaseModel):
-    shopPk: str
-    label: str
 
 
 class Bootstrap(BaseModel):
@@ -112,3 +110,174 @@ def bootstrap(request: Request, response: Response, session: SessionDep) -> Boot
     if row.latest:
         result.latestBillDay = row.latest.astimezone(VN).date()
     return result
+
+
+@router.get("/overview", response_model=models.Overview)
+def overview(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.OverviewParams, Query()],
+) -> dict:
+    return read("overview", request, response, session, params)
+
+
+@router.get("/payouts", response_model=models.PayoutList)
+def payouts(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.PayoutsParams, Query()],
+) -> dict:
+    return read("payouts", request, response, session, params)
+
+
+@router.get("/statements", response_model=models.StatementList)
+def statements(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.StatementsParams, Query()],
+) -> dict:
+    return read("statements", request, response, session, params)
+
+
+@router.get("/payout", response_model=models.PayoutDetail)
+def payout(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.PayoutParams, Query()],
+) -> dict:
+    return read("payout", request, response, session, params)
+
+
+@router.get("/statement", response_model=models.StatementDetail)
+def statement(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.StatementParams, Query()],
+) -> dict:
+    return read("statement", request, response, session, params)
+
+
+@router.get("/transaction", response_model=models.TransactionDetail)
+def transaction(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.TransactionParams, Query()],
+) -> dict:
+    return read("transaction", request, response, session, params)
+
+
+@router.get("/lookup", response_model=models.HitList)
+def lookup(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.LookupParams, Query()],
+) -> dict:
+    return read("lookup", request, response, session, params)
+
+
+@router.get("/orders", response_model=models.OrderList)
+def orders(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.OrdersParams, Query()],
+) -> dict:
+    return read("orders", request, response, session, params)
+
+
+@router.get("/order", response_model=models.OrderDetail)
+def order(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.OrderParams, Query()],
+) -> dict:
+    return read("order", request, response, session, params)
+
+
+@router.get("/transactions", response_model=models.TransactionList)
+def transactions(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.TransactionsParams, Query()],
+) -> dict:
+    return read("transactions", request, response, session, params)
+
+
+@router.get("/components", response_model=models.ComponentList)
+def components(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    params: Annotated[models.ComponentsParams, Query()],
+) -> dict:
+    return read("components", request, response, session, params)
+
+
+def read(
+    resource: str,
+    request: Request,
+    response: Response,
+    session: Session,
+    params: BaseModel,
+) -> dict:
+    from tts_erp_v2.analytics.finance.center import DEFAULT, Reader
+
+    response.headers["Cache-Control"] = "private, no-store"
+    q = params.model_dump(exclude_none=True)
+    q["resource"] = resource
+    if any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
+        raise HTTPException(422, "重复参数")
+    if "start" in q:
+        if not 0 <= (q["end"] - q["start"]).days < 93 or q["end"] == date.max:
+            raise HTTPException(422, "日期范围须为 1–93 天")
+        q["lo"] = datetime.combine(q["start"], datetime.min.time(), VN)
+        q["hi"] = datetime.combine(
+            q["end"] + timedelta(days=1), datetime.min.time(), VN
+        )
+    if (
+        resource == "transactions"
+        and "component_code" not in q
+        and ("nonzero" in q or q.get("sort") == "selectedAmount")
+    ):
+        raise HTTPException(422, "请指定金额项")
+    session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    if (
+        not q["as_of"].tzinfo
+        or q["as_of"]
+        > session.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    ):
+        raise HTTPException(422, "无效截点")
+    shops = {int(s.shopPk): s for s in visible_shops(session)}
+    if "shop_pk" in q:
+        pk = int(q["shop_pk"])
+        if pk > 9223372036854775807:
+            raise HTTPException(422, "无效店铺")
+        if pk not in shops:
+            raise HTTPException(404, "记录不可见")
+        shops = {pk: shops[pk]}
+    if not shops:
+        raise HTTPException(404, "暂无可用店铺")
+    reader = Reader(session, shops, q, request.scope["access_grant"].user.user_id)
+    meta, pending = reader.metadata()
+    meta["coverage"] = coverage(len(shops), meta["observedShops"], pending)
+    if resource == "overview":
+        result = reader.overview()
+    elif resource == "lookup":
+        result = reader.lookup()
+    elif resource in DEFAULT:
+        result = reader.listing(resource)
+    else:
+        result = reader.detail(resource)
+        meta["currency"] = (
+            result["item"].get("settlementCurrency") or result["item"]["currency"]
+        )
+    return dict(meta=meta, **result)

@@ -1446,6 +1446,52 @@ def test_parallel_snapshot_replay(db_session):
     assert audit(db_session,(shop,))["counts"]["components"] == 1
 
 
+def test_finance_center_read_models(db_session):
+    from datetime import UTC, date, datetime
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.center import Reader
+    from tts_erp_v2.api.v2 import finance_models as m
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    for index, net in enumerate(("190", "110")):
+        header = _statement_payload(
+            f"TEST_B{index}", payment_id="TEST_PAY", statement_time=1700001000 - index * 86400
+        )
+        header.update(payment_status="PAID", settlement_amount=net)
+        item = {"order_create_time": 1700000000, "id": f"TEST_TX{index}", "type": "ORDER",
+                "order_id": "TEST_ORDER", "settlement_amount": net}
+        writer.statement(db_session, shop, header, [item], datetime.now(UTC))
+    raw_id = db_session.scalar(text(
+        "SELECT raw_record_id FROM finance_next.settlement_statements WHERE shop_pk=:pk LIMIT 1"
+    ), {"pk": shop})
+    money = {"value": "280", "currency": "USD"}
+    writer.payout(db_session, shop, {"id": "TEST_PAY", "amount": money, "status": "PAID",
+                  "settlement_amount": money, "paid_time": 1700001100}, raw_id, datetime.now(UTC))
+    q = {"start": date(2023, 11, 15), "end": date(2023, 11, 15), "resource": "overview",
+         "lo": datetime(2023, 11, 14, 17, tzinfo=UTC), "hi": datetime(2023, 11, 15, 17, tzinfo=UTC),
+         "currency": "USD", "as_of": db_session.scalar(text("SELECT clock_timestamp()"))}
+    shops = {shop: m.Shop(shopPk=str(shop), label="TEST_store")}
+    reader = Reader(db_session, shops, q, 1)
+    meta, _ = reader.metadata()
+    meta["coverage"] = "OBSERVED"
+    result = m.Overview(meta=meta, **reader.overview())
+    assert result.totals.billedAmount == "190.0000"
+    assert result.totals.signedDelta == "20.0000"
+    for kind, model in (("payouts", m.PayoutList), ("statements", m.StatementList),
+                        ("transactions", m.TransactionList), ("components", m.ComponentList),
+                        ("orders", m.OrderList)):
+        assert model(meta=meta, **reader.listing(kind)).total == 1
+    q.update(payout_id="TEST_PAY", statement_id="TEST_B0", transaction_id="TEST_TX0",
+             order_id="TEST_ORDER", q="TEST_ORDER")
+    for kind, model in (("payout", m.PayoutDetail), ("statement", m.StatementDetail),
+                        ("transaction", m.TransactionDetail), ("order", m.OrderDetail)):
+        model(meta=meta, **reader.detail(kind))
+    assert m.HitList(meta=meta, **reader.lookup()).total == 1
+
+
 def test_parallel_requires_transaction_list(monkeypatch):
     monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
     pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
