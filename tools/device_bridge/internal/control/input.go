@@ -1,0 +1,173 @@
+package control
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+var ErrInput = errors.New("INPUT_REJECTED")
+
+type Identity struct{ SID, StreamID, Serial string }
+type inputState struct {
+	mu       sync.Mutex
+	closed   atomic.Bool
+	serial   string
+	identity Identity
+	expiry   time.Time
+	timer    *time.Timer
+	display  Meta
+	last     uint64
+	down     bool
+	x, y     uint32
+}
+
+func (s *Session) Done() <-chan struct{} { return s.done }
+func (s *Session) Bind(id Identity, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Load() || id.Serial != s.serial || id.Serial == "" || id.SID == "" || id.StreamID == "" || s.timer != nil {
+		return ErrInput
+	}
+	s.identity = id
+	return s.schedule(until)
+}
+func (s *Session) schedule(until time.Time) error {
+	delay := time.Until(until)
+	if delay <= 0 || delay > 90*time.Second {
+		return ErrInput
+	}
+	s.expiry = until
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		expired := !time.Now().Before(s.expiry)
+		s.mu.Unlock()
+		if expired {
+			s.Close()
+		}
+	})
+	return nil
+}
+func (s *Session) authorized(id Identity) bool {
+	return !s.closed.Load() && s.identity == id && time.Now().Before(s.expiry)
+}
+func (s *Session) Renew(id Identity, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.authorized(id) || until.Before(s.expiry) {
+		return ErrInput
+	}
+	return s.schedule(until)
+}
+func (s *Session) write(b []byte) error {
+	s.input.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+	n, e := s.input.Write(b)
+	if e != nil || n != len(b) {
+		return errTarget
+	}
+	return nil
+}
+func (s *Session) touch(action byte) error {
+	var b [32]byte
+	b[0], b[1] = 2, action
+	be := binary.BigEndian
+	be.PutUint64(b[2:], ^uint64(1))
+	be.PutUint32(b[10:], s.x)
+	be.PutUint32(b[14:], s.y)
+	be.PutUint16(b[18:], uint16(s.display.Width))
+	be.PutUint16(b[20:], uint16(s.display.Height))
+	s.down = action == 0 || action == 2
+	if s.down {
+		be.PutUint16(b[22:], 65535)
+	}
+	return s.write(b[:])
+}
+func (s *Session) release() error {
+	if s.down {
+		return s.touch(3)
+	}
+	return nil
+}
+func (s *Session) changeDisplay(m Meta) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return errTarget
+	}
+	if e := s.release(); e != nil {
+		return e
+	}
+	s.display = m
+	return nil
+}
+
+// Never enqueue inputs. Re-check the lease and stream inside the write lock.
+func (s *Session) Input(id Identity, raw []byte) error {
+	if len(raw) > 8192 || !utf8.Valid(raw) {
+		return ErrInput
+	}
+	var msg struct {
+		Type, Key, Phase    string
+		X, Y                *float64
+		DisplayVersion, Seq uint64
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if !json.Valid(raw) || dec.Decode(&msg) != nil {
+		return ErrInput
+	}
+	s.mu.Lock()
+	if !s.authorized(id) || msg.Seq <= s.last || s.display.DisplayVersion == 0 {
+		s.mu.Unlock()
+		return ErrInput
+	}
+	s.last = msg.Seq
+	var err error
+	switch msg.Type {
+	case "key":
+		code := map[string]uint32{"back": 4, "home": 3, "recent": 187}[msg.Key]
+		if code == 0 || msg.Phase != "" || msg.X != nil || msg.Y != nil || msg.DisplayVersion != 0 {
+			s.mu.Unlock()
+			return ErrInput
+		}
+		var pair [28]byte
+		pair[15] = 1
+		binary.BigEndian.PutUint32(pair[2:], code)
+		binary.BigEndian.PutUint32(pair[16:], code)
+		err = s.write(pair[:])
+	case "touch":
+		action, ok := map[string]byte{"down": 0, "move": 2, "up": 1, "cancel": 3}[msg.Phase]
+		if !ok || msg.Key != "" || msg.DisplayVersion != s.display.DisplayVersion || msg.X == nil || msg.Y == nil || (action == 0) == s.down {
+			s.mu.Unlock()
+			return ErrInput
+		}
+		x, y := *msg.X, *msg.Y
+		if x < 0 || x > 1 || y < 0 || y > 1 {
+			if action == 0 || action == 2 {
+				s.mu.Unlock()
+				return ErrInput
+			}
+			action = 3
+		} else {
+			s.x = uint32(math.Round(x * float64(s.display.Width-1)))
+			s.y = uint32(math.Round(y * float64(s.display.Height-1)))
+		}
+		err = s.touch(action)
+	default:
+		err = ErrInput
+	}
+	s.mu.Unlock()
+	if err == errTarget {
+		s.Close()
+	}
+	return err
+}

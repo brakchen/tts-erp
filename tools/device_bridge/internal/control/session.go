@@ -143,6 +143,7 @@ func (t transport) push(ctx context.Context, path string, data []byte) error {
 }
 
 type Session struct {
+	inputState
 	video, input, process net.Conn
 	closeOnce             sync.Once
 	decoder               Decoder
@@ -150,7 +151,14 @@ type Session struct {
 }
 
 func (s *Session) Close() {
+	s.closed.Store(true)
 	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+		_ = s.release()
+		s.mu.Unlock()
 		close(s.done)
 		for _, c := range []net.Conn{s.input, s.video, s.process} {
 			if c != nil {
@@ -162,6 +170,9 @@ func (s *Session) Close() {
 func (s *Session) Read() (*Meta, []byte, error) {
 	s.video.SetReadDeadline(time.Now().Add(15 * time.Second))
 	m, b, e := s.decoder.Read(s.video)
+	if e == nil && m != nil {
+		e = s.changeDisplay(*m)
+	}
 	if e != nil {
 		s.Close()
 	}
@@ -199,7 +210,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 		return nil, e
 	}
 	proc.SetDeadline(time.Time{})
-	s := &Session{process: proc, done: make(chan struct{})}
+	s := &Session{inputState: inputState{serial: serial}, process: proc, done: make(chan struct{})}
 	socket := "localabstract:scrcpy_" + id
 	for ctx.Err() == nil {
 		video, e := t.open(ctx, socket)

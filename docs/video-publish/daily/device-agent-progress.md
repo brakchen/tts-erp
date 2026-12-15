@@ -100,3 +100,6 @@ frontend/src/pages/daily-video-devices、tests/device_agents/test_policy_loop.py
 
 ## T26 WAIT-HW · feature/astra · T25 c44d7f9f
 tools/device_bridge/{config,fetch_server}.go、go.mod/sum、internal/control。复用锁定 scrcpy 3.3.3 及 T03 哈希，按 https://github.com/Genymobile/scrcpy/blob/v3.3.3/doc/develop.md 协议固定 transport ID；SPS 用 https://github.com/bluenviron/mediacommon v2.4.3（MIT）。go vet ./...、go test -count=1 ./...、T21 五构建通过。FFmpeg libx264 合成横竖屏 640×360、360×640，异常长度、截断、参数切换、USB/Wi-Fi 目标替换及断开清理模拟通过。adb devices -l 仍仅一条 offline。未实测推送与自动清理、首帧、旋转、连续播放和双机拔线。下一卡 T27。
+
+## T27 WAIT-HW · feature/astra · T26 9ccca9a8
+internal/control/{session,input,input_test}.go、internal/agent/{stream,stream_test,runtime,controller}.go、internal/tray/index.html。输入格式参照 https://github.com/Genymobile/scrcpy/blob/v3.3.3/app/src/control_msg.c 。go vet ./...、go test -count=1 ./... 和 T21 五构建通过。模拟锁定会话、三按键白名单、单指坐标、旋转取消、关闭丢弃、超时不可续活及六类终止。未验证 A/B 真机触控与物理拔线。下一卡 T28。

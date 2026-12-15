@@ -113,7 +113,15 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	c.Register = false
 	c.MaskedID = "..." + m.AgentID()[len(m.AgentID())-6:]
 	c.mu.Unlock()
-	defer func() { c.mu.Lock(); c.Trigger = nil; c.State = "disconnected"; c.mu.Unlock() }()
+	defer func() {
+		c.mu.Lock()
+		if c.Stop != nil {
+			c.Stop(c.SID)
+		}
+		c.Trigger = nil
+		c.State = "disconnected"
+		c.mu.Unlock()
+	}()
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
 	reporter.Seq = *seq
@@ -158,6 +166,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		c.Verified = worker.verified
 		c.Policy = worker.verified && worker.Current.Payload.RemoteAllowed && c.Pending == 0
 		c.Seen = reporter.Seen
+		c.updateTargets(scanner.Targets)
 		c.Last = reporter.LastReport
 		c.Applied = reporter.Applied
 		c.Target = reporter.Target

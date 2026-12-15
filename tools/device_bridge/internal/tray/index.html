@@ -61,7 +61,7 @@ function render(devices){
  $('pair').hidden=!s.register
  put('pause',s.paused?'解除暂停':'暂停本机远控')
  $('session').hidden=!s.activeSession
- $('session').querySelector('span').textContent='远控中 · '+s.sessionDevice
+ $('session').querySelector('span').textContent='远控中 · '+s.sessionDevice+' · '+s.actorLabel
  const rows=document.querySelector('tbody')
  rows.replaceChildren()
  const items=devices.items
