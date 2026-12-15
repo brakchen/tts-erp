@@ -573,7 +573,8 @@ _TABLE_FIELDS = (
 
 
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False, compact: bool = False
+    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False,
+    compact: bool = False, cross_shop_focus: bool = False,
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
@@ -583,7 +584,9 @@ def _overview_payload(
             if compact else _row_payload(row)
         )
         if info := result.report_info:
-            payload["isFocused"] = row.spu_pk in info.focused_pks if scope.shop_pk else None
+            if cross_shop_focus:
+                payload["shopPk"] = str(info.shop_by_spu[row.spu_pk])
+            payload["isFocused"] = row.spu_pk in info.focused_pks if scope.shop_pk or cross_shop_focus else None
             payload["hasActivity"] = row.spu_pk in info.active_pks
         if result.preview_profit is not None:
             payload["current_net_profit"] = _fmt(result.preview_profit[row.spu_pk], _MONEY_Q)
@@ -610,7 +613,7 @@ def _overview_payload(
         meta["reportScope"] = {
             "version": 2, "kind": info.kind,
             "shopPk": str(scope.shop_pk) if scope.shop_pk else None,
-            "focusedCount": len(info.focused_pks) if scope.shop_pk else None,
+            "focusedCount": len(info.focused_pks) if scope.shop_pk or cross_shop_focus else None,
             "baseCount": info.base_count, "emptyFocus": False,
             "idleCount": len(info.focused_pks - info.active_pks) if info.kind == "focused" else None,
         }
@@ -707,12 +710,16 @@ def list_spu_roi(
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
     report_version: Literal["2"] | None = None,
+    focus: Literal["include", "only"] | None = None,
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
     profit_basis: Literal["model", "model_projection"] | None = None,
     through_yesterday: bool = False,
     stage: Literal["current", "forecast", "rows"] | None = None,
     batch: str | None = Query(None, min_length=16, max_length=64),
 ) -> Any:
+    if focus and (not report_version or scope != "all"):
+        raise HTTPException(422, "focus requires scope=all and report_version=2")
+    focused = scope == "focused" or focus == "only"
     if report_version:
         for key in request.query_params:
             if len(set(request.query_params.getlist(key))) > 1:
@@ -768,7 +775,7 @@ def list_spu_roi(
         w_start,
         w_end,
         parsed_spu_ids,
-        focused=scope == "focused",
+        focused=focused,
     )
     view = RowView(
         search=q or None,
@@ -787,7 +794,7 @@ def list_spu_roi(
                 ad_delivery=ad_delivery, tiktok_only=scope == "all",
             ))
         if stage:
-            if (not batch or profit_basis != "model" or scope == "focused"
+            if (not batch or profit_basis != "model" or focused
                     or (shop_pk is None and scope != "all") or q or through_yesterday):
                 raise HTTPException(422, "Invalid staged SPU report")
             result, current_profit = read_report(
@@ -830,7 +837,7 @@ def list_spu_roi(
                 "window": {"start": result.start_date, "end": result.end_date},
                 "calculated_at": result.calculated_at,
                 "reportScope": {
-                    "version": 2, "kind": "focused", "shopPk": str(result.shop_pk),
+                    "version": 2, "kind": "focused", "shopPk": str(result.shop_pk) if result.shop_pk else None,
                     "baseCount": 0, "focusedCount": 0, "idleCount": 0, "emptyFocus": True,
                 },
             },
@@ -839,7 +846,7 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
-        projection_only=projection_only, compact=bool(stage),
+        projection_only=projection_only, compact=bool(stage), cross_shop_focus=focus is not None,
     )
     if stage:
         pending = result.forecast_total is None
@@ -874,7 +881,7 @@ def list_spu_roi(
             "projected_cogs_total": "各订单估值实际扣除的货本，已计入预计回收。",
             "forecast_ad_spend": (
                 "仅扣完整关注清单内商品的广告消耗。未关联广告保留在整店。"
-                if report_version and scope == "focused"
+                if report_version and focused
                 else "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。"
             ),
             "unsettled": "优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式 V15 批次。两者均缺时暂用昨日最后一次盘中预测。补估单独标明，缺失订单不计入，全部缺失时显示 —。",

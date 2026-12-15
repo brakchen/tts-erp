@@ -51,11 +51,11 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Currency conversion (local, cached) | `GET /v2/fx/convert` | readonly |
 | Operator console (HTML) | `GET /v2/pages/manual-costs` | readonly (browser → 302 login) |
 | SPU 盈利看板主表 | `GET /v2/analytics/spu-roi` | readonly — 实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
-| SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
+| SPU 管理页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
 | 经营驾驶舱概览 | `GET /v2/bi/business`、`GET /v2/bi/roi-daily` | readonly，站点会话需 `page:bi-cockpit`。页面并行读取[经营趋势与 ROI](#经营驾驶舱概览) |
 | 兼容聚合与店铺对比 | `GET /v2/bi/cockpit`、`GET /v2/bi/shop-comparison` | readonly。聚合窗口、Top SPU 和独立店铺对比见[驾驶舱设计](../design/bi-cockpit.md) |
 | 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
-| 重点关注旧书签 | `GET /v2/pages/focused-spus` | 已授权会话 307 转至统一 SPU ROI 关注视图 |
+| 重点关注旧书签 | `GET /v2/pages/focused-spus` | 已授权会话 307 转至统一 SPU 管理关注视图 |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
@@ -97,11 +97,12 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | --- | --- | --- | --- |
 | 单店全店 | `shop_pk=7` | `page:spu-roi` | 该店完整经营范围，临时 `spu_ids` 只筛明细 |
 | 单店关注 | `shop_pk=7&scope=focused` | `page:spu-roi` 或 `page:focused-spus` | 按当前完整关注名单回看指定日期 |
-| 全部店铺 | `scope=all`，省略 `shop_pk` | `page:spu-roi` | 全部获授权的适用店铺 |
+| 全部店铺 | `scope=all&focus=include` | `page:spu-roi` | 全部已授权 TikTok 店铺的经营数据，返回关注总数和星标 |
+| 全部店铺关注 | `scope=all&focus=only` | `page:spu-roi` | 按各店当前关注名单汇总，保留无活动商品，使用完整 overview |
 
 `spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数及 V2 中的 `view=table`、`profit_basis=model_projection` 或 `through_yesterday=true` 返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
 
-响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店的 `shopPk`、`focusedCount` 和行级 `isFocused` 为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
+响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店不传 `shop_pk`，范围的 `shopPk` 为 null。`focus` 仅用于 V2 跨店查询。传入后返回数字 `focusedCount`、布尔值 `items[].isFocused` 和所属店铺内部主键字符串 `items[].shopPk`。`include` 返回 `kind=all`，`only` 返回 `kind=focused` 且不支持 `stage`。省略 `focus` 时保留原跨店响应，关注数和星标为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
 
 `current_net_profit` 是当前净利润。传 `profit_basis=model` 时，明细与汇总的 `net_profit` 和 `projected_net_profit` 是同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，以人民币四位小数字符串返回。用 `forecast_quality` 核对覆盖，有订单但全部缺估值时金额为 null，`profit_status=unavailable`。V2 当前利润排序用 `sort=current_net_profit`，预测排序用 `sort=net_profit`，均先排序再分页。30/90 天历史样本影响风险指标，不改变 V15 预计收支。
 

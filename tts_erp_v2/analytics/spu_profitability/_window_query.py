@@ -189,12 +189,14 @@ def _query_spu_roi(
             else {}
         ),
     }
+    # An unfiltered focused detail query already reads the complete membership.
+    reuse_focus = focus_mode and not active_only and not delisted_only
+    if report_v2 and not reuse_focus:
+        preflight_queries["focus_catalog"] = selected_spu_query(
+            selection=FocusedSelection(), shop_pk=shop_pk, catalog_search=None,
+            active_only=False, delisted_only=False, platform="tiktok",
+        )
     if shop_pk is not None:
-        if report_v2:
-            preflight_queries["focus_catalog"] = selected_spu_query(
-                selection=FocusedSelection(), shop_pk=shop_pk, catalog_search=None,
-                active_only=False, delisted_only=False, platform="tiktok",
-            )
         preflight_queries["price_table"] = price_stats_capability_query()
         preflight_queries["shop"] = ReadQuery(
             text(
@@ -216,9 +218,9 @@ def _query_spu_roi(
     shop_rows = preflight.get("shop", [])
     if shop_pk is not None and not shop_rows:
         require_authorized_shop(sess, shop_pk=shop_pk)
-    focus_catalog = preflight["focus_catalog"] if report_v2 and shop_pk is not None else []
+    focus_catalog = preflight["catalog"] if reuse_focus else preflight.get("focus_catalog", [])
     focused_pks = frozenset(int(row["spu_pk"]) for row in focus_catalog)
-    if focus_mode and shop_pk is not None and not focused_pks:
+    if focus_mode and not focused_pks:
         return EmptyFocusedOverview(shop_pk, w_start, w_end, calculated_at)
     fx_basis = _context._resolve_fx_basis(sess)
     fx_usd_cny = fx_basis.usd_cny
@@ -1051,6 +1053,7 @@ def _query_spu_roi(
         returns = int(refund_scope_row["return_refund_order_count"]) if refund_scope_row else 0
         info = ReportInfo(
             kind="focused" if focus_mode else "shop" if shop_pk else "all",
+            shop_by_spu={int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in cats} if shop_pk is None else {},
             focused_pks=focused_pks, active_pks=frozenset(active_pks),
             base_count=len(wide_rows), return_refund_count=returns,
             return_refund_rate=_formula_v10.order_rate(returns, dashboard_orders.total_orders),

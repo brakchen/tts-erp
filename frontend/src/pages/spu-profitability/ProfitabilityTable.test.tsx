@@ -25,6 +25,17 @@ it('formats server rates, ROI estimates and status flags', () => {
   expect(screen.getByText('≈1.50')).toBeVisible();
 });
 
+it('targets the row shop for a cross-shop star and shows a non-interactive star for readers', async () => {
+  const toggle = vi.fn();
+  const rows = [{ ...base, shopPk: '8', shop_name: 'TEST_shop', isFocused: true }];
+  const view = render(<ProfitabilityTable {...props} rows={rows} showShops toggle={toggle} />);
+  await userEvent.click(screen.getByRole('button', { name: '取消关注 TEST 商品' }));
+  expect(toggle).toHaveBeenCalledWith('TEST_SPU', true, '8');
+  view.rerender(<ProfitabilityTable {...props} rows={rows} showShops />);
+  expect(screen.getByRole('img', {name: '已关注'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: /取消关注/})).toBeNull();
+});
+
 it('copies exact IDs and zooms without selecting the row', async () => {
   const user = userEvent.setup();
   const url = '/TEST_image';

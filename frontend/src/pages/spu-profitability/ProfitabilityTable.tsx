@@ -12,7 +12,7 @@ const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', '
 export function sortLabel(field: string, modelProfit = false): string { if (modelProfit && field === 'net_profit') return modelProfitLabel; const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
 
 type Props = {
-  toggle?: (id: string, active: boolean) => void; saving?: boolean;
+  toggle?: (id: string, active: boolean, shopPk?: string) => void; saving?: boolean; denied?: ReadonlySet<string>;
   rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean; modelProfit?: boolean;
   meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
@@ -42,10 +42,10 @@ function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, '
   return <div className="erp-profit-product">
     {toggle ? <div className="erp-product-media">
       <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
-        aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
-        onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>
+        aria-description={showShops ? text(row.shop_name ?? row.shop_id) : '本店共享'} aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
+        onPress={() => toggle(row.spu_id, row.isFocused === true, showShops ? row.shopPk : undefined)}>{row.isFocused ? '★' : '☆'}</Button>
       {image}
-    </div> : image}
+    </div> : row.isFocused ? <div className="erp-product-media"><span aria-label="已关注" role="img">★</span>{image}</div> : image}
     <div className="erp-profit-product-facts">
       <div className="erp-profit-id-row">
         <span className="erp-table-id">{row.spu_id}</span>
@@ -77,7 +77,7 @@ const priceColumns = priceGroups.flatMap(([label, metric, prefix]) =>
     title: label + (kind === 'mean' ? '平均值' : '中位数'), metric, kind,
   })));
 
-export function ProfitabilityTable({ toggle, saving, rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
+export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
   // Selection is keyed by export ID across pages. Only change IDs on this page.
   const picked = new Set(selected);
   const ids = [...new Set(rows.map(row => row.spu_id))];
@@ -115,7 +115,7 @@ export function ProfitabilityTable({ toggle, saving, rows, sort, order, prices, 
               </Checkbox>
             </Table.Cell>
             <Table.Cell data-field="spu_id" className="erp-table-cell erp-profit-frozen">
-              <Product toggle={toggle} saving={saving} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
+              <Product toggle={toggle} saving={saving || (showShops && !!row.shopPk && denied?.has(row.shopPk))} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
             </Table.Cell>
             {visible.map(col => {
               const stats = 'metric' in col ? optionalRecord(optionalRecord(row.priceStats)[col.metric]) : {};
