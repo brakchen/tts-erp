@@ -466,6 +466,11 @@ def resolve_run(
                 and 0 <= job.rows_inserted <= job.rows_total - job.rows_failed
             ):
                 raise HTTPException(409, "Missing verified partial system audit")
+        if job_name == "after_sales.reason_alert":
+            from tts_erp_v2.jobs.after_sales_reason_alert import reconcile_delivery
+
+            if not reconcile_delivery(session,run_id,delivered=body.outcome=="succeeded"):
+                raise HTTPException(409,"Delivery ledger requires reconciliation")
         return _transition(session, request, row, body, body.outcome, body.failures)
 
 
