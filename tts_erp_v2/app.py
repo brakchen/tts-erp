@@ -53,6 +53,7 @@ from tts_erp_v2.api.v2 import (
     buy_assistant,
     commerce,
     daily_video,
+    finance,
     focused_spus,
     fx,
     intercept,
@@ -101,6 +102,7 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(focused_spus.router)
     # 售后管理页数据 API（/v2/after-sales/*，只读；权限映射 page:after-sales）。
     app.include_router(after_sales.router)
+    app.include_router(finance.router)
     app.include_router(
         fx.router
     )  # cached exchange rates + local conversion (readonly; never dials upstream)
