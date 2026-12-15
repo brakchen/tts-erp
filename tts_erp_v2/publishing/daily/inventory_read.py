@@ -131,6 +131,7 @@ def overview(db: Session, actor: str, business_date: str | None = None, shop: in
         done = sum(all((a.result or {}).get("facts", {}).get(k) is True for k in
                        ("appClosed", "homeVisible", "screenRestored", "screenOff")) for a in finished)
         result = {"shopPk": pk, "shopName": row.shop_name if row else aliases.get(pk) or str(pk),
+                  "waitingSerials": sorted(offline), "eventVersion": row.row_version if row else 0,
                   "scanState": scan, "scannedAt": row.scanned_at.isoformat() if row and row.scanned_at else None,
                   "workState": state, **counts, "hasException": bool(reason),
                   "primaryReason": {"code": reason, "label": reason} if reason else None,

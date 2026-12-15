@@ -171,3 +171,9 @@ GET /v2/daily-video/days 可传 businessDate、shopPk、exceptions、incomplete�
 python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.json --date 2026-12-15 只做离线扫描。local.json 含 hostId、sources 数组，每个来源配置 sourceId、allowedRoot、datePattern、directoryTemplate、shopFolders，不配置手机。默认 concurrency 为 8。常驻模式必须额外指定全局 --journal 私有持久路径和子命令 --live，配置 allowCoordinator=true 及 adapter，沿用 TTS_ERP_URL 和受保护的 TTS_ERP_EXECUTOR_TOKEN。每环境统一日志目录以使单实例锁生效。由 Windows 独立任务托管，退出聊天不影响常驻进程；本次未安装或启动常驻任务。每台设备的授权应覆盖预检、发布、核验、人工复查及收尾。关闭协调与提交开关直至指针、实机和审核通过。
 
 当日详情和绑定页按 serial 使用同一远控租约。未上报主机时显示未知，桥接可达仍须通过发布预检。历史详情不提供当前远控入口。
+
+### 停发与恢复演练
+
+默认 DAILY_INVENTORY_ENABLED=0、DAILY_INVENTORY_SUBMIT=0。紧急停发先关闭 SUBMIT，确认所有 API 进程生效并暂停批次，停止新增协调进程。已签发许可仍有不确定窗口，保留原机和日志，检查在途动作，不能直接重试。补证阶段保留 v2 服务，按 batchId、actionId、runId 查 publishing.daily_event_outbox、daily_events、daily_actions.result.evidenceRefs 和原主机受保护的 journal。核实旧执行器停止、无在途、控制已交还后再在原机 reconcile。重启沿用同一业务日和 journal，核对 planHash。回退前清空在途并保留数据库和证据，关闭 ENABLED，禁止旧程序接管和手工补发。
+
+在独立观察事务调用 notifications.inventory_summary，按未知分母、待核、原机等待、未发原因和收尾失败排查，结合 operations_status 查看失联和积压。inventory_alerts 仅注入假接收器，未配置直接跳过。提醒时限、渠道、对象待定。
