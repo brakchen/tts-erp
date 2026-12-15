@@ -18,7 +18,7 @@ import (
 )
 
 // Overridden with the package version by the release builder.
-var Version = "2.0.9"
+var Version = "2.0.10"
 
 const file = "identity.dat"
 
@@ -27,6 +27,7 @@ var ErrRepair = errors.New("PAIR_AGAIN")
 var ErrInvalid = errors.New("INVALID_IDENTITY_RESPONSE")
 
 type identity struct {
+	PendingShops                                                                                    []int64
 	Base, Installation, Token, RequestID, Code, AgentID, DisplayName, Next, RotateID, SignupVersion string
 	Repair                                                                                          bool
 	Expires, Staged                                                                                 time.Time
