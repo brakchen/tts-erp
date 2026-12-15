@@ -169,12 +169,14 @@ def _walk_pages(proxy_call, *, endpoint: str, base_body: dict):
     ``next_page_token`` we already walked: a pagination loop is an upstream
     defect and must fail loudly (one failed tick) instead of running forever.
     """
-    seen_tokens: set[str] = set()
-    next_token: str | None = None
+    from .pagination import Page, walk_pages
+
     items_seen = 0
     expected_total: int | None = None
     body = dict(base_body)
-    while True:
+
+    def fetch(next_token: str | None) -> Page:
+        nonlocal items_seen, expected_total
         page_body = dict(body)
         if next_token:
             page_body["next_page_token"] = next_token
@@ -220,15 +222,9 @@ def _walk_pages(proxy_call, *, endpoint: str, base_body: dict):
                 expected_total,
                 sorted(data.keys()),
             )
-        yield from items
-        if not next_token:
-            break
-        if next_token in seen_tokens:
-            raise UpstreamJobError(
-                f"{endpoint} pagination did not advance: next_page_token repeated "
-                "(upstream loop); aborting the walk instead of running forever"
-            )
-        seen_tokens.add(next_token)
+        return Page(items, next_token)
+
+    yield from walk_pages(fetch, UpstreamJobError, endpoint)
 
 
 # payload return_type → after_sales.cases.case_type 映射（与 2026-08 迁移数据

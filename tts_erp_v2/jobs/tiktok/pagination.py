@@ -48,16 +48,22 @@ class SearchCaller:
 
 
 def walk(caller: Caller, error: type[RuntimeError]) -> Iterator[dict]:
+    yield from walk_pages(caller.fetch, error, "upstream")
+
+
+def walk_pages(
+    fetch: Callable[[str | None], Page], error: type[RuntimeError], endpoint: str
+) -> Iterator[dict]:
     seen: set[str] = set()
     token = None
     while True:
-        page = caller.fetch(token)
+        page = fetch(token)
         yield from page.items
         token = page.next_token
         if not token:
             return
         if token in seen:
             raise error(
-                "upstream pagination did not advance: next_page_token repeated (upstream loop); aborting the walk instead of running forever"
+                f"{endpoint} pagination did not advance: next_page_token repeated (upstream loop); aborting the walk instead of running forever"
             )
         seen.add(token)

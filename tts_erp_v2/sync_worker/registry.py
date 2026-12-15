@@ -38,6 +38,7 @@ JOBS: dict[str, JobSpec] = {
     ),
     "tiktok.order_detail": JobSpec(
         job_name="tiktok.order_detail",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.order_detail",
         interval_seconds=1800,  # 30 min — gap-filler
     ),
@@ -50,16 +51,19 @@ JOBS: dict[str, JobSpec] = {
     ),
     "tiktok.logistics": JobSpec(
         job_name="tiktok.logistics",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.logistics",
         interval_seconds=600,
     ),
     "tiktok.after_sales": JobSpec(
         job_name="tiktok.after_sales",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.after_sales",
         interval_seconds=900,
     ),
     "tiktok.finance": JobSpec(
         job_name="tiktok.finance",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.finance",
         interval_seconds=3600,
     ),
