@@ -186,6 +186,7 @@ def _read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
 ) -> ProfitabilityOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
@@ -216,7 +217,7 @@ def _read_overview_in_snapshot(
         resolve_shop_lines=resolve_shop_lines,
         ad_delivery=ad_delivery,
         model_profit=model_profit,
-        model_projection=model_projection,
+        report_v2=report_v2, model_projection=model_projection,
     )
 
 
@@ -263,6 +264,7 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
     through_yesterday: bool = False,
 ) -> ProfitabilityOverview:
@@ -284,7 +286,7 @@ def read_overview(
             tiktok_only=tiktok_only,
             ad_delivery=ad_delivery,
             model_profit=model_profit,
-            model_projection=model_projection,
+            report_v2=report_v2, model_projection=model_projection,
         )
 
 

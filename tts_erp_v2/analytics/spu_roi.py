@@ -676,10 +676,21 @@ def list_spu_roi(
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
+    report_version: Literal["2"] | None = None,
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
     profit_basis: Literal["model", "model_projection"] | None = None,
     through_yesterday: bool = False,
 ) -> Any:
+    if report_version:
+        for key in request.query_params:
+            if len(set(request.query_params.getlist(key))) > 1:
+                raise HTTPException(422, f"conflicting {key}")
+        if profit_basis != "model" or response_view != "overview" or through_yesterday:
+            raise HTTPException(422, "V2 requires model overview")
+        if shop_pk is None and scope != "all":
+            raise HTTPException(422, "V2 requires shop_pk or scope=all")
+        if spu_ids is not None and (scope or q is not None):
+            raise HTTPException(422, "invalid V2 spu_ids combination")
     if profit_basis is not None and response_view == "table":
         raise HTTPException(status_code=422, detail=f"profit_basis={profit_basis} requires view=overview")
     projection_only = profit_basis == "model_projection"
@@ -751,6 +762,7 @@ def list_spu_roi(
             tiktok_only=scope == "all" or profit_basis is not None,
             ad_delivery=ad_delivery,
             model_profit=profit_basis == "model",
+            report_v2=bool(report_version),
             model_projection=projection_only,
             through_yesterday=through_yesterday,
         )

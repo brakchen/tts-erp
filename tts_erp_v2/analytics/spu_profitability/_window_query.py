@@ -148,6 +148,7 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
 ) -> ProfitabilityOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
