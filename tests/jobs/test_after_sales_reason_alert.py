@@ -542,7 +542,9 @@ def test_queued_alert_boundaries(db_session, monkeypatch, alert_config, case, ex
             else:
                 assert (
                     s.scalar(
-                        text("select count(*) from after_sales.reason_alert_send_cases")
+                        text("""SELECT count(*) FROM after_sales.reason_alert_send_cases c
+                               JOIN after_sales.reason_alert_sends s ON s.id=c.send_id
+                               WHERE s.sent_at=:attempted"""), {"attempted":_NOW}
                     )
                     >= 2
                 )

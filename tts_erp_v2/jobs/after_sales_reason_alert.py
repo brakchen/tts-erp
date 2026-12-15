@@ -98,6 +98,8 @@ def _pending(session, audit_id, delivery):
 
 def _legacy_receipt(session, delivery, status, error):
     send = ReasonAlertSend(**delivery["group"], status=status, error=error)
+    if "attempted_at" in delivery:
+        send.sent_at = datetime.fromisoformat(delivery["attempted_at"])
     session.add(send)
     session.flush()
     if status == "sent":
@@ -402,6 +404,8 @@ def _run(session, audit, sender, now, queued):
             },
             "cases": [fact.case_pk for fact in group.cases],
         }
+        if queued:
+            delivery["attempted_at"] = (now or datetime.now(UTC)).isoformat()
         audit_id = audit.id if queued else None
         if queued:
             with session.begin():
