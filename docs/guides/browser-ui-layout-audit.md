@@ -1,7 +1,6 @@
 # 浏览器 UI 布局巡检（probe_ui_layout_*）
 
-> 状态：截图与 DOM 度量辅助工具。页面渲染入口更新于 2026-11-01。
-> `probe_ui_layout_pages.py` 从权威 PAGES 目录用当前 React manifest renderer 生成页面，不连接数据库，不再导入旧 SPU Jinja helper。先构建完整前端资产；旧探针自身的页面名单/mock仍是辅助证据，不能替代当前 React 浏览器行为验收。
+当前 PR 视觉检查使用 [visual.yml](../../.github/workflows/visual.yml) 和 [scripts/visual/check.py](../../scripts/visual/check.py)，复现步骤见[测试指南](agent-testing.md#21-前端视觉验收)。下文的旧探针供补充诊断，不能代表当前菜单、真实权限或完整业务验收。
 
 ## 用途
 
@@ -26,7 +25,7 @@ bash scripts/build_frontend.sh
 .venv/bin/python scripts/probe_ui_layout_pages.py --out /tmp/ui-audit/pages
 
 # 2) 浏览器巡检：mock 业务接口、截图、DOM 度量
-NODE_PATH=/home/schan/pi-web/node_modules \
+NODE_PATH="${NODE_PATH:?请指定本地探针依赖目录}" \
   node scripts/probe_ui_layout_audit.js
 ```
 
@@ -44,13 +43,7 @@ NODE_PATH=/home/schan/pi-web/node_modules \
 
 ## 覆盖页面
 
-HTML 生成器覆盖 `tts_erp_v2/accounts/pages.py::PAGES` 的全部 20 个已注册业务页。布局/字体旧探针下列名单与 mock 范围保持显式，新增 React 状态须用 `bash scripts/test_isolated.sh browser ...` 下的当前编译产物测试验证；看到启动/错误占位不算足量数据巡检通过。
-
-`dashboard`、`shops`、`enum-map`、`runtime-configs`、`sync-jobs`、
-`manual-costs`、`intercept-configs`、`intercept-requests`、
-`intercept-stats`、`ad-daily`、
-`spu-roi`、`focused-spus`（后两者自动带 `?shop_pk=7` 以触发主表数据渲染，
-否则空态不构成有效巡检）。
+HTML 生成器遍历 `PAGES` 权限目录，其中包含聚合入口的分区和仅用于接口的权限点。生成文件数不能作为页面数。浏览器探针使用自己的固定名单和 mock。核对实际菜单请看[现行入口](current-pages.md)，按需补充真实浏览器验收。仅看到加载或报错占位不能视作有效验证。
 
 ## 字体巡检（probe_ui_font_audit.js）
 
@@ -63,7 +56,7 @@ HTML 生成器覆盖 `tts_erp_v2/accounts/pages.py::PAGES` 的全部 20 个已�
 .venv/bin/python scripts/probe_ui_layout_pages.py --out /tmp/ui-audit/pages
 
 # 2) 字体/字号巡检（报告：/tmp/ui-audit/font-report.json）
-NODE_PATH=/home/schan/pi-web/node_modules \
+NODE_PATH="${NODE_PATH:?请指定本地探针依赖目录}" \
   node scripts/probe_ui_font_audit.js
 ```
 

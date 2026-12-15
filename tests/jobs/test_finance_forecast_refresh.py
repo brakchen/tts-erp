@@ -111,12 +111,13 @@ def test_refresh_older_processing_bill_only_for_own_shop_and_ids(db_session, own
                 assert body["statement_time_ge"] == WINDOW
                 return _page(statements=[])
             assert (body["statement_time_ge"], body["statement_time_lt"]) == (
-                OLD,
-                OLD + 1,
+                OLD - 86400,
+                OLD + 86400,
             )
             if "page_token" not in body:
                 return _page(
-                    statements=[_header("TEST_STRAY", OLD)], next_page_token="TEST_MORE"
+                    statements=[_header("TEST_STRAY", OLD), _header("TEST_OPEN", OLD + 1)],
+                    next_page_token="TEST_MORE",
                 )
             return _page(statements=[_header("TEST_OPEN", OLD)] * 2)
         assert path == finance.STATEMENT_TRANSACTIONS_TEMPLATE.format(
@@ -139,6 +140,7 @@ def test_refresh_older_processing_bill_only_for_own_shop_and_ids(db_session, own
     assert _tick(db_session, owner, proxy).rows_total == 0
     assert len(calls) == 5
     assert _state(db_session, "TEST_OPEN") == "PAID"
+    assert db_session.get(SettlementStatement, stmt_id).payout_id == owner[1]
     assert _state(db_session, "TEST_STRAY") is None
     assert _state(db_session, "TEST_FOREIGN") == "PROCESSING"
     assert (
@@ -177,7 +179,7 @@ def test_refresh_is_bounded_and_rotates_without_reloading_unchanged_transactions
         assert path == finance.STATEMENTS_ENDPOINT
         if "statement_time_lt" not in body:
             return _page(statements=[])
-        stamp = body["statement_time_ge"]
+        stamp = body["statement_time_ge"] + 86400
         scanned.append(stamp)
         return _page(
             statements=[_header(f"TEST_OPEN_{stamp - OLD}", stamp, "PROCESSING")]
@@ -187,6 +189,28 @@ def test_refresh_is_bounded_and_rotates_without_reloading_unchanged_transactions
     assert scanned == list(range(OLD, OLD + n))
     assert _tick(db_session, owner, proxy).rows_total == 0
     assert len(scanned) == 2 * n and scanned[n] == OLD + n
+
+
+def test_missing_header_or_empty_refresh_keeps_open(db_session, owner):
+    with db_session.begin():
+        _seed(db_session, owner[1], "TEST_MISSING")
+        _seed(db_session, owner[1], "TEST_EMPTY")
+
+    def proxy(method, path, *, body):
+        if path == finance.STATEMENTS_ENDPOINT:
+            if "statement_time_lt" in body:
+                return _page(statements=[_header("TEST_EMPTY", OLD)])
+            return _page(statements=[])
+        return _page(statement_transactions=[])
+
+    assert _tick(db_session, owner, proxy).rows_failed == 1
+    assert _state(db_session, "TEST_EMPTY") == "PROCESSING"
+    assert _state(db_session, "TEST_MISSING") == "PROCESSING"
+    assert db_session.scalar(
+        select(SyncIssue.external_id).where(
+            SyncIssue.issue_type == "STATEMENT_RECHECK_MISSING"
+        )
+    ) == "TEST_MISSING"
 
 
 def test_old_order_gap_cannot_stall_new_issuance(db_session, owner):

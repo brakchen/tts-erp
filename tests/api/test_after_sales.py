@@ -6,7 +6,9 @@ import json
 from datetime import UTC, datetime
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from tests._job_invocation import authorize_test_shop
 from tts_erp_v2.reporting import after_sales_reason_labels
 
 SHOP_ID = "TEST_AFTERSALES_SHOP_A"
@@ -78,6 +80,8 @@ def _seed_case(db_engine) -> dict[str, int]:
             ),
             {"case_pk": case_pk, "line_pk": line_pk},
         )
+    with Session(db_engine) as session, session.begin():
+        authorize_test_shop(session, shop_pk, SHOP_ID)
     return {"shop_pk": int(shop_pk), "case_pk": int(case_pk)}
 
 
@@ -192,11 +196,22 @@ def _seed_cancel_cases(db_engine) -> None:
         ).scalar_one()
         rows = (
             # (order_id, external_case_id, case_type, reason_code, reason_text, created)
-            ("TEST_AFTERSALES_ORDER_CANCEL_NEW", "TEST_CASE_CANCEL_NEW", "CANCEL",
-             "TEST_buyer_cancel", "TEST Buyer cancel",
-             datetime(2026, 11, 20, 8, 0, tzinfo=UTC)),
-            ("TEST_AFTERSALES_ORDER_CANCEL_LEGACY", "TEST_CASE_CANCEL_LEGACY",
-             "CANCELLATION", "TEST_legacy_code", None, None),
+            (
+                "TEST_AFTERSALES_ORDER_CANCEL_NEW",
+                "TEST_CASE_CANCEL_NEW",
+                "CANCEL",
+                "TEST_buyer_cancel",
+                "TEST Buyer cancel",
+                datetime(2026, 11, 20, 8, 0, tzinfo=UTC),
+            ),
+            (
+                "TEST_AFTERSALES_ORDER_CANCEL_LEGACY",
+                "TEST_CASE_CANCEL_LEGACY",
+                "CANCELLATION",
+                "TEST_legacy_code",
+                None,
+                None,
+            ),
         )
         for order_id, ext_id, case_type, code, rtext, created in rows:
             order_pk = conn.execute(  # pi-lens-ignore: python-sql-injection
@@ -228,6 +243,8 @@ def _seed_cancel_cases(db_engine) -> None:
                     "created": created,
                 },
             )
+    with Session(db_engine) as session, session.begin():
+        authorize_test_shop(session, shop_pk, "TEST_AFTERSALES_SHOP_CANCEL")
 
 
 def test_after_sales_cancel_filter_covers_legacy_cancellation(
@@ -287,9 +304,7 @@ def test_case_handled_mark_and_unmark(api_client, db_engine, readwrite_key):
     assert body["handledBy"] is not None
 
     # 列表回读标记字段 + handled 过滤两端命中
-    listed = api_client.get(
-        "/v2/after-sales/cases?handled=true", headers=auth
-    ).json()
+    listed = api_client.get("/v2/after-sales/cases?handled=true", headers=auth).json()
     match = [i for i in listed["items"] if i["casePk"] == seeded["case_pk"]]
     assert len(match) == 1
     assert match[0]["handledAt"] is not None
@@ -368,3 +383,212 @@ def test_after_sales_cases_reason_label_zh(
     assert len(match) == 1
     assert match[0]["reasonLabelZh"] == "测试改变主意"
     assert match[0]["reasonCode"] == "TEST_reason_code"
+
+
+def test_analysis_roundtrip(api_client, db_engine, readonly_key, readwrite_key):
+    from tts_erp_v2.reporting.after_sales_monitor import CODES
+
+    seeded = _seed_case(db_engine)
+    pk = seeded["shop_pk"]
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE commerce.sales_orders SET delivered_at=now()-interval '16 days' WHERE shop_pk=:pk"
+            ),
+            {"pk": pk},
+        )
+        conn.execute(
+            text(
+                "UPDATE after_sales.cases SET reason_code=:code,created_at_source=now()-interval '15 days' WHERE shop_pk=:pk"
+            ),
+            {"pk": pk, "code": CODES["wrong"][0]},
+        )
+        for job in ("orders", "logistics", "after_sales"):
+            conn.execute(
+                text(
+                    "INSERT INTO integration.sync_cursors(job_name,scope,cursor_epoch_ms) VALUES(:job,:shop,extract(epoch from now())*1000) ON CONFLICT(job_name,scope) DO UPDATE SET cursor_epoch_ms=excluded.cursor_epoch_ms"
+                ),
+                {"job": "tiktok." + job + ".success", "shop": SHOP_ID},
+            )
+        eid = conn.execute(
+            text(
+                "INSERT INTO after_sales.monitor_events(group_key,scope,shop_pk,reason_group,cycle,last_new_order_at,rule_version) VALUES(:g,'shop',:pk,'wrong',1,now(),1) RETURNING id"
+            ),
+            {"pk": pk, "g": f"{pk}-0-wrong"},
+        ).scalar_one()
+    root = "/v2/after-sales/"
+    auth = {"Authorization": f"Bearer {readonly_key}"}
+
+    def get(path, **params):
+        return api_client.get(
+            root + path, headers=auth, params=dict(shopPk=pk, **params)
+        )
+
+    assert (
+        get("cases", reasonGroup="wrong", spuIdSearch="TEST_SPU_1").json()["total"] == 1
+    )
+    assert get("monitor/overview").json()["summary"]["monitoredOrders"] == 1
+    g = get("monitor/groups", view="all").json()
+    assert g["items"][0]["orders"] == 1
+    assert get("monitor/groups", view="followed", scope="shop").json()["items"][0][
+        "eventId"
+    ] == str(eid)
+    assert get("monitor/groups", spuPk=99999999).status_code == 404
+    assert get("cohorts", spuPk=99999999).status_code == 404
+    assert get("monitor/groups/fake/evidence").status_code == 404
+    assert (
+        get(
+            "monitor/groups/" + g["items"][0]["groupKey"] + "/evidence",
+            revision=g["watermark"]["revision"],
+        ).json()["total"]
+        == 1
+    )
+    b = get("cohorts", scope="spu").json()
+    assert b["watermark"]["coverage"]["mode"] == "FULL"
+    assert b["watermark"]["coverage"]["includedShopPks"] == [pk]
+    assert b["items"][0]["current"]["size"] == 1
+    assert (
+        get("cohorts", scope="spu", spuIdSearch="missing", offset=50).json()["summary"]
+        == b["summary"]
+    )
+    assert get("cohorts", signedTo="2099-01-01").status_code == 422
+    args = {"signedTo": b["window"]["signedTo"], "spuPk": b["items"][0]["spuPk"]}
+    assert get("cohorts/evidence", revision="old", **args).status_code == 409
+    assert (
+        get("cohorts/evidence", revision=b["watermark"]["revision"], **args).json()[
+            "total"
+        ]
+        == 1
+    )
+    assert (
+        api_client.get(root + "cohorts?shopPk=9999999", headers=auth).status_code == 404
+    )
+    body = {"expectedVersion": 1, "state": "IN_PROGRESS"}
+    url = root + f"events/{eid}/follow"
+    assert api_client.post(url, headers=auth, json=body).status_code == 403
+    auth = {"Authorization": f"Bearer {readwrite_key}"}
+    for _ in range(2):
+        assert api_client.post(url, headers=auth, json=body).json()["version"] == 2
+    assert (
+        api_client.post(url, headers=auth, json=dict(body, note="stale")).status_code
+        == 409
+    )
+
+    for v, state in [(2, "OBSERVING"), (3, "CLOSED")]:
+        assert (
+            api_client.post(
+                url, headers=auth, json={"expectedVersion": v, "state": state}
+            ).status_code
+            == 200
+        )
+    history = get("monitor/groups", view="followed", scope="shop").json()
+    row = history["items"][0]
+    assert row["state"] == "CLOSED"
+    past = get(
+        "monitor/groups/" + row["groupKey"] + "/evidence",
+        scope="shop",
+        view="followed",
+        revision=history["watermark"]["revision"],
+    ).json()
+    assert len(past["changes"]) == 3
+    assert past["archiveTotal"] == 0
+    with db_engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO after_sales.monitor_evidence(event_id,case_pk,order_pk,snapshot)
+          SELECT :eid,seq,o.id,'{}'::jsonb FROM commerce.sales_orders o CROSS JOIN generate_series(1,51) seq WHERE o.shop_pk=:pk"""),
+            {"pk": pk, "eid": eid},
+        )
+    page2 = get(
+        "monitor/groups/" + row["groupKey"] + "/evidence",
+        scope="shop",
+        view="followed",
+        revision=history["watermark"]["revision"],
+        offset=50,
+    ).json()
+    assert (
+        page2["archiveTotal"] == 51
+        and len(page2["archive"]) == 1
+        and not page2["items"]
+    )
+
+
+def test_cohort_seconds_and_packages(db_engine):
+    from datetime import date
+
+    from tts_erp_v2.reporting.after_sales_cohorts import COHORT_FACTS_SQL
+    from tts_erp_v2.reporting.after_sales_monitor import CODES
+
+    pk = _seed_case(db_engine)["shop_pk"]
+    with db_engine.begin() as c:
+        params = {
+            "shop_pks": [pk],
+            "end_day": date(2026, 11, 30),
+            "days": 7,
+            "through_day": date(2026, 12, 14),
+        }
+        c.execute(
+            text(
+                "UPDATE commerce.sales_orders SET delivered_at='2026-11-23T17:00:00Z' WHERE shop_pk=:pk"
+            ),
+            {"pk": pk},
+        )
+        for seconds, expected in [
+            (-1, False),
+            (0, True),
+            (336 * 3600 - 1, True),
+            (336 * 3600, False),
+        ]:
+            c.execute(
+                text(
+                    """UPDATE after_sales.cases SET created_at_source=timestamptz '2026-11-23T17:00:00Z'+:seconds*interval '1 second',reason_code=:reason WHERE shop_pk=:pk"""
+                ),
+                {"seconds": seconds, "pk": pk, "reason": CODES["fit"][0]},
+            )
+            facts = c.execute(text(COHORT_FACTS_SQL), params).all()
+            assert len(facts) == 2 and all(
+                x.period == "current" and x.fit == expected for x in facts
+            )
+        c.execute(
+            text(
+                "UPDATE commerce.sales_orders SET delivered_at=NULL WHERE shop_pk=:pk"
+            ),
+            {"pk": pk},
+        )
+        for i in (1, 2):
+            c.execute(
+                text("""INSERT INTO fulfillment.shipments(order_pk,external_package_id,status,delivered_at)
+             SELECT id,:ref,'DELIVERED',CASE WHEN :i=1 THEN timestamptz '2026-11-23T17:00:00Z' END FROM commerce.sales_orders WHERE shop_pk=:pk"""),
+                {"pk": pk, "ref": f"TEST_pkg{i}", "i": i},
+            )
+        assert not c.execute(text(COHORT_FACTS_SQL), params).all()
+        c.rollback()
+
+
+def test_missing_logistics_diagnostics(api_client, db_engine, readonly_key):
+    pk = _seed_case(db_engine)["shop_pk"]
+    with db_engine.begin() as conn:
+        for source in ("orders", "after_sales", "logistics"):
+            conn.execute(text("""
+                INSERT INTO integration.sync_cursors(job_name, scope, cursor_epoch_ms)
+                VALUES (:job,:shop,extract(epoch FROM now())*1000 + :delta)
+                ON CONFLICT(job_name,scope) DO UPDATE SET cursor_epoch_ms=excluded.cursor_epoch_ms
+            """), {"job": f"tiktok.{source}.success", "shop": SHOP_ID,
+                   "delta": 3600000 if source == "logistics" else 0})
+    response = api_client.get("/v2/after-sales/cohorts", params={"shopPk": pk},
+                              headers={"Authorization": f"Bearer {readonly_key}"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "MISSING_SOURCE_WATERMARK"
+    coverage = response.json()["watermark"]["coverage"]
+    assert coverage["mode"] == "UNAVAILABLE"
+    assert coverage["shops"][0]["missingSources"] == ["logistics"]
+    with Session(db_engine) as session, session.begin():
+        other = "TEST_AFTERSALES_OTHER"
+        other_pk = session.scalar(text("""
+            INSERT INTO commerce.shops(platform,shop_id,status)
+            VALUES ('tiktok',:shop,'active') RETURNING id
+        """), {"shop": other})
+        authorize_test_shop(session, other_pk, other)
+    overview = api_client.get("/v2/after-sales/monitor/overview", params={"shopPk": pk},
+                              headers={"Authorization": f"Bearer {readonly_key}"})
+    assert overview.status_code == 200
+    assert overview.json()["watermark"]["coverage"] == coverage

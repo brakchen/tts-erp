@@ -5,6 +5,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from tts_erp_v2.analytics.spu_profitability import SortField, SpuProfitability
+from tts_erp_v2.analytics.spu_profitability._types import ProfitComparison
 
 
 def _profitability_columns() -> list[dict[str, str | None]]:
@@ -32,7 +33,7 @@ def test_every_profitability_metric_column_declares_supported_sort_metadata() ->
     assert metric_columns
 
     supported = {member.value for member in SortField}
-    row_fields = {field.name for field in fields(SpuProfitability)}
+    row_fields = {field.name for field in (*fields(SpuProfitability), *fields(ProfitComparison))}
     for column in metric_columns:
         sort_field = column["sortField"]
         assert sort_field, f"{column['title']} 缺少 sortField"
@@ -54,5 +55,7 @@ def test_all_current_profitability_metrics_are_sortable() -> None:
         "effective_order_rate": "effective_order_rate",
         "cancel_rate": "cancel_rate",
         "strict_full_loss_rate": "strict_full_loss_rate",
+        "refund_rate": "refund_rate",
+        "current_net_profit": "current_net_profit",
         "net_profit": "net_profit",
     }

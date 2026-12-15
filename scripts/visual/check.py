@@ -6,7 +6,7 @@ import argparse
 import json
 import traceback
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image, ImageChops
 from playwright.sync_api import Page, Route, sync_playwright
@@ -14,18 +14,6 @@ from playwright.sync_api import Page, Route, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 DATA = json.loads(Path(__file__).with_name("data.json").read_text(encoding="utf8"))
 DATA["/v2/sync/freshness"] = {}
-# Both builds must see the same dates and values across the dashboard API split.
-_cockpit = DATA["/v2/bi/cockpit"]
-DATA["/v2/bi/business"] = {
-    "comparison": DATA["/v2/bi/shop-comparison"],
-    "empty": False,
-    "range": _cockpit["range"],
-    "series": _cockpit["series"],
-}
-DATA["/v2/bi/roi-daily"] = {
-    "range": _cockpit["range"],
-    "series": _cockpit["series"],
-}
 PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU ROI", "ad-daily": "广告日明细"}
 ORIGIN = "https://test.invalid"
 
@@ -39,6 +27,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
         "pageId": slug,
         "rootPath": "",
         "releaseId": "TEST_visual",
+        "pageCapabilities": {
+            "runtimeConfigs": False, "interceptConfigs": False,
+            "interceptStats": False, "interceptRequests": False,
+            "spuStore": True, "spuFocus": True,
+        },
         "navigation": [
             {"id": k, "label": v, "group": "TEST", "href": "/v2/pages/" + k}
             for k, v in PAGES.items()
@@ -53,9 +46,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
     assets = {
         "/assets/" + p.name: p for p in (dist / "assets").iterdir() if p.is_file()
     }
-    assets["/static/vendor/tabulator.min.js"] = (
-        root / "tts_erp_v2/static/vendor/tabulator.min.js"
-    )
+    # Only a pre-migration reference build can request the retired renderer.
+    if root.resolve() != ROOT:
+        assets["/static/vendor/tabulator.min.js"] = (
+            root / "tts_erp_v2/static/vendor/tabulator.min.js"
+        )
 
     def respond(route: Route):
         req = route.request
@@ -65,6 +60,26 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(content_type="text/html", body=html)
             if key in assets:
                 return route.fulfill(path=assets[key])
+            if key == "/v2/analytics/spu-roi":
+                query = parse_qs(urlsplit(req.url).query)
+                data = {**DATA[key], "meta": {"profit_basis": "model"}}
+                if query.get("report_version") == ["2"]:
+                    assert query["shop_pk"] == ["1"] and "scope" not in query
+                    data = {
+                        **data,
+                        "items": [dict(row, isFocused=False, hasActivity=True, refund_rate="0.0526")
+                                  for row in data["items"]],
+                        "meta": {
+                            "profit_basis": "model",
+                            "window": {"start": query["w_start"][0], "end": query["w_end"][0]},
+                            "reportScope": {
+                                "version": 2, "kind": "shop", "shopPk": "1",
+                                "baseCount": data["total"], "focusedCount": 0,
+                                "emptyFocus": False, "idleCount": None,
+                            },
+                        },
+                    }
+                return route.fulfill(json=data)
             if key in DATA:
                 return route.fulfill(json=DATA[key])
         errors.append(f"unexpected {req.method} {key}")
@@ -74,16 +89,29 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
     page.route("**/*", respond)
     page.clock.set_fixed_time("2026-12-12T02:00:00Z")
     page.goto(ORIGIN + path + ("?shop_pk=1" if slug == "spu-roi" else ""))
+    if slug == "spu-roi":
+        page.locator("#rows").wait_for(state="attached")
     page.evaluate("document.fonts.ready.then(()=>true)")
 
 
-def check(page: Page, slug: str, out: Path):
+def check(page: Page, slug: str, out: Path, reference: bool = False):
     if slug == "bi-cockpit":
         targets = page.locator('main [role="img"] canvas')
         targets.nth(1).wait_for()
-    elif slug == "spu-roi":
+    elif (
+        slug == "spu-roi"
+        and reference
+        and not page.locator("#rows.erp-table-scroll").count()
+    ):
         page.locator(".tabulator-row").filter(has_text="TEST_RESULT").first.wait_for()
-        targets = page.locator(".tabulator").first
+        targets = page.locator("#rows.tabulator")
+
+    elif slug == "spu-roi":
+        page.locator("#rows tbody tr").filter(has_text="TEST_RESULT").first.wait_for()
+        targets = page.locator("#rows.erp-table-scroll")
+        page.get_by_role("checkbox", name="导出选择 TEST_RESULT").wait_for(
+            state="attached"
+        )
     else:
         page.locator("tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
         targets = page.locator(".erp-table-scroll").first
@@ -105,12 +133,89 @@ def check(page: Page, slug: str, out: Path):
     }"""), "query control clipped or covered"
     for i in range(2 if slug == "bi-cockpit" else 1):
         target = targets.nth(i)
+        if slug == "spu-roi":
+            # Changes to the filter height can move the table by a fractional pixel.
+            # Align both crops to the pixel grid without changing table dimensions.
+            page.evaluate("window.scrollTo(0, 0)")
+            width = target.bounding_box()["width"]
+            target.evaluate("el => { el.style.display = 'none'; void el.offsetHeight; }")
+            pin = page.add_style_tag(content=(
+                "#rows { position: fixed; top: 12px; left: 0; z-index: 1000; transform: translateZ(0);"
+                f"width: {width}px; background: var(--surface) }}"
+            ))
+            target.evaluate("el => el.style.removeProperty('display')")
         path = out / f"region-{i}.png"
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
             check_lines(path, i)
         else:
             check_table(target, slug, out)
+            if slug == "spu-roi" and target.evaluate(
+                "el=>el.matches('.erp-table-scroll')"
+            ):
+                pin.evaluate("el => el.remove()")
+                if not reference and page.viewport_size["width"] == 390:
+                    check_spu_mobile_controls(page)
+                capture_spu_columns(target, out, reference)
+                target.locator("tbody .erp-profit-pick label").first.click()
+                page.get_by_role("button", name="导出已选的 1 个产品 ID").wait_for()
+                target.locator("thead .erp-profit-pick label").click()
+                page.get_by_role(
+                    "button", name="导出产品 ID（请先勾选商品）"
+                ).wait_for()
+
+
+def check_spu_mobile_controls(page: Page) -> None:
+    """Verify complete dates and aligned actions on narrow phones."""
+    original = page.viewport_size
+    try:
+        for width in (320, 360, 390):
+            page.set_viewport_size({"width": width, "height": original["height"]})
+            dates = page.locator(".erp-profit-dates input")
+            assert dates.count() == 2
+            assert dates.evaluate_all("els=>els.every(el=>el.clientWidth >= 124)"), width
+            presets = page.get_by_role("group", name="快捷日期范围").get_by_role("button")
+            boxes = presets.evaluate_all("els=>els.map(el=>el.getBoundingClientRect().toJSON())")
+            assert len(boxes) == 6
+            for index, box in enumerate(boxes):
+                assert abs(box["width"] - boxes[0]["width"]) <= 1
+                assert abs(box["x"] - boxes[index % 3]["x"]) <= 1
+                assert abs(box["y"] - boxes[index // 3 * 3]["y"]) <= 1
+            assert boxes[3]["y"] >= boxes[0]["bottom"]
+            apply = page.locator("#btn-spu-apply").bounding_box()
+            clear = page.locator("#btn-spu-clear").bounding_box()
+            assert abs(apply["y"] - clear["y"]) <= 1 and abs(apply["width"] - clear["width"]) <= 1
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    finally:
+        page.set_viewport_size(original)
+
+
+def capture_spu_columns(target, out: Path, reference: bool):
+    """Keep full native captures and a second pair aligning shared columns across V1/V2."""
+    added = ["current_net_profit", "refund_rate"]
+    fields = target.locator("thead [data-field]").evaluate_all("els=>els.map(el=>el.dataset.field)")
+    if not reference:
+        assert fields[4:8] == ["current_net_profit", "net_profit", "refund_rate", "effective_order_count"], fields
+        for field in added:
+            assert target.locator(f'tbody [data-field="{field}"]').first.is_visible()
+    (out / "columns.json").write_text(json.dumps(fields), encoding="utf8")
+    shared = out / "shared"
+    shared.mkdir(exist_ok=True)
+    width = target.bounding_box()["width"]
+    style = target.page.add_style_tag(content="""
+        #rows [data-field="current_net_profit"], #rows [data-field="refund_rate"] { display: none }
+        #rows .erp-profit-product { line-height: 24px }
+        #rows { position: fixed; top: 12px; left: 0; z-index: 1000; background: var(--surface) }
+    """ + f"#rows {{ width: {width}px }}")
+    try:
+        target.page.evaluate("window.scrollTo(0, 0)")
+        for name, end in (("region-0", False), ("end", True)):
+            target.evaluate("el=>el.scrollLeft=" + ("el.scrollWidth" if end else "0"))
+            target.page.screenshot(
+                path=shared / f"{name}.png", clip=target.bounding_box(), animations="disabled"
+            )
+    finally:
+        style.evaluate("el=>el.remove()")
 
 
 def check_lines(path: Path, index: int):
@@ -131,8 +236,12 @@ def check_lines(path: Path, index: int):
 
 
 def check_table(target, slug: str, out: Path):
-    spu = slug == "spu-roi"
+    spu = slug == "spu-roi" and target.evaluate("el=>el.matches('.tabulator')")
     holder = target.locator(".tabulator-tableholder") if spu else target
+    product = target.locator('tbody [data-field="spu_id"]').first
+    sticky = slug == "spu-roi" and not spu
+    if sticky:
+        initial = product.bounding_box()["x"]
     for end in (False, True):
         if end:
             holder.evaluate("el=>el.scrollLeft=el.scrollWidth")
@@ -140,6 +249,10 @@ def check_table(target, slug: str, out: Path):
                 "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
             )
             target.screenshot(path=out / "end.png", animations="disabled")
+            if sticky:
+                assert abs(product.bounding_box()["x"] - initial) <= 1, (
+                    "product moved on scroll"
+                )
         result = target.evaluate(
             """(table,[spu,end])=>{
             const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
@@ -160,6 +273,13 @@ def check_table(target, slug: str, out: Path):
 
 
 def compare(out: Path, base: Path):
+    if out.name.startswith("spu-roi-") and (base / "columns.json").exists():
+        before_fields = json.loads((base / "columns.json").read_text())
+        after_fields = json.loads((out / "columns.json").read_text())
+        added = {"current_net_profit", "refund_rate"}
+        if added.isdisjoint(before_fields) and added.issubset(after_fields):
+            assert before_fields == [key for key in after_fields if key not in added]
+            return compare(out / "shared", base / "shared")
     failures = []
     for path in [*out.glob("region-*.png"), *out.glob("end.png")]:
         before = Image.open(base / path.name).convert("RGB")
@@ -172,7 +292,10 @@ def compare(out: Path, base: Path):
         if before.size != after.size or changed > size[0] * size[1] * 0.002:
             diff.save(out / ("diff-" + path.name))
             failures.append((path.name, before.size, after.size, changed))
-    assert not failures, failures
+    if failures and out.name.startswith("spu-roi-") and (base / "legacy.txt").exists():
+        print("Review SPU renderer migration diffs", failures)
+    else:
+        assert not failures, failures
 
 
 def main():
@@ -194,6 +317,7 @@ def main():
             for slug in PAGES:
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)
+                (out / "legacy.txt").unlink(missing_ok=True)
                 page = browser.new_page(
                     viewport={"width": width, "height": 950},
                     locale="zh-CN",
@@ -205,8 +329,14 @@ def main():
                 errors = []
                 try:
                     load(page, args.root, slug, errors)
-                    check(page, slug, out)
+                    check(page, slug, out, args.root.resolve() != ROOT)
                     assert not errors, errors
+                    if (
+                        args.root.resolve() != ROOT
+                        and slug == "spu-roi"
+                        and page.locator("#rows.tabulator").count()
+                    ):
+                        (out / "legacy.txt").write_text("Tabulator", encoding="utf8")
                     if args.baseline:
                         compare(out, args.baseline / out.name)
                     print("PASS", out.name, flush=True)

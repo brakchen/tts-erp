@@ -70,6 +70,7 @@ def test_other_categories_run_while_one_pool_is_full(
     monkeypatch.setattr(scheduler, "_overdue_first_runs", lambda *a, **kw: {})
     monkeypatch.setattr(scheduler, "_is_job_enabled_in_factory", lambda *a: True)
     monkeypatch.setattr(scheduler, "_run_scheduled_job_child", child)
+    monkeypatch.setattr("tts_erp_v2.sync_worker.queue.submit", lambda factory, name, source: child(name, factory))
     sched = scheduler.build_scheduler(session_factory=MagicMock(), jitter_seconds=0)
     for job in sched.get_jobs():
         if job.id not in entered:

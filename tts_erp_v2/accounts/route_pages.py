@@ -81,6 +81,7 @@ _DAILY_VIDEO_DEVICE_PAGES = _codes("daily-video", "daily-video-devices")
 
 
 RULES: tuple[RoutePageRule, ...] = (
+    RoutePageRule(READ_METHODS, "/v2/finance/", (), _codes("finance"), "财务中心只读查询"),
     # ── /v2/commerce ──────────────────────────────────────────────────
     RoutePageRule(
         READ_METHODS,
@@ -303,17 +304,15 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(
         READ_METHODS,
         "/v2/analytics/spu-roi",
-        (("scope", "focused"),),
+        (("scope", "focused"), ("report_version", "2")),
         _SPU_ROI_PAGES,
-        "focused 变体。方案 §4.3 B 标注「需拍板」：本轮取 any-of，避免只有 "
-        "page:spu-roi 的角色在页面内切到 focused 视图时 403；收紧为仅 "
-        "page:focused-spus 只需把 pages 改掉",
+        "仅 V2 关注汇总对原关注角色开放",
     ),
     RoutePageRule(
         READ_METHODS,
         "/v2/analytics/spu-roi",
         (),
-        _SPU_ROI_PAGES,
+        _codes("spu-roi"),
         "SPU ROI 主表",
     ),
     # ── /v2/config ────────────────────────────────────────────────────
@@ -434,6 +433,13 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         WRITE_METHODS,
+        "/v2/after-sales/events/",
+        (),
+        _codes("after-sales"),
+        "售后事件跟进",
+    ),
+    RoutePageRule(
+        WRITE_METHODS,
         "/v2/after-sales/cases/",
         (),
         _codes("after-sales"),
@@ -448,11 +454,11 @@ RULES: tuple[RoutePageRule, ...] = (
         "店铺注册 / 资料更新（shops 页命令）",
     ),
     RoutePageRule(
-        WRITE_METHODS,
+        ALL_METHODS,
         "/v2/admin/sync-jobs/",
         (),
         _codes("sync-jobs"),
-        "定时任务启停 / 触发（sync-jobs 页命令）",
+        "定时任务启停、触发与批次管理",
     ),
     RoutePageRule(
         READ_METHODS,
@@ -475,13 +481,11 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         "豁免：运维端点，无页面语义",
     ),
-    # ── /v2/buy-assistant ─────────────────────────────────────────────
+    RoutePageRule(READ_METHODS, "/v2/alibaba/refunds", (), _codes("alibaba-refunds"), "1688 退款核对"),
+    RoutePageRule(READ_METHODS, "/v2/alibaba/refunds/", (), _codes("alibaba-refunds"), "退款详情及日志"),
     RoutePageRule(
-        ALL_METHODS,
-        "/v2/buy-assistant/",
-        (),
-        _codes("buy-assistant-refunds"),
-        "退款台账读写；suppliers 无页面调用，同族一并收紧（插件走 API key，不受影响）",
+        ALL_METHODS, "/v2/buy-assistant/suppliers", (), _codes("buy-assistant-suppliers"),
+        "采购助手供应商台账，站点会话独立授权",
     ),
     # ── /v2/oauth ─────────────────────────────────────────────────────
     RoutePageRule(

@@ -1,12 +1,13 @@
-.erp-profit-controls { display: grid; gap: 10px; }
-.erp-profit-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; min-width: 0; }
+.erp-page:has(> .erp-overview) { gap: 14px; }
+.erp-profit-controls { display: grid; gap: 8px; container-type: inline-size; }
+.erp-profit-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .erp-profit-toolbar > * { min-width: 0; max-width: 100%; }
 .erp-profit-controls label { min-width: 0; color: var(--ink-soft); font-size: var(--erp-control-font-size); }
 .erp-profit-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.erp-profit-controls .erp-shop-picker { width: 294px; max-width: 100%; }
+.erp-profit-controls .erp-shop-picker { width: clamp(180px, calc(100cqi - 852px), 294px); max-width: 100%; }
 .erp-profit-dates > label { width: 176px; flex: 0 1 176px; }
 .erp-profit-projection { width: 144px; }
-.erp-profit-controls .erp-spu-selection { min-width: 0; padding-top: 4px; }
+.erp-profit-controls .erp-spu-selection { min-width: 0; flex: 1 1 570px; }
 .erp-spu-selection-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .erp-spu-selection-search { flex: 1 1 18rem; min-width: min(100%, 16rem); }
 .erp-spu-selection-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; min-width: 0; min-height: 38px; padding: 3px 9px; border: 1px solid var(--rule); border-radius: 9px; background: var(--surface); }
@@ -18,83 +19,99 @@
 .erp-profit-metrics > div { min-width: 0; border-left: 2px solid var(--rule); padding-left: 14px; }
 .erp-profit-metrics dt { color: var(--muted); font-size: 12px; }
 .erp-profit-metrics dd { margin-top: 6px; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.erp-overview { min-width: 0; border-top: 3px solid var(--accent); padding-top: 16px; }
-.erp-overview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.erp-overview { min-width: 0; container-type: inline-size; display: grid; gap: 10px; }
+.erp-overview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .erp-time-label { color: var(--accent); font-size: 12px; margin-bottom: 4px; }
-.erp-report-range { padding: 5px 9px; background: var(--surface-secondary); border-radius: 6px; color: var(--ink-soft); font-size: 12px; overflow-wrap: anywhere; }
-.erp-overview-kpis { border-block: 1px solid var(--rule); }
-.erp-overview .erp-overview-kpis .erp-profit-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 20px; padding-block: 14px; }
-.erp-overview .erp-overview-kpis .erp-profit-metrics > div { border-left: 2px solid var(--accent); padding-left: 14px; }
-.erp-overview .erp-overview-kpis .erp-profit-metrics dd { font-size: 26px; font-weight: 600; }
 .erp-projection-basis { padding: 16px; margin-top: 12px; border: 1px solid color-mix(in srgb, var(--warn) 25%, var(--rule)); border-left: 3px solid var(--warn); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, var(--surface)); scroll-margin-top: 100px; }
 .erp-projection-basis .erp-time-label { color: var(--warn); }
 .erp-projection-basis .erp-report-range { background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
 .erp-projection-window { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-block: 12px; }
 .erp-overview .erp-projection-basis .erp-profit-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 12px; border-top: 1px solid var(--rule); }
 .erp-overview .erp-profit-exposure .erp-profit-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.erp-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.erp-overview-grid > * { min-width: 0; }
-.erp-overview-profit { grid-column: 1 / -1; }
-.erp-overview .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; padding-block: 4px; }
-.erp-overview .erp-profit-metrics > div { border: 0; padding: 0; }
-.erp-overview .erp-profit-metrics dt { flex-wrap: wrap; }
-.erp-overview .erp-metric-hint { width: 24px; min-width: 24px; height: 24px; padding: 0; }
-.erp-overview .erp-profit-metrics dd { margin-top: 2px; font-size: 18px; font-weight: 500; line-height: 1.4; }
-/* Metric-level hint buttons stay quiet until the metric is hovered or the
-   button itself is keyboard-focused; touch devices without hover keep them visible. */
-.erp-overview .erp-profit-metrics .erp-metric-hint { opacity: 0; transition: opacity 120ms; }
-.erp-overview .erp-profit-metrics > div:hover .erp-metric-hint, .erp-overview .erp-profit-metrics .erp-metric-hint:focus-visible { opacity: 1; }
-@media (hover: none) {
-  .erp-overview .erp-profit-metrics .erp-metric-hint { opacity: 1; }
+.erp-overview-panel { overflow: clip; min-width: 0; padding: 0; gap: 0; border: 1px solid var(--rule); border-radius: 14px; box-shadow: none; }
+.erp-overview-profit > section:first-child { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.erp-overview-panel h3 { font-size: 14px; font-weight: 600; color: var(--accent-deep); margin-bottom: 6px; }
+.erp-overview-profit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: color-mix(in srgb, var(--paper-deep) 60%, var(--surface)); }
+.erp-overview-grid:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.34fr); border-top: 1px solid var(--rule); }
+.erp-overview-profit > section, .erp-overview-grid > section { min-width: 0; padding: 10px clamp(12px, 1.45cqi, 26px); }
+.erp-overview-profit > section + section, .erp-overview-grid > section + section { border-left: 1px solid var(--rule); }
+.erp-overview-comparison, .erp-overview-roi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.erp-overview .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 4px; }
+.erp-overview .erp-profit-metrics > div { min-width: 0; border: 0; padding: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; }
+.erp-overview .erp-profit-metrics dt { min-width: 0; overflow-wrap: anywhere; color: var(--ink-soft); font-size: 13px; line-height: 24px; }
+.erp-overview .erp-profit-metrics dd { margin: 0; font-size: 15px; font-weight: 600; line-height: 24px; min-width: 0; }
+.erp-overview-profit .erp-profit-metrics > div:first-child { display: block; }
+.erp-overview-profit .erp-profit-metrics > div:first-child dd { font-size: clamp(24px, 2.5cqi, 29px); line-height: 1.25; letter-spacing: -0.02em; }
+.erp-overview-grid .erp-profit-metrics > div { justify-content: space-between; }
+.erp-overview-grid .erp-profit-metrics dd { margin-left: auto; text-align: right; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 5%; }
+.erp-overview-grid #fee-card { margin-top: 4px; color: var(--ink-soft); font-size: 13px; }
+.erp-overview-grid #fee-card > div { gap: 6px; }
+.erp-overview-grid #fee-card-close { width: 24px; min-width: 24px; height: 24px; }
+@media (hover: hover) {
+  .erp-overview-grid #fee-card:not(:hover, :focus-within) #fee-card-close { opacity: 0; }
 }
-.erp-overview-missing { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
-.erp-overview-primary .erp-profit-metrics dd { font-size: 30px; font-weight: 600; }
-.erp-overview-primary { border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
-.erp-overview-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
-.erp-overview-comparison > div { min-width: 0; }
-.erp-overview-comparison h4 { margin: 0 0 8px; color: var(--ink-soft); font-size: 13px; font-weight: 600; }
-.erp-overview .erp-overview-comparison .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-.erp-overview-roi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
-.erp-overview-roi-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; min-width: 0; }
-.erp-overview-roi-pair > div { min-width: 0; }
-.erp-overview .erp-overview-roi .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-.erp-overview-profit > div { min-width: 0; }
-@media (max-width: 900px) {
-  .erp-overview-grid, .erp-overview-comparison, .erp-overview-roi { grid-template-columns: minmax(0, 1fr); }
+.erp-overview-grid #fee-card-rate { margin-left: auto; color: var(--ink); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.erp-overview .erp-metric-hint {
+  display: inline-block; min-width: 24px; vertical-align: baseline; max-width: 100%; height: auto; min-height: 24px; padding: 0;
+  border-radius: 3px; font: inherit; color: inherit; letter-spacing: inherit; text-align: inherit;
+  font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; cursor: help;
 }
-@media (max-width: 480px) {
-  .erp-overview .erp-profit-exposure .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .erp-overview .erp-projection-basis .erp-profit-metrics { grid-template-columns: minmax(0, 1fr); }
-  .erp-overview-primary .erp-profit-metrics dd { font-size: 24px; }
-  .erp-overview-roi-pair { grid-template-columns: minmax(0, 1fr); }
+.erp-metric-hint:is(:hover, :focus-visible) { text-decoration: underline dotted 1px; text-underline-offset: 4px; }
+.erp-overview .erp-report-range { color: var(--muted); font-size: 13px; }
+.erp-value-tooltip {
+  display: grid; gap: 4px; max-width: min(22rem, calc(100vw - 32px)); padding: 10px 13px;
+  font-size: 13px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere;
 }
-.erp-profit-grid { min-width: 0; max-width: 100%; border: 1px solid var(--rule); border-radius: 12px; font-family: var(--sans); font-size: 13px; }
-.erp-profit-grid.tabulator, .erp-profit-grid .tabulator-tableholder { background: var(--surface); }
-.erp-profit-grid.tabulator .tabulator-header {
-  background: var(--table-heading);
-  color: var(--ink-soft);
-  border-bottom: 1px solid var(--rule);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.6;
+.erp-hint-context { white-space: pre-line; border-top: 1px solid var(--rule); padding-top: 5px; font-size: 12px; color: var(--ink-soft); }
+@container (min-width: 1500px) {
+  .erp-overview-grid > section { padding-inline: 2cqi; }
+  .erp-overview-grid .erp-profit-metrics dd { font-size: 17px; }
+  .erp-overview-grid .erp-profit-metrics dt { font-size: 14px; }
 }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col {
-  background: var(--table-heading);
-  border-right-color: var(--table-line);
+@container (max-width: 875px) {
+  .erp-overview-grid:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp-overview-grid .erp-order-risk { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--rule); }
+  .erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .erp-overview-grid .erp-order-risk .erp-profit-metrics > div { display: block; }
+  .erp-overview-grid .erp-order-risk .erp-profit-metrics dd { text-align: left; }
 }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col[aria-sort]:hover { background: var(--table-hover); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-group-cols { border-top-color: var(--table-line); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-frozen.tabulator-frozen-left { border-right: 1px solid var(--rule); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-sorter { color: var(--muted); }
-.erp-profit-grid .tabulator-row { background: var(--surface); color: var(--ink); }
-.erp-profit-grid .tabulator-cell { padding: 14px; border-right-color: var(--rule); }
-.erp-profit-grid.tabulator .tabulator-row .tabulator-cell.tabulator-frozen-left { background: var(--surface); border-right: 1px solid var(--rule); }
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-content { padding: 6px 10px; }
-.erp-profit-product { display: flex; align-items: center; gap: 12px; min-width: 0; }
+@container (max-width: 680px) {
+  .erp-overview-profit { grid-template-columns: minmax(0, 1fr); }
+  .erp-overview-profit > section + section { border-left: 0; border-top: 1px solid var(--rule); }
+  .erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 20px; }
+  .erp-overview-grid .erp-order-risk .erp-profit-metrics > div { display: flex; }
+}
+@container (max-width: 520px) {
+  .erp-profit-controls .erp-shop-picker { width: 100%; }
+  .erp-profit-dates { width: 100%; gap: 6px; }
+  .erp-profit-dates > label { flex: 1 1 170px; }
+  .erp-overview-grid:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .erp-overview-grid > section + section { border-left: 0; border-top: 1px solid var(--rule); }
+  .erp-overview-heading > div:last-child { margin-left: auto; }
+  .erp-overview .erp-profit-metrics dt { font-size: 12px; }
+  .erp-overview-profit .erp-profit-metrics > div + div { gap: 0 4px; }
+}
+.erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; max-height: min(72vh, 880px); overflow: auto; }
+.erp-profit-grid .erp-table-column { position: sticky; top: 0; z-index: 2; }
+.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; }
+.erp-profit-grid .erp-profit-pick { left: 0; width: var(--pick-width); min-width: var(--pick-width); padding-inline: 10px; text-align: center; }
+.erp-profit-grid .erp-profit-frozen { left: var(--pick-width); width: var(--product-width); min-width: var(--product-width); max-width: var(--product-width); border-right: 1px solid var(--rule); }
+.erp-profit-grid .erp-table-cell.erp-profit-frozen { background: var(--surface); }
+.erp-profit-grid .erp-table-column:is(.erp-profit-pick, .erp-profit-frozen) { z-index: 3; }
+.erp-profit-grid .erp-table-number { min-width: 100px; }
+.erp-profit-grid .erp-table-action { padding-inline: 0; }
+@media (max-width: 767px) {
+  .erp-profit-grid { --product-width: clamp(112px, 42vw, 180px); }
+  .erp-profit-grid .erp-profit-frozen { padding-inline: 6px; }
+  .erp-profit-id-row { flex-wrap: wrap; }
+}
+.erp-profit-product { display: flex; overflow-wrap: anywhere; align-items: center; gap: 12px; min-width: 0; }
 .erp-profit-product-facts { flex: 1 1 0; min-width: 0; }
 .erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
 .erp-profit-product > button { flex: 0 0 48px; }
+
 .erp-profit-title { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
 .erp-profit-no-image { flex: 0 0 48px; color: var(--muted); font-size: 11px; }
 .erp-profit-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
@@ -112,10 +129,11 @@
   .erp-profit-metrics dd { font-size: 19px; }
   .erp-profit-product { gap: 6px; }
   .erp-profit-product img { width: 32px; height: 32px; }
-  .erp-profit-product > button, .erp-profit-no-image { flex-basis: 32px; }
+  .erp-profit-product > button { flex-basis: 32px; }
+
+  .erp-profit-no-image { flex-basis: 36px; white-space: nowrap; }
 }
 
-.erp-profit-grid.tabulator .tabulator-header .tabulator-col-title { font-size: 12px; font-weight: 600; line-height: 1.3; }
 
 /* 商品列：SPU ID 与单行复制按钮同一行，ID 可换行、按钮不被压缩。 */
 .erp-profit-id-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -123,3 +141,66 @@
 .erp-copy-id { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 11px; line-height: 18px; cursor: pointer; }
 .erp-copy-id:hover { border-color: var(--muted); color: var(--ink); }
 .erp-copy-id:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.erp-scope-bar { border-bottom: 1px solid var(--rule); padding-block: 6px; }
+.erp-scope-bar [aria-pressed=true] { box-shadow: inset 0 -3px currentColor; border-radius: 0; font-weight: 650; }
+.erp-focus-drawer { justify-content: flex-end; padding: 0; }
+.erp-focus-drawer [role=dialog] { max-width: min(100vw, 30rem); height: 100dvh; max-height: 100dvh; border-radius: 0; }
+.erp-order-risk .erp-profit-metrics > div:has(#sum-return-count) { padding-left: .65rem; }
+.erp-profit-frozen button[aria-pressed=true] { color: #b6770d; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; }
+@media (max-width: 760px) {
+  .erp-overview-grid:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .erp-overview-grid .erp-order-risk { grid-column: 1/-1; }
+  .erp-overview-grid .erp-profit-metrics > div { flex-wrap: wrap; }
+  .erp-overview-grid dd { overflow-wrap: anywhere; }
+}
+
+/* Scope controls and detail filters use the same control height. */
+.erp-detail-filters .erp-spu-selection { min-width: 0; flex: 1 1 32rem; }
+.erp-detail-filters .erp-section-heading { font-size: var(--erp-control-font-size); font-weight: 500; }
+.erp-detail-filters .erp-spu-selection-field { min-height: 32px; padding-block: 0; }
+.erp-detail-search { display: flex; align-items: center; gap: 8px; flex: 1 1 24rem; max-width: 34rem; }
+.erp-detail-search > :first-child { flex: 1; min-width: 0; }
+.erp-detail-filters [data-slot=trigger] { width: auto; }
+.erp-product-media { display: grid; place-items: center; flex: 0 0 48px; gap: 4px; }
+.erp-product-media button[aria-pressed] { width: 32px; min-width: 32px; padding: 0; font-size: 18px; }
+.erp-product-media img { width: 48px; height: 48px; object-fit: contain; }
+.erp-product-media .erp-profit-no-image { white-space: nowrap; }
+.erp-product-media + .erp-profit-product-facts .erp-copy-id { min-width: 0; height: 24px; min-height: 24px; }
+.erp-focus-empty { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 32px 16px; }
+.erp-focus-empty h2 { flex-basis: 100%; text-align: center; }
+.erp-focus-drawer [role=dialog] { overflow-wrap: anywhere; }
+.erp-focus-drawer h2 { padding-inline-end: 32px; }
+.erp-focus-drawer textarea { min-height: 84px; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { column-gap: clamp(16px, 2cqi, 32px); }
+.erp-overview-grid .erp-order-risk h3 small { color: var(--muted); font-weight: 400; }
+@container (min-width: 670px) and (max-width: 1010px) {
+  .erp-profit-controls .erp-shop-picker { width: 280px; }
+}
+@container (max-width: 355px) {
+  .erp-profit-toolbar .erp-profit-dates { grid-template-columns: minmax(0,1fr); }
+  .erp-profit-toolbar .erp-profit-dates > label { max-width: none; }
+}
+@container (max-width: 660px) {
+  .erp-profit-toolbar [aria-label="快捷日期范围"] button { width: 100%; }
+  .erp-profit-toolbar [aria-label="快捷日期范围"] { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .erp-profit-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp-profit-dates > label { width: auto; min-width: 0; }
+  .erp-profit-dates input { min-width: 0; }
+}
+@media (max-width: 760px) {
+  .erp-scope-bar { gap: 4px; }
+  .erp-scope-bar button { padding-inline: 8px; }
+  .erp-product-media { flex-basis: 36px; }
+  .erp-detail-search > button { width: 100%; }
+  .erp-product-media img { width: 32px; height: 32px; }
+  .erp-detail-filters .erp-spu-selection-heading, .erp-detail-search { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .erp-detail-filters .erp-spu-selection-heading > *, .erp-detail-search > :first-child { grid-column: 1/-1; min-width: 0; }
+  .erp-detail-filters .erp-spu-selection-heading h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .erp-detail-filters .erp-spu-selection-heading > div:last-child button { flex: 1; }
+  .erp-detail-filters .erp-spu-pending { flex-basis: 100%; }
+  .erp-detail-heading > div { width: 100%; }
+  .erp-detail-heading #sort-note { margin-inline-end: auto; }
+  .erp-overview-heading > div:first-child { flex: 1; min-width: 0; }
+}

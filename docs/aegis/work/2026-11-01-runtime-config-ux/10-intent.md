@@ -2,7 +2,7 @@
 
 授权：用户于 2026-11-01 确认产品默认流程，并明确要求完成开发。
 
-依据：[产品与技术方案](../../../plans/2026-11-01-runtime-config-ux-design.md)。范围为运行配置 UI、只读检查、原子发布、相关测试和契约；不改生产数据或服务、不改插件。
+依据：[产品与技术方案](../../../archive/2026-12-15/plans/2026-11-01-runtime-config-ux-design.md)。范围为运行配置 UI、只读检查、原子发布、相关测试和契约；不改生产数据或服务、不改插件。
 
 开始快照：Windows 主工作区 `codex/runtime-config-ux-plan`，HEAD `d5a2e0a862625e21af47da09d88bd89295a6ed24`，与 origin 同步且开始时干净；同步主干 `8b082808a025c4250852c683ae2ebc54c11df47b`。后端由独立 `runtime-config-ux-backend` 工作区编写，父会话接收四个文件。代码/测试所有权互不交叉。
 

@@ -59,6 +59,22 @@ describe('useRealtimeRead', () => {
     expect(result.current.error).toBe('HTTP 429 (429) · 请在 20 秒后重试');
   });
 
+  it('expires a closed finance detail cooldown without refetching the hidden detail', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValue(json({}, 429, { 'Retry-After': '20' }));
+    vi.stubGlobal('fetch', fetcher);
+    const { result, rerender } = renderHook(({ path }: { path: string | null }) =>
+      useRealtimeRead({ root: '/tts', path }), { initialProps: { path: '/v2/finance/payout' as string | null } });
+    await resolveIn();
+    expect(result.current.blocked).toBe(true);
+    rerender({ path: null });
+    await resolveIn(19000);
+    expect(result.current.blocked).toBe(true);
+    await resolveIn(1100);
+    expect(result.current.blocked).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('arms a Retry-After fence, blocks retry and clears blocked when the fence expires', async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue(json({}, 429, { 'Retry-After': '20' })); vi.stubGlobal('fetch', fetcher);

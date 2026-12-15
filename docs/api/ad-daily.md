@@ -10,9 +10,13 @@
 - 数据：`GET /v2/reporting/ad-daily`
 - 筛选项：`GET /v2/reporting/ad-daily/options`
 - 最低角色：`readonly`
-- 导航入口：控制台的“广告日明细”快捷卡片
+- 导航入口：经营分析 → 广告日明细
 
 页面和 API 均只读，不触发上游请求，也不修改广告数据。
+
+## 当日数据
+
+今天可查看 T+0 累计快照。完整的 `today` 数据与历史 `daily` 校准共用 `plugin.ad_daily`，不可跨轮次求和。分片暂存不代表轮次已完成，历史 coverage 只统计 daily。日期展示采用越南时间。排查采集延迟见[广告同步运维](../ops/analytics-sync.md)。
 
 ## 页面行为
 

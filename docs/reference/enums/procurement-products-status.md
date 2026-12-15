@@ -24,7 +24,7 @@
 ### `procurement_accounts.status`
 
 | 等级 |  值 | 含义（推断） | 实测 n |
-| --- | --- | ---: |
+| --- | --- | --- | ---: |
 | 🟡 |  `normal` | 正常 | 2 |
 | 🟡 |  `active` | 活跃 | 1 |
 | 🟡 |  `NULL` | 未同步 | 1 |
@@ -37,7 +37,7 @@
   - 🟡 ``skip`` — 已跳过
   - 🟡 ``active`` — 活跃（罕见，可能语义同 success）
   - 🟡 ``NULL`` — 未同步
-  - …（其余 3 个见下方"## 取值"表）
+  - 账号状态的另外 3 条记录见上方 `procurement_accounts.status` 表。
 
 
 ## 已知 gap

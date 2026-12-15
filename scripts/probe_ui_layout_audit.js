@@ -471,11 +471,11 @@ function measure() {
 
   // 2) 填充失配：表格容器与内容宽度差 > 80px；空表（内容宽 0）不计。
   for (const holder of document.querySelectorAll(
-    ".tabulator-tableholder, .table-wrap, .op-table-wrap, .table-responsive",
+    ".erp-table-scroll, .table-wrap, .op-table-wrap, .table-responsive",
   )) {
     const hr = holder.getBoundingClientRect();
     if (hr.width < 200) continue;
-    const inner = holder.querySelector("table, .tabulator-table");
+    const inner = holder.querySelector("table");
     if (!inner) continue;
     const ir = inner.getBoundingClientRect();
     if (ir.width < 20) continue; // 空表占位，不是失配

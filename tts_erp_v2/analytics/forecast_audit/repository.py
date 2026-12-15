@@ -12,6 +12,8 @@ from sqlalchemy import and_, insert, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.finance import source as finance_source
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ
 from tts_erp_v2.db.models.after_sales import Case
 from tts_erp_v2.db.models.commerce import SalesOrder, SalesOrderLine
 from tts_erp_v2.db.models.finance import SettlementComponent as Component
@@ -77,7 +79,8 @@ def _check_transactions(session: Session, items: Sequence[Observation]) -> None:
             )
             .where(Tx.id.in_(part))
         )
-        for key, order, line, case, amount, currency in session.execute(stmt):
+        lookup = finance_source.evidence(part) if FINANCE_NEXT_READ else stmt
+        for key, order, line, case, amount, currency in session.execute(lookup):
             ledger[key] = ({order, line, case} - {None}, amount, currency)
     for item in items:
         current = item.evidence.source == "erp_settlement"

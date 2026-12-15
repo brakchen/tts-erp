@@ -24,12 +24,22 @@ def source_status(
 ) -> dict[str, object]:
     today = now.astimezone(REPORTING_TIMEZONE).date()
     batch = session.execute(latest_batch(now)).first()
-    hourly = batch is not None and batch.as_of_date == today
+    midnight = now.astimezone(REPORTING_TIMEZONE).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    basis = "missing"
+    if batch:
+        if batch.as_of_date == today:
+            basis = "intraday"
+        elif batch.cutoff_at == midnight:
+            basis = "daily"
+        else:
+            basis = "previous_intraday"
     expiry = now - timedelta(minutes=90)
     result: dict[str, object] = {
-        "basis": ("intraday" if hourly else "daily") if batch else "missing",
+        "basis": basis,
         "cutoff": batch.cutoff_at.isoformat() if batch else None,
-        "stale": bool(hourly and batch and batch.cutoff_at < expiry),
+        "stale": bool(batch and basis != "daily" and batch.cutoff_at < expiry),
     }
     if (end and end < today) or (start and start > today):
         return result

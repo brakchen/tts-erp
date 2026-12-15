@@ -25,7 +25,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tts_erp_v2.sync_worker import execution
 from tts_erp_v2.sync_worker import main as main_mod
 from tts_erp_v2.sync_worker.main import main
 
@@ -240,51 +239,34 @@ def test_run_one_job_unknown_name_returns_2(
     assert "tiktok.orders" in err  # at least one known job listed
 
 
-def test_run_one_job_dispatches_tiktok_job(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """For an is_tiktok job, _run_tiktok_job is the dispatch target."""
-    fake_factory = MagicMock(name="session_factory")
-    seen: dict = {}
+def test_run_one_job_dispatches_tiktok_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tts_erp_v2.sync_worker import queue
 
-    def fake_tiktok(spec, sf):
-        seen["spec"] = spec
-        seen["sf"] = sf
-
-    monkeypatch.setattr(execution, "_run_tiktok_job", fake_tiktok)
-    monkeypatch.setattr(execution, "_run_system_job", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "tts_erp_v2.db.base.get_session_factory",
-        lambda *a, **k: fake_factory,
-    )
-
-    rc = main_mod._run_one_job("tiktok.orders")
-    assert rc == 0
-    assert seen["spec"].job_name == "tiktok.orders"
-    assert seen["sf"] is fake_factory
+    factory = MagicMock()
+    submit = MagicMock(return_value=42)
+    wait = MagicMock()
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
+    monkeypatch.setattr(queue, "submit", submit)
+    monkeypatch.setattr(queue, "wait_for_run", wait)
+    assert main_mod._run_one_job("tiktok.logistics") == 0
+    submit.assert_called_once_with(factory, "tiktok.logistics", "cli")
+    wait.assert_called_once_with(factory, 42)
 
 
 def test_run_one_job_dispatches_system_job(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """For a system job (token.refresh), _run_system_job is the target."""
-    fake_factory = MagicMock(name="session_factory")
-    seen: dict = {}
+    """Token refresh must wait for its worker batch, never run in the CLI."""
+    from tts_erp_v2.sync_worker import queue
 
-    def fake_system(spec, sf):
-        seen["spec"] = spec
-        seen["sf"] = sf
-
-    monkeypatch.setattr(execution, "_run_system_job", fake_system)
-    monkeypatch.setattr(execution, "_run_tiktok_job", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "tts_erp_v2.db.base.get_session_factory",
-        lambda *a, **k: fake_factory,
-    )
-
-    rc = main_mod._run_one_job("token.refresh")
-    assert rc == 0
-    assert seen["spec"].job_name == "token.refresh"
+    factory = MagicMock()
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
+    submit, wait = MagicMock(return_value=42), MagicMock()
+    monkeypatch.setattr(queue, "submit", submit)
+    monkeypatch.setattr(queue, "wait_for_run", wait)
+    assert main_mod._run_one_job("token.refresh") == 0
+    submit.assert_called_once_with(factory, "token.refresh", "cli")
+    wait.assert_called_once_with(factory, 42)
 
 
 # ─── main() dispatch ───────────────────────────────────────────────
@@ -339,8 +321,7 @@ def test_main_daemon_registers_signal_handlers_and_starts(
 def test_main_daemon_signal_handler_shuts_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The handler installed for SIGTERM/SIGINT should call sched.shutdown
-    and sys.exit(0) — that is what lets systemd stop the worker cleanly."""
+    """SIGTERM drains outside the scheduler thread, even on repeated signals."""
     monkeypatch.setenv("TTS_ERP_DB_URL", "postgresql+psycopg://x/y")
     monkeypatch.setenv("TTS_ERP_FERNET_KEY", "abc")
 
@@ -364,12 +345,21 @@ def test_main_daemon_signal_handler_shuts_down(
         lambda signum, handler: captured_handler.setdefault(signum, handler),
     )
 
-    main([])
-    handler = captured_handler[15]  # SIGTERM
-    with pytest.raises(SystemExit) as exc:
+    from threading import current_thread
+
+    scheduler_thread = current_thread()
+
+    def interrupt():
+        handler = captured_handler[15]
         handler(15, None)
-    assert exc.value.code == 0
-    fake_sched.shutdown.assert_called_once()
+        handler(15, None)
+
+    threads = []
+    fake_sched.shutdown.side_effect = lambda wait: threads.append(current_thread())
+    fake_sched.start.side_effect = interrupt
+    assert main([]) == 0
+    assert threads[0] is not scheduler_thread
+    fake_sched.shutdown.assert_called_once_with(wait=True)
 
 
 def test_main_list_runs_without_db(

@@ -25,6 +25,8 @@ const partial: ForecastMetrics = {
   signedProcessingContributionCny: '28.85', signedUnbilledFullLossRate: '0.08',
   signedApplicationRiskOrderCount: 1, ageOver21OrderCount: 1, fallbackCostLineCount: 2,
   confirmedOrderCount: 1, confirmationRate: '0.33333333',
+  pendingOrderCount: 1, provisionalOrderCount: 1, missingObservationCount: 0,
+  matchedExpectedCny: '38.00',
   actualContributionCny: null, expectedMinusActualCny: null, stressMinusActualCny: null, v14MinusActualCny: null,
   matchedActualCny: '37.12', matchedExpectedMinusActualCny: '0.88', matchedStressMinusActualCny: '-1.22',
   matchedV14MinusActualCny: null,
@@ -82,12 +84,62 @@ describe('未结清利润', () => {
     const full = shopRow(/整批结算/);
     expect(full.getByText('部分确认')).toBeVisible();
     expect(full.getByText('33.33%')).toBeVisible();
-    expect(full.getAllByText('—')).toHaveLength(4);
+    expect(full.queryByText('—')).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: '整批实际利润' })).toBeNull();
     const matched = shopRow(/仅核对已确认订单/);
+    expect(matched.getByText('¥38.00')).toBeVisible();
     expect(matched.getByText('¥37.12')).toBeVisible();
     expect(matched.getByText('+¥0.88')).toBeVisible();
     expect(matched.getByText('-¥1.22')).toBeVisible();
     expect(matched.getByText('—')).toBeVisible();
+  });
+
+  it('explains the forecast on hover and opens the same help on press', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(response()));
+    page();
+    const button = await screen.findByRole('button', { name: '成本回退行数' });
+    const user = userEvent.setup();
+    await user.hover(document.body);
+    await user.hover(button);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('一笔订单可能有多行');
+    await user.click(button);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('店铺中位价或默认价');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('shows current waiting reasons even before the first confirmation', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(response({
+      ...partial, confirmedOrderCount: 0, confirmationRate: '0', missingObservationCount: 1,
+      matchedExpectedCny: null, matchedActualCny: null, matchedExpectedMinusActualCny: null,
+      matchedStressMinusActualCny: null,
+    })));
+    page();
+    const review = within(await screen.findByRole('table', { name: '整批结算复盘' }));
+    expect(screen.getByText(/可选择更早的收盘日期/)).toBeVisible();
+    for (const name of ['待出账', '有账待核', '缺少记录']) {
+      expect(review.getByRole('columnheader', { name })).toBeVisible();
+    }
+    expect(shopRow(/整批结算/).getByText('0.00%')).toBeVisible();
+    expect(review.queryByText('—')).toBeNull();
+    expect(screen.queryByRole('table', { name: /仅核对/ })).toBeNull();
+  });
+
+  it('includes fully confirmed shops in the partial batch breakdown', async () => {
+    const data = response();
+    data.rows = [
+      { ...data.rows[0], outstandingOrderCount: 1, confirmationRate: '1', pendingOrderCount: 0,
+        provisionalOrderCount: 0, actualContributionCny: '37.12', expectedMinusActualCny: '0.88', stressMinusActualCny: '-1.22' },
+      { ...partial, shopPk: 8, shopName: 'TEST_乙店', outstandingOrderCount: 2, confirmedOrderCount: 0,
+        confirmationRate: '0', matchedExpectedCny: null, matchedActualCny: null, matchedExpectedMinusActualCny: null,
+        matchedStressMinusActualCny: null },
+    ];
+    vi.stubGlobal('fetch', async () => Response.json(data));
+    page();
+    const table = await screen.findByRole('table', { name: /仅核对/ });
+    expect(shopRow(/整批结算/).getByText('¥37.12')).toBeVisible();
+    expect(shopRow(/仅核对/).getByText('¥37.12')).toBeVisible();
+    expect(within(table).queryByText('TEST_乙店')).toBeNull();
   });
 
   it('requires explicit selection of a restatement and resets it for another day or shop', async () => {
@@ -115,6 +167,7 @@ describe('未结清利润', () => {
   it('shows actuals and all three forecast deltas after complete confirmation', async () => {
     vi.stubGlobal('fetch', async () => Response.json(response({
       ...partial, confirmedOrderCount: 3, confirmationRate: '1', actualContributionCny: '112.10',
+      pendingOrderCount: 0, provisionalOrderCount: 0,
       expectedMinusActualCny: '16.75', stressMinusActualCny: '-8.90', v14MinusActualCny: '-12.08',
     })));
     page();
@@ -139,7 +192,7 @@ describe('未结清利润', () => {
   });
 
   it('rejects inconsistent partial actuals, missing rates and non-decimal amounts', () => {
-    for (const invalid of [{ actualContributionCny: '1.00' }, { unbilledFullLossRate: undefined }, { stressContributionCny: 23 }]) {
+    for (const invalid of [{ pendingOrderCount: 2 }, { actualContributionCny: '1.00' }, { unbilledFullLossRate: undefined }, { stressContributionCny: 23 }]) {
       expect(() => decodeOutstandingProfit({ ...response(), totals: { ...partial, ...invalid } })).toThrow();
     }
   });

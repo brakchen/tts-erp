@@ -28,6 +28,8 @@ from tts_erp_v2.access._context import user_label_var, user_pages_var
 from tts_erp_v2.accounts.pages import navigation_pages
 from tts_erp_v2.api.deps import require_role_at_least
 from tts_erp_v2.api.v2 import frontend_pages
+from tts_erp_v2.api.v2.alibaba_refunds import require_session
+from tts_erp_v2.api.v2.finance import require_finance
 
 router = APIRouter(prefix="/v2/pages", tags=["pages"])
 
@@ -290,9 +292,15 @@ def spu_roi_page(request: Request) -> HTMLResponse:
 
 
 @router.get("/focused-spus", response_class=HTMLResponse)
-def focused_spus_page(request: Request) -> HTMLResponse:
+def focused_spus_page(request: Request) -> RedirectResponse:
   """Shared React profitability page; all business values remain API-owned."""
-  return frontend_pages.render_frontend_page(request, "focused-spus")
+  prefix = request.scope.get("root_path", "").rstrip("/")
+  params = {"scope": "focused"}
+  for key in ("shop_pk", "w_start", "w_end", "q", "sort", "order", "limit"):
+    if key in request.query_params:
+      params[key] = request.query_params[key]
+  return RedirectResponse(f"{prefix}/v2/pages/spu-roi?{urlencode(params)}",
+                          status_code=307, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/manual-costs", response_class=HTMLResponse)
@@ -306,6 +314,11 @@ def manual_costs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse
 # auth (see docs/archive/browser-login-design.md).
 #
 # NOT TO ADD BACK: <details>API token (paste once; stored in localStorage)</details>
+
+
+@router.get("/finance", response_class=HTMLResponse, dependencies=[Depends(require_finance)])
+def finance_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "finance")
 
 
 @router.get("/bi-cockpit", response_class=HTMLResponse)
@@ -380,14 +393,9 @@ def intercept_stats_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLRespo
   return frontend_pages.render_frontend_page(request, "intercept-stats")
 
 
-@router.get("/buy-assistant-refunds", response_class=HTMLResponse)
-def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """buy-assistant 退款记录查看页。
-
-  功能：插件「退款管理」上报的退款订单台账（订单号/已退货/来源/创建者/时间）。
-  已迁移内容在 frontend/src/pages/buy-assistant-refunds/。
-  """
-  return frontend_pages.render_frontend_page(request, "buy-assistant-refunds")
+@router.get("/alibaba-refunds", response_class=HTMLResponse, dependencies=[Depends(require_session)])
+def alibaba_refunds_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "alibaba-refunds")
 
 
 # ── enum-map 管理页面 ─────────────────────────────────────────────────

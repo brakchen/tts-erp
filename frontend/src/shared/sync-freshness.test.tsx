@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SyncFreshness } from './sync-freshness';
 
@@ -100,4 +100,31 @@ describe('global header sync freshness', () => {
     render(<SyncFreshness root="/tts" />);
     await waitFor(() => expect(screen.getByText('同步状态加载失败')).toBeVisible());
   });
+});
+
+it.each([['ad_daily', '广告消耗'], ['ad_status', '广告状态']])('shows shop freshness for %s', async (key, label) => {
+  stubFetch({ ...overview, sources: [{ ...overview.sources[0], key, label, severity: 'warn',
+    shop_summary: { healthy: 1, badge: '1 店异常', threshold_minutes: 90, shops: [
+      { shop_id: 'TEST_a', name: 'TEST 甲店', synced_at: null, severity: 'unknown' },
+      { shop_id: 'TEST_b', name: 'TEST 乙店', synced_at: overview.server_time, severity: 'ok' },
+    ] },
+  }] });
+  render(<SyncFreshness root="/tts" />);
+  const trigger = await screen.findByRole('button', { name: new RegExp(label) });
+  expect(within(trigger).getByText('1 店异常')).toHaveAttribute('data-color', 'warning');
+  fireEvent.mouseEnter(trigger);
+  const panel = screen.getByRole('region', { name: label + '同步情况' });
+  expect(panel).toHaveTextContent('1/2 正常');
+  expect(panel).toHaveTextContent('TEST 甲店—暂无数据');
+  expect(panel).toHaveTextContent('TEST 乙店12/12 09:00正常');
+  expect(panel).toHaveTextContent('90 分钟');
+  fireEvent.mouseLeave(panel);
+  await waitFor(() => expect(panel).not.toBeInTheDocument());
+  fireEvent.mouseEnter(trigger);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });

@@ -6,16 +6,16 @@
 >
 > **本文职责**：把飞书定义的概念、口径和高层公式展开成可直接指导开发、测试和审查的详细契约，包括时间边界、状态判定、数据库字段、去重、币种、精度、空值、接口范围与兼容要求。本文不重新拥有或改写业务概念；与飞书冲突时以飞书为准，并应先修正文档差异，再改代码。
 >
-> **目标状态**：当前指标与预测指标分离。本文描述已确认的目标口径；现有实现尚未完全符合的地方集中列在 §11，不能把旧代码行为反向解释为业务口径。
+> **目标状态**：当前指标与预测指标分离。下文区分经营窗口、历史风险样本和 V15 估值。§11 单列严格全损判定。
 
 ## 标准页的 V15 预测净利润
 
-2026-12-13 起，SPU ROI 标准页的预计最终收支采用与[经营驾驶舱](profit-forecast-audit.md#经营概览的预测净利)相同的订单贡献。以下约定适用于 `profit_basis=model`。当前收支、ROI、历史风险样本及原接口默认值沿用原口径。
+SPU ROI V2 的全店和关注视图采用与[经营驾驶舱](profit-forecast-audit.md#经营概览的预测净利)相同的订单贡献来源。以下约定适用于 `profit_basis=model`，先说明全店经营，再说明关注名单如何改变汇总范围。
 
 - 单店和全部店铺默认看越南当天。选择「今天」时，起止日均取当前越南日期，广告消耗使用当日已入库的累计值。选择「全部历史」时，不指定日期边界，包含越南当天，销售、广告、成本和利润共用这个范围。手动指定日期时按所选边界查询。订单按越南创建日归属，缺创建时间时使用付款时间。
-- 利润卡沿用「重点关注 SPU」的双栏布局。左栏依次显示净利润、净收入，右栏依次显示预计净利润、预计净收入。点击卡片右上角的「？」可核对两栏扣除的货本和广告费。
+- 利润卡并列展示当前和预计收支。核对时分别查看对应的货本与广告费。
 - 当前净利润 = 当前净收入 − 当前采购成本 − 当前广告消耗。当前净收入含已结算实收和未结算估算，不能当作已到账利润。
-- 预计净利润 = 预计净收入 − 预计消耗货本 − 同范围广告消耗。已结算使用实际贡献，未结清优先取越南今日最新 V15 盘中批次，暂无盘中批次时使用昨日正式 V15 批次的客观贡献。订单结清后，创建日的利润随之更新。30/90 天回看只影响历史风险等参考指标，不改变两栏收支。
+- 预计净利润 = 预计净收入 − 预计消耗货本 − 同范围广告消耗。已结算使用实际贡献，未结清优先取越南今日最新 V15 盘中批次，暂无盘中批次时使用昨日正式 V15 批次的客观贡献。若两者均缺，暂用昨日最后一次盘中快照并显示临时标识。订单结清后，创建日的利润随之更新。30/90 天回看只影响历史风险等参考指标，不改变两栏收支。
 - 订单贡献已经扣除货本。预计净收入按每笔广告前贡献加回该笔估值扣除的货本汇总，使用同一份结算、预测或补估证据。已收回商品的消耗货本为零，有回收概率的模型按未回收比例计货本。若已知订单贡献但无法核实其货本拆分，保留净利润，预计净收入和预计消耗货本显示「—」。
 - 同单涉及多个 SPU 时，按订单行销售额占整单销售额的比例分摊广告前贡献及其货本。同一 SPU 的多行合并计算。若销售额不完整或合计为零，改按件数分摊。权重仍不可用时保留整单已知金额，相关明细显示缺失。多商品订单的 SPU 利润是分摊估值。
 - 每个 SPU 只扣本商品的广告费。店铺合计按整店订单贡献减整店广告费计算，不受明细筛选或分页影响。未能关联商品的订单份额及广告费保留在店铺合计中，不能转给其他商品。因此可见明细之和可能与整店合计不同。
@@ -26,9 +26,15 @@
 
 ## 重点关注 SPU 的 V15 预计净利润
 
-重点关注页通过 `profit_basis=model_projection` 只替换预计净利润。经营概览和利润卡的「预计净利润」取同一个整店汇总，与相同店铺、相同起止日期的标准页 V15 预测净利润一致。关注清单限定明细，搜索、排序、分页和空关注清单均不改变整店汇总。当前净利润、商品排序与筛选继续按原口径处理。
+V2 的单店关注视图使用 `report_version=2&view=overview&scope=focused&profit_basis=model`。在同一快照内读取授权店铺完整目录、有效关注名单、明细候选。关注视图按当前名单回看所选越南经营日，默认今天。空名单不执行估值。无活动成员保留，零分母比率为 null。
 
-默认和清空起止日期时选择「全部历史」，包含越南当天，起始日不限。「今天」只查越南当天，与标准页相同。近 7 天、近 30 天、本月均含越南今天。昨天仍是上一个完整日。手动指定起始日或结束日时保留所选边界。缺失订单不计入预计净利润，覆盖情况可在利润口径说明中查看。预计净收入及全损风险保留历史样本口径，切换 30/90 天不会改变 V15 预计净利润。以下原有预测规则仅适用于保留样本口径的指标。
+整单贡献和估值货本先按全体订单行分配，未知商品保留权重。每单合并关注份额后仅记录一次覆盖，再扣范围内商品广告费。未关联消耗留在整店。只有广告时预计净利润为负广告费，命中订单全部缺估值时为 null。缺少成本拆分不抹除可用贡献。
+
+范围订单按主键去重。已完结退款按售后行归属回原订单日，其中退货退款仅含 `RETURN_AND_REFUND`。退款、退货退款、严格全损和国内取消均除以范围总单量。严格全损仍按完整订单证据独立判断，与退款可能重叠。
+
+无版本的 `model_projection` 仅用于旧客户端，保留整店汇总，要求整店授权。
+
+切换经营范围保留日期。近 7 天、近 30 天、本月均含越南今天。昨天是上一个完整日。手动指定起止边界时按所选日期查询，清空两端进入全部历史。
 
 ## 1. 责任边界与强制不变量
 
@@ -51,14 +57,14 @@
 
 ### 1.2 计算不变量
 
-- 当前事实/预测对象与预测样本是两套时间模型；页面经营日期不得被复用为预测样本窗口。
-- 当前指标和预测最终指标都跟随店铺、已应用的 SPU 范围和页面经营日期；独立 30/90 天成熟样本只提供预测风险率。
-- 预测只属于大盘 `totals`；单个 SPU 行没有产品意义上的预测内容。
+- 当前经营结果和 V15 都按所选经营日归属。历史风险样本独立回看，30/90 天选项不会改变 V15 预计净利润。
+- 全店与关注视图都提供商品及范围汇总的 V15 估值。完整名单决定关注大盘，名单内的明细筛选不改变大盘。
+
 - 订单级数量在大盘范围内按 `order_pk` 全局去重，不能把 SPU 行订单数相加。
 - 金额和件数按入选商品行聚合；同一订单含多个入选 SPU 时，订单只计一次，商品行金额各计一次。
 - 当前指标只使用截至计算时点已经确认的退款和全损事实；未来损失只进入预测指标。
 - 已结算实际到账不得再次扣平台费或预测损失；已经确认的退款不得重复扣除。
-- 采购成本和汇率使用计算当天的实时口径，不回溯到经营窗口或预测样本窗口。
+- 采购成本和汇率使用计算当天的实时口径，不回溯到经营窗口或历史风险样本窗口。
 - 所有计算在同一个只读 `REPEATABLE READ` 快照中完成，并共享 `calculated_at`、汇率和成本依据。
 - 前端只渲染服务端结果与说明，不复制业务阈值、状态判定或公式。
 
@@ -67,12 +73,12 @@
 本文统一使用以下术语：
 
 - **当前指标**：所选经营日期内，截至计算时点已经确认的业务事实，加上明确标识的未结算平台费估算。近期退款和全损尚未成熟时，它不是最终结果。
-- **预测样本**：避开最近 7 个完整自然日后，向前 30 天或 90 天内有送达/签收证据的已付款订单（含已结算和已送达未结算）。
-- **预测对象**：所选经营日期内，截至最新完整数据日仍未结算、未送达且尚未确认终局全损的订单。
-- **订单全损率 `p`**：预测样本内全损订单数除以已送达样本订单数；全损=已送达全损（终局物流全损或海外/送达后全额退款）+完结退货退款（RETURN_AND_REFUND）。跨境没有海外仓，退货退款无法重新入库销售，视同整单全损。
+- **历史风险样本**：避开最近 7 个完整自然日后，向前 30 天或 90 天内有送达/签收证据的已付款订单（含已结算和已送达未结算）。
+- **V15 估值范围**：按经营日归属的订单。已结算使用实际贡献，未结清使用可用的核算、补估或预测证据，覆盖缺口单独报告。
+- **订单全损率 `p`**：历史风险样本内全损订单数除以已送达样本订单数；全损=已送达全损（终局物流全损或海外/送达后全额退款）+完结退货退款（RETURN_AND_REFUND）。跨境没有海外仓，退货退款无法重新入库销售，视同整单全损。
 - **严格全损**：已付款订单的终局物流全损或海外/送达后全额退款；另计已到海外且终局退回的货到付款取消单所损失的货本。国内取消和部分退款不是整单全损。
 
-“成熟”只描述预测样本已经跨过观察等待期，不应把近期开单的当前指标称为“已经成熟”。
+“成熟”只描述历史风险样本已经跨过观察等待期，不应把近期开单的当前指标称为“已经成熟”。
 
 ---
 
@@ -80,17 +86,11 @@
 
 ### 2.1 店铺和 SPU 范围
 
-SPU ROI 支持 `scope=all` 查询全部有权访问的店铺，不能同时传 `shop_pk`。此模式使用统一越南经营日和预测样本，在同一个只读快照中计算、汇总、排序和分页；精确 SPU 与重点关注仍须单店。
+SPU ROI 支持 `scope=all` 查询全部有权访问的店铺，不能同时传 `shop_pk`。此模式使用统一越南经营日和历史风险样本，在同一个只读快照中计算、汇总、排序和分页；精确 SPU 与重点关注仍须单店。
 
-`shop_pk` 是单店查询的内部主键。SPU 范围由以下选择之一确定：
+`shop_pk` 是单店查询的内部主键。V2 的单店全店或多店大盘不随临时选择、搜索、上架状态、投广、排序或分页改变。关注大盘只由当前完整关注名单限定。临时 `spu_ids` 只用于单店全店查询。空关注名单返回空汇总和空明细。
 
-1. 默认活动范围 `ActivitySelection`；
-2. 精确 `spu_ids` 范围；
-3. 重点关注 `FocusedSelection`。
-
-页面搜索词 `q` 只影响行集合的展示，不得改变大盘 `totals`。精确 SPU 选择和重点关注集合属于业务范围，必须同时约束当前大盘和预测大盘。
-
-预测虽然不展示单 SPU 行，但用户选择部分 SPU 后，预测大盘只聚合这些 SPU 对应的订单和商品行。空 SPU 集合返回空结果，不得回退整店。
+例如同一订单含 A、B 两个商品，按销售额分得广告前贡献 60 元、40 元。A 广告费 8 元，B 广告费 5 元，另有 2 元广告无法关联。若没有其他业务，整店预计净利润为 85 元。只关注 A 时为 52 元，同时关注 A 和 B 时为 87 元，两种关注范围都只计一单。若仅在全店视图搜索 A，整店汇总仍是 85 元。
 
 ### 2.2 行级金额与大盘订单去重
 
@@ -119,58 +119,13 @@ SPU ROI 支持 `scope=all` 查询全部有权访问的店铺，不能同时传 `
 - 报表时区不再由店铺 region 决定，也不在跨店查询时回退 UTC。订单、取消、退款、全损、日级汇总、预测及关联页面展示共用越南日界；底层 UTC 存储与 `calculated_at` 时间戳不变。
 - 广告 `day` 是上游采集的日期标签；本次不移动或重写历史日级事实。
 
-### 3.3 预测样本窗口
+### 3.3 历史风险样本
 
-设：
+`projection_lookback_days` 是 overview 保留的风险样本参数。可取 30 或 90，默认 30。它与经营日期、模型批次时间独立。旧的样本全损率推算规则见[已下线的统计投影](../archive/2026-12-15/business/statistical-projection.md)。
 
-- `A`：越南时区的最新完整数据日，当前定义为计算日 `T` 的前一日，即 `A = T - 1`；
-- `G`：成熟等待期，固定为 `7` 个完整自然日；
-- `D`：预测回看天数，只允许 `30` 或 `90`，默认 `30`。
+### 3.4 V15 估值时点
 
-首尾均包含：
-
-```text
-sample_end   = A - G
-sample_start = sample_end - (D - 1)
-```
-
-因此：
-
-```text
-D = 30: [A - 36, A - 7]
-D = 90: [A - 96, A - 7]
-```
-
-若用今天 `T` 表示且 `A = T - 1`：
-
-```text
-30 天: [T - 37, T - 8]
-90 天: [T - 97, T - 8]
-```
-
-约束：
-
-- 页面只能切换 30 天和 90 天，不提供自定义预测样本日期；
-- 不自动从 30 天回退到 90 天；
-- 切换只改变预测样本和预测结果，不改变当前指标；
-- 样本订单仍按 `COALESCE(order_time, paid_at)` 归属；
-- 样本结果按 `calculated_at` 时已经确认的最终状态判断。
-
-### 3.4 预测对象时点
-
-预测对象使用与当前事实相同的 `w_start` / `w_end` 经营窗口，但预测风险率仍来自 §3.3 的独立成熟样本：
-
-```text
-订单归属日在所选经营窗口内
-AND 订单归属日 <= A
-AND 已付款
-AND 未结算
-AND 未送达
-AND 尚未确认终局全损
-AND 命中当前店铺/SPU 业务范围
-```
-
-未选择经营日期时，目标范围为截至 `A` 的全部历史风险订单；今天 `T` 的未完整数据不进入目标池。
+今天的订单可以进入估值。按文首批次顺序选择证据，不把同一订单的多个小时快照相加。正式批次复盘需要固定观测截点，不能用后来发布的账单修订回填当时尚不可见的凭证。详见[预测核对](profit-forecast-audit.md)。
 
 ### 3.5 实时估值时点
 
@@ -216,7 +171,7 @@ COMPLETED
 - `shipments.delivered_at IS NOT NULL`；
 - tracking event `action_code = 50101`。
 
-已完结集合只保留为旧 wire 字段（`projection_completed_*` / `completed_full_loss_rate`）的兼容口径，不再驱动预测。预测样本（§6.2）只取其中有送达证据的已付款子集：分母包含已结算和已送达未结算订单，不再包含已结算但未送达、国内取消但未送达的订单。
+已完结集合只保留为旧 wire 字段（`projection_completed_*` / `completed_full_loss_rate`）的兼容口径，不再驱动预测。历史风险样本只取其中有送达证据的已付款子集：分母包含已结算和已送达未结算订单，不再包含已结算但未送达、国内取消但未送达的订单。
 
 ### 4.3 严格全损订单
 
@@ -272,6 +227,7 @@ OR (
 | 有效销售额 | 已付款订单 GMV − 已确认退款金额 | 只扣当前已确认退款 |
 | 退款数 | 已确认退款订单数 | 一单多个 case 只计一次 |
 | 当前退款率 | 已确认退款订单数 ÷ 总单量 | 当前观察值，不作预测输入 |
+| 其中退货退款率 | 已完结退货退款订单数 ÷ 范围总单量 | 按范围内订单去重，分母包含未退款订单 |
 | 当前全损量 | 已确认严格全损订单数 | 使用 §4.3 |
 | 当前全损率 | 已确认严格全损订单数 ÷ 总单量 | 当前观察值，不作预测输入 |
 | 国内取消量 | 国内取消订单数 | 海外/终局全损取消不重复进入 |
@@ -313,17 +269,17 @@ current_net_revenue
 - 已结算实际到账已经包含平台费用与已反映退款，不再乘平台费率或全损率；
 - 未结算只估算平台费，并扣已经确认但尚未反映的退款；
 - 不得乘当前经营窗口退款率；
-- 不得乘 30/90 天预测样本的 `p`；
+- 不得乘 30/90 天历史风险样本的 `p`；
 - 已确认退款只扣一次。
 
 ### 5.3 平台费率
 
 `fee_rate_used` 解析优先级：
 
-1. 7 天内的 `reporting.shop_fee_rate_estimates` `fee-v2` 店铺快照；
+1. 按[财务读源](../design/finance-direct.md#经营报表切换)选择同版本的店铺快照，使用 7 天内的有效记录。新路径为 `finance_next.shop_fee_rate_estimates`（`fee-next-v1`），旧路径为 `reporting.shop_fee_rate_estimates`（`fee-v2`）。
 2. 全局基线 `0.308`。
 
-2026-12-10 用户确认移除页面临时费率及后端覆写路径；当前与预测均使用同一店铺费率解析器。
+2026-12-10 用户确认移除页面临时费率及后端覆写路径；此处说明当前未结算估算，已核算贡献和 V15 结果不再额外扣一次平台费。
 
 店铺快照每 24 小时按近 180 天未退款已结算订单计算：
 
@@ -421,174 +377,15 @@ ad_system_breakeven_roi
 
 ## 6. 大盘预测开发口径
 
-> **2026-12-13 统计投影下线（逻辑保留待恢复）：** 经用户确认，本节定义的统计投影（`calculate_projection`：基于 30/90 天成熟样本全损率 `p` 的未来损益预测）已从主流程解耦。实现整体注释保留在 `tts_erp_v2/analytics/spu_profitability/_window_query.py`，恢复时解注释并把行级/totals 的 `projection_*` / `projected_*` 键还原为活值即可。当前行为：
->
-> - 接口仍返回全部 `projection_*` / `projected_*` 字段键，但值均为 `null`；例外：`profit_basis=model` 时 totals 与行级 `projected_net_profit` 仍输出模型预测值（§标准页的 V15 预测净利润）。
-> - `items[]` 与 `totals` 的 basis 计数键（如 `projection_completed_basis_order_count`、`projection_delivered_basis_order_count`）与未结算/风险敞口当前事实键仍输出活值（空范围为 0）。
-> - `meta.projection` 固定返回 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。
-> - `projection_lookback_days` 仍接受 `30|90` 并执行 422 校验，但对统计投影不再产生作用；前端已隐藏预测状态、预计金额与历史预测依据展示。
->
-> 以下小节内容为下线前的原口径，供恢复时对照。
+旧 `calculate_projection` 统计投影已下线，原公式见[历史记录](../archive/2026-12-15/business/statistical-projection.md)。`meta.projection` 的离线状态描述旧算法。判断 V15 可用性要检查对应金额和 `forecast_quality`。
 
-### 6.1 展示与范围
+| 请求 | 当前读取规则 |
+| --- | --- |
+| `profit_basis=model` | 全店与关注视图均使用 V15 贡献，行与汇总的 `net_profit`、`projected_net_profit` 走模型结果，`projected_net_revenue` 使用模型预计收入。 |
+| `profit_basis=model_projection` | 兼容旧版关注请求，只替换预计净利润，当前净利润与排序保留。汇总使用整店范围。 |
+| 历史样本 | `projection_lookback_days` 接受 30 或 90。风险样本与未结算事实仍可读取，不据此重算 V15 金额。 |
 
-- 预测仅返回和展示在大盘 `totals`；`items[]` 没有产品意义上的预测内容。
-- 预测样本窗口忽略 `w_start` / `w_end`；预测对象、当前基线和预计最终指标跟随 `w_start` / `w_end`。
-- 预测跟随 `shop_pk` 和已应用的精确/重点关注 SPU 范围。
-- `q`、分页和排序不得改变预测大盘。
-- 页面默认 30 天，可切换 90 天；不提供自定义预测日期。
-
-建议新增独立参数：
-
-```text
-projection_lookback_days = 30 | 90
-默认 30
-```
-
-该参数不得复用 `w_start` / `w_end`。
-
-### 6.2 预测样本与比例
-
-样本必须同时满足：
-
-- 订单归属日在 §3.3 样本窗口内；
-- 已付款（含已付款后取消）；
-- 截至 `calculated_at` 具备 §4.2 列出的任一送达/签收证据；
-- 命中当前店铺和 SPU 业务范围。
-
-分子是与分母同一送达样本中的全损订单：严格全损（§4.3），或完结退货退款（RETURN_AND_REFUND，跨境无海外仓，无法重新入库销售，视同全损）。
-
-```text
-delivered_full_loss_rate p
-= delivered_full_loss_order_count
-  / delivered_order_count
-```
-
-状态：
-
-- `delivered_order_count = 0`：`insufficient_sample`，`p` 和预测结果为 `null`；
-- `1 <= delivered_order_count < 10`：允许计算，但增加 `projection_low_sample` warning；
-- `delivered_order_count >= 10`：正常计算；
-- 不得把无样本解释成 `0%`；
-- 30 天样本不足时不得自动使用 90 天，必须由用户切换。
-
-### 6.3 预测对象
-
-```text
-risk_order
-= paid
-  AND unsettled
-  AND not delivered
-  AND not confirmed_terminal_full_loss
-  AND order_day <= A
-```
-
-已送达未结算订单只存在结算滞后，不再暴露于未来拒收/配送失败风险；其预计到账按费后收入减已确认退款计算，不乘 `p`。
-
-### 6.4 预计未来全损
-
-预测对象已经排除确认终局全损，因此：
-
-```text
-projected_future_full_loss_order_count
-= risk_order_count × p
-
-projected_future_full_loss_qty
-= risk_qty × p
-
-projected_future_full_loss_cost
-= Σ(risk_qty × p × current_unit_cost)
-```
-
-大盘成本必须逐 SPU 计算后聚合，不得用一个混合平均成本替代各 SPU 当前成本。
-
-```text
-projected_terminal_full_loss_cost
-= strict_full_loss_cost
-  + projected_future_full_loss_cost
-```
-
-预测件数为期望值，可带小数；wire 层不得为展示提前取整。
-
-### 6.5 预计净收入与净利润
-
-```text
-delivered_unsettled_expected_net
-= delivered_unsettled_sales_after_fee
-  - delivered_confirmed_unreflected_refund_after_fee
-
-risk_expected_net
-= risk_sales_after_fee × (1 - p)
-
-projected_net_revenue
-= settled_actual_net
-  + delivered_unsettled_expected_net
-  + risk_expected_net
-  - remaining_confirmed_unreflected_refund_after_fee
-
-projected_net_profit
-= projected_net_revenue
-  - cogs_total
-  - ad_spend
-
-= current_net_profit
-  + (projected_unsettled_net - current_unsettled_net)
-```
-
-页面“预计净利润”展示上述**最终值**，不是仅展示未来损益调整；不得再把该值与当前净利润相加。
-
-约束：
-
-- 已确认退款只扣一次；
-- 付款订单货本已经进入 `cogs_total`，预测未来全损不得再次加入 COGS；
-- 未来全损先通过预计收入减少影响利润；
-- 海外取消等当前已经发生但未包含在 paid quantity 的严格全损货本，继续进入 `strict_full_loss_cancelled_cogs`。
-
-### 6.6 预计 ROI 与预计保本 ROI
-
-```text
-projected_nc_prime
-= projected_net_revenue
-  - projected_terminal_full_loss_cost
-
-projected_cogs_kept
-= max(cogs_total - projected_terminal_full_loss_cost, 0)
-
-projected_roi
-= projected_nc_prime / ad_spend
-
-projected_breakeven_roi
-= projected_nc_prime
-  / (projected_nc_prime - projected_cogs_kept)
-```
-
-- `ad_spend = 0`：预计 ROI 为 `null`；
-- 保本分母 `<= 0`：预计保本 ROI 为 `null`；
-- 样本不足：所有依赖 `p` 的预计结果为 `null`。
-
-### 6.7 预计广告系统 ROI
-
-当前没有订单级广告归因映射，因此预测不得把 `p` 乘到全部广告归因 GMV：
-
-```text
-projected_ad_gmv
-= current_attributed_ad_gmv
-
-projected_ad_system_roi
-= projected_ad_gmv / ad_spend
-
-projected_max_ad_spend
-= projected_net_revenue
-  - cogs_total
-  - structured_additional_costs
-
-projected_ad_system_breakeven_roi
-= projected_ad_gmv / projected_max_ad_spend
-```
-
-结算外必要成本未结构化时继续返回 `estimated_known_costs`。
-
----
+具体日期与缺失处理见文首全店与关注视图口径，响应见[外部 API](../api/external-api.md)。
 
 ## 7. 数据源与字段映射
 
@@ -606,8 +403,8 @@ projected_ad_system_breakeven_roi
 | 概念 | 来源 | 规则 |
 | --- | --- | --- |
 | 订单状态/时间 | `commerce.sales_orders.status/order_time/paid_at` | 日期归属用 `COALESCE(order_time, paid_at)` |
-| 结算交易 | `finance.settlement_transactions` | 通过 `order_pk` 关联 |
-| 实际到账 | `finance.settlement_components.amount`，`component_code='SETTLEMENT'` | 按订单聚合后按行 GMV 比例分摊 |
+| 结算交易 | [财务读源](../../tts_erp_v2/analytics/finance/source.py) | 按开关选择旧交易或新版有效交易，统一关联订单 |
+| 实际到账 | 对应读源的 `settlement_components.amount`，`component_code='SETTLEMENT'` | 按订单聚合后按行 GMV 比例分摊 |
 | 已结算退款 | `component_code='CUSTOMER_REFUND'` | 取绝对值；与售后退款取较大值避免重复 |
 | 售后 | `after_sales.cases` + `after_sales.case_lines` | 只使用完成状态；按商品行合并，确认件数不超过原行数量 |
 | 完成状态 | `RETURN_OR_REFUND_REQUEST_COMPLETE` / `CANCELLATION_REQUEST_COMPLETE` | 未完成 case 不进入确认事实 |
@@ -646,81 +443,18 @@ projected_ad_system_breakeven_roi
 | 概念 | 来源 | 规则 |
 | --- | --- | --- |
 | 当前人工成本 | `procurement.manual_product_costs.unit_cost` | `valid_to IS NULL` |
+| 采购成交价 | `miaoshou.purchase_prices` | 同店同商品、已匹配、CNY 正数且有成交时间。最新时间并列异价视为不确定 |
 | 默认成本 | 后端常量 | `40 CNY/件` |
-| 店铺费率 | `reporting.shop_fee_rate_estimates` | 最新 `fee-v2`，超过 7 天回退 |
+| 店铺费率 | 与财务读源配套的 `shop_fee_rate_estimates` | 表名、版本与基线见 §5.3 |
 | 费率基线 | 后端常量 | `0.308` |
 | 汇率 | `fx.exchange_rate_snapshots` + `fx.exchange_rates` | 本次快照统一使用最新精确汇率 |
 
 
 ---
 
-## 8. 目标领域接口与 HTTP 契约
+## 8. 请求与响应
 
-### 8.1 领域边界
-
-当前指标范围和预测政策必须在领域层分开表达，禁止继续用一个日期范围同时控制两者。目标形状：
-
-```python
-ProfitScope(
-    shop_pk=...,
-    start_date=...,
-    end_date=...,
-    selection=...,
-)
-
-ProjectionPolicy(
-    lookback_days=30,       # Literal[30, 90]
-    maturity_lag_days=7,
-)
-```
-
-`read_overview()` 在一个快照中读取当前大盘与预测大盘，但两者各自解析时间范围。
-
-### 8.2 HTTP 参数
-
-| 参数 | 作用范围 | 约束 |
-| --- | --- | --- |
-| `shop_pk` | 当前 + 预测 | 预测页面必填 |
-| `spu_ids` / `scope=focused` | 当前 + 预测 | 精确业务范围 |
-| `q` | 行展示 | 不改变 totals |
-| `w_start` / `w_end` | 当前指标、证据、预测对象与预计最终指标 | 越南自然日，结束日包含；不改变预测样本窗口 |
-| `projection_lookback_days` | 预测样本与未来损益调整 | `30` 或 `90`，默认 `30` |
-
-`fee_rate` / `include_all` 已移除，旧请求参数不再影响计算。默认活动范围排除无活动行，精确 SPU 与关注范围保留无活动行。
-
-### 8.3 响应边界
-
-- `items[]`：当前指标与当前证据，不新增产品可见的 SPU 预测含义；
-- `items[].ad_delivery`：v11 行级当前广告投放状态，包含：
-  - `code` / `label`：`active`（投放中）、`inactive`（未投放）、`unobserved`（尚未同步）、
-    `none`（无投放记录）；
-  - `activeCampaignCount` / `linkedCampaignCount` / `observedCampaignCount`；
-  - `detail` / `observedAt` / `isStale`；
-- `totals`：当前大盘 + 大盘预测；
-- `meta.projection` 至少返回：
-  - `as_of`；
-  - `lookback_days`；
-  - `maturity_lag_days`；
-  - `sample_start` / `sample_end`；
-  - `basis_order_count`（已送达样本订单数）；
-  - `basis_full_loss_order_count`（送达样本中全损订单数：已送达全损+完结退货退款）；
-  - `delivered_full_loss_rate`；
-  - `completed_full_loss_rate`（旧已完结口径兼容字段，不参与预测）；
-  - `scope` 说明；
-  - 状态和 warning；
-- `meta.fx` 返回汇率值、snapshot id 与 `as_of`；
-- `meta.fee` 返回实际费率来源、逐店费率和降级原因；
-- `meta.presentation` 返回页面说明和告警文案。
-
-`items[]` 可以返回行级预测诊断；产品预测仅在 `totals` 展示。全损字段按 §4.3 的严格口径输出。
-
-`ad_delivery` 按 SPU 关联计划聚合：任一未被移除的关联计划为 `active`，整体即为
-`active`；没有关联计划为 `none`；有关联计划但全部没有状态观察为 `unobserved`；
-其余情况为 `inactive`，并可通过 `detail` 展示已暂停、已删除、已移除等分类计数。
-`observedAt` 取最新计划观察时间，`isStale` 沿用统一状态解释器的过期判定。
-前端仅在 `code=active` 时展示“投广中”标签，其余状态不展示该标签。
-
----
+[技术契约](../design/spu-profitability-technical-design.md)列出可组合参数、响应字段与异常。前端传入 `profit_basis` 后按 §6 区分当前和预计净利润。未显式指定模式的 API 调用与标准页面请求不可直接比较。
 
 ## 9. 精度、空值与状态
 
@@ -735,85 +469,24 @@ ProjectionPolicy(
 
 ### 9.2 预测状态
 
-| 状态 | 条件 | 结果 |
-| --- | --- | --- |
-| `available` | 有预测对象且样本分母 > 0 | 返回预测结果 |
-| `no_unsettled_orders` | 当前范围没有待完结风险订单 | 未来新增全损为 0；预计结果与当前结果一致 |
-| `insufficient_sample` | 有预测对象但样本分母为 0 | 依赖 `p` 的字段为 null |
+用 `forecast_quality` 检查估值覆盖和缺失。部分缺失只汇总有依据的订单。全部订单无法估值时标为不可用，确定为零时显示零。没有订单但有广告消耗时可以出现负利润。旧 `meta.projection.status` 只描述旧统计投影。
 
-warning：
+## 10. 验收场景
 
-- `projection_low_sample`：样本 1–9 单；
-- `projection_insufficient_sample`：样本 0 单；
-- `default_unit_cost_used`：存在默认 40 CNY 成本；
-- `fee_rate_baseline_used`：费率回退 0.308；
-- `estimated_known_costs`：广告保本线缺结算外成本。
-
----
-
-## 10. 测试与验收矩阵
-
-实现变更必须覆盖以下场景：
-
-1. 改变 `w_start/w_end`：当前指标、预测对象和预计最终结果改变，预测样本范围与样本率不变；
-2. 改变店铺或已应用 SPU 集合：当前指标和预测大盘同时改变；
-3. 仅改变 `q`、分页或排序：大盘当前值和预测值都不变；
-4. 默认 30 天，切换 90 天后只改变预测；非法值和自定义日期返回 422；
-5. 30 天样本为空不自动读取 90 天，状态为 `insufficient_sample`；
-6. 样本 1–9 单仍计算，但返回 `projection_low_sample`；
-7. 国内取消无送达证据时不进入已送达样本分母，也不进入严格全损分子；取消但已有送达证据的订单进入送达样本分母；
-8. 部分仅退款（REFUND_ONLY）进入退款指标、不进入整单全损分子；完结退货退款（RETURN_AND_REFUND）订单进入预测全损分子，但不进入严格全损；
-9. 已到海外/已送达后的最终全额退款进入严格全损分子；
-10. 已送达未结算订单不进入预测风险池；
-11. 当前未结算净收入不乘页面经营窗口退款率，也不乘预测 `p`；
-12. 已确认退款只扣一次，已结算到账不再折减；
-13. 预测新增全损不重复加入 `cogs_total`；
-14. 多 SPU 同订单的大盘订单数全局去重；
-15. 当前有效成本或最新汇率改变时，历史经营窗口金额按新估值变化；
-16. 广告消耗为 0、保本分母 <= 0、样本为空时分别返回 null；
-17. items 不展示单 SPU 预测，totals 返回大盘预测；
-18. 同一响应所有 basis 共享同一个 `calculated_at`；
-19. 同一计划观察快照下，改变 `w_start/w_end` 不改变 `ad_delivery`，历史广告金额仍按窗口计算；
-20. `ad_delivery` 正确区分 active、inactive、unobserved、none，并在任一未移除关联计划在投时聚合为 active；
-21. 最新商品状态为 excluded 时不计入在投，重新 available 后恢复；缺失或未知商品状态优先回看最近明确状态，小时数据无依据时不确认在投，历史消耗不回溯删除；
-22. 仅 `ad_delivery.code=active` 展示“投广中”标签，聚合计数、详情、观察时间和过期标记与服务端统一解释一致。
-
-数据库测试只能通过 `bash scripts/test_isolated.sh ...` 运行；禁止直接调用 pytest 或生产形状数据库。
-
----
+- 以同店、同日期和同批次对比全店与驾驶舱。另按完整关注名单核对关注视图。分清当前净利润和预计净利润。
+- 切换关注集合、搜索、翻页和排序，检查全店预测保持不变，关注汇总仅随完整名单变化。用跨商品订单核对分摊、去重及未归属广告费。
+- 覆盖越南零点、盘中批次缺失、昨日正式批次未就绪、部分订单缺失、仅有广告消耗和实际结清后的重估。
+- 用未付款取消、终局退回、部分退款、全额退款与多次账单修订验证货本和净额只计一次。
 
 ## 11. 严格全损当前口径
 
-当前经营窗口与成熟预测样本共用 §4.3 的订单级判定：已付款订单出现 80101 终局物流事件，或海外暴露、送达后最终退款金额达到整单 GMV；无 `paid_at` 的货到付款取消单只有同时出现 38301 和 80101 才计全损。部分退款、无终局海外物流证据的未付款取消、仅有 38301 的海外取消均不计全损。
+当前经营窗口与历史风险样本共用 §4.3 的订单级判定：已付款订单出现 80101 终局物流事件，或海外暴露、送达后最终退款金额达到整单 GMV；无 `paid_at` 的货到付款取消单只有同时出现 38301 和 80101 才计全损。部分退款、无终局海外物流证据的未付款取消、仅有 38301 的海外取消均不计全损。
 
-接口只返回 `strict_full_loss_order_count`、`strict_full_loss_qty`、`strict_full_loss_rate`、`strict_full_loss_qty_rate`、`strict_full_loss_cost` 和 `strict_full_loss_cancelled_cogs` 等严格口径字段。订单钻取标记为 `strict_full_loss`。大盘订单数按整单去重，SPU 件数按严格全损订单行归属。
+接口只返回 `strict_full_loss_order_count`、`strict_full_loss_qty`、`strict_full_loss_rate`、`strict_full_loss_qty_rate`、`strict_full_loss_cost` 和 `strict_full_loss_cancelled_cogs` 等严格口径字段。大盘订单数按整单去重，SPU 件数按严格全损订单行归属。
 
-预测样本独立于经营日期范围，风险池与当前值跟随经营日期、店铺和 SPU 筛选；预测样本 1–9 单返回 `projection_low_sample`，0 单返回 `projection_insufficient_sample`。
+## 12. 开发复核
 
----
-
-## 12. 开发复核清单
-
-提交实现前逐项确认：
-
-- [ ] 飞书业务口径版本已读取并记录；
-- [x] 当前窗口和预测窗口使用不同参数；
-- [x] 预测在 totals 展示，items 的行级诊断不参与大盘决策；
-- [x] 30/90 天公式、7 天成熟等待期和本地时区边界有测试；
-- [x] 当前净收入未使用当前窗口退款率预测未来；
-- [x] 严格全损与普通退款分开；
-- [x] 国内取消、部分退款、已送达未结算分类正确；
-- [x] 80101 终局证据对已付款订单生效；无 `paid_at` 的海外货到付款取消单须同时有 38301 与 80101；
-- [x] v11 当前广告投放状态由统一解释器聚合，excluded 链接不计入在投，前端仅对 active 打标；
-- [ ] 订单级事实全局去重，金额按商品行聚合；
-- [ ] 成本和汇率使用计算当天快照，并暴露依据；
-- [ ] 已确认退款、平台费、货本和预测损失均未重复扣除；
-- [ ] 预计件数保留 Decimal，不为显示提前取整；
-- [ ] 无样本、零广告、无效保本分母返回 null 而不是 0；
-- [ ] 前端没有复制后端阈值、状态或公式；
-- [ ] 相关 API 文档、测试和 UI 说明与本文一致。
-
----
+金额与状态由后端计算。新增口径应同时核对 [HTTP 契约](../api/external-api.md)、[页面查询参数](../../frontend/src/pages/spu-profitability/query.ts)、样本及回归测试，保留无数据、缺证据和真实零值的区别。
 
 ## 13. 代码与文档锚点
 
@@ -825,7 +498,7 @@ warning：
 | HTTP 契约 | `docs/api/external-api.md`、`docs/api/_generated/endpoints.md` |
 | 领域入口 | `tts_erp_v2/analytics/spu_profitability/__init__.py` |
 | 领域类型 | `tts_erp_v2/analytics/spu_profitability/_types.py` |
-| PostgreSQL facts | `tts_erp_v2/analytics/spu_profitability/_implementation.py` |
+| PostgreSQL facts | `tts_erp_v2/analytics/spu_profitability/_window_query.py` |
 | 纯公式 seam | `tts_erp_v2/analytics/spu_profitability/_formula_v10.py` |
 | 一致性快照 | `tts_erp_v2/analytics/spu_profitability/_snapshot.py` |
 | HTTP adapter | `tts_erp_v2/analytics/spu_roi.py` |

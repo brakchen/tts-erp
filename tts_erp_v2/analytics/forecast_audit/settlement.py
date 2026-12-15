@@ -14,6 +14,8 @@ from typing import Any, Literal
 from sqlalchemy import and_, case, func, or_, select, true, union
 from sqlalchemy.orm import Session, aliased, load_only
 
+from tts_erp_v2.analytics.finance import source as finance_source
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ
 from tts_erp_v2.db.models.after_sales import Case, CaseLine
 from tts_erp_v2.db.models.commerce import SalesOrder
 from tts_erp_v2.db.models.commerce import SalesOrderLine as Line
@@ -344,7 +346,7 @@ def load_ledger(
         raise ValueError("ledger requires an aware cutoff")
     result = {}
     for ids in batched(sorted(set(order_pks)), 1000):
-        rows = session.execute(_ledger_query(ids, cutoff))
+        rows = (finance_source.ledger(session, ids, cutoff) if FINANCE_NEXT_READ else session.execute(_ledger_query(ids, cutoff)))
         for owner, records in groupby(rows, key=lambda r: r.owner):
             result[owner] = _bill(records)
     return result
@@ -771,7 +773,9 @@ def _observation(
     )
 
 
-def sync_outcomes(session: Session, *, observed_at: datetime) -> int:
+def sync_outcomes(
+    session: Session, *, observed_at: datetime, order_pks: set[int] | None = None
+) -> int:
     """Revisit every archived order, including confirmed ones with late adjustments.
 
     The caller controls the transaction. No mutable settlement flag is written
@@ -798,6 +802,8 @@ def sync_outcomes(session: Session, *, observed_at: datetime) -> int:
             Order.order_pk == SalesOrder.id,
         )
     )
+    if order_pks is not None:
+        archived = archived.where(Order.order_pk.in_(order_pks))
     orders = session.scalars(
         select(SalesOrder)
         .options(
@@ -857,6 +863,13 @@ def sync_outcomes(session: Session, *, observed_at: datetime) -> int:
         updates = []
         for order in part:
             pk = order.id
+            if (
+                FINANCE_NEXT_READ
+                and pk not in ledger
+                and pk in locked
+                and locked[pk].evidence.get("source") != "erp_cancellation"
+            ):
+                continue
             prior = previous.get(pk)
             if prior and prior.observed_at > observed_at:
                 continue

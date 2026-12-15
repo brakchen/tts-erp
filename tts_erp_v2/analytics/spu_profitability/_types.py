@@ -54,6 +54,7 @@ class SortField(StrEnum):
     REFUND_RATE = "refund_rate"
     REFUND_RATE_QTY = "refund_rate_qty"
     CANCEL_RATE = "cancel_rate"
+    CURRENT_NET_PROFIT = "current_net_profit"
     NET_PROFIT = "net_profit"
     SALES = "sales"
     EFFECTIVE_SALES = "effective_sales"
@@ -702,6 +703,24 @@ class ProfitComparison:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportInfo:
+    kind: str
+    focused_pks: frozenset[int]
+    active_pks: frozenset[int]
+    base_count: int
+    return_refund_count: int
+    return_refund_rate: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class EmptyFocusedOverview:
+    shop_pk: int
+    start_date: date | None
+    end_date: date | None
+    calculated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ProfitabilityOverview:
     items: tuple[SpuProfitability, ...]
     total: int
@@ -714,3 +733,5 @@ class ProfitabilityOverview:
     forecast_total: ProfitComparison | None = None
     forecast_by_spu: dict[int, ProfitComparison] | None = None
     window_end: date | None = None
+    report_info: ReportInfo | None = None
+    preview_profit: dict[int, Decimal] | None = None

@@ -9,3 +9,32 @@
 }
 .erp-sync-freshness-chip[data-color="success"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .erp-sync-freshness-chip[data-color="danger"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
+.erp-sync-freshness-chip[data-color="warning"] { color: #904a09; background: #fff0d6; }
+.erp-sync-freshness-chip[data-color="neutral"] { color: var(--muted); background: #eef0ed; }
+.erp-sync-anchor > button { font: inherit; height: auto; color: inherit; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.erp-sync-anchor > button:is(:hover, :focus-visible) .erp-sync-freshness-label { text-decoration: underline; text-underline-offset: 3px; }
+.erp-sync-bridge { width: min(400px, 100vw - 24px); max-width: none; overflow-y: auto; }
+.erp-sync-body { padding: 14px; }
+.erp-sync-panel {
+  font: 12px/1.4 var(--sans); color: var(--ink-soft);
+  text-align: left; white-space: normal;
+}
+.erp-sync-panel > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.erp-sync-panel strong { font-size: 14px; }
+.erp-sync-list { max-height: min(340px, 48vh); overflow: auto; }
+.erp-sync-list table { width: 100%; border-collapse: collapse; font: inherit; font-variant-numeric: tabular-nums; }
+.erp-sync-list :is(th, td) { padding: 8px 3px; text-align: left; white-space: nowrap; border-bottom: 1px solid #e7ede9; }
+.erp-sync-list th { position: sticky; top: 0; background: var(--surface, white); font-weight: 500; color: var(--muted); }
+.erp-sync-list :is(th, td):last-child { text-align: right; }
+.erp-sync-list td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.erp-sync-panel small { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; }
+
+.erp-header:has(.erp-sync-details) { padding: 8px 16px; gap: 4px 10px; }
+.erp-header:has(.erp-sync-details) .erp-header-titles { flex-basis: calc(100% - 60px); }
+.erp-header-extra:has(.erp-sync-details) { flex-basis: auto; justify-content: flex-start; }
+.erp-header-extra:has(.erp-sync-details[open]) { flex-basis: 100%; }
+.erp-sync-details { width: 100%; }
+.erp-sync-details summary { cursor: pointer; color: var(--accent); font-size: 14px; line-height: 1.6; padding-block: 10px; }
+.erp-sync-details .erp-sync-freshness { display: grid; gap: 0; padding-bottom: 6px; }
+.erp-sync-details .erp-sync-freshness-item { width: 100%; min-height: 36px; }
+.erp-sync-details time { margin-left: auto; }

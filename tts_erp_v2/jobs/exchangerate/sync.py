@@ -55,6 +55,11 @@ from tts_erp_v2.proxy.exchangerate import (
 
 log = logging.getLogger("tts_erp_v2.jobs.exchangerate.sync")
 
+
+class MissingAPIKeyError(RuntimeError):
+    """The scheduled fetch cannot start without a configured key."""
+
+
 JOB_NAME = "fx.sync"
 
 ENV_API_KEY = "EXCHANGERATE_API_KEY"
@@ -217,7 +222,7 @@ def run_scheduled(session: Session) -> dict[str, Any]:
     with run_job(session, job_name=JOB_NAME) as job:
         api_key = (os.environ.get(ENV_API_KEY) or "").strip()
         if not api_key:
-            raise RuntimeError(
+            raise MissingAPIKeyError(
                 f"{ENV_API_KEY} is not set — add it to .env (the "
                 "tts-erp-sync.service EnvironmentFile) before enabling fx.sync"
             )

@@ -87,6 +87,27 @@ jobs:
           old_api="$(ssh -o BatchMode=yes tts-erp-prod 'cat /opt/tts-erp/.deployed-commit 2>/dev/null' || true)"
           old_sync="$(ssh -o BatchMode=yes tts-erp-prod \
             'd=$(systemctl show tts-erp-sync.service -p WorkingDirectory --value); cat "$d/.deployed-commit" 2>/dev/null' || true)"
+          # A split release must keep producer and consumer on the same queue protocol.
+          # Check before exporting rollback targets so a refusal cannot restart services.
+          if [[ "$SERVICES" != both ]]; then
+            peer="$old_sync"
+            if [[ "$SERVICES" == sync ]]; then peer="$old_api"; fi
+            git rev-parse --verify --end-of-options "$peer^{commit}" >/dev/null
+            TARGET_SHA="$(git rev-parse --verify --end-of-options "$TARGET_SHA^{commit}")"
+            echo "TARGET_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
+            protocol() {
+              if git cat-file -e "$1:tts_erp_v2/sync_worker/execute_run.py" 2>/dev/null; then
+                # The first queue release only consumes orders and products.
+                git rev-parse "$1:tts_erp_v2/sync_worker/registry.py"
+              else
+                echo legacy
+              fi
+            }
+            if [[ "$(protocol "$peer")" != "$(protocol "$TARGET_SHA")" ]]; then
+              echo "::error::同步队列协议不一致，请选择 both 同时发布 API 和 Worker"
+              exit 1
+            fi
+          fi
           echo "old_api_sha=$old_api" >> "$GITHUB_OUTPUT"
           echo "old_sync_sha=$old_sync" >> "$GITHUB_OUTPUT"
           echo "当前 API: ${old_api:-未知} / Sync Worker: ${old_sync:-未知}"

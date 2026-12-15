@@ -13,7 +13,7 @@
 
 ## 2. Repository and production environment
 
-- Purpose: ingest TikTok Shop and Miaoshou data into a local analytics database, expose read-oriented APIs, and run scheduled synchronization.
+- Purpose: ingest TikTok Shop and Miaoshou data into PostgreSQL, expose read-oriented APIs, and run scheduled synchronization.
 - **生产应用机**（域名 `chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）运行 ERP API、Sync Worker 和 Nginx。**生产 PostgreSQL 是云实例**（凭据见生产机 `/opt/tts-erp/.env`；直连数据库需登录 API 服务器后在服务器上操作）；MinIO 仍由 HP desk 承载。服务路径、发布和回退见 [部署手册](docs/ops/tts-erp.md)。
 
 ## 3. Non-negotiable safety boundaries
@@ -69,7 +69,14 @@ They must not determine eligibility, severity, state, threshold matches, sample 
 
 ### Frontend engineering and component reuse
 
-Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md) before frontend work: free/open-source HeroUI first, one shared navigation/Header/Footer/application shell, page-specific content may be customized, minimal styling instead of deep component overrides. The React/TypeScript/Vite rollout is in [`docs/plans/frontend-progressive-migration.md`](docs/plans/frontend-progressive-migration.md).
+Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md) before frontend work: free/open-source HeroUI first, one shared navigation/Header/Footer/application shell, page-specific content may be customized, minimal styling instead of deep component overrides. Use `frontend/src/app/` and `frontend/src/pages/` for the current React implementation.
+
+### 核实现行行为
+
+- 页面以 `accounts/pages.py` 的 `navigation_pages`、`accounts/route_pages.py`、`access/_policy.py` 和实际挂载的路由为准（均在 `tts_erp_v2/` 下）。兼容跳转、插件权限与历史授权记录不能直接计为菜单。
+- 定时任务先看 `sync_worker/registry.py` 的 `JOBS` 和 `JobSpec.queued`。排队任务区分 `integration.sync_runs` 批次和 `integration.sync_jobs` 业务尝试。停用周期不会取消在途任务。禁止仅凭心跳超时重放批次。
+- 先核对目标分支、迁移和运行开关，再引用会话或设计稿。文档区分主干实现和生产启用状态。页面退役时检查权限、API、任务与替代入口，将失效设计移入 `docs/archive/` 并修复引用。保留历史事实和迁移。
+- 只有改动全部位于 `docs/` 才适用下述文档例外。根目录 `README.md` 和 `AGENTS.md` 按普通 PR 跟踪 CI。
 
 ## 5. CI/CD(GitHub Actions)
 
@@ -130,9 +137,12 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 | 测试与门禁 | `docs/guides/agent-testing.md`;已知常见失败见 `docs/guides/common-bugs.md` |
 | dumps 端点与 HTTP envelope | `docs/api/dumps-data-contract.md` |
 | 对外 API、角色、分页、schema | `docs/api/external-api.md`；端点清单（method/path/角色/参数/状态码/响应字段）见生成物 `docs/api/_generated/endpoints.md` |
+| 同步批次、取消、中断与补跑 | `docs/architecture/process-architecture.md`、`docs/architecture/sync-transaction-boundaries.md`、`docs/ops/tts-erp.md` |
+| 财务中心、结算来源与 V15 | `docs/api/external-api.md`、`docs/business/spu-profitability.md`、`docs/business/profit-forecast-audit.md` |
+| 售后监控、广告采集、每日发布 | 按域看 `docs/ops/after-sales-v2.md`、`docs/ops/analytics-sync.md`、`docs/video-publish/daily/architecture.md` |
 | TikTok 签名 | `docs/reference/tiktok-hmac-signing.md` |
 | 妙手集成 | `docs/reference/miaoshou-platform.md` |
-| ERP 前端组件、导航/布局、样式、迁移（不含 `plugins/`） | `docs/guides/frontend-development.md`;迁移设计 `docs/plans/frontend-progressive-migration.md` |
+| ERP 前端组件、导航/布局、样式、迁移（不含 `plugins/`） | `docs/guides/frontend-development.md`;页面索引 `docs/guides/current-pages.md` |
 
 测试红线：不得对 `tts_erp`、`tts_erp_prod` 或任何生产形态库名运行测试。本地测试环境可选：Linux 直接用，Windows 需已装 WSL（在 WSL 内跑），其它情况跳过本地测试用 CI；判定与安装用 `scripts/envsetup/{check,install}-local-test-env.{sh,ps1}`。
 

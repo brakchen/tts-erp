@@ -15,11 +15,13 @@ from datetime import UTC, datetime, timedelta
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.integration import SyncJob
+from tts_erp_v2.sync_worker import forecast_schedule
 from tts_erp_v2.sync_worker.child_process import _run_scheduled_job_child
 from tts_erp_v2.sync_worker.controls import (
     CONTROL_DISABLED,
@@ -53,12 +55,31 @@ _EXECUTOR_WORKERS = {"tiktok": 3, "default": 2, "miaoshou": 2}
 def _make_executor(
     spec: JobSpec,
     session_factory: Callable[[], Session],
+    draining=None,
 ) -> Callable[[], None]:
     """Check the operator switch, then wait for a short-lived child."""
 
     def run() -> None:
+        if draining is not None and draining.is_set():
+            return
         if not _is_job_enabled_in_factory(session_factory, spec.job_name):
             log.info("[%s] disabled by operator — skipping tick", spec.job_name)
+            return
+        tick_at = None
+        if spec.job_name == forecast_schedule.JOB:
+            tick_at = datetime.now(UTC)
+            with session_factory() as session:
+                if not forecast_schedule.due(session, tick_at):
+                    return
+        if spec.queued:
+            from .queue import Busy, submit
+            try:
+                if tick_at is not None:
+                    submit(session_factory, spec.job_name, "scheduled", forecast_tick=tick_at)
+                else:
+                    submit(session_factory, spec.job_name, "scheduled")
+            except Busy:
+                log.warning("[%s] active run; skipping overlapping tick", spec.job_name)
             return
         _run_scheduled_job_child(spec.job_name, session_factory)
 
@@ -121,6 +142,7 @@ def build_scheduler(
     session_factory: Callable[[], Session] | None = None,
     *,
     jitter_seconds: int = 30,
+    draining=None,
 ) -> BlockingScheduler:
     """Return an unstarted UTC scheduler for every registered job.
 
@@ -148,14 +170,17 @@ def build_scheduler(
     for name, spec in JOBS.items():
         extra: dict = {}
         first_fire = overdue_runs.get(name)
-        if first_fire is not None:
-            extra["next_run_time"] = first_fire
+        if name == forecast_schedule.JOB:
+            # Only the inexpensive slot check runs every five minutes. No jitter
+            # and no startup-relative offset, even after several deployments.
+            trigger = CronTrigger(minute="*/5", second=0, timezone=forecast_schedule.REPORTING_TIMEZONE)
+        else:
+            if first_fire is not None:
+                extra["next_run_time"] = first_fire
+            trigger = IntervalTrigger(seconds=spec.interval_seconds, jitter=jitter_seconds)
         sched.add_job(
-            _make_executor(spec, session_factory),
-            trigger=IntervalTrigger(
-                seconds=spec.interval_seconds,
-                jitter=jitter_seconds,
-            ),
+            _make_executor(spec, session_factory, draining),
+            trigger=trigger,
             id=name,
             name=name,
             executor=_executor_for_job(spec),

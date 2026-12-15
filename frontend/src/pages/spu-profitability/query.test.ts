@@ -31,7 +31,7 @@ describe('profitability page scope', () => {
     expect(q).toMatchObject({ wStart: '', wEnd: '', datesTouched: false });
     const params = queryParams(q, true);
     expect(Object.fromEntries(params)).toMatchObject({
-      scope: 'focused', shop_pk: '7', profit_basis: 'model_projection',
+      scope: 'focused', shop_pk: '7', profit_basis: 'model',
     });
     expect(params.has('spu_ids')).toBe(false);
     expect(params.has('w_start')).toBe(false);
@@ -130,12 +130,12 @@ describe('profitability page scope', () => {
 
 it('reads the full overview with the projection sample window on both profiles', () => {
   const standard = queryParams(initialQuery('spu-roi', '?shop_pk=7'), false);
-  expect(standard.has('view')).toBe(false);
+  expect(standard.get('view')).toBe('overview');
   expect(standard.get('profit_basis')).toBe('model');
   expect(standard.get('projection_lookback_days')).toBe('30');
   const focused = queryParams(initialQuery('focused-spus', '?shop_pk=7', { projectionLookbackDays: 90 }), true);
-  expect(focused.has('view')).toBe(false);
-  expect(focused.get('profit_basis')).toBe('model_projection');
+  expect(focused.get('view')).toBe('overview');
+  expect(focused.get('profit_basis')).toBe('model');
   expect(focused.get('through_yesterday')).toBeNull();
   expect(focused.get('projection_lookback_days')).toBe('90');
 });
@@ -145,7 +145,12 @@ it('keeps the exact focused date range, sort field and paging when opting into V
   const params = queryParams({ ...q, sort: 'net_profit', offset: 100 }, true);
   expect(Object.fromEntries(params)).toMatchObject({
     scope: 'focused', shop_pk: '7', w_start: '2026-12-01', w_end: '2026-12-13',
-    profit_basis: 'model_projection', sort: 'net_profit', offset: '100',
+    profit_basis: 'model', sort: 'net_profit', offset: '100',
   });
   expect(params.has('through_yesterday')).toBe(false);
+});
+
+it('asks for a single shop when a focused bookmark overrides all shops', () => {
+  expect(initialQuery('spu-roi', '?scope=focused', { shopPk: 'all' }))
+    .toMatchObject({ shopPk: '', singleShopView: 'focused' });
 });

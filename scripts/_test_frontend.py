@@ -69,7 +69,7 @@ def _digest(paths: list[Path], root: Path) -> str:
 def input_key(root: Path) -> str:
     frontend = root / "frontend"
     paths = _files(frontend, {"node_modules", "dist", ".cache"}) if frontend.exists() else []
-    # Vite imports shared tokens/navigation CSS and Tabulator's vendor CSS from
+    # Vite imports shared tokens/navigation CSS from
     # outside frontend/. Hash the static source tree, excluding packaged output.
     shared = root / "tts_erp_v2/static"
     if shared.exists():

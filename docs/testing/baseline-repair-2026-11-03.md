@@ -26,7 +26,7 @@
   新增到期零读取及显式刷新一次的断言。相邻页面未发现同样依赖。
 - 店铺筛选表单恢复复用共享 `erp-filters` 的按内容收宽行为，保留本页 grid
   和现行筛选字段；原 2560px 下 `<1100px` 验收有已批准的
-  [紧凑布局要求](../plans/compact-page-layouts-2026-11-02.md)依据，保持不变。
+  [紧凑布局要求](../archive/2026-12-15/plans/compact-page-layouts-2026-11-02.md)依据，保持不变。
 - 图表测试从 canonical `--accent` 取样，继续检查实际像素、非零柱数量与等宽。
   令牌检查复用 tinycss2 收集组件作用域属性名；root palette 检查仍限定 `:root`，
   此静态名称检查不宣称模拟 CSS 继承或级联。

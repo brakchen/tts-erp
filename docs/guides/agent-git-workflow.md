@@ -1,6 +1,6 @@
 # Agent Git and worktree workflow
 
-The canonical lifecycle for agent-owned repository changes. **Branches and commits carry work; sessions do not.** The tower-do board is the only live task and lane registry. `docs/handoff/ACTIVE.md` is a static relocation notice, not a second registry.
+Use the worktree and PR lifecycle in [AGENTS.md §6](../../AGENTS.md). The tower-do sections below describe coordination for teams using the canonical Pi board. **Branches and commits carry work; sessions do not.** The tower-do board is the only live task and lane registry. `docs/handoff/ACTIVE.md` is a static relocation notice, not a second registry.
 
 ## 1. One canonical board
 
@@ -175,34 +175,13 @@ Migration records carry `legacySource` naming the exact source commit and ACTIVE
 
 The old registry lock `/tmp/tts-erp-active-md.lock` is used once at cutover to capture the final remote snapshot and any concurrent old-rule registrations. It is retired after cutover. Old sessions must read the relocation notice and board before their next write; they must not restore old ACTIVE rows during a merge.
 
-## 7. Final integration into master
+## 7. Integration through a pull request
 
-Serialize prospective-master creation, post-merge validation, push, and board closure with `/tmp/tts-erp-master-merge.lock`. The lane registry lock is separate; never hold it for testing or conflict resolution.
+Push the task branch and open a PR against `master`. Record the URL, exact head SHA and the checks for that SHA. The PR is the integration point. Never push the candidate directly to `master`. For a coordinated lane, keep the ownership and ready records consistent with the branch and review status.
 
-Before integration, re-read the accepted ready record and queue, fetch origin, and require:
+If the base changes, check for overlapping paths and contract changes. After a branch update, verify the resulting diff and the checks on the new head. A CI run from a superseded commit cannot certify later edits. See [testing](agent-testing.md) for workflow triggers and exceptions.
 
-- branch HEAD equals the full recorded `headCommit`;
-- **no master commit advanced beyond `syncedMaster`** (compare commit IDs); board updates no longer create Git commits and need no registry-only exception;
-- narrow-check evidence applies to that exact branch/commit and the integration path is unused; formal baseline evidence is produced on the prospective merge, not reused from another commit.
-
-If master advanced, release the integration lock, move the lane back to active, merge the new master, resolve conflicts, rerun affected narrow checks, push and publish fresh ready fields. Do not restart a full branch baseline. Do not hold the master lock during lane preflight or conflict resolution.
-
-Build a prospective master in a clean detached worktree:
-
-```bash
-git worktree add --detach .worktrees/.integrate-<slug> origin/master
-git -C .worktrees/.integrate-<slug> merge <branch> --no-ff -m "merge: <slug> (lane <lane-id>)"
-```
-
-Validate that exact prospective commit. This is the one formal baseline run; no duplicate full branch baseline is required. Documentation-only integration confirms no application/test changes and repeats documentation checks. For ordinary code/test integration, run `bash scripts/test_baseline.sh --scope auto --base "$synced_master"` inside the locked integration worktree. Verify that the prospective commit's first parent equals `$synced_master`, the locked target SHA. Carry over applicable named scenarios and add any that the merge itself requires. Use `--scope fast --base "$synced_master"` for the testing guide's full regression cases. Overlap without a textual conflict still requires validation of the prospective commit.
-
-Push only the validated commit, without force:
-
-```bash
-git -C .worktrees/.integrate-<slug> push origin HEAD:master
-```
-
-After successful push, append the full merged lane record with integrated master SHA, verification evidence and actual changed paths; close delivered work tasks. **There is no ACTIVE cleanup commit.** A failed push leaves the lane unmerged: resynchronize and repeat normally. A failed validation does not alter the shared master checkout. If push succeeded but board closure failed, keep the checkout/branch, report the gap, and reconcile the exact remote commit before any retry or cleanup; do not merge again blindly.
+Merging to `master` can publish to production. Follow the user’s authorization and the [deployment runbook](../ops/tts-erp.md). After merge, confirm the actual merge SHA and record the result before closing the lane. A successful PR check alone does not establish deployment status.
 
 ## 8. Cleanup and safe Git operations
 
@@ -213,6 +192,6 @@ git fetch origin
 git log --oneline origin/master..<branch>
 ```
 
-The log must be empty before removing the task's own clean worktrees/branch. Inspect their status first; never remove foreign WIP. Then remove the task/integration worktrees, delete the fully merged task branch, prune, and inspect `git worktree list`. Preserve foreign changes in main; report task-clean separately from repository-clean instead of pretending a shared dirty checkout is clean.
+The log must be empty before removing the task's own clean worktrees/branch. Inspect their status first; never remove foreign WIP. Then remove the task worktrees, delete the fully merged task branch, prune, and inspect `git worktree list`. Preserve foreign changes in main; report task-clean separately from repository-clean instead of pretending a shared dirty checkout is clean.
 
 Allowed scoped operations include `git revert <commit>`, `git restore --staged <owned-file>`, and restoring one owned file from a known commit after confirming ownership. Forbidden: repository-wide destructive reset/checkout/clean, blanket conflict winners, force-pushing master, staging all files, or deleting branches before proving their commits merged.

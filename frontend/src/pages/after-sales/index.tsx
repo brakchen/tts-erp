@@ -27,6 +27,7 @@ const CASE_TYPE_LABELS: Record<string, string> = {
 };
 const CASE_TYPE_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: '全部' },
+  { value: 'REFUND_ONLY', label:'仅退款' },
   { value: 'CANCEL', label: '只看取消' },
   { value: 'RETURN_AND_REFUND', label: '只看退货' },
 ];
@@ -91,16 +92,19 @@ const money = (amount: string | null, currency: string | null) => amount == null
 const lineTitle = (line: AfterSalesLine) =>
   [line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ') || '—';
 
-export default function AfterSales({ bootstrap }: PageProps) {
-  const [offset, setOffset] = useState(0);
+export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;revision?:number}) {
+  const [pagination, setPagination] = useState({ extra, offset: 0 });
+  const offset = pagination.extra === extra ? pagination.offset : 0;
+  if (pagination.extra !== extra) setPagination({ extra, offset: 0 });
+  const setOffset = (offset: number) => setPagination({ extra, offset });
   const [refresh, setRefresh] = useState(0);
   const [caseType, setCaseType] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [handledFilter, setHandledFilter] = useState('');
   const [reasonDraft, setReasonDraft] = useState('');
-  const [orderDraft, setOrderDraft] = useState('');
+  const [orderDraft, setOrderDraft] = useState(new URLSearchParams(location.search).get('orderLookup')||'');
   const [reasonSearch, setReasonSearch] = useState('');
-  const [orderSearch, setOrderSearch] = useState('');
+  const [orderSearch, setOrderSearch] = useState(orderDraft);
   const [options, setOptions] = useState<StatusOptions>();
   const [image, setImage] = useState<string>();
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -110,13 +114,14 @@ export default function AfterSales({ bootstrap }: PageProps) {
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+    new URLSearchParams(extra).forEach((v,k)=>params.set(k,v));
     if (caseType) params.set('caseType', caseType);
     if (statusFilter) params.set('status', statusFilter);
     if (handledFilter) params.set('handled', handledFilter);
     if (reasonSearch) params.set('reasonSearch', reasonSearch);
     if (orderSearch) params.set('orderIdSearch', orderSearch);
     return '/v2/after-sales/cases?' + params.toString();
-  }, [offset, caseType, statusFilter, handledFilter, reasonSearch, orderSearch]);
+  }, [extra, offset, caseType, statusFilter, handledFilter, reasonSearch, orderSearch]);
 
   useEffect(() => {
     const controller = new AbortController(); let current = true;
@@ -140,7 +145,7 @@ export default function AfterSales({ bootstrap }: PageProps) {
         if (delay > 0) stopDelay = scheduleReadDelay(() => { if (current) setState((previous) => ({ ...previous, blocked: false })); }, delay);
       });
     return () => { current = false; controller.abort(); stopDelay?.(); };
-  }, [bootstrap.rootPath, query, refresh]);
+  }, [bootstrap.rootPath, query, refresh,revision]);
 
   const resetPage = () => setOffset(0);
   const applySearch = () => { resetPage(); setReasonSearch(reasonDraft.trim()); setOrderSearch(orderDraft.trim()); };
@@ -151,6 +156,11 @@ export default function AfterSales({ bootstrap }: PageProps) {
       { method: 'POST', body: JSON.stringify({ handled }) })
       .then(({ data }) => {
         if (!record(data) || !timeOrNull(data.handledAt) || !strOrNull(data.handledBy)) throw new Error('标记响应格式错误');
+        if (handledFilter) {
+          if (state.data?.items.length === 1 && offset > 0) setOffset(Math.max(0, offset - PAGE_SIZE));
+          setRefresh((value) => value + 1);
+          return;
+        }
         setState((previous) => previous.data ? { ...previous, data: { ...previous.data, items: previous.data.items.map((row) => row.casePk === item.casePk ? { ...row, handledAt: data.handledAt as string | null, handledBy: data.handledBy as string | null } : row) } } : previous);
       })
       .catch((error: unknown) => {
@@ -162,8 +172,8 @@ export default function AfterSales({ bootstrap }: PageProps) {
   const rows = state.data;
 
   return <div className="erp-page">
-    <PageIntro eyebrow="AFTER SALES" title="售后管理" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
-    <div className="erp-filters" role="search" aria-label="售后案例筛选">
+    <PageIntro eyebrow="AFTER SALES" title="售后明细" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
+    <form onSubmit={(event) => { event.preventDefault(); applySearch(); }} className="erp-filters" role="search" aria-label="售后案例筛选">
       <label>类型
         <select className="erp-select" value={caseType} onChange={(event) => { setCaseType(event.target.value); setStatusFilter(''); resetPage(); }}>
           {CASE_TYPE_FILTER_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
@@ -188,9 +198,9 @@ export default function AfterSales({ bootstrap }: PageProps) {
       <label>订单号
         <input className="erp-field-search" type="search" value={orderDraft} placeholder="按订单号搜索" onChange={(event) => setOrderDraft(event.target.value)} />
       </label>
-      <Button onPress={applySearch}>应用筛选</Button>
-      <Button isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
-    </div>
+      <Button type="submit">应用筛选</Button>
+      <Button type="button" isDisabled={state.blocked} onPress={() => setRefresh((value) => value + 1)}>刷新</Button>
+    </form>
     <ReadToast loading={state.loading} title="加载售后案例中…" />
     <ReadToast title="售后案例不可用" error={state.error} blocked={state.blocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试加载" />
     {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
@@ -210,14 +220,14 @@ export default function AfterSales({ bootstrap }: PageProps) {
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无售后案例</div>}>{rows.items.map((item) => <Table.Row className="erp-table-row" key={item.casePk} id={String(item.casePk)}>
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.externalCaseId}</span></Table.Cell>
-          <Table.Cell className="erp-table-cell">{typeLabel(item.caseType)}</Table.Cell>
+          <Table.Cell className="erp-table-cell">{item.shopPk} · <span>{typeLabel(item.caseType)}</span></Table.Cell>
           <Table.Cell className="erp-table-cell">{statusLabel(item.status)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{reasonCell(item)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{item.lines.length === 0 ? '—' : <div className="space-y-2">{item.lines.map((line, index) => {
             const lineImage = line.imageUrl && !brokenImages[line.imageUrl] ? line.imageUrl : null;
             return <div key={line.externalCaseLineId ?? index} className="flex items-center gap-2">
               {lineImage
-                ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片${line.spuId ? ` SPU ${line.spuId}` : ''}`} onPress={() => setImage(lineImage)}><img src={lineImage} alt={`${line.productName ?? '商品'} 主图`} className="h-12 w-12 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [lineImage]: true }))} /></Button>
+                ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片${line.spuId ? ` SPU ${line.spuId}` : ''}`} onPress={() => setImage(lineImage)}><img loading="lazy" decoding="async" src={lineImage} alt={`${line.productName ?? '商品'} 主图`} className="h-12 w-12 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [lineImage]: true }))} /></Button>
                 : <span>暂无图片</span>}
               <div className="min-w-0">
                 <p>{lineTitle(line)}</p>
@@ -230,7 +240,7 @@ export default function AfterSales({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell">{time(item.createdAtSource)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{item.handledAt
             ? <span>已处理{item.handledBy ? ` · ${item.handledBy}` : ''}<br />{time(item.handledAt)}<br />
-              <Button size="sm" variant="ghost" isDisabled={marking === item.casePk} onPress={() => setHandled(item, false)}>撤销处理标记</Button></span>
+              <Button size="sm" variant="ghost" isDisabled={marking !== null} onPress={() => setHandled(item, false)}>撤销处理标记</Button></span>
             : <Button size="sm" isDisabled={marking !== null} onPress={() => setHandled(item, true)}>标记已处理</Button>}</Table.Cell>
         </Table.Row>)}</Table.Body>
       </Table.Content></Table.ScrollContainer></Table>
@@ -240,3 +250,5 @@ export default function AfterSales({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={image !== undefined} onOpenChange={(open) => { if (!open) setImage(undefined); }}><Modal.Container size="lg"><Modal.Dialog><Modal.CloseTrigger aria-label="关闭图片" /><Modal.Header><Modal.Heading>商品图片</Modal.Heading></Modal.Header><Modal.Body>{image && <img src={image} alt="商品主图放大" className="max-h-[70vh] max-w-full object-contain" />}</Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;
 }
+
+export {default} from "./Workspace";

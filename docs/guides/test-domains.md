@@ -69,7 +69,7 @@ bash scripts/test_isolated.sh finance
 
 # One file or test while retaining isolation
 bash scripts/test_isolated.sh fast tests/api/test_auth_login.py
-bash scripts/test_isolated.sh fast tests/api/test_auth_login.py::test_login_sets_cookie
+bash scripts/test_isolated.sh fast tests/api/test_auth_login.py::test_login_page_renders_username_password_form
 
 # Frontend contracts/components
 bash scripts/test_isolated.sh frontend

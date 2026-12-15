@@ -195,7 +195,7 @@ fulfillment.shipment_lines / finance.settlement_transactions 的 `sales_order_li
 - `tts_erp_v2/db/models/{after_sales,finance,fulfillment,linkage,procurement,reporting}.py`
   — §2.6 `_pk` 清单跨域涉及文件
 - `docs/schema/schema_storage.sql` — `procurement.spu_images`（无 ORM 类）
-- `docs/architecture/data-model-target-v3.md` §5 — 销售域模型设计原文
+- `docs/archive/2026-12-15/architecture/data-model-target-v3.md` §5 — 销售域模型设计原文
 - `docs/api/external-api.md` — `/v2/commerce/*` 活契约（路径参数/字段改名影响）
 - `tts_erp_v2/api/v2/commerce.py` — `/v2/commerce/*` 路由（`{account_id}`/`{product_id}`/`{order_id}` 参数）
 - `docs/architecture/adr/0001-time-fields-convention.md` — `source_*` / `synced_at` / `updated_at` 语义

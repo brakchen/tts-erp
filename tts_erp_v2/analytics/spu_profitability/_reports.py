@@ -64,6 +64,10 @@ def _page(report, result, scope, view, listed, delisted, delivery):
         value = (
             price_sort_value(result.price_stats, name, row.spu_pk)
             if is_price_sort_field(name)
+            else result.preview_profit[row.spu_pk]
+            if name == "current_net_profit" and result.preview_profit is not None
+            else result.forecast_by_spu[row.spu_pk].current_net_profit
+            if name == "current_net_profit"
             else getattr(row, name)
         )
         return ranking_key(value, row.spend, row.spu_pk, asc)
@@ -72,7 +76,10 @@ def _page(report, result, scope, view, listed, delisted, delivery):
     items = tuple(rows[view.offset : view.offset + view.limit])
     if result.forecast_total is None and name == "net_profit":
         items = ()
-    return replace(result, items=items, total=len(rows))
+    info = result.report_info
+    if info and ids:
+        info = replace(info, base_count=len(report.active | {r.spu_pk for r in rows}))
+    return replace(result, items=items, total=len(rows), report_info=info)
 
 
 def read_report(
@@ -87,18 +94,21 @@ def read_report(
     delisted,
     delivery,
     lookback,
+    report_v2,
 ):
     from . import _read_overview_in_snapshot, consistent_read_snapshot, history_end
     from ._model_profit import _SHOPS
 
     key = (
         principal,
+        report_v2,
         batch,
         scope.shop_pk,
         scope.start_date,
         scope.end_date,
         datetime.now(REPORTING_TIMEZONE).date(),
         lookback,
+    report_v2,
     )
     # The forecast HTTP request owns the session. A preview never starts a
     # second calculation, including when routed to another process.
@@ -146,6 +156,7 @@ def read_report(
                     projection_lookback_days=lookback,
                     tiktok_only=True,
                     model_profit=True,
+                    report_v2=report_v2,
                     publish_current=report.publish,
                 )
         finally:

@@ -141,3 +141,70 @@ def test_sync_job_row_recorded(db_session) -> None:
     jobs = db_session.execute(select(SyncJob)).scalars().all()
     assert len(jobs) >= 1
     assert any(j.job_name == JOB_NAME for j in jobs)
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("ok", "succeeded"),
+        ("preflight", "failed"),
+        ("dns", "failed"),
+        ("refused", "failed"),
+        ("lost", "needs_review"),
+        ("commit", "needs_review"),
+    ],
+)
+def test_refresh_queue_outcomes(db_session, monkeypatch, case, expected):
+    import socket
+
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.proxy import tiktok_auth, token_service
+    from tts_erp_v2.proxy.errors import SigningError
+    from tts_erp_v2.sync_worker import queue
+
+    _wipe_credentials(db_session)
+    _make_credentials(db_session, expires_at=datetime.now(UTC) - timedelta(hours=1))
+    db_session.commit()
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    secret = "TEST_sensitive"
+    failure = {"lost": TimeoutError(secret), "preflight": SigningError(secret), "dns":socket.gaierror(secret),"refused":ConnectionRefusedError(secret)}.get(
+        case
+    )
+    registry = _FakeRefresher(raise_exc=failure)
+    monkeypatch.setattr(tiktok_auth, "build_token_registry", lambda **kwargs: registry)
+    if case == "commit":
+
+        def broken(*args, **kwargs):
+            raise OperationalError("TEST", {}, RuntimeError(secret))
+
+        monkeypatch.setattr(token_service, "upsert_credentials", broken)
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    rid = queue.submit(factory, JOB_NAME, "scheduled")
+    queue.dispatch(factory, JOB_NAME)
+    with factory() as s:
+        assert (
+            s.scalar(
+                text("select status from integration.sync_runs where id=:id"),
+                {"id": rid},
+            )
+            == expected
+        )
+        audit = s.scalars(
+            select(SyncJob).where(SyncJob.extra["queue_run_id"].as_string() == str(rid))
+        ).one()
+        assert audit.extra["queue_attempt"] == 1
+        assert secret not in str((audit.extra, audit.error_message))
+        assert audit.status == ("succeeded" if case == "ok" else "failed")
+        assert audit.extra["refreshed"] == int(case == "ok")
+    if expected == "needs_review":
+        with pytest.raises(queue.Busy):
+            queue.submit(factory, JOB_NAME, "scheduled")
+    assert len(registry.calls) == 1

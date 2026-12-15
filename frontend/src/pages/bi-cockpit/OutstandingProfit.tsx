@@ -152,7 +152,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
   return <section className="grid min-w-0 gap-5" aria-label="未结清利润">
     <Card>
       <Card.Content>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-end gap-3">
           <ShopPicker shops={shops.filter(shop => shop.platform === 'tiktok')} shopPk={draftShop} onChange={setDraftShop} />
           <TextField className="min-w-36">
             <Label>越南收盘日期</Label>
@@ -176,13 +176,13 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
         </div>
       </Card.Content>
     </Card>
-    <div>
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h1 className="text-lg font-semibold">未结清利润</h1>
       <p className="mt-1 text-sm text-muted">
         从创建日起计入所有尚未结清的订单，跨日不可累加。贡献利润以人民币计，未扣广告与固定费用。
       </p>
     </div>
-    <div className="grid min-w-0 gap-6" aria-busy={loading}>
+    <div className="grid min-w-0 gap-4" aria-busy={loading}>
       {snapshot ? <Snapshot data={snapshot} /> : <ComparisonSkeleton isLoading={loading} />}
     </div>
   </section>;

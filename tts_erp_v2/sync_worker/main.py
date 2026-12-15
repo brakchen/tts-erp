@@ -44,10 +44,11 @@ import os
 import pathlib
 import signal
 import sys
+from threading import Event, Thread
 
 from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
-from tts_erp_v2.sync_worker.scheduler import build_scheduler
+from tts_erp_v2.sync_worker.scheduler import _executor_for_job, build_scheduler
 
 log = logging.getLogger("tts_erp_v2.sync_worker.main")
 
@@ -157,10 +158,8 @@ def _print_jobs() -> None:
     print("-" * 82)
     for job in jobs:
         spec = JOBS[job.id]
-        try:
-            secs = int(job.trigger.interval.total_seconds())
-        except (TypeError, ValueError):
-            secs = 0
+        # Report the business cadence, independent of the retry clock.
+        secs = spec.interval_seconds
         print(f"{job.id:<22} {_fmt_duration(secs):>10}  {spec.module_path}")
     print()
     print("next-fire preview (UTC):")
@@ -206,7 +205,13 @@ def _run_one_job(name: str) -> int:
 
     session_factory = get_session_factory()
     try:
-        run_scheduled_job_once(name, session_factory=session_factory)
+        if JOBS[name].queued:
+            from .queue import submit, wait_for_run
+            run_id = submit(session_factory, name, "cli")
+            print(f"submitted run {run_id}", flush=True)
+            wait_for_run(session_factory, run_id)
+        else:
+            run_scheduled_job_once(name, session_factory=session_factory)
     except Exception:
         logging.getLogger(__name__).exception("[%s] one-shot run failed", name)
         return 1
@@ -221,15 +226,29 @@ def _run_daemon() -> int:
     from tts_erp_v2.db.base import get_session_factory
 
     session_factory = get_session_factory()
-    sched = build_scheduler(session_factory)
+    draining = Event()
+    sched = build_scheduler(session_factory, draining=draining)
+    from .queue import dispatch
+    for name, spec in JOBS.items():
+        if spec.queued:
+            sched.add_job(
+                dispatch, "interval", seconds=2, args=(session_factory, name, draining),
+                id=f"dispatch:{name}", executor=_executor_for_job(spec),
+                max_instances=1, coalesce=True,
+            )
+
+    # Never join executor threads inside a signal handler: the interrupted
+    # scheduler may still own the lock needed by their completion callbacks.
+    stopping: Thread | None = None
 
     def _shutdown(signum, _frame):
-        log.info("received signal %d, shutting down", signum)
-        try:
-            sched.shutdown(wait=False)
-        except Exception:
-            log.exception("error shutting down scheduler")
-        sys.exit(0)
+        nonlocal stopping
+        draining.set()
+        if stopping is None:
+            stopping = Thread(
+                target=sched.shutdown, kwargs={"wait": True}, name="sync-drain"
+            )
+            stopping.start()
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
@@ -243,6 +262,8 @@ def _run_daemon() -> int:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
         log.info("sync-worker stopped")
+    if stopping is not None:
+        stopping.join()
     return 0
 
 

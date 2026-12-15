@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import caller_key_hash, get_session
+from tts_erp_v2.api.v2.after_sales_analysis import router as analysis_router
 from tts_erp_v2.api.v2.commerce import _resolve_mirror_url
 from tts_erp_v2.db.models import Case
 from tts_erp_v2.reporting.after_sales import (
@@ -106,7 +107,10 @@ def _iso_to_datetime(value: str | None) -> datetime | None:
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={"code": "INVALID_DATETIME", "message": f"invalid ISO datetime: {value}"},
+            detail={
+                "code": "INVALID_DATETIME",
+                "message": f"invalid ISO datetime: {value}",
+            },
         ) from exc
 
 
@@ -116,8 +120,16 @@ def get_after_sales_cases(
     shop_pk: int | None = Query(default=None, alias="shopPk", ge=1),
     case_type: str | None = Query(default=None, alias="caseType", max_length=30),
     status_: str | None = Query(default=None, alias="status", max_length=60),
-    reason_search: str | None = Query(default=None, alias="reasonSearch", max_length=100),
-    order_id_search: str | None = Query(default=None, alias="orderIdSearch", max_length=40),
+    spu_pk: int | None = Query(None, alias="spuPk", ge=1),
+    sku: str | None = Query(None, alias="spuIdSearch"),
+    case_no: str | None = Query(None, alias="externalCaseId"),
+    group_key: str | None = Query(None, alias="reasonGroup"),
+    reason_search: str | None = Query(
+        default=None, alias="reasonSearch", max_length=100
+    ),
+    order_id_search: str | None = Query(
+        default=None, alias="orderIdSearch", max_length=40
+    ),
     created_from: str | None = Query(default=None, alias="createdFrom", max_length=40),
     created_to: str | None = Query(default=None, alias="createdTo", max_length=40),
     handled: bool | None = Query(default=None, alias="handled"),
@@ -131,6 +143,10 @@ def get_after_sales_cases(
                 shop_pk=shop_pk,
                 case_type=case_type,
                 status=status_,
+                spu_pk=spu_pk,
+                spu_search=sku,
+                case_no=case_no,
+                reason_group=group_key,
                 reason_search=reason_search,
                 order_id_search=order_id_search,
                 created_from=_iso_to_datetime(created_from),
@@ -223,3 +239,6 @@ def post_case_handled(
         handledAt=case.handled_at if case else None,
         handledBy=case.handled_by if case else None,
     )
+
+
+router.include_router(analysis_router)

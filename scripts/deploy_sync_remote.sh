@@ -90,6 +90,9 @@ try:
     with get_engine().connect() as conn:
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
         conn.exec_driver_sql("SELECT 1")
+        if any(getattr(spec, "queued", False) for spec in JOBS.values()):
+            conn.exec_driver_sql("SELECT id, job_name, targets, status, updated_at FROM integration.sync_runs LIMIT 0")
+            print("Sync Worker queue schema verified")
 except Exception as exc:
     raise SystemExit(f"Sync Worker 预检失败（{type(exc).__name__}）") from None
 
@@ -100,10 +103,12 @@ if [ -f "$drop_in" ]; then
   cp -p -- "$drop_in" "$scratch/previous.conf"
 fi
 pending_drop_in="$(mktemp "$drop_in_dir/.release.XXXXXXXX")"
+# Send TERM only to the scheduler so its executor threads can wait for
+# in-flight children. systemd still bounds a stuck shutdown at ten minutes.
 # The 4 GiB production host reserves 2 GiB for the scheduler and its children.
 # Keep limits in the release drop-in so a failed switch restores them together
 # with the previous WorkingDirectory.
-printf '[Service]\nWorkingDirectory=%s\nMemoryHigh=1536M\nMemoryMax=2G\n' \
+printf '[Service]\nWorkingDirectory=%s\nMemoryHigh=1536M\nMemoryMax=2G\nKillMode=mixed\nTimeoutStopSec=600s\n' \
   "$target" > "$pending_drop_in"
 chmod 0644 "$pending_drop_in"
 mv -T -- "$pending_drop_in" "$drop_in"

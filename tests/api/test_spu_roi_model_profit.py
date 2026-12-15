@@ -697,7 +697,8 @@ def test_focused_projection_requires_authorized_shop_and_overview(
     assert api_client.get(URL, params=params).status_code == 401
 
 
-def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monkeypatch):
+@pytest.mark.parametrize("version", [None, 2])
+def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monkeypatch, version):
     from tts_erp_v2.analytics.spu_profitability import _model_profit
 
     store = book._store(db_session, 5)
@@ -717,10 +718,16 @@ def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monk
 
     monkeypatch.setattr(_model_profit, "order_amounts", count)
     params = {"shop_pk": store[0], "batch": f"TEST_shared_report_{store[0]}"}
+    if version:
+        params["report_version"] = version
     full = roi(**params, stage="forecast")
     assert full["total"] == 1
     assert previews[0]["meta"]["forecast_pending"] is True
     assert previews[0]["items"][0]["net_profit"] is None
+    if version:
+        assert previews[0]["meta"]["reportScope"] == full["meta"]["reportScope"]
+        assert previews[0]["meta"]["window"] == full["meta"]["window"]
+        assert previews[0]["items"][0]["current_net_profit"] == full["items"][0]["current_net_profit"]
     assert previews[0]["items"][0]["spu_pk"] == full["items"][0]["spu_pk"]
     assert previews[0]["totals"]["current_net_profit"] == full["totals"]["current_net_profit"]
     assert full["meta"]["forecast_pending"] is False

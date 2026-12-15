@@ -20,7 +20,10 @@ filter on the exact string the upstream writes.
 
 from __future__ import annotations
 
+import os
 from typing import Final
+
+FINANCE_NEXT_READ: Final = os.getenv("TTS_ERP_FINANCE_NEXT_READ") == "1"
 
 # ─── Channel product status ──────────────────────────────────────────
 # Verified live against the TikTok Shop Open API
@@ -84,7 +87,7 @@ UNPAID_SALES_ORDER_STATUSES: Final[frozenset[str]] = frozenset(
 # version that measures only non-refunded orders, matching the ROI formula's
 # separate refund-rate factor.  Readers must filter to this version so a
 # migrated legacy row is never silently reinterpreted under the new formula.
-SHOP_FEE_RATE_CALCULATION_VERSION: Final[str] = "fee-v2"
+SHOP_FEE_RATE_CALCULATION_VERSION: Final[str] = "fee-next-v1" if FINANCE_NEXT_READ else "fee-v2"
 
 
 __all__ = [

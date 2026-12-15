@@ -6,7 +6,6 @@ on:
     paths:
       - 'frontend/**'
       - 'scripts/visual/**'
-      - 'tts_erp_v2/static/vendor/tabulator*'
       - '.github/workflows/visual.yml'
 
 permissions:

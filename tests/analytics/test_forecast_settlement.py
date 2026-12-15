@@ -213,7 +213,8 @@ def test_payment_cutoff_raw_only_and_reopened_adjustment(db_session, archived):
     _status(db_session, st, CUT + 2 * DAY, "PAID")
     assert load_ledger(db_session, [order.id], CUT) == {}
     assert not load_ledger(db_session, [order.id], CUT + 2 * DAY)[order.id].paid
-    assert sync_outcomes(db_session, observed_at=CUT + DAY) == 1
+    assert sync_outcomes(db_session, observed_at=CUT + DAY, order_pks=set()) == 0
+    assert sync_outcomes(db_session, observed_at=CUT + DAY, order_pks={order.id}) == 1
     assert sync_outcomes(db_session, observed_at=CUT + 2 * DAY) == 0
     assert sync_outcomes(db_session, observed_at=CUT + 3 * DAY) == 1
     first, paid = _history(db_session, order)

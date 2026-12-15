@@ -7,6 +7,7 @@ import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/clien
 import { commandFailure, type CommandFailure } from '../../shared/api/command-errors';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
+import { RunHistory, sources, states } from './RunHistory';
 import { decodeAcknowledgement, decodeJobs, type Attempt, type Job, type JobsData } from './contracts';
 
 type Recovery = { attempt: Attempt; phase: 'waiting' | 'checking' | 'checked' | 'failed' };
@@ -16,12 +17,17 @@ const displayTime = (value: string | null) => value === null ? '—' : new Date(
 export default function SyncJobs({ bootstrap }: PageProps) {
   const canRead = bootstrap.roleCapabilities?.readwrite === true || bootstrap.roleCapabilities?.admin === true;
   const canAdmin = bootstrap.roleCapabilities?.readwrite === true;
+  const [query,setQuery] = useState('');
+  const [source,setSource] = useState('');
+  const [status,setStatus] = useState('');
+  const [exceptions,setExceptions] = useState(false);
   const [data, setData] = useState<JobsData>();
   const [loading, setLoading] = useState(false);
   const [readError, setReadError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [scopeReset, setScopeReset] = useState(false);
+  const [history, setHistory] = useState<string>();
   const [confirmation, setConfirmation] = useState<Attempt>();
   const [pending, setPending] = useState(false);
   const [cooldown, setCooldown] = useState(false);
@@ -83,6 +89,22 @@ export default function SyncJobs({ bootstrap }: PageProps) {
   }, [bootstrap.rootPath, canRead, refresh]);
 
   const blocked = !canRead || pending || loading || cooldown || denied || recovery !== undefined;
+  const active = data?.jobs.some(j => ['queued','running'].includes(j.latest_run?.status ?? ''));
+  useEffect(() => {
+    if (!active || blocked || confirmation) return;
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible' && !busy.current && !reading.current) setRefresh(r => r + 1);
+    };
+    const timer = window.setInterval(refreshVisible, 10000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshVisible); };
+  }, [active, blocked, confirmation]);
+
+  const visibleJobs = data?.jobs.filter(j => {
+    const run = j.latest_run;
+    return (!exceptions || j.is_exception === true) && (!source || run?.source === source) &&
+      (!status || run?.status === status) && j.job_name.toLowerCase().includes(query.trim().toLowerCase());
+  });
   function maySubmit(attempt: Attempt, checkedRecovery?: Recovery) {
     const gateAllows = checkedRecovery === undefined ? gate.current === undefined
       : gate.current === checkedRecovery && checkedRecovery.phase === 'checked' && checkedRecovery.attempt === attempt;
@@ -100,17 +122,24 @@ export default function SyncJobs({ bootstrap }: PageProps) {
       const { data: value } = await requestJson<unknown>(bootstrap.rootPath, `/v2/admin/sync-jobs/${encodeURIComponent(attempt.job_name)}/${attempt.kind}`, {
         method: attempt.kind === 'enabled' ? 'PATCH' : 'POST', body: JSON.stringify(body),
       });
-      decodeAcknowledgement(value, attempt);
+      const runId = decodeAcknowledgement(value, attempt);
       if (!mounted.current) return;
       if (attempt.kind === 'enabled') {
         setData((previous) => previous && { ...previous, jobs: previous.jobs.map((j) => j.job_name === attempt.job_name ? { ...j, enabled: attempt.enabled } : j) });
         notify.success('周期调度变更已确认');
+      } else if (runId) {
+        notify.success('已提交批次 #' + runId);
+        setRefresh(r => r + 1);
       } else notify.warning('已提交后台', '尚未确认完成；请稍后明确刷新查看运行状态。');
     } catch (error: unknown) {
       if (!mounted.current) return;
       const result = commandFailure(error, { enabled: '周期调度', shop_id: '执行店铺' });
       setFailure(result); wait(result.retryAfter);
       if (error instanceof ApiError && [401, 403].includes(error.status)) setDenied(true);
+      if (error instanceof ApiError && error.status === 409 && !result.retryAfter) {
+        setRefresh(r => r + 1);
+        return;
+      }
       if (result.uncertain || (error instanceof ApiError && [404, 409].includes(error.status))) {
         const next: Recovery = { attempt, phase: 'waiting' }; gate.current = next; setRecovery(next);
       }
@@ -173,19 +202,32 @@ export default function SyncJobs({ bootstrap }: PageProps) {
       {recovery.phase === 'checked' && <><p role="status">已读取当前公开任务状态；不能证明原命令是否生效。重新执行可能重复上游同步，请明确决定。</p><Button isDisabled={loading || pending || cooldown || denied || !canRead || (recovery.attempt.kind === 'enabled' && !canAdmin)} onPress={retry}>核对后明确重试原操作</Button></>}
     </section>}
     {canRead && data && <><p>服务端时间：{displayTime(data.server_time)}。健康级别与落后周期均沿用服务端结果；列表保持服务端顺序。</p>
+      <div className="my-3 flex flex-wrap items-center gap-3">
+        <input className="min-w-0 rounded-lg border border-separator p-2" type="search" aria-label="搜索任务" placeholder="搜索任务名" value={query} onChange={e=>setQuery(e.target.value)} />
+        <select className="rounded-lg border border-separator p-2" aria-label="批次来源" value={source} onChange={e=>setSource(e.target.value)}>
+          <option value="">全部来源</option>{Object.entries(sources).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+        <select className="rounded-lg border border-separator p-2" aria-label="批次状态" value={status} onChange={e=>setStatus(e.target.value)}>
+          <option value="">全部状态</option>{Object.entries(states).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+        <label><input type="checkbox" checked={exceptions} onChange={e=>setExceptions(e.target.checked)} /> 只看异常</label>
+      </div>
       <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="任务表格"><Table.Content aria-label="定时任务" className="min-w-[75rem] erp-table-content"><Table.Header className="erp-table-head">
-        <Table.Column className="erp-table-column" isRowHeader>任务</Table.Column><Table.Column className="erp-table-column">周期</Table.Column><Table.Column className="erp-table-column">范围</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">上次运行</Table.Column><Table.Column className="erp-table-column">周期调度</Table.Column><Table.Column className="erp-table-column">立即执行</Table.Column>
-      </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无注册任务'}</div>}>{data.jobs.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
-        <Table.Cell className="erp-table-cell"><div className="w-52 break-all"><p className="font-semibold">{job.job_name}</p><p>{job.module_path} · {job.entrypoint}</p></div></Table.Cell>
+        <Table.Column className="erp-table-column" isRowHeader>任务</Table.Column><Table.Column className="erp-table-column">周期</Table.Column><Table.Column className="erp-table-column">范围</Table.Column><Table.Column className="erp-table-column">当前批次</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">上次运行</Table.Column><Table.Column className="erp-table-column">周期调度</Table.Column><Table.Column className="erp-table-column">立即执行</Table.Column>
+      </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{data.jobs.length ? '没有匹配的任务' : '暂无注册任务'}</div>}>{visibleJobs?.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
+        <Table.Cell className="erp-table-cell"><div className="w-52 break-all"><p className="font-semibold">{job.job_name}</p><p>{job.module_path} · {job.entrypoint}</p>
+          {job.queued === true && <Button size="sm" variant="secondary" isDisabled={blocked} aria-label={`查看批次 ${job.job_name}`} onPress={() => setHistory(job.job_name)}>批次记录</Button>}</div></Table.Cell>
         <Table.Cell className="erp-table-cell">{job.interval_seconds} 秒</Table.Cell><Table.Cell className="erp-table-cell"><p>{job.is_tiktok ? 'TikTok 店铺' : '系统级'}</p><p>{job.scope_type}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell">{job.latest_run ? <><p>#{job.latest_run.run_id} · {states[job.latest_run.status]}</p><p>{sources[job.latest_run.source]}</p></> : '暂无批次'}</Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{job.last_status.severity}</p><p>{job.last_status.last_status ?? '从未运行'}</p><p>落后周期：{job.last_status.cycles_late ?? '—'}</p><p>间隔秒数：{job.last_status.lag_seconds ?? '—'}</p>{job.last_status.last_error !== null && <p>存在运行错误；详情暂不公开</p>}</Table.Cell>
-        <Table.Cell className="erp-table-cell"><p>开始：{displayTime(job.last_status.last_run_at)}</p><p>结束：{displayTime(job.last_status.last_finished_at)}</p><p>下次预计：{displayTime(job.last_status.next_expected_at)}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell" focusMode="child"><p>{job.enabled ? '已启用' : '已停用'}</p><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked || !canAdmin} aria-label={`${job.enabled ? '停用' : '启用'} ${job.job_name} 周期调度`} onPress={() => { void submit({ kind: 'enabled', job_name: job.job_name, enabled: !job.enabled }); }}>{job.enabled ? '停用' : '启用'}</Button></Table.Cell>
+        <Table.Cell className="erp-table-cell"><p>开始：{displayTime(job.last_status.last_run_at)}</p><p>结束：{displayTime(job.last_status.last_finished_at)}</p><p>下次预计：{!job.enabled ? '已暂停' : '待调度'}</p></Table.Cell>
+        <Table.Cell className="erp-table-cell" focusMode="child"><p>{job.enabled ? '已启用' : '已停用'}</p><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked || !canAdmin} aria-label={`${job.enabled ? '停用' : '启用'} ${job.job_name} 周期调度`} onPress={() => { void submit({ kind: 'enabled', job_name: job.job_name, enabled: !job.enabled }); }}>{job.enabled ? '暂停定时' : '启用定时'}</Button></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><div className="w-64 space-y-2">{job.is_tiktok && <Select aria-label={`执行店铺 ${job.job_name}`} value={selection[job.job_name] || 'all'} isDisabled={blocked} onChange={(key) => {
           if (typeof key === 'string') { setSelection((s) => ({ ...s, [job.job_name]: key === 'all' ? '' : key })); setScopeReset(false); setFailure((f) => f && Object.keys(f.fieldErrors).length ? { ...f, fieldErrors: {} } : f); }
         }}><Label>执行店铺</Label><Select.Trigger aria-label={`执行店铺 ${job.job_name}`}><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="all" textValue="全部授权店铺">全部授权店铺</ListBox.Item>{data.tiktok_shops.map((s) => <ListBox.Item key={s.shop_id} id={s.shop_id} textValue={`${displayShopName(s, '未命名')} · ${s.shop_id}`}>{displayShopName(s, '未命名')} · {s.shop_id}{s.status === null ? '' : ` · ${s.status}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>}
-        <Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked} aria-label={`执行 ${job.job_name}`} onPress={() => trigger(job)}>执行</Button></div></Table.Cell>
+        <Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked || (job.queued && job.is_tiktok && !data.tiktok_shops.length) || ['queued','running','needs_review'].includes(job.latest_run?.status ?? '')} aria-label={`执行 ${job.job_name}`} onPress={() => trigger(job)}>立即执行</Button>{job.is_tiktok && !data.tiktok_shops.length && <p>暂无授权店铺</p>}</div></Table.Cell>
       </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table></>}
+    {canRead && history && <RunHistory key={history} name={history} root={bootstrap.rootPath} close={() => { setHistory(undefined); setRefresh(n => n + 1); }} />}
     <Modal.Backdrop isOpen={confirmation !== undefined} onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}><Modal.Container><Modal.Dialog>
       <Modal.Header><Modal.Heading>确认全店铺执行</Modal.Heading></Modal.Header><Modal.Body><p className="break-all">将立即执行 {confirmation?.job_name} 的全部授权店铺，可能触发多店铺上游同步，确定继续吗？</p></Modal.Body>
       <Modal.Footer><Button variant="secondary" onPress={() => setConfirmation(undefined)}>取消</Button><Button isDisabled={blocked} onPress={() => { const attempt = confirmation; setConfirmation(undefined); if (attempt) void submit(attempt); }}>确认全店铺执行</Button></Modal.Footer>

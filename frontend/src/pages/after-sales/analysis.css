@@ -1,0 +1,189 @@
+.asv {
+  max-width: 100%;
+  min-width: 0;
+  color: #1a3b36;
+  font-size: 14px;
+  container-type: inline-size;
+}
+.asv :is(nav, .bar) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.asv :is(input, select, button) {
+  background: white;
+  max-width: 100%;
+  border: 1px solid #d4e2dd;
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  padding: 7px 10px;
+}
+.asv button {
+  cursor: pointer;
+  color: #13634f;
+}
+.asv button:hover {
+  border-color: #198367;
+}
+.asv button:disabled {
+  opacity: 0.45;
+}
+.asv button[aria-pressed="true"] {
+  background: #115b4b;
+  color: white;
+}
+.asv label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.asv .band {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  margin: 16px 0;
+}
+.asv .band > * {
+  text-align: left;
+  background: white;
+  border: 1px solid #dde7e1;
+  padding: 16px;
+  border-radius: 12px;
+}
+.asv strong {
+  display: block;
+  font-size: 20px;
+  margin: 6px 0;
+}
+.asv .scroll {
+  overflow: auto;
+  background: white;
+  border-radius: 10px;
+  margin: 14px 0;
+}
+.asv table {
+  width: 100%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.asv :is(th, td) {
+  padding: 10px;
+  text-align: left;
+  border-bottom: 1px solid #e6ede9;
+}
+.asv th {
+  background: #eff5f2;
+  font-size: 13px;
+}
+.asv td i {
+  display: inline-block;
+  background: #34997a;
+  width: 3px;
+  margin-right: 1px;
+}
+.asv h2 {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 20px 0 10px;
+}
+.asv form {
+  display: grid;
+  gap: 8px;
+}
+.asv p {
+  margin: 12px 0;
+}
+@container (max-width:680px) {
+  .asv .band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .asv strong {
+    font-size: 16px;
+  }
+  .asv .band > * {
+    padding: 10px;
+  }
+}
+
+.after-page,
+.after-page > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.asv table.responsive tr:hover {
+  background: #f5faf8;
+}
+@container (max-width:700px) {
+  .asv .responsive,
+  .asv .responsive tbody,
+  .asv .responsive tr {
+    display: block;
+    width: 100%;
+  }
+  .asv .responsive thead {
+    display: none;
+  }
+  .asv .responsive tr {
+    border: 1px solid #d7e2df;
+    border-radius: 12px;
+    margin-bottom: 10px;
+  }
+  .asv .responsive td {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .asv .responsive td::before {
+    content: attr(data-heading);
+    color: #567069;
+    margin-right: auto;
+  }
+  .asv .responsive td:first-child {
+    background: #eff6f2;
+    font-weight: 600;
+  }
+  .asv .bar label {
+    max-width: 100%;
+  }
+  .asv nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.asv .band button {
+  height: auto;
+  display: block;
+  white-space: normal;
+}
+.asv .scroll {
+  max-width: 100%;
+}
+
+@container (max-width:700px) {
+  .asv .responsive :is(tr, td, tbody) {
+    height: auto !important;
+    min-height: 0;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100%;
+    transform: none;
+  }
+  .asv .responsive td {
+    min-height: 42px;
+  }
+  .asv .responsive td button {
+    scroll-margin-block: 100px;
+  }
+}
+
+.cohort-coverage { margin-block: .75rem; font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
+.cohort-coverage summary { cursor: pointer; }
+.cohort-coverage details[open] { border-inline-start: 3px solid currentColor; padding-inline-start: .75rem; }

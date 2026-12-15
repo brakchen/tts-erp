@@ -1,5 +1,7 @@
 # tts-erp Database Schema Design
 
+> **V1 归档。** 下文的“当前”和维护要求均指历史版本。现行结构与生成方式见[数据库索引](../schema/README.md)。
+
 > **Canonical 真理源**:本文档是 `tts_erp` PostgreSQL 数据库的领域模型与字段设计规范。
 > 每次 schema / persist 函数 / `/db/*` 端点的修改,**必须先在这里更新 → 再动 schema.sql**。
 > 文档位置 `docs/database-schema-design.md`,由 git 跟踪。
@@ -832,8 +834,8 @@ PII(姓名/电话/地址)。端点 `GET /orders/<id>/recipient` 是 hot path,但
 
 ## 7. 相关文档
 
-- [`api-key-auth-design.md`](../design/api-key-auth-design.md) — auth / 角色 / key 管理
-- [`external-api.md`](../api/external-api.md) — `/db/*` 端点契约
-- [`../AGENTS.md`](../../AGENTS.md) §3 端点速查,§6 文件清单
-- [`../schema.sql`](../schema.sql) — 当前 DDL 实现
-- [`../migrations/wave2_schema_housekeeping.sql`](../migrations/wave2_schema_housekeeping.sql) — 计划中的索引清理
+- [`api-key-auth-design.md`](2026-12-15/design/api-key-auth-design.md) — auth / 角色 / key 管理
+- [`external-api.md`](../api/external-api.md) — 现行接口及 V1 `/db/*` 退役说明
+- [现行协作说明](../../AGENTS.md)（原章节编号已变化）
+- [历史 `schema.sql`](https://github.com/brakchen/tts-erp/blob/a2340271718723300a5f7c66fc6b6fa3d6051b14/schema.sql) — Wave 2 拆分前的 DDL
+- [历史 `wave2_schema_housekeeping.sql`](https://github.com/brakchen/tts-erp/blob/1ce2099b5ab0fd7b3c9b4045e7708d7b448d4b2b/migrations/wave2_schema_housekeeping.sql) — 当时的索引清理记录，仅供追溯

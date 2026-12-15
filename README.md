@@ -1,321 +1,109 @@
 # tts-erp
 
-面向 TikTok Shop 本地分析的 ERP 数据服务。系统把 TikTok Shop、妙手采购、Chrome
-扩展采集和汇率快照写入 PostgreSQL，通过 FastAPI 提供读侧 API、运营页面和 SPU 盈利分析，
-并由独立 APScheduler worker 持续同步数据。
+面向 TikTok Shop 运营团队的 ERP。同步店铺交易和妙手采购数据，接收浏览器插件采集的广告、订单与 1688 数据，提供经营分析、财务核对、售后跟进、内容资产和每日发布工作台。
 
-> 当前主线是 **v2**。v1 `public.*` 业务表、旧 oauth-receiver 和旧 HTTP 路由已经退役。
+[页面与数据来源](docs/guides/current-pages.md) · [开发与测试](docs/guides/agent-testing.md) · [API 契约](docs/api/external-api.md) · [部署与恢复](docs/ops/tts-erp.md) · [文档中心](docs/README.md)
 
-## 系统能力
+## 从哪里开始
 
-- **本地分析库**：订单、商品、物流、售后、结算、采购、广告、汇率和联动关系落入多 schema PostgreSQL。
-- **定时同步**：TikTok Shop、妙手、汇率、成本快照和图片镜像由独立 sync-worker 调度。
-- **插件接入**：Chrome 扩展上传广告、订单域 dump 和拦截记录；服务端负责协议校验、幂等与健康记录。
-- **读侧 API**：销售、联动、报表、汇率、同步状态和分析结果以 `/v2/*` 暴露。
-- **运营页面**：dashboard、店铺注册台、人工成本、SPU ROI、拦截管理和运行配置（含枚举映射）。
-- **SPU 盈利 v10**：在一致数据库快照中计算明细、大盘和证据；前端只展示结果，不重复计算。
-- **统一访问策略**：API key、浏览器 cookie、角色、反向代理前缀和拒绝限流集中在 access 深模块。
+| 需求 | 入口与判断依据 |
+| --- | --- |
+| 看今天的经营情况 | 经营驾驶舱看跨店趋势，在 SPU ROI 内切换「全店经营」和「重点关注」，查看商品明细并维护关注名单。先检查同步进度，再比较相同越南日期范围。 |
+| 查一笔钱 | 财务中心从订单追到交易、账单与打款。单独核对 1688 采购退款时进入「1688 退款核对」。 |
+| 查售后异常 | 售后管理查看异常、签收批次与证据。跟进记录保存在 ERP。 |
+| 维护采购与采集 | 采购工作台维护采购价，广告日明细核查采集，运行配置维护规则，拦截监控查记录。 |
+| 排查任务 | 定时任务查看周期、批次、目标和尝试。中断批次按[恢复手册](docs/ops/tts-erp.md#中断批次核查与恢复)核实。 |
+| 管理内容 | 资产管理、数字人和换装视频提供素材。每日发布与设备绑定见[执行架构](docs/video-publish/daily/architecture.md)。 |
 
-系统是**读侧分析系统**：允许向本地分析库写入同步数据、配置和人工成本，但不提供修改真实
-TikTok 店铺订单、退货、取消或发货状态的写端点。
+登录[生产工作台](https://chen.daqiangplatform.com/tts/v2/auth/login)后，服务端按权限生成菜单。下文路径均相对服务根地址，公网带 `/tts` 前缀，本地示例使用未配置前缀的回环实例。查看全部入口、权限和数据来源请读[页面索引](docs/guides/current-pages.md)。
 
-## 总体架构
+## 数据如何到达页面
 
-```text
-TikTok Shop Open API ──> proxy/tts_shop ──> sync-worker jobs ──┐
-妙手开放平台 ──────────> proxy/miaoshou ──> procurement jobs ─┤
-ExchangeRate-API ──────> proxy/exchangerate ──> fx.sync ──────┤
-Chrome extensions ─────> analytics/order/intercept ingest ────┤
-                                                              ▼
-                                                    PostgreSQL 多域 schema
-                                                              │
-                          ┌───────────────────────────────────┼────────────────────┐
-                          ▼                                   ▼                    ▼
-                    commerce API                   deep analytics modules   operator pages
-                                                     · SPU profitability
-                                                     · order dump intake
-                                                     · access policy
-```
-
-生产 API 和 Sync Worker 在 207 使用独立的系统级 systemd 单元，分别发布和回退。
-PostgreSQL、MinIO 由 HP desk 承载。部署、日志和开机自启见 [运维手册](docs/ops/tts-erp.md)。
-
-## 核心数据流
-
-### 1. 服务端同步
-
-`tts_erp_v2/sync_worker/scheduler.py::JOBS` 是调度单一真相源。当前注册：
-
-- TikTok：订单、订单详情、商品、物流、售后、财务；
-- 凭证：`token.refresh`；
-- 汇率：`fx.sync`，按上游 `next_update_at` 跳过无效请求；
-- 妙手：店铺、采集箱、搬家任务、公共采集箱、货源成本回填、包裹、采购价清洗；
-- 报表：成本快照、利润日报和店铺平台费率估算；
-- 媒体：SPU 图片镜像。
-
-TikTok job 按已授权店铺扇出；进入 job runner 的每店运行状态记录到
-`integration.sync_jobs`。如果在 runner 前构建 proxy 失败，只写 worker 日志。可归因的业务/数据问题
-由具体 job 另写 `integration.sync_issues`。单店失败会重试一次，不阻断其他店铺或后续 tick。
-
-### 2. Chrome 插件接入
-
-| 接口族 | 数据 | 存储/实现 |
+| 生产者 | 写入与处理 | 页面怎样使用 |
 | --- | --- | --- |
-| `/v2/analytics/sync/*` | 广告 dump、coverage、plugin logs | `plugin.ad_*`，`tts_erp_v2/plugin/ads/` |
-| `/v2/order-sync/*` | 订单、详情、历史、物流、结算、售后 | `plugin.*`，`tts_erp_v2/plugin/orders/intake/` |
-| `/v2/intercept/*` | 拦截配置、请求记录、浏览器会话 | `plugin.intercept_*` |
+| Sync Worker | TikTok Shop 的订单、物流、售后与财务，妙手包裹和采购价，汇率、费率与预测 | 驾驶舱、SPU、售后和财务按不同日期与覆盖范围读取 |
+| Chrome 扩展 | 广告、订单、1688 和拦截数据通过独立接入接口写入 `plugin` | 广告明细核对快照，1688 核对采购退款。插件订单与平台订单保留各自的来源 |
+| 运营人员 | 在 ERP 内维护采购价、关注集合、授权、配置和跟进记录 | 页面同时受角色和功能权限约束。提交跟进不会对店铺发起退款 |
+| 内容服务与设备 | 媒体文件存入 MinIO，RunningHub 处理生成任务，授权设备领取每日发布任务 | [资产库](docs/design/media-asset-library.md)、[换装视频](docs/api/runninghub.md)和[每日发布](docs/video-publish/daily/architecture.md)各有自己的任务与状态 |
 
-订单 dump 的公开 seam 是 `intake_dump(session, *, request: DumpIntakeRequest) -> DumpIntakeOutcome`。module 内部拥有
-六域 dispatch、payload 解释、savepoint、业务落库、health 记录和 commit/rollback 顺序；HTTP
-adapter 只处理 wire schema 和响应 envelope。
+生产应用机运行 Nginx、FastAPI 和独立 Sync Worker。Nginx 提供版本化前端资源，业务数据存入云 PostgreSQL，MinIO 位于 HP desk。前端、API 和 Worker 的运行版本按[部署手册](docs/ops/tts-erp.md)核实。
 
-协议详情见 [`docs/api/dumps-data-contract.md`](docs/api/dumps-data-contract.md) 和
-[`docs/design/order-dump-intake-module.md`](docs/design/order-dump-intake-module.md)。
+### 对账前先确定三个范围
 
-### 3. SPU 盈利分析
+1. **时间。** SPU 和驾驶舱按越南自然日归属订单，日期区间包含结束日。今天的数据会更新。驾驶舱概览默认最近 7 日，包含今天。财务中心首屏看最近 7 个完整日，账单按出账时间、打款按付款时间。跨期查单请保留店铺和订单编号。
+2. **金额。** 当前净利润、V15 预计净利润、账单结算额和打款金额回答不同问题。整店预测扣整店广告费，包含未归属商品的消耗。关注视图按当前完整名单回看所选日期，汇总只扣名单内商品的广告费。搜索和翻页只改变明细。成本优先用有效维护价，再用同店同 SPU 已核实的最新采购成交价，缺失时按 40 CNY/件估算。详见[盈利公式](docs/business/spu-profitability.md)和[财务数据来源](docs/design/finance-direct.md)。
+3. **完整性。** 先看全局同步进度，再查对应来源。广告看[已完成轮次](docs/ops/analytics-sync.md)，售后先看[参与统计的店铺](docs/api/external-api.md#售后签收统计覆盖范围)，再核对[订单、物流和售后共同水位](docs/ops/after-sales-v2.md)，财务查已核实的账单版本。服务健康或任务成功本身不能证明某店的数据已齐。
 
-`tts_erp_v2.analytics.spu_profitability` 是“SPU 盈利”的唯一权威 module：
+## 本地快速开始
 
-```python
-read_overview(session, *, scope, view) -> ProfitabilityOverview
-explain_spu(session, *, scope, spu_pk, evidence) -> SpuProfitExplanation
-```
+后端需要 Python 3.13+。本地隔离测试使用 PostgreSQL 18，前端使用 Node.js 22 和 npm。Linux 或 Windows 的 WSL 中在 Linux 原生文件系统上执行。其他环境可提交 PR 使用 CI。独立插件和手机执行器是 Git 子模块，按需初始化，见 [.gitmodules](.gitmodules)。
 
-关键约束：
+### 只跑测试
 
-- 业务口径以 [`docs/business/spu-profitability.md`](docs/business/spu-profitability.md) v10 为准；
-- 同一请求的明细、大盘、证据和汇率使用同一个只读一致快照；
-- 汇率只读数据库快照，缺失时整页返回 `503 FX_RATE_UNAVAILABLE`；
-- 成本优先级为 **当前有效维护采购价 > 已核实历史采购成交价 > 40 CNY/件估算兜底**；
-- 前端不得重算净收入、COGS、净利润或 ROI；
-- 旧成本快照与粗毛利日报的任务、实现和读 API 已退役；历史物理表仅保留存量数据，不能作为 SPU 盈利来源。
-
-详细决策见
-[`docs/design/spu-profitability-technical-design.md`](docs/design/spu-profitability-technical-design.md)。
-
-## 主要 module 与 interface
-
-| Module | Interface / 责任 |
-| --- | --- |
-| `tts_erp_v2/access/` | `canonicalize_path()`、`evaluate_access()`；部署路径、角色、凭证、模式与 typed decision |
-| `tts_erp_v2/plugin/orders/intake/` | `intake_dump()`；订单域 dump 解释、原子落库和 health outcome |
-| `tts_erp_v2/analytics/spu_profitability/` | `read_overview()`、`explain_spu()`；v10 盈利、证据和一致快照 |
-| `tts_erp_v2/proxy/token_service.py` | 凭证加解密、加载、写入和续期的唯一实现 |
-| `tts_erp_v2/proxy/tts_shop/` | TikTok HMAC 签名、分页、shop cipher、token refresh 与 read-through client |
-| `tts_erp_v2/sync_worker/` | job 注册、店铺扇出、执行记录和调度 |
-
-架构设计见：
-
-- [`docs/design/access-policy-module.md`](docs/design/access-policy-module.md)
-- [`docs/archive/access-policy-implementation-review.md`](docs/archive/access-policy-implementation-review.md)
-- [`docs/design/order-dump-intake-module.md`](docs/design/order-dump-intake-module.md)
-- [`docs/architecture/architecture-overview.md`](docs/architecture/architecture-overview.md)
-
-## HTTP 接口
-
-所有稳定业务接口使用 `/v2`。完整活契约见
-[`docs/api/external-api.md`](docs/api/external-api.md)，运行实例可查询 `GET /endpoints`。
-
-| 前缀 | 用途 |
-| --- | --- |
-| `/v2/commerce/*` | 店铺、SPU/SKU、销售订单和履约读模型 |
-| `/v2/reporting/*` | 成本快照、旧版利润日报、覆盖率、缺成本商品和人工成本 |
-| `/v2/analytics/spu-roi*` | v10 SPU 盈利主表与订单/结算/售后/广告证据 |
-| `/v2/fx/*` | 数据库汇率快照与本地换算 |
-| `/v2/sync/status` | 调度状态、延迟周期和严重级别 |
-| `/v2/pages/*` | 运营页面 |
-| `/v2/auth/*` | 浏览器登录、退出和当前会话 |
-| `/v2/oauth/tiktok/*` | 新店授权控制台与 OAuth；`onboard` 为 readonly、`authorize` 为 readwrite，`callback` 为公开回调并执行上游 token exchange |
-| `/v2/admin/*` | 本地管理操作；高风险操作同时受 destructive guard 保护 |
-| `/v2/tiktok-shop/*` | **例外：实时 read-through TikTok Partner API**，不走本地缓存 |
-
-除 `/v2/tiktok-shop/*` 明确标注的 read-through 接口外，业务读接口默认读取本地 PostgreSQL，
-不会在请求链路中临时访问上游。
-
-### 内部主键
-
-多数 v2 过滤器使用内部 `shop_pk` / `spu_pk`，不是外部 `shop_id`。先查内部主键：
+在仓库根目录先做体检。缺少依赖时按[本地环境指南](docs/guides/agent-testing.md#5-本地测试环境可选)安装，重新体检通过后再运行测试。Windows 主机可先执行 `pwsh scripts/envsetup/check-local-test-env.ps1`。
 
 ```bash
-export TTS_ERP_KEY='<readonly-or-higher-key>'
-
-curl -sS -H "Authorization: Bearer $TTS_ERP_KEY" \
-  'http://127.0.0.1:9877/v2/commerce/channel-accounts?platform=tiktok' | jq
-
-curl -sS -H "Authorization: Bearer $TTS_ERP_KEY" \
-  'http://127.0.0.1:9877/v2/commerce/sales-orders?shop_pk=<shop_pk>&limit=20' | jq
-
-curl -sS -H "Authorization: Bearer $TTS_ERP_KEY" \
-  'http://127.0.0.1:9877/v2/analytics/spu-roi?shop_pk=<shop_pk>' | jq
+bash scripts/envsetup/check-local-test-env.sh
+export PG_DOCKER=''
+bash scripts/test_isolated.sh fast tests/accounts/test_passwords.py
 ```
 
-## 数据域
+隔离入口读取测试配置，从 `tts_erp_test_template` 为每轮创建临时库。禁止把测试指向生产、共享库或把模板库用作应用库。按改动选测与刷新模板见[命令参考](docs/guides/commands-reference.md)。
 
-SQLAlchemy models 位于 `tts_erp_v2/db/models/`。不要依赖 README 中易漂移的表数量；当前主要
-schema 及责任如下：
+### 看页面和接口
 
-| Schema | 责任 |
-| --- | --- |
-| `integration` | 跨数据源凭证和统一 job 运行记录；业务 payload/cursor/issue 由来源 schema 自持 |
-| `commerce` | 店铺、渠道商品、订单和订单行 |
-| `miaoshou` | 妙手 source-owned 包裹/采购单原文、包裹商品、采购价候选、cursor 和 issue |
-| `procurement` | 跨来源采购主档、人工成本和 SPU 图片 |
-| `fulfillment` | TikTok/履约域运单、包裹和轨迹（不接收妙手源表投影） |
-| `after_sales` | 退货、退款和取消 case |
-| `finance` | payout、statement、transaction 和费用组件 |
-| `reporting` | 成本快照、旧版利润日报和跟踪汇总 |
-| `plugin` | Chrome 广告/订单 dump、health log 和 intercept 数据 |
-| `fx` | 汇率快照和 rate rows |
-| `config` | 业务枚举翻译配置 |
-| `security` | API key 哈希、角色和状态 |
-
-时间统一存储为 aware UTC；报表日期按店铺本地时区解释。
-
-## 鉴权与访问路径
-
-服务固定强制鉴权，已移除鉴权模式开关。非公开接口接受：
-
-```http
-Authorization: Bearer <key>
-```
-
-或：
-
-```http
-X-API-Key: <key>
-```
-
-优先级固定为：**有效 cookie > Bearer > X-API-Key**。角色顺序：
-
-```text
-readonly < readwrite < admin
-```
-
-未匹配路径默认要求 `admin`。浏览器使用用户名和密码登录，服务端会话通过
-HttpOnly cookie 识别。浏览器写请求还须携带 `X-Requested-With: tts-erp`。
-
-API-key 豁免路径为 `/healthz`、`/endpoints`、`/openapi.json`、`/docs`、`/redoc`、
-`/docs/oauth2-redirect`、`/v2/auth/login`、`/v2/auth/logout`、`/v2/auth/me`、
-`/v2/oauth/tiktok/callback` 和 `/static/*`。Docs 路径在配置
-`TTS_ERP_DOCS_USER` / `TTS_ERP_DOCS_PASSWORD` 后仍受独立 Basic Auth 保护。
-
-`TTS_ERP_EXTERNAL_PREFIX` 是外部部署前缀的单一真相源，当前生产值为 `/tts`。
-公网使用 `https://chen.daqiangplatform.com/tts/v2/...`。本地验证实例使用回环地址。
-access module 同时兼容代理保留或剥离前缀的请求，并让 Auth 与 Docs Basic Auth
-使用相同 route-relative path。
-
-更多细节：
-
-- [`docs/api/external-api.md`](docs/api/external-api.md#authentication)
-- [`docs/archive/browser-login-design.md`](docs/archive/browser-login-design.md)
-- [`docs/design/access-policy-module.md`](docs/design/access-policy-module.md)
-
-## 本地环境与启动
-
-本地测试环境按主机判定，脚本在 `scripts/envsetup/`：
-
-| 主机 | 本地测试 | 入口 |
-| --- | --- | --- |
-| Linux | 支持 | `bash scripts/envsetup/check-local-test-env.sh` / `install-local-test-env.sh` |
-| Windows + 已装 WSL | 支持（在 WSL 内跑） | `pwsh scripts/envsetup/check-local-test-env.ps1` / `install-local-test-env.ps1` |
-| Windows 没装 WSL、macOS 等 | 不支持，跳过 | 推送分支开 PR，用 GitHub Actions CI |
-
-仓库必须放在 Linux 原生文件系统（WSL 下不要用 `/mnt/<盘>`）；本地统一用宿主机 PostgreSQL 18，并以
-`PG_DOCKER=''` 运行隔离入口。临时验证实例绑定 `127.0.0.1`。
-[本地测试环境与启动步骤](docs/guides/agent-testing.md#本地启动与手动验证)说明判定规则、安装、
-构建前端和运行回环实例。
-
-## 测试
-
-Agent 测试的唯一入口是 `scripts/test_isolated.sh`。它从只维护 schema 的
-`tts_erp_test_template` 克隆每次运行独占的 `tts_erp_test_*` 临时数据库，注入测试连接，
-执行后删除 clone；没有共享数据库或直接底层 runner 的降级路径。
+本地回环实例另需可用的开发库、独立的 `.env` 和调试账号。[登录准备（§6.3）](AGENTS.md)和[本地启动步骤](docs/guides/agent-testing.md#62-跑回环实例页面与接口手动验证)说明所需配置。仅有 `.env.test` 时可以先跑隔离测试。不要复制生产连接串或把密钥写入仓库。
 
 ```bash
-# 日常验收，target_sha 为精确同步的目标 master SHA
-bash scripts/test_baseline.sh --scope auto --base "$target_sha"
-bash scripts/test_baseline.sh --scope auto --base "$target_sha" --plan
-
-# 选测、隔离和全局收集基础设施改动的综合回归
-bash scripts/test_baseline.sh --scope fast --base "$target_sha"
-
-# 单域 / 单文件
-bash scripts/test_isolated.sh api
-bash scripts/test_isolated.sh fast tests/api/test_pages.py
-
-# migration/schema 变化时刷新模板并执行本次验收
-bash scripts/test_baseline.sh --scope auto --base "$target_sha" --refresh-template
+npm ci --include=dev --prefix frontend
+bash scripts/build_frontend.sh
+.venv/bin/python -m uvicorn tts_erp_v2.app:app --host 127.0.0.1 --port 9877
 ```
 
-安全规则：
+访问 [健康检查](http://127.0.0.1:9877/healthz) 确认服务响应，再打开[登录页](http://127.0.0.1:9877/v2/auth/login)。启动 API 不会启动同步 Worker，也不会自动填充业务数据。
 
-- 只使用上面的隔离入口和它创建的 ephemeral clone；
-- 不让测试连接 `tts_erp`、`tts_erp_prod` 或其他 production-shaped 数据库；
-- 不设置 `TTS_ERP_TEST_OFF=1` 绕过隔离；
-- 不选择完整历史、覆盖率或归档 migration 套件；
-- 测试数据使用 `TEST_` 前缀。
+## 调用 API
 
-详见 [`docs/guides/agent-testing.md`](docs/guides/agent-testing.md)。
+脚本可在支持密钥的接口使用 Bearer 或 `X-API-Key`。浏览器使用服务端会话，写请求还须带 `X-Requested-With: tts-erp`。[密钥管理](docs/design/api-key-auth-design.md)说明本地密钥的创建、保存和失效。有效会话优先于 Bearer，Bearer 优先于 `X-API-Key`。财务中心与 1688 退款核对需要相应页面权限的站点会话，单独用 API key 无法访问。
 
-## 运维
+在新终端安全注入本地只读密钥。`TTS_ERP_KEY` 仅是本例的客户端变量。先查询店铺列表，将目标店铺的 `id` 赋给 `SHOP_PK`。这是接口参数 `shop_pk` 所需的内部主键，平台 `shop_id` 另有用途。
 
-在 207 使用 `systemctl status tts-erp.service tts-erp-sync.service` 检查进程，
-用 `journalctl -u tts-erp-sync.service -n 50` 查看同步日志。
-两个服务的版本检查、发布、回退和日志轮转见 [部署手册](docs/ops/tts-erp.md)。
+```bash
+base=http://127.0.0.1:9877
+curl -fsS -H "Authorization: Bearer ${TTS_ERP_KEY:?请设置本地只读密钥}" \
+  "$base/v2/commerce/channel-accounts?platform=tiktok"
 
-## 仓库结构
-
-```text
-tts_erp_v2/
-├── access/                  # deployment path + access policy 深模块
-├── analytics/
-│   └── spu_profitability/   # v10 盈利 module
-├── api/v2/                  # FastAPI adapters 和稳定 URL
-├── db/models/               # SQLAlchemy 多 schema models
-├── jobs/                    # TikTok / 妙手 / 汇率 / 报表 jobs
-├── middleware/              # ASGI auth/rate-limit/access-log adapters
-├── plugin/
-│   ├── ads/                 # Chrome 广告 dump persistence
-│   └── orders/intake/       # 订单域 dump 深模块
-├── proxy/                   # TikTok / 妙手 / 汇率 clients；token_service
-├── reporting/               # 成本和旧版报表实现
-├── static/                  # 运营页面 CSS/JS/vendor
-└── sync_worker/             # APScheduler registry 与 runner
-
-tests/                       # 按业务域和 layer 标记的测试（tests/e2e/ 为需 live 服务的冒烟，默认跳过）
-scripts/                     # 运维、探针、一次性和测试入口
-docs/                       # 全部专题文档（business/api/reference/architecture/design/plans/guides/ops/schema/handoff/archive）
-docs/schema/                # 数据库 DDL 快照与数据结构索引（维护规则见其 README）
-└── docs/handoff/ACTIVE.md  # 当前 lane 文件所有权
+# 将 SHOP_PK 设为上一步返回的目标店铺内部主键
+curl -fsS -H "Authorization: Bearer $TTS_ERP_KEY" \
+  "$base/v2/commerce/sales-orders?shop_pk=${SHOP_PK:?请选择店铺}&limit=20"
+curl -fsS -H "Authorization: Bearer $TTS_ERP_KEY" \
+  "$base/v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model&shop_pk=$SHOP_PK&limit=20"
 ```
 
-## 重要边界
-
-- 不存在 store-writing TikTok HTTP 接口；不要新增确认、取消、退货或发货写操作。
-- `/miaoshou/*` 没有 v2 HTTP surface；妙手是进程内 SDK + scheduled jobs。
-- 旧妙手采购单同步已退役；当前采购价通过页面维护或文件导入，统一解析器也可使用已核实的历史采购成交价。
-- v1 `/orders/*`、`/finance/*`、`/db/*`、`/sync/*` 等路由已删除。
-- TikTok signing 必须保持 `shop_cipher` query、排序签名键和原始 JSON body 语义；见
-  [`docs/reference/tiktok-hmac-signing.md`](docs/reference/tiktok-hmac-signing.md)。
-- 凭证只能通过 `tts_erp_v2.proxy.token_service`，禁止直接解密 `integration.credentials`。
-- destructive HTTP/CLI/migration/job 必须使用 `tts_erp_v2.api.deps` 的对应共享 guard。
-
-## 文档导航
-
-| 文档 | 内容 |
+| 现象 | 先查什么 |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | 仓库安全边界、命令和 agent 工作流 |
-| [`docs/architecture/architecture-overview.md`](docs/architecture/architecture-overview.md) | 系统、数据和凭证架构 |
-| [`docs/architecture/process-architecture.md`](docs/architecture/process-architecture.md) | 进程与目录地图 |
-| [`docs/api/external-api.md`](docs/api/external-api.md) | 外部 API 活契约与角色矩阵 |
-| [`docs/api/dumps-data-contract.md`](docs/api/dumps-data-contract.md) | Chrome dump wire/HTTP 契约 |
-| [`docs/design/access-policy-module.md`](docs/design/access-policy-module.md) | 访问策略深模块设计与实现 |
-| [`docs/design/order-dump-intake-module.md`](docs/design/order-dump-intake-module.md) | 订单 dump intake 设计 |
-| [`docs/business/spu-profitability.md`](docs/business/spu-profitability.md) | SPU 盈利 v10 业务公式 |
-| [`docs/design/fx-exchange-rates.md`](docs/design/fx-exchange-rates.md) | 汇率快照与同步 |
-| [`docs/reference/miaoshou-platform.md`](docs/reference/miaoshou-platform.md) | 妙手 SDK 与数据语义 |
-| [`docs/guides/agent-safety.md`](docs/guides/agent-safety.md) | 数据库、凭证、生产与 destructive guard |
-| [`CHANGELOG.md`](./CHANGELOG.md) | 历史变更 |
+| 401 或跳回登录页 | 会话是否过期、请求是否带有效凭据、本地 HTTP 的 Cookie 配置 |
+| 403 | 角色、页面权限、是否仅支持会话，以及写请求的 CSRF 头。生成清单中的角色只覆盖路由策略 |
+| 422 | 参数组合，例如 `scope=all` 和 `shop_pk` 互斥。关注报表在上面的 V2 单店请求后追加 `&scope=focused` |
+| 503 或空白指标 | 核对错误码、汇率快照、数据水位和估值覆盖。缺失值不能填零 |
+| 手动触发后数据没变 | 先看任务是否仅被受理。按批次号查目标和业务尝试，再核对实际数据时间。遇到 409 先刷新，避免重复提交 |
+
+`/v2` 是 API 路径前缀，SPU 报表还需要 `report_version=2`。核对结果时先看 `meta.reportScope`。无版本的旧关注查询可能返回整店预测，详见[范围与权限](docs/api/external-api.md#spu-roi-报表-v2)。
+
+参数表见[生成的端点清单](docs/api/_generated/endpoints.md)，访问限制、分页、错误和示例见[外部 API](docs/api/external-api.md)。运行实例的 `GET /endpoints` 可核对已挂载的路由。
+
+## 维护入口
+
+| 要改什么 | 从哪里读起 |
+| --- | --- |
+| 页面、菜单与角色 | [前端工程](frontend/README.md)、[页面注册与导航](tts_erp_v2/accounts/pages.py)、[接口与页面映射](tts_erp_v2/accounts/route_pages.py)、[访问策略](tts_erp_v2/access/_policy.py) |
+| 同步与恢复 | [任务注册表](tts_erp_v2/sync_worker/registry.py)定义周期和 `queued`。定时、API 和 CLI 共用排队入口，`integration.sync_runs` 记批次，`integration.sync_jobs` 记业务尝试。详见[进程架构](docs/architecture/process-architecture.md) |
+| 广告、订单、1688、拦截采集 | [插件契约](docs/api/dumps-data-contract.md)与[外部 API](docs/api/external-api.md)。对应前缀为 `/v2/analytics/sync`、`/v2/order-sync`、`/v2/alibaba-sync`、`/v2/intercept` |
+| 盈利与财务 | [SPU 请求与计算](docs/design/spu-profitability-technical-design.md)、[V15 核对](docs/business/profit-forecast-audit.md)、[财务切换观察项](docs/ops/rollout-followups.md) |
+| 数据结构、凭证和生产安全 | [数据库索引](docs/schema/README.md)、[安全指南](docs/guides/agent-safety.md)、[店铺授权](docs/api/tiktok-shop-oauth.md)。凭证统一经过 `tts_erp_v2.proxy.token_service` |
+| 测试、提交、发布 | [AGENTS.md](AGENTS.md)、[测试指南](docs/guides/agent-testing.md)、[部署与回退](docs/ops/tts-erp.md)。仅 `docs/**` 的改动跳过主 CI，根目录 README 仍会触发检查 |
+
+系统以读取店铺数据和内部运营为主。对外写入仅限已授权的每日发布范围，不新增通用店铺订单、取消、退款或发货操作。生产迁移由部署流水线处理。
 
 ## License
 

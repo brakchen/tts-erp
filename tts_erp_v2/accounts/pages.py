@@ -26,6 +26,7 @@ class PageDef:
 PAGES: tuple[PageDef, ...] = (
     PageDef("dashboard", "台", "控制台", "总览"),
     PageDef("bi-cockpit", "舱", "经营驾驶舱", "经营分析"),
+    PageDef("finance", "财", "财务中心", "经营分析"),
     PageDef("focused-spus", "关", "重点关注 SPU", "经营分析"),
     PageDef("spu-roi", "益", "SPU ROI", "经营分析"),
     PageDef("ad-daily", "广", "广告日明细", "经营分析"),
@@ -38,7 +39,9 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-configs", "配", "拦截配置", "数据工具"),
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
-    PageDef("buy-assistant-refunds", "退", "退款记录", "数据工具"),
+    # 供应商台账仅有插件接口，没有独立 HTML 页面。
+    PageDef("buy-assistant-suppliers", "供", "采购助手供应商接口", "数据工具"),
+    PageDef("alibaba-refunds", "核", "1688 退款核对", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
@@ -53,6 +56,8 @@ ALL_PERMISSION_CODES: tuple[str, ...] = tuple(p.permission_code for p in PAGES)
 # Shared URLs do not merge existing grants. Legacy permission codes remain
 # independently editable, including for custom roles with only one section.
 _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
+    "spu-roi": ("spu-roi", "focused-spus"),
+    "focused-spus": ("spu-roi", "focused-spus"),
     "runtime-configs": ("runtime-configs", "intercept-configs"),
     "intercept-stats": ("intercept-stats", "intercept-requests"),
 }
@@ -61,7 +66,7 @@ _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
 def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
     pages = []
     for page in PAGES:
-        if page.page_id in {"intercept-configs", "intercept-requests"}:
+        if page.page_id in {"focused-spus", "intercept-configs", "intercept-requests", "buy-assistant-suppliers"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
         if allowed is not None and not any(
@@ -80,7 +85,10 @@ def page_capabilities(allowed: frozenset[str] | None) -> dict[str, bool]:
     """Display projection only; data endpoints keep their own access gates."""
     return {
         name: allowed is None or f"page:{page_id}" in allowed
+        or (name == "spuFocus" and "page:spu-roi" in allowed)
         for name, page_id in (
+            ("spuStore", "spu-roi"),
+            ("spuFocus", "focused-spus"),
             ("runtimeConfigs", "runtime-configs"),
             ("interceptConfigs", "intercept-configs"),
             ("interceptStats", "intercept-stats"),
@@ -101,7 +109,7 @@ def required_page_permissions(route_path: str) -> tuple[str, ...]:
 def permission_catalog() -> list[dict]:
     """全部页面权限点目录（角色编辑表单的勾选清单，同源于侧边栏注册表）."""
     return [
-        {"code": p.permission_code, "label": p.label, "group": p.group} for p in PAGES
+        {"code": p.permission_code, "label": p.label + ("（全部采购账号）" if p.page_id == "alibaba-refunds" else ""), "group": p.group} for p in PAGES
     ]
 
 
@@ -110,7 +118,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance", "alibaba-refunds"}),
     ),
     "viewer": (
         "readonly",

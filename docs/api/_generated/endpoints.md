@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 198 |
-| 操作（method × path） | 225 |
-| 模型（components.schemas） | 113 |
+| 路径 | 225 |
+| 操作（method × path） | 250 |
+| 模型（components.schemas） | 150 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 92 / readwrite 127
+角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
 
 ## 端点
 
@@ -216,6 +216,159 @@ Manual triggers are still allowed while disabled; the flag only affects
 APScheduler's periodic tick path in the sync-worker process.
 ```
 
+### `GET /v2/admin/sync-jobs/{job_name}/runs` — List Runs
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+| cursor | query | 否 | integer nullable | max=9223372036854775807, exclusiveMin=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `RunPage` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按批次号倒序读取，下一页不重复游标所在行。
+```
+
+### `GET /v2/admin/sync-jobs/{job_name}/runs/{run_id}` — Run Detail
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Detail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按快照目标列出业务尝试，只返回安全摘要。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/cancel` — Cancel Run
+
+- 角色：`readwrite`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Cancel`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+只取消尚未领取的批次。重复取消保留首次操作记录。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/replay` — Replay Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Replay`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+仅对已人工确认全部失败的批次单独补跑一次，重新核实目标资格。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/resolve` — Resolve Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Resolution`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按审计、业务键和外部结果确认终态，不启动新执行。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/review` — Review Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `StopProof`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+管理员核实旧执行已停止后转待核查，继续阻止同名提交。
+```
+
 ### `POST /v2/admin/sync-jobs/{job_name}/trigger` — 立即触发一次周期任务（readwrite+）
 
 - 角色：`readwrite`
@@ -238,7 +391,7 @@ APScheduler's periodic tick path in the sync-worker process.
 说明：
 
 ```text
-Queue one immediate run in the API process background task runner.
+Submit queued shop or system runs to the worker and keep legacy dispatch otherwise.
 ```
 
 ### `GET /v2/after-sales/cases` — Get After Sales Cases
@@ -253,6 +406,10 @@ Queue one immediate run in the API process background task runner.
 | shopPk | query | 否 | integer nullable | min=1 |
 | caseType | query | 否 | string nullable | maxLength=30 |
 | status | query | 否 | string nullable | maxLength=60 |
+| spuPk | query | 否 | integer nullable | min=1 |
+| spuIdSearch | query | 否 | string nullable | — |
+| externalCaseId | query | 否 | string nullable | — |
+| reasonGroup | query | 否 | string nullable | — |
 | reasonSearch | query | 否 | string nullable | maxLength=100 |
 | orderIdSearch | query | 否 | string nullable | maxLength=40 |
 | createdFrom | query | 否 | string nullable | maxLength=40 |
@@ -293,6 +450,197 @@ Queue one immediate run in the API process background task runner.
 ```text
 人工标注案例已处理/未处理；已处理案例退出原因告警命中。
 ```
+
+### `GET /v2/after-sales/cohorts` — Cohorts
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| scope | query | 否 | string enum[spu, shop] | default='shop' |
+| days | query | 否 | integer | default=7 |
+| metric | query | 否 | string enum[size, description, either] | default='size' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| signedTo | query | 否 | string(date) nullable | — |
+| onlyProblems | query | 否 | boolean | default=False |
+| spuIdSearch | query | 否 | string | default='' |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| period | query | 否 | string enum[current, baseline] | default='current' |
+| allScope | query | 否 | boolean | default=False |
+| revision | query | 否 | string | default='' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/cohorts/evidence` — Cohorts
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| scope | query | 否 | string enum[spu, shop] | default='shop' |
+| days | query | 否 | integer | default=7 |
+| metric | query | 否 | string enum[size, description, either] | default='size' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| signedTo | query | 否 | string(date) nullable | — |
+| onlyProblems | query | 否 | boolean | default=False |
+| spuIdSearch | query | 否 | string | default='' |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| period | query | 否 | string enum[current, baseline] | default='current' |
+| allScope | query | 否 | boolean | default=False |
+| revision | query | 否 | string | default='' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/after-sales/events/{eventId}/follow` — Follow
+
+- 角色：`readwrite`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| eventId | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → `Change`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/groups` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | query | 否 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/groups/{groupKey}/evidence` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | path | 是 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/overview` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | query | 否 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/shops` — Shops
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| includeCohortStatus | query | 否 | boolean | default=False |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/after-sales/statuses` — Get After Sales Statuses
 
@@ -339,6 +687,69 @@ Queue one immediate run in the API process background task runner.
 批量查业务表存在性：id → bool。
 ```
 
+### `GET /v2/alibaba/refunds` — Listing
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| scope | query | 否 | string enum[today, older, all] | default='today' |
+| q | query | 否 | string | default='' |
+| titleType | query | 否 | string nullable | maxLength=100 |
+| multipleOnly | query | 否 | boolean | default=False |
+| pickupDate | query | 否 | string nullable | pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$' |
+| offset | query | 否 | integer | default=0, min=0, max=9223372036854775807 |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/detail` — Detail
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 是 | string | minLength=1, maxLength=128, pattern='\\S' |
+| refundId | query | 是 | string | minLength=1, maxLength=128, pattern='\\S' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/logs` — Logs
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| limit | query | 否 | integer | default=10, min=1, max=50 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `GET /v2/analytics/spu-roi` — List Spu Roi
 
 - 角色：`readonly`
@@ -362,6 +773,7 @@ Queue one immediate run in the API process background task runner.
 | w_start | query | 否 | string(date) nullable | — |
 | w_end | query | 否 | string(date) nullable | — |
 | projection_lookback_days | query | 否 | integer | default=30 |
+| report_version | query | 否 | string const='2' nullable | — |
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
 | through_yesterday | query | 否 | boolean | default=False |
@@ -733,82 +1145,6 @@ Preset windows, or one explicitly chosen range.
 ``start_date`` and ``end_date`` must be sent together; they replace
 ``period`` with an absolute window shared by every shop.
 ```
-
-### `GET /v2/buy-assistant/refunds` — Get Refunds
-
-- 角色：`readonly`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| limit | query | 否 | integer | default=1000, min=1, max=5000 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/buy-assistant/refunds` — Post Refunds
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-请求体（必填）：`application/json` → `RefundAddRequest`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-批量添加退款记录；已存在的订单号跳过且不覆盖其状态。
-```
-
-### `PATCH /v2/buy-assistant/refunds/{order_no}` — Patch Refund
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| order_no | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `RefundPatchRequest`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `DELETE /v2/buy-assistant/refunds/{order_no}` — Delete Refund Endpoint
-
-- 角色：`readwrite`
-- 标签：buy-assistant
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| order_no | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/buy-assistant/suppliers` — Get Suppliers
 
@@ -2179,6 +2515,327 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 
+### `GET /v2/finance/bootstrap` — Bootstrap
+
+- 角色：`readonly`
+- 标签：finance
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Bootstrap` |
+
+### `GET /v2/finance/components` — Components
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+| direction | query | 否 | string enum[asc, desc] nullable | — |
+| q | query | 否 | string nullable | minLength=1, maxLength=128 |
+| category | query | 否 | string nullable | — |
+| nonzero | query | 否 | boolean nullable | — |
+| sort | query | 否 | string enum[sourceOrder, paid, processing, nonzeroCount] nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `ComponentList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/lookup` — Lookup
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| q | query | 是 | string | minLength=1, maxLength=128 |
+| entity | query | 否 | string enum[PAYOUT, STATEMENT, ORDER, TRANSACTION] nullable | — |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `HitList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/order` — Order
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| order_id | query | 是 | string | minLength=1, maxLength=128 |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| include_adjustments | query | 否 | boolean nullable | — |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `OrderDetail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/orders` — Orders
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+| direction | query | 否 | string enum[asc, desc] nullable | — |
+| q | query | 否 | string nullable | minLength=1, maxLength=128 |
+| status | query | 否 | string enum[PAID, PROCESSING, MIXED, OTHER, INCOMPLETE] nullable | — |
+| sort | query | 否 | string enum[orderTime, paidNet, processingNet] nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `OrderList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/overview` — Overview
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Overview` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/payout` — Payout
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| payout_id | query | 是 | string | minLength=1, maxLength=128 |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `PayoutDetail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/payouts` — Payouts
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+| direction | query | 否 | string enum[asc, desc] nullable | — |
+| q | query | 否 | string nullable | minLength=1, maxLength=128 |
+| status | query | 否 | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] nullable | — |
+| check | query | 否 | string enum[MATCH, AMOUNT_MISMATCH, MISSING_AMOUNT, CURRENCY_MISMATCH, NO_BILLS, INCOMPARABLE] nullable | — |
+| sort | query | 否 | string enum[paidAt, settlementAmount, delta, absDelta] nullable | — |
+| currency_basis | query | 否 | string enum[SETTLEMENT, PAYMENT] nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `PayoutList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/statement` — Statement
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| statement_id | query | 是 | string | minLength=1, maxLength=128 |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `StatementDetail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/statements` — Statements
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+| direction | query | 否 | string enum[asc, desc] nullable | — |
+| q | query | 否 | string nullable | minLength=1, maxLength=128 |
+| status | query | 否 | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] nullable | — |
+| check | query | 否 | string enum[MATCH, AMOUNT_MISMATCH, MISSING_AMOUNT, UNVERIFIED, NO_DETAILS, COUNT_MISMATCH, BILL_ISSUE] nullable | — |
+| link | query | 否 | string enum[LINKED, WAITING, NO_REFERENCE] nullable | — |
+| sort | query | 否 | string enum[statementTime, net, delta] nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `StatementList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/transaction` — Transaction
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| statement_id | query | 是 | string | minLength=1, maxLength=128 |
+| transaction_id | query | 是 | string | minLength=1, maxLength=128 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `TransactionDetail` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/finance/transactions` — Transactions
+
+- 角色：`readonly`
+- 标签：finance
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
+| shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
+| as_of | query | 是 | string(date-time) | — |
+| currency | query | 是 | string | pattern='^[A-Z]{3}$' |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| cursor | query | 否 | string nullable | — |
+| direction | query | 否 | string enum[asc, desc] nullable | — |
+| q | query | 否 | string nullable | minLength=1, maxLength=128 |
+| status | query | 否 | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] nullable | — |
+| type | query | 否 | string nullable | — |
+| component_code | query | 否 | string nullable | minLength=1, maxLength=128 |
+| nonzero | query | 否 | boolean nullable | — |
+| sort | query | 否 | string enum[statementTime, net, selectedAmount] nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `TransactionList` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `GET /v2/fx/convert` — Convert Fx
 
 - 角色：`readonly`
@@ -3280,6 +3937,17 @@ tiktok.after_sales 同步任务每 15 分钟更新）。
 已迁移内容在 frontend/src/pages/after-sales/。
 ```
 
+### `GET /v2/pages/alibaba-refunds` — Alibaba Refunds Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
+
 ### `GET /v2/pages/bi-cockpit` — Bi Cockpit Page
 
 - 角色：`readonly`
@@ -3295,26 +3963,6 @@ tiktok.after_sales 同步任务每 15 分钟更新）。
 
 ```text
 经营驾驶舱；窗口汇总、日趋势与店铺拆分均由 /v2/bi/cockpit 服务端计算。
-```
-
-### `GET /v2/pages/buy-assistant-refunds` — Buy Assistant Refunds Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `text/html` → string |
-
-说明：
-
-```text
-buy-assistant 退款记录查看页。
-
-功能：插件「退款管理」上报的退款订单台账（订单号/已退货/来源/创建者/时间）。
-已迁移内容在 frontend/src/pages/buy-assistant-refunds/。
 ```
 
 ### `GET /v2/pages/daily-video` — Daily Video Page
@@ -3404,6 +4052,17 @@ Digital human (persona) console: manage personas and their assets.
 ```text
 Retired editor; destination page permission is enforced by the auth layer.
 ```
+
+### `GET /v2/pages/finance` — Finance Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/focused-spus` — Focused Spus Page
 
@@ -4863,6 +5522,21 @@ size mismatched; the row is kept for operator inspection.
 | description | string nullable | 否 | maxLength=2000 |
 | tags | array<string> nullable | 否 | — |
 
+### `Attempt`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| display_status | string | 是 | — |
+| attempt | integer | 是 | — |
+| status | string | 是 | — |
+| started_at | string(date-time) | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| rows_inserted | integer | 是 | — |
+| rows_total | integer | 是 | — |
+| rows_failed | integer | 是 | — |
+| reason | string nullable | 是 | — |
+| forecast_run_ids | object nullable | 否 | — |
+
 ### `BatchIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -4873,6 +5547,24 @@ size mismatched; the row is kept for operator inspection.
 | requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | mode | string enum[dry-run, live] | 否 | default='dry-run' |
 | instructions | object | 否 | — |
+
+### `Bootstrap`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| fxSnapshotId | string nullable | 否 | — |
+| asOf | string(date-time) | 是 | — |
+| today | string(date) | 是 | — |
+| latestBillDay | string(date) nullable | 是 | — |
+| shops | array<`Shop`> | 是 | — |
+| currencies | array<string> | 是 | — |
+| coverage | string enum[NO_SHOPS, NO_ROWS, PARTIAL, OBSERVED] | 是 | — |
+
+### `Cancel`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| reason | string | 是 | minLength=1, maxLength=300 |
 
 ### `CaseHandledIn`
 
@@ -4888,6 +5580,17 @@ size mismatched; the row is kept for operator inspection.
 | handled | boolean | 是 | — |
 | handledAt | string(date-time) nullable | 是 | — |
 | handledBy | string nullable | 是 | — |
+
+### `Change`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| state | string enum[IN_PROGRESS, OBSERVING, CLOSED] | 是 | — |
+| expectedVersion | integer | 是 | — |
+| owner | string | 否 | default='' |
+| note | string | 否 | default='' |
+| subtype | string | 否 | default='' |
+| reviewOn | string(date) nullable | 否 | — |
 
 ### `ChangePasswordBody`
 
@@ -4968,6 +5671,31 @@ Lightweight SPU option for searchable multi-select controls.
 | --- | --- | --- | --- |
 | graph | object nullable | 否 | — |
 
+### `Component`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| code | string | 是 | — |
+| label | string | 是 | — |
+| category | string | 是 | — |
+| role | string enum[NET, BRIDGE, DETAIL] | 是 | — |
+| currency | string | 是 | — |
+| paid | string nullable | 是 | — |
+| processing | string nullable | 是 | — |
+| other | string nullable | 是 | — |
+| presentCount | integer | 是 | — |
+| nonzeroCount | integer | 是 | — |
+
+### `ComponentList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| totals | array<`Component`> | 是 | — |
+| items | array<`Component`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
 ### `CoverageReport`
 
 ```text
@@ -4985,6 +5713,31 @@ Historical derived-table versions are not part of this live read model.
 | missing_cost_spus | integer | 是 | — |
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
+
+### `Detail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
+| queued_at | string(date-time) | 是 | — |
+| started_at | string(date-time) nullable | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| target_count | integer | 是 | — |
+| successes | integer | 是 | — |
+| failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
+| actions | array<string const='cancel'> | 是 | — |
+| reviews | array<`ReviewSummary`> | 是 | — |
+| recovery_action | string enum[review, resolve, replay] nullable | 是 | — |
+| targets | array<`Target`> | 是 | — |
 
 ### `DigitalHumanDetailOut`
 
@@ -5052,6 +5805,14 @@ Lifecycle of one digital-human (persona) record.
 | status | `DigitalHumanStatus` | 否 | — |
 | portraitAssetId | integer nullable | 否 | min=1.0 |
 
+### `FocusChangeOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| spuId | string | 是 | — |
+| active | boolean | 是 | — |
+| updatedAt | string(date-time) | 是 | — |
+
 ### `FocusedSpuItemOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5080,11 +5841,13 @@ Lifecycle of one digital-human (persona) record.
 | --- | --- | --- | --- |
 | addSpuIds | array<string> | 否 | — |
 | removeSpuIds | array<string> | 否 | — |
+| undoIfUpdatedAt | string(date-time) nullable | 否 | — |
 
 ### `FocusedSpuPatchOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| changes | array<`FocusChangeOut`> | 是 | — |
 | shopPk | integer | 是 | — |
 | total | integer | 是 | — |
 | addedSpuIds | array<string> | 是 | — |
@@ -5119,6 +5882,7 @@ Lifecycle of one digital-human (persona) record.
 | severity | string | 是 | — |
 | detail | string nullable | 否 | — |
 | stale_48h | boolean | 是 | — |
+| shop_summary | `ShopSummaryOut` | 否 | — |
 
 ### `FxConvertOut`
 
@@ -5159,6 +5923,26 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | detail | array<`ValidationError`> | 否 | — |
+
+### `Hit`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| entity | string enum[PAYOUT, STATEMENT, ORDER, TRANSACTION] | 是 | — |
+| shop | `Shop` | 是 | — |
+| externalId | string | 是 | — |
+| statementId | string nullable | 是 | — |
+| currency | string nullable | 是 | — |
+| occurredAt | string nullable | 是 | — |
+
+### `HitList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| items | array<`Hit`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
 
 ### `ImageIn`
 
@@ -5291,6 +6075,14 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | pagination | object nullable | 否 | — |
 | capturedAt | string(date-time) | 是 | — |
 
+### `LatestRunOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
+
 ### `LeaseRequest`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5311,6 +6103,92 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | username | string | 是 | minLength=1, maxLength=64 |
 | password | string | 是 | minLength=1, maxLength=128 |
 | next | string nullable | 否 | — |
+
+### `Meta`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| displayCurrency | string const='CNY' nullable | 否 | — |
+| fxUpdatedAt | string nullable | 否 | — |
+| fxStale | boolean | 否 | default=False |
+| missingRates | array<string> | 否 | — |
+| asOf | string | 是 | — |
+| basis | string enum[MIXED, PAID_AT, STATEMENT_TIME, ORDER_TIME, ALL_TIME] | 是 | — |
+| start | string nullable | 是 | — |
+| end | string nullable | 是 | — |
+| currency | string nullable | 是 | — |
+| coverage | string enum[NO_SHOPS, NO_ROWS, PARTIAL, OBSERVED] | 是 | — |
+| observedShops | integer | 是 | — |
+| selectedShops | integer | 是 | — |
+| verifiedBills | integer nullable | 是 | — |
+| bills | integer nullable | 是 | — |
+| lastPublishedAt | string nullable | 是 | — |
+
+### `Metrics`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| paidAmount | string nullable | 是 | — |
+| paidCount | integer | 是 | — |
+| billedAmount | string nullable | 是 | — |
+| billCount | integer | 是 | — |
+| processingAmount | string nullable | 是 | — |
+| processingCount | integer | 是 | — |
+| signedDelta | string nullable | 是 | — |
+| absoluteDelta | string nullable | 是 | — |
+| mismatchCount | integer | 是 | — |
+| incomparableCount | integer | 是 | — |
+| unverifiedCount | integer | 是 | — |
+| paidNoReferenceCount | integer | 是 | — |
+| pendingLinkCount | integer | 是 | — |
+| billIssueCount | integer | 是 | — |
+
+### `Order`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop | `Shop` | 是 | — |
+| orderId | string | 是 | — |
+| orderPk | string nullable | 是 | — |
+| orderTime | string nullable | 是 | — |
+| currency | string | 是 | — |
+| status | string enum[PAID, PROCESSING, MIXED, OTHER, INCOMPLETE] | 是 | — |
+| paidNet | string nullable | 是 | — |
+| processingNet | string nullable | 是 | — |
+| allObservedPaidNet | string nullable | 是 | — |
+| paidCount | integer | 是 | — |
+| processingCount | integer | 是 | — |
+| otherCount | integer | 是 | — |
+| missingCount | integer | 是 | — |
+| txCount | integer | 是 | — |
+
+### `OrderDetail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| item | `Order` | 是 | — |
+| items | array<`Transaction`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `OrderList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| items | array<`Order`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `Overview`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| totals | `Metrics` | 是 | — |
+| days | array<`Trend`> | 是 | — |
+| byShop | array<`StoreTotals`> | 是 | — |
 
 ### `PackCreateIn`
 
@@ -5356,11 +6234,71 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | --- | --- | --- | --- |
 | assetIds | array<integer> | 是 | minItems=1, maxItems=200 |
 
+### `Part`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| code | string | 是 | — |
+| label | string | 是 | — |
+| category | string | 是 | — |
+| role | string enum[NET, BRIDGE, DETAIL] | 是 | — |
+| amount | string nullable | 是 | — |
+
 ### `PasswordReset`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | newPassword | string | 是 | minLength=1, maxLength=128 |
+
+### `PaymentInfo`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| beforeExchangeAmount | string nullable | 是 | — |
+| beforeExchangeCurrency | string nullable | 是 | — |
+| reserveAmount | string nullable | 是 | — |
+| reserveCurrency | string nullable | 是 | — |
+| exchangeRate | string nullable | 是 | — |
+
+### `Payout`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop | `Shop` | 是 | — |
+| payoutId | string | 是 | — |
+| paidAt | string nullable | 是 | — |
+| status | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] | 是 | — |
+| rawStatus | string nullable | 是 | — |
+| amount | string nullable | 是 | — |
+| currency | string nullable | 是 | — |
+| settlementAmount | string nullable | 是 | — |
+| settlementCurrency | string nullable | 是 | — |
+| billCount | integer | 是 | — |
+| openBills | integer | 是 | — |
+| billNet | string nullable | 是 | — |
+| delta | string nullable | 是 | — |
+| check | string enum[MATCH, AMOUNT_MISMATCH, MISSING_AMOUNT, CURRENCY_MISMATCH, NO_BILLS] | 是 | — |
+| revision | integer | 是 | — |
+
+### `PayoutDetail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| item | `Payout` | 是 | — |
+| info | `PaymentInfo` | 是 | — |
+| items | array<`Statement`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `PayoutList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| items | array<`Payout`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
 
 ### `PlanIn`
 
@@ -5433,26 +6371,12 @@ Response shape for ``GET /v2/admin/rate-limit`` (read-only).
 | env_var_effective_value | integer nullable | 是 | — |
 | middleware_initialized | boolean | 是 | — |
 
-### `RefundAddRequest`
+### `Replay`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
-| records | array<`RefundRecordInBody`> | 是 | minItems=1, maxItems=500 |
-
-### `RefundPatchRequest`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| returned | boolean | 是 | — |
-
-### `RefundRecordInBody`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| orderNo | string | 是 | minLength=1, maxLength=64 |
-| returned | boolean | 否 | default=False |
-| source | string enum[hook, manual] | 否 | default='manual' |
-| createdAt | string(date-time) nullable | 否 | — |
+| claim_id | string nullable | 是 | — |
+| reason | string | 是 | minLength=1, maxLength=600 |
 
 ### `ResetRateLimitBody`
 
@@ -5494,6 +6418,18 @@ admin that triggered a particular change.
 | reset_by_role | string | 是 | — |
 | reset_at | string(date-time) | 是 | — |
 
+### `Resolution`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
+| outcome | string enum[succeeded, failed, partial] | 是 | — |
+| failures | integer | 是 | min=0.0 |
+| audit_evidence | string | 是 | minLength=1, maxLength=600 |
+| business_evidence | string | 是 | minLength=1, maxLength=600 |
+| external_evidence | string | 是 | minLength=1, maxLength=600 |
+
 ### `ResolutionIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5501,6 +6437,13 @@ admin that triggered a particular change.
 | taskId | string nullable | 否 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | confirmedNotCreated | boolean | 否 | default=False |
 | note | string | 是 | minLength=1, maxLength=500 |
+
+### `ReviewSummary`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| action | string | 是 | — |
+| created_at | string(date-time) | 是 | — |
 
 ### `RoleCreate`
 
@@ -5518,6 +6461,35 @@ admin that triggered a particular change.
 | name | string nullable | 否 | maxLength=64 |
 | apiTier | string nullable | 否 | — |
 | permissions | array<string> nullable | 否 | — |
+
+### `Run`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
+| queued_at | string(date-time) | 是 | — |
+| started_at | string(date-time) nullable | 是 | — |
+| finished_at | string(date-time) nullable | 是 | — |
+| target_count | integer | 是 | — |
+| successes | integer | 是 | — |
+| failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
+| actions | array<string const='cancel'> | 是 | — |
+
+### `RunPage`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| items | array<`Run`> | 是 | — |
+| next_cursor | integer nullable | 是 | — |
 
 ### `RuntimeCandidatePreview`
 
@@ -5624,6 +6596,22 @@ admin that triggered a particular change.
 | tabUrl | string nullable | 否 | — |
 | startedAt | string(date-time) | 是 | — |
 
+### `Shop`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shopPk | string | 是 | — |
+| label | string | 是 | — |
+
+### `ShopFreshnessOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop_id | string | 是 | — |
+| name | string | 是 | — |
+| synced_at | string(date-time) nullable | 是 | — |
+| severity | string | 是 | — |
+
 ### `ShopOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5682,6 +6670,15 @@ POST body for ``/v2/admin/shops/register``.
 | created | boolean | 是 | — |
 | shop | `ShopOut` | 是 | — |
 
+### `ShopSummaryOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shops | array<`ShopFreshnessOut`> | 是 | — |
+| healthy | integer | 是 | — |
+| badge | string | 是 | — |
+| threshold_minutes | integer | 是 | — |
+
 ### `ShopUpdateBody`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5703,6 +6700,66 @@ POST body for ``/v2/admin/shops/register``.
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | confirmPaid | boolean | 否 | default=False |
+
+### `Statement`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop | `Shop` | 是 | — |
+| statementId | string | 是 | — |
+| aliasId | string nullable | 否 | — |
+| statementTime | string | 是 | — |
+| currency | string | 是 | — |
+| net | string nullable | 是 | — |
+| status | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] | 是 | — |
+| rawStatus | string nullable | 是 | — |
+| link | string enum[LINKED, WAITING, NO_REFERENCE] | 是 | — |
+| payoutId | string nullable | 是 | — |
+| check | string enum[MATCH, AMOUNT_MISMATCH, MISSING_AMOUNT, UNVERIFIED, NO_DETAILS, COUNT_MISMATCH] | 是 | — |
+| verified | boolean | 是 | — |
+| delta | string nullable | 是 | — |
+| formulaDelta | string nullable | 是 | — |
+| formulaIssues | integer nullable | 是 | — |
+| revision | integer | 是 | — |
+
+### `StatementDetail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| item | `Statement` | 是 | — |
+| revenue | string nullable | 是 | — |
+| fee | string nullable | 是 | — |
+| adjustment | string nullable | 是 | — |
+| paymentTime | string nullable | 是 | — |
+| detailNet | string nullable | 是 | — |
+| detailCount | integer nullable | 是 | — |
+| items | array<`Transaction`> | 是 | — |
+| total | integer nullable | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `StatementList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| items | array<`Statement`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `StopProof`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
+
+### `StoreTotals`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop | `Shop` | 是 | — |
+| totals | `Metrics` | 是 | — |
 
 ### `SupplierRecordInBody`
 
@@ -5746,14 +6803,17 @@ Registered scheduler job plus operator control state.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| latest_run | `LatestRunOut` | 否 | — |
 | job_name | string | 是 | — |
 | module_path | string | 是 | — |
 | entrypoint | string | 是 | — |
 | interval_seconds | integer | 是 | — |
+| queued | boolean | 是 | — |
 | is_tiktok | boolean | 是 | — |
 | enabled | boolean | 是 | — |
 | scope_type | string | 是 | — |
 | last_status | `SyncJobStatusOut` | 是 | — |
+| is_exception | boolean | 是 | — |
 
 ### `SyncJobEnabledBody`
 
@@ -5812,6 +6872,7 @@ TikTok shop that can be selected for a per-shop manual run.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| run_id | integer nullable | 否 | — |
 | accepted | boolean | 是 | — |
 | job_name | string | 是 | — |
 | shop_id | string nullable | 是 | — |
@@ -5832,6 +6893,13 @@ TikTok shop that can be selected for a per-shop manual run.
 | --- | --- | --- | --- |
 | server_time | string(date-time) | 是 | — |
 | jobs | array<`SyncJobStatusOut`> | 是 | — |
+
+### `Target`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| target | string | 是 | — |
+| attempts | array<`Attempt`> | 否 | — |
 
 ### `TemplateIn`
 
@@ -5881,6 +6949,54 @@ TikTok shop that can be selected for a per-shop manual run.
 | requestId | string nullable | 否 | minLength=1, maxLength=128 |
 | scope | `ScopeIn` | 是 | — |
 | run | `TodayRunStartIn` | 是 | — |
+
+### `Transaction`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| shop | `Shop` | 是 | — |
+| statementId | string | 是 | — |
+| transactionId | string | 是 | — |
+| statementTime | string | 是 | — |
+| transactionTime | string nullable | 是 | — |
+| orderCreatedAt | string nullable | 是 | — |
+| currency | string | 是 | — |
+| type | string | 是 | — |
+| orderId | string nullable | 是 | — |
+| adjustmentOrderId | string nullable | 是 | — |
+| adjustmentId | string nullable | 是 | — |
+| status | string enum[PAID, PROCESSING, FAILED, OTHER, UNKNOWN] | 是 | — |
+| net | string nullable | 是 | — |
+| revenue | string nullable | 是 | — |
+| fee | string nullable | 是 | — |
+| adjustment | string nullable | 是 | — |
+| formulaDelta | string nullable | 是 | — |
+| selectedAmount | string nullable | 是 | — |
+
+### `TransactionDetail`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| item | `Transaction` | 是 | — |
+| parts | array<`Part`> | 是 | — |
+| linkedOrderId | string nullable | 是 | — |
+
+### `TransactionList`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| meta | `Meta` | 是 | — |
+| items | array<`Transaction`> | 是 | — |
+| total | integer | 是 | — |
+| nextCursor | string nullable | 是 | — |
+
+### `Trend`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| day | string | 是 | — |
+| totals | `Metrics` | 是 | — |
 
 ### `UnlinkAssetsIn`
 

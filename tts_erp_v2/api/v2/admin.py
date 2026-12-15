@@ -38,6 +38,7 @@ from tts_erp_v2.api.deps import (
     require_role_at_least,
 )
 from tts_erp_v2.api.schemas import ChannelAccountOut, ShopPluginSourceOut
+from tts_erp_v2.api.v2.sync_runs import router as runs_router
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
 from tts_erp_v2.db.models.commerce import ChannelAccount
@@ -57,6 +58,7 @@ from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
 
 router = APIRouter()
+router.include_router(runs_router)
 
 
 # ─── Schemas ────────────────────────────────────────────────────────────
@@ -237,6 +239,7 @@ class SyncJobTriggerBody(BaseModel):
 
 
 class SyncJobTriggerResponse(BaseModel):
+    run_id: int | None = None
     accepted: bool
     job_name: str
     shop_id: str | None
@@ -326,10 +329,27 @@ def trigger_sync_job(
     body: SyncJobTriggerBody,
     background_tasks: BackgroundTasks,
 ) -> SyncJobTriggerResponse:
-    """Queue one immediate run in the API process background task runner."""
+    """Submit queued shop or system runs to the worker and keep legacy dispatch otherwise."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _validate_manual_shop_scope(job_name, body.shop_id)
+    if job_name in JOBS and JOBS[job_name].queued:
+        from tts_erp_v2.db.base import get_session_factory
+        from tts_erp_v2.sync_worker.queue import Busy, InvalidScope, submit
+        try:
+            run_id = submit(get_session_factory(), job_name, "manual", body.shop_id)
+        except Busy as exc:
+            raise HTTPException(status_code=409, detail="Job already active or awaiting review") from exc
+        except InvalidScope as exc:
+            raise HTTPException(status_code=422, detail="Shop no longer eligible") from exc
+        return SyncJobTriggerResponse(
+            run_id=run_id,
+            accepted=True,
+            job_name=job_name,
+            shop_id=body.shop_id,
+            accepted_at=datetime.now(UTC),
+            message=f"已提交 Worker，批次 {run_id}。",
+        )
     background_tasks.add_task(run_scheduled_job_once, job_name, shop_id=body.shop_id)
     return SyncJobTriggerResponse(
         accepted=True,

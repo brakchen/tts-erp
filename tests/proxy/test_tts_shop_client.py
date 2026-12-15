@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import http.client
+import itertools
 import json
 import urllib.parse
 from typing import Any
@@ -513,3 +514,50 @@ def test_tiktok_call_result_is_frozen() -> None:
     r = TiktokCallResult(payload={"code": 0}, http_status=200)
     with pytest.raises((AttributeError, dataclasses.FrozenInstanceError)):
         r.http_status = 201  # type: ignore[misc]
+
+
+def test_tracking_physical_attempts(monkeypatch, client):
+    from tts_erp_v2.proxy.tts_shop.tracking_pacing import Gate, active
+
+    now = [0.0]
+    starts = []
+    gate = Gate(lambda: now[0], lambda seconds: now.__setitem__(0, now[0] + seconds))
+    fake = _FakeConn()
+    _patch_https_connection(monkeypatch, fake)
+    original = fake.request
+
+    def request(*args, **kwargs):
+        starts.append(now[0])
+        if len(starts) == 50:
+            now[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "request", request)
+    marker = active.set(gate)
+    try:
+        for i in range(102):
+            client.get(path=f"/fulfillment/202309/orders/TEST_{i}/tracking", access_token=AT)
+        assert starts[0] == 0
+        assert min(b-a for a, b in itertools.pairwise(starts)) >= 0.25
+        assert starts[50] - starts[49] == 1
+        client.get(path="/x", access_token=AT)
+        assert gate.attempts == 102
+        fake.status = 429
+        monkeypatch.setattr(_FakeResponse, "getheader", lambda self, name: "121", raising=False)
+        with pytest.raises(proxy_errors.RateLimitedError) as exc:
+            client.get(path="/fulfillment/202309/orders/TEST_X/tracking", access_token=AT)
+        assert exc.value.retry_after_seconds == 121
+    finally:
+        active.reset(marker)
+
+
+@pytest.mark.parametrize(("header", "seconds"), [
+    (None, 60), ("invalid", 60), ("nan", 60), ("0", 1), ("120", 120),
+    ("Wed, 01 Jan 2025 00:00:03 GMT", 3), ("Tue, 31 Dec 2024 23:59:00 GMT", 1),
+])
+def test_retry_delay(header, seconds):
+    from datetime import UTC, datetime
+
+    from tts_erp_v2.proxy.tts_shop.tracking_pacing import retry_delay
+
+    assert retry_delay(header, datetime(2025, 1, 1, tzinfo=UTC)) == seconds

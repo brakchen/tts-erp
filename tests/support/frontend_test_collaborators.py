@@ -49,6 +49,7 @@ def install(app: FastAPI) -> Callable[[Starlette], AbstractAsyncContextManager[N
         raise ValueError(REFUSAL)
 
     from tts_erp_v2.api.v2 import admin
+    from tts_erp_v2.sync_worker import queue
 
     @asynccontextmanager
     async def configured(_outer: Starlette) -> AsyncIterator[None]:
@@ -58,6 +59,11 @@ def install(app: FastAPI) -> Callable[[Starlette], AbstractAsyncContextManager[N
             def record_job(job_name: str, *, shop_id: str | None = None) -> None:
                 state.jobs.append((job_name, shop_id))
 
+            def record_submission(factory, job_name, source, shop_id=None):
+                record_job(job_name, shop_id=shop_id)
+                return len(state.jobs)
+
+            patch.setattr(queue, "submit", record_submission)
             # Patch exact collaborators, not authentication/session/DB providers.
             patch.setattr(admin, "run_scheduled_job_once", record_job)
             patch.setattr(

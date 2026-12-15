@@ -483,6 +483,8 @@ def test_same_order_mixed_fee_currency_is_skipped(db_session) -> None:
     result = _compute_for(db_session, shop)
 
     assert shop.id not in _rates(db_session)
+    assert result["shops_seen"] == result["shops_skipped"] == 1
+    assert result["shops_upserted"] == 0
     assert result["skipped_reasons"].get("mixed_fee_currency", 0) == 1
 
 
@@ -503,7 +505,7 @@ def test_zero_line_gmv_is_skipped(db_session) -> None:
     # line_gmv = 0 的订单被 SQL 侧 ``WHERE g.line_gmv > 0`` 滤掉，该店连
     # 聚合结果行都不存在（既不是 upsert 也不是 skip）。
     assert shop.id not in _rates(db_session)
-    assert result["shops_upserted"] >= 0  # 全库聚合，只断言本店无行
+    assert result["shops_upserted"] == 0
 
 
 def test_out_of_window_orders_ignored(db_session) -> None:
@@ -561,3 +563,44 @@ def test_upsert_idempotent_same_day_and_new_row_next_day(db_session) -> None:
         date(2026, 9, 29),
         date(2026, 9, 30),
     ]
+
+
+def test_six_shop_utc_snapshots(db_session, monkeypatch) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.jobs import finance_fee_rate
+    from tts_erp_v2.sync_worker import queue
+
+    shops = [_make_shop(db_session, f"TEST_FEERATE_BATCH_{i}") for i in range(6)]
+    for shop in shops:
+        _bulk(db_session, shop, count=1, txn_time=_NOW - timedelta(days=2), fee="-310")
+    ids = tuple(shop.id for shop in shops)
+    db_session.flush()
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    monkeypatch.setattr(
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
+    )
+    clock = _NOW
+
+    def compute(session):
+        return compute_shop_fee_rates(session, now=clock, shop_pks=ids)
+
+    monkeypatch.setattr(finance_fee_rate, "compute_shop_fee_rates", compute)
+    for hours, expected in [(0, 6), (6, 6), (24, 12)]:
+        clock = _NOW + timedelta(hours=hours)
+        rid = queue.submit(factory, finance_fee_rate.JOB_NAME, "manual")
+        queue.dispatch(factory, finance_fee_rate.JOB_NAME)
+        queue.wait_for_run(factory, rid, timeout=1)
+        extra = db_session.execute(
+            text("SELECT extra FROM integration.sync_jobs WHERE extra->>'queue_run_id'=:id"),
+            {"id": str(rid)},
+        ).scalar_one()
+        assert extra["shops_upserted"] == 6 and extra["queue_attempt"] == 1
+        assert extra["skipped_reasons"] == {}
+        rows = db_session.scalars(
+            select(ShopFeeRateEstimate).where(ShopFeeRateEstimate.shop_pk.in_(ids))
+        ).all()
+        assert len(rows) == len({(r.shop_pk, r.calculated_on) for r in rows}) == expected
