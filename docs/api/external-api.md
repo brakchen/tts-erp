@@ -97,6 +97,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 
 **兼容调用。** 省略 `report_version` 时保留旧契约，站点会话必须有 `page:spu-roi`。例如 `shop_pk=7&profit_basis=model` 可读整店预测。旧 `scope=focused&shop_pk=7&profit_basis=model_projection` 保留整店预测汇总，不能用于复现新版关注大盘。精简 `view=table` 与模型参数互斥。
 
+SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。非空概览响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（旧统计投影已下线，V15 估值覆盖另查 `forecast_quality`）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
+
 > 旧统计投影已下线。V15 预测与历史样本指标按[盈利契约](../business/spu-profitability.md)分别解释，不要把所有 `projected_*` 字段一律当成空值。
 
 Key gotchas (read these before writing code):
@@ -659,7 +661,22 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 ### 售后管理
 
-`GET /v2/pages/after-sales` 默认进入异常监控。`GET /v2/after-sales/cohorts` 与 `GET /v2/after-sales/cohorts/evidence` 分别查询签收批次与证据。查看需要售后页权限，跟进还需 readwrite。数据完整性取订单、物流、售后三条成功水位的最小值。无可靠水位时返回 503。提醒规则和切换条件见[售后运维](../ops/after-sales-v2.md)。
+`GET /v2/pages/after-sales` 默认进入异常监控。`GET /v2/after-sales/cohorts` 与 `GET /v2/after-sales/cohorts/evidence` 分别查询签收批次与证据。查看需要售后页权限，跟进还需 readwrite。签收统计先按店判断订单、物流和售后来源，再按实际参与店铺计算共同水位。提醒规则和切换条件见[售后运维](../ops/after-sales-v2.md)。
+
+#### 售后签收统计覆盖范围
+
+核对 `watermark.coverage` 的 `mode`、`authorizedCount`、`includedCount`、`includedShopPks` 和 `shops`。全店选择覆盖授权店铺，实际进入签收统计的范围由数据完整性决定。申请监控仍保留授权集合。
+
+| 模式 | 签收批次如何解释 |
+| --- | --- |
+| `FULL` | 授权范围全部新鲜 |
+| `PARTIAL` | 仅纳入新鲜店，返回 `PARTIAL_COVERAGE` 警告。不能当作全部店铺的统计 |
+| `HISTORICAL` | 没有新鲜店，仅返回有完整历史的店，`stale=true`。仅用于查看历史 |
+| `UNAVAILABLE` | 列表无可用水位，返回 HTTP 503，响应保留 `detail` 并附 `watermark` |
+
+每店包含 `shopPk`、`state`、`completeThrough`、`sourceTimes`、`missingSources`、`staleSources`、`failedSources` 和 `logistics`。三路键为 `orders`、`after_sales`、`logistics`。来源时间为带时区时间或 null。任一缺失或无效时为 `MISSING`，否则超过 30 分钟或存在未恢复失败时为 `STALE`，其余为 `READY`。物流更新中标记不改变 `revision`。
+
+证据请求须带目标 `shopPk`、原 `revision`、`signedTo` 和相同的 `days`、`metric`，用 `period=current` 或 `baseline` 区分本期与基线。从全店列表进入证据时加 `allScope=true`。店铺不再参与或快照已变时返回 409 `SNAPSHOT_CHANGED`，先刷新列表。列表本身不接受 `allScope=true`。
 
 ### 已退役：SPU 利润劣化告警
 
@@ -1451,6 +1468,3 @@ current price even when it comes from retained transaction history.
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
 兼容接口 `GET /v2/bi/cockpit` 允许单边日期。显式传 `profit_basis=shop_comparison` 时返回 `series[].forecast_profit`（四位小数的人民币字符串或 null）。经营日统一按越南时间，全部店铺的预测取对比名单，单店只计所选店铺。不传该参数时保留旧聚合响应。当前概览请求和日期规则见[经营驾驶舱概览](#经营驾驶舱概览)。
-
-
-SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（旧统计投影已下线，V15 估值覆盖另查 `forecast_quality`）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。

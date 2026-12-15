@@ -62,7 +62,7 @@
 
 1. 在定时任务页核对 `tiktok.logistics` 的周期、开关、授权店铺和最新批次。查该店的尝试记录，其他店成功不代表本店成功。
 2. 对照[部署手册](../ops/tts-erp.md#运行状态与日志)检查生产应用机的系统级 Worker 及日志。若批次阻塞，先按恢复流程核实，不按心跳年龄直接重跑。
-3. 检查跟踪范围和扫描上限，按 `update_time_millis` 排序确认最新轨迹。售后依赖三个任务的共同水位，见[售后排查](../ops/after-sales-v2.md)。
+3. 检查 `integration.sync_jobs.extra.logisticsV2` 的冻结目标、成功、失败、未处理数和 `published`。售后按各店订单、物流和售后来源确定签收统计范围，见[售后排查](../ops/after-sales-v2.md)。
 
 ### 2.6 数据库连接错误
 

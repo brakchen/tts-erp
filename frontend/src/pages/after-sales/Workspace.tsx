@@ -6,6 +6,7 @@ import { requestJson, ApiError } from "../../shared/api/client";
 import { Cases } from "./index";
 import type {
   CohortPage,
+  Coverage,
   Metric,
   Overview,
   GroupPage,
@@ -40,6 +41,29 @@ const pct = (n: number | null) =>
   n == null ? "—" : (n * 100).toFixed(2) + "%";
 const delta = (n: number | null) =>
   n == null ? "—" : (n > 0 ? "+" : "") + n.toFixed(2) + " pp";
+const sources = {orders: "订单", after_sales: "售后", logistics: "物流"};
+function CoverageNote({value, shops}: {value?: Coverage; shops: Record<string,string>}) {
+  if (!value) return null;
+  return <div className="cohort-coverage">
+    <strong>{value.mode === "HISTORICAL" ? "仅供历史查看 · " : ""}
+      签收统计参与 {value.includedCount}/{value.authorizedCount} 店
+    </strong>
+    {value.shops.map(shop => <details key={shop.shopPk} open={shop.state !== "READY"}>
+      <summary>{shops[shop.shopPk] || "店铺 " + shop.shopPk}
+        {shop.logistics.updating && " · 物流更新中"}
+        {shop.missingSources.map(k => " · 缺少" + sources[k] + "完整记录")}
+        {shop.staleSources.map(k => " · " + sources[k] + "同步滞后")}
+        {shop.failedSources.map(k => " · " + sources[k] + "最近一轮未完成")}
+        {shop.completeThrough && " · 完整截至 " + shop.completeThrough}
+      </summary>
+      {Object.entries(shop.sourceTimes).map(([k,t]) =>
+        <div key={k}>{sources[k as keyof typeof sources]}上次成功 {t ?
+          new Date(t).toLocaleString("zh-CN", {timeZone:"Asia/Ho_Chi_Minh"}) : "—"}</div>)}
+      {shop.logistics.failedOrders != null && <div>物流失败 {shop.logistics.failedOrders} 单 · 未处理 {shop.logistics.unprocessedOrders ?? "—"} 单</div>}
+    </details>)}
+  </div>;
+}
+
 function useRead<T>(root: string, path: string, revision: number) {
   return useRealtimeRead<T>({
     root,
@@ -63,6 +87,16 @@ function useRead<T>(root: string, path: string, revision: number) {
                   "total" in data
                 ))))
       )
+        throw Error("响应格式错误");
+      const coverage = (data as {watermark?: {coverage?: Coverage}}).watermark?.coverage;
+      if (coverage !== undefined && (!coverage || !Array.isArray(coverage.shops) ||
+        !Number.isInteger(coverage.includedCount) || !Number.isInteger(coverage.authorizedCount) ||
+        !Array.isArray(coverage.includedShopPks) || coverage.shops.some(s => !s ||
+          !Number.isInteger(s.shopPk) || !s.logistics || !s.sourceTimes ||
+          ![s.missingSources,s.staleSources,s.failedSources].every(a =>
+            Array.isArray(a) && a.every(k => Object.hasOwn(sources,k))) ||
+          ![s.logistics.failedOrders,s.logistics.unprocessedOrders].every(
+            n => n === null || (Number.isInteger(n) && n >= 0)))))
         throw Error("响应格式错误");
       return data as T;
     },
@@ -160,7 +194,7 @@ export default function Workspace(props: PageProps) {
   );
   const overview = useRead<Overview>(
     root,
-    tab === 0 ? "monitor/overview?" + req : "",
+    tab === 0 || (tab === 1 && batch.error === "同步水位不足，暂不能计算") ? "monitor/overview?" + req : "",
     rev,
   );
   const list = useRead<GroupPage>(
@@ -351,6 +385,7 @@ export default function Workspace(props: PageProps) {
               : "完整数据截至 " + ((b || g)?.watermark?.completeThrough || "—")}
           </small>
         )}
+        {tab !== 2 && <CoverageNote shops={shops} value={(tab === 1 ? b ?? o : g ?? o)?.watermark?.coverage} />}
         {status && <p role="alert">{status}</p>}
         {!status && tab !== 2 && !g && !b && <p>加载中…</p>}
         {tab === 1 && b && (
@@ -363,6 +398,7 @@ export default function Workspace(props: PageProps) {
                 {(
                   {
                     STALE_SOURCE: "同步滞后",
+                    PARTIAL_COVERAGE: "未纳入签收统计的店铺数",
                     INVALID_UNITS: "件数缺失",
                     UNKNOWN_STATUS: "未知申请状态",
                     UNMAPPED_SPU: "商品关联不全",
