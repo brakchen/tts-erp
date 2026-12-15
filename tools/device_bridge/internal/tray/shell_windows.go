@@ -34,6 +34,7 @@ type shell struct {
 	icon                        win.NOTIFYICONDATA
 	taskbar                     uint32
 	messages                    chan []byte
+	windowOnly, unsaved         bool
 	ready                       bool
 	manage, online, adminWindow bool
 	ctx                         context.Context
@@ -84,10 +85,13 @@ func (s *shell) browser() bool {
 			return
 		}
 		switch req.Op {
+		case "dirty", "clean":
+			s.unsaved = req.Op == "dirty"
+			return
 		case "hide":
 			win.PostMessage(s.hwnd, win.WM_CLOSE, 0, 0)
 			return
-		case "status", "devices", "config.show", "config.sync", "device.set", "settings.set", "enroll", "pause", "resume", "disconnect", "diagnose", "logs":
+		case "status", "devices", "config.show", "config.sync", "device.set", "settings.set", "enroll.shops", "enroll", "pause", "resume", "disconnect", "diagnose", "logs":
 		default:
 			return
 		}
@@ -121,11 +125,20 @@ func (s *shell) tip(label string) {
 	win.Shell_NotifyIcon(win.NIM_MODIFY, &s.icon)
 }
 func (s *shell) open() {
+	// Keep the notification icon entirely native; the window owns WebView2's lifetime.
+	if !s.windowOnly {
+		exe, err := os.Executable()
+		if err != nil || !win.ShellExecute(s.hwnd, wide("open"), wide(exe), wide("--window"), wide(filepath.Dir(exe)), win.SW_SHOWNORMAL) {
+			win.MessageBox(s.hwnd, wide("无法打开设备助手窗口。"), wide(title), win.MB_ICONWARNING)
+		}
+		return
+	}
 	if !s.ready {
 		s.ready = s.browser()
 	}
 	if !s.ready {
 		win.MessageBox(s.hwnd, wide("窗口初始化失败。请检查 Microsoft Edge WebView2 Runtime 和用户缓存目录后重试。设备服务仍独立运行。"), wide(title), win.MB_ICONWARNING)
+		win.DestroyWindow(s.hwnd)
 		return
 	}
 	win.ShowWindow(s.hwnd, win.SW_RESTORE)
@@ -175,7 +188,7 @@ func (s *shell) menu() {
 func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	switch msg {
 	case s.taskbar:
-		if s.adminWindow {
+		if s.windowOnly {
 			return 0
 		}
 		win.Shell_NotifyIcon(win.NIM_ADD, &s.icon)
@@ -229,22 +242,20 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		default:
 		}
 	case win.WM_CLOSE:
-		if s.adminWindow {
-			win.DestroyWindow(h)
+		if s.unsaved && win.MessageBox(h, wide("尚有未保存的内容，确定放弃并关闭窗口？"), wide(title), win.MB_YESNO|win.MB_ICONQUESTION|win.MB_DEFBUTTON2) != win.IDYES {
 			return 0
 		}
-		win.ShowWindow(h, win.SW_HIDE)
+		win.DestroyWindow(h)
 	case win.WM_SIZE:
 		if w == 1 /* SIZE_MINIMIZED */ {
-			if s.adminWindow {
-				return 0
-			}
-			win.ShowWindow(h, win.SW_HIDE)
+			return 0
 		} else if s.ready {
 			s.Resize()
 		}
 	case win.WM_DESTROY:
-		win.Shell_NotifyIcon(win.NIM_DELETE, &s.icon)
+		if !s.windowOnly {
+			win.Shell_NotifyIcon(win.NIM_DELETE, &s.icon)
+		}
 		win.PostQuitMessage(0)
 	default:
 		return win.DefWindowProc(h, msg, w, l)
@@ -255,7 +266,11 @@ func Run() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	adminWindow := len(os.Args) == 2 && os.Args[1] == "--manage"
+	windowOnly := adminWindow || len(os.Args) == 2 && os.Args[1] == "--window"
 	suffix := ""
+	if windowOnly {
+		suffix = ".Window"
+	}
 	if adminWindow {
 		if !windows.GetCurrentProcessToken().IsElevated() {
 			return errors.New("ADMIN_REQUIRED")
@@ -280,7 +295,7 @@ func Run() error {
 	defer win.CoUninitialize()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := &shell{adminWindow: adminWindow, ctx: ctx, messages: make(chan []byte, 32), taskbar: win.RegisterWindowMessage(wide("TaskbarCreated"))}
+	s := &shell{windowOnly: windowOnly, adminWindow: adminWindow, ctx: ctx, messages: make(chan []byte, 32), taskbar: win.RegisterWindowMessage(wide("TaskbarCreated"))}
 	wc := win.WNDCLASSEX{LpfnWndProc: windows.NewCallback(s.proc), HInstance: win.GetModuleHandle(nil), LpszClassName: class, HIcon: win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
@@ -290,7 +305,7 @@ func Run() error {
 	if s.hwnd == 0 {
 		return errors.New("TRAY_WINDOW")
 	}
-	if !adminWindow {
+	if !windowOnly {
 		s.icon = win.NOTIFYICONDATA{HWnd: s.hwnd, UID: 1, CbSize: uint32(unsafe.Sizeof(s.icon)), UFlags: win.NIF_ICON | win.NIF_MESSAGE | win.NIF_TIP, HIcon: wc.HIcon, UCallbackMessage: notify}
 		win.Shell_NotifyIcon(win.NIM_ADD, &s.icon)
 		go func() {
