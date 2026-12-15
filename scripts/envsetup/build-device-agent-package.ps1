@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$CacheDirectory,
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.11',
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.12',
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
