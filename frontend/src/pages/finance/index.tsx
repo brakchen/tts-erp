@@ -116,7 +116,7 @@ export default function Finance({ bootstrap }: PageProps) {
       {denied ? (
         <Notice error="登录失效或无财务权限" retry={refresh} />
       ) : !b ? (
-        <Notice {...init} retry={refresh} />
+        <Notice error={init.error} until={init.until} retry={refresh} />
       ) : !b.shops.length || !b.currencies.length ? (
         <Notice error={!b.shops.length ? '暂无可用店铺' : '尚未观察到新财务数据'} retry={refresh} />
       ) : (
@@ -519,7 +519,7 @@ function Center({
         </form>
       )}
       {!data ? (
-        <Notice {...request} retry={reload} />
+        <Notice error={request.error} until={request.until} retry={reload} />
       ) : data.meta.coverage === 'NO_ROWS' ? (
         <p>尚未观察到新财务数据</p>
       ) : 'days' in data ? (
@@ -580,7 +580,7 @@ function Center({
                 )}
               </>
             ) : (
-              <Notice {...child} retry={reload} />
+              <Notice error={child.error} until={child.until} retry={reload} />
             )}
           </>
         )}
