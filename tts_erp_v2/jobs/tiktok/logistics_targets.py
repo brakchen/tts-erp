@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 SNAPSHOT = """
 WITH candidate AS (
   SELECT o.shop_pk, o.id AS order_pk, o.status AS order_status,
+         o.raw_record_id AS order_record, s.raw_record_id AS shipment_record,
          o.cancelled_at, o.delivered_at AS order_delivered,
          s.id AS shipment_id, s.updated_at AS priority_at, s.status AS ship_status,
          s.shipped_at, s.delivered_at, s.external_package_id
@@ -21,6 +22,18 @@ WITH candidate AS (
           AND c.cancelled_at IS NOT NULL AND c.order_delivered IS NULL
           AND c.ship_status = 'AWAITING_PICKUP'
           AND c.shipped_at IS NULL AND c.delivered_at IS NULL
+          -- Order sync stores only the first package stub. Inspect two scalar
+          -- predicates by linked PK only, never expand or load the archive.
+          -- A refreshed order stub invalidates the previous tracking proof.
+          AND (c.order_record IS NULL OR (
+              c.shipment_record IS DISTINCT FROM c.order_record
+              AND (SELECT CASE WHEN jsonb_typeof(r.payload->'packages')='array'
+                        THEN jsonb_array_length(r.payload->'packages') <= 1
+                        ELSE true END
+                   FROM integration.raw_records r WHERE r.id=c.order_record)
+              AND (SELECT r.payload @> '[{"action_code": 110101}]'::jsonb
+                   FROM integration.raw_records r WHERE r.id=c.shipment_record)
+          ))
           AND NOT EXISTS (
             SELECT 1 FROM fulfillment.shipments sibling
             WHERE sibling.order_pk=c.order_pk AND sibling.id<>c.shipment_id

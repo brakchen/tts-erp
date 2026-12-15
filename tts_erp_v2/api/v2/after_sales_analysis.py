@@ -239,6 +239,8 @@ def monitor_data(
         raise HTTPException(422, "INVALID_FILTER")
     rows = monitor.read_cases(db, shops, start, end)
     if overview:
+        if shopPk is not None:
+            _, wm = context(db, shopPk)
         return dict(
             watermark=wm,
             **monitor.overview(rows, shops, shopPk, reason, spuPk, spuIdSearch),

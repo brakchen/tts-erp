@@ -1148,3 +1148,37 @@ def test_terminal_recheck_and_new_membership(db_session):
     assert details(db_session, account.id, keys) == [{"invalid": True}]
     new = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=None)
     assert new[0]["shipment_id"] != old.id
+
+
+def test_replacement_tracking_and_unstubbed_siblings_require_fetch(db_session):
+    account = _make_account_with_order(db_session)
+    oid = "TEST_SO_L"
+    raw = _seed_orders_raw_record(db_session, order_id=oid, package_id="TEST_SINGLE")
+    order = db_session.scalar(select(SalesOrder).where(SalesOrder.shop_pk == account.id))
+    order.raw_record_id = raw.id
+    order.status = "CANCELLED"
+    order.cancelled_at = datetime.now(UTC)
+    shipment = db_session.scalar(select(Shipment).where(Shipment.order_pk == order.id))
+    shipment.status = "AWAITING_PICKUP"
+    response = _tracking_payload({"action_code": 110101, "description": "TEST_CANCEL",
+                                  "update_time_millis": 1_700_002_100_000})
+    proxy = FakeProxy(tracking_by_order={oid: response})
+
+    def sweep():
+        return invoke_seeded_job(logistics_job.run, db_session, proxy_call=proxy,
+                                  shop_id=account.shop_id).rows_total
+
+    assert sweep() == 1
+    assert sweep() == 0
+    replacement = _seed_orders_raw_record(db_session, order_id=oid,
+                                           package_id="TEST_SINGLE", tracking_number="TEST_NEXT")
+    order.raw_record_id = replacement.id
+    proxy.tracking_by_order[oid] = _tracking_payload()
+    assert sweep() == 1
+    assert sweep() == 1
+    proxy.tracking_by_order[oid] = response
+    assert sweep() == 1
+    assert sweep() == 0
+    replacement.payload = {**replacement.payload,
+                           "packages": [{"id": "TEST_SINGLE"}, {"id": "TEST_SECOND"}]}
+    assert sweep() == 1

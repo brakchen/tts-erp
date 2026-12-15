@@ -581,3 +581,14 @@ def test_missing_logistics_diagnostics(api_client, db_engine, readonly_key):
     coverage = response.json()["watermark"]["coverage"]
     assert coverage["mode"] == "UNAVAILABLE"
     assert coverage["shops"][0]["missingSources"] == ["logistics"]
+    with Session(db_engine) as session, session.begin():
+        other = "TEST_AFTERSALES_OTHER"
+        other_pk = session.scalar(text("""
+            INSERT INTO commerce.shops(platform,shop_id,status)
+            VALUES ('tiktok',:shop,'active') RETURNING id
+        """), {"shop": other})
+        authorize_test_shop(session, other_pk, other)
+    overview = api_client.get("/v2/after-sales/monitor/overview", params={"shopPk": pk},
+                              headers={"Authorization": f"Bearer {readonly_key}"})
+    assert overview.status_code == 200
+    assert overview.json()["watermark"]["coverage"] == coverage
