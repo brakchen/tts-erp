@@ -13,13 +13,12 @@ from __future__ import annotations
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.accounts.service import load_user_context
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2._common import audit_and_error as _audit_and_error
 from tts_erp_v2.api.v2._common import key_prefix as _key_prefix
@@ -36,20 +35,7 @@ from tts_erp_v2.plugin.buy_assistant import (
 log = logging.getLogger("tts_erp_v2.buy_assistant")
 
 
-def require_supplier_access(request: Request, sess: Annotated[Session, Depends(get_session)]) -> None:
-    """插件凭据沿用全站档位校验，站点会话限原有的管理员和运营。"""
-    if request.scope.get("auth_method") != "cookie":
-        return
-    user_id = request.scope.get("user_id")
-    user = load_user_context(sess, user_id) if user_id else None
-    if not user or not {"admin", "operator"}.intersection(user.roles):
-        raise HTTPException(403, "需要供应商台账访问权限")
-
-
-router = APIRouter(
-    prefix="/v2/buy-assistant", tags=["buy-assistant"],
-    dependencies=[Depends(require_supplier_access)],
-)
+router = APIRouter(prefix="/v2/buy-assistant", tags=["buy-assistant"])
 
 MAX_RECORDS_PER_POST = 500
 

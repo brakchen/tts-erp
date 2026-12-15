@@ -39,6 +39,8 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-configs", "配", "拦截配置", "数据工具"),
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
+    # 供应商台账仅有插件接口，没有独立 HTML 页面。
+    PageDef("buy-assistant-suppliers", "供", "采购助手供应商接口", "数据工具"),
     PageDef("alibaba-refunds", "核", "1688 退款核对", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
@@ -62,7 +64,7 @@ _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
 def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
     pages = []
     for page in PAGES:
-        if page.page_id in {"intercept-configs", "intercept-requests"}:
+        if page.page_id in {"intercept-configs", "intercept-requests", "buy-assistant-suppliers"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
         if allowed is not None and not any(

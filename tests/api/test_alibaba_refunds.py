@@ -128,7 +128,13 @@ def test_gate(
     new = ua_role_factory(
         "test_ua_new", api_tier="readonly", permissions=("page:alibaba-refunds",)
     )
-    for role in ("viewer", "operator", new, "admin"):
+    supplier = ua_role_factory(
+        "test_ua_supplier",
+        api_tier="readwrite",
+        permissions=("page:buy-assistant-suppliers",),
+    )
+    denied = ua_role_factory("test_ua_denied", api_tier="readwrite", permissions=())
+    for role in ("viewer", "operator", new, "admin", supplier, denied):
         user = ua_user_factory("test_ua_" + role, roles=(role,))
         api_client.cookies.set(SESSION_COOKIE_NAME, ua_session_factory(user.user_id))
         for path in paths:
@@ -139,7 +145,7 @@ def test_gate(
 
         assert api_client.get(
             "/v2/buy-assistant/suppliers?names=TEST_shop"
-        ).status_code == (200 if role in ("admin", "operator") else 403)
+        ).status_code == (200 if role in ("admin", "operator", supplier) else 403)
 
 
 def test_retired_ledger(api_client, admin_key, db_session):

@@ -30,6 +30,18 @@ def upgrade() -> None:
             END IF;
         END $retire$
     """)
+    # The old page permission also gated suppliers. Transfer only actual grants.
+    op.execute("""
+        INSERT INTO security.permissions(code, kind, name)
+        VALUES ('page:buy-assistant-suppliers', 'page', '采购助手供应商接口')
+        ON CONFLICT DO NOTHING
+    """)
+    op.execute("""
+        INSERT INTO security.role_permissions(role_code, permission_code)
+        SELECT role_code, 'page:buy-assistant-suppliers'
+        FROM security.role_permissions WHERE permission_code='page:buy-assistant-refunds'
+        ON CONFLICT DO NOTHING
+    """)
     op.execute(
         "DELETE FROM security.role_permissions WHERE permission_code='page:buy-assistant-refunds'"
     )

@@ -766,7 +766,7 @@ SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计�
 buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽率」按钮，
 点击后调详情页 shopcard 接口拿到支揽率等店铺指标并上报本端点留存；
 图搜页扫描时按店铺名批量 GET，有记录直接展示，没有才显示按钮。
-全站共享一份台账（站点会话限管理员和运营，插件凭据沿用原档位），GET 需 **readonly**，写需 **readwrite**。
+全站共享一份台账（站点会话需 `page:buy-assistant-suppliers`，仅继承已有供应商访问授权，插件凭据沿用原档位），GET 需 **readonly**，写需 **readwrite**。
 
 身份键是稳定的卖家身份：有数字 `sellerUserId` 时用 user:<sellerUserId>（同一卖家
 `b2b-...` 后缀变化不会新增行），否则用登录名 member:<sellerMemberId>。
