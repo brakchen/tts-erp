@@ -1,64 +1,43 @@
 # docs/ — tts-erp 文档中心
 
-> 2026-10-03 起，仓库所有专题文档统一收敛到本目录。原有的 `tech-doc/`、`biz-doc/`、
-> `setup/`、`handoff/` 四个顶层目录已撤销，根目录只保留 `README.md`、`AGENTS.md`、
-> `CHANGELOG.md` 三个入口文件。
+## 按问题查找
 
-## 1. 目录结构
+- 页面在哪里、数字怎么核对，先看[运营页面与数据来源](guides/current-pages.md)。
+- 查利润与财务，读[盈利公式](business/spu-profitability.md)、[预测与结算复盘](business/profit-forecast-audit.md)、[财务中心](api/external-api.md#财务中心)、[财务切换观察清单](ops/rollout-followups.md)和[数据库索引](schema/README.md)。
+- 查数据延迟，读[同步任务](architecture/process-architecture.md)、[广告采集](ops/analytics-sync.md)、[售后水位](ops/after-sales-v2.md)和[中断批次核查](ops/tts-erp.md#中断批次核查与恢复)。
+- 查内容生产，读[资产管理](design/media-asset-library.md)、[换装生成](api/runninghub.md)、[每日发布](video-publish/daily/architecture.md)和[设备控制](video-publish/daily/device-control.md)。
+- 追溯已下线的页面、旧部署和迁移方案，读[归档索引](archive/README.md)。
 
-| 目录 | 放什么 | 例子 |
+## 目录与适用范围
+
+| 目录 | 在这里找什么 | 先读 |
 | --- | --- | --- |
-| [`business/`](business/) | **业务口径与语义（事实层）**：指标怎么算、字段在业务上代表什么 | [`business/spu-profitability.md`](business/spu-profitability.md)（盈利口径唯一事实文档）、[`business/domain-language.md`](business/domain-language.md) |
-| [`api/`](api/) | 端点与协议契约（对外约定，live contract） | [`api/external-api.md`](api/external-api.md)、[`api/dumps-data-contract.md`](api/dumps-data-contract.md) |
-| [`reference/`](reference/) | 事实参考手册：枚举值、接口目录、上游平台资料 | [`reference/enums/`](reference/enums/)、[`reference/tiktok-seller-center-api-catalog.md`](reference/tiktok-seller-center-api-catalog.md)、[`reference/tiktok-open-api-pagination.md`](reference/tiktok-open-api-pagination.md)（TikTok Open API 202309 分页与 page_size 实测） |
-| [`architecture/`](architecture/) | 系统结构、数据模型、ADR、退役记录 | [`architecture/architecture-overview.md`](architecture/architecture-overview.md)、[`architecture/adr/`](architecture/adr/) |
-| [`design/`](design/) | 已落地的技术方案 / 模块设计（含实现决策） | [`design/spu-profitability-technical-design.md`](design/spu-profitability-technical-design.md) |
-| [`plans/`](plans/) | **尚未落地**的方案、草案、待评审提案 | [`plans/plugin-sourced-shop-analytics.md`](plans/plugin-sourced-shop-analytics.md) |
-| [`guides/`](guides/) | 流程、操作、排障指南（agent 流程、测试、命令、常见坑） | [`guides/agent-safety.md`](guides/agent-safety.md)、[`guides/common-bugs.md`](guides/common-bugs.md) |
-| [`ops/`](ops/) | 部署、运行维护、备份、事故复盘 | [`ops/tts-erp.md`](ops/tts-erp.md)、[`ops/incident-reports/`](ops/incident-reports/) |
-| [`handoff/`](handoff/) | 跨会话协调文档：团队上手说明、环境清单、专题执行记录、主题目录索引（**不含实时状态表**） | [`handoff/README.md`](handoff/README.md)、[`handoff/session-summary-2026-11-08.md`](handoff/session-summary-2026-11-08.md)、[`handoff/topic-directory-index.md`](handoff/topic-directory-index.md) |
-| [`archive/`](archive/) | 归档区：过时、已完成、被取代、仅供取证的内容 | 见 [`archive/README.md`](archive/README.md) |
+| [business](business/) | 业务定义、时间与金额口径 | [术语](business/domain-language.md)、[盈利口径](business/spu-profitability.md) |
+| [algorithms](algorithms/) | 模型目标、训练与核对经验 | [未结清利润模型](algorithms/README.md) |
+| [api](api/) | 外部协议、权限、错误与请求示例 | [接口契约](api/external-api.md)、[端点清单](api/_generated/endpoints.md)、[插件接入](api/dumps-data-contract.md) |
+| [architecture](architecture/) | 进程、系统边界和架构决策 | [概览](architecture/architecture-overview.md)、[事务](architecture/sync-transaction-boundaries.md)、[ADR](architecture/adr/) |
+| [schema](schema/) | 数据表、视图、快照与迁移差异 | [结构索引](schema/README.md) |
+| [design](design/) | 已实现模块的查询流程与技术选择 | [财务直查](design/finance-direct.md)、[SPU 查询](design/spu-profitability-technical-design.md)、[关注名单](design/focused-spus.md)、[访问策略](design/access-policy-module.md) |
+| [guides](guides/) | 开发、协作、测试和排障步骤 | [开发命令](guides/commands-reference.md)、[安全边界](guides/agent-safety.md)、[常见问题](guides/common-bugs.md) |
+| [ops](ops/) | 运行配置、发布恢复、观察项与事故记录 | [生产手册](ops/tts-erp.md)、[运行配置](ops/runtime-config-management.md)、[上线观察](ops/rollout-followups.md) |
+| [plugins](plugins/) | 扩展专属接口调查、接入和验证 | [Monitor 遥测](plugins/monitor/zabbix-monitor.md)、[广告扩展](plugins/ads-data-sync/) |
+| [video-publish/daily](video-publish/daily/) | 每日发布、执行设备与通知 | [架构](video-publish/daily/architecture.md)、[运行](video-publish/daily/operations.md) |
+| [reference](reference/) | 枚举、上游资料与特定样本分析 | [枚举](reference/enums/README.md)、[妙手](reference/miaoshou-platform.md)、[订单样本](reference/plugin-order-data-analysis.md) |
+| [testing](testing/) | 测试基线、固定样本、历史实测结果 | [测试执行指南](guides/agent-testing.md)、[测试域](guides/test-domains.md) |
+| [validation](validation/) | 特定版本的验收证据与截图 | [SPU ROI V2 验收记录](validation/spu-roi-v2/README.md) |
+| [plans](plans/) | 尚待验证的设计或计划中未实施的部分 | [插件店铺分析提案](plans/plugin-sourced-shop-analytics.md) |
+| [handoff](handoff/) 与 [aegis](aegis/) | 协作入口、按日期保留的工作记录和验证证据 | [交接说明](handoff/README.md)、[Git 流程](guides/agent-git-workflow.md) |
+| [archive](archive/) | 退役功能、替换前的架构与旧操作手册 | [历史资料与现行入口对照](archive/README.md) |
 
-写新文档时按上表选目录；`design/` 与 `plans/` 的区别是**是否已落地**，落地后把
-`plans/` 里的方案移进 `design/`（或按情况进 `archive/`）并改状态行。
+## 文档不一致时怎么查
 
-## 2. 维护原则
+- **业务口径**以对应业务契约为准。发现实现与确认口径不一致时记录差异，不要只按旧实现反推需求。字段语义注明上游、样本、需求或实测依据。
+- **实际访问条件**先查[角色策略](../tts_erp_v2/access/_policy.py)和[页面映射](../tts_erp_v2/accounts/route_pages.py)，再看路由依赖及处理器。生成清单未覆盖全部处理器限制。
+- **表结构**按目标版本的 Alembic 迁移核对。保留表不等于仍有消费者。生成的端点和 DDL 不手改。
+- **是否上线**区分主干实现、实际部署版本、运行开关与数据覆盖。历史测试报告和提案只说明当时状态，不能替代运行核查。
 
-- **口径单点定义**：盈利 / ROI / 费率等计算口径只在
-  [`business/spu-profitability.md`](business/spu-profitability.md) 定义一次，其他文档只引用，
-  不得另行定义或改写公式。同一字段（如 `onsite_roi2_shopping_sku`）的业务语义同理只定义一次。
-- **来源标记**：字段语义必须标注来源（`user spec` / `TikTok OEC 文档` / `dump 推断` / 生产实测），
-  未验证的标 ⚠️。
-- **状态行**：方案类文档开头必须有状态行（待评审 / 待实施 / 已实施 / 已废弃）。状态变了就更新，
-  否则它就是"错误引导"。已过时但有取证价值的文档移入 `archive/` 并保留原状态行。
-- **变更追踪**：业务语义变更在 commit message 写 `biz:` 前缀，与代码改动同步提交。
-- **文档与代码同改**：改端点、字段、口径时同步改契约文档与测试注释里的引用路径。
+## 维护约定
 
-## 3. 前端开发入口
+每个主题选一份现行契约，别处链接引用。提案标注状态，已落地部分整理进对应目录。退役后将旧稿移到归档，标明替代入口并更新相对链接。操作文档只列当前流程，历史发布命令不作为执行授权。提交与 CI 遵循 [AGENTS.md](../AGENTS.md)。
 
-- **已确认开发标准**：[`guides/frontend-development.md`](guides/frontend-development.md)——免费 HeroUI 优先；导航、Header、Footer 和应用骨架统一复用；页面专用内容可定制，避免大量样式覆盖。
-- **迁移技术方案（已落地）**：[`plans/frontend-progressive-migration.md`](plans/frontend-progressive-migration.md)——React/TypeScript/Vite 的页面级渐进迁移、权限与路径兼容、构建交付、分批验收及旧实现退役。P0–P5 已实施并验证，P6 退役与收口已合入 `master`（`3b12f35b`）。**文档落地不等于生产已上线同一版本**，本方案不构成后续运行时变更或部署授权。
-- **现有验证能力**：[`guides/browser-ui-layout-audit.md`](guides/browser-ui-layout-audit.md)、[`guides/agent-testing.md`](guides/agent-testing.md)。
-
-## 4. 旧目录 → 新目录映射（2026-10-03 迁移）
-
-| 旧路径 | 新路径 |
-| --- | --- |
-| `biz-doc/analytics/spu-roi-profit-calculation.md` + `spu-roi-data-sources.md` + `tech-doc/analytics/roi-calc-prompt.md` + `shop-fee-rate-definition-gap.md`（口径部分） | **合并为** [`business/spu-profitability.md`](business/spu-profitability.md) |
-| `biz-doc/**`（其余） | `business/`（`ad-product-links-view.md` → `archive/`） |
-| `tech-doc/*.md`（指南类：agent-*、commands-reference、common-bugs、test-domains、fx-agent-handbook 等） | `guides/` |
-| `tech-doc/external-api.md`、`tech-doc/dumps-data-contract.md`、`tech-doc/api/*` | `api/` |
-| `tech-doc/enums/`、`tiktok-*`、`miaoshou-*` | `reference/` |
-| `tech-doc/architecture-overview.md`、`process-architecture.md`、`data-model-target-v3.md`、`linkage-retirement.md`、`adr/` | `architecture/` |
-| `tech-doc/*-module.md`、`*-design.md`、`analytics/`（已落地方案） | `design/` |
-| `tech-doc/*proposal*`、`plugin-sourced-shop-analytics.md` | `plans/` |
-| `tech-doc/pg-backup-design.md`、`database-maintenance-todos.md`、`incident-reports/` | `ops/` |
-| `setup/*.md` | `ops/` |
-| `handoff/ACTIVE.md` | `handoff/ACTIVE.md`（目录上移进 docs/） |
-| `handoff/spu-roi-full-loss-rubric.md`、`order-sync-action-code-migration-2026-09-20.md`、`handoff.md`、`SYNC_CRON_LEGACY.md`、`scripts/MIGRATE_V1_TO_V2_ARCHIVED.md` | `archive/` |
-| `tech-doc/_archive/**` | `archive/`（平铺；`migrate-v1-to-v2-2026-08-29/`、`sync-cron-legacy-2026-08/` 两个代码目录原样保留） |
-| `CONTEXT.md` | [`business/domain-language.md`](business/domain-language.md) |
-
-全仓（含 `tests/`、`alembic/`、`scripts/`、`CHANGELOG.md`）的旧路径引用已同步改写。
-历史遗留引用如 `tech-doc/intercept-plugin-canonical.md`（已并入 `api/dumps-data-contract.md`）
-按合并后的位置指向。
+前端改动先读[组件规范](guides/frontend-development.md)，再看[视觉检查](guides/agent-testing.md#21-前端视觉验收)。验证结果要区分自动样本与线上实际页面。

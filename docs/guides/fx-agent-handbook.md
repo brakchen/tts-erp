@@ -156,4 +156,4 @@ ORDER BY s.id DESC LIMIT 1;          -- 注意：这样只取到最新快照的�
 | 100 CNY → USD | `GET /v2/fx/convert?amount=100&from_code=CNY&to_code=USD` → `converted` |
 | 利润/成本换汇（后端） | `from tts_erp_v2.fx.rates import convert` |
 | 数据有多新 / 何时自动更新 | `latest.next_update_at`（下次自动刷新点）、`stale` |
-| 查 job 是否健康 | `journalctl --user -u tts-erp-sync | grep fx.sync` 或 `python -m tts_erp_v2.sync_worker.main list` |
+| 查 job 是否健康 | 生产应用机上用 `journalctl -u tts-erp-sync.service --grep=fx.sync`，再看任务批次与快照时间 |

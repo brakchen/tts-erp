@@ -5,8 +5,8 @@
 ## 发布顺序
 
 1. 让部署流水线执行 0121_after_sales_events。新增 after_sales.monitor_events、monitor_changes、monitor_evidence、monitor_ticks、monitor_outbox。新键 after_sales.reason_alert.v2 仅有关闭的草稿，已有配置不变。保持 API、前端和 Worker 在同一个提交。
-2. 先保持原发送方。每店订单、物流、售后三个任务成功后分别写 tiktok.orders.success、tiktok.logistics.success、tiktok.after_sales.success 到 integration.sync_cursors，scope 为外部店铺 ID。检查三条记录的最小时间。物流关闭跟踪、达到扫描上限、任务失败或使用自定义范围时不推进对应完整性水位。上限持续打满时需先处理物流积压。不要手工补时间。
-3. 选择单店核对签收和申请，再切换全店查看共同水位。没有可靠水位返回 503。超 30 分钟标记滞后，按最后可用水位和当前有效状态回算。连续两个周期未推进时 Worker 也暂停提醒和关闭建议。页面显示的是水位对应窗口的回算值，历史状态快照只在事件证据中保留。
+2. 先保持原发送方。逐店在 `integration.sync_cursors` 核对 `tiktok.orders.success`、`tiktok.logistics.success`、`tiktok.after_sales.success`，scope 为外部店铺 ID。物流按冻结目标清单完成整轮后发布该轮起始水位，详见[物流覆盖排查](#物流覆盖与签收批次排查)。任务执行过不代表已完成覆盖，禁止手工补时间。
+3. 选择单店核对签收和申请，再切换全店，先看[参与范围](../api/external-api.md#售后签收统计覆盖范围)，再看参与店共同水位。部分覆盖只统计新鲜店，历史模式只供查看，无可用水位的列表返回 503。按水位对应窗口和当前有效状态回算，历史状态快照只在事件证据中保留。异常店暂停风险升级和关闭建议。
 4. 监控规则页的频次试算为只读。配置管理员在运行配置中编辑上述 v2 键。enabled 默认 false，previewOnly 默认 true，freqSpu 默认 3，freqShop 默认 5，dailyLimit 取 1 或 2，owner 为负责组，reasons 是允许建档和提醒的组。size 表示签收尺码并集，wrong 和 fit 是两种申请原因，description 同时覆盖申请及签收。中文标签仍使用 after_sales.reason_labels.v1。
 5. 明确切换时才发布 enabled=true 且 previewOnly=false。沿用 after_sales.reason_alert 和现有飞书渠道，V2 整体接管发送，未选组不会退回 V1。首次或新版本首次评估只建档。只试算或关闭 V2 时 V1 仍按其原有配置运行。回退时先关闭 V2，保留事件和台账。不要直接降级删表。
 6. 在任务记录查看 configVersion、sent、failed。失败时检查渠道配置及 pending 记录，禁止输出密钥。发送前提交唯一 token，失败后同一信号继续命中时重用 token。预占 15 分钟后允许恢复。网络超时后第三方是否实际送达取决于渠道回执。
@@ -36,6 +36,7 @@
 - T09 见 frontend/src/pages/after-sales/index.test.tsx。构建后使用窄屏检查四页、抽屉 Escape、焦点恢复和订单返回；表格只应在自身容器内滚动。生产订单量下的查询延迟和真实飞书送达需要上线后观察。
 
 隔离测试通过 scripts/test_isolated.sh fast 指定 tests/api/test_after_sales.py、tests/reporting/test_after_sales_cohorts.py、tests/reporting/test_after_sales_alerts.py、tests/jobs/test_after_sales_reason_alert.py、tests/jobs_tiktok 下三个相关同步任务及 tests/access/test_route_page_coverage.py。模板必须包含 0121 迁移。前端在 frontend 依次执行 npm run typecheck、npm run test:unit -- src/pages/after-sales 和 npm run build。
+
 ## 物流覆盖与签收批次排查
 
 物流任务继续每 600 秒通过单飞队列运行。每店一次选出有运单的非终态包裹，按订单冻结目标，每批默认 100 单。仅在订单明确取消、有取消时间、唯一已知包裹待揽收、无运输或签收事实，且所有轨迹都有时间、仅包含下单、打包和取消配送、最后有取消配送证据时免查。若订单关联原始记录，只按主键检查包裹数组长度和本包裹最近归档的取消证据。订单同步刷新运单后必须重新核实，不能沿用旧运单的取消事件。下一轮重新判断。订单打包时间不作为已运输证据。

@@ -1,13 +1,10 @@
 # Raw 冷库归档（指针 + 异步归档器）
 
-本阶段只落地代码，不在生产建桶、不跑 Alembic、不上传、不抽空 payload。
+主干已注册 `raw.cold_archive`。任务只上传并写入指针。是否已启用须核对运行配置、任务审计和实际对象。热库正文清理是独立的受保护操作，本页不构成执行授权。
 
 ## 范围
 
-五张表增加冷库指针列。本分支迁移 ``0088_raw_cold_archive_ptr``（25 字符）的
-``down_revision`` 已接开发推到 origin 的短 id ``0087_ad_raw_empty_success``。
-本分支不复制 0087 文件；必须等空成功日 PR 先合入 master，再合本分支，避免 alembic 断链。
-
+迁移 `0088_raw_cold_archive_ptr` 为以下五张表增加冷库指针列。
 
 - `integration.raw_records`
 - `plugin.ad_raw_log`

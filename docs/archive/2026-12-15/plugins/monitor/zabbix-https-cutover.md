@@ -1,4 +1,6 @@
-# Monitor 公网 HTTPS 接入与切换
+# Monitor 旧直连网关与 HP desk 切换记录
+
+> 历史资料，禁止执行下列部署步骤。现行入口见[ERP 遥测转发](../../../../plugins/monitor/zabbix-monitor.md)。
 
 ## 人工退役旧接口
 
@@ -125,7 +127,7 @@ function validItem(item) {
 export default { push };
 ```
 
-由网关维护者执行 `nginx -t`，通过后 reload。验证无 Token 返回 401、GET 返回 405、使用 Token 的非 `history.push` 请求返回 400，内部路径无法直接访问。用受限 Token 上报一个测试店铺，确认 Zabbix 返回逐项成功，再按 [Zabbix 接入指南](zabbix-monitor.md) 配置主机与飞书告警。回退时移除这两处配置引用，执行 `nginx -t` 后 reload。
+由网关维护者执行 `nginx -t`，通过后 reload。验证无 Token 返回 401、GET 返回 405、使用 Token 的非 `history.push` 请求返回 400，内部路径无法直接访问。用受限 Token 上报一个测试店铺，确认 Zabbix 返回逐项成功，再按 [Zabbix 接入指南](../../../../plugins/monitor/zabbix-monitor.md) 配置主机与飞书告警。回退时移除这两处配置引用，执行 `nginx -t` 后 reload。
 
 2026-11-05 在隔离容器中用 Debian 13、Nginx 1.26.3 和 njs 0.8.9 验证了配置语法、TLS、路由与大小限制、仅转发预期请求及保留上游错误状态。另从当时生产机的回环 FRP 端口只读确认上游 Zabbix 版本为 7.4.15。上线仍需用正式域名和受限 Token 验证。
 

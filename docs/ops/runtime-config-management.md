@@ -83,7 +83,7 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 1. 在配置最完整的设备上用采购助手「导出配置」保存 JSON 备份。插件不自动上传任何业务配置，也不进行多台设备配置合并。
 2. 管理员进入「基础设置 → 运行配置」，创建配置键 **`buy.assistant`**，将导出文件中的对象粘贴到 JSON payload。应同时有 `suppliers` 与 `addressRules` 两个数组；旧文件若没有地址规则，人工补入正确的 `addressRules`，不要误用空数组清空原规则。
 3. 检查并确认发布。后续团队修改可在本页编辑/发布，或用1.8.0插件的手动上传入口；历史仍统一在本服务记录。首次初始化仍在 ERP 完成，插件不创建新配置键。
-4. 每台设备在插件填写服务器地址和有 `readwrite` 权限的 API Key；服务器配置 Key 默认 `buy.assistant`。这是配置标识，不是鉴权凭据；连接设置仅留在本机，与退款同步的连接开关独立。
+4. 每台设备在插件填写服务器地址和有 `readwrite` 权限的 API Key；服务器配置 Key 默认 `buy.assistant`。这是配置标识，不是鉴权凭据；连接设置仅留在本机。旧采购助手退款同步已停用。采购退款现由 1688 采集插件提供，见[页面索引](../guides/current-pages.md)。
 
 载荷示意（不要直接发布示例商家；用实际备份替换）：
 
@@ -109,7 +109,7 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 - 手动上传只允许真实popup发起，worker固定授权HTTPS和路径，严格校验原基准+1及双方版本；ERP已有未发布草稿则提示处理，不能清掉它。上传与自动读取串行；未知提交结果先只读核对，不由定时器重发。服务器已确认成功但本机缓存失败时保留成功事实及草稿，不声称服务器发布失败。
 - 取消勾选恢复独立 `suppliers`/`addressRules` 并停止请求；模式/来源/鉴权变化把未提交草稿保留为本机版本备份，不写独立本地数据。不改业务数据或凭据到对方来源；旧cache不能作为后来重新启用的覆盖授权。采购页面只在本机响应草稿/缓存变更，其它设备等发布后更新。
 - 服务器配置不存在、未发布、已归档、401/403、超时、网络错误或载荷无效时，插件保留现有数据并显示失败，弹窗内后续轮询自动重试，也可切换本地。没有成功读取/确认，不得声称已使用最新服务器配置。
-- 退款记录仍走原同步适配器，与业务配置模式/待上传草稿完全独立，不改变退款台账读写。发布历史保留完整配置、作者/时间/说明，发布检查有当前/候选diff；没有新增任意历史两版本专门对比页面。
+- 采购助手配置不包含退款记录。发布历史保留完整配置、作者/时间/说明，发布检查有当前/候选diff；没有新增任意历史两版本专门对比页面。
 - 插件当前 host_permissions 只允许 `https://chen.daqiangplatform.com`，默认根路径 `/tts`；修改域名需按插件独立仓库流程修改授权并发布。
 
 ## Schema
@@ -153,7 +153,11 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 迁移 `0110_feishu_notify_channels` 播种该键（默认空草稿，未发布）。飞书自定义机器人 webhook 按通知类型维护的 KV：键是通知类型（如 `afterSalesReasonAlert`），值是 `{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/…", "signKey": "…"}`，`signKey` 仅在机器人开启「签名校验」时填。url/signKey 以明文保存在已发布配置中——运行配置的读写均要求 readwrite 角色，直接维护省去逐类型建 secret 的步骤；接入凭证类配置仍使用 secret:// 引用。读取侧校验类型键格式、字段白名单与 webhook 地址（https + `open.feishu.cn` + 自定义机器人路径，与发送侧 `validate_destination` 同一口径），配置或渠道未发布时消费者记 skipped，不算失败。
 
-## 售后原因飞书通知 `after_sales.reason_alert.v1`
+## 售后通知版本选择
+
+`after_sales.reason_alert.v2` 只有在已发布、`enabled=true` 且 `previewOnly=false` 时接管发送。接管后未选原因组不回退至 V1。关闭或仅预览时 V1 仍按其发布配置运行。切换前检查[共同水位、试算和回退](after-sales-v2.md)。两版复用通知渠道，中文标签单独配置。
+
+### V1 售后原因飞书通知 `after_sales.reason_alert.v1`
 
 迁移 `0107_after_sales_reason_alert` 播种该键（默认 `enabled=false`，仅草稿，未发布）；迁移 `0110` 起 webhook 渠道移出本键，改由 `notification.feishu.v1` 的 `afterSalesReasonAlert` 类型提供。sync-worker 作业 `after_sales.reason_alert`（15 分钟）按已发布内容，把命中原因、未处理且未通知的售后案例按 (店铺, SPU, 原因码) 分组，达到阈值后发一条飞书自定义机器人文本消息并落 `after_sales.reason_alert_sends` 台账。迁移 `0111` 起，无法归因 SPU 的案例不再排除，按 (店铺, 原因码) 落入店铺级组（台账 `spu_pk` 为 NULL），阈值与日限规则相同、按店铺独立计数。
 

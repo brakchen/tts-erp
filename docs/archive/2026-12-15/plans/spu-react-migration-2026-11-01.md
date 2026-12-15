@@ -103,7 +103,7 @@ FRONTEND_TEST_FILTER=src/shared/api/client.test.ts bash scripts/test_isolated.sh
 
 ### 后续用户指示：先合并，再排查
 
-上述为原交付时状态。用户随后明确指示“先合并 master，然后排查为什么会有313个失败项”，覆盖此前先通过基线再合并的顺序要求。已在整合锁下用独立工作树创建并推送合并提交 `7335af492dc5039b61f2726d03b2a9f0ead8d9ee`，未部署或重启生产服务。失败记录和基线保持原样，未宣称测试通过；后续归因见 [313项基线差异排查](../testing/baseline-failure-investigation-2026-11-01.md)。
+上述为原交付时状态。用户随后明确指示“先合并 master，然后排查为什么会有313个失败项”，覆盖此前先通过基线再合并的顺序要求。已在整合锁下用独立工作树创建并推送合并提交 `7335af492dc5039b61f2726d03b2a9f0ead8d9ee`，未部署或重启生产服务。失败记录和基线保持原样，未宣称测试通过；后续归因见 [313项基线差异排查](../../../testing/baseline-failure-investigation-2026-11-01.md)。
 
 ### 用户纠正：恢复搜索框内的关注标签（2026-11-01）
 
@@ -128,7 +128,7 @@ FRONTEND_TEST_FILTER=src/shared/api/client.test.ts bash scripts/test_isolated.sh
 
 ### 用户更新：重点页不展示价格（2026-11-01）
 
-从 `origin/master 92bcde80` 开始，`codex/hide-focused-spu-prices` 仅调整共享 React 页的 profile 展示：重点关注页不挂载价格统计块，并向现有表格传递关闭价格列的展示参数。SPU ROI 页继续展示价格统计与六列价格，后端价格 API、公式、经营指标和关注维护保持原合同。需求变更同时记录在 [价格设计](../design/spu-price-statistics.md) 原批准范围之前。
+从 `origin/master 92bcde80` 开始，`codex/hide-focused-spu-prices` 仅调整共享 React 页的 profile 展示：重点关注页不挂载价格统计块，并向现有表格传递关闭价格列的展示参数。SPU ROI 页继续展示价格统计与六列价格，后端价格 API、公式、经营指标和关注维护保持原合同。需求变更同时记录在 [价格设计](../../../design/spu-price-statistics.md) 原批准范围之前。
 
 产品提交 `c2fb82c0`、宽屏测试维护 `b1546774` 已合并为 `7e5bb7e4`。`bash scripts/test_isolated.sh browser tests/browser/test_spu_price_columns.py tests/browser/test_spu_react_workspace.py --tb=short` 共 27 项中 26 项通过；唯一失败为重点页 2560px 表格必须滚动的旧断言。移除六个价格列后表格可完整放下，保留手机及普通桌面的滚动、整页溢出和完整经营列检查，仅允许重点页超宽屏无需滚动。该参数化 case 在 `b1546774` 经隔离 runner 单项复验通过。价格范围检查使用服务端仍返回完整价格数据的 fixture，确认重点页不显示价格块、六个价格列及其分组标题，SPU ROI 保留价格原值、空值及服务端排序覆盖。
 

@@ -125,7 +125,7 @@ bash scripts/envsetup/install-test-deps.sh --check      # 前置依赖体检
 
 **tower-do 看板工具在本会话不可用**（`mcp list` 为空）。仓库 `AGENTS.md` §8 要求：多会话/多 agent 并行开发时，必须用 tower-do 看板登记 lane、写明文件归属，避免多个 Bot 撞同一批文件。HP desk 上已有 50 多个 worktree 并行，这个冲突风险是真实存在的。
 
-**替代方案（本期采用）**：用 `docs/handoff/p6-retirement-parallel-plan.md` 里的**显式写域声明**协调。每个 lane 开工前在群里声明自己的文件清单，三份清单互不重叠。退役前强制 `git grep` 三连检查（有引用先改引用方，不先删文件）。
+**替代方案（本期采用）**：用 `docs/archive/2026-12-15/handoff/p6-retirement-parallel-plan.md` 里的**显式写域声明**协调。每个 lane 开工前在群里声明自己的文件清单，三份清单互不重叠。退役前强制 `git grep` 三连检查（有引用先改引用方，不先删文件）。
 
 这套办法的前提是：切分依据是**文件**，而不是逻辑任务。P6 退役旧模板正好满足——退役对象就是文件，天然可切。
 
@@ -147,7 +147,7 @@ bash scripts/envsetup/install-test-deps.sh --check      # 前置依赖体检
 | 12 个旧 Jinja 模板 + 13 个旧 JS 脚本仍在 | `tts_erp_v2/templates/pages/`、`tts_erp_v2/static/js/` |
 | 旧 renderer 分支仍在 | `tts_erp_v2/api/v2/pages.py` |
 
-`docs/plans/frontend-progressive-migration.md` 顶部"P2–P6 待实施"的说法已过时，应在合并 P6 时一并更新。
+`docs/archive/2026-12-15/plans/frontend-progressive-migration.md` 顶部"P2–P6 待实施"的说法已过时，应在合并 P6 时一并更新。
 
 **三个 lane 的写域分配**：
 
@@ -160,8 +160,8 @@ bash scripts/envsetup/install-test-deps.sh --check      # 前置依赖体检
 **合并顺序**：lane B、C 相互独立可先合；lane A 依赖 lane B 删除 `manual-costs.html`（console.js 的最后一个页面级引用在那里）。
 
 **已交付的其他产出**：
-- `docs/handoff/topic-directory-index.md` —— 190 个文档的四段式主题目录索引
-- `docs/handoff/p6-retirement-parallel-plan.md` —— P6 并行执行方案
+- `docs/archive/2026-12-15/handoff/topic-directory-index.md` —— 190 个文档的四段式主题目录索引
+- `docs/archive/2026-12-15/handoff/p6-retirement-parallel-plan.md` —— P6 并行执行方案
 - `docs/handoff/dev-env-checklist.md` —— 开发环境自检清单（16+6 条实测记录、7 类故障排查）
 - `docs/handoff/test-baseline-verify-2026-11-08.md` —— 测试链路独立复核记录（对照实验）
 - `scripts/envsetup/prepare-worktree.sh` —— worktree 环境准备脚本（已进 master）

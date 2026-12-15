@@ -11,14 +11,12 @@ MinIO 和 Fernet。生产 API 与 Sync Worker 由系统级 systemd 单元运行�
 
 ## 2. 业务架构
 
-### 2.1 v2 架构（2026-08-29 切流生产）
+### 2.1 v2 业务数据流
 
-**核心业务**：TikTok Shop 销售 + 妙手采购 → **本地分析库 + 只读 API + 定时同步**
-
-**下游系统**：
-
-- TikTok Shop Open API (`open-api.tiktokglobalshop.com`)
-- 妙手开放平台 (`openapi.wanshifu.com`)
+- FastAPI 提供 React 应用入口、业务查询、插件写入与受权限约束的管理操作。Nginx 分发生产前端资源。入口与授权见[页面索引](../guides/current-pages.md)。
+- Sync Worker 同步 TikTok Shop 交易与妙手采购，处理汇率、费率、预测与图片镜像。[进程架构](process-architecture.md)区分排队任务和直接执行路径。
+- Chrome 插件接入广告、订单、1688 和拦截数据。售后跟进写 ERP，采购退款核对读取 1688 数据。财务中心查版本化账单，经营分析按业务口径计算盈利。
+- 生产 PostgreSQL 在云端，MinIO 在 HP desk。每日发布由设备领取执行，换装生成与通知各有独立消费者。部署状态看[运维手册](../ops/tts-erp.md)。
 
 **TikTok Open API 调用**由同步 job、只读透传 API 和 OAuth 流程发起。签名和客户端实现位于
 `tts_erp_v2/proxy/tts_shop`，凭证由 `tts_erp_v2/proxy/token_service.py` 管理。
@@ -32,7 +30,7 @@ MinIO 和 Fernet。生产 API 与 Sync Worker 由系统级 systemd 单元运行�
 
 ## 3. 测试 DB 隔离
 
-测试统一经 `bash scripts/test_isolated.sh` 入口。测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) §2，本节不再重复。
+测试统一经 `scripts/test_isolated.sh` 入口。测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) 的环境与启动章节。
 
 ## 4. 数据库维护待办
 
@@ -63,7 +61,7 @@ shop_cipher = cred.shop_cipher
 
 ## 6. 认证与鉴权（enforce 模式）
 
-**设计文档**：API key 部分 `docs/design/api-key-auth-design.md`；用户账号 / 会话 /
+**设计文档**：[请求路径与鉴权](../design/access-policy-module.md)；用户账号 / 会话 /
 页面权限部分 `docs/design/user-account-authz-design.md`（已实现，迁移
 `alembic/versions/0052_user_accounts.py`）。两套凭证共用同一授权层
 （`tts_erp_v2/access/` 路由 → 最低角色矩阵 `required_role()`）：
@@ -76,24 +74,16 @@ shop_cipher = cred.shop_cipher
   仅历史参考）。密码哈希 = **argon2id**（`argon2-cffi`，MIT），不存明文。
 - **程序化访问（不变）**：除豁免路径（`/healthz`、`/endpoints`、`/openapi.json`、
   `/docs`、`/redoc`、`/docs/oauth2-redirect`、`/v2/auth/{login,logout,me}`）外，
-  脚本/扩展继续用 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`；
+  支持密钥的接口允许脚本/扩展使用 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`；
   无 key 401、角色不够 403。完整角色矩阵见 `docs/api/external-api.md`；
   实现集中在 `tts_erp_v2/access/`，`middleware/auth.py` 仅为 ASGI adapter
 - **账号数据模型**（`security` schema，migration 0052 新增六表，与既有
   `security.api_keys` 并列）：`users`（用户名/argon2id 哈希/状态）、`roles`
   （含 `api_tier`）、`permissions`（页面权限点 `page:<id>`）、
   `role_permissions`、`user_roles`、`user_sessions`（服务端会话）
-- **页面级权限**：权限点 `page:<page_id>` 与侧边栏页面一一对应，单一清单在
-  `tts_erp_v2/accounts/pages.py`（含 `page:users` 用户管理）；
-  `GET /v2/pages/<id>` 要求会话权限集含 `page:<id>`，缺失 → 403 页面
-  （已登录但无权限 ≠ 未登录）；`/v2/users*` / `/v2/roles*` 归属 `page:users`
-- **侧边栏按权限过滤**：服务端渲染时按会话 `pages` 过滤入口，无权限页面不出现在
-  菜单（API key / auth off 时全量显示）；页面内 API 通常复用角色矩阵。
-- **api_tier 复用既有角色矩阵**：会话用户取其角色的 `api_tier`
-  （`readonly|readwrite|admin`，取最高档）代入同一张 `required_role()` 比较；
-  `/v2/users` `/v2/roles` 等未列路径默认 readwrite 档
-- 三级角色 `readonly` < `readwrite` < `admin`；handler gate 读取同一 typed `AccessGrant`；
-  所有写/运维端点（含 admin/reset-rate-limit）现统一 readwrite 档，admin 暂无额外 API 权限
+- **页面与接口权限**由 [pages.py](../../tts_erp_v2/accounts/pages.py) 与 [route_pages.py](../../tts_erp_v2/accounts/route_pages.py) 登记。侧边栏按会话授权过滤。运行配置和拦截监控分别聚合多个权限点，供应商接口没有独立页面。1688 退款核对只允许站点会话访问。
+- **最低角色**按 [required_role](../../tts_erp_v2/access/_policy.py) 判断，未列路径默认 readwrite。会话取角色最高档并核对页面授权。定时任务的触发和排队取消要求 readwrite，核查、确认和补跑要求 admin。
+
 - key 入库只存 SHA-256 哈希（`security.api_keys`）；固定强制鉴权，已移除 off/shadow 环境开关；cron/脚本用 `.env TTS_ERP_SERVICE_KEY`
 - 浏览器会话的 mutation 仍带 `X-Requested-With: tts-erp`（CSRF 闸，叠加
   `SameSite=Lax` + 写 API 只收 JSON）；登录限流独立 IP 滑动窗口
@@ -116,7 +106,7 @@ shop_cipher = cred.shop_cipher
 
 ### 7.2 已拆除、不要再找
 
-- 没有 `POST /v2/sync/*` —— 同步全部由 `tts-erp-sync.service` 调度（`sync_worker/registry.py` 的唯一 `JOBS`；`scheduler.py` 仅装配调度）
+- 没有 `POST /v2/sync/*` —— 手动提交走 `/v2/admin/sync-jobs/{job_name}/trigger`，周期调度由 `tts-erp-sync.service` 负责（`sync_worker/registry.py` 的唯一 `JOBS`；`scheduler.py` 仅装配调度）
 - 没有任何 `/v2/linkage/*` —— 未接通的映射层与 DB schema 已由 migration 0044 删除
 - 没有任何 `/miaoshou/*` 路由（出站代理和回调端点未挂 v2，实测 404）
 - 没有 `/v1/analytics/sync/*` —— 2026-09-02 硬切 `/v2/analytics/sync/*`（无别名）；`/batches` 已换

@@ -21,7 +21,7 @@
 ## 保留的主线既有失败
 
 完整回归并非全绿。以下 7 项最小复测仍失败，均在
-[主线采购成本验收记录](spu-roi-purchase-total-2026-11-27.md)中已有原主线复现证据：
+[主线采购成本验收记录](../testing/spu-roi-purchase-total-2026-11-27.md)中已有原主线复现证据：
 
 ```text
 tests/api/test_commerce.py::test_list_products_spu_includes_cost_and_image_fields

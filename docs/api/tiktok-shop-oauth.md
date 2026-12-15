@@ -1,6 +1,6 @@
 # TikTok Shop 逐店授权
 
-现行合同与 [店铺接入管理技术方案](../plans/2026-10-31-shop-onboarding-design.md) 一致。
+现行合同与 [店铺接入管理技术方案](../archive/2026-12-15/plans/2026-10-31-shop-onboarding-design.md) 一致。
 本服务从已经存在的店铺发起授权；每店独立配置 Service ID、App Key 和 App Secret。
 `tts_erp_v2/api/v2/oauth.py` 与 `tts_erp_v2/proxy/tiktok_oauth.py` 是接口及编排实现。
 

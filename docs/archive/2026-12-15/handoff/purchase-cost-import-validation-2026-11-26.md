@@ -7,7 +7,7 @@
 - 同步的 master：`caae9dc3ffe95d64cf036fbc425520ea12bf3914`。
 - 受测应用代码：`5cadc08a4be14359cdb912e0618f2e7efd98d6fc`。
 - 本记录之后的提交仅增加此文档，不改变受测应用代码或测试。
-- 文件、均价、店铺匹配、事务和接口约定见 [External API](../api/external-api.md#import-manual-purchase-costs-from-an-order-package-export)。
+- 文件、均价、店铺匹配、事务和接口约定见 [External API](../../../api/external-api.md#import-purchase-prices-from-an-order-package-export)。
 
 ## 已通过
 

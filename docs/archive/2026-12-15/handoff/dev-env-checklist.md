@@ -4,7 +4,7 @@
 > **证据来源**：2026-11-08 由开发工程师在 `hp-desk` 上按本清单顺序实跑一遍，每条命令都记录了真实输出（见 §11）。
 > **读者**：拿到一个开发任务、需要在新 worktree 上跑通测试的人。
 > **通用本地环境已另行定义**：本文件只覆盖 HP desk 测试机。任意机器（Linux / Windows + WSL）的本地测试环境
-> 判定与安装见 [`docs/guides/agent-testing.md`](../guides/agent-testing.md#本地测试环境可选) 和
+> 判定与安装见 [`docs/guides/agent-testing.md`](../../../guides/agent-testing.md#5-本地测试环境可选) 和
 > `scripts/envsetup/{check,install}-local-test-env.{sh,ps1}`。§1 记录的本地代码副本路径已过期，以实际工作区为准。
 
 ---

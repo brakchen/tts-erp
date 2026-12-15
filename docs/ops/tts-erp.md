@@ -5,23 +5,13 @@
 | 位置 | 生产职责 |
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
-| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
+| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份保留期与恢复点须核对云实例配置。原本地容器备份方案已归档，不能据此推断云库可恢复范围。 |
 | HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
 
-> 2026-12-01 核实：生产 PostgreSQL 已迁移到云实例，HP desk 的 `postgres` 容器只剩
-> `tts_erp`(旧本地库,rev 0076)与 `tts_erp_test_template` 等测试库，不再承载生产数据。
-> 本文早期版本"HP desk 承载生产 PostgreSQL"的描述已过期。
+HP desk 的旧 API、Sync Worker 与手工发布 Worker 已停用，不作为回退目标。使用 `tts-erp-prod` 前核对 SSH 指向。主干、已部署版本和运行开关分别核实，见[运行状态与日志](#运行状态与日志)。
 
-发布前请确认本机和 HP desk 的 SSH 配置里，别名 	ts-erp-prod 的 HostName 已指向当前生产 IP 85.189.59.112。
-
-HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机自启。
-旧 Sync Worker 的单元、代码和配置不再作为回退资产（2026-12-12 用户确认清除）；
-HP desk 当前离线，待其在线后删除。旧插件地址 `http://207.57.126.199:6007`
-的上游已停止，生产接入使用 HTTPS 公网入口。
-
-迁移时核实的版本为 API `0b92d97d`、Sync Worker `723779dd`。前端迁移、调度注册等
-主线代码的状态以 Git 为准，现场运行版本用下面的只读命令查询。
+财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ## 中断批次核查与恢复
 
@@ -144,7 +134,7 @@ systemctl list-timers '*logrotate*'
 任务结果；依赖故障分别核对 PostgreSQL、MinIO 和 frp。
 
 采购价同步启停核验（2026-11-26 停用，2026-12-05 恢复）：`miaoshou.purchase_price_clean`
-已重新注册，每小时执行。由人工按上面的 Sync Worker 发布流程切换版本并重启后，确认本次启动的
+已重新注册，每小时执行。Worker 发布完成后，确认本次启动的
 调度器日志重新注册该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出包含该任务；
 该任务没有历史成功记录时会启动补跑一次。若生产库残留该任务的 `disabled` 控制行，通过
 `PATCH /v2/admin/sync-jobs/miaoshou.purchase_price_clean/enabled`（body `{"enabled": true}`）
@@ -157,7 +147,7 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 | 类别 | 并发上限 | 任务 |
 | --- | --- | --- |
 | TK（`tiktok`） | 3 | 订单、订单详情、商品、物流、售后、财务 |
-| 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、raw 冷归档、支揽率清理 |
+| 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、利润预测、售后原因提醒、原文冷归档、供应商保留期清理 |
 | 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、采购价清洗、包裹 |
 
 合计最多 7 个一次性子进程，每个任务保持 `max_instances=1`、合并错过的触发和启动错峰。
@@ -237,7 +227,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
-[测试指南](../guides/agent-testing.md#本地启动与手动验证)。`scripts/test_deploy.sh`
+[测试指南](../guides/agent-testing.md#6-本地启动与手动验证)。`scripts/test_deploy.sh`
 对应退役的 HP desk 测试发布流程。自动化测试、模板刷新和残留临时库处理按测试指南执行。
 
 ## 故障排查

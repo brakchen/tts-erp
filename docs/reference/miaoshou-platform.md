@@ -104,7 +104,7 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
 
 2026-11-26 曾停用 `miaoshou.purchase_price_clean`，2026-12-05 按产品决定恢复注册，
 每小时执行，启动补跑和操作员手动触发同时恢复。人工成本仍可通过
-[采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/manual-costs`
+[采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/purchase-prices`
 维护，并在成本解析时优先于同步价格。
 
 任务每小时使用现有妙手开放平台应用凭据调用采购记录列表。
