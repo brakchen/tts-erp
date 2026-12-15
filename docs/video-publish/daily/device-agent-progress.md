@@ -45,3 +45,7 @@ E03/E05/E06/E13 部分。WSL 同 T07 加 tests/publishing_daily/test_device_{pre
 ## T11 PASS 本地 · T10 e12a869d
 api/v2/daily_video.py、publishing/daily/{service,repository,device_control}.py、device_agents/readiness.py、tests/device_agents/test_readiness.py。GET /v2/daily-video/device-bindings 保留原字段，增加 transport、routeState、主机和网关状态、canControl、controlReason、canForce。仅匹配范围且有控制权限返回节点信息。旧路由继续用 presence_wire，新路由在 T28 接入前拒发旧票，force 不绕过。
 E01/E05/E13 部分。同 T10 命令 81 通过（~/astra11final.log），100 行查询 ≤14，含离线禁回退、状态与禁控优先级；交付包 check.py 7 通过，Ruff 通过。T12 需校验实时配置源。下一卡 T12。
+
+## T12 PASS 本地 · T11 8337489f
+runtime_config/{validation,repository}.py、api/v2/{config,device_agents}.py、device_agents/{policy,heartbeat,readiness}.py、tests/api/test_device_policy.py、tests/device_agents/test_readiness.py、首份 draft JSON、接口说明和生成物。复用配置中心创建/发布/回滚。首份草稿仅在隔离库创建，未变更生产。发布事务标记不可用并发事件，按主机锁物化，旧分发不覆盖。
+E07/E08 服务端部分。同 T10 增加 tests/api/test_device_policy.py tests/api/test_runtime_config.py 共 93 通过（~/astra12final.log），含并发、同版换模板、归档恢复、回滚。Ruff、契约 --check 通过。下一卡 T13。

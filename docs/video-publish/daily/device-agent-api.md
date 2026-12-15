@@ -25,3 +25,7 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
 
 已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，解除后重新审批。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。
+
+## 配置源和分发版本
+
+使用现有 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的首份草稿。默认 30 秒上报、60 秒拉取、关闭远控。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，首次为 0。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。

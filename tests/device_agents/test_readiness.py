@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db.models.config import RuntimeConfigItem
 from tts_erp_v2.db.models.device_agents import (
     DeviceAgent,
     DeviceAgentObservation,
@@ -21,6 +22,7 @@ from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
 from tts_erp_v2.publishing.daily.device_control import issue_session
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.service import list_device_bindings
+from tts_erp_v2.runtime_config.validation import DEVICE_SCHEMA
 
 
 def test_readiness(db_session: Session, monkeypatch):
@@ -51,12 +53,21 @@ def test_readiness(db_session: Session, monkeypatch):
     )
     db.add(node)
     db.flush()
+    db.add(
+        RuntimeConfigItem(
+            config_key="device.agent.v1.test_ready",
+            display_name="TEST_ready",
+            json_schema=DEVICE_SCHEMA,
+            published_version=1,
+        )
+    )
     policy = DeviceAgentPolicy(
+        assignment_version=1,
         agent_id=node.id,
         target_version=1,
         applied_version=1,
         is_available=True,
-        source_key="device.agent.v1",
+        source_key="device.agent.v1.test_ready",
     )
     db.add_all(
         [
@@ -65,7 +76,7 @@ def test_readiness(db_session: Session, monkeypatch):
             DeviceAgentRevision(
                 agent_id=node.id,
                 version=1,
-                source_key="device.agent.v1",
+                source_key="device.agent.v1.test_ready",
                 source_version=1,
                 assignment_version=1,
                 payload={

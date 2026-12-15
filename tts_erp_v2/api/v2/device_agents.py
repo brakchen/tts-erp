@@ -25,6 +25,7 @@ from tts_erp_v2.db.models.device_routes import (
     DeviceAgentEvent,
 )
 from tts_erp_v2.device_agents.boots import Command, clear_channel
+from tts_erp_v2.device_agents.policy import Assignment, assign
 from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
@@ -236,3 +237,10 @@ def assign_route(
     session: SessionDep,
 ) -> dict:
     return approve(session, f"user:{request.scope['user_id']}", agentId, serial, body)
+
+
+@router.put("/{agentId}/policy")
+def assign_policy(
+    agentId: UUID, body: Assignment, request: Request, session: SessionDep
+) -> dict:
+    return assign(session, f"user:{request.scope['user_id']}", agentId, body)

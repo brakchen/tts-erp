@@ -1,0 +1,15 @@
+{
+  "configKey": "device.agent.v1",
+  "displayName": "安卓设备助手",
+  "jsonSchema": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["presenceSeconds", "pollSeconds", "remoteAllowed"],
+  "properties": {
+    "presenceSeconds": {"type": "integer", "minimum": 10, "maximum": 30},
+    "pollSeconds": {"type": "integer", "minimum": 30, "maximum": 600},
+    "remoteAllowed": {"type": "boolean"}
+  }
+},
+  "draftPayload": {"presenceSeconds": 30, "pollSeconds": 60, "remoteAllowed": false}
+}

@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db.models.config import RuntimeConfigItem as Source
 from tts_erp_v2.db.models.device_agents import DeviceAgent as Agent
 from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Phone
 from tts_erp_v2.db.models.device_agents import DeviceAgentShop as Scope
@@ -63,7 +64,7 @@ def binding_status(
         return {}
     serials = [b.device_serial for b in rows]
     joined = session.execute(
-        select(Route, Agent, Phone, Scope, Policy, Revision)
+        select(Route, Agent, Phone, Scope, Policy, Revision, Source.published_version)
         .join(Agent, Agent.id == Route.agent_id)
         .outerjoin(
             Phone,
@@ -80,6 +81,10 @@ def binding_status(
             and_(
                 Revision.agent_id == Agent.id, Revision.version == Policy.target_version
             ),
+        )
+        .outerjoin(
+            Source,
+            and_(Source.config_key == Policy.source_key, Source.retired_at.is_(None)),
         )
         .where(Route.device_serial.in_(serials))
     )
@@ -103,7 +108,7 @@ def binding_status(
             item = presence_wire(legacy.get(serial), now=now)
             item.update(transport="legacy", routeState="legacy")
         else:
-            route, node, phone, scope, policy, revision = data
+            route, node, phone, scope, policy, revision, published = data
             authorized = scope is not None and route.shop_pk == binding.shop_pk
             host = online(node, now)
             channel = gateway(node, now)
@@ -157,6 +162,9 @@ def binding_status(
                     or not policy.target_version
                     or policy.applied_version != policy.target_version
                     or not revision
+                    or revision.source_key != policy.source_key
+                    or revision.source_version != published
+                    or revision.assignment_version != policy.assignment_version
                 ):
                     reason = reason or "POLICY_PENDING"
                 elif revision.payload.get("remoteAllowed") is not True:

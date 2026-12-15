@@ -11,9 +11,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from tts_erp_v2.api.deps import SessionDep
 from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observation
-from tts_erp_v2.db.models.device_routes import DeviceAgentPolicy
 from tts_erp_v2.device_agents.auth import current_agent
 from tts_erp_v2.device_agents.boots import Command
+from tts_erp_v2.device_agents.policy import materialize
 from tts_erp_v2.device_agents.routes import reconcile
 from tts_erp_v2.publishing.daily.repository import database_now
 
@@ -132,7 +132,7 @@ def heartbeat(
     node.scan_state = body.scan
     node.last_heartbeat_at = now
     node.local_remote_allowed = body.local_remote_allowed
-    policy = session.get(DeviceAgentPolicy, node.id)
+    policy = materialize(session, node)
     target = policy.target_version if policy else 0
     reply = {
         "epoch": node.epoch,

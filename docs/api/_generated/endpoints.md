@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 210 |
-| 操作（method × path） | 237 |
-| 模型（components.schemas） | 120 |
+| 路径 | 211 |
+| 操作（method × path） | 238 |
+| 模型（components.schemas） | 121 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 98 / readwrite 128 / admin 5
+角色分布：公开 6 / readonly 98 / readwrite 128 / admin 6
 
 ## 端点
 
@@ -2405,6 +2405,25 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
 | agentId | path | 是 | string(uuid) | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/device-agents/{agentId}/policy` — Assign Policy
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+请求体（必填）：`application/json` → `Assignment`
 
 响应：
 
@@ -5144,6 +5163,14 @@ size mismatched; the row is kept for operator inspection.
 | filename | string nullable | 否 | minLength=1, maxLength=255 |
 | description | string nullable | 否 | maxLength=2000 |
 | tags | array<string> nullable | 否 | — |
+
+### `Assignment`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| sourceKey | string | 是 | pattern='^device[.]agent[.]v1([.][a-z0-9_]{1,32})?$' |
+| expectedAssignmentVersion | integer | 是 | min=0.0 |
 
 ### `BatchIn`
 
