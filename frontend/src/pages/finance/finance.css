@@ -285,3 +285,44 @@
   color: var(--accent);
   font-weight: 700;
 }
+
+.fc-bars.fc-compact {
+  gap: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+.fc-compact button {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.fc-compact i {
+  left: 12%;
+  width: 76%;
+  max-width: 32px;
+  inset-inline: 0;
+  margin-inline: auto;
+}
+.fc-axis {
+  position: relative;
+  height: 24px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.fc-axis span {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.fc-axis span:first-child {
+  transform: none;
+}
+.fc-axis span:last-child {
+  transform: translateX(-100%);
+}
+@container (max-width: 420px) {
+  .fc-axis span:nth-child(even) {
+    display: none;
+  }
+}

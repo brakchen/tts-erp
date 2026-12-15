@@ -91,6 +91,75 @@ export function Grid({ titles, rows, sorting }: { titles: string; rows: ReactNod
   );
 }
 export type TrendMode = 'paidAmount' | 'billedAmount';
+export function DailyTrend({ records, all, mode, go }: {
+  records: F.Trend[];
+  all: boolean;
+  mode: TrendMode;
+  go: Go;
+}) {
+  const count = mode === 'paidAmount' ? 'paidCount' : 'billCount';
+  const days = all ? records.filter(({ totals }) => totals[count] > 0) : records;
+  if (!days.length) return <p className="fc-muted">当前指标暂无记录</p>;
+  const max = Math.max(...days.map(({ totals }) => Math.abs(Number(totals[mode])))) || 1;
+  const compact = all && days.length > 5;
+  return (
+    <>
+      <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
+        {days.map(({ day, totals }) => {
+          const v = totals[mode];
+          const positive = Number(v) >= 0;
+          const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
+          return (
+            <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
+              <Button
+                variant="ghost"
+                aria-label={day + ' · ' + metric + ' · ' + amount(v)}
+                isDisabled={v === null}
+                onPress={() =>
+                  mode === 'paidAmount'
+                    ? go('payouts', paid, { start: day, end: day })
+                    : go('statements', {}, { start: day, end: day })
+                }
+              >
+                <i
+                  style={{
+                    height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
+                    bottom: positive ? '50%' : undefined,
+                    top: positive ? undefined : '50%',
+                    background: positive ? '#028477' : '#cb621b',
+                  }}
+                />
+                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
+              </Button>
+              <Tooltip.Content
+                placement={positive ? 'top' : 'bottom'}
+                className="pointer-events-none px-3 py-2"
+              >
+                <div className="text-xs">
+                  {day} · {metric}
+                </div>
+                <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
+              </Tooltip.Content>
+            </Tooltip>
+          );
+        })}
+      </div>
+      {compact && (
+        <div className="fc-axis" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((tick) => {
+            const index = Math.round((days.length - 1) * tick / 4);
+            return (
+              <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
+                {days[index].day.slice(2)}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Overview({
   data,
   go,
@@ -117,7 +186,6 @@ export function Overview({
     ['已付款无编号', m.paidNoReferenceCount, 'statements', { status: 'PAID', link: 'NO_REFERENCE' }],
     ['等待匹配', m.pendingLinkCount, 'statements', { link: 'WAITING' }],
   ];
-  const max = Math.max(1, ...data.days.map((d) => Math.abs(Number(d.totals[mode]))));
   return (
     <>
       <div className="fc-cards">
@@ -147,46 +215,7 @@ export function Overview({
               ]}
             />
           </div>
-          <div className="fc-bars">
-            {data.days.map(({ day, totals }) => {
-              const v = totals[mode];
-              const positive = Number(v) >= 0;
-              const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
-              return (
-                <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
-                  <Button
-                    variant="ghost"
-                    aria-label={day + ' · ' + metric + ' · ' + amount(v)}
-                    isDisabled={v === null}
-                    onPress={() =>
-                      mode === 'paidAmount'
-                        ? go('payouts', paid, { start: day, end: day })
-                        : go('statements', {}, { start: day, end: day })
-                    }
-                  >
-                    <i
-                      style={{
-                        height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
-                        bottom: positive ? '50%' : undefined,
-                        top: positive ? undefined : '50%',
-                        background: positive ? '#028477' : '#cb621b',
-                      }}
-                    />
-                    <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
-                  </Button>
-                  <Tooltip.Content
-                    placement={positive ? 'top' : 'bottom'}
-                    className="pointer-events-none px-3 py-2"
-                  >
-                    <div className="text-xs">
-                      {day} · {metric}
-                    </div>
-                    <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
-                  </Tooltip.Content>
-                </Tooltip>
-              );
-            })}
-          </div>
+          <DailyTrend records={data.days} all={!data.meta.start} mode={mode} go={go} />
         </section>
         <section className="fc-box">
           <h3>待核对</h3>
