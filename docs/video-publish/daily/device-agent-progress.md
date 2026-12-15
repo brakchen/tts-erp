@@ -175,3 +175,7 @@ pwsh -File scripts/envsetup/build-device-agent-package.ps1 -Offline -OutputDirec
 - tests/device_agents/test_dual_policy_tmp.py tests/device_agents/test_approval.py。双端扫描真机，两条独立策略，Windows 上报周期 30→15→30 秒，Linux 保持 20 秒，读回 applied。调度时间与离线注入模拟。
 - tests/device_agents/test_reg_tmp.py。独立注册、启动及真实 HTTPS 心跳，报告设备数 [1,1]→[2,1]→[1,1]，相同硬件双报触发 conflict；恢复单源后原属 Linux 且仍要求审批。
 证据 dual-{gateway,reverse,config,conflict}-summary.log。已关闭测试 ADB 15937、移除临时密钥，恢复 Windows 两台 Wi-Fi 在线，未留采集 jar。未验证两台物理主机、两台 Windows、物理断网、正式服务安装或同时输入，24 小时按用户意向暂缓。无生产变更。
+
+## T33 补充 · Windows 单文件内部测试安装向导 · feature/astra · d826bb00
+新增 tools/device_bridge/deploy/SetupTest.cs、scripts/envsetup/build-device-agent-test-exe.ps1、scripts/smoke_device_agent_exe.ps1。使用 Windows .NET Framework x64 csc，嵌入已核验的 87be69d6 开发 ZIP，不改原签名策略。运行 build-device-agent-test-exe.ps1 -Package <win.zip> -ExpectedSHA256 7c2cab274c41482804d23735f1562aa3e78745739f8be31e7e6cd6bec01c3b58 -OutputDirectory <Windows-EXE>，支持 -DryRun。工作区 outputs/astra-evidence/Windows-EXE，2.0.0 EXE SHA256 7c081a2252a93dace192185496fdcb8e4cf90e7835a6eab0ad5f7e5fff902d0a。未签名，未对外发送。
+smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非法参数 / 预检 / 损坏副本退出码分别为 2、2、0、3。错误输入摘要拒绝，向导进程初始化通过，24 项清单校验通过，adb.exe 与 SDK 原件一致。需管理员、默认路径 PowerShell 7.2+ 及 WebView2。未实际安装、升级或卸载。仍需签名及清洁 VM 验收后才能正式分发。
