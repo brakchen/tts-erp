@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Wizard','Check','DryRun','Apply','Repair','Rollback','Uninstall')][string]$Mode='Wizard',
+    [switch]$LaunchTray,
     [switch]$AllowDevelopment,
     [string]$TrustedThumbprint,
     [string]$InstallDir
@@ -79,6 +80,98 @@ function Confirm-AgentPackage([string]$Dir) {
         if (!$item.PSIsContainer -and !$files[$rel] -and $rel -notin 'SHA256SUMS','SHA256SUMS.p7s') { throw "UNLISTED_FILE $rel" }
     }
 }
+function Start-AgentTray([string]$Dir) {
+    $target=Join-Path $Dir 'tray.exe'
+    # Use the interactive desktop token, never the installer or service token.
+    $windows=(New-Object -ComObject Shell.Application).Windows()
+    $desktop=$windows.FindWindowSW([ref]([object]0),[ref]([object]0),8,[ref]([int]0),1)
+    $desktop.Document.Application.ShellExecute($target,'--background',$Dir,'open',1)
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $seen=$false
+    for ($i=0; $i -lt 24; $i++) {
+        Start-Sleep -Milliseconds 250
+        $running=Get-Process -Name tray -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session -and $_.Path -eq $target }
+        if ($running -and $seen) { return $true }
+        $seen=[bool]$running
+    }
+    return $false
+}
+function Send-AgentPairing([string]$Dir,[string]$Address,[string]$Code) {
+    $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $Dir 'agentctl.exe'),'enroll')
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardInput=$true
+    $info.RedirectStandardOutput=$true
+    $info.RedirectStandardError=$true
+    $p=[Diagnostics.Process]::Start($info)
+    try {
+        $json=@{base=$Address.Trim();code=$Code.Trim();confirm=$true} | ConvertTo-Json -Compress
+        $bytes=[Text.Encoding]::UTF8.GetBytes($json+"`n")
+        $p.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+        $p.StandardInput.Close()
+        if (!$p.WaitForExit(8000)) { $p.Kill(); return $false }
+        return $p.ExitCode -eq 0
+    } finally { $p.Dispose() }
+}
+function Show-AgentPairing([string]$Dir) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $form=[Windows.Forms.Form]::new()
+    try {
+        $form.Text='TTS ERP · 注册本机'
+        $form.Font=[Drawing.Font]::new('Microsoft YaHei UI',10)
+        $form.AutoScaleMode='Dpi'
+        $form.ClientSize=[Drawing.Size]::new(500,345)
+        $form.StartPosition='CenterScreen'
+        $form.FormBorderStyle='FixedDialog'
+        $form.MaximizeBox=$false
+        function Add-PairControl($Control,$Text,$X,$Y,$W,$H) {
+            $Control.Text=$Text
+            $Control.SetBounds($X,$Y,$W,$H)
+            $form.Controls.Add($Control)
+            return $Control
+        }
+        $null=Add-PairControl ([Windows.Forms.Label]::new()) '设备助手已安装。请输入 ERP 地址和一次性注册码。' 22 18 460 32
+        $null=Add-PairControl ([Windows.Forms.Label]::new()) 'ERP 地址' 22 60 450 24
+        $address=Add-PairControl ([Windows.Forms.TextBox]::new()) '' 22 86 456 30
+        $address.MaxLength=1024
+        $null=Add-PairControl ([Windows.Forms.Label]::new()) '一次性注册码' 22 126 450 24
+        $secret=Add-PairControl ([Windows.Forms.TextBox]::new()) '' 22 152 456 30
+        $secret.UseSystemPasswordChar=$true
+        $secret.MaxLength=256
+        $confirm=Add-PairControl ([Windows.Forms.CheckBox]::new()) '已核对服务器地址，确认注册这台电脑' 22 192 456 30
+        $feedback=Add-PairControl ([Windows.Forms.Label]::new()) '' 22 231 456 50
+        $later=Add-PairControl ([Windows.Forms.Button]::new()) '稍后配对' 228 289 118 36
+        $later.DialogResult='Cancel'
+        $form.CancelButton=$later
+        $submit=Add-PairControl ([Windows.Forms.Button]::new()) '注册本机' 358 289 120 36
+        $form.AcceptButton=$submit
+        $submit.Add_Click({
+            if (!$confirm.Checked -or !$address.Text.Trim() -or !$secret.Text.Trim()) {
+                $feedback.Text='请填写地址、注册码并勾选确认。'
+                return
+            }
+            try {
+                $submit.Enabled=$false
+                if (Send-AgentPairing $Dir $address.Text $secret.Text) { $form.DialogResult='OK' }
+                else { $feedback.Text='未能提交，请核对地址、注册码及服务状态。' }
+            } catch { $feedback.Text='提交失败，请检查本机服务。' }
+            finally { $secret.Clear(); $submit.Enabled=$true }
+        })
+        $form.Add_Shown({$form.Activate(); $address.Select()})
+        if ($form.ShowDialog() -eq 'OK') { return 'SUBMITTED' }
+        return 'SKIPPED'
+    } finally { $form.Dispose() }
+}
+function Start-AgentDesktop([string]$Dir,[bool]$Register) {
+    $tray='TRAY_FAILED'
+    try { if (Start-AgentTray $Dir) { $tray='TRAY_OK' } } catch {}
+    $pair='PAIRED'
+    if ($Register) {
+        try { $pair=Show-AgentPairing $Dir } catch { $pair='PAIR_FAILED' }
+    }
+    return "$tray $pair"
+}
+
 function Invoke-AgentSwitch([string]$Dir) {
     Confirm-AgentPackage $Dir
     $service=Get-Service -Name $name -ErrorAction SilentlyContinue
@@ -88,8 +181,10 @@ function Invoke-AgentSwitch([string]$Dir) {
     }
     & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir $root -AgentPath "$Dir/agent.exe"
     Start-Sleep -Seconds 2
-    & "$Dir/agentctl.exe" status | Out-Null
+    $health=& "$Dir/agentctl.exe" status
     if ($LASTEXITCODE) { throw 'SERVICE_HEALTH_FAILED' }
+    $script:needsPairing=($health | ConvertFrom-Json).data.register
+    if ($script:needsPairing -isnot [bool]) { throw 'SERVICE_STATUS_INVALID' }
 }
 Confirm-AgentPackage $PSScriptRoot
 $version=(Get-Content -LiteralPath "$PSScriptRoot/VERSION" -Raw).Trim()
@@ -179,3 +274,7 @@ try {
     throw
 }
 Write-Output "ACTIVE $next"
+# Desktop failures must never roll back a healthy service.
+if ($Mode -eq 'Wizard' -or ($Mode -eq 'Apply' -and $LaunchTray)) {
+    Write-Output (Start-AgentDesktop $next $script:needsPairing)
+}

@@ -6,7 +6,7 @@
 
 安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略、管理员权限和 WebView2 Evergreen x64。离线环境预先准备微软签名的独立运行时，缺少时安装程序会停止。退出旧托盘，在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
 
-默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。仅将获授权的桌面用户加入 TtsDeviceAgentUsers，重新登录启动托盘。本机管理写操作需管理员令牌。升级后重新登录再用新托盘。
+默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，后续登录仍自动启动。服务报告需要注册时，管理员向导弹出注册窗口，可稍后处理。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。仅将获授权的桌面用户加入 TtsDeviceAgentUsers，新组权限可能需要重新登录才生效。本机管理写操作需管理员令牌。
 
 ## Linux
 

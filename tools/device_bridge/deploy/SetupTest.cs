@@ -66,7 +66,7 @@ internal static class SetupTest {
             ? dir : Path.Combine(dir,"TtsDeviceAgent");
     }
 
-    static void Run(string mode, string path) {
+    static string Run(string mode, string path) {
         path=Destination(path);
         if (!File.Exists(Shell))
             throw new Exception("未找到系统自带的 Windows PowerShell 5.1 x64，请联系管理员。");
@@ -77,15 +77,17 @@ internal static class SetupTest {
         try {
             Extract(folder);
             var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -File \"" +
-                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"");
+                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"?" -LaunchTray":""));
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardError = true;
+            info.RedirectStandardOutput = true;
             info.StandardErrorEncoding = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             // Do not inherit PowerShell 7 module paths or load user modules in the elevated installer.
             info.EnvironmentVariables["PSModulePath"] = Path.Combine(Path.GetDirectoryName(Shell),"Modules");
             using (var p = Process.Start(info)) {
+                var output=p.StandardOutput.ReadToEndAsync();
                 string error = p.StandardError.ReadToEnd();
                 p.WaitForExit();
                 if (p.ExitCode != 0) {
@@ -99,11 +101,21 @@ internal static class SetupTest {
                         throw new Exception("系统策略限制安装脚本运行，请联系管理员。");
                     throw new Exception(error.Length == 0 ? "安装脚本返回 " + p.ExitCode : error.Substring(0,Math.Min(error.Length,900)));
                 }
+                return output.Result.TrimEnd();
             }
         } finally {
             if (Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0)
                 Directory.Delete(folder,true);
         }
+    }
+
+    static string DesktopStatus(string output) {
+        string last=output.Substring(output.LastIndexOf('\n')+1);
+        string tray=last.StartsWith("TRAY_OK ",StringComparison.Ordinal)?"托盘已启动。":"未确认托盘启动，请打开安装版本目录的 tray.exe。";
+        string pair=last.EndsWith(" SUBMITTED")?"已提交注册，请核对连接状态。":
+            last.EndsWith(" SKIPPED")?"已跳过配对，可再次运行安装向导注册。":
+            last.EndsWith(" PAIRED")?"":"配对窗口未打开，请重新运行向导。";
+        return "安装成功。"+tray+pair;
     }
 
     [STAThread]
@@ -141,7 +153,7 @@ internal static class SetupTest {
             }
         };
         var consent = new CheckBox { Text="我已核对文件来源及摘要，确认仅在测试机使用", Location=new Point(26,283),Size=new Size(490,32) };
-        var status = new Label { Text="可先检查安装包和运行环境，不会安装服务。",Location=new Point(26,329), Size=new Size(488,42) };
+        var status = new Label { Text="可先检查安装包和运行环境，不会安装服务。",Location=new Point(26,322), Size=new Size(488,58) };
         var check = new Button { Text="检查环境",Location=new Point(26,386),Size=new Size(108,40) };
         var remove = new Button { Text="卸载",Location=new Point(146,386),Size=new Size(90,40) };
         var install = new Button { Text="安装 / 更新",Location=new Point(365,386), Size=new Size(142,40), FlatStyle=FlatStyle.Flat,
@@ -165,16 +177,16 @@ internal static class SetupTest {
             browse.Enabled=reset.Enabled=false;
             busy=true;
             check.Enabled=install.Enabled=remove.Enabled=consent.Enabled=false;
-            status.Text="处理中，请稍候…";
+            status.Text=mode=="Apply"?"正在安装。若本机尚未配对，请在弹出的注册窗口中操作。":"处理中，请稍候…";
             try {
-                await Task.Run(()=>Run(mode,destination));
+                string result=await Task.Run(()=>Run(mode,destination));
                 if (mode!="DryRun") {
                     installed=InstalledRoot();
                     hint.Visible=installed!=null;
                     reset.Visible=installed==null;
                     label.Text=installed==null?"安装位置（选择父目录）":"已安装位置（更新时沿用原目录）";
                 }
-                status.Text=mode=="DryRun"?"基础检查通过。实际服务启动仍需安装验证。":mode=="Uninstall"?"已卸载，保留本机身份。":"安装成功。请重新登录 Windows 启动托盘，再进行配对。";
+                status.Text=mode=="DryRun"?"基础检查通过。实际服务启动仍需安装验证。":mode=="Uninstall"?"已卸载，保留本机身份。":DesktopStatus(result);
             } catch(Exception ex) {
                 status.Text="操作未完成。";
                 MessageBox.Show(ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);

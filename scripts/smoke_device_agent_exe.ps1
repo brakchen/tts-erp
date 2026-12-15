@@ -8,6 +8,17 @@ $assembly=[Reflection.Assembly]::LoadFile($file)
 $shell=$assembly.GetType('SetupTest').GetField('Shell',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
 if ($shell -ne (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe')) { throw 'EXPECTED_INBOX_POWERSHELL' }
 Write-Output "OK $shell"
+$desktopStatus=$assembly.GetType('SetupTest').GetMethod('DesktopStatus',[Reflection.BindingFlags]'Static,NonPublic')
+foreach ($case in @(
+    @('TRAY_OK PAIRED','托盘已启动。$'),
+    @('TRAY_OK SUBMITTED','托盘已启动。已提交注册'),
+    @('TRAY_OK SKIPPED','已跳过配对'),
+    @('TRAY_FAILED PAIR_FAILED','未确认托盘启动.*配对窗口未打开')
+)) {
+    $line=$desktopStatus.Invoke($null,[object[]]@("ACTIVE test`n"+$case[0]))
+    if ($line -notmatch $case[1]) { throw "Unexpected status $line" }
+}
+Write-Output 'OK desktop status'
 $dir=[IO.Directory]::CreateTempSubdirectory('设备助手 安装测试 ').FullName
 $copy=Join-Path $dir "设备助手 测试.exe"
 function Test-InstallerExit([int]$Expected,[string[]]$Arguments) {

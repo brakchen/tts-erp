@@ -189,3 +189,9 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 基于 a06df6f2，2.0.2 TEST 安装 EXE 直接使用系统 Windows PowerShell 5.1 x64 和内置模块，构建机仍用 7.x。保留目录、校验与服务流程，切回旧程序时调用本次已验证的兼容安装脚本。无需改系统执行策略，策略阻止时请联系管理员。
 - Windows-EXE-2.0.2-b 最终 EXE SHA-256 为 1d009514b2590f24fd21fbd8febe9a1c18f8fc18504661d515a182e8832faec1。旧包 5.1 失败已复现，新包目录模拟在 5.1 和 7 通过，EXE 入口确认系统 powershell.exe，中文路径冒烟返回 2、2、0、3。仅给子进程 Windows 与 System32 的 PATH 并设置无效继承模块目录后，EXE 检查返回 0。5.1 服务检查识别本机运行中的 2.0.0，非管理员未验证数据 ACL。
 - 仅内部未签名测试版。未修改本机服务，仍待未装 PowerShell 7 的干净 Windows 真正提权安装、服务启动、升级、回滚、卸载验证。未合并或部署。
+
+### T33 补充验收 · 2.0.3 交互安装后启动托盘与注册
+- 基于 bf2f39ac。交互向导在服务健康检查成功后通过当前 Windows 桌面启动已验证版本的 tray.exe --background，检查同一会话与路径。保留登录自启，静默 Apply 默认不弹窗。升级前请退出旧托盘。
+- 按 status.data.register 决定是否显示管理员注册窗口，允许稍后配对。复用 agentctl enroll 标准输入提交，不记录注册码。保留管理员与操作员权限边界。桌面启动或配对失败单独提示，不回退健康服务。
+- Windows-EXE-2.0.3 下 EXE SHA-256 为 6597f98934933a3781f5001539fa34362441aea20c01648a5b472b2815560433。最终解包后在 Windows PowerShell 5.1 运行 smoke_device_agent_desktop.ps1 -InteractiveTest，通过桌面调用测试替身、真实 WinForms 表单模拟提交及标准输入检查，已配对、跳过、故障分支通过。目录回归通过。EXE 状态提示及入口 2、2、0、3 通过。
+- 未改动本机服务，未提交实际注册。仍待干净 Windows 实际提权安装与升级、真实图标及 ERP 配对验证。仅限未签名内部隔离测试，未合并或部署。
