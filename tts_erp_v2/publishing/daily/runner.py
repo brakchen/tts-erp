@@ -193,7 +193,7 @@ class DeviceRunner:
         if fresh:
             key = f"{key}:{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
         result = self.client.register(
-            request_key=key, clientInstance=self.scope["clientInstance"], protocolVersion="1",
+            request_key=key, clientInstance=self.scope["clientInstance"], protocolVersion=self.scope.get("protocolVersion", "1"),
             resources=self.scope["resources"], operations=self.scope["operations"],
             shopPks=self.scope["shopPks"],
         )

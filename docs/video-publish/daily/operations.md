@@ -165,3 +165,7 @@ v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_
 沿用 sweep_active_batches 推进 v2。到 stopAt 不再领新发布，已授权未澄清的任务保留待核。只给实际执行的设备创建独立收尾，缺少原始设置或恢复失败单独记录，不回退作品状态。
 
 GET /v2/daily-video/days 可传 businessDate、shopPk、exceptions、incomplete。详情 /days/{batch_id}/shops/{shop_pk}，文件列表追加 /items，支持 deviceSerial、accountSlot、productId、bucket、cursor、limit（1–200）。沿用页面门，按用户或密钥对应的启用 grant.shop_pks 限定店范围，无授权返回空列表。ETag 按可见结果计算。旧模式无清单时分母为空。
+
+### Windows 协调端
+
+python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.json --date 2026-12-15 只做离线扫描。local.json 含 hostId、sources 数组，每个来源配置 sourceId、allowedRoot、datePattern、directoryTemplate、shopFolders，不配置手机。默认 concurrency 为 8。常驻模式必须额外指定全局 --journal 私有持久路径和子命令 --live，配置 allowCoordinator=true 及 adapter，沿用 TTS_ERP_URL 和受保护的 TTS_ERP_EXECUTOR_TOKEN。每环境统一日志目录以使单实例锁生效。由 Windows 独立任务托管，退出聊天不影响常驻进程；本次未安装或启动常驻任务。每台设备的授权应覆盖预检、发布、核验、人工复查及收尾。关闭协调与提交开关直至指针、实机和审核通过。

@@ -183,6 +183,11 @@ def main() -> int:
                     raise RuntimeError("MATERIAL_HASH_CHANGED")
                 remote = "erp_" + hashlib.sha256(payload["publicationKey"].encode()).hexdigest()[:32] + ".mp4"
                 if inventory:
+                    from ..manifest import CAPTION_FILES
+                    caption_path = next((video.parent / name for name in CAPTION_FILES
+                                         if (video.parent / name).is_file() and (video.parent / name).stat().st_size), None)
+                    if not caption_path or file_hash(contained_file(source, caption_path.relative_to(source).as_posix())) != payload["captionSha256"]:
+                        raise RuntimeError("CAPTION_HASH_CHANGED")
                     facts.update(step("ensure_account", lambda: inventory_phone.ensure(
                         phone, adb, serial, payload["expectedAccount"])))
                     if not facts.get("accountVerified"):

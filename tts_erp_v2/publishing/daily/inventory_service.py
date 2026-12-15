@@ -82,7 +82,12 @@ def _view(db: Session, batch: DailyBatch | None, shops: list[int], now: datetime
             action = "assigned"
         if now < start or now >= stop or (row and row.closed_at):
             action = "wait"
-        result.append({"shopPk": pk, "scanState": state, "attempt": row.scan_attempt if row else 0,
+        workers = []
+        if row:
+            workers = [d["deviceSerial"] for d in ((row.plan_snapshot or {}).get("devices", [])
+                       if row.assigned_at else row.probe_snapshot.get("candidates", [])) if d.get("videos", 1)]
+        result.append({"workers": workers, "probing": bool(row and row.probe_snapshot.get("candidates")),
+                       "nextRetryAt": (row.scan_error or {}).get("nextRetryAt") if row else None, "shopPk": pk, "scanState": state, "attempt": row.scan_attempt if row else 0,
                        "rowVersion": row.row_version if row else None, "manifestHash": row.manifest_hash if row else None,
                        "assignedAt": row.assigned_at.isoformat() if row and row.assigned_at else None,
                        "probeRound": row.probe_round if row else 0, "nextAction": action})
@@ -285,6 +290,9 @@ def commit_plan(db: Session, actor: str, params: dict) -> dict:
             return {"state": "material_blocked" if items else "empty"}
         devices = eligible(db, row, now)
         if not devices:
+            if devices == [] and row.probe_snapshot.get("candidates"):
+                row.probe_snapshot = {**row.probe_snapshot, "candidates": []}
+                row.row_version += 1
             return {"state": "probing" if devices is None else "waiting_devices",
                     "nextCheckAt": (now + timedelta(seconds=30)).isoformat()}
         lock_resources(db, ["device:" + d.serial for d in devices])
