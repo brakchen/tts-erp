@@ -103,3 +103,6 @@ tools/device_bridge/{config,fetch_server}.go、go.mod/sum、internal/control。�
 
 ## T27 WAIT-HW · feature/astra · T26 9ccca9a8
 internal/control/{session,input,input_test}.go、internal/agent/{stream,stream_test,runtime,controller}.go、internal/tray/index.html。输入格式参照 https://github.com/Genymobile/scrcpy/blob/v3.3.3/app/src/control_msg.c 。go vet ./...、go test -count=1 ./... 和 T21 五构建通过。模拟锁定会话、三按键白名单、单指坐标、旋转取消、关闭丢弃、超时不可续活及六类终止。未验证 A/B 真机触控与物理拔线。下一卡 T28。
+
+## T28 PASS · feature/astra · T27 15b992e7
+publishing/daily/device_control.py、device_agents/tickets.py、tests/device_agents/test_readiness.py、device-agent-leases.md。三入口加锁、单次摘要票、续租续票复查、过期与迟到释放拒绝、事务提交后可见的抢占事件。复用既有 daily_video.call 和权限，无 schema 变更。python -B check.py 7 通过、dump_api_contract.py --check 一致、ruff check 通过。scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast 使用 T25 联调记录相同完整参数，95 通过，含旧桥接、强抢、hold、授权和代次。未连真实网关。下一卡 T29。

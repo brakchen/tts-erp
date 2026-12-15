@@ -175,5 +175,109 @@ def test_readiness(db_session: Session, monkeypatch):
     node.last_heartbeat_at = now - timedelta(seconds=90)
     monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "https://bridge.invalid")
     monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", "TEST_" + "x" * 32)
-    with pytest.raises(DailyError, match="ROUTE_PENDING"):
+    with pytest.raises(DailyError, match="HOST_OFFLINE"):
         issue_session(db, "TEST_actor", {"deviceSerial": "TESTPHONE0", "force": True})
+
+    from sqlalchemy import select
+
+    from tts_erp_v2.db.models.device_routes import (
+        DeviceAgentCredential,
+        DeviceAgentEvent,
+    )
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+    from tts_erp_v2.device_agents.tickets import consume
+    from tts_erp_v2.publishing.daily.device_control import (
+        heartbeat,
+        refresh_token,
+        release,
+    )
+
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_URL")
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_SECRET")
+    monkeypatch.setenv(
+        "TTS_ERP_DEVICE_AGENT_GATEWAY_URL",
+        "wss://test.invalid/tts/v2/device-agents/viewer",
+    )
+    node.last_heartbeat_at = node.channel_seen_at = phone.observed_at = now
+    db.add(
+        DeviceAgentCredential(
+            agent_id=node.id, token_hash="a" * 64, expires_at=now + timedelta(days=1)
+        )
+    )
+    db.flush()
+    actor = "TEST_actor"
+    params = {"deviceSerial": "TESTPHONE0"}
+    first = issue_session(db, actor, params)
+    assert first["transport"] == "agent-stream-v1" and "_kick" not in first
+    assert datetime.fromisoformat(first["expiresAt"]) - datetime.fromisoformat(
+        first["ticketExpiresAt"]
+    ) == timedelta(seconds=60)
+    db.flush()
+    consume(db, first["ticket"])
+    with pytest.raises(DailyError, match="TICKET_INVALID"):
+        consume(db, first["ticket"])
+    with pytest.raises(DailyError, match="OCCUPIED"):
+        issue_session(db, actor, params)
+    with pytest.raises(DailyError, match="PREEMPTED"):
+        heartbeat(db, "TEST_other", first)
+    old = refresh_token(db, actor, first)
+    db.flush()
+    phone.remote_allowed = False
+    db.flush()
+    with pytest.raises(DailyError, match="LOCAL_PAUSED"):
+        issue_session(db, actor, params | {"force": True})
+    phone.remote_allowed = True
+    db.flush()
+    forced = issue_session(db, actor, params | {"force": True})
+    db.flush()
+    assert db.scalar(
+        select(DeviceAgentEvent.id).where(DeviceAgentEvent.reason_code == "PREEMPTED")
+    )
+    with pytest.raises(DailyError, match="TICKET_INVALID"):
+        consume(db, old["ticket"])
+    assert not release(db, actor, first)["released"]
+    assert heartbeat(db, actor, forced)["generation"] == forced["generation"]
+    db.flush()
+    node.channel_id = uuid4()
+    db.flush()
+    with pytest.raises(DailyError, match="PREEMPTED"):
+        refresh_token(db, actor, forced)
+    lease = db.get(DailyDeviceControlLease, "TESTPHONE0")
+    lease.expires_at = now - timedelta(seconds=1)
+    db.flush()
+    for op in (heartbeat, refresh_token):
+        with pytest.raises(DailyError, match="EXPIRED"):
+            op(db, actor, forced)
+    assert not release(db, actor, forced)["released"]
+
+    from hashlib import sha256
+
+    from tts_erp_v2.db.models.publishing_daily import DailyHold, DailyResourceLease
+
+    resource = "device:TESTPHONE0"
+    db.add(DailyResourceLease(resource_key=resource, state="leased"))
+    db.flush()
+    resource_params = {"resourceId": sha256(resource.encode()).hexdigest()[:24]}
+    with pytest.raises(DailyError, match="DEVICE_BUSY"):
+        issue_session(db, actor, resource_params)
+    hold = DailyHold(
+        kind="captcha",
+        scope_type="device",
+        scope_key="TESTPHONE0",
+        status="awaiting_human",
+        version=1,
+        created_by="TEST",
+        facts={},
+    )
+    db.add(hold)
+    db.flush()
+    for entry in (resource_params, {"incidentId": str(hold.id)}):
+        current = issue_session(db, actor, entry)
+        assert current["transport"] == "agent-stream-v1" and current["mode"] == "hold"
+        db.flush()
+        assert release(db, actor, current)["released"]
+        db.flush()
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "https://bridge.invalid")
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", "TEST_" + "x" * 32)
+    with pytest.raises(DailyError, match="DEVICE_NOT_BOUND"):
+        issue_session(db, actor, {"deviceSerial": "TESTNONE", "force": True})
