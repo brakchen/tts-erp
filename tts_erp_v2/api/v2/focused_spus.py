@@ -54,8 +54,6 @@ class FocusedSpuPageOut(_CamelModel):
 class FocusedSpuPatchIn(_CamelModel):
     add_spu_ids: list[str] = Field(default_factory=list, alias="addSpuIds")
     remove_spu_ids: list[str] = Field(default_factory=list, alias="removeSpuIds")
-
-
     undo_if_updated_at: datetime | None = Field(None, alias="undoIfUpdatedAt")
 
 

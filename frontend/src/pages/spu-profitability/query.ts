@@ -28,7 +28,9 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const touched = saved.datesTouched === true && datesValid;
   const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk);
   const preset = !explicitDates && touched ? rollingRange(text(saved.presetId), reportingDate(new Date())) : undefined;
-  const sort = typeof saved.sort === 'string' && sortable.has(saved.sort) ? saved.sort : 'roi_real';
+  const requestedSort = params.get('sort') ?? text(saved.sort);
+  const sort = sortable.has(requestedSort) ? requestedSort : 'roi_real';
+  const limit = Number(params.get('limit') ?? saved.limit);
   return {
     shopPk,
     keyword: params.has('spu_ids') ? '' : params.get('q') ?? '',
@@ -41,9 +43,9 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     datesTouched: explicitDates || touched,
     // 上架状态与投广状态每次进入页面都从「全部」开始：旧的勾选式偏好不再恢复。
     listingStatus: 'all', adDelivery: 'all',
-    limit: [50, 100, 200].includes(Number(saved.limit)) ? Number(saved.limit) : 100,
+    limit: [50, 100, 200].includes(limit) ? limit : 100,
     offset: 0, sort: shopPk === ALL_SHOPS && /Price(Mean|Median)$/.test(sort) ? 'roi_real' : sort,
-    order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
+    order: (params.get('order') ?? saved.order) === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
   };
 }
 export const sortable = new Set(['current_net_profit', 'refund_rate', 'roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);

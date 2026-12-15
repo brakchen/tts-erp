@@ -101,10 +101,9 @@ def read_model_profit(
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
 ) -> tuple[dict[int, ForecastTotal], ForecastTotal, Decimal]:
-    """Return SPU contributions, whole-shop contributions and shop spend.
+    """Return product contributions, scope valuation and scope ad spend.
 
-    The table already has product spend. The summary uses all shop ads and
-    orders, even if their product has not been imported into the catalog yet.
+    Only unrestricted totals include unmapped products and shop-only ads.
     """
     if (focus_pks is None) != (focus_spend is None):
         raise ValueError("focus_pks and focus_spend must be provided together")

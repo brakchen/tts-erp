@@ -189,7 +189,7 @@ const legacyRiskMetrics = currentMetrics.filter(([, field]) => [
 function ProfitHeadline({ totals, meta, modelProfit, showMissingNote }: {
   totals: Overview['totals']; meta: RecordValue; modelProfit: boolean; showMissingNote: boolean;
 }) {
-  // Standard uses the V15 headline field. Focused keeps current profit in net_profit.
+  // Both V2 views use the model basis. Older fixtures can still render the legacy basis.
   const current: typeof currentMetrics = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit', 'sum-net-profit'],
     ['净收入', 'net_revenue', 'sum-net-revenue'],

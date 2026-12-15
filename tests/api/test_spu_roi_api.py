@@ -4264,7 +4264,7 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     for hook in ("filter-spu-ids", "spu-search-input", "btn-spu-apply", "btn-spu-clear"):
         assert hook in selection
     assert "/v2/commerce/channel-product-options" in selection
-    assert "onPaste=" in selection and "onApply(draft)" in selection and "onApply([])" in selection
+    assert "onPaste=" in selection and "onApply(draft," in selection and "onApply([])" in selection
     assert page.count('id="filter-limit"') == 1
     assert page.index('id="filter-limit"') > page.index("<ProfitabilityTable ")
     assert '<OffsetPagination label="SPU ROI 分页"' in page
@@ -4480,7 +4480,7 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 
 
 def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
-    """Keep the approved cost warning while retired risk badges stay absent."""
+    """V2 shows independent cost and refund warnings."""
     table = _react_profitability_source("ProfitabilityTable.tsx")
     definitions = table.split("const flags:", 1)[1].split("];", 1)[0]
     flags = {
@@ -4490,8 +4490,8 @@ def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
             definitions,
         )
     }
-    # a99e8925 retired loss/refund/unsettled badges, not missing-cost evidence.
-    assert set(flags) == {"listed", "missing-cost"}
+    assert set(flags) == {"listed", "missing-cost", "refund"}
+    assert flags["refund"] == ("row.refund_rate_alert === true", "退款率偏高", "presentation.refund_rate_alert_message")
     assert flags["listed"] == ("row.status === 'ACTIVATE'", "已上架", "undefined")
     assert flags["missing-cost"] == (
         "row.uses_default_unit_cost === true", "缺成本", "presentation.default_cost_alert_message",
@@ -4512,7 +4512,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     realtime = _shared_realtime_source()
     assert "requestJson<unknown>(root, path" in realtime and "parseIdentityJson" in realtime
     assert "identity: true" in read
-    assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
+    assert "decodeReportV2(value, params)" in page
     assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
     assert "DEFAULT_K1" not in page + summary
     assert "/v2/commerce/channel-product-options" in selection
@@ -4520,7 +4520,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     assert "replaceAll('，', ',')" in query
     assert "resolveIds" in selection and "scope?.signal.aborted" in selection
     assert "controller.abort()" in selection and "controller.abort()" in realtime
-    assert "onApply([])" in selection and "onApply(draft)" in selection
+    assert "onApply([])" in selection and "onApply(draft," in selection
     assert "url.searchParams.set('spu_ids'" in page and "url.searchParams.delete('spu_ids')" in page
     assert "params.get('spu_ids')" in query
     assert "'delivered_unsettled_order_count', 'sum-delivered-unsettled-orders'" in summary
@@ -4556,7 +4556,7 @@ def test_spu_roi_filter_actions_keep_a_stable_mobile_layout():
     assert "flex-wrap: wrap" in css
     actions = selection.split('id="btn-spu-apply"', 1)[1].split("</div>", 1)[0]
     assert 'id="btn-spu-clear"' in actions and "onApply([])" in actions
-    assert "onApply(draft)" in actions
+    assert "onApply(draft," in actions
     assert 'id="spu-search-input"' in selection
     assert "min-w-0" in selection and "break-all" in selection
     assert "按 Ctrl" not in selection

@@ -25,7 +25,7 @@
 | --- | --- |
 | 路径 | 225 |
 | 操作（method × path） | 250 |
-| 模型（components.schemas） | 147 |
+| 模型（components.schemas） | 148 |
 | 未进入 OpenAPI 的路由 | 10 |
 
 角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
@@ -766,6 +766,7 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | w_start | query | 否 | string(date) nullable | — |
 | w_end | query | 否 | string(date) nullable | — |
 | projection_lookback_days | query | 否 | integer | default=30 |
+| report_version | query | 否 | string const='2' nullable | — |
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
 | through_yesterday | query | 否 | boolean | default=False |
@@ -5792,6 +5793,14 @@ Lifecycle of one digital-human (persona) record.
 | status | `DigitalHumanStatus` | 否 | — |
 | portraitAssetId | integer nullable | 否 | min=1.0 |
 
+### `FocusChangeOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| spuId | string | 是 | — |
+| active | boolean | 是 | — |
+| updatedAt | string(date-time) | 是 | — |
+
 ### `FocusedSpuItemOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5820,11 +5829,13 @@ Lifecycle of one digital-human (persona) record.
 | --- | --- | --- | --- |
 | addSpuIds | array<string> | 否 | — |
 | removeSpuIds | array<string> | 否 | — |
+| undoIfUpdatedAt | string(date-time) nullable | 否 | — |
 
 ### `FocusedSpuPatchOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| changes | array<`FocusChangeOut`> | 是 | — |
 | shopPk | integer | 是 | — |
 | total | integer | 是 | — |
 | addedSpuIds | array<string> | 是 | — |

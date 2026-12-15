@@ -211,7 +211,7 @@ def _query_spu_roi(
     shop_rows = preflight.get("shop", [])
     if shop_pk is not None and not shop_rows:
         require_authorized_shop(sess, shop_pk=shop_pk)
-    focus_catalog = preflight.get("focus_catalog", [])
+    focus_catalog = preflight["focus_catalog"] if report_v2 and shop_pk is not None else []
     focused_pks = frozenset(int(row["spu_pk"]) for row in focus_catalog)
     if focus_mode and shop_pk is not None and not focused_pks:
         return EmptyFocusedOverview(shop_pk, w_start, w_end, calculated_at)
@@ -245,8 +245,7 @@ def _query_spu_roi(
     cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
-    # 大盘集合的目录行：同一 shop_pk、同一授权范围，不带状态/spu_ids/focused/q
-    # 过滤。授权是安全边界，不是目录过滤，所以它同样约束大盘集合。
+    # The complete catalog remains available for order-level model evidence.
     model_catalog = preflight["wide_catalog"] if wide_totals else cats
     wide_cats = focus_catalog if focus_mode else model_catalog
     if focus_mode:
@@ -525,7 +524,7 @@ def _query_spu_roi(
         projected_profit = None
         if forecast_total is not None:
             projected_profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
-            # Focused rows still rank and display their current trading profit.
+            # Only legacy model_projection retains current profit in net_profit.
             if model_profit:
                 profit = projected_profit
 
@@ -759,7 +758,7 @@ def _query_spu_roi(
         tie = -r["spend"] if ascending else r["spend"]
         return (False, primary, tie, int(r["spu_pk"]))
 
-    # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
+    # 投广筛选和目录筛选只收窄明细。
     if ad_delivery != "all":
         listing_rows = [
             row

@@ -116,7 +116,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     setQuery(old => old.shopPk !== query.shopPk || old.datesTouched ? old : { ...old, wStart: today, wEnd: today, presetId: "today" });
     setDateStart(today); setDateEnd(today);
   }, [today, query.shopPk, focused, query.datesTouched]);
-  useEffect(() => { if (data) setPriceCapability(Boolean(data.totals.priceStats || data.items.some((row) => row.priceStats))); }, [data]);
+  useEffect(() => { if (data && !optionalRecord(data.meta.reportScope).emptyFocus) setPriceCapability(Boolean(data.totals.priceStats || data.items.some((row) => row.priceStats))); }, [data]);
   function update(patch: Partial<Query>) {
     if (blocked) return;
     setQuery(old => ({ ...old, ...patch, offset: patch.offset ?? 0 }));
@@ -177,16 +177,17 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     preset(day, day, 'today');
   }
   const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
+  const empty = optionalRecord(meta.reportScope).emptyFocus === true;
   useEffect(() => {
-    if (priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) update({sort:'roi_real'});
-  }, [priceCapability, query.sort]);
+    if (!empty && priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) update({sort:'roi_real'});
+  }, [empty, priceCapability, query.sort]);
   const [filterKey, setFilterKey] = useState(0);
   const write = bootstrap.roleCapabilities?.readwrite === true;
   const focus = useFocusedSpus(root, shop?.id ?? '', write && !!data && !blocked && !overview.loading, () => {
     setPickedIds([]); setQuery(old => ({ ...old, offset: 0 })); setRevision(n => n + 1);
   }, selectionFence);
   const report = optionalRecord(meta.reportScope);
-  const empty = report.emptyFocus === true;
+
   const presetOptions = datePresets(today);
   const fxTimestamp = optionalRecord(meta.fx).as_of_at;
   const reportRange = !query.wStart && !query.wEnd

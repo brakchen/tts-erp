@@ -1,4 +1,16 @@
-# 重点关注 SPU 页面技术方案
+# SPU ROI 重点关注视图 V2
+
+统一入口和完整交互见 [SPU ROI](../../prd/pages/spu-roi.md)，金额口径见[计算契约](../business/spu-profitability.md)，兼容参数见[接口文档](../api/external-api.md)。
+
+- 侧栏仅显示 SPU ROI。任一旧授权可以读取关注，整店和所有无版本报表需要 page:spu-roi。名单修改另需 readwrite、店铺授权及会话 CSRF。
+- 首屏一次 overview，响应自带名单数和星标。管理关注按需分页读名单。经营范围切换保留日期，丢弃旧请求结果。个人偏好按部署前缀和用户标识隔离。
+- 沿用 reporting.focused_spus 的唯一键和软移除。增删通过 RETURNING 记录真实变化，撤销先锁行并校验 updated_at 和方向，结果未知只重读。
+- 发布和回退均使用匹配的前后端。无新迁移，保留授权、关注清单和已确认的编辑。回退时保留仅关注角色的数据门。
+
+## 以下为旧版历史设计
+
+旧版独立菜单、宽汇总、预测和编辑交互已由上面的 V2 契约取代。
+
 
 > **2026-12-13 预计净利润**　重点关注页在原 overview 请求上启用 `profit_basis=model_projection`。经营概览和利润卡沿用 `totals.projected_net_profit`，后端使用与标准 SPU ROI 相同的 V15 订单贡献及广告消耗。详见[业务口径](../business/spu-profitability.md#重点关注-spu-的-v15-预计净利润)。当前利润、商品排序、预计净收入、风险样本、筛选与原布局保持不变。
 

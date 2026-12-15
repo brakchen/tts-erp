@@ -467,6 +467,7 @@ def test_anonymous_and_denied_session_keep_original_gates(
     assert login.status_code == 200
     permitted = api_client.get("/v2/pages/dashboard")
     assert permitted.status_code == 200
+    assert _bootstrap(permitted.text)["preferenceSubject"]
     assert {p["id"] for p in _bootstrap(permitted.text)["navigation"]} == {
         "dashboard",
         "bi-cockpit",
@@ -554,3 +555,13 @@ def test_spu_access(api_client, ua_user_factory, ua_role_factory, release, grant
         for query in ["scope=all", "scope=focused&shop_pk=1", "shop_pk=1"]:
             assert api_client.get("/v2/analytics/spu-roi?" + query).status_code == 403
         assert api_client.get("/v2/analytics/spu-roi?scope=focused&report_version=2").status_code == 422
+
+
+
+def test_focused_link_with_prefix(prefixed_client, readonly_key):
+    response = prefixed_client.get(
+        "/v2/pages/focused-spus?shop_pk=7&w_start=&w_end=&next=https://invalid.example",
+        headers={"X-API-Key": readonly_key}, follow_redirects=False,
+    )
+    assert response.status_code == 307
+    assert response.headers["location"] == "/tts/v2/pages/spu-roi?scope=focused&shop_pk=7&w_start=&w_end="

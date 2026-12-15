@@ -282,7 +282,7 @@ def render_frontend_page(
             if public_login else _role_capabilities(request)
         ),
     }
-    if page_id == "spu-roi" and not public_login and request.scope.get("user_id") is not None:
+    if not public_login and request.scope.get("user_id") is not None:
         bootstrap["preferenceSubject"] = str(request.scope["user_id"])
     if public_login:
         bootstrap["loginNextPath"] = login_next_path

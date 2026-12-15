@@ -50,6 +50,7 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
   const [version, setVersion] = useState(0);
   const [list, setList] = useState<Map<string, Option>>();
   const [error, setError] = useState('');
+  const [owner, setOwner] = useState(shop);
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<Change>();
   const [uncertain, setUncertain] = useState(false);
@@ -60,7 +61,7 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
   const pending = useRef(false);
   useEffect(() => {
     const controller = new AbortController();
-    lifetime.current = controller;
+    setOwner(shop); lifetime.current = controller;
     pending.current = false;
     setList(undefined); setError(''); setOpen(false); setUndo(undefined);
     setUncertain(false); setDenied(false); setBusy(false); setNotice('');
@@ -131,7 +132,8 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
       }
     }
   }
-  return {open, setOpen, list, error, notice, busy, disabled, hold, cooling, retry: () => setVersion(n => n + 1), save,
+  return {open, setOpen, list, error: owner === shop ? error : '', notice: owner === shop ? notice : '',
+    busy: owner === shop && busy, disabled, hold, cooling, retry: () => setVersion(n => n + 1), save,
     toggle: (id: string, active: boolean) => save(active ? [] : [id], active ? [id] : [], true),
-    undo: undo && (() => save(undo.active ? [] : [undo.id], undo.active ? [undo.id] : [], false, undo.version))};
+    undo: owner === shop && undo ? () => save(undo.active ? [] : [undo.id], undo.active ? [undo.id] : [], false, undo.version) : undefined};
 }
