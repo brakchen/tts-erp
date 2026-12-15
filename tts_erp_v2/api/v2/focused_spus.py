@@ -15,6 +15,7 @@ from tts_erp_v2.api.deps import (
 )
 from tts_erp_v2.reporting.focused_spus import (
     FocusedShopNotFound,
+    FocusedSpuChanged,
     FocusedSpuError,
     FocusedSpuNotFoundInShop,
     FocusedSpuPatch,
@@ -50,12 +51,20 @@ class FocusedSpuPageOut(_CamelModel):
     offset: int
 
 
+class FocusedChangeOut(_CamelModel):
+    spu_id: str = Field(alias="spuId")
+    active: bool
+    updated_at: datetime = Field(alias="updatedAt")
+
+
 class FocusedSpuPatchIn(_CamelModel):
+    undo_if_updated_at: datetime | None = Field(default=None, alias="undoIfUpdatedAt")
     add_spu_ids: list[str] = Field(default_factory=list, alias="addSpuIds")
     remove_spu_ids: list[str] = Field(default_factory=list, alias="removeSpuIds")
 
 
 class FocusedSpuPatchOut(_CamelModel):
+    changes: list[FocusedChangeOut]
     shop_pk: int = Field(alias="shopPk")
     total: int
     added_spu_ids: list[str] = Field(alias="addedSpuIds")
@@ -130,6 +139,7 @@ def patch_focused_spus(
             sess,
             shop_pk=shop_pk,
             patch=FocusedSpuPatch(
+                undo_if_updated_at=body.undo_if_updated_at,
                 add_spu_ids=tuple(body.add_spu_ids),
                 remove_spu_ids=tuple(body.remove_spu_ids),
             ),
@@ -139,6 +149,10 @@ def patch_focused_spus(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FocusedSpuNotFoundInShop as exc:
         raise _domain_error("SPU_NOT_FOUND_IN_SHOP", str(exc)) from exc
+    except FocusedSpuChanged as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "FOCUSED_SPU_CHANGED", "message": str(exc)}
+        ) from exc
     except FocusedSpuPatchConflict as exc:
         raise _domain_error("FOCUSED_SPU_PATCH_CONFLICT", str(exc)) from exc
     except FocusedSpuPatchTooLarge as exc:
@@ -147,6 +161,8 @@ def patch_focused_spus(
         raise _domain_error("FOCUSED_SPU_PATCH_INVALID", str(exc)) from exc
     sess.commit()
     return FocusedSpuPatchOut(
+        changes=[FocusedChangeOut(spuId=c.spu_id, active=c.active, updatedAt=c.updated_at)
+                 for c in result.changes],
         shopPk=result.shop_pk,
         total=result.total,
         addedSpuIds=list(result.added_spu_ids),

@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, tzinfo
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal, overload
 
 from sqlalchemy.orm import Session
 
@@ -71,6 +71,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     DailyProfitAndRoi,
     DailyRoi,
     DailyRoiComponents,
+    EmptyFocusedOverview,
     ExactIdsSelection,
     FocusedSelection,
     FormulaConstants,
@@ -108,6 +109,7 @@ __all__ = [
     "DailyProfitAndRoi",
     "DailyRoi",
     "DailyRoiComponents",
+    "EmptyFocusedOverview",
     "ExactIdsSelection",
     "FocusedSelection",
     "FormulaConstants",
@@ -186,8 +188,9 @@ def _read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
-) -> ProfitabilityOverview:
+) -> ProfitabilityOverview | EmptyFocusedOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
         listed_only=listed_only,
@@ -216,6 +219,7 @@ def _read_overview_in_snapshot(
         resolve_shop_lines=resolve_shop_lines,
         ad_delivery=ad_delivery,
         model_profit=model_profit,
+        report_v2=report_v2,
         model_projection=model_projection,
     )
 
@@ -241,7 +245,7 @@ def read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
 ) -> ProfitabilityOverview:
     """Compose reads inside ``consistent_read_snapshot`` with its shared timestamp."""
-    return _read_overview_in_snapshot(
+    result = _read_overview_in_snapshot(
         session,
         scope=scope,
         view=view,
@@ -250,6 +254,44 @@ def read_overview_in_snapshot(
         manual_costs_only=manual_costs_only,
         resolve_shop_lines=resolve_shop_lines,
     )
+    assert isinstance(result, ProfitabilityOverview)
+    return result
+
+
+@overload
+def read_overview(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    view: RowView,
+    listed_only: bool = False,
+    delisted_only: bool = False,
+    projection_lookback_days: int = 30,
+    tiktok_only: bool = False,
+    ad_delivery: str = "all",
+    model_profit: bool = False,
+    report_v2: Literal[False] = False,
+    model_projection: bool = False,
+    through_yesterday: bool = False,
+) -> ProfitabilityOverview: ...
+
+
+@overload
+def read_overview(
+    session: Session,
+    *,
+    scope: ProfitScope,
+    view: RowView,
+    listed_only: bool = False,
+    delisted_only: bool = False,
+    projection_lookback_days: int = 30,
+    tiktok_only: bool = False,
+    ad_delivery: str = "all",
+    model_profit: bool = False,
+    report_v2: bool = False,
+    model_projection: bool = False,
+    through_yesterday: bool = False,
+) -> ProfitabilityOverview | EmptyFocusedOverview: ...
 
 
 def read_overview(
@@ -263,9 +305,10 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
     through_yesterday: bool = False,
-) -> ProfitabilityOverview:
+) -> ProfitabilityOverview | EmptyFocusedOverview:
     """Read one overview. model_projection changes only the profit forecast."""
 
     with consistent_read_snapshot(session) as calculated_at:
@@ -284,6 +327,7 @@ def read_overview(
             tiktok_only=tiktok_only,
             ad_delivery=ad_delivery,
             model_profit=model_profit,
+            report_v2=report_v2,
             model_projection=model_projection,
         )
 

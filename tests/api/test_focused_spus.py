@@ -50,19 +50,22 @@ def test_focused_spus_page_uses_shared_profitability_kernel(api_client, readonly
     from tests.api.test_frontend_pages import _bootstrap
 
     response = api_client.get(
-        "/v2/pages/focused-spus",
+        "/v2/pages/focused-spus?shop_pk=42&scope=all&spu_ids=x&w_start=2026-12-01",
+        follow_redirects=True,
         headers={"Authorization": f"Bearer {readonly_key}"},
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert response.headers["cache-control"] == "private, no-store"
     bootstrap = _bootstrap(response.text)
-    assert bootstrap["pageId"] == "focused-spus"
+    assert response.history[0].status_code == 307
+    assert dict(response.url.params) == {"scope": "focused", "shop_pk": "42", "w_start": "2026-12-01"}
+    assert bootstrap["pageId"] == "spu-roi"
     assert bootstrap["roleCapabilities"] == {"readwrite": False, "admin": False}
-    active = [item for item in bootstrap["navigation"] if item["id"] == "focused-spus"]
+    active = [item for item in bootstrap["navigation"] if item["id"] == "spu-roi"]
     assert len(active) == 1
-    assert active[0]["label"] == "重点关注 SPU"
-    assert active[0]["href"] == bootstrap["rootPath"] + "/v2/pages/focused-spus"
+    assert active[0]["label"] == "SPU ROI"
+    assert active[0]["href"] == bootstrap["rootPath"] + "/v2/pages/spu-roi"
     assert 'id="frontend-root"' in response.text
     assert "/static/frontend/" in response.text
     for legacy in ("focused-spus.js", "focused-spus.css", "spu-profitability-page.js", "spu-roi.css"):
@@ -79,9 +82,9 @@ def test_both_profitability_pages_keep_the_full_roi_dashboard(api_client, readon
 
     headers = {"Authorization": f"Bearer {readonly_key}"}
     for page_id in ("spu-roi", "focused-spus"):
-        response = api_client.get(f"/v2/pages/{page_id}", headers=headers)
+        response = api_client.get(f"/v2/pages/{page_id}", headers=headers, follow_redirects=True)
         assert response.status_code == 200
-        assert _bootstrap(response.text)["pageId"] == page_id
+        assert _bootstrap(response.text)["pageId"] == "spu-roi"
 
     root = Path(__file__).resolve().parents[2]
     directory = root / "frontend/src/pages/spu-profitability"
@@ -153,7 +156,11 @@ def test_focused_spus_auth_and_camel_case_contract(
         json={"addSpuIds": [" TEST_FOCUSED_A_1 ", "TEST_FOCUSED_A_2"]},
     )
     assert added.status_code == 200
+    changes = added.json()["changes"]
+    assert {item["spuId"] for item in changes} == {"TEST_FOCUSED_A_1", "TEST_FOCUSED_A_2"}
+    assert all(item["active"] and item["updatedAt"] for item in changes)
     assert added.json() == {
+        "changes": changes,
         "shopPk": shop_a,
         "total": 2,
         "addedSpuIds": ["TEST_FOCUSED_A_1", "TEST_FOCUSED_A_2"],
@@ -246,3 +253,46 @@ def test_focused_spus_cookie_patch_requires_csrf_header(
         json={"addSpuIds": ["TEST_FOCUSED_A_1"]},
     )
     assert allowed.status_code == 200
+
+
+def test_focus_only_session(api_client, ua_role_factory, ua_user_factory):
+    from tests.api.test_frontend_pages import _bootstrap
+
+    role = ua_role_factory("TEST_ua_focus", api_tier="readonly", permissions=("page:focused-spus",))
+    user = ua_user_factory("TEST_ua_focus", roles=(role,))
+    login = api_client.post("/v2/auth/login", json={"username": user.username, "password": user.password})
+    assert login.status_code == 200
+    page = api_client.get("/v2/pages/spu-roi")
+    assert page.status_code == 200
+    data = _bootstrap(page.text)
+    assert data["pageCapabilities"]["spuFocus"] and not data["pageCapabilities"]["spuStore"]
+    assert data["preferenceSubject"]
+    url = "/v2/analytics/spu-roi"
+    for params in ("", "?scope=focused", "?report_version=2&scope=all&profit_basis=model"):
+        assert api_client.get(url + params).status_code == 403
+    assert api_client.get(url + "?scope=focused&report_version=2").status_code == 422
+    assert api_client.patch("/v2/reporting/focused-spus/1", json={"add": ["TEST"]}).status_code == 403
+
+
+def test_conditional_undo(api_client, readwrite_key, db_engine):
+    shop, _ = _seed_shop_and_products(db_engine)
+    path = f"/v2/reporting/focused-spus/{shop}"
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    key = "TEST_FOCUSED_A_1"
+
+    def patch(add, stamp=None):
+        payload = {"addSpuIds" if add else "removeSpuIds": [key]}
+        if stamp:
+            payload["undoIfUpdatedAt"] = stamp
+        return api_client.patch(path, json=payload, headers=headers)
+
+    first = patch(True).json()["changes"][0]["updatedAt"]
+    assert patch(True).json()["changes"] == []
+    removal = patch(False, first).json()["changes"][0]
+    assert removal["active"] is False
+    assert patch(False).json()["changes"] == []
+    assert patch(True, removal["updatedAt"]).status_code == 200
+    conflict = patch(False, first)
+    assert conflict.status_code == 409
+    assert "FOCUSED_SPU_CHANGED" in conflict.text
+    assert api_client.get(path, headers=headers).json()["total"] == 1

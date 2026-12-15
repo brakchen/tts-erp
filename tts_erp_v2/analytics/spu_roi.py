@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.analytics.spu_profitability import (
     REFUND_RATE_ALERT_THRESHOLD,
     REPORTING_TIMEZONE,
+    EmptyFocusedOverview,
     FocusedSelection,
     FxRateUnavailable,
     PriceCoverage,
@@ -676,10 +677,22 @@ def list_spu_roi(
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
+    report_version: Literal["2"] | None = None,
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
     profit_basis: Literal["model", "model_projection"] | None = None,
     through_yesterday: bool = False,
 ) -> Any:
+    if report_version == "2":
+        for key in ("report_version", "scope", "shop_pk", "view", "profit_basis",
+                    "spu_ids", "w_start", "w_end", "through_yesterday"):
+            if len(set(request.query_params.getlist(key))) > 1:
+                raise HTTPException(status_code=422, detail=f"conflicting {key}")
+        if profit_basis != "model" or response_view != "overview" or through_yesterday:
+            raise HTTPException(status_code=422, detail="V2 requires model overview")
+        if shop_pk is None and scope != "all":
+            raise HTTPException(status_code=422, detail="V2 requires shop_pk or scope=all")
+        if spu_ids is not None and (scope is not None or q is not None):
+            raise HTTPException(status_code=422, detail="invalid V2 spu_ids combination")
     if profit_basis is not None and response_view == "table":
         raise HTTPException(status_code=422, detail=f"profit_basis={profit_basis} requires view=overview")
     projection_only = profit_basis == "model_projection"
@@ -693,6 +706,8 @@ def list_spu_roi(
         )
     try:
         sort_field = SortField(sort)
+        if sort_field is SortField.CURRENT_NET_PROFIT and report_version is None:
+            raise HTTPException(status_code=422, detail="current_net_profit requires V2")
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -751,6 +766,7 @@ def list_spu_roi(
             tiktok_only=scope == "all" or profit_basis is not None,
             ad_delivery=ad_delivery,
             model_profit=profit_basis == "model",
+            report_v2=report_version == "2",
             model_projection=projection_only,
             through_yesterday=through_yesterday,
         )
@@ -766,12 +782,37 @@ def list_spu_roi(
         )
     except (ReportingTimezoneUnavailable, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if isinstance(result, EmptyFocusedOverview):
+        return {
+            "items": [], "total": 0, "totals": {},
+            "meta": {
+                "profit_basis": "model",
+                "window": {"timezone": REPORTING_TIMEZONE.key,
+                           "start": result.start_date, "end": result.end_date},
+                "reportScope": {
+                    "version": 2, "kind": "focused", "shopPk": str(result.shop_pk),
+                    "focusedCount": 0, "baseCount": 0, "idleCount": 0, "emptyFocus": True,
+                },
+            },
+        }
     payload = _overview_payload(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
         projection_only=projection_only,
     )
+    if info := result.report_info:
+        payload["meta"]["reportScope"] = {
+            "version": 2, "kind": info.kind, "shopPk": str(shop_pk) if shop_pk else None,
+            "focusedCount": len(info.focused_pks) if shop_pk else None,
+            "baseCount": info.base_count, "emptyFocus": False,
+            "idleCount": len(info.focused_pks - info.active_pks) if info.kind == "focused" else None,
+        }
+        for item, row in zip(payload["items"], result.items, strict=True):
+            item["isFocused"] = row.spu_pk in info.focused_pks if shop_pk else None
+            item["hasActivity"] = row.spu_pk in info.active_pks
+        payload["totals"]["returnRefundOrderCount"] = info.return_refund_count
+        payload["totals"]["returnRefundRate"] = _fmt(info.return_refund_rate, _RATE_Q)
     if profit_basis is not None:
         payload["meta"]["profit_basis"] = profit_basis
         payload["meta"]["sources"] = result.sources
@@ -800,4 +841,8 @@ def list_spu_roi(
             "forecast_ad_spend": "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。",
             "unsettled": "优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式 V15 批次。两者均缺时暂用昨日最后一次盘中预测。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
         }
+        if report_version and scope == "focused":
+            payload["meta"]["presentation"]["pnl_hints"]["forecast_ad_spend"] = (
+                "仅扣除本店关注商品在所选日期内的广告消耗，未归属商品的消耗不计入。"
+            )
     return payload

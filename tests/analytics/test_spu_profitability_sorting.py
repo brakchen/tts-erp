@@ -31,8 +31,12 @@ def test_every_profitability_metric_column_declares_supported_sort_metadata() ->
     metric_columns = [c for c in columns if c["columnId"] != "product"]
     assert metric_columns
 
+    from tts_erp_v2.analytics.spu_profitability._types import ProfitComparison
+
     supported = {member.value for member in SortField}
     row_fields = {field.name for field in fields(SpuProfitability)}
+    # V2 exposes the current formula through the comparison object.
+    row_fields.update(field.name for field in fields(ProfitComparison) if field.name == "current_net_profit")
     for column in metric_columns:
         sort_field = column["sortField"]
         assert sort_field, f"{column['title']} 缺少 sortField"
@@ -55,4 +59,5 @@ def test_all_current_profitability_metrics_are_sortable() -> None:
         "cancel_rate": "cancel_rate",
         "strict_full_loss_rate": "strict_full_loss_rate",
         "net_profit": "net_profit",
+        "current_net_profit": "current_net_profit",
     }

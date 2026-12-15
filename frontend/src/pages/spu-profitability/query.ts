@@ -11,7 +11,7 @@ export const AD_DELIVERY_OPTIONS: { value: AdDeliveryFilter; label: string }[] =
 export function parseListingStatus(value: string): ListingStatus { return LISTING_STATUS_OPTIONS.some((option) => option.value === value) ? value as ListingStatus : 'all'; }
 export function parseAdDelivery(value: string): AdDeliveryFilter { return AD_DELIVERY_OPTIONS.some((option) => option.value === value) ? value as AdDeliveryFilter : 'all'; }
 export interface Query {
-  presetId?: string; shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
+  keyword?: string; presetId?: string; shopPk: string; spuIds: string[]; wStart: string; wEnd: string; datesTouched: boolean;
   listingStatus: ListingStatus; adDelivery: AdDeliveryFilter; limit: number; offset: number; sort: string; order: 'asc' | 'desc';
   projectionLookbackDays: 30 | 90;
 }
@@ -43,7 +43,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     order: saved.order === 'desc' ? 'desc' : 'asc', projectionLookbackDays: saved.projectionLookbackDays === 90 ? 90 : 30,
   };
 }
-export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
+export const sortable = new Set(['roi_real', 'spend', 'ad_system_actual_roi', 'ad_system_breakeven_roi', 'effective_sales', 'total_orders', 'effective_order_count', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate', 'current_net_profit', 'net_profit', 'purchasePriceMean', 'purchasePriceMedian', 'originalSalePriceMean', 'originalSalePriceMedian', 'paidPriceMean', 'paidPriceMedian']);
 export function rollingRange(id: string, today: string) {
   return ranges(today).find(option => option.id === id);
 }
@@ -70,7 +70,10 @@ export function datePresets(today: string | null) {
 export function queryParams(q: Query, focused: boolean): URLSearchParams {
   const params = new URLSearchParams({ shop_pk: q.shopPk, limit: String(q.limit), offset: String(q.offset), sort: q.sort, order: q.order, listed_only: String(q.listingStatus === 'listed'), delisted_only: String(q.listingStatus === 'delisted'), ad_delivery: q.adDelivery });
   params.set('projection_lookback_days', String(q.projectionLookbackDays));
-  params.set('profit_basis', focused ? 'model_projection' : 'model');
+  params.set('report_version', '2');
+  params.set('view', 'overview');
+  params.set('profit_basis', 'model');
+  if (q.keyword && (focused || !q.spuIds.length)) params.set('q', q.keyword);
   if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
   if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);
@@ -78,4 +81,28 @@ export function queryParams(q: Query, focused: boolean): URLSearchParams {
 }
 export function persistQuery(profile: Profile, q: Query) {
   try { const { shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays } = q; localStorage.setItem(preferenceKey(profile), JSON.stringify({ presetId: q.presetId, shopPk, wStart, wEnd, datesTouched, limit, sort, order, projectionLookbackDays })); } catch { /* Storage is optional. */ }
+}
+
+export type SingleView = 'shop' | 'focused';
+export function startReport(key: string | null, store: boolean, legacy: boolean) {
+  let saved: Record<string, unknown> = {};
+  try { if (key) saved = JSON.parse(localStorage.getItem(key) || '{}') ?? {}; } catch { /* optional */ }
+  const params = new URLSearchParams(location.search);
+  const explicit = params.get('scope');
+  const focus = !store || legacy || explicit === 'focused' ||
+    (!params.has('spu_ids') && explicit !== 'shop' && saved.lastSingleShopView === 'focused');
+  const view: SingleView = focus ? 'focused' : 'shop';
+  const query = initialQuery(store ? 'spu-roi' : 'focused-spus', location.search, saved);
+  if (focus) query.spuIds = [];
+  if (query.shopPk === ALL_SHOPS && (!store || explicit === 'focused')) query.shopPk = '';
+  return {query, view};
+}
+
+export function saveReport(key: string | null, view: SingleView, query: Query) {
+  if (!key) return;
+  const { shopPk, wStart, wEnd, datesTouched, presetId, sort, order, limit } = query;
+  try {
+    localStorage.setItem(key, JSON.stringify({lastSingleShopView: view, shopPk, wStart, wEnd,
+      datesTouched, presetId, sort, order, limit}));
+  } catch { /* storage is optional */ }
 }

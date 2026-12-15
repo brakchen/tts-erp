@@ -55,7 +55,7 @@ credential kinds:
 | SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
 | 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总和 Top SPU 复用 SPU 盈利引擎。页面传 `profit_basis=shop_comparison` 时，日趋势另含 V15 预测净利。详见[驾驶舱设计](../design/bi-cockpit.md)。 |
 | 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
-| 重点关注 SPU 页面 (HTML) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
+| 旧关注书签 (307 至 SPU ROI) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
@@ -78,7 +78,13 @@ credential kinds:
 
 SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+新版页面显式发送 `report_version=2&profit_basis=model&view=overview`。单店传 shop_pk，关注另传 scope=focused。scope=all 不传店铺。仅关注角色必须使用新版关注查询。旧版合法调用保留原字段和宽汇总，需整店权限。重复冲突参数、关注传 spu_ids、缺少店铺或 all、过期日期模式均返回 422。
+
+meta.reportScope 返回 version、kind、shopPk、focusedCount、baseCount、idleCount、emptyFocus。行增加 isFocused 和 hasActivity，totals 增加 returnRefundOrderCount 和 returnRefundRate。空名单 totals 为 {}。sort=current_net_profit 只供 V2，net_profit 按 V15 排序。精确 ID 和筛选仅限制明细。
+
+关注 PATCH 兼容原增删数组，新增 changes 数组，只返回真正变动的 spuId、active 和 updatedAt。单项反向写可带 undoIfUpdatedAt，原样回传时间戳，冲突返回 409 FOCUSED_SPU_CHANGED。Cookie 写入仍须 X-Requested-With 和 readwrite 权限。
+
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的旧消费者保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
 > **2026-12-13 统计投影下线（逻辑保留待恢复）：** SPU ROI 响应中的统计投影已从主流程解耦。其余全部 `projected_*` 与行级 `projection_*` 字段仍返回但值为 `null`；basis 计数与未结算/风险敞口当前事实键不受影响；`meta.projection` 固定为 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。`projection_lookback_days` 仍接受 `30|90`（非法值 422），但对统计投影不再产生作用。`profit_basis=model` 的 `projected_net_profit` 不受影响。口径与恢复步骤见 `docs/business/spu-profitability.md` §6。
 

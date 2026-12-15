@@ -54,3 +54,15 @@ it('accepts only the focused model marker for projected profit on the overview a
   expect(unavailable.totals.projected_net_profit).toBeNull();
   expect(() => decodeFocusedOverview({ ...input, meta, totals: { ...totals, forecast_quality: { ...quality, missing_count: -1 } } })).toThrow();
 });
+
+it('rejects stale, legacy and wrong-scope reports before displaying totals', async () => {
+  const { decodeReportV2 } = await import('./contracts');
+  const expected = {kind: 'focused' as const, shopPk: '7', start: '2026-12-01', end: '2026-12-02'};
+  const reportScope = {version: 2, kind: 'focused', shopPk: '7', focusedCount: 0, idleCount: 0, baseCount: 0, emptyFocus: true};
+  const data = {items: [], total: 0, totals: {}, meta: {profit_basis:'model', reportScope, window:{start:expected.start, end:expected.end}}};
+  expect(decodeReportV2(data, expected).total).toBe(0);
+  for (const change of [{shopPk:'8'}, {kind:'shop'}, {version:1}, {focusedCount:1}]) {
+    expect(() => decodeReportV2({...data, meta:{...data.meta, reportScope:{...reportScope,...change}}},expected)).toThrow();
+  }
+  expect(() => decodeReportV2(data, {...expected, end:'2026-12-03'})).toThrow();
+});

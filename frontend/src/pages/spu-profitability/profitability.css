@@ -139,3 +139,14 @@
 .erp-copy-id { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 11px; line-height: 18px; cursor: pointer; }
 .erp-copy-id:hover { border-color: var(--muted); color: var(--ink); }
 .erp-copy-id:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.erp-focus-star { float: left; padding: .35rem; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.erp-focus-star[aria-pressed=true] { color: #bf7700; }
+.erp-focus-star:disabled { cursor: default; }
+.erp-focus-drawer { margin-inline-start: auto; width: min(100%, 38rem); height: 100dvh; }
+.erp-focus-drawer [role=dialog] { max-height: 100%; height:100%; width:100%; overflow-y:auto; }
+@media (max-width: 640px) {
+  .erp-profit-toolbar form { width:100%; min-width:0; }
+  .erp-profit-toolbar form input { max-width:100%; }
+  .erp-focus-drawer { padding:0; }
+}

@@ -63,3 +63,40 @@ export function decodeListing(value: unknown): Overview {
   const r = record(value);
   return decodeOverview({ ...r, totals: {} });
 }
+
+interface ExpectedReport {
+  kind: 'shop' | 'focused' | 'all';
+  shopPk: string | null;
+  start: string;
+  end: string;
+}
+export function decodeReportV2(value: unknown, expected: ExpectedReport): Overview {
+  const data = decodeOverview(value);
+  const scope = record(data.meta.reportScope);
+  const window = record(data.meta.window);
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const focused = expected.kind === 'focused';
+  if (scope.version !== 2 || scope.kind !== expected.kind || scope.shopPk !== expected.shopPk ||
+      data.meta.profit_basis !== 'model' || !count(scope.baseCount) ||
+      (expected.kind === 'all' ? scope.focusedCount !== null : !count(scope.focusedCount)) ||
+      (focused ? scope.baseCount !== scope.focusedCount || !count(scope.idleCount) ||
+       scope.idleCount > scope.baseCount : scope.idleCount !== null) ||
+      scope.emptyFocus !== (focused && scope.focusedCount === 0) ||
+      (window.start ?? '') !== expected.start ||
+      (window.end ?? '') !== expected.end) {
+    throw new Error('报表范围或日期不匹配，请刷新重试');
+  }
+  if (scope.emptyFocus) {
+    if (data.total || data.items.length || Object.keys(data.totals).length) throw new Error('空名单数据异常');
+    return data;
+  }
+  for (const row of data.items) {
+    if (typeof row.hasActivity !== 'boolean' ||
+        (expected.kind === 'all' ? row.isFocused !== null : typeof row.isFocused !== 'boolean') ||
+        (focused && !row.isFocused)) throw new Error('明细范围不匹配');
+  }
+  if (!data.totals.forecast_quality || data.items.some(row => !row.forecast_quality)) {
+    throw new Error('报表缺少预测覆盖信息，请刷新重试');
+  }
+  return decodeModelOverview(value);
+}

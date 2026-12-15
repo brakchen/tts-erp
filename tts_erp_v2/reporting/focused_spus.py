@@ -27,6 +27,10 @@ class FocusedShopNotFound(FocusedSpuError):
     """The requested internal shop primary key does not exist."""
 
 
+class FocusedSpuChanged(FocusedSpuError):
+    """The requested undo no longer matches the stored change."""
+
+
 class FocusedSpuPatchConflict(FocusedSpuError):
     """An SPU occurs in both add and remove sets."""
 
@@ -62,6 +66,7 @@ class FocusedSpuQuery:
 class FocusedSpuPatch:
     add_spu_ids: tuple[str, ...] = ()
     remove_spu_ids: tuple[str, ...] = ()
+    undo_if_updated_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,11 +90,19 @@ class FocusedSpuPage:
 
 
 @dataclass(frozen=True, slots=True)
+class FocusedChange:
+    spu_id: str
+    active: bool
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class FocusedSpuPatchResult:
     shop_pk: int
     total: int
     added_spu_ids: tuple[str, ...]
     removed_spu_ids: tuple[str, ...]
+    changes: tuple[FocusedChange, ...]
 
 
 _SQL_SHOP_EXISTS = text(
@@ -143,6 +156,7 @@ _SQL_REMOVE = text(
     WHERE shop_pk = :shop_pk
       AND spu_id = ANY(CAST(:spu_ids AS text[]))
       AND active IS TRUE
+    RETURNING spu_id, active, updated_at
     """
 )
 _SQL_ADD = text(
@@ -157,6 +171,8 @@ _SQL_ADD = text(
         added_by = EXCLUDED.added_by,
         removed_by = NULL,
         removed_at = NULL
+    WHERE focused_spus.active IS FALSE
+    RETURNING spu_id, active, updated_at
     """
 )
 
@@ -241,6 +257,19 @@ def apply_patch(
             f"SPUs cannot be both added and removed: {', '.join(overlap)}"
         )
 
+    if patch.undo_if_updated_at is not None:
+        ids = add_ids + remove_ids
+        if len(ids) != 1 or patch.undo_if_updated_at.tzinfo is None:
+            raise FocusedSpuError("undo requires one product and a timezone-aware timestamp")
+        current = session.execute(
+            text("""SELECT active, updated_at FROM reporting.focused_spus
+                    WHERE shop_pk = :shop_pk AND spu_id = :id FOR UPDATE"""),
+            {"shop_pk": shop_pk, "id": ids[0]},
+        ).one_or_none()
+        if (current is None or current.active != bool(remove_ids)
+                or current.updated_at != patch.undo_if_updated_at):
+            raise FocusedSpuChanged("关注状态已变化，请刷新后核对")
+
     if add_ids:
         found = {
             str(value)
@@ -254,14 +283,16 @@ def apply_patch(
             raise FocusedSpuNotFoundInShop(missing)
 
     params = {"shop_pk": shop_pk, "actor": actor}
-    if remove_ids:
-        session.execute(_SQL_REMOVE, {**params, "spu_ids": list(remove_ids)})
-    if add_ids:
-        session.execute(_SQL_ADD, {**params, "spu_ids": list(add_ids)})
+    changes = []
+    for statement, ids in ((_SQL_REMOVE, remove_ids), (_SQL_ADD, add_ids)):
+        if ids:
+            for row in session.execute(statement, {**params, "spu_ids": sorted(ids)}):
+                changes.append(FocusedChange(row.spu_id, row.active, row.updated_at))
     total = int(session.execute(_SQL_TOTAL, {"shop_pk": shop_pk}).scalar_one())
     return FocusedSpuPatchResult(
         shop_pk=shop_pk,
         total=total,
         added_spu_ids=add_ids,
         removed_spu_ids=remove_ids,
+        changes=tuple(changes),
     )

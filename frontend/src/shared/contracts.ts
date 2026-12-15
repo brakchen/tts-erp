@@ -13,6 +13,8 @@ export interface RoleCapabilities {
 }
 
 export interface PageCapabilities {
+  spuStore?: boolean;
+  spuFocus?: boolean;
   runtimeConfigs: boolean;
   interceptConfigs: boolean;
   interceptStats: boolean;
@@ -47,6 +49,7 @@ export interface FrontendBootstrap {
   /** Backend role-gate hints only; APIs remain authoritative for every command. */
   roleCapabilities?: RoleCapabilities;
   /** Backend-owned section visibility; API gates remain authoritative. */
+  preferenceSubject?: string;
   pageCapabilities?: PageCapabilities;
 }
 

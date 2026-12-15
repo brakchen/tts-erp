@@ -7,14 +7,14 @@ import { displayDecimal } from '../ad-daily/query';
 import { forecastSourceDetails } from '../../shared/ForecastSources';
 
 export const modelProfitLabel = '预测净利润 · V15';
-export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单可按已确认的丢件等证据补估。使用模型时优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，正式批次未就绪时暂用昨日最后一次盘中预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
+export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单可按已确认的丢件等证据补估。使用模型时优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，正式批次未就绪时暂用昨日最后一次盘中预测。全店汇总含未关联商品的消耗。关注汇总仅扣对应商品广告费。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
 const modelHints = {
   current_net_profit: '当前净收入减去当前采购成本和商品广告费。含未结清订单的估算收入，实际结算后会更新。',
   net_profit: modelProfitHint,
   projected_net_revenue: '与 V15 预测净利润采用同一批订单，按扣广告前的预计贡献利润加回预计货本计算。',
   projected_cogs_total: '预计最终计入的货本，按每单的核算或预测结果汇总。',
   forecast_ad_spend: '预计最终利润扣除所选店铺的整店广告费，含未关联商品的消耗。当前经营口径使用商品广告费。',
-  spend: '当前经营范围内的商品广告消耗。预计最终利润使用整店广告费。',
+  spend: '当前经营范围内的商品广告消耗。预测按同一经营范围扣除广告费。',
 };
 
 const decimalDisplay = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -96,7 +96,8 @@ function roiEstimatePrefix(field: string, values: RecordValue): string {
 }
 export const currentMetrics: [string, string, string, boolean?][] = [
   ['总单量', 'total_orders', 'sum-total-orders'], ['广告消耗', 'spend', 'sum-spend'], ['有效单量', 'effective_order_count', 'sum-orders'], ['有效销售', 'effective_sales', 'sum-sales'],
-  ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true], ['全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
+  ['退款数', 'refund_order_count', 'sum-refund-count'], ['退款率', 'refund_rate', 'sum-refund-rate', true],
+  ['退货退款单', 'returnRefundOrderCount', 'sum-return-count'], ['退货退款率', 'returnRefundRate', 'sum-return-rate', true], ['全损单', 'strict_full_loss_order_count', 'sum-loss-qty'], ['全损率', 'strict_full_loss_rate', 'sum-loss-rate', true],
   ['国内取消量', 'domestic_cancelled_order_count', 'sum-cancel-count'], ['国内取消率', 'cancel_rate', 'sum-cancel-rate', true], ['净利润', 'net_profit', 'sum-net-profit'], ['实际ROI', 'roi_real', 'sum-roi'],
   ['实际保本ROI', 'roi_breakeven', 'sum-roi-breakeven'], ['广告实际ROI', 'ad_system_actual_roi', 'sum-roi-ad-actual'], ['广告保本ROI', 'ad_system_breakeven_roi', 'sum-roi-ad'],
 ];
@@ -110,6 +111,8 @@ const projectedMetrics: [string, string, string, boolean?][] = [
 export const metricHints: Record<string, string> = {
   gmv: '所选范围内的成交总额，未扣除退款。', cogs_total: '按各 SPU 当前采购单价计算，包含全部已确认全损货本，每件只计一次；汇总跟随经营范围，不受分页影响。', net_revenue: '所选范围内的净收入合计，缺失时显示 —。', strict_full_loss_cost: '全部已确认全损货本，包含符合条件的海外取消全损；已包含在采购成本中，不再额外扣除。',
   total_orders: '所选店铺、SPU 范围与经营窗口内按订单去重的总单量。汇总不能由当前页 SPU 行相加。', spend: '当前经营窗口的广告消耗，服务端按同一汇率快照换算为 CNY。', effective_order_count: '有效销售订单数减去其中退款订单数，由服务端去重。', effective_sales: '有效销售订单 GMV 减去退款金额，统一 CNY。',
+  returnRefundOrderCount: '完结退货退款关联的范围内去重订单，是退款订单的子集。',
+  returnRefundRate: '退货退款订单数占范围内总单量的比例。与全损可能重叠。',
   refund_order_count: '已完结退款关联的有效订单数，按订单去重。', refund_rate: '退款订单数占当前范围全部订单的比例；无有效分母显示 —。', strict_full_loss_order_count: '当前经营范围内符合终局物流全损，或海外暴露且最终全额退款的订单数。', strict_full_loss_rate: '全损订单数占当前范围全部订单的比例。',
   domestic_cancelled_order_count: '国内取消订单数，排除已归入海外全损的取消订单。', cancel_rate: '国内取消订单数占全部订单的比例，海外取消不重复进入分子。', net_profit: '当前净收入减去货本与广告消耗；已结算使用实际到账，未结算估算由服务端标记。', roi_real: '实际 ROI 使用服务端净收入、全损成本与广告消耗计算，无广告消耗显示 —。', roi_breakeven: '服务端计算的净利润为零时 ROI 临界值；无可解分母时显示 —。',
   ad_system_actual_roi: '广告实际ROI = 广告归因GMV ÷ 广告实际消耗；无广告消耗显示 —。', ad_system_breakeven_roi: '广告保本ROI = 广告归因GMV ÷ 最大可承受广告费。≈ 表示已知成本下限估算，结算外必要成本尚未完整纳入；无解显示 —。',
@@ -158,7 +161,7 @@ export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = 
       : field === 'spend' && advertising ? `${advertising}（越南时间）` : undefined;
     const note = missing ? missingNotes[field] : undefined;
     const summary = projected && (field === 'net_profit' || meta.profit_basis === 'model_projection')
-      ? '已结算订单按实际贡献计算，未结清订单用 V15 预测或按订单证据补估。合计扣除整店广告费。'
+      ? '已结算订单按实际贡献计算，未结清订单用 V15 预测或按订单证据补估。合计扣除当前经营范围对应的广告费。'
       : detail;
     return <div key={field}>
       <dt>{label}</dt>
@@ -182,14 +185,14 @@ const costMetrics: typeof currentMetrics = [
   ...currentMetrics.filter(([, field]) => field === 'spend'),
 ];
 const riskMetrics = currentMetrics.filter(([, field]) => [
-  'refund_order_count', 'refund_rate', 'strict_full_loss_order_count', 'strict_full_loss_rate',
+  'refund_order_count', 'refund_rate', 'returnRefundOrderCount', 'returnRefundRate', 'strict_full_loss_order_count', 'strict_full_loss_rate',
   'domestic_cancelled_order_count', 'cancel_rate',
 ].includes(field));
 
 function ProfitHeadline({ totals, meta, modelProfit, showMissingNote }: {
   totals: Overview['totals']; meta: RecordValue; modelProfit: boolean; showMissingNote: boolean;
 }) {
-  // Standard uses the V15 headline field. Focused keeps current profit in net_profit.
+  // V2 uses the same two server fields for every scope.
   const current: typeof currentMetrics = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit', 'sum-net-profit'],
     ['净收入', 'net_revenue', 'sum-net-revenue'],
@@ -221,12 +224,13 @@ function ProfitComparison({ totals, meta }: { totals: Overview['totals']; meta: 
 
 function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Overview['totals'] }) {
   const modelProfit = Boolean(modelTotals);
+  const adLabel = optionalRecord(meta.reportScope).kind === 'focused' ? '关注商品广告费' : '整店广告费';
   const presentation = optionalRecord(meta.presentation);
   const hints = optionalRecord(presentation.summary_hints);
   const pnl = optionalRecord(presentation.pnl_hints);
   const items = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit'], ['当前净收入', 'net_revenue'],
-    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], ['整店广告费', 'forecast_ad_spend']] : []),
+    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], [adLabel, 'forecast_ad_spend']] : []),
     // 2026-12-14 恢复 focused 页 V15 预计净利润：口径弹窗恢复预计净利润条目（统计投影其余条目保持下线）
     ...(modelProfit ? [] : [['预计净利润', 'projected_net_profit'] as const]),
     // ...(modelProfit ? [] : projectedRoiMetrics.map(([label, field]) => [label, field])),
@@ -252,7 +256,7 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
           <div><dt>当前采购成本</dt><dd id="sum-current-cogs">{displayValue(modelTotals.cogs_total)}</dd></div>
           <div><dt>预计货本</dt><dd id="sum-projected-cogs">{displayValue(modelTotals.projected_cogs_total)}</dd></div>
           <div><dt>商品广告费</dt><dd id="sum-current-ad-spend">{displayValue(modelTotals.spend)}</dd></div>
-          <div><dt>整店广告费</dt><dd id="sum-forecast-ad-spend">{displayValue(modelTotals.forecast_ad_spend)}</dd></div>
+          <div><dt>{adLabel}</dt><dd id="sum-forecast-ad-spend">{displayValue(modelTotals.forecast_ad_spend)}</dd></div>
         </dl>}
         <dl className="grid gap-3">{items.map(([label, field]) => <div key={field}>
           <dt className="font-semibold">{label}</dt>
@@ -274,7 +278,11 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   const { totals, meta } = data;
   const presentation = optionalRecord(meta.presentation);
   const profitMeta = { ...meta, presentation: {
-    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : { projected_net_profit: focusedProfitHint(data) }) },
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : { projected_net_profit: focusedProfitHint(data) }),
+      ...(optionalRecord(meta.reportScope).kind === 'focused' ? {
+        forecast_ad_spend: '仅扣除本店关注商品的广告消耗，未关联广告不计入。',
+        net_profit: '按完整订单分摊贡献利润后，仅汇总关注商品份额，再扣除对应广告费。每笔命中订单的覆盖只统计一次。'
+      } : {}) },
   } };
   const { warnings, forecast, incomplete } = forecastSourceDetails(meta.sources, totals.forecast_quality);
   const missingBatch = optionalRecord(meta.sources).basis === 'missing';

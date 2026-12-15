@@ -470,7 +470,6 @@ def test_anonymous_and_denied_session_keep_original_gates(
     assert {p["id"] for p in _bootstrap(permitted.text)["navigation"]} == {
         "dashboard",
         "bi-cockpit",
-        "focused-spus",
         "spu-roi",
         "ad-daily",
         "intercept-stats",
@@ -505,7 +504,8 @@ def test_every_registered_page_is_migrated(api_client, readonly_key):
         f"{sorted(registered - migrated)}"
     )
     # login 由 auth.py 的独立分支拥有，不在 pages.py 的注册表里。
-    assert migrated - registered == {"login"}
+    # focused-spus remains a loader alias for existing assets and redirects to spu-roi.
+    assert migrated - registered == {"login", "focused-spus"}
 
     for page_id in sorted(registered):
         response = api_client.get(

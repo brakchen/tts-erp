@@ -866,7 +866,10 @@ _SQL_ROI_REFUND_SCOPE_FROM = """
 
 _SQL_ROI_REFUND_SCOPE = text(
     """
-    SELECT count(DISTINCT so.id)::int AS refund_order_count"""
+    SELECT count(DISTINCT so.id)::int AS refund_order_count,
+           count(DISTINCT so.id) FILTER (
+               WHERE c.case_type = 'RETURN_AND_REFUND' AND c.order_pk = so.id
+           )::int AS return_refund_order_count"""
     + _SQL_ROI_REFUND_SCOPE_FROM
     + "    "
 )

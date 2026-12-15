@@ -1,3 +1,4 @@
+import type { useFocusedSpus } from './useFocusedSpus';
 import { ReadToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Tag, TagGroup, TextField } from '@heroui/react';
@@ -8,7 +9,8 @@ import { array, decodeOptions, identity, record, type Option } from './contracts
 import { parseIds } from './query';
 import { useOperationToast } from '../../shared/operation-toast';
 
-export default function Selection({ root, shopPk, allShops = false, focused, canWrite, blocked, fence, applied, onApply, onFocused }: {
+export default function Selection({ root, shopPk, allShops = false, focused, canWrite, blocked, fence, applied, onApply, onFocused, save }: {
+  save?: ReturnType<typeof useFocusedSpus>['save'];
   root: string; shopPk: string; allShops?: boolean; focused: boolean; canWrite: boolean; blocked: boolean; fence: { current: number }; applied: string[];
   onApply: (ids: string[]) => void; onFocused: (count: number | null) => void;
 }) {
@@ -30,7 +32,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller; pending.current = false;
     const cooling = performance.now() < notBefore.current;
-    setDraft(focused ? [] : applied); setChoices([]); setQuery(''); setBusy(false); setNotice(''); setNeedsCheck(false); setCooldown(cooling); cancelDelay.current?.();
+    setDraft(focused ? [] : applied); setChoices([]); if (!focused || !revision) setQuery(''); setBusy(false); setNotice(''); setNeedsCheck(false); setCooldown(cooling); cancelDelay.current?.();
     if (cooling) {
       setLoading(false); setNotice('服务端冷却尚未结束；到期后请明确重试读取或搜索。'); setNeedsCheck(focused); if (focused) focusedCallback.current(null);
       cancelDelay.current = scheduleReadDelay(() => setCooldown(false), notBefore.current - performance.now());
@@ -40,16 +42,21 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
     if (!shopPk || !focused) { setLoading(false); if (focused) focusedCallback.current(null); return () => controller.abort(); }
     setLoading(true); focusedCallback.current(null);
     void (async () => {
+      for (let attempt=0; attempt<2; attempt++) {
       const items: Option[] = []; let offset = 0; let total = 0;
       do {
         const result = await withinRequestLifetime(new AbortController(), (signal) => requestJson<unknown>(root, `/v2/reporting/focused-spus/${shopPk}?limit=500&offset=${offset}`, { signal }, parseIdentityJson), controller.signal);
         const data = record(result.data); total = Number(data.total); const page = array(data.items);
-        if (!Number.isSafeInteger(total) || total < 0 || (page.length === 0 && offset < total)) throw new Error('关注列表不完整，请重新读取');
+        if (!Number.isSafeInteger(total) || total < 0 || identity(data.shopPk) !== shopPk) throw new Error('关注列表不完整，请重新读取');
+        if (!page.length) break;
         items.push(...page.map((item) => { const row = record(item); return { spu_id: identity(row.spuId), title: typeof row.title === 'string' ? row.title : null, status: typeof row.status === 'string' ? row.status : null }; })); offset += page.length;
       } while (offset < total);
       if (controller.signal.aborted) return;
       const unique = [...new Map(items.map((item) => [item.spu_id, item])).values()];
-      setChoices(unique); setDraft(unique.map((item) => item.spu_id)); focusedCallback.current(total); setLoading(false);
+      if (unique.length !== total || offset !== total) continue;
+      setChoices(unique); setDraft(unique.map((item) => item.spu_id)); focusedCallback.current(total); setLoading(false); return;
+      }
+      throw new Error("关注列表变化，请重新读取");
     })().catch((error: unknown) => { if (!controller.signal.aborted) { hold(error); setNotice(error instanceof Error ? error.message : '关注读取失败'); setLoading(false); setNeedsCheck(true); } });
     return () => { controller.abort(); resolveController.current?.abort(); cancelDelay.current?.(); };
     // An applied standard selection has a separate effect; only shop/profile invalidates this lifetime.
@@ -76,11 +83,11 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
     pending.current = true; setBusy(true); setNotice(''); const scope = lifetime.current;
     try {
       // One explicit mutation at a time; never replay a failed or uncertain PATCH.
-      const { data: raw } = await withinRequestLifetime(new AbortController(), (signal) => requestJson<unknown>(root, `/v2/reporting/focused-spus/${shopPk}`, { method: 'PATCH', signal, body: JSON.stringify({ addSpuIds: add, removeSpuIds: remove }) }, parseIdentityJson), scope?.signal);
-      const result = record(raw); if (identity(result.shopPk) !== shopPk || !Number.isSafeInteger(Number(result.total)) || Number(result.total) < 0) throw new Error('保存响应不完整，需重新读取关注事实');
-      array(result.addedSpuIds).forEach(identity); array(result.removedSpuIds).forEach(identity);
-      if (scope?.signal.aborted) return false;
-      setDraft(next); focusedCallback.current(Number(result.total)); notify.success('已实时保存'); return true;
+      const changes = await save?.(add, remove, 'manager');
+      if (!changes || scope?.signal.aborted) return false;
+      setDraft(next); setRevision(value => value+1);
+      notify.success(`实际变更 ${changes.length} 个，重复或已有 ${add.length+remove.length-changes.length} 个`);
+      return true;
     } catch (error: unknown) {
       if (scope?.signal.aborted) return false;
       setNeedsCheck(true); focusedCallback.current(null); notify.failure('保存未确认', `${error instanceof Error ? error.message : '保存未确认'}；原选择保留。请先重新读取关注事实，再决定后续修改。`, { uncertain: true });
@@ -93,6 +100,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
     if (disabled || pending.current || performance.now() < notBefore.current) return;
     const maximum = focused ? 500 : 100;
     const next = [...new Set([...draft, ...ids])]; if (!ids.length || ids.length > maximum || (!focused && next.length > maximum)) { notify.warning(`一次最多 ${maximum} 个 SPU${focused ? '' : '，含已选项'}`); return; }
+    if (ids.some(id=>id.length>128)) { notify.warning('单个商品 ID 不能超过 128 个字符'); return; }
     if (pasted) setQuery(ids.join(', '));
     pending.current = true; setBusy(true); const scope = lifetime.current; const found: Option[] = [];
     const controller = new AbortController(); resolveController.current?.abort(); resolveController.current = controller; const generation = ++resolveGeneration.current;
@@ -107,7 +115,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
       setChoices((old) => [...new Map([...old, ...found].map((item) => [item.spu_id, item])).values()]); pending.current = false; setBusy(false);
       const saved = await change([...new Set([...draft, ...ids.filter((id) => returned.has(id))])]);
       if (!saved || scope?.signal.aborted || controller.signal.aborted || generation !== resolveGeneration.current) return;
-      if (returned.size) setQuery('');
+      setQuery(missing.join(', '));
       if (missing.length && (pasted || returned.size)) notify.warning('部分 SPU 未添加', `未添加当前店铺无法确认的 SPU：${missing.join('、')}`);
     } catch (error: unknown) { if (!scope?.signal.aborted && !controller.signal.aborted && generation === resolveGeneration.current) { hold(error); setNotice(error instanceof Error ? error.message : '批量解析失败'); } }
     finally { scope?.signal.removeEventListener('abort', cancel); if (!scope?.signal.aborted && generation === resolveGeneration.current) { pending.current = false; setBusy(false); resolveController.current = undefined; } }
@@ -131,7 +139,7 @@ export default function Selection({ root, shopPk, allShops = false, focused, can
             onPaste={(event) => {
               const value = event.clipboardData.getData('text').trim();
               const ids = parseIds(value);
-              if (!ids.length || (!/[,，\r\n\t]/.test(value) && !ids.every((id) => /^\d+$/.test(id)))) return;
+              if (!ids.length || (!focused && !/[,，\r\n\t]/.test(value) && !ids.every((id) => /^\d+$/.test(id)))) return;
               event.preventDefault();
               void resolveIds(ids, true);
             }}

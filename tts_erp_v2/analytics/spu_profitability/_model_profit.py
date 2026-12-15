@@ -63,6 +63,16 @@ def _allocate(
     return parts
 
 
+def _combine(parts: dict[int | None, Decimal | None], hits: list[int]) -> Decimal | None:
+    total = ZERO
+    for key in hits:
+        amount = parts[key]
+        if amount is None:
+            return None
+        total += amount
+    return total
+
+
 def read_model_profit(
     session: Session,
     *,
@@ -73,18 +83,18 @@ def read_model_profit(
     now: datetime,
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
+    focus_pks: frozenset[int] | None = None,
+    focus_spend: Decimal | None = None,
 ) -> tuple[dict[int, ForecastTotal], ForecastTotal, Decimal]:
-    """Return SPU contributions, whole-shop contributions and shop spend.
-
-    The table already has product spend. The summary uses all shop ads and
-    orders, even if their product has not been imported into the catalog yet.
-    """
+    """Allocate whole orders before restricting coverage and ads to a product set."""
+    if (focus_pks is None) != (focus_spend is None):
+        raise ValueError("focus_pks and focus_spend must be supplied together")
     products: dict[int, set[int]] = defaultdict(set)
     for item in catalog:
         products[int(item["shop_pk"])].add(int(item["spu_pk"]))
     totals: dict[int, ForecastTotal] = defaultdict(ForecastTotal)
     overall = ForecastTotal()
-    spend = ZERO
+    spend = ZERO if focus_spend is None else focus_spend
     ws, we = _window_dates(start, end, REPORTING_TIMEZONE)
     for pk, seller in session.execute(_SHOPS, {"shop_pk": shop_pk}):
         orders = read_orders(
@@ -119,14 +129,28 @@ def read_model_profit(
         )
         for order in orders:
             value = amounts[order["id"]]
-            overall.record(value)
+            parts = _allocate(order, value.amount)
             # Allocate the cost embedded in this valuation using the same
             # weights as contribution. Current catalog costs can differ.
             costs = _allocate(order, value.cost)
-            for product, share in _allocate(order, value.amount).items():
+            if focus_pks is None:
+                overall.record(value)
+            else:
+                hits = [key for key in parts if key is not None and key in focus_pks]
+                if not hits:
+                    continue
+                # One record per matched order, even for multiple focused products.
+                overall.record(Valuation(
+                    _combine(parts, hits), value.estimated, _combine(costs, hits)
+                ))
+            for product, share in parts.items():
+                if focus_pks is not None and product not in focus_pks:
+                    continue
                 if product is None or product not in products[pk]:
                     continue
                 totals[product].record(Valuation(share, value.estimated, costs[product]))
+        if focus_pks is not None:
+            continue
         for ad in ad_days(session, seller=seller, start=start, end=end):
             spend += ad["spend"] * usd_cny
     return totals, overall, spend

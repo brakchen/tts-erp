@@ -44,12 +44,12 @@ def test_sidebar_markup_connects_shared_styles_and_accessible_controls():
 
 def test_sidebar_groups_match_operator_workflow():
     """Sidebar grouping follows the operator-facing information architecture."""
-    body = _sidebar_html("focused-spus")
+    body = _sidebar_html("spu-roi")
 
     assert body.index("总览</h2>") < body.index("控制台")
     assert body.index("控制台") < body.index("经营分析</h2>")
-    assert body.index("经营分析</h2>") < body.index("重点关注 SPU")
-    assert body.index("重点关注 SPU") < body.index("SPU ROI")
+    assert "重点关注 SPU" not in body
+    assert body.index("经营分析</h2>") < body.index("SPU ROI")
     assert body.index("SPU ROI") < body.index("广告日明细")
     assert body.index("基础设置</h2>") < body.index("采购工作台")
 
@@ -84,14 +84,14 @@ def test_spu_profiles_share_workspace_navigation_without_losing_content(
     api_client, readonly_key, page_id, profile, entry,
 ):
     response = api_client.get(
-        f"/v2/pages/{page_id}", headers={"Authorization": f"Bearer {readonly_key}"},
+        f"/v2/pages/{page_id}", headers={"Authorization": f"Bearer {readonly_key}"}, follow_redirects=True,
     )
     assert response.status_code == 200
     bootstrap = _bootstrap(response.text)
-    assert bootstrap["pageId"] == page_id
-    active = [item for item in bootstrap["navigation"] if item["id"] == page_id]
-    assert len(active) == 1 and active[0]["label"] == PAGE_BY_ID[page_id].label
-    assert active[0]["href"] == bootstrap["rootPath"] + f"/v2/pages/{page_id}"
+    assert bootstrap["pageId"] == "spu-roi"
+    active = [item for item in bootstrap["navigation"] if item["id"] == "spu-roi"]
+    assert len(active) == 1 and active[0]["label"] == PAGE_BY_ID["spu-roi"].label
+    assert active[0]["href"] == bootstrap["rootPath"] + "/v2/pages/spu-roi"
     assert 'id="frontend-root"' in response.text
     assert "/static/frontend/" in response.text
     for legacy in (entry, "spu-profitability-page.js", "spu-roi.css", "focused-spus.css"):

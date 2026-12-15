@@ -7,7 +7,7 @@ import Selection from './Selection';
 import type { FrontendBootstrap } from '../../shared/contracts';
 import { datePresets, reportingDate } from './query';
 
-vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
+vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect, onStar }: { onStar?:(id:string,active:boolean)=>void; rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}{onStar && <button onClick={()=>onStar(row.spu_id,false)}>关注 {row.spu_id}</button>}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
 const exportActions = vi.hoisted(() => ({ build: vi.fn(), download: vi.fn() }));
 vi.mock('./exportIds', async (original) => ({ ...await original<typeof import('./exportIds')>(), buildSpuIdWorkbook: exportActions.build, downloadFile: exportActions.download }));
 // Keep Summary real by default for layout, dates and the focused-save integration.
@@ -17,7 +17,7 @@ vi.mock('./Summary', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./Summary')>();
   return { ...actual, Summary: (props: Parameters<typeof actual.Summary>[0]) => componentScope.renderSummary ? <actual.Summary {...props} /> : null };
 });
-const bootstrap: FrontendBootstrap = { pageId: 'spu-roi', rootPath: '', releaseId: 'TEST_release', navigation: [], roleCapabilities: { readwrite: true, admin: false } };
+const bootstrap: FrontendBootstrap = { pageId: 'spu-roi', preferenceSubject:'TEST_USER', pageCapabilities: {spuStore:true, spuFocus:true, interceptConfigs:false, interceptRequests:false, interceptStats:false, runtimeConfigs:false}, rootPath: '', releaseId: 'TEST_release', navigation: [], roleCapabilities: { readwrite: true, admin: false } };
 const shop = { id: 7, shop_id: '90071992547409931', account_name: 'TEST 店铺', region: 'VN' };
 const product = { spu_pk: 101, spu_id: 'TEST_OLD', title: 'TEST 原商品', status: 'ACTIVATE', main_image_url: null };
 const payload = (id = 'TEST_RESULT') => ({ items: [{ ...product, spu_id: id }], total: overviewTotal, totals: { net_profit: '12.0000', spend: '3.0000' }, meta: {} as Record<string, unknown> });
@@ -54,7 +54,7 @@ beforeEach(() => {
         if (patchFailure) return response({ detail: 'TEST_failure' }, patchFailure);
         const body = JSON.parse(String(init.body)); stored = stored.filter((item) => !body.removeSpuIds.includes(item.spuId)); for (const id of body.addSpuIds) stored.push({ spuId: id, title: id });
         if (overviewTotal > 1) overviewTotal = stored.length;
-        return response({ shopPk: 7, total: stored.length, addedSpuIds: body.addSpuIds, removedSpuIds: body.removeSpuIds });
+        return response({ shopPk: 7, total: stored.length, addedSpuIds: body.addSpuIds, removedSpuIds: body.removeSpuIds, changes: [...body.addSpuIds,...body.removeSpuIds].map(spuId => ({spuId, active:body.addSpuIds.includes(spuId), updatedAt:'2026-12-14T10:01:00.123456Z'})) });
       }
       if (shopPk === limitedFocusedShop) return new Response('{"detail":"TEST_read_cooldown"}', { status: 429, headers: { 'Retry-After': '120', 'Content-Type': 'application/json' } });
       return response({ shopPk: Number(shopPk), items: stored, total: stored.length, matchedTotal: stored.length, limit: 500, offset: 0 });
@@ -73,6 +73,17 @@ beforeEach(() => {
           projected_net_revenue: params.get('projection_lookback_days') === '90' ? '26.00' : '24.00',
           forecast_quality: { total_count: 5, covered_count: 3, estimated_count: 1, missing_count: 1, coverage_rate: '0.60' } });
       }
+      const quality = {total_count:1,covered_count:1,estimated_count:0,missing_count:0,coverage_rate:'1'};
+      Object.assign(result.totals, {forecast_quality:quality});
+      result.items.forEach(row=>Object.assign(row,{forecast_quality:quality}));
+      const kind = params.get('scope') ?? 'shop';
+      result.meta.reportScope = {version:2, kind, shopPk:params.get('shop_pk'),
+        focusedCount:kind === 'all' ? null : stored.length, baseCount:kind === 'focused' ? stored.length : overviewTotal,
+        emptyFocus:kind === 'focused' && !stored.length, idleCount:kind === 'focused' ? 0 : null};
+      result.meta.window = {start:params.get('w_start'),end:params.get('w_end')};
+      for (const row of result.items) Object.assign(row, {isFocused:kind === 'all' ? null : kind === 'focused',hasActivity:true});
+      if (kind === 'focused' && !stored.length) return response({...result, items:[],total:0,totals:{}});
+      if (kind === 'focused') Object.assign(result.totals,{current_net_profit:'18.25'});
       if (Number(params.get('offset')) >= result.total) result.items = [];
       return response(result);
     }
@@ -113,7 +124,7 @@ it('loads the full overview for the standard page with the prediction controls',
   expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
   const read = calls.find((call) => call.url.includes('/analytics/spu-roi?'))!;
   const params = new URL(read.url, location.origin).searchParams;
-  expect(params.has('view')).toBe(false);
+  expect(params.get('view')).toBe('overview');
   expect(params.get('projection_lookback_days')).toBe('30');
   expect(params.get('profit_basis')).toBe('model');
   expect(screen.getByText('预测净利润 · V15')).toBeVisible();
@@ -157,7 +168,7 @@ it.each([
   expect(latest().has('through_yesterday')).toBe(false);
   expect(latest().get('scope')).toBe(scope);
   expect(latest().get('shop_pk')).toBe(scope === 'all' ? null : '7');
-  expect(latest().get('profit_basis')).toBe(pageId === 'focused-spus' ? 'model_projection' : 'model');
+  expect(latest().get('profit_basis')).toBe('model');
   expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(today).toHaveAttribute('aria-pressed', 'true');
@@ -186,7 +197,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs a
   expect(lastParams().has('w_end')).toBe(false);
   expect(lastParams().get('through_yesterday')).toBeNull();
   expect(lastParams().get('scope')).toBe(pageId === 'focused-spus' ? 'focused' : null);
-  expect(lastParams().get('profit_basis')).toBe(pageId === 'focused-spus' ? 'model_projection' : 'model');
+  expect(lastParams().get('profit_basis')).toBe('model');
   expect(start).toHaveValue('');
   expect(end).toHaveValue('');
 });
@@ -195,6 +206,8 @@ it('keeps focused date edits explicit until both inputs are cleared', async () =
   await screen.findByText('TEST_RESULT');
   const start = screen.getByLabelText('销售/退款起始日期（空 = 不限）');
   const end = screen.getByLabelText('销售/退款截止日期（空 = 不限）');
+  await userEvent.setup().click(screen.getByRole('button', {name:'全部历史'}));
+  await screen.findByText('全部历史 · CNY');
   const historyLabel = '全部历史 · CNY';
   expect(screen.getByText(historyLabel)).toBeVisible();
   expect(start).toHaveValue('');
@@ -208,7 +221,7 @@ it('keeps focused date edits explicit until both inputs are cleared', async () =
       const read = calls.filter(call => call.url.includes('/analytics/spu-roi?')).at(-1)!;
       const params = new URL(read.url, location.origin).searchParams;
       expect(params.get('scope')).toBe('focused');
-      expect(params.get('profit_basis')).toBe('model_projection');
+      expect(params.get('profit_basis')).toBe('model');
       expect(params.get('through_yesterday')).toBeNull();
       expect(params.get('w_start')).toBe(from);
       expect(params.get('w_end')).toBe(to);
@@ -231,8 +244,8 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(overview.contains(filters)).toBe(false);
   expect(within(filters).getByRole('group', { name: '快捷日期范围' })).toBeInTheDocument();
   expect(filters.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(filters).toContainElement(screen.getByLabelText('按 SPU ID / 标题搜索'));
-  expect(overview.compareDocumentPosition(screen.getByLabelText('按 SPU ID / 标题搜索')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(details).toContainElement(screen.getByLabelText('明细关键词'));
+  expect(overview.compareDocumentPosition(screen.getByLabelText('明细关键词')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据 region 与样本控件归属断言随投影下线移除，原断言：
   // const sample = within(overview).getByRole('region', { name: '历史预测依据' });
   // const profit = within(overview).getByLabelText('利润');
@@ -246,52 +259,16 @@ it('keeps focused dates with results and the sample control inside profit', asyn
   expect(document.getElementById('sum-net-profit')).not.toBeNull();
   // 2026-12-14 恢复 focused 页 V15 预计净利润展示（统计投影：历史预测依据 region 保持隐藏）：
   expect(document.getElementById('sum-projected-net-profit')).not.toBeNull();
-  expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
+  expect(screen.getByText(/预测净利润 · V15/)).toBeVisible();
 });
-it('switches focused samples without replacing the V15 forecast, current profit or labels', async () => {
-  const user = userEvent.setup();
-  render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+it('displays scoped V15 and current profit independently', async () => {
+  render(<><Page bootstrap={{...bootstrap, pageId:'focused-spus'}}/><Toast.Provider/></>);
   await screen.findByText('TEST_RESULT');
-  const checkProfit = (days: string) => {
-    const lastRead = calls.filter(call => call.url.includes('/analytics/spu-roi?')).at(-1)!;
-    const params = new URL(lastRead.url, location.origin).searchParams;
-    expect(params.get('projection_lookback_days')).toBe(days);
-    expect(params.get('scope')).toBe('focused');
-    expect(params.get('profit_basis')).toBe('model_projection');
-    expect(params.get('through_yesterday')).toBeNull();
-    expect(screen.getByText('全部历史 · CNY')).toBeVisible();
-    expect(document.getElementById('sum-net-profit')).toHaveTextContent('12.00');
-    expect(document.getElementById('sum-net-profit')).toHaveClass('text-accent');
-    expect(document.getElementById('sum-net-revenue')).toHaveTextContent('21.00');
-    const amount = document.getElementById('sum-projected-net-profit')!;
-    expect(amount).toHaveTextContent(/^-8\.25$/);
-    expect(amount).toHaveClass('text-danger');
-    expect(amount).not.toHaveAttribute('title');
-    expect(within(amount).getByRole('button', { name: /查看预计净利润口径，-8.25/ })).toBeVisible();
-    expect(screen.getByText('预计净利润')).toBeVisible();
-    expect(document.getElementById('sum-projected-net-revenue')).toBeNull();
-    expect(screen.queryByText(/覆盖 60\.00%/)).toBeNull();
-    expect(screen.getByText('部分汇总 · 1 单未计入')).toBeInTheDocument();
-    expect(screen.queryByText(/预测净利润 · V15/)).toBeNull();
-  };
-  checkProfit('30');
-  // 2026-12-13 统计投影下线（逻辑保留待恢复）：样本天数切换与预计净收入数值断言随投影下线，原断言：
-  // expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('24.00');
-  // await user.click(document.getElementById('filter-projection-lookback-days')!);
-  // await user.click(await screen.findByRole('option', { name: '90 天' }));
-  // await waitFor(() => expect(document.getElementById('sum-projected-net-revenue')).toHaveTextContent('26.00'));
-  // checkProfit('90');
-  // 2026-12-14 恢复 focused 页 V15 预计净利润：KPI 口径弹窗随恢复可用（hint 取 focusedProfitHint）
-  const predicted = screen.getByRole('button', { name: /查看预计净利润口径/ });
-  await user.hover(document.body);
-  await user.hover(predicted);
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(/覆盖 60.00%.*补估 1 单/);
-  await user.click(predicted);
-  const dialog = await screen.findByRole('dialog');
-  expect(dialog).toHaveTextContent(/已结算.*V15.*整店广告费只扣一次.*30\/90 天样本.*不影响预计净利润.*部分汇总/);
-  expect(document.getElementById('filter-projection-lookback-days')).toBeNull();
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('18.25');
+  expect(document.getElementById('sum-projected-net-profit')).toHaveTextContent('12.00');
+  expect(document.getElementById('sum-net-revenue')).toHaveTextContent('21.00');
+  expect(screen.getByText('预测净利润 · V15')).toBeVisible();
 });
-
 it('both page profiles render through the same React owner and keep the server scope', async () => {
   // This case owns request scope; Summary.test.tsx owns metric rendering.
   // Layout cases above continue rendering the real Summary.
@@ -300,10 +277,10 @@ it('both page profiles render through the same React owner and keep the server s
   await screen.findByText('TEST_RESULT');
   const reads = calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
   expect(reads.length).toBeGreaterThan(0); const query = new URL(reads.at(-1)!.url, location.origin).searchParams;
-  expect(query.get('profit_basis')).toBe('model_projection');
+  expect(query.get('profit_basis')).toBe('model');
   expect(query.get('through_yesterday')).toBeNull();
-  expect(query.has('w_end')).toBe(false);
-  expect(query.get('scope')).toBe('focused'); expect(query.has('spu_ids')).toBe(false); expect(query.has('w_start')).toBe(false);
+  expect(query.get('w_end')).toBe(reportingDate(new Date()));
+  expect(query.get('scope')).toBe('focused'); expect(query.has('spu_ids')).toBe(false); expect(query.get('w_start')).toBe(reportingDate(new Date()));
   expect(calls.filter((call) => call.url.includes('channel-accounts'))).toHaveLength(1);
 });
 it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing and delivery filters through dropdowns and resets pagination', async (pageId) => {
@@ -347,22 +324,22 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing and delivery 
   expect(screen.queryByRole('button', { name: /更多/ })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('临时覆写平台佣金费率（百分比）')).not.toBeInTheDocument();
   expect(screen.queryByText('含无活动 SPU')).not.toBeInTheDocument();
-  const saved = JSON.parse(localStorage.getItem(`tts-erp:${pageId}:preferences:v1`)!);
+  const saved = JSON.parse(localStorage.getItem(`tts-erp:spu-roi:v2::TEST_USER`)!);
   expect(saved).not.toHaveProperty('listedOnly');
   expect(saved).not.toHaveProperty('delistedOnly');
 });
 it('adding one focused search result never implicitly removes existing subscriptions', async () => {
   // Keep the real Summary in this mutation → refreshed-overview integration.
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input, init) => {
+  fetcher.mockImplementation(async (input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
-      calls.push({ url: String(input), init });
-      const result = payload(); result.totals.net_profit = stored.length === 1 ? '12.0000' : '24.0000';
+      const result = await (await original(input,init)).json(); result.totals.current_net_profit = stored.length === 1 ? '12.0000' : '24.0000';
       return Promise.resolve(response(result));
     }
     return original(input, init);
   });
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   await waitFor(() => expect(document.getElementById('sum-net-profit')).toHaveTextContent('12.00'));
   expect(calls.filter((call) => call.url.includes('/analytics/spu-roi?'))).toHaveLength(1);
@@ -384,6 +361,7 @@ it('shows every focused SPU inside the search field and removes only the clicked
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: () => void;
   fetcher.mockImplementation((input, init) => init?.method === 'PATCH' ? new Promise<Response>((resolve) => { finish = () => { void original(input, init).then(resolve); }; }) : original(input, init));
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   await screen.findByRole('button', { name: '移除 SPU TEST_TAG_28' });
   const field = screen.getByLabelText('SPU 搜索与已选标签');
   expect(within(field).getAllByRole('button', { name: /^移除 SPU / })).toHaveLength(29);
@@ -404,6 +382,7 @@ it('shows every focused SPU inside the search field and removes only the clicked
 it('shows focused tags in the search field without allowing readonly removal', async () => {
   componentScope.renderSummary = false;
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus', roleCapabilities: { readwrite: false, admin: false } }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   const remove = await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   expect(screen.getByRole('group', { name: 'SPU 搜索与已选标签' })).toContainElement(remove);
   expect(remove).toBeDisabled();
@@ -413,6 +392,7 @@ it('shows focused tags in the search field without allowing readonly removal', a
 it('a failed focused mutation preserves selection and requires reading facts before another write', async () => {
   componentScope.renderSummary = false;
   patchFailure = 500; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   const remove = await screen.findByRole('button', { name: '移除 SPU TEST_OLD' }); fireEvent.click(remove);
   const retryRead = await screen.findByRole('button', { name: '重新读取关注事实' });
   expect(screen.getByRole('button', { name: '移除 SPU TEST_OLD' })).toBeDisabled();
@@ -450,6 +430,7 @@ it('explains only the typed missing-FX error and leaves no old successful result
 it('a server write denial remains a denial after reading the focused facts', async () => {
   componentScope.renderSummary = false;
   patchFailure = 403; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   fireEvent.click(await screen.findByRole('button', { name: '移除 SPU TEST_OLD' }));
   fireEvent.click(await screen.findByRole('button', { name: '重新读取关注事实' }));
   await screen.findByText('服务端拒绝修改此店铺的关注清单；重新读取事实不会解除写权限限制。');
@@ -468,7 +449,7 @@ it('clear cancels a standard bulk lookup and ignores its late response', async (
   expect(screen.getByRole('button', { name: '清空' })).toBeEnabled(); fireEvent.click(screen.getByRole('button', { name: '清空' }));
   await act(async () => { finish(response([{ spu_id: 'TEST_NEW', title: 'TEST 新商品', status: 'ACTIVATE' }])); });
   expect(screen.queryByRole('button', { name: '移除 SPU TEST_NEW' })).not.toBeInTheDocument();
-  expect(input).toHaveValue('');
+  expect(screen.getByLabelText('按 SPU ID / 标题搜索')).toHaveValue('');
 });
 it('removing a focused item on the last page resets offset before refreshing the smaller scope', async () => {
   // Keep real TagGroup/101 tags and pagination; repeated metric-card rendering
@@ -483,10 +464,14 @@ it('removing a focused item on the last page resets offset before refreshing the
   await screen.findByText('TEST_RESULT');
   await act(async () => { fireEvent.click(pagination().getByRole('button', { name: '下一页' })); });
   await pagination().findByText('第 2 页 · 共 2 页');
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
+  await screen.findByRole('button',{name:'移除 SPU TEST_PAGE_0'});
   const selected = within(screen.getByLabelText('SPU 搜索与已选标签'));
   expect(selected.getAllByRole('button', { name: /^移除 SPU / })).toHaveLength(101);
   const firstTag = within(selected.getByRole('row', { name: 'TEST_PAGE_0' }));
   await act(async () => { fireEvent.click(firstTag.getByRole('button', { name: '移除 SPU TEST_PAGE_0' })); });
+  await waitFor(()=>expect(stored).toHaveLength(100));
+  fireEvent.click(screen.getByRole('button',{name:'关闭'}));
   await pagination().findByText('第 1 页 · 共 1 页');
   await screen.findByText('TEST_RESULT');
   const last = calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!;
@@ -496,6 +481,7 @@ it('removing a focused item on the last page resets offset before refreshing the
 it('a mixed bulk lookup keeps an uncertain focused save visible instead of overwriting it with missing IDs', async () => {
   componentScope.renderSummary = false;
   patchFailure = 503; render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
+  fireEvent.click(await screen.findByRole('button',{name:'管理关注'}));
   await screen.findByRole('button', { name: '移除 SPU TEST_OLD' });
   const input = screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' });
   fireEvent.paste(input, { clipboardData: { getData: () => 'TEST_NEW, TEST_MISSING' } });
@@ -510,11 +496,14 @@ it('changing shop retains the selection Retry-After fence and requires explicit 
   limitedFocusedShop = '7'; shopRows = [shop, { ...shop, id: 8, shop_id: 'TEST_SHOP_EIGHT', account_name: 'TEST 店铺八' }];
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'管理关注'}));});
   expect(screen.getByRole('button', { name: '重新读取关注事实' })).toBeDisabled();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'关闭'})); await vi.advanceTimersByTimeAsync(500);});
   await clickWithFakeTimers(user, screen.getByRole('button', { name: (name) => name.includes('当前店铺') }));
   await clickWithFakeTimers(user, screen.getByRole('option', { name: 'TEST 店铺八 · TEST_SHOP_EIGHT' }));
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'管理关注'}));});
   const readsForEight = () => calls.filter((call) => call.url.includes('/reporting/focused-spus/8?'));
   expect(readsForEight()).toHaveLength(0);
   now = 119_000; await act(async () => { await vi.advanceTimersByTimeAsync(119_000); });
@@ -542,10 +531,11 @@ it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and display
   history.replaceState(null, '', `/v2/pages/spu-roi?shop_pk=7&w_start=&w_end=${scope}`);
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   let refreshed = false;
-  fetcher.mockImplementation((input, init) => {
+  fetcher.mockImplementation(async (input, init) => {
     if (String(input).includes('/analytics/spu-roi?') && refreshed) {
-      calls.push({ url: String(input), init });
-      return Promise.resolve(response(payload('TEST_REFRESHED')));
+      return original(input, init).then(async res => {
+        const body = await res.json(); body.items[0].spu_id = 'TEST_REFRESHED'; return response(body);
+      });
     }
     return original(input, init);
   });
@@ -578,7 +568,7 @@ it('switches between one shop and all shops without leaking precise IDs or per-s
   expect(params.get('w_end')).toBe('2026-09-30');
   expect(params.get('w_start')).toBe('2026-09-01');
   expect(screen.queryByRole('dialog', { name: '请选择店铺' })).not.toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' })).toBeDisabled();
+  expect(screen.getByRole('textbox', { name: '明细关键词' })).toBeEnabled();
   const count = reads().length;
   await user.click(screen.getByRole('button', { name: '查询' }));
   await waitFor(() => expect(reads()).toHaveLength(count + 1));
@@ -685,7 +675,7 @@ it('shows one persistent danger toast for sources stale over 48 hours', async ()
 it('shows a loading toast while the overview computes and closes it once data arrives', async () => {
   componentScope.renderSummary = false;
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: () => void;
-  fetcher.mockImplementation((input, init) => {
+  fetcher.mockImplementation(async (input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
       calls.push({ url: String(input), init });
       return new Promise<Response>((resolve) => { finish = () => { void original(input, init).then(resolve); }; });
@@ -709,9 +699,9 @@ it.each(['spu-roi', 'focused-spus'])('shows calculation notes on the %s page', a
 
 it.each(['spu-roi', 'focused-spus'])('shows commission without fee details on the %s page', async (pageId) => {
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input, init) => {
+  fetcher.mockImplementation(async (input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
-      const result = payload(); result.meta = { fee: { source: 'shop_estimate', rate: '0.06', per_shop: [{ shop_name: 'TEST 店铺', source: 'shop_estimate', estimate: { kept_order_count: 10, kept_share: '0.82', calculated_on: '2026-11-09' } }] } }; return Promise.resolve(response(result));
+      const result = await (await original(input, init)).json(); result.meta = { ...result.meta, fee: { source: 'shop_estimate', rate: '0.06', per_shop: [{ shop_name: 'TEST 店铺', source: 'shop_estimate', estimate: { kept_order_count: 10, kept_share: '0.82', calculated_on: '2026-11-09' } }] } }; return Promise.resolve(response(result));
     }
     return original(input, init);
   });
@@ -741,7 +731,9 @@ it('跨页累积导出勾选、取消和清空，并将所选原文交给文件�
   fetcher.mockImplementation(async (input, init) => {
     if (String(input).includes('/analytics/spu-roi?')) {
       const offset = new URL(String(input), location.origin).searchParams.get('offset') ?? '0';
-      return response(payload(`TEST_PAGE_${offset}`));
+      const body = await (await original(input, init)).json();
+      body.items[0].spu_id = `TEST_PAGE_${offset}`;
+      return response(body);
     }
     return original(input, init);
   });
@@ -794,4 +786,59 @@ it('queries a shop with an unknown region using the fixed Vietnam calendar', asy
   expect(screen.getByRole('tooltip')).toHaveTextContent('起止日期均为空时，统计全部历史（含今天）');
   expect(calls.some((call) => call.url.includes('/analytics/spu-roi?'))).toBe(true);
   expect(screen.queryByText('当前店铺地区无法确定报表时区')).toBeNull();
+});
+
+it('switches both reports with one scoped read and keeps dates', async () => {
+  render(<><Page bootstrap={bootstrap}/><Toast.Provider/></>);
+  await screen.findByText('TEST_RESULT');
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
+  fireEvent.click(screen.getByRole('button',{name:/重点关注/}));
+  await waitFor(() => expect(document.getElementById('sum-net-profit')).toHaveTextContent('18.25'));
+  const reads = calls.filter(c=>c.url.includes('/analytics/spu-roi?')).map(c=>new URL(c.url, location.origin).searchParams);
+  expect(reads).toHaveLength(2);
+  expect(reads[1].get('scope')).toBe('focused');
+  expect(reads[1].get('w_start')).toBe(reads[0].get('w_start'));
+  expect(calls.some(c => c.url.includes('/reporting/focused-spus/'))).toBe(false);
+});
+
+it('ignores a late focus read after returning to the store', async () => {
+  const fetcher = vi.mocked(fetch);
+  const original = fetcher.getMockImplementation()!;
+  let release: (() => void) | undefined;
+  fetcher.mockImplementation(async (input, init) => {
+    const response = await original(input, init);
+    if (String(input).includes('scope=focused')) await new Promise<void>(resolve => { release = resolve; });
+    return response;
+  });
+  render(<><Page bootstrap={bootstrap}/><Toast.Provider/></>);
+  await screen.findByText('TEST_RESULT');
+  fireEvent.click(screen.getByRole('button',{name:/重点关注/}));
+  await waitFor(() => expect(release).toBeDefined());
+  expect(document.getElementById('sum-net-profit')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'全店经营'}));
+  await screen.findByText('TEST_RESULT');
+  await act(async () => { release?.(); });
+  expect(document.getElementById('sum-net-profit')).toHaveTextContent('-5.00');
+});
+
+it('does not issue a report without capabilities', () => {
+  render(<Page bootstrap={{...bootstrap, pageCapabilities:undefined}}/>);
+  expect(screen.getByRole('alert')).toHaveTextContent('刷新');
+  expect(calls).toHaveLength(0);
+});
+
+it('stars a product then conditionally undoes that exact change', async () => {
+  render(<><Page bootstrap={bootstrap}/><Toast.Provider/></>);
+  fireEvent.click(await screen.findByRole('button',{name:'关注 TEST_RESULT'}));
+  fireEvent.click(await screen.findByRole('button',{name:'撤销'}));
+  await waitFor(()=>expect(calls.filter(c=>c.init?.method==='PATCH')).toHaveLength(2));
+  const patches = calls.filter(c=>c.init?.method==='PATCH').map(c=>JSON.parse(String(c.init?.body)));
+  expect(patches[1]).toEqual({removeSpuIds:['TEST_RESULT'],addSpuIds:[],undoIfUpdatedAt:'2026-12-14T10:01:00.123456Z'});
+});
+it('only writes the selection on explicit batch action', async () => {
+  render(<><Page bootstrap={bootstrap}/><Toast.Provider/></>);
+  fireEvent.click(await screen.findByRole('checkbox',{name:'导出选择 TEST_RESULT'}));
+  expect(calls.filter(c=>c.init?.method==='PATCH')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button',{name:'关注已选 1 个'}));
+  await waitFor(()=>expect(calls.filter(c=>c.init?.method==='PATCH')).toHaveLength(1));
 });

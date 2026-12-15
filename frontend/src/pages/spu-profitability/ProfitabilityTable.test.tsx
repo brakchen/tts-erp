@@ -77,3 +77,15 @@ it('only reports changed ids when selecting the page', async () => {
   fireEvent.click(screen.getByLabelText('全选本页商品'));
   expect(props.onSelect.mock.calls).toEqual([['TEST_2', true]]);
 });
+
+it('renders the activity flag and both server profit columns with an independent star', () => {
+  const onStar = vi.fn();
+  const rows = [{...base,isFocused:true,hasActivity:false,current_net_profit:'22.0000',net_profit:'-3.0000'}];
+  const {container} = render(<ProfitabilityTable {...props} modelProfit rows={rows} onStar={onStar}/>);
+  expect(container.querySelector('tbody [data-field="current_net_profit"]')).toHaveTextContent('22.00');
+  expect(container.querySelector('tbody [data-field="net_profit"]')).toHaveTextContent('-3.00');
+  expect(screen.getByText('当期无活动')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'取消关注 TEST_SPU'}));
+  expect(onStar).toHaveBeenCalledWith('TEST_SPU',true);
+  expect(props.onSelect).not.toHaveBeenCalled();
+});

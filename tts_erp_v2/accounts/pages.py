@@ -56,6 +56,7 @@ ALL_PERMISSION_CODES: tuple[str, ...] = tuple(p.permission_code for p in PAGES)
 # Shared URLs do not merge existing grants. Legacy permission codes remain
 # independently editable, including for custom roles with only one section.
 _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
+    "spu-roi": ("spu-roi", "focused-spus"),
     "runtime-configs": ("runtime-configs", "intercept-configs"),
     "intercept-stats": ("intercept-stats", "intercept-requests"),
 }
@@ -64,7 +65,7 @@ _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
 def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
     pages = []
     for page in PAGES:
-        if page.page_id in {"intercept-configs", "intercept-requests", "buy-assistant-suppliers"}:
+        if page.page_id in {"focused-spus", "intercept-configs", "intercept-requests", "buy-assistant-suppliers"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
         if allowed is not None and not any(
@@ -81,7 +82,7 @@ def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
 
 def page_capabilities(allowed: frozenset[str] | None) -> dict[str, bool]:
     """Display projection only; data endpoints keep their own access gates."""
-    return {
+    capabilities = {
         name: allowed is None or f"page:{page_id}" in allowed
         for name, page_id in (
             ("runtimeConfigs", "runtime-configs"),
@@ -90,10 +91,15 @@ def page_capabilities(allowed: frozenset[str] | None) -> dict[str, bool]:
             ("interceptRequests", "intercept-requests"),
         )
     }
+    capabilities["spuStore"] = allowed is None or "page:spu-roi" in allowed
+    capabilities["spuFocus"] = capabilities["spuStore"] or allowed is None or "page:focused-spus" in allowed
+    return capabilities
 
 
 def required_page_permissions(route_path: str) -> tuple[str, ...]:
     path = route_path.split("?", 1)[0].rstrip("/")
+    if path == "/v2/pages/focused-spus":
+        path = "/v2/pages/spu-roi"
     for page_id, members in _COMBINED_PAGES.items():
         if path == f"/v2/pages/{page_id}":
             return tuple(f"page:{member}" for member in members)

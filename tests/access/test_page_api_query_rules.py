@@ -120,20 +120,18 @@ def test_management_view_also_applies_to_the_detail_path() -> None:
     assert set(rule.pages) == {"page:shops", "page:daily-video-devices"}
 
 
-def test_scope_focused_has_an_explicit_rule() -> None:
-    rule = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused"})
-    assert rule is not None
-    assert rule.query == (("scope", "focused"),)
-    # 口径待拍板（方案 §4.3 B）：本轮取 any-of，见 route_pages 里的 note。
-    assert set(rule.pages) == {"page:spu-roi", "page:focused-spus"}
+def test_only_versioned_focus_allows_focus_role() -> None:
+    from tts_erp_v2.accounts.pages import navigation_pages, page_capabilities
 
-
-def test_spu_roi_without_scope_keeps_the_same_any_of() -> None:
-    base = classify("GET", "/v2/analytics/spu-roi", {})
-    focused = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused"})
-    assert base is not None and focused is not None
-    assert base is not focused
-    assert set(base.pages) == set(focused.pages)
+    for query in ({}, {"scope": "focused"}, {"scope": "all"}, {"report_version": "2"}):
+        rule = classify("GET", "/v2/analytics/spu-roi", query)
+        assert rule and set(rule.pages) == {"page:spu-roi"}
+    rule = classify("GET", "/v2/analytics/spu-roi", {"scope": "focused", "report_version": "2"})
+    assert rule and set(rule.pages) == {"page:spu-roi", "page:focused-spus"}
+    allowed = frozenset({"page:focused-spus"})
+    assert [page.page_id for page in navigation_pages(allowed)] == ["spu-roi"]
+    assert page_capabilities(allowed)["spuFocus"]
+    assert not page_capabilities(allowed)["spuStore"]
 
 
 def test_only_two_query_rules_exist_today() -> None:
@@ -143,5 +141,5 @@ def test_only_two_query_rules_exist_today() -> None:
     assert {(rule.path, rule.query) for rule in with_query} == {
         ("/v2/commerce/channel-accounts", (("view", "management"),)),
         ("/v2/commerce/channel-accounts/", (("view", "management"),)),
-        ("/v2/analytics/spu-roi", (("scope", "focused"),)),
+        ("/v2/analytics/spu-roi", (("scope", "focused"), ("report_version", "2"))),
     }
