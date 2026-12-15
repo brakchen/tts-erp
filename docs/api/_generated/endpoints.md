@@ -5533,6 +5533,7 @@ size mismatched; the row is kept for operator inspection.
 | rows_total | integer | 是 | — |
 | rows_failed | integer | 是 | — |
 | reason | string nullable | 是 | — |
+| forecast_run_ids | object nullable | 否 | — |
 
 ### `BatchIn`
 

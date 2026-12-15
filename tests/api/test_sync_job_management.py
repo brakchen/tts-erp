@@ -161,7 +161,7 @@ def test_readonly_cannot_toggle_job(
         )
 
 
-@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention", "raw.cold_archive"])
+@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast"])
 def test_readonly_cannot_trigger_job(api_client, readonly_key, name) -> None:
     r = api_client.post(
         f"/v2/admin/sync-jobs/{name}/trigger",
@@ -178,6 +178,11 @@ def test_readwrite_can_trigger_queues_background_task(
     api_client, readwrite_key, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[tuple[str, str | None]] = []
+
+    from dataclasses import replace
+
+    key = "analytics.profit_forecast"
+    monkeypatch.setitem(admin_module.JOBS, key, replace(admin_module.JOBS[key], queued=False))
 
     def fake_run(job_name: str, *, shop_id: str | None = None) -> None:
         calls.append((job_name, shop_id))
@@ -196,7 +201,7 @@ def test_readwrite_can_trigger_queues_background_task(
     assert calls == [("analytics.profit_forecast", None)]
 
 
-@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention", "raw.cold_archive"])
+@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast"])
 def test_trigger_rejects_shop_for_system_job(api_client, admin_key, name) -> None:
     r = api_client.post(
         f"/v2/admin/sync-jobs/{name}/trigger",
@@ -289,6 +294,7 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
         "spu.image_mirror",
         "buy_assistant.supplier_retention",
         "raw.cold_archive",
+        "analytics.profit_forecast",
     ],
 )
 def test_pilot_submits_to_worker_without_api_execution(

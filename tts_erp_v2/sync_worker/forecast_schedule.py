@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
@@ -17,10 +18,30 @@ JOB = "analytics.profit_forecast"
 log = logging.getLogger(__name__)
 
 
+def slot_start(instant: datetime) -> datetime:
+    local = instant.astimezone(REPORTING_TIMEZONE)
+    return local.replace(minute=5 if local.hour == 0 else 0, second=0, microsecond=0)
+
+
+def queued_slot(session: Session, run_id: int) -> tuple[datetime, bool]:
+    # A replay must not turn an expired forecast into a different hour's work.
+    stamp = session.execute(
+        text("""
+        SELECT coalesce(parent.queued_at, r.queued_at)
+        FROM integration.sync_runs r
+        LEFT JOIN integration.sync_runs parent ON parent.id=r.replay_of
+        WHERE r.id=:id AND r.job_name=:name AND r.status='running'
+    """),
+        {"id": run_id, "name": JOB},
+    ).scalar_one()
+    expected = slot_start(stamp)
+    return expected, stamp >= expected
+
+
 def due(session: Session, now: datetime) -> bool:
     """Run once per slot, retry partial/missed work on the next five-minute tick."""
     local = now.astimezone(REPORTING_TIMEZONE)
-    slot = local.replace(minute=5 if local.hour == 0 else 0, second=0, microsecond=0)
+    slot = slot_start(now)
     if local < slot:
         return False
     # Use start time, not finish time: a slow previous job can finish in this hour.
@@ -45,7 +66,7 @@ def due(session: Session, now: datetime) -> bool:
     today = local.date()
     midnight = slot.replace(hour=0, minute=0)
     batches = session.execute(
-        select(Run.cutoff_at, Run.manifest["data_flags"]).where(
+        select(Run.as_of_date, Run.cutoff_at, Run.manifest["data_flags"]).where(
             Run.as_of_date.in_((today, today - timedelta(days=1))),
             Run.model_version == "stage-eb-v15",
             Run.strategy == "age_half",
@@ -56,10 +77,17 @@ def due(session: Session, now: datetime) -> bool:
     )
     close = False
     hours = set()
-    for cut, flags in batches:
-        if "production_daily" in (flags or ()) and cut == midnight:
+    for business_day, cut, flags in batches:
+        if (
+            "production_daily" in (flags or ())
+            and cut == midnight
+            and business_day == today - timedelta(days=1)
+        ):
             close = True
-        if "production_intraday" in (flags or ()):
+        if (
+            "production_intraday" in (flags or ())
+            and business_day == cut.astimezone(REPORTING_TIMEZONE).date()
+        ):
             hours.add(
                 cut.astimezone(REPORTING_TIMEZONE).replace(
                     minute=0, second=0, microsecond=0
@@ -90,3 +118,75 @@ def due(session: Session, now: datetime) -> bool:
     return (not close and not success.get("pending_first_close")) or (
         hourly and current not in hours
     )
+
+
+def _valid_publish(value: dict, day: date) -> bool:
+    if (
+        type(value.get("inserted")) is not bool
+        or type(value.get("order_count")) is not int
+        or value["order_count"] < 0
+    ):
+        return False
+    try:
+        if value.get("as_of_date") != day.isoformat():
+            return False
+        UUID(value["run_id"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
+def result_status(result: dict) -> str:
+    if result.get("status") == "skipped" and result.get("skip_reason") in (
+        "slot_expired",
+        "already_complete",
+        "before_slot",
+    ):
+        return "skipped"
+    if (
+        "status" in result
+        or result.get("failed_stages")
+        or type(result.get("forecast_enabled")) is not bool
+        or type(result.get("outcomes_inserted")) is not int
+        or result["outcomes_inserted"] < 0
+    ):
+        return "needs_review"
+    if (
+        not {"run_id", "order_count", "inserted", "as_of_date"} <= result.keys()
+        or type(result["order_count"]) is not int
+    ):
+        return "needs_review"
+    if not result["forecast_enabled"]:
+        if (
+            result.get("inserted") is False
+            and result.get("order_count") == 0
+            and result.get("run_id") is None
+            and result["as_of_date"] is None
+            and "intraday" not in result
+            and "shadow_run_id" not in result
+        ):
+            return "succeeded"
+        return "needs_review"
+    try:
+        expected = datetime.fromisoformat(result["expected_slot"])
+    except (KeyError, TypeError, ValueError):
+        return "needs_review"
+    if expected.utcoffset() is None or slot_start(expected) != expected:
+        return "needs_review"
+    today = expected.astimezone(REPORTING_TIMEZONE).date()
+    yesterday = today - timedelta(days=1)
+    if result.get("pending_first_close") is True:
+        if (
+            result["run_id"] is not None
+            or result["inserted"] is not False
+            or result["order_count"] != 0
+            or result["as_of_date"] != yesterday.isoformat()
+        ):
+            return "needs_review"
+    elif not _valid_publish(result, yesterday):
+        return "needs_review"
+    if os.getenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1") != "0":
+        hourly = result.get("intraday")
+        if not isinstance(hourly, dict) or not _valid_publish(hourly, today):
+            return "needs_review"
+    return "succeeded"

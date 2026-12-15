@@ -64,7 +64,7 @@ FastAPI `build_app()` 工厂，中间件顺序：
 - `controls.py`：持久启停开关；只拦截定时触发，手动运行仍可执行禁用任务。
 - `shops.py`：可同步店铺枚举，复用 `commerce.shop_access` 的授权资格判断并过滤测试前缀。
 - `queue.py` 接收定时、API 和 CLI 提交。六项 TikTok 按授权店铺快照执行并复核资格。
-  `fx.sync`、`analytics.shop_fee_rate`、`spu.image_mirror`、`buy_assistant.supplier_retention` 和 `raw.cold_archive` 只提交一个 `system` 目标，拒绝指定店铺。
+  `fx.sync`、`analytics.shop_fee_rate`、`spu.image_mirror`、`buy_assistant.supplier_retention`、`raw.cold_archive` 和 `analytics.profit_forecast` 只提交一个 `system` 目标，拒绝指定店铺。
   每两秒按原任务线程池领取，子进程按批次 ID 执行。CLI 等待超时不会撤销批次。
   开关仅影响后续定时提交，已排队批次仍会执行。
 - `ownership.py` 为每次领取生成 UUID，子进程须同时匹配批次、running、领取标识和未启动条件。
@@ -101,8 +101,11 @@ Worker 在原 TikTok 池内每两秒尝试领取，子进程 execute_run 按批�
 
 #### 未结清利润预测与核对
 
-`analytics.profit_forecast` 在系统池每小时运行一次。任务使用同一 UTC 观测时点，
-区分越南昨日正式批次和今日盘中快照，按 [forecast_schedule.py](../../tts_erp_v2/sync_worker/forecast_schedule.py) 判定批次。
+`analytics.profit_forecast` 按越南时间每 5 分钟检查是否到期，每小时一个时段，零点从 00:05 开始。
+定时请求以到期检查时刻作为 `queued_at`，手动和 CLI 请求使用数据库入队时刻。执行时从该时间推导越南时段，
+补跑沿用原批次时段。系统池领取后重查成功审计及实际产物，未到期、已完成、过期的请求均跳过。
+任务先尝试生成越南昨日的日末批次，再核对历史订单。盘中使用该阶段的实际观测时刻，跨小时后不再发布旧时段。
+日内重复运行复用已有预测，
 核对会跟进后续结算、更正及账单重新打开。查询见[经营驾驶舱接口](../api/external-api.md#经营驾驶舱未结清利润)。
 
 预测需要在 Sync Worker 的私有环境同时配置 `TTS_ERP_FORECAST_MODEL_PATH`（模型包文件路径）

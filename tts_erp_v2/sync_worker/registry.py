@@ -136,6 +136,7 @@ JOBS: dict[str, JobSpec] = {
     # Freeze one V15 intraday pool per hour, retain daily closes and reconcile outcomes.
     "analytics.profit_forecast": JobSpec(
         job_name="analytics.profit_forecast",
+        queued=True,
         module_path="tts_erp_v2.jobs.profit_forecast",
         interval_seconds=3600,
         is_tiktok=False,

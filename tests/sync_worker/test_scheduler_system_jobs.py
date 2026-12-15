@@ -204,4 +204,5 @@ def test_queue_registry():
         "spu.image_mirror",
         "buy_assistant.supplier_retention",
         "raw.cold_archive",
+        "analytics.profit_forecast",
     }

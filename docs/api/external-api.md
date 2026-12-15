@@ -395,13 +395,13 @@ sync-worker 周期作业健康展示（dashboard「数据同步状态」卡片�
 | `GET /v2/sync/jobs` | readwrite | 周期任务管理页的数据源：返回 `JOBS` 定义、`enabled` 启停状态、最近运行状态，以及可手动选择的 TikTok 店铺列表（保留 `account_name`，附带可空 `shop_alias` 供页面优先展示）。启停状态持久化在 `integration.sync_cursors` 的保留命名空间 `scheduler.job_controls`。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务、切换周期启停。 |
 | `GET /v2/admin/sync-jobs/{job_name}/runs` | readwrite | 仅对任务列表中 queued 为真的任务开放。按批次 ID 倒序，limit 默认 20，最大 100。将 next_cursor 用作下一页 cursor，空值表示末页。 |
-| `GET /v2/admin/sync-jobs/{job_name}/runs/{run_id}` | readwrite | 按目标和尝试查看安全摘要。任务与批次不匹配返回 404。运行中只能查看进度。 |
+| `GET /v2/admin/sync-jobs/{job_name}/runs/{run_id}` | readwrite | 按目标和尝试查看安全摘要。利润预测每次尝试的 forecast_run_ids 仅列出已有的 daily、intraday、shadow 业务 UUID，顶层 run_id 仍是队列号。任务与批次不匹配返回 404。运行中只能查看进度。 |
 | `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/review` | admin | 携带详情中的 claim_id（旧批次显式传 null）与 stop_evidence，把已核实停止的 running 转为 needs_review。 |
 | `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/resolve` | admin | 仅 needs_review。提交 claim_id、stop_evidence、audit_evidence、business_evidence、external_evidence、outcome（succeeded 或 failed）和 failures。确认终态不提交新批次。 |
 | `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/replay` | admin | 提交 claim_id、reason。仅对已人工确认全量失败的原批次创建一个关联批次，返回新 run_id 和 replay_of。三项操作均要求 Cookie CSRF，状态、领取标识冲突或执行仍活跃返回 409，任务不匹配返回 404。 |
 | `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/cancel` | readwrite | Cookie 请求需 CSRF 头。提交 reason（去除首尾空白后 1–300 字），仅排队中可取消。已取消返回原终态，其余状态 409。操作人与理由写入独立审计，不在详情公开。 |
 | `PATCH /v2/admin/sync-jobs/{job_name}/enabled` | readwrite | body `{"enabled": false}`：启用/停用周期 tick。只影响 APScheduler 自动触发；手动触发仍可执行。Cookie mutation 必须带 `X-Requested-With: tts-erp`。 |
-| `POST /v2/admin/sync-jobs/{job_name}/trigger` | readwrite | body 可选 `{"shop_id": "..."}`。TikTok 店铺级任务传 `shop_id` 时只跑该店，省略则按当前授权店铺 fan-out；系统级任务不接受 `shop_id`。返回 200 accepted。订单、商品、物流、售后、订单详情、财务、汇率、店铺费率、商品主图镜像、采购助手供应商过期软删除和原始数据冷归档提交到 Worker，返回 run_id，同名活动批次或待核对返回 409。其余任务提交 API 后台，run_id 为空。最终运行结果异步写 `integration.sync_jobs`，调用方需稍后刷新状态查看。 |
+| `POST /v2/admin/sync-jobs/{job_name}/trigger` | readwrite | body 可选 `{"shop_id": "..."}`。TikTok 店铺级任务传 `shop_id` 时只跑该店，省略则按当前授权店铺 fan-out；系统级任务不接受 `shop_id`。返回 200 accepted。订单、商品、物流、售后、订单详情、财务、汇率、店铺费率、商品主图镜像、采购助手供应商过期软删除、原始数据冷归档和利润预测提交到 Worker，返回 run_id，同名活动批次或待核对返回 409。其余任务提交 API 后台，run_id 为空。最终运行结果异步写 `integration.sync_jobs`，调用方需稍后刷新状态查看。 |
 
 ```bash
 curl -sS -H "X-API-Key: $TTS_ERP_RO_KEY" \
