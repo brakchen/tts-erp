@@ -251,3 +251,7 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.8 T34 本地验证，feature/astra 基线 a0b29309。go vet ./...、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、三档 Edge、ruff check、WSL scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py 全部通过，55 项含本次 Linux 回执闭环。证据 outputs/astra-evidence/package-2.0.8。
 - 双机探测发现 USB 和 5555 为同一真机。三次去重优先 USB，再分别指定同机 USB、Wi-Fi 走 OpenStream，关键帧、续租和关闭通过，未发送输入。第 2 台旧地址超时。修复命令行迁移检查参数后，Windows PowerShell 5.1 默认及中文空格路径 EXE 检查通过，Windows/Linux 开发包构建通过。最终 Windows-EXE-2.0.8 安装包 SHA256 e43e566a1be2ad748bd0d1a9b2c429b10e1221850e945e176a62bd0a6ec03668。
 - 下一项 T34 WAIT-HW/CI。第二台接回后运行 package-2.0.8/probe208.exe -test.run TestReviewPhysical208 -test.v -test.timeout=65s。双机并发、新网关浏览器真机联调、干净 Windows UAC 安装回滚卸载、签名、远程 CI 和长稳未验收。未覆盖已安装版本或部署。
+### T34 双 Wi-Fi 真机补验 · 2.0.8
+- feature/astra 4382d182。已确认两台独立小米 6，均走 Wi-Fi ADB 5555。3 次扫描去重正常。未更改安装包或本机服务。
+- 在 outputs/astra-evidence/package-2.0.8 运行 probe208.exe '-test.run=TestReviewPhysical208' '-test.v' '-test.timeout=65s' 和 dual208.exe '-test.run=TestDualLease208' '-test.v' '-test.timeout=140s' 均通过。证据 dual.log、dual-lease.log。后者使用同版 Go 控制器与真实 scrcpy，102.51 秒，两路分别收到 317、480 帧。交叉身份输入被拒绝，20/40/60/80 秒各本地续租，第 93 秒后两机按键分别验证前台变化、恢复和另一台不变。断开第一路后第二路再次操作通过，最终全部关闭。
+- 已补齐单 Windows 主机双真机本地开流及输入。续租由测试程序注入，未走线上 ERP。下一项 T34 WAIT-HW/CI 仍含浏览器与网关完整链路、干净 Windows 安装回退、签名、CI、双物理主机及长稳。
