@@ -1039,3 +1039,112 @@ def test_rate_limit_audit(db_session, delays, success):
         assert result.rows_failed == int(not success)
     finally:
         round_gate.reset(marker)
+
+
+@pytest.mark.parametrize(("count", "size", "expected"), [
+    (0,100,0),(1,100,1),(99,100,1),(100,100,1),(101,100,2),(199,100,2),
+    (200,100,2),(201,100,3),(300,100,3),(301,100,4),(1000,100,10),
+    (1001,100,11),(10001,100,101),(601,1,601),(601,37,17),
+    (601,None,3),(601,0,3),(601,-1,3),
+])
+def test_batch_accounting(db_session, monkeypatch, count, size, expected):
+    account = _make_account_with_order(db_session)
+    keys = logistics_job.TrackingTargets(exhausted=True)
+    keys.extend({"order_pk": i, "reclassified": True} for i in range(count))
+    keys.full_snapshot = True
+    keys.candidates = keys.packages = count
+
+    def frozen(session, *, account_id, limit):
+        assert limit is None
+        return keys
+
+    monkeypatch.setattr(logistics_job, "_select_tracking_targets", frozen)
+    result = invoke_seeded_job(logistics_job.run, db_session, shop_id=account.shop_id,
+                               proxy_call=FakeProxy(), page_size=size)
+    stats = result.logistics_summary
+    assert stats["plannedBatches"] == stats["visitedBatches"] == expected
+    assert stats["published"] and stats["reclassifiedOrders"] == count
+    assert stats["lastBatchSize"] == (count - (expected-1)*stats["batchSize"] if count else 0)
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "extra"])
+def test_reconciliation_rejects_wrong_membership(db_session, monkeypatch, fault):
+    account = _make_account_with_order(db_session)
+    keys = logistics_job.TrackingTargets(exhausted=True)
+    keys.extend({"order_pk": i, "reclassified": True} for i in range(10001))
+    keys.full_snapshot = True
+    keys.candidates = keys.packages = len(keys)
+    monkeypatch.setattr(logistics_job, "_select_tracking_targets", lambda *a, **k: keys)
+
+    def details(session, shop, batch):
+        if batch[-1]["order_pk"] != 10000:
+            return batch
+        if fault == "missing":
+            return []
+        return [{"order_pk": 0 if fault == "duplicate" else 10001, "reclassified": True}]
+
+    monkeypatch.setattr(logistics_job.logistics_targets, "details", details)
+    if fault == "missing":
+        result = invoke_seeded_job(logistics_job.run, db_session, shop_id=account.shop_id,
+                                   proxy_call=FakeProxy())
+        assert result.logistics_summary["unprocessedOrders"] == 1
+    else:
+        with pytest.raises(RuntimeError, match="membership"):
+            invoke_seeded_job(logistics_job.run, db_session, shop_id=account.shop_id,
+                              proxy_call=FakeProxy())
+    assert not watermarks.get_cursor(db_session, job_name="tiktok.logistics.success",
+                                     scope=account.shop_id)
+
+
+def test_three_shop_missing_to_partial_to_full(db_session):
+    from tests._job_invocation import authorize_test_shop
+    from tts_erp_v2.reporting.after_sales_monitor import context
+
+    shops = {}
+    for size in (113, 178, 176):
+        name = f"TEST_RESTORE_{size}"
+        account = ChannelAccount(platform="tiktok", shop_id=name, status="active")
+        db_session.add(account)
+        db_session.flush()
+        shops[account.id] = name
+        authorize_test_shop(db_session, account.id, name)
+        for source in ("orders", "after_sales"):
+            watermarks.set_cursor(db_session, job_name=f"tiktok.{source}.success",
+                                  scope=name, cursor_epoch_ms=int(datetime.now(UTC).timestamp()*1000))
+        for index in range(size):
+            oid = f"{name}_{index}"
+            order = SalesOrder(shop_pk=account.id, order_id=oid, status="SHIPPED")
+            db_session.add(order)
+            db_session.flush()
+            db_session.add(Shipment(order_pk=order.id, tracking_number=oid,
+                                    external_package_id=oid, status="AWAITING_PICKUP"))
+    db_session.flush()
+    for pk in shops:
+        assert context(db_session, pk)[1]["coverage"]["mode"] == "UNAVAILABLE"
+    for pk, name in shops.items():
+        result = invoke_seeded_job(logistics_job.run, db_session, proxy_call=FakeProxy(), shop_id=name)
+        assert result.logistics_summary["published"]
+        assert context(db_session, pk)[1]["coverage"]["mode"] == "FULL"
+        coverage = context(db_session)[1]["coverage"]
+        assert pk in coverage["includedShopPks"]
+        if pk != max(shops):
+            assert coverage["mode"] == "PARTIAL"
+    assert set(shops).issubset(coverage["includedShopPks"])
+
+
+def test_terminal_recheck_and_new_membership(db_session):
+    from tts_erp_v2.jobs.tiktok.logistics_targets import details
+
+    account = _make_account_with_order(db_session)
+    _seed_orders_raw_record(db_session, order_id="TEST_SO_L", package_id="TEST_OLD")
+    keys = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=None)
+    old = db_session.get(Shipment, keys[0]["shipment_id"])
+    old.status = "DELIVERED"
+    db_session.flush()
+    assert details(db_session, account.id, keys) == [{"reclassified": True}]
+    db_session.add(Shipment(order_pk=old.order_pk, external_package_id="TEST_OTHER",
+                            tracking_number="TEST_NEW", status="AWAITING_PICKUP"))
+    db_session.flush()
+    assert details(db_session, account.id, keys) == [{"invalid": True}]
+    new = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=None)
+    assert new[0]["shipment_id"] != old.id

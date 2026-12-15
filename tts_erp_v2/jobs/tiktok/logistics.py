@@ -182,6 +182,7 @@ class TrackingTargets(list[dict[str, Any]]):
     def __init__(self, *, exhausted: bool):
         super().__init__()
         self.exhausted = exhausted
+        self.full_snapshot = False
         self.candidates = self.packages = self.kept = 0
 
 
@@ -192,6 +193,7 @@ def _select_tracking_targets(
     if limit is None:
         result = TrackingTargets(exhausted=True)
         snapshot = logistics_targets.freeze(session, account_id)
+        result.full_snapshot = True
         result.candidates = len(snapshot)
         result.packages = sum(r["n_candidates"] for r in snapshot)
         result.extend(r for r in snapshot if not r["skip_cancel"])
@@ -355,7 +357,7 @@ def run(
         )
         limit = page_size if page_size and page_size > 0 else TARGET_LIMIT
         targets = _select_tracking_targets(session, account_id=account_id, limit=None)
-        exhausted = isinstance(targets, TrackingTargets) and targets.exhausted
+        exhausted = isinstance(targets, TrackingTargets) and targets.full_snapshot
 
     total = 0
     inserted = 0
@@ -541,7 +543,7 @@ def run(
     new_cursor_ms = None
     with session.begin():
         if gate.check:
-            gate.check(session, shop_id)
+            gate.check(session, shop_id, publishing=True)
         if complete and fetch_events:
             if not skipped:
                 previous = watermarks.get_cursor(session, job_name=JOB_NAME + ".success", scope=shop_id)

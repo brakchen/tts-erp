@@ -180,11 +180,16 @@ def _execute_shops(
 
     gate = Gate()
     if spec.job_name == "tiktok.logistics":
-        def check(session, shop):
+        def check(session, shop, *, publishing=False):
             if not progress(factory, run_id, token):
                 raise RuntimeError("Lost run ownership")
             if shop not in _enumerate_tiktok_shops(session, strict=True):
                 raise RuntimeError("Shop authorization revoked")
+            if publishing and not session.scalar(text("""
+                SELECT id FROM integration.sync_runs
+                WHERE id=:rid AND status='running' AND claim_id=:claim FOR UPDATE
+            """), {"rid": run_id, "claim": token}):
+                raise RuntimeError("Lost run ownership")
 
         gate.check = check
         with factory() as session:
