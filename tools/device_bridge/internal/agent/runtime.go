@@ -107,7 +107,8 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64, c *Controller) error {
 	c.mu.Lock()
 	cfg := c.Local
-	c.State = "connected"
+	c.State = "retrying"
+	c.Policy = false
 	c.LastError = ""
 	c.Register = false
 	c.MaskedID = "..." + m.AgentID()[len(m.AgentID())-6:]
@@ -149,6 +150,13 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 			return err
 		}
 		c.mu.Lock()
+		c.State = "connected"
+		if reporter.retries > 0 || worker.Failures > 0 || worker.failures > 0 {
+			c.State = "retrying"
+		}
+		c.Ack, c.AckAt, c.Pending = worker.cache.LastAck, worker.cache.ReceivedAt, len(worker.cache.Pending)
+		c.Verified = worker.verified
+		c.Policy = worker.verified && worker.Current.Payload.RemoteAllowed && c.Pending == 0
 		c.Seen = reporter.Seen
 		c.Last = reporter.LastReport
 		c.Applied = reporter.Applied

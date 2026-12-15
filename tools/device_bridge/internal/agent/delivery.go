@@ -21,6 +21,8 @@ type Receipt struct {
 	Reason  string `json:"reasonCode,omitempty"`
 }
 type Cache struct {
+	LastAck             Receipt
+	ReceivedAt          time.Time
 	Base, AgentID, ETag string
 	Revision            agentconfig.Revision
 	Pending             []Receipt
@@ -138,6 +140,7 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 		d.failures++
 		return nil
 	}
+	d.cache.LastAck, d.cache.ReceivedAt = ack, reply.ReceivedAt
 	d.cache.Pending = d.cache.Pending[1:]
 	d.failures = 0
 	d.ackNext = time.Time{}

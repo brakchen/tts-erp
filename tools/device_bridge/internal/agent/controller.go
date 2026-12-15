@@ -21,6 +21,10 @@ import (
 
 type Controller struct {
 	mu                                      sync.Mutex
+	Policy, Verified                        bool
+	Ack                                     Receipt
+	AckAt                                   time.Time
+	Pending                                 int
 	Dir                                     string
 	Local                                   Local
 	State, MaskedID, LastError, SID, Serial string
@@ -71,7 +75,8 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	switch r.Op {
 	case "status":
 		host, _ := os.Hostname()
-		return map[string]any{"state": c.State, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
+		return map[string]any{"state": c.State, "register": c.Register, "sessionDevice": c.Serial,
+			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
 		return map[string]any{"localVersion": cfg.Version, "logDays": cfg.LogDays, "adbPort": cfg.Port, "adbDirectory": cfg.ADBDir, "wifi": cfg.WiFi, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "source": "device.agent.v1", "paused": cfg.Paused}, nil
 	case "devices":
@@ -132,7 +137,10 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		if localapi.Decode(a, &args) != nil || !serialPattern.MatchString(args.Serial) || args.Managed == nil || args.RemoteAllowed == nil || strings.TrimSpace(args.Alias) == "" || utf8.RuneCountInString(args.Alias) > 32 {
 			return nil, bad
 		}
-		cfg.Aliases[args.Serial] = args.Alias
+		if *args.RemoteAllowed && !cfg.Managed[args.Serial] && (!c.Policy || c.State != "connected") {
+			return nil, errors.New("POLICY_DISABLED")
+		}
+		cfg.Aliases[args.Serial] = strings.TrimSpace(args.Alias)
 		if *args.Managed {
 			cfg.Managed[args.Serial] = *args.RemoteAllowed
 		} else {

@@ -21,6 +21,9 @@ func TestLocalChanges(t *testing.T) {
 		return c.handle(context.Background(), r)
 	}
 	update := `{"op":"device.set","expectedVersion":0,"args":{"serial":"TESTPHONE01","alias":"TEST_one","managed":true,"remoteAllowed":false}}`
+	if _, err := call(strings.Replace(update, "false", "true", 1)); err == nil || err.Error() != "POLICY_DISABLED" || c.Local.Version != 0 {
+		t.Fatal("remote escalation")
+	}
 	if _, err := call(update); err != nil {
 		t.Fatal(err)
 	}

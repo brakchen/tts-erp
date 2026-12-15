@@ -85,3 +85,6 @@ E09/E10 模拟 SCM Stop/Shutdown、异常返回通过。T19 vet/test 与四构�
 ## T21 WAIT-HW · T20 da0cdefa
 cmd/tray、internal/tray、go.mod/sum、ci.yml、install-device-agent.ps1。独立会话互斥体、通知区、重建、窗口收起和双击、登录启动、运行时修复提示。仅允许内嵌页面，禁用外部导航和新窗口。复用 https://github.com/wailsapp/go-webview2 v1.0.23（MIT，edge 封装，生成的 webview2 包在 Go 1.27 初始化失败，改用相同 ABI 的导航事件），https://github.com/lxn/win a377121e959e（BSD）及 x/sys v0.27.0。
 TTS_AGENT_TRAY_SMOKE=1 go test -timeout 20s -v ./internal/tray 本机真实隐藏 WebView2 初始化和状态优先级通过。DryRun 通过，T19 命令另加 Windows GUI ./cmd/tray 构建通过。未实测登录、Explorer 重启、签名、托盘跨会话和真实服务。下一卡 T22。
+
+## T22 WAIT-HW · feature/astra · T21 49df3a39
+internal/tray/{index.html,check_ui.py}、internal/agent/{controller,controller_test,delivery,runtime}.go。接入本机服务并持久化最近服务器回执。go vet ./...、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、T21 五构建通过。python internal/tray/check_ui.py 在 Edge 模拟 100/125/150% 通过，覆盖键盘、策略锁定、待授权、冲突、拒绝、离线、空表。Go 测试覆盖本地越权拒绝。尚待安装服务后真机双通道、重开、系统 DPI 和远控中断验证。下一卡 T23。
