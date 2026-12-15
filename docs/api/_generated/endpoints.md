@@ -238,7 +238,7 @@ APScheduler's periodic tick path in the sync-worker process.
 说明：
 
 ```text
-Submit queued shop runs to the worker and keep legacy dispatch otherwise.
+Submit queued shop or system runs to the worker and keep legacy dispatch otherwise.
 ```
 
 ### `GET /v2/after-sales/cases` — Get After Sales Cases

@@ -23,6 +23,26 @@ HP desk 当前离线，待其在线后删除。旧插件地址 `http://207.57.12
 迁移时核实的版本为 API `0b92d97d`、Sync Worker `723779dd`。前端迁移、调度注册等
 主线代码的状态以 Git 为准，现场运行版本用下面的只读命令查询。
 
+## 系统批次核查
+
+`fx.sync` 和 `analytics.shop_fee_rate` 每批只有一个目标。按
+`integration.sync_runs.id` 与同名 `integration.sync_jobs.extra->>'queue_run_id'`
+对应，按 `queue_attempt` 核对每次审计。观察排队时长、开始时间、终态和实际产物。
+
+| 结果 | 批次状态与核查 |
+| --- | --- |
+| 汇率 fetched、upstream_unchanged | succeeded，成功 1。核对快照时间与缓存期限 |
+| 汇率 skipped | skipped，计数均为零。查 extra.reason 区分缓存新鲜与上游冷却，进程内冷却不跨批次 |
+| 费率无 status，三项非负整数计数平衡 | succeeded，成功 1。零写入检查 skipped_reasons 和 UTC 当日店铺快照 |
+| 明确失败或瞬时错误重试耗尽 | failed，失败 1。最多尝试两次，普通等待 5 秒，限流 60 秒 |
+| 非预期结果、损坏目标、提交不明或子进程未写终态 | needs_review，计数均为零，无完成时间，继续互斥 |
+
+父子进程均丢失可能遗留 running。遇到长期 running 或 needs_review，先停定时提交，
+保留互斥，检查进程、批次日志、每次业务审计与上述产物，确认提交情况前禁止补跑或清状态。
+关闭开关不会取消排队或阻止手动触发。发布与回退均核对两端 registry 版本，
+版本变化选择 both。回退前暂停新提交、等待在途批次结束并核清未决结果，
+再将两端回退至同一已验证 SHA，保留历史，避免旧入口重复执行。
+
 ## 发布与回退
 
 **主路径是 GitHub Actions**(`.github/workflows/deploy.yml`,2026-12-01 起):

@@ -91,7 +91,14 @@ FastAPI `build_app()` 工厂，中间件顺序：
 
 - `controls.py`：持久启停开关；只拦截定时触发，手动运行仍可执行禁用任务。
 - `shops.py`：可同步店铺枚举，复用 `commerce.shop_access` 的授权资格判断并过滤测试前缀。
-- `execution.py`：CLI 和操作员手动入口共用 `run_scheduled_job_once`；负责逐店分发、
+- `queue.py` 接收定时、API 和 CLI 提交。六项 TikTok 按授权店铺快照执行并复核资格。
+  `fx.sync` 和 `analytics.shop_fee_rate` 只提交一个 `system` 目标，拒绝指定店铺。
+  每两秒按原任务线程池领取，子进程按批次 ID 执行。CLI 等待超时不会撤销批次。
+  开关仅影响后续定时提交，已排队批次仍会执行。
+- `execution.py` 为排队系统任务的每次尝试创建独立 Session，
+  `jobs.runner.run_job` 按任务名把 `queue_run_id`、从 1 开始的 `queue_attempt`
+  写入原业务审计的 extra，开始和结束均保留关联，业务 run_id 独立。
+  未入队任务继续使用 `run_scheduled_job_once`。执行层负责逐店分发、
   原有重试、系统任务分发及系统任务瞬时故障重试（最多两次尝试），不包裹业务事务。
 - `child_process.py`：定时子进程启动、等待退出及孤立 running 审计补偿。
 - `job_runner.py`：继续适配 `jobs.runner` 的审计生命周期，不增加第二套 owner。

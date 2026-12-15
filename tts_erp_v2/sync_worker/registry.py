@@ -79,6 +79,7 @@ JOBS: dict[str, JobSpec] = {
     # upstream call/day. API reads use fx.* only (docs/design/fx-exchange-rates.md).
     "fx.sync": JobSpec(
         job_name="fx.sync",
+        queued=True,
         module_path="tts_erp_v2.jobs.exchangerate.sync",
         interval_seconds=3600,
         is_tiktok=False,
@@ -125,6 +126,7 @@ JOBS: dict[str, JobSpec] = {
     # Daily shop-level fee estimate over the last 180 days of settled orders.
     "analytics.shop_fee_rate": JobSpec(
         job_name="analytics.shop_fee_rate",
+        queued=True,
         module_path="tts_erp_v2.jobs.finance_fee_rate",
         interval_seconds=86400,
         is_tiktok=False,
