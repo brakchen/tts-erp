@@ -71,7 +71,14 @@ def _run_tiktok_job_for_shop(
                 _row, result = run_with_sync_job(
                     session,
                     job_name=spec.job_name,
-                    extra={"shop_id": shop_id, **({"run_id": run_id, "attempt": attempt + 1} if run_id is not None else {})},
+                    extra={
+                        "shop_id": shop_id,
+                        **(
+                            {"run_id": run_id, "attempt": attempt + 1}
+                            if run_id is not None
+                            else {}
+                        ),
+                    },
                     inner=inner,
                 )
             log.info(
@@ -163,6 +170,14 @@ def _run_system_job(
             log.info("[%s] ok result=%s", spec.job_name, result)
             return
         except Exception as exc:
+            if run_id is not None and spec.job_name in (
+                "token.refresh",
+                "after_sales.reason_alert",
+            ):
+                log.error(
+                    "[%s] outcome uncertain (%s)", spec.job_name, type(exc).__name__
+                )
+                raise
             if attempt + 1 >= _SYSTEM_JOB_ATTEMPTS or not _is_retryable_system_error(
                 exc
             ):

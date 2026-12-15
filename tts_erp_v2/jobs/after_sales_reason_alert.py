@@ -130,9 +130,42 @@ def run_scheduled(
     sender=send_feishu_text,
     now: datetime | None = None,
 ) -> dict:
+    ctx = session.info.get("system_queue")
+    link = {k: ctx[k] for k in ("queue_run_id", "queue_attempt")} if ctx else None
     with session.begin():
-        audit = start_job(session, job_name=JOB_NAME)
+        audit = start_job(session, job_name=JOB_NAME, extra=link)
         session.expunge(audit)
+    try:
+        return _run(session, audit, sender, now, bool(ctx))
+    except Exception:
+        if not ctx:
+            raise
+        session.rollback()
+        return _finish(
+            session,
+            audit,
+            status="failed",
+            result={"status": "needs_review", "phase": "ledger", "failed": 1},
+        )
+
+
+def _rejected(exc):
+    return isinstance(exc, NotificationError) and str(exc) in {
+        "FEISHU_DESTINATION_REJECTED",
+        "FEISHU_SIGNING_INPUT_INVALID",
+        "FEISHU_SIGNATURE_REJECTED",
+        "FEISHU_IP_REJECTED",
+        "FEISHU_KEYWORD_REJECTED",
+        "FEISHU_PAYLOAD_REJECTED",
+        "FEISHU_BUSINESS_REJECTED",
+        "FEISHU_RATE_LIMITED",
+        "WEBHOOK_PAYLOAD_INVALID",
+        "WEBHOOK_DESTINATION_REJECTED",
+        "WEBHOOK_ADDRESS_REJECTED",
+    }
+
+
+def _run(session, audit, sender, now, queued):
 
     # 读阶段（配置 + 渠道 + 候选 + 决策）放进一个事务块：autobegin 的读
     # 事务若挂在 session 上，后续 session.begin() 会直接报错。
@@ -163,31 +196,57 @@ def run_scheduled(
         )
     if v2 and not v2.get("previewOnly", True):
         sent = 0
+        uncertain = False
+        if queued and not pending:
+            reason = (
+                "busy"
+                if not locked
+                else "channel_missing"
+                if not channel
+                else "no_delivery"
+            )
+            return _finish(
+                session,
+                audit,
+                status="skipped",
+                result={"status": "skipped", "reason": reason},
+            )
         for token, message in pending:
             assert destination
             try:
                 sender(*destination, message, token)
                 success = True
                 sent += 1
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 success = False
+                unknown = queued and not _rejected(exc)
+                uncertain |= unknown
             with session.begin():
-                session.execute(
+                write = session.execute(
                     text(
-                        """UPDATE after_sales.monitor_outbox SET status=:status,sent_at=:at WHERE token=:token"""
+                        """UPDATE after_sales.monitor_outbox SET status=:status,sent_at=:at WHERE token=:token AND status='sending'"""
                     ),
                     {
-                        "status": "sent" if success else "failed",
+                        "status": "sent"
+                        if success
+                        else "unknown"
+                        if unknown
+                        else "failed",
                         "at": tick_now if success else None,
                         "token": token,
                     },
                 )
+                if queued and write.rowcount != 1:
+                    uncertain = True
+        outcome = (
+            "failed" if queued and (uncertain or sent < len(pending)) else "succeeded"
+        )
         return _finish(
             session,
             audit,
-            status="succeeded",
+            status=outcome,
             result={
-                "status": "succeeded",
+                "status": "needs_review" if uncertain else outcome,
                 "configVersion": v2["version"],
                 "candidateGroups": len(pending),
                 "sent": sent,
@@ -243,6 +302,15 @@ def run_scheduled(
             )
         return {"status": "failed", "phase": "read"}
 
+    if queued and skip and skip.startswith("config_invalid"):
+        return _finish(
+            session,
+            audit,
+            status="failed",
+            result={"status": "failed", "phase": "config"},
+        )
+    if queued and (skip or not due):
+        skip = "preview" if v2 and v2.get("previewOnly", True) else skip or "no_hits"
     if skip is not None:
         return _finish(
             session,
@@ -270,6 +338,17 @@ def run_scheduled(
                 _event_id(group),
             )
         except Exception as exc:  # noqa: BLE001 — single group must not break the tick
+            if queued and not _rejected(exc):
+                return _finish(
+                    session,
+                    audit,
+                    status="failed",
+                    result={
+                        "status": "needs_review",
+                        "sent": sent,
+                        "failed": failed + 1,
+                    },
+                )
             error = (
                 str(exc)
                 if isinstance(exc, NotificationError)
@@ -289,12 +368,13 @@ def run_scheduled(
         _record_send(session, group=group, config=config, status="sent", error=None)
         sent += 1
 
+    outcome = "failed" if queued and failed else "succeeded"
     return _finish(
         session,
         audit,
-        status="succeeded",
+        status=outcome,
         result={
-            "status": "succeeded",
+            "status": outcome,
             "candidateGroups": len(candidates),
             "dueGroups": len(due),
             "sent": sent,

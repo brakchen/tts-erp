@@ -206,4 +206,5 @@ def test_queue_registry():
         "raw.cold_archive",
         "analytics.profit_forecast",
         "token.refresh",
+        "after_sales.reason_alert",
     }
