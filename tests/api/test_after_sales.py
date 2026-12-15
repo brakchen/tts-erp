@@ -489,6 +489,25 @@ def test_analysis_roundtrip(api_client, db_engine, readonly_key, readwrite_key):
         revision=history["watermark"]["revision"],
     ).json()
     assert len(past["changes"]) == 3
+    assert past["archiveTotal"] == 0
+    with db_engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO after_sales.monitor_evidence(event_id,case_pk,order_pk,snapshot)
+          SELECT :eid,seq,o.id,'{}'::jsonb FROM commerce.sales_orders o CROSS JOIN generate_series(1,51) seq WHERE o.shop_pk=:pk"""),
+            {"pk": pk, "eid": eid},
+        )
+    page2 = get(
+        "monitor/groups/" + row["groupKey"] + "/evidence",
+        scope="shop",
+        view="followed",
+        revision=history["watermark"]["revision"],
+        offset=50,
+    ).json()
+    assert (
+        page2["archiveTotal"] == 51
+        and len(page2["archive"]) == 1
+        and not page2["items"]
+    )
 
 
 def test_cohort_seconds_and_packages(db_engine):

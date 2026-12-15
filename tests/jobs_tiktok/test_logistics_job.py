@@ -879,10 +879,10 @@ def test_targets_are_oldest_first_and_deduplicated_by_order(db_session):
     assert [target["external_package_id"] for target in targets] == ["TEST_PKG_OLDER", "TEST_PKG_NEWER"]
     limited = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=1)
     assert [target["order_id"] for target in limited] == ["TEST_TARGET_OLDER"]
-    collapsed, exhausted = logistics_job._scan_tracking_targets(
+    collapsed = logistics_job._select_tracking_targets(
         db_session, account_id=account.id, limit=3
     )
-    assert len(collapsed) == 2 and not exhausted
-    assert logistics_job._scan_tracking_targets(
+    assert len(collapsed) == 2 and not collapsed.exhausted
+    assert logistics_job._select_tracking_targets(
         db_session, account_id=account.id, limit=4
-    )[1]
+    ).exhausted

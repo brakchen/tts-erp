@@ -107,6 +107,7 @@ export interface CohortEvidence {
   }[];
 }
 export interface EvidencePage {
+  archiveTotal?: number;
   archive?: {
     cycle: number;
     casePk: number;

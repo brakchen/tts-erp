@@ -354,6 +354,15 @@ def monitor_data(
             ]
             return {
                 "group": g,
+                "archiveTotal": db.scalar(
+                    text("""SELECT count(*) FROM after_sales.monitor_events e
+                   JOIN after_sales.monitor_evidence ev ON ev.event_id=e.id
+                   JOIN commerce.sales_orders o ON o.id=ev.order_pk AND o.shop_pk=e.shop_pk
+                   WHERE e.shop_pk=:shop AND e.group_key=:key"""),
+                    {"shop": ev.shop_pk, "key": ev.group_key},
+                )
+                if ev
+                else 0,
                 "archive": [
                     dict(x)
                     for x in db.execute(

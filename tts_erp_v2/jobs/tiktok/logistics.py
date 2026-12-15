@@ -161,15 +161,17 @@ def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:
     )
 
 
+class TrackingTargets(list[dict[str, Any]]):
+    """Order targets plus the exhaustion status of the shipment query."""
+
+    def __init__(self, *, exhausted: bool):
+        super().__init__()
+        self.exhausted = exhausted
+
+
 def _select_tracking_targets(
     session: Session, *, account_id: int, limit: int = TARGET_LIMIT
-) -> list[dict[str, Any]]:
-    return _scan_tracking_targets(session, account_id=account_id, limit=limit)[0]
-
-
-def _scan_tracking_targets(
-    session: Session, *, account_id: int, limit: int
-) -> tuple[list[dict[str, Any]], bool]:
+) -> TrackingTargets:
     """Decide completeness before collapsing packages into order targets."""
     rows = session.execute(
         select(
@@ -192,7 +194,7 @@ def _scan_tracking_targets(
         .order_by(Shipment.updated_at.asc(), Shipment.id.asc())
         .limit(limit)
     ).all()
-    targets: list[dict[str, Any]] = []
+    targets = TrackingTargets(exhausted=len(rows) < limit)
     seen: set[str] = set()
     for oid, tracking, external_package_id, provider_id, provider_name in rows:
         if not oid or not tracking or str(oid) in seen:
@@ -207,7 +209,7 @@ def _scan_tracking_targets(
                 "provider_name": provider_name,
             }
         )
-    return targets, len(rows) < limit
+    return targets
 
 
 def _classify_status(action_codes: list[int | None]) -> str | None:
@@ -282,7 +284,8 @@ def run(
             session, job_name=JOB_NAME, scope=cursor_scope
         )
         limit = page_size if page_size and page_size > 0 else TARGET_LIMIT
-        targets, exhausted = _scan_tracking_targets(session, account_id=account_id, limit=limit)
+        targets = _select_tracking_targets(session, account_id=account_id, limit=limit)
+        exhausted = isinstance(targets, TrackingTargets) and targets.exhausted
 
     total = 0
     inserted = 0

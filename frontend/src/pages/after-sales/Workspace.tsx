@@ -333,10 +333,10 @@ export default function Workspace(props: PageProps) {
           <Button
             variant="ghost"
             isDisabled={
-              batch.blocked ||
-              overview.blocked ||
-              list.blocked ||
-              detail.blocked
+              (tab === 1 && batch.blocked) ||
+              (tab === 0 && overview.blocked) ||
+              ((tab === 0 || tab === 3) && list.blocked) ||
+              (!!drawer?.path && detail.blocked)
             }
             onPress={() => reload(rev + 1)}
           >
@@ -898,6 +898,12 @@ export default function Workspace(props: PageProps) {
                           {message}
                         </form>
                       )}{" "}
+                    {detail.data && (
+                      <p>
+                        本次订单 {detail.data.total} · 归档证据{" "}
+                        {detail.data.archiveTotal ?? 0}
+                      </p>
+                    )}
                     {detail.data &&
                       [-50, 50].map((d) => (
                         <Button
@@ -905,7 +911,11 @@ export default function Workspace(props: PageProps) {
                           key={d}
                           isDisabled={
                             detail.data!.offset + d < 0 ||
-                            detail.data!.offset + d >= detail.data!.total
+                            detail.data!.offset + d >=
+                              Math.max(
+                                detail.data!.total,
+                                detail.data!.archiveTotal ?? 0,
+                              )
                           }
                           onPress={() =>
                             open({
