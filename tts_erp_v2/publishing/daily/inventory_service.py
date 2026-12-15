@@ -251,3 +251,95 @@ def open_probe(db: Session, actor: str, params: dict) -> dict:
     if row.manifest_hash != params.get("manifestHash"):
         raise DailyError("MANIFEST_CHANGED")
     return idempotent(db, actor, "open_probe", params, lambda: open_round(db, batch, row, now))
+
+
+def commit_plan(db: Session, actor: str, params: dict) -> dict:
+    from itertools import groupby
+
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
+
+    from .allocation import allocate, username_key
+    from .inventory_probes import eligible
+    from .repository import enqueue, lock_resources
+
+    batch, row, now = locked_run(db, actor, params)
+    if row.scan_state != "ready" or row.manifest_hash != params.get("manifestHash"):
+        raise DailyError("MANIFEST_CHANGED")
+
+    def assigned() -> dict:
+        return {"state": "assigned", "assignedAt": row.assigned_at.isoformat(), "planHash": row.plan_hash,
+                "devices": row.plan_snapshot["devices"], "nextCheckAt": None}
+
+    def execute() -> dict:
+        if row.assigned_at:
+            return assigned()
+        if type(params.get("probeRound")) is not int or row.probe_round != params["probeRound"]:
+            raise DailyError("STALE_PROBE")
+        items = list(db.scalars(select(DailyInventoryItem).where(
+            DailyInventoryItem.batch_id == batch.id, DailyInventoryItem.shop_pk == row.shop_pk
+        ).order_by(DailyInventoryItem.product_order, DailyInventoryItem.video_index).with_for_update()))
+        groups = [list(g) for _, g in groupby(items, key=lambda item: item.product_id)]
+        groups = [g for g in groups if not any(item.issue_code for item in g)]
+        if not groups:
+            return {"state": "material_blocked" if items else "empty"}
+        devices = eligible(db, row, now)
+        if not devices:
+            return {"state": "probing" if devices is None else "waiting_devices",
+                    "nextCheckAt": (now + timedelta(seconds=30)).isoformat()}
+        lock_resources(db, ["device:" + d.serial for d in devices])
+        fresh = database_now(db)
+        if fresh >= datetime.fromisoformat(batch.policy["stopAt"]):
+            raise DailyError("OUTSIDE_DAILY_WINDOW")
+        devices = eligible(db, row, fresh)
+        if not devices:
+            return {"state": "waiting_devices"}
+        plan = allocate(groups, devices)
+        snapshots = []
+        pending = []
+        for device in sorted(devices, key=lambda d: (d.machine_index, d.serial)):
+            binding = db.get(DailyDeviceBinding, device.serial)
+            base = {"deviceSerial": device.serial, "machineIndex": device.machine_index,
+                    "machineLabel": binding.machine_label, "bindingVersion": binding.version}
+            queue = plan.queues[device.serial]
+            accounts = []
+            for slot, name in enumerate(device.accounts, 1):
+                owned = [a.item for a in queue if a.slot == slot]
+                accounts.append({"slot": slot, "username": name, "identity": username_key(name),
+                                 "spuCount": len({v.product_id for v in owned}), "videos": len(owned)})
+            snapshots.append({**base, "accounts": accounts, "videos": len(queue),
+                              "spuCount": len({a.item.product_id for a in queue})})
+            for a in queue:
+                v = a.item
+                data = {**v.material, **base, "executionMode": "inventory_v2", "businessDate": batch.business_date.isoformat(),
+                        "shopPk": row.shop_pk, "publicationKey": str(v.id), "sourceId": v.source_id,
+                        "relativePath": v.relative_path, "productId": v.product_id, "sha256": v.sha256,
+                        "sizeBytes": v.size_bytes, "accountSlot": a.slot, "expectedAccount": a.username,
+                        "deviceOrder": a.device_order}
+                pending.append((v, data))
+        snapshot = {"strategyVersion": batch.policy["strategyVersion"], "manifestHash": row.manifest_hash,
+                    "devices": snapshots, "assignments": [[str(v.id), d["deviceSerial"], d["accountSlot"], d["deviceOrder"]]
+                                                        for v, d in pending]}
+        digest = canonical_hash(snapshot)
+        tasks = []
+        for v, data in pending:
+            task = DailyVideoTask(batch_id=batch.id, shop_pk=row.shop_pk, device_serial=data["deviceSerial"],
+                                  product_id=v.product_id, video_hash=v.sha256, snapshot={**data, "planHash": digest},
+                                  publish_status="queued")
+            db.add(task)
+            tasks.append(task)
+        db.flush()
+        for (item, data), task in zip(pending, tasks, strict=True):
+            item.task_id, item.device_order = task.id, data["deviceOrder"]
+            if item.device_order == 1:
+                enqueue(db, batch=batch, shop_pk=row.shop_pk, operation="publish_one", logical_key=f"publish:{task.id}:0",
+                        resources=["device:" + task.device_serial], device_serial=task.device_serial,
+                        video_task_id=task.id, inputs=task.snapshot)
+        row.assigned_at, row.plan_hash, row.plan_snapshot = fresh, digest, snapshot
+        row.row_version += 1
+        batch.phase = "publishing"
+        db.flush()
+        queue_event(db, actor=actor, kind="plan.committed", batch_id=batch.id,
+                    payload={"shopPk": row.shop_pk, "planHash": digest})
+        return assigned()
+
+    return idempotent(db, actor, "commit_plan", params, execute)

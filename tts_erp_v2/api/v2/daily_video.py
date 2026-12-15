@@ -403,3 +403,8 @@ def inventory(batch_id: str, shop_pk: int, body: Payload, request: Request, sess
 @router.post("/executor/days/{batch_id}/shops/{shop_pk}/probes")
 def open_probe(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
     return call(session, request, "open_probe", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/commit-plan")
+def commit_plan(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "commit_plan", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
