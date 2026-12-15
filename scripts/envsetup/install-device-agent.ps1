@@ -15,10 +15,15 @@ $root=[IO.Path]::GetFullPath((Join-Path $env:ProgramFiles $name))+'\'
 if (![IO.Path]::IsPathFullyQualified($AgentPath) -or $AgentPath.Contains('"')) { throw 'INVALID_BINARY_PATH' }
 $exe=[IO.Path]::GetFullPath($AgentPath)
 if (!$exe.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($exe) -ne 'agent.exe') { throw 'UNTRUSTED_BINARY_PATH' }
+$tray=Join-Path (Split-Path -Parent $exe) "tray.exe"
+$startup="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+$trayCommand='"'+$tray+'" --background'
 $binary='"'+$exe+'"'
 $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
 $issues=[Collections.Generic.List[string]]::new()
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { $issues.Add('AGENT_NOT_INSTALLED') }
+if (!(Test-Path -LiteralPath $tray -PathType Leaf)) { $issues.Add("TRAY_MISSING") }
+if ((Get-ItemProperty -LiteralPath $startup -ErrorAction SilentlyContinue).$name -ne $trayCommand) { $issues.Add("TRAY_STARTUP_MISSING") }
 if (!$service) { $issues.Add('SERVICE_MISSING') }
 else {
     if ($service.StartName -ne $account) { $issues.Add('ACCOUNT_MISMATCH') }
@@ -66,5 +71,8 @@ foreach ($id in @('S-1-5-18','S-1-5-32-544',$account)) {
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,'ContainerInherit,ObjectInherit','None','Allow'))
 }
 Set-Acl -LiteralPath $data -AclObject $acl
+if (Test-Path -LiteralPath $tray -PathType Leaf) {
+    New-ItemProperty -LiteralPath $startup -Name $name -PropertyType String -Value $trayCommand -Force | Out-Null
+}
 Start-Service -Name $name
 (Get-Service -Name $name).WaitForStatus('Running',[TimeSpan]::FromSeconds(20))

@@ -81,3 +81,7 @@ T14 vet/test 和三构建加 GOOS=linux GOARCH=amd64 go build -o 临时文件 ./
 ## T20 WAIT-HW · T19 df3e2993，T02 待真机
 cmd/agent、internal/service、internal/agent/{controller,runtime}.go、internal/localapi/pipe_windows.go 和 scripts/envsetup/install-device-agent.ps1。SCM 自动启动、服务虚拟账户与 ACL、恢复间隔 10/30/60 秒、15 秒停止超时，旧任务不动。
 E09/E10 模拟 SCM Stop/Shutdown、异常返回通过。T19 vet/test 与四构建通过。pwsh -File scripts/envsetup/install-device-agent.ps1 -Mode Check 返回 1（AGENT_NOT_INSTALLED、SERVICE_MISSING、DATA_MISSING），-DryRun 返回 0。未 Apply、重启或修改系统。待干净 Windows 验 DPAPI、断网冷启、服务身份双机、主动停服与崩溃恢复。下一卡 T21 软件部分。
+
+## T21 WAIT-HW · T20 da0cdefa
+cmd/tray、internal/tray、go.mod/sum、ci.yml、install-device-agent.ps1。独立会话互斥体、通知区、重建、窗口收起和双击、登录启动、运行时修复提示。仅允许内嵌页面，禁用外部导航和新窗口。复用 https://github.com/wailsapp/go-webview2 v1.0.23（MIT，edge 封装，生成的 webview2 包在 Go 1.27 初始化失败，改用相同 ABI 的导航事件），https://github.com/lxn/win a377121e959e（BSD）及 x/sys v0.27.0。
+TTS_AGENT_TRAY_SMOKE=1 go test -timeout 20s -v ./internal/tray 本机真实隐藏 WebView2 初始化和状态优先级通过。DryRun 通过，T19 命令另加 Windows GUI ./cmd/tray 构建通过。未实测登录、Explorer 重启、签名、托盘跨会话和真实服务。下一卡 T22。
