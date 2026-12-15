@@ -105,8 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             config = _read(args.config)
             plans = _store_plans(config, args.date)
             result = build_manifest(args.date, plans, request_id=args.request_id,
-                                    policy_version=config.get("policyVersion", "v1"),
-                                    link_enabled=config.get("linkEnabled", True))
+                                    policy_version=config.get("policyVersion", "v1"))
         elif args.command == "run":
             from .runner import device_scopes, run_devices
             planner, runner_config, adapter = _read(args.planner), _read(args.runner), _read(args.adapter)

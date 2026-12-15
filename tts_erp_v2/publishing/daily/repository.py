@@ -83,6 +83,11 @@ def idempotent(session: Session, actor: str, operation: str, params: dict, execu
     return response
 
 
+def require_legacy(batch: DailyBatch) -> None:
+    if "executionMode" in batch.policy:
+        raise DailyError("EXECUTION_MODE_CONFLICT")
+
+
 def batch_get(session: Session, value: Any) -> DailyBatch:
     # Plain read: every command runs under idempotent()'s global
     # ``daily:event-stream`` advisory lock (the same lock claim_work's sweep
@@ -91,6 +96,7 @@ def batch_get(session: Session, value: Any) -> DailyBatch:
     row = session.scalar(select(DailyBatch).where(DailyBatch.id == identifier(value, "batchId")).execution_options(populate_existing=True))
     if row is None:
         raise DailyError("BATCH_NOT_FOUND", 404)
+    require_legacy(row)
     return row
 
 

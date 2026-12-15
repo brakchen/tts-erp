@@ -244,11 +244,11 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                     raise _ChildFailure("ADAPTER_STEP_RESULT_INVALID",
                                         {"raw": response, "reason": "STEP_RESULT_NOT_OBJECT"})
                 return result
-            result = context.step(step_id, perform, irreversible=step_id in {"submit", "create_once"})
+            result = context.step(step_id, perform, irreversible=step_id == "submit")
             if step_id == "submit" and result.get("submissionAttempted"):
                 context.event("submission.observed", result, event_key="submission")
             if result.get("captchaDetected"):
-                safe_before_write = not bool(seen & {"submit", "create_once"})
+                safe_before_write = "submit" not in seen
                 if operation == "verify_submission":
                     safe_before_write = False  # Observation may follow an unknown write.
                 if operation in {"verify_human_resolution", "closeout_device"}:

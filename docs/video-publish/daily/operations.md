@@ -23,7 +23,7 @@
 | 已提交 | 已发生提交尝试，不代表平台确认存在 |
 | 提交待确认 | 保留原提交身份继续核验，不是自动重发的许可 |
 | 平台已确认 | 服务端已收录发布核验事实 |
-| 音乐异常 / 待确认 | 与平台存在、商品挂链分别记录；不因原声异常重新投稿 |
+| 音乐异常 / 待确认 | 与平台发布状态分别记录；不因原声异常重新投稿 |
 | 设备收尾 | 单独记录恢复设置、退出应用及熄屏等规定动作；批次结束不能代替收尾证据 |
 | 部分完成 / 待人工 / 等待执行者 | 均不能解释为全部完成 |
 
@@ -131,3 +131,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 异常期间保留 batchId、actionId、incidentId、核对时间及私有 journal 位置。需要跨机审阅时按 [证据归档合同](skill-integration.md#协议和恢复) 导出选定回执与批准附件，验证归档后交接；不复制含 session secret 的整份 journal。旧提交未知优先走核验，验证码优先走人工，恢复写操作仍由明确的服务端允许动作决定。
 
 部署、旧 cron 退役、按天扩容与回退采用 [rollout.md](rollout.md)。本轮用户延期独立权限隔离，日常入口分工不是凭据不能越权建批的技术保证。
+
+### 每日清单模式隔离
+
+DAILY_INVENTORY_ENABLED 和 DAILY_INVENTORY_SUBMIT 默认关闭，仅值 1 表示开启，后者依赖前者。本阶段没有 v2 提交入口。旧建批接口不接受 executionMode。服务端依据已存 policy.executionMode 隔离新模式，旧命令冲突返回 409 EXECUTION_MODE_CONFLICT，旧执行器跳过新任务。关停时保留历史批次，禁止当日作废重建。

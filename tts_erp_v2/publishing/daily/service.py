@@ -53,6 +53,7 @@ from tts_erp_v2.publishing.daily.repository import (
     add_event,
     advisory_lock,
     batch_get,
+    require_legacy,
     database_now,
     enqueue,
     execution_session,
@@ -362,20 +363,29 @@ def _shanghai_today() -> date:
     return datetime.now(ZoneInfo("Asia/Shanghai")).date()
 
 
+def inventory_flags() -> tuple[bool, bool]:
+    import os
+
+    enabled = os.getenv("DAILY_INVENTORY_ENABLED") == "1"
+    return enabled, enabled and os.getenv("DAILY_INVENTORY_SUBMIT") == "1"
+
+
 def _day_batch(session: Session, day: date, actor: str, *, policy_version: str = "v1",
                self_reported: bool = False) -> DailyBatch:
     """Return the workflow's root batch for one day, creating it once."""
     condition = (DailyBatch.workflow_key == WORKFLOW_KEY, DailyBatch.business_date == day,
                  DailyBatch.deleted_at.is_(None))
-    batch = session.scalar(select(DailyBatch).where(*condition))
-    if batch is not None:
-        if batch.policy_version != policy_version:
-            raise DailyError("FROZEN_POLICY_CONFLICT")
-        return batch
     advisory_lock(session, f"batch:{WORKFLOW_KEY}:{day.isoformat()}")
     batch = session.scalar(select(DailyBatch).where(*condition))
     if batch is not None:
+        require_legacy(batch)
+        if batch.policy_version != policy_version:
+            raise DailyError("FROZEN_POLICY_CONFLICT")
         return batch
+    if session.scalar(select(DailyBatch.id).where(
+        *condition[:2], DailyBatch.policy.op("?")("executionMode")
+    ).limit(1)):
+        raise DailyError("EXECUTION_MODE_CONFLICT")
     policy = {**DEFAULT_POLICY, **({"selfReported": True} if self_reported else {})}
     batch = DailyBatch(workflow_key=WORKFLOW_KEY, business_date=day, timezone="Asia/Shanghai",
                        policy_version=policy_version, policy=policy, created_by=actor)
@@ -393,6 +403,8 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
     path (kept for historical batches and their tests). New publishers never
     send one: they declare each video at send time.
     """
+    if "executionMode" in params or "executionMode" in (params.get("policy") or {}):
+        raise DailyError("EXECUTION_MODE_CONFLICT")
     raw = params.get("businessDate")
     if not isinstance(raw, str):
         raise DailyError("INVALID_BUSINESS_DATE", 422)
@@ -625,6 +637,8 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
 
 
 def _expire(session: Session, batch: DailyBatch) -> None:
+    if "executionMode" in batch.policy:
+        return
     now = database_now(session)
     expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased"]), DailyAction.lease_expires_at <= now)))
     if not expired:
@@ -705,6 +719,7 @@ def sweep_active_batches(session: Session, *, limit: int = 20) -> int:
     """
     ids = list(session.scalars(select(DailyBatch.id).where(
         DailyBatch.phase != "complete",
+        ~DailyBatch.policy.op("?")("executionMode"),
         DailyBatch.deleted_at.is_(None),
     ).order_by(DailyBatch.business_date, DailyBatch.id).limit(limit)))
     return sum(1 for batch_id in ids if advance_batch(session, batch_id, wait=False))
@@ -717,6 +732,8 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     tracks runs, their per-device closeouts, and terminal bookkeeping. Nothing
     here invents work or decides what should have been published.
     """
+    if "executionMode" in batch.policy:
+        return
     if batch.phase == "complete" or batch.deleted_at is not None:
         return
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
@@ -803,6 +820,8 @@ def _ineligible_reason(session: Session, action: DailyAction, batch: DailyBatch,
     do can tell "no work" apart from "this store is blocked", without parsing
     batches or reading the database.
     """
+    if "executionMode" in batch.policy:
+        return "EXECUTION_MODE_CONFLICT"
     holds = holds_for_action(session, action)
     if holds:
         return "HOLD:" + ",".join(sorted({hold.kind for hold in holds}))
@@ -885,7 +904,7 @@ def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
 
 _REASON_PRIORITY = (
     "RESOURCE_QUARANTINED", "STORE_PRECONDITION_NOT_PASSED", "MANUAL_DEVICE_BUSY",
-    "PUBLISH_WINDOW_CLOSED", "BATCH_LINKING", "RESOURCE_BUSY",
+    "PUBLISH_WINDOW_CLOSED", "RESOURCE_BUSY",
 )
 # Bounded optimistic scan: losers of a race move on instead of retrying the
 # same row, so one poll never walks a whole day's queue.
@@ -921,7 +940,7 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
         ))
         # The runner announces the day itself; an absent or legacy batch is not
         # turned into self-reported work from here.
-        if batch is None or batch.policy.get("selfReported") is not True:
+        if batch is None or "executionMode" in batch.policy or batch.policy.get("selfReported") is not True:
             continue
         if batch.phase == "complete" or batch.deleted_at is not None:
             continue
@@ -974,6 +993,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
         if own is not None and own.lease_expires_at and own.lease_expires_at > database_now(session):
             batch = session.get(DailyBatch, own.batch_id)
             assert batch is not None
+            require_legacy(batch)
             return {"status": "action", "action": _action_wire(own, batch), **_time(session)}
 
         blocked: list[dict] = []
@@ -1303,7 +1323,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             if facts.get("verdict") != "published":
                 raise DailyError("PUBLICATION_NOT_VERIFIED")
             # Phone UI can prove publication while exposing no item ID. Keep
-            # the identity unresolved until the strict marker scan supplies it.
+            # the identity unresolved until there is evidence of the item ID.
             platform_id = facts.get("platformVideoId") or video.platform_video_id
             if platform_id is not None:
                 platform_id = published_evidence({**facts, "platformVideoId": platform_id}, video.snapshot, params)
@@ -1457,6 +1477,7 @@ def void_batch(session: Session, actor: str, params: dict) -> dict:
             DailyBatch.id == identifier(params.get("batchId"), "batchId")))
         if batch is None or batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
+        require_legacy(batch)
         if expected != batch.row_version:
             raise DailyError("VERSION_CONFLICT")
         advisory_lock(session, f"batch:{batch.workflow_key}:{batch.business_date.isoformat()}")

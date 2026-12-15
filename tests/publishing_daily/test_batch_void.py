@@ -191,3 +191,14 @@ def test_void_endpoint_role_gate(db_session, role):
     else:
         assert result.status_code == 200
         assert result.json()["status"] == "voided"
+
+def test_inventory_cannot_be_voided_or_reused(db_session):
+    parent = batch(db_session, workflow_key=service.WORKFLOW_KEY, policy={"executionMode": "inventory_v2"})
+    with pytest.raises(DailyError, match="EXECUTION_MODE_CONFLICT"):
+        service._day_batch(db_session, parent.business_date, ACTOR)
+    with pytest.raises(DailyError, match="EXECUTION_MODE_CONFLICT"):
+        void(db_session, parent)
+    with pytest.raises(DailyError, match="EXECUTION_MODE_CONFLICT"):
+        service.batch_get(db_session, str(parent.id))
+    service._advance(db_session, parent)
+    assert parent.phase != "complete"
