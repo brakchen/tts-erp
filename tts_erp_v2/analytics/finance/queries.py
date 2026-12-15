@@ -53,9 +53,13 @@ WITH candidates AS (
    AND h.details_verified AND h.detail_count=0 AND h.shipping_cost_amount<>0
    AND d.revenue_amount+d.fee_amount+d.adjustment_amount=d.settlement_amount
    AND (
-     (h.payment_status='PROCESSING' AND d.payment_status='PROCESSING'
+     (h.payment_status=d.payment_status AND h.payment_status IN ('PROCESSING','PAID')
       AND h.external_payout_id IS NULL AND d.external_payout_id IS NULL)
-     OR (h.payment_status='PAID' AND h.external_payout_id IS NOT NULL AND (
+     OR (h.payment_status='PAID' AND EXISTS (
+          SELECT 1 FROM payout_current p WHERE p.shop_pk=h.shop_pk
+            AND p.external_payout_id=h.external_payout_id AND p.status='PAID'
+            AND p.settlement_currency=h.currency AND p.settlement_amount IS NOT NULL
+        ) AND (
           (d.payment_status='PAID' AND h.external_payout_id=d.external_payout_id)
           OR (d.payment_status='PROCESSING' AND d.external_payout_id IS NULL
               AND h.observed_at>d.observed_at)))

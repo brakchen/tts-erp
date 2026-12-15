@@ -1678,6 +1678,36 @@ def test_finance_split_shipping_statements(db_session, promote):
     # A different breakdown with the same date and net is not a format change.
     writer.statement(db_session, shop, dict(split, id="TEST_OTHER", fee_amount="-14", payment_id="TEST_OTHER_PAY"), [], now)
     assert reader().listing("statements")["total"] == 3
+    # An unobserved payout is not evidence for a payment status promotion.
+    writer.statement(db_session, shop, dict(split, id="TEST_UNKNOWN", payment_id="TEST_MISSING"), [], now)
+    assert reader().listing("statements")["total"] == 4
+    assert reader(statement_id="TEST_DETAIL").detail("statement")["item"]["status"] == "PAID"
     # Multiple possible matches are ambiguous, so preserve every original.
     writer.statement(db_session, shop, dict(split, id="TEST_AMBIGUOUS"), [], now)
-    assert reader().listing("statements")["total"] == 5
+    assert reader().listing("statements")["total"] == 6
+
+
+@pytest.mark.parametrize("status", ["PAID", "PROCESSING"])
+def test_finance_shipping_pair_without_reference(db_session, status):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    now = datetime.now(UTC)
+    bill = dict(_statement_payload("TEST_ORIGINAL"), payment_status=status,
+                revenue_amount="0", net_sales_amount="0", adjustment_amount="0",
+                settlement_amount="-5", fee_amount="-5", shipping_cost_amount="0")
+    tx = dict(_transaction_payload("TEST_TX"), settlement_amount="-5", type="ORDER")
+    writer.statement(db_session, shop, bill, [tx], now)
+    split = dict(bill, id="TEST_SHIPPING", fee_amount="0", shipping_cost_amount="-5")
+    writer.statement(db_session, shop, split, [], now)
+    scope = Scope((shop,), db_session.scalar(text("SELECT clock_timestamp()")))
+    row = query(db_session, "statements", scope).one()
+    assert row["external_statement_id"] == "TEST_ORIGINAL"
+    assert row["alias_id"] == "TEST_SHIPPING"
+    assert row["payment_status"] == status
+    assert row["link_state"] == "NO_REFERENCE"
