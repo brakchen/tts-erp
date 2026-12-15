@@ -6,7 +6,7 @@ import { useDailyPage } from './useDailyPage';
 import { useVideoRead } from './useVideoRead';
 
 type Props = { root: string; revision: number; auto: boolean; visible: boolean; control?: (serial: string) => void };
-type Detail = ShopRow & {deviceRuns: DeviceRun[]; unassigned: number};
+type Detail = ShopRow & {deviceRuns: DeviceRun[]; currentDevices?: import('../daily-video-devices/contracts').DeviceBinding[]; unassigned: number};
 const labels: Record<string, string> = {
   not_started: '未启动', pending: '待清点', scanning: '清点中', failed: '清点失败', ready: '已清点',
   legacy: '未记录', empty: '无素材', waiting_devices: '等待可用设备', waiting_original_device: '等待原机',
@@ -38,11 +38,14 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
     <h3 className="text-lg font-semibold">{shop.shopName} · 设备与账号</h3>
     {(detail.error || files.error) && <p role="alert">详情刷新失败，数据可能过期。</p>}
     {detail.data && <p>尚未分配 {detail.data.unassigned} 条</p>}
+    {detail.data?.currentDevices?.map(d => <div key={d.deviceSerial}>
+      {d.machineLabel} · {d.connectionHost || '主机未上报'} · {d.currentOperation || d.resourceState} {d.controlReason}
+      {control && d.canControl && !detail.error && <Button size="sm" variant="secondary" onPress={() => control(d.deviceSerial)}>远控 {d.deviceSerial}</Button>}
+    </div>)}
     <div className="grid gap-3 md:grid-cols-2">{detail.data?.deviceRuns.map(d =>
       <div className="rounded-xl border border-default p-3 space-y-2" key={d.deviceSerial}>
         <strong>{d.machineIndex} 号机 · {d.machineLabel}</strong> <code>{d.deviceSerial}</code>
         <p>当前{!d.current ? '绑定已变更' : d.current.online ? '在线' : '离线'} · 已确认 {d.confirmed} / {d.expected}</p>
-        {control && d.current?.enabled && <Button size="sm" variant="secondary" onPress={() => control(d.deviceSerial)}>远控 {d.deviceSerial}</Button>}
         {d.accounts.map(a => <div key={a.slot}><Button size="sm" variant="tertiary" onPress={() =>
           setFilter('?' + new URLSearchParams({deviceSerial: d.deviceSerial, accountSlot: String(a.slot)}))}>
           {a.slot} · {a.username} · 已确认 {a.confirmed} / {a.expected} · 待核 {a.pendingVerification}</Button></div>)}

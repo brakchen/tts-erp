@@ -8,6 +8,12 @@ export interface DeviceBinding {
   updatedAt: string;
   /** Bridge-reported presence; absent on upsert responses. */
   online?: boolean;
+  connectionHost?: string | null;
+  canControl?: boolean;
+  controlReason?: string | null;
+  currentOperation?: string | null;
+  publishAuthorized?: boolean;
+  resourceState?: string;
   adbState?: string | null;
   lastSeenAt?: string | null;
 }
@@ -37,6 +43,12 @@ export function decodeBinding(value: unknown): DeviceBinding {
     machineIndex: value.machineIndex, enabled: value.enabled,
     rowVersion: value.rowVersion as number, updatedAt: value.updatedAt,
     online: value.online === true,
+    connectionHost: typeof value.connectionHost === 'string' ? value.connectionHost : null,
+    canControl: value.canControl === true,
+    controlReason: typeof value.controlReason === 'string' ? value.controlReason : null,
+    currentOperation: typeof value.currentOperation === 'string' ? value.currentOperation : null,
+    publishAuthorized: value.publishAuthorized === true,
+    resourceState: typeof value.resourceState === 'string' ? value.resourceState : undefined,
     adbState: typeof value.adbState === 'string' ? value.adbState : null,
     lastSeenAt: typeof value.lastSeenAt === 'string' ? value.lastSeenAt : null,
   };

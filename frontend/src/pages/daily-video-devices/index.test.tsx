@@ -105,3 +105,11 @@ describe('daily-video-devices batch soft delete', () => {
     expect(screen.getByRole('dialog')).toBeVisible();
   });
 });
+
+it('shows current capability separately from online presence and denies control without permission', async () => {
+  api(async () => json({}, 404));
+  mount(<DailyVideoDevices {...props} />);
+  const panel = await table();
+  expect((await panel.findAllByText(/主机未上报/)).length).toBeGreaterThan(0);
+  for (const button of panel.getAllByRole('button', {name: '远程操控'})) expect(button).toBeDisabled();
+});

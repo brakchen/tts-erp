@@ -32,3 +32,19 @@ it('ignores late previous date and retains the latest successful read on error',
   expect(await screen.findByText(/数据可能过期/)).toBeVisible();
   expect(screen.getByText(/已知应发 19/)).toBeVisible();
 });
+
+it('controls an idle device by serial only with write access', async () => {
+  const shop = {shopPk: 7, shopName: 'TEST_7', devices: {}, closeout: {}, deviceRuns: [],
+    currentDevices: [{deviceSerial: 'TEST_IDLE', canControl: true}]};
+  vi.stubGlobal('fetch', vi.fn(async url => new Response(JSON.stringify(String(url).includes('/items')
+    ? {items: [], nextCursor: null, asOf: view.updatedAt} : String(url).includes('/shops/') ? shop
+    : {...view, batchId: 'TEST', shops: [shop]}))));
+  const control = vi.fn();
+  const props = {root: '/tts', auto: false, visible: true, revision: 0};
+  const {rerender} = render(<Inventory {...props} control={control} />);
+  fireEvent.click(await screen.findByText('查看清单'));
+  fireEvent.click(await screen.findByText('远控 TEST_IDLE'));
+  expect(control).toHaveBeenCalledWith('TEST_IDLE');
+  rerender(<Inventory {...props} />);
+  expect(screen.queryByText('远控 TEST_IDLE')).toBeNull();
+});

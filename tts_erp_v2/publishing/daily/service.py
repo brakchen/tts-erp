@@ -123,10 +123,36 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     aliases = _shop_aliases(session, {row.shop_pk for row in rows})
     now = database_now(session)
     presence = presence_for(session, [row.device_serial for row in rows])
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+    from .device_control import _config
+
+    try:
+        _config()
+        bridge = True
+    except DailyError:
+        bridge = False
+    serials = [r.device_serial for r in rows]
+    controlled = set(session.scalars(select(DailyDeviceControlLease.device_serial).where(
+        DailyDeviceControlLease.device_serial.in_(serials), DailyDeviceControlLease.expires_at > now)))
+    leases = {r.resource_key: (r.state, operation) for r, operation in session.execute(
+        select(DailyResourceLease, DailyAction.operation).outerjoin(DailyAction, DailyAction.id == DailyResourceLease.action_id)
+        .where(DailyResourceLease.resource_key.in_(["device:" + x for x in serials])))}
+    grants = list(session.scalars(select(DailyExecutorGrant).where(DailyExecutorGrant.enabled.is_(True))))
     items = []
     for row in rows:
         item = _binding_wire(row, aliases.get(row.shop_pk))
         item.update(presence_wire(presence.get(row.device_serial), now=now))
+        resource = "device:" + row.device_serial
+        state, operation = leases.get(resource, ("idle", None))
+        granted = any(row.shop_pk in g.shop_pks and {"precheck_device", "publish_one"}.issubset(g.operations)
+                      and {resource, f"daily-shop:{row.shop_pk}"}.intersection(g.resources) for g in grants)
+        busy = row.device_serial in controlled or state != "idle"
+        reason = ("DEVICE_BRIDGE_NOT_CONFIGURED" if not bridge else "DISABLED" if not row.enabled
+                  else "OCCUPIED" if busy else "OFFLINE" if not item["online"] else None)
+        item.update(connectionHost=None, canControl=reason is None, controlReason=reason,
+                    canPublish=False, publishAuthorized=bool(granted), currentOperation=operation,
+                    resourceState="remote" if row.device_serial in controlled else state,
+                    publishReason="UNAUTHORIZED" if not granted else "PRECHECK_REQUIRED")
         items.append(item)
     return {"items": items, **_time(session)}
 

@@ -99,3 +99,13 @@ def test_presence_payload_is_validated(db_session: Session) -> None:
             response = report(browser, devices)
             assert response.status_code == 422
             assert response.json()["detail"]["code"] == "INVALID_DEVICE_PRESENCE"
+
+
+def test_presence_is_not_publish_or_control_permission(db_session, monkeypatch):
+    monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_URL", raising=False)
+    binding(db_session, "TESTSTATUS")
+    with client(db_session) as browser:
+        row = list_item(browser, "TESTSTATUS")
+        assert row["canPublish"] is False and row["canControl"] is False
+        assert row["controlReason"] == "DEVICE_BRIDGE_NOT_CONFIGURED"
+        assert row["connectionHost"] is None

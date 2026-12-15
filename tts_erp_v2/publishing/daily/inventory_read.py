@@ -139,6 +139,11 @@ def overview(db: Session, actor: str, business_date: str | None = None, shop: in
                               "online": sum(d["online"] for d in current.values()), "participating": len(devices),
                               "withWork": sum(bool(d["videos"]) for d in devices)}}
         if shop:
+            from .service import list_device_bindings
+
+            today = now.astimezone(ZoneInfo(os.getenv("DAILY_INVENTORY_TZ", "Asia/Shanghai"))).date()
+            result["currentDevices"] = (list_device_bindings(db, actor, {"shopPk": pk})["items"]
+                                        if day == today else [])
             result["holds"] = holds[pk]
             result["unassigned"] = sum(t is None for _, t in material[pk])
             result["deviceRuns"] = []
