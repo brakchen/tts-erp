@@ -150,6 +150,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
             ):
+                target.evaluate("el => { el.style.removeProperty('position'); el.style.removeProperty('top'); }")
                 if not reference and page.viewport_size["width"] == 390:
                     check_spu_mobile_controls(page)
                 capture_spu_columns(target, out, reference)
