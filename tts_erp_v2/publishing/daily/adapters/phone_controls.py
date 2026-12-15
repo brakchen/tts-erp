@@ -82,6 +82,11 @@ def publication_observation(state: dict[str, Any], expected_name: str, code: int
 def human_identity(payload: dict[str, Any], texts: set[str]) -> dict[str, Any]:
     """Identity is the device; only the no-in-flight proof still matters."""
     safe = payload.get("noInFlight") is True
+    if payload.get("executionMode") == "inventory_v2":
+        name = (payload.get("expectedAccount") or "").strip().removeprefix("@").casefold()
+        matches = bool(name and "@" + name in texts)
+        return {"observedAccount": name if matches else None, "incidentVersion": payload.get("incidentVersion"),
+                "noInFlight": safe and matches, "reasonCode": None if matches and safe else "IDENTITY_NOT_VISIBLE"}
     return {"noInFlight": safe, "incidentVersion": payload.get("incidentVersion"),
             "reasonCode": None if safe else "INFLIGHT_REVIEW_REQUIRED"}
 

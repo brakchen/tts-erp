@@ -276,6 +276,25 @@ def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, par
     action.finished_at = now
     action.result = {**prior, "outcome": params.get("outcome"), "facts": facts, "evidenceRefs": refs}
     service._release(db, action, quarantine=not idle)
+    if action.operation == "verify_human_resolution":
+        from tts_erp_v2.db.models.publishing_daily import DailyHold
+        hold = db.get(DailyHold, identifier(action.input["incidentId"]), with_for_update=True)
+        if hold and hold.status == "resolution_check_requested" and hold.version == action.input["incidentVersion"]:
+            expected = (action.input.get("expectedAccount") or "").strip().removeprefix("@").casefold()
+            passed = (idle and facts.get("captchaAbsent") is True and facts.get("incidentVersion") == hold.version
+                      and expected and facts.get("observedAccount") == expected and facts.get("deviceSerial") == action.device_serial)
+            hold.status = "resolved" if passed else "awaiting_human"
+            hold.version += 1
+            if passed:
+                hold.resolved_at, hold.resolved_by = now, actor
+                source = db.get(DailyAction, hold.source_action_id)
+                if source and source.video_task_id and not source.write_intent:
+                    task = db.get(DailyVideoTask, source.video_task_id)
+                    if task.publish_status == "failed_unsubmitted" and task.recovery_round < 3:
+                        task.recovery_round += 1
+                        task.publish_status = "queued"
+                        db.flush()
+                        advance_device(db, batch, row, action.device_serial)
     if action.video_task_id:
         task = db.get(DailyVideoTask, action.video_task_id, with_for_update=True)
         run = prior.get("prepareFacts", {}).get("runId") or action.input.get("runId")

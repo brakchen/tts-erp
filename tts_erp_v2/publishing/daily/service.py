@@ -22,6 +22,7 @@ from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
+    DailyShopRun,
     DailyDeviceBinding,
     DailyEvent,
     DailyExecutionSession,
@@ -134,6 +135,23 @@ def report_device_presence(session: Session, actor: str, params: dict) -> dict:
     return presence_report(session, actor, params)
 
 
+def _binding_runs(session: Session) -> list[DailyShopRun]:
+    return list(session.scalars(select(DailyShopRun).join(DailyBatch, DailyBatch.id == DailyShopRun.batch_id)
+                .where(DailyBatch.phase != "complete", DailyShopRun.closed_at.is_(None))
+                .order_by(DailyShopRun.batch_id, DailyShopRun.shop_pk)
+                .with_for_update(of=DailyShopRun).execution_options(populate_existing=True)))
+
+
+def _block_device(runs: list[DailyShopRun], binding: DailyDeviceBinding, reason: str, now) -> None:
+    serial = binding.device_serial
+    for run in runs:
+        if (run.shop_pk == binding.shop_pk and serial not in run.device_blocks
+                and any(d["deviceSerial"] == serial for d in (run.plan_snapshot or {}).get("devices", []))):
+            run.device_blocks = {**run.device_blocks, serial: {
+                "code": reason, "at": iso(now), "bindingVersion": binding.version, "operation": reason}}
+            run.row_version += 1
+
+
 def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
     serial = require_text(params, "deviceSerial", max_length=64)
     if not _DEVICE_SERIAL_RE.fullmatch(serial):
@@ -153,6 +171,7 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
         raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
 
     def execute() -> dict:
+        runs = _binding_runs(session)
         advisory_lock(session, f"device-binding:{serial}")
         if session.get(ChannelAccount, shop) is None:
             raise DailyError("SHOP_NOT_FOUND", 422)
@@ -181,6 +200,8 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
             )
             session.add(row)
         else:
+            if row.shop_pk != shop or not enabled:
+                _block_device(runs, row, "REBOUND" if row.shop_pk != shop else "DISABLED", database_now(session))
             row.deleted_at = None
             row.shop_pk, row.machine_label, row.machine_index = shop, label, index
             row.enabled, row.updated_by = enabled, actor
@@ -234,6 +255,7 @@ def delete_device_bindings(session: Session, actor: str, params: dict) -> dict:
     items = _delete_items(params)
 
     def execute() -> dict:
+        runs = _binding_runs(session)
         for serial, _ in items:
             advisory_lock(session, f"device-binding:{serial}")
         rows = []
@@ -246,6 +268,7 @@ def delete_device_bindings(session: Session, actor: str, params: dict) -> dict:
             rows.append(row)
         deleted_at = database_now(session)
         for row in rows:
+            _block_device(runs, row, "DELETED", deleted_at)
             row.deleted_at, row.enabled, row.updated_by = deleted_at, False, actor
             row.version += 1
         session.flush()
@@ -1195,10 +1218,11 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
         hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"reasonCode": facts.get("reasonCode"), "evidenceRefs": evidence}, last_seen_at=now)
         session.add(hold)
         session.flush()
-        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=True)
+        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=batch.policy.get("executionMode") != "inventory_v2")
     else:
         hold.last_seen_at = now
-    batch.control_version += 1
+    if batch.policy.get("executionMode") != "inventory_v2":
+        batch.control_version += 1
     batch.row_version += 1
     action.status = "blocked"
     # The executor must positively report returning to a non-running boundary.
@@ -1646,9 +1670,11 @@ def _incident_pair(session: Session, params: dict) -> tuple[DailyHold, DailyBatc
     initial = session.get(DailyHold, hid)
     if initial is None or initial.kind != "captcha" or initial.batch_id is None:
         raise DailyError("INCIDENT_NOT_FOUND", 404)
-    batch = batch_get(session, initial.batch_id)
-    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).execution_options(populate_existing=True))
+    batch = session.get(DailyBatch, initial.batch_id, with_for_update=True)
+    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).with_for_update().execution_options(populate_existing=True))
     assert hold is not None
+    if batch.policy.get("executionMode") == "inventory_v2" and type(params.get("rowVersion", params.get("expectedVersion"))) is not int:
+        raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
     _version(params, hold.version)
     if hold.status == "resolved":
         raise DailyError("INCIDENT_ALREADY_RESOLVED")
@@ -1678,10 +1704,17 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
         source = session.get(DailyAction, hold.source_action_id)
         if source is None:
             raise DailyError("INCIDENT_SOURCE_MISSING")
+        extras = {}
+        if batch.policy.get("executionMode") == "inventory_v2":
+            from .repository import manual_device_busy
+            if manual_device_busy(session, hold.scope_key):
+                raise DailyError("HUMAN_CONTROL_NOT_RETURNED")
+            extras = {"executionMode": "inventory_v2", "expectedAccount": source.input.get("expectedAccount"),
+                      "planHash": source.input.get("planHash")}
         hold.status = "resolution_check_requested"
         hold.requested_by = actor
         hold.version += 1
-        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key})
+        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={**extras, "incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key})
         hold.recheck_action_id = action.id
         add_event(session, actor=actor, kind="human.recheck_requested", batch_id=batch.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "actionId": str(action.id), "rowVersion": hold.version})
         return {**_hold_wire(hold), **_time(session)}

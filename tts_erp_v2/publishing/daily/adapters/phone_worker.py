@@ -262,7 +262,8 @@ def main() -> int:
                     # A hold-resolution check must not navigate, switch, or close a
                     # scene. Only accept the expected username already in this tree.
                     texts = {str(n.get("text", "")).strip().casefold() for n in tree.iter()}
-                    return {**facts, "captchaAbsent": True, **human_identity(payload, texts)}
+                    identity_input = {**payload, "noInFlight": tree_is_idle(tree)} if inventory else payload
+                    return {**facts, "captchaAbsent": True, **human_identity(identity_input, texts)}
                 observed = step("human_resolution" if operation == "verify_human_resolution" else "observe", inspect)
                 if inventory and operation == "precheck_device" and observed.get("deviceReady"):
                     originals = observed["screenOriginals"]

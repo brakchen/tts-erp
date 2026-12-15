@@ -159,3 +159,5 @@ v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取
 v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_account、prepare 和 submit 的 observation。许可最长 5 秒，执行端预留 250 毫秒并在点击前复核心跳。进程重启或许可不确定时不重用。submitted_at 采用服务端收到可信点击回执的时间，不能作为作品确认凭证。
 
 失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。核验必须有匹配运行、账号、标记、平台作品 ID 和证据引用；未能确认时保留待核，按 15、60、180 秒有界复查。
+
+停用、改绑或删除后，已分配的设备当日阻断，即使重新绑定也不解除。ack 只记接手。交还后提交 request-recheck 时带 expectedVersion、controlReturned=true，观察当前账号并独立检查在途状态。远控不强占 v2 租约。
