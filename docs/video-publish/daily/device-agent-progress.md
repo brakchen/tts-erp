@@ -255,3 +255,8 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - feature/astra 4382d182。已确认两台独立小米 6，均走 Wi-Fi ADB 5555。3 次扫描去重正常。未更改安装包或本机服务。
 - 在 outputs/astra-evidence/package-2.0.8 运行 probe208.exe '-test.run=TestReviewPhysical208' '-test.v' '-test.timeout=65s' 和 dual208.exe '-test.run=TestDualLease208' '-test.v' '-test.timeout=140s' 均通过。证据 dual.log、dual-lease.log。后者使用同版 Go 控制器与真实 scrcpy，102.51 秒，两路分别收到 317、480 帧。交叉身份输入被拒绝，20/40/60/80 秒各本地续租，第 93 秒后两机按键分别验证前台变化、恢复和另一台不变。断开第一路后第二路再次操作通过，最终全部关闭。
 - 已补齐单 Windows 主机双真机本地开流及输入。续租由测试程序注入，未走线上 ERP。下一项 T34 WAIT-HW/CI 仍含浏览器与网关完整链路、干净 Windows 安装回退、签名、CI、双物理主机及长稳。
+### 2.0.8 T34 双机浏览器与网关实测
+- feature/astra 5842f710，设备功能基线 4382d182。WSL 临时副本运行 scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents/test_live208.py，临时库已回收。证据 outputs/astra-evidence/package-2.0.8/e2e/verification.log。最初页面误经节点鉴权的测试挂载已改正。
+- 本地临时证书、测试账号与绑定、临时节点身份，挂载 ERP 构建资源及测试页面外壳，非控制辅助数据用替身。两个 Edge 标签页走真实登录、设备绑定查询、领票、WSS 网关、ERP 心跳和释放。Windows Go 测试进程用 runConnected，注入临时 TLS 信任与日志，执行节点启动、配置拉取回执、ADB 发现、真实控制和续租。无手工续租和时钟推进。
+- 2 个会话，10 次心跳 HTTP 200，两个节点端会话各成功续租 5 次。数据库按时点采样到两路各 4、5 次延期，首路第 5 次后先关闭。第 94 秒同一 sid 和代次剩余约 73、75 秒，均能按键且对方前台不变。单路释放后另一台仍可操作。两条租约均清理，手机仍保持 ADB Wi-Fi 连接。未改生产或安装包。
+- 下一步仍为 T34 的 Windows 干净虚机安装回退、CI、签名和长稳等未验收项，本次不覆盖生产反向代理或已安装 SCM 服务。
