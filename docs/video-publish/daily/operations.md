@@ -193,11 +193,3 @@ T22 依赖独立手机仓库提交 b1c04b6d4f524b4cc591d1c0be8a046af000284e。ER
 3. submit-proof --action-id <原动作> --ref <ref> 会向 ERP 提交已有凭据，仅在授权对账时运行。沿用原 reconcile 路由且 evidenceOnly 为真。必须有原店和设备范围、coordinate_daily 权限。此模式只补证，不释放租约、不清除暂停、不重发。平台 ID 冲突时核对原记录，保留待核，严禁手工改 ID。
 
 离线契约样本 tests/publishing_daily/TEST_display_receipt.json 来自手机 test_publication_proof.ProofTests 的模拟传输，不可用于真实验收。
-
-### 用已有 TikTok Shop 卖家授权查候选 ID
-
-在每日视频店铺详情查看店铺视频分析授权状态。状态只读已绑定 App 版本和店铺的权限记录，空到期时间不代表令牌一定有效。具有 readwrite 及本店访问范围的用户可在待核文件旁显式点击“查店铺作品 ID”。刷新页面不会调用上游。GET /v2/daily-video/days/{batch_id}/shops/{shop_pk}/items/{publication_key}/shop-video 不接受外部用户名、密钥及标记参数。
-
-后端复用现有店铺令牌、App 签名和 shop_cipher，要求 data.shop_analytics.public.read。查询 [Get Shop Video Performance List](https://partner.tiktokshop.com/docv2/page/get-shop-video-performance-list-202605)，按业务日及前一天过滤，最多 10 页，每页 100 条。只接受与原账号和标题中完整唯一标记相符的字符串 ID。平台分析数据可能滞后，不能保证覆盖未挂商品视频。候选不写入任务，不能改变待核计数、替代原运行核验、释放租约或触发重发。
-
-缺少权限时在店铺对应 App 检查 TikTok Shop Analytics，按[逐店授权说明](../../api/tiktok-shop-oauth.md)重新授权，勿复制令牌。上游拒绝时先检查凭据、市场和应用权限。若需覆盖账号公开作品，另按手机 API 的 Display API 流程授权。严禁把卖家令牌传给 Display API。

@@ -110,8 +110,6 @@ def required_role(method: str, route_path: str) -> Role | None:
     if path.startswith("/miaoshou/callback"):
         return None
     if path.startswith("/v2/daily-video/"):
-        if path.rstrip("/").endswith("/shop-video"):
-            return Role.READWRITE
         if path.startswith(("/v2/daily-video/executor-grants", "/v2/daily-video/controls")):
             return Role.READWRITE
         return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE

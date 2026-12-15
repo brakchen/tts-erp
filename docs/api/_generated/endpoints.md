@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 236 |
-| 操作（method × path） | 261 |
+| 路径 | 235 |
+| 操作（method × path） | 260 |
 | 模型（components.schemas） | 150 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 118 / readwrite 134 / admin 3
+角色分布：公开 6 / readonly 117 / readwrite 134 / admin 3
 
 ## 端点
 
@@ -2116,32 +2116,6 @@ Ensure the day's root batch; publishing hosts register videos as they go.
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/daily-video/days/{batch_id}/shops/{shop_pk}/items/{publication_key}/shop-video` — Shop Video Candidate
-
-- 角色：`readonly`
-- 标签：daily-video
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-| shop_pk | path | 是 | integer | — |
-| publication_key | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Explicit read of a pending video's Shop Analytics candidate. Never confirms or publishes.
-```
 
 ### `GET /v2/daily-video/device-bindings` — Device Bindings
 

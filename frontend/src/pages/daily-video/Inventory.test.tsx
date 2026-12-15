@@ -65,20 +65,3 @@ it('preserves exact platform ID and shows only the evidence reference', async ()
   expect(screen.getByText(/作品 ID 已归属其他视频/)).toBeVisible();
   expect(screen.getByText(/请勿重发/)).toBeVisible();
 });
-
-it('only requests a Shop candidate on explicit click and keeps verification pending', async () => {
-  const shop = {shopPk: 7, shopName: 'TEST_7', devices: {}, closeout: {}, deviceRuns: [], shopAnalytics: 'granted'};
-  const items = [{publicationKey: 'k', bucket: 'pendingVerification'}];
-  const requests = vi.fn(async url => new Response(JSON.stringify(String(url).endsWith('/shop-video')
-    ? {state: 'candidate', candidateId: '7123456789012345678'}
-    : String(url).includes('/items') ? {items, nextCursor: null, asOf: view.updatedAt}
-    : String(url).includes('/shops/') ? shop : {...view, batchId: 'TEST', shops: [shop]})));
-  vi.stubGlobal('fetch', requests);
-  render(<Inventory root="/tts" auto={false} visible revision={0} control={vi.fn()} />);
-  fireEvent.click(await screen.findByText('查看清单'));
-  const button = await screen.findByText('查店铺作品 ID');
-  expect(requests.mock.calls.some(([url]) => String(url).endsWith('/shop-video'))).toBe(false);
-  fireEvent.click(button);
-  expect(await screen.findByText(/候选作品 ID 7123456789012345678 · 仍待核验/)).toBeVisible();
-  expect(screen.getByText(/请勿重发/)).toBeVisible();
-});
