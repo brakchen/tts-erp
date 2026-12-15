@@ -110,10 +110,11 @@
   width: 100%;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
 }
 .fc th,
 .fc td {
+  text-align: center;
+  vertical-align: middle;
   border-bottom: 1px solid var(--line);
   padding: 12px;
 }
@@ -122,7 +123,6 @@
   background: color-mix(in srgb, var(--ink) 4%, var(--paper));
 }
 .fc tr > :first-child {
-  text-align: left;
   position: sticky;
   left: 0;
   background: var(--paper);
@@ -261,5 +261,68 @@
     grid-column: span 3;
     width: 100%;
     padding-inline: 4px;
+  }
+}
+
+.fc-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fc-sort + .fc-sort {
+  margin-left: 12px;
+}
+.fc-sort span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.fc-sort:hover,
+.fc-sort[aria-pressed='true'],
+.fc-sort[aria-pressed='true'] span {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.fc-bars.fc-compact {
+  gap: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+.fc-compact button {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.fc-compact i {
+  left: 12%;
+  width: 76%;
+  max-width: 32px;
+  inset-inline: 0;
+  margin-inline: auto;
+}
+.fc-axis {
+  position: relative;
+  height: 24px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.fc-axis span {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.fc-axis span:first-child {
+  transform: none;
+}
+.fc-axis span:last-child {
+  transform: translateX(-100%);
+}
+@container (max-width: 420px) {
+  .fc-axis span:nth-child(even) {
+    display: none;
   }
 }

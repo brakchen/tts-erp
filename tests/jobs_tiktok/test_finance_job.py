@@ -1602,3 +1602,112 @@ def test_next_profit_readers(db_session, monkeypatch):
     monkeypatch.setattr(source, "FINANCE_NEXT_READ", True)
     assert source.added_charge(db_session, bill.transaction_pks, revised.transaction_pks)
     assert next(receipt._payments(db_session, (order.id,), cutoff))[1] == original
+
+@pytest.mark.parametrize("promote", [False, True])
+def test_finance_split_shipping_statements(db_session, promote):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.center import Reader
+    from tts_erp_v2.api.v2.finance_models import Shop
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    stores = {shop: Shop(shopPk=str(shop), label="TEST_shop")}
+    now = datetime.now(UTC)
+    bill = _statement_payload("TEST_DETAIL")
+    bill.update(
+        revenue_amount="120", net_sales_amount="120", settlement_amount="100",
+        adjustment_amount="0", fee_amount="-20", shipping_cost_amount="0",
+        payment_status="PROCESSING" if promote else "PAID",
+    )
+    if not promote:
+        bill["payment_id"] = "TEST_PAY"
+    tx = {"id": "TEST_TX", "type": "ORDER", "order_id": "TEST_ORDER",
+          "order_create_time": 1700000000, "settlement_amount": "100"}
+    writer.statement(db_session, shop, bill, [tx], now - timedelta(minutes=1))
+    raw_id = db_session.scalar(text(
+        "SELECT raw_record_id FROM finance_next.settlement_statements WHERE shop_pk=:pk"
+    ), {"pk": shop})
+    money = {"value": "100", "currency": "USD"}
+    writer.payout(db_session, shop, {"id": "TEST_PAY", "amount": money, "status": "PAID",
+                  "settlement_amount": money, "paid_time": 1700001100}, raw_id, now)
+
+    def reader(**params):
+        return Reader(db_session, stores, {
+            "resource": "overview", "currency": "USD", "all_time": True,
+            "as_of": db_session.scalar(text("SELECT clock_timestamp()")), **params,
+        }, 1)
+
+    before = reader()
+    split = dict(bill, id="TEST_SPLIT", payment_id="TEST_PAY", payment_status="PAID",
+                 fee_amount="-15", shipping_cost_amount="-5")
+    writer.statement(db_session, shop, split, [], now)
+    assert before.listing("statements")["items"][0]["aliasId"] is None
+    current = reader()
+    assert current.metadata()[0]["bills"] == 1
+    assert current.overview()["totals"]["billedAmount"] == "100.0000"
+    assert reader(payout_id="TEST_PAY").detail("payout")["total"] == 1
+    assert reader(payout_id="TEST_PAY").detail("payout")["item"]["check"] == "MATCH"
+    assert current.listing("orders")["items"][0]["paidNet"] == "100.0000"
+    for key in ("TEST_DETAIL", "TEST_SPLIT"):
+        selected = reader(q=key, statement_id=key)
+        assert selected.lookup()["total"] == 1
+        for kind in ("statements", "payouts", "transactions"):
+            assert selected.listing(kind)["total"] == 1
+        detail = selected.detail("statement")
+        assert detail["item"]["aliasId"] == "TEST_SPLIT"
+        assert detail["item"]["statementId"] == "TEST_DETAIL"
+        assert detail["total"] == 1
+        assert detail["items"][0]["status"] == "PAID"
+
+    if not promote:
+        # Distinct bills are possible even with the same shipping signature.
+        double = dict(money, value="200")
+        writer.payout(db_session, shop, {"id": "TEST_PAY", "amount": double, "status": "PAID",
+                      "settlement_amount": double, "paid_time": 1700001100}, raw_id, now)
+        assert reader().listing("statements")["total"] == 2
+        assert reader(payout_id="TEST_PAY").detail("payout")["item"]["check"] == "MATCH"
+        return
+
+    # A detail with the wrong transaction sum must not block the valid pair.
+    writer.statement(db_session, shop, dict(bill, id="TEST_BAD"),
+                     [dict(tx, id="TEST_BAD_TX", settlement_amount="90")], now - timedelta(minutes=1))
+    assert reader().listing("statements")["total"] == 2
+    # A different breakdown with the same date and net is not a format change.
+    writer.statement(db_session, shop, dict(split, id="TEST_OTHER", fee_amount="-14", payment_id="TEST_OTHER_PAY"), [], now)
+    assert reader().listing("statements")["total"] == 3
+    # An unobserved payout is not evidence for a payment status promotion.
+    writer.statement(db_session, shop, dict(split, id="TEST_UNKNOWN", payment_id="TEST_MISSING"), [], now)
+    assert reader().listing("statements")["total"] == 4
+    assert reader(statement_id="TEST_DETAIL").detail("statement")["item"]["status"] == "PAID"
+    # Multiple possible matches are ambiguous, so preserve every original.
+    writer.statement(db_session, shop, dict(split, id="TEST_AMBIGUOUS"), [], now)
+    assert reader().listing("statements")["total"] == 6
+
+
+@pytest.mark.parametrize("status", ["PAID", "PROCESSING"])
+def test_finance_shipping_pair_without_reference(db_session, status):
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    now = datetime.now(UTC)
+    bill = dict(_statement_payload("TEST_ORIGINAL"), payment_status=status,
+                revenue_amount="0", net_sales_amount="0", adjustment_amount="0",
+                settlement_amount="-5", fee_amount="-5", shipping_cost_amount="0")
+    tx = dict(_transaction_payload("TEST_TX"), settlement_amount="-5", type="ORDER")
+    writer.statement(db_session, shop, bill, [tx], now)
+    split = dict(bill, id="TEST_SHIPPING", fee_amount="0", shipping_cost_amount="-5")
+    writer.statement(db_session, shop, split, [], now)
+    scope = Scope((shop,), db_session.scalar(text("SELECT clock_timestamp()")))
+    row = query(db_session, "statements", scope).one()
+    assert row["external_statement_id"] == "TEST_ORIGINAL"
+    assert row["alias_id"] == "TEST_SHIPPING"
+    assert row["payment_status"] == status
+    assert row["link_state"] == "NO_REFERENCE"

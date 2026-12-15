@@ -6687,6 +6687,7 @@ POST body for ``/v2/admin/shops/register``.
 | --- | --- | --- | --- |
 | shop | `Shop` | 是 | — |
 | statementId | string | 是 | — |
+| aliasId | string nullable | 否 | — |
 | statementTime | string | 是 | — |
 | currency | string | 是 | — |
 | net | string nullable | 是 | — |
