@@ -482,6 +482,8 @@ RULES: tuple[RoutePageRule, ...] = (
         (),
         "豁免：运维端点，无页面语义",
     ),
+    RoutePageRule(READ_METHODS, "/v2/alibaba/refunds", (), _codes("alibaba-refunds"), "1688 退款核对"),
+    RoutePageRule(READ_METHODS, "/v2/alibaba/refunds/", (), _codes("alibaba-refunds"), "退款详情及日志"),
     # ── /v2/buy-assistant ─────────────────────────────────────────────
     RoutePageRule(
         ALL_METHODS,

@@ -47,6 +47,7 @@ from tts_erp_v2.api.v2 import (
     ad_daily,
     admin,
     after_sales,
+    alibaba_refunds,
     alibaba_sync,
     analytics,
     auth,
@@ -139,6 +140,7 @@ def _build_routes(app: FastAPI) -> None:
     # Chrome 扩展订单/物流/结算数据同步（readwrite；与 analytics 同级）。
     # 详见 docs/archive/chrome-ext-order-sync-design.md。
     app.include_router(order_sync.router)
+    app.include_router(alibaba_refunds.router)
     # buy-assistant 插件（妙手 ERP 采购助手）退款管理台账（GET readonly，写 readwrite）。
     app.include_router(buy_assistant.router)
     # alibaba-collector 插件（1688 买家订单采集）数据同步（readwrite；与 order-sync 同级）。

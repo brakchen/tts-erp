@@ -38,7 +38,8 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-configs", "配", "拦截配置", "数据工具"),
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
-    PageDef("buy-assistant-refunds", "退", "1688 退款同步", "数据工具"),
+    PageDef("alibaba-refunds", "核", "1688 退款核对", "数据工具"),
+    PageDef("buy-assistant-refunds", "退", "采购助手退货标记", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
@@ -101,7 +102,7 @@ def required_page_permissions(route_path: str) -> tuple[str, ...]:
 def permission_catalog() -> list[dict]:
     """全部页面权限点目录（角色编辑表单的勾选清单，同源于侧边栏注册表）."""
     return [
-        {"code": p.permission_code, "label": p.label, "group": p.group} for p in PAGES
+        {"code": p.permission_code, "label": p.label + ("（全部采购账号）" if p.page_id == "alibaba-refunds" else ""), "group": p.group} for p in PAGES
     ]
 
 
@@ -110,7 +111,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "alibaba-refunds"}),
     ),
     "viewer": (
         "readonly",

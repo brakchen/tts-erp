@@ -7,6 +7,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'focused-spus': () => import('../pages/spu-profitability'),
   'bi-cockpit': () => import('../pages/bi-cockpit'),
   'intercept-stats': () => import('../pages/intercept-stats'),
+  'alibaba-refunds': () => import('../pages/alibaba-refunds'),
   'buy-assistant-refunds': () => import('../pages/buy-assistant-refunds'),
   'after-sales': () => import('../pages/after-sales'),
   shops: () => import('../pages/shops'),

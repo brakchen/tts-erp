@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 205 |
-| 操作（method × path） | 232 |
+| 路径 | 209 |
+| 操作（method × path） | 236 |
 | 模型（components.schemas） | 116 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 98 / readwrite 128
+角色分布：公开 6 / readonly 102 / readwrite 128
 
 ## 端点
 
@@ -526,6 +526,69 @@ Submit queued shop runs to the worker and keep legacy dispatch otherwise.
 ```text
 批量查业务表存在性：id → bool。
 ```
+
+### `GET /v2/alibaba/refunds` — Listing
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| scope | query | 否 | string enum[today, older, all] | default='today' |
+| q | query | 否 | string | default='' |
+| titleType | query | 否 | string nullable | maxLength=100 |
+| multipleOnly | query | 否 | boolean | default=False |
+| pickupDate | query | 否 | string nullable | pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$' |
+| offset | query | 否 | integer | default=0, min=0, max=9223372036854775807 |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/detail` — Detail
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 是 | string | minLength=1, maxLength=128, pattern='\\S' |
+| refundId | query | 是 | string | minLength=1, maxLength=128, pattern='\\S' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/logs` — Logs
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| limit | query | 否 | integer | default=10, min=1, max=50 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/analytics/spu-roi` — List Spu Roi
 
@@ -3465,6 +3528,17 @@ Render after the existing readonly/page-permission gates.
 tiktok.after_sales 同步任务每 15 分钟更新）。
 已迁移内容在 frontend/src/pages/after-sales/。
 ```
+
+### `GET /v2/pages/alibaba-refunds` — Alibaba Refunds Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/bi-cockpit` — Bi Cockpit Page
 
