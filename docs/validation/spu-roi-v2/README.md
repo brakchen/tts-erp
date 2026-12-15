@@ -58,7 +58,9 @@
 以下命令按阶段执行，退出码均为 0。后端使用 WSL 同步副本与隔离 PostgreSQL。
 
 - `bash scripts/test_isolated.sh fast` 分批指定 SPU ROI V2、模型利润、驾驶舱、广告投放、访问控制、页面、关注读写及报表测试。
-- `npm --prefix frontend run test:unit -- --maxWorkers=2` 全量 90 文件、953 测试。补充旧链接回归后，重跑 SPU 目录 8 文件、110 测试通过。
+- `npm --prefix frontend run test:unit -- --maxWorkers=2` 全量 90 文件、953 测试。补充旧链接回归后，再补关键词回归。共享主机首次并发运行超时，改用 --maxWorkers=1 --testTimeout=20000 后 SPU 目录 8 文件、111 测试通过。
+- 原型元数据、FX 和 V2 报表复测 26 项通过。空清单在授权后直接返回，不依赖汇率。
+- 离线视觉对比保留原始截图与交互、几何检查。仅当旧版缺少当前利润与退款率两列时，用额外截图对齐共有列，固定商品行高以消除亚像素取整差异，独立校验新列位置和可见性。390、1440、2560 三种宽度、三个页面通过。
 - `npm --prefix frontend run typecheck`、`npm --prefix frontend run build`、`python scripts/dump_api_contract.py --check`、变更 Python 文件 Ruff 检查。
 
 未连接真实线上店铺。回退时配套恢复前后端，保留仅关注用户的范围限制与已确认的名单修改。无需删表或重写历史。发布和回退均需另行授权。

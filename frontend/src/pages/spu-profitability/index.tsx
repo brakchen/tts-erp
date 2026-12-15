@@ -146,7 +146,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }
   function applyIds(ids: string[], keyword = "") {
     if (blocked) return;
-    update({ spuIds: ids, keyword }); setRevision((value) => value + 1); const url = new URL(location.href); url.searchParams.delete('q'); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
+    update({ spuIds: ids, keyword }); setRevision((value) => value + 1); const url = new URL(location.href);
+    if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
+    if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
   function commitDates(start: string, end: string, presetId?: string) {
     const url = new URL(location.href);
@@ -183,9 +185,10 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }, [empty, priceCapability, query.sort]);
   const [filterKey, setFilterKey] = useState(0);
   const write = bootstrap.roleCapabilities?.readwrite === true;
-  const focus = useFocusedSpus(root, shop?.id ?? '', write && !!data && !blocked && !overview.loading, () => {
+  const focus = useFocusedSpus(root, shop?.id ?? '', write, () => {
     setPickedIds([]); setQuery(old => ({ ...old, offset: 0 })); setRevision(n => n + 1);
   }, selectionFence);
+  const rowWriteDisabled = focus.disabled || !data || blocked || overview.loading;
   const report = optionalRecord(meta.reportScope);
 
   const presetOptions = datePresets(today);
@@ -251,8 +254,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
 
       {data && data.total === 0 && <p>没有符合筛选条件的商品
         <Button onPress={() => { setFilterKey(n => n + 1); update({ ...clearFilters, spuIds: [] }); applyIds([]); }}>清空筛选</Button></p>}
-      {shop && write && !focused && pickedIds.length > 0 && <Button isDisabled={focus.disabled || pickedIds.length > 500} onPress={() => void focus.save(pickedIds, [])}>关注已选 {pickedIds.length} 个</Button>}
-      <ProfitabilityTable modelProfit toggle={shop && write ? focus.toggle : undefined} saving={focus.disabled} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
+      {shop && write && !focused && pickedIds.length > 0 && <Button isDisabled={rowWriteDisabled || pickedIds.length > 500} onPress={() => void focus.save(pickedIds, [])}>关注已选 {pickedIds.length} 个</Button>}
+      <ProfitabilityTable modelProfit toggle={shop && write ? focus.toggle : undefined} saving={rowWriteDisabled} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />

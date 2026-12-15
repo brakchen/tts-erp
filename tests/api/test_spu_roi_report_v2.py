@@ -57,10 +57,14 @@ def test_scope(pair, roi, db_session):
         assert roi(**params, **filters)["totals"] == focus["totals"]
 
 
-def test_empty_and_large(db_session, roi):
+def test_empty_and_large(db_session, roi, monkeypatch):
+    from tts_erp_v2.analytics.spu_profitability import _context
+
     shop, pk = model.book._store(db_session, 3)
     params = {"shop_pk": shop, "report_version": 2, "scope": "focused", "limit": 50}
-    empty = roi(**params)
+    with monkeypatch.context() as guard:
+        guard.setattr(_context, "_resolve_fx_basis", lambda _: pytest.fail("empty scope needs no FX"))
+        empty = roi(**params)
     assert empty["meta"]["reportScope"]["emptyFocus"] and empty["totals"] == {}
     model._focus(db_session, (shop, pk), *(model._extra(db_session, shop, str(i)) for i in range(500)))
     result = roi(**params)

@@ -98,13 +98,14 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
               const ids = parseIds(event.currentTarget.value);
               if (!ids.length) return;
               event.preventDefault();
-              if (ids.length === 1 && !/^\d+$/.test(ids[0])) onApply([], query.trim()); else void resolveIds(ids);
+              if (ids.every(id => /^\d+$/.test(id)) || /[,，]/.test(query)) void resolveIds(ids);
+              else onApply(draft, draft.length ? '' : query.trim());
             }} />
         </div>
       </TextField>
       <div className="flex flex-wrap items-center gap-2"><Button id="btn-spu-apply" className={unapplied ? 'erp-spu-apply-pending' : undefined} isDisabled={disabled} onPress={() => {
         const value = query.trim();
-        if (!draft.length && /^\d+$/.test(value)) onApply([value]);
+        if (!draft.length && /^\d+$/.test(value)) { setQuery(''); setDraft([value]); onApply([value]); }
         else onApply(draft, draft.length ? '' : value);
       }}>查询</Button><Button id="btn-spu-clear" variant="secondary" isDisabled={!shopPk || cooldown || blocked} onPress={() => { cancelResolution(); setDraft([]); setQuery(''); setNotice(''); onApply([]); }}>清空</Button>{unapplied && <span className="erp-spu-pending">有未应用的 SPU 选择，点击查询生效</span>}</div>
     </div>

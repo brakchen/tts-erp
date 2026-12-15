@@ -784,3 +784,19 @@ it('chunks exact ids in groups of 25 and preserves unknown, duplicate and leadin
   expect(requests).toEqual([ids.slice(0,25).join(','),ids[25]]);
   expect(calls.some(c=>c.init?.method==='PATCH')).toBe(false);
 });
+
+it('keeps submitted title words in the URL and clears a removed numeric ID', async () => {
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText('TEST_RESULT');
+  const input = screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' });
+  fireEvent.change(input, { target: { value: 'Travel Backpack' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(new URL(location.href).searchParams.get('q')).toBe('Travel Backpack'));
+  fireEvent.change(input, { target: { value: '12345' } });
+  fireEvent.click(screen.getByRole('button', { name: '查询' }));
+  expect(input).toHaveValue('');
+  fireEvent.click(await screen.findByRole('button', { name: '移除 SPU 12345' }));
+  fireEvent.click(screen.getByRole('button', { name: '查询' }));
+  expect(new URL(location.href).searchParams.has('spu_ids')).toBe(false);
+  expect(new URL(location.href).searchParams.has('q')).toBe(false);
+});

@@ -159,10 +159,6 @@ def _query_spu_roi(
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
-    fx_basis = _context._resolve_fx_basis(sess)
-    fx_usd_cny = fx_basis.usd_cny
-    fx_usd_vnd = fx_basis.usd_vnd
-    vnd_per_cny = fx_usd_vnd / fx_usd_cny
     focus_mode = report_v2 and isinstance(selection, FocusedSelection)
     catalog_q = q if shop_pk is None and not report_v2 else None
     preflight_queries = {
@@ -215,6 +211,10 @@ def _query_spu_roi(
     focused_pks = frozenset(int(row["spu_pk"]) for row in focus_catalog)
     if focus_mode and shop_pk is not None and not focused_pks:
         return EmptyFocusedOverview(shop_pk, w_start, w_end, calculated_at)
+    fx_basis = _context._resolve_fx_basis(sess)
+    fx_usd_cny = fx_basis.usd_cny
+    fx_usd_vnd = fx_basis.usd_vnd
+    vnd_per_cny = fx_usd_vnd / fx_usd_cny
     reporting_timezone = REPORTING_TIMEZONE
     fee_table_available = bool(next(iter(preflight["fee_table"][0].values())))
     price_table_available = shop_pk is not None and bool(
