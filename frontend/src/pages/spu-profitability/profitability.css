@@ -139,3 +139,17 @@
 .erp-copy-id { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 11px; line-height: 18px; cursor: pointer; }
 .erp-copy-id:hover { border-color: var(--muted); color: var(--ink); }
 .erp-copy-id:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.erp-scope-bar { border-bottom: 1px solid var(--rule); padding-block: 6px; }
+.erp-scope-bar [aria-pressed=true] { box-shadow: inset 0 -3px currentColor; border-radius: 0; font-weight: 650; }
+.erp-focus-drawer { justify-content: flex-end; padding: 0; }
+.erp-focus-drawer [role=dialog] { max-width: min(100vw, 30rem); height: 100dvh; max-height: 100dvh; border-radius: 0; }
+.erp-order-risk .erp-profit-metrics > div:has(#sum-return-count) { padding-left: .65rem; }
+.erp-profit-frozen button[aria-pressed=true] { color: #b6770d; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; }
+@media (max-width: 760px) {
+  .erp-overview-grid:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .erp-overview-grid .erp-order-risk { grid-column: 1/-1; }
+  .erp-overview-grid .erp-profit-metrics > div { flex-wrap: wrap; }
+  .erp-overview-grid dd { overflow-wrap: anywhere; }
+}

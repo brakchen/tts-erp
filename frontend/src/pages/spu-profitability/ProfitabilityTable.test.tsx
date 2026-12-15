@@ -61,7 +61,7 @@ it('toggles all six price columns and uses API keys for keyboard sorting', async
   const view = render(<ProfitabilityTable {...props} rows={rows} />);
   expect(screen.queryByText('采购价平均值')).toBeNull();
   view.rerender(<ProfitabilityTable {...props} rows={rows} prices />);
-  expect(screen.getAllByRole('columnheader')).toHaveLength(18);
+  expect(screen.getAllByRole('columnheader')).toHaveLength(20);
   expect(screen.getByText(/≈32/)).toBeVisible();
   const header = screen.getByText('采购价平均值').closest('th')!;
   header.focus();

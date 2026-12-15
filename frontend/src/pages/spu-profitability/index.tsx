@@ -9,6 +9,8 @@ import type { PageProps } from '../../shared/contracts';
 import { decodeReportV2, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
 import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, rollingRange, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, type Profile, type Query } from './query';
 import { useRead } from './useRead';
+import FocusManager, { FocusStatus } from './FocusManager';
+import { useFocusedSpus } from './useFocusedSpus';
 import ReportScopeBar from './ReportScopeBar';
 import Selection from './Selection';
 import { FeeFacts, Summary } from './Summary';
@@ -119,7 +121,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     if (blocked) return;
     setQuery(old => ({ ...old, ...patch, offset: patch.offset ?? 0 }));
   }
-  const clearFilters = { spuIds: [], keyword: '', listingStatus: 'all', adDelivery: 'all' } as const;
+  const clearFilters = { keyword: '', listingStatus: 'all', adDelivery: 'all' } as const;
   function changeScope(next: boolean) {
     if (next === focused || !canStore) return;
     update({ ...clearFilters, spuIds: [], singleShopView: next ? 'focused' : 'shop' });
@@ -142,11 +144,19 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     }
     history.replaceState(null, '', url);
   }
-  function applyIds(ids: string[]) {
+  function applyIds(ids: string[], keyword = "") {
     if (blocked) return;
-    update({ spuIds: ids }); setRevision((value) => value + 1); const url = new URL(location.href); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
+    update({ spuIds: ids, keyword }); setRevision((value) => value + 1); const url = new URL(location.href); url.searchParams.delete('q'); if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
-  function commitDates(start: string, end: string, presetId?: string) { update({ wStart: start, wEnd: end, datesTouched: true, presetId }); }
+  function commitDates(start: string, end: string, presetId?: string) {
+    const url = new URL(location.href);
+    if (presetId && presetId !== 'all') {
+      url.searchParams.delete('w_start'); url.searchParams.delete('w_end');
+    } else {
+      url.searchParams.set('w_start', start); url.searchParams.set('w_end', end);
+    }
+    history.replaceState(null, '', url);
+    update({ wStart: start, wEnd: end, datesTouched: true, presetId }); }
   // Typing a date range is one gesture; commit once after the input settles
   // instead of firing a full recompute per keystroke. Blur commits immediately.
   function scheduleDates(start: string, end: string) {
@@ -167,6 +177,14 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     preset(day, day, 'today');
   }
   const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
+  useEffect(() => {
+    if (priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) update({sort:'roi_real'});
+  }, [priceCapability, query.sort]);
+  const [filterKey, setFilterKey] = useState(0);
+  const write = bootstrap.roleCapabilities?.readwrite === true;
+  const focus = useFocusedSpus(root, shop?.id ?? '', write && !!data && !blocked && !overview.loading, () => {
+    setPickedIds([]); setQuery(old => ({ ...old, offset: 0 })); setRevision(n => n + 1);
+  }, selectionFence);
   const report = optionalRecord(meta.reportScope);
   const empty = report.emptyFocus === true;
   const presetOptions = datePresets(today);
@@ -180,11 +198,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
       </div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
-      </div>
-      <div className="erp-profit-toolbar">
-      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
-      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
-      {hasShopScope && !focused && <Selection key={query.shopPk} root={root} shopPk={shop?.id ?? ''} allShops={allShops} focused={false} canWrite={false} blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} onFocused={() => {}} />}
       </div>
     </section>;
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数选择控件随统计投影下线隐藏
@@ -206,16 +219,39 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   return <div className="erp-page" data-page-profile={focused ? 'focused-spus' : 'standard-roi'}>
     {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：projectionControl={projectionControl} */}
     {filterBar}
-    <ReportScopeBar all={allShops} focused={focused} store={canStore} disabled={!hasShopScope || blocked} count={report.focusedCount} change={changeScope} />
+    <ReportScopeBar all={allShops} focused={focused} store={canStore} disabled={!hasShopScope || blocked} count={report.focusedCount} change={changeScope}
+      manage={shop ? () => focus.setOpen(true) : undefined} />
+    {shop && (focus.open ? <FocusManager key={shop.id} root={root} shop={shop.id} name={displayShopName(shop, shop.shop_id)} write={write} focus={focus}
+      show={() => { focus.setOpen(false); changeScope(true); }} /> : <FocusStatus focus={focus} />)}
+    {overview.loading && <div className="min-h-24 animate-pulse" aria-label="经营数据加载中">正在重新计算经营数据…</div>}
     {empty ? <section className="erp-panel"><h2>本店还没有重点关注的 SPU</h2>
+      {write && <Button onPress={() => focus.setOpen(true)}>添加关注</Button>}
       {canStore && <Button onPress={() => changeScope(false)}>回到全店经营</Button>}</section> : <>
-    <Summary data={data ?? emptyOverview} dataPending={!data} scope={`${focused ? '重点关注（' + text(report.focusedCount) + ' 个 SPU）' : allShops ? '全部授权店铺' : '全店'} · ${reportRange}`}
+    <Summary data={data ?? emptyOverview} dataPending={!data} scope={reportRange}
       modelProfit
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
     />
-    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} 条</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
+      <div className="erp-profit-toolbar">
+      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
+      <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
+      {hasShopScope && (focused || allShops ?
+        <form className="flex flex-wrap gap-2" key={query.shopPk + String(focused) + revision} onSubmit={event => {
+          event.preventDefault(); applyIds([], String(new FormData(event.currentTarget).get('keyword') ?? '').trim());
+        }}>
+          <Input name="keyword" aria-label="按 SPU ID / 标题搜索" maxLength={200} defaultValue={query.keyword}
+            placeholder={focused ? '在关注清单中搜索 ID 或标题' : '搜索 ID 或标题'} />
+          <Button type="submit" isDisabled={blocked}>查询</Button>
+          <Button variant="secondary" onPress={() => applyIds([])}>清空</Button>
+        </form> :
+        <Selection key={query.shopPk + filterKey} root={root} shopPk={shop?.id ?? ''} keyword={query.keyword}
+          blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} />)}
+      </div>
+    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
 
-      <ProfitabilityTable modelProfit rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
+      {data && data.total === 0 && <p>没有符合筛选条件的商品
+        <Button onPress={() => { setFilterKey(n => n + 1); update({ ...clearFilters, spuIds: [] }); applyIds([]); }}>清空筛选</Button></p>}
+      {shop && write && !focused && pickedIds.length > 0 && <Button isDisabled={focus.disabled || pickedIds.length > 500} onPress={() => void focus.save(pickedIds, [])}>关注已选 {pickedIds.length} 个</Button>}
+      <ProfitabilityTable modelProfit toggle={shop && write ? focus.toggle : undefined} saving={focus.disabled} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
         disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />
