@@ -7,7 +7,7 @@ fixture = """
 window.chrome.webview={postMessage(raw){
  const {id,op,args}=JSON.parse(raw)
  const data={
- status:{state:'connected',hostname:'TEST',policyAllowed:false,pending:1},
+ status:{register:!!window.unpaired,state:'connected',hostname:'TEST',policyAllowed:false,pending:1},
  devices:{items:window.noDevices?[]:[{serial:'TEST123',alias:'<img>',adbState:'unauthorized',managed:true}]},
  'config.show':{source:'device.agent.v1',logDays:7,adbPort:5037},
  logs:['TEST']
@@ -46,6 +46,16 @@ with sync_playwright() as p:
         page.evaluate("window.noDevices=true")
         page.locator("#refresh").click()
         page.locator("#empty").wait_for()
+        page.evaluate("window.unpaired=true")
+        page.locator("#refresh").click()
+        page.locator("#pair").wait_for()
+        address = page.locator("#base")
+        assert address.input_value() == "https://chen.daqiangplatform.com/tts"
+        assert not page.locator("#pair input[type=checkbox]").is_checked()
+        assert not page.locator("#code").input_value()
+        address.fill("https://example.invalid/tts")
+        page.locator("#refresh").click()
+        assert address.input_value() == "https://example.invalid/tts"
         page.evaluate("window.offline=true")
         page.locator("#refresh").click()
         page.get_by_text("本机服务离线", exact=False).wait_for()

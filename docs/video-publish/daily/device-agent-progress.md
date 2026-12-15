@@ -200,3 +200,7 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 基于 4e21c3c3。已安装时开放浏览，提权保留选择，迁移确认显示原址与新址。使用显式 -Relocate 和已验证的源版本，复制回退版本到目标，启动失败尝试切回原目录。原文件保留，当前目录以外的备份不随卸载删除。保留 ProgramData 与托盘流程。
 - Windows-EXE-2.0.4 EXE SHA-256 fd57bc3ab3c03d0a46c54638a5d52fc6bee6880a756d44c26a9bb41a13d8fcba。已安装 2.0.0 环境下 smoke_device_agent_browse.ps1 实际触发编译后浏览按钮并检测到子对话框，取消后退出。5.1 最终包 D 盘中文路径迁移 DryRun 通过。smoke_device_agent_location.ps1 目录保护及模拟迁移成功、失败恢复通过。EXE 冒烟 2、2、0、3 通过。
 - 本机未改路径、未停服务；仍待隔离 Windows 提权跨盘切换、真实失败回滚及托盘配对。未签名内部测试版，未合并或部署。
+
+### T33 补充验收 · 2.0.5 配对地址预填
+- 基于 453b76d1。安装注册窗口与托盘表单预填 https://chen.daqiangplatform.com/tts，可编辑。向导聚焦一次性注册码。仍需主动核对确认，不修改已配对身份。
+- Windows-EXE-2.0.5 EXE SHA-256 f7b244a5a966d4c06e240b46bdfe17b286321dddadc15f8148bb7cdcdf479b3b。安装包校验、编译后托盘内嵌地址、5.1 WinForms 测试替身、Edge 100/125/150% 及 Go enroll/channel/tray 测试通过。未发起生产注册、安装、合并或部署。仍为未签名内部测试版。

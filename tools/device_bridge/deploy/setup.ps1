@@ -133,7 +133,7 @@ function Show-AgentPairing([string]$Dir) {
         }
         $null=Add-PairControl ([Windows.Forms.Label]::new()) '设备助手已安装。请输入 ERP 地址和一次性注册码。' 22 18 460 32
         $null=Add-PairControl ([Windows.Forms.Label]::new()) 'ERP 地址' 22 60 450 24
-        $address=Add-PairControl ([Windows.Forms.TextBox]::new()) '' 22 86 456 30
+        $address=Add-PairControl ([Windows.Forms.TextBox]::new()) 'https://chen.daqiangplatform.com/tts' 22 86 456 30
         $address.MaxLength=1024
         $null=Add-PairControl ([Windows.Forms.Label]::new()) '一次性注册码' 22 126 450 24
         $secret=Add-PairControl ([Windows.Forms.TextBox]::new()) '' 22 152 456 30
@@ -158,7 +158,7 @@ function Show-AgentPairing([string]$Dir) {
             } catch { $feedback.Text='提交失败，请检查本机服务。' }
             finally { $secret.Clear(); $submit.Enabled=$true }
         })
-        $form.Add_Shown({$form.Activate(); $address.Select()})
+        $form.Add_Shown({$form.Activate(); $secret.Select()})
         if ($form.ShowDialog() -eq 'OK') { return 'SUBMITTED' }
         return 'SKIPPED'
     } finally { $form.Dispose() }

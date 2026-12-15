@@ -28,8 +28,9 @@ if ($InteractiveTest) {
         if (!(Start-AgentTray $testDir)) { throw 'SHELL_HANDOFF_FAILED' }
         if (!(Send-AgentPairing $testDir 'https://example.invalid' 'TEST-DUMMY')) { throw 'STDIN_FAILED' }
         $dialog=(Get-Command Show-AgentPairing).Definition
-        $dialog=$dialog.Replace('$form.Activate(); $address.Select()','
+        $dialog=$dialog.Replace('$form.Activate(); $secret.Select()','
             try {
+                if ($address.Text -ne "https://chen.daqiangplatform.com/tts" -or $address.ReadOnly -or $confirm.Checked -or $secret.Text) { return }
                 $address.Text="https://example.invalid"
                 $secret.Text="TEST-DUMMY"
                 $confirm.Checked=$true
