@@ -149,3 +149,6 @@ scripts/envsetup/adb_wifi.py、scripts/smoke_adb_wifi.py、adb-wifi.md 和 deplo
 
 ## T16 双机 USB 与 Wi-Fi 补验 · feature/astra · b15d46c1
 2026-12-15 重新插拔后两台 MI 6 均在线。python -B scripts/envsetup/adb_wifi.py --serial <USB> --post-boot 及 --verify <WLAN_IP> 各两次均通过。两机 Magisk 31100，认证开启，既有脚本摘要一致，本次 boot_id 匹配，5555 监听，Wi-Fi 身份逐台匹配。adb devices -l 显示四条在线连接，tools/device_bridge 下 go test -overlay <证据目录>/mixed_overlay.json -count=1 -v -run TestRealMixedUSB ./internal/adb 连续三轮只返回两台，均优先 USB。证据在工作区 outputs/astra-evidence/mixed-real.log。已断开两条测试 Wi-Fi 连接并复核双 USB 仍在线。未改手机，未验证新模板安装与重启、USB 拔线切换或服务账户。
+
+## T26 补验 · feature/astra · b9a7ef13 · E12 部分通过
+2026-12-15 两台 MI 6 走无线，B 已拔 USB，A 仍有 Windows USB 接口但 ADB 仅无线。工作区 outputs/astra-evidence 中 live_video_test.go 经 go test -overlay <video_overlay.json> -c -o <live_video.exe> ./internal/control 构建，执行 live_video.exe -test.run=TestLiveWiFiVideo -test.v。首轮 A/B 的 Open 到 H.264 首帧 1.170/1.004 秒，定向断开 B 的 ADB TCP 会话后重新启动测试，Scanner 自动重连 B，A 连接代次不变，二轮 0.875/1.111 秒。两轮均为逐台 576×1024，反向错配硬件号均拒绝，关闭后未发现 tts-*.jar 或 scrcpy 进程。仅保存计时元数据 live-video-first.log、live-video.log。不含物理断网、常驻进程重连、ERP 浏览器端到端播放、触控或双主机并发。
