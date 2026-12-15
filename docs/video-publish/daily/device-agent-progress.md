@@ -281,3 +281,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 证据 outputs/astra-evidence/package-2.0.11/dual/upgrade.json、verification.json、run.log。后续待本机完成授权注册后验证实际 Windows 服务与线上 ERP。未合并、未部署。
 - 2.0.12 T06 服务端按管理员 API Token 自动继承当前可用店铺，旧客户端仅允许授权子集，重试不扩权。隔离库 test_api_registration 与 ruff 通过，下一项 T15。
 - 2.0.12 T15 注册仅发送一次 POST，不查询或存储店铺列表。enroll 测试覆盖失败重放、不保存 ERP Token 和已注册保护。下一项 T19 更新调用端。
+- 2.0.12 T19 删除本机管道和 CLI 读取店铺命令，保留管理员鉴权和原配对兼容。agent、localapi 与 agentctl 检查通过，下一项 T22。
