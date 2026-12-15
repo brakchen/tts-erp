@@ -250,7 +250,6 @@ function Invoke-AgentSwitch([string]$Dir,[bool]$SkipLogin) {
 Confirm-AgentPackage $PSScriptRoot
 $version=(Get-Content -LiteralPath "$PSScriptRoot/VERSION" -Raw).Trim()
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$') { throw 'INVALID_VERSION' }
-$webview=Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients','HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.name -like '*WebView2*' -and $_.pv -and $_.pv -ne '0.0.0.0' }
 $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
 $previouslyDisabled=(Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -ErrorAction SilentlyContinue).TrayLoginDisabled -eq 1
 if (!$PSBoundParameters.ContainsKey('NoLoginTray') -and !$LaunchTray) { $NoLoginTray=$previouslyDisabled }
@@ -301,7 +300,6 @@ foreach ($entry in $versions,$prior,$current) {
     if ($entry -and (Test-Path -LiteralPath $entry) -and ((Get-Item -Force -LiteralPath $entry).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
 }
 if ($Mode -in 'Uninstall','Rollback' -and !$current) { throw 'NOT_INSTALLED' }
-if ($Mode -notin 'Uninstall','Rollback' -and !$webview) { throw 'WEBVIEW2_MISSING 请安装 Microsoft Edge WebView2 Evergreen 离线运行时后重试。' }
 if ($Mode -eq 'DryRun') { Write-Output "VERIFIED $version -> $versions"; return }
 if ($Mode -eq 'Check') {
     if (!$current) { throw 'NOT_INSTALLED' }

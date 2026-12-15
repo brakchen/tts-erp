@@ -4,7 +4,7 @@
 
 ## Windows
 
-安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略、管理员权限和 WebView2 Evergreen x64。离线环境预先准备微软签名的独立运行时，缺少时安装程序会停止。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
+安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略和管理员权限。设备助手使用 Windigo 原生 Windows 控件，无需额外安装浏览器运行时。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
 
 默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，EXE 可取消登录启动和安装后打开窗口。未注册时同账户提权可直接进入管理窗口，也可稍后注册。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。交互安装或更新默认将当前桌面用户加入本机 TtsDeviceAgentUsers，无需单独确认。静默安装未指定 -LaunchTray 时不自动授权。服务启动时读取直接用户成员，若组无法枚举或使用嵌套组，需重新登录。组成员变动后重启服务并重新登录以刷新访问权限。操作员能查看、暂停和断开。管理操作需右键托盘并选「以管理员身份打开管理窗口」，使用结束后关闭该窗口。
 
@@ -22,6 +22,6 @@
 
 ### Windows 自选位置
 首次安装在向导中选择“浏览”，选定本机 NTFS 固定磁盘上的父目录，查看最终路径后再确认。默认 C:\Program Files\TtsDeviceAgent。选择 D:\应用 后将使用 D:\应用\TtsDeviceAgent。选择磁盘根目录也会自动追加专用文件夹。避免可由非管理员替换的父目录。脚本安装使用 -InstallDir 指定含 TtsDeviceAgent 末级的完整绝对路径。路径最长 135 字符，拒绝重解析点、共享路径和不安全的已有目录。
-升级、检查、回退及卸载使用已注册的服务路径。更换位置时先保存修改，点击“浏览”选择新目录，点击“迁移并更新”确认。脚本需显式传 -Relocate 和 -InstallDir。新目录保留上个版本用于回退，原目录文件作为备份保留，卸载只处理当前目录。卸载前会验证各版本清单；如有未知文件会中止，避免误删。身份和配对配置保留在 ProgramData，用户的 WebView2 缓存仍在用户目录。
+升级、检查、回退及卸载使用已注册的服务路径。更换位置时先保存修改，点击“浏览”选择新目录，点击“迁移并更新”确认。脚本需显式传 -Relocate 和 -InstallDir。新目录保留上个版本用于回退，原目录文件作为备份保留，卸载只处理当前目录。卸载前会验证各版本清单；如有未知文件会中止，避免误删。身份和配对配置保留在 ProgramData。
 
 安装文件先在目标磁盘临时目录完成校验，随后切换。首次注册失败后重试会复核残留版本。更新时自动退出空闲托盘，远控中、服务状态不明或窗口打开时需确认，其他登录会话中的实例需单独退出。文件被占用时会中止卸载并尝试恢复服务，不主动终止共享 ADB。

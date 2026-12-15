@@ -96,7 +96,6 @@ internal static class SetupTest {
                     if (error.Contains("INSTALL_FILES_BUSY")) throw new Exception("安装文件被占用，已停止卸载。请关闭使用该目录的程序后重试。");
                     if (error.Contains("UNINSTALL_CLEANUP_PENDING")) throw new Exception("服务已卸载，但部分文件仍被占用。请检查原安装目录中的 .uninstall- 文件夹。");
                     if (error.Contains("DESKTOP_ACCOUNT_UNKNOWN")) throw new Exception("无法确认桌面账户，请在目标用户的 Windows 桌面运行安装程序。");
-                    if (error.Contains("WEBVIEW2_MISSING")) throw new Exception("请安装 Microsoft Edge WebView2 Evergreen x64 后重试。");
                     if (error.Contains("INSTALL_LOCATION_CONFLICT")) throw new Exception("安装位置已发生变化，请重新打开向导后确认目标目录。");
                     if (error.Contains("SOURCE_MISSING")) throw new Exception("找不到原安装文件，请先在原目录修复安装。");
                     if (error.Contains("INVALID_INSTALL_DIR") || error.Contains("LOCAL_NTFS_REQUIRED"))

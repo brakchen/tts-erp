@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$CacheDirectory,
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.10',
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.11',
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
@@ -72,6 +72,7 @@ try {
         }
         $deps=go list -deps -f '{{if .Module}}{{if not .Module.Main}}{{.Module.Path}}|{{.Module.Dir}}{{end}}{{end}}' ./cmd/... | Sort-Object -Unique
         if ($LASTEXITCODE) { throw 'LICENSE_SCAN_FAILED' }
+        if ($os -eq 'win' -and !($deps -match '^github.com/rodrigocfd/windigo\|')) { throw 'NATIVE_GUI_MISSING' }
         foreach($dep in $deps) {
             if (!$dep) { continue }
             $mod,$path=$dep.Split('|')
