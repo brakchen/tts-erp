@@ -262,3 +262,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 下一步仍为 T34 的 Windows 干净虚机安装回退、CI、签名和长稳等未验收项，本次不覆盖生产反向代理或已安装 SCM 服务。
 ### T33 2.0.9 桌面账户默认授权
 - feature/astra 基线 1696908d。交互安装和更新默认授予当前桌面账户操作员权限，保留失败回退、管理员操作边界和静默模式。注册契约未变。PowerShell 函数替身测试首次、重复、静默及无法识别桌面通过。go test ./internal/localapi ./internal/enroll ./internal/agent 和离线构建、EXE --check --allow-development 通过。Windows-EXE-2.0.9 未签名测试包 SHA256 a1c4223152fc018ba1f9aeb1bd168a45fa35b974e57e0074063c9a0f6e54bd80。下一项 T34 干净机 UAC 与账户组写入实测，未变更本机安装。
+- 2.0.10 T06 新增管理员 API Token 注册与显式店铺范围，隔离数据库测试通过，沿用 T07 旧接口，下一项 T15。

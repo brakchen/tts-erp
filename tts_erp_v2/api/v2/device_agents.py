@@ -6,24 +6,30 @@ import hashlib
 import json
 import secrets
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
-from tts_erp_v2.commerce.shop_access import require_authorized_shop
-from tts_erp_v2.db.models.device_agents import DeviceAgent
+from tts_erp_v2.commerce.shop_access import (
+    authorized_shop_clause,
+    require_authorized_shop,
+)
+from tts_erp_v2.db.models.commerce import ChannelAccount
+from tts_erp_v2.db.models.device_agents import DeviceAgent, DeviceAgentShop
 from tts_erp_v2.db.models.device_agents import DeviceAgentEnrollment as Enrollment
 from tts_erp_v2.db.models.device_routes import (
     DeviceAdminRequest,
     DeviceAgentCredential,
     DeviceAgentEvent,
 )
+from tts_erp_v2.db.models.security import ApiKey
 from tts_erp_v2.device_agents.boots import Command, clear_channel
 from tts_erp_v2.device_agents.policy import Assignment, assign
 from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
@@ -80,6 +86,153 @@ class EnrollmentCreate(BaseModel):
     @classmethod
     def normalize(cls, values: list[int]) -> list[int]:
         return sorted(set(values))
+
+
+# The existing cookie-only administration surface remains isolated from API keys.
+registration = APIRouter(prefix="/v2/device-agents/register")
+
+
+def _registration_actor(request: Request, session: SessionDep) -> str:
+    scope = request.scope
+    digest = scope.get("api_key_hash")
+    if (
+        scope.get("auth_method") != "bearer"
+        or scope.get("api_key_role") != "admin"
+        or not digest
+    ):
+        raise HTTPException(403, {"code": "ADMIN_TOKEN_REQUIRED"})
+    api_key = session.scalar(
+        select(ApiKey).where(ApiKey.key_hash == digest).with_for_update(read=True)
+    )
+    if (
+        not api_key
+        or api_key.status != "active"
+        or api_key.role != "admin"
+        or (api_key.last_used_at and api_key.last_used_at.year < 1970)
+    ):
+        raise HTTPException(403, {"code": "ADMIN_TOKEN_REQUIRED"})
+    return f"key:{digest}"
+
+
+def _registration_shops(request: Request, session: SessionDep) -> dict:
+    scopes = request.scope.get("api_key_scopes") or ()
+    shops = session.execute(
+        select(ChannelAccount.id, ChannelAccount.shop_id, ChannelAccount.account_name)
+        .where(text(authorized_shop_clause()))
+        .order_by(ChannelAccount.id)
+    )
+    return {
+        pk: (f"{name} ({external})" if name else external)
+        for pk, external, name in shops
+        if not scopes or "*" in scopes or f"seller:{external}" in scopes
+    }
+
+
+@registration.get("/shops")
+def registration_shops(
+    request: Request, response: Response, session: SessionDep
+) -> dict:
+    _registration_actor(request, session)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "items": [
+            {"id": pk, "name": name}
+            for pk, name in _registration_shops(request, session).items()
+        ]
+    }
+
+
+class TokenRegistration(EnrollmentCreate):
+    installation_id: UUID = Field(alias="installationId")
+    os: Literal["windows", "linux"]
+    agent_version: str = Field(alias="agentVersion", pattern=r"^[a-zA-Z0-9.+_-]{1,64}$")
+    token_hash: str = Field(alias="tokenHash", pattern=r"^[0-9a-f]{64}$")
+
+
+@registration.post("", status_code=201)
+def register_by_token(
+    body: TokenRegistration, request: Request, response: Response, session: SessionDep
+) -> dict:
+    actor = _registration_actor(request, session)
+    response.headers["Cache-Control"] = "no-store"
+    if not set(body.shop_pks).issubset(_registration_shops(request, session)):
+        raise HTTPException(403, {"code": "SHOP_DENIED"})
+    fingerprint = hashlib.sha256(
+        json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
+    ).hexdigest()
+    advisory_lock(session, f"agent:register:{body.installation_id}")
+    advisory_lock(session, f"agent:register-request:{actor}:{body.request_id}")
+    now = database_now(session)
+    conflict = HTTPException(409, {"code": "REGISTRATION_CONFLICT"})
+    prior = session.get(DeviceAdminRequest, (actor, "register", body.request_id))
+    if prior:
+        if not secrets.compare_digest(prior.body_hash, fingerprint):
+            raise conflict
+        node = session.get(
+            DeviceAgent, UUID(prior.reply_json["agentId"]), with_for_update=True
+        )
+        if (
+            not node
+            or node.status != "active"
+            or not session.scalar(
+                select(DeviceAgentCredential.id).where(
+                    DeviceAgentCredential.agent_id == node.id,
+                    DeviceAgentCredential.token_hash == body.token_hash,
+                    DeviceAgentCredential.revoked_at.is_(None),
+                    DeviceAgentCredential.expires_at > now,
+                )
+            )
+        ):
+            raise conflict
+        return prior.reply_json
+    agent_id = uuid4()
+    expires = now + timedelta(days=90)
+    reply = {
+        "agentId": str(agent_id),
+        "displayName": body.display_name,
+        "credentialExpiresAt": expires.isoformat(),
+    }
+    try:
+        session.add(
+            DeviceAgent(
+                id=agent_id,
+                installation_id=body.installation_id,
+                display_name=body.display_name,
+                os=body.os,
+                agent_version=body.agent_version,
+            )
+        )
+        session.flush()
+        session.add_all(
+            DeviceAgentShop(agent_id=agent_id, shop_pk=pk) for pk in body.shop_pks
+        )
+        session.add(
+            DeviceAgentCredential(
+                agent_id=agent_id, token_hash=body.token_hash, expires_at=expires
+            )
+        )
+        session.add(
+            DeviceAdminRequest(
+                actor=actor,
+                operation="register",
+                request_id=body.request_id,
+                body_hash=fingerprint,
+                reply_json=reply,
+            )
+        )
+        session.add(
+            DeviceAgentEvent(
+                actor=actor,
+                event_type="agent_registered",
+                target=str(agent_id),
+                request_id=body.request_id,
+            )
+        )
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise conflict from None
+    return reply
 
 
 class EnrollmentIssued(BaseModel):
