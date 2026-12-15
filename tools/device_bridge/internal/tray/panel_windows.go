@@ -122,7 +122,7 @@ func newPanel(s *shell, dpi int) (*panel, error) {
 		p.dispose()
 		return nil, p.err
 	}
-	p.show("devices")
+	p.navigate("devices")
 	return p, nil
 }
 func (p *panel) command(w uintptr) {

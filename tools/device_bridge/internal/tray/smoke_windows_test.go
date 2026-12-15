@@ -3,6 +3,7 @@ package tray
 import (
 	"github.com/lxn/win"
 	native "github.com/rodrigocfd/windigo/win"
+	"golang.org/x/sys/windows"
 	"runtime"
 	"testing"
 )
@@ -19,7 +20,18 @@ func hiddenPanel(t *testing.T, dpi int) *panel {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { win.DestroyWindow(h); p.dispose(); runtime.UnlockOSThread() })
+	p.layout(p.px(860), p.px(560))
+	p.panel = p
+	old := win.SetWindowLongPtr(h, win.GWLP_WNDPROC, windows.NewCallback(s.proc))
+	if old == 0 {
+		t.Fatal("message handler")
+	}
+	t.Cleanup(func() {
+		win.SetWindowLongPtr(h, win.GWLP_WNDPROC, old)
+		win.DestroyWindow(h)
+		p.dispose()
+		runtime.UnlockOSThread()
+	})
 	return p
 }
 func TestNativeLayout(t *testing.T) {
@@ -31,6 +43,11 @@ func TestNativeLayout(t *testing.T) {
 		}
 		for _, c := range p.controls {
 			rect, err := native.HWND(c.h).GetWindowRect()
+			origin := win.POINT{X: rect.Left, Y: rect.Top}
+			win.ScreenToClient(p.hwnd, &origin)
+			if origin.X < 0 || origin.Y < 0 || int(origin.X+rect.Right-rect.Left) > p.px(860) || int(origin.Y+rect.Bottom-rect.Top) > p.px(560) {
+				t.Fatal("outside", dpi, c.key, origin)
+			}
 			if err != nil || rect.Right <= rect.Left || rect.Bottom <= rect.Top {
 				t.Fatal(c.key, rect, err)
 			}

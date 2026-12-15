@@ -78,6 +78,7 @@ func (s *shell) open() {
 			return
 		}
 		s.panel = p
+		p.restoreSelection()
 		r, _ := native.HWND(s.hwnd).GetClientRect()
 		p.layout(int(r.Right), int(r.Bottom))
 		win.SetTimer(s.hwnd, 1, 1000, 0)
@@ -201,6 +202,9 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	case win.WM_CLOSE:
 		if s.unsaved && win.MessageBox(h, wide("尚有未保存的内容，确定放弃并关闭窗口？"), wide(title), win.MB_YESNO|win.MB_ICONQUESTION|win.MB_DEFBUTTON2) != win.IDYES {
 			return 0
+		}
+		if s.panel != nil {
+			s.panel.rememberSelection()
 		}
 		win.DestroyWindow(h)
 	case win.WM_SIZE:
