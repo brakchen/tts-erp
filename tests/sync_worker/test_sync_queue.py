@@ -9,7 +9,17 @@ from sqlalchemy.orm import sessionmaker
 from tts_erp_v2.sync_worker import execution, queue
 
 
-@pytest.mark.parametrize("name", ["tiktok.orders", "tiktok.products"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tiktok.orders",
+        "tiktok.products",
+        "tiktok.logistics",
+        "tiktok.after_sales",
+        "tiktok.order_detail",
+        "tiktok.finance",
+    ],
+)
 def test_single_flight_and_partial_result(db_session, monkeypatch, name):
     factory = sessionmaker(
         bind=db_session.connection(), join_transaction_mode="create_savepoint"
@@ -43,21 +53,21 @@ def test_single_flight_and_partial_result(db_session, monkeypatch, name):
         queue.submit(factory, name, "manual", "TEST_unknown")
 
 
-def test_cli_waits_for_submitted_run(monkeypatch):
-    from tts_erp_v2.sync_worker import main
+def test_all_shop_schedules_submit_to_worker(monkeypatch):
+    from tts_erp_v2.sync_worker import scheduler
 
     seen = []
+    monkeypatch.setattr(scheduler, "_is_job_enabled_in_factory", lambda *_: True)
     monkeypatch.setattr(
-        "tts_erp_v2.db.base.get_session_factory", lambda: "TEST_factory"
+        queue, "submit", lambda factory, name, source: seen.append((name, source))
     )
-    monkeypatch.setattr(
-        queue, "submit", lambda factory, name, source: seen.append((name, source)) or 42
-    )
-    monkeypatch.setattr(
-        queue, "wait_for_run", lambda factory, run_id: seen.append(run_id)
-    )
-    assert main._run_one_job("tiktok.orders") == 0
-    assert seen == [("tiktok.orders", "cli"), 42]
+    for spec in queue.JOBS.values():
+        if spec.is_tiktok:
+            scheduler._make_executor(spec, object())()
+    assert seen == [
+        (name, "scheduled") for name, spec in queue.JOBS.items() if spec.is_tiktok
+    ]
+    assert len(seen) == 6
 
 
 def test_child_failure_blocks_automatic_replay(db_session, monkeypatch):

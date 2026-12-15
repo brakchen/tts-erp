@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 211 |
-| 操作（method × path） | 238 |
-| 模型（components.schemas） | 140 |
+| 路径 | 218 |
+| 操作（method × path） | 245 |
+| 模型（components.schemas） | 141 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 105 / readwrite 127
+角色分布：公开 6 / readonly 111 / readwrite 128
 
 ## 端点
 
@@ -253,6 +253,10 @@ Submit queued shop runs to the worker and keep legacy dispatch otherwise.
 | shopPk | query | 否 | integer nullable | min=1 |
 | caseType | query | 否 | string nullable | maxLength=30 |
 | status | query | 否 | string nullable | maxLength=60 |
+| spuPk | query | 否 | integer nullable | min=1 |
+| spuIdSearch | query | 否 | string nullable | — |
+| externalCaseId | query | 否 | string nullable | — |
+| reasonGroup | query | 否 | string nullable | — |
 | reasonSearch | query | 否 | string nullable | maxLength=100 |
 | orderIdSearch | query | 否 | string nullable | maxLength=40 |
 | createdFrom | query | 否 | string nullable | maxLength=40 |
@@ -293,6 +297,190 @@ Submit queued shop runs to the worker and keep legacy dispatch otherwise.
 ```text
 人工标注案例已处理/未处理；已处理案例退出原因告警命中。
 ```
+
+### `GET /v2/after-sales/cohorts` — Cohorts
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| scope | query | 否 | string enum[spu, shop] | default='shop' |
+| days | query | 否 | integer | default=7 |
+| metric | query | 否 | string enum[size, description, either] | default='size' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| signedTo | query | 否 | string(date) nullable | — |
+| onlyProblems | query | 否 | boolean | default=False |
+| spuIdSearch | query | 否 | string | default='' |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| period | query | 否 | string enum[current, baseline] | default='current' |
+| allScope | query | 否 | boolean | default=False |
+| revision | query | 否 | string | default='' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/cohorts/evidence` — Cohorts
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| scope | query | 否 | string enum[spu, shop] | default='shop' |
+| days | query | 否 | integer | default=7 |
+| metric | query | 否 | string enum[size, description, either] | default='size' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| signedTo | query | 否 | string(date) nullable | — |
+| onlyProblems | query | 否 | boolean | default=False |
+| spuIdSearch | query | 否 | string | default='' |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| period | query | 否 | string enum[current, baseline] | default='current' |
+| allScope | query | 否 | boolean | default=False |
+| revision | query | 否 | string | default='' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/after-sales/events/{eventId}/follow` — Follow
+
+- 角色：`readwrite`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| eventId | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → `Change`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/groups` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | query | 否 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/groups/{groupKey}/evidence` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | path | 是 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/monitor/overview` — Monitor Data
+
+- 角色：`readonly`
+- 标签：after-sales
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| groupKey | query | 否 | string nullable | — |
+| scope | query | 否 | string enum[shop, spu] | default='spu' |
+| shopPk | query | 否 | integer nullable | — |
+| spuPk | query | 否 | integer nullable | — |
+| spuIdSearch | query | 否 | string | default='' |
+| reason | query | 否 | string | default='' |
+| view | query | 否 | string enum[recent, history, all, followed] | default='recent' |
+| from | query | 否 | string(date) nullable | — |
+| to | query | 否 | string(date) nullable | — |
+| limit | query | 否 | integer | default=50, min=1, max=200 |
+| offset | query | 否 | integer | default=0, min=0 |
+| revision | query | 否 | string | default='' |
+| freqSpu | query | 否 | integer nullable | min=1 |
+| freqShop | query | 否 | integer nullable | min=1 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/after-sales/shops` — Shops
+
+- 角色：`readonly`
+- 标签：after-sales
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
 
 ### `GET /v2/after-sales/statuses` — Get After Sales Statuses
 
@@ -5201,6 +5389,17 @@ size mismatched; the row is kept for operator inspection.
 | handled | boolean | 是 | — |
 | handledAt | string(date-time) nullable | 是 | — |
 | handledBy | string nullable | 是 | — |
+
+### `Change`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| state | string enum[IN_PROGRESS, OBSERVING, CLOSED] | 是 | — |
+| expectedVersion | integer | 是 | — |
+| owner | string | 否 | default='' |
+| note | string | 否 | default='' |
+| subtype | string | 否 | default='' |
+| reviewOn | string(date) nullable | 否 | — |
 
 ### `ChangePasswordBody`
 

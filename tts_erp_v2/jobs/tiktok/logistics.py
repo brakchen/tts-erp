@@ -161,10 +161,18 @@ def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:
     )
 
 
+class TrackingTargets(list[dict[str, Any]]):
+    """Order targets plus the exhaustion status of the shipment query."""
+
+    def __init__(self, *, exhausted: bool):
+        super().__init__()
+        self.exhausted = exhausted
+
+
 def _select_tracking_targets(
     session: Session, *, account_id: int, limit: int = TARGET_LIMIT
-) -> list[dict[str, Any]]:
-    """Select this shop's non-terminal shipments, oldest update first."""
+) -> TrackingTargets:
+    """Decide completeness before collapsing packages into order targets."""
     rows = session.execute(
         select(
             SalesOrder.order_id,
@@ -186,7 +194,7 @@ def _select_tracking_targets(
         .order_by(Shipment.updated_at.asc(), Shipment.id.asc())
         .limit(limit)
     ).all()
-    targets: list[dict[str, Any]] = []
+    targets = TrackingTargets(exhausted=len(rows) < limit)
     seen: set[str] = set()
     for oid, tracking, external_package_id, provider_id, provider_name in rows:
         if not oid or not tracking or str(oid) in seen:
@@ -259,6 +267,7 @@ def run(
     """
     from tts_erp_v2.sync_worker import watermarks
 
+    started_ms = int(datetime.now(UTC).timestamp() * 1000)
     cursor_scope = scope or shop_id
     with session.begin():
         account = session.execute(
@@ -276,6 +285,7 @@ def run(
         )
         limit = page_size if page_size and page_size > 0 else TARGET_LIMIT
         targets = _select_tracking_targets(session, account_id=account_id, limit=limit)
+        exhausted = isinstance(targets, TrackingTargets) and targets.exhausted
 
     total = 0
     inserted = 0
@@ -430,6 +440,10 @@ def run(
 
     new_cursor_ms: int | None = None
     with session.begin():
+        if not failed and fetch_events and cursor_scope == shop_id and exhausted:
+            watermarks.set_cursor(
+                session, job_name=JOB_NAME + ".success", scope=shop_id, cursor_epoch_ms=started_ms
+            )
         if (
             not failed
             and max_update_ms is not None

@@ -18,6 +18,7 @@ import re
 import time
 from datetime import UTC, datetime
 
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -43,7 +44,9 @@ from tts_erp_v2.reporting.after_sales_alerts import (
     decide_alert_groups,
     find_alert_candidates,
     load_alert_config,
+    load_v2,
 )
+from tts_erp_v2.reporting.after_sales_events import evaluate
 from tts_erp_v2.reporting.after_sales_reason_labels import load_reason_labels
 
 log = logging.getLogger("tts_erp_v2.jobs.after_sales_reason_alert")
@@ -78,10 +81,7 @@ def send_feishu_text(
 def _event_id(group: AlertCandidateGroup) -> str:
     reason = re.sub(r"[^A-Za-z0-9_.-]", "_", group.reason_code)[:60]
     scope = str(group.spu_pk) if group.spu_pk is not None else f"shop{group.shop_pk}"
-    return (
-        f"asa:{scope}:{reason}:"
-        f"{group.cases[0].case_pk}-{group.cases[-1].case_pk}"
-    )
+    return f"asa:{scope}:{reason}:{group.cases[0].case_pk}-{group.cases[-1].case_pk}"
 
 
 def _record_send(
@@ -109,9 +109,7 @@ def _record_send(
                 session.add(ReasonAlertSendCase(send_id=send.id, case_id=fact.case_pk))
 
 
-def _finish(
-    session: Session, job, *, status: str, result: dict
-) -> dict:
+def _finish(session: Session, job, *, status: str, result: dict) -> dict:
     with session.begin():
         session.add(job)
         finish_job(
@@ -139,6 +137,63 @@ def run_scheduled(
     # 读阶段（配置 + 渠道 + 候选 + 决策）放进一个事务块：autobegin 的读
     # 事务若挂在 session 上，后续 session.begin() 会直接报错。
     tick_now = now or datetime.now(UTC)
+    try:
+        with session.begin():
+            v2 = load_v2(session)
+            if v2:
+                locked = session.scalar(
+                    text(
+                        "SELECT pg_try_advisory_xact_lock(hashtext('after_sales.reason_alert.v2'))"
+                    )
+                )
+                channel = (
+                    load_feishu_channel(session, NOTIFY_TYPE)
+                    if not v2.get("previewOnly", True)
+                    else None
+                )
+                pending = evaluate(session, v2, tick_now, channel) if locked else []
+                destination = (channel.url, channel.sign_key) if channel else None
+    except Exception:  # noqa: BLE001
+        log.error("After-sales v2 evaluation failed")
+        return _finish(
+            session,
+            audit,
+            status="failed",
+            result={"status": "failed", "phase": "v2_evaluation"},
+        )
+    if v2 and not v2.get("previewOnly", True):
+        sent = 0
+        for token, message in pending:
+            assert destination
+            try:
+                sender(*destination, message, token)
+                success = True
+                sent += 1
+            except Exception:  # noqa: BLE001
+                success = False
+            with session.begin():
+                session.execute(
+                    text(
+                        """UPDATE after_sales.monitor_outbox SET status=:status,sent_at=:at WHERE token=:token"""
+                    ),
+                    {
+                        "status": "sent" if success else "failed",
+                        "at": tick_now if success else None,
+                        "token": token,
+                    },
+                )
+        return _finish(
+            session,
+            audit,
+            status="succeeded",
+            result={
+                "status": "succeeded",
+                "configVersion": v2["version"],
+                "candidateGroups": len(pending),
+                "sent": sent,
+                "failed": len(pending) - sent,
+            },
+        )
     skip: str | None = None
     config: ReasonAlertConfig | None = None
     webhook_url: str | None = None
@@ -180,8 +235,11 @@ def run_scheduled(
                 audit,
                 status="failed",
                 rows_failed=1,
-                extra={"status": "failed", "phase": "read",
-                       "errorType": type(exc).__name__},
+                extra={
+                    "status": "failed",
+                    "phase": "read",
+                    "errorType": type(exc).__name__,
+                },
             )
         return {"status": "failed", "phase": "read"}
 
@@ -190,8 +248,13 @@ def run_scheduled(
             session,
             audit,
             status="skipped",
-            result={"status": "skipped", "reason": skip,
-                    "candidateGroups": 0, "sent": 0, "failed": 0},
+            result={
+                "status": "skipped",
+                "reason": skip,
+                "candidateGroups": 0,
+                "sent": 0,
+                "failed": 0,
+            },
         )
     assert config is not None and webhook_url is not None  # skip 已覆盖
 
@@ -208,7 +271,8 @@ def run_scheduled(
             )
         except Exception as exc:  # noqa: BLE001 — single group must not break the tick
             error = (
-                str(exc) if isinstance(exc, NotificationError)
+                str(exc)
+                if isinstance(exc, NotificationError)
                 else "WEBHOOK_TRANSPORT_FAILED"
             )
             log.warning(

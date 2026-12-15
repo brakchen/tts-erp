@@ -240,28 +240,18 @@ def test_run_one_job_unknown_name_returns_2(
     assert "tiktok.orders" in err  # at least one known job listed
 
 
-def test_run_one_job_dispatches_tiktok_job(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """For an is_tiktok job, _run_tiktok_job is the dispatch target."""
-    fake_factory = MagicMock(name="session_factory")
-    seen: dict = {}
+def test_run_one_job_dispatches_tiktok_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tts_erp_v2.sync_worker import queue
 
-    def fake_tiktok(spec, sf):
-        seen["spec"] = spec
-        seen["sf"] = sf
-
-    monkeypatch.setattr(execution, "_run_tiktok_job", fake_tiktok)
-    monkeypatch.setattr(execution, "_run_system_job", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "tts_erp_v2.db.base.get_session_factory",
-        lambda *a, **k: fake_factory,
-    )
-
-    rc = main_mod._run_one_job("tiktok.logistics")
-    assert rc == 0
-    assert seen["spec"].job_name == "tiktok.logistics"
-    assert seen["sf"] is fake_factory
+    factory = MagicMock()
+    submit = MagicMock(return_value=42)
+    wait = MagicMock()
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
+    monkeypatch.setattr(queue, "submit", submit)
+    monkeypatch.setattr(queue, "wait_for_run", wait)
+    assert main_mod._run_one_job("tiktok.logistics") == 0
+    submit.assert_called_once_with(factory, "tiktok.logistics", "cli")
+    wait.assert_called_once_with(factory, 42)
 
 
 def test_run_one_job_dispatches_system_job(

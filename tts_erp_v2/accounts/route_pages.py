@@ -435,6 +435,13 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         WRITE_METHODS,
+        "/v2/after-sales/events/",
+        (),
+        _codes("after-sales"),
+        "售后事件跟进",
+    ),
+    RoutePageRule(
+        WRITE_METHODS,
         "/v2/after-sales/cases/",
         (),
         _codes("after-sales"),
