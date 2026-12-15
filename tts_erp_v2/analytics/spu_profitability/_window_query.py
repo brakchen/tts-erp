@@ -450,8 +450,15 @@ def _query_spu_roi(
         sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
         from ._model_profit import read_model_profit
 
+        focus_spend = None
+        if focus_mode:
+            focus_spend = sum(
+                (Decimal(ad["spend"] or 0) * fx_usd_cny
+                 for pk, ad in ad_map.items() if pk in focused_pks), Decimal(0)
+            )
         contributions, forecast_total, model_spend = read_model_profit(
-            sess, shop_pk=shop_pk, catalog=model_catalog, start=w_start, end=w_end,
+            focus_pks=focused_pks if focus_mode else None, focus_spend=focus_spend,
+            session=sess, shop_pk=shop_pk, catalog=model_catalog, start=w_start, end=w_end,
             now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
         )
         model_total = forecast_total.profit(model_spend)
@@ -778,6 +785,8 @@ def _query_spu_roi(
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
+    if focus_mode and model_spend != money_total["spend"]:
+        raise ValueError("focus advertising spend does not reconcile")
     spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),

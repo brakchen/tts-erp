@@ -102,3 +102,56 @@ def test_risk_counts(pair, db_session, roi):
     assert total["returnRefundRate"] == total["strict_full_loss_rate"] == "0.0263"
     assert total["cancel_rate"] == "0.1053"
     assert sum(row["total_orders"] for row in result["items"]) == 39
+
+
+def test_mixed_model(pair, db_session, roi):
+    a, b, c, _ = pair
+    order = model.book._order(db_session, a, model.book.BEFORE)
+    for i, (pk, qty) in enumerate([(a[1], 2), (b[1], 2), (c[1], 4), (None, 1)]):
+        db_session.add(model.SalesOrderLine(
+            order_pk=order.id, external_line_id=f"TEST_LINE_{i}",
+            spu_pk=pk, quantity=qty, unit_price=500000,
+            currency="VND", synced_at=model.book.BEFORE,
+        ))
+    model.book._predict(db_session, model._run(db_session, [a[0]]), order, 120, cost=60)
+    for product, dollars in [(a, 1), (b, 1), (c, 3)]:
+        model.book._ad(db_session, product, 10, dollars)
+    model._seed_ad(db_session, day=model.date.fromisoformat(model.DAY), spend="1",
+                   seller=db_session.get(model.ChannelAccount, a[0]).shop_id, product="TEST_UNLINKED")
+    shop = roi(shop_pk=a[0], report_version=2)["totals"]
+    assert shop["net_profit"] == "78.0000"
+    total = roi(shop_pk=a[0], report_version=2, scope="focused")["totals"]
+    assert total["forecast_quality"]["total_count"] == 1
+    assert total["net_profit"] == "46.0000"
+    model._forecast_parts(total, 90, 30, 14)
+
+
+def test_exact_allocation_and_missing():
+    from decimal import Decimal
+
+    from tts_erp_v2.analytics.spu_profitability._model_profit import (
+        ForecastTotal,
+        Valuation,
+        _record_order,
+    )
+
+    order = {"product_pks": [1, 2, 3, None], "amounts": [3, 2, 4, 1], "quantities": [3, 2, 4, 1]}
+    value = Valuation(Decimal(120), False, Decimal(60))
+    for keys, spend, expected in [(None, 42, 78), (frozenset({1}), 10, 26),
+                                  (frozenset({1, 2}), 15, 45)]:
+        total = ForecastTotal()
+        _record_order(total, order, value, keys)
+        assert total.profit(Decimal(spend)) == expected and total.covered == 1
+    assert total.projected_net_revenue == 90 and total.projected_cogs_total == 30
+    order["amounts"] = [0] * 4
+    total = ForecastTotal()
+    _record_order(total, order, Valuation(None), frozenset({4}))
+    assert total.profit(Decimal(17)) == -17 and total.missing == 0
+    _record_order(total, order, Valuation(Decimal(120)), frozenset({1, 2}))
+    assert total.contribution == 60 and total.projected_net_revenue is None
+    order["quantities"] = [0] * 4
+    _record_order(total, order, value, frozenset({1, 2}))
+    assert total.missing == 1 and total.profit(Decimal(15)) == 45
+    missing = ForecastTotal()
+    _record_order(missing, order, value, frozenset({1}))
+    assert missing.profit(Decimal(0)) is None

@@ -838,7 +838,11 @@ def list_spu_roi(
             "projected_net_profit": "预计净利润 = 预计净收入 − 预计消耗货本 − 预测口径广告消耗",
             "projected_net_revenue": "按与预计净利润相同的订单和估值汇总，未扣货本和广告消耗。",
             "projected_cogs_total": "各订单估值实际扣除的货本，已计入预计回收。",
-            "forecast_ad_spend": "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。",
+            "forecast_ad_spend": (
+                "仅扣完整关注清单内商品的广告消耗。未关联广告保留在整店。"
+                if report_version and scope == "focused"
+                else "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。"
+            ),
             "unsettled": "优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式 V15 批次。两者均缺时暂用昨日最后一次盘中预测。补估单独标明，缺失订单不计入，全部缺失时显示 —。",
         }
     return payload
