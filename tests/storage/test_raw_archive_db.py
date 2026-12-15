@@ -134,3 +134,81 @@ def test_archive_queue(db_session, monkeypatch, counts, status):
             {"job": job.JOB_NAME, "rid": str(rid)},
         ).one()
         assert audit == ("failed" if counts[2] else "succeeded", *counts, "1")
+
+
+def test_queue_repairs_failed_pointer_without_second_put(db_session, monkeypatch):
+    """Exercise the real archive loop and SQL transactions across two ticks."""
+    import gzip
+    from dataclasses import replace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from tests.storage.test_raw_archive import FakeStore
+    from tts_erp_v2.storage import raw_archive
+    from tts_erp_v2.sync_worker import queue
+
+    table = replace(
+        ARCHIVE_TABLES["raw_records"], schema="pg_temp", table="test_archive_tick"
+    )
+    monkeypatch.setattr(raw_archive, "ARCHIVE_TABLES", {table.key: table})
+    store = FakeStore()
+    monkeypatch.setattr(raw_archive.MinioRawArchiveStore, "from_env", lambda: store)
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    with factory.begin() as s:
+        s.execute(
+            text("""CREATE TEMP TABLE test_archive_tick (
+            id bigint PRIMARY KEY, captured_at timestamptz, payload jsonb NOT NULL,
+            payload_hash text, cold_object_key text, cold_bytes bigint, cold_etag text,
+            cold_uploaded_at timestamptz,
+            CONSTRAINT test_pointer_failure CHECK (id <> 2 OR cold_object_key IS NULL))""")
+        )
+        s.execute(
+            text("""INSERT INTO test_archive_tick (id,captured_at,payload)
+            SELECT i,now(),jsonb_build_object('TEST_id',i) FROM generate_series(1,3) AS i""")
+        )
+
+    name = "raw.cold_archive"
+    for expected, counts in [("partial", (3, 2, 1)), ("succeeded", (1, 1, 0))]:
+        rid = queue.submit(factory, name, "scheduled")
+        queue.dispatch(factory, name)
+        with factory.begin() as s:
+            assert (
+                s.scalar(
+                    text("SELECT status FROM integration.sync_runs WHERE id=:id"),
+                    {"id": rid},
+                )
+                == expected
+            )
+            assert (
+                s.execute(
+                    text("""SELECT rows_total,rows_inserted,rows_failed
+                FROM integration.sync_jobs WHERE job_name=:name AND extra->>'queue_run_id'=:rid"""),
+                    {"name": name, "rid": str(rid)},
+                ).one()
+                == counts
+            )
+            rows = s.execute(text("SELECT * FROM test_archive_tick ORDER BY id")).all()
+            assert len(rows) == 3 and store.put_calls == 3
+            for row in rows:
+                assert row.payload == {"TEST_id": row.id}
+                if row.id == 2 and expected == "partial":
+                    assert row.cold_object_key is None
+                    continue
+                data, _, etag = store.objects[row.cold_object_key]
+                assert (row.cold_bytes, row.cold_etag) == (len(data), etag)
+                assert json.loads(gzip.decompress(data))["fields"] == {
+                    "payload": row.payload
+                }
+            if expected == "partial":
+                s.execute(
+                    text(
+                        "ALTER TABLE test_archive_tick DROP CONSTRAINT test_pointer_failure"
+                    )
+                )
