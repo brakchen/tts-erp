@@ -54,6 +54,7 @@ class SortField(StrEnum):
     REFUND_RATE = "refund_rate"
     REFUND_RATE_QTY = "refund_rate_qty"
     CANCEL_RATE = "cancel_rate"
+    CURRENT_NET_PROFIT = "current_net_profit"
     NET_PROFIT = "net_profit"
     SALES = "sales"
     EFFECTIVE_SALES = "effective_sales"

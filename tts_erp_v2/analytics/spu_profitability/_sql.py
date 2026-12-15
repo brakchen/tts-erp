@@ -866,9 +866,11 @@ _SQL_ROI_REFUND_SCOPE_FROM = """
 
 _SQL_ROI_REFUND_SCOPE = text(
     """
-    SELECT count(DISTINCT so.id)::int AS refund_order_count"""
+    SELECT count(DISTINCT so.id)::int AS refund_order_count,
+           count(DISTINCT so.id) FILTER (WHERE c.case_type = 'RETURN_AND_REFUND')::int
+               AS return_refund_order_count"""
     + _SQL_ROI_REFUND_SCOPE_FROM
-    + "    "
+    + " AND c.order_pk = so.id"
 )
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（日维度；全局 distinct refunded orders）

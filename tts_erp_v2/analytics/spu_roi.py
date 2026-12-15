@@ -40,6 +40,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     read_listing,
     read_overview,
 )
+from tts_erp_v2.analytics.spu_profitability._types import EmptyFocusedOverview
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.query_params import parse_spu_ids
 from tts_erp_v2.api.v2._common import error_response, request_id
@@ -568,6 +569,9 @@ def _overview_payload(
     items: list[dict[str, Any]] = []
     for row in result.items:
         payload = _row_payload(row)
+        if info := result.report_info:
+            payload["isFocused"] = row.spu_pk in info.focused_pks if scope.shop_pk else None
+            payload["hasActivity"] = row.spu_pk in info.active_pks
         if result.forecast_by_spu is not None:
             payload.update(_profit_comparison_payload(
                 result.forecast_by_spu[row.spu_pk], projection_only=projection_only
@@ -584,6 +588,16 @@ def _overview_payload(
             result.forecast_total, projection_only=projection_only
         ))
     meta = _meta_payload(result, scope)
+    if info := result.report_info:
+        totals["returnRefundOrderCount"] = info.return_refund_count
+        totals["returnRefundRate"] = _fmt(info.return_refund_rate, _RATE_Q)
+        meta["reportScope"] = {
+            "version": 2, "kind": info.kind,
+            "shopPk": str(scope.shop_pk) if scope.shop_pk else None,
+            "focusedCount": len(info.focused_pks) if scope.shop_pk else None,
+            "baseCount": info.base_count, "emptyFocus": False,
+            "idleCount": len(info.focused_pks - info.active_pks) if info.kind == "focused" else None,
+        }
     if result.forecast_total is not None:
         meta["window"]["start"] = scope.start_date.isoformat() if scope.start_date else None
         meta["window"]["end"] = result.window_end.isoformat() if result.window_end else None
@@ -704,6 +718,8 @@ def list_spu_roi(
         )
     try:
         sort_field = SortField(sort)
+        if sort_field is SortField.CURRENT_NET_PROFIT and not report_version:
+            raise ValueError("current_net_profit requires V2")
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
@@ -778,6 +794,19 @@ def list_spu_roi(
         )
     except (ReportingTimezoneUnavailable, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if isinstance(result, EmptyFocusedOverview):
+        return {
+            "items": [], "total": 0, "totals": {},
+            "meta": {
+                "profit_basis": "model",
+                "window": {"start": result.start_date, "end": result.end_date},
+                "calculated_at": result.calculated_at,
+                "reportScope": {
+                    "version": 2, "kind": "focused", "shopPk": str(result.shop_pk),
+                    "baseCount": 0, "focusedCount": 0, "idleCount": 0, "emptyFocus": True,
+                },
+            },
+        }
     payload = _overview_payload(
         result,
         profit_scope,
