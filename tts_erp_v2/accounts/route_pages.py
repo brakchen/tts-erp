@@ -456,11 +456,11 @@ RULES: tuple[RoutePageRule, ...] = (
         "店铺注册 / 资料更新（shops 页命令）",
     ),
     RoutePageRule(
-        WRITE_METHODS,
+        ALL_METHODS,
         "/v2/admin/sync-jobs/",
         (),
         _codes("sync-jobs"),
-        "定时任务启停 / 触发（sync-jobs 页命令）",
+        "定时任务启停、触发与批次管理",
     ),
     RoutePageRule(
         READ_METHODS,

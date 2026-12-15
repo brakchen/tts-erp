@@ -110,6 +110,7 @@ class SyncJobDefinitionOut(BaseModel):
     module_path: str
     entrypoint: str
     interval_seconds: int
+    queued: bool
     is_tiktok: bool
     enabled: bool
     scope_type: str
@@ -133,11 +134,10 @@ class SyncJobsOut(BaseModel):
 
 
 def _as_utc(ts: datetime) -> datetime:
-    """sync_jobs 时间列是 TIMESTAMP WITHOUT TIME ZONE（UTC 语义）；
-    读出来可能是 naive——统一按 UTC 解释再参与比较。"""
+    """Normalize aware database timestamps and interpret legacy naive values as UTC."""
     if ts.tzinfo is None:
         return ts.replace(tzinfo=UTC)
-    return ts
+    return ts.astimezone(UTC)
 
 
 def _latest_sync_jobs(session: Session) -> dict[str, SyncJob]:
@@ -270,6 +270,7 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
             module_path=spec.module_path,
             entrypoint=spec.entrypoint,
             interval_seconds=spec.interval_seconds,
+            queued=spec.queued,
             is_tiktok=spec.is_tiktok,
             enabled=controls.get(name) != CONTROL_DISABLED,
             scope_type="tiktok_shop" if spec.is_tiktok else "system",
