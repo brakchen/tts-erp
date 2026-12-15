@@ -225,3 +225,28 @@ def test_audit_error_rolls_back_cancel(db_session):
             )
             == "queued"
         )
+
+
+@pytest.mark.parametrize(
+    "failed,reason", [(2, "部分图片镜像失败"), (0, "本批无镜像写入")]
+)
+def test_mirror_counts(api_client, headers, db_engine, failed, reason):
+    name = "spu.image_mirror"
+    rid = seed(db_engine, name, "partial" if failed else "succeeded")
+    with db_engine.begin() as c:
+        c.execute(
+            text("""INSERT INTO integration.sync_jobs
+                (job_name,status,rows_total,rows_inserted,rows_failed,extra)
+                VALUES (:name,'succeeded',7,0,:failed,
+                jsonb_build_object('queue_run_id',cast(:rid as bigint),'queue_attempt',1))"""),
+            {"name": name, "failed": failed, "rid": rid},
+        )
+    response = api_client.get(f"{BASE}/{name}/runs/{rid}", headers=headers)
+    assert response.status_code == 200
+    (attempt,) = response.json()["targets"][0]["attempts"]
+    assert (
+        attempt["rows_total"],
+        attempt["rows_inserted"],
+        attempt["rows_failed"],
+    ) == (7, 0, failed)
+    assert attempt["reason"] == reason

@@ -14,7 +14,7 @@ type Detail = Run & {
   heartbeat_at: string | null; progress_at: string | null; progress: string | null;
   child_pid: number | null; replay_of: number | null;
   targets: { target: string; attempts: {
-  attempt: number; status: string; rows_total: number; rows_failed: number; reason: string | null;
+  attempt: number; status: string; rows_total: number; rows_inserted: number; rows_failed: number; reason: string | null;
 }[] }[] };
 const states: Record<string, string> = {
   queued: '排队中', running: '执行中', succeeded: '成功', partial: '部分失败',
@@ -97,7 +97,9 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
           {page.items.map(run => <div className="flex flex-wrap items-center justify-between gap-2 py-3" key={run.run_id}>
             <div><strong>#{run.run_id} · {states[run.status] ?? run.status}</strong>
               <p>{sources[run.source] ?? run.source} · {time(run.queued_at)}</p>
-              <p>目标 {run.target_count} · 成功 {run.successes} · 失败 {run.failures}</p></div>
+              {run.status === 'partial' && run.target_count === 1
+                ? <p>部分完成目标 1</p>
+                : <p>目标 {run.target_count} · 成功 {run.successes} · 失败 {run.failures}</p>}</div>
             <Button size="sm" variant="secondary" aria-label={`查看批次 #${run.run_id}`} onPress={() => setId(run.run_id)}>详情</Button>
           </div>)}
           {page.next_cursor && <Button variant="secondary" onPress={() => setCursor(page.next_cursor!)}>下一页</Button>}
@@ -115,9 +117,9 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
           {detail.targets.map(t => <div key={t.target} className="break-all">
             <strong>{t.target === 'system' ? '系统整批' : t.target}</strong>
             {!t.attempts.length && <p>暂无执行记录</p>}
-            {t.attempts.map(a => <p key={a.attempt}>第 {a.attempt} 次 · {states[a.status] ?? a.status} · 总行数 {a.rows_total} · 失败 {a.rows_failed} {a.reason}</p>)}
+            {t.attempts.map(a => <p key={a.attempt}>第 {a.attempt} 次 · {t.target === 'system' && detail.status === 'partial' && a.status === 'succeeded' ? states.partial : states[a.status] ?? a.status} · 总行数 {a.rows_total} · 写入行 {a.rows_inserted} · 失败行 {a.rows_failed} {a.reason}</p>)}
           </div>)}
-          {detail.recovery_action && <RecoveryForm action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
+          {detail.recovery_action && <RecoveryForm mirror={name === 'spu.image_mirror'} action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
           {detail.status === 'queued'  && detail.actions.includes('cancel') && <>
             <TextField value={reason} onChange={setReason} isDisabled={pending} maxLength={300}><Label>取消理由</Label><Input /></TextField>
             <Button variant="danger" isDisabled={pending || !reason.trim()} onPress={() => void cancel()}>确认取消排队</Button>
@@ -134,12 +136,13 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
   </Modal.Backdrop>;
 }
 
-function RecoveryForm({ action, total, pending, submit }: {
+function RecoveryForm({ mirror, action, total, pending, submit }: {
+  mirror: boolean;
   action: RecoveryAction; total: number; pending: boolean;
   submit: (action: RecoveryAction, evidence: Record<string, string | number>) => Promise<void>;
 }) {
   const [fields, setFields] = useState<Record<string, string>>({});
-  const [choice, setChoice] = useState<'succeeded' | 'failed'>();
+  const [choice, setChoice] = useState<'succeeded' | 'failed' | 'partial'>();
   const labels: Record<string, string> = action === 'replay'
     ? { reason: '补跑理由' }
     : action === 'resolve'
@@ -159,6 +162,7 @@ function RecoveryForm({ action, total, pending, submit }: {
     {action === 'resolve' && <>
       <div className="flex gap-2">
         <Button isDisabled={pending} variant={choice === 'succeeded' ? 'primary' : 'secondary'} onPress={() => setChoice('succeeded')}>核实成功</Button>
+        {mirror && <Button isDisabled={pending} variant={choice === 'partial' ? 'primary' : 'secondary'} onPress={() => setChoice('partial')}>核实部分完成</Button>}
         <Button isDisabled={pending} variant={choice === 'failed' ? 'primary' : 'secondary'} onPress={() => setChoice('failed')}>核实失败</Button>
       </div>
       {choice === 'failed' && <TextField isDisabled={pending} value={fields.failures ?? ''}

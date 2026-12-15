@@ -118,6 +118,7 @@ JOBS: dict[str, JobSpec] = {
     # Mirrors source images to MinIO; source-URL hashes provide deduplication.
     "spu.image_mirror": JobSpec(
         job_name="spu.image_mirror",
+        queued=True,
         module_path="tts_erp_v2.jobs.tiktok.spu_image_mirror",
         interval_seconds=1800,
         is_tiktok=False,

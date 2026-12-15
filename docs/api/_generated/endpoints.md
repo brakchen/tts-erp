@@ -5520,6 +5520,7 @@ size mismatched; the row is kept for operator inspection.
 | status | string | 是 | — |
 | started_at | string(date-time) | 是 | — |
 | finished_at | string(date-time) nullable | 是 | — |
+| rows_inserted | integer | 是 | — |
 | rows_total | integer | 是 | — |
 | rows_failed | integer | 是 | — |
 | reason | string nullable | 是 | — |
@@ -6392,7 +6393,7 @@ admin that triggered a particular change.
 | --- | --- | --- | --- |
 | claim_id | string nullable | 是 | — |
 | stop_evidence | string | 是 | minLength=1, maxLength=600 |
-| outcome | string enum[succeeded, failed] | 是 | — |
+| outcome | string enum[succeeded, failed, partial] | 是 | — |
 | failures | integer | 是 | min=0.0 |
 | audit_evidence | string | 是 | minLength=1, maxLength=600 |
 | business_evidence | string | 是 | minLength=1, maxLength=600 |

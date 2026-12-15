@@ -91,6 +91,14 @@ class FakeMinio:
         self.puts: list[tuple[str, bytes, str]] = []
         self.bucket_ensured = False
 
+    def stat(self, object_key):
+        from tts_erp_v2.storage.minio_client import ObjectNotFound
+
+        for key, data, content_type in self.puts:
+            if key == object_key:
+                return {"size": len(data), "content_type": content_type}
+        raise ObjectNotFound(object_key)
+
     def put_bytes(self, object_key: str, data: bytes, content_type: str) -> None:
         self.puts.append((object_key, data, content_type))
 
@@ -114,7 +122,8 @@ def test_default_downloader_streams_without_accessing_response_content(monkeypat
     import httpx
 
     class Response:
-        headers = {"content-type": "image/jpeg"}
+        def __init__(self):
+            self.headers = {"content-type": "image/jpeg"}
 
         def __enter__(self):
             return self
@@ -452,3 +461,137 @@ def test_empty_string_main_image_is_skipped(db_session) -> None:
     assert result.rows_total == 0
     assert dl.calls == []
     assert m.puts == []
+
+
+def test_reuse_after_writeback_rollback(db_session, monkeypatch):
+    account = _make_account(db_session)
+    pk = _make_spu(db_session, account=account, spu_id="TEST_RECOVER", url=URL_A)
+    store = FakeMinio()
+    dl = FakeDownloader()
+
+    def run():
+        return invoke_seeded_job(
+            mirror.run, db_session, downloader=dl, minio=store, spu_pks=[pk]
+        )
+
+    def fail(*args):
+        raise RuntimeError("TEST_writeback")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mirror, "_resolve_open_issues", fail)
+        with pytest.raises(RuntimeError, match="TEST_writeback"):
+            run()
+    assert len(store.puts) == 1 and _mirror_key_of(db_session, pk) is None
+    assert run().rows_inserted == 1
+    assert len(store.puts) == 1 and dl.calls == [URL_A]
+    assert _mirror_key_of(db_session, pk) == store.puts[0][0]
+
+
+def test_unknown_object_state_never_overwrites(db_session, monkeypatch):
+    account = _make_account(db_session)
+    pk = _make_spu(db_session, account=account, spu_id="TEST_UNKNOWN", url=URL_A)
+    store = FakeMinio()
+
+    def unavailable(key):
+        raise TimeoutError("TEST_timeout")
+
+    monkeypatch.setattr(store, "stat", unavailable)
+    dl = FakeDownloader()
+    result = invoke_seeded_job(
+        mirror.run, db_session, downloader=dl, minio=store, spu_pks=[pk]
+    )
+    assert result.rows_failed == 1 and not dl.calls and not store.puts
+    assert _mirror_key_of(db_session, pk) is None
+
+
+@pytest.mark.parametrize(
+    "total,inserted,failed,status",
+    [
+        (0, 0, 0, "succeeded"),
+        (6, 0, 0, "succeeded"),
+        (6, 4, 0, "succeeded"),
+        (6, 2, 3, "partial"),
+        (6, 0, 1, "partial"),
+        (6, 0, 6, "failed"),
+        (1, 1, 1, "needs_review"),
+        (1, -1, 0, "needs_review"),
+    ],
+)
+def test_mirror_batch(db_session, monkeypatch, total, inserted, failed, status):
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.sync_worker import queue
+    from tts_erp_v2.sync_worker.job_runner import JobResult
+
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    name = mirror.JOB_NAME
+    monkeypatch.setattr(
+        queue, "_enumerate_tiktok_shops", lambda *a, **kw: pytest.fail("enumerated")
+    )
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    calls = []
+
+    def business(session):
+        calls.append(session)
+        return JobResult(rows_total=total, rows_inserted=inserted, rows_failed=failed)
+
+    monkeypatch.setattr(mirror, "run", business)
+    rid = queue.submit(factory, name, "scheduled")
+    queue.dispatch(factory, name)
+    assert len(calls) == 1
+    with factory() as s:
+        row = s.execute(
+            text(
+                "select targets,status,successes,failures from integration.sync_runs where id=:id"
+            ),
+            {"id": rid},
+        ).one()
+        assert row == (
+            ["system"],
+            status,
+            int(status == "succeeded"),
+            int(status == "failed"),
+        )
+        if status != "needs_review":
+            audit = s.execute(
+                text(
+                    "select rows_total,rows_inserted,rows_failed,extra->>'queue_attempt' from integration.sync_jobs where job_name=:job and extra->>'queue_run_id'=:id"
+                ),
+                {"job": name, "id": str(rid)},
+            ).one()
+            assert audit == (total, inserted, failed, "1")
+
+
+def test_boolean_row_count_requires_review():
+    from tts_erp_v2.sync_worker import queue
+
+    result = {"rows_total": 1, "rows_inserted": 0, "rows_failed": True}
+    assert queue._system_status(mirror.JOB_NAME, result) == "needs_review"
+
+
+def test_unavailable_bucket_fails_before_scan(db_session, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.sync_worker import queue
+
+    def unavailable():
+        raise RuntimeError("TEST_unavailable")
+
+    store = FakeMinio()
+    monkeypatch.setattr(store, "ensure_bucket", unavailable)
+    monkeypatch.setattr(mirror.MinioClient, "from_env", lambda: store)
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    rid = queue.submit(factory, mirror.JOB_NAME, "scheduled")
+    assert (
+        queue._execute_system(queue.JOBS[mirror.JOB_NAME], factory, rid, ["system"])
+        == "failed"
+    )
