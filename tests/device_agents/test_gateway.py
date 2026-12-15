@@ -39,7 +39,7 @@ def register(db):
     return node, cred, {"Authorization": "Bearer " + token}
 
 
-def test_channel(db_session):
+def gateway_app(db_session):
     db = db_session
     app = create_app(enabled=True)
     # The isolated fixture shares one outer transaction. Serialize only that
@@ -55,6 +55,12 @@ def test_channel(db_session):
                 db.rollback()
 
     app.state.gateway_db = factory
+    return app
+
+
+def test_channel(db_session):
+    db = db_session
+    app = gateway_app(db)
     node, cred, headers = register(db)
     other, _, second = register(db)
     with TestClient(app) as client:
@@ -107,7 +113,7 @@ def test_channel(db_session):
 
     # A fresh ASGI process has no inherited socket and must allocate a new ID.
     restarted = create_app(enabled=True)
-    restarted.state.gateway_db = factory
+    restarted.state.gateway_db = app.state.gateway_db
     with TestClient(restarted) as client:
         with client.websocket_connect(URL, headers=second) as ws:
             ws.send_json(HELLO)
@@ -117,3 +123,150 @@ def test_channel(db_session):
         with client.websocket_connect(URL, headers=headers) as ws:
             ws.send_json(HELLO)
             assert ws.receive()["code"] == 4003
+
+
+def test_relay(db_session, monkeypatch):
+    from tests.device_agents.test_readiness import seed_ready
+    from tts_erp_v2.db.models.config import RuntimeConfigRevision
+    from tts_erp_v2.db.models.device_agents import DeviceAgentObservation
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+    from tts_erp_v2.publishing.daily.device_control import issue_session
+
+    db = db_session
+    app = gateway_app(db)
+    now, _, node, policy = seed_ready(db, monkeypatch)
+    _, _, wrong = register(db)
+    token = secrets.token_urlsafe(32)
+    headers = {"Authorization": "Bearer " + token}
+    node.last_heartbeat_at = now
+    serial = "TESTPHONE0"
+    db.get(DeviceAgentObservation, (node.id, serial)).observed_at = now
+    db.add(
+        DeviceAgentCredential(
+            agent_id=node.id,
+            token_hash=hashlib.sha256(
+                ("device-agent:v1:" + token).encode()
+            ).hexdigest(),
+            expires_at=now + timedelta(days=1),
+        )
+    )
+    db.add(
+        RuntimeConfigRevision(
+            config_key=policy.source_key,
+            version=1,
+            payload={"presenceSeconds": 30, "pollSeconds": 60, "remoteAllowed": True},
+            created_by="TEST",
+        )
+    )
+    db.commit()
+    viewer = "/v2/device-agents/viewer"
+    stream = "/v2/device-agents/me/stream"
+    origin = {"origin": "https://test.invalid"}
+    monkeypatch.setenv("TTS_ERP_DEVICE_AGENT_ORIGINS", origin["origin"])
+    monkeypatch.setenv("TTS_ERP_DEVICE_AGENT_GATEWAY_URL", "wss://testserver" + viewer)
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(URL, headers=headers) as channel,
+    ):
+        channel.send_json(HELLO | {"epoch": 2})
+        assert channel.receive_json()["type"] == "ready"
+        from tts_erp_v2.db.models.security import ApiKey
+
+        key_hash = secrets.token_hex(32)
+        db.add(
+            ApiKey(
+                key_hash=key_hash, key_prefix="TEST", role="readwrite", status="active"
+            )
+        )
+        result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
+        db.commit()
+        attach = {"type": "attach", "ticket": result["ticket"]}
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect(
+                viewer, headers={"origin": "https://evil.invalid"}
+            ),
+        ):
+            pytest.fail("origin")
+        # Race two attaches. Disconnect the winning viewer before the node binds.
+        with (
+            client.websocket_connect(viewer, headers=origin) as a,
+            client.websocket_connect(viewer, headers=origin) as b,
+        ):
+            a.send_json(attach)
+            b.send_json(attach)
+            opening = channel.receive_json()
+            assert opening["type"] == "open"
+            a.close()
+            b.close()
+            assert channel.receive_json()["type"] == "close"
+            assert sorted([a.receive()["code"], b.receive()["code"]]) == [4003, 4004]
+        assert db.get(DailyDeviceControlLease, serial) is None
+        result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
+        db.commit()
+        attach["ticket"] = result["ticket"]
+        with client.websocket_connect(viewer, headers=origin) as browser:
+            browser.send_json(attach)
+            opening = channel.receive_json()
+            assert opening["type"] == "open" and opening["serial"] == serial
+            bind = {
+                k: opening[k]
+                for k in ("streamId", "channelId", "sid", "generation", "epoch")
+            } | {"type": "bind"}
+            with client.websocket_connect(viewer, headers=origin) as replay:
+                replay.send_json(attach)
+                assert replay.receive()["code"] == 4003
+            for creds, msg in ((wrong, bind), (headers, bind | {"generation": 99})):
+                with client.websocket_connect(stream, headers=creds) as fake:
+                    fake.send_json(msg)
+                    assert fake.receive()["code"] == 4003
+            with client.websocket_connect(stream, headers=headers) as phone:
+                phone.send_json(bind)
+                meta = {
+                    "type": "meta",
+                    "codec": "avc1.64001e",
+                    "width": 640,
+                    "height": 360,
+                    "rotation": 0,
+                    "displayVersion": 1,
+                }
+                phone.send_json(meta)
+                assert browser.receive_json() == meta
+                phone.send_bytes(CONFIG)
+                phone.send_bytes(KEY)
+                assert browser.receive_bytes() == CONFIG
+                assert browser.receive_bytes() == KEY
+                key = {"type": "key", "key": "back", "seq": 1}
+                browser.send_json(key)
+                assert phone.receive_json() == key
+                browser.send_json(key | {"seq": 2, "serial": "TESTPHONE1"})
+                assert browser.receive()["code"] == 4004
+                assert channel.receive_json()["type"] == "close"
+            assert db.get(DailyDeviceControlLease, serial) is None
+            with client.websocket_connect(stream, headers=headers) as late:
+                late.send_json(bind)
+                assert late.receive()["code"] == 4003
+
+
+CONFIG = b"\1" + bytes(8) + b"\0\0\0\1\x67"
+KEY = b"\2" + bytes(8) + b"\0\0\0\1\x65"
+DELTA = b"\3" + bytes(8) + b"\0\0\0\1\x41"
+
+
+def test_bounded_video():
+    from tts_erp_v2.device_agents.relay import Frames
+
+    frames = Frames()
+    frames.put("meta")
+    frames.push(CONFIG)
+    frames.push(KEY)
+    for _ in range(128):
+        frames.push(DELTA)
+    assert frames.waiting
+    frames.push(KEY)
+    assert [frames.q.get_nowait() for _ in range(3)] == ["meta", CONFIG, KEY]
+    with pytest.raises(ValueError):
+        frames.push(bytes((4 << 20) + 1))
+    with pytest.raises(ValueError):
+        for _ in range(400):
+            frames.push(KEY)

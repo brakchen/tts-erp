@@ -37,6 +37,11 @@ class Channel:
 
 class Hub:
     def __init__(self):
+        self.attach_lock = asyncio.Lock()
+        self.timers = set()
+        self.gaps = {}
+        self.streams = {}
+        self.watcher = None
         self.nodes: dict[UUID, Channel] = {}
         self.handshakes = Budget(120)
         self.lock = asyncio.Lock()

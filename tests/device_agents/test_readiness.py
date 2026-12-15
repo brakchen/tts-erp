@@ -25,7 +25,7 @@ from tts_erp_v2.publishing.daily.service import list_device_bindings
 from tts_erp_v2.runtime_config.validation import DEVICE_SCHEMA
 
 
-def test_readiness(db_session: Session, monkeypatch):
+def seed_ready(db_session: Session, monkeypatch):
     db = db_session
     now = datetime.now(UTC)
     monkeypatch.setattr(
@@ -123,6 +123,13 @@ def test_readiness(db_session: Session, monkeypatch):
             ]
         )
     db.flush()
+
+    return now, shop, node, policy
+
+
+def test_readiness(db_session: Session, monkeypatch):
+    db = db_session
+    now, shop, node, policy = seed_ready(db, monkeypatch)
 
     def items(allowed=True):
         db.flush()

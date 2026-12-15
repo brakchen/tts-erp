@@ -19,6 +19,7 @@ from tts_erp_v2.device_agents.enroll import router
 from tts_erp_v2.device_agents.gateway import Hub
 from tts_erp_v2.device_agents.gateway import router as channels
 from tts_erp_v2.device_agents.heartbeat import router as reports
+from tts_erp_v2.device_agents.relay import router as streams
 
 PREFIX = "/v2/device-agents"
 LIMIT = 256 * 1024
@@ -93,6 +94,7 @@ def create_app(*, enabled: bool) -> FastAPI:
     service.add_middleware(Guard)
     service.state.hub = Hub()
     service.include_router(channels, prefix=PREFIX)
+    service.include_router(streams, prefix=PREFIX)
     service.state.codes = Budget(10)
     service.state.nodes = Budget(180)
     service.include_router(router, prefix=PREFIX)

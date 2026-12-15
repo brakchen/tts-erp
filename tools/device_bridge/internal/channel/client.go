@@ -16,6 +16,7 @@ import (
 )
 
 type Client struct {
+	Start         Start
 	Base          string
 	Epoch         int64
 	Authorization func() string
@@ -75,6 +76,8 @@ func (c Client) connect(ctx context.Context) error {
 		return invalid
 	}
 	c.State(reply.ChannelID)
+	active := streams{active: map[string]running{}}
+	defer active.stop()
 	defer c.State("")
 	quit := make(chan struct{})
 	defer close(quit)
@@ -103,6 +106,10 @@ func (c Client) connect(ctx context.Context) error {
 		switch msg.Type {
 		case "pong":
 			ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		case "open", "close":
+			if active.handle(ctx, c, reply.ChannelID, raw) != nil {
+				return invalid
+			}
 		case "configChanged":
 			c.Changed()
 		default:

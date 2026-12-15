@@ -109,3 +109,6 @@ publishing/daily/device_control.py、device_agents/tickets.py、tests/device_age
 
 ## T29 PASS · feature/astra · T28 b4361346
 device_agents/{gateway,app}.py、tests/device_agents/test_gateway.py、internal/channel、internal/agent/{runtime,controller}.go 和 internal/enroll/manager.go。单实例持有信令表，独立 Bearer、连接 ID 条件清理、配置提示与 WSS 重连。隔离 fast 同 T25 完整参数，96 通过。首次并发共用测试事务导致跨节点检查失败，测试夹具串行化单连接并保护断线清理，复跑两次通过，含新 ASGI 实例重连。Go 本地 TLS 模拟重连及 go vet ./...、go test -count=1 ./... 和 T21 五构建通过。未测公网和宿主崩溃，异常退出健康陈旧最多 30 秒。下一卡 T30。
+
+## T30 PASS 模拟 · feature/astra · T29 cc955596
+device_agents/{relay,gateway,app}.py、tests/device_agents/{test_gateway,test_readiness}.py、internal/channel、internal/agent/runtime.go。单实例双端流、严格 Origin 与 Host、8 KiB 输入、4 MiB 单帧及 8 MiB 队列、心跳续租、事件水位和批量权限复查、短断线清理。TTS_ERP_DEVICE_AGENT_ORIGINS 为逗号分隔的 HTTPS Origin 白名单。隔离 fast 同 T25 完整参数 98 通过，含同时换票、中途断线、错误绑定、迟到流、越权输入、队列过载。Go TLS 假设备双向流及 go vet ./...、go test -count=1 ./...、T21 五构建通过。未接真实手机与公网。下一卡 T31。

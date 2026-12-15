@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/channel"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
@@ -140,7 +141,9 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	startChannel := func() func() {
 		child, stop := context.WithCancel(ctx)
 		done := make(chan struct{})
-		client := channel.Client{Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, State: func(id string) {
+		client := channel.Client{Start: func(ctx context.Context, id control.Identity, actor string, until time.Time) (channel.Device, error) {
+			return c.OpenStream(ctx, id, actor, until)
+		}, Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, State: func(id string) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.ChannelID = id
