@@ -29,5 +29,5 @@
 > v2 把两类合并为 `CANCELLATION` 一类——细分由 `cancel_reason` 字段保留。
 
 ## 引用
-- 代码: `tts_erp_v2/db/models/plugin.py:340-360`、`tts_erp_v2/jobs/tiktok/cancellations.py`（待建）
+- 代码: `tts_erp_v2/db/models/plugin.py:340-360`、`tts_erp_v2/jobs/tiktok/after_sales.py`
 - 文档: `docs/business/order-domain-business-rules.md §3`

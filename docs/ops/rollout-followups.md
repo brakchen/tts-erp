@@ -15,7 +15,7 @@
 
 ### 财务切换说明
 
-- 依据为 [PR #270](https://github.com/brakchen/tts-erp/pull/270) 和[财务直查与经营报表切换](../finance-direct.md#经营报表切换)。观察范围包括经营驾驶舱、SPU ROI、重点关注 SPU，以及费率、利润预测、预测对账、BI 预聚合和经营历史。
+- 依据为 [PR #270](https://github.com/brakchen/tts-erp/pull/270) 和[财务直查与经营报表切换](../design/finance-direct.md#经营报表切换)。观察范围包括经营驾驶舱、SPU ROI、重点关注 SPU，以及费率、利润预测、预测对账、BI 预聚合和经营历史。
 - `TTS_ERP_FINANCE_PARALLEL=1` 启用新表并行采集。关闭它会停止新表并行写入，不能用来停写旧表。`TTS_ERP_FINANCE_NEXT_READ` 控制报表读取路径。
 - 数据库大表保留与备份归档策略见[数据库维护待办](database-maintenance-todos.md)。
 

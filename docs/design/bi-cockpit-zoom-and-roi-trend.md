@@ -61,14 +61,14 @@
 | 广告系统实际 ROI `ad_system_actual_roi` | 广告归因 GMV ÷ 广告消耗 | Σ广告消耗 = 0 |
 | 广告系统保本 ROI `ad_system_breakeven_roi` | 广告归因 GMV ÷ (净收入 − 全部货本) | 分母 ≤ 0 或 Σ归因 GMV ≤ 0 |
 
-聚合规则与窗口 `totals` 同构（`_implementation.py:2979-2994`）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
+聚合规则与窗口 `totals` 同构（[日级计算](../../tts_erp_v2/analytics/spu_profitability/_daily.py)）：**先按天汇总分子与分母，再相除**；不得对各 SPU 的 ROI 求平均。
 
 - 保留货本 `cogs_kept` 是**逐 (SPU, 天) 先 `max(全部货本 − 严格全损成本, 0)` 再求和**，不能在求和之后做截断，否则与窗口口径不一致。
 - 广告系统实际 ROI **四处口径统一为 CNY ÷ CNY**：逐 SPU 公式（`_formula_v10.py` 的 `calculate()`，取 `ad_gmv_cny / spend_cny`）、投影路径、窗口 `totals`（`money_total["gmv_ad"] / money_total["spend"]`）、按天口径。逐 SPU 公式原先用 USD ÷ USD——与 `totals` 同为同币种相除、数学上等价，但 Decimal 在乘积超过 28 位有效数字时末位可能差 1——现已统一为 CNY 基数，与 `totals` 逐项精确相等。
 
 ### 3.2 后端改动（利润引擎内）
 
-**现状问题**：`_implementation.py::_read_daily_net_profit` 已对每个 (SPU, 天) 调用完整 v10 `calculate()`，但只保留 `net_profit_cny`；并且有两个输入被硬传 0：
+**拆分前的实现**：原日级读取函数 已对每个 (SPU, 天) 调用完整 v10 `calculate()`，但只保留 `net_profit_cny`；并且有两个输入被硬传 0：
 
 - `_SQL_ROI_AD_DAILY` 已经查出 `ad_gmv_usd`，却以 `ad_gmv_usd=Decimal(0)` 传入 `FormulaInput`，导致按天的广告系统 ROI 无法得到；
 - `strict_full_loss_qty=0`（`:3733`），导致按天 ROI 的分子缺严格全损成本，与窗口口径不一致。
@@ -206,7 +206,7 @@ PROBE_DAYS=3650 ./.venv/bin/python scripts/probe_cockpit_kept_cogs.py
 | 文件 | 改动 |
 | --- | --- |
 | `tts_erp_v2/analytics/spu_profitability/_types.py` | 新增 `DailyRoi` |
-| `tts_erp_v2/analytics/spu_profitability/_implementation.py` | 日读传入真实 `ad_gmv_usd`；累计分子分母；新增按天 ROI 计算 |
+| `tts_erp_v2/analytics/spu_profitability/_daily.py` | 日读传入真实 `ad_gmv_usd`；累计分子分母；新增按天 ROI 计算 |
 | `tts_erp_v2/analytics/spu_profitability/__init__.py` | 导出 `DailyRoi` 与 `read_daily_roi_in_snapshot` |
 | `tts_erp_v2/analytics/cockpit.py` | `series` 每点序列化四个 ROI |
 | `frontend/src/pages/bi-cockpit/CockpitTrend.tsx` | 注册 `DataZoomComponent`；双轴缩放；改用纯函数 option |

@@ -30,7 +30,7 @@ MinIO 和 Fernet。生产 API 与 Sync Worker 由系统级 systemd 单元运行�
 
 ## 3. 测试 DB 隔离
 
-测试统一经 `bash scripts/test_isolated.sh` 入口。测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) §2，本节不再重复。
+测试统一经 `scripts/test_isolated.sh` 入口。测试隔离机制、模板刷新、生产护栏与故障处理统一维护在 [测试指南](../guides/agent-testing.md) 的环境与启动章节。
 
 ## 4. 数据库维护待办
 
@@ -61,7 +61,7 @@ shop_cipher = cred.shop_cipher
 
 ## 6. 认证与鉴权（enforce 模式）
 
-**设计文档**：API key 部分 `docs/design/api-key-auth-design.md`；用户账号 / 会话 /
+**设计文档**：[请求路径与鉴权](../design/access-policy-module.md)；用户账号 / 会话 /
 页面权限部分 `docs/design/user-account-authz-design.md`（已实现，迁移
 `alembic/versions/0052_user_accounts.py`）。两套凭证共用同一授权层
 （`tts_erp_v2/access/` 路由 → 最低角色矩阵 `required_role()`）：

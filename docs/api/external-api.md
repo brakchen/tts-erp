@@ -69,7 +69,10 @@ credential kinds:
 | Analytics coverage / dump ingest (Chrome ext) | `GET /v2/analytics/sync/coverage`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
+| [财务中心](#财务中心) | `GET /v2/pages/finance`、`GET /v2/finance/*` | 站点会话，readonly 及以上并持有 `page:finance`。API key 单独访问被拒绝 |
+| [售后管理](#售后管理) | `/v2/after-sales/*` | 读取 readonly，跟进 readwrite，站点会话需 `page:after-sales` |
 | 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`（后两项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
+| Monitor 遥测 | `POST /v2/plugin/shops/{shop_id}/telemetry` | readwrite、店铺范围和 Monitor 登记，见 [ERP 转发至 Zabbix](../plugins/monitor/zabbix-monitor.md) |
 | buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
@@ -140,9 +143,11 @@ path classification lives in `tts_erp_v2.access` — unmatched paths default
 to **readwrite**. Handler-level mutation gates consume the same typed
 `AccessGrant`; middleware and handler role checks both enforce the resolved role.
 
+The [generated endpoint list](_generated/endpoints.md) shows route policy only. Handler checks can require a higher tier (for example, TikTok authorization and sync job controls), a user session, or a scoped credential.
+
 Public (API-key auth-exempt) paths: `/healthz`, `/endpoints`, `/openapi.json`,
 `/docs`, `/redoc`, `/docs/oauth2-redirect`, `/v2/auth/login`,
-`/v2/auth/logout`, `/v2/auth/me`, `/static/*`. Docs paths can still be protected
+`/v2/auth/logout`, `/v2/auth/me`, `/v2/oauth/tiktok/callback`, `/static/*`. Docs paths can still be protected
 by `TTS_ERP_DOCS_USER` / `TTS_ERP_DOCS_PASSWORD`; classification uses the
 route-relative path and therefore also covers `/tts/docs` deployments.
 
@@ -156,7 +161,7 @@ route-relative path and therefore also covers `/tts/docs` deployments.
   `page:users`, and — since P1 — every data endpoint mapped in
   `tts_erp_v2/accounts/route_pages.py`); shared endpoints list every
   consuming page as **any-of**, so holding one listed point is enough;
-  API-key credentials are not subject to page permission points
+  API keys do not carry page permissions. Session-only handlers still reject an API key even when its tier meets the route minimum.
 
 Authentication and page permissions are always enforced. The retired
 `TTS_ERP_AUTH_MODE` and `TTS_ERP_PAGE_GATE_MODE` variables are ignored, including
@@ -366,8 +371,9 @@ sync-worker 周期作业健康展示（dashboard「数据同步状态」卡片�
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.scheduler.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= cycleCritThreshold × interval_seconds` → `severity="crit"`；≥ `cycleWarnThreshold` 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。阈值读运行配置 `sync.status_lights.v1`（默认 2 / 1 个周期，2026-12-11 起）。只读、零上游外呼。 |
-| `GET /v2/sync/freshness?shop_pk=` | readonly | SPU ROI 页头四类同步时间。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：优先取已完成 T+0 轮次（`plugin.ad_sync_runs`）最大 `observed_at`，无轮次回退 `max(plugin.ad_daily.updated_at)`（`seller_id = shop_id`）。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起按最近同步时间判灯：订单 / 物流 / 妙手以 `server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）判 `severity="crit"`；广告消耗用独立 2 小时阈值（2026-12-13 起 T+0 小时级同步）。阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变，且与各源 severity 阈值解耦：距最近同步超过 48h 才为 `true`（广告滞后 2~48h 时 `severity="crit"` 但 `stale_48h=false`）。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
+| `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.registry.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= cycleCritThreshold × interval_seconds` → `severity="crit"`；≥ `cycleWarnThreshold` 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。阈值读运行配置 `sync.status_lights.v1`（默认 2 / 1 个周期，2026-12-11 起）。只读、零上游外呼。 |
+| `GET /v2/sync/freshness-overview` | readonly | [全局与分店判灯](../ops/analytics-sync.md#如何判断单店是否滞后)。AppShell 全局同步进度。广告消耗、广告状态、订单、售后与汇率分别判灯。可展开核对广告采集的店铺明细。时间和严重度由服务端返回。 |
+| `GET /v2/sync/freshness?shop_pk=` | readonly | 单店四类同步时间，与全局进度的来源集合不同。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：优先取已完成 T+0 轮次（`plugin.ad_sync_runs`）最大 `observed_at`，无轮次回退 `max(plugin.ad_daily.updated_at)`（`seller_id = shop_id`）。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起按最近同步时间判灯：订单 / 物流 / 妙手以 `server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）判 `severity="crit"`；广告消耗用独立 2 小时阈值（2026-12-13 起 T+0 小时级同步）。阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变，且与各源 severity 阈值解耦：距最近同步超过 48h 才为 `true`（广告滞后 2~48h 时 `severity="crit"` 但 `stale_48h=false`）。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
 | `GET /v2/sync/jobs` | readwrite | 周期任务管理页的数据源：返回 `JOBS` 定义、`enabled` 启停状态、最近运行状态，以及可手动选择的 TikTok 店铺列表（保留 `account_name`，附带可空 `shop_alias` 供页面优先展示）。启停状态持久化在 `integration.sync_cursors` 的保留命名空间 `scheduler.job_controls`。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务、切换周期启停。 |
 | `GET /v2/admin/sync-jobs/{job_name}/runs` | readwrite | 仅对任务列表中 queued 为真的任务开放。按批次 ID 倒序，limit 默认 20，最大 100。将 next_cursor 用作下一页 cursor，空值表示末页。 |
@@ -427,7 +433,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
+| `GET /v2/pages/manual-costs` | readonly | React 采购工作台。查缺失成本、维护与导入采购价。未登录浏览器跳转登录页。 |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API。标准页默认越南今天。「今天」将 `w_start` 和 `w_end` 都设为越南当天。 |
 | `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与 V15 订单贡献，未结清优先使用今日盘中预测。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。与 SPU ROI 共用 React 盈利汇总、表格和分页。关注清单由既有 focused API 持久化。默认「全部历史」含越南当天。「今天」与 SPU ROI 使用相同的越南日期。 |
@@ -617,14 +623,14 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 主端点的 `totals` 返回完整入选范围的 `net_revenue`（当前净收入）和
 `cogs_total`（总采购成本），均为 CNY 四位小数字符串，不受分页影响；
 空范围为 `"0.0000"`。`strict_full_loss_cost` 是总采购成本的其中项。
-字段矩阵见 [技术契约 §6.7](../design/spu-profitability-technical-design.md)，
+字段矩阵见 [技术契约的响应说明](../design/spu-profitability-technical-design.md)，
 成本口径与示例见 [业务 §5.4](../business/spu-profitability.md#54-当前成本利润与-roi)。
 
 鉴权沿用本文件前文的 readonly 角色矩阵、API key/session 方式、限流和标准错误；盈利 GET 不写入数据。`/v2/analytics/sync/*` 是 Chrome 扩展 ingest 的另一组 readwrite+scope API，不属于盈利查询契约。
 
 ### 财务中心
 
-`GET /v2/pages/finance` 和 `GET /v2/finance/*` 要求 readonly 及以上，站点会话还需 `page:finance`。页面默认查询昨天结束的七天，可选「全部」或跨日期查单。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
+`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询昨天结束的七天，可选「全部」或跨日期查单。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
 
 | GET 子路径 | 查询目的 |
 | --- | --- |
@@ -633,7 +639,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 | `transactions`、`transaction`、`components` | 交易及费用构成 |
 | `statements`、`statement`、`payouts`、`payout` | 账单与打款列表、详情 |
 
-财务中心直接读取 `finance_next`，金额按服务端汇率展示为 CNY。核对原币时保留币种和原业务键。盈利与费率估算另由 [source.py](../../tts_erp_v2/analytics/finance/source.py) 选择来源。进程环境 `TTS_ERP_FINANCE_NEXT_READ=1` 时使用版本化账单和独立的 `finance_next.shop_fee_rate_estimates`，其余情况使用 `finance` 与 `reporting.shop_fee_rate_estimates`。按店铺和外部账单号先取适用的最新修订，再判断状态，历史核对还受截止时点约束。禁止把多版账单或两套费率快照相加。
+调用时先取 `bootstrap`，后续读取复用其 `as_of`。自定义日期最多 93 天。`all_time=true` 时省略 `start` 和 `end`。财务中心读取 `finance_next`，金额由服务端换算为人民币。不同报表的日期轴、账单修订与经营报表读源见[财务直查与并行核对](../design/finance-direct.md)。
 
 ### 售后管理
 

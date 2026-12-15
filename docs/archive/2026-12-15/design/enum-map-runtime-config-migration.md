@@ -153,10 +153,10 @@ flowchart LR
 
 ### 核对来源
 
-- [现有运行配置契约](../ops/runtime-config-management.md)
-- [前端开发规范](../guides/frontend-development.md)
-- [当前枚举与运行配置接口](../../tts_erp_v2/api/v2/config.py)
-- [现有配置工作区](../../frontend/src/pages/runtime-configs/ConfigWorkspace.tsx)
-- [现有发布检查](../../frontend/src/pages/runtime-configs/PublishReview.tsx)
-- [现有 Schema 子集](../../tts_erp_v2/runtime_config/validation.py)
-- [页面与权限注册表](../../tts_erp_v2/accounts/pages.py)
+- [现有运行配置契约](../../../ops/runtime-config-management.md)
+- [前端开发规范](../../../guides/frontend-development.md)
+- [当前枚举与运行配置接口](../../../../tts_erp_v2/api/v2/config.py)
+- [现有配置工作区](../../../../frontend/src/pages/runtime-configs/ConfigWorkspace.tsx)
+- [现有发布检查](../../../../frontend/src/pages/runtime-configs/PublishReview.tsx)
+- [现有 Schema 子集](../../../../tts_erp_v2/runtime_config/validation.py)
+- [页面与权限注册表](../../../../tts_erp_v2/accounts/pages.py)

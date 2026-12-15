@@ -17,6 +17,9 @@
 | [SPU 利润劣化告警与表现对比](2026-12-15/spu-profit-deterioration/README.md)、[旧设计](2026-12-15/design/)与[旧统计投影](2026-12-15/business/statistical-projection.md) | 专用页面、API 和任务已移除。盈利分析见[业务口径](../business/spu-profitability.md)。 |
 | [旧数据模型与 linkage](2026-12-15/architecture/) | [数据库索引](../schema/README.md)与 Alembic 迁移 |
 | [过往迁移和退役计划](2026-12-15/plans/)、[前端交接](2026-12-15/handoff/) | 涉及旧报表、妙手店铺目录、拦截入口整合、旧调度器、视频处理和页面迁移。查[当前页面](../guides/current-pages.md)与[进程架构](../architecture/process-architecture.md)。 |
+| [旧 Monitor 心跳与直连网关](2026-12-15/plugins/monitor/) | [通过 ERP 转发给 Zabbix](../plugins/monitor/zabbix-monitor.md) |
+| [旧登录、广告存储、价格与盈利设计](2026-12-15/design/) | [账号与页面权限](../design/user-account-authz-design.md)、[广告日事实](../design/daily-sync-with-coverage.md)、[价格统计](../design/spu-price-statistics.md)、[盈利请求](../design/spu-profitability-technical-design.md) |
+| [旧手动店铺升级](2026-12-15/ops/shop-onboarding-upgrade.md)、[旧环境交接](2026-12-15/handoff/dev-env-checklist.md) | [逐店授权](../api/tiktok-shop-oauth.md)、[本地环境指南](../guides/agent-testing.md) |
 | [本机 PostgreSQL 容器备份](2026-12-15/ops/pg-backup-design.md) | 当前生产库在云端，见[部署拓扑](../ops/tts-erp.md#部署拓扑)。 |
 
 旧采购助手退款台账由迁移 `0126_retire_buy_refunds` 退役。采购退款改查 1688 数据。每日发布与已下线的手工视频发布分开维护。

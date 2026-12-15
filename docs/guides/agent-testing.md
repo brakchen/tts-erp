@@ -4,7 +4,7 @@
 
 ## 1. 门禁
 
-- 正式门禁是 PR CI 的 `lint`、`frontend`、`backend` 三个 job，其中 `backend` 执行基线门禁。只有 CI 结果能作为交付的最终测试结论。
+- 以 [CI 工作流](../../.github/workflows/ci.yml)实际触发的检查为准。`backend_plan` 选测后分片运行后端基线，另有 lint、前端和设备桥接检查。[视觉工作流](../../.github/workflows/visual.yml)按 PR 路径单独触发。
 - 需要判断失败归属时，只重跑最小失败集一次。
 - 不得对 `tts_erp`、`tts_erp_prod` 或任何生产形态库名运行测试，也不得用共享生产数据验证测试。
 - 本地测试环境是可选的：判定与安装见 §5；Windows 无 WSL、macOS 等主机直接跳过本地测试，用 CI。
@@ -13,7 +13,7 @@
 
 - 纯前端组件、样式和页面结构:由 CI 的 `frontend` job 执行类型检查和前端构建,Vitest 组件测试由 `backend` job 的 frontend 阶段经隔离 wrapper 执行;需要人工确认的布局在浏览器中检查目标页面。
 - 后端 API、任务、迁移或权限改动：由 CI 的 `backend` job 执行对应基线。
-- 文档类改动：核对链接、路径和 Markdown 内容即可，通常不运行应用测试。
+- 仅改 `docs/**` 时主 CI 跳过，仍须核对相对链接、示例和引用。根目录 README、AGENTS 等会触发主 CI。`frontend/README.md` 也命中视觉工作流。
 - `tests/e2e/` 改动只在其获批环境中运行受影响的 smoke，不把浏览器 smoke 当成常规开工前置。
 - 新增测试时跟随现有测试目录、命名和数据规则；测试数据统一加 `TEST_` 前缀。
 
@@ -99,6 +99,8 @@ pwsh scripts/envsetup/install-local-test-env.ps1
 体检通过后（Linux 或 WSL 内）：
 
 ```bash
+git fetch origin master
+target_sha="$(git rev-parse origin/master)"
 PG_DOCKER='' bash scripts/test_isolated.sh fast
 PG_DOCKER='' bash scripts/test_isolated.sh fast tests/accounts/test_passwords.py
 PG_DOCKER='' bash scripts/test_baseline.sh --scope auto --base "$target_sha"
@@ -111,5 +113,5 @@ PG_DOCKER='' bash scripts/test_baseline.sh --scope auto --base "$target_sha"
 - 服务入口是 `tts_erp_v2.app:app`，默认监听 `127.0.0.1:9877`。
 - 前端资源先构建：`bash scripts/build_frontend.sh`（内部是 `npm run typecheck` + `npm run build` + 打包到 `/static`）。
 - 启动：`.venv/bin/python -m uvicorn tts_erp_v2.app:app --host 127.0.0.1 --port 9877`。
-- 实例从 `.env` 读配置。`.env` 是 gitignored 的运维文件；没有它时不要拿生产连接串凑合，改用隔离测试或 CI 验证。
+- 实例从 `.env` 读配置。启动前确认指向独立开发库，勿使用测试模板、临时克隆或生产库。`.env` 是 gitignored 的运维文件；没有它时不要拿生产连接串凑合，改用隔离测试或 CI 验证。
 - `tests/e2e/` 需要运行中的服务，基址默认 `http://127.0.0.1:9877`，可用 `TTS_ERP_E2E_BASE` 覆盖；`bash scripts/test_isolated.sh e2e` 仍走隔离入口。

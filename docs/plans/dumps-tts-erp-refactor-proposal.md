@@ -1,5 +1,7 @@
 # 基于 `dumps-data-contract.md` 改造 tts-erp — 技术方案（v0 草案，待 review）
 
+> 状态：历史重构提案。接入请求与错误以[现行契约](../api/dumps-data-contract.md)为准，订单模块实现见[接入设计](../design/order-dump-intake-module.md)。
+
 > **范围**：以 [`docs/api/dumps-data-contract.md`](../api/dumps-data-contract.md) 为契约 single-source-of-truth，盘点并改造 tts-erp 订单/物流/结算/售后 4 域的 dumps 接收链路与配套文档。
 > **不涵盖**：广告域 `plugin.ad_*`（走 `/v2/analytics/sync/dumps` v4 协议，独立的 analytics 域文档（现分布于 `docs/design/` 与 `docs/archive/`））、`plugin.intercept_*` admin 模块（独立于 chrome-ext dumps 链路）、chrome-plugins 仓代码（仅同步设计预期，仓外）。
 > **owner lane**：`redesign/dumps-tts-erp-refactor`（docs-only，本阶段不下任何代码）。

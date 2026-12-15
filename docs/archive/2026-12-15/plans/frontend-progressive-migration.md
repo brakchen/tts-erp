@@ -12,7 +12,7 @@
 > P0/P1 原始证据见[实施计划](frontend-p01-implementation.md)；P2 之后的逐批实施记录见
 > [P2 实现计划](frontend-p2-implementation.md)与[剩余控制台页面迁移实施计划](../../frontend-remaining-implementation.md)；
 > P6 退役执行记录见[并行执行方案](../handoff/p6-retirement-parallel-plan.md)与
-> [本期工作总结](../../../handoff/session-summary-2026-11-08.md)。
+> [本期工作总结](../handoff/session-summary-2026-11-08.md)。
 > 开发标准唯一入口：[前端开发规范](../../../guides/frontend-development.md)。
 > **2026-11-29 测试策略更新：用户批准退役本地 mock 浏览器回归层及专属设施。当前自动门禁保留前端组件/构建契约和后端页面/API 测试；显式 `tests/e2e/`、Playwright 依赖与手动 UI 巡检保留。下述迁移阶段的 browser 证据仅为历史记录，不要求恢复已退役层或补建同等替代套件。**
 > **2026-10-24 用户更新交付口径：本次不做灰度、分批放量或流量观察等待。改造与必要验收完成后直接合并 `master` 启用；下述 P0–P6 是开发分解，不是放量流程。此口径覆盖旧版逐页放量/回退期等待要求。**
