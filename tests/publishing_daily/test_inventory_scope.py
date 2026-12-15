@@ -19,7 +19,7 @@ def scope(db_session, monkeypatch):
         monkeypatch.setenv("DAILY_INVENTORY_" + key, value)
     db_session.execute(text("INSERT INTO commerce.shops (id, platform, shop_id) OVERRIDING SYSTEM VALUE "
                             "VALUES (97121, 'tiktok', 'TEST_inv1'), (97122, 'tiktok', 'TEST_inv2')"))
-    grant = DailyExecutorGrant(actor=ACTOR, operations=["coordinate_daily", "publish_one"],
+    grant = DailyExecutorGrant(actor=ACTOR, operations=["coordinate_daily", "publish_one", "precheck_device"],
                                resources=["daily-shop:97121"], shop_pks=[97121, 97122])
     db_session.add(grant)
     db_session.flush()

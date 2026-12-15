@@ -149,3 +149,5 @@ DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHO
 ### 手机 v2 适配
 
 每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。未通过独立指针评审前，当前子模块缺能力会拒绝新流程。
+
+POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90 秒内 ADB 在线报告作为线索，预检等待 120 秒，无候选 30 秒后复查。运行主机需具备 precheck_device 与 publish_one 的设备授权。已领取动作到期不强制释放设备。

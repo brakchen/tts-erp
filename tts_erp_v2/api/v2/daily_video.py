@@ -81,7 +81,7 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
     # cannot form. The retry below is a last-resort guard only.
     for attempt in range(2):
         try:
-            module = inventory_service if operation in {"day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
+            module = inventory_service if operation in {"open_probe", "day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
             result = getattr(module, operation)(session, actor(request), params)
             if write:
                 session.commit()
@@ -398,3 +398,8 @@ def scan_failed(batch_id: str, shop_pk: int, body: Payload, request: Request, se
 @router.post("/executor/days/{batch_id}/shops/{shop_pk}/inventory")
 def inventory(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
     return call(session, request, "inventory", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/probes")
+def open_probe(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "open_probe", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)

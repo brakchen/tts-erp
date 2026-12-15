@@ -242,3 +242,12 @@ def scan_failed(db: Session, actor: str, params: dict) -> dict:
 
 def inventory(db: Session, actor: str, params: dict) -> dict:
     return _scan_command(db, actor, params, "inventory")
+
+
+def open_probe(db: Session, actor: str, params: dict) -> dict:
+    from .inventory_probes import open_round
+
+    batch, row, now = locked_run(db, actor, params)
+    if row.manifest_hash != params.get("manifestHash"):
+        raise DailyError("MANIFEST_CHANGED")
+    return idempotent(db, actor, "open_probe", params, lambda: open_round(db, batch, row, now))
