@@ -156,3 +156,22 @@ def test_monitor_dedup_and_windows():
         "RECURRING",
         "CONCENTRATED",
     }
+
+
+def test_shop_options_require_all_three_sources():
+    from types import SimpleNamespace
+
+    from tts_erp_v2.reporting.after_sales_monitor import context, shop_options
+
+    rows = [
+        SimpleNamespace(id=1, name="TEST_A", sources=3, ms=1700000000000),
+        SimpleNamespace(id=2, name="TEST_B", sources=2, ms=1700000000000),
+        SimpleNamespace(id=3, name="TEST_C", sources=0, ms=None),
+    ]
+    db = SimpleNamespace(execute=lambda _: rows)
+    assert shop_options(db) == {
+        "shops": {1: "TEST_A", 2: "TEST_B", 3: "TEST_C"},
+        "readyShopPks": [1],
+    }
+    assert context(db)[1]["completeThrough"] is None
+    assert context(db, 1)[1]["completeThrough"] is not None

@@ -27,7 +27,9 @@ DB = Annotated[Session, Depends(get_session)]
 
 
 @router.get("/shops")
-def shops(db: DB):
+def shops(db: DB, includeCohortStatus: bool = False):
+    if includeCohortStatus:
+        return monitor.shop_options(db)
     return context(db)[0]
 
 

@@ -12,6 +12,7 @@ import type {
   EvidencePage,
 } from "./contracts";
 import "./analysis.css";
+const missingWatermark = "同步水位不足，订单、物流或售后数据尚未同步完整。";
 const tabs = ["异常监控", "签收批次", "售后明细", "监控规则"];
 const reasons = {
   wrong: "拍错尺码",
@@ -49,7 +50,7 @@ function useRead<T>(root: string, path: string, revision: number) {
       if (
         !data ||
         typeof data !== "object" ||
-        (path !== "shops" &&
+        (!path.startsWith("shops?") &&
           (!("watermark" in data) ||
             (path.startsWith("monitor/overview")
               ? !(
@@ -74,7 +75,9 @@ function useRead<T>(root: string, path: string, revision: number) {
             403: "无访问权限",
             409: "数据已更新，请关闭详情并刷新",
             422: "日期或筛选条件无效",
-            503: "同步水位不足，暂不能计算",
+            503: e.detail === "MISSING_SOURCE_WATERMARK"
+              ? missingWatermark
+              : "服务暂不可用，请稍后刷新。",
           } as Record<number, string>
         )[e.status] || "加载失败"
       );
@@ -99,6 +102,7 @@ export default function Workspace(props: PageProps) {
   const trigger = useRef<HTMLElement | null>(null);
   function showDetail(target: Element, detail: Detail) {
     trigger.current = target instanceof HTMLElement ? target : null;
+    msg("");
     open(detail);
   }
   function closeDetail() {
@@ -110,6 +114,7 @@ export default function Workspace(props: PageProps) {
       }),
     );
   }
+  const [resetId, resetCases] = useState(0);
   const [rev, reload] = useState(0),
     [drawer, open] = useState<Detail | null>(null),
     [message, msg] = useState("");
@@ -129,7 +134,14 @@ export default function Workspace(props: PageProps) {
     scope = get("scope", tab === 1 ? "shop" : "spu"),
     metric = get("metric", "size") as Metric;
   const offset = +get("offset", "0");
-  const shops = useRead<Record<string, string>>(root, "shops", rev).data || {};
+  const options = useRead<
+    { shops: Record<string, string>; readyShopPks: number[] } | Record<string, string>
+  >(root, "shops?includeCohortStatus=true", rev);
+  const data = options.data;
+  // Older API builds return the name map directly.
+  const shops: Record<string, string> =
+    data && typeof data.shops === "object" ? data.shops : (data as Record<string, string>) || {};
+  const ready = Array.isArray(data?.readyShopPks) ? data.readyShopPks : undefined;
   const query = (fields: string[]) => {
     const q = new URLSearchParams();
     for (const f of fields) if (get(f)) q.set(f, get(f));
@@ -142,6 +154,9 @@ export default function Workspace(props: PageProps) {
   common.forEach((v, k) => req.set(k, v));
   req.set("scope", scope);
   co.set("scope", scope);
+  if (tab === 3) {
+    for (const key of ["from", "to", "reason"]) req.delete(key);
+  }
   if (tab !== 3) {
     req.delete("freqSpu");
     req.delete("freqShop");
@@ -231,7 +246,9 @@ export default function Workspace(props: PageProps) {
   );
   const evidence = (orderId: string) => {
     remember(window.scrollY);
-    save(location.search || "?afterTab=0");
+    const source = new URLSearchParams(filter);
+    source.set("afterTab", String(tab));
+    save("?" + source);
     change({
       afterTab: 2,
       from: "",
@@ -265,9 +282,11 @@ export default function Workspace(props: PageProps) {
               variant="ghost"
               key={t}
               aria-pressed={tab === i}
-              onPress={() =>
-                change({ afterTab: i, scope: "", orderLookup: "" })
-              }
+              onPress={() => {
+                if (tab === i) return;
+                save("");
+                change({ afterTab: i, scope: "", orderLookup: "" });
+              }}
             >
               {t}
             </Button>
@@ -319,18 +338,19 @@ export default function Workspace(props: PageProps) {
           )}
           <Button
             variant="ghost"
-            onPress={() =>
+            onPress={() => {
+              resetCases((id) => id + 1);
               change({
                 ...Object.fromEntries(
                   Array.from(filter.keys(), (k) => [k, ""]),
                 ),
                 afterTab: tab,
-              })
-            }
+              });
+            }}
           >
             重置
           </Button>
-          <Button
+          {tab !== 2 && <Button
             variant="ghost"
             isDisabled={
               (tab === 1 && batch.blocked) ||
@@ -341,7 +361,7 @@ export default function Workspace(props: PageProps) {
             onPress={() => reload(rev + 1)}
           >
             刷新
-          </Button>
+          </Button>}
         </div>
         {tab !== 2 && (
           <small>
@@ -352,6 +372,18 @@ export default function Workspace(props: PageProps) {
           </small>
         )}
         {status && <p role="alert">{status}</p>}
+        {tab === 1 && batch.error === missingWatermark && ready && (
+          <div className="bar">
+            {ready.length ? "可单独查看的店铺" : "暂无数据完整的店铺，请稍后刷新。"}
+            {ready.filter((id) => String(id) !== shop).map((id) => (
+              <Button key={id} variant="ghost" onPress={() => change({
+                shopPk: id, signedTo: "", spuIdSearch: "", scope: "shop",
+              })}>
+                {shops[id]}
+              </Button>
+            ))}
+          </div>
+        )}
         {!status && tab !== 2 && !g && !b && <p>加载中…</p>}
         {tab === 1 && b && (
           <>
@@ -985,7 +1017,7 @@ export default function Workspace(props: PageProps) {
       {tab === 2 && (
         <Cases
           {...props}
-          key={extra.toString() + get("orderLookup")}
+          key={resetId}
           revision={rev}
           extra={extra.toString()}
         />

@@ -213,6 +213,18 @@ _SHOPS = text(
 )
 
 
+def cohort_sources_ready(row):
+    return row.sources == 3 and (row.ms or 0) > 0
+
+
+def shop_options(db):
+    rows = list(db.execute(_SHOPS))
+    return {
+        "shops": {row.id: row.name for row in rows},
+        "readyShopPks": [row.id for row in rows if cohort_sources_ready(row)],
+    }
+
+
 def context(db, shop=None):
     rows = [x for x in db.execute(_SHOPS) if shop is None or x.id == shop]
     if not rows:
@@ -221,7 +233,7 @@ def context(db, shop=None):
     stamp = min(r.ms or 0 for r in rows)
     t = (
         datetime.fromtimestamp(stamp / 1000, UTC)
-        if all(r.sources == 3 for r in rows)
+        if all(cohort_sources_ready(r) for r in rows)
         else None
     )
     complete = min(t, now).astimezone(VN).date() - timedelta(days=1) if t else None

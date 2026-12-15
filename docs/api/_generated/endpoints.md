@@ -629,11 +629,18 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 - 角色：`readonly`
 - 标签：after-sales
 
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| includeCohortStatus | query | 否 | boolean | default=False |
+
 响应：
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/after-sales/statuses` — Get After Sales Statuses
 
