@@ -7,12 +7,12 @@ fixture = """
 window.chrome.webview={postMessage(raw){
  const {id,op,args}=JSON.parse(raw)
  const data={
- status:{register:!!window.unpaired,state:'connected',hostname:'TEST',policyAllowed:false,pending:1},
+ status:{canManage:!window.testOperator,register:!!window.unpaired,state:'connected',hostname:'TEST',policyAllowed:false,pending:1},
  devices:{items:window.noDevices?[]:[{serial:'TEST123',alias:'<img>',adbState:'unauthorized',managed:true}]},
  'config.show':{source:'device.agent.v1',logDays:7,adbPort:5037},
  logs:['TEST']
  }[op]
- const code=window.denied?'FORBIDDEN':window.offline?'SERVICE_UNAVAILABLE':{'config.sync':'FORBIDDEN','device.set':'LOCAL_VERSION_CONFLICT'}[op]
+ const code=op==='logs'&&window.rejectLogs?'FORBIDDEN':window.denied?'FORBIDDEN':window.offline?'SERVICE_UNAVAILABLE':{'config.sync':'FORBIDDEN','device.set':'LOCAL_VERSION_CONFLICT'}[op]
  queueMicrotask(()=>agentReply({id,data,error:code?{code}:null}))
 }}
 """
@@ -56,6 +56,26 @@ with sync_playwright() as p:
         address.fill("https://example.invalid/tts")
         page.locator("#refresh").click()
         assert address.input_value() == "https://example.invalid/tts"
+        page.evaluate("window.unpaired=false;window.rejectLogs=true")
+        page.locator("#refresh").click()
+        page.locator("nav button").nth(1).click()
+        page.locator("#wifi").fill("192.168.1.90")
+        page.locator("#refresh").click()
+        assert page.locator("#wifi").input_value() == "192.168.1.90"
+        page.locator("#discard").click()
+        assert not page.locator("#wifi").input_value()
+        page.locator("nav button").nth(2).click()
+        page.evaluate("refresh(true)")
+        assert page.locator("#content").is_visible()
+        assert "权限不足" in page.locator("#events").inner_text()
+        page.evaluate("window.testOperator=true;window.noDevices=false")
+        page.locator("#refresh").click()
+        assert page.locator("#sync").is_disabled()
+        assert page.locator("#wifi").is_disabled()
+        assert page.locator("#export").is_disabled()
+        page.locator("nav button").first.click()
+        assert page.locator("tbody button").is_disabled()
+        assert page.locator("#pause").is_enabled()
         page.evaluate("window.denied=true")
         page.locator("#refresh").click()
         page.get_by_text("TtsDeviceAgentUsers", exact=False).wait_for()

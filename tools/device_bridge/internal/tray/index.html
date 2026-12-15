@@ -13,6 +13,7 @@ pre{white-space:pre-wrap}section{overflow:auto}#feedback{color:#914600}dialog{ma
 <article>
 <div class="row between"><p role="status" id="feedback"></p><button id="refresh">刷新</button></div>
 <div id="content" hidden>
+<p id="operator" class="sub" hidden>操作员模式可查看设备、暂停或断开远控。要注册、修改设置或恢复远控，请右键托盘图标，选择「以管理员身份打开管理窗口」。</p>
 <form id="pair" hidden><h2>注册本机</h2>
 <label>ERP 地址<input type="url" required id="base" value="https://chen.daqiangplatform.com/tts"></label>
 <label>一次性注册码<input type="password" required autocomplete="off" id="code"></label>
@@ -30,7 +31,7 @@ pre{white-space:pre-wrap}section{overflow:auto}#feedback{color:#914600}dialog{ma
 <label>ADB 目录<input id="directory" placeholder="安装目录下的 platform-tools"></label>
 <label>Wi-Fi 设备<input id="wifi" placeholder="内网 IP，以逗号分隔"></label><p class="sub">自动枚举 USB 和已连接设备，指定地址使用 TCP 5555。</p>
 <label>日志保留天数<input required type="number" min="1" max="30" id="days"></label>
-<button class="primary">保存本机设置</button></section></form></div>
+<button class="primary">保存本机设置</button><button type="button" id="discard" hidden>放弃修改</button><span id="draft" class="sub"></span></section></form></div>
 <div class="tab" hidden><h1>运行日志</h1><button id="export">导出诊断</button><pre id="events"></pre></div>
 </div></article><footer id="host"></footer></main>
 <dialog><form id="device"><h2>管理设备</h2><p id="serial"></p>
@@ -58,7 +59,12 @@ function render(devices){
  const why=!s.policyAllowed?'服务器禁用或策略未确认':s.paused?'本机已暂停':''
  put('state',({connected:'服务运行中',attention:'需要处理',retrying:'正在重试',disconnected:'连接断开'})[s.state]||'启动中')
  put('host',[s.hostname,s.agentId,'最近上报 '+date(s.lastReport),s.lastError].filter(Boolean).join(' · '))
- $('pair').hidden=!s.register
+ const manage=s.canManage===true
+ $('operator').hidden=manage
+ $('pair').hidden=!s.register||!manage
+ for(const el of document.querySelectorAll('#settings input,#settings button,#sync,#export'))el.disabled=!manage
+ $('pause').disabled=!!s.paused&&!manage
+ $('pause').title=$('pause').disabled?'需管理员恢复远控':''
  put('pause',s.paused?'解除暂停':'暂停本机远控')
  $('session').hidden=!s.activeSession
  $('session').querySelector('span').textContent='远控中 · '+s.sessionDevice+' · '+s.actorLabel
@@ -72,7 +78,7 @@ function render(devices){
   const state=({device:'在线',unauthorized:'待授权，请在手机确认',offline:'离线'})[d.adbState]||'未知'
   for(const text of [[d.alias,d.serial].filter(Boolean).join(' · '),state,d.managed?'已纳管':'未纳管',why||(d.remoteAllowed?'允许':'本机禁用')])row.insertCell().textContent=text
   const b=document.createElement('button')
-  b.textContent='管理'
+  b.textContent='管理';b.disabled=!manage
   b.onclick=()=>{
    edit={...d,version:devices.localVersion}
    put('serial',d.serial)
@@ -89,6 +95,12 @@ function render(devices){
  put('period','实际状态上报 '+(s.presenceSeconds||'—')+' 秒 · 配置轮询 '+(s.pollSeconds||'—')+' 秒　'+why)
  put('receipt','最近服务器回执 '+date(s.receiptAt)+(s.receiptResult?' · v'+s.receiptVersion+' '+(s.receiptResult==='applied'?'已生效':'已拒绝 '+s.receiptReason):'')+' · 待回执 '+s.pending)
  put('schedule','下次同步 '+date(s.nextSync))
+ if(dirty){
+  if(cfg.localVersion!==s.localVersion)put('draft','设置版本已变化，请放弃修改后重新核对。')
+  return
+ }
+ $('discard').hidden=true
+ put('draft','')
  $('port').value=cfg.adbPort
  $('directory').value=cfg.adbDirectory||''
  $('wifi').value=(cfg.wifi||[]).join(', ')
@@ -96,22 +108,26 @@ function render(devices){
 }
 function lockRemote(){$('remote').disabled=!s.policyAllowed||!$('managed').checked}
 $('managed').onchange=lockRemote
+async function loadLogs(){
+ if(!s.canManage){put('events','查看运行日志需要管理员权限。');return}
+ try{put('events',(await call('logs')).join('\n')||'暂无记录')}
+ catch(e){put('events',errors[e]||'读取日志失败')}
+}
 async function refresh(auto=false){
- if(busy||dialog.open||auto&&(dirty||!$('pair').hidden||document.activeElement.matches('tbody button,input')))return
+ if(busy||dialog.open||auto&&document.activeElement.matches('tbody button'))return
  busy=true
  try{
   const [status,devices,settings]=await Promise.all(['status','devices','config.show'].map(op=>call(op)))
   if(status.localVersion!==devices.localVersion||devices.localVersion!==settings.localVersion)throw 'LOCAL_VERSION_CONFLICT'
-  s=status;cfg=settings
+  s=status;if(!dirty)cfg=settings
   render(devices)
-  dirty=false
   $('content').hidden=false
-  if(!auto||feedback.textContent===errors.SERVICE_UNAVAILABLE)put('feedback','')
-  if(tab===2)put('events',(await call('logs')).join('\n')||'暂无记录')
+  if(!auto||feedback.textContent===errors.SERVICE_UNAVAILABLE||feedback.textContent.includes('TtsDeviceAgentUsers'))put('feedback','')
+  if(tab===2)await loadLogs()
  }catch(e){
   $('content').hidden=true
   put('state','状态不可用')
-  put('feedback',e==='FORBIDDEN'?'当前账户无权访问设备服务。请联系管理员将获授权的账户加入本机 TtsDeviceAgentUsers 组，重新登录后再打开。':errors[e]||'读取失败，请刷新')
+  put('feedback',e==='FORBIDDEN'?'当前账户无权访问设备服务。请右键托盘图标打开管理窗口，或请管理员授权本机 TtsDeviceAgentUsers 组。':errors[e]||'读取失败，请刷新')
  }finally{busy=false}
 }
 async function act(op,args,version){
@@ -120,6 +136,7 @@ async function act(op,args,version){
  put('feedback','正在处理…')
  try{
   const r=await call(op,args,version)
+  if(op==='settings.set')dirty=false
   busy=false
   await refresh()
   if(!$('content').hidden)put('feedback',r.file?'已导出至服务数据目录 '+r.file:r.queued?'同步已排队，请查看回执':op==='enroll'?'已提交注册，请核对连接状态':'操作成功')
@@ -129,7 +146,7 @@ document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{
  tab=i
  document.querySelectorAll('nav button').forEach((el,j)=>el.classList.toggle('active',i===j))
  document.querySelectorAll('.tab').forEach((el,j)=>el.hidden=i!==j)
- if(i===2)call('logs').then(lines=>put('events',lines.join('\n')||'暂无记录')).catch(e=>put('events',errors[e]||'读取失败'))
+ if(i===2)loadLogs()
 })
 $('cancel').onclick=()=>dialog.close()
 $('device').onsubmit=e=>{
@@ -143,7 +160,8 @@ $('pair').onsubmit=e=>{
  act('enroll',{base:$('base').value,code:$('code').value,confirm:true},s.localVersion)
  $('code').value=''
 }
-$('settings').oninput=()=>dirty=true
+$('settings').oninput=()=>{dirty=true;$('discard').hidden=false;put('draft','尚未保存')}
+$('discard').onclick=()=>{if(!busy){dirty=false;refresh()}}
 $('settings').onsubmit=e=>{
  e.preventDefault()
  const args={logDays:+$('days').value,wifi:$('wifi').value.split(/[,，\s]+/).filter(Boolean)}
