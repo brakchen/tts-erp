@@ -47,14 +47,6 @@
     "legacyPhoneRoot": "D:/REPLACE_ME/reviewed-phone-tree",
     "sources": {
       "TEST-store4-old-{businessDate}": "D:/REPLACE_ME/materials/shop4/old/{businessDate}"
-    },
-    "nodeExecutable": "C:/REPLACE_ME/node.exe",
-    "ziniaoExecutable": "C:/REPLACE_ME/ziniao-cli.exe",
-    "stores": {
-      "9004": {
-        "storeId": "TEST-ziniao-store-id",
-        "expectedName": "TEST-shop-name"
-      }
     }
   }
 }
