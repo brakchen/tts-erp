@@ -42,6 +42,9 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
   await user.type(account,'TEST_NO_ROWS');
   await user.click(screen.getByText('查询日志'));
   await waitFor(()=>expect(fetcher.mock.calls[8][0]).toContain('/logs?accountId=TEST_NO_ROWS'));
+  await screen.findByText('暂无日志');
+  await user.click(screen.getByText('查询日志'));
+  await waitFor(()=>expect(fetcher.mock.calls[9][0]).toBe(fetcher.mock.calls[8][0]));
 });
 
 it('discards late results when account changes and never shows a denied list as empty',async()=>{

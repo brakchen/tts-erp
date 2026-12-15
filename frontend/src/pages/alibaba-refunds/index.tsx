@@ -153,9 +153,15 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
         <Drawer.Header><Drawer.Heading>采集日志</Drawer.Heading><Drawer.CloseTrigger aria-label="关闭日志"/></Drawer.Header>
         <Drawer.Body className="ar-body">
           <p>单页写入含更新，不能累加为退款笔数，也不代表完整同步。缺少日志不代表未运行。</p>
-          <form className="erp-toolbar" onSubmit={e=>{e.preventDefault();setLogAccount(logInput.trim());}}>
+          <form className="erp-toolbar" onSubmit={e=>{
+            e.preventDefault();
+            if (logs.blocked) return;
+            const next = logInput.trim();
+            if (next !== logAccount) setLogAccount(next);
+            else if (!logs.loading) logs.retry();
+          }}>
             <Input aria-label="日志账号" placeholder="输入采购账号，留空查全部" maxLength={128} value={logInput} onChange={e=>setLogInput(e.target.value)}/>
-            <Button type="submit" isDisabled={logs.blocked}>查询日志</Button>
+            <Button type="submit" isDisabled={logs.blocked || (logs.loading && logInput.trim() === logAccount)}>查询日志</Button>
           </form>
           <p>当前范围 · {logAccount || '全部采购账号'}</p>
           <Feedback read={logs} name="采集日志"/>
