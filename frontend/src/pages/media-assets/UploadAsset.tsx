@@ -1,3 +1,4 @@
+import { ReadToast, useProgressToast } from '../../shared/read-toast';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { Button, Input, Label, Modal, ProgressBar, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
@@ -22,7 +23,7 @@ function LocalFilePreview({ file }: { file: File }) {
   const current = preview?.file === file ? preview : undefined;
   function failed() { setPreview((previous) => previous?.file === file ? { ...previous, failed: true } : previous); }
   return <section aria-label="上传前本地预览">
-    {!current ? <p role="status">正在准备本地预览…</p> : current.failed || !current.url
+    {!current ? <ReadToast loading title="正在准备本地预览…" /> : current.failed || !current.url
       ? <p role="status">暂时无法预览所选文件。你可以继续上传，或重新选择文件。</p>
       : <div className="media-preview media-preview-upload">
           {file.type.startsWith('video/')
@@ -54,6 +55,12 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
   const putUncertain = useRef(false);
   const transfer = useRef<AbortController | undefined>(undefined);
   const pending = phase === 'preparing' || phase === 'sending' || phase === 'confirming' || phase === 'attaching';
+  useProgressToast(
+    phase === 'preparing' ? '正在准备上传…'
+      : phase === 'sending' ? (progress === 100 ? '文件已发送，等待存储响应…' : '正在传输文件')
+      : phase === 'confirming' ? '传输完成，正在确认入库'
+      : phase === 'attaching' ? `资产已入库，正在添加到 ${target?.name}…` : ''
+  );
   const readyAsset = phase === 'attach-error' ? ticket?.assetId : undefined;
   const href = recordLink(bootstrap, 'media-assets', 'asset', readyAsset);
   const root = bootstrap.rootPath;
@@ -192,21 +199,17 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
               </div>
               {file && <LocalFilePreview file={file} />}
               <UploadTags root={root} selected={tags} onChange={setTags} disabled={!editable} />
-              {phase === 'preparing' && <p role="status">正在准备上传…</p>}
               {phase === 'sending' && <>
-                <p role="status">{progress === 100 ? '文件已发送，等待存储响应…' : '正在传输文件'}</p>
                 <ProgressBar aria-label="传输进度" maxValue={100} value={progress}>
                   <ProgressBar.Output /><ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
                 </ProgressBar>
                 <Button variant="secondary" onPress={() => transfer.current?.abort()}>中止传输</Button>
               </>}
               {phase === 'confirming' && <>
-                <p role="status">传输完成，正在确认入库</p>
                 <ProgressBar aria-label="传输完成" maxValue={100} value={100}>
                   <ProgressBar.Output /><ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
                 </ProgressBar>
               </>}
-              {phase === 'attaching' && <p role="status" className="[overflow-wrap:anywhere]">资产已入库，正在添加到 {target?.name}…</p>}
               {phase === 'send-error' && <p>文件传输结果尚未确认。先检查原记录是否可以入库，也可重试同一个上传。</p>}
               {phase === 'confirm-error' && <p>已发送文件，入库状态待核对。重试确认会继续处理原记录。</p>}
               {phase === 'attach-error' && <p role="status" className="[overflow-wrap:anywhere]">资产「{filename}」已入库，但尚未确认添加到「{target?.name}」。重试只会添加这项资产。</p>}

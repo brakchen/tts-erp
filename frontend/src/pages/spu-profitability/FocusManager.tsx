@@ -1,3 +1,4 @@
+import { useLoadingToast } from '../../shared/read-toast';
 import { Button, Input, Modal } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { decodeOptions } from './contracts';
@@ -7,8 +8,10 @@ import { resolveProducts, type useFocusedSpus } from './useFocusedSpus';
 
 type Focus = ReturnType<typeof useFocusedSpus>;
 export function FocusStatus({focus}: {focus: Focus}) {
+  useLoadingToast(focus.busy, '正在保存关注清单…');
+  if (focus.busy || (!focus.notice && !focus.undo && !focus.error)) return null;
   return <div role="status" className="flex flex-wrap items-center gap-2">
-    {focus.busy ? '正在保存关注清单…' : focus.notice}
+    {focus.notice}
     {focus.undo && <Button size="sm" isDisabled={focus.disabled} onPress={() => void focus.undo?.()}>撤销</Button>}
     {focus.error && <Button size="sm" isDisabled={focus.cooling} onPress={focus.retry}>{focus.error} · 重新读取关注事实</Button>}
   </div>;
@@ -32,6 +35,9 @@ export default function FocusManager({focus, root, shop, name, write, show}: {
   const options = useRead(root, search && search === query.trim() ? '/v2/commerce/channel-product-options?' + params : null, decodeOptions);
   const items = query.trim() ? options.data ?? [] : Array.from(focus.list?.values() ?? []);
   const disabled = checking || focus.disabled || options.blocked;
+  const reading = !focus.list || options.loading || query.trim() !== search;
+  useLoadingToast(reading && !options.error && !focus.error && !options.blocked, '正在读取商品…');
+  useLoadingToast(checking && !focus.busy, '正在校验商品…');
   async function add() {
     const ids = parseIds(raw);
     if (!ids.length || ids.length > 500 || ids.some(id => id.length > 128)) {
@@ -60,10 +66,10 @@ export default function FocusManager({focus, root, shop, name, write, show}: {
         <p>本店共享 · 已关注 {focus.list?.size ?? '—'} 个。{write ? '增删后立即保存。' : '当前为只读权限。'}</p>
         <FocusStatus focus={focus} />
         {write && <><textarea aria-label="批量添加 SPU ID" className="block w-full rounded-lg border p-2" disabled={disabled} value={raw} onChange={event => setRaw(event.target.value)} placeholder="粘贴 SPU ID，用空格、换行或逗号分隔" />
-          <Button isDisabled={disabled} onPress={() => void add()}>{checking ? '正在校验…' : '校验并添加'}</Button>
+          <Button isDisabled={disabled} onPress={() => void add()}>校验并添加</Button>
           {message && <p role="status">{message}</p>}</>}
         <Input fullWidth aria-label="查找本店商品" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder="按 ID 或标题搜索本店完整目录" />
-        {options.error ? <p role="alert">{options.error}</p> : !focus.list || options.loading || query.trim() !== search ? <p>正在读取商品…</p> :
+        {options.error ? <p role="alert">{options.error}</p> : reading ? null :
           items.length === 0 ? <p>{search ? '没有匹配的本店商品' : '本店还没有重点关注的 SPU'}</p> : items.map(item => {
             const active = focus.list!.has(item.spu_id);
             const label = active ? '取消关注' : '关注';

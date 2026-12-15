@@ -1,3 +1,4 @@
+import { useLoadingToast, useProgressToast } from '../../shared/read-toast';
 import { useReportingDay } from '../../shared/useReportingDay';
 import { displayShopName } from '../../shared/shop-name';
 import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
@@ -90,11 +91,11 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const blocked = overview.blocked || shops.blocked;
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再
   // 保留内联提示文案；需要重试的入口放在 toast 的 action 上。空结果等内容占位仍内联。
-  useEffect(() => {
-    if (!shops.loading && !overview.loading) return;
-    const id = toast('正在加载经营数据', { description: '正在按当前筛选条件计算 SPU ROI，请稍候…', isLoading: true, timeout: 0 });
-    return () => { toast.close(id); };
-  }, [shops.loading, overview.loading]);
+  useLoadingToast(exporting, '正在导出产品 ID…');
+  const loadingDescription = preview && !overview.data
+    ? query.sort === 'net_profit' ? '正在计算预计利润，完成后按预计利润显示商品' : '正在计算预计利润…'
+    : '正在按当前筛选条件计算 SPU ROI，请稍候…';
+  useProgressToast(shops.loading || overview.loading ? '正在加载经营数据' : '', loadingDescription);
   useEffect(() => {
     if (!overview.error) return;
     let id = '';
@@ -248,8 +249,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       manage={shop ? () => focus.setOpen(true) : undefined} />
     {shop && (focus.open ? <FocusManager key={shop.id} root={root} shop={shop.id} name={displayShopName(shop, shop.shop_id)} write={write} focus={focus}
       show={() => { focus.setOpen(false); changeScope(true); }} /> : <FocusStatus focus={focus} />)}
-    {preview && !overview.data && !overview.error && <p role="status">正在计算预计利润{query.sort === 'net_profit' ? '，完成后按预计利润显示商品' : '…'}</p>}
-    {overview.loading && !preview && <div className="min-h-24 animate-pulse" aria-label="经营数据加载中">正在重新计算经营数据…</div>}
     {empty ? <section className="erp-panel erp-focus-empty"><h2>本店还没有重点关注的 SPU</h2>
       {write && <Button onPress={() => focus.setOpen(true)}>添加关注</Button>}
       {canStore && <Button onPress={() => changeScope(false)}>回到全店经营</Button>}</section> : <>
@@ -272,7 +271,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
         <Selection key={query.shopPk + filterKey} root={root} shopPk={shop?.id ?? ''} keyword={query.keyword}
           blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} />)}
       </div>
-    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="erp-detail-heading flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{exporting ? '导出中…' : pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
+    <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="erp-detail-heading flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
 
       {data && data.total === 0 && <p className="flex flex-wrap items-center gap-2">没有符合筛选条件的商品
         <Button onPress={() => { setFilterKey(n => n + 1); update({ ...clearFilters, spuIds: [] }); applyIds([]); }}>清空筛选</Button></p>}

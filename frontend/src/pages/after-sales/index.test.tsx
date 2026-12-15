@@ -1,5 +1,5 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cases } from './index';
@@ -156,11 +156,23 @@ describe("analysis workspace",()=>{
   expect(await screen.findByText(/不改变已发布配置/)).toBeVisible()
   expect(location.search).toContain("shopPk=2")
  })
+ it("shows slow reads only in a toast and dismisses it on failure", async () => {
+  const {default:Page}=await import("./Workspace")
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  vi.stubGlobal("fetch",vi.fn(async()=>{ await gate; return json({},500) }))
+  render(<><Page {...props}/><Toast.Provider/></>)
+  expect((await screen.findByText("正在加载售后数据…")).closest('[data-slot="toast"]')).not.toBeNull()
+  expect(screen.queryByText("加载中…")).toBeNull()
+  finish()
+  await screen.findByRole("alert")
+  await waitFor(() => expect(screen.queryByText("正在加载售后数据…")).toBeNull())
+ })
  it.each([[403,"无访问权限"],[409,"数据已更新"],[500,"加载失败"]] as const)("handles %s with no fallback",async(code,label)=>{
   const {default:Page}=await import("./Workspace")
   vi.stubGlobal("fetch",vi.fn(async()=>json({},code)))
   render(<Page {...props}/>)
-  expect(screen.getByText("加载中…")).toBeVisible()
+  expect(screen.queryByText("加载中…")).toBeNull()
   expect(await screen.findByRole("alert")).toHaveTextContent(label)
  })
 })

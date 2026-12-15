@@ -42,6 +42,26 @@ export function useLoadingToast(loading: boolean, title: string) {
   }, [loading, title]);
 }
 
+// 连续阶段共用一条提示，进度变化时原位更新，结束或卸载时关闭。
+export function useProgressToast(title: string, description?: string) {
+  const id = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!title) {
+      if (id.current) toast.close(id.current);
+      id.current = undefined;
+      return;
+    }
+    const options = { description, isLoading: true, timeout: 0 };
+    id.current = id.current
+      ? toast.update(id.current, toastTitle(title), options)
+      : toast(toastTitle(title), options);
+  }, [title, description]);
+  useEffect(() => () => {
+    if (id.current) toast.close(id.current);
+    id.current = undefined;
+  }, []);
+}
+
 export function ReadCooldown({ message }: { message: string }) {
   useEffect(() => {
     const id = toast.warning(toastTitle(message), { timeout: 0 });

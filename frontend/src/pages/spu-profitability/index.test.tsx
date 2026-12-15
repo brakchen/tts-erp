@@ -631,7 +631,9 @@ it('shows a loading toast while the overview computes and closes it once data ar
     return original(input, init);
   });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
-  // 店铺列表加载阶段也会短暂出现同名 toast，等概览请求挂起后的稳定实例。
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(screen.queryByLabelText('经营数据加载中')).toBeNull();
+  expect(screen.queryByText(/正在重新计算经营数据/)).toBeNull();
   await waitFor(() => expect(screen.getByText('正在加载经营数据')).toBeVisible());
   expect(screen.getByText('正在按当前筛选条件计算 SPU ROI，请稍候…')).toBeVisible();
   await act(async () => { finish(); });
@@ -752,13 +754,16 @@ it('renders the current report while the same batch is waiting for model profit'
     });
     return original(input, init);
   });
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_PREVIEW');
+  const notice = await screen.findByText(/正在计算预计利润/);
+  expect(notice.closest('[data-slot="toast"]')).toContainElement(screen.getByText('正在加载经营数据'));
   expect(batches.get('current')).toBeTruthy();
   expect(batches.get('current')).toBe(batches.get('forecast'));
   await act(async () => { complete(); });
   await screen.findByText('TEST_RESULT');
   expect(screen.queryByText('TEST_PREVIEW')).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/正在计算预计利润/)).toBeNull());
 });
 
 it('discards late shop and focused results even after switching back to the same URL', async () => {

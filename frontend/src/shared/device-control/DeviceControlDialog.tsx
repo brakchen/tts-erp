@@ -1,5 +1,6 @@
 import { AgentStream, terminal } from './AgentStream';
-import { Alert, Button, Spinner } from '@heroui/react';
+import { useLoadingToast } from '../read-toast';
+import { Alert, Button } from '@heroui/react';
 import { AdbServerClient, type Adb } from '@yume-chan/adb';
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy';
 import {
@@ -522,6 +523,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     return () => node.removeEventListener('wheel', wheel);
   }, [open]);
 
+  const connecting = phase === 'idle' || phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting';
+  useLoadingToast(open && connecting, PHASE_LABEL[phase]);
   if (!open) return null;
 
   function pointOf(event: ReactPointerEvent<HTMLDivElement>) {
@@ -597,7 +600,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold">{title ?? '远程操控设备'}</h2>
       {session && <span className="text-sm text-white/70">{session.transport === 'agent-stream-v1' && '操作者为当前账号 · '}{session.deviceSerial} · {session.mode === 'hold' ? '人工处理' : '空闲设备'}</span>}
-      <span className="text-sm text-white/60">{PHASE_LABEL[phase]}</span>
+      <span className="text-sm text-white/60">{!connecting && PHASE_LABEL[phase]}</span>
       <div className="ml-auto flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={back}>返回</Button>
         <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.AndroidHome)}>主页</Button>
@@ -633,7 +636,6 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
       }}
     />
-    {(phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting') && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
     {session?.transport !== 'agent-stream-v1' && <div className="flex flex-wrap items-center gap-2">
       <input
         className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"

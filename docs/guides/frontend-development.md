@@ -129,7 +129,7 @@
 
 ### 提示信息反馈（Toast）
 
-需要提示用户的信息统一走 toast（全站共用的 AppShell 内 `Toast.Provider`），页面内不再保留「加载中…」「加载失败」「冷却结束后可重试」这类内联提示文案；重试等动作入口放在 toast 的 `actionProps` 上。空结果、空清单、面板内的数据占位（如「—」）属于内容展示，仍内联呈现。既有页面的内联提示在下次改动该页面时迁移（SPU ROI / 重点关注 SPU 已按此执行）。
+需要提示用户的信息统一走 toast（全站共用的 AppShell 内 `Toast.Provider`），页面内不再保留「加载中…」「加载失败」「冷却结束后可重试」这类内联提示文案；重试等动作入口放在 toast 的 `actionProps` 上。空结果、空清单、面板内的数据占位（如「—」）属于内容展示，仍内联呈现。所有页面、抽屉和弹窗的加载提示都使用 Toast，禁止另加页内加载文案或为提示预留高度。普通读取复用 `ReadToast` / `useLoadingToast`，分阶段计算、上传等使用 `useProgressToast` 原位更新同一条提示。测试需覆盖慢请求期间正文无重复提示、完成或卸载时关闭。
 
 写操作的一次性结果反馈统一走 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`：成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失；流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
 

@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { pathFor } from '../../shared/api/paths';
@@ -72,7 +73,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
           reason: d.routeGeneration && !d.canReapprove ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
         });
       }
-      setNotice('操作成功，正在更新客户机状态。');
+      setNotice('操作成功。');
       changed();
       refresh(n => n + 1);
 
@@ -110,7 +111,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         </Button>
       </div>
     </article>}
-    {loading && <p role="status">正在读取客户机…</p>}
+    <ReadToast loading={loading} title="正在读取客户机…" />
+    <ReadToast loading={pending} title="正在更新客户机状态…" />
     {detail && <article className="space-y-3 rounded-xl border p-4">
       <h2>{detail.displayName} · {detail.os} {detail.agentVersion}</h2>
       <p>授权店铺　{detail.shopPks.map(label).join('、')}</p>

@@ -10,6 +10,7 @@ import { RouterProvider, useRouter } from './app/router';
 import { readBootstrap } from './bootstrap';
 import MessagePage from './pages/message';
 import type { FrontendBootstrap, PageProps } from './shared/contracts';
+import { ReadToast } from './shared/read-toast';
 import PageSkeleton from './shared/PageSkeleton';
 import { hasPendingLeave } from './shared/leave-guard';
 import { setUnauthorizedHandler } from './shared/api/client';
@@ -93,12 +94,12 @@ class RenderBoundary extends Component<{children: ReactNode; fallback?: ReactNod
   render() { return this.state.failed ? this.props.fallback ?? <StartupFailure /> : this.props.children; }
 }
 
-/** The status region stays mounted outside Suspense so the loading announcement
+/** The toast controller stays mounted outside Suspense so the loading announcement
  * is never lost when the fallback is replaced by the resolved page. */
 function PageRegion({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(false);
   return <>
-    <p role="status" className="sr-only">{pending ? '正在加载页面…' : ''}</p>
+    <ReadToast loading={pending} title="正在加载页面…" />
     <Suspense fallback={<PageSkeleton onPending={setPending} />}>{children}</Suspense>
   </>;
 }
