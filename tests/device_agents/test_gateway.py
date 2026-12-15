@@ -134,7 +134,7 @@ def test_relay(db_session, monkeypatch):
 
     db = db_session
     app = gateway_app(db)
-    now, _, node, policy = seed_ready(db, monkeypatch)
+    now, shop, node, policy = seed_ready(db, monkeypatch)
     _, _, wrong = register(db)
     token = secrets.token_urlsafe(32)
     headers = {"Authorization": "Bearer " + token}
@@ -163,7 +163,9 @@ def test_relay(db_session, monkeypatch):
     stream = "/v2/device-agents/me/stream"
     origin = {"origin": "https://test.invalid"}
     monkeypatch.setenv("TTS_ERP_DEVICE_AGENT_ORIGINS", origin["origin"])
-    monkeypatch.setenv("TTS_ERP_DEVICE_AGENT_GATEWAY_URL", "wss://testserver" + viewer)
+    monkeypatch.setenv(
+        "TTS_ERP_DEVICE_AGENT_GATEWAY_URL", "wss://testserver:443" + viewer
+    )
     with (
         TestClient(app) as client,
         client.websocket_connect(URL, headers=headers) as channel,
@@ -180,6 +182,27 @@ def test_relay(db_session, monkeypatch):
         )
         result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
         db.commit()
+        from sqlalchemy import text
+
+        from tts_erp_v2.device_agents.relay import grant, review
+
+        # Inspect a stream in a savepoint without consuming the real attach ticket.
+        with db.begin_nested() as probe:
+            active = grant(db, result["ticket"])
+            assert review(db, [active])[active.id] == active.until
+            db.execute(
+                text("UPDATE commerce.shops SET platform='tiktok' WHERE id=:shop"),
+                {"shop": shop},
+            )
+            assert review(db, [active])[active.id] == 4003
+            probe.rollback()
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect(
+                viewer, headers={**origin, "host": "testserver:8443"}
+            ),
+        ):
+            pytest.fail("port")
         attach = {"type": "attach", "ticket": result["ticket"]}
         with (
             pytest.raises(WebSocketDisconnect),

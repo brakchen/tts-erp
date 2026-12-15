@@ -1,7 +1,7 @@
 # Linux 无头助手
 
 在仓库根目录执行 bash scripts/envsetup/install-device-agent.sh dry-run /path/to/dist。
-目录需含本机架构的 agent 和 agentctl。管理员核对来源后用 sudo 将 dry-run 改为 apply，然后执行 sudo bash scripts/envsetup/install-device-agent.sh check。
+使用完整的已校验发行包，包含 agent、agentctl、platform-tools、assets/scrcpy-server-v3.3.3、服务单元和校验清单。仅复制两个二进制文件无法投屏，安装程序会拒绝不完整的目录。管理员核对来源后用 sudo 将 dry-run 改为 apply，然后执行 sudo bash scripts/envsetup/install-device-agent.sh check。
 用 journalctl -u tts-device-agent 查看启动日志。uninstall 停用并移除程序，保留账户和 /var/lib/tts-device-agent，重新安装会复用身份。
 
 服务通过本机 ADB 服务访问设备。先确认 ADB 服务账户能读写相应 USB 节点并已获设备授权。

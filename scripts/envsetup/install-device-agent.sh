@@ -37,12 +37,13 @@ check_usb() {
 }
 case "$mode" in
     dry-run)
+        if [[ $src != "$here" ]]; then verify_package "$dist"; fi
         echo "Install agent and agentctl from $dist, system account $name, state $state 0700, unit $unit. Preserve identity. Enable and restart."
         exit ;;
     check)
         result=0
         id "$name" >/dev/null 2>&1 || { echo ACCOUNT_MISSING; result=1; }
-        [[ -x $bin/agent && -x $ctl && -f $unit ]] || { echo INSTALL_INCOMPLETE; result=1; }
+        [[ -x $bin/agent && -x $ctl && -f $unit && -s $(dirname "$(realpath "$bin/agent")")/assets/scrcpy-server-v3.3.3 ]] || { echo INSTALL_INCOMPLETE; result=1; }
         [[ $(stat -c '%U:%a' "$state" 2>/dev/null) == "$name:700" ]] || { echo STATE_INVALID; result=1; }
         systemctl is-active --quiet "$name" || { echo SERVICE_INACTIVE; result=1; }
         if (( EUID == 0 && result == 0 )); then check_usb; else echo USB_UNCHECKED; fi
@@ -69,7 +70,7 @@ if [[ $mode == rollback ]]; then
     dist=$(cat "$bin/previous")
     [[ $(dirname "$(realpath "$dist")") == "$bin/versions" ]] || exit 1
 fi
-if [[ $src == "$here" || $mode == rollback || -f $dist/SHA256SUMS ]]; then verify_package "$dist"; fi
+verify_package "$dist"
 [[ -s $dist/agent && -s $dist/agentctl && -f $src/$name.service ]] || { echo PACKAGE_INCOMPLETE; exit 1; }
 if [[ -e $unit ]]; then
     grep -Fxq "ExecStart=$bin/agent" "$unit" || exit 1
@@ -88,15 +89,10 @@ if [[ $mode != rollback ]]; then
     [[ $version =~ ^[0-9A-Za-z.-]+$ ]] || exit 1
     next=$(mktemp -d "$bin/versions/$version.XXXXXXXX")
     chmod 0755 "$next"
-    if [[ -f $dist/SHA256SUMS ]]; then
-        cp -R "$dist/." "$next/"
-        verify_package "$next"
-        chmod 0755 "$next" "$next/assets" "$next/platform-tools" "$next/platform-tools/lib64" "$next/platform-tools/adb"
-        chmod 0644 "$next/SHA256SUMS" "$next/assets/scrcpy-server-v3.3.3" "$next/platform-tools/lib64/libc++.so"
-    else
-        install -m 0755 "$dist/agent" "$dist/agentctl" "$next/"
-        install -m 0644 "$src/$name.service" "$next/"
-    fi
+    cp -R "$dist/." "$next/"
+    verify_package "$next"
+    chmod 0755 "$next" "$next/assets" "$next/platform-tools" "$next/platform-tools/lib64" "$next/platform-tools/adb"
+    chmod 0644 "$next/SHA256SUMS" "$next/assets/scrcpy-server-v3.3.3" "$next/platform-tools/lib64/libc++.so"
     chmod 0755 "$next/agent" "$next/agentctl"
 else
     next=$dist

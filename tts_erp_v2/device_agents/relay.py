@@ -16,10 +16,12 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from tts_erp_v2.accounts.models import Role, RolePermission, User, UserRole
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
+from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.device_agents import DeviceAgent
 from tts_erp_v2.db.models.device_routes import (
     DeviceAgentCredential,
@@ -191,7 +193,10 @@ def review(db, streams):
     now = database_now(db)
     serials = [s.serial for s in streams]
     rows = db.scalars(
-        select(DailyDeviceBinding).where(
+        select(DailyDeviceBinding)
+        .join(ChannelAccount, ChannelAccount.id == DailyDeviceBinding.shop_pk)
+        .where(
+            text(authorized_shop_clause()),
             DailyDeviceBinding.device_serial.in_(serials),
             DailyDeviceBinding.deleted_at.is_(None),
         )
@@ -516,12 +521,19 @@ async def bind(ws: WebSocket):
 def origin(ws):
     origins = os.getenv("TTS_ERP_DEVICE_AGENT_ORIGINS", "").split(",")
     values = ws.headers.getlist("origin")
+    hosts = ws.headers.getlist("host")
+    gateway = urlsplit(tickets.gateway_url())
+    expected = gateway.netloc.lower().removesuffix(":443")
+    valid_hosts = {expected}
+    if gateway.port in (None, 443):
+        valid_hosts.add(expected + ":443")
     if (
         ws.scope["query_string"]
         or len(values) != 1
         or values[0] not in origins
         or not values[0].startswith("https://")
-        or ws.headers.getlist("host") != [urlsplit(tickets.gateway_url()).netloc]
+        or len(hosts) != 1
+        or hosts[0].lower() not in valid_hosts
     ):
         raise ValueError
     ws.app.state.hub.handshakes.check(ws.client.host if ws.client else "unknown")
