@@ -35,6 +35,37 @@ describe('buy-assistant refunds page', () => {
     expect(fetcher.mock.calls[0][0]).toBe('/tts/v2/buy-assistant/refunds?limit=5000');
     expect(fetcher.mock.calls[0][1].method ?? 'GET').toBe('GET');
   });
+  it('combines filters, clears misses and copies the complete order number', async () => {
+    const user = userEvent.setup();
+    const fetcher = vi.fn().mockResolvedValue(json(envelope));
+    vi.stubGlobal('fetch', fetcher);
+    await mount();
+    await screen.findByText('TEST_5789002');
+    await user.click(screen.getByRole('button', { name: '已退货' }));
+    expect(screen.queryByText(rows[0].orderNo)).toBeNull();
+    await user.type(screen.getByRole('searchbox'), 'OPERATOR');
+    expect(screen.getByText(rows[1].orderNo)).toBeVisible();
+    await user.selectOptions(screen.getByLabelText('记录来源'), 'hook');
+    expect(screen.getByText('没有匹配的记录')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '清除筛选' }));
+    await user.click(screen.getByRole('button', { name: '复制订单号 TEST_5789002' }));
+    expect(await navigator.clipboard.readText()).toBe(rows[1].orderNo);
+    expect(screen.getByText(rows[0].orderNo)).toBeVisible();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('limits rendered rows and resets pagination on search', async () => {
+    const records = Array.from({ length: 21 }, (_, i) => ({ ...rows[0], orderNo: 'TEST_' + i }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...envelope, data: { records } })));
+    const user = userEvent.setup();
+    await mount();
+    await screen.findByText('TEST_0');
+    expect(screen.queryByText('TEST_20')).toBeNull();
+    await user.click(screen.getByLabelText('下一页'));
+    expect(screen.getByText('TEST_20')).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), '_0');
+    expect(screen.getByText('TEST_0')).toBeVisible();
+    expect(screen.queryByText('TEST_20')).toBeNull();
+  });
   it.each([null, {}, { code: 0, data: {} }, { ...envelope, data: { records: [{ ...rows[0], returned: 'yes' }] } }, { ...envelope, data: { records: [{ ...rows[0], createdAt: 'not-a-date' }] } }])('rejects malformed payloads rather than rendering partial state %#', async (payload) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(payload)));
     await mount();
