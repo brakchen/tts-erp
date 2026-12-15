@@ -1,0 +1,195 @@
+{
+  "description": "输入为可用机号（尚未排序）及按 SPU 01 起顺序排列的每组视频数。owners 按商品顺序列账号，queues 按实际发送顺序列账号和两位 SPU，组内按视频序号从 1 起连续发送。",
+  "devices": {
+    "1": {
+      "serial": "TEST0001",
+      "accounts": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "2": {
+      "serial": "TEST0002",
+      "accounts": [
+        "D",
+        "E",
+        "F"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "A03",
+      "eligible": [],
+      "sizes": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "expected": {
+        "state": "waiting_devices",
+        "owners": "",
+        "queues": {}
+      }
+    },
+    {
+      "id": "A03-restored",
+      "eligible": [
+        1
+      ],
+      "sizes": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "ABCABCABCA",
+        "queues": {
+          "1": "A01 A04 A07 A10 B02 B05 B08 C03 C06 C09"
+        }
+      }
+    },
+    {
+      "id": "A04",
+      "eligible": [
+        2,
+        1
+      ],
+      "sizes": [
+        2,
+        2
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "AD",
+        "queues": {
+          "1": "A01",
+          "2": "D02"
+        }
+      }
+    },
+    {
+      "id": "six",
+      "eligible": [
+        1,
+        2
+      ],
+      "sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "ADBECF",
+        "queues": {
+          "1": "A01 B03 C05",
+          "2": "D02 E04 F06"
+        }
+      }
+    },
+    {
+      "id": "A05",
+      "eligible": [
+        2,
+        1
+      ],
+      "sizes": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "ADBECFADBE",
+        "queues": {
+          "1": "A01 A07 B03 B09 C05",
+          "2": "D02 D08 E04 E10 F06"
+        }
+      }
+    },
+    {
+      "id": "A06",
+      "eligible": [
+        1,
+        2
+      ],
+      "sizes": [
+        8
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "A",
+        "queues": {
+          "1": "A01",
+          "2": ""
+        }
+      }
+    },
+    {
+      "id": "A06-heavy",
+      "eligible": [
+        1,
+        2
+      ],
+      "sizes": [
+        8,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "expected": {
+        "state": "assigned",
+        "owners": "ADBECFADBE",
+        "queues": {
+          "1": "A01 A07 B03 B09 C05",
+          "2": "D02 D08 E04 E10 F06"
+        }
+      }
+    },
+    {
+      "id": "empty",
+      "eligible": [
+        1
+      ],
+      "sizes": [],
+      "expected": {
+        "state": "empty",
+        "owners": "",
+        "queues": {}
+      }
+    }
+  ]
+}
