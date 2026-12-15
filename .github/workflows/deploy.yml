@@ -93,7 +93,8 @@ jobs:
             peer="$old_sync"
             if [[ "$SERVICES" == sync ]]; then peer="$old_api"; fi
             git rev-parse --verify --end-of-options "$peer^{commit}" >/dev/null
-            git rev-parse --verify --end-of-options "$TARGET_SHA^{commit}" >/dev/null
+            TARGET_SHA="$(git rev-parse --verify --end-of-options "$TARGET_SHA^{commit}")"
+            echo "TARGET_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
             protocol() {
               if git cat-file -e "$1:tts_erp_v2/sync_worker/execute_run.py" 2>/dev/null; then
                 echo queue

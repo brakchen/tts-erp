@@ -44,6 +44,7 @@ import os
 import pathlib
 import signal
 import sys
+from threading import Thread
 
 from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
@@ -232,13 +233,17 @@ def _run_daemon() -> int:
             sched.add_job(dispatch, "interval", seconds=2, args=(session_factory,name),
                           id=f"dispatch:{name}", executor="tiktok", max_instances=1, coalesce=True)
 
+    # Never join executor threads inside a signal handler: the interrupted
+    # scheduler may still own the lock needed by their completion callbacks.
+    stopping: Thread | None = None
+
     def _shutdown(signum, _frame):
-        log.info("received signal %d, shutting down", signum)
-        try:
-            sched.shutdown(wait=True)
-        except Exception:
-            log.exception("error shutting down scheduler")
-        sys.exit(0)
+        nonlocal stopping
+        if stopping is None:
+            stopping = Thread(
+                target=sched.shutdown, kwargs={"wait": True}, name="sync-drain"
+            )
+            stopping.start()
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
@@ -252,6 +257,8 @@ def _run_daemon() -> int:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
         log.info("sync-worker stopped")
+    if stopping is not None:
+        stopping.join()
     return 0
 
 
