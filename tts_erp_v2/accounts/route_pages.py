@@ -485,13 +485,9 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(READ_METHODS, "/v2/alibaba/refunds", (), _codes("alibaba-refunds"), "1688 退款核对"),
     RoutePageRule(READ_METHODS, "/v2/alibaba/refunds/", (), _codes("alibaba-refunds"), "退款详情及日志"),
-    # ── /v2/buy-assistant ─────────────────────────────────────────────
     RoutePageRule(
-        ALL_METHODS,
-        "/v2/buy-assistant/",
-        (),
-        _codes("buy-assistant-refunds"),
-        "退款台账读写；suppliers 无页面调用，同族一并收紧（插件走 API key，不受影响）",
+        ALL_METHODS, "/v2/buy-assistant/suppliers", (), (),
+        "豁免：插件供应商台账无页面，站点会话由 require_supplier_access 校验",
     ),
     # ── /v2/oauth ─────────────────────────────────────────────────────
     RoutePageRule(

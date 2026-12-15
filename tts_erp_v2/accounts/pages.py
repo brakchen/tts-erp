@@ -40,7 +40,6 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("intercept-requests", "录", "拦截记录", "数据工具"),
     PageDef("intercept-stats", "计", "拦截统计", "数据工具"),
     PageDef("alibaba-refunds", "核", "1688 退款核对", "数据工具"),
-    PageDef("buy-assistant-refunds", "退", "采购助手退货标记", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),

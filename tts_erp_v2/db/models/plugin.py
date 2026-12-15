@@ -11,9 +11,6 @@
 ad_today 于 2026-12-12 chore/retire-ad-today 退役 DROP）：
   ad_daily + ad_raw_log + plugin_logs
 
-buy-assistant 退款管理台账（1 张，2026-11-30 feat/buy-assistant-refunds 建）：
-  buy_assistant_refunds
-
 buy-assistant 支揽率供应商台账（2 张，2026-12-03 feat/buy-assistant-suppliers 建）：
   buy_assistant_suppliers + buy_assistant_supplier_logs
 
@@ -852,51 +849,6 @@ class PluginLog(Base):
     )
 
 
-# ── buy_assistant_refunds ───────────────────────────────────────────
-# buy-assistant 插件「退款管理」台账：运营手工维护的退款订单记录，
-# 全站共享一份列表（ERP 查看页与插件读写同一份），非 TikTok 抓取的售后事实。
-class BuyAssistantRefund(Base):
-    __tablename__ = "buy_assistant_refunds"
-    __table_args__ = (
-        UniqueConstraint("order_no", name="uq_buy_assistant_refunds_order_no"),
-        CheckConstraint(
-            "source IN ('hook', 'manual')",
-            name="ck_buy_assistant_refunds_source",
-        ),
-        CheckConstraint(
-            "length(order_no) BETWEEN 1 AND 64",
-            name="ck_buy_assistant_refunds_order_no_length",
-        ),
-        Index(
-            "ix_buy_assistant_refunds_created",
-            text("created_at DESC"),
-        ),
-        {"schema": "plugin"},
-    )
-
-    id: Mapped[int] = mapped_column(
-        BigInteger,
-        primary_key=True,
-        server_default=text("generate_always_as_identity()"),
-    )
-    order_no: Mapped[str] = mapped_column(Text, nullable=False)
-    returned: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
-    source: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=text("'manual'")
-    )
-    created_by: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=text("''")
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
-
-
 # ── buy_assistant_suppliers ─────────────────────────────────────────
 # buy-assistant 插件「支揽率」供应商台账：插件在 1688 图搜结果页
 # 点「支揽率」按钮后上报详情页 shopcard 数据，全站共享一份；
@@ -1160,7 +1112,6 @@ __all__ = [
     "AlibabaOrder",
     "AlibabaOrderDetail",
     "AlibabaRefund",
-    "BuyAssistantRefund",
     "BuyAssistantSupplier",
     "BuyAssistantSupplierLog",
     "CampaignOptLog",

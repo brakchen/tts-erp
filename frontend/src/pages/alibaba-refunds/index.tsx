@@ -68,10 +68,8 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   useEffect(()=>{
     if(data && offset && offset>=data.total) change({});
   },[data,offset]);
-  const legacy=bootstrap.navigation.find(p=>p.id==='buy-assistant-refunds');
   return <div className="erp-page ar-page">
     <PageIntro eyebrow="数据工具 / 采购" title="1688 退款核对" description="仅展示平台最后采集状态。今日未采到不代表退款结束。时间均为北京时间。">
-      {legacy && <a href={legacy.href}>采购助手退货标记</a>}
       <Button variant="secondary" onPress={()=>{setLogAccount(accountId);setLogInput(accountId);show(true);}}>采集日志</Button>
       <Button onPress={list.retry} isDisabled={list.loading||list.blocked}>刷新</Button>
     </PageIntro>

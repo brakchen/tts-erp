@@ -392,16 +392,6 @@ def alibaba_refunds_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "alibaba-refunds")
 
 
-@router.get("/buy-assistant-refunds", response_class=HTMLResponse)
-def buy_assistant_refunds_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
-  """buy-assistant 退款记录查看页。
-
-  功能：插件「退款管理」上报的退款订单台账（订单号/已退货/来源/创建者/时间）。
-  已迁移内容在 frontend/src/pages/buy-assistant-refunds/。
-  """
-  return frontend_pages.render_frontend_page(request, "buy-assistant-refunds")
-
-
 # ── enum-map 管理页面 ─────────────────────────────────────────────────
 
 
