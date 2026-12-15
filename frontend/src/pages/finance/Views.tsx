@@ -102,7 +102,7 @@ export function Overview({
       <div className="fc-split">
         <section className="fc-box">
           <div className="fc-row">
-            <h3>每日趋势</h3>
+            <h3>每日趋势{!data.meta.start && ' · 仅有记录日期'}</h3>
             <Picker
               title="趋势指标"
               value={mode}
@@ -137,7 +137,7 @@ export function Overview({
                       background: positive ? '#028477' : '#cb621b',
                     }}
                   />
-                  <small>{day.slice(5)}</small>
+                  <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
                 </button>
               );
             })}
@@ -180,7 +180,7 @@ export function bills(items: F.Statement[], open: Open, range?: Query) {
             {b.statementId}
           </button>,
           b.shop.label,
-          d + (range && (d < range.start || d > range.end) ? ' · 跨期' : ''),
+          d + (range?.start && (d < range.start || d > range.end) ? ' · 跨期' : ''),
           amount(b.net),
           label(b.status),
           label(b.link),

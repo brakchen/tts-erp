@@ -177,6 +177,7 @@ function Center({
     {
       ...range,
       ...filters,
+      all_time: !range.start && !range.end ? 'true' : '',
       as_of: b.asOf,
       fx_snapshot_id: b.fxSnapshotId ?? '0',
       cursor: cursors.at(-1) || '',
@@ -379,7 +380,7 @@ function Center({
         <span className="fc-date-title">{dateTitle}</span>
         {['start', 'end'].map((k) => (
           <input
-            required
+            required={Boolean(draft.start || draft.end)}
             aria-label={k === 'start' ? '开始日期' : '结束日期'}
             key={k}
             type="date"
@@ -398,11 +399,13 @@ function Center({
           ['近30天', shift(b.today, -30), initial.end],
           ['本月', first, b.today],
           ['上月', last.slice(0, 8) + '01', last],
+          ['全部', '', ''],
         ].map(([name, start, end]) => (
           <Button
             size="sm"
             key={name}
-            variant="ghost"
+            aria-pressed={range.start === start && range.end === end}
+            variant={range.start === start && range.end === end ? 'secondary' : 'ghost'}
             isDisabled={draft.shop_pk !== range.shop_pk || draft.currency !== range.currency}
             onPress={() => apply({ ...range, start, end })}
           >
@@ -424,7 +427,8 @@ function Center({
           </Button>
         )}
         {data && <FxInfo meta={data.meta} />}
-        人民币 CNY · {dateTitle} {range.start} — {range.end} {range.end === b.today ? '进行中' : ''}
+        人民币 CNY · {dateTitle} {range.start ? range.start + ' — ' + range.end : '全部日期'}{' '}
+        {range.end === b.today ? '进行中' : ''}
         {data && data.meta.coverage !== 'NO_ROWS' && (
           <span>
             {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}

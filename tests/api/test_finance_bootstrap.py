@@ -139,6 +139,25 @@ def test_finance_http_boundary(db_engine, monkeypatch):
         )
         cny = client.get(base + "overview", params=q | {"display_currency": "CNY"})
         assert cny.status_code == 200 and cny.json()["meta"]["displayCurrency"] == "CNY"
+        entire = {"as_of": q["as_of"], "currency": "VND", "all_time": "true"}
+        for path in (
+            "overview",
+            "payouts",
+            "statements",
+            "orders",
+            "transactions",
+            "components",
+        ):
+            response = client.get(base + path, params=entire)
+            assert response.status_code == 200, response.text
+            assert response.json()["meta"]["start"] is None
+            assert response.json()["meta"]["end"] is None
+        for invalid in (
+            q | {"all_time": "true"},
+            entire | {"all_time": "false"},
+            entire | {"start": "2020-01-01"},
+        ):
+            assert client.get(base + "overview", params=invalid).status_code == 422
         grant.user.pages.clear()
         assert client.get(base + "overview", params=q).status_code == 403
 

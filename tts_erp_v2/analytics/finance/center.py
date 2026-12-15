@@ -192,7 +192,7 @@ class Reader:
 
     def listing(self, kind):
         q = self.q
-        window = Scope(self.scope.shop_pks, self.scope.as_of, q["lo"], q["hi"])
+        window = Scope(self.scope.shop_pks, self.scope.as_of, q.get("lo"), q.get("hi"))
         sql, bindings = records(window, kind)
         p = q | bindings
         where = []
@@ -200,7 +200,7 @@ class Reader:
             where.append("coalesce(settlement_currency,currency)=:currency")
         else:
             where.append("currency=:currency")
-        if kind in DEFAULT and kind != "components":
+        if not q.get("all_time") and kind in DEFAULT and kind != "components":
             where.append(
                 SORT[DEFAULT[kind]] + " >= :lo AND " + SORT[DEFAULT[kind]] + " < :hi"
             )
@@ -284,7 +284,11 @@ class Reader:
                 orders, args = records(self.scope, "orders")
                 match = self.rows(
                     f"SELECT order_id FROM ({orders}) o WHERE order_id=:target AND currency=:ccy",
-                    {**args, "target": row["adjustment_order_id"], "ccy": row["currency"]},
+                    {
+                        **args,
+                        "target": row["adjustment_order_id"],
+                        "ccy": row["currency"],
+                    },
                 )
                 linked = match[0].order_id if match else None
             return result | {
@@ -352,7 +356,7 @@ class Reader:
 
     def overview(self):
         q = self.q
-        window = Scope(self.scope.shop_pks, self.scope.as_of, q["lo"], q["hi"])
+        window = Scope(self.scope.shop_pks, self.scope.as_of, q.get("lo"), q.get("hi"))
         payouts, p = records(window, "payouts")
         bills, _ = records(window, "statements")
         sql = f"""
@@ -362,11 +366,11 @@ class Reader:
             false AS processing, CASE WHEN coalesce(settlement_currency,currency)=:currency THEN delta END AS delta,
             CASE WHEN coalesce(settlement_currency,currency)=:currency THEN "check" END AS pc,
             NULL::text bc,false AS no_reference,false AS waiting FROM ({payouts}) p
-          WHERE paid_at>=:lo AND paid_at<:hi AND ((currency=:currency AND status='PAID') OR coalesce(settlement_currency,currency)=:currency)
+          WHERE ((currency=:currency AND status='PAID') OR coalesce(settlement_currency,currency)=:currency)
           UNION ALL
           SELECT shop_pk,date(statement_time AT TIME ZONE 'Asia/Ho_Chi_Minh'),false,NULL,true,net,
              status='PROCESSING',NULL,NULL,"check",status='PAID' AND link='NO_REFERENCE',link='WAITING'
-          FROM ({bills}) b WHERE currency=:currency AND statement_time>=:lo AND statement_time<:hi
+          FROM ({bills}) b WHERE currency=:currency
         )
         SELECT day,shop_pk,count(*) AS n,
           count(*) FILTER (WHERE paid) paid_count,
@@ -383,6 +387,7 @@ class Reader:
           count(*) FILTER (WHERE waiting) pending_link_count,
           count(*) FILTER (WHERE bc IN {ISSUES}) bill_issue_count
         FROM events GROUP BY GROUPING SETS ((),(day),(shop_pk))
+        HAVING grouping(day)=1 OR day IS NOT NULL
         """
         results = self.rows(sql, q | p)
         metrics = {
@@ -398,13 +403,18 @@ class Reader:
         if not totals:
             return {"totals": None, "days": [], "byShop": []}
         empty = {k: 0 if k.endswith("Count") else None for k in totals}
-        days = []
-        day = q["start"]
-        while day <= q["end"]:
-            days.append(
-                {"day": day.isoformat(), "totals": metrics.get((day, None), empty)}
-            )
-            day += timedelta(days=1)
+        if q.get("all_time"):
+            # Undated records contribute to totals, never a fabricated day.
+            dates = sorted(day for day, _ in metrics if day is not None)
+        else:
+            dates = [
+                q["start"] + timedelta(days=n)
+                for n in range((q["end"] - q["start"]).days + 1)
+            ]
+        days = [
+            {"day": day.isoformat(), "totals": metrics.get((day, None), empty)}
+            for day in dates
+        ]
         return {
             "totals": totals,
             "days": days,
@@ -425,6 +435,8 @@ class Reader:
             if window
             else "false"
         )
+        if window and q.get("all_time"):
+            predicate = "currency=:currency"
         row = self.rows(
             f"""WITH facts AS (
           SELECT shop_pk,published_at,NOT details_verified pending,({predicate}) included FROM ({bills}) b
