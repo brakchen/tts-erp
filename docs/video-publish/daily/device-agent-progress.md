@@ -57,3 +57,7 @@ device_agents/{app,config,routes}.py、tests/device_agents/test_config.py、devi
 ## T14 PASS 本地 · T13 ffa040eb，依赖 T01 af865b20
 tools/device_bridge/{presence.go,go.mod,internal/adb,internal/agent,cmd/agent}、ci.yml。独立命令、共享可取消 ADB 查询、系统文件锁、context 和 HTTP 超时、slog；沿用 x/sys v0.13.0。Windows 本机重复启动、无密钥等待、取消 TLS HTTP 与释放锁通过。根包旧入口不变。
 在 tools/device_bridge 运行 go vet ./...、go test -count=1 ./...、go test ./...，根包和内核通过。T01 Windows 根构建，GOOS=windows、linux GOARCH=amd64 go build -o 相应临时路径 ./cmd/agent 均通过。未实跑 Linux，远端 CI 未跑。下一卡 T15。
+
+## T15 PASS 本地 · T14 aa3c5509
+tools/device_bridge/cmd/agent、internal/{agent/runtime,credential,enroll,erp}。先落盘再兑换；Windows 当前身份 DPAPI，Linux 权限和属主检查。保留 /tts、禁重定向，响应丢失重试，临时换证双凭证探测，重启沿用安装身份，明确吊销后须管理员重新配对（新身份需重新批准路由）。注册操作由 T19 接本机管理。
+T14 vet/test 和双平台构建通过；go test -c GOOS=linux 后 WSL 执行 credential、enroll、agent 三包 5 项通过。模拟 TLS，未验真实服务账户 DPAPI、ACL 和生产网络。下一卡 T16，需双链路。
