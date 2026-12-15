@@ -152,6 +152,9 @@
 }
 .fc-bars button {
   position: relative;
+  height: 100%;
+  padding: 0;
+  border-radius: 4px;
   min-width: 46px;
   flex: 1;
   cursor: pointer;

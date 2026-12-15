@@ -1,4 +1,4 @@
-import { Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
+import { Button, Tooltip, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
 import { type ReactNode } from 'react';
 import { amount, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
@@ -117,28 +117,39 @@ export function Overview({
             {data.days.map(({ day, totals }) => {
               const v = totals[mode];
               const positive = Number(v) >= 0;
+              const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
               return (
-                <button
-                  key={day}
-                  title={day + ' · ' + amount(v)}
-                  aria-label={day + ' · ' + amount(v)}
-                  disabled={v === null}
-                  onClick={() =>
-                    mode === 'paidAmount'
-                      ? go('payouts', paid, { start: day, end: day })
-                      : go('statements', {}, { start: day, end: day })
-                  }
-                >
-                  <i
-                    style={{
-                      height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
-                      bottom: positive ? '50%' : undefined,
-                      top: positive ? undefined : '50%',
-                      background: positive ? '#028477' : '#cb621b',
-                    }}
-                  />
-                  <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
-                </button>
+                <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
+                  <Button
+                    variant="ghost"
+                    aria-label={day + ' · ' + metric + ' · ' + amount(v)}
+                    isDisabled={v === null}
+                    onPress={() =>
+                      mode === 'paidAmount'
+                        ? go('payouts', paid, { start: day, end: day })
+                        : go('statements', {}, { start: day, end: day })
+                    }
+                  >
+                    <i
+                      style={{
+                        height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
+                        bottom: positive ? '50%' : undefined,
+                        top: positive ? undefined : '50%',
+                        background: positive ? '#028477' : '#cb621b',
+                      }}
+                    />
+                    <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
+                  </Button>
+                  <Tooltip.Content
+                    placement={positive ? 'top' : 'bottom'}
+                    className="pointer-events-none px-3 py-2"
+                  >
+                    <div className="text-xs">
+                      {day} · {metric}
+                    </div>
+                    <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
+                  </Tooltip.Content>
+                </Tooltip>
               );
             })}
           </div>
