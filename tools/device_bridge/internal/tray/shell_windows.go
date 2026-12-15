@@ -30,12 +30,13 @@ func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 type shell struct {
 	*edge.Chromium
-	hwnd     win.HWND
-	icon     win.NOTIFYICONDATA
-	taskbar  uint32
-	messages chan []byte
-	ready    bool
-	ctx      context.Context
+	hwnd                        win.HWND
+	icon                        win.NOTIFYICONDATA
+	taskbar                     uint32
+	messages                    chan []byte
+	ready                       bool
+	manage, online, adminWindow bool
+	ctx                         context.Context
 }
 
 func (s *shell) browser() bool {
@@ -48,6 +49,9 @@ func (s *shell) browser() bool {
 		return false
 	}
 	b.DataPath = filepath.Join(base, "TtsDeviceAgent", "WebView2")
+	if s.adminWindow {
+		b.DataPath += "Management"
+	}
 	b.SetErrorCallback(func(error) {})
 	if !b.Embed(uintptr(s.hwnd)) {
 		return false
@@ -81,7 +85,7 @@ func (s *shell) browser() bool {
 		}
 		switch req.Op {
 		case "hide":
-			win.ShowWindow(s.hwnd, win.SW_HIDE)
+			win.PostMessage(s.hwnd, win.WM_CLOSE, 0, 0)
 			return
 		case "status", "devices", "config.show", "config.sync", "device.set", "settings.set", "enroll", "pause", "resume", "disconnect", "diagnose", "logs":
 		default:
@@ -128,11 +132,25 @@ func (s *shell) open() {
 	win.SetForegroundWindow(s.hwnd)
 	s.Resize()
 }
+func trayCommands(manage, online bool) []uint32 {
+	ids := []uint32{1}
+	if manage {
+		ids = append(ids, 2)
+	} else {
+		ids = append(ids, 5)
+	}
+	if online {
+		ids = append(ids, 3)
+	}
+	return append(ids, 4)
+}
 func (s *shell) menu() {
 	menu := win.CreatePopupMenu()
 	defer win.DestroyMenu(menu)
-	for i, label := range []string{"打开设备助手", "立即同步配置", "暂停远控", "退出托盘"} {
-		item := win.MENUITEMINFO{FMask: win.MIIM_STRING | win.MIIM_ID, WID: uint32(i + 1), DwTypeData: wide(label)}
+	defer win.DestroyMenu(menu)
+	labels := []string{"", "打开设备助手", "立即同步配置", "暂停远控", "退出托盘", "以管理员身份打开管理窗口…"}
+	for i, id := range trayCommands(s.manage, s.online) {
+		item := win.MENUITEMINFO{FMask: win.MIIM_STRING | win.MIIM_ID, WID: id, DwTypeData: wide(labels[id])}
 		item.CbSize = uint32(unsafe.Sizeof(item))
 		win.InsertMenuItem(menu, uint32(i), true, &item)
 	}
@@ -148,11 +166,19 @@ func (s *shell) menu() {
 		go s.call(localapi.Request{ID: "tray_pause_status", Op: "status"})
 	case 4:
 		win.DestroyWindow(s.hwnd)
+	case 5:
+		exe, err := os.Executable()
+		if err != nil || !win.ShellExecute(s.hwnd, wide("runas"), wide(exe), wide("--manage"), wide(filepath.Dir(exe)), win.SW_SHOWNORMAL) {
+			win.MessageBox(s.hwnd, wide("没有打开管理窗口。请确认管理员授权。"), wide(title), win.MB_ICONWARNING)
+		}
 	}
 }
 func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	switch msg {
 	case s.taskbar:
+		if s.adminWindow {
+			return 0
+		}
 		win.Shell_NotifyIcon(win.NIM_ADD, &s.icon)
 	case notify:
 		switch l {
@@ -172,10 +198,13 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 				Data  struct {
 					Status
 					LocalVersion int64
+					CanManage    bool
 				}
 			}
 			json.Unmarshal(data, &reply)
 			if reply.ID == "tray_status" {
+				s.manage = reply.Data.CanManage
+				s.online = reply.Data.State != ""
 				if reply.Error.Code == "FORBIDDEN" {
 					s.tip("当前账户无访问权限")
 				} else {
@@ -189,9 +218,16 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		default:
 		}
 	case win.WM_CLOSE:
+		if s.adminWindow {
+			win.DestroyWindow(h)
+			return 0
+		}
 		win.ShowWindow(h, win.SW_HIDE)
 	case win.WM_SIZE:
 		if w == 1 /* SIZE_MINIMIZED */ {
+			if s.adminWindow {
+				return 0
+			}
 			win.ShowWindow(h, win.SW_HIDE)
 		} else if s.ready {
 			s.Resize()
@@ -207,11 +243,19 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 func Run() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	mutex, err := windows.CreateMutex(nil, false, wide(`Local\TtsDeviceAgent.Tray.v1`))
+	adminWindow := len(os.Args) == 2 && os.Args[1] == "--manage"
+	suffix := ""
+	if adminWindow {
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			return errors.New("ADMIN_REQUIRED")
+		}
+		suffix = ".Management"
+	}
+	mutex, err := windows.CreateMutex(nil, false, wide("Local\\TtsDeviceAgent.Tray.v1"+suffix))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
 	}
-	class := wide("TtsDeviceAgentTrayV1")
+	class := wide("TtsDeviceAgentTrayV1" + suffix)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		if h := win.FindWindow(class, nil); h != 0 {
 			win.PostMessage(h, openWindow, 0, 0)
@@ -225,7 +269,7 @@ func Run() error {
 	defer win.CoUninitialize()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := &shell{ctx: ctx, messages: make(chan []byte, 32), taskbar: win.RegisterWindowMessage(wide("TaskbarCreated"))}
+	s := &shell{adminWindow: adminWindow, ctx: ctx, messages: make(chan []byte, 32), taskbar: win.RegisterWindowMessage(wide("TaskbarCreated"))}
 	wc := win.WNDCLASSEX{LpfnWndProc: windows.NewCallback(s.proc), HInstance: win.GetModuleHandle(nil), LpszClassName: class, HIcon: win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
@@ -235,18 +279,20 @@ func Run() error {
 	if s.hwnd == 0 {
 		return errors.New("TRAY_WINDOW")
 	}
-	s.icon = win.NOTIFYICONDATA{HWnd: s.hwnd, UID: 1, CbSize: uint32(unsafe.Sizeof(s.icon)), UFlags: win.NIF_ICON | win.NIF_MESSAGE | win.NIF_TIP, HIcon: wc.HIcon, UCallbackMessage: notify}
-	win.Shell_NotifyIcon(win.NIM_ADD, &s.icon)
-	go func() {
-		for {
-			s.call(localapi.Request{ID: "tray_status", Op: "status"})
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(3 * time.Second):
+	if !adminWindow {
+		s.icon = win.NOTIFYICONDATA{HWnd: s.hwnd, UID: 1, CbSize: uint32(unsafe.Sizeof(s.icon)), UFlags: win.NIF_ICON | win.NIF_MESSAGE | win.NIF_TIP, HIcon: wc.HIcon, UCallbackMessage: notify}
+		win.Shell_NotifyIcon(win.NIM_ADD, &s.icon)
+		go func() {
+			for {
+				s.call(localapi.Request{ID: "tray_status", Op: "status"})
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(3 * time.Second):
+				}
 			}
-		}
-	}()
+		}()
+	}
 	if len(os.Args) < 2 || os.Args[1] != "--background" {
 		win.PostMessage(s.hwnd, openWindow, 0, 0)
 	}

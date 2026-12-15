@@ -6,6 +6,7 @@ import (
 	"github.com/wailsapp/go-webview2/pkg/edge"
 	"github.com/wailsapp/go-webview2/webviewloader"
 	"os"
+	"os/exec"
 	"runtime"
 	"testing"
 	"time"
@@ -15,7 +16,23 @@ func TestHiddenHost(t *testing.T) {
 	if os.Getenv("TTS_AGENT_TRAY_SMOKE") != "1" {
 		t.Skip("interactive Windows smoke only")
 	}
-	t.Setenv("LOCALAPPDATA", t.TempDir())
+	// WebView2 may hold profile files until the hosting process exits.
+	if os.Getenv("TTS_TRAY_CHILD") != "1" {
+		dir := t.TempDir()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHiddenHost$", "-test.timeout=20s")
+		cmd.Env = append(os.Environ(), "LOCALAPPDATA="+dir, "TTS_TRAY_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		for i := 0; i < 40; i++ {
+			if os.RemoveAll(dir) == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	win.CoInitializeEx(nil, win.COINIT_APARTMENTTHREADED)
@@ -82,6 +99,24 @@ func TestEmbeddedNavigation(t *testing.T) {
 	for _, uri := range []string{embeddedURI + "A", "data:text/html;charset=utf-8;base64,PGgxPg==", "https://example.invalid", "file:///C:/untrusted.html", "about:blank#changed"} {
 		if allowedNavigation(uri) {
 			t.Fatal("unexpected navigation allowed")
+		}
+	}
+}
+func TestTrayCommands(t *testing.T) {
+	for _, tt := range []struct {
+		manage, online bool
+		want           []uint32
+	}{
+		{false, false, []uint32{1, 5, 4}}, {false, true, []uint32{1, 5, 3, 4}}, {true, true, []uint32{1, 2, 3, 4}},
+	} {
+		got := trayCommands(tt.manage, tt.online)
+		if len(got) != len(tt.want) {
+			t.Fatal(got)
+		}
+		for i, v := range got {
+			if v != tt.want[i] {
+				t.Fatal(got)
+			}
 		}
 	}
 }
