@@ -131,3 +131,7 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 异常期间保留 batchId、actionId、incidentId、核对时间及私有 journal 位置。需要跨机审阅时按 [证据归档合同](skill-integration.md#协议和恢复) 导出选定回执与批准附件，验证归档后交接；不复制含 session secret 的整份 journal。旧提交未知优先走核验，验证码优先走人工，恢复写操作仍由明确的服务端允许动作决定。
 
 部署、旧 cron 退役、按天扩容与回退采用 [rollout.md](rollout.md)。本轮用户延期独立权限隔离，日常入口分工不是凭据不能越权建批的技术保证。
+
+## 安卓助手试点
+
+见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。

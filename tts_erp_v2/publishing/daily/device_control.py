@@ -179,6 +179,9 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     _binding(session, serial)
     now = database_now(session)
     connection = tickets.resolve(session, serial, now) if agent else (None, None, None, None)
+    if agent:
+        # Fail before acquiring or preempting a lease when the gateway is disabled.
+        tickets.gateway_url()
     hold = _active_hold(session, serial)
     automation_busy = _automation_busy(session, serial, hold)
     existing = session.get(DailyDeviceControlLease, serial, populate_existing=True)

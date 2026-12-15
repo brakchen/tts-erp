@@ -394,3 +394,7 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 - 升级仓库后重新 `Apply`：会重建 `bridge.exe`（Go 可用时）、重新校验 scrcpy-server、覆盖任务并重启。
 - 回退：切回旧 checkout 后重新 `Apply`；`Uninstall` 只删除任务，不删除 `.env` 和 `bridge.exe`。
 - scrcpy-server 与前端 `@yume-chan/adb-scrcpy` 版本必须匹配；当前固定 3.3.3。升级 Tango 包时同步更新 `tools/device_bridge/fetch_server.go` 的版本与 SHA-256。
+
+## 安卓助手试点
+
+见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。

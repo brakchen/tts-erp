@@ -124,3 +124,18 @@ E12–14 模拟时间线（2026-12-15 18:06，变更发起到浏览器关闭，�
 ## T33 WAIT-HW · feature/astra · T32 8f39a0f8
 scripts/envsetup/{build-device-agent-package.ps1,install-device-agent.sh}、deploy/{setup.ps1,PACKAGE.md,check-headless.sh}、internal/agent/{adb_start,runtime}.go 和 ci.yml。保留旧包。pwsh -File scripts/envsetup/build-device-agent-package.ps1 -Offline -OutputDirectory <T33> -CacheDirectory <cache>，含中文空格路径。开发包在工作区 outputs/astra-evidence/开发 包/T33，Windows c9b38f5c9109f3799f33f0cc8cd8b22216027148840049453c83d2df6477d62e，Linux 95febef2fc1ffd33bdc60ec2afdea1b8ebeeb113df5b846dea9e8d9214d26d97。ADB 37.0.3，scrcpy 3.3.3，离线许可随包。Windows 需 pwsh 7.2+ 与 WebView2，缺运行时提示离线安装。
 解压后 Windows/Linux 两端开发模式 DryRun 通过，默认未签名拒绝（1/2），离线缺件拒绝（1）。WSL 隔离挂载模拟重装、注入重启失败恢复 PREVIOUS_RESTORED，卸载保留身份。go vet ./...、go test -count=1 ./...、T21 五构建通过。仅开发包，未安装宿主，未验正式签名、全新 VM、真实 SCM/systemd、升级和 ADB 冷启动。下一卡 T34。
+
+## T34 WAIT-HW · feature/astra · T33 3fd66490 · CI 待验 WAIT-CI
+基线 be37aaee。tools/device_bridge/deploy/{tts-device-gateway.service,nginx-device-gateway.conf}.example、tts_erp_v2/device_agents/app.py、tts_erp_v2/publishing/daily/device_control.py、tests/device_agents/test_pilot.py、docs/api/device-agents.md 和本目录 operations、device-control、device-agent-pilot、进度。网关默认关闭，新增回环探针和匿名计数。首轮显式回退失败 DEVICE_CONTROL_OCCUPIED，缺网关地址时写租约过早，改为先校验地址再占用或抢占。
+
+隔离 WSL 原生副本，Linux loop.test 来自 T25。重跑 101 项通过，临时数据库清理成功。覆盖 schema、权限、旧租约、策略、WS、两节点重连与显式回退。实际参数如下。
+
+~~~bash
+ASTRA_LOOP_BIN=$PWD/loop.test PG_DOCKER= bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py tests/api/test_device_agent_boundary.py tests/api/test_device_policy.py tests/api/test_runtime_config.py tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py
+.venv/bin/python scripts/dump_api_contract.py --check
+ruff check tts_erp_v2/device_agents/app.py tests/device_agents/test_pilot.py
+~~~
+
+生成物与 Ruff 通过。tools/device_bridge 的 go vet ./...、go test -count=1 ./... 与 T21 五构建通过。frontend 的 npm run typecheck、npm run build、npm run test:unit 通过（89 文件 954 项）。Edge 基于 scripts/check-agents-mobile.py 通过 stdin 临时替换宽度 390/1366/1920，桌面改 click，七步无横向溢出。Get-FileHash 复核两份 T33 开发包一致。WSL 解包 nginx-core 1.18.0，nginx -t 使用临时证书，443 无权限后改 127.0.0.1:24443 通过（默认日志目录缺失告警）。systemd-analyze verify 样例部署路径未安装，临时替换为隔离副本路径后无该单元诊断，未实际启动。
+
+E12–16 模拟与缺项见[试点表](device-agent-pilot.md)。adb devices -l 仍仅一条 offline。未做双主机物理断网、四机真控、干净虚机、正式签名、24 小时、远端 CI、真实部署或合并。下一卡无。后续补 WAIT 项，集成前协调 0122_finance_page 并行迁移并复测。T34 实际 SHA 由 git log -1 --format=%H -- tests/device_agents/test_pilot.py 查询，外部交接文件同步记录。
