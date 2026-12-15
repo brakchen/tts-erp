@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -25,6 +25,7 @@ from tts_erp_v2.db.models.device_routes import (
     DeviceAgentEvent,
 )
 from tts_erp_v2.device_agents.boots import Command, clear_channel
+from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
 
@@ -42,7 +43,8 @@ class AdminRoute(APIRoute):
                 raise HTTPException(403, {"code": "FORBIDDEN"})
             try:
                 require_role_at_least(request, "admin")
-                require_cookie_csrf(request)
+                if request.method != "GET":
+                    require_cookie_csrf(request)
             except HTTPException:
                 raise HTTPException(403, {"code": "FORBIDDEN"}) from None
             try:
@@ -209,3 +211,28 @@ def revoke(agentId: UUID, body: Revoke, request: Request, session: SessionDep) -
     )
     session.commit()
     return reply
+
+
+@router.get("")
+def hosts(
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    return read_hosts(session, limit, offset)
+
+
+@router.get("/{agentId}")
+def detail(agentId: UUID, session: SessionDep) -> dict:
+    return read_hosts(session, 1, 0, agentId)
+
+
+@router.put("/{agentId}/routes/{serial}")
+def assign_route(
+    agentId: UUID,
+    serial: Annotated[str, Path(pattern=r"^[A-Za-z0-9]{4,64}$")],
+    body: Approval,
+    request: Request,
+    session: SessionDep,
+) -> dict:
+    return approve(session, f"user:{request.scope['user_id']}", agentId, serial, body)

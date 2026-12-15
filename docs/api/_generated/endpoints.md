@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 207 |
-| 操作（method × path） | 234 |
-| 模型（components.schemas） | 119 |
+| 路径 | 210 |
+| 操作（method × path） | 237 |
+| 模型（components.schemas） | 120 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 98 / readwrite 128 / admin 2
+角色分布：公开 6 / readonly 98 / readwrite 128 / admin 5
 
 ## 端点
 
@@ -2365,6 +2365,24 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 
+### `GET /v2/device-agents` — Hosts
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| limit | query | 否 | integer | default=50, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/device-agents/enrollments` — Create Enrollment
 
 - 角色：`admin`
@@ -2378,6 +2396,23 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 201 | Successful Response | `application/json` → `EnrollmentIssued` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `GET /v2/device-agents/{agentId}` — Detail
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/device-agents/{agentId}/revoke` — Revoke
 
 - 角色：`admin`
@@ -2389,6 +2424,26 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | agentId | path | 是 | string(uuid) | — |
 
 请求体（必填）：`application/json` → `Revoke`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/device-agents/{agentId}/routes/{serial}` — Assign Route
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+| serial | path | 是 | string | pattern='^[A-Za-z0-9]{4,64}$' |
+
+请求体（必填）：`application/json` → `Approval`
 
 响应：
 
@@ -5007,6 +5062,15 @@ Live read-through to TikTok Shop Partner API's
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | statusesByCaseType | object | 是 | — |
+
+### `Approval`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| expectedGeneration | integer | 是 | min=0.0 |
+| expectedBindingVersion | integer | 是 | exclusiveMin=0.0 |
+| reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
 
 ### `AssetDetailOut`
 

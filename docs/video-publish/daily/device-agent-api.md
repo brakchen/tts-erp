@@ -19,3 +19,9 @@ POST /v2/device-agents/me/credentials/rotate 提交 requestId 和 newTokenHash�
 POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId、epoch、seq、os、agentVersion、localRemoteAllowed、appliedVersion 与 scan。成功时 scan 为 ok，devices 为 0 至 200 个唯一硬件序列号的完整列表，每项包含 deviceSerial、adbState、remoteAllowed。无线连接地址不作为设备标识。缺席只影响该节点。失败时 scan 为 error，只附 reasonCode，不附 devices，不延长设备观测时间。旧 device-presence 的空数组规则不变。
 
 响应包含 epoch、acceptedSeq、serverTime、targetVersion、syncRequired。重试保留原正文，完全相同的最后一笔返回原响应。STALE_EPOCH 需停止旧实例，STALE_SEQ 和 SEQ_CONFLICT 不得覆盖既有状态。心跳的 appliedVersion 仅作同步提示依据，不能充当配置回执。
+
+## 主机审批
+
+管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
+
+已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，解除后重新审批。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, Self
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
@@ -14,6 +14,7 @@ from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observa
 from tts_erp_v2.db.models.device_routes import DeviceAgentPolicy
 from tts_erp_v2.device_agents.auth import current_agent
 from tts_erp_v2.device_agents.boots import Command
+from tts_erp_v2.device_agents.routes import reconcile
 from tts_erp_v2.publishing.daily.repository import database_now
 
 router = APIRouter()
@@ -60,7 +61,9 @@ class Heartbeat(Command):
 
 
 @router.post("/me/heartbeat")
-def heartbeat(body: Heartbeat, request: Request, session: SessionDep) -> dict:
+def heartbeat(
+    body: Heartbeat, request: Request, session: SessionDep, background: BackgroundTasks
+) -> dict:
     # Defer the authenticated row lock until after validation of every phone.
     node = current_agent(request, session)
     if body.epoch != node.epoch:
@@ -142,4 +145,6 @@ def heartbeat(body: Heartbeat, request: Request, session: SessionDep) -> dict:
     }
     node.last_reply_json = {"response": reply, "reasonCode": body.reason_code}
     session.commit()
+    if body.devices:
+        background.add_task(reconcile, [p.device_serial for p in body.devices])
     return reply

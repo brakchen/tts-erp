@@ -100,7 +100,7 @@ def required_role(method: str, route_path: str) -> Role | None:
         return Role.READWRITE
     if path.startswith("/miaoshou/callback"):
         return None
-    if path.startswith("/v2/device-agents/"):
+    if path == "/v2/device-agents" or path.startswith("/v2/device-agents/"):
         return Role.ADMIN
     if path.startswith("/v2/daily-video/"):
         if path.startswith(("/v2/daily-video/executor-grants", "/v2/daily-video/controls")):

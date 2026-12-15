@@ -37,3 +37,7 @@ E02/E03 同 T07 命令 44 通过（~/astra8final.log），含过期、并发、�
 ## T09 PASS 本地 · T08 db17715c
 device_agents/{app,heartbeat}.py、tests/device_agents/test_heartbeat.py、device-agent-api.md。先校验整批再鉴权锁主机，按代次序号更新，last_reply_json 保存响应和失败码。未写旧表、未改 ERP 路由。T12 接入发布源重算，当前读取策略目标版本。
 E04/E05 部分。交付包 python -B check.py 7 通过，Ruff 通过，WSL 同 T07 命令加 tests/publishing_daily/test_device_presence.py 48 通过（~/astra9final.log）。两节点、空、失败保留观测、重放、乱序、超量、地址拒绝通过。89/90 秒待状态读取验证。下一卡 T10。
+
+## T10 PASS 本地 · T09 59740150
+device_agents/{routes,heartbeat}.py、api/v2/device_agents.py、access/_policy.py、accounts/route_pages.py、tests/device_agents/test_approval.py、API 说明和 endpoints.md。管理分页与详情、显式批准、冲突交集和提交后独立事务标记。详情补充 bindingVersion 供版本校验。回退旧路由仍需独立受控运维。未联调 UI。
+E03/E05/E06/E13 部分。WSL 同 T07 加 tests/publishing_daily/test_device_{presence,control,bindings}.py，80 通过（~/astra10final.log），含 89/90 和 29/30 边界、越界隔离、冲突、占用、旧版本与移机。Ruff、契约 --check 通过。下一卡 T11。
