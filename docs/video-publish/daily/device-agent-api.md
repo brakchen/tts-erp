@@ -34,5 +34,5 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 
 GET /v2/device-agents/me/config 仅返回 items 下的 device.agent.v1，包含 version 和 payload。鉴权与源校验通过后，匹配本节点 ETag 的 If-None-Match 返回空 304，未发布或归档返回 404。POST /v2/device-agents/me/config-acks 提交 requestId、targetVersion、appliedVersion、result。applied 要求版本相等，rejected 附 reasonCode 并保留旧版本。仅在实际运行参数切换完成后发送成功。200 表示收到回执。管理数据 lastAppliedAt 记录当前已应用版本的首次成功时间。
 
-### 2.0.10 首次注册
-ERP 管理入口 GET /v2/device-agents/register/shops 使用当前有效的管理员 API Token，按 seller 范围与店铺授权返回 items 列表（id、name）。POST /v2/device-agents/register 同样要求管理员 Bearer，接收 requestId、installationId、displayName、shopPks、os、agentVersion、tokenHash。201 返回 agentId、displayName、credentialExpiresAt。同账号同请求相同内容可重试，冲突或已撤销返回 409。节点独立令牌由客户端生成，只上传摘要。新路径不发注册码，旧 /enroll 与 /enrollments 保留兼容。反向代理将 register 及子路径交给 ERP 管理服务。
+### 2.0.12 首次连接
+客户端一次调用 POST /v2/device-agents/register，使用有效的管理员 Bearer Token，发送 requestId、installationId、displayName、os、agentVersion、tokenHash。服务端取当前 Token 的 seller 授权与 ERP 可用店铺的交集，保存为该主机的授权范围。没有可用店铺时返回 403。手机与店铺绑定只在 ERP 后台管理。首次授权以注册时为准，后续不保存管理员 Token，也不会在重试时自动扩大授权。旧客户端仍可使用 GET /v2/device-agents/register/shops 和 POST 中的非空 shopPks 子集。201 返回 agentId、displayName、credentialExpiresAt。同账号同请求相同内容可重试，冲突或已撤销返回 409。节点独立令牌由客户端生成，只上传摘要。新路径不发注册码，旧 /enroll 与 /enrollments 保留兼容。反向代理将 register 及子路径交给 ERP 管理服务。

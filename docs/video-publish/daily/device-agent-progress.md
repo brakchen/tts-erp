@@ -286,3 +286,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.12 T24 ERP 后台统一引导连接和绑定，设备页 11 项测试、typecheck、build 通过，下一项 T25。
 - 2.0.12 T25 单次注册 TLS 集成通过，register 201，无 shops 请求，临时库继承授权、独立凭证启动、网关连接、配置 v1 applied 及回执成功。证据 package-2.0.12/e2e/run.log。下一项 T33。
 - 2.0.12 T33 离线生成 Windows x64 EXE 和 Linux 包，Go vet、全测与两端编译通过。摘要、ZIP CRC、原目录与中文路径预检通过，拒绝 UNC 与缺参数，未覆盖本机。下一项 T34。
+- 2.0.12 T34 单步连接验收通过，feature/astra T06 9f717989、T15 a80a796e、T19 47fc7a62、T22 1f953dda、T24 528d0218、T25 78507bd7、T33 8f5df8df。隔离库设备回归 56 项、前端 test:unit --testTimeout=30000 共 954 项、typecheck、build、Windows 消息与两台 Wi-Fi 手机读取通过。证据 package-2.0.12。未签名 EXE SHA256 3645377adedc2e1da67282540e84d56e56fd2d23b8967726ed3f085abeaab522。待发布配套服务端后复验线上首次连接，未合并、部署或覆盖本机。
