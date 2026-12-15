@@ -26,6 +26,17 @@
 
 旧采购助手退款台账由迁移 `0126_retire_buy_refunds` 退役。采购退款改查 1688 数据。每日发布与已下线的手工视频发布分开维护。
 
+### 从旧文件名查找
+
+早期 PRD、源码注释和第三方声明中记录的路径以当时的仓库为准。下表保留旧路径与归档原稿的对应关系。
+
+| 原路径 | 历史原稿 |
+| --- | --- |
+| `docs/plans/2026-11-13-login-interaction.md` | [登录交互与写操作反馈](2026-12-15/plans/2026-11-13-login-interaction.md) |
+| `docs/design/reuse-evaluation-2026-10.md` | [旧组件复用评估](2026-12-15/design/reuse-evaluation-2026-10.md) |
+| `docs/handoff/p6-retirement-parallel-plan.md` | [P6 退役安排](2026-12-15/handoff/p6-retirement-parallel-plan.md) |
+| `docs/handoff/p6-test-side-retirement-plan.md` | [P6 测试与资产清理](2026-12-15/handoff/p6-test-side-retirement-plan.md) |
+
 ## 2026-12-04 退役资料
 
 [`source-listing-price/`](source-listing-price/retirement.md) 保存已下线采购参考信息的旧设计、数据模型版本、查询指南和历史枚举说明。仅供历史取证，不是运行或恢复依据；当前采购价以统一解析器与文件导入流程为准。

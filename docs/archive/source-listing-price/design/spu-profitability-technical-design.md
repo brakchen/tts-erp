@@ -684,7 +684,7 @@ enum map 缺失或无某 code 时，kernel 显示后端原始 code；它不是�
 | profit | `loss`,`profit`,`break_even` | 亏损、盈利、持平 | `_profit_status`；未知 raw code |
 | ROI | `negative`,`non_negative`,`unavailable` | 负、非负、无解 | `_roi_status`；null 为 unavailable |
 | fee source | `user_override`,`shop_estimate`,`baseline`,`mixed` | 页面覆写、店铺实测、全局基线、多店混合 | row 不出现 mixed；未知 raw code |
-| cost source | `PURCHASE_PRICE`,`DEFAULT_K1` | 当前有效统一采购价、40 CNY/件默认 | 当前 ROI producer 输出；内部价格统计仍兼容历史 `MANUAL` 输入，见 [价格统计契约 §1.1](../../../design/spu-price-statistics.md#11-authority-与名词)；未知 raw code并标数据异常 |
+| cost source | `PURCHASE_PRICE`,`DEFAULT_K1` | 当前有效统一采购价、40 CNY/件默认 | 当前 ROI producer 输出；内部价格统计仍兼容历史 `MANUAL` 输入，见 [价格统计契约 §1.1](../../2026-12-15/design/spu-price-statistics.md#11-authority-与名词)；未知 raw code并标数据异常 |
 | case type | `REFUND_ONLY`,`RETURN_AND_REFUND`,`CANCELLATION`,`CANCEL` | 仅退款、退货退款、取消 | business/source DB；未知不纳入计算但 evidence 原值显示 |
 | case completed | `RETURN_OR_REFUND_REQUEST_COMPLETE`,`CANCELLATION_REQUEST_COMPLETE` | 退货/退款完成、取消完成 | `_CASE_COMPLETED_STATUSES`；其他 status 非完成 |
 | tracking | `38301`,`50101`,`80101` | 到达目的国、已送达、退回卖家终局 | implementation constants；未知 action 只保留 evidence |
