@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 205 |
-| 操作（method × path） | 232 |
-| 模型（components.schemas） | 116 |
+| 路径 | 206 |
+| 操作（method × path） | 233 |
+| 模型（components.schemas） | 118 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 98 / readwrite 128
+角色分布：公开 6 / readonly 98 / readwrite 128 / admin 1
 
 ## 端点
 
@@ -2364,6 +2364,19 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
+
+### `POST /v2/device-agents/enrollments` — Create Enrollment
+
+- 角色：`admin`
+
+请求体（必填）：`application/json` → `EnrollmentCreate`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → `EnrollmentIssued` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/fx/convert` — Convert Fx
 
@@ -5248,6 +5261,22 @@ Lifecycle of one digital-human (persona) record.
 | description | string nullable | 否 | maxLength=2000 |
 | status | `DigitalHumanStatus` | 否 | — |
 | portraitAssetId | integer nullable | 否 | min=1.0 |
+
+### `EnrollmentCreate`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| displayName | string | 是 | minLength=1, maxLength=64 |
+| shopPks | array<integer> | 是 | minItems=1 |
+
+### `EnrollmentIssued`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| enrollmentId | string(uuid) | 是 | — |
+| code | string | 是 | — |
+| expiresAt | string(date-time) | 是 | — |
 
 ### `FocusedSpuItemOut`
 

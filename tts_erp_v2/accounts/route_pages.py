@@ -541,6 +541,7 @@ RULES: tuple[RoutePageRule, ...] = (
         _codes("users"),
         "角色编辑 / 删除（复刻 P1 前页面门）",
     ),
+    RoutePageRule(ALL_METHODS, "/v2/device-agents/enrollments", (), _codes("daily-video-devices"), "设备助手注册"),
     # ── /v2/daily-video ───────────────────────────────────────────────
     RoutePageRule(
         ALL_METHODS,

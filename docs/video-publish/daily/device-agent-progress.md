@@ -21,3 +21,7 @@ WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_
 ## T05 PASS 本地 · T04 a820c626
 0123_device_routes 增量迁移，models/device_routes.py、__init__.py、publishing_daily.py，tests/device_agents/test_routes.py。凭证部分唯一索引、请求、路由、策略、版本、回执、票和事件；旧租约只加四个可空字段。无权限和接口变更。前进式回退关闭新入口，保留表和审计，授权确认后恢复旧路径。
 WSL 首次 PostgreSQL 启动未就绪，重试 PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_{presence,control,bindings}.py 36 通过（~/astra5.log）。含并发连接竞争同一路由、重复凭证、两版历史和旧租约。Ruff 检查通过。下一卡 T06，依赖 T04/T05。CI 未跑。
+
+## T06 PASS 本地 · T05 6c4e775d · feature/astra
+app.py、access/_policy.py、accounts/route_pages.py、api/v2/device_agents.py 和 docs/api/_generated/endpoints.md 登记 POST /v2/device-agents/enrollments。限 admin cookie + page:daily-video-devices + CSRF，按实例管理员权限逐店校验。假定同名且授权店铺集合相同即同一授权，再次签发令旧未用码过期。仅返回一次 192 位随机码，存 device-enrollment:v1: 前缀摘要。无表改动。
+E02/E03 部分。tests/device_agents/test_enrollments.py 先红后绿。WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 38 通过（~/astra6.log），ruff check、scripts/dump_api_contract.py --check 通过。未跑远端 CI。origin/master 新增 0122_finance_page 与本分支分叉，集成前必须协调迁移链并重生成契约，未合并。下一卡 T07。
