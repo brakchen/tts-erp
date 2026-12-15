@@ -10,8 +10,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyDeviceBinding, DailyDevicePresence, DailyExecutorGrant,
-    DailyHold, DailyInventoryItem, DailyShopRun, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyDeviceBinding,
+    DailyDevicePresence,
+    DailyExecutorGrant,
+    DailyHold,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
 )
 
 from .device_presence import presence_wire

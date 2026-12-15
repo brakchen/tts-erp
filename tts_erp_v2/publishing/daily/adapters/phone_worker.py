@@ -163,7 +163,7 @@ def main() -> int:
                         inventory_phone.hardware(adb, serial)
                         proof = phone.verify_by_run_id(run_id, expected_account=payload["expectedAccount"],
                                                        publication_marker=payload["publicationMarker"])
-                        return {**facts, **proof, "evidenceRunId": proof["runId"],
+                        return {**facts, **proof, **idle_observation(), "evidenceRunId": proof["runId"],
                                 "verdict": "published" if proof.get("status") == "verified" else "inconclusive"}
                     code, state = phone.verify(run_id)
                 except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
@@ -241,6 +241,8 @@ def main() -> int:
                 # This outcome reports UI evidence only. The server keeps identity
                 # unresolved without a verified platformVideoId.
                 result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
+                if inventory and observed.get("evidenceRefs"):
+                    result["evidenceRefs"] = observed["evidenceRefs"]
             elif operation in {"precheck_device", "verify_human_resolution"}:
                 def inspect() -> dict[str, Any]:
                     if inventory:

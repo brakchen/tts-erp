@@ -7,12 +7,17 @@ import pytest
 from sqlalchemy import select
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyDeviceBinding, DailyDevicePresence, DailyInventoryItem, DailyShopRun, DailyVideoTask,
+    DailyAction,
+    DailyDeviceBinding,
+    DailyDevicePresence,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import inventory_service as inv
 from tts_erp_v2.publishing.daily.repository import database_now
 
-from .test_inventory_scope import ACTOR, begin, scope  # noqa: F401
+from .test_inventory_scope import ACTOR, begin
 
 pytestmark = pytest.mark.domain_publishing
 SHOP = 97121

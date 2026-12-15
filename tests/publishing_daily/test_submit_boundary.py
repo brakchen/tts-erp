@@ -11,13 +11,13 @@ from tts_erp_v2.publishing.daily.domain import DailyError
 
 from .test_inventory_dispatch import worker
 from .test_inventory_plan import probed
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 
 pytestmark = pytest.mark.domain_publishing
 
 
 def claimed(db):
-    row, request = probed(db)
+    _row, request = probed(db)
     inv.commit_plan(db, ACTOR, request)
     session = worker(db)
     action = service.claim_work(db, ACTOR, session)["action"]

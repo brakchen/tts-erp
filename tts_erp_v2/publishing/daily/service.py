@@ -22,13 +22,13 @@ from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
-    DailyShopRun,
     DailyDeviceBinding,
     DailyEvent,
     DailyExecutionSession,
     DailyExecutorGrant,
     DailyHold,
     DailyResourceLease,
+    DailyShopRun,
     DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
@@ -54,8 +54,6 @@ from tts_erp_v2.publishing.daily.repository import (
     add_event,
     advisory_lock,
     batch_get,
-    require_legacy,
-    worker_scope,
     database_now,
     enqueue,
     execution_session,
@@ -65,8 +63,10 @@ from tts_erp_v2.publishing.daily.repository import (
     manual_device_busy,
     own_action,
     queue_event,
+    require_legacy,
     try_advisory_lock,
     try_lock_device_slot,
+    worker_scope,
 )
 from tts_erp_v2.publishing.daily.repository import (
     drain_events as _drain_events,
@@ -124,6 +124,7 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     now = database_now(session)
     presence = presence_for(session, [row.device_serial for row in rows])
     from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+
     from .device_control import _config
 
     try:

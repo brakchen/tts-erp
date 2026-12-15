@@ -7,14 +7,27 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyDeviceBinding, DailyExecutionSession, DailyInventoryItem, DailyShopRun, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyDeviceBinding,
+    DailyExecutionSession,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
 )
 
 from . import service
 from .domain import DailyError, identifier
 from .repository import (
-    advisory_lock, database_now, enqueue, execution_session, holds_for_action, idempotent, lock_resources,
-    manual_device_busy, queue_event,
+    advisory_lock,
+    database_now,
+    enqueue,
+    execution_session,
+    holds_for_action,
+    idempotent,
+    lock_resources,
+    manual_device_busy,
+    queue_event,
 )
 
 
@@ -137,6 +150,7 @@ def heartbeat(db: Session, actor: str, params: dict) -> dict:
 
 def authorize(db: Session, actor: str, params: dict) -> dict:
     from uuid import uuid4
+
     from .domain import validate_step
 
     action, batch, row, _, _, now = owned(db, actor, params)
@@ -258,6 +272,7 @@ def expire(db: Session, batch: DailyBatch) -> None:
 
 def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, params: dict, recovery: bool) -> dict:
     from sqlalchemy.exc import IntegrityError
+
     from .domain import published_evidence, require_evidence
 
     facts = params.get("facts", {})
@@ -401,9 +416,7 @@ def sweep(db: Session, batch: DailyBatch) -> None:
                 if task.publish_status in {"queued", "failed_unsubmitted", "sending"}:
                     task.publish_status = "unknown" if any(a.video_task_id == task.id and a.write_intent
                                                           for a in actions) else "expired"
-        elif row.scan_state != "ready":
-            continue
-        elif not row.assigned_at and db.scalar(select(DailyInventoryItem.id).where(
+        elif row.scan_state != "ready" or not row.assigned_at and db.scalar(select(DailyInventoryItem.id).where(
                 DailyInventoryItem.batch_id == batch.id, DailyInventoryItem.shop_pk == row.shop_pk,
                 DailyInventoryItem.issue_code.is_(None)).limit(1)):
             continue

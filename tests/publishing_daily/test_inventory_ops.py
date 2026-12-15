@@ -5,7 +5,7 @@ import pytest
 from tts_erp_v2.publishing.daily import notifications
 from tts_erp_v2.publishing.daily.domain import DailyError
 
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 from .test_submit_boundary import observe, permit, prepared
 
 pytestmark = pytest.mark.domain_publishing

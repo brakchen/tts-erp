@@ -9,7 +9,7 @@ from tts_erp_v2.publishing.daily import inventory_service as inv
 from tts_erp_v2.publishing.daily import service
 
 from .test_inventory_probes import online, params, ready
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 
 pytestmark = pytest.mark.domain_publishing
 

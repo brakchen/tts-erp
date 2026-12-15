@@ -12,7 +12,7 @@ from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.inventory_scan import scan
 from tts_erp_v2.publishing.daily.manifest import CAPTION_FILES
 
-from .test_inventory_scope import ACTOR, begin, scope  # noqa: F401
+from .test_inventory_scope import ACTOR, begin
 
 pytestmark = pytest.mark.domain_publishing
 

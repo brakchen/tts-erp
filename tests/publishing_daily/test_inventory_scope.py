@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select, text
 
-from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding, DailyExecutorGrant, DailyShopRun
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyDeviceBinding,
+    DailyExecutorGrant,
+    DailyShopRun,
+)
 from tts_erp_v2.publishing.daily import inventory_service as inv
 from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.domain import DailyError

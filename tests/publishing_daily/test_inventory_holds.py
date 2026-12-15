@@ -9,7 +9,7 @@ from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.adapters.phone_controls import human_identity
 
 from .test_inventory_plan import probed
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 
 pytestmark = pytest.mark.domain_publishing
 
@@ -36,6 +36,7 @@ def test_recheck_requires_visible_username():
 
 def test_ack_recheck(db_session, scope):
     from sqlalchemy import select
+
     from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyHold
     from tts_erp_v2.publishing.daily.domain import DailyError
     from tts_erp_v2.publishing.daily.repository import holds_for_action

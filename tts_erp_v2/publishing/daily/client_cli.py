@@ -94,7 +94,8 @@ def main(argv: list[str] | None = None) -> int:
     client: ExecutionClient | None = None
     try:
         if args.command == "inventory-run":
-            from .coordinator import dry_run, run as coordinate
+            from .coordinator import dry_run
+            from .coordinator import run as coordinate
             settings = _read(args.config)
             if args.live:
                 if args.journal is None or settings.get("allowCoordinator") is not True:

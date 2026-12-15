@@ -177,3 +177,5 @@ python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.js
 默认 DAILY_INVENTORY_ENABLED=0、DAILY_INVENTORY_SUBMIT=0。紧急停发先关闭 SUBMIT，确认所有 API 进程生效并暂停批次，停止新增协调进程。已签发许可仍有不确定窗口，保留原机和日志，检查在途动作，不能直接重试。补证阶段保留 v2 服务，按 batchId、actionId、runId 查 publishing.daily_event_outbox、daily_events、daily_actions.result.evidenceRefs 和原主机受保护的 journal。核实旧执行器停止、无在途、控制已交还后再在原机 reconcile。重启沿用同一业务日和 journal，核对 planHash。回退前清空在途并保留数据库和证据，关闭 ENABLED，禁止旧程序接管和手工补发。
 
 在独立观察事务调用 notifications.inventory_summary，按未知分母、待核、原机等待、未发原因和收尾失败排查，结合 operations_status 查看失联和积压。inventory_alerts 仅注入假接收器，未配置直接跳过。提醒时限、渠道、对象待定。
+
+离线验收见 tests/publishing_daily/test_inventory_flow.py，覆盖三店并行清点、7 号店两机顺序、原机恢复和隔日补证。test_inventory_plan.py 用独立事务竞争提交和远控。协调进程通过 scanConcurrency 和 concurrency 分开限制扫描与设备执行。重启仅重放未确认事件和结束回执，不据此证明原机已空闲。真实作品证据、设备助手及 Windows 无人值守仍需单独验收。

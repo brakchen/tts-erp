@@ -22,9 +22,8 @@ def test_offline(tmp_path):
 def test_wait_and_restart(tmp_path):
     api = Mock()
     client = Coordinator({"hostId": "TEST", "sources": []}, tmp_path, api)
-    with client.lock():
-        with pytest.raises(ExecutionError), client.lock():
-            pass
+    with client.lock(), pytest.raises(ExecutionError), client.lock():
+        pass
     day = {"serverNow": "2026-12-15T12:00:00+08:00", "businessDate": "2026-12-15",
            "startAt": "2026-12-15T01:00:00+08:00", "stopAt": "2026-12-16T00:00:00+08:00",
            "batchId": "TEST", "shops": []}
@@ -37,3 +36,14 @@ def test_wait_and_restart(tmp_path):
     api._post.assert_not_called()
     client.shop(day, {**shop, "nextAction": "wait"})
     api._post.assert_not_called()
+
+
+def test_completed_summary(tmp_path):
+    from tts_erp_v2.publishing.daily.execution_client import DurableJournal
+
+    api = Mock()
+    api.journal = DurableJournal(tmp_path / "journal.json")
+    view = {"businessDate": "2026-12-16", "knownExpected": 20, "unscanned": 0}
+    api.http.get.return_value.json.side_effect = [{"businessDate": view["businessDate"], "batchId": "TEST",
+                                                  "completed": True}, dict(view, shops=[])]
+    assert Coordinator({}, tmp_path, api).run(once=True) == view

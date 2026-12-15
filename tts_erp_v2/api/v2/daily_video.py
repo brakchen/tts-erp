@@ -13,7 +13,12 @@ from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
-from tts_erp_v2.publishing.daily import device_control, inventory_service, read_model, service
+from tts_erp_v2.publishing.daily import (
+    device_control,
+    inventory_service,
+    read_model,
+    service,
+)
 from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError, canonical_hash
 from tts_erp_v2.publishing.daily.repository import (
     add_event,
@@ -81,7 +86,7 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
     # cannot form. The retry below is a last-resort guard only.
     for attempt in range(2):
         try:
-            module = inventory_service if operation in {"open_probe", "day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
+            module = inventory_service if operation in {"commit_plan", "open_probe", "day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
             result = getattr(module, operation)(session, actor(request), params)
             if write:
                 session.commit()

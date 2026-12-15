@@ -10,7 +10,14 @@ from unicodedata import normalize
 from uuid import NAMESPACE_URL, uuid5
 
 from .domain import canonical_hash
-from .manifest import CAPTION_FILES, CHINESE, POINTER, caption_sections, contained_file, file_hash
+from .manifest import (
+    CAPTION_FILES,
+    CHINESE,
+    POINTER,
+    caption_sections,
+    contained_file,
+    file_hash,
+)
 
 
 def product_key(name: str) -> tuple:
@@ -167,7 +174,7 @@ def scan(day: date, shop: int, sources: list[dict]) -> dict:
 def validate_items(day: date, shop: int, items: list[dict]) -> None:
     """Rebuild the ordering, identity and group exclusions before insertion."""
     if not isinstance(items, list):
-        raise ValueError
+        raise ValueError  # noqa: TRY004 - manifest validation contract
     fields = {"publicationKey", "publicationMarker", "sourceId", "relativePath", "productId", "videoIndex",
               "captionSha256", "captionSource", "sourceCaption", "caption", "issueCode", "sha256", "sizeBytes"}
     sources = {}

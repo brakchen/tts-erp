@@ -16,7 +16,7 @@ def fake(names):
 @pytest.mark.parametrize("names,passed", [(["A", "B", "C"], True), (["A", "B"], False),
                                            (["A", "@a", "C"], False), (["A", "", "C"], False)])
 def test_roster(names, passed, monkeypatch):
-    restore = Mock(return_value=dict(screenRestored=True, screenOff=True, appClosed=True, homeVisible=True))
+    restore = Mock(return_value={"screenRestored": True, "screenOff": True, "appClosed": True, "homeVisible": True})
     monkeypatch.setattr(ip, "closeout", restore)
     adb = lambda serial, args: (0, "TEST01")
     data = ip.roster(fake(names), adb, "TEST01", {"timeout": "3"})

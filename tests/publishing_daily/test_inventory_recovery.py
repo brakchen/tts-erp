@@ -6,12 +6,16 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
-from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyBatch, DailyResourceLease
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction,
+    DailyBatch,
+    DailyResourceLease,
+)
 from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.domain import DailyError, published_evidence
 from tts_erp_v2.publishing.daily.repository import database_now
 
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 from .test_submit_boundary import permit, prepared
 
 pytestmark = pytest.mark.domain_publishing

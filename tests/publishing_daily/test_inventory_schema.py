@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from tts_erp_v2.db.models.publishing_daily import DailyBatch, DailyInventoryItem, DailyShopRun, DailyVideoTask
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyBatch,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
+)
 
 pytestmark = pytest.mark.domain_publishing
 

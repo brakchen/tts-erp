@@ -8,7 +8,7 @@ from typing import Any
 
 def username_key(value: str) -> str:
     if not isinstance(value, str):
-        raise ValueError("INVALID_USERNAME")
+        raise ValueError("INVALID_USERNAME")  # noqa: TRY004 - single invalid roster error
     key = value.strip().removeprefix("@").casefold()
     if not key or "@" in key or any(c.isspace() for c in key):
         raise ValueError("INVALID_USERNAME")

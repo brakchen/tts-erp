@@ -36,6 +36,7 @@ class Coordinator:
         self.scanner, self.clock = scanner, clock
         self.workers = {}
         self.due = {}
+        self.scan_pool = ThreadPoolExecutor(max_workers=int(config.get("scanConcurrency", 2)))
         self.pool = ThreadPoolExecutor(max_workers=int(config.get("concurrency", 8)))
 
     def lock(self):
@@ -107,7 +108,7 @@ class Coordinator:
 
     def run(self, once: bool = False) -> dict:
         active = {}
-        with self.lock(), self.pool:
+        with self.lock(), self.pool, self.scan_pool:
             while True:
                 try:
                     response = self.api.http.get(PREFIX.lstrip("/") + "/executor/day-context")
@@ -117,6 +118,18 @@ class Coordinator:
                             day["serverNow"]) < datetime.fromisoformat(day["stopAt"]):
                         self.api._post("/executor/days/begin", {"businessDate": day["businessDate"], "protocolVersion": 2,
                                        "hostId": self.config["hostId"]}, "begin:" + day["businessDate"])
+                    elif day.get("completed") and all(f.done() for f in active.values()):
+                        with self.api.journal.transaction() as data:
+                            pending = any("response" not in r and r["path"].endswith(("/events", "/finish"))
+                                          for r in data["requests"].values())
+                        if not pending:
+                            result = self.api.http.get(PREFIX.lstrip("/") + "/days",
+                                                       params={"businessDate": day["businessDate"]})
+                            result.raise_for_status()
+                            view = result.json()
+                            return {k: view[k] for k in ("businessDate", "knownExpected", "unscanned")}
+                        for worker in self.workers.values():
+                            worker.recover()
                     elif day["batchId"]:
                         for shop in day["shops"]:
                             pk = shop["shopPk"]
@@ -128,7 +141,8 @@ class Coordinator:
                                     continue
                                 if key in active and active[key].exception():
                                     logger.error("Daily operation failed: %s", type(active[key].exception()).__name__)
-                                active[key] = self.pool.submit(fn, *args)
+                                pool = self.pool if key[0] == "worker" else self.scan_pool
+                                active[key] = pool.submit(fn, *args)
                     if once:
                         for future in active.values():
                             future.result()

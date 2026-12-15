@@ -9,14 +9,22 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyCommand, DailyDeviceBinding, DailyDevicePresence, DailyEventOutbox,
-    DailyExecutorGrant, DailyInventoryItem, DailyShopRun, DailyVideoTask,
+    DailyAction,
+    DailyBatch,
+    DailyCommand,
+    DailyDeviceBinding,
+    DailyDevicePresence,
+    DailyEventOutbox,
+    DailyExecutorGrant,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
 )
 from tts_erp_v2.publishing.daily import inventory_service as inv
 from tts_erp_v2.publishing.daily.repository import database_now
 
 from .test_inventory_probes import SHOP, online, params, ready
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR, scope
 
 pytestmark = pytest.mark.domain_publishing
 
@@ -54,29 +62,63 @@ def test_atomic(db_session, scope, monkeypatch):
     assert db.scalar(select(DailyVideoTask).where(DailyVideoTask.batch_id == row.batch_id)).publish_status == "queued"
 
 
-def test_two_connections(db_engine, monkeypatch):
+@pytest.mark.parametrize("race", ["commit", "control"])
+def test_two_connections(db_engine, monkeypatch, race):
+    from tts_erp_v2.db.models.publishing_daily import (
+        DailyDeviceControlLease,
+        DailyExecutionSession,
+        DailyResourceLease,
+    )
+    from tts_erp_v2.publishing.daily import device_control, service
+    from tts_erp_v2.publishing.daily.domain import DailyError
+
+    from .test_device_control import configured
+    from .test_inventory_dispatch import worker
+
+    configured(monkeypatch)
     with Session(db_engine, expire_on_commit=False) as db, db.begin():
         scope.__wrapped__(db, monkeypatch)
         row, request = probed(db)
         batch_id = row.batch_id
+        if race == "control":
+            inv.commit_plan(db, ACTOR, request)
+            owner = worker(db)
     barrier = Barrier(2)
 
-    def commit(_):
+    def commit(index):
         with Session(db_engine) as session, session.begin():
             barrier.wait(timeout=10)
+            if race == "control":
+                try:
+                    if index:
+                        return service.claim_work(session, ACTOR, owner)["status"] == "action"
+                    device_control.issue_session(session, ACTOR, {"deviceSerial": "TEST0"})
+                    return True
+                except DailyError as exc:
+                    assert exc.code == "DEVICE_BUSY"
+                    session.rollback()
+                    return False
             return inv.commit_plan(session, ACTOR, {**request, "requestId": str(uuid4())})
 
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(commit, range(2)))
-        assert results[0] == results[1]
+        if race == "control":
+            assert sum(results) == 1
+        else:
+            assert results[0] == results[1]
         with Session(db_engine) as db:
             assert len(list(db.scalars(select(DailyVideoTask).where(DailyVideoTask.batch_id == batch_id)))) == 1
     finally:
         from tts_erp_v2.db.models.commerce import ChannelAccount
         with Session(db_engine) as db, db.begin():
+            if race == "control":
+                db.execute(delete(DailyDeviceControlLease).where(DailyDeviceControlLease.device_serial == "TEST0"))
+                db.execute(delete(DailyResourceLease).where(DailyResourceLease.resource_key == "device:TEST0"))
+                db.execute(delete(DailyEventOutbox).where(DailyEventOutbox.actor == ACTOR))
             for model in (DailyEventOutbox, DailyAction, DailyInventoryItem, DailyVideoTask, DailyShopRun):
                 db.execute(delete(model).where(model.batch_id == batch_id))
+            db.execute(delete(DailyExecutionSession).where(DailyExecutionSession.actor == ACTOR))
             db.execute(delete(DailyBatch).where(DailyBatch.id == batch_id))
             db.execute(delete(DailyCommand).where(DailyCommand.actor == ACTOR))
             db.execute(delete(DailyExecutorGrant).where(DailyExecutorGrant.actor == ACTOR))

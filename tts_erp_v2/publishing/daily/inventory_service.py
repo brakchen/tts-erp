@@ -4,14 +4,21 @@ from __future__ import annotations
 import json
 import os
 import re
-from uuid import UUID
 from datetime import datetime, time, timedelta
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyBatch, DailyExecutorGrant, DailyInventoryItem, DailyShopRun, DailyVideoTask
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction,
+    DailyBatch,
+    DailyExecutorGrant,
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
+)
 
 from . import service
 from .domain import DailyError, canonical_hash, require_text
@@ -91,7 +98,8 @@ def _view(db: Session, batch: DailyBatch | None, shops: list[int], now: datetime
                        "rowVersion": row.row_version if row else None, "manifestHash": row.manifest_hash if row else None,
                        "assignedAt": row.assigned_at.isoformat() if row and row.assigned_at else None,
                        "probeRound": row.probe_round if row else 0, "nextAction": action})
-    return {"batchId": str(batch.id) if batch else None, "mode": "inventory_v2", "shops": result,
+    return {"completed": bool(batch and batch.phase == "complete"),
+            "batchId": str(batch.id) if batch else None, "mode": "inventory_v2", "shops": result,
             "businessDate": now.date().isoformat(), "serverNow": now.isoformat(),
             "startAt": start.isoformat(), "stopAt": stop.isoformat()}
 

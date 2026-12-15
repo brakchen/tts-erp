@@ -339,8 +339,8 @@ def inventory_summary(session, actor, business_date=None):
         for reason in item["reasons"]:
             serials = row["waitingSerials"] if reason == "ORIGINAL_DEVICE_OFFLINE" else []
             for serial in serials or [None]:
-                report["alerts"].append(dict(shopPk=item["shopPk"], deviceSerial=serial,
-                                             reasonCode=reason, version=row["eventVersion"]))
+                report["alerts"].append({"shopPk": item["shopPk"], "deviceSerial": serial,
+                                             "reasonCode": reason, "version": row["eventVersion"]})
     return report
 
 
@@ -366,7 +366,7 @@ def inventory_alerts(session, report, fake_sender=None):
                 continue
             try:
                 fake_sender(dict(payload, key=key))
-            except Exception:
+            except Exception:  # noqa: BLE001 - isolate notification callbacks
                 savepoint.rollback()
                 continue
             sent += 1

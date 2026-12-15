@@ -7,13 +7,17 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import event
 
-from tts_erp_v2.db.models.publishing_daily import DailyInventoryItem, DailyShopRun, DailyVideoTask
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyInventoryItem,
+    DailyShopRun,
+    DailyVideoTask,
+)
 from tts_erp_v2.publishing.daily import inventory_read as read
 from tts_erp_v2.publishing.daily import inventory_service as inv
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.repository import database_now
 
-from .test_inventory_scope import ACTOR, begin, scope  # noqa: F401
+from .test_inventory_scope import ACTOR, begin
 
 pytestmark = pytest.mark.domain_publishing
 
@@ -43,7 +47,7 @@ def test_a13(db_session, scope):
     for state in ("disconnect", "verified"):
         queries = []
         with db.no_autoflush:
-            def count(*args):
+            def count(*args, queries=queries):
                 queries.append(1)
             event.listen(db.connection(), "before_cursor_execute", count)
             result = read.overview(db, ACTOR)

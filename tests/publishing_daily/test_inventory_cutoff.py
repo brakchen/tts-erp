@@ -5,11 +5,16 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyBatch, DailyVideoTask
-from tts_erp_v2.publishing.daily import dispatch_v2, inventory_service as inv, service
+from tts_erp_v2.db.models.publishing_daily import (
+    DailyAction,
+    DailyBatch,
+    DailyVideoTask,
+)
+from tts_erp_v2.publishing.daily import dispatch_v2, service
+from tts_erp_v2.publishing.daily import inventory_service as inv
 
 from .test_inventory_plan import probed
-from .test_inventory_scope import ACTOR, scope  # noqa: F401
+from .test_inventory_scope import ACTOR
 
 pytestmark = pytest.mark.domain_publishing
 

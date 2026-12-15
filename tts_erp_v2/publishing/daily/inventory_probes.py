@@ -8,8 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.publishing_daily import (
-    DailyAction, DailyBatch, DailyDeviceBinding, DailyDeviceControlLease, DailyDevicePresence,
-    DailyExecutorGrant, DailyInventoryItem, DailyResourceLease, DailyShopRun,
+    DailyAction,
+    DailyBatch,
+    DailyDeviceBinding,
+    DailyDeviceControlLease,
+    DailyDevicePresence,
+    DailyExecutorGrant,
+    DailyInventoryItem,
+    DailyResourceLease,
+    DailyShopRun,
 )
 
 from .allocation import Device, username_key
@@ -76,7 +83,7 @@ def eligible(db: Session, row: DailyShopRun, now: datetime) -> list[Device] | No
         serial = action.device_serial
         binding = available.get(serial)
         facts = (action.result or {}).get("facts", {})
-        if (not binding or action.status != "settled" or not action.finished_at
+        if ((action.result or {}).get("outcome") != "precheck_passed" or not binding or action.status != "settled" or not action.finished_at
                 or action.finished_at > row.probe_deadline or now - action.finished_at > timedelta(seconds=120)
                 or action.input["probeRound"] != row.probe_round or action.input["bindingVersion"] != binding.version
                 or facts.get("observedSerial") != serial or facts.get("deviceReady") is not True

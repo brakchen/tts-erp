@@ -164,6 +164,7 @@ def test_recovery_reconciles_an_orphaned_action_with_local_evidence(tmp_path):
     journal = DurableJournal(tmp_path / "journal.json")
     action = _action("verify_submission")
     with journal.transaction() as data:
+        data["requests"][f"{action['actionId']}:{action['ownerGeneration']}:finish"] = {"body": {}}
         data["actions"][action["actionId"]] = {"sessionId": "TEST_session", "action": action}
     client = FakeClient(recovered={
         action["actionId"]: {"action": {**action, "status": "orphaned", "writeIntent": False}},
