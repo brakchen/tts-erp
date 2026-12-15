@@ -259,6 +259,7 @@ def run(
     """
     from tts_erp_v2.sync_worker import watermarks
 
+    started_ms = int(datetime.now(UTC).timestamp() * 1000)
     cursor_scope = scope or shop_id
     with session.begin():
         account = session.execute(
@@ -430,6 +431,10 @@ def run(
 
     new_cursor_ms: int | None = None
     with session.begin():
+        if not failed and fetch_events and cursor_scope == shop_id and len(targets)<limit:
+            watermarks.set_cursor(
+                session, job_name=JOB_NAME + ".success", scope=shop_id, cursor_epoch_ms=started_ms
+            )
         if (
             not failed
             and max_update_ms is not None

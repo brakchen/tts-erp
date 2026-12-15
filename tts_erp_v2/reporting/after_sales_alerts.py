@@ -344,3 +344,16 @@ def build_alert_message(
         )
     lines.append("请前往 ERP「售后管理」页处理并标记已处理；已处理案例不再提醒。")
     return "\n".join(lines)
+
+
+V2_KEY = "after_sales.reason_alert.v2"
+
+
+def load_v2(session):
+    item = session.get(RuntimeConfigItem, V2_KEY)
+    if not item or item.retired_at or not item.published_version:
+        return None
+    rev = published_revision(session, item)
+    if not rev or rev.payload.get("enabled") is not True:
+        return None
+    return dict(rev.payload, version=rev.version)

@@ -106,13 +106,13 @@ def _seed_hits(db_session: Session, count: int) -> dict[str, int]:
 
 def _sends(db_session: Session) -> list[ReasonAlertSend]:
     return list(
-    db_session.scalars(
-        select(ReasonAlertSend).order_by(ReasonAlertSend.id)
-    ).all()
+        db_session.scalars(select(ReasonAlertSend).order_by(ReasonAlertSend.id)).all()
     )
 
 
-def test_missing_config_skips(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_config_skips(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         after_sales_alerts, "ALERT_CONFIG_KEY", "TEST_missing_" + uuid4().hex
     )
@@ -257,3 +257,156 @@ def test_shop_level_group_sends_with_null_spu(
     sends = _sends(db_session)
     assert len(sends) == 1
     assert sends[0].spu_pk is None
+
+
+def test_v2_cycle_and_delivery(db_session):
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.reporting.after_sales_events import record, reserve
+
+    now = datetime.now(UTC)
+    shop = int(uuid4().hex[:10], 16)
+    config = {"version": 1}
+    db = db_session
+
+    def event(ids, stamp):
+        return {
+            "groupKey": f"{shop}-0-fit",
+            "shopPk": shop,
+            "spuPk": None,
+            "reason": "fit",
+            "rules": ["BURST"],
+            "facts": [{"ord": i, "pk": i, "ts": stamp} for i in ids],
+        }
+
+    with db.begin():
+        g = event(range(5), now)
+        assert len(record(db, g, config, now)) == 5
+        assert not record(db, g, config, now)
+
+        def send(orders):
+            return reserve(db, shop, "TEST_shop", "fit", 2, set(orders), now, config)
+
+        token, _ = send(range(5))
+        assert send(range(5)) is None
+        db.execute(
+            text(
+                "UPDATE after_sales.monitor_outbox SET status='failed' WHERE token=:token"
+            ),
+            {"token": token},
+        )
+        assert send(range(5))[0] == token
+        db.execute(
+            text(
+                "UPDATE after_sales.monitor_outbox SET status='sent',sent_at=:now WHERE token=:token"
+            ),
+            {"token": token, "now": now},
+        )
+        assert not send(range(7))
+        assert send(range(8))
+        db.execute(
+            text(
+                "UPDATE after_sales.monitor_events SET state='CLOSED',closed_at=:now WHERE shop_pk=:shop"
+            ),
+            {"now": now, "shop": shop},
+        )
+        later = now + timedelta(days=14)
+        assert record(db, event([4, 5], later), config, later) is None
+        new = event([4, 5, 6], later)
+        assert record(db, new, config, later) == {5, 6}
+        assert "REOPENED" in new["rules"]
+        db.rollback()
+
+
+def test_v2_silent_start_and_staleness(db_session):
+    from sqlalchemy import text
+
+    from tests._job_invocation import authorize_test_shop
+    from tts_erp_v2.reporting.after_sales_events import evaluate
+    from tts_erp_v2.reporting.after_sales_monitor import CODES
+
+    with db_session.begin():
+        db = db_session
+        now = datetime.now(UTC)
+        shop = _seed_shop_and_spu(db, "TEST_V2")
+        code = "TEST_ALERT_SHOP_TEST_V2"
+        authorize_test_shop(db, shop["shop_pk"], code)
+
+        def add(i):
+            case = _add_case(
+                db, **shop, suffix=f"TEST_V2_{i}", reason_code=CODES["fit"][0]
+            )
+            db.execute(
+                text(
+                    "UPDATE after_sales.cases SET created_at_source=:now WHERE id=:id"
+                ),
+                {"now": now, "id": case},
+            )
+
+        for i in range(3):
+            add(i)
+        config = {"previewOnly": False, "version": 1}
+        assert evaluate(db, config, now, True) == []
+        for job_name in ("orders", "after_sales", "logistics"):
+            db.execute(
+                text(
+                    "INSERT INTO integration.sync_cursors(job_name,scope,cursor_epoch_ms) VALUES(:job,:scope,extract(epoch from now())*1000)"
+                ),
+                {"job": "tiktok." + job_name + ".success", "scope": code},
+            )
+        assert evaluate(db, dict(config, previewOnly=True), now, True) == []
+        assert not db.scalar(
+            text(
+                "SELECT count(*) FROM after_sales.monitor_events WHERE shop_pk=:shop_pk"
+            ),
+            shop,
+        )
+        assert not evaluate(db, config, now, True)
+        assert (
+            db.scalar(
+                text(
+                    "SELECT count(*) FROM after_sales.monitor_events WHERE shop_pk=:shop_pk"
+                ),
+                shop,
+            )
+            == 1
+        )
+        assert not evaluate(db, config, now, True)
+        for i in range(3, 6):
+            add(i)
+        assert not evaluate(db, config, now, True)
+        db.execute(
+            text(
+                "UPDATE integration.sync_cursors SET cursor_epoch_ms=cursor_epoch_ms+1 WHERE scope=:code"
+            ),
+            {"code": code},
+        )
+        assert len(evaluate(db, config, now, True)) == 1
+        db.rollback()
+
+
+def test_v2_published_switch(db_session, monkeypatch, alert_config):
+    key = "TEST_v2_" + uuid4().hex
+    monkeypatch.setattr(after_sales_alerts, "V2_KEY", key)
+    _publish(
+        db_session,
+        config_key=key,
+        display="TEST_v2",
+        payload={"enabled": True, "previewOnly": False},
+    )
+    db_session.commit()
+    monkeypatch.setattr(
+        job, "evaluate", lambda *_: [("TEST_idempotent", "TEST_notice")]
+    )
+    attempts = []
+
+    def fake(*args):
+        attempts.append(args[-1])
+        if len(attempts) == 1:
+            raise RuntimeError("TEST_failure")
+
+    assert job.run_scheduled(db_session, sender=fake)["failed"] == 1
+    assert job.run_scheduled(db_session, sender=fake)["sent"] == 1
+    assert attempts == ["TEST_idempotent", "TEST_idempotent"]
