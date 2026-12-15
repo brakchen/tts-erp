@@ -117,7 +117,7 @@ describe("analysis workspace",()=>{
   expect(await screen.findByText(/同步滞后/)).toBeVisible()
   expect(await screen.findByText("暂无匹配记录")).toBeVisible()
   const user=userEvent.setup()
-  await user.selectOptions(screen.getByLabelText("shopPk"),"1")
+  await user.click(screen.getByRole("button",{name:/shopPk/}));await user.click(await screen.findByRole("option",{name:"TEST_shop"}))
   await user.click(screen.getByRole("button",{name:"签收批次"}))
   expect(await screen.findByRole("alert")).toHaveTextContent("同步水位不足")
   await user.click(screen.getByRole("button",{name:"售后明细"}))
@@ -133,4 +133,17 @@ describe("analysis workspace",()=>{
   expect(screen.getByText("加载中…")).toBeVisible()
   expect(await screen.findByRole("alert")).toHaveTextContent(label)
  })
+})
+
+it("respects retry-after on a throttled dashboard",async()=>{
+  const {default:Page}=await import("./Workspace")
+  const fetch=vi.fn(async()=>json({},429,{"Retry-After":"30"}))
+  vi.stubGlobal("fetch",fetch)
+  render(<Page {...props}/>)
+  await screen.findByRole("alert")
+  const refresh=screen.getByRole("button",{name:"刷新"})
+  expect(refresh).toBeDisabled()
+  const n=fetch.mock.calls.length
+  await userEvent.click(refresh)
+  expect(fetch).toHaveBeenCalledTimes(n)
 })

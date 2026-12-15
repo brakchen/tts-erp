@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 
@@ -31,7 +31,8 @@ def rate_groups(db, shop, through):
                 {
                     "pk": e["casePk"],
                     "ord": x["order_pk"],
-                    "ts": x["signed_at"],
+                    "ts": datetime.fromisoformat(e["createdAt"]),
+                    "signed_at": x["signed_at"],
                     "reason": e["reason"],
                 }
                 for x in facts
@@ -124,7 +125,7 @@ def record(db, g, config, now):
     snapshot.update(version=config["version"], at=now)
     db.execute(
         text(
-            "INSERT INTO after_sales.monitor_evidence VALUES(:id,:pk,:ord,CAST(:snapshot AS jsonb)) ON CONFLICT DO NOTHING"
+            "INSERT INTO after_sales.monitor_evidence(event_id,case_pk,order_pk,snapshot) VALUES(:id,:pk,:ord,CAST(:snapshot AS jsonb)) ON CONFLICT DO NOTHING"
         ),
         [
             {
@@ -221,7 +222,7 @@ def evaluate(db, config, now, channel):
             tick.unchanged + 1 if tick and tick.watermark == wm["revision"] else 0
         )
         db.execute(
-            text("""INSERT INTO after_sales.monitor_ticks VALUES(:shop,:version,:revision,:unchanged,:now)
+            text("""INSERT INTO after_sales.monitor_ticks(shop_pk,version,watermark,unchanged,updated_at) VALUES(:shop,:version,:revision,:unchanged,:now)
           ON CONFLICT(shop_pk) DO UPDATE SET version=excluded.version,watermark=excluded.watermark,unchanged=excluded.unchanged,updated_at=excluded.updated_at"""),
             {
                 "shop": shop.id,
@@ -265,7 +266,7 @@ def evaluate(db, config, now, channel):
             if fresh is None or not immediate(g["rules"]):
                 continue
             if reason not in folded or folded[reason][0] < 2:
-                folded[reason] = (2, set())
+                folded[reason] = (2, folded.get(reason, (1, set()))[1])
             folded[reason][1].update(x["ord"] for x in g["facts"])
         first = not tick or tick.version != config["version"]
         for reason, (level, orders) in folded.items():

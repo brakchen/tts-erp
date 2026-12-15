@@ -47,6 +47,7 @@ export interface Comparison {
   shares: Shares | null;
 }
 export interface CohortRow {
+  baselineShares?: Shares;
   scope: Scope | "all";
   shopPk: number | null;
   spuPk: number | null;
@@ -106,6 +107,13 @@ export interface CohortEvidence {
   }[];
 }
 export interface EvidencePage {
+  archive?: {
+    cycle: number;
+    casePk: number;
+    orderId: string;
+    reasonCode?: string;
+    rules: string[];
+  }[];
   changes?: { actor: string; payload: FollowChange; created_at: string }[];
   contributors?: { spuId: string; orders: number }[];
   items: CohortEvidence[];

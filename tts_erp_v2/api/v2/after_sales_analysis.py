@@ -15,6 +15,7 @@ from tts_erp_v2.reporting.after_sales_alerts import load_v2
 from tts_erp_v2.reporting.after_sales_cohorts import (
     COHORT_FACTS_SQL,
     QUALITY_SQL,
+    compare,
     summarize,
     windows,
 )
@@ -149,6 +150,15 @@ def cohorts(
         and spuIdSearch in (x["spuId"] or "")
         and (not onlyProblems or x["current"][metric])
     ]
+    shop_rows = {x["shopPk"]: x for x in rows if x["scope"] == "shop"}
+    for item in items:
+        if item["spuPk"]:
+            item["baselineShares"] = compare(
+                item["baseline"],
+                item["current"],
+                shop_rows[item["shopPk"]]["baseline"],
+                metric,
+            )["shares"]
     items.sort(
         key=lambda x: (
             x["metrics"][metric]["signal"] != "REVIEW",
@@ -232,7 +242,7 @@ def monitor_data(
         x.group_key: x
         for x in db.execute(
             text(
-                "SELECT * FROM after_sales.monitor_events WHERE shop_pk=ANY(:shops) AND state!='CLOSED'"
+                "SELECT DISTINCT ON (group_key) * FROM after_sales.monitor_events WHERE shop_pk=ANY(:shops) ORDER BY group_key,cycle DESC"
             ),
             {"shops": list(shops)},
         )
@@ -344,13 +354,30 @@ def monitor_data(
             ]
             return {
                 "group": g,
+                "archive": [
+                    dict(x)
+                    for x in db.execute(
+                        text("""SELECT e.cycle, ev.case_pk AS "casePk",o.order_id AS "orderId",ev.snapshot->'case'->>'reason_code' AS "reasonCode",ev.snapshot->'rules' AS rules
+                  FROM after_sales.monitor_events e JOIN after_sales.monitor_evidence ev ON ev.event_id=e.id
+                  JOIN commerce.sales_orders o ON o.id=ev.order_pk AND o.shop_pk=e.shop_pk
+                  WHERE e.shop_pk=:shop AND e.group_key=:key ORDER BY e.cycle DESC,ev.case_pk DESC LIMIT :n OFFSET :off"""),
+                        {
+                            "shop": ev.shop_pk,
+                            "key": ev.group_key,
+                            "n": limit,
+                            "off": offset,
+                        },
+                    ).mappings()
+                ]
+                if ev
+                else [],
                 "changes": [
                     dict(x)
                     for x in db.execute(
                         text(
-                            "SELECT actor,payload,created_at FROM after_sales.monitor_changes WHERE event_id=:id ORDER BY id DESC"
+                            "SELECT c.actor,c.payload,c.created_at,e.cycle FROM after_sales.monitor_changes c JOIN after_sales.monitor_events e ON e.id=c.event_id WHERE e.shop_pk=:shop AND e.group_key=:key ORDER BY c.id DESC"
                         ),
-                        {"id": ev.id},
+                        {"shop": ev.shop_pk, "key": ev.group_key},
                     ).mappings()
                 ]
                 if ev

@@ -175,8 +175,12 @@ WITH args AS (
  LEFT JOIN fulfillment.tracking_events t ON t.shipment_id=s.id AND t.action_code=50101
  WHERE o.delivered_at IS NULL GROUP BY o.order_pk,s.id,s.delivered_at
 ), fallback AS (
- SELECT order_pk, max(signed_at) AS signed_at FROM package_times
- GROUP BY order_pk HAVING count(*)=count(signed_at)
+ SELECT t.order_pk, max(t.signed_at) AS signed_at FROM package_times t
+ JOIN commerce.sales_orders so ON so.id=t.order_pk
+ LEFT JOIN integration.raw_records rr ON rr.id=so.raw_record_id
+ GROUP BY t.order_pk HAVING count(*)=count(t.signed_at)
+ AND count(*)>=max(CASE WHEN jsonb_typeof(rr.payload->'packages')='array'
+       THEN jsonb_array_length(rr.payload->'packages') ELSE 1 END)
 ), cohort AS (
  SELECT o.order_pk,o.shop_pk,COALESCE(o.delivered_at,f.signed_at) AS signed_at,
         CASE WHEN COALESCE(o.delivered_at,f.signed_at)>=b.start_ts THEN 'current' ELSE 'baseline' END AS period

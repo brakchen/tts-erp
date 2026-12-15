@@ -164,7 +164,13 @@ def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:
 def _select_tracking_targets(
     session: Session, *, account_id: int, limit: int = TARGET_LIMIT
 ) -> list[dict[str, Any]]:
-    """Select this shop's non-terminal shipments, oldest update first."""
+    return _scan_tracking_targets(session, account_id=account_id, limit=limit)[0]
+
+
+def _scan_tracking_targets(
+    session: Session, *, account_id: int, limit: int
+) -> tuple[list[dict[str, Any]], bool]:
+    """Decide completeness before collapsing packages into order targets."""
     rows = session.execute(
         select(
             SalesOrder.order_id,
@@ -201,7 +207,7 @@ def _select_tracking_targets(
                 "provider_name": provider_name,
             }
         )
-    return targets
+    return targets, len(rows) < limit
 
 
 def _classify_status(action_codes: list[int | None]) -> str | None:
@@ -276,7 +282,7 @@ def run(
             session, job_name=JOB_NAME, scope=cursor_scope
         )
         limit = page_size if page_size and page_size > 0 else TARGET_LIMIT
-        targets = _select_tracking_targets(session, account_id=account_id, limit=limit)
+        targets, exhausted = _scan_tracking_targets(session, account_id=account_id, limit=limit)
 
     total = 0
     inserted = 0
@@ -431,7 +437,7 @@ def run(
 
     new_cursor_ms: int | None = None
     with session.begin():
-        if not failed and fetch_events and cursor_scope == shop_id and len(targets)<limit:
+        if not failed and fetch_events and cursor_scope == shop_id and exhausted:
             watermarks.set_cursor(
                 session, job_name=JOB_NAME + ".success", scope=shop_id, cursor_epoch_ms=started_ms
             )

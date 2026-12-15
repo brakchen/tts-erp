@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { Button, Input, Modal, Table, Select, ListBox } from "@heroui/react";
+import { useRealtimeRead } from "../../shared/realtime/useRealtimeRead";
+import { useRef, useState, useEffect } from "react";
 import type { PageProps } from "../../shared/contracts";
 import { requestJson, ApiError } from "../../shared/api/client";
 import { Cases } from "./index";
@@ -38,56 +40,46 @@ const pct = (n: number | null) =>
   n == null ? "—" : (n * 100).toFixed(2) + "%";
 const delta = (n: number | null) =>
   n == null ? "—" : (n > 0 ? "+" : "") + n.toFixed(2) + " pp";
-function useRead<T>(root: string, path: string, rev: number) {
-  const [state, set] = useState<{ path: string; data?: T; error?: string }>({
-    path: "",
+function useRead<T>(root: string, path: string, revision: number) {
+  return useRealtimeRead<T>({
+    root,
+    path: path ? "/v2/after-sales/" + path : null,
+    revision,
+    decode(data) {
+      if (
+        !data ||
+        typeof data !== "object" ||
+        (path !== "shops" &&
+          (!("watermark" in data) ||
+            (path.startsWith("monitor/overview")
+              ? !(
+                  "matrix" in data &&
+                  Array.isArray(data.matrix) &&
+                  "summary" in data
+                )
+              : !(
+                  "items" in data &&
+                  Array.isArray(data.items) &&
+                  "total" in data
+                ))))
+      )
+        throw Error("响应格式错误");
+      return data as T;
+    },
+    message(e) {
+      if (!(e instanceof ApiError) || e.retryAfter) return undefined;
+      return (
+        (
+          {
+            403: "无访问权限",
+            409: "数据已更新，请关闭详情并刷新",
+            422: "日期或筛选条件无效",
+            503: "同步水位不足，暂不能计算",
+          } as Record<number, string>
+        )[e.status] || "加载失败"
+      );
+    },
   });
-  useEffect(() => {
-    if (!path) return;
-    const ctl = new AbortController();
-    set({ path });
-    requestJson<T>(root, "/v2/after-sales/" + path, { signal: ctl.signal })
-      .then(({ data }) => {
-        if (
-          !data ||
-          typeof data !== "object" ||
-          (path !== "shops" &&
-            (!("watermark" in data) ||
-              (path.startsWith("monitor/overview")
-                ? !(
-                    "matrix" in data &&
-                    Array.isArray(data.matrix) &&
-                    "summary" in data
-                  )
-                : !(
-                    "items" in data &&
-                    Array.isArray(data.items) &&
-                    "total" in data
-                  ))))
-        )
-          throw Error("INVALID_RESPONSE");
-        if (!ctl.signal.aborted) set({ path, data });
-      })
-      .catch((e: unknown) => {
-        if (!ctl.signal.aborted)
-          set({
-            path,
-            error:
-              e instanceof ApiError
-                ? (
-                    {
-                      403: "无访问权限",
-                      409: "数据已更新，请关闭详情并刷新",
-                      422: "日期或筛选条件无效",
-                      503: "同步水位不足，暂不能计算",
-                    } as Record<number, string>
-                  )[e.status] || "加载失败"
-                : "网络异常",
-          });
-      });
-    return () => ctl.abort();
-  }, [root, path, rev]);
-  return state.path === path ? state : { path };
 }
 type Detail = {
   title: string;
@@ -104,6 +96,20 @@ export default function Workspace(props: PageProps) {
     Number(filter.get("afterTab") ?? (location.hash === "#cohort" ? 1 : 0)) ||
     0;
   const get = (k: string, d = "") => filter.get(k) || d;
+  const trigger = useRef<HTMLElement | null>(null);
+  function showDetail(target: Element, detail: Detail) {
+    trigger.current = target instanceof HTMLElement ? target : null;
+    open(detail);
+  }
+  function closeDetail() {
+    open(null);
+    const button = trigger.current;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (button?.isConnected) button.focus();
+      }),
+    );
+  }
   const [rev, reload] = useState(0),
     [drawer, open] = useState<Detail | null>(null),
     [message, msg] = useState("");
@@ -147,17 +153,6 @@ export default function Workspace(props: PageProps) {
   const [back, save] = useState("");
   const [scroll, remember] = useState(0);
   const [restoring, restore] = useState(false);
-  useEffect(() => {
-    if (!drawer) return;
-    const last = document.activeElement as HTMLElement;
-    const dialog =
-      document.querySelector<HTMLDialogElement>(".asv dialog.veil");
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      last?.focus();
-    };
-  }, [drawer]);
   const batch = useRead<CohortPage>(
     root,
     tab === 1 ? "cohorts?" + co : "",
@@ -194,23 +189,34 @@ export default function Workspace(props: PageProps) {
   if (get("from")) extra.set("createdFrom", get("from") + "T00:00:00+07:00");
   if (get("to")) extra.set("createdTo", get("to") + "T23:59:59.999999+07:00");
   const select = (key: string, opts: Record<string, string>, def = "") => (
-    <select
+    <Select
+      className="min-w-32 w-auto"
       aria-label={key}
-      value={get(key, def)}
-      onChange={(e) => change({ [key]: e.target.value })}
+      value={"k:" + get(key, def)}
+      onChange={(v) => {
+        if (typeof v === "string") change({ [key]: v.slice(2) });
+      }}
     >
-      {Object.entries(opts).map(([k, t]) => (
-        <option key={k} value={k}>
-          {t}
-        </option>
-      ))}
-    </select>
+      <Select.Trigger>
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox>
+          {Object.entries(opts).map(([k, t]) => (
+            <ListBox.Item key={k} id={"k:" + k} textValue={t}>
+              {t}
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
   );
   const field = (k: string, name: string, type = "search") => (
     <label>
       {name}
-      <input
-        type={type}
+      <Input
+        type={type as "date" | "number" | "search"}
         max={
           k === "signedTo" && b?.watermark.completeThrough
             ? new Date(Date.parse(b.watermark.completeThrough) - 14 * 86400000)
@@ -241,8 +247,9 @@ export default function Workspace(props: PageProps) {
       <div className="asv">
         <h2>售后管理</h2>
         {tab === 2 && back && (
-          <button
-            onClick={() => {
+          <Button
+            variant="ghost"
+            onPress={() => {
               history.replaceState(null, "", back);
               set(new URLSearchParams(back));
               restore(true);
@@ -250,19 +257,20 @@ export default function Workspace(props: PageProps) {
             }}
           >
             返回核查列表
-          </button>
+          </Button>
         )}
         <nav>
           {tabs.map((t, i) => (
-            <button
+            <Button
+              variant="ghost"
               key={t}
               aria-pressed={tab === i}
-              onClick={() =>
+              onPress={() =>
                 change({ afterTab: i, scope: "", orderLookup: "" })
               }
             >
               {t}
-            </button>
+            </Button>
           ))}
         </nav>
         <div className="bar">
@@ -309,8 +317,9 @@ export default function Workspace(props: PageProps) {
               )}
             </>
           )}
-          <button
-            onClick={() =>
+          <Button
+            variant="ghost"
+            onPress={() =>
               change({
                 ...Object.fromEntries(
                   Array.from(filter.keys(), (k) => [k, ""]),
@@ -320,8 +329,19 @@ export default function Workspace(props: PageProps) {
             }
           >
             重置
-          </button>
-          <button onClick={() => reload(rev + 1)}>刷新</button>
+          </Button>
+          <Button
+            variant="ghost"
+            isDisabled={
+              batch.blocked ||
+              overview.blocked ||
+              list.blocked ||
+              detail.blocked
+            }
+            onPress={() => reload(rev + 1)}
+          >
+            刷新
+          </Button>
         </div>
         {tab !== 2 && (
           <small>
@@ -367,10 +387,11 @@ export default function Workspace(props: PageProps) {
               {(Object.keys(metrics) as Metric[]).map((k) => {
                 const m = b.summary.metrics[k];
                 return (
-                  <button
+                  <Button
+                    variant="ghost"
                     key={k}
                     aria-pressed={metric === k}
-                    onClick={() => change({ metric: k })}
+                    onPress={() => change({ metric: k })}
                   >
                     {metrics[k]}发生率
                     <strong>
@@ -379,7 +400,7 @@ export default function Workspace(props: PageProps) {
                     </strong>
                     前期 {pct(m.baselineRate)} · {b.summary.baseline[k]}/
                     {b.summary.baseline.orders}　{delta(m.deltaPp)}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -387,10 +408,10 @@ export default function Workspace(props: PageProps) {
               拍错尺码 {b.summary.current.wrong} 单，太大或太小{" "}
               {b.summary.current.fit} 单。排除撤回、取消及观察窗外申请。
             </p>
-            <div className="scroll">
-              <table className="responsive">
-                <thead>
-                  <tr>
+            <Table variant="secondary">
+              <Table.ScrollContainer className="scroll">
+                <Table.Content aria-label="签收批次" className="responsive">
+                  <Table.Header>
                     {[
                       "店铺 / SPU",
                       "签收单 / 件",
@@ -402,93 +423,107 @@ export default function Workspace(props: PageProps) {
                       "判断",
                       "核查",
                     ].map((t) => (
-                      <th key={t}>{t}</th>
+                      <Table.Column
+                        isRowHeader={String(t) === "店铺 / SPU"}
+                        key={t}
+                      >
+                        {t}
+                      </Table.Column>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {b.items.map((r) => {
-                    const m = r.metrics[metric],
-                      s = m.shares;
-                    return (
-                      <tr key={r.shopPk + "-" + r.spuPk}>
-                        <td data-heading="店铺 / SPU">
-                          {shops[String(r.shopPk)]}{" "}
-                          {r.spuId || (
-                            <button
-                              onClick={() =>
-                                change({ shopPk: r.shopPk!, scope: "spu" })
-                              }
-                            >
-                              查 SPU
-                            </button>
-                          )}
-                        </td>
-                        <td data-heading="签收单 / 件">
-                          {r.current.orders} / {r.current.units ?? "—"}
-                        </td>
-                        <td data-heading="本期发生率">
-                          {pct(m.rate)} · {r.current[metric]} 单
-                        </td>
-                        <td data-heading="历史基线">
-                          {pct(m.baselineRate)} · {r.baseline[metric]}/
-                          {r.baseline.orders}
-                        </td>
-                        <td data-heading="变化 / 倍数">
-                          {delta(m.deltaPp)} / {m.multiple?.toFixed(2) ?? "—"}×
-                        </td>
-                        <td data-heading="问题 / 销量占比">
-                          {s ? pct(s.problem) + " / " + pct(s.units) : "—"}
-                        </td>
-                        <td data-heading="占比差">
-                          {delta(s?.problemMinusUnitsPp ?? null)}
-                        </td>
-                        <td data-heading="判断">{signal[m.signal]}</td>
-                        <td data-heading="核查">
-                          {["current", "baseline"].map((period, i) => (
-                            <button
-                              key={period}
-                              onClick={() => {
-                                const q = new URLSearchParams(co);
-                                q.delete("offset");
-                                q.set("shopPk", String(r.shopPk));
-                                if (!shop) q.set("allScope", "true");
-                                if (r.spuPk) q.set("spuPk", String(r.spuPk));
-                                q.set("period", period);
-                                q.set("revision", b.watermark.revision);
-                                q.set("signedTo", b.window.signedTo);
-                                open({
-                                  title:
-                                    (r.spuId || shops[String(r.shopPk)]) +
-                                    " · " +
-                                    metrics[metric],
-                                  path: "cohorts/evidence?" + q,
-                                  body: (
-                                    <p>
-                                      {i ? "历史" : "本期"}　{signal[m.signal]}
-                                      　
-                                      {s && (
-                                        <>
-                                          问题 {pct(s.problem)} · 签收件数{" "}
-                                          {pct(s.units)} · 签收订单{" "}
-                                          {pct(s.orders)}
-                                        </>
-                                      )}
-                                    </p>
-                                  ),
-                                });
-                              }}
-                            >
-                              {i ? "历史" : "本期"}
-                            </button>
-                          ))}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  </Table.Header>
+                  <Table.Body>
+                    {b.items.map((r) => {
+                      const m = r.metrics[metric],
+                        s = m.shares;
+                      return (
+                        <Table.Row
+                          key={r.shopPk + "-" + r.spuPk}
+                          id={r.shopPk + "-" + r.spuPk}
+                        >
+                          <Table.Cell data-heading="店铺 / SPU">
+                            {shops[String(r.shopPk)]}{" "}
+                            {r.spuId || (
+                              <Button
+                                variant="ghost"
+                                onPress={() =>
+                                  change({ shopPk: r.shopPk!, scope: "spu" })
+                                }
+                              >
+                                查 SPU
+                              </Button>
+                            )}
+                          </Table.Cell>
+                          <Table.Cell data-heading="签收单 / 件">
+                            {r.current.orders} / {r.current.units ?? "—"}
+                          </Table.Cell>
+                          <Table.Cell data-heading="本期发生率">
+                            {pct(m.rate)} · {r.current[metric]} 单
+                          </Table.Cell>
+                          <Table.Cell data-heading="历史基线">
+                            {pct(m.baselineRate)} · {r.baseline[metric]}/
+                            {r.baseline.orders}
+                          </Table.Cell>
+                          <Table.Cell data-heading="变化 / 倍数">
+                            {delta(m.deltaPp)} / {m.multiple?.toFixed(2) ?? "—"}
+                            ×
+                          </Table.Cell>
+                          <Table.Cell data-heading="问题 / 销量占比">
+                            {s ? pct(s.problem) + " / " + pct(s.units) : "—"}
+                          </Table.Cell>
+                          <Table.Cell data-heading="占比差">
+                            {delta(s?.problemMinusUnitsPp ?? null)}
+                          </Table.Cell>
+                          <Table.Cell data-heading="判断">
+                            {signal[m.signal]}
+                          </Table.Cell>
+                          <Table.Cell data-heading="核查">
+                            {["current", "baseline"].map((period, i) => (
+                              <Button
+                                variant="ghost"
+                                key={period}
+                                onPress={(e) => {
+                                  const q = new URLSearchParams(co);
+                                  q.delete("offset");
+                                  q.set("shopPk", String(r.shopPk));
+                                  if (!shop) q.set("allScope", "true");
+                                  if (r.spuPk) q.set("spuPk", String(r.spuPk));
+                                  q.set("period", period);
+                                  const s = i ? r.baselineShares : m.shares;
+                                  q.set("revision", b.watermark.revision);
+                                  q.set("signedTo", b.window.signedTo);
+                                  showDetail(e.target, {
+                                    title:
+                                      (r.spuId || shops[String(r.shopPk)]) +
+                                      " · " +
+                                      metrics[metric],
+                                    path: "cohorts/evidence?" + q,
+                                    body: (
+                                      <p>
+                                        {i ? "历史" : "本期"}　
+                                        {!i && signal[m.signal]}　
+                                        {s && (
+                                          <>
+                                            问题 {pct(s.problem)} · 签收件数{" "}
+                                            {pct(s.units)} · 签收订单{" "}
+                                            {pct(s.orders)}
+                                          </>
+                                        )}
+                                      </p>
+                                    ),
+                                  });
+                                }}
+                              >
+                                {i ? "历史" : "本期"}
+                              </Button>
+                            ))}
+                          </Table.Cell>
+                        </Table.Row>
+                      );
+                    })}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
           </>
         )}
         {tab === 0 && o && (
@@ -513,53 +548,59 @@ export default function Workspace(props: PageProps) {
                 ),
               )}
             </div>
-            <div className="scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>店铺</th>
+            <Table variant="secondary">
+              <Table.ScrollContainer className="scroll">
+                <Table.Content aria-label="店铺原因矩阵">
+                  <Table.Header>
+                    <Table.Column isRowHeader>店铺</Table.Column>
                     {Object.values(reasons).map((t) => (
-                      <th key={t}>{t}</th>
+                      <Table.Column
+                        isRowHeader={String(t) === "店铺 / SPU"}
+                        key={t}
+                      >
+                        {t}
+                      </Table.Column>
                     ))}
-                    <th>去重</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {o.matrix.map((r) => (
-                    <tr key={r.shopPk}>
-                      <td>{shops[r.shopPk]}</td>
-                      {(Object.keys(reasons) as (keyof typeof reasons)[]).map(
-                        (k) => (
-                          <td key={k}>
-                            <button
-                              style={{
-                                background:
-                                  "rgba(32,148,98," +
-                                  Math.min(
-                                    0.48,
-                                    Math.sqrt(r.byReason[k] || 0) / 10,
-                                  ) +
-                                  ")",
-                              }}
-                              onClick={() =>
-                                change({
-                                  shopPk: r.shopPk,
-                                  reason: k,
-                                  view: "all",
-                                })
-                              }
-                            >
-                              {r.byReason[k] || 0}
-                            </button>
-                          </td>
-                        ),
-                      )}
-                      <td>{r.uniqueOrders}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                    <Table.Column>去重</Table.Column>
+                  </Table.Header>
+                  <Table.Body>
+                    {o.matrix.map((r) => (
+                      <Table.Row key={r.shopPk} id={r.shopPk}>
+                        <Table.Cell>{shops[r.shopPk]}</Table.Cell>
+                        {(Object.keys(reasons) as (keyof typeof reasons)[]).map(
+                          (k) => (
+                            <Table.Cell key={k}>
+                              <Button
+                                variant="ghost"
+                                style={{
+                                  background:
+                                    "rgba(32,148,98," +
+                                    Math.min(
+                                      0.48,
+                                      Math.sqrt(r.byReason[k] || 0) / 10,
+                                    ) +
+                                    ")",
+                                }}
+                                onPress={() =>
+                                  change({
+                                    shopPk: r.shopPk,
+                                    reason: k,
+                                    view: "all",
+                                  })
+                                }
+                              >
+                                {r.byReason[k] || 0}
+                              </Button>
+                            </Table.Cell>
+                          ),
+                        )}
+                        <Table.Cell>{r.uniqueOrders}</Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
           </>
         )}
         {tab === 3 && (
@@ -592,8 +633,9 @@ export default function Workspace(props: PageProps) {
             <h2>成熟签收待复核 · 最近 7 天</h2>
             {g.reviews.map((r) => (
               <div key={r.groupKey} className="bar">
-                <button
-                  onClick={() =>
+                <Button
+                  variant="ghost"
+                  onPress={() =>
                     change({
                       afterTab: 1,
                       scope: r.spuPk ? "spu" : "shop",
@@ -608,13 +650,15 @@ export default function Workspace(props: PageProps) {
                   {shops[r.shopPk]} {r.spuId} · {metrics[r.reason]}{" "}
                   {pct(r.comparison.rate)} · {delta(r.comparison.deltaPp)} ·
                   签收截至 {r.signedTo}
-                </button>
+                </Button>
                 {tab !== 3 &&
                   props.bootstrap.roleCapabilities?.readwrite &&
+                  r.state !== "CLOSED" &&
                   r.eventId && (
-                    <button
-                      onClick={() =>
-                        open({
+                    <Button
+                      variant="ghost"
+                      onPress={(e) =>
+                        showDetail(e.target, {
                           title: metrics[r.reason],
                           event: r.eventId,
                           state: r.state,
@@ -623,7 +667,7 @@ export default function Workspace(props: PageProps) {
                       }
                     >
                       跟进
-                    </button>
+                    </Button>
                   )}
               </div>
             ))}
@@ -634,10 +678,10 @@ export default function Workspace(props: PageProps) {
             <h2>
               {tab === 3 ? "试算结果" : "核查清单"} · {g.total} 组
             </h2>
-            <div className="scroll">
-              <table className="responsive">
-                <thead>
-                  <tr>
+            <Table variant="secondary">
+              <Table.ScrollContainer className="scroll">
+                <Table.Content aria-label="核查清单" className="responsive">
+                  <Table.Header>
                     {[
                       "店铺 / SPU",
                       "原因",
@@ -649,243 +693,290 @@ export default function Workspace(props: PageProps) {
                       "最近",
                       "跟进",
                     ].map((t) => (
-                      <th key={t}>{t}</th>
+                      <Table.Column
+                        isRowHeader={String(t) === "店铺 / SPU"}
+                        key={t}
+                      >
+                        {t}
+                      </Table.Column>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {g.items.map((r) => (
-                    <tr key={r.groupKey}>
-                      <td data-heading="店铺 / SPU">
-                        {shops[r.shopPk]} {r.spuId}
-                      </td>
-                      <td data-heading="原因">{labels[r.reason]}</td>
-                      <td data-heading="信号">
-                        {r.rules
-                          .map(
-                            (k) =>
-                              ({
-                                BURST: "两日集中",
-                                FREQUENT: "频繁",
-                                RECURRING: "反复",
-                                CONCENTRATED: "单款集中",
-                                RATE: "发生率",
-                                REOPENED: "复发",
-                              })[k],
-                          )
-                          .join(" · ") || "观察"}
-                      </td>
-                      <td data-heading="7 天">{r.orders7}</td>
-                      <td data-heading="30 天">{r.orders30}</td>
-                      <td data-heading="出现天数">{r.days}</td>
-                      <td data-heading="趋势">
-                        {r.daily.map((d) => (
-                          <i
-                            key={d.day}
-                            title={d.day + " " + d.orders}
-                            style={{ height: Math.min(28, d.orders * 5 + 1) }}
-                          />
-                        ))}
-                      </td>
-                      <td data-heading="最近">{r.latestAt.slice(0, 10)}</td>
-                      <td data-heading="跟进">
-                        <button
-                          onClick={() =>
-                            open({
-                              event: r.eventId || undefined,
-                              state: r.state || "",
-                              version: r.version,
-                              title:
-                                labels[r.reason] + " · " + r.orders + " 单",
-                              path:
-                                "monitor/groups/" +
-                                r.groupKey +
-                                "/evidence?" +
-                                new URLSearchParams(
-                                  [...req].filter(([k]) => k !== "offset"),
-                                ) +
-                                "&revision=" +
-                                g.watermark.revision,
-                              body: (
-                                <>
-                                  <p>
-                                    双日峰值 {r.peak2in7} · 7 天同店{" "}
-                                    {r.shopOrders7} 单 · 30 天同店{" "}
-                                    {r.shopOrders30} 单
-                                  </p>
-                                  {["wrong", "fit", "description"].includes(
-                                    r.reason,
-                                  ) && (
-                                    <button
-                                      onClick={() =>
-                                        change({
-                                          afterTab: 1,
-                                          shopPk: r.shopPk,
-                                          scope: r.spuId ? "spu" : "shop",
-                                          signedTo: "",
-                                          days: 7,
-                                          spuIdSearch: r.spuId || "",
-                                          metric:
-                                            r.reason === "description"
-                                              ? "description"
-                                              : "size",
-                                        })
-                                      }
-                                    >
-                                      签收批次校验
-                                    </button>
-                                  )}
-                                </>
-                              ),
-                            })
-                          }
-                        >
-                          {r.closeSuggested ? "建议关闭" : r.state || "查看"}{" "}
-                          {r.owner} {r.reviewOn}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </Table.Header>
+                  <Table.Body>
+                    {g.items.map((r) => (
+                      <Table.Row key={r.groupKey} id={r.groupKey}>
+                        <Table.Cell data-heading="店铺 / SPU">
+                          {shops[r.shopPk]} {r.spuId}
+                        </Table.Cell>
+                        <Table.Cell data-heading="原因">
+                          {labels[r.reason]}
+                        </Table.Cell>
+                        <Table.Cell data-heading="信号">
+                          {r.rules
+                            .map(
+                              (k) =>
+                                ({
+                                  BURST: "两日集中",
+                                  FREQUENT: "频繁",
+                                  RECURRING: "反复",
+                                  CONCENTRATED: "单款集中",
+                                  RATE: "发生率",
+                                  REOPENED: "复发",
+                                })[k],
+                            )
+                            .join(" · ") || "观察"}
+                        </Table.Cell>
+                        <Table.Cell data-heading="7 天">{r.orders7}</Table.Cell>
+                        <Table.Cell data-heading="30 天">
+                          {r.orders30}
+                        </Table.Cell>
+                        <Table.Cell data-heading="出现天数">
+                          {r.days}
+                        </Table.Cell>
+                        <Table.Cell data-heading="趋势">
+                          {r.daily.map((d) => (
+                            <i
+                              key={d.day}
+                              title={d.day + " " + d.orders}
+                              style={{ height: Math.min(28, d.orders * 5 + 1) }}
+                            />
+                          ))}
+                        </Table.Cell>
+                        <Table.Cell data-heading="最近">
+                          {r.latestAt.slice(0, 10)}
+                        </Table.Cell>
+                        <Table.Cell data-heading="跟进">
+                          <Button
+                            variant="ghost"
+                            onPress={(e) =>
+                              showDetail(e.target, {
+                                event: r.eventId || undefined,
+                                state: r.state || "",
+                                version: r.version,
+                                title:
+                                  labels[r.reason] + " · " + r.orders + " 单",
+                                path:
+                                  "monitor/groups/" +
+                                  r.groupKey +
+                                  "/evidence?" +
+                                  new URLSearchParams(
+                                    [...req].filter(([k]) => k !== "offset"),
+                                  ) +
+                                  "&revision=" +
+                                  g.watermark.revision,
+                                body: (
+                                  <>
+                                    <p>
+                                      双日峰值 {r.peak2in7} · 7 天同店{" "}
+                                      {r.shopOrders7} 单 · 30 天同店{" "}
+                                      {r.shopOrders30} 单
+                                    </p>
+                                    {["wrong", "fit", "description"].includes(
+                                      r.reason,
+                                    ) && (
+                                      <Button
+                                        variant="ghost"
+                                        onPress={() =>
+                                          change({
+                                            afterTab: 1,
+                                            shopPk: r.shopPk,
+                                            scope: r.spuId ? "spu" : "shop",
+                                            signedTo: "",
+                                            days: 7,
+                                            spuIdSearch: r.spuId || "",
+                                            metric:
+                                              r.reason === "description"
+                                                ? "description"
+                                                : "size",
+                                          })
+                                        }
+                                      >
+                                        签收批次校验
+                                      </Button>
+                                    )}
+                                  </>
+                                ),
+                              })
+                            }
+                          >
+                            {r.closeSuggested ? "建议关闭" : r.state || "查看"}{" "}
+                            {r.owner} {r.reviewOn}
+                          </Button>
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
           </>
         )}
         {tab !== 2 && (b || g) && (
           <div className="bar">
             {count || "暂无匹配记录"}{" "}
-            <button
-              disabled={!offset}
-              onClick={() => change({ offset: offset - 50 })}
+            <Button
+              variant="ghost"
+              isDisabled={!offset}
+              onPress={() => change({ offset: offset - 50 })}
             >
               上一页
-            </button>
-            <button
-              disabled={offset + 50 >= count}
-              onClick={() => change({ offset: offset + 50 })}
+            </Button>
+            <Button
+              variant="ghost"
+              isDisabled={offset + 50 >= count}
+              onPress={() => change({ offset: offset + 50 })}
             >
               下一页
-            </button>
+            </Button>
           </div>
         )}
         {drawer && (
-          <dialog
-            aria-label="核查证据"
-            onCancel={() => open(null)}
-            className="veil"
-            onClick={() => open(null)}
+          <Modal.Backdrop
+            isOpen
+            onOpenChange={(v) => {
+              if (!v) closeDetail();
+            }}
           >
-            <aside
-              role="document"
-              aria-label="核查证据"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button onClick={() => open(null)}>关闭</button>
-              <h2>{drawer.title}</h2>
-              {drawer.body}
-              {tab !== 3 &&
-                props.bootstrap.roleCapabilities?.readwrite &&
-                drawer.event && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      try {
-                        await requestJson(
-                          root,
-                          "/v2/after-sales/events/" + drawer.event + "/follow",
-                          {
-                            method: "POST",
-                            body: JSON.stringify({
-                              ...Object.fromEntries(
-                                new FormData(e.currentTarget),
-                              ),
-                              reviewOn:
-                                new FormData(e.currentTarget).get("reviewOn") ||
-                                null,
-                              expectedVersion: drawer.version,
-                            }),
-                          },
-                        );
-                        open(null);
-                        reload(rev + 1);
-                      } catch {
-                        msg("更新失败，请确认权限并刷新");
-                      }
-                    }}
-                  >
-                    <select name="state">
-                      {drawer.state === "OPEN" ? (
-                        <option value="IN_PROGRESS">跟进中</option>
-                      ) : drawer.state === "IN_PROGRESS" ? (
-                        <option value="OBSERVING">观察中</option>
-                      ) : (
-                        <option value="CLOSED">关闭</option>
-                      )}
-                    </select>
-                    <input name="owner" placeholder="负责人" />
-                    <input name="subtype" placeholder="复核子原因" />
-                    <input name="note" placeholder="证据和备注" />
-                    <input name="reviewOn" type="date" />
-                    <button>记录</button>
-                    {message}
-                  </form>
-                )}{" "}
-              {detail.data &&
-                [-50, 50].map((d) => (
-                  <button
-                    key={d}
-                    disabled={
-                      detail.data!.offset + d < 0 ||
-                      detail.data!.offset + d >= detail.data!.total
-                    }
-                    onClick={() =>
-                      open({
-                        ...drawer,
-                        path:
-                          drawer.path!.replace(/&offset=\d+/g, "") +
-                          "&offset=" +
-                          (detail.data!.offset + d),
-                      })
-                    }
-                  >
-                    {d < 0 ? "上一页" : "下一页"}
-                  </button>
-                ))}
-              {detail.data?.changes?.map((c) => (
-                <p key={c.created_at}>
-                  {c.actor} · {c.payload.state} {c.payload.subtype}{" "}
-                  {c.payload.note} {c.created_at.slice(0, 10)}
-                </p>
-              ))}
-              {detail.data?.contributors?.map((c) => (
-                <p key={c.spuId}>
-                  {c.spuId} · {c.orders} 单
-                </p>
-              ))}
-              {drawer.path && !detail.data && !detail.error && "正在加载证据…"}
-              {detail.error ||
-                detail.data?.items.map((x) => (
-                  <p key={x.orderPk}>
-                    <button onClick={() => evidence(x.orderId)}>
-                      {x.orderId}
-                    </button>{" "}
-                    {x.signedAt?.slice(0, 10)} · {x.cases.length} 条申请{" "}
-                    {x.cases.map((c) => (
-                      <small key={c.casePk}>
-                        {labels[c.reason]} {c.createdAt.slice(0, 10)}{" "}
-                        {c.handledAt ? "已标记" : ""} {c.reasonCode}{" "}
-                      </small>
+            <Modal.Container size="lg">
+              <Modal.Dialog aria-label="核查证据">
+                <Modal.CloseTrigger aria-label="关闭" />
+                <Modal.Header>
+                  <Modal.Heading>{drawer.title}</Modal.Heading>
+                </Modal.Header>
+                <Modal.Body>
+                  <div className="asv">
+                    {drawer.body}
+                    {tab !== 3 &&
+                      props.bootstrap.roleCapabilities?.readwrite &&
+                      drawer.state !== "CLOSED" &&
+                      drawer.event && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            try {
+                              await requestJson(
+                                root,
+                                "/v2/after-sales/events/" +
+                                  drawer.event +
+                                  "/follow",
+                                {
+                                  method: "POST",
+                                  body: JSON.stringify({
+                                    ...Object.fromEntries(
+                                      new FormData(e.currentTarget),
+                                    ),
+                                    reviewOn:
+                                      new FormData(e.currentTarget).get(
+                                        "reviewOn",
+                                      ) || null,
+                                    expectedVersion: drawer.version,
+                                  }),
+                                },
+                              );
+                              closeDetail();
+                              reload(rev + 1);
+                            } catch {
+                              msg("更新失败，请确认权限并刷新");
+                            }
+                          }}
+                        >
+                          <select name="state">
+                            {drawer.state === "OPEN" ? (
+                              <option value="IN_PROGRESS">跟进中</option>
+                            ) : drawer.state === "IN_PROGRESS" ? (
+                              <option value="OBSERVING">观察中</option>
+                            ) : (
+                              <option value="CLOSED">关闭</option>
+                            )}
+                          </select>
+                          <Input name="owner" placeholder="负责人" />
+                          <Input name="subtype" placeholder="复核子原因" />
+                          <Input name="note" placeholder="证据和备注" />
+                          <Input name="reviewOn" type="date" />
+                          <Button variant="ghost" type="submit">
+                            记录
+                          </Button>
+                          {message}
+                        </form>
+                      )}{" "}
+                    {detail.data &&
+                      [-50, 50].map((d) => (
+                        <Button
+                          variant="ghost"
+                          key={d}
+                          isDisabled={
+                            detail.data!.offset + d < 0 ||
+                            detail.data!.offset + d >= detail.data!.total
+                          }
+                          onPress={() =>
+                            open({
+                              ...drawer,
+                              path:
+                                drawer.path!.replace(/&offset=\d+/g, "") +
+                                "&offset=" +
+                                (detail.data!.offset + d),
+                            })
+                          }
+                        >
+                          {d < 0 ? "上一页" : "下一页"}
+                        </Button>
+                      ))}
+                    {detail.data?.archive?.map((x) => (
+                      <p key={x.cycle + "-" + x.casePk}>
+                        归档 · 第 {x.cycle} 期 ·{" "}
+                        <Button
+                          variant="ghost"
+                          onPress={() => evidence(x.orderId)}
+                        >
+                          {x.orderId}
+                        </Button>{" "}
+                        {x.reasonCode} {x.rules.join(" / ")}
+                      </p>
                     ))}
-                  </p>
-                ))}
-            </aside>
-          </dialog>
+                    {detail.data?.changes?.map((c) => (
+                      <p key={c.created_at}>
+                        {c.actor} · {c.payload.state} {c.payload.subtype}{" "}
+                        {c.payload.note} {c.created_at.slice(0, 10)}
+                      </p>
+                    ))}
+                    {detail.data?.contributors?.map((c) => (
+                      <p key={c.spuId}>
+                        {c.spuId} · {c.orders} 单
+                      </p>
+                    ))}
+                    {drawer.path &&
+                      !detail.data &&
+                      !detail.error &&
+                      "正在加载证据…"}
+                    {detail.error ||
+                      detail.data?.items.map((x) => (
+                        <p key={x.orderPk}>
+                          <Button
+                            variant="ghost"
+                            onPress={() => evidence(x.orderId)}
+                          >
+                            {x.orderId}
+                          </Button>{" "}
+                          {x.signedAt?.slice(0, 10)} · {x.cases.length} 条申请{" "}
+                          {x.cases.map((c) => (
+                            <small key={c.casePk}>
+                              {labels[c.reason]} {c.createdAt.slice(0, 10)}{" "}
+                              {c.handledAt ? "已标记" : ""} {c.reasonCode}{" "}
+                            </small>
+                          ))}
+                        </p>
+                      ))}
+                  </div>
+                </Modal.Body>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
         )}
       </div>
       {tab === 2 && (
         <Cases
           {...props}
-          key={extra.toString() + rev + get("orderLookup")}
+          key={extra.toString() + get("orderLookup")}
+          revision={rev}
           extra={extra.toString()}
         />
       )}

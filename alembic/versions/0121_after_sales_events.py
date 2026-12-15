@@ -76,6 +76,25 @@ def upgrade():
     CREATE TABLE after_sales.monitor_ticks(shop_pk bigint primary key,version integer not null,watermark text not null,unchanged integer not null,updated_at timestamptz not null);
     """)
 
+    for table in (
+        "monitor_events",
+        "monitor_changes",
+        "monitor_evidence",
+        "monitor_ticks",
+        "monitor_outbox",
+    ):
+        if table != "monitor_changes":
+            op.execute(
+                f"ALTER TABLE after_sales.{table} ADD COLUMN created_at timestamptz NOT NULL DEFAULT now()"
+            )
+        if table not in ("monitor_events", "monitor_ticks"):
+            op.execute(
+                f"ALTER TABLE after_sales.{table} ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now()"
+            )
+        op.execute(
+            f"CREATE TRIGGER trg_after_sales_{table}_touch BEFORE UPDATE ON after_sales.{table} FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at()"
+        )
+
 
 def downgrade():
     op.execute(

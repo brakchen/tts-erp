@@ -92,7 +92,7 @@ const money = (amount: string | null, currency: string | null) => amount == null
 const lineTitle = (line: AfterSalesLine) =>
   [line.variantName, line.quantity != null ? `×${Number(line.quantity)}` : null].filter(Boolean).join(' ') || '—';
 
-export function Cases({ bootstrap,extra }: PageProps & {extra:string}) {
+export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;revision?:number}) {
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [caseType, setCaseType] = useState('');
@@ -142,7 +142,7 @@ export function Cases({ bootstrap,extra }: PageProps & {extra:string}) {
         if (delay > 0) stopDelay = scheduleReadDelay(() => { if (current) setState((previous) => ({ ...previous, blocked: false })); }, delay);
       });
     return () => { current = false; controller.abort(); stopDelay?.(); };
-  }, [bootstrap.rootPath, query, refresh]);
+  }, [bootstrap.rootPath, query, refresh,revision]);
 
   const resetPage = () => setOffset(0);
   const applySearch = () => { resetPage(); setReasonSearch(reasonDraft.trim()); setOrderSearch(orderDraft.trim()); };

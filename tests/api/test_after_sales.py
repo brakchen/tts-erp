@@ -472,6 +472,24 @@ def test_analysis_roundtrip(api_client, db_engine, readonly_key, readwrite_key):
         == 409
     )
 
+    for v, state in [(2, "OBSERVING"), (3, "CLOSED")]:
+        assert (
+            api_client.post(
+                url, headers=auth, json={"expectedVersion": v, "state": state}
+            ).status_code
+            == 200
+        )
+    history = get("monitor/groups", view="followed", scope="shop").json()
+    row = history["items"][0]
+    assert row["state"] == "CLOSED"
+    past = get(
+        "monitor/groups/" + row["groupKey"] + "/evidence",
+        scope="shop",
+        view="followed",
+        revision=history["watermark"]["revision"],
+    ).json()
+    assert len(past["changes"]) == 3
+
 
 def test_cohort_seconds_and_packages(db_engine):
     from datetime import date
