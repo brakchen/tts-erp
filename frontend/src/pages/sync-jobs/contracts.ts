@@ -6,6 +6,7 @@ export interface JobStatus {
 }
 export interface Job {
   job_name: string; module_path: string; entrypoint: string; interval_seconds: number;
+  is_exception?: boolean;
   latest_run?: {run_id:number; source:string; status:string} | null;
   queued?: boolean; is_tiktok: boolean; enabled: boolean; scope_type: string; last_status: JobStatus;
 }
@@ -25,6 +26,7 @@ export function decodeJobs(value: unknown): JobsData {
   if (!record(value) || !time(value.server_time) || !Array.isArray(value.jobs) || !Array.isArray(value.tiktok_shops)) throw invalid();
   const names = new Set<string>();
   for (const j of value.jobs) {
+    if (record(j) && j.is_exception !== undefined && typeof j.is_exception !== "boolean") throw invalid();
     if (record(j) && j.latest_run != null) {
       const run = j.latest_run;
       if (!record(run) || !number(run.run_id) || !Number.isSafeInteger(run.run_id) || run.run_id <= 0 || !text(run.status) || !text(run.source)) throw invalid();

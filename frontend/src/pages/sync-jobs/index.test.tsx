@@ -262,11 +262,14 @@ it.each([
 });
 
 it('filters active batches and keeps paused jobs visible without allowing duplicate execution', async () => {
-  mockApi(undefined, async () => json({...data, jobs:[{...job(), queued:true, latest_run:{run_id:73,status:'running',source:'scheduled'}},job('TEST_system',false)]}));
+  mockApi(undefined, async () => json({...data, jobs:[{...job(), queued:true, is_exception:true, latest_run:{run_id:73,status:'running',source:'scheduled'}},job('TEST_system',false)]}));
   await mount();
   const first=await row();
   expect(within(first).getByText(/#73/)).toBeVisible();
   expect(within(first).getByRole('button',{name:'执行 tiktok.orders'})).toBeDisabled();
+  fireEvent.click(screen.getByText('只看异常'));
+  expect(screen.queryByText('TEST_system')).toBeNull();
+  fireEvent.click(screen.getByText('只看异常'));
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:'orders'}});
   expect(screen.queryByText('TEST_system')).toBeNull();
 });

@@ -5169,6 +5169,12 @@ HEAD the MinIO object; if it exists, mark the row ready.
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → `SyncJobsOut` |
 
+说明：
+
+```text
+返回周期任务定义、启停状态、最近运行状态和可选店铺。
+```
+
 ### `GET /v2/sync/status` — Sync Status
 
 - 角色：`readonly`
@@ -6805,6 +6811,7 @@ Registered scheduler job plus operator control state.
 | enabled | boolean | 是 | — |
 | scope_type | string | 是 | — |
 | last_status | `SyncJobStatusOut` | 是 | — |
+| is_exception | boolean | 是 | — |
 
 ### `SyncJobEnabledBody`
 

@@ -44,7 +44,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
@@ -123,6 +123,15 @@ class SyncJobDefinitionOut(BaseModel):
     enabled: bool
     scope_type: str
     last_status: SyncJobStatusOut
+
+    @computed_field
+    @property
+    def is_exception(self) -> bool:
+        return (
+            (self.latest_run is not None and self.latest_run.status in {"failed", "partial", "needs_review"})
+            or self.last_status.severity in {"warn", "crit"}
+            or self.last_status.last_status == "failed"
+        )
 
 
 class SyncJobShopOut(BaseModel):
@@ -267,6 +276,7 @@ def sync_status(session: SessionDep) -> SyncStatusOut:
     "/jobs", response_model=SyncJobsOut, dependencies=[Depends(_require_readwrite)]
 )
 def sync_jobs(session: SessionDep) -> SyncJobsOut:
+    """返回周期任务定义、启停状态、最近运行状态和可选店铺。"""
     runs = {
         row.job_name: LatestRunOut(run_id=row.id, source=row.source, status=row.status)
         for row in session.execute(text("""
@@ -275,7 +285,6 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
             ORDER BY job_name,(status IN ('queued','running','needs_review')) DESC,id DESC
         """))
     }
-    """返回周期任务定义、启停状态、最近运行状态和可选店铺。"""
     latest_by_name = _latest_sync_jobs(session)
     controls = get_job_control_values(session)
     thresholds = load_status_light_thresholds(session)

@@ -257,6 +257,9 @@ def test_mirror_counts(api_client, headers, db_engine, failed, reason):
     ) == (7, 0, failed)
     assert attempt["reason"] == reason
     assert attempt["display_status"] == ("partial" if failed else "succeeded")
+    jobs = api_client.get("/v2/sync/jobs", headers=headers).json()["jobs"]
+    current = next(j for j in jobs if j["job_name"] == name)
+    assert current["is_exception"] is bool(failed)
 
 
 @pytest.fixture

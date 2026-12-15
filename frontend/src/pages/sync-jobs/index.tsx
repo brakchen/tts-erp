@@ -102,9 +102,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
 
   const visibleJobs = data?.jobs.filter(j => {
     const run = j.latest_run;
-    const abnormal = ['failed','partial','needs_review'].includes(run?.status ?? '') ||
-      ['warn','crit'].includes(j.last_status.severity) || j.last_status.last_status === 'failed';
-    return (!exceptions || abnormal) && (!source || run?.source === source) &&
+    return (!exceptions || j.is_exception === true) && (!source || run?.source === source) &&
       (!status || run?.status === status) && j.job_name.toLowerCase().includes(query.trim().toLowerCase());
   });
   function maySubmit(attempt: Attempt, checkedRecovery?: Recovery) {
@@ -229,7 +227,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
         }}><Label>执行店铺</Label><Select.Trigger aria-label={`执行店铺 ${job.job_name}`}><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="all" textValue="全部授权店铺">全部授权店铺</ListBox.Item>{data.tiktok_shops.map((s) => <ListBox.Item key={s.shop_id} id={s.shop_id} textValue={`${displayShopName(s, '未命名')} · ${s.shop_id}`}>{displayShopName(s, '未命名')} · {s.shop_id}{s.status === null ? '' : ` · ${s.status}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>}
         <Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked || (job.queued && job.is_tiktok && !data.tiktok_shops.length) || ['queued','running','needs_review'].includes(job.latest_run?.status ?? '')} aria-label={`执行 ${job.job_name}`} onPress={() => trigger(job)}>立即执行</Button>{job.is_tiktok && !data.tiktok_shops.length && <p>暂无授权店铺</p>}</div></Table.Cell>
       </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table></>}
-    {canRead && history && <RunHistory key={history} name={history} root={bootstrap.rootPath} close={() => setHistory(undefined)} />}
+    {canRead && history && <RunHistory key={history} name={history} root={bootstrap.rootPath} close={() => { setHistory(undefined); setRefresh(n => n + 1); }} />}
     <Modal.Backdrop isOpen={confirmation !== undefined} onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}><Modal.Container><Modal.Dialog>
       <Modal.Header><Modal.Heading>确认全店铺执行</Modal.Heading></Modal.Header><Modal.Body><p className="break-all">将立即执行 {confirmation?.job_name} 的全部授权店铺，可能触发多店铺上游同步，确定继续吗？</p></Modal.Body>
       <Modal.Footer><Button variant="secondary" onPress={() => setConfirmation(undefined)}>取消</Button><Button isDisabled={blocked} onPress={() => { const attempt = confirmation; setConfirmation(undefined); if (attempt) void submit(attempt); }}>确认全店铺执行</Button></Modal.Footer>
