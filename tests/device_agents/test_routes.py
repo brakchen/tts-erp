@@ -96,4 +96,3 @@ def test_route_history_and_legacy(db_session: Session) -> None:
         .where(revisions.c.agent_id == agent)
         .order_by(revisions.c.version)
     ).all() == [{"version": 1}, {"version": 2}]
-
