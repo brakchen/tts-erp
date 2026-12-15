@@ -26,7 +26,9 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const datesValid = (!saved.wStart || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wStart))) && (!saved.wEnd || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wEnd))) && (!saved.wStart || !saved.wEnd || text(saved.wStart) <= text(saved.wEnd));
   const touched = saved.datesTouched === true && datesValid;
-  const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : text(saved.shopPk);
+  const focusLink = profile === 'focused-spus' || params.get('scope') === 'focused';
+  const savedShop = focusLink && saved.shopPk === ALL_SHOPS ? '' : text(saved.shopPk);
+  const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : savedShop;
   const preset = !explicitDates && touched ? rollingRange(text(saved.presetId), reportingDate(new Date())) : undefined;
   const requestedSort = params.get('sort') ?? text(saved.sort);
   const sort = sortable.has(requestedSort) ? requestedSort : 'roi_real';
@@ -34,7 +36,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   return {
     shopPk,
     keyword: params.has('spu_ids') ? '' : params.get('q') ?? '',
-    singleShopView: profile === 'focused-spus' || params.get('scope') === 'focused' ||
+    singleShopView: focusLink ||
       (!params.has('spu_ids') && saved.singleShopView === 'focused') ? 'focused' : 'shop',
     spuIds: params.get('scope') !== 'focused' && profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
     presetId: preset?.id,

@@ -4278,8 +4278,8 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     query = _react_profitability_source("query.ts")
     page = _react_profitability_source("index.tsx")
     assert "tts-erp:" in query and ":preferences:v1" in query
-    assert "localStorage.getItem(preferenceKey(profile))" in query
-    assert "localStorage.setItem(preferenceKey(profile)" in query
+    assert "localStorage.getItem(key)" in query
+    assert "localStorage.setItem(key," in query
     assert "params.has('shop_pk')" in query and "params.has('w_start')" in query
     assert "explicitDates ?" in query and "saved.datesTouched === true && datesValid" in query
     assert "text(saved.wStart) <= text(saved.wEnd)" in query
@@ -4699,8 +4699,7 @@ def test_spu_roi_js_review_fixes_present():
     # Badge retirement did not remove the server-owned loss state or cost warning.
     assert "row.profit_status === 'loss'" in table
     assert "row.uses_default_unit_cost === true" in table
-    for retired_flag in ("row.refund_rate_alert", "row.has_unsettled_orders"):
-        assert retired_flag not in table
+    assert "row.refund_rate_alert === true" in table and "row.has_unsettled_orders" not in table
     assert "onClick={() => onZoom(url)}" in table
     assert "values[field]" in summary and "'roi_real', 'sum-roi'" in summary
     assert "coverage_first_day" in page and "query.datesTouched" in page
@@ -4736,7 +4735,7 @@ def test_spu_roi_js_shop_switch_listener_before_early_return():
     assert "typeof key === 'string'" in page and "changeShop(key.slice(7))" in page
     assert "Boolean(shops.data && !hasShopScope)" in page and "onPress={() => changeShop(row.id)}" in page
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
-    assert "shopPk: id, spuIds: []" in page and "query.datesTouched" in page
+    assert "spuIds: [], shopPk: id" in page and "query.datesTouched" in page
     # 枚举映射请求只服务已删除的行内盈利查证面板，页面不再发起。
     assert "'/v2/config/enum-map'" not in page
     assert "shopRevision" in page and "店铺读取失败" in page

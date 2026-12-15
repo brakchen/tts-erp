@@ -149,3 +149,8 @@ it('keeps the exact focused date range, sort field and paging when opting into V
   });
   expect(params.has('through_yesterday')).toBe(false);
 });
+
+it('asks for a single shop when a focused bookmark overrides all shops', () => {
+  expect(initialQuery('spu-roi', '?scope=focused', { shopPk: 'all' }))
+    .toMatchObject({ shopPk: '', singleShopView: 'focused' });
+});

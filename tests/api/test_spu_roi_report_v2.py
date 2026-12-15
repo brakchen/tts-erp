@@ -155,3 +155,24 @@ def test_exact_allocation_and_missing():
     missing = ForecastTotal()
     _record_order(missing, order, value, frozenset({1}))
     assert missing.profit(Decimal(0)) is None
+
+
+def test_independent_current_and_projected_sort(pair, db_session, roi):
+    a, b, *_ = pair
+    run = model._run(db_session, [a[0]], count=2)
+    for product, spend, prediction in [(a, 1, 10), (b, 2, 60)]:
+        order = model.book._order(db_session, product, model.book.BEFORE)
+        model.book._predict(db_session, run, order, prediction)
+        model.book._ad(db_session, product, 10, spend)
+    params = {"shop_pk": a[0], "report_version": 2, "order": "desc"}
+    shop = roi(**params)
+    current = roi(**params, scope="focused", sort="current_net_profit")
+    predicted = roi(**params, scope="focused", sort="net_profit")
+    assert len(shop["items"]) == 2
+    assert int(current["items"][0]["spu_pk"]) == a[1]
+    assert int(predicted["items"][0]["spu_pk"]) == b[1]
+    assert current["totals"] == predicted["totals"]
+    for row in shop["items"]:
+        same = next(item for item in current["items"] if item["spu_pk"] == row["spu_pk"])
+        for key in ("current_net_profit", "net_profit", "roi_real", "spend", "refund_rate"):
+            assert row[key] == same[key]
