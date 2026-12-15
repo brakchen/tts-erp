@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,6 +59,7 @@ class RunPage(BaseModel):
 
 
 class Attempt(BaseModel):
+    display_status: str
     attempt: int
     status: str
     started_at: datetime
@@ -66,6 +68,7 @@ class Attempt(BaseModel):
     rows_total: int
     rows_failed: int
     reason: str | None
+    forecast_run_ids: dict[str, UUID] | None = None
 
 
 class Target(BaseModel):
@@ -73,7 +76,13 @@ class Target(BaseModel):
     attempts: list[Attempt] = Field(default_factory=list)
 
 
+class ReviewSummary(BaseModel):
+    action: str
+    created_at: datetime
+
+
 class Detail(Run):
+    reviews: list[ReviewSummary]
     recovery_action: Literal["review", "resolve", "replay"] | None
     targets: list[Target]
 
@@ -141,7 +150,49 @@ def list_runs(
     )
 
 
+def _forecast_ids(job: SyncJob) -> dict[str, UUID] | None:
+    if job.job_name != "analytics.profit_forecast":
+        return None
+    extra = job.extra or {}
+    hourly = extra.get("intraday")
+    keys = {"daily": extra.get("run_id"), "shadow": extra.get("shadow_run_id")}
+    if isinstance(hourly, dict):
+        keys["intraday"] = hourly.get("run_id")
+    ids = {}
+    for kind, value in keys.items():
+        if isinstance(value, str):
+            try:
+                ids[kind] = UUID(value)
+            except ValueError:
+                continue
+    return ids
+
+
 def _reason(job: SyncJob) -> str | None:
+    extra = job.extra or {}
+    if job.job_name == "token.refresh" and extra.get("uncertain"):
+        return "授权续期结果待核查"
+    if job.job_name == "after_sales.reason_alert":
+        if extra.get("status") == "needs_review":
+            return "送达结果待核查"
+        if job.status == "skipped":
+            return {
+                "preview": "新版预览",
+                "channel_missing": "渠道缺失",
+                "config_missing": "配置缺失",
+                "disabled": "规则停用",
+                "busy": "评估中",
+                "no_delivery": "无待发送项",
+                "no_hits": "未命中",
+            }.get(extra.get("reason"))
+    if job.job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed:
+        return "部分归档失败，原始载荷保留"
+    if job.job_name == "analytics.profit_forecast" and job.status == "skipped":
+        return {
+            "before_slot": "尚未到预测时段",
+            "slot_expired": "预测时段已过",
+            "already_complete": "本时段已完成",
+        }.get((job.extra or {}).get("skip_reason"))
     if job.status == "failed":
         return "执行失败，请核查业务审计"
     if job.job_name == "spu.image_mirror" and job.status == "succeeded":
@@ -197,19 +248,40 @@ def run_detail(
             Attempt(
                 attempt=attempt,
                 status=job.status,
+                display_status=(
+                    "partial"
+                    if not shop and row.status == "partial" and (
+                        job.status == "succeeded" or (
+                            job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed
+                        )
+                    )
+                    else job.status
+                ),
                 started_at=job.started_at,
                 finished_at=job.finished_at,
                 rows_inserted=job.rows_inserted,
                 rows_total=job.rows_total,
                 rows_failed=job.rows_failed,
                 reason=_reason(job),
+                forecast_run_ids=_forecast_ids(job),
             )
         )
     for item in targets.values():
         item.attempts.sort(key=lambda a: a.attempt)
     grant = request.scope.get("access_grant")
     action = None
+    reviews = []
     if grant and grant.allows(Role.ADMIN):
+        reviews = [
+            ReviewSummary(action=r.action, created_at=r.created_at)
+            for r in session.execute(
+                text("""
+                SELECT action,created_at FROM integration.sync_run_reviews
+                WHERE run_id=:id ORDER BY created_at
+            """),
+                {"id": run_id},
+            )
+        ]
         if row.status == "running":
             action = "review"
         elif row.status == "needs_review":
@@ -229,6 +301,7 @@ def run_detail(
     return Detail(
         **_summary(row).model_dump(),
         recovery_action=action,
+        reviews=reviews,
         targets=list(targets.values()),
     )
 
@@ -369,10 +442,11 @@ def _transition(
     )
     if not changed:
         raise HTTPException(409, "Run changed during review")
-    # The review action confirms the business audit. Its evidence records
-    # the distinct batch outcome (partial is not a review action in the schema).
+    # The action confirms the audit status; evidence retains the batch outcome.
     action = "review" if review else status
-    _record(session, request, row, body, "succeeded" if status == "partial" else action)
+    if status == "partial":
+        action = "failed" if row.job_name == "raw.cold_archive" else "succeeded"
+    _record(session, request, row, body, action)
     return _summary(_row(session, row.job_name, row.id))
 
 
@@ -402,8 +476,11 @@ def resolve_run(
         ):
             raise HTTPException(422, "Outcome and failure count disagree")
         if body.outcome == "partial":
-            if job_name != "spu.image_mirror" or row.targets != ["system"]:
-                raise HTTPException(422, "Partial resolution requires a mirror batch")
+            archive = job_name == "raw.cold_archive"
+            if (not archive and job_name != "spu.image_mirror") or row.targets != [
+                "system"
+            ]:
+                raise HTTPException(422, "Unsupported partial resolution")
             job = session.scalar(
                 select(SyncJob)
                 .where(
@@ -416,14 +493,20 @@ def resolve_run(
             )
             if not (
                 job
-                and job.status == "succeeded"
+                and job.status == ("failed" if archive else "succeeded")
+                and (not archive or job.rows_inserted > 0)
                 and job.finished_at
                 and type(job.extra.get("queue_attempt")) is int
                 and job.extra["queue_attempt"] > 0
                 and 0 < job.rows_failed < job.rows_total
                 and 0 <= job.rows_inserted <= job.rows_total - job.rows_failed
             ):
-                raise HTTPException(409, "Missing verified partial mirror audit")
+                raise HTTPException(409, "Missing verified partial system audit")
+        if job_name == "after_sales.reason_alert":
+            from tts_erp_v2.jobs.after_sales_reason_alert import reconcile_delivery
+
+            if not reconcile_delivery(session,run_id,delivered=body.outcome=="succeeded"):
+                raise HTTPException(409,"Delivery ledger requires reconciliation")
         return _transition(session, request, row, body, body.outcome, body.failures)
 
 

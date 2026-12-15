@@ -69,6 +69,7 @@ JOBS: dict[str, JobSpec] = {
     ),
     "token.refresh": JobSpec(
         job_name="token.refresh",
+        queued=True,
         module_path="tts_erp_v2.jobs.token_refresh",
         interval_seconds=21600,
         is_tiktok=False,
@@ -136,6 +137,7 @@ JOBS: dict[str, JobSpec] = {
     # Freeze one V15 intraday pool per hour, retain daily closes and reconcile outcomes.
     "analytics.profit_forecast": JobSpec(
         job_name="analytics.profit_forecast",
+        queued=True,
         module_path="tts_erp_v2.jobs.profit_forecast",
         interval_seconds=3600,
         is_tiktok=False,
@@ -144,6 +146,7 @@ JOBS: dict[str, JobSpec] = {
     # Upload + pointer only; payload NULLing is a separate guarded CLI.
     "raw.cold_archive": JobSpec(
         job_name="raw.cold_archive",
+        queued=True,
         module_path="tts_erp_v2.jobs.raw_cold_archive",
         interval_seconds=1800,
         is_tiktok=False,
@@ -154,6 +157,7 @@ JOBS: dict[str, JobSpec] = {
     "after_sales.reason_alert": JobSpec(
         job_name="after_sales.reason_alert",
         module_path="tts_erp_v2.jobs.after_sales_reason_alert",
+        queued=True,
         interval_seconds=900,
         is_tiktok=False,
         entrypoint="run_scheduled",

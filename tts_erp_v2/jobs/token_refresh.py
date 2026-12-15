@@ -59,7 +59,8 @@ Failure mode contract
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+import socket
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy import select
@@ -68,6 +69,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.integration import Credentials
 from tts_erp_v2.jobs.runner import record_sync_issue, run_job
+from tts_erp_v2.proxy.errors import SigningError, UpstreamHttpError
 from tts_erp_v2.proxy.token_service import (
     DEFAULT_REFRESH_SKEW,
     CredentialsView,
@@ -206,7 +208,7 @@ def sync_token_refresh(
         registry = _default_registry()
 
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
     with run_job(session, job_name=JOB_NAME) as job:
         with session.begin():
@@ -225,8 +227,16 @@ def sync_token_refresh(
         failed = 0
         issues = 0
 
+        queued = bool(session.info.get("system_queue"))
+        uncertain = 0
         for row in rows:
-            inner_refresher = registry(row.provider, row.external_account_id)
+            try:
+                inner_refresher = registry(row.provider, row.external_account_id)
+            except Exception:
+                if not queued:
+                    raise
+                failed += 1
+                continue
             # Wrap the inner refresher so we can observe whether
             # refresh_if_needed actually called it (i.e. the row was
             # expired) AND whether it produced a usable access_token.
@@ -253,10 +263,18 @@ def sync_token_refresh(
                     refresher=wrapped,
                     **refresh_kwargs,
                 )
-            except SQLAlchemyError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                import traceback
+            except Exception as e:
+                if queued:
+                    failed += 1
+                    rejected = isinstance(e, (SigningError, socket.gaierror, ConnectionRefusedError)) or (
+                        isinstance(e, UpstreamHttpError)
+                        and type(e.upstream_code) is int and e.upstream_code > 0
+                    )
+                    if info["called"] and (info["got_token"] or not rejected):
+                        uncertain += 1
+                    continue
+                if isinstance(e, SQLAlchemyError):
+                    raise
 
                 with session.begin():
                     record_sync_issue(
@@ -265,14 +283,18 @@ def sync_token_refresh(
                         issue_type="TOKEN_REFRESH_FAILED",
                         external_id=f"{row.provider}:{row.external_account_id}",
                         details={
-                            "error": f"{type(e).__name__}: {e}",
-                            "traceback": traceback.format_exc(),
+                            "error": type(e).__name__,
                         },
                     )
                 issues += 1
                 failed += 1
                 continue
 
+            if view is None and info["got_token"]:
+                # A successful response cannot be tied to a persisted version.
+                failed += 1
+                uncertain += 1
+                continue
             if view is None:
                 # Row disappeared between SELECT and refresh — skip.
                 skipped += 1
@@ -288,6 +310,9 @@ def sync_token_refresh(
                 # only if the row's expires_at was changed between
                 # SELECT and the refresh call. Count as skipped for
                 # stability; the row is still treated as fresh.
+                skipped += 1
+                continue
+            if not info["got_token"] and queued:
                 skipped += 1
                 continue
             if not info["got_token"]:
@@ -320,7 +345,7 @@ def sync_token_refresh(
         #     so this branch is skipped). Therefore reaching here
         #     means each row's ``is_expired`` returned False despite the
         #     scan saying due — the legacy bug. Surface it loudly.
-        if len(rows) > 0 and refreshed == 0 and failed == 0 and issues == 0:
+        if not queued and len(rows) > 0 and refreshed == 0 and failed == 0 and issues == 0:
             details_payload = {
                 "scanned_rows": [
                     {
@@ -352,6 +377,8 @@ def sync_token_refresh(
                 )
             issues += 1
 
+        if queued and failed:
+            job.status = "failed"
         job.rows_total = len(rows)
         job.rows_inserted = refreshed
         job.rows_failed = failed
@@ -361,6 +388,7 @@ def sync_token_refresh(
             "skipped": skipped,
             "failed": failed,
             "issues": issues,
+            **({"uncertain": uncertain} if queued else {}),
             "providers": list(providers),
             "window_seconds": int(window.total_seconds()),
             "stale_threshold_seconds": int(stale_threshold.total_seconds()),
@@ -372,6 +400,7 @@ def sync_token_refresh(
             "skipped": skipped,
             "failed": failed,
             "issues": issues,
+            **({"uncertain": uncertain} if queued else {}),
         }
 
 

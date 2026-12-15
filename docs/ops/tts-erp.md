@@ -269,3 +269,31 @@ FROM plugin.buy_assistant_suppliers;
 同值复活不写字段变更日志。若仅本任务软删、仅上报恢复、无物理删除或导入，且区间内无跨界执行、审计完整，则复活次数等于期初 deleted 加期间成功审计 rows_updated 合计减期末 deleted。按实际次数统计，同一供应商可能重复复活。条件不满足时标注未知，核对异常批次及业务记录。
 
 回滚前暂停触发，排空运行中和排队批次，处理待核查记录，再一起回退 Worker 和 API。保留已有软删状态与历史审计。
+
+### 利润预测队列验收与回退
+
+`analytics.profit_forecast` 每 5 分钟检查一次，由系统池处理一个 system 目标。观察越南时间 23 点、次日 00:04、00:05 和 01 点。核对 `integration.sync_runs.id` 与 `integration.sync_jobs.extra` 中的 queue_run_id、queue_attempt、expected_slot。批次详情的 forecast_run_ids 可查询日结、盘中和影子模型的 UUID。只在隔离环境模拟时钟，生产不修改历史数据或时间。
+
+用下列只读查询对照近期审计和实际产物。缺失编号保留为空，按已启用的模型分支判断。
+
+```sql
+SELECT j.extra->>'queue_run_id' AS queue_id, j.extra->>'queue_attempt' AS attempt,
+       j.extra->>'expected_slot' AS slot, j.status, x.kind, x.business_id,
+       r.as_of_date, r.cutoff_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS cutoff_vn,
+       r.model_version, r.strategy, r.valuation_basis, r.manifest->'data_flags' AS flags
+FROM integration.sync_jobs j
+CROSS JOIN LATERAL (VALUES ('daily', j.extra->>'run_id'),
+                           ('intraday', j.extra#>>'{intraday,run_id}'),
+                           ('shadow', j.extra->>'shadow_run_id')) AS x(kind,business_id)
+LEFT JOIN reporting.profit_forecast_runs r ON r.run_id = x.business_id::uuid
+WHERE j.job_name = 'analytics.profit_forecast' AND j.started_at >= now() - interval '26 hours'
+ORDER BY j.started_at, x.kind;
+```
+
+检查 V15 的 stage-eb-v15、age_half、as_of 和产物类型。production_daily 对应越南昨日，cutoff 是今日零点。production_intraday 对应当天，cutoff 为该小时内实际观测时刻。日结重复引用相同 UUID 属正常情况。盘中关闭不要求盘中产物，模型未完整配置时只核对结算。首次模型晚于日结时检查 pending_first_close，不倒填。影子模型单独核对。检查失败阶段和已提交产物，当前时段缺项等待下个 tick，过期时段仅记录缺口。未知结果先核查，不强制重跑。
+
+回退前暂停该任务的触发，排空在途批次并核实待核查项，同步回退 API 和 Worker。保留已发布预测、结算结果、原业务审计和队列记录。
+
+### 系统任务迁移后复查
+
+按[定时任务长期复查清单](system-jobs-followups.md)记录自然批次、换日、负载和外部副作用。未取得发布授权前只做隔离验证。

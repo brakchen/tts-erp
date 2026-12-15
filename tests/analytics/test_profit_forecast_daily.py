@@ -934,3 +934,79 @@ def test_vietnam_rollover_retry_and_batch_precedence(
     assert "missing completed hours" in caplog.text
     assert "2099-10-10T01+07:00" in caplog.text
     assert not publish(intraday=True, now=retry + timedelta(minutes=20))["inserted"]
+
+
+def test_queued_forecast_actual_vietnam_dates_and_cutoffs(
+    db_session, setup, monkeypatch, tmp_path
+):
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.jobs import profit_forecast, runner
+    from tts_erp_v2.sync_worker import forecast_schedule, queue, scheduler
+
+    class Clock(datetime):
+        at = CUT + timedelta(minutes=5)
+
+        @classmethod
+        def now(cls, tz):
+            return cls.at.astimezone(tz)
+
+    shop, _, order = setup
+    order("before", order_time=CUT - HOUR)
+    order("after", order_time=CUT + timedelta(minutes=1))
+    path = tmp_path / "queued.json"
+    path.write_text(json.dumps(_model(shop.id)), encoding="utf8")
+    monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", str(path))
+    monkeypatch.setenv(
+        "TTS_ERP_FORECAST_MODEL_SHA256", sha256(path.read_bytes()).hexdigest()
+    )
+    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
+    monkeypatch.setenv("TTS_ERP_FORECAST_V16_ENABLED", "0")
+    for mod in (scheduler, profit_forecast, runner):
+        monkeypatch.setattr(mod, "datetime", Clock)
+    db_session.commit()
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    monkeypatch.setattr(
+        scheduler, "_run_scheduled_job_child", lambda *a: pytest.fail("queue bypassed")
+    )
+    name = forecast_schedule.JOB
+
+    def fire():
+        scheduler._make_executor(queue.JOBS[name], factory)()
+        queue.dispatch(factory, name)
+
+    fire()
+    Clock.at += timedelta(minutes=5)
+    fire()
+    Clock.at = CUT + HOUR + timedelta(minutes=2)
+    fire()
+    with factory() as s:
+        audits = s.scalars(
+            select(SyncJob).where(SyncJob.job_name == name).order_by(SyncJob.id)
+        ).all()
+        assert len(audits) == 2
+        assert len({a.extra["queue_run_id"] for a in audits}) == 2
+        assert audits[0].extra["run_id"] == audits[1].extra["run_id"]
+        ids = [
+            audits[0].extra["run_id"],
+            *(a.extra["intraday"]["run_id"] for a in audits),
+        ]
+        assert len(set(ids)) == 3
+        for index, key in enumerate(ids):
+            run = s.get(ProfitForecastRun, UUID(key))
+            assert run.model_version == "stage-eb-v15" and run.strategy == "age_half"
+            assert run.valuation_basis == "as_of"
+            assert run.as_of_date.isoformat() == (
+                "2099-10-09" if index == 0 else "2099-10-10"
+            )
+            assert run.cutoff_at == [CUT, CUT + timedelta(minutes=5), Clock.at][index]
+            assert (
+                "production_daily" if index == 0 else "production_intraday"
+            ) in run.manifest["data_flags"]

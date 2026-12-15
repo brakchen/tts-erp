@@ -314,8 +314,13 @@ def test_competing_decisions_record_only_one(db_engine):
         ).one() == (results[0], results[0], "user:TEST_" + results[0])
 
 
-def test_partial_mirror_resolution(api_client, db_engine, admin_key):
-    name = "spu.image_mirror"
+@pytest.mark.parametrize(
+    "name,audit_status",
+    [("spu.image_mirror", "succeeded"), ("raw.cold_archive", "failed")],
+)
+def test_partial_system_resolution(
+    api_client, db_engine, admin_key, name, audit_status
+):
     factory = sessionmaker(bind=db_engine)
     rid = queue.submit(factory, name, "manual")
     root = f"/v2/admin/sync-jobs/{name}/runs/{rid}"
@@ -340,9 +345,9 @@ def test_partial_mirror_resolution(api_client, db_engine, admin_key):
         c.execute(
             text("""insert into integration.sync_jobs
             (job_name,status,finished_at,rows_total,rows_inserted,rows_failed,extra)
-            values (:name,'succeeded',now(),5,2,1,
+            values (:name,:audit_status,now(),5,2,1,
             jsonb_build_object('queue_run_id',cast(:rid as bigint),'queue_attempt',1))"""),
-            {"name": name, "rid": rid},
+            {"name": name, "rid": rid, "audit_status": audit_status},
         )
     response = api_client.post(root + "/resolve", headers=admin, json=proof)
     assert response.status_code == 200

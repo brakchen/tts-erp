@@ -6,6 +6,7 @@ import logging
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 from sqlalchemy import text
 
@@ -24,7 +25,21 @@ class InvalidScope(ValueError):
     pass
 
 
-def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
+def submit(
+    factory,
+    name: str,
+    source: str,
+    shop_id: str | None = None,
+    *,
+    forecast_tick: datetime | None = None,
+) -> int:
+    # Freeze the instant used by due(), even if its queries span an hour.
+    if forecast_tick is not None and (
+        name != "analytics.profit_forecast"
+        or source != "scheduled"
+        or forecast_tick.utcoffset() is None
+    ):
+        raise ValueError("invalid forecast tick")
     if not JOBS[name].queued:
         raise ValueError(name)
     with factory() as session, session.begin():
@@ -40,8 +55,9 @@ def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
             targets = ["system"]
         run_id = session.scalar(
             text("""
-            INSERT INTO integration.sync_runs(job_name, source, targets, status, finished_at)
-            VALUES (:name, :source, :targets, :status, CASE WHEN :empty THEN now() END)
+            INSERT INTO integration.sync_runs(job_name, source, targets, status, finished_at, queued_at)
+            VALUES (:name, :source, :targets, :status, CASE WHEN :empty THEN now() END,
+                    COALESCE(:forecast_tick, now()))
             ON CONFLICT DO NOTHING RETURNING id
         """),
             {
@@ -50,6 +66,7 @@ def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
                 "targets": targets,
                 "status": "queued" if targets else "skipped",
                 "empty": not targets,
+                "forecast_tick": forecast_tick,
             },
         )
         if run_id is None:
@@ -113,9 +130,44 @@ def dispatch(factory, name: str, stopping=None) -> None:
 def _system_status(name: str, result: object) -> str:
     if not isinstance(result, dict):
         return "needs_review"
+    if name == "token.refresh":
+        counts = [
+            result.get(key)
+            for key in ("scanned", "refreshed", "skipped", "failed", "uncertain")
+        ]
+        if not all(type(n) is int and n >= 0 for n in counts):
+            return "needs_review"
+        scanned, refreshed, skipped, failed, uncertain = counts
+        if uncertain or scanned != refreshed + skipped + failed:
+            return "needs_review"
+        return "failed" if failed else "succeeded"
     status = result.get("status")
     if status == "failed":
         return "failed"
+    if name == "after_sales.reason_alert":
+        if status == "skipped" and result.get("reason") in (
+            "disabled",
+            "config_missing",
+            "channel_missing",
+            "preview",
+            "no_delivery",
+            "no_hits",
+            "busy",
+        ):
+            return "skipped"
+        sent = result.get("sent")
+        if (
+            status == "succeeded"
+            and type(sent) is int
+            and sent > 0
+            and result.get("failed") == 0
+        ):
+            return "succeeded"
+        return "needs_review"
+    if name == "analytics.profit_forecast":
+        from .forecast_schedule import result_status
+
+        return result_status(result)
     if name == "fx.sync":
         if status in ("fetched", "upstream_unchanged"):
             return "succeeded"
@@ -134,7 +186,7 @@ def _system_status(name: str, result: object) -> str:
         ):
             return "succeeded"
         return "needs_review"
-    if name == "spu.image_mirror" and "status" not in result:
+    if name in {"spu.image_mirror", "raw.cold_archive"} and "status" not in result:
         total = result.get("rows_total")
         inserted = result.get("rows_inserted")
         failed = result.get("rows_failed")
@@ -144,6 +196,9 @@ def _system_status(name: str, result: object) -> str:
             return "needs_review"
         if not failed:
             return "succeeded"
+        # Rows skipped after scanning have no new archive pointer.
+        if name == "raw.cold_archive":
+            return "partial" if inserted else "failed"
         # A partial system target contributes neither a full success nor a full failure.
         return "failed" if failed == total else "partial"
     if name == "analytics.shop_fee_rate" and "status" not in result:
@@ -172,6 +227,13 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
     try:
         result = _run_system_job(spec, factory, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - unknown outcomes must block replay
+        if spec.job_name in ("token.refresh", "after_sales.reason_alert"):
+            return "needs_review"
+        if spec.job_name == "analytics.profit_forecast":
+            from tts_erp_v2.jobs.profit_forecast import ForecastStageError
+
+            if isinstance(exc, ForecastStageError):
+                return "failed"
         if isinstance(
             exc, (ValueError, ExchangeRateAPIError, MissingAPIKeyError)
         ) or _is_retryable_system_error(exc):
@@ -193,25 +255,31 @@ def _execute_shops(
 
     gate = Gate()
     if spec.job_name == "tiktok.logistics":
+
         def check(session, shop, *, publishing=False):
             if not progress(factory, run_id, token):
                 raise RuntimeError("Lost run ownership")
             if shop not in _enumerate_tiktok_shops(session, strict=True):
                 raise RuntimeError("Shop authorization revoked")
-            if publishing and not session.scalar(text("""
+            if publishing and not session.scalar(
+                text("""
                 SELECT id FROM integration.sync_runs
                 WHERE id=:rid AND status='running' AND claim_id=:claim FOR UPDATE
-            """), {"rid": run_id, "claim": token}):
+            """),
+                {"rid": run_id, "claim": token},
+            ):
                 raise RuntimeError("Lost run ownership")
 
         gate.check = check
         with factory() as session:
-            remaining = session.scalar(text("""
+            remaining = session.scalar(
+                text("""
                 SELECT extract(epoch FROM max((extra->'logisticsV2'->>'cooldownUntil')::timestamptz)
                        - clock_timestamp())
                 FROM integration.sync_jobs
                 WHERE job_name='tiktok.logistics' AND extra->'logisticsV2'->>'cooldownUntil' IS NOT NULL
-            """))
+            """)
+            )
             if remaining and remaining > 0:
                 gate.stopped = True
                 gate.blocked_until = gate.clock() + float(remaining)

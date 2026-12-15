@@ -273,7 +273,8 @@ def test_corrupt_target(pilot):
         queue.wait_for_run(pilot, rid)
 
 
-def test_concurrent_system(db_engine, monkeypatch):
+@pytest.mark.parametrize("job_name", [FEE, "after_sales.reason_alert"])
+def test_concurrent_system(db_engine, monkeypatch, job_name):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
@@ -284,7 +285,7 @@ def test_concurrent_system(db_engine, monkeypatch):
         with db_engine.connect() as conn:
             barrier.wait(timeout=10)
             try:
-                return queue.submit(sessionmaker(bind=conn), FEE, source)
+                return queue.submit(sessionmaker(bind=conn), job_name, source)
             except queue.Busy:
                 return None
 
@@ -305,13 +306,13 @@ def test_concurrent_system(db_engine, monkeypatch):
     def dispatch(_):
         with db_engine.connect() as conn:
             barrier.wait(timeout=10)
-            queue.dispatch(sessionmaker(bind=conn), FEE)
+            queue.dispatch(sessionmaker(bind=conn), job_name)
 
     with ThreadPoolExecutor(2) as pool:
         ids = list(filter(None, pool.map(submit, ["manual", "scheduled"])))
         assert len(ids) == 1
         with pytest.raises(queue.Busy):
-            queue.submit(factory, FEE, "cli")
+            queue.submit(factory, job_name, "cli")
         list(pool.map(dispatch, range(2)))
         assert calls == ids
         queue.wait_for_run(factory, ids[0], 1)

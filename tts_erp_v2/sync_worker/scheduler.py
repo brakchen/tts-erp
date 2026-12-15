@@ -65,14 +65,19 @@ def _make_executor(
         if not _is_job_enabled_in_factory(session_factory, spec.job_name):
             log.info("[%s] disabled by operator — skipping tick", spec.job_name)
             return
+        tick_at = None
         if spec.job_name == forecast_schedule.JOB:
+            tick_at = datetime.now(UTC)
             with session_factory() as session:
-                if not forecast_schedule.due(session, datetime.now(UTC)):
+                if not forecast_schedule.due(session, tick_at):
                     return
         if spec.queued:
             from .queue import Busy, submit
             try:
-                submit(session_factory, spec.job_name, "scheduled")
+                if tick_at is not None:
+                    submit(session_factory, spec.job_name, "scheduled", forecast_tick=tick_at)
+                else:
+                    submit(session_factory, spec.job_name, "scheduled")
             except Busy:
                 log.warning("[%s] active run; skipping overlapping tick", spec.job_name)
             return

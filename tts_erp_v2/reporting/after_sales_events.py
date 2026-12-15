@@ -152,9 +152,8 @@ def reserve(db, shop, name, reason, level, orders, now, config):
     if rows:
         last = rows[0]
         if last.status not in ("sent", "baseline"):
-            if last.status == "sending" and now - last.reserved_at < timedelta(
-                minutes=15
-            ):
+            # Age alone cannot prove that the recipient did not receive the message.
+            if last.status != "failed":
                 return None
             db.execute(
                 text(

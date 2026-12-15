@@ -32,6 +32,12 @@ def test_list_cancel(api_client, db_engine, headers, readonly_key):
     url = f"{BASE}/{FX}/runs"
     old = seed(db_engine)
     rid = seed(db_engine, status="queued")
+    jobs = api_client.get("/v2/sync/jobs", headers=headers).json()["jobs"]
+    assert next(j for j in jobs if j["job_name"] == FX)["latest_run"] == {
+        "run_id": rid,
+        "source": "manual",
+        "status": "queued",
+    }
     path = f"{url}/{rid}"
     denied = {"Authorization": f"Bearer {readonly_key}"}
     assert api_client.get(url, headers=denied).status_code == 403
@@ -250,3 +256,62 @@ def test_mirror_counts(api_client, headers, db_engine, failed, reason):
         attempt["rows_failed"],
     ) == (7, 0, failed)
     assert attempt["reason"] == reason
+    assert attempt["display_status"] == ("partial" if failed else "succeeded")
+    jobs = api_client.get("/v2/sync/jobs", headers=headers).json()["jobs"]
+    current = next(j for j in jobs if j["job_name"] == name)
+    assert current["is_exception"] is bool(failed)
+
+
+@pytest.fixture
+def forecast_run(db_engine):
+    name = "analytics.profit_forecast"
+    rid = seed(db_engine, name)
+    try:
+        yield name, rid
+    finally:
+        with db_engine.begin() as c:
+            c.execute(
+                text("""DELETE FROM integration.sync_jobs
+                WHERE job_name=:name AND extra->>'queue_run_id'=:rid"""),
+                {"name": name, "rid": str(rid)},
+            )
+            c.execute(
+                text(
+                    "DELETE FROM integration.sync_runs WHERE job_name=:name AND id=:rid"
+                ),
+                {"name": name, "rid": rid},
+            )
+
+
+def test_forecast_business_keys_are_separate_from_queue_id(
+    api_client, headers, db_engine, forecast_run
+):
+    import json
+    from uuid import uuid4
+
+    name, rid = forecast_run
+    daily, hourly, shadow = [str(uuid4()) for _ in range(3)]
+    extra = {
+        "queue_run_id": rid,
+        "queue_attempt": 1,
+        "run_id": daily,
+        "intraday": {"run_id": hourly},
+        "shadow_run_id": shadow,
+        "model": "TEST_private",
+    }
+    with db_engine.begin() as c:
+        c.execute(
+            text("""insert into integration.sync_jobs(job_name,status,extra)
+            values (:name,'succeeded',cast(:data as jsonb))"""),
+            {"name": name, "data": json.dumps(extra)},
+        )
+    response = api_client.get(f"{BASE}/{name}/runs/{rid}", headers=headers)
+    assert response.status_code == 200 and "TEST_private" not in response.text
+    body = response.json()
+    assert body["run_id"] == rid
+    (attempt,) = body["targets"][0]["attempts"]
+    assert attempt["forecast_run_ids"] == {
+        "daily": daily,
+        "intraday": hourly,
+        "shadow": shadow,
+    }
