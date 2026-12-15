@@ -28,6 +28,13 @@ def clean_this_tests_committed_issues(db_engine):
     # Track exactly this test's inserted issues instead of deleting a shared
     # job namespace that other tests also use.
     inserted_ids = []
+    shops = []
+
+    def capture_shop(mapper, connection, target):
+        if target.shop_id.startswith(("TEST_NO_NETWORK_TRANSACTION_", "TEST_CHILD_CURSOR_", "TEST_CURSOR_MIXED_FAILURE")):
+            shops.append(target.id)
+
+    event.listen(ChannelAccount, "after_insert", capture_shop)
 
     def capture(mapper, connection, target):
         inserted_ids.append(target.id)
@@ -37,6 +44,34 @@ def clean_this_tests_committed_issues(db_engine):
         yield
     finally:
         event.remove(SyncIssue, "after_insert", capture)
+        event.remove(ChannelAccount, "after_insert", capture_shop)
+        if shops:
+            from tts_erp_v2.db.models import Shipment, TrackingEvent
+            from tts_erp_v2.db.models.after_sales import Case, CaseLine
+            from tts_erp_v2.db.models.commerce import SalesOrderLine
+            from tts_erp_v2.db.models.finance import (
+                Payout,
+                SettlementStatement,
+                SettlementTransaction,
+            )
+
+            with Session(db_engine) as cleanup, cleanup.begin():
+                payouts = select(Payout.id).where(Payout.shop_pk.in_(shops))
+                statements = select(SettlementStatement.id).where(SettlementStatement.payout_id.in_(payouts))
+                cleanup.execute(delete(SettlementTransaction).where(
+                    SettlementTransaction.settlement_statement_id.in_(statements)
+                ))
+                cleanup.execute(delete(SettlementStatement).where(SettlementStatement.payout_id.in_(payouts)))
+                cleanup.execute(delete(Payout).where(Payout.shop_pk.in_(shops)))
+                orders = select(SalesOrder.id).where(SalesOrder.shop_pk.in_(shops))
+                cases = select(Case.id).where(Case.order_pk.in_(orders))
+                cleanup.execute(delete(CaseLine).where(CaseLine.case_id.in_(cases)))
+                cleanup.execute(delete(Case).where(Case.order_pk.in_(orders)))
+                cleanup.execute(delete(SalesOrderLine).where(SalesOrderLine.order_pk.in_(orders)))
+                owned = select(Shipment.id).where(Shipment.order_pk.in_(orders))
+                cleanup.execute(delete(TrackingEvent).where(TrackingEvent.shipment_id.in_(owned)))
+                cleanup.execute(delete(Shipment).where(Shipment.order_pk.in_(orders)))
+                cleanup.execute(delete(SalesOrder).where(SalesOrder.id.in_(orders)))
         if inserted_ids:
             with Session(db_engine) as cleanup, cleanup.begin():
                 cleanup.execute(delete(SyncIssue).where(SyncIssue.id.in_(inserted_ids)))

@@ -30,10 +30,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -46,6 +47,19 @@ from tts_erp_v2.db.models import (
     TrackingEvent,
 )
 from tts_erp_v2.jobs.raw_payload_hash import canonical_payload_hash
+from tts_erp_v2.jobs.tiktok import logistics_targets
+from tts_erp_v2.proxy.errors import (
+    AuthenticationError,
+    ProxyError,
+    RateLimitedError,
+    SigningError,
+)
+from tts_erp_v2.proxy.tts_shop.tracking_pacing import (
+    Gate,
+    active,
+    retry_delay,
+    round_gate,
+)
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
 JOB_NAME = "tiktok.logistics"
@@ -126,7 +140,7 @@ def _upsert_shipment(
         "raw_record_id": raw_record_id,
         "updated_at": now,
     }
-    update_cols = {k: insert_values[k] for k in fields if k != "order_id"}
+    update_cols = {k: insert_values[k] for k in fields if k != "order_id" and fields[k] is not None}
     update_cols["raw_record_id"] = raw_record_id
     # Official/prod schema also has trg_fulfillment_shipments_touch, but
     # create_all test DBs may not. Always stamp updated_at so "oldest
@@ -157,6 +171,7 @@ def _upsert_event(session: Session, *, shipment_id: int, fields: dict) -> None:
         .on_conflict_do_update(
             index_elements=["shipment_id", "external_event_key"],
             set_={k: fields[k] for k in fields if k != "external_event_key"},
+            where=or_(TrackingEvent.event_at.is_(None), TrackingEvent.event_at <= fields["event_at"]),
         )
     )
 
@@ -167,12 +182,23 @@ class TrackingTargets(list[dict[str, Any]]):
     def __init__(self, *, exhausted: bool):
         super().__init__()
         self.exhausted = exhausted
+        self.full_snapshot = False
+        self.candidates = self.packages = self.kept = 0
 
 
 def _select_tracking_targets(
-    session: Session, *, account_id: int, limit: int = TARGET_LIMIT
+    session: Session, *, account_id: int, limit: int | None = TARGET_LIMIT
 ) -> TrackingTargets:
     """Decide completeness before collapsing packages into order targets."""
+    if limit is None:
+        result = TrackingTargets(exhausted=True)
+        snapshot = logistics_targets.freeze(session, account_id)
+        result.full_snapshot = True
+        result.candidates = len(snapshot)
+        result.packages = sum(r["n_candidates"] for r in snapshot)
+        result.extend(r for r in snapshot if not r["skip_cancel"])
+        result.kept = sum(r["is_cancelled"] for r in result)
+        return result
     rows = session.execute(
         select(
             SalesOrder.order_id,
@@ -240,6 +266,46 @@ def _classify_status(action_codes: list[int | None]) -> str | None:
     return "PRE_PICKUP"
 
 
+def _tracking(session, shop_id, proxy: ProxyCall, target: dict, gate: Gate, stats: dict) -> list[dict]:
+    before = gate.attempts
+    marker = active.set(gate)
+    try:
+        for attempt in range(2):
+            try:
+                response = proxy("GET", TRACKING_ENDPOINT_TEMPLATE.format(
+                    order_id=target["order_id"]), body=None)
+                break
+            except RateLimitedError as exc:
+                stats["throttles"] += 1
+                delay = retry_delay(str(exc.retry_after_seconds))
+                gate.blocked_until = gate.clock() + delay
+                if attempt or delay > 120:
+                    gate.stopped = True
+                    raise
+                gate.sleep(delay)
+                if gate.check:
+                    with session.begin():
+                        gate.check(session, shop_id)
+    finally:
+        active.reset(marker)
+        stats["retryAttempts"] += max(0, gate.attempts - before - 1)
+    if not isinstance(response, dict) or type(response.get("code")) is not int or response["code"]:
+        raise UpstreamJobError("UPSTREAM_ERROR")
+    data = response.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("tracking"), list):
+        raise ParseError("PARSE_ERROR")
+    for event in data["tracking"]:
+        if not isinstance(event, dict) or event.get("package_id") not in (
+            None, target["external_package_id"]
+        ):
+            raise ParseError("PARSE_ERROR")
+        if event.get("action_code") is not None and type(event["action_code"]) is not int:
+            raise ParseError("PARSE_ERROR")
+        if not _parse_event(event)["event_at"]:
+            raise ParseError("PARSE_ERROR")
+    return data["tracking"]
+
+
 def run(
     session: Session,
     *,
@@ -255,7 +321,7 @@ def run(
         session: SQLAlchemy session (the helper commits it).
         proxy_call: callable doing signed GET + token injection.
         shop_id: TikTok shop id (shop_id).
-        page_size: cap on how many orders to process this tick
+        page_size: batch size for the full sweep
             (mapped to TARGET_LIMIT).
         scope: cursor scope (defaults to ``shop_id``).
         fetch_events: when False, only upsert the shipment rows from the
@@ -267,9 +333,15 @@ def run(
     """
     from tts_erp_v2.sync_worker import watermarks
 
+    gate = round_gate.get() or Gate()
+    initial_calls = gate.attempts
+    start = monotonic()
+    stats = {"retryAttempts": 0, "throttles": 0}
     started_ms = int(datetime.now(UTC).timestamp() * 1000)
     cursor_scope = scope or shop_id
     with session.begin():
+        if gate.check:
+            gate.check(session, shop_id)
         account = session.execute(
             select(ChannelAccount).where(
                 ChannelAccount.platform == "tiktok",
@@ -284,8 +356,8 @@ def run(
             session, job_name=JOB_NAME, scope=cursor_scope
         )
         limit = page_size if page_size and page_size > 0 else TARGET_LIMIT
-        targets = _select_tracking_targets(session, account_id=account_id, limit=limit)
-        exhausted = isinstance(targets, TrackingTargets) and targets.exhausted
+        targets = _select_tracking_targets(session, account_id=account_id, limit=None)
+        exhausted = isinstance(targets, TrackingTargets) and targets.full_snapshot
 
     total = 0
     inserted = 0
@@ -293,176 +365,222 @@ def run(
     events_written = 0
     max_update_ms: int | None = None
 
-    # Phase 1: short target reads, then transaction-free HTTP. Phase 2 writes
-    # one complete shipment/events unit at a time, with no network row locks.
-    plan: list[tuple[int, dict, list[dict]]] = []
-    for target in targets:
-        total += 1
-        oid = target["order_id"]
+    reason = "RATE_LIMITED" if gate.stopped else None
+    visited = tail = 0
+    processed: set[int] = set()
+    reclassified = 0
+    for offset in range(0, len(targets), limit):
+        if gate.stopped or reason == "AUTH_FAILED":
+            break
+        visited += 1
+        tail = min(limit, len(targets) - offset)
         with session.begin():
-            so_id = _resolve_order_id(session, account_id, oid)
-        if so_id is None:
-            with session.begin():
-                session.add(
-                    SyncIssue(
-                        job_name=JOB_NAME,
-                        issue_type="UNKNOWN_ORDER",
-                        external_id=target["external_package_id"],
-                        details={"order_id": oid},
-                    )
-                )
-            failed += 1
-            continue
-
-        raw_tracking: list[dict] = []
-        if fetch_events:
-            try:
-                resp = proxy_call(
-                    "GET",
-                    TRACKING_ENDPOINT_TEMPLATE.format(order_id=oid),
-                    body=None,
-                )
-                if resp.get("code") == 0:
-                    raw_tracking = (resp.get("data") or {}).get("tracking") or []
-                else:
-                    failed += 1
-                    with session.begin():
-                        session.add(
-                            SyncIssue(
-                                job_name=JOB_NAME,
-                                issue_type="UPSTREAM_NONZERO",
-                                external_id=target["external_package_id"],
-                                details={
-                                    "error": f"code={resp.get('code')} "
-                                    f"msg={resp.get('message')!r}",
-                                    "section": "tracking",
-                                },
-                            )
-                        )
-                    continue
-            except UpstreamJobError as e:
+            if gate.check:
+                gate.check(session, shop_id)
+            batch = logistics_targets.details(session, account_id, targets[offset:offset + limit])
+        # Phase 1: short target reads, then transaction-free HTTP. Phase 2 writes
+        # one complete shipment/events unit at a time, with no network row locks.
+        plan: list[tuple[int, dict, list[dict]]] = []
+        for index, target in enumerate(batch):
+            if gate.stopped or reason == "AUTH_FAILED":
+                break
+            total += 1
+            if exhausted:
+                key = targets[offset + index]["order_pk"]
+                if key in processed or target.get("order_pk", key) != key:
+                    raise RuntimeError("Invalid logistics membership")
+                processed.add(key)
+            if target.get("invalid"):
+                failed += 1
+                continue
+            if target.get("reclassified"):
+                reclassified += 1
+                continue
+            oid = target["order_id"]
+            so_id = target.get("order_pk")
+            if so_id is None:
+                with session.begin():
+                    so_id = _resolve_order_id(session, account_id, oid)
+            if so_id is None:
                 with session.begin():
                     session.add(
                         SyncIssue(
                             job_name=JOB_NAME,
-                            issue_type="UPSTREAM_NONZERO",
+                            issue_type="UNKNOWN_ORDER",
                             external_id=target["external_package_id"],
-                            details={"error": str(e), "section": "tracking"},
+                            details={"order_id": oid},
                         )
                     )
                 failed += 1
                 continue
-        plan.append((so_id, target, raw_tracking))
 
-    # Phase 2 — write burst in deterministic order: ascending
-    # sales_orders.id means any two concurrent runs (scheduler tick vs
-    # operator "run now", or two shops' fan-out) acquire FK/row locks in
-    # the SAME order, which removes the AB-BA cycle behind the deadlock.
-    plan.sort(key=lambda item: item[0])
-
-    for so_id, target, raw_tracking in plan:
-        with session.begin():
-            oid = target["order_id"]
-            event_times_ms: list[int] = []
-            action_codes: list[int | None] = []
-
-            raw_row = RawRecord(
-                endpoint=TRACKING_ENDPOINT_TEMPLATE.format(order_id=oid),
-                external_id=target["external_package_id"],
-                payload=raw_tracking,
-                payload_hash=canonical_payload_hash(raw_tracking),
-            )
-            session.add(raw_row)
-            session.flush()
-
-            s_fields = {
-                "external_package_id": target["external_package_id"],
-                "order_id": oid,
-                "tracking_number": target["tracking_number"],
-                "provider_id": target["provider_id"],
-                "provider_name": target["provider_name"],
-                "status": None,
-                "shipped_at": None,
-                "delivered_at": None,
-            }
-            shipment_id = _upsert_shipment(
-                session,
-                order_pk=so_id,
-                fields=s_fields,
-                raw_record_id=raw_row.id,
-            )
-
-            for raw_e in raw_tracking:
+            raw_tracking: list[dict] = []
+            if fetch_events:
+                error = None
                 try:
-                    e_fields = _parse_event(raw_e)
-                except ParseError as e:
+                    raw_tracking = _tracking(session, shop_id, proxy_call, target, gate, stats)
+                except RateLimitedError:
+                    error = "RATE_LIMITED"
+                except (AuthenticationError, SigningError):
+                    error = "AUTH_FAILED"
+                except (ProxyError, UpstreamJobError):
+                    error = "UPSTREAM_ERROR"
+                except (ValueError, TypeError, OverflowError, OSError):
+                    error = "PARSE_ERROR"
+                if error:
+                    reason = error
                     failed += 1
-                    session.add(
-                        SyncIssue(
-                            job_name=JOB_NAME,
-                            issue_type="PARSE_ERROR",
-                            external_id=f"{target['external_package_id']}:<event>",
-                            details={"error": str(e), "section": "tracking_events"},
-                        )
-                    )
+                    with session.begin():
+                        session.add(SyncIssue(
+                            job_name=JOB_NAME, issue_type=error,
+                            external_id=target["external_package_id"],
+                            details={"section": "tracking"},
+                        ))
                     continue
-                _upsert_event(session, shipment_id=shipment_id, fields=e_fields)
-                events_written += 1
-                action_codes.append(e_fields.get("action_code"))
-                if e_fields.get("event_at") is not None:
-                    event_times_ms.append(
-                        _safe_int(e_fields["event_at"].timestamp() * 1000)
-                    )
+            plan.append((so_id, target, raw_tracking))
 
-            # Derive + persist the shipment status from the events we just
-            # wrote (most-recent-event semantics are covered by the upsert).
-            status = _classify_status(action_codes)
-            if status is not None:
-                now = datetime.now(tz=UTC)
-                session.execute(
-                    pg_insert(Shipment)
-                    .values(
-                        order_pk=so_id,
-                        external_package_id=target["external_package_id"],
-                        status=status,
-                        updated_at=now,
-                    )
-                    .on_conflict_do_update(
-                        index_elements=["order_pk", "external_package_id"],
-                        set_={"status": status, "updated_at": now},
-                    )
+        # Phase 2 — write burst in deterministic order: ascending
+        # sales_orders.id means any two concurrent runs (scheduler tick vs
+        # operator "run now", or two shops' fan-out) acquire FK/row locks in
+        # the SAME order, which removes the AB-BA cycle behind the deadlock.
+        plan.sort(key=lambda item: item[0])
+
+        for so_id, target, raw_tracking in plan:
+            with session.begin():
+                oid = target["order_id"]
+                event_times_ms: list[int] = []
+                action_codes: list[int | None] = []
+
+                latest = None
+                if "shipment_id" in target:
+                    current = session.scalar(select(Shipment).join(
+                        SalesOrder, SalesOrder.id == Shipment.order_pk
+                    ).where(
+                        Shipment.id == target["shipment_id"], Shipment.order_pk == so_id,
+                        SalesOrder.shop_pk == account_id, SalesOrder.order_id == oid,
+                        Shipment.external_package_id == target["external_package_id"],
+                        Shipment.tracking_number == target["tracking_number"],
+                    ).with_for_update().execution_options(populate_existing=True))
+                    if current is None or current.status in FINAL_STATUSES:
+                        failed += 1
+                        reason = "MISSING_TARGET"
+                        continue
+                    latest = session.scalar(select(func.max(TrackingEvent.event_at)).where(
+                        TrackingEvent.shipment_id == current.id
+                    ))
+                raw_row = RawRecord(
+                    endpoint=TRACKING_ENDPOINT_TEMPLATE.format(order_id=oid),
+                    external_id=target["external_package_id"],
+                    payload=raw_tracking,
+                    payload_hash=canonical_payload_hash(raw_tracking),
+                )
+                session.add(raw_row)
+                session.flush()
+
+                s_fields = {
+                    "external_package_id": target["external_package_id"],
+                    "order_id": oid,
+                    "tracking_number": target["tracking_number"],
+                    "provider_id": target["provider_id"],
+                    "provider_name": target["provider_name"],
+                    "status": None,
+                    "shipped_at": None,
+                    "delivered_at": None,
+                }
+                shipment_id = _upsert_shipment(
+                    session,
+                    order_pk=so_id,
+                    fields=s_fields,
+                    raw_record_id=raw_row.id,
                 )
 
-            inserted += 1
-            for ms in event_times_ms:
-                if max_update_ms is None or ms > max_update_ms:
-                    max_update_ms = ms
+                for raw_e in raw_tracking:
+                    e_fields = _parse_event(raw_e)
+                    _upsert_event(session, shipment_id=shipment_id, fields=e_fields)
+                    events_written += 1
+                    action_codes.append(e_fields.get("action_code"))
+                    if e_fields.get("event_at") is not None:
+                        event_times_ms.append(
+                            _safe_int(e_fields["event_at"].timestamp() * 1000)
+                        )
 
-    new_cursor_ms: int | None = None
-    with session.begin():
-        if not failed and fetch_events and cursor_scope == shop_id and exhausted:
-            watermarks.set_cursor(
-                session, job_name=JOB_NAME + ".success", scope=shop_id, cursor_epoch_ms=started_ms
-            )
-        if (
-            not failed
-            and max_update_ms is not None
-            and (watermark_ms is None or max_update_ms > _safe_int(watermark_ms))
-        ):
-            watermarks.set_cursor(
-                session,
-                job_name=JOB_NAME,
-                scope=cursor_scope,
-                cursor_epoch_ms=max_update_ms,
-            )
-            new_cursor_ms = max_update_ms
+                # Derive + persist the shipment status from the events we just
+                # wrote (most-recent-event semantics are covered by the upsert).
+                status = _classify_status(action_codes)
+                if status is not None and (not latest or max(event_times_ms) >= int(latest.timestamp()*1000)):
+                    now = datetime.now(tz=UTC)
+                    session.execute(
+                        pg_insert(Shipment)
+                        .values(
+                            order_pk=so_id,
+                            external_package_id=target["external_package_id"],
+                            status=status,
+                            updated_at=now,
+                        )
+                        .on_conflict_do_update(
+                            index_elements=["order_pk", "external_package_id"],
+                            set_={"status": status, "updated_at": now},
+                        )
+                    )
 
-    return JobResult(
-        rows_total=total,
-        rows_inserted=inserted,
-        rows_failed=failed,
-        cursor=new_cursor_ms,
+                inserted += 1
+                for ms in event_times_ms:
+                    if max_update_ms is None or ms > max_update_ms:
+                        max_update_ms = ms
+
+    n = len(targets)
+    planned = (n + limit - 1) // limit
+    todo = n - total
+    complete = (
+        exhausted and not failed and not todo and not gate.stopped
+        and processed == {t["order_pk"] for t in targets}
+        and len(processed) == n == inserted + reclassified and visited == planned
     )
+    if exhausted and (len(processed) != total or total != inserted + reclassified + failed):
+        raise RuntimeError("Unreconciled logistics targets")
+    skipped = not fetch_events or cursor_scope != shop_id
+    published = False
+    new_cursor_ms = None
+    with session.begin():
+        if gate.check:
+            gate.check(session, shop_id, publishing=True)
+        if complete and fetch_events:
+            if not skipped:
+                previous = watermarks.get_cursor(session, job_name=JOB_NAME + ".success", scope=shop_id)
+                if not previous or started_ms > int(previous):
+                    watermarks.set_cursor(session, job_name=JOB_NAME + ".success",
+                                          scope=shop_id, cursor_epoch_ms=started_ms)
+                    published = True
+            if max_update_ms is not None and max_update_ms > _safe_int(watermark_ms):
+                watermarks.set_cursor(session, job_name=JOB_NAME, scope=cursor_scope,
+                                      cursor_epoch_ms=max_update_ms)
+                new_cursor_ms = max_update_ms
+    if exhausted and not skipped and not published and not (failed or todo):
+        raise RuntimeError("Unconfirmed logistics coverage")
+    remaining = gate.blocked_until - gate.clock()
+    outcome = "COMPLETE" if published else ("PARTIAL" if inserted else "FAILED")
+    if skipped:
+        outcome = "SKIPPED"
+        reason = "CUSTOM_SCOPE" if fetch_events else "NO_TRACKING"
+    elif not published and not reason:
+        reason = "INCOMPLETE_SCAN"
+    candidates = getattr(targets, "candidates", n)
+    summary = {
+        **stats, "schema": 1, "startedMs": started_ms, "batchSize": limit,
+        "candidateOrders": candidates, "candidatePackages": getattr(targets, "packages", n),
+        "excludedCancelledOrders": candidates - n, "keptCancelledOrders": getattr(targets, "kept", 0),
+        "targetOrders": n, "plannedBatches": planned, "visitedBatches": visited,
+        "lastBatchSize": tail, "succeededOrders": inserted, "reclassifiedOrders": reclassified,
+        "failedOrders": failed, "unprocessedOrders": todo, "httpAttempts": gate.attempts - initial_calls,
+        "coverage": None if skipped else ((inserted + reclassified) / n if n else int(complete)),
+        "outcome": outcome, "reason": reason, "published": published,
+        "durationMs": int((monotonic()-start)*1000),
+        "cooldownUntil": (datetime.now(UTC)+timedelta(seconds=remaining)).isoformat()
+            if remaining > 0 else None,
+    }
+    return JobResult(rows_total=n, rows_inserted=inserted,
+                     rows_failed=failed + todo,
+                     cursor=new_cursor_ms, logistics_summary=summary)
 
 
 __all__ = [

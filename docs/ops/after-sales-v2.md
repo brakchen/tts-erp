@@ -36,3 +36,10 @@
 - T09 见 frontend/src/pages/after-sales/index.test.tsx。构建后使用窄屏检查四页、抽屉 Escape、焦点恢复和订单返回；表格只应在自身容器内滚动。生产订单量下的查询延迟和真实飞书送达需要上线后观察。
 
 隔离测试通过 scripts/test_isolated.sh fast 指定 tests/api/test_after_sales.py、tests/reporting/test_after_sales_cohorts.py、tests/reporting/test_after_sales_alerts.py、tests/jobs/test_after_sales_reason_alert.py、tests/jobs_tiktok 下三个相关同步任务及 tests/access/test_route_page_coverage.py。模板必须包含 0121 迁移。前端在 frontend 依次执行 npm run typecheck、npm run test:unit -- src/pages/after-sales 和 npm run build。
+## 物流覆盖与签收批次排查
+
+物流任务继续每 600 秒通过单飞队列运行。每店一次选出有运单的非终态包裹，按订单冻结目标，每批默认 100 单。仅在订单明确取消、有取消时间、唯一已知包裹待揽收、无运输或签收事实，且所有轨迹都有时间、仅包含下单、打包和取消配送、最后有取消配送证据时免查。若订单关联原始记录，只按主键检查包裹数组长度和本包裹最近归档的取消证据。订单同步刷新运单后必须重新核实，不能沿用旧运单的取消事件。下一轮重新判断。订单打包时间不作为已运输证据。
+
+查看 integration.sync_jobs.extra.logisticsV2。核对 candidateOrders 等于 excludedCancelledOrders 加 targetOrders，目标等于成功、再分类、失败与未处理之和。完整轮还要求计划批数等于访问批数、零失败与未处理、published 为真，并核对 tiktok.logistics.success 等于 startedMs。事件游标与覆盖游标独立。每次 tracking 请求间隔至少 250 毫秒。连续限流或等待超过 120 秒会停止本轮，检查 cooldownUntil，等待正常队列恢复。不要手工写游标或重启追轮。
+
+仅 READY 店铺参与当前统计。没有新鲜店铺时，历史批次只供查看。异常店可继续查询申请，暂停风险升级和关闭建议。部署后核对 API、Worker 版本和两轮独立 scheduled 记录，再检查三个来源的时间、参与范围、发生率、基线和证据。回退通过部署工作流选择兼容旧版本，同时回退 API 和 Worker，不降级数据。
