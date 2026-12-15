@@ -29,6 +29,7 @@ from tts_erp_v2.accounts.pages import navigation_pages
 from tts_erp_v2.api.deps import require_role_at_least
 from tts_erp_v2.api.v2 import frontend_pages
 from tts_erp_v2.api.v2.alibaba_refunds import require_session
+from tts_erp_v2.api.v2.finance import require_finance
 
 router = APIRouter(prefix="/v2/pages", tags=["pages"])
 
@@ -307,6 +308,11 @@ def manual_costs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse
 # auth (see docs/archive/browser-login-design.md).
 #
 # NOT TO ADD BACK: <details>API token (paste once; stored in localStorage)</details>
+
+
+@router.get("/finance", response_class=HTMLResponse, dependencies=[Depends(require_finance)])
+def finance_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "finance")
 
 
 @router.get("/bi-cockpit", response_class=HTMLResponse)

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0122_alibaba_refunds"
-down_revision = "0121_after_sales_events"
+revision = "0123_alibaba_refunds"
+down_revision = "0122_finance_page"
 branch_labels = None
 depends_on = None
 

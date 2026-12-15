@@ -131,6 +131,8 @@ def required_role(method: str, route_path: str) -> Role | None:
     # 显式化用户/角色管理档位，避免依赖「未知路径默认 READWRITE」（方案 §4.3 B）。
     if path.startswith(("/v2/users", "/v2/roles")):
         return Role.READWRITE
+    if path.startswith("/v2/finance/") and normalized_method == "GET":
+        return Role.READONLY
     if path in _READONLY_EXACT or path.startswith(_READONLY_PREFIXES):
         return Role.READONLY
     return Role.READWRITE

@@ -101,7 +101,7 @@ WITH bills AS (
 SELECT result.*,bill_net-settlement_amount AS delta FROM result
 """
 _ORDER_TOTALS = """
-SELECT shop_pk,external_order_id,order_pk,currency,count(*) AS tx_count,
+SELECT shop_pk,external_order_id,order_pk,currency,min(order_time) AS order_time,count(*) AS tx_count,
  count(*) FILTER (WHERE payment_status='PAID') AS paid_count,
  count(*) FILTER (WHERE payment_status='PROCESSING') AS processing_count,
  count(*) FILTER (WHERE payment_status IS NULL OR payment_status NOT IN ('PAID','PROCESSING')) AS other_count,
@@ -113,11 +113,12 @@ SELECT shop_pk,external_order_id,order_pk,currency,count(*) AS tx_count,
  CASE WHEN bool_and(payment_status IS NOT DISTINCT FROM 'PAID' AND settlement_amount IS NOT NULL)
       THEN sum(settlement_amount) END AS all_observed_paid_net
 FROM order_money
+WHERE true {window}
 GROUP BY shop_pk,external_order_id,order_pk,currency
 """
 _FEES = """
 SELECT s.shop_pk,t.currency,s.payment_status,d.category,c.component_code,d.label_zh,
-       d.amount_role,count(*) AS present_count,sum(c.amount) AS signed_amount
+       d.amount_role,count(*) AS present_count,count(*) FILTER (WHERE c.amount<>0) AS nonzero_count,sum(c.amount) AS signed_amount
 FROM selected_bills s
 JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
 JOIN finance_next.settlement_components c ON c.transaction_id=t.id
@@ -187,7 +188,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
         )
     elif report == "orders":
         # 不用出账日期裁剪同一订单的结算。按交易主键和金额码点查净额。
-        order_filter = window("coalesce(o.order_time,o.paid_at,t.order_created_at)")
+        order_filter = ""
         if scope.order_pks is not None:
             params["orders"] = list(scope.order_pks)
             order_filter += " AND o.id = ANY(CAST(:orders AS bigint[]))"
@@ -195,6 +196,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
             "order_money",
             """
 SELECT s.shop_pk,t.external_order_id,o.id AS order_pk,t.currency,
+       coalesce(o.order_time,min(t.order_created_at) OVER (PARTITION BY s.shop_pk,t.external_order_id,t.currency),o.paid_at) AS order_time,
        s.payment_status,c.amount AS settlement_amount
 FROM stmt_current s
 JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
@@ -204,7 +206,7 @@ LEFT JOIN finance_next.settlement_components c
 WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
             + order_filter,
         )
-        body = _ORDER_TOTALS
+        body = _ORDER_TOTALS.format(window=window("order_time"))
     else:
         source = (
             "bills_current"

@@ -30,7 +30,7 @@ MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
     "dashboard", "intercept-stats", "shops",
     "ad-daily", "sync-jobs", "users", "runtime-configs",
     "manual-costs", "login",
-    "spu-roi", "focused-spus", "bi-cockpit",
+    "spu-roi", "focused-spus", "bi-cockpit", "finance",
     "media-assets", "digital-humans",
     "runninghub", "daily-video", "daily-video-devices", "alibaba-refunds", "buy-assistant-refunds",
     "after-sales",

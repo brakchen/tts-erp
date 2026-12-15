@@ -90,13 +90,16 @@ export function useRealtimeRead<T>(options: RealtimeReadOptions<T>): RealtimeRea
   useEffect(() => {
     const fromTimer = lastPoll.current !== poll;
     lastPoll.current = poll;
-    if (path === null) return;
     if (fence.current.root !== root) {
       fence.current = { root, active: false, notBefore: 0, explicitAfter: undefined };
       clearCooldown(cooldownCancelRef.current, setCooldown);
       cooldownCancelRef.current = undefined;
     }
-    if (paused) {
+    // Closing a drawer cancels its request effect, but the Retry-After fence
+    // must still expire without issuing a new request.
+    if (path === null || paused) {
+      if (fence.current.active) armCooldownClear(cooldownCancelRef, fence, setCooldown);
+      if (path === null) return;
       setState((old) => old.key === key ? { ...old, loading: false } : { key, loading: false });
       return;
     }

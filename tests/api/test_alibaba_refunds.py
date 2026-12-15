@@ -343,7 +343,7 @@ def test_existing_roles_upgrade(db_session, monkeypatch):
 
     from sqlalchemy import text
 
-    path = Path(__file__).parents[2] / "alembic/versions/0122_alibaba_refunds.py"
+    path = Path(__file__).parents[2] / "alembic/versions/0123_alibaba_refunds.py"
     spec = spec_from_file_location("refund_migration", path)
     assert spec and spec.loader
     migration = module_from_spec(spec)
