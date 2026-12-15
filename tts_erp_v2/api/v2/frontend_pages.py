@@ -311,6 +311,7 @@ body{margin:0}
 #frontend-startup[role="alert"]::before{visibility:hidden;animation:none}
 #frontend-startup a:hover{text-decoration:underline}
 @keyframes startup-spin{to{transform:rotate(360deg)}}
+@media (max-width:1023px){#frontend-startup{bottom:auto;top:calc(16px + env(safe-area-inset-top,0px))}}
 @media (prefers-reduced-motion:reduce){#frontend-startup::before{animation:none}}
 </style>'''
 
