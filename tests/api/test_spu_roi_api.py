@@ -3781,7 +3781,7 @@ def test_spu_roi_sort_binding_is_declarative_and_delegated():
     table = _react_profitability_source("ProfitabilityTable.tsx")
     query = _react_profitability_source("query.ts")
     page = _react_profitability_source("index.tsx")
-    assert "export const columns = [" in table and "columns.map(([title, field])" in table
+    assert "export const columns = [" in table and "columns.filter(" in table and ".map(([title, field])" in table
     assert "allowsSorting" in table and "sortDescriptor=" in table
     assert "onSortChange=" in table and "onSort(String(column), direction" in table
     assert "onSort={(sort, order) => update({ sort, order })}" in page
@@ -4407,7 +4407,7 @@ def test_spu_roi_dashboard_metrics_are_never_truncated():
 
 def test_spu_roi_drill_summary_matches_actual_dashboard_metrics():
     """Totals share the dashboard current-metric definitions and explanations."""
-    expected = {"总单量": "total_orders", "广告消耗": "spend", "有效单量": "effective_order_count", "有效销售": "effective_sales", "退款数": "refund_order_count", "退款率": "refund_rate", "全损单": "strict_full_loss_order_count", "全损率": "strict_full_loss_rate", "国内取消量": "domestic_cancelled_order_count", "国内取消率": "cancel_rate", "净利润": "net_profit", "实际ROI": "roi_real", "实际保本ROI": "roi_breakeven", "广告实际ROI": "ad_system_actual_roi", "广告保本ROI": "ad_system_breakeven_roi"}
+    expected = {"总单量": "total_orders", "广告消耗": "spend", "有效单量": "effective_order_count", "有效销售": "effective_sales", "退款数": "refund_order_count", "退款率": "refund_rate", "退货退款单": "returnRefundOrderCount", "退货退款率": "returnRefundRate", "全损单": "strict_full_loss_order_count", "全损率": "strict_full_loss_rate", "国内取消量": "domestic_cancelled_order_count", "国内取消率": "cancel_rate", "净利润": "net_profit", "实际ROI": "roi_real", "实际保本ROI": "roi_breakeven", "广告实际ROI": "ad_system_actual_roi", "广告保本ROI": "ad_system_breakeven_roi"}
     assert {label: field for label, field, _ in _react_profitability_metrics("currentMetrics")} == expected
     summary = _react_profitability_source("Summary.tsx")
     assert "metrics = currentMetrics" in summary
@@ -4512,7 +4512,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     realtime = _shared_realtime_source()
     assert "requestJson<unknown>(root, path" in realtime and "parseIdentityJson" in realtime
     assert "identity: true" in read
-    assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
+    assert "value => decodeReportV2(value, {" in page
     assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
     assert "DEFAULT_K1" not in page + summary
     assert "/v2/commerce/channel-product-options" in selection
@@ -4579,7 +4579,7 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
     projected = _react_profitability_metrics("projectedMetrics")
     assert [hook for _, _, hook in current] == [
         "sum-total-orders", "sum-spend", "sum-orders", "sum-sales",
-        "sum-refund-count", "sum-refund-rate", "sum-loss-qty", "sum-loss-rate",
+        "sum-refund-count", "sum-refund-rate", "sum-return-count", "sum-return-rate", "sum-loss-qty", "sum-loss-rate",
         "sum-cancel-count", "sum-cancel-rate", "sum-net-profit", "sum-roi",
         "sum-roi-breakeven", "sum-roi-ad-actual", "sum-roi-ad",
     ]
@@ -4593,7 +4593,7 @@ def test_spu_roi_page_header_summary_extended_band(api_client, readonly_key):
     ]
     summary = _react_profitability_source("Summary.tsx")
     hints = summary.split("export const metricHints", 1)[1].split("export function Metrics", 1)[0]
-    hint_fields = set(re.findall(r"\b([a-z_]+):\s*'", hints))
+    hint_fields = set(re.findall(r"\b([a-zA-Z_]+):\s*'", hints))
     assert {field for _, field, _ in current + projected} | {"projection_status"} <= hint_fields
     assert "查看" in summary and "口径" in summary and "aria-label=" in summary
     assert "metricHints[field]" in summary and "presentation.summary_hints" in summary
@@ -4630,8 +4630,8 @@ def test_spu_roi_page_d8_no_column_toggles(api_client, readonly_key):
         assert retired not in body + page + table
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     fields = re.findall(r"\['[^']+', '([^']+)'\]", block)
-    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "net_profit", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
-    assert "columns.map(([title, field])" in table
+    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "current_net_profit", "net_profit", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
+    assert "columns.filter(" in table and ".map(([title, field])" in table
 
 
 def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
@@ -4656,7 +4656,7 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
     fields = re.findall(r"\['[^']+', '([a-z0-9_]+)'\]", definitions)
     assert set(fields) == {
         "spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "effective_sales",
-        "total_orders", "effective_order_count", "effective_order_rate", "cancel_rate", "strict_full_loss_rate", "net_profit",
+        "total_orders", "effective_order_count", "effective_order_rate", "cancel_rate", "strict_full_loss_rate", "net_profit", "current_net_profit",
     }
     assert fields
     with Session(db_engine) as sess:
@@ -4669,7 +4669,9 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
             response = api_client.get(
                 "/v2/analytics/spu-roi",
                 headers=h,
-                params={"q": Q, "sort": field, "order": order},
+                params={"q": Q, "sort": field, "order": order,
+                        **({"report_version": "2", "profit_basis": "model", "scope": "all"}
+                           if field == "current_net_profit" else {})},
             )
             assert response.status_code == 200, (
                 f"sort={field}&order={order} 应 200,得 {response.status_code}"
@@ -4868,7 +4870,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     table = _react_profitability_source("ProfitabilityTable.tsx")
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
-    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "净利润", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
+    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "当前净利润", "净利润", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
     assert 'id="spu_id" isRowHeader' in table and '>商品</Table.Column>' in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels

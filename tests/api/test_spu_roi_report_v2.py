@@ -28,6 +28,21 @@ def test_invalid_report(api_client, readonly_key, query):
     assert response.status_code == 422
 
 
+def test_legacy_smoke(api_client, readonly_key, pair, db_session):
+    db_session.flush()
+    response = api_client.get(
+        "/v2/analytics/spu-roi?limit=1",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["total"], int)
+    assert isinstance(body["totals"], dict)
+    assert isinstance(body["meta"], dict) and "reportScope" not in body["meta"]
+    assert len(body["items"]) == 1
+    assert {"spu_pk", "spu_id", "title"} <= body["items"][0].keys()
+
+
 @pytest.fixture
 def pair(db_session, roi):
     a = model.book._store(db_session, 3)

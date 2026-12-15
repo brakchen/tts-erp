@@ -47,7 +47,10 @@ def catalog_calls(monkeypatch) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
     def _fake_query_spu_roi(session, **kwargs):
+        from unittest.mock import Mock
+
         calls.append(kwargs)
+        return Mock(spec=spu_profitability.ProfitabilityOverview)
 
     monkeypatch.setattr(_window_query, "_query_spu_roi", _fake_query_spu_roi)
     monkeypatch.setattr(spu_profitability, "consistent_read_snapshot", _fake_snapshot)
