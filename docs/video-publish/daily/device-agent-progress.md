@@ -112,3 +112,6 @@ device_agents/{gateway,app}.py、tests/device_agents/test_gateway.py、internal/
 
 ## T30 PASS 模拟 · feature/astra · T29 cc955596
 device_agents/{relay,gateway,app}.py、tests/device_agents/{test_gateway,test_readiness}.py、internal/channel、internal/agent/runtime.go。单实例双端流、严格 Origin 与 Host、8 KiB 输入、4 MiB 单帧及 8 MiB 队列、心跳续租、事件水位和批量权限复查、短断线清理。TTS_ERP_DEVICE_AGENT_ORIGINS 为逗号分隔的 HTTPS Origin 白名单。隔离 fast 同 T25 完整参数 98 通过，含同时换票、中途断线、错误绑定、迟到流、越权输入、队列过载。Go TLS 假设备双向流及 go vet ./...、go test -count=1 ./...、T21 五构建通过。未接真实手机与公网。下一卡 T31。
+
+## T31 WAIT-HW · feature/astra · T30 c4d763f0
+frontend/src/shared/device-control/{AgentStream.ts,AgentStream.test.tsx,DeviceControlDialog.tsx,websocket-adb.ts}、daily-video-devices/{contracts.ts,index.tsx} 和 scripts/check-agent-playback.py。Agent WSS 首帧认证、WebCodecs、触控与三键、退避换票、终止码和 pagehide 释放。旧 Tango 路径保留。npm run typecheck、npm run build、npm run test:unit（89 文件 952 项）通过，最终关闭逻辑另复跑 src/shared/device-control 7 项通过。python scripts/check-agent-playback.py 在 Edge 触控视口实际解码 FFmpeg 合成横竖屏、中心触控、释放通过。未测真机长播、物理拔线和公网。下一卡 T32。
