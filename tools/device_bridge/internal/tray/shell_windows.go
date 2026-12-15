@@ -98,7 +98,11 @@ func (s *shell) call(r localapi.Request) {
 	defer cancel()
 	data, err := localapi.Call(ctx, r)
 	if err != nil {
-		data, _ = json.Marshal(map[string]any{"id": r.ID, "error": map[string]string{"code": "SERVICE_UNAVAILABLE"}})
+		code := "SERVICE_UNAVAILABLE"
+		if err.Error() == "FORBIDDEN" {
+			code = "FORBIDDEN"
+		}
+		data, _ = json.Marshal(map[string]any{"id": r.ID, "error": map[string]string{"code": code}})
 	}
 	select {
 	case s.messages <- data:
@@ -163,15 +167,20 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		select {
 		case data := <-s.messages:
 			var reply struct {
-				ID   string
-				Data struct {
+				ID    string
+				Error struct{ Code string }
+				Data  struct {
 					Status
 					LocalVersion int64
 				}
 			}
 			json.Unmarshal(data, &reply)
 			if reply.ID == "tray_status" {
-				s.tip(reply.Data.Label())
+				if reply.Error.Code == "FORBIDDEN" {
+					s.tip("当前账户无访问权限")
+				} else {
+					s.tip(reply.Data.Label())
+				}
 			} else if reply.ID == "tray_pause_status" && reply.Data.State != "" {
 				go s.call(localapi.Request{ID: "tray_pause", Op: "pause", Version: &reply.Data.LocalVersion})
 			} else if s.ready {

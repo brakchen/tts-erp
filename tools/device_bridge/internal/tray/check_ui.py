@@ -12,7 +12,7 @@ window.chrome.webview={postMessage(raw){
  'config.show':{source:'device.agent.v1',logDays:7,adbPort:5037},
  logs:['TEST']
  }[op]
- const code=window.offline?'SERVICE_UNAVAILABLE':{'config.sync':'FORBIDDEN','device.set':'LOCAL_VERSION_CONFLICT'}[op]
+ const code=window.denied?'FORBIDDEN':window.offline?'SERVICE_UNAVAILABLE':{'config.sync':'FORBIDDEN','device.set':'LOCAL_VERSION_CONFLICT'}[op]
  queueMicrotask(()=>agentReply({id,data,error:code?{code}:null}))
 }}
 """
@@ -56,7 +56,10 @@ with sync_playwright() as p:
         address.fill("https://example.invalid/tts")
         page.locator("#refresh").click()
         assert address.input_value() == "https://example.invalid/tts"
-        page.evaluate("window.offline=true")
+        page.evaluate("window.denied=true")
+        page.locator("#refresh").click()
+        page.get_by_text("TtsDeviceAgentUsers", exact=False).wait_for()
+        page.evaluate("window.denied=false;window.offline=true")
         page.locator("#refresh").click()
         page.get_by_text("本机服务离线", exact=False).wait_for()
         page.close()

@@ -204,3 +204,8 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 ### T33 补充验收 · 2.0.5 配对地址预填
 - 基于 453b76d1。安装注册窗口与托盘表单预填 https://chen.daqiangplatform.com/tts，可编辑。向导聚焦一次性注册码。仍需主动核对确认，不修改已配对身份。
 - Windows-EXE-2.0.5 EXE SHA-256 f7b244a5a966d4c06e240b46bdfe17b286321dddadc15f8148bb7cdcdf479b3b。安装包校验、编译后托盘内嵌地址、5.1 WinForms 测试替身、Edge 100/125/150% 及 Go enroll/channel/tray 测试通过。未发起生产注册、安装、合并或部署。仍为未签名内部测试版。
+
+### Windows 托盘白屏修复 · 2.0.6
+- 基于 c97379c1，本机 2.0.4 正在运行。真实 WebView2 复现 NavigateToString 的初始 data URI 被拒，5 秒未收到任何 UI 请求。仅允许与内嵌 HTML 完全匹配的初始文档，消息来源仍限 about:blank，外部导航、篡改内容与弹窗仍阻止。拒绝连接时区分权限不足与离线。
+- 隔离 WebView2 缓存，实际运行消息循环并验证 status、devices、config.show 请求和 DOM 中的页头及状态或诊断反馈。TTS_AGENT_TRAY_SMOKE=1 下 go test -count=1 ./...、go vet ./...、Edge 三种缩放、EXE 2/2/0/3 通过。Windows-EXE-2.0.6 中 EXE SHA-256 95bbac2201f2b160a484300a469bc88018d05ee4fd9d3b434cd3faeb7aeece55。
+- 服务运行中，本机普通令牌管道拒绝，操作员组无成员。未调整权限，未覆盖本机安装，仍待授权用户升级和联机验证。仅限未签名内部测试，未合并、未部署。

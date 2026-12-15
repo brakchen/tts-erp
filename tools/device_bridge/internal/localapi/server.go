@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"time"
 	"unicode/utf8"
@@ -96,6 +97,9 @@ func Serve(ctx context.Context, l net.Listener, h Handler) error {
 }
 func Call(ctx context.Context, r Request) (json.RawMessage, error) {
 	c, e := dial(ctx)
+	if errors.Is(e, fs.ErrPermission) {
+		return nil, errors.New("FORBIDDEN")
+	}
 	if e != nil {
 		return nil, errors.New("SERVICE_UNAVAILABLE")
 	}

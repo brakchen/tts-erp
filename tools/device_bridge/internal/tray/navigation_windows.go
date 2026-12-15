@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"encoding/base64"
 	"github.com/wailsapp/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 	"unsafe"
@@ -14,6 +15,13 @@ type args struct{ table *[9]edge.ComProc }
 
 func keep(*guard) uintptr                                      { return 1 }
 func guardInterface(_ *guard, _ uintptr, out *uintptr) uintptr { *out = 0; return 0x80004002 }
+
+// NavigateToString reports the encoded document at NavigationStarting,
+// but WebMessageReceived reports about:blank. Never trust arbitrary data URLs.
+var embeddedURI = "data:text/html;charset=utf-8;base64," + base64.StdEncoding.EncodeToString([]byte(page))
+
+func allowedNavigation(uri string) bool { return trusted(uri) || uri == embeddedURI }
+
 func preventExternal(_ *guard, _ uintptr, a *args) uintptr {
 	var uri *uint16
 	ptr := uintptr(unsafe.Pointer(a))
@@ -21,7 +29,7 @@ func preventExternal(_ *guard, _ uintptr, a *args) uintptr {
 	if uri != nil {
 		defer windows.CoTaskMemFree(unsafe.Pointer(uri))
 	}
-	if hr != 0 || uri == nil || !trusted(windows.UTF16PtrToString(uri)) {
+	if hr != 0 || uri == nil || !allowedNavigation(windows.UTF16PtrToString(uri)) {
 		a.table[8].Call(ptr, 1)
 	}
 	return 0
