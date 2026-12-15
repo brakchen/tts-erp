@@ -290,15 +290,16 @@ def _walk_pages(
     upstream defect, and it must fail loudly (one failed tick) instead of
     running forever.
     """
-    seen_tokens: set[str] = set()
-    next_token: str | None = None
+    from .pagination import Page, walk_pages
+
     body = dict(base_body)
     if "sort_field" not in body:
         if "statement_transactions" in endpoint:
             body["sort_field"] = _TXN_SORT_FIELD
         elif endpoint in _SORT_FIELDS:
             body["sort_field"] = _SORT_FIELDS[endpoint]
-    while True:
+
+    def fetch(next_token: str | None) -> Page:
         page_body = dict(body)
         if next_token:
             page_body["page_token"] = next_token
@@ -314,16 +315,9 @@ def _walk_pages(
                 raise InvalidTransactionPage("Missing or invalid finance transaction list")
             if any(not isinstance(item, dict) for item in data[items_key]):
                 raise InvalidTransactionPage("Invalid finance transaction row")
-        yield from data.get(items_key) or []
-        next_token = data.get("next_page_token") or None
-        if not next_token:
-            break
-        if next_token in seen_tokens:
-            raise UpstreamJobError(
-                f"{endpoint} pagination did not advance: next_page_token repeated "
-                "(upstream loop); aborting the walk instead of running forever"
-            )
-        seen_tokens.add(next_token)
+        return Page(data.get(items_key) or [], data.get("next_page_token") or None)
+
+    yield from walk_pages(fetch, UpstreamJobError, endpoint)
 
 
 def _parse_payout(raw: dict) -> dict:

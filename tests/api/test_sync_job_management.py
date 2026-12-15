@@ -273,7 +273,17 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
     assert row["shop_id"] == "TEST_SYNC_ALIAS"
 
 
-@pytest.mark.parametrize("name", ["tiktok.orders", "tiktok.products"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tiktok.orders",
+        "tiktok.products",
+        "tiktok.logistics",
+        "tiktok.after_sales",
+        "tiktok.order_detail",
+        "tiktok.finance",
+    ],
+)
 def test_pilot_submits_to_worker_without_api_execution(
     api_client, readwrite_key, monkeypatch, name
 ):
