@@ -991,6 +991,10 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
 
 
 def claim_work(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.claim(session, actor, params)
     owner = execution_session(session, actor, params)
 
     def execute() -> dict:
@@ -1100,6 +1104,10 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
 
 
 def heartbeat(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.heartbeat(session, actor, params)
     action, batch, owner = own_action(session, actor, params, for_update=True)
     now = database_now(session)
     resources = lock_resources(session, action.resources)

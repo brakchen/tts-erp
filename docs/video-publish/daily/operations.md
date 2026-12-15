@@ -153,3 +153,5 @@ DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHO
 POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90 秒内 ADB 在线报告作为线索，预检等待 120 秒，无候选 30 秒后复查。运行主机需具备 precheck_device 与 publish_one 的设备授权。已领取动作到期不强制释放设备。
 
 POST 同店路径 commit-plan 提交 requestId、manifestHash、probeRound。仍在预检或等待设备时不得在客户端生成分配。assigned 后只读取已冻结的 planHash 与设备快照。
+
+v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取时竞争设备资源，10 秒心跳，租约期限以服务端响应为准。控制被撤销或心跳失败后停止执行，禁止从其他会话重放点击。
