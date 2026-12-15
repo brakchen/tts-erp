@@ -322,6 +322,10 @@ function Center({
             aria-current={tab === k ? 'page' : undefined}
             variant={tab === k ? 'primary' : 'ghost'}
             onPress={() => {
+              if (k === 'overview' && past.at(-1)?.tab === k) {
+                history.back();
+                return;
+              }
               pastRef.current = [];
               scrolls.current = [];
               remember([]);
@@ -391,7 +395,7 @@ function Center({
         {dirty && <b>筛选未应用</b>}
       </form>
       <div className="fc-row fc-muted">
-        {past.length > 0 && (
+        {past.length > 0 && past.at(-1)?.tab !== 'overview' && (
           <Button
             size="sm"
             variant="secondary"
