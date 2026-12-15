@@ -35,7 +35,7 @@ function Pager({
   cursors: string[];
   set: (c: string[]) => void;
 }) {
-  if (list.total === null) return null;
+  if (!list.total) return null;
   return (
     <div className="fc-row fc-pager">
       共 {list.total} 条 · 第 {cursors.length + 1} 页
@@ -267,7 +267,6 @@ function Center({
         ['', title],
         ...values
           .split(' ')
-          .filter((v) => v !== 'selectedAmount' || filters.component_code)
           .map((v): [string, string] => [v, names[v] || label(v)]),
       ]}
     />
@@ -322,6 +321,7 @@ function Center({
             aria-current={tab === k ? 'page' : undefined}
             variant={tab === k ? 'primary' : 'ghost'}
             onPress={() => {
+              if (tab === k) return;
               if (k === 'overview' && past.at(-1)?.tab === k) {
                 history.back();
                 return;
@@ -417,7 +417,10 @@ function Center({
               <>
                 {' '}
                 · 已核验 {data.meta.verifiedBills}/{data.meta.bills} 张{' '}
-                <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
+                {data.meta.verifiedBills !== null && data.meta.verifiedBills < data.meta.bills &&
+                  !(tab === 'statements' && filters.check === 'UNVERIFIED') && (
+                    <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
+                  )}
               </>
             )}
           </span>

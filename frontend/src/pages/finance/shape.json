@@ -79,6 +79,7 @@
   "Statement": {
     "shop": "Shop",
     "statementId": "Id",
+    "aliasId": "Id?",
     "statementTime": "Time",
     "currency": "Currency",
     "net": "Money?",

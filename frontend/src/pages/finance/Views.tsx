@@ -220,9 +220,9 @@ export function Overview({
         <section className="fc-box">
           <h3>待核对</h3>
           {risks.map(([k, n, t, q]) => (
-            <button className="fc-risk" key={k} onClick={() => go(t, q)}>
+            <button className="fc-risk" disabled={!n} key={k} onClick={() => go(t, q)}>
               {k}
-              <b>{n} ›</b>
+              <b>{n}{n > 0 && ' ›'}</b>
             </button>
           ))}
         </section>
@@ -234,8 +234,8 @@ export function Overview({
           rows={data.byShop.map(({ shop, totals: t }) => [
             <button onClick={() => go('payouts', {}, { shop_pk: shop.shopPk })}>{shop.label}</button>,
             ...[t.paidAmount, t.billedAmount, t.processingAmount, t.signedDelta].map(amount),
-            <button onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
-              {t.mismatchCount} · 查差异
+            <button disabled={!t.mismatchCount} onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
+              {t.mismatchCount}{t.mismatchCount > 0 && ' · 查差异'}
             </button>,
           ])}
         />
@@ -454,6 +454,7 @@ export function detail(
           出账日 {day(b.statementTime)} · 付款日 {day(data.paymentTime)} · 声明明细 {data.detailCount ?? '—'}{' '}
           笔
         </p>
+        {b.aliasId && <p>已合并运费单列账单 {b.aliasId}，金额仅计一次。</p>}
         {formula(data.revenue, data.fee, data.adjustment, b.net, b.formulaDelta)}
         <p>
           {label(b.check)} · 明细合计 {amount(data.detailNet)} · 差额 {amount(b.delta)} · 公式异常或缺项{' '}

@@ -86,6 +86,7 @@ class Payout(BaseModel):
 class Statement(BaseModel):
     shop: Shop
     statementId: str
+    aliasId: str | None = None
     statementTime: str
     currency: str
     net: str | None

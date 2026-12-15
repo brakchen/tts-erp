@@ -103,6 +103,7 @@ export interface Payout {
 export interface Statement {
   shop: Shop;
   statementId: Id;
+  aliasId: Id | null;
   statementTime: Time;
   currency: Currency;
   net: Money | null;

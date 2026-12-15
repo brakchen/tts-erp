@@ -80,14 +80,14 @@ def records(scope: Scope, resource: str) -> tuple[str, dict]:
           p.before_exchange_amount,p.before_exchange_currency,p.reserve_amount,p.reserve_currency,p.exchange_rate
           FROM ({source("payouts")}) p JOIN ({source("payout_check")}) c USING(id,shop_pk)"""
     elif resource == "statements":
-        sql = f"""SELECT b.shop_pk,b.external_statement_id statement_id,b.statement_time,b.currency,
+        sql = f"""SELECT b.shop_pk,b.external_statement_id statement_id,b.alias_id,b.statement_time,b.currency,
           b.settlement_amount net,b.payment_status raw_status,{STATUS.format(s="b.payment_status")} status,
           b.link_state link,b.external_payout_id payout_id,c.check_state AS "check",b.details_verified verified,
           c.delta,c.header_formula_delta formula_delta,c.formula_issues,b.revision,b.revenue_amount revenue,
           b.fee_amount fee,b.adjustment_amount adjustment,b.payment_time,c.detail_net,b.detail_count
           FROM ({source("statements")}) b JOIN ({source("statement_check")}) c USING(id,shop_pk)"""
     elif resource == "transactions":
-        sql = f"""SELECT t.shop_pk,t.external_statement_id statement_id,t.external_transaction_id transaction_id,
+        sql = f"""SELECT t.shop_pk,t.external_statement_id statement_id,t.alias_id AS statement_alias,t.external_transaction_id transaction_id,
           t.statement_time,t.transaction_time,t.order_created_at,t.currency,t.transaction_type type,
           t.external_order_id order_id,t.adjustment_order_id,t.adjustment_id,{STATUS.format(s="t.payment_status")} status,
           t.settlement_amount net,t.revenue_amount revenue,t.fee_amount fee,t.adjustment_amount adjustment,
@@ -169,7 +169,7 @@ class Reader:
             camel(k): wire(v)
             for k, v in row.items()
             if k not in EXTRA.get(kind, set())
-            and k not in ("shop_pk", "tx_pk", "source_order")
+            and k not in ("shop_pk", "tx_pk", "source_order", "statement_alias")
         }
         if "shop_pk" in row:
             result["shop"] = self.shops[row["shop_pk"]]
@@ -222,9 +222,9 @@ class Reader:
             where.append(
                 {
                     "orders": "order_id=:q",
-                    "transactions": ":q IN (order_id,adjustment_order_id,transaction_id,statement_id)",
-                    "payouts": f"(payout_id=:q OR EXISTS (SELECT 1 FROM ({build('statements', self.scope)[0]}) b WHERE b.shop_pk=data.shop_pk AND b.external_payout_id=data.payout_id AND b.external_statement_id=:q))",
-                    "statements": ":q IN (statement_id,payout_id)",
+                    "transactions": ":q IN (order_id,adjustment_order_id,transaction_id,statement_id,statement_alias)",
+                    "payouts": f"(payout_id=:q OR EXISTS (SELECT 1 FROM ({build('statements', self.scope)[0]}) b WHERE b.shop_pk=data.shop_pk AND b.external_payout_id=data.payout_id AND :q IN (b.external_statement_id,b.alias_id)))",
+                    "statements": ":q IN (statement_id,alias_id,payout_id)",
                     "components": "strpos(lower(label),lower(:q))>0 OR strpos(lower(code),lower(:q))>0",
                 }[kind]
             )
@@ -266,6 +266,8 @@ class Reader:
         sql, p = records(self.scope, kind)
         p.update(q)
         condition = " AND ".join(f"{key}=:{key}" for key in KEYS[kind].split(","))
+        if resource == "statement":
+            condition = ":statement_id IN (statement_id,alias_id)"
         rows = self.rows(f"SELECT * FROM ({sql}) x WHERE {condition}", p)
         if not rows:
             raise HTTPException(404, "记录不可见")
@@ -315,6 +317,7 @@ class Reader:
                         "total": None,
                         "nextCursor": None,
                     }
+                q = q | {"statement_id": row["statement_id"]}
                 where = "statement_id=:statement_id"
                 order = "transaction_id"
             else:
@@ -342,8 +345,9 @@ class Reader:
                 continue
             sql, args = records(self.scope, kind)
             p.update(args)
+            match = ":q IN (statement_id,alias_id)" if kind == "statements" else f"{fields.split(',')[0]}=:q"
             queries.append(
-                f"""SELECT '{entity}',shop_pk,{fields} FROM ({sql}) data WHERE {fields.split(",")[0]}=:q"""
+                f"""SELECT '{entity}',shop_pk,{fields} FROM ({sql}) data WHERE {match}"""
             )
         sql = (
             "SELECT * FROM ("
