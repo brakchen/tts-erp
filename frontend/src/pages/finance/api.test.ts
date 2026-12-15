@@ -41,6 +41,7 @@ it('clears the old scope immediately and ignores a late response', async () => {
   const sample = (id: string) => ({
     shops: [{ shopPk: id, label: 'TEST' }],
     currencies: ['USD'],
+    fxSnapshotId: '1',
     asOf: '2026-12-15T00:00:00Z',
     today: '2026-12-15',
     latestBillDay: null,

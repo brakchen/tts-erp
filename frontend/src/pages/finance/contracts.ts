@@ -45,6 +45,7 @@ export interface Meta {
   lastPublishedAt: Time | null;
 }
 export interface Bootstrap {
+  fxSnapshotId: string | null;
   asOf: Time;
   shops: Shop[];
   currencies: Currency[];

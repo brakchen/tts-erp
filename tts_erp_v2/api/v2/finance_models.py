@@ -266,6 +266,7 @@ class HitList(BaseModel):
 
 
 class DisplayParams(BaseModel):
+    fx_snapshot_id: int | None = Field(default=None, ge=0, le=9223372036854775807, description="Snapshot from bootstrap. Zero denotes no cached FX.")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     display_currency: Literal["CNY"] | None = Field(
         default=None, description="Convert money fields to CNY. Currency identifiers remain source keys."

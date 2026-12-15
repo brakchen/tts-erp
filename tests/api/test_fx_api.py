@@ -205,3 +205,18 @@ def test_fx_paths_listed_in_endpoints_index(api_client) -> None:
     paths = {entry["path"] for entry in r.json()["endpoints"]}
     assert "/v2/fx/latest" in paths
     assert "/v2/fx/convert" in paths
+
+
+def test_finance_snapshot_survives_refetch_and_new_version(db_engine):
+    from tts_erp_v2.fx.rates import load_rate_map
+
+    first = _seed_snapshot(db_engine)
+    newest = _seed_snapshot(db_engine, rates={**TEST_RATES, "TEST_CNY": "7.2"})
+    with Session(db_engine) as session:
+        snapshot = session.get(ExchangeRateSnapshot, first)
+        snapshot.fetched_at = datetime.now(UTC) + timedelta(days=1)
+        session.flush()
+        pinned = load_rate_map(session, TEST_BASE, snapshot_id=first)
+        assert pinned.rates["TEST_CNY"] == Decimal("7.1")
+        assert load_rate_map(session, TEST_BASE).snapshot_id == newest
+        assert load_rate_map(session, "TEST_OTHER", snapshot_id=first) is None

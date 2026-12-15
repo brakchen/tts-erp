@@ -174,7 +174,13 @@ function Center({
   const request = useFinance(
     root,
     tab,
-    { ...range, ...filters, as_of: b.asOf, cursor: cursors.at(-1) || '' },
+    {
+      ...range,
+      ...filters,
+      as_of: b.asOf,
+      fx_snapshot_id: b.fxSnapshotId ?? '0',
+      cursor: cursors.at(-1) || '',
+    },
     0,
     onDenied,
   );
@@ -182,7 +188,14 @@ function Center({
   const child = useFinance(
     root,
     current?.k || 'lookup',
-    current ? { ...current.q, as_of: b.asOf, cursor: current.cursors.at(-1) || '' } : null,
+    current
+      ? {
+          ...current.q,
+          as_of: b.asOf,
+          fx_snapshot_id: b.fxSnapshotId ?? '0',
+          cursor: current.cursors.at(-1) || '',
+        }
+      : null,
     0,
     onDenied,
   );

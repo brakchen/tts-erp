@@ -21,6 +21,7 @@
     "lastPublishedAt": "Time?"
   },
   "Bootstrap": {
+    "fxSnapshotId": "Pk?",
     "asOf": "Time",
     "shops": "Shop[]",
     "currencies": "Currency[]",
