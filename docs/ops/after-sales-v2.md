@@ -17,7 +17,7 @@
 
 | 接口 | 核对方法 |
 |---|---|
-| GET shops | 返回有授权的店铺主键与展示名 |
+| GET shops | 默认返回有授权的店铺主键与展示名。includeCohortStatus=true 返回 shops 和 readyShopPks。后者仅列出同步状态为 READY 的授权店铺。签收批次缺少水位时可点选单店，清除原签收截止日和 SPU，以该店最新成熟窗口查询。汇总范围以页面显示的参与店铺为准 |
 | GET cases | 用 shopPk、spuPk、spuIdSearch、externalCaseId、reasonGroup、reasonSearch、caseType、createdFrom、createdTo 交叉核对。日期上界含最后一微秒 |
 | GET monitor/overview | summary 跟随筛选。matrix 在同日期按全授权店铺对照，uniqueOrders 独立去重 |
 | GET monitor/groups | from、to 含首尾，默认最近 30 日，最多 90 日。scope 为 spu 或 shop。view 为 recent、history、all、followed。reviews 为另列的最新成熟 7 日复核。settings 返回试算阈值和发送方 |

@@ -206,3 +206,14 @@ def test_source_health_boundaries():
         row.interrupted = True
         assert source_health(101, rows, now)["state"] == "STALE"
         row.interrupted = False
+
+
+def test_shop_options_only_offer_ready_shops(monkeypatch):
+    from tts_erp_v2.api.v2 import after_sales_analysis as api
+
+    names = {1: "TEST_A", 2: "TEST_B", 3: "TEST_C"}
+    health = [{"shopPk": i, "state": state}
+              for i, state in enumerate(["READY", "STALE", "MISSING"], 1)]
+    monkeypatch.setattr(api, "context", lambda db: (names, {"coverage": {"shops": health}}))
+    assert api.shops(None) == names
+    assert api.shops(None, True) == {"shops": names, "readyShopPks": [1]}

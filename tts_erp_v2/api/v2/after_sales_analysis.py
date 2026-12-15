@@ -29,8 +29,16 @@ DB = Annotated[Session, Depends(get_session)]
 
 
 @router.get("/shops")
-def shops(db: DB):
-    return context(db)[0]
+def shops(db: DB, includeCohortStatus: bool = False):
+    names, watermark = context(db)
+    if includeCohortStatus:
+        return {
+            "shops": names,
+            "readyShopPks": [
+                row["shopPk"] for row in watermark["coverage"]["shops"] if row["state"] == "READY"
+            ],
+        }
+    return names
 
 
 @router.get("/cohorts")
