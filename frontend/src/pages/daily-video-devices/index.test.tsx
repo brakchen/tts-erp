@@ -164,6 +164,20 @@ describe('客户机管理', () => {
     await user.click(screen.getByText('刷新客户机'));
     await screen.findByText('暂无客户机');
   });
+  it('重复上报消失后允许管理员重新审批，仍冲突的设备不可审批', async () => {
+    api(async url => url.endsWith('/TEST01')
+      ? json({ ...host, devices: [
+        { ...phone, routeState: 'conflict', canReapprove: true },
+        { ...phone, deviceSerial: 'OTHER', routeState: 'conflict', canReapprove: false },
+      ] })
+      : json({ items: [host], total: 1 }));
+    const user = await open();
+    await user.click(await screen.findByText('查看详情'));
+    expect(await screen.findByText('重新审批归属')).toBeEnabled();
+    expect(screen.getByText('移机')).toBeDisabled();
+    await user.click(screen.getByText('重新审批归属'));
+    expect(screen.getByText('确认归属')).toBeVisible();
+  });
   it('跨店过滤、移机版本冲突重载、撤销须输入名称', async () => {
     let reads = 0;
     const writes: string[] = [];

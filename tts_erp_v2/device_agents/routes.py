@@ -190,6 +190,9 @@ def read_hosts(
                 "shopPk": binding.shop_pk,
                 "bindingVersion": binding.version,
                 "routeState": state,
+                "canReapprove": state == "conflict"
+                and sources[phone.device_serial] == {agent_id}
+                and phone.adb_state == "device",
                 "routeGeneration": route.generation if route else 0,
             }
         )

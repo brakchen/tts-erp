@@ -7,7 +7,7 @@ export interface Host {
 }
 export interface Phone {
   deviceSerial: string; shopPk: number; routeGeneration: number; bindingVersion: number;
-  routeState: string; adbState: string; present: boolean; remoteAllowed: boolean;
+  routeState: string; canReapprove?: boolean; adbState: string; present: boolean; remoteAllowed: boolean;
 }
 export interface Detail extends Host {
   devices: Phone[]; shopPks: number[]; sourceKey?: string; assignmentVersion: number;

@@ -124,6 +124,14 @@ def test_move(db_session: Session):
     mark_conflicts(db, [SERIAL])
     db.flush()
     assert db.get(DeviceRoute, SERIAL).state == "conflict"
+    assert not client.get(f"{ROOT}/{a}").json()["devices"][0]["canReapprove"]
+    duplicate = db.get(DeviceAgentObservation, (b, SERIAL))
+    duplicate.present = False
+    db.commit()
+    device = client.get(f"{ROOT}/{a}").json()["devices"][0]
+    assert device["routeState"] == "conflict" and device["canReapprove"]
+    assert db.get(DeviceRoute, SERIAL).state == "conflict"
+    duplicate.present = True
     db.get(DeviceAgentObservation, (a, SERIAL)).present = False
     lease = DailyDeviceControlLease(
         device_serial=SERIAL,

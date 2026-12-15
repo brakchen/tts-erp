@@ -69,7 +69,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         const d = action.phone;
         await agents(root, path + '/routes/' + encodeURIComponent(d.deviceSerial), 'PUT', {
           expectedGeneration: d.routeGeneration, expectedBindingVersion: d.bindingVersion,
-          reason: d.routeGeneration ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
+          reason: d.routeGeneration && !d.canReapprove ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
         });
       }
       setNotice('操作成功，正在更新客户机状态。');
@@ -101,7 +101,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         <p>将断开会话并撤销 {host?.displayName} 的凭证，保留绑定记录。</p>
         <TextField value={name} onChange={setName}><Label>输入完整主机名称确认</Label><Input /></TextField>
       </> : <p>确认将 {label(action.phone.shopPk)} 的设备 {action.phone.deviceSerial}
-        {action.phone.routeGeneration ? ' 移至 ' : ' 分配给 '}{host?.displayName}？原路径将停止使用。</p>}
+        {action.phone.canReapprove ? ' 重新分配给 ' : action.phone.routeGeneration ? ' 移至 ' : ' 分配给 '}{host?.displayName}？原路径将停止使用。</p>}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" isDisabled={pending} onPress={() => { setAction(undefined); setError(''); }}>取消</Button>
         <Button variant={action.kind === 'revoke' ? 'danger' : 'primary'} isDisabled={pending ||
@@ -138,8 +138,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t py-3" key={d.deviceSerial}>
           <span>{label(d.shopPk)} · {d.deviceSerial} · {d.adbState} · {d.routeState}</span>
           <Button isDisabled={locked || detail.status === 'revoked' || !d.present || d.adbState !== 'device' ||
-            d.routeState === 'conflict' || d.routeState === 'active'} onPress={() => setAction({ kind: 'route', host: detail, phone: d })}>
-            {d.routeGeneration ? '移机' : '审批归属'}
+            (d.routeState === 'conflict' && !d.canReapprove) || d.routeState === 'active'} onPress={() => setAction({ kind: 'route', host: detail, phone: d })}>
+            {d.canReapprove ? '重新审批归属' : d.routeGeneration ? '移机' : '审批归属'}
           </Button>
         </div>)}
     </article>}
