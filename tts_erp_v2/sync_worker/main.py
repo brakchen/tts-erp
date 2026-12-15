@@ -235,7 +235,7 @@ def _run_daemon() -> int:
     def _shutdown(signum, _frame):
         log.info("received signal %d, shutting down", signum)
         try:
-            sched.shutdown(wait=False)
+            sched.shutdown(wait=True)
         except Exception:
             log.exception("error shutting down scheduler")
         sys.exit(0)

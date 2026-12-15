@@ -369,7 +369,7 @@ def test_main_daemon_signal_handler_shuts_down(
     with pytest.raises(SystemExit) as exc:
         handler(15, None)
     assert exc.value.code == 0
-    fake_sched.shutdown.assert_called_once()
+    fake_sched.shutdown.assert_called_once_with(wait=True)
 
 
 def test_main_list_runs_without_db(
