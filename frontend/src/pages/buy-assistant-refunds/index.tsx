@@ -81,8 +81,8 @@ export default function BuyAssistantRefunds({ bootstrap }: PageProps) {
   }
 
   return <div className="erp-page refund-ledger">
-    <PageIntro eyebrow="采购助手 / 插件上报" title="1688 退款同步"
-      description="按创建时间倒序展示最近 5000 条记录。退货标记由插件上报，退款是否到账请在 1688 核对。">
+    <PageIntro eyebrow="采购助手 / 插件上报" title="采购助手退货标记"
+      description="按创建时间倒序展示最近 5000 条记录。标记来自妙手取消出货或手工录入。">
       <Button isDisabled={state.loading || state.blocked} onPress={reload}>刷新记录</Button>
     </PageIntro>
     <ReadToast loading={state.loading} title="加载退款记录中…" />

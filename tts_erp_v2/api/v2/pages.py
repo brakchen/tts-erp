@@ -28,6 +28,7 @@ from tts_erp_v2.access._context import user_label_var, user_pages_var
 from tts_erp_v2.accounts.pages import navigation_pages
 from tts_erp_v2.api.deps import require_role_at_least
 from tts_erp_v2.api.v2 import frontend_pages
+from tts_erp_v2.api.v2.alibaba_refunds import require_session
 from tts_erp_v2.api.v2.finance import require_finance
 
 router = APIRouter(prefix="/v2/pages", tags=["pages"])
@@ -384,6 +385,11 @@ def intercept_stats_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLRespo
   已迁移内容在 frontend/src/pages/intercept-stats/。
   """
   return frontend_pages.render_frontend_page(request, "intercept-stats")
+
+
+@router.get("/alibaba-refunds", response_class=HTMLResponse, dependencies=[Depends(require_session)])
+def alibaba_refunds_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "alibaba-refunds")
 
 
 @router.get("/buy-assistant-refunds", response_class=HTMLResponse)

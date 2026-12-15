@@ -70,6 +70,8 @@ def required_role(method: str, route_path: str) -> Role | None:
 
     normalized_method = method.upper()
     path = route_path.split("?", 1)[0]
+    if normalized_method == "GET" and (path == "/v2/alibaba/refunds" or path.startswith("/v2/alibaba/refunds/")):
+        return Role.READONLY
     if path in _EXEMPT_PATHS or path.startswith("/static/"):
         return None
     if path.startswith(("/v2/analytics/sync", "/v2/order-sync", "/v2/alibaba-sync")):

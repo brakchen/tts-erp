@@ -32,7 +32,7 @@ MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
     "manual-costs", "login",
     "spu-roi", "focused-spus", "bi-cockpit", "finance",
     "media-assets", "digital-humans",
-    "runninghub", "daily-video", "daily-video-devices", "buy-assistant-refunds",
+    "runninghub", "daily-video", "daily-video-devices", "alibaba-refunds", "buy-assistant-refunds",
     "after-sales",
 })
 _FRONTEND_DIR = Path(__file__).resolve().parents[2] / "static" / "frontend"
