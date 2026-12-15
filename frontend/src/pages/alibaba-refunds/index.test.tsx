@@ -37,6 +37,11 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
   await user.click(screen.getByText('采集日志'));
   expect(await screen.findByText('暂无日志')).toBeVisible();
   expect(fetcher.mock.calls[7][0]).toContain('/logs?accountId=TEST_B');
+  const account=screen.getByLabelText('日志账号');
+  await user.clear(account);
+  await user.type(account,'TEST_NO_ROWS');
+  await user.click(screen.getByText('查询日志'));
+  await waitFor(()=>expect(fetcher.mock.calls[8][0]).toContain('/logs?accountId=TEST_NO_ROWS'));
 });
 
 it('discards late results when account changes and never shows a denied list as empty',async()=>{
@@ -57,6 +62,10 @@ it('discards late results when account changes and never shows a denied list as 
 });
 
 it('rejects malformed lists and unsafe links',()=>{
+  const newer='2026-12-15T13:00:00+08:00';
+  const detail=decodeDetail({code:0,data:{record:{...row,capturedAt:newer,detailUrl:null},related:[],order:null}},
+    new Headers({'X-Refund-As-Of':newer}));
+  expect(detail.asOf).toBe(newer);
   expect(()=>decodeList({code:0,data:{...data,records:[{orderNo:'TEST'}]}})).toThrow();
   expect(()=>decodeDetail({code:0,data:{record:{...row,detailUrl:'https://dispute.1688.com.evil/'},related:[],order:null}})).toThrow();
 });

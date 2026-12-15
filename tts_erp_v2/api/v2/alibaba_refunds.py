@@ -91,6 +91,7 @@ def detail(
         str, Query(alias="refundId", min_length=1, max_length=128, pattern=r"\S")
     ],
 ) -> JSONResponse:
+    as_of = clock()
     data = queries.detail(session, account, refund)
     if data is None:
         return error_response(
@@ -99,7 +100,9 @@ def detail(
             message="未找到退款记录",
             request_id=request_id(request),
         )
-    return ok_response(request_id=request_id(request), data=data)
+    response = ok_response(request_id=request_id(request), data=data)
+    response.headers["X-Refund-As-Of"] = as_of.isoformat()
+    return response
 
 
 @router.get("/logs")

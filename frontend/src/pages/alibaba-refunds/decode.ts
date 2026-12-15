@@ -7,7 +7,7 @@ export type Refund = Related & {
 };
 type Summary = { today: number; older: number; all: number; unknown: number; lastCapturedAt: Nullable; lastCreatedAt: Nullable };
 type List = { asOf: string; accounts: string[]; statusOptions: string[]; summary: Summary; records: Refund[]; total: number; orderTotal: number; offset: number; limit: number };
-type Detail = { record: Refund & { detailUrl: Nullable }; related: Related[]; order: { statusLabel: Nullable; orderedAt: Nullable; hasDetail: boolean } | null };
+type Detail = { asOf: string | null; record: Refund & { detailUrl: Nullable }; related: Related[]; order: { statusLabel: Nullable; orderedAt: Nullable; hasDetail: boolean } | null };
 export const results = { parseError: '解析失败', empty: '空页', processed: '已处理', unknown: '信息不足' };
 type Event = { accountId: string; capturedAt: Nullable; receivedAt: Nullable; rowsWritten: number | null; result: keyof typeof results };
 
@@ -35,12 +35,13 @@ export function decodeList(v: unknown): List {
     !Array.isArray(d.statusOptions) || !d.statusOptions.every(text) || !Array.isArray(d.records) || !d.records.every(refund)) invalid();
   return d as List;
 }
-export function decodeDetail(v: unknown): Detail {
+export function decodeDetail(v: unknown, headers?: Headers): Detail {
   const d = envelope(v), o = d.order, r = d.record;
   if (!obj(r) || !refund(r) || !(r.detailUrl === null || (text(r.detailUrl) && /^https:\/\/dispute\.1688\.com(:443)?([/?#]|$)/i.test(r.detailUrl))) ||
     !Array.isArray(d.related) || !d.related.every(related) ||
     !(o === null || (obj(o) && nullable(o.statusLabel) && date(o.orderedAt) && typeof o.hasDetail === 'boolean'))) invalid();
-  return d as Detail;
+  const asOf = headers?.get('X-Refund-As-Of');
+  return { ...d, asOf: time(asOf) ? asOf : null } as Detail;
 }
 export function decodeLogs(v: unknown): Event[] {
   const d = envelope(v);

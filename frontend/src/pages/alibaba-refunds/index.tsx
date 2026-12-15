@@ -44,13 +44,15 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   const [input,type]=useState('');
   const [selected,select]=useState<{accountId:string;refundId:string}|null>(null);
   const [showLogs,show]=useState(false);
+  const [logInput,setLogInput]=useState('');
+  const [logAccount,setLogAccount]=useState('');
   const panel=useRef<HTMLElement>(null);
   const {accountId,scope,offset,q}=filters;
   const params=new URLSearchParams();
   for(const [k,v] of Object.entries(filters)) if(v!=='' && v!==false) params.set(k,String(v));
   const list=useRealtimeRead({root,path:base+'?'+params,decode:decodeList});
   const detail=useRealtimeRead({root,path:selected ? base+'/detail?'+new URLSearchParams(selected):null,decode:decodeDetail});
-  const logs=useRealtimeRead({root,path:showLogs ? base+'/logs'+(accountId?'?'+new URLSearchParams({accountId}):''):null,decode:decodeLogs});
+  const logs=useRealtimeRead({root,path:showLogs ? base+'/logs'+(logAccount?'?'+new URLSearchParams({accountId:logAccount}):''):null,decode:decodeLogs});
   const data=list.data, d=detail.data;
   const catalog=useRef<string[]>([]);
   useEffect(()=>{if(data) catalog.current=data.accounts;},[data]);
@@ -70,7 +72,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   return <div className="erp-page ar-page">
     <PageIntro eyebrow="数据工具 / 采购" title="1688 退款核对" description="仅展示平台最后采集状态。今日未采到不代表退款结束。时间均为北京时间。">
       {legacy && <a href={legacy.href}>采购助手退货标记</a>}
-      <Button variant="secondary" onPress={()=>show(true)}>采集日志</Button>
+      <Button variant="secondary" onPress={()=>{setLogAccount(accountId);setLogInput(accountId);show(true);}}>采集日志</Button>
       <Button onPress={list.retry} isDisabled={list.loading||list.blocked}>刷新</Button>
     </PageIntro>
     <section className="erp-panel ar-panel" ref={panel}>
@@ -134,14 +136,14 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
         <Drawer.Header><Drawer.Heading>退款详情</Drawer.Heading><Drawer.CloseTrigger aria-label="关闭退款详情"/></Drawer.Header>
         <Drawer.Body className="ar-body"><Feedback read={detail} name="退款详情"/>
           {d && <><Product row={d.record}/><Numbers row={d.record}/>
-            <p>{status(d.record.titleType)} · 最后采集 {captured(d.record.capturedAt,data?.asOf??'')}</p>
+            <p>{status(d.record.titleType)} · 最后采集 {captured(d.record.capturedAt,d.asOf??data?.asOf??'')}</p>
             <p>预约取件 {pickup(d.record)}</p>
             <p>{d.order ? '采购单 '+(d.order.statusLabel??'—')+' · 下单 '+time(d.order.orderedAt)+(d.order.hasDetail?' · 已采集详情':' · 暂无详情'):'未匹配采购单'}</p>
             {d.record.detailUrl && <a href={d.record.detailUrl} target="_blank" rel="noopener noreferrer">在 1688 查看争议详情 ↗</a>}
             <h3>同单其他退款</h3>
             {!d.related.length && '暂无关联记录'}
             {d.related.map(r=><Button key={r.refundId} variant="secondary" onPress={()=>select({accountId:d.record.accountId,refundId:r.refundId})}>
-              {r.refundId} · {status(r.titleType)} · {time(r.capturedAt)}</Button>)}
+              {r.refundId} · {status(r.titleType)} · {captured(r.capturedAt,d.asOf??data?.asOf??'')}</Button>)}
           </>}
         </Drawer.Body>
       </Drawer.Dialog></Drawer.Content>
@@ -151,6 +153,11 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
         <Drawer.Header><Drawer.Heading>采集日志</Drawer.Heading><Drawer.CloseTrigger aria-label="关闭日志"/></Drawer.Header>
         <Drawer.Body className="ar-body">
           <p>单页写入含更新，不能累加为退款笔数，也不代表完整同步。缺少日志不代表未运行。</p>
+          <form className="erp-toolbar" onSubmit={e=>{e.preventDefault();setLogAccount(logInput.trim());}}>
+            <Input aria-label="日志账号" placeholder="输入采购账号，留空查全部" maxLength={128} value={logInput} onChange={e=>setLogInput(e.target.value)}/>
+            <Button type="submit" isDisabled={logs.blocked}>查询日志</Button>
+          </form>
+          <p>当前范围 · {logAccount || '全部采购账号'}</p>
           <Feedback read={logs} name="采集日志"/>
           {logs.data?.length===0 && '暂无日志'}
           {logs.data?.map((e,i)=><div key={i}><strong>{e.accountId} · {results[e.result]} {e.result==='processed'?e.rowsWritten+' 行':''}</strong>

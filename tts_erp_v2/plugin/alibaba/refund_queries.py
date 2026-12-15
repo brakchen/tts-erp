@@ -255,7 +255,12 @@ def detail(session: Session, account: str, refund: str) -> dict | None:
                 O.account_id == R.account_id, O.order_id == R.order_id, R.order_id != ""
             ),
         )
-        .outerjoin(D, and_(D.account_id == O.account_id, D.order_id == O.order_id))
+        .outerjoin(
+            D,
+            and_(
+                D.account_id == R.account_id, D.order_id == R.order_id, R.order_id != ""
+            ),
+        )
         .where(R.account_id == account, R.refund_id == refund)
     ).one_or_none()
     if not row:
@@ -281,7 +286,7 @@ def detail(session: Session, account: str, refund: str) -> dict | None:
             "orderedAt": stamp(ordered),
             "hasDetail": details is not None,
         }
-        if header
+        if header is not None or details is not None
         else None,
         "related": related,
     }

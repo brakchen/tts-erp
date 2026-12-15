@@ -395,6 +395,10 @@ def test_replay_and_join(client, db_engine):
                 gmt_create=NOW,
             )
         )
+        session.add(
+            R(account_id="TEST_B", refund_id="TEST_orphan", order_id="TEST_only")
+        )
+        session.add(AlibabaOrderDetail(account_id="TEST_B", order_id="TEST_only"))
         session.add(AlibabaOrderDetail(account_id="TEST_B", order_id="TEST_P1"))
         session.commit()
     try:
@@ -405,6 +409,13 @@ def test_replay_and_join(client, db_engine):
             data["record"]["titleType"] == "TEST_second"
             and data["record"]["sameOrderCount"] == 2
         )
+        orphan = client.get(BASE + "/detail?accountId=TEST_B&refundId=TEST_orphan")
+        assert orphan.headers["X-Refund-As-Of"] == NOW.isoformat()
+        assert orphan.json()["data"]["order"] == {
+            "statusLabel": None,
+            "orderedAt": None,
+            "hasDetail": True,
+        }
         assert data["order"] == {
             "statusLabel": "TEST_right",
             "orderedAt": EXPECTED["asOf"],
@@ -416,6 +427,6 @@ def test_replay_and_join(client, db_engine):
                 conn.execute(
                     delete(model).where(
                         model.account_id.in_(["TEST_A", "TEST_B"]),
-                        model.order_id == "TEST_P1",
+                        model.order_id.in_(["TEST_P1", "TEST_only"]),
                     )
                 )
