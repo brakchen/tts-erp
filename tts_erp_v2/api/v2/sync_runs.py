@@ -76,7 +76,13 @@ class Target(BaseModel):
     attempts: list[Attempt] = Field(default_factory=list)
 
 
+class ReviewSummary(BaseModel):
+    action: str
+    created_at: datetime
+
+
 class Detail(Run):
+    reviews: list[ReviewSummary]
     recovery_action: Literal["review", "resolve", "replay"] | None
     targets: list[Target]
 
@@ -163,6 +169,22 @@ def _forecast_ids(job: SyncJob) -> dict[str, UUID] | None:
 
 
 def _reason(job: SyncJob) -> str | None:
+    extra = job.extra or {}
+    if job.job_name == "token.refresh" and extra.get("uncertain"):
+        return "授权续期结果待核查"
+    if job.job_name == "after_sales.reason_alert":
+        if extra.get("status") == "needs_review":
+            return "送达结果待核查"
+        if job.status == "skipped":
+            return {
+                "preview": "新版预览",
+                "channel_missing": "渠道缺失",
+                "config_missing": "配置缺失",
+                "disabled": "规则停用",
+                "busy": "评估中",
+                "no_delivery": "无待发送项",
+                "no_hits": "未命中",
+            }.get(extra.get("reason"))
     if job.job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed:
         return "部分归档失败，原始载荷保留"
     if job.job_name == "analytics.profit_forecast" and job.status == "skipped":
@@ -248,7 +270,18 @@ def run_detail(
         item.attempts.sort(key=lambda a: a.attempt)
     grant = request.scope.get("access_grant")
     action = None
+    reviews = []
     if grant and grant.allows(Role.ADMIN):
+        reviews = [
+            ReviewSummary(action=r.action, created_at=r.created_at)
+            for r in session.execute(
+                text("""
+                SELECT action,created_at FROM integration.sync_run_reviews
+                WHERE run_id=:id ORDER BY created_at
+            """),
+                {"id": run_id},
+            )
+        ]
         if row.status == "running":
             action = "review"
         elif row.status == "needs_review":
@@ -268,6 +301,7 @@ def run_detail(
     return Detail(
         **_summary(row).model_dump(),
         recovery_action=action,
+        reviews=reviews,
         targets=list(targets.values()),
     )
 
@@ -443,7 +477,9 @@ def resolve_run(
             raise HTTPException(422, "Outcome and failure count disagree")
         if body.outcome == "partial":
             archive = job_name == "raw.cold_archive"
-            if (not archive and job_name != "spu.image_mirror") or row.targets != ["system"]:
+            if (not archive and job_name != "spu.image_mirror") or row.targets != [
+                "system"
+            ]:
                 raise HTTPException(422, "Unsupported partial resolution")
             job = session.scalar(
                 select(SyncJob)

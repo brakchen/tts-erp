@@ -1472,3 +1472,9 @@ current price even when it comes from retained transaction history.
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
 兼容接口 `GET /v2/bi/cockpit` 允许单边日期。显式传 `profit_basis=shop_comparison` 时返回 `series[].forecast_profit`（四位小数的人民币字符串或 null）。经营日统一按越南时间，全部店铺的预测取对比名单，单店只计所选店铺。不传该参数时保留旧聚合响应。当前概览请求和日期规则见[经营驾驶舱概览](#经营驾驶舱概览)。
+
+### 管理页批次摘要
+
+`GET /v2/sync/jobs` 仍需 readwrite。每项 latest_run 可为空，有值时仅含 run_id、source、status，优先返回同名排队、执行或待核查批次，否则返回最近批次。last_status 是独立业务审计，next_expected_at 不能证明实际调度时间。暂停定时不撤回已排队任务。手动触发以返回的 run_id 核对，409 重新读取，网络中断后先核对再决定，禁止自动重提。
+
+批次详情 reviews 仅管理员可见动作与时间，其他角色收到空数组。核查证据、凭据及消息正文不对外返回。续期和售后提醒不接受店铺参数。未确认的外部结果进入 needs_review，详见[复查清单](../ops/system-jobs-followups.md)。

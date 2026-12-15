@@ -25,7 +25,7 @@
 | --- | --- |
 | 路径 | 225 |
 | 操作（method × path） | 250 |
-| 模型（components.schemas） | 148 |
+| 模型（components.schemas） | 150 |
 | 未进入 OpenAPI 的路由 | 10 |
 
 角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
@@ -5733,6 +5733,7 @@ Historical derived-table versions are not part of this live read model.
 | progress_at | string(date-time) nullable | 是 | — |
 | progress | string nullable | 是 | — |
 | actions | array<string const='cancel'> | 是 | — |
+| reviews | array<`ReviewSummary`> | 是 | — |
 | recovery_action | string enum[review, resolve, replay] nullable | 是 | — |
 | targets | array<`Target`> | 是 | — |
 
@@ -6071,6 +6072,14 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | businessContext | object nullable | 否 | — |
 | pagination | object nullable | 否 | — |
 | capturedAt | string(date-time) | 是 | — |
+
+### `LatestRunOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| run_id | integer | 是 | — |
+| source | string | 是 | — |
+| status | string | 是 | — |
 
 ### `LeaseRequest`
 
@@ -6426,6 +6435,13 @@ admin that triggered a particular change.
 | taskId | string nullable | 否 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | confirmedNotCreated | boolean | 否 | default=False |
 | note | string | 是 | minLength=1, maxLength=500 |
+
+### `ReviewSummary`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| action | string | 是 | — |
+| created_at | string(date-time) | 是 | — |
 
 ### `RoleCreate`
 
@@ -6785,6 +6801,7 @@ Registered scheduler job plus operator control state.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| latest_run | `LatestRunOut` | 否 | — |
 | job_name | string | 是 | — |
 | module_path | string | 是 | — |
 | entrypoint | string | 是 | — |
@@ -6794,6 +6811,7 @@ Registered scheduler job plus operator control state.
 | enabled | boolean | 是 | — |
 | scope_type | string | 是 | — |
 | last_status | `SyncJobStatusOut` | 是 | — |
+| is_exception | boolean | 是 | — |
 
 ### `SyncJobEnabledBody`
 

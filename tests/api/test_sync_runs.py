@@ -32,6 +32,12 @@ def test_list_cancel(api_client, db_engine, headers, readonly_key):
     url = f"{BASE}/{FX}/runs"
     old = seed(db_engine)
     rid = seed(db_engine, status="queued")
+    jobs = api_client.get("/v2/sync/jobs", headers=headers).json()["jobs"]
+    assert next(j for j in jobs if j["job_name"] == FX)["latest_run"] == {
+        "run_id": rid,
+        "source": "manual",
+        "status": "queued",
+    }
     path = f"{url}/{rid}"
     denied = {"Authorization": f"Bearer {readonly_key}"}
     assert api_client.get(url, headers=denied).status_code == 403
@@ -251,6 +257,9 @@ def test_mirror_counts(api_client, headers, db_engine, failed, reason):
     ) == (7, 0, failed)
     assert attempt["reason"] == reason
     assert attempt["display_status"] == ("partial" if failed else "succeeded")
+    jobs = api_client.get("/v2/sync/jobs", headers=headers).json()["jobs"]
+    current = next(j for j in jobs if j["job_name"] == name)
+    assert current["is_exception"] is bool(failed)
 
 
 @pytest.fixture
