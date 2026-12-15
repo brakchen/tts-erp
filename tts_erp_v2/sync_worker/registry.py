@@ -157,6 +157,7 @@ JOBS: dict[str, JobSpec] = {
     "after_sales.reason_alert": JobSpec(
         job_name="after_sales.reason_alert",
         module_path="tts_erp_v2.jobs.after_sales_reason_alert",
+        queued=True,
         interval_seconds=900,
         is_tiktok=False,
         entrypoint="run_scheduled",

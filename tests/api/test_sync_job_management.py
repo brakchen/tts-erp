@@ -296,6 +296,7 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
         "raw.cold_archive",
         "analytics.profit_forecast",
         "token.refresh",
+        "after_sales.reason_alert",
     ],
 )
 def test_pilot_submits_to_worker_without_api_execution(

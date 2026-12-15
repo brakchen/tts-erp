@@ -131,7 +131,10 @@ def _system_status(name: str, result: object) -> str:
     if not isinstance(result, dict):
         return "needs_review"
     if name == "token.refresh":
-        counts = [result.get(key) for key in ("scanned", "refreshed", "skipped", "failed", "uncertain")]
+        counts = [
+            result.get(key)
+            for key in ("scanned", "refreshed", "skipped", "failed", "uncertain")
+        ]
         if not all(type(n) is int and n >= 0 for n in counts):
             return "needs_review"
         scanned, refreshed, skipped, failed, uncertain = counts
@@ -141,6 +144,26 @@ def _system_status(name: str, result: object) -> str:
     status = result.get("status")
     if status == "failed":
         return "failed"
+    if name == "after_sales.reason_alert":
+        if status == "skipped" and result.get("reason") in (
+            "disabled",
+            "config_missing",
+            "channel_missing",
+            "preview",
+            "no_delivery",
+            "no_hits",
+            "busy",
+        ):
+            return "skipped"
+        sent = result.get("sent")
+        if (
+            status == "succeeded"
+            and type(sent) is int
+            and sent > 0
+            and result.get("failed") == 0
+        ):
+            return "succeeded"
+        return "needs_review"
     if name == "analytics.profit_forecast":
         from .forecast_schedule import result_status
 
@@ -204,7 +227,7 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
     try:
         result = _run_system_job(spec, factory, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - unknown outcomes must block replay
-        if spec.job_name == "token.refresh":
+        if spec.job_name in ("token.refresh", "after_sales.reason_alert"):
             return "needs_review"
         if spec.job_name == "analytics.profit_forecast":
             from tts_erp_v2.jobs.profit_forecast import ForecastStageError
@@ -232,25 +255,31 @@ def _execute_shops(
 
     gate = Gate()
     if spec.job_name == "tiktok.logistics":
+
         def check(session, shop, *, publishing=False):
             if not progress(factory, run_id, token):
                 raise RuntimeError("Lost run ownership")
             if shop not in _enumerate_tiktok_shops(session, strict=True):
                 raise RuntimeError("Shop authorization revoked")
-            if publishing and not session.scalar(text("""
+            if publishing and not session.scalar(
+                text("""
                 SELECT id FROM integration.sync_runs
                 WHERE id=:rid AND status='running' AND claim_id=:claim FOR UPDATE
-            """), {"rid": run_id, "claim": token}):
+            """),
+                {"rid": run_id, "claim": token},
+            ):
                 raise RuntimeError("Lost run ownership")
 
         gate.check = check
         with factory() as session:
-            remaining = session.scalar(text("""
+            remaining = session.scalar(
+                text("""
                 SELECT extract(epoch FROM max((extra->'logisticsV2'->>'cooldownUntil')::timestamptz)
                        - clock_timestamp())
                 FROM integration.sync_jobs
                 WHERE job_name='tiktok.logistics' AND extra->'logisticsV2'->>'cooldownUntil' IS NOT NULL
-            """))
+            """)
+            )
             if remaining and remaining > 0:
                 gate.stopped = True
                 gate.blocked_until = gate.clock() + float(remaining)
