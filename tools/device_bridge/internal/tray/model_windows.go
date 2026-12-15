@@ -15,10 +15,6 @@ type device struct {
 	Serial, Alias, ADBState string
 	Managed, RemoteAllowed  bool
 }
-type shop struct {
-	ID   int64
-	Name string
-}
 type state struct {
 	Status
 	CanManage, Register, PolicyAllowed                                                    bool
@@ -50,8 +46,7 @@ type model struct {
 	cfg                                config
 	devices, incoming                  []device
 	sessions                           []session
-	shops                              []shop
-	scope, lookup, seq                 int
+	seq                                int
 	expiry, nextPoll, deadline         time.Time
 	dirty, rendering, deferred         bool
 	editing, selected, active, op, rid string
@@ -71,6 +66,9 @@ func (p *panel) ask(op string, a args, v *int64) {
 	data, _ := json.Marshal(a)
 	switch op {
 	case "status", "devices", "config.show", "logs":
+	case "enroll":
+		p.enable(false, "register", "base", "token", "machine", "later")
+		p.note("正在连接 ERP…")
 	case "settings.set":
 		p.enable(false, "port", "days", "wifi")
 		p.note("正在保存…")
@@ -118,8 +116,8 @@ func (p *panel) fail(code string) {
 			p.note("当前账户无权访问设备服务。请右键托盘打开管理窗口，或联系管理员授权 TtsDeviceAgentUsers 组。")
 			return
 		}
-	case "enroll.shops":
-		p.forget()
+	case "enroll":
+		p.enable(p.manage, "register", "base", "token", "machine", "later")
 	case "settings.set":
 		p.enable(p.manage, "port", "wifi", "days")
 	case "device.set":
@@ -223,32 +221,6 @@ func (p *panel) reply(raw []byte) {
 			text = "暂无记录"
 		}
 		p.put("events", text)
-	case "enroll.shops":
-		var list struct{ Items []shop }
-		if !decode(&list) {
-			return
-		}
-		if p.lookup != p.scope {
-			p.op = ""
-			return
-		}
-		if len(list.Items) == 0 {
-			p.forget()
-			p.note("当前 Token 没有可用店铺")
-			break
-		}
-		p.shops = list.Items
-		var names []string
-		for _, item := range list.Items {
-			names = append(names, item.Name)
-		}
-		p.list("shops", names, -1)
-		if len(names) == 1 {
-			p.msg("shops", win.LB_SETSEL, 1, 0)
-		}
-		p.put("register", "确认注册")
-		p.note("请核对电脑名称和店铺")
-		p.expiry = time.Now().Add(180 * time.Second)
 	default:
 		var result struct {
 			File   string
@@ -271,7 +243,8 @@ func (p *panel) reply(raw []byte) {
 			p.navigate("devices")
 			p.changed()
 		case "enroll":
-			p.note("本机注册成功，正在同步 ERP 配置")
+			p.enable(true, "later")
+			p.note("已连接 ERP，正在同步配置")
 		}
 		p.op = ""
 		p.start()
@@ -284,9 +257,9 @@ func explain(code string) string {
 		"STALE_EPOCH": "启动代次已失效，请检查重复实例后重启服务", "ERP_HTTP_404": "接口不存在，请核对 ERP 地址和服务部署", "INVALID_TOKEN_INPUT": "请核对 ERP 地址和 Token",
 		"ERP_TOKEN_INVALID":        "Token 已失效或填写错误",
 		"ADMIN_TOKEN_REQUIRED":     "需要具有管理员权限的 ERP API Token",
-		"REGISTRATION_UNAVAILABLE": "当前 ERP 尚未启用 Token 注册，请核对地址和服务器版本",
+		"REGISTRATION_UNAVAILABLE": "未找到连接接口，请检查 ERP 地址或更新服务端",
 		"REGISTRATION_CONFLICT":    "本机注册记录冲突，请核对 ERP 主机记录",
-		"SHOP_DENIED":              "店铺权限已变化，请重新读取",
+		"SHOP_DENIED":              "此 Token 没有可用店铺，请在 ERP 后台检查权限",
 		"ERP_RATE_LIMIT":           "请求频繁，请稍后重试",
 		"PAUSE_NOT_SAVED":          "当前已暂停，保存失败，请在重启前重试。",
 		"FORBIDDEN":                "权限不足，请联系管理员",

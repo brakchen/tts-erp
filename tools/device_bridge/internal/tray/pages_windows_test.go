@@ -73,15 +73,11 @@ func TestNativeRegistration(t *testing.T) {
 		t.Fatal("missing EN_CHANGE")
 	}
 	p.msg("register", win.BM_CLICK, 0, 0)
-	if req.Op != "enroll.shops" {
-		t.Fatal(req.Op)
+	var a map[string]any
+	if req.Op != "enroll" || json.Unmarshal(req.Args, &a) != nil || len(a) != 4 || a["base"] != "https://chen.daqiangplatform.com/tts" || a["token"] != "dummy" || a["displayName"] != "test" || a["confirm"] != true || p.text("token") != "" || p.fields["shops"] != 0 {
+		t.Fatal("expected one-step connection without shop selection")
 	}
-	reply(`{"items":[{"id":15,"name":"测试店铺"}]}`)
-	p.msg("register", win.BM_CLICK, 0, 0)
-	var a struct{ ShopPks []int64 }
-	if req.Op != "enroll" || json.Unmarshal(req.Args, &a) != nil || len(a.ShopPks) != 1 || a.ShopPks[0] != 15 || p.text("token") != "" {
-		t.Fatal("scope or cleanup")
-	}
+	p.fail("ERP_TOKEN_INVALID")
 	p.put("token", "dummy")
 	if !p.unsaved {
 		t.Fatal("missing EN_CHANGE")
@@ -148,18 +144,20 @@ func TestNativePermissionsAndResults(t *testing.T) {
 	}
 }
 
-func TestNativeShopScopeChange(t *testing.T) {
+func TestNativeAddressChange(t *testing.T) {
 	p := hiddenPanel(t, 96)
-	p.send = func(localapi.Request) {}
 	p.online = true
 	p.manage = true
 	p.state.Register = true
 	p.navigate("pair")
 	p.put("token", "dummy")
-	p.msg("register", win.BM_CLICK, 0, 0)
 	p.put("base", "https://invalid.example")
-	p.reply([]byte(`{"id":"` + p.rid + `","data":{"items":[{"id":1,"name":"stale"}]}}`))
-	if len(p.shops) > 0 || p.text("token") != "" || p.unsaved {
-		t.Fatal("stale token or scope")
+	if p.text("token") != "" || p.unsaved {
+		t.Fatal("token must be cleared on address change")
+	}
+	p.put("token", "dummy")
+	p.msg("later", win.BM_CLICK, 0, 0)
+	if p.page != "devices" || p.text("token") != "" {
+		t.Fatal("defer")
 	}
 }

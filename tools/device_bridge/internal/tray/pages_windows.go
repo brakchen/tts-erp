@@ -51,7 +51,7 @@ func (p *panel) input(page, key, label string, y, limit int, style co.WS) {
 	p.msg(key, win.EM_SETLIMITTEXT, uintptr(limit), 0)
 }
 func (p *panel) buildPages() {
-	p.button("", "again", "注册本机", -150, 60, 126)
+	p.button("", "again", "连接 ERP", -150, 60, 126)
 	const list = win.LBS_NOTIFY | win.LBS_NOINTEGRALHEIGHT | win.WS_VSCROLL
 	p.label("devices", "summary", "", 23, 145, -316)
 	p.button("devices", "pause", "暂停本机远控", -298, 136, 144)
@@ -88,23 +88,30 @@ func (p *panel) buildPages() {
 	p.put("base", "https://chen.daqiangplatform.com/tts")
 	p.input("pair", "token", "ERP API Token", 231, 2048, win.ES_PASSWORD)
 	p.input("pair", "machine", "电脑名称", 277, 64, 0)
-	p.label("pair", "scope", "授权店铺（多选）", 24, 330, 150)
-	p.add("pair", "shops", "LISTBOX", "", 176, 325, -26, -128, list|win.LBS_MULTIPLESEL)
-	p.label("pair", "privacy", "管理员 Token 仅用于首次注册，三分钟后自动清除。注册后使用本机独立凭证。", 176, -118, -20)
-	p.button("pair", "later", "稍后注册", 176, -84, 132)
-	p.button("pair", "register", "读取店铺", 322, -84, 160)
+	p.label("pair", "privacy", "使用管理员 API Token 连接。手机与店铺的绑定在 ERP 后台管理。", 176, 332, -22)
+	p.button("pair", "register", "连接 ERP", 176, 394, 160)
+	p.button("pair", "later", "稍后连接", 350, 394, 128)
 	p.send = p.dispatch
 }
 func (p *panel) navigate(page string) {
+	enterPair := page == "pair" && p.page != page
 	p.show(page)
 	ready := p.online
-	p.enable(ready && p.manage, "edit", "save", "sync", "export", "port", "days", "wifi", "register", "machine", "base", "token", "shops")
+	p.enable(ready && p.manage, "edit", "save", "sync", "export", "port", "days", "wifi", "register", "machine", "base", "token")
 	p.enable(ready && p.manage && len(p.devices) > 0, "edit")
 	p.enable(ready && p.manage && p.dirty, "discard")
 	p.enable(ready && (!p.state.Paused || p.manage), "pause")
 	p.enable(ready && len(p.sessions) > 0, "disconnect")
 	if page == "pair" || !ready || !p.manage || !p.state.Register {
 		p.fields["again"].ShowWindow(co.SW_HIDE)
+	}
+	if page == "pair" {
+		for _, key := range []string{"devicesTab", "logsTab", "configTab", "host", "refresh"} {
+			p.fields[key].ShowWindow(co.SW_HIDE)
+		}
+		if enterPair {
+			p.fields["token"].SetFocus()
+		}
 	}
 	if page == "edit" {
 		p.enable(false, "devicesTab", "configTab", "logsTab", "refresh", "again")
@@ -119,14 +126,8 @@ func (p *panel) changed() { p.unsaved = p.dirty || p.page == "edit" || !p.expiry
 func (p *panel) forget() {
 	p.expiry = time.Time{}
 	p.put("token", "")
-	p.resetScope()
+
 	p.changed()
-}
-func (p *panel) resetScope() {
-	p.scope++
-	p.shops = nil
-	p.list("shops", nil, -1)
-	p.put("register", "读取店铺")
 }
 func (p *panel) event(k string, code int) {
 	if p.rendering {
@@ -135,7 +136,7 @@ func (p *panel) event(k string, code int) {
 	if code == win.EN_CHANGE {
 		switch k {
 		case "token":
-			p.resetScope()
+
 			p.expiry = time.Time{}
 			if p.text("token") != "" {
 				p.expiry = time.Now().Add(3 * time.Minute)
@@ -257,26 +258,12 @@ func (p *panel) register() {
 		p.note("请核对 HTTPS 地址和 Token")
 		return
 	}
-	a := args{"base": base, "token": token}
-	if len(p.shops) == 0 {
-		p.lookup = p.scope
-		p.ask("enroll.shops", a, nil)
-		return
-	}
-	var ids []int64
-	for i, shop := range p.shops {
-		if p.msg("shops", win.LB_GETSEL, uintptr(i), 0) == 1 {
-			ids = append(ids, shop.ID)
-		}
-	}
 	name := strings.TrimSpace(p.text("machine"))
-	if len(ids) == 0 || name == "" {
-		p.note("请填写电脑名称并选择店铺")
+	if name == "" {
+		p.note("请填写电脑名称")
 		return
 	}
-	a["displayName"] = name
-	a["confirm"] = true
-	a["shopPks"] = ids
+	a := args{"base": base, "token": token, "displayName": name, "confirm": true}
 	p.forget()
 	p.ask("enroll", a, &p.state.LocalVersion)
 }
@@ -295,8 +282,19 @@ func (p *panel) render() {
 	if !s.CanManage {
 		role = "操作员 · 右键托盘可打开管理窗口"
 	}
-	p.put("state", title+"    /    "+s.Label()+"    ·    "+role)
+	if s.Register {
+		if s.CanManage {
+			p.put("state", title+"    /    未连接 ERP")
+		} else {
+			p.put("state", "未连接 ERP    ·    请右键托盘，以管理员身份打开管理窗口")
+		}
+	} else {
+		p.put("state", title+"    /    "+s.Label()+"    ·    "+role)
+	}
 	p.put("host", fmt.Sprintf("%s    %s    最近上报 %s    %s", s.Hostname, s.AgentID, clock(s.LastReport), explain(s.LastError)))
+	if s.Register {
+		p.put("host", s.Hostname)
+	}
 	p.put("pause", map[bool]string{true: "解除暂停", false: "暂停本机远控"}[s.Paused])
 	var rows []string
 	count, sel := 0, 0
@@ -367,7 +365,7 @@ func (p *panel) render() {
 		p.forget()
 		page = "devices"
 	}
-	if s.CanManage && s.Register && p.text("machine") == "" {
+	if s.CanManage && s.Register && p.page != "pair" && p.text("machine") == "" {
 		p.put("machine", s.Hostname)
 	}
 	p.navigate(page)
