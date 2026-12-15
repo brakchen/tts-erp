@@ -17,3 +17,7 @@ E12 待授权实验机 A/B 合成页面，用 Go 固定 A 读取锁定版本实�
 alembic/versions/0122_device_agents.py、tts_erp_v2/db/models/{device_agents,__init__}.py、tests/device_agents/test_schema.py。新增主机、店铺范围、观测、配对四表。无回填、权限或 API 变化。旧路径无需切换，回退应用保留表。
 WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra fast tests/device_agents tests/publishing_daily/test_device_{presence,control,bindings}.py，35 通过（~/astra4.log）。独立模板建库，另在事务独立 schema 重放升级并检查旧绑定；验证同串跨节点、重复、状态及负序号。Ruff 已检查。远端 CI 未运行。
 用户补充覆盖 01 USB 限制。T02/T03/T16/T19/T22/T23/T26 须同时支持 USB 和明确授权的 Wi-Fi ADB（默认 5555），同机两链路按硬件 serial 去重，地址不得充当绑定主键。Windows 两个 ADB Interface，5037 仅一条 offline。待补真机。下一卡 T05。
+
+## T05 PASS 本地 · T04 a820c626
+0123_device_routes 增量迁移，models/device_routes.py、__init__.py、publishing_daily.py，tests/device_agents/test_routes.py。凭证部分唯一索引、请求、路由、策略、版本、回执、票和事件；旧租约只加四个可空字段。无权限和接口变更。前进式回退关闭新入口，保留表和审计，授权确认后恢复旧路径。
+WSL 首次 PostgreSQL 启动未就绪，重试 PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_{presence,control,bindings}.py 36 通过（~/astra5.log）。含并发连接竞争同一路由、重复凭证、两版历史和旧租约。Ruff 检查通过。下一卡 T06，依赖 T04/T05。CI 未跑。
