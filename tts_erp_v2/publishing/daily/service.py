@@ -54,6 +54,7 @@ from tts_erp_v2.publishing.daily.repository import (
     advisory_lock,
     batch_get,
     require_legacy,
+    worker_scope,
     database_now,
     enqueue,
     execution_session,
@@ -606,27 +607,36 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
     token = require_text(params, "sessionToken", max_length=1000)
     if len(token) < 32:
         raise DailyError("SESSION_TOKEN_TOO_SHORT", 422)
-    if str(params.get("protocolVersion", "1")) != "1":
+    protocol = str(params.get("protocolVersion", "1"))
+    if protocol not in {"1", "2"}:
         raise DailyError("UNSUPPORTED_PROTOCOL_VERSION", 422)
+    grant = session.get(DailyExecutorGrant, actor, populate_existing=True, with_for_update={"read": True})
+    if not grant or not grant.enabled:
+        raise DailyError("EXECUTOR_GRANT_REQUIRED", 403)
+    resources, operations, shops = (params.get(k, []) for k in ("resources", "operations", "shopPks"))
+    if not all(isinstance(v, list) for v in (resources, operations, shops)):
+        raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
+    if any(not isinstance(v, str) for v in resources + operations) or any(type(v) is not int for v in shops):
+        raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
+    if protocol == "2":
+        if not inventory_flags()[0]:
+            raise DailyError("INVENTORY_DISABLED", 403)
+        worker_scope(session, grant, resources, shops)
+    elif any(r.startswith("daily-shop:") for r in resources) or not set(resources).issubset(grant.resources):
+        raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
+    if not set(operations).issubset(grant.operations) or not set(shops).issubset(grant.shop_pks):
+        raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
+    if not resources or not operations or not shops or not set(operations).issubset(OPERATIONS):
+        raise DailyError("EMPTY_OR_UNSUPPORTED_EXECUTOR_SCOPE", 422)
+    previous = session.scalar(select(DailyExecutionSession).where(
+        DailyExecutionSession.actor == actor, DailyExecutionSession.request_id == params.get("requestId")))
+    if previous and previous.grant_version != grant.version:
+        raise DailyError("EXECUTOR_GRANT_REVOKED", 403)
 
     def execute() -> dict:
-        grant = session.get(DailyExecutorGrant, actor)
-        if grant is None or not grant.enabled:
-            raise DailyError("EXECUTOR_GRANT_REQUIRED", 403)
-        resources = params.get("resources", [])
-        operations = params.get("operations", [])
-        shops = params.get("shopPks", [])
-        if not all(isinstance(v, list) for v in (resources, operations, shops)):
-            raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
-        if any(not isinstance(v, str) for v in resources + operations) or any(type(v) is not int for v in shops):
-            raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
-        if not set(resources).issubset(grant.resources) or not set(operations).issubset(grant.operations) or not set(shops).issubset(grant.shop_pks):
-            raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
-        if not resources or not operations or not shops or not set(operations).issubset(OPERATIONS):
-            raise DailyError("EMPTY_OR_UNSUPPORTED_EXECUTOR_SCOPE", 422)
         row = DailyExecutionSession(
             actor=actor, request_id=params["requestId"], token_hash=hashlib.sha256(token.encode()).hexdigest(),
-            client_instance=require_text(params, "clientInstance"), protocol_version="1",
+            client_instance=require_text(params, "clientInstance"), protocol_version=protocol,
             resources=sorted(set(resources)), operations=sorted(set(operations)), shop_pks=sorted(set(shops)), grant_version=grant.version,
         )
         session.add(row)

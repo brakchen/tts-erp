@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 225 |
-| 操作（method × path） | 250 |
+| 路径 | 227 |
+| 操作（method × path） | 252 |
 | 模型（components.schemas） | 148 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
+角色分布：公开 6 / readonly 114 / readwrite 129 / admin 3
 
 ## 端点
 
@@ -2386,6 +2386,31 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 ```
 
 ### `POST /v2/daily-video/executor/claim` — Claim
+
+- 角色：`readwrite`
+- 标签：daily-video
+
+请求体（必填）：`application/json` → object
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/daily-video/executor/day-context` — Day Context
+
+- 角色：`readonly`
+- 标签：daily-video
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+
+### `POST /v2/daily-video/executor/days/begin` — Begin Day
 
 - 角色：`readwrite`
 - 标签：daily-video

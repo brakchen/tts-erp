@@ -135,3 +135,9 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 ### 每日清单模式隔离
 
 DAILY_INVENTORY_ENABLED 和 DAILY_INVENTORY_SUBMIT 默认关闭，仅值 1 表示开启，后者依赖前者。本阶段没有 v2 提交入口。旧建批接口不接受 executionMode。服务端依据已存 policy.executionMode 隔离新模式，旧命令冲突返回 409 EXECUTION_MODE_CONFLICT，旧执行器跳过新任务。关停时保留历史批次，禁止当日作废重建。
+
+### 协调授权和业务日
+
+仅管理员可另行授予 coordinate_daily 或 daily-shop:<shopPk>，禁止自授予。协调端用 Bearer 调用 GET /v2/daily-video/executor/day-context 和 POST /v2/daily-video/executor/days/begin，后者提交 requestId、businessDate、protocolVersion 数字 2 和 hostId。会话注册仍只上送一条具体 device:<serial>，并限定一个店。协调权限不可作为动作领取。
+
+DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHOPS（逗号分隔店主键）、DAILY_INVENTORY_TZ（IANA 时区）、DAILY_INVENTORY_START（当地 HH:MM），可选 DAILY_INVENTORY_STOP 提前截止，否则次日零点截止。上线前核对 day-context 店集合与配置全集，缺店先检查 grant。首次建批后冻结店范围和时段。同日存在已作废批次时本阶段保守拒绝切换。
