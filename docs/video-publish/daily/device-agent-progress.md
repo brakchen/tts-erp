@@ -271,3 +271,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.10 T25 隔离 ERP 与 Windows 节点 TLS 直连测试通过，shops 200、register 201、独立启动与网关连接、配置 v1 applied 回执通过。证据 package-2.0.10/e2e/run.log，下一项 T33。
 - 2.0.10 T33 单页安装与可选登录启动，默认授予桌面操作权限，按需打开注册窗口。新装及更新表单、迁移切换、模拟注册表开关四次通过，EXE 默认和中文路径预检 0，UNC 与缺参数拒绝。下一项 T34。
 - 2.0.10 T34 内部测试包校验通过，Windows x64 EXE SHA256 95f89775636b12fc98494426a09063b174d2fe05fe46a16c86ce5b9d02083866。Go vet、全测和三档缩放、隔离库 56 项及 T25 通过。隐藏窗口测试托盘进程树专用内存 45.7 → 261.3 → 47 MiB，WebView2 数量 0 → 6 → 0。证据 package-2.0.10。待独立 Windows 机器验证 UAC 安装、升级、登录与卸载，需配套 ERP 后端。未覆盖本机服务、未合并部署。
+- 2.0.11 T21 Windigo 原生窗口外壳，移除 HTML 与浏览器依赖，保留后台托盘和单实例，三档隐藏控件创建、Go vet/test、Windows 与 Linux 编译通过。下一项 T22 填充页面。

@@ -21,4 +21,3 @@ func (s Status) Label() string {
 		return "需要处理"
 	}
 }
-func trusted(origin string) bool { return origin == "about:blank" }

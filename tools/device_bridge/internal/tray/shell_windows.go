@@ -2,14 +2,15 @@ package tray
 
 import (
 	"context"
-	_ "embed"
+
 	"encoding/json"
 	"errors"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 	"github.com/lxn/win"
-	"github.com/wailsapp/go-webview2/pkg/edge"
+	"github.com/rodrigocfd/windigo/co"
+	"github.com/rodrigocfd/windigo/ui"
 
-	"github.com/wailsapp/go-webview2/webviewloader"
+	native "github.com/rodrigocfd/windigo/win"
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
@@ -17,9 +18,6 @@ import (
 	"time"
 	"unsafe"
 )
-
-//go:embed index.html
-var page string
 
 const title = "TTS ERP · 安卓设备助手"
 const notify = win.WM_APP + 1
@@ -29,78 +27,18 @@ const openWindow = win.WM_APP + 3
 func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 type shell struct {
-	*edge.Chromium
-	hwnd                        win.HWND
-	icon                        win.NOTIFYICONDATA
-	taskbar                     uint32
-	messages                    chan []byte
-	windowOnly, unsaved         bool
-	ready                       bool
+	panel               *panel
+	dpi                 int
+	hwnd                win.HWND
+	icon                win.NOTIFYICONDATA
+	taskbar             uint32
+	messages            chan []byte
+	windowOnly, unsaved bool
+
 	manage, online, adminWindow bool
 	ctx                         context.Context
 }
 
-func (s *shell) browser() bool {
-	if version, err := webviewloader.GetAvailableCoreWebView2BrowserVersionString(""); err != nil || version == "" {
-		return false
-	}
-	b := edge.NewChromium()
-	base, e := os.UserCacheDir()
-	if e != nil {
-		return false
-	}
-	b.DataPath = filepath.Join(base, "TtsDeviceAgent", "WebView2")
-	if s.adminWindow {
-		b.DataPath += "Management"
-	}
-	b.SetErrorCallback(func(error) {})
-	if !b.Embed(uintptr(s.hwnd)) {
-		return false
-	}
-	settings, err := b.GetSettings()
-	if err != nil {
-		return false
-	}
-	settings.PutAreDevToolsEnabled(false)
-	settings.PutAreDefaultContextMenusEnabled(false)
-	settings.PutAreHostObjectsAllowed(false)
-	b.AllowExternalDrag(false)
-	b.PutIsPasswordAutosaveEnabled(false)
-	b.PutIsGeneralAutofillEnabled(false)
-	core, e := b.GetController().GetCoreWebView2()
-	if e != nil {
-		return false
-	}
-	if !restrictNavigation(core) {
-		return false
-	}
-	s.Chromium = b
-	b.MessageCallback = func(msg string, _ *edge.ICoreWebView2, a *edge.ICoreWebView2WebMessageReceivedEventArgs) {
-		source, e := a.GetSource()
-		if e != nil || !trusted(source) || len(msg) > localapi.Limit {
-			return
-		}
-		var req localapi.Request
-		if localapi.Decode([]byte(msg), &req) != nil {
-			return
-		}
-		switch req.Op {
-		case "dirty", "clean":
-			s.unsaved = req.Op == "dirty"
-			return
-		case "hide":
-			win.PostMessage(s.hwnd, win.WM_CLOSE, 0, 0)
-			return
-		case "status", "devices", "config.show", "config.sync", "device.set", "settings.set", "enroll.shops", "enroll", "pause", "resume", "disconnect", "diagnose", "logs":
-		default:
-			return
-		}
-		go s.call(req)
-	}
-	b.NavigateToString(page)
-	b.Resize()
-	return true
-}
 func (s *shell) call(r localapi.Request) {
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
@@ -125,7 +63,6 @@ func (s *shell) tip(label string) {
 	win.Shell_NotifyIcon(win.NIM_MODIFY, &s.icon)
 }
 func (s *shell) open() {
-	// Keep the notification icon entirely native; the window owns WebView2's lifetime.
 	if !s.windowOnly {
 		exe, err := os.Executable()
 		if err != nil || !win.ShellExecute(s.hwnd, wide("open"), wide(exe), wide("--window"), wide(filepath.Dir(exe)), win.SW_SHOWNORMAL) {
@@ -133,17 +70,22 @@ func (s *shell) open() {
 		}
 		return
 	}
-	if !s.ready {
-		s.ready = s.browser()
-	}
-	if !s.ready {
-		win.MessageBox(s.hwnd, wide("窗口初始化失败。请检查 Microsoft Edge WebView2 Runtime 和用户缓存目录后重试。设备服务仍独立运行。"), wide(title), win.MB_ICONWARNING)
-		win.DestroyWindow(s.hwnd)
-		return
+	if s.panel == nil {
+		p, err := newPanel(s, s.dpi)
+		if err != nil {
+			win.MessageBox(s.hwnd, wide("无法创建原生窗口。请重试或修复安装。"), wide(title), win.MB_ICONWARNING)
+			win.DestroyWindow(s.hwnd)
+			return
+		}
+		s.panel = p
+		r, _ := native.HWND(s.hwnd).GetClientRect()
+		p.layout(int(r.Right), int(r.Bottom))
+		win.SetTimer(s.hwnd, 1, 1000, 0)
+		p.start()
 	}
 	win.ShowWindow(s.hwnd, win.SW_RESTORE)
 	win.SetForegroundWindow(s.hwnd)
-	s.Resize()
+
 }
 func trayCommands(manage, online bool) []uint32 {
 	ids := []uint32{1}
@@ -236,10 +178,25 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 					msg = "当前已暂停，但未能保存。请在重启前重试。"
 				}
 				win.MessageBox(s.hwnd, wide(msg), wide(title), win.MB_OK)
-			} else if s.ready {
-				s.Eval("window.agentReply?.(" + string(data) + ")")
+			} else if s.panel != nil {
+				s.panel.reply(data)
 			}
 		default:
+		}
+	case win.WM_COMMAND:
+		if s.panel != nil {
+			s.panel.command(w)
+		}
+	case win.WM_TIMER:
+		if s.panel != nil {
+			s.panel.tick()
+		}
+	case win.WM_GETMINMAXINFO:
+		if s.windowOnly && s.dpi > 0 {
+			info := ui.WmGetMinMaxInfo{Raw: ui.Wm{LParam: native.LPARAM(l)}}.Info()
+			info.PtMinTrackSize = native.POINT{X: int32(880 * s.dpi / 96), Y: int32(610 * s.dpi / 96)}
+		} else {
+			return win.DefWindowProc(h, msg, w, l)
 		}
 	case win.WM_CLOSE:
 		if s.unsaved && win.MessageBox(h, wide("尚有未保存的内容，确定放弃并关闭窗口？"), wide(title), win.MB_YESNO|win.MB_ICONQUESTION|win.MB_DEFBUTTON2) != win.IDYES {
@@ -249,10 +206,13 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	case win.WM_SIZE:
 		if w == 1 /* SIZE_MINIMIZED */ {
 			return 0
-		} else if s.ready {
-			s.Resize()
+		} else if s.panel != nil {
+			s.panel.layout(int(l&65535), int(l>>16))
 		}
 	case win.WM_DESTROY:
+		if s.panel != nil {
+			s.panel.dispose()
+		}
 		if !s.windowOnly {
 			win.Shell_NotifyIcon(win.NIM_DELETE, &s.icon)
 		}
@@ -296,12 +256,17 @@ func Run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &shell{windowOnly: windowOnly, adminWindow: adminWindow, ctx: ctx, messages: make(chan []byte, 32), taskbar: win.RegisterWindowMessage(wide("TaskbarCreated"))}
-	wc := win.WNDCLASSEX{LpfnWndProc: windows.NewCallback(s.proc), HInstance: win.GetModuleHandle(nil), LpszClassName: class, HIcon: win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))}
+	s.dpi = 96
+	if windowOnly {
+		native.SetProcessDpiAwarenessContext(co.DPI_AWARENESS_CONTEXT_SYSTEM_AWARE)
+		s.dpi = max(72, min(native.GetDpiForSystem(), int(win.GetSystemMetrics(win.SM_CXSCREEN))*96/900, int(win.GetSystemMetrics(win.SM_CYSCREEN)-60)*96/630))
+	}
+	wc := win.WNDCLASSEX{HbrBackground: win.HBRUSH(win.COLOR_BTNFACE + 1), HCursor: win.LoadCursor(0, win.MAKEINTRESOURCE(win.IDC_ARROW)), LpfnWndProc: windows.NewCallback(s.proc), HInstance: win.GetModuleHandle(nil), LpszClassName: class, HIcon: win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
 		return errors.New("TRAY_CLASS")
 	}
-	s.hwnd = win.CreateWindowEx(0, class, wide(title), win.WS_OVERLAPPEDWINDOW, win.CW_USEDEFAULT, win.CW_USEDEFAULT, 1080, 760, 0, 0, wc.HInstance, nil)
+	s.hwnd = win.CreateWindowEx(0, class, wide(title), win.WS_OVERLAPPEDWINDOW|win.WS_CLIPCHILDREN, win.CW_USEDEFAULT, win.CW_USEDEFAULT, int32(900*s.dpi/96), int32(630*s.dpi/96), 0, 0, wc.HInstance, nil)
 	if s.hwnd == 0 {
 		return errors.New("TRAY_WINDOW")
 	}
@@ -324,6 +289,9 @@ func Run() error {
 	}
 	var m win.MSG
 	for win.GetMessage(&m, 0, 0, 0) > 0 {
+		if windowOnly && win.IsDialogMessage(s.hwnd, &m) {
+			continue
+		}
 		win.TranslateMessage(&m)
 		win.DispatchMessage(&m)
 	}

@@ -8,9 +8,4 @@ func TestStatus(t *testing.T) {
 			t.Fatal(want)
 		}
 	}
-	for _, origin := range []string{"https://example.invalid", "file://evil", "about:blank#x"} {
-		if trusted(origin) {
-			t.Fatal(origin)
-		}
-	}
 }
