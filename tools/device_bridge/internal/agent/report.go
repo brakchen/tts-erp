@@ -13,6 +13,10 @@ import (
 )
 
 type Local struct {
+	Version int64
+	Aliases map[string]string
+	LogDays int
+	ADBDir  string
 	Managed map[string]bool
 	Paused  bool
 	Port    int

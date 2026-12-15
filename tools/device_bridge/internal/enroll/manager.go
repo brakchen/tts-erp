@@ -69,6 +69,12 @@ func (m *Manager) save(id identity) error {
 	return nil
 }
 func (m *Manager) Pair(ctx context.Context, base, code string) error {
+	if err := m.Stage(base, code); err != nil {
+		return err
+	}
+	return m.Resume(ctx)
+}
+func (m *Manager) Stage(base, code string) error {
 	if !erp.ValidBase(base) || !codePattern.MatchString(code) {
 		return errors.New("INVALID_PAIRING")
 	}
@@ -76,7 +82,7 @@ func (m *Manager) Pair(ctx context.Context, base, code string) error {
 	err := credential.Load(m.dir, file, &old)
 	if err == nil {
 		if old.Code == code && old.Base == base {
-			return m.Resume(ctx)
+			return nil
 		}
 		if old.AgentID != "" && !old.Repair {
 			return errors.New("ALREADY_PAIRED")
@@ -87,7 +93,7 @@ func (m *Manager) Pair(ctx context.Context, base, code string) error {
 	if err := m.save(identity{Base: base, Installation: ID(), Token: token(), RequestID: ID(), Code: code, SignupVersion: Version}); err != nil {
 		return err
 	}
-	return m.Resume(ctx)
+	return nil
 }
 func (m *Manager) Resume(ctx context.Context) error {
 	var id identity

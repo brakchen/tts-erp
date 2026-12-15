@@ -183,6 +183,7 @@ jobs:
         run: |
           GOOS=windows GOARCH=amd64 go build -o /tmp/agent.exe ./cmd/agent
           GOOS=linux GOARCH=amd64 go build -o /tmp/agent ./cmd/agent
+          GOOS=linux GOARCH=amd64 go build -o /tmp/agentctl ./cmd/agentctl
 
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
   # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。

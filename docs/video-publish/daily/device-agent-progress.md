@@ -73,3 +73,7 @@ internal/agentconfig/{pull,pull_test}.go、internal/agent/{runtime,connected_tes
 ## T18 PASS 模拟 · T17 1c0df5e9
 internal/agent/{delivery,delivery_test,runtime,connected_test}.go。按基址和主机隔离原子缓存，重启先恢复采集，在线核对及回执确认后才允许远控。本地暂停、断连钩子由 T19 和流组件接线。配置 GET、实际调度、POST config-acks 与心跳版本通过模拟 TLS 验证。
 E07/E08 假时钟发送时间 0、30、46、61 秒（31 秒切换），磁盘满、准备失败、同版恢复、回执丢失重启同请求重发、归档和缓存隔离通过。T14 vet/test、三构建、交付包 check.py 7 项通过。未与真实 ERP 联调，T25 仍需端到端。下一卡 T19。真机 T02、T03 仍 WAIT-HW。
+
+## T19 PASS 本地模拟 · T18 c1397ad9
+cmd/agentctl、internal/localapi、internal/agent/{controller,controller_test,report,runtime}.go、internal/enroll/manager.go、go.mod/sum、CI 增 Linux CLI。Windows 复用 https://github.com/Microsoft/go-winio v0.6.2（MIT，兼容 Go 1.24，拒绝远程连接），组 TtsDeviceAgentUsers 与管理员，管道客户端身份校验。Linux 0660 套接字由服务组控制，SO_PEERCRED 验 root。写入版本化，注册和设备参数用 stdin，移除先触发停止再唤醒快照。日志仅含受控本地事件，诊断固定文件。ADB 目录仅允许随包 platform-tools，查询使用本机端口，不重启共享 ADB。
+T14 vet/test 和三构建加 GOOS=linux GOARCH=amd64 go build -o 临时文件 ./cmd/agentctl 均通过。Windows 实际临时管道取身份和非法写测试，WSL 交叉编译测试二进制 localapi、agent、adb、agentconfig 12 项通过。真实安装账户矩阵、服务断开及活动流停止仍待验证。下一卡 T20 软件部分，T02 真机门未过。

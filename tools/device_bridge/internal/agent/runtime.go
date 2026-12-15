@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
@@ -15,6 +16,21 @@ import (
 
 // Serve serializes identity changes. One boot request ID survives transient retries.
 func Serve(ctx context.Context, dir string) error {
+	c := &Controller{Dir: dir, State: "starting", Wake: make(chan struct{}, 1), Presence: 30, Poll: 60}
+	if err := credential.Load(dir, "local.dat", &c.Local); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	l, err := localapi.Listen()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		if localapi.Serve(ctx, l, c.handle) != nil && ctx.Err() == nil {
+			cancel()
+		}
+	}()
 	m := enroll.New(dir, HTTPClient())
 	var retry int
 	var seq int64
@@ -27,7 +43,7 @@ func Serve(ctx context.Context, dir string) error {
 			err = m.Boot(ctx)
 		}
 		if err == nil {
-			err = connected(ctx, dir, m, &seq)
+			err = runConnected(ctx, dir, m, &seq, c)
 		}
 		if errors.Is(err, ErrStale) {
 			slog.Warn("stale instance stopped")
@@ -37,8 +53,24 @@ func Serve(ctx context.Context, dir string) error {
 		if err != nil {
 			if errors.Is(err, enroll.ErrUnpaired) || errors.Is(err, enroll.ErrRepair) || errors.Is(err, credential.ErrDecode) || errors.Is(err, credential.ErrAccess) {
 				slog.Warn("agent requires local attention", "code", err.Error())
-				return Wait(ctx)
+				c.mu.Lock()
+				c.LastError = err.Error()
+				c.State = "attention"
+				c.Register = errors.Is(err, enroll.ErrUnpaired) || errors.Is(err, enroll.ErrRepair)
+				c.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-c.Wake:
+					m = enroll.New(dir, HTTPClient())
+					seq = 0
+					continue
+				}
 			}
+			c.mu.Lock()
+			c.State = "retrying"
+			c.LastError = err.Error()
+			c.mu.Unlock()
 			slog.Warn("identity sync failed", "code", err.Error())
 			delay = max(backoff(retry), m.RetryAfter)
 			retry++
@@ -65,10 +97,31 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 	if err := credential.Load(dir, "local.dat", &cfg); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	return runConnected(ctx, dir, m, seq, &Controller{Dir: dir, Local: cfg})
+}
+func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64, c *Controller) error {
+	c.mu.Lock()
+	cfg := c.Local
+	c.State = "connected"
+	c.LastError = ""
+	c.Register = false
+	c.MaskedID = "..." + m.AgentID()[len(m.AgentID())-6:]
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); c.Trigger = nil; c.State = "disconnected"; c.mu.Unlock() }()
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
 	reporter.Seq = *seq
 	worker := NewDelivery(dir, m.Base(), m.AgentID(), m.Do, reporter)
+	c.mu.Lock()
+	c.Trigger = worker.Trigger
+	c.mu.Unlock()
+	worker.Disconnect = func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.Stop != nil {
+			c.Stop(c.SID)
+		}
+	}
 	worker.Pause(cfg.Paused)
 	defer worker.block()
 	defer func() { *seq = reporter.Seq }()
@@ -90,6 +143,18 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 			}
 			return err
 		}
+		c.mu.Lock()
+		c.Seen = reporter.Seen
+		c.Last = reporter.LastReport
+		c.Applied = reporter.Applied
+		c.Target = reporter.Target
+		c.Next = worker.Next
+		c.Presence = int(reporter.Interval / time.Second)
+		c.Poll = worker.Current.Payload.PollSeconds
+		if c.Poll == 0 {
+			c.Poll = 60
+		}
+		c.mu.Unlock()
 		if reporter.Sync {
 			worker.Trigger()
 			reporter.Sync = false
@@ -97,6 +162,14 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-c.Wake:
+			c.mu.Lock()
+			cfg = c.Local
+			c.mu.Unlock()
+			worker.Pause(cfg.Paused)
+			scanner.Port = cfg.Port
+			scanner.WiFi = cfg.WiFi
+			reporter.Next = time.Time{}
 		case <-tick.C:
 		}
 	}
