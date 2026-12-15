@@ -736,4 +736,10 @@ def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monk
     selected = roi(**params, stage="rows", spu_ids="TEST_MODEL_IDLE")
     assert [r["spu_pk"] for r in selected["items"]] == [idle[1]]
     assert selected["totals"] == full["totals"]
+    if version:
+        filters = {"spu_ids": "TEST_MODEL_IDLE", "ad_delivery": "active"}
+        filtered = roi(**params, stage="rows", **filters)
+        assert filtered["items"] == []
+        assert filtered["meta"]["reportScope"]["baseCount"] == selected["meta"]["reportScope"]["baseCount"] == 2
+        assert filtered["totals"] == full["totals"]
     assert calls == [store[0]]

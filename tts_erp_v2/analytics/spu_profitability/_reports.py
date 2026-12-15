@@ -46,13 +46,17 @@ _reports: dict[tuple, Report] = {}
 
 def _page(report, result, scope, view, listed, delisted, delivery):
     ids = set(scope.spu_ids or ())
-    rows = [
+    population = [
         row
         for row in result.items
         if (row.spu_id in ids if ids else row.spu_pk in report.active)
         and (not listed or (row.status or "").upper() == "ACTIVATE")
         and (not delisted or (row.status or "").upper() in DELISTED_PRODUCT_STATUSES)
-        and (
+    ]
+    # Delivery filters only affect matching details, including explicit idle IDs.
+    rows = [
+        row for row in population
+        if (
             delivery == "all"
             or ad_delivery_filter_matches(row.ad_delivery["code"], delivery)
         )
@@ -78,7 +82,7 @@ def _page(report, result, scope, view, listed, delisted, delivery):
         items = ()
     info = result.report_info
     if info and ids:
-        info = replace(info, base_count=len(report.active | {r.spu_pk for r in rows}))
+        info = replace(info, base_count=len(report.active | {r.spu_pk for r in population}))
     return replace(result, items=items, total=len(rows), report_info=info)
 
 
