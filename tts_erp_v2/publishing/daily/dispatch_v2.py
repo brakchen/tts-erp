@@ -54,8 +54,8 @@ def advance_shop(db: Session, batch: DailyBatch, row: DailyShopRun) -> None:
 def allowed(db: Session, batch: DailyBatch, row: DailyShopRun, action: DailyAction, now: datetime) -> bool:
     serial = action.device_serial
     if (not service.inventory_flags()[0] or batch.deleted_at or batch.phase == "complete" or row.closed_at
-            or serial in row.device_blocks or not datetime.fromisoformat(batch.policy["startAt"]) <= now
-            < datetime.fromisoformat(batch.policy["stopAt"]) or holds_for_action(db, action)
+            or serial in row.device_blocks or (action.operation != "closeout_device"
+            and not datetime.fromisoformat(batch.policy["startAt"]) <= now < datetime.fromisoformat(batch.policy["stopAt"])) or holds_for_action(db, action)
             or manual_device_busy(db, serial)):
         return False
     binding = db.get(DailyDeviceBinding, serial, populate_existing=True)
@@ -158,7 +158,7 @@ def authorize(db: Session, actor: str, params: dict) -> dict:
         if step in action.permits:
             raise DailyError("STEP_ALREADY_AUTHORIZED")
         expiry = min(now + timedelta(seconds=5 if step == "submit" else 15), action.lease_expires_at,
-                     datetime.fromisoformat(batch.policy["stopAt"]))
+                     datetime.fromisoformat(batch.policy["stopAt"]) if step != "closeout" else action.lease_expires_at)
         grant = {"granted": True, "stepId": step, "actionId": str(action.id), "ownerGeneration": action.owner_generation,
                  "controlVersion": batch.control_version, "grantId": str(uuid4()), "serverNow": now.isoformat(),
                  "expiresAt": expiry.isoformat()}
@@ -276,6 +276,11 @@ def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, par
     action.finished_at = now
     action.result = {**prior, "outcome": params.get("outcome"), "facts": facts, "evidenceRefs": refs}
     service._release(db, action, quarantine=not idle)
+    if action.operation == "closeout_device":
+        success = all(facts.get(k) is True for k in ("appClosed", "homeVisible", "screenRestored", "screenOff"))
+        if not success:
+            row.block_code = "CLOSEOUT_FAILED"
+            row.row_version += 1
     if action.operation == "verify_human_resolution":
         from tts_erp_v2.db.models.publishing_daily import DailyHold
         hold = db.get(DailyHold, identifier(action.input["incidentId"]), with_for_update=True)
@@ -372,3 +377,65 @@ def reconcile(db: Session, actor: str, params: dict) -> dict:
         return _settle(db, actor, action, batch, params, True)
 
     return idempotent(db, actor, "inventory_reconcile", params, execute)
+
+
+def sweep(db: Session, batch: DailyBatch) -> None:
+    if not batch.policy.get("stopAt") or batch.phase == "complete":
+        return
+    now = database_now(db)
+    cutoff = now >= datetime.fromisoformat(batch.policy["stopAt"])
+    runs = list(db.scalars(select(DailyShopRun).where(DailyShopRun.batch_id == batch.id)
+                           .order_by(DailyShopRun.shop_pk).with_for_update()))
+    for row in runs:
+        if row.closed_at:
+            continue
+        actions = list(db.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id,
+                       DailyAction.shop_pk == row.shop_pk).with_for_update().execution_options(populate_existing=True)))
+        tasks = list(db.scalars(select(DailyVideoTask).where(DailyVideoTask.batch_id == batch.id,
+                                  DailyVideoTask.shop_pk == row.shop_pk).with_for_update()))
+        if cutoff:
+            for action in actions:
+                if action.status == "queued" and action.operation != "closeout_device":
+                    action.status, action.finished_at = "cancelled", now
+            for task in tasks:
+                if task.publish_status in {"queued", "failed_unsubmitted", "sending"}:
+                    task.publish_status = "unknown" if any(a.video_task_id == task.id and a.write_intent
+                                                          for a in actions) else "expired"
+        elif row.scan_state != "ready":
+            continue
+        elif not row.assigned_at and db.scalar(select(DailyInventoryItem.id).where(
+                DailyInventoryItem.batch_id == batch.id, DailyInventoryItem.shop_pk == row.shop_pk,
+                DailyInventoryItem.issue_code.is_(None)).limit(1)):
+            continue
+        waiting = False
+        for serial in sorted({task.device_serial for task in tasks}):
+            local = [a for a in actions if a.device_serial == serial]
+            if any(a.status in {"leased", "queued"} for a in local):
+                waiting = True
+                continue
+            if not cutoff and any(t.device_serial == serial and t.publish_status in {"queued", "sending", "failed_unsubmitted"}
+                                  for t in tasks):
+                waiting = True
+                continue
+            if (serial in row.device_blocks or any(a.status == "orphaned" for a in local)
+                    or not any(a.operation == "publish_one" and a.started_at for a in local)
+                    or any(a.operation == "closeout_device" for a in local)):
+                continue
+            probe = next((a for a in local if a.operation == "precheck_device"
+                          and a.input.get("probeRound") == row.probe_round), None)
+            originals = ((probe.result or {}).get("facts") or {}).get("screenOriginals") if probe else None
+            if not originals:
+                row.block_code = "SCREEN_ORIGINALS_UNAVAILABLE"
+                continue
+            enqueue(db, batch=batch, shop_pk=row.shop_pk, operation="closeout_device",
+                    logical_key=f"close:{batch.id}:{serial}", device_serial=serial, resources=["device:" + serial],
+                    inputs={"deviceSerial": serial, "screenOriginals": originals, "planHash": row.plan_hash,
+                            "executionMode": "inventory_v2", "noInFlight": True})
+            waiting = True
+        if not waiting and not any(a.status == "leased" for a in actions):
+            row.closed_at, row.close_reason = now, "cutoff" if cutoff else "finished"
+            row.row_version += 1
+    if runs and all(r.closed_at for r in runs):
+        batch.phase = "complete"
+        batch.row_version += 1
+    db.flush()

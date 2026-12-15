@@ -161,3 +161,5 @@ v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_
 失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。核验必须有匹配运行、账号、标记、平台作品 ID 和证据引用；未能确认时保留待核，按 15、60、180 秒有界复查。
 
 停用、改绑或删除后，已分配的设备当日阻断，即使重新绑定也不解除。ack 只记接手。交还后提交 request-recheck 时带 expectedVersion、controlReturned=true，观察当前账号并独立检查在途状态。远控不强占 v2 租约。
+
+沿用 sweep_active_batches 推进 v2。到 stopAt 不再领新发布，已授权未澄清的任务保留待核。只给实际执行的设备创建独立收尾，缺少原始设置或恢复失败单独记录，不回退作品状态。

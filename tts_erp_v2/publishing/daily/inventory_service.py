@@ -206,6 +206,7 @@ def _scan_command(db: Session, actor: str, params: dict, operation: str) -> dict
         if operation == "scan_start":
             if type(params.get("expectedVersion")) is not int or params["expectedVersion"] != row.row_version:
                 raise DailyError("VERSION_CONFLICT")
+            batch.phase = "publishing"
             row.scan_attempt += 1
             row.scan_state, row.scan_started_at, row.scan_error = "scanning", now, None
         else:

@@ -754,7 +754,6 @@ def sweep_active_batches(session: Session, *, limit: int = 20) -> int:
     """
     ids = list(session.scalars(select(DailyBatch.id).where(
         DailyBatch.phase != "complete",
-        ~DailyBatch.policy.op("?")("executionMode"),
         DailyBatch.deleted_at.is_(None),
     ).order_by(DailyBatch.business_date, DailyBatch.id).limit(limit)))
     return sum(1 for batch_id in ids if advance_batch(session, batch_id, wait=False))
@@ -768,6 +767,8 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     here invents work or decides what should have been published.
     """
     if "executionMode" in batch.policy:
+        from .dispatch_v2 import sweep
+        sweep(session, batch)
         return
     if batch.phase == "complete" or batch.deleted_at is not None:
         return

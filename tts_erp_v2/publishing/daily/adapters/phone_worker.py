@@ -276,7 +276,7 @@ def main() -> int:
                     _, captcha = read_tree(phone)
                     if captcha:
                         return {**facts, "captchaDetected": True, "noInFlight": True}
-                    return {**facts, **closeout(adb, serial, payload.get("screenOriginals"),
+                    return {**facts, "noInFlight": True, **closeout(adb, serial, payload.get("screenOriginals"),
                                                 lambda s, key: adb(s, ["shell", "input", "keyevent", key]))}
                 observed = step("closeout", finish_phone)
                 complete = all(observed.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff"))
