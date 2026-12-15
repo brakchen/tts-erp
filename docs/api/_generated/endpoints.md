@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 227 |
-| 操作（method × path） | 252 |
+| 路径 | 230 |
+| 操作（method × path） | 255 |
 | 模型（components.schemas） | 148 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 114 / readwrite 129 / admin 3
+角色分布：公开 6 / readonly 114 / readwrite 132 / admin 3
 
 ## 端点
 
@@ -2414,6 +2414,69 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 - 角色：`readwrite`
 - 标签：daily-video
+
+请求体（必填）：`application/json` → object
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/inventory` — Inventory
+
+- 角色：`readwrite`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+| shop_pk | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → object
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/scan-failed` — Scan Failed
+
+- 角色：`readwrite`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+| shop_pk | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → object
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/scan-start` — Scan Start
+
+- 角色：`readwrite`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+| shop_pk | path | 是 | integer | — |
 
 请求体（必填）：`application/json` → object
 

@@ -140,4 +140,8 @@ DAILY_INVENTORY_ENABLED 和 DAILY_INVENTORY_SUBMIT 默认关闭，仅值 1 表�
 
 仅管理员可另行授予 coordinate_daily 或 daily-shop:<shopPk>，禁止自授予。协调端用 Bearer 调用 GET /v2/daily-video/executor/day-context 和 POST /v2/daily-video/executor/days/begin，后者提交 requestId、businessDate、protocolVersion 数字 2 和 hostId。会话注册仍只上送一条具体 device:<serial>，并限定一个店。协调权限不可作为动作领取。
 
-DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHOPS（逗号分隔店主键）、DAILY_INVENTORY_TZ（IANA 时区）、DAILY_INVENTORY_START（当地 HH:MM），可选 DAILY_INVENTORY_STOP 提前截止，否则次日零点截止。上线前核对 day-context 店集合与配置全集，缺店先检查 grant。首次建批后冻结店范围和时段。同日存在已作废批次时本阶段保守拒绝切换。
+DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHOPS（逗号分隔店主键）、DAILY_INVENTORY_TZ（IANA 时区）、DAILY_INVENTORY_START（当地 HH:MM），可选 DAILY_INVENTORY_STOP 提前截止，否则次日零点截止。上线前核对 day-context 店集合与配置全集，缺店先检查 grant。首次建批后冻结店范围和时段。同日已作废的旧批次若有任务或执行痕迹，拒绝切换。
+
+### 清单写入
+
+在 /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/ 下依次 POST scan-start（expectedVersion）、inventory（attempt、schemaVersion=1、manifestHash、items），失败时 POST scan-failed（attempt、code）。每次均携带 requestId，重放保持请求体一致。服务端按规范 JSON 重算摘要，已冻结内容不可替换。DAILY_INVENTORY_MAX_BYTES 为解析后 JSON 大小上限，离线默认 1048576 字节，部署前与网关限制核对。超限 413，客户端需登记失败。重试间隔 30、120、300 秒，之后维持 300 秒直至截止。

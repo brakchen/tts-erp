@@ -163,3 +163,62 @@ def scan(day: date, shop: int, sources: list[dict]) -> dict:
     propagate(items)
     payload = {"schemaVersion": 1, "businessDate": day.isoformat(), "shopPk": shop, "items": items}
     return {**payload, "manifestHash": canonical_hash(payload)}
+
+def validate_items(day: date, shop: int, items: list[dict]) -> None:
+    """Rebuild the ordering, identity and group exclusions before insertion."""
+    if not isinstance(items, list):
+        raise ValueError
+    fields = {"publicationKey", "publicationMarker", "sourceId", "relativePath", "productId", "videoIndex",
+              "captionSha256", "captionSource", "sourceCaption", "caption", "issueCode", "sha256", "sizeBytes"}
+    sources = {}
+    seen = set()
+    previous = None
+    indices = Counter()
+    for row in items:
+        if not isinstance(row, dict) or set(row) != fields:
+            raise ValueError
+        product, relative, source = row["productId"], row["relativePath"], row["sourceId"]
+        if not all(isinstance(v, str) and v and len(v) <= limit for v, limit in
+                   ((product, 200), (relative, 500), (source, 100))):
+            raise ValueError
+        parts = relative.split("/")
+        if (len(parts) != 2 or parts[0] != product or product in {".", ".."} or not parts[1].lower().endswith(".mp4")
+                or any(c in relative + source for c in ("\\", ":", "\x00")) or "/" in source):
+            raise ValueError
+        sku = normalize("NFC", product).casefold()
+        path = normalize("NFC", relative).casefold()
+        if path in seen or sources.setdefault(sku, (product, source)) != (product, source):
+            raise ValueError
+        seen.add(path)
+        order = (product_key(product), normalize("NFC", parts[1]).casefold(), parts[1])
+        indices[sku] += 1
+        if (previous and previous >= order) or type(row["videoIndex"]) is not int or row["videoIndex"] != indices[sku]:
+            raise ValueError
+        previous = order
+        key, marker = publication(day, shop, source, relative)
+        if (key, marker) != (row["publicationKey"], row["publicationMarker"]):
+            raise ValueError
+        issue = row["issueCode"]
+        if issue is not None and (not isinstance(issue, str) or not re.fullmatch("[A-Z][A-Z0-9_]{0,63}", issue)):
+            raise ValueError
+        for field in ("sha256", "captionSha256"):
+            value = row[field]
+            if value is None and issue:
+                continue
+            if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
+                raise ValueError
+        size = row["sizeBytes"]
+        if not (issue and size is None) and (type(size) is not int or not 0 <= size < 2**63 or not size and not issue):
+            raise ValueError
+        if any(v is not None and (not isinstance(v, str) or len(v) > 5000 or "\x00" in v)
+               for v in (row["sourceCaption"], row["caption"], row["captionSource"])):
+            raise ValueError
+        if not issue and (not (row["sourceCaption"] or "").strip() or row["captionSource"] not in
+                          {"filename", "section_position", "single_video_body"}
+                          or marked(row["sourceCaption"], marker) != row["caption"]):
+            raise ValueError
+    rebuilt = [dict(row, issueCode=None if row["issueCode"] in {"SPU_BLOCKED", "DUPLICATE_CONTENT"}
+                    else row["issueCode"]) for row in items]
+    propagate(rebuilt)
+    if rebuilt != items:
+        raise ValueError

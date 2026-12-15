@@ -81,7 +81,7 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
     # cannot form. The retry below is a last-resort guard only.
     for attempt in range(2):
         try:
-            module = inventory_service if operation in {"day_context", "begin_day"} else service
+            module = inventory_service if operation in {"day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
             result = getattr(module, operation)(session, actor(request), params)
             if write:
                 session.commit()
@@ -383,3 +383,18 @@ def grants(request: Request, session: SessionDep):
     return {"items": [{"actor": row.actor, "resources": row.resources, "operations": row.operations,
                        "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
                       for row in session.scalars(select(DailyExecutorGrant).order_by(DailyExecutorGrant.actor))]}
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/scan-start")
+def scan_start(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "scan_start", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/scan-failed")
+def scan_failed(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "scan_failed", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/inventory")
+def inventory(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "inventory", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)

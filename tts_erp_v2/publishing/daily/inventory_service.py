@@ -1,17 +1,21 @@
 """Server-owned daily scope and coordinator commands."""
 from __future__ import annotations
 
+import json
 import os
+import re
+from uuid import UUID
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.models.publishing_daily import DailyBatch, DailyExecutorGrant, DailyShopRun
+from tts_erp_v2.db.models.publishing_daily import DailyAction, DailyBatch, DailyExecutorGrant, DailyInventoryItem, DailyShopRun, DailyVideoTask
 
 from . import service
-from .domain import DailyError, require_text
+from .domain import DailyError, canonical_hash, require_text
+from .inventory_scan import validate_items
 from .repository import advisory_lock, database_now, idempotent, queue_event
 
 
@@ -44,6 +48,13 @@ def _current(db: Session, now: datetime, shops: list[int]) -> DailyBatch | None:
                                                DailyBatch.business_date == now.date()))
     batch = None
     for row in rows:
+        if row.deleted_at is not None and "executionMode" not in row.policy:
+            task = db.scalar(select(DailyVideoTask.id).where(DailyVideoTask.batch_id == row.id).limit(1))
+            action = db.scalar(select(DailyAction.id).where(DailyAction.batch_id == row.id,
+                               (DailyAction.started_at.is_not(None) | DailyAction.execution_session_id.is_not(None)
+                                | DailyAction.status.not_in(["queued", "cancelled"]))).limit(1))
+            if not task and not action:
+                continue
         if row.deleted_at is not None or row.policy.get("executionMode") != "inventory_v2":
             raise DailyError("EXECUTION_MODE_CONFLICT")
         if not set(row.policy["scopeShopPks"]).issubset(shops):
@@ -72,6 +83,7 @@ def _view(db: Session, batch: DailyBatch | None, shops: list[int], now: datetime
         if now < start or now >= stop or (row and row.closed_at):
             action = "wait"
         result.append({"shopPk": pk, "scanState": state, "attempt": row.scan_attempt if row else 0,
+                       "rowVersion": row.row_version if row else None, "manifestHash": row.manifest_hash if row else None,
                        "assignedAt": row.assigned_at.isoformat() if row and row.assigned_at else None,
                        "probeRound": row.probe_round if row else 0, "nextAction": action})
     return {"batchId": str(batch.id) if batch else None, "mode": "inventory_v2", "shops": result,
@@ -122,3 +134,111 @@ def begin_day(db: Session, actor: str, params: dict) -> dict:
 
     return idempotent(db, actor, "inventory_begin", params, execute)
 
+
+def locked_run(db: Session, actor: str, params: dict) -> tuple[DailyBatch, DailyShopRun, datetime]:
+    shops, now, _, _ = _scope(db, actor)
+    batch = _current(db, now, shops)
+    pk = params.get("shopPk")
+    if (not batch or str(batch.id) != params.get("batchId") or type(pk) is not int
+            or pk not in batch.policy["scopeShopPks"]):
+        raise DailyError("SHOP_SCOPE_FORBIDDEN", 403)
+    row = db.get(DailyShopRun, (batch.id, pk), populate_existing=True, with_for_update=True)
+    now = database_now(db)
+    if (not row or row.closed_at or not datetime.fromisoformat(batch.policy["startAt"]) <= now
+            < datetime.fromisoformat(batch.policy["stopAt"])):
+        raise DailyError("OUTSIDE_DAILY_WINDOW")
+    return batch, row, now
+
+
+def _stats(db: Session, row: DailyShopRun) -> dict:
+    counts = (None, None, None)
+    if row.scan_state == "ready":
+        counts = db.execute(select(func.count(), func.count(func.distinct(DailyInventoryItem.product_id)),
+                                   func.count(DailyInventoryItem.issue_code)).where(
+            DailyInventoryItem.batch_id == row.batch_id, DailyInventoryItem.shop_pk == row.shop_pk)).one()
+    return {"scanState": row.scan_state, "state": row.scan_state, "attempt": row.scan_attempt,
+            "manifestHash": row.manifest_hash, "rowVersion": row.row_version, "expected": counts[0],
+            "spuCount": counts[1], "blockedVideos": counts[2],
+            "nextRetryAt": (row.scan_error or {}).get("nextRetryAt")}
+
+
+def _freeze(db: Session, batch: DailyBatch, row: DailyShopRun, params: dict, now: datetime) -> None:
+    items = params.get("items")
+    if type(params.get("schemaVersion")) is not int or params["schemaVersion"] != 1:
+        raise DailyError("INVALID_MANIFEST_VERSION", 422)
+    payload = {"schemaVersion": 1, "businessDate": batch.business_date.isoformat(),
+               "shopPk": row.shop_pk, "items": items}
+    try:
+        validate_items(batch.business_date, row.shop_pk, items)
+        digest = canonical_hash(payload)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise DailyError("INVALID_INVENTORY", 422) from exc
+    if digest != params.get("manifestHash"):
+        raise DailyError("INVALID_MANIFEST_HASH", 422)
+    if row.scan_state == "ready":
+        if digest != row.manifest_hash:
+            raise DailyError("MANIFEST_FROZEN")
+        return
+    order = {}
+    for item in items:
+        product = item["productId"]
+        material = {k: item[k] for k in ("caption", "sourceCaption", "captionSource", "captionSha256", "publicationMarker")}
+        db.add(DailyInventoryItem(id=UUID(item["publicationKey"]), batch_id=batch.id, shop_pk=row.shop_pk,
+                                  source_id=item["sourceId"], relative_path=item["relativePath"],
+                                  product_id=product, product_order=order.setdefault(product, len(order) + 1),
+                                  video_index=item["videoIndex"], sha256=item["sha256"], size_bytes=item["sizeBytes"],
+                                  material=material, issue_code=item["issueCode"]))
+    row.scan_state, row.scanned_at, row.manifest_hash, row.scan_error = "ready", now, digest, None
+
+
+def _scan_command(db: Session, actor: str, params: dict, operation: str) -> dict:
+    batch, row, now = locked_run(db, actor, params)
+    if operation == "inventory":
+        limit = int(os.getenv("DAILY_INVENTORY_MAX_BYTES", "1048576"))
+        if len(json.dumps(params, ensure_ascii=False).encode()) > limit:
+            raise DailyError("INVENTORY_TOO_LARGE", 413)
+
+    def execute() -> dict:
+        if row.scan_state == "ready":
+            if operation == "inventory":
+                _freeze(db, batch, row, params, now)
+            return _stats(db, row)
+        if operation == "scan_start":
+            if type(params.get("expectedVersion")) is not int or params["expectedVersion"] != row.row_version:
+                raise DailyError("VERSION_CONFLICT")
+            row.scan_attempt += 1
+            row.scan_state, row.scan_started_at, row.scan_error = "scanning", now, None
+        else:
+            if (row.scan_state != "scanning" or type(params.get("attempt")) is not int
+                    or row.scan_attempt != params["attempt"]):
+                raise DailyError("STALE_SCAN_ATTEMPT")
+            if operation == "inventory":
+                _freeze(db, batch, row, params, now)
+            else:
+                code = require_text(params, "code", max_length=64)
+                if not re.fullmatch("[A-Z][A-Z0-9_]*", code):
+                    raise DailyError("INVALID_SCAN_CODE", 422)
+                delay = (30, 120, 300)[min(row.scan_attempt - 1, 2)]
+                retry = now + timedelta(seconds=delay)
+                row.scan_state = "failed"
+                row.scan_error = {"code": code, "message": "清点失败，请检查素材目录和读取权限",
+                                  "nextRetryAt": retry.isoformat() if retry < datetime.fromisoformat(batch.policy["stopAt"]) else None}
+        row.row_version += 1
+        db.flush()
+        queue_event(db, actor=actor, kind="inventory." + row.scan_state, batch_id=batch.id,
+                    payload={"shopPk": row.shop_pk, "attempt": row.scan_attempt, "rowVersion": row.row_version})
+        return _stats(db, row)
+
+    return idempotent(db, actor, operation, params, execute)
+
+
+def scan_start(db: Session, actor: str, params: dict) -> dict:
+    return _scan_command(db, actor, params, "scan_start")
+
+
+def scan_failed(db: Session, actor: str, params: dict) -> dict:
+    return _scan_command(db, actor, params, "scan_failed")
+
+
+def inventory(db: Session, actor: str, params: dict) -> dict:
+    return _scan_command(db, actor, params, "inventory")
