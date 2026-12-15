@@ -97,18 +97,20 @@ def _default_downloader() -> Downloader:
     def _dl(url: str) -> tuple[BinaryIO, int, str]:
         # 8 MiB cap mirrors the spu_images CHECK constraint and the
         # 8 MiB upload cap the page used to enforce for manual uploads.
-        spool = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")
+        spool = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")  # noqa: SIM115 - caller owns the returned stream and closes it after PUT
         try:
-            with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-                with client.stream("GET", url) as resp:
-                    resp.raise_for_status()
-                    length = 0
-                    for chunk in resp.iter_bytes(chunk_size=64 * 1024):
-                        length += len(chunk)
-                        if length > IMAGE_LIMIT_BYTES:
-                            raise RuntimeError(f"image too large: {length} bytes")
-                        spool.write(chunk)
-                    ct = resp.headers.get("content-type") or _content_type_for(url)
+            with (
+                httpx.Client(timeout=30.0, follow_redirects=True) as client,
+                client.stream("GET", url) as resp,
+            ):
+                resp.raise_for_status()
+                length = 0
+                for chunk in resp.iter_bytes(chunk_size=64 * 1024):
+                    length += len(chunk)
+                    if length > IMAGE_LIMIT_BYTES:
+                        raise RuntimeError(f"image too large: {length} bytes")
+                    spool.write(chunk)
+                ct = resp.headers.get("content-type") or _content_type_for(url)
             spool.seek(0)
             return spool, length, ct
         except BaseException:
@@ -205,7 +207,7 @@ def run(
                 continue
             try:
                 _ensure_object(minio, key, url, downloader)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - isolate per-image storage and download failures
                 rows_failed += 1
                 with session.begin():
                     record_sync_issue(

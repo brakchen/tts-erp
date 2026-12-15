@@ -122,7 +122,8 @@ def test_default_downloader_streams_without_accessing_response_content(monkeypat
     import httpx
 
     class Response:
-        headers = {"content-type": "image/jpeg"}
+        def __init__(self):
+            self.headers = {"content-type": "image/jpeg"}
 
         def __enter__(self):
             return self
