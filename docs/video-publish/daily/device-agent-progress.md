@@ -25,3 +25,7 @@ WSL 首次 PostgreSQL 启动未就绪，重试 PG_DOCKER='' bash scripts/test_is
 ## T06 PASS 本地 · T05 6c4e775d · feature/astra
 app.py、access/_policy.py、accounts/route_pages.py、api/v2/device_agents.py 和 docs/api/_generated/endpoints.md 登记 POST /v2/device-agents/enrollments。限 admin cookie + page:daily-video-devices + CSRF，按实例管理员权限逐店校验。假定同名且授权店铺集合相同即同一授权，再次签发令旧未用码过期。仅返回一次 192 位随机码，存 device-enrollment:v1: 前缀摘要。无表改动。
 E02/E03 部分。tests/device_agents/test_enrollments.py 先红后绿。WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 38 通过（~/astra6.log），ruff check、scripts/dump_api_contract.py --check 通过。未跑远端 CI。origin/master 新增 0122_finance_page 与本分支分叉，集成前必须协调迁移链并重生成契约，未合并。下一卡 T07。
+
+## T07 PASS 本地 · T06 81785bc5
+tts_erp_v2/device_agents/{app,auth,enroll,__init__}.py、tests/device_agents/test_auth.py、tests/api/test_device_agent_boundary.py、device-agent-api.md。独立入口默认禁用，锁行兑换及同请求重取，凭证哈希校验。限速暂定每分钟 IP 30、码 10、节点 180，单 worker。无 ERP OpenAPI 或迁移变化。
+E02/E03 部分。WSL PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/api/test_device_agent_boundary.py tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 42 通过（~/astra7.log），含真实并发事务、摘要拒绝、过期、Cookie、限流与 413。Ruff 通过。未联调反代和远程 CI。下一卡 T08。
