@@ -266,3 +266,4 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 2.0.10 T15 注册只持久化设备凭证和重放标识，Go TLS 模拟失败后重启重试、凭证隔离、禁止覆盖通过，下一项 T19。
 - 2.0.10 T19 管理管道与 CLI 接入店铺列表和令牌注册，Go agent/localapi/agentctl 通过，下一项 T21。
 - 2.0.10 T21 原生托盘与按需窗口分离，关闭窗口退出 WebView 宿主，Windows 隐藏渲染与托盘测试通过，下一项 T22。
+- 2.0.10 T22 注册界面改用 API Token 与授权店铺，清除输入和超时限制，Edge 三档及托盘通过，下一项 T24。

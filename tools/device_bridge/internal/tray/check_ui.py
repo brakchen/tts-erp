@@ -10,6 +10,7 @@ window.chrome.webview={postMessage(raw){
  status:{canManage:!window.testOperator,register:!!window.unpaired,state:'connected',hostname:'TEST',policyAllowed:false,pending:1},
  devices:{items:window.noDevices?[]:[{serial:'TEST123',alias:'<img>',adbState:'unauthorized',managed:true}]},
  'config.show':{source:'device.agent.v1',logDays:7,adbPort:5037},
+ 'enroll.shops':{items:[{id:7,name:'TEST_SHOP'}]},enroll:{registered:true},
  logs:['TEST']
  }[op]
  const code=op==='logs'&&window.rejectLogs?'FORBIDDEN':window.denied?'FORBIDDEN':window.offline?'SERVICE_UNAVAILABLE':{'config.sync':'FORBIDDEN','device.set':'LOCAL_VERSION_CONFLICT'}[op]
@@ -51,7 +52,10 @@ with sync_playwright() as p:
         page.locator("#pair").wait_for()
         address = page.locator("#base")
         assert address.input_value() == "https://chen.daqiangplatform.com/tts"
-        assert not page.locator("#pair input[type=checkbox]").is_checked()
+        page.locator("#code").fill("TEST_TOKEN")
+        page.locator("#register").click()
+        assert page.locator("#shops input").is_checked()
+        page.locator("#register").click()
         assert not page.locator("#code").input_value()
         address.fill("https://example.invalid/tts")
         page.locator("#refresh").click()

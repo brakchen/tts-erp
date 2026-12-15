@@ -6,6 +6,7 @@
 [hidden]{display:none!important}body{background:white;overflow-wrap:anywhere}main{width:100%;margin:0;border:none;border-radius:0;box-shadow:none}
 article{min-height:0}input:not([type=checkbox]){max-width:100%;min-width:0}label{flex-wrap:wrap;gap:8px}
 pre{white-space:pre-wrap}section{overflow:auto}#feedback{color:#914600}dialog{max-height:95vh;overflow:auto}
+#pair{max-width:580px;margin:12px auto 24px;padding:20px;border:1px solid #cddbdd;border-radius:12px}#pair input:not([type=checkbox]){width:100%}#shops{max-height:170px;overflow:auto}#shops label{display:flex;align-items:center;gap:8px}#pair fieldset{border:1px solid #cddbdd;border-radius:8px}#pair .actions{margin-top:14px}
 </style>
 <main>
 <header class="between"><strong>TTS 设备助手</strong><span id="state">连接本机服务中</span><button id="hide">收起</button></header>
@@ -14,10 +15,14 @@ pre{white-space:pre-wrap}section{overflow:auto}#feedback{color:#914600}dialog{ma
 <div class="row between"><p role="status" id="feedback"></p><button id="refresh">刷新</button></div>
 <div id="content" hidden>
 <p id="operator" class="sub" hidden>操作员模式可查看设备、暂停或断开远控。要注册、修改设置或恢复远控，请右键托盘图标，选择「以管理员身份打开管理窗口」。</p>
-<form id="pair" hidden><h2>注册本机</h2>
+<form id="pair" hidden><h2>连接 ERP</h2>
+<p class="sub">使用管理员 API Token 选择本机管理的店铺。注册后只保留本机独立凭证。</p>
 <label>ERP 地址<input type="url" required id="base" value="https://chen.daqiangplatform.com/tts"></label>
-<label>一次性注册码<input type="password" required autocomplete="off" id="code"></label>
-<label><input type="checkbox" required>已核对服务器地址，确认注册</label><button>注册</button></form>
+<label>ERP API Token<input type="password" required id="code" maxlength="2048" autocomplete="off" placeholder="粘贴管理员 API Token"></label>
+<div id="authorization" hidden><label>电脑名称<input id="machine" maxlength="64"></label>
+<fieldset><legend>允许本机管理的店铺</legend><div id="shops"></div></fieldset></div>
+<div class="actions"><button type="button" id="later">稍后注册</button><button class="primary" id="register">读取店铺</button></div></form>
+<button type="button" id="again" hidden>注册本机</button>
 <div class="tab">
 <div class="row between wrap"><h1>本机设备</h1><button id="pause"></button></div>
 <p class="sub" id="summary"></p><div id="session" class="session" hidden><span></span><button id="stop">立即断开</button></div>
@@ -53,7 +58,8 @@ function call(op,args={},expectedVersion){
  })
 }
 window.agentReply=r=>{pending.get(r.id)?.(r);pending.delete(r.id)}
-const errors={PAUSE_NOT_SAVED:'当前已暂停，保存失败，请在重启前重试。',FORBIDDEN:'权限不足，请联系管理员',LOCAL_VERSION_CONFLICT:'设置已被修改，请刷新后重试',NOT_CONNECTED:'未连接服务器，无法同步',POLICY_DISABLED:'服务器策略未放行远控',DEVICE_BUSY:'请先断开远控',INVALID_REQUEST:'请核对输入内容和可信 ADB 目录',ADB_UNAVAILABLE:'ADB 服务不可用',SERVICE_UNAVAILABLE:'本机服务离线，请检查服务并刷新',TIMEOUT:'操作超时，请刷新核实结果'}
+let deferred=false
+const errors={ERP_TOKEN_INVALID:'Token 已失效或填写错误',ADMIN_TOKEN_REQUIRED:'需要具有管理员权限的 ERP API Token',REGISTRATION_UNAVAILABLE:'当前 ERP 尚未启用 Token 注册，请核对地址和服务器版本',REGISTRATION_CONFLICT:'本机注册记录冲突，请核对 ERP 主机记录',SHOP_DENIED:'店铺权限已变化，请重新读取',ERP_RATE_LIMIT:'请求频繁，请稍后重试',PAUSE_NOT_SAVED:'当前已暂停，保存失败，请在重启前重试。',FORBIDDEN:'权限不足，请联系管理员',LOCAL_VERSION_CONFLICT:'设置已被修改，请刷新后重试',NOT_CONNECTED:'未连接服务器，无法同步',POLICY_DISABLED:'服务器策略未放行远控',DEVICE_BUSY:'请先断开远控',INVALID_REQUEST:'请核对输入内容和可信 ADB 目录',ADB_UNAVAILABLE:'ADB 服务不可用',SERVICE_UNAVAILABLE:'本机服务离线，请检查服务并刷新',TIMEOUT:'操作超时，请刷新核实结果'}
 const date=v=>v&&!v.startsWith('0001')?new Date(v).toLocaleString():'暂无'
 function render(devices){
  const why=!s.policyAllowed?'服务器禁用或策略未确认':s.paused?'本机已暂停':''
@@ -61,7 +67,9 @@ function render(devices){
  put('host',[s.hostname,s.agentId,'最近上报 '+date(s.lastReport),({STALE_EPOCH:'启动代次已失效，请检查重复实例后重启服务',ERP_HTTP_404:'接口不存在，请核对 ERP 地址和服务部署',PAUSE_NOT_SAVED:'暂停未保存，请重试'})[s.lastError]||s.lastError].filter(Boolean).join(' · '))
  const manage=s.canManage===true
  $('operator').hidden=manage
- $('pair').hidden=!s.register||!manage
+ $('pair').hidden=!s.register||!manage||deferred
+ $('again').hidden=!s.register||!manage||!deferred
+ if((!s.register||!manage)&&$('code').value)forget()
  for(const el of document.querySelectorAll('#settings input,#settings button,#sync,#export'))el.disabled=!manage
  $('pause').disabled=!!s.paused&&!manage
  $('pause').title=$('pause').disabled?'需管理员恢复远控':''
@@ -94,7 +102,7 @@ function render(devices){
    $('remote').checked=d.remoteAllowed
    put('policy',why)
    lockRemote()
-   dialog.showModal()
+   dialog.showModal();changed()
   }
   row.insertCell().append(b)
  }
@@ -143,10 +151,10 @@ async function act(op,args,version){
  put('feedback','正在处理…')
  try{
   const r=await call(op,args,version)
-  if(op==='settings.set')dirty=false
+  if(op==='settings.set'){dirty=false;changed()}
   busy=false
   await refresh()
-  if(!$('content').hidden)put('feedback',r.file?'已导出至服务数据目录 '+r.file:r.queued?'同步已排队，请查看回执':op==='enroll'?'已提交注册，请核对连接状态':'操作成功')
+  if(!$('content').hidden)put('feedback',r.file?'已导出至服务数据目录 '+r.file:r.queued?'同步已排队，请查看回执':op==='enroll'?'本机注册成功，正在同步 ERP 配置':'操作成功')
  }catch(e){busy=false;put('feedback',errors[e]||'操作失败，请刷新核实')}
 }
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{
@@ -162,13 +170,52 @@ $('device').onsubmit=e=>{
  const managed=$('managed').checked
  act('device.set',{serial:edit.serial,alias:$('alias').value.trim(),managed,remoteAllowed:managed&&$('remote').checked},edit.version)
 }
-$('pair').onsubmit=e=>{
- e.preventDefault()
- act('enroll',{base:$('base').value,code:$('code').value,confirm:true},s.localVersion)
- $('code').value=''
+function changed(){window.chrome.webview.postMessage(JSON.stringify({id:'edit',op:dirty||dialog.open||!!$('code').value?'dirty':'clean'}))}
+function resetScope(){
+ $('authorization').hidden=true
+ $('shops').replaceChildren()
+ put('register','读取店铺')
 }
-$('settings').oninput=()=>{dirty=true;$('discard').hidden=false;put('draft','尚未保存')}
-$('discard').onclick=()=>{if(!busy){dirty=false;refresh()}}
+function forget(){clearTimeout(expiry);$('code').value='';resetScope();changed()}
+let expiry
+function expireLater(){clearTimeout(expiry);expiry=setTimeout(()=>{forget();put('feedback','已清除临时 Token，请重新输入')},180000)}
+$('base').oninput=forget
+$('code').oninput=()=>{resetScope();changed();expireLater()}
+$('again').onclick=()=>{deferred=false;$('pair').hidden=false;$('again').hidden=true}
+$('later').onclick=()=>{forget();deferred=true;$('pair').hidden=true;$('again').hidden=false}
+$('pair').onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return put('feedback','正在读取，请稍后重试')
+ const args={base:$('base').value.trim(),token:$('code').value.trim()}
+ if(!args.token||!args.base.startsWith('https://'))return put('feedback','请核对 HTTPS 地址和 Token')
+ if(!$('authorization').hidden){
+  const shopPks=Array.from($('shops').querySelectorAll('input:checked'),el=>Number(el.value))
+  const displayName=$('machine').value.trim()
+  if(!shopPks.length||!displayName)return put('feedback','请填写电脑名称并选择店铺')
+  forget()
+  await act('enroll',{...args,displayName,shopPks,confirm:true},s.localVersion)
+  return
+ }
+ busy=true
+ put('feedback','正在读取授权店铺…')
+ try{
+  const list=await call('enroll.shops',args)
+  if(args.base!==$('base').value.trim()||args.token!==$('code').value.trim())return
+  if(!list.items?.length){forget();return put('feedback','当前 Token 没有可用店铺')}
+  for(const shop of list.items){
+   const line=document.createElement('label'),box=document.createElement('input')
+   box.type='checkbox';box.value=shop.id;box.checked=list.items.length===1
+   line.append(box,document.createTextNode(shop.name));$('shops').append(line)
+  }
+  $('machine').value=s.hostname||''
+  $('authorization').hidden=false;put('register','确认注册');put('feedback','请核对电脑名称和店铺')
+  expireLater()
+ }catch(err){forget();put('feedback',errors[err]||'读取店铺失败，请检查 ERP 地址和网络')}
+ finally{busy=false}
+}
+dialog.addEventListener('close',changed)
+$('settings').oninput=()=>{dirty=true;changed();$('discard').hidden=false;put('draft','尚未保存')}
+$('discard').onclick=()=>{if(!busy){dirty=false;changed();refresh()}}
 $('settings').onsubmit=e=>{
  e.preventDefault()
  const args={logDays:+$('days').value,wifi:$('wifi').value.split(/[,，\s]+/).filter(Boolean)}
