@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
     [ValidateSet('Wizard','Check','DryRun','Apply','Repair','Rollback','Uninstall')][string]$Mode='Wizard',
@@ -28,6 +28,10 @@ function Resolve-AgentRoot([string]$Path) {
 function New-AgentRoot([string]$Path) {
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICI;0x1200a9;;;SU)')
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        [IO.Directory]::CreateDirectory($Path,$acl) | Out-Null
+        return
+    }
     [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path),$acl)
 }
 function Assert-AgentRoot([string]$Path) {
@@ -47,7 +51,8 @@ function Confirm-AgentPackage([string]$Dir) {
         Write-Warning '未签名开发包，仅限隔离测试。'
     } else {
         if (!$TrustedThumbprint) { throw 'TRUSTED_PUBLISHER_REQUIRED' }
-        Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
+        else { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
         $cms=[Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($manifest)),$true)
         $cms.Decode([IO.File]::ReadAllBytes("$manifest.p7s"))
         $cms.CheckSignature($false)
@@ -70,7 +75,7 @@ function Confirm-AgentPackage([string]$Dir) {
     }
     foreach($item in Get-ChildItem -LiteralPath $Dir -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_POINT' }
-        $rel=[IO.Path]::GetRelativePath($Dir,$item.FullName).Replace('\','/')
+        $rel=$item.FullName.Substring($Dir.TrimEnd('\').Length+1).Replace('\','/')
         if (!$item.PSIsContainer -and !$files[$rel] -and $rel -notin 'SHA256SUMS','SHA256SUMS.p7s') { throw "UNLISTED_FILE $rel" }
     }
 }
@@ -81,7 +86,7 @@ function Invoke-AgentSwitch([string]$Dir) {
         Stop-Service -Name $name
         $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
     }
-    & "$Dir/install-device-agent.ps1" -Mode Apply @locationArgs -AgentPath "$Dir/agent.exe"
+    & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir $root -AgentPath "$Dir/agent.exe"
     Start-Sleep -Seconds 2
     & "$Dir/agentctl.exe" status | Out-Null
     if ($LASTEXITCODE) { throw 'SERVICE_HEALTH_FAILED' }
@@ -103,9 +108,7 @@ if ($service) {
 }
 if (!$InstallDir) { $InstallDir=Join-Path $env:ProgramFiles $name }
 $root=Resolve-AgentRoot $InstallDir
-# 2.0.0 helpers only support Program Files and have no InstallDir parameter.
-$locationArgs=@{}
-if ($root -ne (Join-Path $env:ProgramFiles $name)) { $locationArgs.InstallDir=$root }
+# Use this verified installer for rollback too. Older helpers require PowerShell 7.
 $versions=Join-Path $root versions
 $prior=Join-Path $root previous.txt
 if (Test-Path -LiteralPath $root) {
@@ -121,7 +124,7 @@ if ($Mode -eq 'DryRun') { Write-Output "VERIFIED $version -> $versions"; return 
 if ($Mode -eq 'Check') {
     if (!$current) { throw 'NOT_INSTALLED' }
     Confirm-AgentPackage $current
-    & "$current/install-device-agent.ps1" -Check @locationArgs -AgentPath "$current/agent.exe"
+    & "$PSScriptRoot/install-device-agent.ps1" -Check -InstallDir $root -AgentPath "$current/agent.exe"
     exit $LASTEXITCODE
 }
 if ($Mode -eq 'Wizard') {
@@ -158,7 +161,7 @@ if ($Mode -eq 'Uninstall') {
     return
 }
 if ($Mode -eq 'Rollback') {
-    $next=[IO.Path]::GetFullPath((Get-Content -LiteralPath $prior -Raw).Trim())
+    $next=[IO.Path]::GetFullPath((Get-Content -LiteralPath $prior -Raw -Encoding UTF8).Trim())
     if ([IO.Path]::GetDirectoryName($next) -ne $versions -or
         ((Get-Item -LiteralPath $next -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'INVALID_PREVIOUS' }
 } else {
@@ -170,7 +173,7 @@ if ($Mode -eq 'Rollback') {
 }
 try {
     Invoke-AgentSwitch $next
-    if ($current) { Set-Content -LiteralPath $prior -Value $current }
+    if ($current) { Set-Content -LiteralPath $prior -Value $current -Encoding UTF8 }
 } catch {
     if ($current) { Invoke-AgentSwitch $current }
     throw

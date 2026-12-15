@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
     [ValidateSet('Check','DryRun','Apply')][string]$Mode='Check',
@@ -14,13 +14,18 @@ $account="NT SERVICE\$name"
 $data=Join-Path $env:ProgramData $name
 if ($InstallDir -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFileName($InstallDir) -ne $name) { throw 'INVALID_INSTALL_DIR' }
 $root=[IO.Path]::GetFullPath($InstallDir)+'\'
-if ($root -ne (Join-Path $env:ProgramFiles $name)+'\') {
-    if ($root -ne [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))+'\' -or
-        [IO.Path]::GetFullPath($AgentPath) -ne (Join-Path $PSScriptRoot 'agent.exe')) { throw 'UNTRUSTED_BINARY_PATH' }
-}
-if (![IO.Path]::IsPathFullyQualified($AgentPath) -or $AgentPath.Contains('"')) { throw 'INVALID_BINARY_PATH' }
+if ($AgentPath -notmatch '^[a-z]:\\' -or $AgentPath.Contains('"')) { throw 'INVALID_BINARY_PATH' }
 $exe=[IO.Path]::GetFullPath($AgentPath)
 if (!$exe.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($exe) -ne 'agent.exe') { throw 'UNTRUSTED_BINARY_PATH' }
+if ($root -ne (Join-Path $env:ProgramFiles $name)+'\') {
+    $relative=$exe.Substring($root.Length)
+    if ($relative -notmatch '^versions\\[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}\\agent\.exe$') { throw 'UNTRUSTED_BINARY_PATH' }
+    if ($Mode -eq 'Apply') {
+        # Custom installs must come through setup's verified package and protected root.
+        Assert-AgentRoot $InstallDir
+        Confirm-AgentPackage ([IO.Path]::GetDirectoryName($exe))
+    }
+}
 $tray=Join-Path (Split-Path -Parent $exe) "tray.exe"
 $startup="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 $trayCommand='"'+$tray+'" --background'
@@ -64,7 +69,16 @@ if (!(Get-LocalGroup -Name 'TtsDeviceAgentUsers' -ErrorAction SilentlyContinue))
     New-LocalGroup -Name 'TtsDeviceAgentUsers' -Description 'Local device agent operators' | Out-Null
 }
 $action=if ($service) { 'config' } else { 'create' }
-Invoke-AgentSc $action $name 'binPath=' $binary 'start=' auto 'obj=' $account
+# Preserve literal quotes in the SCM path under both native argument parsers.
+$startInfo=[Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\sc.exe")
+$startInfo.UseShellExecute=$false
+$startInfo.CreateNoWindow=$true
+$startInfo.Arguments=('{0} {1} binPath= "\"{2}\"" start= auto obj= "{3}"' -f $action,$name,$exe,$account)
+$sc=[Diagnostics.Process]::Start($startInfo)
+try {
+    $sc.WaitForExit()
+    if ($sc.ExitCode) { throw "SC_FAILED_$($sc.ExitCode)" }
+} finally { $sc.Dispose() }
 Invoke-AgentSc sidtype $name unrestricted
 Invoke-AgentSc failure $name 'reset=' 86400 'actions=' 'restart/10000/restart/30000/restart/60000'
 Invoke-AgentSc failureflag $name 1

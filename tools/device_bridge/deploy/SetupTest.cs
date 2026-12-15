@@ -16,7 +16,7 @@ using System.Threading.Tasks;
 internal static class SetupTest {
     const string Title = "TTS ERP 设备助手  @VERSION@   ·   内部测试版";
     static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-    static readonly string Shell = Path.Combine(Programs, @"PowerShell\7\pwsh.exe");
+    static readonly string Shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
     static bool Admin {
         get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); }
     }
@@ -68,8 +68,8 @@ internal static class SetupTest {
 
     static void Run(string mode, string path) {
         path=Destination(path);
-        if (!File.Exists(Shell) || FileVersionInfo.GetVersionInfo(Shell).FileMinorPart < 2)
-            throw new Exception("请先安装 Microsoft PowerShell 7.2 或更高版本的 7.x x64（默认安装路径）。");
+        if (!File.Exists(Shell))
+            throw new Exception("未找到系统自带的 Windows PowerShell 5.1 x64，请联系管理员。");
         if (mode != "DryRun" && !Admin) throw new Exception("请以管理员身份运行安装程序。");
         string folder = Path.Combine(Admin ? Programs : Path.GetTempPath(), "TTS-Test-" + Guid.NewGuid().ToString("N"));
         if (Directory.Exists(folder)) throw new IOException("临时目录已存在。");
@@ -82,7 +82,9 @@ internal static class SetupTest {
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardError = true;
-            info.StandardErrorEncoding = System.Text.Encoding.UTF8;
+            info.StandardErrorEncoding = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+            // Do not inherit PowerShell 7 module paths or load user modules in the elevated installer.
+            info.EnvironmentVariables["PSModulePath"] = Path.Combine(Path.GetDirectoryName(Shell),"Modules");
             using (var p = Process.Start(info)) {
                 string error = p.StandardError.ReadToEnd();
                 p.WaitForExit();
@@ -93,6 +95,8 @@ internal static class SetupTest {
                         throw new Exception("请选择本机 NTFS 固定磁盘下的有效目录，安装路径最长 135 个字符。");
                     if (error.Contains("UNTRUSTED_") || error.Contains("INSTALL_DIR_OCCUPIED"))
                         throw new Exception("目录已有文件、权限不安全或含重定向，请更换安装位置。");
+                    if (error.Contains("PSSecurityException"))
+                        throw new Exception("系统策略限制安装脚本运行，请联系管理员。");
                     throw new Exception(error.Length == 0 ? "安装脚本返回 " + p.ExitCode : error.Substring(0,Math.Min(error.Length,900)));
                 }
             }
@@ -121,7 +125,7 @@ internal static class SetupTest {
             Font=new Font("Microsoft YaHei UI",10), AutoScaleMode=AutoScaleMode.Dpi };
         var header = new Label { Text="TTS ERP  /  安卓设备助手", Location=new Point(24,20),
             Size=new Size(490,40), Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold), ForeColor=Color.FromArgb(24,52,94) };
-        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装及卸载需要管理员权限，请先退出已有托盘。\n依赖 PowerShell 7.2+ 和 WebView2 x64。",
+        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装及卸载需要管理员权限，请先退出已有托盘。\n使用系统自带的 Windows PowerShell 5.1，需 WebView2 x64。",
             Location=new Point(26,67), Size=new Size(488,115) };
         var label=new Label {Text=installed==null?"安装位置（选择父目录）":"已安装位置（更新时沿用原目录）",Location=new Point(26,182),Size=new Size(486,25)};
         var location=new TextBox {Text=initial,ReadOnly=true,Location=new Point(26,212),Size=new Size(387,30),BackColor=Color.White};

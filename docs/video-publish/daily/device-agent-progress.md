@@ -184,3 +184,8 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 基于 7311ea20，2.0.1 TEST 首装可选本机 NTFS 固定盘父目录，提权保留选择。升级、检查、回滚及卸载识别原服务路径。默认目录调用兼容 2.0.0 的旧脚本。换盘先卸载，保留 ProgramData 身份和配置。
 - 离线构建通过。Windows-EXE-2.0.1-b 下 EXE SHA-256 为 7a3ae7ef56006d1eb644f890c91899ccee2dfe4ffc8219d032cd975b4e044833。scripts/smoke_device_agent_exe.ps1 返回 2、2、0、3，摘要核对通过。scripts/smoke_device_agent_location.ps1 对解包目录模拟首装、中文空格、盘根、升级识别、跨目录冲突、服务账户冲突及非法路径通过。编译后向导路径函数和本机已安装 2.0.0 的 DryRun 均通过。
 - 未改动本机运行服务。仍待隔离干净 Windows 实际提权安装、服务启动、升级回滚和换盘卸载重装验证。未签名，仅限内部隔离测试，未合并或部署。
+
+### 2026-12-15 · T33 补充验收 · 取消目标机 PowerShell 7 依赖
+- 基于 a06df6f2，2.0.2 TEST 安装 EXE 直接使用系统 Windows PowerShell 5.1 x64 和内置模块，构建机仍用 7.x。保留目录、校验与服务流程，切回旧程序时调用本次已验证的兼容安装脚本。无需改系统执行策略，策略阻止时请联系管理员。
+- Windows-EXE-2.0.2-b 最终 EXE SHA-256 为 1d009514b2590f24fd21fbd8febe9a1c18f8fc18504661d515a182e8832faec1。旧包 5.1 失败已复现，新包目录模拟在 5.1 和 7 通过，EXE 入口确认系统 powershell.exe，中文路径冒烟返回 2、2、0、3。仅给子进程 Windows 与 System32 的 PATH 并设置无效继承模块目录后，EXE 检查返回 0。5.1 服务检查识别本机运行中的 2.0.0，非管理员未验证数据 ACL。
+- 仅内部未签名测试版。未修改本机服务，仍待未装 PowerShell 7 的干净 Windows 真正提权安装、服务启动、升级、回滚、卸载验证。未合并或部署。

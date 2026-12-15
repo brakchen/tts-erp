@@ -3,6 +3,11 @@ param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference='Stop'
 $file=(Resolve-Path -LiteralPath $Installer).Path
 if ((Get-FileHash -LiteralPath $file).Hash -ne ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '  ')[0]) { throw 'EXE_HASH_MISMATCH' }
+# Only inspect the installer produced by our build after verifying the digest.
+$assembly=[Reflection.Assembly]::LoadFile($file)
+$shell=$assembly.GetType('SetupTest').GetField('Shell',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
+if ($shell -ne (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe')) { throw 'EXPECTED_INBOX_POWERSHELL' }
+Write-Output "OK $shell"
 $dir=[IO.Directory]::CreateTempSubdirectory('设备助手 安装测试 ').FullName
 $copy=Join-Path $dir "设备助手 测试.exe"
 function Test-InstallerExit([int]$Expected,[string[]]$Arguments) {
