@@ -15,6 +15,8 @@
 | 历史资料 | 现在查哪里 |
 | --- | --- |
 | [SPU 利润劣化告警与表现对比](2026-12-15/spu-profit-deterioration/README.md)、[旧设计](2026-12-15/design/)与[旧统计投影](2026-12-15/business/statistical-projection.md) | 专用页面、API 和任务已移除。盈利分析见[业务口径](../business/spu-profitability.md)。 |
+| [原驾驶舱设计](2026-12-15/design/bi-cockpit.md)与[旧趋势图方案](2026-12-15/design/bi-cockpit-zoom-and-roi-trend.md) | [经营概览与兼容接口](../design/bi-cockpit.md)，旧聚合接口仍可用。 |
+| [原 API key 方案](2026-12-15/design/api-key-auth-design.md) | [密钥管理](../design/api-key-auth-design.md)和[用户会话](../design/user-account-authz-design.md) |
 | [旧数据模型与 linkage](2026-12-15/architecture/) | [数据库索引](../schema/README.md)与 Alembic 迁移 |
 | [过往迁移和退役计划](2026-12-15/plans/)、[前端交接](2026-12-15/handoff/) | 涉及旧报表、妙手店铺目录、拦截入口整合、旧调度器、视频处理和页面迁移。查[当前页面](../guides/current-pages.md)与[进程架构](../architecture/process-architecture.md)。 |
 | [旧 Monitor 心跳与直连网关](2026-12-15/plugins/monitor/) | [通过 ERP 转发给 Zabbix](../plugins/monitor/zabbix-monitor.md) |
