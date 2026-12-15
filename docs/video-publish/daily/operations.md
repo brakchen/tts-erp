@@ -155,3 +155,5 @@ POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90
 POST 同店路径 commit-plan 提交 requestId、manifestHash、probeRound。仍在预检或等待设备时不得在客户端生成分配。assigned 后只读取已冻结的 planHash 与设备快照。
 
 v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取时竞争设备资源，10 秒心跳，租约期限以服务端响应为准。控制被撤销或心跳失败后停止执行，禁止从其他会话重放点击。
+
+v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_account、prepare 和 submit 的 observation。许可最长 5 秒，执行端预留 250 毫秒并在点击前复核心跳。进程重启或许可不确定时不重用。submitted_at 采用服务端收到可信点击回执的时间，不能作为作品确认凭证。

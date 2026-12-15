@@ -1122,6 +1122,10 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
 
 
 def authorize_step(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.authorize(session, actor, params)
     execution_session(session, actor, params)
 
     def execute() -> dict:
@@ -1207,6 +1211,10 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
 
 
 def append_events(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.event(session, actor, params)
     owner = execution_session(session, actor, params)
     event_id = require_text(params, "eventId", max_length=200)
     call = {**params, "requestId": params.get("requestId", event_id)}

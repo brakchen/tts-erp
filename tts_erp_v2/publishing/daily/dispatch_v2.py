@@ -132,3 +132,94 @@ def heartbeat(db: Session, actor: str, params: dict) -> dict:
         resource.lease_expires_at = action.lease_expires_at
     return {"actionId": str(action.id), "leaseExpiresAt": action.lease_expires_at.isoformat(),
             "controlVersion": batch.control_version, "stopRequested": not allowed(db, batch, row, action, now)}
+
+def authorize(db: Session, actor: str, params: dict) -> dict:
+    from uuid import uuid4
+    from .domain import validate_step
+
+    action, batch, row, _, _, now = owned(db, actor, params)
+    step = params.get("stepId")
+    validate_step(action.operation, step, params.get("inputHash"), action.input_hash)
+    if (params.get("controlVersion") != batch.control_version or action.control_version != batch.control_version
+            or not allowed(db, batch, row, action, now)):
+        raise DailyError("CONTROL_VERSION_CHANGED")
+    facts = action.result or {}
+    if step == "prepare" and not facts.get("ensure_accountFacts"):
+        raise DailyError("ACCOUNT_PROOF_REQUIRED")
+    if step == "submit":
+        if not service.inventory_flags()[1] or not facts.get("prepareFacts"):
+            raise DailyError("SUBMIT_DISABLED_OR_NOT_PREPARED")
+        if action.write_intent:
+            raise DailyError("SUBMIT_ALREADY_AUTHORIZED")
+
+    def execute() -> dict:
+        if step in action.permits:
+            raise DailyError("STEP_ALREADY_AUTHORIZED")
+        expiry = min(now + timedelta(seconds=5 if step == "submit" else 15), action.lease_expires_at,
+                     datetime.fromisoformat(batch.policy["stopAt"]))
+        grant = {"granted": True, "stepId": step, "actionId": str(action.id), "ownerGeneration": action.owner_generation,
+                 "controlVersion": batch.control_version, "grantId": str(uuid4()), "serverNow": now.isoformat(),
+                 "expiresAt": expiry.isoformat()}
+        action.permits = {**action.permits, step: grant}
+        if step == "submit":
+            action.write_intent = True
+        queue_event(db, actor=actor, kind="action.step_authorized", batch_id=batch.id, action_id=action.id, payload=grant)
+        return grant
+
+    return idempotent(db, actor, "inventory_authorize", params, execute)
+
+
+def event(db: Session, actor: str, params: dict) -> dict:
+    from .allocation import username_key
+    from .domain import require_text
+
+    action, batch, row, _, _, now = owned(db, actor, params)
+    event_id = require_text(params, "eventId", max_length=200)
+    sequence = params.get("sequence")
+    if params.get("inputHash") != action.input_hash or params.get("controlVersion") != action.control_version:
+        raise DailyError("EVENT_SCOPE_MISMATCH")
+
+    def execute() -> dict:
+        if type(sequence) is not int or sequence != action.last_sequence + 1:
+            raise DailyError("EVENT_SEQUENCE_CONFLICT")
+        kind = params.get("kind")
+        facts = params.get("facts")
+        if kind not in {"observation", "captcha.detected", "progress"} or not isinstance(facts, dict):
+            raise DailyError("INVALID_EVENT", 422)
+        if kind == "observation":
+            step, result = facts.get("stepId"), facts.get("result")
+            if not isinstance(step, str) or step not in action.permits or not isinstance(result, dict):
+                raise DailyError("STEP_NOT_AUTHORIZED")
+            prior = action.result or {}
+            if step + "Facts" in prior:
+                raise DailyError("STEP_OBSERVATION_CONFLICT")
+            if action.operation == "publish_one" and step in {"ensure_account", "prepare", "submit"}:
+                data = action.input
+                try:
+                    same = username_key(result.get("observedAccount")) == username_key(data["expectedAccount"])
+                except ValueError:
+                    same = False
+                if (not same or result.get("deviceSerial") != action.device_serial
+                        or result.get("observedSerial") != action.device_serial
+                        or result.get("expectedAccount") != data["expectedAccount"]):
+                    raise DailyError("ACCOUNT_IDENTITY_MISMATCH")
+                if step in {"prepare", "submit"}:
+                    run = require_text(result, "runId")
+                    if result.get("publicationKey") != data["publicationKey"] or result.get("prepared") is not True:
+                        raise DailyError("INVALID_PREPARE")
+                    if step == "submit":
+                        if (run != prior["prepareFacts"]["runId"] or result.get("grantId") != action.permits[step]["grantId"]
+                                or not action.write_intent or result.get("clickReturned") is not True):
+                            raise DailyError("INVALID_CLICK_RECEIPT")
+                        task = db.get(DailyVideoTask, action.video_task_id, with_for_update=True)
+                        task.submitted_at = now
+                        if task.publish_status != "published_verified":
+                            task.publish_status = "submitted_unconfirmed"
+            action.result = {**prior, step + "Facts": result}
+        action.last_sequence = sequence
+        queue_event(db, actor=actor, kind=kind, batch_id=batch.id, action_id=action.id,
+                    event_key=f"client:{event_id}", sequence=sequence,
+                    payload={"facts": facts, "evidenceRefs": params.get("evidenceRefs", [])})
+        return {"accepted": True, "eventId": event_id, "lastSequence": sequence}
+
+    return idempotent(db, actor, "inventory_event", params, execute)

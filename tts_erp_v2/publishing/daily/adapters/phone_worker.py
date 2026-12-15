@@ -8,6 +8,7 @@ import importlib
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,11 @@ def main() -> int:
         def step(name: str, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
             emit({"type": "step", "stepId": name})
             permission = json.loads(sys.stdin.readline())
+            if inventory and name == "submit":
+                deadline = permission.pop("deadline", 0)
+                inventory_phone.hardware(adb, serial)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("STEP_GRANT_EXPIRED")
             if permission != {"allow": True, "stepId": name}:
                 raise RuntimeError("STEP_PERMISSION_INVALID")
             try:
@@ -189,17 +195,19 @@ def main() -> int:
                         if captcha:
                             return {**facts, "captchaDetected": True, "noInFlight": True}
                         raise RuntimeError("PREPARE_NOT_CONFIRMED")
+                    if inventory:
+                        facts["publicationKey"] = payload["publicationKey"]
                     return {**facts, "runId": state["run_id"], "prepared": True}
                 facts.update(step("prepare", prepare))
                 run_id = facts["runId"]
-                if inventory:
-                    raise RuntimeError("INVENTORY_SUBMISSION_DISABLED")
+
                 # The phone tree records its submission marker BEFORE it clicks
                 # publish, so this grant checkpoint is the only place that click runs.
                 def before_submit(perform: Callable[[], Any]) -> Any:
                     def once() -> dict[str, Any]:
                         perform()
-                        return {**facts, "submissionAttempted": True, "runId": run_id}
+                        return {**facts, "submissionAttempted": True, "runId": run_id,
+                                **({"clickReturned": True} if inventory else {})}
                     return step("submit", once)
                 def before_observe(perform: Callable[[], Any]) -> Any:
                     def inspect_published() -> dict[str, Any]:
