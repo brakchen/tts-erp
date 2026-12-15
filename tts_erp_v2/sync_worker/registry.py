@@ -69,6 +69,7 @@ JOBS: dict[str, JobSpec] = {
     ),
     "token.refresh": JobSpec(
         job_name="token.refresh",
+        queued=True,
         module_path="tts_erp_v2.jobs.token_refresh",
         interval_seconds=21600,
         is_tiktok=False,

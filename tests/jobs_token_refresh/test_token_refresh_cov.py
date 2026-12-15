@@ -421,7 +421,7 @@ def test_sync_token_refresh_records_failed_status_on_refresher_exception(
     db_session,
 ) -> None:
     """Refresher raises → ``TOKEN_REFRESH_FAILED`` issue recorded with
-    traceback; the row counts as failed (line 197-198 path)."""
+    no sensitive traceback; the row counts as failed."""
     eid = "TEST_tt_refresher_exc"
     _make_credentials(
         db_session,
@@ -441,9 +441,9 @@ def test_sync_token_refresh_records_failed_status_on_refresher_exception(
         .limit(1)
     ).scalar_one_or_none()
     assert issue is not None, "expected TOKEN_REFRESH_FAILED issue for TEST row"
-    assert "upstream 5xx" in issue.details["error"]
+    assert "upstream 5xx" not in str(issue.details)
     assert "RuntimeError" in issue.details["error"]
-    assert "traceback" in issue.details
+    assert "traceback" not in issue.details
     # failed counter increments.
     assert out["failed"] >= 1
     assert out["refreshed"] == 0

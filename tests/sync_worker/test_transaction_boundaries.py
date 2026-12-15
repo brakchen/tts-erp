@@ -295,7 +295,7 @@ def test_refresh_uses_exact_snapshot_and_cannot_overwrite_new_authorization(db_e
             )
 
 
-def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch):
+def test_token_commit_failure_reaches_one_shot_exit_code(db_session, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from sqlalchemy import event
@@ -306,7 +306,12 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
     from tts_erp_v2.sync_worker.main import _run_one_job
 
     name = "TEST_TOKEN_COMMIT_FAILURE"
-    factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+    # Keep the deliberately unresolved queue row inside the fixture rollback.
+    factory = sessionmaker(
+        bind=db_session.connection(),
+        join_transaction_mode="create_savepoint",
+        expire_on_commit=False,
+    )
     with factory() as seed, seed.begin():
         upsert_credentials(
             seed,
@@ -326,6 +331,16 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
             state["fail_next_commit"] = False
             raise SQLAlchemyError("TEST_CREDENTIAL_COMMIT_FAILED")
 
+    from tts_erp_v2.sync_worker import queue
+
+    wait = queue.wait_for_run
+
+    def consume(factory, run_id):
+        queue.dispatch(factory, "token.refresh")
+        wait(factory, run_id, timeout=2)
+
+    monkeypatch.setattr(queue, "wait_for_run", consume)
+    monkeypatch.setattr(queue.subprocess, "run", lambda cmd, check: queue.execute(factory,int(cmd[-1]),cmd[-2]))
     event.listen(Session, "before_commit", before_commit)
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
     monkeypatch.setattr(
