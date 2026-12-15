@@ -38,6 +38,7 @@ from tts_erp_v2.publishing.daily.notification_transport import (
     post_json_https,
 )
 from tts_erp_v2.reporting.after_sales_alerts import (
+    ALERT_DAY_TIMEZONE,
     NOTIFY_TYPE,
     AlertCandidateGroup,
     ReasonAlertConfig,
@@ -109,7 +110,13 @@ def _legacy_receipt(session, delivery, status, error):
 
 def _record_send(session, *, delivery, status, error, audit_id):
     with session.begin():
-        _legacy_receipt(session, delivery, status, error)
+        # Confirmed responses keep the original database receipt timestamp.
+        _legacy_receipt(
+            session,
+            {"group": delivery["group"], "cases": delivery["cases"]},
+            status,
+            error,
+        )
         if audit_id is not None:
             _pending(session, audit_id, None)
 
@@ -410,6 +417,19 @@ def _run(session, audit, sender, now, queued):
         if queued:
             with session.begin():
                 _pending(session, audit_id, delivery)
+            # Do not use yesterday's quota decision after a slow reservation.
+            send_day = (now or datetime.now(UTC)).astimezone(ALERT_DAY_TIMEZONE).date()
+            if send_day != tick_now.astimezone(ALERT_DAY_TIMEZONE).date():
+                with session.begin():
+                    _pending(session, audit_id, None)
+                if not sent and not failed:
+                    return _finish(
+                        session,
+                        audit,
+                        status="skipped",
+                        result={"status": "skipped", "reason": "no_delivery"},
+                    )
+                break
         # 发送在事务外： webhook I/O 不持有任何数据库锁；台账独立落库。
         try:
             sender(
