@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Check','DryRun','Apply')][string]$Mode='Check',
-    [string]$AgentPath=(Join-Path $env:ProgramFiles 'TtsDeviceAgent\agent.exe'),
+    [string]$InstallDir=(Join-Path $env:ProgramFiles 'TtsDeviceAgent'),
+    [string]$AgentPath=(Join-Path $InstallDir 'agent.exe'),
     [switch]$Check,
     [switch]$DryRun
 )
@@ -11,7 +12,12 @@ if ($DryRun) { $Mode='DryRun' } elseif ($Check) { $Mode='Check' }
 $name='TtsDeviceAgent'
 $account="NT SERVICE\$name"
 $data=Join-Path $env:ProgramData $name
-$root=[IO.Path]::GetFullPath((Join-Path $env:ProgramFiles $name))+'\'
+if ($InstallDir -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFileName($InstallDir) -ne $name) { throw 'INVALID_INSTALL_DIR' }
+$root=[IO.Path]::GetFullPath($InstallDir)+'\'
+if ($root -ne (Join-Path $env:ProgramFiles $name)+'\') {
+    if ($root -ne [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))+'\' -or
+        [IO.Path]::GetFullPath($AgentPath) -ne (Join-Path $PSScriptRoot 'agent.exe')) { throw 'UNTRUSTED_BINARY_PATH' }
+}
 if (![IO.Path]::IsPathFullyQualified($AgentPath) -or $AgentPath.Contains('"')) { throw 'INVALID_BINARY_PATH' }
 $exe=[IO.Path]::GetFullPath($AgentPath)
 if (!$exe.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($exe) -ne 'agent.exe') { throw 'UNTRUSTED_BINARY_PATH' }
@@ -36,8 +42,9 @@ else {
 if (!(Test-Path -LiteralPath $data -PathType Container)) { $issues.Add('DATA_MISSING') }
 else {
     if ((Get-Item -LiteralPath $data).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_DATA_PATH' }
-    $acl=Get-Acl -LiteralPath $data
-    if (!$acl.AreAccessRulesProtected -or !($acl.Access.IdentityReference.Value -contains $account)) { $issues.Add('DATA_ACL') }
+    try { $acl=Get-Acl -LiteralPath $data }
+    catch [UnauthorizedAccessException] { $acl=$null; $issues.Add('DATA_ACL_REQUIRES_ADMIN') }
+    if ($acl -and (!$acl.AreAccessRulesProtected -or !($acl.Access.IdentityReference.Value -contains $account))) { $issues.Add('DATA_ACL') }
 }
 if ($Mode -ne 'Apply') {
     [pscustomobject]@{Mode=$Mode;Name=$name;Issues=$issues;AutoStart=$true;RecoverySeconds=@(10,30,60);Account=$account;StopTimeoutSeconds=15} | ConvertTo-Json -Compress

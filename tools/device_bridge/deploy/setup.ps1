@@ -3,13 +3,43 @@
 param(
     [ValidateSet('Wizard','Check','DryRun','Apply','Repair','Rollback','Uninstall')][string]$Mode='Wizard',
     [switch]$AllowDevelopment,
-    [string]$TrustedThumbprint
+    [string]$TrustedThumbprint,
+    [string]$InstallDir
 )
 $ErrorActionPreference='Stop'
 $name='TtsDeviceAgent'
-$root=Join-Path $env:ProgramFiles $name
-$versions=Join-Path $root versions
-$prior=Join-Path $root previous.txt
+function Resolve-AgentRoot([string]$Path) {
+    $Path=$Path.TrimEnd('\')
+    if ($Path -notmatch '^[a-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|\x00-\x1F]' -or
+        $Path -match '([. ]|\\)\\' -or $Path -match '\\(CON|PRN|AUX|NUL|LPT[0-9]|COM[0-9])(\.|\\|$)' -or
+        [IO.Path]::GetFileName($Path) -ne $name -or $Path.Length -gt 135) { throw 'INVALID_INSTALL_DIR' }
+    $path=[IO.Path]::GetFullPath($Path)
+    $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
+    if (!$drive.IsReady -or $drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -ne 'NTFS') { throw 'LOCAL_NTFS_REQUIRED' }
+    for ($part=[IO.DirectoryInfo]::new($path); $part; $part=$part.Parent) {
+        if (Test-Path -LiteralPath $part.FullName) {
+            $item=Get-Item -Force -LiteralPath $part.FullName
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
+        }
+    }
+    if ($path -eq (Join-Path $env:ProgramData $name) -or $path.StartsWith("$env:windir\",[StringComparison]::OrdinalIgnoreCase)) { throw 'INVALID_INSTALL_DIR' }
+    return $path
+}
+function New-AgentRoot([string]$Path) {
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICI;0x1200a9;;;SU)')
+    [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($Path),$acl)
+}
+function Assert-AgentRoot([string]$Path) {
+    $acl=Get-Acl -LiteralPath $Path
+    $trusted='S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { throw 'UNTRUSTED_OWNER' }
+    foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($ace.IdentityReference.Value -eq 'S-1-3-0' -and ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if ($ace.AccessControlType -eq 'Allow' -and $ace.IdentityReference.Value -notin $trusted -and
+            ($ace.FileSystemRights -band 0x500D0156)) { throw 'UNTRUSTED_WRITE_ACCESS' }
+    }
+}
 function Confirm-AgentPackage([string]$Dir) {
     $manifest=Join-Path $Dir SHA256SUMS
     if (Test-Path -LiteralPath "$Dir/DEVELOPMENT") {
@@ -51,7 +81,7 @@ function Invoke-AgentSwitch([string]$Dir) {
         Stop-Service -Name $name
         $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
     }
-    & "$Dir/install-device-agent.ps1" -Mode Apply -AgentPath "$Dir/agent.exe"
+    & "$Dir/install-device-agent.ps1" -Mode Apply @locationArgs -AgentPath "$Dir/agent.exe"
     Start-Sleep -Seconds 2
     & "$Dir/agentctl.exe" status | Out-Null
     if ($LASTEXITCODE) { throw 'SERVICE_HEALTH_FAILED' }
@@ -64,15 +94,34 @@ $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
 $current=$null
 if ($service) {
     $path=[IO.Path]::GetFullPath($service.PathName.Trim('"'))
-    if (!$path.StartsWith("$versions\",[StringComparison]::OrdinalIgnoreCase) -or $service.StartName -ne "NT SERVICE\$name") { throw 'SERVICE_CONFLICT' }
-    $current=Split-Path $path
+    if ($path -notmatch '^(.+\\TtsDeviceAgent)\\versions\\[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}\\agent\.exe$' -or
+        $service.StartName -ne "NT SERVICE\$name") { throw 'SERVICE_CONFLICT' }
+    $installed=$Matches[1]
+    if ($InstallDir -and (Resolve-AgentRoot $InstallDir) -ne $installed) { throw 'INSTALL_LOCATION_CONFLICT' }
+    $InstallDir=$installed
+    $current=[IO.Path]::GetDirectoryName($path)
 }
+if (!$InstallDir) { $InstallDir=Join-Path $env:ProgramFiles $name }
+$root=Resolve-AgentRoot $InstallDir
+# 2.0.0 helpers only support Program Files and have no InstallDir parameter.
+$locationArgs=@{}
+if ($root -ne (Join-Path $env:ProgramFiles $name)) { $locationArgs.InstallDir=$root }
+$versions=Join-Path $root versions
+$prior=Join-Path $root previous.txt
+if (Test-Path -LiteralPath $root) {
+    Assert-AgentRoot $root
+    if (!$current -and (Get-ChildItem -Force -LiteralPath $root | Select-Object -First 1)) { throw 'INSTALL_DIR_OCCUPIED' }
+}
+foreach ($entry in $versions,$prior,$current) {
+    if ($entry -and (Test-Path -LiteralPath $entry) -and ((Get-Item -Force -LiteralPath $entry).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
+}
+if ($Mode -in 'Uninstall','Rollback' -and !$current) { throw 'NOT_INSTALLED' }
 if ($Mode -notin 'Uninstall','Rollback' -and !$webview) { throw 'WEBVIEW2_MISSING 请安装 Microsoft Edge WebView2 Evergreen 离线运行时后重试。' }
 if ($Mode -eq 'DryRun') { Write-Output "VERIFIED $version -> $versions"; return }
 if ($Mode -eq 'Check') {
     if (!$current) { throw 'NOT_INSTALLED' }
     Confirm-AgentPackage $current
-    & "$current/install-device-agent.ps1" -Check -AgentPath "$current/agent.exe"
+    & "$current/install-device-agent.ps1" -Check @locationArgs -AgentPath "$current/agent.exe"
     exit $LASTEXITCODE
 }
 if ($Mode -eq 'Wizard') {
@@ -86,6 +135,15 @@ foreach($dir in $root,$versions) {
     if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
 }
 if ($Mode -eq 'Uninstall') {
+    $owned=@()
+    if (Test-Path -LiteralPath $versions) {
+        foreach ($item in Get-ChildItem -LiteralPath $versions -Force) {
+            if (!$item.PSIsContainer -or $item.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$' -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
+            Confirm-AgentPackage $item.FullName
+            $owned+=$item.FullName
+        }
+    }
     if ($service) {
         Stop-Service -Name $name
         & "$env:SystemRoot/System32/sc.exe" delete $name
@@ -93,17 +151,19 @@ if ($Mode -eq 'Uninstall') {
         Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $name -ErrorAction SilentlyContinue
     }
     if (Test-Path -LiteralPath $versions) {
-        $resolved=(Resolve-Path -LiteralPath $versions).Path
-        if ($resolved -ne (Join-Path $env:ProgramFiles 'TtsDeviceAgent\versions')) { throw 'UNTRUSTED_PATH' }
-        Remove-Item -LiteralPath $resolved -Recurse -Force
+        foreach ($folder in $owned) { Remove-Item -LiteralPath $folder -Recurse -Force }
+        [IO.Directory]::Delete($versions)
     }
     Remove-Item -LiteralPath $prior -ErrorAction SilentlyContinue
     return
 }
 if ($Mode -eq 'Rollback') {
     $next=[IO.Path]::GetFullPath((Get-Content -LiteralPath $prior -Raw).Trim())
-    if ((Split-Path $next) -ne $versions) { throw 'INVALID_PREVIOUS' }
+    if ([IO.Path]::GetDirectoryName($next) -ne $versions -or
+        ((Get-Item -LiteralPath $next -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'INVALID_PREVIOUS' }
 } else {
+    if (!(Test-Path -LiteralPath $root)) { New-AgentRoot $root }
+    Assert-AgentRoot $root
     [IO.Directory]::CreateDirectory($versions) | Out-Null
     $next=Join-Path $versions "$version-$([guid]::NewGuid().ToString('N'))"
     Copy-Item -LiteralPath $PSScriptRoot -Destination $next -Recurse

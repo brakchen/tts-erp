@@ -179,3 +179,8 @@ pwsh -File scripts/envsetup/build-device-agent-package.ps1 -Offline -OutputDirec
 ## T33 补充 · Windows 单文件内部测试安装向导 · feature/astra · d826bb00
 新增 tools/device_bridge/deploy/SetupTest.cs、scripts/envsetup/build-device-agent-test-exe.ps1、scripts/smoke_device_agent_exe.ps1。使用 Windows .NET Framework x64 csc，嵌入已核验的 87be69d6 开发 ZIP，不改原签名策略。运行 build-device-agent-test-exe.ps1 -Package <win.zip> -ExpectedSHA256 7c2cab274c41482804d23735f1562aa3e78745739f8be31e7e6cd6bec01c3b58 -OutputDirectory <Windows-EXE>，支持 -DryRun。工作区 outputs/astra-evidence/Windows-EXE，2.0.0 EXE SHA256 7c081a2252a93dace192185496fdcb8e4cf90e7835a6eab0ad5f7e5fff902d0a。未签名，未对外发送。
 smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非法参数 / 预检 / 损坏副本退出码分别为 2、2、0、3。错误输入摘要拒绝，向导进程初始化通过，24 项清单校验通过，adb.exe 与 SDK 原件一致。需管理员、默认路径 PowerShell 7.2+ 及 WebView2。未实际安装、升级或卸载。仍需签名及清洁 VM 验收后才能正式分发。
+
+### 2026-12-15 · T33 补充验收 · Windows 自选安装目录
+- 基于 7311ea20，2.0.1 TEST 首装可选本机 NTFS 固定盘父目录，提权保留选择。升级、检查、回滚及卸载识别原服务路径。默认目录调用兼容 2.0.0 的旧脚本。换盘先卸载，保留 ProgramData 身份和配置。
+- 离线构建通过。Windows-EXE-2.0.1-b 下 EXE SHA-256 为 7a3ae7ef56006d1eb644f890c91899ccee2dfe4ffc8219d032cd975b4e044833。scripts/smoke_device_agent_exe.ps1 返回 2、2、0、3，摘要核对通过。scripts/smoke_device_agent_location.ps1 对解包目录模拟首装、中文空格、盘根、升级识别、跨目录冲突、服务账户冲突及非法路径通过。编译后向导路径函数和本机已安装 2.0.0 的 DryRun 均通过。
+- 未改动本机运行服务。仍待隔离干净 Windows 实际提权安装、服务启动、升级回滚和换盘卸载重装验证。未签名，仅限内部隔离测试，未合并或部署。

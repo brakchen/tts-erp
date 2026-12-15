@@ -45,7 +45,29 @@ internal static class SetupTest {
         if (!File.Exists(Path.Combine(folder,"DEVELOPMENT"))) throw new InvalidDataException("需要内部测试包。");
     }
 
-    static void Run(string mode) {
+    static string InstalledRoot() {
+        string path = Microsoft.Win32.Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\TtsDeviceAgent",
+            "ImagePath",null) as string;
+        if (String.IsNullOrEmpty(path)) return null;
+        var match=System.Text.RegularExpressions.Regex.Match(path.Trim('"'),
+            @"^([A-Za-z]:\\.*?TtsDeviceAgent)\\versions\\[^\\]+\\agent\.exe$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    static string Destination(string parent) {
+        if (String.IsNullOrWhiteSpace(parent) || parent.IndexOfAny(Path.GetInvalidPathChars())>=0 ||
+            !System.Text.RegularExpressions.Regex.IsMatch(parent,@"^[a-zA-Z]:\\"))
+            throw new ArgumentException("请选择本机磁盘上的文件夹。");
+        string dir=Path.GetFullPath(parent).TrimEnd('\\');
+        if (dir.Length==2) dir+="\\";
+        return String.Equals(Path.GetFileName(dir),"TtsDeviceAgent", StringComparison.OrdinalIgnoreCase)
+            ? dir : Path.Combine(dir,"TtsDeviceAgent");
+    }
+
+    static void Run(string mode, string path) {
+        path=Destination(path);
         if (!File.Exists(Shell) || FileVersionInfo.GetVersionInfo(Shell).FileMinorPart < 2)
             throw new Exception("请先安装 Microsoft PowerShell 7.2 或更高版本的 7.x x64（默认安装路径）。");
         if (mode != "DryRun" && !Admin) throw new Exception("请以管理员身份运行安装程序。");
@@ -55,7 +77,7 @@ internal static class SetupTest {
         try {
             Extract(folder);
             var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -File \"" +
-                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment");
+                Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"");
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
@@ -66,6 +88,11 @@ internal static class SetupTest {
                 p.WaitForExit();
                 if (p.ExitCode != 0) {
                     if (error.Contains("WEBVIEW2_MISSING")) throw new Exception("请安装 Microsoft Edge WebView2 Evergreen x64 后重试。");
+                    if (error.Contains("INSTALL_LOCATION_CONFLICT")) throw new Exception("已安装到其他位置，请使用原目录更新。如需更换位置，请先卸载。");
+                    if (error.Contains("INVALID_INSTALL_DIR") || error.Contains("LOCAL_NTFS_REQUIRED"))
+                        throw new Exception("请选择本机 NTFS 固定磁盘下的有效目录，安装路径最长 135 个字符。");
+                    if (error.Contains("UNTRUSTED_") || error.Contains("INSTALL_DIR_OCCUPIED"))
+                        throw new Exception("目录已有文件、权限不安全或含重定向，请更换安装位置。");
                     throw new Exception(error.Length == 0 ? "安装脚本返回 " + p.ExitCode : error.Substring(0,Math.Min(error.Length,900)));
                 }
             }
@@ -77,51 +104,78 @@ internal static class SetupTest {
 
     [STAThread]
     static int Main(string[] args) {
-        if (args.Length != 0) {
-            if (args.Length != 2 || args[0] != "--check" || args[1] != "--allow-development") return 2;
-            try { Run("DryRun"); return 0; }
+        string installed=InstalledRoot();
+        string initial=installed ?? Path.Combine(Programs,"TtsDeviceAgent");
+        if (args.Length==2 && args[0]=="--directory") {
+            try { if (installed==null) initial=Destination(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(args[1]))); }
+            catch(Exception) { return 2; }
+        } else if (args.Length != 0) {
+            if ((args.Length != 2 && args.Length != 3) || args[0] != "--check" || args[1] != "--allow-development") return 2;
+            try { Run("DryRun",args.Length==3?args[2]:initial); return 0; }
             catch (InvalidDataException) { return 3; }
             catch (Exception) { return 1; }
         }
         Application.EnableVisualStyles();
-        var form = new Form { Text=Title, ClientSize=new Size(536,382), StartPosition=FormStartPosition.CenterScreen,
+        var form = new Form { Text=Title, ClientSize=new Size(536,452), StartPosition=FormStartPosition.CenterScreen,
             MaximizeBox=false, FormBorderStyle=FormBorderStyle.FixedDialog, BackColor=Color.White,
             Font=new Font("Microsoft YaHei UI",10), AutoScaleMode=AutoScaleMode.Dpi };
         var header = new Label { Text="TTS ERP  /  安卓设备助手", Location=new Point(24,20),
             Size=new Size(490,40), Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold), ForeColor=Color.FromArgb(24,52,94) };
-        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装及卸载需要管理员权限，请先退出已有托盘。\n依赖 PowerShell 7.2+ 和 WebView2 x64。\n安装位置："+Path.Combine(Programs,"TtsDeviceAgent"),
-            Location=new Point(26,67), Size=new Size(488,142) };
-        var consent = new CheckBox { Text="我已核对文件来源及摘要，确认仅在测试机使用", Location=new Point(26,215),Size=new Size(490,32) };
-        var status = new Label { Text="可先检查安装包和运行环境，不会安装服务。",Location=new Point(26,260), Size=new Size(488,42) };
-        var check = new Button { Text="检查环境",Location=new Point(26,316),Size=new Size(108,40) };
-        var remove = new Button { Text="卸载",Location=new Point(146,316),Size=new Size(90,40) };
-        var install = new Button { Text="安装 / 更新",Location=new Point(365,316), Size=new Size(142,40), FlatStyle=FlatStyle.Flat,
+        var intro = new Label { Text="Windows x64   ·   @VERSION@   ·   未签名，仅供授权隔离测试\n\n安装后台服务、登录托盘、ADB 和投屏组件。\n安装及卸载需要管理员权限，请先退出已有托盘。\n依赖 PowerShell 7.2+ 和 WebView2 x64。",
+            Location=new Point(26,67), Size=new Size(488,115) };
+        var label=new Label {Text=installed==null?"安装位置（选择父目录）":"已安装位置（更新时沿用原目录）",Location=new Point(26,182),Size=new Size(486,25)};
+        var location=new TextBox {Text=initial,ReadOnly=true,Location=new Point(26,212),Size=new Size(387,30),BackColor=Color.White};
+        var browse=new Button {Text="浏览…",Location=new Point(420,209),Size=new Size(88,33),Enabled=installed==null};
+        var reset=new LinkLabel {Text="恢复默认",Location=new Point(26,249),Size=new Size(85,25),Visible=installed==null};
+        var hint=new Label { Text="更换位置请先卸载，再选择新目录。配对数据将保留。", Location=new Point(26,249), Size=new Size(490,25), Visible=installed!=null };
+        reset.Click+=(o,e)=>{location.Text=Path.Combine(Programs,"TtsDeviceAgent");};
+        browse.Click+=(o,e)=>{
+            using(var picker=new FolderBrowserDialog { Description="选择安装位置，将使用其下的 TtsDeviceAgent 目录",SelectedPath=Path.GetDirectoryName(location.Text) }) {
+                if(picker.ShowDialog(form)!=DialogResult.OK) return;
+                try { location.Text=Destination(picker.SelectedPath); location.SelectionStart=location.Text.Length; location.ScrollToCaret(); }
+                catch(Exception ex) {MessageBox.Show(ex.Message,Title);}
+            }
+        };
+        var consent = new CheckBox { Text="我已核对文件来源及摘要，确认仅在测试机使用", Location=new Point(26,283),Size=new Size(490,32) };
+        var status = new Label { Text="可先检查安装包和运行环境，不会安装服务。",Location=new Point(26,329), Size=new Size(488,42) };
+        var check = new Button { Text="检查环境",Location=new Point(26,386),Size=new Size(108,40) };
+        var remove = new Button { Text="卸载",Location=new Point(146,386),Size=new Size(90,40) };
+        var install = new Button { Text="安装 / 更新",Location=new Point(365,386), Size=new Size(142,40), FlatStyle=FlatStyle.Flat,
             BackColor=Color.FromArgb(22,83,180), ForeColor=Color.White };
-        form.Controls.AddRange(new Control[]{header,intro,consent,status,check,remove,install});
+        form.Controls.AddRange(new Control[]{header,intro,label,location,browse,reset,hint,consent,status,check,remove,install});
         bool busy=false;
         form.FormClosing += (o,e)=>{e.Cancel=busy;};
         EventHandler action=async (o,e)=>{
             if (!consent.Checked) { status.Text="请先核对文件并勾选测试版确认框。"; return; }
             string mode=o==check?"DryRun":o==remove?"Uninstall":"Apply";
+            string destination=location.Text;
             if (mode!="DryRun" && !Admin) {
                 if (MessageBox.Show("将以管理员身份重新打开向导，请再次确认操作。",Title,MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
                 try {
-                    Process.Start(new ProcessStartInfo(Application.ExecutablePath){Verb="runas",UseShellExecute=true});
+                    Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--directory "+Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(destination))){Verb="runas",UseShellExecute=true});
                     form.Close();
                 } catch(Exception ex){status.Text=ex.Message;}
                 return;
             }
             if (mode=="Uninstall" && MessageBox.Show("停止并卸载本机设备助手的所有版本？将保留身份及数据。",Title,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+            browse.Enabled=reset.Enabled=false;
             busy=true;
             check.Enabled=install.Enabled=remove.Enabled=consent.Enabled=false;
             status.Text="处理中，请稍候…";
             try {
-                await Task.Run(()=>Run(mode));
+                await Task.Run(()=>Run(mode,destination));
+                if (mode!="DryRun") {
+                    installed=InstalledRoot();
+                    hint.Visible=installed!=null;
+                    reset.Visible=installed==null;
+                    label.Text=installed==null?"安装位置（选择父目录）":"已安装位置（更新时沿用原目录）";
+                }
                 status.Text=mode=="DryRun"?"基础检查通过。实际服务启动仍需安装验证。":mode=="Uninstall"?"已卸载，保留本机身份。":"安装成功。请重新登录 Windows 启动托盘，再进行配对。";
             } catch(Exception ex) {
                 status.Text="操作未完成。";
                 MessageBox.Show(ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
             } finally {
+                browse.Enabled=reset.Enabled=installed==null;
                 busy=false;
                 check.Enabled=install.Enabled=remove.Enabled=consent.Enabled=true;
             }
