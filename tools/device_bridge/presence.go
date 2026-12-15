@@ -2,106 +2,26 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"fmt"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
 	"io"
 	"log"
-	"net"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 )
 
 const (
-	adbDevicesQuery     = "000chost:devices"
-	presenceDialTimeout = 2 * time.Second
-	presenceIOTimeout   = 3 * time.Second
+	adbDevicesQuery     = adb.Query
 	presenceHTTPTimeout = 5 * time.Second
 	presenceStartDelay  = 2 * time.Second
-	adbMaxPayload       = 1 << 20
 )
 
-type adbDevice struct {
-	Serial string `json:"deviceSerial"`
-	State  string `json:"adbState"`
-}
+type adbDevice = adb.Device
 
-// mapADBState keeps the ERP contract small: anything that is not one of these
-// three states is reported as unknown instead of leaking adb transport states.
-func mapADBState(state string) string {
-	switch state {
-	case "device", "offline", "unauthorized":
-		return state
-	default:
-		return "unknown"
-	}
-}
-
-func parseADBDeviceList(payload string) []adbDevice {
-	devices := make([]adbDevice, 0, 4)
-	for _, line := range strings.Split(payload, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		if len(fields) < 2 {
-			continue
-		}
-		serial := strings.TrimSpace(fields[0])
-		if serial == "" {
-			continue
-		}
-		devices = append(devices, adbDevice{Serial: serial, State: mapADBState(strings.TrimSpace(fields[1]))})
-	}
-	return devices
-}
-
-// queryADBDevices speaks the ADB smart-socket protocol directly so presence
-// does not depend on the adb CLI being on PATH.
+func parseADBDeviceList(payload string) []adbDevice { return adb.Parse(payload) }
 func queryADBDevices(host string, port int) ([]adbDevice, error) {
-	address := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", address, presenceDialTimeout)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(presenceIOTimeout)); err != nil {
-		return nil, err
-	}
-	if _, err := conn.Write([]byte(adbDevicesQuery)); err != nil {
-		return nil, err
-	}
-
-	status := make([]byte, 4)
-	if _, err := io.ReadFull(conn, status); err != nil {
-		return nil, err
-	}
-	length, err := readADBLength(conn)
-	if err != nil {
-		return nil, err
-	}
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(conn, payload); err != nil {
-		return nil, err
-	}
-	if string(status) != "OKAY" {
-		return nil, fmt.Errorf("adb devices failed: %s", strings.TrimSpace(string(payload)))
-	}
-	return parseADBDeviceList(string(payload)), nil
-}
-
-func readADBLength(reader io.Reader) (int, error) {
-	raw := make([]byte, 4)
-	if _, err := io.ReadFull(reader, raw); err != nil {
-		return 0, err
-	}
-	value, err := strconv.ParseInt(string(raw), 16, 32)
-	if err != nil || value < 0 || value > adbMaxPayload {
-		return 0, fmt.Errorf("invalid adb payload length %q", raw)
-	}
-	return int(value), nil
+	return adb.List(context.Background(), host, port)
 }
 
 type presenceReporter struct {

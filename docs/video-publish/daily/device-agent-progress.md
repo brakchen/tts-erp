@@ -53,3 +53,7 @@ E07/E08 服务端部分。同 T10 增加 tests/api/test_device_policy.py tests/a
 ## T13 PASS 本地 · T12 f2334a31
 device_agents/{app,config,routes}.py、tests/device_agents/test_config.py、device-agent-api.md。单节点 GET、条件请求、回执去重、历史隔离、管理端 lastAppliedAt。未挂 ERP 公共路由，无迁移。E07/E08 服务器部分。
 交付包 check.py 7 通过。WSL ~/astra-be37，PG_DOCKER='' bash scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py tests/api/test_device_agent_boundary.py tests/api/test_device_policy.py tests/api/test_runtime_config.py tests/api/test_middleware.py tests/access/test_policy.py tests/access/test_route_page_coverage.py 94 通过（~/astra13final.log）。Ruff 通过。未验实际调度，T17–18 必须接入。下一卡 T14 基于 T01。主线迁移分叉未整合，未合并、发布或运行远端 CI。
+
+## T14 PASS 本地 · T13 ffa040eb，依赖 T01 af865b20
+tools/device_bridge/{presence.go,go.mod,internal/adb,internal/agent,cmd/agent}、ci.yml。独立命令、共享可取消 ADB 查询、系统文件锁、context 和 HTTP 超时、slog；沿用 x/sys v0.13.0。Windows 本机重复启动、无密钥等待、取消 TLS HTTP 与释放锁通过。根包旧入口不变。
+在 tools/device_bridge 运行 go vet ./...、go test -count=1 ./...、go test ./...，根包和内核通过。T01 Windows 根构建，GOOS=windows、linux GOARCH=amd64 go build -o 相应临时路径 ./cmd/agent 均通过。未实跑 Linux，远端 CI 未跑。下一卡 T15。
