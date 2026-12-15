@@ -1473,6 +1473,11 @@ def test_finance_center_read_models(db_session):
     q = {"start": date(2023, 11, 15), "end": date(2023, 11, 15), "resource": "overview",
          "lo": datetime(2023, 11, 14, 17, tzinfo=UTC), "hi": datetime(2023, 11, 15, 17, tzinfo=UTC),
          "currency": "USD", "as_of": db_session.scalar(text("SELECT clock_timestamp()"))}
+    # Domain arrays must decode as text[] through the application driver.
+    codes = db_session.execute(text(
+        "SELECT array_agg(distinct cast(settlement_currency as text)) FROM finance_next.payouts WHERE shop_pk=:pk"
+    ), {"pk": shop}).scalar_one()
+    assert codes == ["USD"]
     shops = {shop: m.Shop(shopPk=str(shop), label="TEST_store")}
     reader = Reader(db_session, shops, q, 1)
     meta, _ = reader.metadata()

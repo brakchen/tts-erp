@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0125_retire_buy_refunds"
-down_revision = "0124_sync_run_cancellations"
+revision = "0126_retire_buy_refunds"
+down_revision = "0125_sync_run_recovery"
 branch_labels = None
 depends_on = None
 

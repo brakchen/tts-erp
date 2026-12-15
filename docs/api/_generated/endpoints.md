@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 222 |
-| 操作（method × path） | 247 |
-| 模型（components.schemas） | 144 |
+| 路径 | 225 |
+| 操作（method × path） | 250 |
+| 模型（components.schemas） | 147 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 113 / readwrite 128
+角色分布：公开 6 / readonly 113 / readwrite 128 / admin 3
 
 ## 端点
 
@@ -289,6 +289,84 @@ APScheduler's periodic tick path in the sync-worker process.
 
 ```text
 只取消尚未领取的批次。重复取消保留首次操作记录。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/replay` — Replay Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Replay`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+仅对已人工确认全部失败的批次单独补跑一次，重新核实目标资格。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/resolve` — Resolve Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Resolution`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按审计、业务键和外部结果确认终态，不启动新执行。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/review` — Review Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `StopProof`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+管理员核实旧执行已停止后转待核查，继续阻止同名提交。
 ```
 
 ### `POST /v2/admin/sync-jobs/{job_name}/trigger` — 立即触发一次周期任务（readwrite+）
@@ -2447,6 +2525,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2476,6 +2556,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | q | query | 是 | string | minLength=1, maxLength=128 |
@@ -2499,6 +2581,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | order_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2523,6 +2607,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2551,6 +2637,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2573,6 +2661,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | payout_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2595,6 +2685,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2625,6 +2717,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | statement_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2647,6 +2741,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2677,6 +2773,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | statement_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2698,6 +2796,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -5433,6 +5533,7 @@ size mismatched; the row is kept for operator inspection.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| fxSnapshotId | string nullable | 否 | — |
 | asOf | string(date-time) | 是 | — |
 | today | string(date) | 是 | — |
 | latestBillDay | string(date) nullable | 是 | — |
@@ -5607,7 +5708,15 @@ Historical derived-table versions are not part of this live read model.
 | target_count | integer | 是 | — |
 | successes | integer | 是 | — |
 | failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
 | actions | array<string const='cancel'> | 是 | — |
+| recovery_action | string enum[review, resolve, replay] nullable | 是 | — |
 | targets | array<`Target`> | 是 | — |
 
 ### `DigitalHumanDetailOut`
@@ -5961,6 +6070,10 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| displayCurrency | string const='CNY' nullable | 否 | — |
+| fxUpdatedAt | string nullable | 否 | — |
+| fxStale | boolean | 否 | default=False |
+| missingRates | array<string> | 否 | — |
 | asOf | string | 是 | — |
 | basis | string enum[MIXED, PAID_AT, STATEMENT_TIME, ORDER_TIME, ALL_TIME] | 是 | — |
 | start | string nullable | 是 | — |
@@ -6220,6 +6333,13 @@ Response shape for ``GET /v2/admin/rate-limit`` (read-only).
 | env_var_effective_value | integer nullable | 是 | — |
 | middleware_initialized | boolean | 是 | — |
 
+### `Replay`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| reason | string | 是 | minLength=1, maxLength=600 |
+
 ### `ResetRateLimitBody`
 
 ```text
@@ -6260,6 +6380,18 @@ admin that triggered a particular change.
 | reset_by_role | string | 是 | — |
 | reset_at | string(date-time) | 是 | — |
 
+### `Resolution`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
+| outcome | string enum[succeeded, failed] | 是 | — |
+| failures | integer | 是 | min=0.0 |
+| audit_evidence | string | 是 | minLength=1, maxLength=600 |
+| business_evidence | string | 是 | minLength=1, maxLength=600 |
+| external_evidence | string | 是 | minLength=1, maxLength=600 |
+
 ### `ResolutionIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6298,6 +6430,13 @@ admin that triggered a particular change.
 | target_count | integer | 是 | — |
 | successes | integer | 是 | — |
 | failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
 | actions | array<string const='cancel'> | 是 | — |
 
 ### `RunPage`
@@ -6561,6 +6700,13 @@ POST body for ``/v2/admin/shops/register``.
 | items | array<`Statement`> | 是 | — |
 | total | integer | 是 | — |
 | nextCursor | string nullable | 是 | — |
+
+### `StopProof`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
 
 ### `StoreTotals`
 

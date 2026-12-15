@@ -8,4 +8,4 @@ if __name__ == "__main__":
     from tts_erp_v2.db.base import get_session_factory
     from tts_erp_v2.sync_worker.queue import execute
 
-    execute(get_session_factory(), int(sys.argv[1]))
+    execute(get_session_factory(), int(sys.argv[2]), sys.argv[1])

@@ -76,14 +76,17 @@ class RateMap:
 
 
 def load_rate_map(
-    session: Session, base_code: str = DEFAULT_BASE_CODE
+    session: Session, base_code: str = DEFAULT_BASE_CODE, *, snapshot_id: int | None = None
 ) -> RateMap | None:
-    """Return the latest snapshot + rates for ``base_code``, or None if the
+    """Return a pinned snapshot or the latest snapshot + rates for ``base_code``, or None if the
     sync job has never fetched that base yet."""
     code = (base_code or "").strip().upper() or DEFAULT_BASE_CODE
+    snapshots = select(ExchangeRateSnapshot.id).where(ExchangeRateSnapshot.base_code == code)
+    # fetched_at is mutable when an unchanged version is fetched again.
+    if snapshot_id is not None:
+        snapshots = snapshots.where(ExchangeRateSnapshot.id == snapshot_id)
     latest_id = (
-        select(ExchangeRateSnapshot.id)
-        .where(ExchangeRateSnapshot.base_code == code)
+        snapshots
         .order_by(ExchangeRateSnapshot.id.desc())
         .limit(1)
         .correlate(None)

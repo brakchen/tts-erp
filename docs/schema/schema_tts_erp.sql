@@ -1479,6 +1479,34 @@ CREATE TABLE IF NOT EXISTS integration.sync_run_cancellations (
 );
 
 
+-- Name: sync_run_reviews; Type: TABLE; Schema: integration; Owner: -
+
+CREATE TABLE IF NOT EXISTS integration.sync_run_reviews (
+    id bigint NOT NULL,
+    run_id bigint NOT NULL,
+    claim_id text,
+    action text NOT NULL,
+    actor text NOT NULL,
+    evidence jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sync_run_reviews_action_check CHECK ((action = ANY (ARRAY['review'::text, 'succeeded'::text, 'failed'::text, 'replay'::text])))
+);
+
+
+-- Name: sync_run_reviews_id_seq; Type: SEQUENCE; Schema: integration; Owner: -
+
+ALTER TABLE integration.sync_run_reviews ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME integration.sync_run_reviews_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
 -- Name: sync_runs; Type: TABLE; Schema: integration; Owner: -
 
 CREATE TABLE IF NOT EXISTS integration.sync_runs (
@@ -1492,7 +1520,14 @@ CREATE TABLE IF NOT EXISTS integration.sync_runs (
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     successes integer DEFAULT 0 NOT NULL,
-    failures integer DEFAULT 0 NOT NULL
+    failures integer DEFAULT 0 NOT NULL,
+    worker_instance text,
+    claim_id text,
+    child_pid integer,
+    heartbeat_at timestamp with time zone,
+    progress_at timestamp with time zone,
+    progress text,
+    replay_of bigint
 );
 
 
@@ -4605,10 +4640,28 @@ ALTER TABLE ONLY integration.sync_run_cancellations
     ADD CONSTRAINT sync_run_cancellations_pkey PRIMARY KEY (run_id);
 
 
+-- Name: sync_run_reviews sync_run_reviews_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_pkey PRIMARY KEY (id);
+
+
+-- Name: sync_run_reviews sync_run_reviews_run_id_action_key; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_run_id_action_key UNIQUE (run_id, action);
+
+
 -- Name: sync_runs sync_runs_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
 
 ALTER TABLE ONLY integration.sync_runs
     ADD CONSTRAINT sync_runs_pkey PRIMARY KEY (id);
+
+
+-- Name: sync_runs sync_runs_replay_of_key; Type: CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_runs
+    ADD CONSTRAINT sync_runs_replay_of_key UNIQUE (replay_of);
 
 
 -- Name: tiktok_app_credentials tiktok_app_credentials_pkey; Type: CONSTRAINT; Schema: integration; Owner: -
@@ -6613,6 +6666,11 @@ CREATE OR REPLACE TRIGGER trg_integration_tiktok_app_credentials_touch BEFORE UP
 CREATE OR REPLACE TRIGGER trg_sync_run_cancellations_touch BEFORE UPDATE ON integration.sync_run_cancellations FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: sync_run_reviews trg_sync_run_reviews_touch; Type: TRIGGER; Schema: integration; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_sync_run_reviews_touch BEFORE UPDATE ON integration.sync_run_reviews FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: sync_runs trg_sync_runs_touch; Type: TRIGGER; Schema: integration; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_sync_runs_touch BEFORE UPDATE ON integration.sync_runs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -7200,6 +7258,18 @@ ALTER TABLE ONLY integration.sync_jobs
 
 ALTER TABLE ONLY integration.sync_run_cancellations
     ADD CONSTRAINT sync_run_cancellations_run_id_fkey FOREIGN KEY (run_id) REFERENCES integration.sync_runs(id);
+
+
+-- Name: sync_run_reviews sync_run_reviews_run_id_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_run_reviews
+    ADD CONSTRAINT sync_run_reviews_run_id_fkey FOREIGN KEY (run_id) REFERENCES integration.sync_runs(id);
+
+
+-- Name: sync_runs sync_runs_replay_of_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -
+
+ALTER TABLE ONLY integration.sync_runs
+    ADD CONSTRAINT sync_runs_replay_of_fkey FOREIGN KEY (replay_of) REFERENCES integration.sync_runs(id);
 
 
 -- Name: tiktok_app_credentials tiktok_app_credentials_shop_pk_fkey; Type: FK CONSTRAINT; Schema: integration; Owner: -

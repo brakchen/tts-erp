@@ -137,5 +137,91 @@ def test_finance_http_boundary(db_engine, monkeypatch):
             client.get(base + "payouts", params=q | {"cursor": "bad"}).status_code
             == 422
         )
+        cny = client.get(base + "overview", params=q | {"display_currency": "CNY"})
+        assert cny.status_code == 200 and cny.json()["meta"]["displayCurrency"] == "CNY"
         grant.user.pages.clear()
         assert client.get(base + "overview", params=q).status_code == 403
+
+
+def test_cny_projection_preserves_source_identity_and_uses_each_money_currency():
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from tts_erp_v2.analytics.finance.display import display_cny
+    from tts_erp_v2.fx.rates import RateMap
+
+    now = datetime.now(UTC)
+    snapshot = RateMap(
+        1,
+        "USD",
+        now,
+        None,
+        now,
+        {"USD": Decimal(1), "CNY": Decimal(7), "VND": Decimal(26000)},
+    )
+    meta = {"currency": "VND"}
+    result = {
+        "item": {
+            "payoutId": "00123",
+            "currency": "USD",
+            "amount": "2.0000",
+            "settlementCurrency": "VND",
+            "settlementAmount": "52000.0000",
+            "billNet": "78000.0000",
+            "delta": "26000.0000",
+            "billCount": 2,
+        },
+        "info": {
+            "reserveCurrency": "CNY",
+            "reserveAmount": "3.0000",
+            "beforeExchangeCurrency": "USD",
+            "beforeExchangeAmount": "1.0000",
+            "exchangeRate": "42",
+        },
+        "items": [
+            {
+                "currency": "VND",
+                "net": "-1.0000",
+                "fee": None,
+                "selectedAmount": "0.0000",
+            }
+        ],
+        "days": [
+            {"totals": {"billedAmount": "26000000.0000", "signedDelta": "-26000.0000"}}
+        ],
+        "parts": [{"amount": "13000.0000"}],
+    }
+    display_cny(result, meta, snapshot)
+    assert meta["displayCurrency"] == "CNY" and meta["missingRates"] == []
+    assert result["item"]["amount"] == result["item"]["settlementAmount"] == "14.0000"
+    assert (
+        result["item"]["delta"] == "7.0000" and result["item"]["billNet"] == "21.0000"
+    )
+    assert result["item"]["payoutId"] == "00123" and result["item"]["billCount"] == 2
+    assert (
+        result["info"]["exchangeRate"] == "42"
+        and result["info"]["reserveAmount"] == "3.0000"
+    )
+    assert result["info"]["beforeExchangeAmount"] == "7.0000"
+    assert result["items"][0] == {
+        "currency": "VND",
+        "net": "-0.0003",
+        "fee": None,
+        "selectedAmount": "0.0000",
+    }
+    assert result["days"][0]["totals"] == {
+        "billedAmount": "7000.0000",
+        "signedDelta": "-7.0000",
+    }
+    assert result["parts"][0]["amount"] == "3.5000"
+
+
+def test_cny_missing_snapshot_never_mislabels_amounts():
+    from tts_erp_v2.analytics.finance.display import display_cny
+
+    meta = {"currency": "VND"}
+    result = {"paidNet": "123.0000", "items": [{"paid": "22.0000", "currency": "CNY"}]}
+    display_cny(result, meta, None)
+    assert result["paidNet"] is None
+    assert meta["missingRates"] == ["VND"]
+    assert result["items"][0]["paid"] == "22.0000"

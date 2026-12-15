@@ -90,6 +90,13 @@ def required_role(method: str, route_path: str) -> Role | None:
         return Role.READWRITE
     if path == "/v2/config/runtime" or path.startswith("/v2/config/runtime/"):
         return Role.READWRITE
+    if (
+        normalized_method == "POST"
+        and path.startswith("/v2/admin/sync-jobs/")
+        and "/runs/" in path
+        and path.endswith(("/review", "/resolve", "/replay"))
+    ):
+        return Role.ADMIN
     if path.startswith("/v2/admin/shops/"):
         return Role.READWRITE
     if (

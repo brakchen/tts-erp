@@ -34,6 +34,8 @@ const models: Record<keyof Resources, keyof typeof shapes> = {
 };
 const types: Record<string, Record<string, string>> = shapes;
 export function valid(type: string, value: unknown): boolean {
+  if (type === 'CNY') return value === 'CNY';
+  if (type === 'Currency') return typeof value === 'string' && /^[A-Z]{3}$/.test(value);
   if (type.endsWith('?')) return value === null || valid(type.slice(0, -1), value);
   if (type.endsWith('[]')) return Array.isArray(value) && value.every((x) => valid(type.slice(0, -2), x));
   if (types[type])
@@ -69,7 +71,7 @@ export function useFinance<K extends keyof Resources>(
 ) {
   const read = useRealtimeRead<Resources[K]>({
     root,
-    path: q ? path(k, q) : null,
+    path: q ? path(k, k === 'bootstrap' ? q : { ...q, display_currency: 'CNY' }) : null,
     revision,
     intervalMs: 0,
     decode(value) {
@@ -88,8 +90,8 @@ export function useFinance<K extends keyof Resources>(
 export function amount(v: string | null) {
   if (v === null) return '—';
   const [int, decimal] = v.split('.');
-  const digits = decimal?.replace(/0+$/, '');
-  return int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (digits ? '.' + digits : '');
+  const digits = (decimal ?? '').replace(/0+$/, '').padEnd(2, '0');
+  return '¥' + int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (digits ? '.' + digits : '');
 }
 export function shift(day: string, n: number) {
   const d = new Date(day + 'T00:00:00Z');
