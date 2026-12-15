@@ -5,6 +5,7 @@ import (
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,9 @@ import (
 func TestRegisterERP(t *testing.T) {
 	key := "TEST_ERP_API_SECRET"
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	first := ""
 	node := ID()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

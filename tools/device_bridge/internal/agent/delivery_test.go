@@ -13,11 +13,16 @@ import (
 	"time"
 )
 
-func TestDelivery(t *testing.T) {
+func privateTestDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+func TestDelivery(t *testing.T) {
+	dir := privateTestDir(t)
 	ctx := t.Context()
 	now := time.Now()
 	version, seconds := 1, 30
@@ -123,7 +128,7 @@ func TestDelivery(t *testing.T) {
 	}
 }
 func TestReviewReceipt(t *testing.T) {
-	d := t.TempDir()
+	d := privateTestDir(t)
 	do := func(ctx context.Context, path, etag string, in, out any) (erp.Result, error) {
 		if path == "/me/config-acks" {
 			return erp.Result{}, errors.New("simulated outage")
@@ -142,7 +147,7 @@ func TestReviewReceipt(t *testing.T) {
 
 func TestIntervalUpdatePreservesSession(t *testing.T) {
 	r := &Reporter{}
-	d := NewDelivery(t.TempDir(), "https://example.invalid", "test", nil, r)
+	d := NewDelivery(privateTestDir(t), "https://example.invalid", "test", nil, r)
 	d.verified = true
 	d.Current = agentconfig.Revision{Version: 1, Payload: agentconfig.Policy{PresenceSeconds: 30, PollSeconds: 60, RemoteAllowed: true}}
 	stops := 0

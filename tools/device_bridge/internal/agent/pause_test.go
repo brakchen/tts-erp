@@ -8,7 +8,7 @@ import (
 
 func TestReviewPause(t *testing.T) {
 	stopped := false
-	c := Controller{Dir: t.TempDir(), State: "connected", Serial: "TEST01", SID: "running", Local: Local{Managed: map[string]bool{"TEST01": true}}, Stop: func(string) { stopped = true }}
+	c := Controller{Dir: privateTestDir(t), State: "connected", Serial: "TEST01", SID: "running", Local: Local{Managed: map[string]bool{"TEST01": true}}, Stop: func(string) { stopped = true }}
 	status, _ := c.handle(t.Context(), localapi.Request{Op: "status", ID: "tray_pause_status"})
 	v := status.(map[string]any)["localVersion"].(int64)
 	args, _ := json.Marshal(map[string]any{"serial": "TEST01", "alias": "alias1", "managed": true, "remoteAllowed": true})
