@@ -76,7 +76,11 @@ credential kinds:
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
-SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+SPU ROI 页面请求 `GET /v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model`。全店提供 shop_pk，重点关注另加 scope=focused，全部授权店铺只提供 scope=all。临时 spu_ids 仅单店全店可用且只筛明细，不能与 q 同用。未知版本、冲突参数、table、model_projection、through_yesterday=true 返回 422。仅关注授权的会话只可读 V2 单店关注报表。
+
+`meta.reportScope` 含 version、kind、字符串 shopPk、focusedCount、baseCount、idleCount、emptyFocus。明细新增 isFocused、hasActivity。空关注返回空明细和空 totals。非空 totals 增加 returnRefundOrderCount、returnRefundRate。当前利润按 current_net_profit 排序，预测按 net_profit 排序。
+
+旧版兼容调用仍可读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
 传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
@@ -307,7 +311,9 @@ require valid storage settings. Other query and processing errors remain failure
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
 | `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
 | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly | `q`, `limit` (default 50), `offset` → `{shopPk, items:[{spuPk,spuId,title,status,createdAt,updatedAt}], total, matchedTotal, limit, offset}`；按 `updated_at DESC, spu_id ASC` 稳定排序 |
-| `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
+| `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds,changes}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
+
+changes 仅含实际变化的 {spuId, active, updatedAt}。单个反向操作可带 undoIfUpdatedAt，原样传回时间戳。行状态或时间不匹配返回 409 FOCUSED_SPU_CHANGED。重复增删不刷新更新时间。
 
 Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [`analytics/focused-spus.md`](../design/focused-spus.md)。
 
@@ -430,7 +436,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API。标准页默认越南今天。「今天」将 `w_start` 和 `w_end` 都设为越南当天。 |
 | `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与正式 V15 订单贡献。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
-| `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。与 SPU ROI 共用 React 盈利汇总、表格和分页。关注清单由既有 focused API 持久化。默认「全部历史」含越南当天。「今天」与 SPU ROI 使用相同的越南日期。 |
+| `GET /v2/pages/focused-spus` | readonly | 307 跳转统一 SPU ROI 关注视图，保留部署前缀、店铺和日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
 | `GET /v2/pages/runtime-configs` | readwrite | 运行配置台：创建草稿、发布/恢复版本及加密 secret 引用。 |
@@ -612,7 +618,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 | --- | --- | --- |
 | `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view`。查询参数 `ad_delivery`（`all` 默认 / `active` 只看投放中 / `inactive` 看其余全部）只收窄明细行与明细总数，不改变整店大盘 `totals` |
 | `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
-| `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
+| `GET /v2/pages/focused-spus` | readonly | 307 跳转统一 SPU ROI 关注视图，保留部署前缀、店铺和日期。 |
 
 主端点的 `totals` 返回完整入选范围的 `net_revenue`（当前净收入）和
 `cogs_total`（总采购成本），均为 CNY 四位小数字符串，不受分页影响；

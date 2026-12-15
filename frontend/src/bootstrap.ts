@@ -53,13 +53,17 @@ export function readBootstrap(): FrontendBootstrap {
     return { id: item.id, label: item.label, group: item.group, href: item.href };
   });
   const bootstrap: FrontendBootstrap = { rootPath: value.rootPath, pageId: value.pageId, releaseId: value.releaseId, navigation };
+  if (nonempty(value.preferenceSubject)) bootstrap.preferenceSubject = value.preferenceSubject;
   const hints = value.roleCapabilities;
   const pages = value.pageCapabilities;
   if (pages !== undefined) {
     if (!isRecord(pages) || !['runtimeConfigs', 'interceptConfigs', 'interceptStats', 'interceptRequests'].every((key) => typeof pages[key] === 'boolean')) {
       throw new Error('页面区域权限数据无效');
     }
-    bootstrap.pageCapabilities = { runtimeConfigs: pages.runtimeConfigs as boolean, interceptConfigs: pages.interceptConfigs as boolean,
+    if (['spuStore', 'spuFocus'].some(key => pages[key] !== undefined && typeof pages[key] !== 'boolean')) {
+      throw new Error('SPU 页面权限数据无效');
+    }
+    bootstrap.pageCapabilities = { spuStore: pages.spuStore === true, spuFocus: pages.spuFocus === true, runtimeConfigs: pages.runtimeConfigs as boolean, interceptConfigs: pages.interceptConfigs as boolean,
       interceptStats: pages.interceptStats as boolean, interceptRequests: pages.interceptRequests as boolean };
   }
   // Old documents remain readable; missing/malformed hints never enable writes.

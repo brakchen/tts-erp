@@ -9,10 +9,8 @@
   const PAGES = [
     { id: "dashboard", label: "控制台", group: "总览", href: "dashboard.html",
       desc: "查看店铺数据覆盖、同步状态与常用工作入口。" },
-    { id: "focused-spus", label: "重点关注 SPU", group: "经营分析", href: "focused-spus.html",
-      desc: "按店铺维护关注清单，用同一套 v10 盈利口径查看这些商品的经营结果。" },
     { id: "spu-roi", label: "SPU ROI", group: "经营分析", href: "spu-roi.html",
-      desc: "按店铺与经营日期查看全量或指定 SPU 的盈利大盘与明细。" },
+      desc: "按店铺与经营日期查看全店或完整关注清单 的盈利大盘与明细。" },
     { id: "ad-daily", label: "广告日明细", group: "经营分析", href: "ad-daily.html",
       desc: "按账户、日期与商品筛选广告日数据，结合服务端汇总评估广告表现。" },
     { id: "manual-costs", label: "采购工作台", group: "基础设置", href: "manual-costs.html",
@@ -53,7 +51,7 @@
     },
     viewer: {
       code: "viewer", name: "只读分析", displayName: "示例分析",
-      pages: ["dashboard", "focused-spus", "spu-roi", "ad-daily", "intercept-stats"],
+      pages: ["dashboard", "spu-roi", "ad-daily", "intercept-stats"],
       write: false, admin: false
     }
   };

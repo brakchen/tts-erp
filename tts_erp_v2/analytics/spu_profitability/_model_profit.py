@@ -63,6 +63,31 @@ def _allocate(
     return parts
 
 
+def _record_order(
+    overall: ForecastTotal,
+    order: RowMapping,
+    value: Valuation,
+    focus_pks: frozenset[int] | None,
+) -> tuple[dict[int | None, Decimal | None], dict[int | None, Decimal | None]]:
+    # Allocate before filtering. Even an unknown product owns its original share.
+    parts = _allocate(order, value.amount)
+    costs = _allocate(order, value.cost)
+    if focus_pks is None:
+        overall.record(value)
+    elif hit := focus_pks.intersection(parts):
+        def combine(mapping: dict[int | None, Decimal | None]) -> Decimal | None:
+            subtotal = ZERO
+            for pk in hit:
+                share = mapping[pk]
+                if share is None:
+                    return None
+                subtotal += share
+            return subtotal
+
+        overall.record(Valuation(combine(parts), value.estimated, combine(costs)))
+    return parts, costs
+
+
 def read_model_profit(
     session: Session,
     *,
@@ -71,14 +96,17 @@ def read_model_profit(
     start: date | None,
     end: date | None,
     now: datetime,
+    focus_pks: frozenset[int] | None = None,
+    focus_spend: Decimal | None = None,
     usd_cny: Decimal,
     vnd_per_cny: Decimal,
 ) -> tuple[dict[int, ForecastTotal], ForecastTotal, Decimal]:
-    """Return SPU contributions, whole-shop contributions and shop spend.
+    """Return product contributions, scope valuation and scope ad spend.
 
-    The table already has product spend. The summary uses all shop ads and
-    orders, even if their product has not been imported into the catalog yet.
+    Only unrestricted totals include unmapped products and shop-only ads.
     """
+    if (focus_pks is None) != (focus_spend is None):
+        raise ValueError("focus_pks and focus_spend must be provided together")
     products: dict[int, set[int]] = defaultdict(set)
     for item in catalog:
         products[int(item["shop_pk"])].add(int(item["spu_pk"]))
@@ -119,14 +147,13 @@ def read_model_profit(
         )
         for order in orders:
             value = amounts[order["id"]]
-            overall.record(value)
-            # Allocate the cost embedded in this valuation using the same
-            # weights as contribution. Current catalog costs can differ.
-            costs = _allocate(order, value.cost)
-            for product, share in _allocate(order, value.amount).items():
+            parts, costs = _record_order(overall, order, value, focus_pks)
+            for product, share in parts.items():
                 if product is None or product not in products[pk]:
                     continue
                 totals[product].record(Valuation(share, value.estimated, costs[product]))
+        if focus_spend is not None:
+            continue
         for ad in ad_days(session, seller=seller, start=start, end=end):
             spend += ad["spend"] * usd_cny
-    return totals, overall, spend
+    return totals, overall, spend if focus_spend is None else focus_spend

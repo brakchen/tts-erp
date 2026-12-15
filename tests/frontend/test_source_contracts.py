@@ -48,26 +48,15 @@ def test_dashboard_consumes_backend_owned_summary_fields():
     assert "value: total" in src
 
 
-def test_focused_spus_profile_uses_realtime_inline_multi_select() -> None:
-    """Focused editing remains immediate; selection UI now belongs to React."""
-    root = Path(__file__).resolve().parents[2]
-    selection = (root / "frontend/src/pages/spu-profitability/Selection.tsx").read_text(encoding="utf-8")
-    query = (root / "frontend/src/pages/spu-profitability/query.ts").read_text(encoding="utf-8")
-    page = (root / "frontend/src/pages/spu-profitability/index.tsx").read_text(encoding="utf-8")
-
-    assert 'id={focused ? \'focused-spu-select\' : \'filter-spu-ids\'}' in selection
-    assert "<Checkbox" in selection and "isSelected={draft.includes(item.spu_id)}" in selection
-    assert "addSpuIds: add" in selection and "removeSpuIds: remove" in selection
-    assert "/v2/reporting/focused-spus/" in selection and "method: 'PATCH'" in selection
-    assert "onPaste=" in selection and "resolveIds(ids, true)" in selection
-    assert "focused && !canWrite" in selection
-    assert "已实时保存" in selection
-    assert "{!focused &&" in selection and 'id="btn-spu-apply"' in selection
-    assert "focusedCallback.current(total)" in selection
-    assert "focusedCount !== null" in page
-    assert "params.set('scope', 'focused')" in query
-    assert "TomSelect" not in selection
-    assert "编辑关注 SPU" not in selection and "保存修改" not in selection
+def test_focus_manager_saves_independently_of_shop_filters() -> None:
+    root = Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability"
+    drawer = (root / "FocusManager.tsx").read_text(encoding="utf-8")
+    focus = (root / "useFocusedSpus.ts").read_text(encoding="utf-8")
+    selection = (root / "Selection.tsx").read_text(encoding="utf-8")
+    assert "focus.save(valid, [])" in drawer and "focus.undo" in drawer
+    assert "/v2/reporting/focused-spus/" in focus and "method:'PATCH'" in focus
+    assert "addSpuIds, removeSpuIds, undoIfUpdatedAt" in focus
+    assert "PATCH" not in selection and "onApply(draft," in selection
 
 
 def test_profitability_kernel_uses_remote_sort_mode() -> None:

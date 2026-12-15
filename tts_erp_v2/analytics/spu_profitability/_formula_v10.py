@@ -418,6 +418,10 @@ def scope_rows(
     )
 
 
+def order_rate(numerator: int, total: int) -> Decimal | None:
+    return Decimal(numerator) / Decimal(total) if total > 0 else None
+
+
 def calculate_order_metrics(
     *,
     order_count: int,
@@ -432,9 +436,7 @@ def calculate_order_metrics(
     effective_order_count = max(0, order_count - refund_order_count)
 
     def rate(numerator: int) -> Decimal | None:
-        if total_orders <= 0:
-            return None
-        return Decimal(numerator) / Decimal(total_orders)
+        return order_rate(numerator, total_orders)
 
     return OrderMetrics(
         total_orders=total_orders,
