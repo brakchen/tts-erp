@@ -734,3 +734,4 @@ class ProfitabilityOverview:
     forecast_by_spu: dict[int, ProfitComparison] | None = None
     window_end: date | None = None
     report_info: ReportInfo | None = None
+    preview_profit: dict[int, Decimal] | None = None

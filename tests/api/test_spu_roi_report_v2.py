@@ -180,3 +180,24 @@ def test_independent_current_and_projected_sort(pair, db_session, roi):
         same = next(item for item in current["items"] if item["spu_pk"] == row["spu_pk"])
         for key in ("current_net_profit", "net_profit", "roi_real", "spend", "refund_rate"):
             assert row[key] == same[key]
+
+
+def test_shop_stages_match_v2_and_do_not_leak_into_focus(pair, db_session, roi):
+    a, b, c, _idle = pair
+    run = model._run(db_session, [a[0]], count=3)
+    for item, spend, predicted in [(a, 1, 20), (b, 2, 50), (c, 3, 80)]:
+        order = model.book._order(db_session, item, model.book.BEFORE)
+        model.book._predict(db_session, run, order, predicted)
+        model.book._ad(db_session, item, 10, spend)
+    params = {"shop_pk": a[0], "report_version": 2, "order": "desc"}
+    batch = f"TEST_v2_report_batch_{a[0]}"
+    for index, sort in enumerate(("current_net_profit", "net_profit", "refund_rate")):
+        full = roi(**params, sort=sort)
+        staged = roi(**params, sort=sort, stage="rows" if index else "forecast", batch=batch)
+        assert staged["totals"] == full["totals"]
+        assert staged["meta"]["reportScope"] == full["meta"]["reportScope"]
+        for left, right in zip(staged["items"], full["items"], strict=True):
+            for key in ("spu_pk", "isFocused", "hasActivity", "current_net_profit", "net_profit",
+                        "refund_rate", "refund_rate_alert", "strict_full_loss_rate", "spend"):
+                assert left[key] == right[key]
+    assert roi(**params, scope="focused")["totals"]["total_orders"] == 2

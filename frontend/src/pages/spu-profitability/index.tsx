@@ -22,6 +22,10 @@ const emptyRows: ProfitRow[] = [];
 const emptyOverview = { items: emptyRows, total: 0, totals: {}, meta: {} };
 function freshnessSources(value: RecordValue | undefined): RecordValue[] { return Array.isArray(value?.sources) ? value.sources.map((raw) => optionalRecord(raw)) : []; }
 function freshnessSourceLabel(source: RecordValue): string { return text(source.label ?? source.key); }
+function newBatch(scope: string, firstPath: string | null) {
+  return { scope, firstPath, changed: false, id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') };
+}
+
 function ProfitabilityContent({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
   const canStore = bootstrap.pageCapabilities?.spuStore === true;
@@ -63,10 +67,27 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
   const automaticDatesReady = query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
-  const path = hasShopScope && !dateInverted && automaticDatesReady ? `/v2/analytics/spu-roi?${params}` : null;
+  const basePath = hasShopScope && !dateInverted && automaticDatesReady ? `/v2/analytics/spu-roi?${params}` : null;
+  // Tie both reads to one scope. A new view reuses the server's immutable report.
+  const scopeKey = JSON.stringify([root, profile, focused, query.shopPk, query.wStart, query.wEnd, query.projectionLookbackDays, today, revision]);
+  const [batch, setBatch] = useState(() => newBatch(scopeKey, basePath));
+  if (batch.scope !== scopeKey || (basePath && !batch.firstPath)) setBatch(newBatch(scopeKey, basePath));
+  else if (basePath && batch.firstPath !== basePath && !batch.changed) setBatch({ ...batch, changed: true });
+  const first = !batch.changed && basePath === batch.firstPath;
+  const reportPath = basePath && !focused && !query.keyword ? `${basePath}&batch=${batch.id}` : null;
+  const path = reportPath ? `${reportPath}&stage=${first ? 'forecast' : 'rows'}` : basePath;
   const overview = useRead(root, path, value => decodeReportV2(value, params), revision);
+  const current = useRead(root, reportPath && first && !overview.data ? `${reportPath}&stage=current` : null, value => decodeReportV2(value, params));
   const freshness = useRead(root, shop ? `/v2/sync/freshness?shop_pk=${shop.id}` : null, record, revision);
-  const data = overview.data; const blocked = overview.blocked || shops.blocked;
+  const preview = !overview.error && current.data?.meta.forecast_pending && current.data.meta.batch === batch.id ? current.data : undefined;
+  const data = overview.data ?? preview;
+  const [lastComplete, setLastComplete] = useState<typeof data>();
+  useEffect(() => {
+    if (overview.data?.meta.batch === batch.id) setLastComplete(overview.data);
+    else if (overview.error || lastComplete?.meta.batch !== batch.id) setLastComplete(undefined);
+  }, [batch.id, overview.data, overview.error, lastComplete]);
+  const summary = data ?? (path && overview.loading && lastComplete?.meta.batch === batch.id ? lastComplete : undefined);
+  const blocked = overview.blocked || shops.blocked;
   // 提示信息统一走 toast（加载中、加载失败、服务端冷却、输入校验），页面内不再
   // 保留内联提示文案；需要重试的入口放在 toast 的 action 上。空结果等内容占位仍内联。
   useEffect(() => {
@@ -178,7 +199,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     const day = reportingDate(new Date());
     preset(day, day, 'today');
   }
-  const fee = optionalRecord(data?.meta.fee); const meta = data?.meta ?? {};
+  const fee = optionalRecord(summary?.meta.fee); const meta = summary?.meta ?? {};
   const empty = optionalRecord(meta.reportScope).emptyFocus === true;
   useEffect(() => {
     if (!empty && priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) update({sort:'roi_real'});
@@ -227,11 +248,12 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       manage={shop ? () => focus.setOpen(true) : undefined} />
     {shop && (focus.open ? <FocusManager key={shop.id} root={root} shop={shop.id} name={displayShopName(shop, shop.shop_id)} write={write} focus={focus}
       show={() => { focus.setOpen(false); changeScope(true); }} /> : <FocusStatus focus={focus} />)}
-    {overview.loading && <div className="min-h-24 animate-pulse" aria-label="经营数据加载中">正在重新计算经营数据…</div>}
+    {preview && !overview.data && !overview.error && <p role="status">正在计算预计利润{query.sort === 'net_profit' ? '，完成后按预计利润显示商品' : '…'}</p>}
+    {overview.loading && !preview && <div className="min-h-24 animate-pulse" aria-label="经营数据加载中">正在重新计算经营数据…</div>}
     {empty ? <section className="erp-panel erp-focus-empty"><h2>本店还没有重点关注的 SPU</h2>
       {write && <Button onPress={() => focus.setOpen(true)}>添加关注</Button>}
       {canStore && <Button onPress={() => changeScope(false)}>回到全店经营</Button>}</section> : <>
-    <Summary data={data ?? emptyOverview} dataPending={!data} scope={reportRange}
+    <Summary data={summary ?? emptyOverview} dataPending={!summary} scope={reportRange}
       modelProfit
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
     />
@@ -257,7 +279,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       {shop && write && !focused && pickedIds.length > 0 && <Button isDisabled={rowWriteDisabled || pickedIds.length > 500} onPress={() => void focus.save(pickedIds, [])}>关注已选 {pickedIds.length} 个</Button>}
       <ProfitabilityTable modelProfit toggle={shop && write ? focus.toggle : undefined} saving={rowWriteDisabled} rows={data?.items ?? emptyRows} sort={query.sort} order={query.order} prices={!allShops && priceCapability === true} showShops={allShops} meta={meta} selected={pickedIds} onSelect={pickId} onSort={(sort, order) => update({ sort, order })} onZoom={setImage} />
       <OffsetPagination label="SPU ROI 分页" offset={query.offset} pageSize={query.limit} total={data?.total}
-        disabled={blocked || overview.loading || !data} onPage={(offset) => update({ offset })}
+        disabled={blocked || !data || (overview.loading && query.sort === 'net_profit')} onPage={(offset) => update({ offset })}
         summaryAddon={<Select className="w-40 max-w-full" isDisabled={blocked || overview.loading} aria-label="每页条数" value={`choice:${query.limit}`} onChange={(key) => { if (typeof key === 'string') { update({ limit: Number(key.slice(7)) }); } } }><Label>每页显示</Label><Select.Trigger id="filter-limit"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[50, 100, 200].map((value) => <ListBox.Item key={value} id={`choice:${value}`} textValue={String(value)}>{String(value)}</ListBox.Item>)}</ListBox></Select.Popover></Select>} />
     </section>
     </>}

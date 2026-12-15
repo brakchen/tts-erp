@@ -46,7 +46,10 @@ beforeEach(() => {
   exportActions.build.mockReset().mockResolvedValue(new Blob(['TEST_XLSX'])); exportActions.download.mockReset();
   calls = []; stored = [{ spuId: 'TEST_OLD', title: 'TEST 原商品' }]; patchFailure = undefined; overviewError = undefined; overviewTotal = 1; shopRows = [shop]; limitedFocusedShop = undefined; localStorage.clear(); history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input); calls.push({ url, init });
+    const url = String(input);
+    // The preview has its own lifecycle. Existing request assertions count authoritative reads.
+    if (url.includes('stage=current')) return response({});
+    calls.push({ url, init });
     if (url.includes('channel-accounts')) return response(shopRows);
     if (url.includes('channel-product-options')) return response([{ spu_id: 'TEST_NEW', title: 'TEST 新商品', status: 'ACTIVATE' }]);
     if (url.includes('/reporting/focused-spus/')) {
@@ -474,7 +477,7 @@ it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and display
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!;
   let refreshed = false;
   fetcher.mockImplementation((input, init) => {
-    if (String(input).includes('/analytics/spu-roi?') && refreshed) {
+    if (String(input).includes('/analytics/spu-roi?') && !String(input).includes('stage=current') && refreshed) {
       calls.push({ url: String(input), init });
       return Promise.resolve(response(asReport(payload('TEST_REFRESHED'), new URL(String(input), location.origin).searchParams)));
     }
@@ -490,7 +493,11 @@ it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and display
   await screen.findByText('TEST_REFRESHED');
   expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
   expect(reads()).toHaveLength(2);
-  expect(reads()[1].url).toBe(initialUrl);
+  const before = new URL(initialUrl, location.origin);
+  const after = new URL(reads()[1].url, location.origin);
+  expect(before.searchParams.get('batch')).not.toBe(after.searchParams.get('batch'));
+  before.searchParams.delete('batch'); after.searchParams.delete('batch');
+  expect(after.href).toBe(before.href);
 });
 
 it('switches between one shop and all shops without leaking precise IDs or per-shop requests', async () => {
@@ -617,7 +624,7 @@ it('shows a loading toast while the overview computes and closes it once data ar
   componentScope.renderSummary = false;
   const fetcher = vi.mocked(fetch); const original = fetcher.getMockImplementation()!; let finish!: () => void;
   fetcher.mockImplementation((input, init) => {
-    if (String(input).includes('/analytics/spu-roi?')) {
+    if (String(input).includes('stage=forecast')) {
       calls.push({ url: String(input), init });
       return new Promise<Response>((resolve) => { finish = () => { void original(input, init).then(resolve); }; });
     }
@@ -726,6 +733,34 @@ it('queries a shop with an unknown region using the fixed Vietnam calendar', asy
   expect(screen.queryByText('当前店铺地区无法确定报表时区')).toBeNull();
 });
 
+it('renders the current report while the same batch is waiting for model profit', async () => {
+  const fetcher = vi.mocked(fetch);
+  const original = fetcher.getMockImplementation()!;
+  let complete!: () => void;
+  const batches = new Map<string, string>();
+  fetcher.mockImplementation((input, init) => {
+    const params = new URL(String(input), location.origin).searchParams;
+    const stage = params.get('stage');
+    if (stage) batches.set(stage, params.get('batch')!);
+    if (stage === 'current') {
+      const result = payload('TEST_PREVIEW');
+      result.meta = { profit_basis: 'model', forecast_pending: true, batch: params.get('batch') };
+      return Promise.resolve(response(asReport(result, params)));
+    }
+    if (stage === 'forecast') return new Promise<Response>(resolve => {
+      complete = () => { void original(input, init).then(resolve); };
+    });
+    return original(input, init);
+  });
+  render(<Page bootstrap={bootstrap} />);
+  await screen.findByText('TEST_PREVIEW');
+  expect(batches.get('current')).toBeTruthy();
+  expect(batches.get('current')).toBe(batches.get('forecast'));
+  await act(async () => { complete(); });
+  await screen.findByText('TEST_RESULT');
+  expect(screen.queryByText('TEST_PREVIEW')).toBeNull();
+});
+
 it('discards late shop and focused results even after switching back to the same URL', async () => {
   componentScope.renderSummary = false;
   const pending: ((id: string) => void)[] = [];
@@ -733,6 +768,7 @@ it('discards late shop and focused results even after switching back to the same
   vi.mocked(fetch).mockImplementation((input, init) => {
     if (!String(input).includes('/analytics/spu-roi?')) return original(input, init);
     const params = new URL(String(input), location.origin).searchParams;
+    if (params.get('stage') === 'current') return original(input, init);
     return new Promise(resolve => pending.push(id => resolve(response(asReport(payload(id), params)))));
   });
   render(<Page bootstrap={bootstrap} />);

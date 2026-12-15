@@ -39,6 +39,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     is_price_sort_field,
     read_listing,
     read_overview,
+    read_report,
 )
 from tts_erp_v2.analytics.spu_profitability._types import EmptyFocusedOverview
 from tts_erp_v2.api.deps import get_session
@@ -562,25 +563,40 @@ def _profit_comparison_payload(comparison, *, projection_only: bool) -> dict[str
     }
 
 
+_TABLE_FIELDS = (
+    "spu_pk", "spu_id", "title", "status", "main_image_url", "shop_id", "shop_name",
+    "ad_delivery", "uses_default_unit_cost", "spend", "ad_system_actual_roi",
+    "ad_system_breakeven_roi", "ad_system_breakeven_roi_status", "total_orders",
+    "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate",
+    "effective_sales", "net_profit", "profit_status", "refund_rate", "refund_rate_alert",
+)
+
+
 def _overview_payload(
-    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False
+    result, scope: ProfitScope, price_sort: str | None = None, *, projection_only: bool = False, compact: bool = False
 ) -> dict:
     price_stats: PriceStatsOverview | None = result.price_stats
     items: list[dict[str, Any]] = []
     for row in result.items:
-        payload = _row_payload(row)
+        payload = (
+            {key: _wire_value(key, getattr(row, key)) for key in _TABLE_FIELDS}
+            if compact else _row_payload(row)
+        )
         if info := result.report_info:
             payload["isFocused"] = row.spu_pk in info.focused_pks if scope.shop_pk else None
             payload["hasActivity"] = row.spu_pk in info.active_pks
+        if result.preview_profit is not None:
+            payload["current_net_profit"] = _fmt(result.preview_profit[row.spu_pk], _MONEY_Q)
         if result.forecast_by_spu is not None:
             payload.update(_profit_comparison_payload(
-                result.forecast_by_spu[row.spu_pk], projection_only=projection_only
+                result.forecast_by_spu[row.spu_pk], projection_only=projection_only or (compact and not result.report_info)
             ))
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
             if stats is not None:
                 payload["priceStats"] = _price_stats_payload(stats)
-                payload["priceCoverage"] = _price_coverage_payload(stats.coverage)
+                if not compact:
+                    payload["priceCoverage"] = _price_coverage_payload(stats.coverage)
         items.append(payload)
     totals = _totals_payload(result.totals)
     if result.forecast_total is not None:
@@ -598,7 +614,7 @@ def _overview_payload(
             "baseCount": info.base_count, "emptyFocus": False,
             "idleCount": len(info.focused_pks - info.active_pks) if info.kind == "focused" else None,
         }
-    if result.forecast_total is not None:
+    if result.forecast_total is not None or result.preview_profit is not None:
         meta["window"]["start"] = scope.start_date.isoformat() if scope.start_date else None
         meta["window"]["end"] = result.window_end.isoformat() if result.window_end else None
     if price_stats is not None:
@@ -694,6 +710,8 @@ def list_spu_roi(
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
     profit_basis: Literal["model", "model_projection"] | None = None,
     through_yesterday: bool = False,
+    stage: Literal["current", "forecast", "rows"] | None = None,
+    batch: str | None = Query(None, min_length=16, max_length=64),
 ) -> Any:
     if report_version:
         for key in request.query_params:
@@ -768,20 +786,30 @@ def list_spu_roi(
                 listed_only=listed_only, delisted_only=delisted_only,
                 ad_delivery=ad_delivery, tiktok_only=scope == "all",
             ))
-        result = read_overview(
-            sess,
-            scope=profit_scope,
-            view=view,
-            listed_only=listed_only,
-            delisted_only=delisted_only,
-            projection_lookback_days=projection_lookback_days,
-            tiktok_only=scope == "all" or profit_basis is not None,
-            ad_delivery=ad_delivery,
-            model_profit=profit_basis == "model",
-            report_v2=bool(report_version),
-            model_projection=projection_only,
-            through_yesterday=through_yesterday,
-        )
+        if stage:
+            if (not batch or profit_basis != "model" or scope == "focused"
+                    or (shop_pk is None and scope != "all") or q or through_yesterday):
+                raise HTTPException(422, "Invalid staged SPU report")
+            result, current_profit = read_report(
+                sess, principal=(request.scope.get("user_id"), request.scope.get("api_key_hash")),
+                batch=batch, stage=stage, scope=profit_scope, view=view,
+                listed=listed_only, delisted=delisted_only, delivery=ad_delivery,
+                lookback=projection_lookback_days, report_v2=bool(report_version),
+            )
+        else:
+            result = read_overview(
+                sess,
+                scope=profit_scope,
+                view=view,
+                listed_only=listed_only,
+                delisted_only=delisted_only,
+                projection_lookback_days=projection_lookback_days,
+                tiktok_only=scope == "all" or profit_basis is not None,
+                ad_delivery=ad_delivery,
+                model_profit=profit_basis == "model",
+                model_projection=projection_only, report_v2=bool(report_version),
+                through_yesterday=through_yesterday,
+            )
     except FxRateUnavailable:
         return _fx_error(request)
     except PriceFxUnavailable:
@@ -811,8 +839,14 @@ def list_spu_roi(
         result,
         profit_scope,
         sort_field.value if is_price_sort_field(sort_field.value) else None,
-        projection_only=projection_only,
+        projection_only=projection_only, compact=bool(stage),
     )
+    if stage:
+        pending = result.forecast_total is None
+        payload["meta"].update(batch=batch, forecast_pending=pending)
+        if pending:
+            payload["totals"].update(current_net_profit=_fmt(current_profit, _MONEY_Q),
+                                     projected_net_profit=None, projected_net_revenue=None)
     if profit_basis is not None:
         payload["meta"]["profit_basis"] = profit_basis
         payload["meta"]["sources"] = result.sources

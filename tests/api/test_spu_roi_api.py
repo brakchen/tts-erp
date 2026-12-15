@@ -4723,7 +4723,9 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
     assert "汇率数据缺失，无法计算结果" in read
     assert "message: spuMessage" in read
     assert "setState({ key, error: messageRef.current?.(error) ?? defaultCopy(error), loading: false" in realtime
-    assert "data={data ?? emptyOverview}" in page
+    assert "data={summary ?? emptyOverview}" in page
+    assert "const data = overview.data ?? preview" in page
+    assert "lastComplete?.meta.batch === batch.id" in page
     assert "totals: {}, meta: {}" in page
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
     assert "optionalRecord(meta.fx).as_of_at" in page

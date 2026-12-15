@@ -98,6 +98,8 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SpuSelection,
 )
 
+from ._reports import read_report as read_report
+
 read_shop_daily_profit_inputs_in_snapshot = _shop_daily.shop_daily_profit_inputs
 
 
@@ -159,6 +161,7 @@ __all__ = [
     "read_listing",
     "read_overview",
     "read_overview_in_snapshot",
+    "read_report",
     "read_shop_daily_profit_inputs_in_snapshot",
     "read_shop_daily_scope_counts_in_snapshot",
     "read_spu_daily_facts_in_snapshot",
@@ -189,6 +192,7 @@ def _read_overview_in_snapshot(
     model_profit: bool = False,
     report_v2: bool = False,
     model_projection: bool = False,
+    publish_current=None,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
     active_only, include_without_activity = _window_query._scope_catalog_flags(
         scope,
@@ -219,6 +223,7 @@ def _read_overview_in_snapshot(
         ad_delivery=ad_delivery,
         model_profit=model_profit,
         model_projection=model_projection, report_v2=report_v2,
+        publish_current=publish_current,
     )
 
 

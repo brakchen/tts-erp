@@ -79,6 +79,16 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
+未指定 `stage` 的调用继续读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+
+标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、`through_yesterday=true`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
+
+- `meta.forecast_pending=true` 时，`current_net_profit` 已就绪，预测金额为空，按预测利润排序时暂不出行。最终响应整页替换预览，禁止将当前净利润当作模型值。分阶段模式仅返回展示列、必要标识和行级质量，商品预测净利润取 `items[].net_profit`。
+- `stage=rows` 复用批次，支持切换商品 ID、上下架、投广、排序与分页。汇总仍覆盖授权范围。批次按用户、授权店铺与日期隔离，每次重读校验授权，完成后最多保留 60 秒、每进程 16 批。失效时 rows 自动重算。点击查询（包括应用新商品 ID）换新标识，保证显式刷新读取最新数据。跨进程不共享缓存，多进程部署需要同批次粘性路由才能保证预览和复用。
+- 新建批次仅在本次只读事务内使用 PostgreSQL 自定义执行计划，按实际商品范围和日期选择查询计划。翻页命中时无需重估。
+
+完整 overview 兼容契约如下。
+
 ### SPU ROI 报表 V2
 
 页面使用 `GET /v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model`，另选下表一组参数。版本号属于报表契约，仅凭路径前缀 `/v2` 无法启用新版。下表权限针对站点会话，另须满足店铺授权。
