@@ -1,5 +1,5 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cases } from './index';
@@ -117,8 +117,9 @@ describe("analysis workspace",()=>{
   render(<><Page {...props}/><Toast.Provider/></>)
   const user = userEvent.setup()
   await user.selectOptions(screen.getByLabelText("处理"), "false")
-  await user.type(screen.getByLabelText("订单号"), "TEST_ORDER{Enter}")
-  await user.type(screen.getByLabelText("SPU"), "ABC")
+  fireEvent.change(screen.getByLabelText("订单号"), {target:{value:"TEST_ORDER"}})
+  await user.type(screen.getByLabelText("订单号"), "{Enter}")
+  fireEvent.change(screen.getByLabelText("SPU"), {target:{value:"ABC"}})
   const last = fetcher.mock.calls.map(([url]) => String(url)).filter(url => url.includes("/cases?")).pop()
   expect(last).toContain("handled=false")
   expect(last).toContain("orderIdSearch=TEST_ORDER")
@@ -127,7 +128,7 @@ describe("analysis workspace",()=>{
   await user.click(screen.getByRole("button", {name:"重置"}))
   expect(screen.getByLabelText("SPU")).toHaveValue("")
   expect(screen.getByLabelText("处理")).toHaveValue("")
-  await user.type(screen.getByLabelText("订单号"), "TEST_ORDER")
+  fireEvent.change(screen.getByLabelText("订单号"), {target:{value:"TEST_ORDER"}})
   await user.click(screen.getByRole("button", {name:"重置"}))
   expect(screen.getByLabelText("订单号")).toHaveValue("")
  })
