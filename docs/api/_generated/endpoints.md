@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 210 |
-| 操作（method × path） | 237 |
+| 路径 | 211 |
+| 操作（method × path） | 238 |
 | 模型（components.schemas） | 140 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 104 / readwrite 127
+角色分布：公开 6 / readonly 105 / readwrite 127
 
 ## 端点
 
@@ -3695,6 +3695,17 @@ Digital human (persona) console: manage personas and their assets.
 ```text
 Retired editor; destination page permission is enforced by the auth layer.
 ```
+
+### `GET /v2/pages/finance` — Finance Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/focused-spus` — Focused Spus Page
 

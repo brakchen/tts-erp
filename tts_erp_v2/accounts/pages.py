@@ -62,7 +62,7 @@ _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
 def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
     pages = []
     for page in PAGES:
-        if page.page_id in {"finance", "intercept-configs", "intercept-requests"}:
+        if page.page_id in {"intercept-configs", "intercept-requests"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
         if allowed is not None and not any(

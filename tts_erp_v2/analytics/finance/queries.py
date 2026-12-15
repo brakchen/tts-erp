@@ -113,6 +113,7 @@ SELECT shop_pk,external_order_id,order_pk,currency,min(order_time) AS order_time
  CASE WHEN bool_and(payment_status IS NOT DISTINCT FROM 'PAID' AND settlement_amount IS NOT NULL)
       THEN sum(settlement_amount) END AS all_observed_paid_net
 FROM order_money
+WHERE true {window}
 GROUP BY shop_pk,external_order_id,order_pk,currency
 """
 _FEES = """
@@ -205,7 +206,7 @@ LEFT JOIN finance_next.settlement_components c
 WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
             + order_filter,
         )
-        body = _ORDER_TOTALS.replace("FROM order_money","FROM order_money WHERE true"+window("order_time"))
+        body = _ORDER_TOTALS.format(window=window("order_time"))
     else:
         source = (
             "bills_current"

@@ -1,0 +1,239 @@
+.fc {
+  --line: var(--border, #dce4eb);
+  --paper: var(--surface, #fff);
+  --ink: var(--foreground, #182d42);
+  color: var(--ink);
+  font-size: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1600px;
+  margin: auto;
+  padding: 16px;
+  min-width: 0;
+}
+.fc h2 {
+  font-size: 22px;
+  font-weight: 670;
+  letter-spacing: 0.02em;
+}
+.fc h3 {
+  font-size: 16px;
+  font-weight: 620;
+}
+.fc small,
+.fc-muted {
+  font-size: 12px;
+  color: var(--muted, #607185);
+}
+.fc-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fc-end,
+.fc-pager {
+  margin-left: auto;
+}
+.fc-pager {
+  justify-content: flex-end;
+  margin-top: 15px;
+}
+.fc select,
+.fc input:not([type='checkbox']) {
+  max-width: 100%;
+  width: auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: inherit;
+  padding: 6px 9px;
+  font-size: 13px;
+  min-height: 34px;
+}
+.fc-box {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.fc-cards,
+.fc-split {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.fc-cards button {
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.fc-cards button:hover {
+  border-color: #008c85;
+}
+.fc strong {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(18px, 1.8vw, 30px);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.fc-warn,
+.fc-warn small {
+  color: #ba5512;
+}
+.fc-split {
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+}
+.fc-risk {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.fc-scroll,
+.fc-bars {
+  overflow: auto;
+  max-width: 100%;
+  margin: 12px 0;
+}
+.fc table {
+  border-spacing: 0;
+  border-collapse: separate;
+  white-space: nowrap;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.fc th,
+.fc td {
+  border-bottom: 1px solid var(--line);
+  padding: 12px;
+}
+.fc th {
+  font-weight: 550;
+  background: color-mix(in srgb, var(--ink) 4%, var(--paper));
+}
+.fc tr > :first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: var(--paper);
+  max-width: 44vw;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.fc td button,
+.fc dialog > button,
+.fc-muted button {
+  color: var(--accent, #076cb6);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.fc button:disabled {
+  opacity: 0.5;
+}
+.fc button:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+.fc-bars {
+  display: flex;
+  gap: 3px;
+  height: 178px;
+  background: linear-gradient(transparent 49.5%, var(--line) 50%, transparent 50.5%);
+}
+.fc-bars button {
+  position: relative;
+  min-width: 46px;
+  flex: 1;
+  cursor: pointer;
+}
+.fc-bars i {
+  position: absolute;
+  left: 25%;
+  width: 50%;
+  border-radius: 3px;
+}
+.fc-bars small {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  font-size: 10px;
+}
+.fc dialog {
+  position: fixed;
+  margin: 0 0 0 auto;
+  inset: 0;
+  width: min(590px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: none;
+  background: var(--paper);
+  color: inherit;
+  padding: 24px;
+  overflow: auto;
+}
+.fc dialog::backdrop {
+  background: #0b1f3c66;
+}
+.fc dialog > * {
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+}
+.fc-loading,
+.fc [role='alert'] {
+  padding: 32px;
+  text-align: center;
+}
+@media (max-width: 1199px) {
+  .fc-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fc-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .fc,
+  .fc-box,
+  .fc dialog {
+    padding: 10px;
+  }
+  .fc,
+  .fc-cards,
+  .fc-split {
+    gap: 9px;
+  }
+  .fc-split section:last-child {
+    grid-row: 1;
+  }
+  .fc dialog {
+    width: 100vw;
+  }
+  .fc form.fc-end {
+    margin-left: 0;
+  }
+  .fc input:not([type='checkbox']) {
+    max-width: 100%;
+  }
+  .fc td,
+  .fc th {
+    padding: 9px;
+  }
+  .fc nav {
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  .fc nav button {
+    flex-shrink: 0;
+  }
+}

@@ -192,8 +192,9 @@ class Reader:
 
     def listing(self, kind):
         q = self.q
-        sql, p = records(self.scope, kind)
-        p.update(q)
+        window = Scope(self.scope.shop_pks, self.scope.as_of, q["lo"], q["hi"])
+        sql, bindings = records(window, kind)
+        p = q | bindings
         where = []
         if kind == "payouts" and q.get("currency_basis") != "PAYMENT":
             where.append("coalesce(settlement_currency,currency)=:currency")
@@ -236,10 +237,6 @@ class Reader:
                 else "selected_amount IS NOT NULL"
             )
         if kind == "components":
-            sql, p0 = records(
-                Scope(self.scope.shop_pks, self.scope.as_of, q["lo"], q["hi"]), kind
-            )
-            p.update(p0)
             totals = self.rows(
                 f"""SELECT * FROM ({sql}) x WHERE role IN ('NET','BRIDGE')
               ORDER BY array_position(ARRAY['REVENUE','FEE','ADJUSTMENT','SETTLEMENT'],code::text)""",
@@ -344,8 +341,9 @@ class Reader:
 
     def overview(self):
         q = self.q
-        payouts, p = records(self.scope, "payouts")
-        bills, _ = records(self.scope, "statements")
+        window = Scope(self.scope.shop_pks, self.scope.as_of, q["lo"], q["hi"])
+        payouts, p = records(window, "payouts")
+        bills, _ = records(window, "statements")
         sql = f"""
         WITH events AS (
           SELECT shop_pk,date(paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh') AS day,
@@ -375,7 +373,7 @@ class Reader:
           count(*) FILTER (WHERE bc IN {ISSUES}) bill_issue_count
         FROM events GROUP BY GROUPING SETS ((),(day),(shop_pk))
         """
-        results = self.rows(sql, p | q)
+        results = self.rows(sql, q | p)
         metrics = {
             (r["day"], r["shop_pk"]): {
                 camel(k): wire(v)
