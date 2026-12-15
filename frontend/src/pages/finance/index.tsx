@@ -174,7 +174,13 @@ function Center({
   const request = useFinance(
     root,
     tab,
-    { ...range, ...filters, as_of: b.asOf, cursor: cursors.at(-1) || '' },
+    {
+      ...range,
+      ...filters,
+      as_of: b.asOf,
+      fx_snapshot_id: b.fxSnapshotId ?? '0',
+      cursor: cursors.at(-1) || '',
+    },
     0,
     onDenied,
   );
@@ -182,7 +188,14 @@ function Center({
   const child = useFinance(
     root,
     current?.k || 'lookup',
-    current ? { ...current.q, as_of: b.asOf, cursor: current.cursors.at(-1) || '' } : null,
+    current
+      ? {
+          ...current.q,
+          as_of: b.asOf,
+          fx_snapshot_id: b.fxSnapshotId ?? '0',
+          cursor: current.cursors.at(-1) || '',
+        }
+      : null,
     0,
     onDenied,
   );
@@ -355,12 +368,14 @@ function Center({
           onChange={(v) => edit({ ...draft, shop_pk: v })}
           options={[['', '全部店铺'], ...b.shops.map((s): [string, string] => [s.shopPk, s.label])]}
         />
-        <Picker
-          title="币种"
-          value={draft.currency}
-          onChange={(v) => edit({ ...draft, currency: v })}
-          options={b.currencies.map((c) => [c, c])}
-        />
+        {b.currencies.length > 1 && (
+          <Picker
+            title="原币筛选"
+            value={draft.currency}
+            onChange={(v) => edit({ ...draft, currency: v })}
+            options={b.currencies.map((c) => [c, '原币 ' + c])}
+          />
+        )}
         <span className="fc-date-title">{dateTitle}</span>
         {['start', 'end'].map((k) => (
           <input
@@ -408,7 +423,8 @@ function Center({
             返回{tabs[past.at(-1)!.tab]}
           </Button>
         )}
-        {range.currency} · {dateTitle} {range.start} — {range.end} {range.end === b.today ? '进行中' : ''}
+        {data && <FxInfo meta={data.meta} />}
+        人民币 CNY · {dateTitle} {range.start} — {range.end} {range.end === b.today ? '进行中' : ''}
         {data && data.meta.coverage !== 'NO_ROWS' && (
           <span>
             {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}
@@ -453,7 +469,7 @@ function Center({
             )}
           {tab === 'payouts' && (
             <>
-              {choose('currency_basis', '默认结算币', 'SETTLEMENT PAYMENT')}
+              {choose('currency_basis', '按原结算币', 'SETTLEMENT PAYMENT')}
               {choose(
                 'check',
                 '打款核对',
@@ -540,6 +556,7 @@ function Center({
                   </div>
                   {child.data ? (
                     <>
+                      <FxInfo meta={child.data.meta} />
                       {detail(child.data, open, range, current.q.include_adjustments === 'true', () =>
                         frames([
                           ...stack.slice(0, -1),
@@ -577,5 +594,21 @@ function Center({
         </Drawer.Content>
       </Drawer.Backdrop>
     </>
+  );
+}
+
+function FxInfo({ meta }: { meta: import('./contracts').Meta }) {
+  return (
+    <small>
+      人民币折算{' '}
+      {meta.fxUpdatedAt &&
+        '· 汇率更新 ' +
+          new Date(meta.fxUpdatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) +
+          '（北京时间）'}
+      {meta.fxStale && ' · 汇率已过更新期'}
+      {meta.missingRates.length > 0 && (
+        <b className="fc-warn"> · 缺少 {meta.missingRates.join('、')} 兑人民币汇率，相关金额显示 —</b>
+      )}
+    </small>
   );
 }

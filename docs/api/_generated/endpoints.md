@@ -2523,6 +2523,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2552,6 +2554,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | q | query | 是 | string | minLength=1, maxLength=128 |
@@ -2575,6 +2579,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | order_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2599,6 +2605,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2627,6 +2635,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2649,6 +2659,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | payout_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2671,6 +2683,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2701,6 +2715,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | statement_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2723,6 +2739,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -2753,6 +2771,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 是 | string | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | statement_id | query | 是 | string | minLength=1, maxLength=128 |
@@ -2774,6 +2794,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
+| fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
+| display_currency | query | 否 | string const='CNY' nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
 | start | query | 是 | string(date) | — |
@@ -5529,6 +5551,7 @@ size mismatched; the row is kept for operator inspection.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| fxSnapshotId | string nullable | 否 | — |
 | asOf | string(date-time) | 是 | — |
 | today | string(date) | 是 | — |
 | latestBillDay | string(date) nullable | 是 | — |
@@ -6057,6 +6080,10 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| displayCurrency | string const='CNY' nullable | 否 | — |
+| fxUpdatedAt | string nullable | 否 | — |
+| fxStale | boolean | 否 | default=False |
+| missingRates | array<string> | 否 | — |
 | asOf | string | 是 | — |
 | basis | string enum[MIXED, PAID_AT, STATEMENT_TIME, ORDER_TIME, ALL_TIME] | 是 | — |
 | start | string nullable | 是 | — |
