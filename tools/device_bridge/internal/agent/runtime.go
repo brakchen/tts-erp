@@ -166,8 +166,10 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	c.mu.Lock()
 	c.Trigger = worker.Trigger
 	c.mu.Unlock()
+	worker.Suspend = func() { c.mu.Lock(); c.Policy = false; c.mu.Unlock() }
 	worker.Disconnect = func() {
 		c.mu.Lock()
+		c.Policy = false
 		defer c.mu.Unlock()
 		if c.Stop != nil {
 			c.Stop(c.SID)

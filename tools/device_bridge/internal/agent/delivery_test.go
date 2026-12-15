@@ -122,3 +122,40 @@ func TestDelivery(t *testing.T) {
 		t.Fatal("cache leaked")
 	}
 }
+func TestReviewReceipt(t *testing.T) {
+	d := t.TempDir()
+	do := func(ctx context.Context, path, etag string, in, out any) (erp.Result, error) {
+		if path == "/me/config-acks" {
+			return erp.Result{}, errors.New("simulated outage")
+		}
+		return erp.Result{Status: 200, ETag: "1"}, json.Unmarshal([]byte(`{"items":{"device.agent.v1":{"version":1,"payload":{"presenceSeconds":99,"pollSeconds":60,"remoteAllowed":true}}}}`), out)
+	}
+	w := NewDelivery(d, "https://example.invalid", "review", do, &Reporter{})
+	if err := w.Step(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w2 := NewDelivery(d, "https://example.invalid", "review", do, &Reporter{})
+	if len(w2.cache.Pending) != 1 || w2.cache.Pending[0].ID != w.cache.Pending[0].ID {
+		t.Fatal("pending lost")
+	}
+}
+
+func TestIntervalUpdatePreservesSession(t *testing.T) {
+	r := &Reporter{}
+	d := NewDelivery(t.TempDir(), "https://example.invalid", "test", nil, r)
+	d.verified = true
+	d.Current = agentconfig.Revision{Version: 1, Payload: agentconfig.Policy{PresenceSeconds: 30, PollSeconds: 60, RemoteAllowed: true}}
+	stops := 0
+	d.Disconnect = func() { stops++ }
+	rev := d.Current
+	rev.Version++
+	rev.Payload.PresenceSeconds = 15
+	if err := d.apply(time.Now(), rev, "v2"); err != nil || stops != 0 || r.Interval != 15*time.Second || d.Remote() {
+		t.Fatal(err, stops)
+	}
+	rev.Version++
+	rev.Payload.RemoteAllowed = false
+	if err := d.apply(time.Now(), rev, "v3"); err != nil || stops == 0 {
+		t.Fatal("must stop")
+	}
+}

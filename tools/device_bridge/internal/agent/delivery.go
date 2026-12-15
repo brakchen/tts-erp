@@ -37,6 +37,8 @@ type Delivery struct {
 	Save             func(Cache) error
 	Prepare          func(agentconfig.Revision) error
 	Disconnect       func()
+	Suspend          func()
+	dirty            bool
 }
 
 func NewDelivery(dir, base, id string, do agentconfig.Request, r *Reporter) *Delivery {
@@ -44,9 +46,14 @@ func NewDelivery(dir, base, id string, do agentconfig.Request, r *Reporter) *Del
 	d := &Delivery{Worker: agentconfig.NewWorker(do), reporter: r, cache: Cache{Base: base, AgentID: id}}
 	d.Save = func(c Cache) error { return credential.Save(dir, name, c) }
 	var c Cache
-	if credential.Load(dir, name, &c) == nil && c.Base == base && c.AgentID == id && c.ETag != "" {
+	if credential.Load(dir, name, &c) == nil && c.Base == base && c.AgentID == id {
+		// A first rejected candidate has no applied revision or ETag yet.
+		if c.Revision.Version == 0 && c.ETag == "" {
+			d.cache = c
+		}
+
 		raw, _ := json.Marshal(c.Revision)
-		if _, err := agentconfig.Decode(raw); err == nil {
+		if _, err := agentconfig.Decode(raw); err == nil && c.ETag != "" {
 			d.cache = c
 			d.Current = c.Revision
 			d.ETag = c.ETag
@@ -74,7 +81,11 @@ func (d *Delivery) Pause(value bool) {
 }
 
 func (d *Delivery) apply(now time.Time, rev agentconfig.Revision, etag string) error {
-	d.block()
+	if !rev.Payload.RemoteAllowed {
+		d.block()
+	} else if d.Suspend != nil {
+		d.Suspend()
+	}
 	if d.Prepare != nil && d.Prepare(rev) != nil {
 		return errors.New("SCHEDULE_FAILED")
 	}
@@ -88,6 +99,7 @@ func (d *Delivery) apply(now time.Time, rev agentconfig.Revision, etag string) e
 	}
 	// One worker owns the scheduler. Nothing below this point can fail.
 	d.cache = next
+	d.dirty = false
 	d.reporter.Interval = interval
 	d.reporter.Applied = rev.Version
 	if !d.reporter.LastReport.IsZero() {
@@ -96,7 +108,16 @@ func (d *Delivery) apply(now time.Time, rev agentconfig.Revision, etag string) e
 	return nil
 }
 
+func (d *Delivery) checkpoint() {
+	d.dirty = d.Save(d.cache) != nil
+	if d.dirty {
+		slog.Warn("receipt checkpoint not saved")
+	}
+}
 func (d *Delivery) Step(ctx context.Context, now time.Time) error {
+	if d.dirty {
+		d.checkpoint()
+	}
 	if d.Due(now) {
 		res, err := d.Worker.Step(ctx, now, func(rev agentconfig.Revision, tag string) error { return d.apply(now, rev, tag) }, backoff)
 		if err != nil {
@@ -112,9 +133,7 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 				pending := d.cache.Pending
 				if len(pending) == 0 || pending[len(pending)-1].Target != d.Candidate || pending[len(pending)-1].Reason != reason {
 					d.cache.Pending = append(pending, Receipt{ID: enroll.ID(), Target: d.Candidate, Applied: d.Current.Version, Result: "rejected", Reason: reason})
-					if d.cache.Revision.Version > 0 {
-						_ = d.Save(d.cache)
-					}
+					d.checkpoint()
 				}
 			}
 			slog.Warn("configuration not applied", "status", res.Status)
@@ -144,8 +163,6 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 	d.cache.Pending = d.cache.Pending[1:]
 	d.failures = 0
 	d.ackNext = time.Time{}
-	if err := d.Save(d.cache); err != nil {
-		slog.Warn("receipt checkpoint not saved")
-	}
+	d.checkpoint()
 	return nil
 }
