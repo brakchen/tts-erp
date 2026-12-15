@@ -22,31 +22,7 @@ import './finance.css';
 
 type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[] };
 type Frame = { k: Entity; q: Query; cursors: string[] };
-const sorts = {
-  payouts: 'paidAt settlementAmount delta absDelta',
-  statements: 'statementTime net delta',
-  orders: 'orderTime paidNet processingNet',
-  transactions: 'statementTime net selectedAmount',
-  components: 'sourceOrder paid processing nonzeroCount',
-  overview: '',
-};
 const names: Query = {
-  paidAt: '付款时间',
-  statementTime: '出账时间',
-  orderTime: '下单时间',
-  settlementAmount: '结算币金额',
-  net: '净额',
-  delta: '差额',
-  absDelta: '绝对差额',
-  paidNet: '已付净额',
-  processingNet: '处理中净额',
-  selectedAmount: '所选分项',
-  sourceOrder: '字典顺序',
-  paid: '已付',
-  processing: '处理中',
-  nonzeroCount: '非零笔数',
-  asc: '升序',
-  desc: '降序',
   PAYMENT: '实际打款币',
   SETTLEMENT: '结算币',
 };
@@ -59,7 +35,7 @@ function Pager({
   cursors: string[];
   set: (c: string[]) => void;
 }) {
-  if (list.total === null) return null;
+  if (!list.total) return null;
   return (
     <div className="fc-row fc-pager">
       共 {list.total} 条 · 第 {cursors.length + 1} 页
@@ -186,6 +162,23 @@ function Center({
     onDenied,
   );
   const data = request.data;
+  const listBox = useRef<HTMLElement>(null);
+  const sortPosition = useRef<{ field: string; left: number; top: number; tab: Tab } | null>(null);
+  useEffect(() => {
+    const saved = sortPosition.current;
+    if (!saved || (!data && !request.error)) return;
+    sortPosition.current = null;
+    if (saved.tab !== tab) return;
+    const button = listBox.current?.querySelector<HTMLButtonElement>(
+      '[data-sort-field="' + saved.field + '"]',
+    );
+    const scroller = button?.closest('.fc-scroll');
+    if (button && scroller) {
+      scroller.scrollLeft = saved.left;
+      window.scrollTo(0, saved.top);
+      button.focus({ preventScroll: true });
+    }
+  }, [data, request.error, tab, filters]);
   const child = useFinance(
     root,
     current?.k || 'lookup',
@@ -291,7 +284,6 @@ function Center({
         ['', title],
         ...values
           .split(' ')
-          .filter((v) => v !== 'selectedAmount' || filters.component_code)
           .map((v): [string, string] => [v, names[v] || label(v)]),
       ]}
     />
@@ -346,6 +338,11 @@ function Center({
             aria-current={tab === k ? 'page' : undefined}
             variant={tab === k ? 'primary' : 'ghost'}
             onPress={() => {
+              if (tab === k) return;
+              if (k === 'overview' && past.at(-1)?.tab === k) {
+                history.back();
+                return;
+              }
               pastRef.current = [];
               scrolls.current = [];
               remember([]);
@@ -415,7 +412,7 @@ function Center({
         {dirty && <b>筛选未应用</b>}
       </form>
       <div className="fc-row fc-muted">
-        {past.length > 0 && (
+        {past.length > 0 && past.at(-1)?.tab !== 'overview' && (
           <Button
             size="sm"
             variant="secondary"
@@ -437,7 +434,10 @@ function Center({
               <>
                 {' '}
                 · 已核验 {data.meta.verifiedBills}/{data.meta.bills} 张{' '}
-                <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
+                {data.meta.verifiedBills !== null && data.meta.verifiedBills < data.meta.bills &&
+                  !(tab === 'statements' && filters.check === 'UNVERIFIED') && (
+                    <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
+                  )}
               </>
             )}
           </span>
@@ -506,8 +506,6 @@ function Center({
               onChange={(v) => filter({ nonzero: String(v) })}
             />
           )}
-          {choose('sort', '默认排序', sorts[tab])}
-          {choose('direction', '默认方向', 'asc desc')}
           <Button variant="ghost" size="sm" onPress={() => change({ ...screen, filters: {}, cursors: [] })}>
             清除条件
           </Button>
@@ -526,8 +524,20 @@ function Center({
       ) : 'days' in data ? (
         <Overview data={data} go={go} mode={mode} set={setMode} />
       ) : (
-        <section className="fc-box">
-          {listing(data, open, go, filters)}
+        <section
+          className="fc-box"
+          ref={listBox}
+          onClickCapture={(event) => {
+            const button = (event.target as Element).closest<HTMLButtonElement>('[data-sort-field]');
+            const scroller = button?.closest('.fc-scroll');
+            if (button?.dataset.sortField && scroller) {
+              sortPosition.current = {
+                field: button.dataset.sortField, left: scroller.scrollLeft, top: window.scrollY, tab,
+              };
+            }
+          }}
+        >
+          {listing(data, open, go, filters, filter)}
           <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
         </section>
       )}

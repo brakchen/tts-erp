@@ -659,11 +659,15 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 调用时先取 `bootstrap`，后续读取复用其 `as_of`。自定义日期最多 93 天。`all_time=true` 时省略 `start` 和 `end`。财务中心读取 `finance_next`，金额由服务端换算为人民币。不同报表的日期轴、账单修订与经营报表读源见[财务直查与并行核对](../design/finance-direct.md)。
 
+账单详情中 `statementId` 指向保留交易明细的账单，`aliasId` 是归并的运费单列账单号，未归并时为 null。两个编号都可查，金额只计一次。归并限财务中心，详见[归并条件](../design/finance-direct.md#运费分列期间的账单核对)。
+
 ### 售后管理
 
 `GET /v2/pages/after-sales` 默认进入异常监控。`GET /v2/after-sales/cohorts` 与 `GET /v2/after-sales/cohorts/evidence` 分别查询签收批次与证据。查看需要售后页权限，跟进还需 readwrite。签收统计先按店判断订单、物流和售后来源，再按实际参与店铺计算共同水位。提醒规则和切换条件见[售后运维](../ops/after-sales-v2.md)。
 
 #### 售后签收统计覆盖范围
+
+`GET /v2/after-sales/shops` 默认返回有授权的店铺。加 `includeCohortStatus=true` 时返回 `shops` 和 `readyShopPks`，后者只包含 `READY` 店铺。全店签收批次缺少水位时可切换单店，清除原截止日与 SPU，核对该店最新成熟窗口。
 
 核对 `watermark.coverage` 的 `mode`、`authorizedCount`、`includedCount`、`includedShopPks` 和 `shops`。全店选择覆盖授权店铺，实际进入签收统计的范围由数据完整性决定。申请监控仍保留授权集合。
 

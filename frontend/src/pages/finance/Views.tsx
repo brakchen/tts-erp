@@ -21,7 +21,37 @@ export const mismatch = {
   currency_basis: 'SETTLEMENT',
 };
 export const paid = { status: 'PAID', currency_basis: 'PAYMENT' };
-export function Grid({ titles, rows }: { titles: string; rows: ReactNode[][] }) {
+type Sorting = { query: Query; update: (patch: Query) => void };
+const sortFields: Record<string, string> = {
+  付款日: 'paidAt', 结算金额: 'settlementAmount', 差额: 'delta',
+  出账日: 'statementTime', 结算净额: 'net', 净额: 'net', 所选分项: 'selectedAmount',
+  下单日: 'orderTime', 已付净额: 'paidNet', 处理中净额: 'processingNet',
+  金额项: 'sourceOrder', 已付款: 'paid', 处理中: 'processing', 非零笔数: 'nonzeroCount',
+};
+
+function SortButton({ title, field, sorting }: { title: string; field: string; sorting: Sorting }) {
+  const { query, update } = sorting;
+  const initial = field === 'sourceOrder' ? 'asc' : 'desc';
+  const current = query.sort === field ? query.direction || initial : '';
+  const next = !current ? initial : current === initial ? (initial === 'asc' ? 'desc' : 'asc') : '';
+  const action = next === 'asc' ? '升序' : next ? '降序' : '恢复默认排序';
+  const name = field === 'sourceOrder' ? '金额项（字典顺序）' : title;
+  return (
+    <button
+      type="button"
+      className="fc-sort"
+      data-sort-field={field}
+      aria-pressed={!!current}
+      aria-label={name + (current ? (current === 'asc' ? '，当前升序' : '，当前降序') : '') + '，点击' + action}
+      title={name + ' · 点击' + action}
+      onClick={() => update({ sort: next ? field : '', direction: next })}
+    >
+      {title}<span aria-hidden="true">{current === 'asc' ? '↑' : current ? '↓' : '↕'}</span>
+    </button>
+  );
+}
+
+export function Grid({ titles, rows, sorting }: { titles: string; rows: ReactNode[][]; sorting?: Sorting }) {
   return rows.length ? (
     <Table variant="secondary" className="erp-table">
       <Table.ScrollContainer
@@ -34,7 +64,12 @@ export function Grid({ titles, rows }: { titles: string; rows: ReactNode[][] }) 
           <Table.Header>
             {titles.split('|').map((t, i) => (
               <Table.Column key={t} isRowHeader={i === 0} className="erp-table-column">
-                {t}
+                {sorting && sortFields[t] ? (
+                  <SortButton title={t} field={sortFields[t]} sorting={sorting} />
+                ) : t}
+                {sorting && t === '差额' && titles.startsWith('打款号|') && (
+                  <SortButton title="绝对差额" field="absDelta" sorting={sorting} />
+                )}
               </Table.Column>
             ))}
           </Table.Header>
@@ -57,6 +92,78 @@ export function Grid({ titles, rows }: { titles: string; rows: ReactNode[][] }) 
   );
 }
 export type TrendMode = 'paidAmount' | 'billedAmount';
+export function DailyTrend({ records, all, mode, go }: {
+  records: F.Trend[];
+  all: boolean;
+  mode: TrendMode;
+  go: Go;
+}) {
+  const count = mode === 'paidAmount' ? 'paidCount' : 'billCount';
+  const days = all ? records.filter(({ totals }) => totals[count] > 0) : records;
+  if (!days.length) return <p className="fc-muted">当前指标暂无记录</p>;
+  const max = Math.max(...days.map(({ totals }) => Math.abs(Number(totals[mode])))) || 1;
+  const compact = all && days.length > 5;
+  return (
+    <>
+      <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
+        {days.map(({ day, totals }) => {
+          const v = totals[mode];
+          const empty = v === null && !totals[count];
+          const missing = v === null && !empty;
+          const display = missing ? '金额暂不可用' : amount(v);
+          const positive = Number(v) >= 0;
+          const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
+          return (
+            <Tooltip key={day} delay={0} closeDelay={0} isDisabled={empty}>
+              <Button
+                variant="ghost"
+                aria-label={day + ' · ' + metric + ' · ' + display}
+                isDisabled={empty}
+                onPress={() =>
+                  mode === 'paidAmount'
+                    ? go('payouts', paid, { start: day, end: day })
+                    : go('statements', {}, { start: day, end: day })
+                }
+              >
+                <i
+                  style={{
+                    height: missing ? 4 : v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
+                    bottom: positive ? '50%' : undefined,
+                    top: positive ? undefined : '50%',
+                    background: missing ? 'var(--muted)' : positive ? '#028477' : '#cb621b',
+                  }}
+                />
+                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
+              </Button>
+              <Tooltip.Content
+                placement={positive ? 'top' : 'bottom'}
+                className="pointer-events-none px-3 py-2"
+              >
+                <div className="text-xs">
+                  {day} · {metric}
+                </div>
+                <div className="text-base font-semibold tabular-nums">{display}</div>
+              </Tooltip.Content>
+            </Tooltip>
+          );
+        })}
+      </div>
+      {compact && (
+        <div className="fc-axis" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((tick) => {
+            const index = Math.round((days.length - 1) * tick / 4);
+            return (
+              <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
+                {days[index].day.slice(2)}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Overview({
   data,
   go,
@@ -83,7 +190,6 @@ export function Overview({
     ['已付款无编号', m.paidNoReferenceCount, 'statements', { status: 'PAID', link: 'NO_REFERENCE' }],
     ['等待匹配', m.pendingLinkCount, 'statements', { link: 'WAITING' }],
   ];
-  const max = Math.max(1, ...data.days.map((d) => Math.abs(Number(d.totals[mode]))));
   return (
     <>
       <div className="fc-cards">
@@ -113,53 +219,14 @@ export function Overview({
               ]}
             />
           </div>
-          <div className="fc-bars">
-            {data.days.map(({ day, totals }) => {
-              const v = totals[mode];
-              const positive = Number(v) >= 0;
-              const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
-              return (
-                <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
-                  <Button
-                    variant="ghost"
-                    aria-label={day + ' · ' + metric + ' · ' + amount(v)}
-                    isDisabled={v === null}
-                    onPress={() =>
-                      mode === 'paidAmount'
-                        ? go('payouts', paid, { start: day, end: day })
-                        : go('statements', {}, { start: day, end: day })
-                    }
-                  >
-                    <i
-                      style={{
-                        height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
-                        bottom: positive ? '50%' : undefined,
-                        top: positive ? undefined : '50%',
-                        background: positive ? '#028477' : '#cb621b',
-                      }}
-                    />
-                    <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
-                  </Button>
-                  <Tooltip.Content
-                    placement={positive ? 'top' : 'bottom'}
-                    className="pointer-events-none px-3 py-2"
-                  >
-                    <div className="text-xs">
-                      {day} · {metric}
-                    </div>
-                    <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
-                  </Tooltip.Content>
-                </Tooltip>
-              );
-            })}
-          </div>
+          <DailyTrend records={data.days} all={!data.meta.start} mode={mode} go={go} />
         </section>
         <section className="fc-box">
           <h3>待核对</h3>
           {risks.map(([k, n, t, q]) => (
-            <button className="fc-risk" key={k} onClick={() => go(t, q)}>
+            <button className="fc-risk" disabled={!n} key={k} onClick={() => go(t, q)}>
               {k}
-              <b>{n} ›</b>
+              <b>{n}{n > 0 && ' ›'}</b>
             </button>
           ))}
         </section>
@@ -171,8 +238,8 @@ export function Overview({
           rows={data.byShop.map(({ shop, totals: t }) => [
             <button onClick={() => go('payouts', {}, { shop_pk: shop.shopPk })}>{shop.label}</button>,
             ...[t.paidAmount, t.billedAmount, t.processingAmount, t.signedDelta].map(amount),
-            <button onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
-              {t.mismatchCount} · 查差异
+            <button disabled={!t.mismatchCount} onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
+              {t.mismatchCount}{t.mismatchCount > 0 && ' · 查差异'}
             </button>,
           ])}
         />
@@ -180,10 +247,10 @@ export function Overview({
     </>
   );
 }
-export function bills(items: F.Statement[], open: Open, range?: Query) {
+export function bills(items: F.Statement[], open: Open, range?: Query, sorting?: Sorting) {
   return (
     <Grid
-      titles="账单号|店铺|出账日|结算净额|付款状态|关联|明细核对|差额"
+      sorting={sorting} titles="账单号|店铺|出账日|结算净额|付款状态|关联|明细核对|差额"
       rows={items.map((b) => {
         const d = day(b.statementTime);
         return [
@@ -202,10 +269,10 @@ export function bills(items: F.Statement[], open: Open, range?: Query) {
     />
   );
 }
-export function flow(items: F.Transaction[], open: Open, selected = false) {
+export function flow(items: F.Transaction[], open: Open, selected = false, sorting?: Sorting) {
   return (
     <Grid
-      titles={'交易号|店铺|出账日|类型|关联订单|' + (selected ? '所选分项|' : '') + '净额|付款状态'}
+      sorting={sorting} titles={'交易号|店铺|出账日|类型|关联订单|' + (selected ? '所选分项|' : '') + '净额|付款状态'}
       rows={items.map((t) => [
         <button
           onClick={() =>
@@ -229,7 +296,8 @@ export function flow(items: F.Transaction[], open: Open, selected = false) {
     />
   );
 }
-export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, go: Go, q: Query) {
+export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, go: Go, q: Query, update: Sorting["update"]) {
+  const sorting = { query: q, update };
   const first = data.items[0];
   if ('totals' in data) {
     return (
@@ -240,7 +308,7 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
           rows={data.totals.map((c) => [c.label, amount(c.paid), amount(c.processing), amount(c.other)])}
         />
         <Grid
-          titles="金额项|字段码|分类|已付款|处理中|其他|非零笔数"
+          sorting={sorting} titles="金额项|字段码|分类|已付款|处理中|其他|非零笔数"
           rows={data.items.map((c) => {
             function link(v: string | null, status = '', count = false) {
               return v === null ? (
@@ -275,12 +343,12 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
     );
   }
   if (!first) return <p>当前条件下无记录</p>;
-  if ('transactionId' in first) return flow(data.items as F.Transaction[], open, !!q.component_code);
-  if ('statementId' in first) return bills(data.items as F.Statement[], open);
+  if ('transactionId' in first) return flow(data.items as F.Transaction[], open, !!q.component_code, sorting);
+  if ('statementId' in first) return bills(data.items as F.Statement[], open, undefined, sorting);
   if ('payoutId' in first)
     return (
       <Grid
-        titles="打款号|店铺|付款日|平台状态|实际打款|账单合计|结算金额|差额|核对"
+        sorting={sorting} titles="打款号|店铺|付款日|平台状态|实际打款|账单合计|结算金额|差额|核对"
         rows={(data.items as F.Payout[]).map((p) => [
           <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
@@ -298,7 +366,7 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
     );
   return (
     <Grid
-      titles="订单号|店铺|下单日|已付净额|处理中净额|笔数|状态"
+      sorting={sorting} titles="订单号|店铺|下单日|已付净额|处理中净额|笔数|状态"
       rows={(data.items as F.Order[]).map((o) => [
         <button
           onClick={() => open('order', { shop_pk: o.shop.shopPk, order_id: o.orderId, currency: o.currency })}
@@ -390,6 +458,7 @@ export function detail(
           出账日 {day(b.statementTime)} · 付款日 {day(data.paymentTime)} · 声明明细 {data.detailCount ?? '—'}{' '}
           笔
         </p>
+        {b.aliasId && <p>已合并运费单列账单 {b.aliasId}，金额仅计一次。</p>}
         {formula(data.revenue, data.fee, data.adjustment, b.net, b.formulaDelta)}
         <p>
           {label(b.check)} · 明细合计 {amount(data.detailNet)} · 差额 {amount(b.delta)} · 公式异常或缺项{' '}
