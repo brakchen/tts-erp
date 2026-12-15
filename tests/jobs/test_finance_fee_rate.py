@@ -581,7 +581,7 @@ def test_six_shop_utc_snapshots(db_session, monkeypatch) -> None:
         bind=db_session.connection(), join_transaction_mode="create_savepoint"
     )
     monkeypatch.setattr(
-        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]))
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
     )
     clock = _NOW
 

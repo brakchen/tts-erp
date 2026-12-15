@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 225 |
-| 操作（method × path） | 252 |
-| 模型（components.schemas） | 147 |
+| 路径 | 228 |
+| 操作（method × path） | 255 |
+| 模型（components.schemas） | 150 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 115 / readwrite 131
+角色分布：公开 6 / readonly 115 / readwrite 131 / admin 3
 
 ## 端点
 
@@ -289,6 +289,84 @@ APScheduler's periodic tick path in the sync-worker process.
 
 ```text
 只取消尚未领取的批次。重复取消保留首次操作记录。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/replay` — Replay Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Replay`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+仅对已人工确认全部失败的批次单独补跑一次，重新核实目标资格。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/resolve` — Resolve Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `Resolution`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按审计、业务键和外部结果确认终态，不启动新执行。
+```
+
+### `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/review` — Review Run
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_name | path | 是 | string | — |
+| run_id | path | 是 | integer | max=9223372036854775807, exclusiveMin=0 |
+
+请求体（必填）：`application/json` → `StopProof`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Run` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+管理员核实旧执行已停止后转待核查，继续阻止同名提交。
 ```
 
 ### `POST /v2/admin/sync-jobs/{job_name}/trigger` — 立即触发一次周期任务（readwrite+）
@@ -5726,7 +5804,15 @@ Historical derived-table versions are not part of this live read model.
 | target_count | integer | 是 | — |
 | successes | integer | 是 | — |
 | failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
 | actions | array<string const='cancel'> | 是 | — |
+| recovery_action | string enum[review, resolve, replay] nullable | 是 | — |
 | targets | array<`Target`> | 是 | — |
 
 ### `DigitalHumanDetailOut`
@@ -6364,6 +6450,13 @@ Response shape for ``GET /v2/admin/rate-limit`` (read-only).
 | source | string enum[hook, manual] | 否 | default='manual' |
 | createdAt | string(date-time) nullable | 否 | — |
 
+### `Replay`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| reason | string | 是 | minLength=1, maxLength=600 |
+
 ### `ResetRateLimitBody`
 
 ```text
@@ -6404,6 +6497,18 @@ admin that triggered a particular change.
 | reset_by_role | string | 是 | — |
 | reset_at | string(date-time) | 是 | — |
 
+### `Resolution`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
+| outcome | string enum[succeeded, failed] | 是 | — |
+| failures | integer | 是 | min=0.0 |
+| audit_evidence | string | 是 | minLength=1, maxLength=600 |
+| business_evidence | string | 是 | minLength=1, maxLength=600 |
+| external_evidence | string | 是 | minLength=1, maxLength=600 |
+
 ### `ResolutionIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6442,6 +6547,13 @@ admin that triggered a particular change.
 | target_count | integer | 是 | — |
 | successes | integer | 是 | — |
 | failures | integer | 是 | — |
+| replay_of | integer nullable | 是 | — |
+| claim_id | string nullable | 是 | — |
+| worker_instance | string nullable | 是 | — |
+| child_pid | integer nullable | 是 | — |
+| heartbeat_at | string(date-time) nullable | 是 | — |
+| progress_at | string(date-time) nullable | 是 | — |
+| progress | string nullable | 是 | — |
 | actions | array<string const='cancel'> | 是 | — |
 
 ### `RunPage`
@@ -6705,6 +6817,13 @@ POST body for ``/v2/admin/shops/register``.
 | items | array<`Statement`> | 是 | — |
 | total | integer | 是 | — |
 | nextCursor | string nullable | 是 | — |
+
+### `StopProof`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| claim_id | string nullable | 是 | — |
+| stop_evidence | string | 是 | minLength=1, maxLength=600 |
 
 ### `StoreTotals`
 

@@ -95,6 +95,10 @@ FastAPI `build_app()` 工厂，中间件顺序：
   `fx.sync` 和 `analytics.shop_fee_rate` 只提交一个 `system` 目标，拒绝指定店铺。
   每两秒按原任务线程池领取，子进程按批次 ID 执行。CLI 等待超时不会撤销批次。
   开关仅影响后续定时提交，已排队批次仍会执行。
+- `ownership.py` 为每次领取生成 UUID，子进程须同时匹配批次、running、领取标识和未启动条件。
+  子进程单独占用一条自动提交连接持有以负批次号为键的 PostgreSQL 会话咨询锁，
+  另用短事务写心跳与进度。业务事务不共用锁连接。部署需保留会话绑定，不能使用事务级连接代理。
+  管理操作使用同键事务锁，状态更新核对原状态和领取标识。旧数据允许空标识，只能人工核查。
 - `execution.py` 为排队系统任务的每次尝试创建独立 Session，
   `jobs.runner.run_job` 按任务名把 `queue_run_id`、从 1 开始的 `queue_attempt`
   写入原业务审计的 extra，开始和结束均保留关联，业务 run_id 独立。

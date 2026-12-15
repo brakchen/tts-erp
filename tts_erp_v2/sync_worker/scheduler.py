@@ -55,10 +55,13 @@ _EXECUTOR_WORKERS = {"tiktok": 3, "default": 2, "miaoshou": 2}
 def _make_executor(
     spec: JobSpec,
     session_factory: Callable[[], Session],
+    draining=None,
 ) -> Callable[[], None]:
     """Check the operator switch, then wait for a short-lived child."""
 
     def run() -> None:
+        if draining is not None and draining.is_set():
+            return
         if not _is_job_enabled_in_factory(session_factory, spec.job_name):
             log.info("[%s] disabled by operator — skipping tick", spec.job_name)
             return
@@ -134,6 +137,7 @@ def build_scheduler(
     session_factory: Callable[[], Session] | None = None,
     *,
     jitter_seconds: int = 30,
+    draining=None,
 ) -> BlockingScheduler:
     """Return an unstarted UTC scheduler for every registered job.
 
@@ -170,7 +174,7 @@ def build_scheduler(
                 extra["next_run_time"] = first_fire
             trigger = IntervalTrigger(seconds=spec.interval_seconds, jitter=jitter_seconds)
         sched.add_job(
-            _make_executor(spec, session_factory),
+            _make_executor(spec, session_factory, draining),
             trigger=trigger,
             id=name,
             name=name,
