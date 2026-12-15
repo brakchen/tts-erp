@@ -53,3 +53,13 @@ func TestPipeIdentity(t *testing.T) {
 		t.Fatal("timeout")
 	}
 }
+func TestOperatorSnapshot(t *testing.T) {
+	if len(directOperators("TtsDeviceAgentMissingGroup_TEST")) != 0 {
+		t.Fatal("unknown group")
+	}
+	for _, sid := range directOperators("TtsDeviceAgentUsers") {
+		if _, err := windows.StringToSid(sid); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

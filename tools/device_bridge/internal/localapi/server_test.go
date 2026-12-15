@@ -34,3 +34,15 @@ func TestBoundary(t *testing.T) {
 		b.Close()
 	}
 }
+func TestRealCapabilities(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		a, b := net.Pipe()
+		go Handle(t.Context(), a, func(net.Conn) (bool, error) { return admin, nil }, func(context.Context, Request) (any, error) { return map[string]any{"canManage": !admin}, nil })
+		io.WriteString(b, "{\"id\":\"q\",\"op\":\"status\"}\n")
+		var reply struct{ Data struct{ CanManage *bool } }
+		if json.NewDecoder(b).Decode(&reply) != nil || reply.Data.CanManage == nil || *reply.Data.CanManage != admin {
+			t.Fatal("wrong capability")
+		}
+		b.Close()
+	}
+}

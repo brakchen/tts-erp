@@ -75,6 +75,9 @@ func Handle(parent context.Context, c net.Conn, peer func(net.Conn) (bool, error
 		send(nil, err.Error())
 		return
 	}
+	if status, ok := data.(map[string]any); ok && r.Op == "status" {
+		status["canManage"] = admin
+	}
 	send(data, "")
 }
 func Serve(ctx context.Context, l net.Listener, h Handler) error {
