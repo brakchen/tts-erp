@@ -408,3 +408,40 @@ def open_probe(batch_id: str, shop_pk: int, body: Payload, request: Request, ses
 @router.post("/executor/days/{batch_id}/shops/{shop_pk}/commit-plan")
 def commit_plan(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
     return call(session, request, "commit_plan", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+def _inventory_response(request: Request, data: dict):
+    from fastapi import Response
+
+    stable = {k: v for k, v in data.items() if k not in {"updatedAt", "asOf"}}
+    tag = '"' + canonical_hash([actor(request), request.url.path, str(request.query_params), stable]) + '"'
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(data, headers=headers)
+
+
+@router.get("/days")
+def inventory_days(request: Request, session: SessionDep, businessDate: str | None = None,
+                   shopPk: int | None = None, exceptions: bool = False, incomplete: bool = False):
+    from tts_erp_v2.publishing.daily.inventory_read import overview
+    return _inventory_response(request, overview(session, actor(request), businessDate, shopPk, exceptions, incomplete))
+
+
+@router.get("/days/{batch_id}/shops/{shop_pk}")
+def inventory_shop(batch_id: str, shop_pk: int, request: Request, session: SessionDep, deviceSerial: str | None = None):
+    from tts_erp_v2.publishing.daily.inventory_read import check_shop, overview
+    batch = check_shop(session, actor(request), batch_id, shop_pk)
+    data = overview(session, actor(request), batch.business_date.isoformat(), shop_pk)["shops"][0]
+    if deviceSerial:
+        data["deviceRuns"] = [d for d in data["deviceRuns"] if d["deviceSerial"] == deviceSerial]
+    return _inventory_response(request, data)
+
+
+@router.get("/days/{batch_id}/shops/{shop_pk}/items")
+def inventory_items(batch_id: str, shop_pk: int, request: Request, session: SessionDep,
+                    deviceSerial: str | None = None, accountSlot: int | None = None, productId: str | None = None,
+                    bucket: str | None = None, cursor: str | None = None, limit: int = 50):
+    from tts_erp_v2.publishing.daily.inventory_read import items
+    return _inventory_response(request, items(session, actor(request), batch_id, shop_pk, serial=deviceSerial,
+                               slot=accountSlot, product=productId, category=bucket, cursor=cursor, limit=limit))

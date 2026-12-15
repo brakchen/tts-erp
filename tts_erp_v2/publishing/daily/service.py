@@ -610,6 +610,7 @@ def get_batch(session: Session, actor: str, params: dict) -> dict:
     batch = session.get(DailyBatch, identifier(params.get("batchId"), "batchId"))
     if batch is None:
         raise DailyError("BATCH_NOT_FOUND", 404)
+    require_legacy(batch)
     return _summary(session, batch)
 
 
@@ -1682,7 +1683,17 @@ def _incident_pair(session: Session, params: dict) -> tuple[DailyHold, DailyBatc
     return hold, batch
 
 
+def _incident_access(session: Session, actor: str, params: dict) -> None:
+    from .inventory_read import visible
+    hold = session.get(DailyHold, identifier(params.get("incidentId", params.get("holdId")), "incidentId"))
+    if hold and hold.source_action_id:
+        source = session.get(DailyAction, hold.source_action_id)
+        if source and source.input.get("executionMode") == "inventory_v2" and source.shop_pk not in visible(session, actor):
+            raise DailyError("SHOP_SCOPE_FORBIDDEN", 403)
+
+
 def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
+    _incident_access(session, actor, params)
     def execute() -> dict:
         hold, batch = _incident_pair(session, params)
         if hold.status == "awaiting_human":
@@ -1694,6 +1705,7 @@ def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
 
 
 def request_recheck(session: Session, actor: str, params: dict) -> dict:
+    _incident_access(session, actor, params)
     def execute() -> dict:
         hold, batch = _incident_pair(session, params)
         if params.get("controlReturned") is not True:
@@ -1724,7 +1736,12 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
 
 def read_events(session: Session, actor: str, params: dict) -> dict:
     advisory_lock(session, "event-stream")
-    query = select(DailyEvent).order_by(DailyEvent.id)
+    from .inventory_read import visible
+    shops = visible(session, actor)
+    v2 = select(DailyBatch.id).where(DailyBatch.policy["executionMode"].astext == "inventory_v2")
+    query = select(DailyEvent).where(or_(DailyEvent.batch_id.is_(None), DailyEvent.batch_id.not_in(v2),
+        DailyEvent.action_id.in_(select(DailyAction.id).where(DailyAction.shop_pk.in_(shops))),
+        DailyEvent.payload["shopPk"].astext.in_([str(k) for k in shops]))).order_by(DailyEvent.id)
     try:
         raw_cursor = params.get("cursor")
         cursor = 0 if raw_cursor is None else int(raw_cursor)

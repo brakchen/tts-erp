@@ -163,3 +163,5 @@ v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_
 停用、改绑或删除后，已分配的设备当日阻断，即使重新绑定也不解除。ack 只记接手。交还后提交 request-recheck 时带 expectedVersion、controlReturned=true，观察当前账号并独立检查在途状态。远控不强占 v2 租约。
 
 沿用 sweep_active_batches 推进 v2。到 stopAt 不再领新发布，已授权未澄清的任务保留待核。只给实际执行的设备创建独立收尾，缺少原始设置或恢复失败单独记录，不回退作品状态。
+
+GET /v2/daily-video/days 可传 businessDate、shopPk、exceptions、incomplete。详情 /days/{batch_id}/shops/{shop_pk}，文件列表追加 /items，支持 deviceSerial、accountSlot、productId、bucket、cursor、limit（1–200）。沿用页面门，按用户或密钥对应的启用 grant.shop_pks 限定店范围，无授权返回空列表。ETag 按可见结果计算。旧模式无清单时分母为空。

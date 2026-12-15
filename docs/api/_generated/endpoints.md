@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 232 |
-| 操作（method × path） | 257 |
+| 路径 | 235 |
+| 操作（method × path） | 260 |
 | 模型（components.schemas） | 148 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 114 / readwrite 134 / admin 3
+角色分布：公开 6 / readonly 117 / readwrite 134 / admin 3
 
 ## 端点
 
@@ -2043,6 +2043,72 @@ Ensure the day's root batch; publishing hosts register videos as they go.
 - 标签：daily-video
 
 请求体（必填）：`application/json` → object
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/daily-video/days` — Inventory Days
+
+- 角色：`readonly`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| businessDate | query | 否 | string nullable | — |
+| shopPk | query | 否 | integer nullable | — |
+| exceptions | query | 否 | boolean | default=False |
+| incomplete | query | 否 | boolean | default=False |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/daily-video/days/{batch_id}/shops/{shop_pk}` — Inventory Shop
+
+- 角色：`readonly`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+| shop_pk | path | 是 | integer | — |
+| deviceSerial | query | 否 | string nullable | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/daily-video/days/{batch_id}/shops/{shop_pk}/items` — Inventory Items
+
+- 角色：`readonly`
+- 标签：daily-video
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+| shop_pk | path | 是 | integer | — |
+| deviceSerial | query | 否 | string nullable | — |
+| accountSlot | query | 否 | integer nullable | — |
+| productId | query | 否 | string nullable | — |
+| bucket | query | 否 | string nullable | — |
+| cursor | query | 否 | string nullable | — |
+| limit | query | 否 | integer | default=50 |
 
 响应：
 

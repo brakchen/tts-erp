@@ -80,7 +80,7 @@ def batch(session, actor, batch_id):
 
 
 def batches(session, actor, *, status=None, cursor=None, limit=50):
-    query = select(DailyBatch).where(DailyBatch.deleted_at.is_(None))
+    query = select(DailyBatch).where(DailyBatch.deleted_at.is_(None), ~DailyBatch.policy.op("?")("executionMode"))
     if status == "active":
         query = query.where(DailyBatch.phase != "complete")
     elif status == "paused":
@@ -194,6 +194,7 @@ def hold(session, actor, incident_id):
     row = session.get(DailyHold, identifier(incident_id, "incidentId"))
     if row is None:
         raise DailyError("INCIDENT_NOT_FOUND", 404)
+    service._incident_access(session, actor, {"incidentId": str(row.id)})
     notices = list(session.scalars(select(DailyNotification).where(
         DailyNotification.incident_id == row.id).order_by(DailyNotification.created_at.desc())))
     priority = {"failed": 0, "sending": 2, "pending": 3, "delivered": 4, "suppressed": 5}
@@ -225,7 +226,11 @@ def hold(session, actor, incident_id):
 
 
 def holds(session, actor, *, status=None, cursor=None, limit=50):
-    query = select(DailyHold).where(DailyHold.kind == "captcha")
+    from .inventory_read import visible
+    hidden = select(DailyAction.id).where(DailyAction.input["executionMode"].astext == "inventory_v2",
+                                          DailyAction.shop_pk.not_in(visible(session, actor)))
+    query = select(DailyHold).where(DailyHold.kind == "captcha", (DailyHold.source_action_id.is_(None)
+                                    | DailyHold.source_action_id.not_in(hidden)))
     if status == "active":
         query = query.where(DailyHold.status != "resolved")
     elif status:
@@ -245,6 +250,10 @@ def resources(session, actor):
     session_ids = [row.execution_session_id for row in rows if row.execution_session_id]
     actions = {row.id: row for row in session.scalars(
         select(DailyAction).where(DailyAction.id.in_(action_ids)))} if action_ids else {}
+    from .inventory_read import visible
+    allowed = visible(session, actor)
+    hidden = {a.id for a in actions.values() if a.input.get("executionMode") == "inventory_v2" and a.shop_pk not in allowed}
+    rows = [r for r in rows if r.action_id not in hidden]
     owners = {row.id: row for row in session.scalars(
         select(DailyExecutionSession).where(DailyExecutionSession.id.in_(session_ids)))} if session_ids else {}
     serials = [row.resource_key.removeprefix("device:") for row in rows]

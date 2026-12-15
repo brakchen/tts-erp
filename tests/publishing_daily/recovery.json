@@ -1,0 +1,66 @@
+{
+  "case": "A13",
+  "shopPk": 7,
+  "allocationCase": "A05",
+  "day": "2026-12-15",
+  "videoKeyFormat": "SPU/videoIndex",
+  "confirmedAtDisconnect": [
+    "01/1",
+    "01/2",
+    "07/1",
+    "07/2",
+    "03/1",
+    "03/2",
+    "09/1",
+    "09/2",
+    "05/1",
+    "05/2",
+    "02/1",
+    "02/2",
+    "08/1",
+    "08/2"
+  ],
+  "uncertain": "04/1",
+  "unsentAtDisconnect": [
+    "04/2",
+    "10/1",
+    "10/2",
+    "06/1",
+    "06/2"
+  ],
+  "lateDevice": "TEST0003",
+  "owner": "TEST0002",
+  "account": "E",
+  "expected": {
+    "disconnect": [
+      14,
+      1,
+      5
+    ],
+    "verified": [
+      15,
+      0,
+      5
+    ],
+    "sameDayFinished": [
+      20,
+      0,
+      0
+    ],
+    "nextDayPrior": [
+      15,
+      0,
+      5
+    ],
+    "nextDayNew": [
+      0,
+      0,
+      12
+    ]
+  },
+  "order": [
+    "confirmed",
+    "pendingVerification",
+    "unsent"
+  ]
+}
