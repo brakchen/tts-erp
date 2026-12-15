@@ -168,6 +168,7 @@
 .erp-product-media img { width: 48px; height: 48px; object-fit: contain; }
 .erp-product-media .erp-profit-no-image { white-space: nowrap; }
 .erp-product-media + .erp-profit-product-facts .erp-copy-id { min-width: 0; height: 24px; min-height: 24px; }
+.erp-focus-batch { position: sticky; top: 0; z-index: 1; padding-block: 8px; background: var(--surface); border-bottom: 1px solid var(--rule); }
 .erp-focus-empty { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 32px 16px; }
 .erp-focus-empty h2 { flex-basis: 100%; text-align: center; }
 .erp-focus-drawer [role=dialog] { overflow-wrap: anywhere; }

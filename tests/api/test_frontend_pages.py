@@ -552,6 +552,7 @@ def test_spu_access(api_client, ua_user_factory, ua_role_factory, release, grant
     assert old.status_code == 307
     assert old.headers["location"] == "/v2/pages/spu-roi?scope=focused&shop_pk=42&w_start=2026-12-15"
     if grant == "focused-spus":
+        assert api_client.get("/v2/reporting/focused-spus/all").status_code == 403
         for query in [
             "scope=all", "scope=focused&shop_pk=1", "shop_pk=1",
             "scope=all&report_version=2&profit_basis=model&focus=only",

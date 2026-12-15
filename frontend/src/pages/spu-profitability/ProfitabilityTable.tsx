@@ -14,7 +14,7 @@ export function sortLabel(field: string, modelProfit = false): string { if (mode
 type Props = {
   toggle?: (id: string, active: boolean, shopPk?: string) => void; saving?: boolean; denied?: ReadonlySet<string>;
   rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean; modelProfit?: boolean;
-  meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
+  meta: RecordValue; selected: readonly string[]; onSelect: (key: string, selected: boolean, spuId?: string) => void;
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 };
 
@@ -78,9 +78,14 @@ const priceColumns = priceGroups.flatMap(([label, metric, prefix]) =>
   })));
 
 export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
-  // Selection is keyed by export ID across pages. Only change IDs on this page.
+  // Cross-shop writes must distinguish two listings with the same external ID.
+  const selectionKey = (row: ProfitRow) => showShops ? row.spu_pk : row.spu_id;
+  function selectRow(row: ProfitRow, next: boolean) {
+    if (showShops) onSelect(row.spu_pk, next, row.spu_id);
+    else onSelect(row.spu_id, next);
+  }
   const picked = new Set(selected);
-  const ids = [...new Set(rows.map(row => row.spu_id))];
+  const ids = rows.map(selectionKey);
   const count = ids.filter(id => picked.has(id)).length;
   const metrics = columns.map(([title, field]) => ({
     field, sortKey: field, title: modelProfit && field === 'net_profit' ? modelProfitLabel : title,
@@ -95,7 +100,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
           <Table.Column id="pick" className="erp-table-column erp-profit-pick">
             <Checkbox slot={null} aria-label="全选本页商品" isDisabled={!ids.length} isSelected={count > 0 && count === ids.length}
               isIndeterminate={count > 0 && count < ids.length}
-              onChange={next => ids.forEach(id => { if (picked.has(id) !== next) onSelect(id, next); })}>
+              onChange={next => rows.forEach(row => { if (picked.has(selectionKey(row)) !== next) selectRow(row, next); })}>
               <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
             </Checkbox>
           </Table.Column>
@@ -110,7 +115,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无商品</div>}>
           {rows.map(row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row">
             <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child">
-              <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(row.spu_id)} onChange={next => onSelect(row.spu_id, next)}>
+              <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(selectionKey(row))} onChange={next => selectRow(row, next)}>
                 <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
               </Checkbox>
             </Table.Cell>

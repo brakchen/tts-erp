@@ -45,6 +45,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Search recent purchase prices | `GET /v2/reporting/purchase-prices` | readonly |
 | Submit a purchase price | `POST /v2/reporting/purchase-prices` | readwrite |
 | Import XLSX purchase prices | `POST /v2/reporting/purchase-prices/import` | readwrite |
+| 跨店关注清单和商品搜索 | `GET /v2/reporting/focused-spus/all` | readonly |
+| 跨店批量添加或取消关注 | `PATCH /v2/reporting/focused-spus/all` | readwrite |
 | List focused SPUs for one shop | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly |
 | Add/remove focused SPUs | `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite |
 | Latest cached FX rates | `GET /v2/fx/latest` | readonly |
@@ -338,12 +340,14 @@ require valid storage settings. Other query and processing errors remain failure
 | `GET /v2/reporting/missing-cost-products` | readonly | `shop_pk`, `limit` (default 200), `offset` → `{items: [{spu_pk, spu_id, title, shop_pk, missing_photo}], total_missing_photo}` |
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
 | `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
+| `GET /v2/reporting/focused-spus/all` | readonly | 需 `page:spu-roi`，默认查询授权店铺的关注商品，`catalog=true` 包含未关注商品。`q` 匹配商品名、商品 ID、店名或店铺 ID，`limit` 默认 50、最多 500，`offset` 默认 0。返回 `{total,items:[{spuPk,spuId,title,shopPk,shopId,shopName,isFocused}]}` |
+| `PATCH /v2/reporting/focused-spus/all` | readwrite | 同上页面权限。Cookie 请求需 `X-Requested-With: tts-erp`。一次传 `addSpuPks`、`removeSpuPks`、`addSpuIds` 中的一项，最多 500 条。按商品主键操作时整批校验，任意不可用则整批拒绝。按外部 ID 添加只处理唯一匹配项，返回实际变更数和待处理项 `{changed,unmatchedSpuIds,ambiguousSpuIds}` |
 | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly | `q`, `limit` (default 50), `offset` → `{shopPk, items:[{spuPk,spuId,title,status,createdAt,updatedAt}], total, matchedTotal, limit, offset}`；按 `updated_at DESC, spu_id ASC` 稳定排序 |
 | `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds,changes}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
 
 `changes` 仅含实际变化的 `{spuId, active, updatedAt}`。单个反向操作可通过 `undoIfUpdatedAt` 原样传回时间戳，状态或时间不匹配返回 409 `FOCUSED_SPU_CHANGED`。重复增删不刷新更新时间。
 
-Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [关注名单与报表](../design/focused-spus.md)。
+Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。单店接口新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [关注名单与报表](../design/focused-spus.md)。
 
 采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：当前维护记录
 （`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，

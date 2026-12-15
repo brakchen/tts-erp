@@ -294,3 +294,96 @@ def apply_patch(
         removed_spu_ids=remove_ids,
         changes=tuple(changes),
     )
+
+
+# Keep discovery and mutation on the same authorized product relation. An
+# external ID alone need not identify a unique shop, but a product PK does.
+_AUTHORIZED_PRODUCTS = """
+    FROM commerce.products_spu cp
+    JOIN commerce.shops s ON s.id = cp.shop_pk
+    WHERE s.platform = 'tiktok' AND """ + authorized_shop_clause("s")
+
+_CROSS_PAGE = text("""
+    WITH products AS (
+        SELECT cp.id, cp.shop_pk, cp.spu_id, cp.title,
+               COALESCE(NULLIF(trim(s.shop_alias), ''), NULLIF(trim(s.account_name), ''), s.shop_id) AS shop_name,
+               s.shop_id
+        """ + _AUTHORIZED_PRODUCTS + """
+    ), matched AS (
+        SELECT p.*, fs.updated_at
+        FROM products p
+        LEFT JOIN reporting.focused_spus fs
+          ON fs.shop_pk = p.shop_pk AND fs.spu_id = p.spu_id AND fs.active IS TRUE
+        WHERE (:catalog OR fs.shop_pk IS NOT NULL)
+          AND (CAST(:q AS text) IS NULL OR p.spu_id ILIKE '%' || :q || '%'
+               OR p.title ILIKE '%' || :q || '%' OR p.shop_name ILIKE '%' || :q || '%'
+               OR p.shop_id ILIKE '%' || :q || '%')
+    ), page AS (
+        SELECT * FROM matched ORDER BY updated_at DESC NULLS FIRST, id
+        LIMIT :limit OFFSET :offset
+    )
+    SELECT page.*, c.total FROM (SELECT count(*) AS total FROM matched) c
+    LEFT JOIN page ON TRUE ORDER BY page.updated_at DESC NULLS FIRST, page.id
+""")
+
+
+def cross_shop_page(session: Session, query: FocusedSpuQuery, *, catalog: bool) -> dict:
+    rows = session.execute(_CROSS_PAGE, {
+        "catalog": catalog, "q": (query.search or "").strip() or None,
+        "limit": query.limit, "offset": query.offset,
+    }).mappings().all()
+    return {
+        "total": rows[0]["total"],
+        "items": [
+            {"shop_pk": str(r["shop_pk"]), "shop_name": r["shop_name"], "shop_id": r["shop_id"],
+             "spu_pk": str(r["id"]), "spu_id": r["spu_id"], "title": r["title"],
+             "is_focused": r["updated_at"] is not None}
+            for r in rows if r["id"] is not None
+        ],
+    }
+
+
+def apply_cross_shop_patch(
+    session: Session, *, add_spu_ids: list[str], add_spu_pks: list[int],
+    remove_spu_pks: list[int], actor: str | None,
+) -> dict:
+    """Resolve one operation, validate exact picks together and commit only in the caller."""
+    if sum(bool(values) for values in (add_spu_ids, add_spu_pks, remove_spu_pks)) != 1:
+        raise FocusedSpuError("每次只能提交一种关注操作")
+    ids = _normalize_ids(tuple(add_spu_ids))
+    pks = sorted(set(add_spu_pks or remove_spu_pks))
+    if not 1 <= len(ids or pks) <= _MAX_PATCH_IDS:
+        raise FocusedSpuError("请选择 1 至 500 个商品")
+    select_products = "SELECT cp.id, cp.shop_pk, cp.spu_id " + _AUTHORIZED_PRODUCTS
+    if ids:
+        rows = session.execute(text(
+            select_products + " AND cp.spu_id = ANY(CAST(:ids AS text[]))"
+        ), {"ids": list(ids)}).all()
+    else:
+        rows = session.execute(text(
+            select_products + " AND cp.id = ANY(CAST(:pks AS bigint[]))"
+        ), {"pks": pks}).all()
+        if len(rows) != len(pks):
+            raise FocusedSpuError("部分商品已不可用，请刷新后重选")
+
+    matches: dict[str, list[int]] = {}
+    for row in rows:
+        matches.setdefault(row.spu_id, []).append(row.shop_pk)
+    grouped: dict[int, list[str]] = {}
+    for code, shops in matches.items():
+        if ids and len(shops) > 1:
+            continue
+        for shop in shops:
+            grouped.setdefault(shop, []).append(code)
+
+    changed = 0
+    for shop in sorted(grouped):
+        codes = tuple(sorted(grouped[shop]))
+        patch = (FocusedSpuPatch(remove_spu_ids=codes) if remove_spu_pks
+                 else FocusedSpuPatch(add_spu_ids=codes))
+        changed += len(apply_patch(session, shop_pk=shop, patch=patch, actor=actor).changes)
+    return {
+        "changed": changed,
+        "unmatched_spu_ids": [code for code in ids if code not in matches],
+        "ambiguous_spu_ids": [code for code in ids if len(matches.get(code, ())) > 1],
+    }

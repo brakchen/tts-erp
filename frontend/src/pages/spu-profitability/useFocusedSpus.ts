@@ -45,19 +45,8 @@ async function members(root: string, shop: string, signal: AbortSignal) {
 }
 
 export function useFocusedSpus(root: string, shop: string, writable: boolean, refresh: () => void, fence: {current: number}) {
-  const [openShop, setOpenShop] = useState('');
-  const open = !!openShop;
-  const managedShop = openShop === ALL_SHOPS ? '' : openShop;
-  function selectShop(next: string) {
-    if (next === openShop) return;
-    setList(undefined); setNotice(''); setUndo(undefined);
-    if (!uncertain) setError('');
-    setOpenShop(next);
-  }
-  const setOpen = (next: boolean) => {
-    if (next) selectShop(uncertain || shop);
-    else setOpenShop('');
-  };
+  const [open, setOpen] = useState(false);
+  const managedShop = open && shop !== ALL_SHOPS ? shop : '';
   const [version, setVersion] = useState(0);
   const [list, setList] = useState<Map<string, Option>>();
   const [error, setError] = useState('');
@@ -107,17 +96,52 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     });
     return () => controller.abort();
   }, [root, readShop, version]);
-  const disabled = !writable || busy || !!uncertain || denied.has(managedShop || shop) || cooling || (open && !list);
-  async function save(addSpuIds: string[], removeSpuIds: string[], single = false, undoIfUpdatedAt?: string, target = managedShop || shop) {
+  const disabled = !writable || busy || !!uncertain || denied.has(shop) || cooling || (!!managedShop && !list);
+  async function submit<T>(target: string, body: object, decode: (result: Record<string, unknown>) => T) {
     const signal = lifetime.current?.signal;
-    if (!target || target === ALL_SHOPS || denied.has(target) || !signal || signal.aborted || disabled || pending.current || performance.now() < fence.current) return;
+    if (!target || denied.has(target) || !signal || signal.aborted || disabled || pending.current || performance.now() < fence.current) return;
     pending.current = true; setBusy(true); setUndo(undefined); setNotice('');
     try {
       const {data} = await withinRequestLifetime(new AbortController(), child => requestJson<unknown>(root, endpoint(target), {
-        method:'PATCH', signal:child, body:JSON.stringify({addSpuIds, removeSpuIds, undoIfUpdatedAt}),
+        method: 'PATCH', signal: child, body: JSON.stringify(body),
       }, parseIdentityJson), signal);
+      if (!signal.aborted) return decode(record(data));
+    } catch (reason) {
       if (signal.aborted) return;
-      const result = record(data);
+      hold(reason);
+      if (reason instanceof ApiError && reason.status === 403) {
+        setDenied(old => new Set(old).add(target));
+        setNotice(target === ALL_SHOPS ? '没有跨店修改权限' : '服务端拒绝修改此店铺的关注清单');
+      } else if (reason instanceof ApiError && reason.status === 422) {
+        setNotice('商品或店铺已不可用，请核对后重新选择');
+      } else {
+        setNotice(reason instanceof ApiError && reason.status === 409 ? '关注已被修改，撤销未生效' : '保存结果待核对，请检查最新关注清单');
+        if (target !== ALL_SHOPS) setUncertain(target);
+      }
+    } finally {
+      if (!signal.aborted) {
+        pending.current = false; setBusy(false); setList(undefined); setVersion(n => n + 1); refresh();
+      }
+    }
+  }
+  function bulk(body: {addSpuIds: string[]} | {addSpuPks: string[]} | {removeSpuPks: string[]}) {
+    if (shop !== ALL_SHOPS) return;
+    return submit(ALL_SHOPS, body, result => {
+      const changed = result.changed;
+      const unmatched = array(result.unmatchedSpuIds).map(identity);
+      const ambiguous = array(result.ambiguousSpuIds).map(identity);
+      if (typeof changed !== 'number' || !Number.isSafeInteger(changed) || changed < 0) throw new Error();
+      const action = 'removeSpuPks' in body ? '取消关注' : '新增关注';
+      const summary = [`${action} ${changed} 个`];
+      if (unmatched.length) summary.push(`未匹配 ${unmatched.length} 个`);
+      if (ambiguous.length) summary.push(`多店同 ID ${ambiguous.length} 个，请在商品列表勾选`);
+      setNotice(summary.join('，'));
+      return { unmatched, ambiguous };
+    });
+  }
+  function save(addSpuIds: string[], removeSpuIds: string[], single = false, undoIfUpdatedAt?: string, target = shop) {
+    if (target === ALL_SHOPS) return;
+    return submit(target, {addSpuIds, removeSpuIds, undoIfUpdatedAt}, result => {
       if (identity(result.shopPk) !== target) throw new Error();
       const changes = array(result.changes).map(raw => {
         const item = record(raw);
@@ -129,21 +153,9 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
       if (single && changes.length === 1) setUndo(changes[0]);
       setNotice(changes.length ? '关注清单已更新' : '关注清单没有变化');
       return changes.length;
-    } catch (reason) {
-      if (signal.aborted) return;
-      hold(reason);
-      if (reason instanceof ApiError && reason.status === 403) { setDenied(old => new Set(old).add(target)); setNotice('服务端拒绝修改此店铺的关注清单'); }
-      else {
-        setNotice(reason instanceof ApiError && reason.status === 409 ? '关注已被修改，撤销未生效' : '保存结果待核对，请检查最新关注清单');
-        setUncertain(target);
-      }
-    } finally {
-      if (!signal.aborted) {
-        pending.current = false; setBusy(false); setList(undefined); setVersion(n => n + 1); refresh();
-      }
-    }
+    });
   }
-  return {open, setOpen, managedShop, selectShop, uncertain, denied, list, error: owner === shop ? error : '', notice: owner === shop ? notice : '',
+  return {open, setOpen, managedShop, version, bulk, denied, list, error: owner === shop ? error : '', notice: owner === shop ? notice : '',
     busy: owner === shop && busy, disabled, hold, cooling, retry: () => setVersion(n => n + 1), save,
     toggle: (id: string, active: boolean, target?: string) => save(active ? [] : [id], active ? [id] : [], true, undefined, target),
     undo: owner === shop && undo ? () => save(undo.active ? [] : [undo.id], undo.active ? [undo.id] : [], false, undo.version, undo.shop) : undefined};
