@@ -28,7 +28,7 @@ pre{white-space:pre-wrap}section{overflow:auto}#feedback{color:#914600}dialog{ma
 <section class="form"><p id="period"></p><p id="receipt"></p><p id="schedule"></p><button id="sync">立即同步</button></section>
 <form id="settings"><section class="form"><h2>本机设置</h2>
 <label>ADB 服务端口<input required type="number" min="1" max="65535" id="port"></label>
-<label>ADB 目录<input id="directory" placeholder="安装目录下的 platform-tools"></label>
+<label>ADB 目录<input id="directory" readonly placeholder="安装目录下的 platform-tools"></label>
 <label>Wi-Fi 设备<input id="wifi" placeholder="内网 IP，以逗号分隔"></label><p class="sub">自动枚举 USB 和已连接设备，指定地址使用 TCP 5555。</p>
 <label>日志保留天数<input required type="number" min="1" max="30" id="days"></label>
 <button class="primary">保存本机设置</button><button type="button" id="discard" hidden>放弃修改</button><span id="draft" class="sub"></span></section></form></div>
@@ -53,12 +53,12 @@ function call(op,args={},expectedVersion){
  })
 }
 window.agentReply=r=>{pending.get(r.id)?.(r);pending.delete(r.id)}
-const errors={FORBIDDEN:'权限不足，请联系管理员',LOCAL_VERSION_CONFLICT:'设置已被修改，请刷新后重试',NOT_CONNECTED:'未连接服务器，无法同步',POLICY_DISABLED:'服务器策略未放行远控',DEVICE_BUSY:'请先断开远控',INVALID_REQUEST:'请核对输入内容和可信 ADB 目录',ADB_UNAVAILABLE:'ADB 服务不可用',SERVICE_UNAVAILABLE:'本机服务离线，请检查服务并刷新',TIMEOUT:'操作超时，请刷新核实结果'}
+const errors={PAUSE_NOT_SAVED:'当前已暂停，保存失败，请在重启前重试。',FORBIDDEN:'权限不足，请联系管理员',LOCAL_VERSION_CONFLICT:'设置已被修改，请刷新后重试',NOT_CONNECTED:'未连接服务器，无法同步',POLICY_DISABLED:'服务器策略未放行远控',DEVICE_BUSY:'请先断开远控',INVALID_REQUEST:'请核对输入内容和可信 ADB 目录',ADB_UNAVAILABLE:'ADB 服务不可用',SERVICE_UNAVAILABLE:'本机服务离线，请检查服务并刷新',TIMEOUT:'操作超时，请刷新核实结果'}
 const date=v=>v&&!v.startsWith('0001')?new Date(v).toLocaleString():'暂无'
 function render(devices){
  const why=!s.policyAllowed?'服务器禁用或策略未确认':s.paused?'本机已暂停':''
  put('state',({connected:'服务运行中',attention:'需要处理',retrying:'正在重试',disconnected:'连接断开'})[s.state]||'启动中')
- put('host',[s.hostname,s.agentId,'最近上报 '+date(s.lastReport),s.lastError].filter(Boolean).join(' · '))
+ put('host',[s.hostname,s.agentId,'最近上报 '+date(s.lastReport),({STALE_EPOCH:'启动代次已失效，请检查重复实例后重启服务',ERP_HTTP_404:'接口不存在，请核对 ERP 地址和服务部署',PAUSE_NOT_SAVED:'暂停未保存，请重试'})[s.lastError]||s.lastError].filter(Boolean).join(' · '))
  const manage=s.canManage===true
  $('operator').hidden=manage
  $('pair').hidden=!s.register||!manage
@@ -66,6 +66,13 @@ function render(devices){
  $('pause').disabled=!!s.paused&&!manage
  $('pause').title=$('pause').disabled?'需管理员恢复远控':''
  put('pause',s.paused?'解除暂停':'暂停本机远控')
+ document.querySelectorAll('.extra-session').forEach(el=>el.remove())
+ for(const item of s.sessions||[]){
+ if(item.sid===s.activeSession)continue
+ const row=document.createElement('div'),b=document.createElement('button')
+ row.className='session extra-session';row.textContent='远控中 · '+item.serial+' · '+item.actor
+ b.textContent='立即断开';b.onclick=()=>act('disconnect',{sid:item.sid});row.append(b);$('session').after(row)
+ }
  $('session').hidden=!s.activeSession
  $('session').querySelector('span').textContent='远控中 · '+s.sessionDevice+' · '+s.actorLabel
  const rows=document.querySelector('tbody')
@@ -166,7 +173,6 @@ $('settings').onsubmit=e=>{
  e.preventDefault()
  const args={logDays:+$('days').value,wifi:$('wifi').value.split(/[,，\s]+/).filter(Boolean)}
  if(+$('port').value!==cfg.adbPort)args.adbPort=+$('port').value
- if($('directory').value!==cfg.adbDirectory)args.adbDirectory=$('directory').value
  act('settings.set',args,cfg.localVersion)
 }
 $('pause').onclick=()=>act(s.paused?'resume':'pause',{},s.localVersion)

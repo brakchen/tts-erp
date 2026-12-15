@@ -103,7 +103,11 @@ func (d *Delivery) apply(now time.Time, rev agentconfig.Revision, etag string) e
 	d.reporter.Interval = interval
 	d.reporter.Applied = rev.Version
 	if !d.reporter.LastReport.IsZero() {
-		d.reporter.Next = now.Add(interval)
+		// Publication must never postpone an already scheduled heartbeat.
+		due := now.Add(interval)
+		if d.reporter.Next.After(due) {
+			d.reporter.Next = due
+		}
 	}
 	return nil
 }

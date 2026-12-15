@@ -18,7 +18,7 @@ import (
 )
 
 // Overridden with the package version by the release builder.
-var Version = "2.0.7"
+var Version = "2.0.8"
 
 const file = "identity.dat"
 
@@ -178,13 +178,19 @@ func (m *Manager) Boot(ctx context.Context) error {
 	if r.Status != 200 || reply.Epoch <= 0 || reply.ServerTime.IsZero() {
 		return ErrInvalid
 	}
-	if d := time.Since(reply.ServerTime); d > 5*time.Minute || d < -5*time.Minute {
+	// A replayed boot body carries the original timestamp. HTTPS Date is fresh.
+	clock := reply.ServerTime
+	if !r.ServerDate.IsZero() {
+		clock = r.ServerDate
+	}
+	if d := time.Since(clock); d > 5*time.Minute || d < -5*time.Minute {
 		return errors.New("CHECK_CLOCK")
 	}
 	m.Epoch = reply.Epoch
 	return nil
 }
-func (m *Manager) Due() bool { return m.id.Next != "" || time.Until(m.id.Expires) <= 7*24*time.Hour }
+func (m *Manager) PendingSignup() bool { return m.id.AgentID == "" && m.id.Code != "" }
+func (m *Manager) Due() bool           { return m.id.Next != "" || time.Until(m.id.Expires) <= 7*24*time.Hour }
 func (m *Manager) Rotate(ctx context.Context) error {
 	id := m.id
 	if id.Next != "" {

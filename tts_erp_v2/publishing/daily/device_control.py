@@ -274,7 +274,7 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
     ):
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
     now = database_now(session)
-    tickets.validate(session, lease, now)
+    tickets.validate(session, lease, now, ongoing=True)
     lease.heartbeat_at = now
     lease.expires_at = now + _CONTROL_TTL
     return {

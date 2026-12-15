@@ -271,10 +271,21 @@ function Invoke-AgentSwitch([string]$Dir) {
         $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
     }
     & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir ([IO.Directory]::GetParent($Dir).Parent.FullName) -AgentPath "$Dir/agent.exe"
-    Start-Sleep -Seconds 2
-    $health=& "$Dir/agentctl.exe" status
-    if ($LASTEXITCODE) { throw 'SERVICE_HEALTH_FAILED' }
-    $script:needsPairing=($health | ConvertFrom-Json).data.register
+    # SCM Running precedes the first IPC accept on cold ADB startup.
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $status=$null
+    do {
+        Start-Sleep -Milliseconds 500
+        try {
+            $health=& "$Dir/agentctl.exe" status 2>$null
+            if (!$LASTEXITCODE) {
+                $status=($health | ConvertFrom-Json).data
+                if ($status.state -and $status.state -ne 'starting') { break }
+            }
+        } catch { $status=$null }
+    } while ($timer.Elapsed.TotalSeconds -lt 25)
+    if (!$status -or !$status.state -or $status.state -eq 'starting') { throw 'SERVICE_HEALTH_FAILED' }
+    $script:needsPairing=$status.register
     if ($script:needsPairing -isnot [bool]) { throw 'SERVICE_STATUS_INVALID' }
 }
 Confirm-AgentPackage $PSScriptRoot
@@ -317,6 +328,8 @@ if (Test-Path -LiteralPath $root) {
         # A prior failed registration may have left complete, verified versions.
         foreach ($entry in Get-ChildItem -LiteralPath $root -Force) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+            # Never execute, enumerate or delete abandoned transactions on retry.
+            if ($entry.PSIsContainer -and $entry.Name -match '^\.(staging|uninstall)-[0-9a-f]{32}$') { continue }
             if ($entry.Name -eq 'previous.txt' -and !$entry.PSIsContainer) { continue }
             if ($entry.Name -ne 'versions' -or !$entry.PSIsContainer) { throw 'INSTALL_DIR_OCCUPIED' }
             $null=Get-VerifiedVersions $versions
@@ -381,6 +394,10 @@ if ($Mode -eq 'Uninstall') {
 }
 $operatorSid=$null
 if ($Mode -in 'Apply','Wizard') { $operatorSid=Request-Operator }
+$added=$false
+$attempted=$false
+try {
+    Stop-InstalledTray $current
 if ($Mode -eq 'Rollback') {
     $next=[IO.Path]::GetFullPath((Get-Content -LiteralPath $prior -Raw -Encoding UTF8).Trim())
     if ([IO.Path]::GetDirectoryName($next) -ne $versions -or
@@ -400,10 +417,6 @@ if ($moving) {
     Copy-VerifiedVersion $current $previous
 }
 Confirm-AgentPackage $next
-$added=$false
-$attempted=$false
-try {
-    Stop-InstalledTray $current
     if ($operatorSid) {
         if (!(Get-LocalGroup -Name TtsDeviceAgentUsers -ErrorAction SilentlyContinue)) {
             New-LocalGroup -Name TtsDeviceAgentUsers -Description 'Local device agent operators' | Out-Null

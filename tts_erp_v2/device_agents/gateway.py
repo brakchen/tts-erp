@@ -28,6 +28,7 @@ class Channel:
     socket: WebSocket
     epoch: int
     id: UUID = field(default_factory=uuid4)
+    server_time: str | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send(self, body):
@@ -89,6 +90,7 @@ def touch(db, channel, initial):
     node.channel_id = channel.id
     node.channel_epoch = channel.epoch
     node.channel_seen_at = database_now(db)
+    channel.server_time = node.channel_seen_at.isoformat()
     policy = materialize(db, node)
     return node.id, (policy.target_version, policy.is_available) if policy else (
         0,
@@ -129,10 +131,26 @@ async def signal(ws: WebSocket):
             with suppress(RuntimeError, WebSocketDisconnect, OSError):
                 await old.socket.close(4001)
         await current.send(
-            {"type": "ready", "channelId": str(current.id), "epoch": epoch}
+            {
+                "type": "ready",
+                "channelId": str(current.id),
+                "epoch": epoch,
+                "serverTime": current.server_time,
+            }
         )
         while True:
-            if await text_frame(ws, 30) != {"type": "ping"}:
+            message = await text_frame(ws, 30)
+            if message.get("type") == "close":
+                stream = hub.streams.get(message.get("streamId"))
+                if (
+                    stream
+                    and stream.agent == node_id
+                    and stream.channel == current.id
+                    and str(stream.sid) == message.get("sid")
+                ):
+                    stream.stop(4004)
+                continue
+            if message != {"type": "ping"}:
                 raise ValueError
             _, new = await run_db(ws, touch, current, False)
             if hub.nodes.get(node_id) is not current:

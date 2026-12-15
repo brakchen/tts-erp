@@ -18,6 +18,7 @@ from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding as Binding
 from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease as Control
 from tts_erp_v2.db.models.publishing_daily import DailyHold as Hold
 from tts_erp_v2.db.models.publishing_daily import DailyResourceLease as Resource
+from tts_erp_v2.device_agents.policy import interval_only
 from tts_erp_v2.device_agents.routes import fresh, gateway, online, reporters
 from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
 from tts_erp_v2.publishing.daily.repository import manual_busy_serials
@@ -58,7 +59,12 @@ def occupancy(session: Session, serials: list[str], now: datetime) -> dict[str, 
 
 
 def binding_status(
-    session: Session, rows: list[Binding], now: datetime, allowed: bool
+    session: Session,
+    rows: list[Binding],
+    now: datetime,
+    allowed: bool,
+    *,
+    ongoing: bool = False,
 ) -> dict[str, dict]:
     if not rows:
         return {}
@@ -165,7 +171,7 @@ def binding_status(
                     or revision.source_key != policy.source_key
                     or revision.source_version != published
                     or revision.assignment_version != policy.assignment_version
-                ):
+                ) and not (ongoing and interval_only(session, policy, published)):
                     reason = reason or "POLICY_PENDING"
                 elif revision.payload.get("remoteAllowed") is not True:
                     reason = reason or "POLICY_DISABLED"

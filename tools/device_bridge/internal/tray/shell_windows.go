@@ -125,7 +125,7 @@ func (s *shell) open() {
 		s.ready = s.browser()
 	}
 	if !s.ready {
-		win.MessageBox(s.hwnd, wide("请通过安装包的“修复”安装 Microsoft Edge WebView2 Runtime，然后重新打开窗口。设备服务仍独立运行。"), wide(title), win.MB_ICONWARNING)
+		win.MessageBox(s.hwnd, wide("窗口初始化失败。请检查 Microsoft Edge WebView2 Runtime 和用户缓存目录后重试。设备服务仍独立运行。"), wide(title), win.MB_ICONWARNING)
 		return
 	}
 	win.ShowWindow(s.hwnd, win.SW_RESTORE)
@@ -146,7 +146,6 @@ func trayCommands(manage, online bool) []uint32 {
 }
 func (s *shell) menu() {
 	menu := win.CreatePopupMenu()
-	defer win.DestroyMenu(menu)
 	defer win.DestroyMenu(menu)
 	labels := []string{"", "打开设备助手", "立即同步配置", "暂停远控", "退出托盘", "以管理员身份打开管理窗口…"}
 	for i, id := range trayCommands(s.manage, s.online) {
@@ -212,6 +211,18 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 				}
 			} else if reply.ID == "tray_pause_status" && reply.Data.State != "" {
 				go s.call(localapi.Request{ID: "tray_pause", Op: "pause", Version: &reply.Data.LocalVersion})
+			} else if reply.ID == "tray_pause_status" || reply.ID == "tray_pause" || reply.ID == "tray_sync" {
+				msg := "远控已暂停。"
+				if reply.ID == "tray_sync" {
+					msg = "配置同步已排队。"
+				}
+				if reply.Error.Code != "" || reply.ID == "tray_pause_status" {
+					msg = "操作未确认，请打开设备助手核对状态。"
+				}
+				if reply.Error.Code == "PAUSE_NOT_SAVED" {
+					msg = "当前已暂停，但未能保存。请在重启前重试。"
+				}
+				win.MessageBox(s.hwnd, wide(msg), wide(title), win.MB_OK)
 			} else if s.ready {
 				s.Eval("window.agentReply?.(" + string(data) + ")")
 			}

@@ -22,10 +22,46 @@ func (c *Controller) allowed(serial string) bool {
 }
 
 func (c *Controller) updateTargets(targets map[string]string) {
-	old := c.targets[c.Serial]
+	before := c.targets
+	old := before[c.Serial]
 	c.targets = maps.Clone(targets)
+	if len(c.slots) > 0 {
+		for serial, slot := range c.slots {
+			if before[serial] != targets[serial] || !c.allowed(serial) {
+				slot.stop(slot.SID)
+			}
+		}
+		return
+	}
 	if c.Stop != nil && (old != targets[c.Serial] || !c.allowed(c.Serial)) {
 		c.Stop(c.SID)
+	}
+}
+
+type streamSlot struct {
+	SID    string `json:"sid"`
+	Serial string `json:"serial"`
+	Actor  string `json:"actor"`
+	ctx    context.Context
+	stop   func(string)
+}
+
+func (c *Controller) stopAll() {
+	if len(c.slots) == 0 && c.Stop != nil {
+		c.Stop(c.SID)
+		return
+	}
+	for _, slot := range c.slots {
+		slot.stop(slot.SID)
+	}
+}
+
+// Keep the single-session status fields for older trays.
+func (c *Controller) projectSlot() {
+	c.SID, c.Serial, c.Actor, c.Stop = "", "", "", nil
+	for _, s := range c.slots {
+		c.SID, c.Serial, c.Actor, c.Stop = s.SID, s.Serial, s.Actor, s.stop
+		break
 	}
 }
 
@@ -33,25 +69,32 @@ func (c *Controller) updateTargets(targets map[string]string) {
 // both pending opens and active input. Only the owning attempt can clear it.
 func (c *Controller) OpenStream(parent context.Context, id control.Identity, actor string, until time.Time) (*control.Session, error) {
 	c.mu.Lock()
-	if c.Stop != nil || !c.allowed(id.Serial) || id.SID == "" || id.StreamID == "" || time.Until(until) <= 0 || time.Until(until) > 90*time.Second {
+	if old := c.slots[id.Serial]; old != nil && old.ctx != nil && old.ctx.Err() != nil {
+		old.stop(old.SID)
+	}
+	if c.slots[id.Serial] != nil || !c.allowed(id.Serial) || id.SID == "" || id.StreamID == "" || time.Until(until) <= 0 || time.Until(until) > 90*time.Second {
 		c.mu.Unlock()
 		return nil, errors.New("CONTROL_DENIED")
 	}
 	ctx, cancel := context.WithCancel(parent)
-	c.SID, c.Serial, c.Actor = id.SID, id.Serial, actor
-	c.attempt++
-	attempt := c.attempt
+	if c.slots == nil {
+		c.slots = map[string]*streamSlot{}
+	}
+	slot := &streamSlot{ctx: ctx, SID: id.SID, Serial: id.Serial, Actor: actor}
+	c.slots[id.Serial] = slot
 	var session *control.Session
-	c.Stop = func(sid string) {
-		if sid != id.SID || attempt != c.attempt {
+	slot.stop = func(sid string) {
+		if sid != id.SID || slot != c.slots[id.Serial] {
 			return
 		}
 		cancel()
 		if session != nil {
 			session.Close()
 		}
-		c.SID, c.Serial, c.Actor, c.Stop = "", "", "", nil
+		delete(c.slots, id.Serial)
+		c.projectSlot()
 	}
+	c.projectSlot()
 	port, targets := c.Local.Port, c.targets
 	c.mu.Unlock()
 	opened, err := control.Open(ctx, port, id.Serial, targets)
@@ -61,13 +104,13 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 	if err == nil {
 		err = session.Bind(id, until)
 	}
-	if err != nil || ctx.Err() != nil || !c.allowed(id.Serial) || attempt != c.attempt {
+	if err != nil || ctx.Err() != nil || !c.allowed(id.Serial) || slot != c.slots[id.Serial] {
 		cancel()
 		if session != nil {
 			session.Close()
 		}
-		if attempt == c.attempt && c.Stop != nil {
-			c.Stop(id.SID)
+		if slot == c.slots[id.Serial] {
+			slot.stop(id.SID)
 		}
 		return nil, errors.New("CONTROL_UNAVAILABLE")
 	}
@@ -75,8 +118,8 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		<-session.Done()
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if attempt == c.attempt && c.Stop != nil {
-			c.Stop(id.SID)
+		if slot == c.slots[id.Serial] {
+			slot.stop(id.SID)
 		}
 	}()
 	return session, nil

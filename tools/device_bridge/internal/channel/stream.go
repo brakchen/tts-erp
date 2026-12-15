@@ -11,6 +11,14 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Anchor to the start of hello so network delay cannot extend a lease.
+func (c Client) deadline(until time.Time) time.Time {
+	if c.serverTime.IsZero() {
+		return until
+	}
+	return c.helloAt.Add(until.Sub(c.serverTime))
+}
+
 type openRequest struct {
 	Type, SID, Serial, StreamID, ChannelID, ActorLabel string
 	Epoch, Generation, RouteGeneration                 int64
@@ -54,6 +62,7 @@ func (s *streams) handle(ctx context.Context, c Client, channelID string, raw []
 		}
 		return nil
 	}
+	req.LeaseUntil = c.deadline(req.LeaseUntil)
 	if c.Start == nil || ok || len(s.active) >= 200 || req.ChannelID != channelID || req.Epoch != c.Epoch || req.Generation < 1 || req.RouteGeneration < 1 || req.Serial == "" || time.Until(req.LeaseUntil) <= 0 || time.Until(req.LeaseUntil) > 90*time.Second {
 		return invalid
 	}
@@ -72,6 +81,12 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	id := control.Identity{SID: req.SID, StreamID: req.StreamID, Serial: req.Serial}
+	bound := false
+	defer func() {
+		if !bound && parent.Err() == nil && c.denied != nil {
+			c.denied(req)
+		}
+	}()
 	device, e := c.Start(ctx, id, req.ActorLabel, req.LeaseUntil)
 	if e != nil {
 		return
@@ -85,6 +100,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	if send(ws, map[string]any{"type": "bind", "streamId": req.StreamID, "channelId": req.ChannelID, "sid": req.SID, "generation": req.Generation, "epoch": req.Epoch}) != nil {
 		return
 	}
+	bound = true
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -108,7 +124,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 				return
 			}
 			if msg.Type == "lease" {
-				if localapi.Decode(raw, &msg) != nil || device.Renew(id, msg.LeaseUntil) != nil {
+				if localapi.Decode(raw, &msg) != nil || device.Renew(id, c.deadline(msg.LeaseUntil)) != nil {
 					return
 				}
 			} else if device.Input(id, raw) != nil {

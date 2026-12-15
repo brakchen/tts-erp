@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
@@ -16,13 +17,15 @@ import (
 )
 
 type Client struct {
-	Start         Start
-	Base          string
-	Epoch         int64
-	Authorization func() string
-	TLS           *tls.Config
-	Changed       func()
-	State         func(string)
+	denied              func(openRequest)
+	serverTime, helloAt time.Time
+	Start               Start
+	Base                string
+	Epoch               int64
+	Authorization       func() string
+	TLS                 *tls.Config
+	Changed             func()
+	State               func(string)
 }
 
 var invalid = errors.New("CHANNEL_UNAVAILABLE")
@@ -64,10 +67,12 @@ func (c Client) connect(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
 	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.helloAt = time.Now()
 	if send(ws, map[string]any{"type": "hello", "protocol": 1, "epoch": c.Epoch}) != nil {
 		return invalid
 	}
 	var reply struct {
+		ServerTime      time.Time
 		Type, ChannelID string
 		Epoch           int64
 	}
@@ -75,10 +80,18 @@ func (c Client) connect(ctx context.Context) error {
 	if e != nil || json.Unmarshal(raw, &reply) != nil || reply.Type != "ready" || !uuid.MatchString(reply.ChannelID) || reply.Epoch != c.Epoch {
 		return invalid
 	}
+	c.serverTime = reply.ServerTime
 	c.State(reply.ChannelID)
 	active := streams{active: map[string]running{}}
 	defer active.stop()
 	defer c.State("")
+	var writer sync.Mutex
+	signal := func(msg any) error { writer.Lock(); defer writer.Unlock(); return send(ws, msg) }
+	c.denied = func(req openRequest) {
+		if signal(map[string]string{"type": "close", "sid": req.SID, "streamId": req.StreamID}) != nil {
+			ws.Close()
+		}
+	}
 	quit := make(chan struct{})
 	defer close(quit)
 	go func() {
@@ -89,7 +102,7 @@ func (c Client) connect(ctx context.Context) error {
 			case <-quit:
 				return
 			case <-tick.C:
-				if send(ws, map[string]string{"type": "ping"}) != nil {
+				if signal(map[string]string{"type": "ping"}) != nil {
 					ws.Close()
 					return
 				}

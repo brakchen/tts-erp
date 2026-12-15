@@ -135,7 +135,11 @@ internal static class SetupTest {
             catch(Exception) { return 2; }
         } else if (args.Length != 0) {
             if ((args.Length != 2 && args.Length != 3) || args[0] != "--check" || args[1] != "--allow-development") return 2;
-            try { Run("DryRun",args.Length==3?args[2]:initial); return 0; }
+            try {
+                string target = Destination(args.Length==3?args[2]:initial);
+                Run("DryRun",target,installed!=null && !String.Equals(target,installed,StringComparison.OrdinalIgnoreCase));
+                return 0;
+            }
             catch (InvalidDataException) { return 3; }
             catch (Exception) { return 1; }
         }

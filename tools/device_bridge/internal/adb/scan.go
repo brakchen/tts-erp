@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,10 +36,11 @@ func strict(s string) ([]Device, error) {
 type Scanner struct {
 	Port int
 	// Only operator-specified private addresses are connected automatically.
-	WiFi      []string
-	Targets   map[string]string
-	reconnect time.Time
-	cursor    int
+	WiFi       []string
+	Targets    map[string]string
+	reconnect  time.Time
+	cursor     int
+	probeStart int
 }
 
 func Endpoint(address string) (string, error) {
@@ -131,10 +133,40 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 			}
 		}
 	}
+	// Probe transports independently. Merge in ADB order to preserve USB priority.
+	serials := make([]string, len(list))
+	var wg sync.WaitGroup
+	jobs := make(chan int, len(list))
+	for i := 0; i < min(16, len(list)); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				probe, done := context.WithTimeout(ctx, 750*time.Millisecond)
+				serial, e := s.request(probe, "host:transport:"+list[j].Serial, "shell:getprop ro.serialno")
+				done()
+				if e == nil {
+					serials[j] = serial
+				}
+			}
+		}()
+	}
+	for k := range list {
+		j := (k + s.probeStart) % len(list)
+		if ep, e := netip.ParseAddrPort(list[j].Serial); e == nil && ep.Port() == 5555 && list[j].State == "device" {
+			jobs <- j
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	s.probeStart = (s.probeStart + 1) % max(1, len(list))
 	targets := map[string]string{}
 	devices := map[string]Device{}
 	unresolved := false
-	for _, d := range list {
+	for i, d := range list {
 		target := d.Serial
 		ep, e := netip.ParseAddrPort(target)
 		wifi := e == nil && ep.Port() == 5555
@@ -142,10 +174,8 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 			if d.State != "device" {
 				continue
 			}
-			probe, done := context.WithTimeout(ctx, 750*time.Millisecond)
-			serial, e := s.request(probe, "host:transport:"+target, "shell:getprop ro.serialno")
-			done()
-			if e != nil || !hardware.MatchString(serial) {
+			serial := serials[i]
+			if !hardware.MatchString(serial) {
 				unresolved = true
 				continue
 			}
@@ -159,14 +189,15 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 		targets[d.Serial] = target
 		devices[d.Serial] = d
 	}
-	if unresolved && len(devices) == 0 {
-		return nil, errScan
-	}
+
 	out := make([]Device, 0, len(devices))
 	for _, v := range devices {
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Serial < out[j].Serial })
 	s.Targets = targets
+	if unresolved {
+		return out, errScan
+	}
 	return out, nil
 }

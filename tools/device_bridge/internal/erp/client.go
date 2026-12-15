@@ -18,6 +18,7 @@ import (
 )
 
 type Result struct {
+	ServerDate time.Time
 	Status     int
 	ETag       string
 	RetryAfter time.Duration
@@ -80,6 +81,7 @@ func Do(ctx context.Context, h *http.Client, base, endpoint, token, etag string,
 		return result, errors.New("ERP_NETWORK")
 	}
 	defer resp.Body.Close()
+	result.ServerDate, _ = http.ParseTime(resp.Header.Get("Date"))
 	result.Status = resp.StatusCode
 	result.ETag = resp.Header.Get("ETag")
 	if result.Status == 304 && etag != "" && result.ETag == etag {

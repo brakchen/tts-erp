@@ -196,7 +196,7 @@ def review(db, streams):
             DailyDeviceBinding.deleted_at.is_(None),
         )
     ).all()
-    status = binding_status(db, rows, now, True)
+    status = binding_status(db, rows, now, True, ongoing=True)
     current = {
         lease.device_serial: (lease, route, node)
         for lease, route, node in db.execute(
@@ -462,8 +462,12 @@ async def relay(ws, s):
     ]
     try:
         done, _ = await asyncio.wait(
-            tasks, timeout=10, return_when=asyncio.FIRST_COMPLETED
+            tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED
         )
+        if tasks[1] in done and isinstance(tasks[1].exception(), WebSocketDisconnect):
+            if getattr(tasks[1].exception(), "code", None) in (1001, 1006):
+                s.stop(1001)
+            return
         if tasks[2] not in done or s.done.is_set():
             return
         tasks.pop()
@@ -554,6 +558,14 @@ async def viewer(ws: WebSocket):
         for previous in list(hub.streams.values()):
             if previous.serial == s.serial:
                 previous.stop(4001)
+                if previous.channel == s.channel:
+                    await ch.send(
+                        {
+                            "type": "close",
+                            "streamId": previous.id,
+                            "sid": str(previous.sid),
+                        }
+                    )
         hub.streams[s.id] = s
         if not hub.watcher:
             hub.watcher = asyncio.create_task(monitor(ws, hub))

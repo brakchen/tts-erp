@@ -46,6 +46,42 @@ def invalidate(session: Session, key: str) -> None:
         )
 
 
+def interval_only(session, policy, published):
+    """Only for an existing lease. New grants still require the exact ACK."""
+    if (
+        not policy
+        or not policy.applied_version
+        or not published
+        or policy.last_result == "rejected"
+    ):
+        return False
+    old = session.get(Revision, (policy.agent_id, policy.applied_version))
+    if (
+        not old
+        or old.assignment_version != policy.assignment_version
+        or old.source_key != policy.source_key
+    ):
+        return False
+    item = get_item(session, policy.source_key)
+    source = published_revision(session, item) if item and not item.retired_at else None
+    if not source or source.version != published:
+        return False
+    try:
+        validate_runtime_mutation(
+            policy.source_key,
+            json_schema=item.json_schema,
+            payload=source.payload,
+            rollout=source.rollout,
+        )
+    except ConfigValidationError:
+        return False
+    keys = {"remoteAllowed", "presenceSeconds", "pollSeconds"}
+    return all(
+        set(p) == keys and p.get("remoteAllowed") is True
+        for p in (old.payload, source.payload)
+    )
+
+
 def materialize(
     session: Session, node: DeviceAgent, assignment: Assignment | None = None
 ) -> Policy | None:

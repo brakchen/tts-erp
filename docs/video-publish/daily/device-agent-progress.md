@@ -230,3 +230,24 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - Go vet、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、三档 Edge UI、Ruff 检查通过。Windows/Linux agent --version 均为 2.0.7。EXE、安装路径、浏览、交互表单替身、迁移失败、首次安装失败及成员回退模拟、临时文件占用、无服务且现有版本残留预检通过。桌面用户识别、临时管道读写与授权边界通过。
 - 实机为两台 Wi-Fi 手机，未配对逻辑连续 3 次均识别 2 台，禁止远控。USB 混合异常用模拟验证。独立视频测试模拟 17 秒静止、续租恢复、过期断开，网关模拟静止 21 秒恢复通过。
 - 下一步 WAIT-HW/CI：干净 Windows 真正 UAC、账户授权、SCM 安装与卸载、故障回滚，完整客户端与新版网关真机复核，正式签名与远端 CI。未改本机现有安装、未合并、未部署。双物理主机及 24 小时稳定性仍未执行。
+
+- 2.0.8 T15 待配对重试可更正、重放校时、代次诊断，Go enroll erp agent 通过，下一项 T16。
+
+- 2.0.8 T16 限并发探测、未完成扫描禁止覆盖全量，Go adb agent 通过，下一项 T18。
+
+- 2.0.8 T18 连续发布 100 秒心跳不断、回执生效，Go agent agentconfig 通过，下一项 T19。
+
+- 2.0.8 T19 暂停只收紧、并发改名仍生效、写失败内存禁控，Go agent localapi 通过，下一项 T21。
+
+- 2.0.8 T21 快捷操作回显、移除重复释放、修正 WebView 提示，Go tray 通过，下一项 T22。
+
+- 2.0.8 T22 展示实际受信目录、异常诊断、Edge 三档，Go agent tray 通过，下一项 T27。
+
+- 2.0.8 T27 分机占用与断开、兼容旧状态字段，Go agent control tray 通过，下一项 T29。
+
+- 2.0.8 T29 网关数据库时钟校准、原单调时钟到期，Go channel control 通过，下一项 T30。
+ - 2.0.8 T30 旧流优先关闭、失败信令、断网保留、仅既有租约校验周期变化。正常关闭回归发现误保留，修正后 WSL 隔离库 device_agents 和 daily 三组回归、Ruff、Go channel/agent 通过，下一项 T33。
+- 2.0.8 T33 安装冷启动模拟第 16 次就绪，迁移和更新取消在复制前停止，保留中断目录并允许重试，下一项 T34。
+- 2.0.8 T34 本地验证，feature/astra 基线 a0b29309。go vet ./...、TTS_AGENT_TRAY_SMOKE=1 go test -count=1 ./...、三档 Edge、ruff check、WSL scripts/test_isolated.sh --template-db tts_erp_test_template_astra5 fast tests/device_agents tests/publishing_daily/test_device_presence.py tests/publishing_daily/test_device_control.py tests/publishing_daily/test_device_bindings.py 全部通过，55 项含本次 Linux 回执闭环。证据 outputs/astra-evidence/package-2.0.8。
+- 双机探测发现 USB 和 5555 为同一真机。三次去重优先 USB，再分别指定同机 USB、Wi-Fi 走 OpenStream，关键帧、续租和关闭通过，未发送输入。第 2 台旧地址超时。修复命令行迁移检查参数后，Windows PowerShell 5.1 默认及中文空格路径 EXE 检查通过，Windows/Linux 开发包构建通过。最终 Windows-EXE-2.0.8 安装包 SHA256 e43e566a1be2ad748bd0d1a9b2c429b10e1221850e945e176a62bd0a6ec03668。
+- 下一项 T34 WAIT-HW/CI。第二台接回后运行 package-2.0.8/probe208.exe -test.run TestReviewPhysical208 -test.v -test.timeout=65s。双机并发、新网关浏览器真机联调、干净 Windows UAC 安装回滚卸载、签名、远程 CI 和长稳未验收。未覆盖已安装版本或部署。

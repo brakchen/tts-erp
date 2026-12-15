@@ -24,7 +24,7 @@ type Controller struct {
 	ChannelID                               string
 	Actor                                   string
 	targets                                 map[string]string
-	attempt                                 uint64
+	slots                                   map[string]*streamSlot
 	mu                                      sync.Mutex
 	Policy, Verified                        bool
 	Ack                                     Receipt
@@ -46,6 +46,14 @@ type Controller struct {
 var bad = errors.New("INVALID_REQUEST")
 var serialPattern = regexp.MustCompile("^[A-Za-z0-9]{4,64}$")
 
+func (c *Controller) sessionList() []streamSlot {
+	var list []streamSlot
+	for _, s := range c.slots {
+		list = append(list, *s)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Serial < list[j].Serial })
+	return list
+}
 func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -81,8 +89,10 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	case "status":
 		host, _ := os.Hostname()
 		return map[string]any{"state": c.State, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
-			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
+			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
+		exe, _ := os.Executable()
+		cfg.ADBDir = filepath.Join(filepath.Dir(exe), "platform-tools")
 		return map[string]any{"localVersion": cfg.Version, "logDays": cfg.LogDays, "adbPort": cfg.Port, "adbDirectory": cfg.ADBDir, "wifi": cfg.WiFi, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "source": "device.agent.v1", "paused": cfg.Paused}, nil
 	case "devices":
 		all := map[string]string{}
@@ -112,12 +122,17 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		if localapi.Decode(a, &args) != nil || args.SID == "" {
 			return nil, bad
 		}
+		for _, slot := range c.slots {
+			if slot.SID == args.SID {
+				slot.stop(args.SID)
+			}
+		}
 		if args.SID == c.SID && c.Stop != nil {
 			c.Stop(c.SID)
 		}
 		return map[string]bool{"disconnected": true}, nil
 	}
-	if r.Version == nil || *r.Version != cfg.Version {
+	if r.Version == nil || (*r.Version != cfg.Version && !(r.Op == "pause" && *r.Version >= 0 && *r.Version < cfg.Version)) {
 		return nil, errors.New("LOCAL_VERSION_CONFLICT")
 	}
 	switch r.Op {
@@ -154,13 +169,16 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		if len(cfg.Managed) > 200 {
 			return nil, bad
 		}
+		if slot := c.slots[args.Serial]; slot != nil && (!*args.Managed || !*args.RemoteAllowed) {
+			slot.stop(slot.SID)
+		}
 		if (!*args.Managed || !*args.RemoteAllowed) && args.Serial == c.Serial && c.Stop != nil {
 			c.Stop(c.SID)
 		}
 	case "pause", "resume":
 		cfg.Paused = r.Op == "pause"
-		if cfg.Paused && c.Stop != nil {
-			c.Stop(c.SID)
+		if cfg.Paused {
+			c.stopAll()
 		}
 	case "settings.set":
 		if c.SID != "" {
@@ -219,6 +237,11 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	}
 	cfg.Version++
 	if err := credential.Save(c.Dir, "local.dat", cfg); err != nil {
+		if r.Op == "pause" {
+			c.Local.Paused = true
+			c.LastError = "PAUSE_NOT_SAVED"
+			return nil, errors.New(c.LastError)
+		}
 		return nil, err
 	}
 	c.Local = cfg

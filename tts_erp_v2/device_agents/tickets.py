@@ -49,7 +49,7 @@ def gateway_url():
     return value
 
 
-def resolve(db, serial, now):
+def resolve(db, serial, now, *, ongoing=False):
     binding = db.get(DailyDeviceBinding, serial, populate_existing=True)
     if not binding or binding.deleted_at or not binding.enabled:
         raise DailyError("DEVICE_NOT_BOUND", 409)
@@ -57,7 +57,7 @@ def resolve(db, serial, now):
     route = db.get(DeviceRoute, serial, populate_existing=True)
     if not route or route.state == "legacy":
         raise DailyError("ROUTE_PENDING", 409)
-    state = binding_status(db, [binding], now, True)[serial]
+    state = binding_status(db, [binding], now, True, ongoing=ongoing)[serial]
     if not state["canControl"] and not state["canForce"]:
         raise DailyError(state["controlReason"], 409)
     node = db.get(DeviceAgent, route.agent_id, populate_existing=True)
@@ -76,11 +76,11 @@ def resolve(db, serial, now):
     return node.id, node.epoch, route.generation, node.channel_id
 
 
-def validate(db, lease, now):
+def validate(db, lease, now, *, ongoing=False):
     if lease.expires_at <= now:
         raise DailyError("DEVICE_CONTROL_EXPIRED", 409)
     if lease.agent_id is not None:
-        if resolve(db, lease.device_serial, now) != (
+        if resolve(db, lease.device_serial, now, ongoing=ongoing) != (
             lease.agent_id,
             lease.agent_epoch,
             lease.route_generation,

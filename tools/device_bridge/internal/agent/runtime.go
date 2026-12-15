@@ -44,6 +44,9 @@ func Serve(ctx context.Context, dir string) error {
 	var retry int
 	var seq int64
 	for ctx.Err() == nil {
+		c.mu.Lock()
+		c.Register = false
+		c.mu.Unlock()
 		err := m.Resume(ctx)
 		if err == nil && m.Due() {
 			err = m.Rotate(ctx)
@@ -56,6 +59,13 @@ func Serve(ctx context.Context, dir string) error {
 		}
 		if errors.Is(err, ErrStale) {
 			slog.Warn("stale instance stopped")
+			c.mu.Lock()
+			c.State = "attention"
+			c.LastError = "STALE_EPOCH"
+			c.Seen = nil
+			c.Verified = false
+			c.Policy = false
+			c.mu.Unlock()
 			return Wait(ctx)
 		}
 		delay := time.Hour
@@ -82,6 +92,7 @@ func Serve(ctx context.Context, dir string) error {
 			c.mu.Lock()
 			c.State = "retrying"
 			c.LastError = err.Error()
+			c.Register = m.PendingSignup()
 			c.mu.Unlock()
 			slog.Warn("identity sync failed", "code", err.Error())
 			delay = max(backoff(retry), m.RetryAfter)
@@ -92,6 +103,18 @@ func Serve(ctx context.Context, dir string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-c.Wake:
+			if m.PendingSignup() {
+				m = enroll.New(dir, HTTPClient())
+				seq = 0
+				retry = 0
+			} else {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(delay):
+				}
+			}
 		case <-time.After(delay):
 		}
 	}
@@ -145,7 +168,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	defer func() {
 		c.mu.Lock()
 		if c.Stop != nil {
-			c.Stop(c.SID)
+			c.stopAll()
 		}
 		c.Trigger = nil
 		c.State = "disconnected"
@@ -172,7 +195,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		c.Policy = false
 		defer c.mu.Unlock()
 		if c.Stop != nil {
-			c.Stop(c.SID)
+			c.stopAll()
 		}
 	}
 	startChannel := func() func() {
@@ -185,7 +208,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 			defer c.mu.Unlock()
 			c.ChannelID = id
 			if id == "" && c.Stop != nil {
-				c.Stop(c.SID)
+				c.stopAll()
 			}
 		}}
 		go func() { defer close(done); client.Run(child) }()
