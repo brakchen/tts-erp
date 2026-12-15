@@ -250,3 +250,4 @@ def test_mirror_counts(api_client, headers, db_engine, failed, reason):
         attempt["rows_failed"],
     ) == (7, 0, failed)
     assert attempt["reason"] == reason
+    assert attempt["display_status"] == ("partial" if failed else "succeeded")

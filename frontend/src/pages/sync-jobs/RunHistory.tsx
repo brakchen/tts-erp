@@ -14,7 +14,7 @@ type Detail = Run & {
   heartbeat_at: string | null; progress_at: string | null; progress: string | null;
   child_pid: number | null; replay_of: number | null;
   targets: { target: string; attempts: {
-  attempt: number; status: string; rows_total: number; rows_inserted: number; rows_failed: number; reason: string | null;
+  attempt: number; status: string; display_status?: string; rows_total: number; rows_inserted: number; rows_failed: number; reason: string | null;
 }[] }[] };
 const states: Record<string, string> = {
   queued: '排队中', running: '执行中', succeeded: '成功', partial: '部分失败',
@@ -117,7 +117,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
           {detail.targets.map(t => <div key={t.target} className="break-all">
             <strong>{t.target === 'system' ? '系统整批' : t.target}</strong>
             {!t.attempts.length && <p>暂无执行记录</p>}
-            {t.attempts.map(a => <p key={a.attempt}>第 {a.attempt} 次 · {t.target === 'system' && detail.status === 'partial' && ((name === 'raw.cold_archive' && a.rows_inserted > 0 && a.rows_failed > 0) || a.status === 'succeeded') ? states.partial : states[a.status] ?? a.status} · 总行数 {a.rows_total} · 写入行 {a.rows_inserted} · 失败行 {a.rows_failed} {a.reason}</p>)}
+            {t.attempts.map(a => <p key={a.attempt}>第 {a.attempt} 次 · {states[a.display_status ?? a.status] ?? a.status} · 总行数 {a.rows_total} · 写入行 {a.rows_inserted} · 失败行 {a.rows_failed} {a.reason}</p>)}
           </div>)}
           {detail.recovery_action && <RecoveryForm allowPartial={name === 'spu.image_mirror' || name === 'raw.cold_archive'} action={detail.recovery_action} total={detail.target_count} pending={pending} submit={recover} />}
           {detail.status === 'queued'  && detail.actions.includes('cancel') && <>

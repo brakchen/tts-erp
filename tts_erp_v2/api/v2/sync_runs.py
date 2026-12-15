@@ -58,6 +58,7 @@ class RunPage(BaseModel):
 
 
 class Attempt(BaseModel):
+    display_status: str
     attempt: int
     status: str
     started_at: datetime
@@ -199,6 +200,15 @@ def run_detail(
             Attempt(
                 attempt=attempt,
                 status=job.status,
+                display_status=(
+                    "partial"
+                    if not shop and row.status == "partial" and (
+                        job.status == "succeeded" or (
+                            job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed
+                        )
+                    )
+                    else job.status
+                ),
                 started_at=job.started_at,
                 finished_at=job.finished_at,
                 rows_inserted=job.rows_inserted,

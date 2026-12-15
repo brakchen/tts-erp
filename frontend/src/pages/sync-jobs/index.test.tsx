@@ -249,7 +249,7 @@ it.each([
     if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(name, false), queued: true }] });
     if (url.endsWith('/runs')) return json({ items: [batch], next_cursor: null });
     if (url.endsWith('/61')) return json({ ...batch, targets: [{ target: 'system', attempts: [
-      { attempt: 1, status: auditStatus, rows_total: 10, rows_inserted: 3, rows_failed: 2, reason: null },
+      { attempt: 1, status: auditStatus, display_status: 'partial', rows_total: 10, rows_inserted: 3, rows_failed: 2, reason: null },
     ] }] });
     return json({}, 404);
   });

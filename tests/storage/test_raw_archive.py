@@ -294,6 +294,9 @@ def test_pointer_write_failure_keeps_row_pending_for_retry() -> None:
     # The next tick must repair the pointer without a second upload.
     key = build_object_key("ad_raw_log", 9, date(2026, 6, 3))
     assert key in store.objects
+    data, meta, _ = store.objects[key]
+    legacy = data + gzip.compress(b"")
+    store.objects[key] = (legacy, meta, sha256_hex(legacy)[:16])
     repo.write_fail_ids.clear()
     assert archive_tables(object(), store=store, repo=repo, tables=["ad_raw_log"])["rows_inserted"] == 1
     assert store.put_calls == 1

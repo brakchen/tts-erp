@@ -689,6 +689,22 @@ def _ensure_archive_object(
             size=int(info["size"]),
             metadata=normalize_metadata(info.get("metadata")),
         )
+        # Legacy gzip encoders can produce different lengths for identical content.
+        if result.size != length and 0 < result.size <= length * 2 + 1024:
+            import io
+
+            existing = store.get_bytes(key)
+            if len(existing) != result.size:
+                raise ValueError("raw archive length mismatch")
+            stream.seek(0)
+            with gzip.GzipFile(fileobj=io.BytesIO(existing)) as old, gzip.GzipFile(fileobj=stream) as new:
+                while True:
+                    chunk = new.read(65536)
+                    if old.read(65536) != chunk:
+                        raise ValueError("raw archive content mismatch")
+                    if not chunk:
+                        break
+            length = result.size
     if not result.etag or result.size != length or any(
         result.metadata.get(field) != value for field, value in metadata.items()
     ):
