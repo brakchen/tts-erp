@@ -98,6 +98,22 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.getElementById('erp-header-extra')).toHaveTextContent('广告消耗'));
   });
 
+  it('collapses sync details on narrow screens and exposes them directly on desktop', async () => {
+    const resize = viewport(375);
+    renderShell();
+    const toggle = await screen.findByText('数据同步进度');
+    const details = toggle.closest('details');
+    expect(details).not.toHaveAttribute('open');
+    await userEvent.click(toggle);
+    expect(details).toHaveAttribute('open');
+    expect(screen.getByText('订单')).toBeVisible();
+    await userEvent.click(toggle);
+    expect(details).not.toHaveAttribute('open');
+    resize(1440);
+    expect(screen.queryByText('数据同步进度')).toBeNull();
+    expect(screen.getByText('订单')).toBeVisible();
+  });
+
   it('renders only server navigation with real prefixed hrefs, long labels and current-page semantics', async () => {
     renderShell();
     const navigation = screen.getByRole('navigation', { name: '主导航' });

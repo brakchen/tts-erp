@@ -153,13 +153,11 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
   </div>;
 }
 
-/** Global header strip for the data sync progress: one chip per source, no
- * section title. Reads the same overview endpoint the cockpit card used. */
-export function SyncFreshness({ root }: { root: string }) {
+export function SyncFreshness({ root, compact }: { root: string; compact?: boolean }) {
   const freshness = useRealtimeRead({ root, path: '/v2/sync/freshness-overview', decode: decodeFreshnessOverview });
   if (freshness.error && !freshness.data) return <div className="erp-sync-freshness"><span className="erp-sync-freshness-failed">同步状态加载失败</span></div>;
-  if (!freshness.data) return null;
-  return <div className="erp-sync-freshness">
+  if (!freshness.data?.sources.length) return null;
+  const indicators = <div className="erp-sync-freshness">
     {freshness.data.sources.map((source) => {
       if (source.summary) return <ShopIndicator key={source.key} source={source} summary={source.summary} />;
       const severity = severityMeta(source.severity);
@@ -171,4 +169,9 @@ export function SyncFreshness({ root }: { root: string }) {
       </span>;
     })}
   </div>;
+  if (!compact) return indicators;
+  return <details className="erp-sync-details">
+    <summary>数据同步进度</summary>
+    {indicators}
+  </details>;
 }
