@@ -327,7 +327,7 @@ def trigger_sync_job(
     body: SyncJobTriggerBody,
     background_tasks: BackgroundTasks,
 ) -> SyncJobTriggerResponse:
-    """Submit queued shop runs to the worker and keep legacy dispatch otherwise."""
+    """Submit queued shop or system runs to the worker and keep legacy dispatch otherwise."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _validate_manual_shop_scope(job_name, body.shop_id)

@@ -123,6 +123,12 @@ def run_job(
             job.extra = {"pages": 3}
     """
     # Lifecycle records must be visible while a tick is doing network I/O.
+    context = session.info.get("system_queue")
+    link = None
+    if context and context["job_name"] == job_name:
+        link = {key: context[key] for key in ("queue_run_id", "queue_attempt")}
+        extra = {**(extra or {}), **link}
+
     # Detach before commit: counter mutations must not autobegin a transaction
     # or autoflush into the next business unit, including expire-on-commit users.
     with session.begin():
@@ -137,6 +143,7 @@ def run_job(
             finish_job(
                 session,
                 job,
+                extra=link,
                 status="succeeded" if job.status == "running" else job.status,
             )
             session.flush()
@@ -150,6 +157,7 @@ def run_job(
                 finish_job(
                     session,
                     job,
+                    extra=link,
                     status="failed",
                     error_message=f"{type(error).__name__}: {error}",
                 )

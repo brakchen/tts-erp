@@ -48,7 +48,7 @@ from threading import Thread
 
 from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
-from tts_erp_v2.sync_worker.scheduler import build_scheduler
+from tts_erp_v2.sync_worker.scheduler import _executor_for_job, build_scheduler
 
 log = logging.getLogger("tts_erp_v2.sync_worker.main")
 
@@ -230,8 +230,11 @@ def _run_daemon() -> int:
     from .queue import dispatch
     for name, spec in JOBS.items():
         if spec.queued:
-            sched.add_job(dispatch, "interval", seconds=2, args=(session_factory,name),
-                          id=f"dispatch:{name}", executor="tiktok", max_instances=1, coalesce=True)
+            sched.add_job(
+                dispatch, "interval", seconds=2, args=(session_factory, name),
+                id=f"dispatch:{name}", executor=_executor_for_job(spec),
+                max_instances=1, coalesce=True,
+            )
 
     # Never join executor threads inside a signal handler: the interrupted
     # scheduler may still own the lock needed by their completion callbacks.
