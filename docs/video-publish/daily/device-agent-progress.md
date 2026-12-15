@@ -146,3 +146,6 @@ internal/adb/scan.go 与 scan_test.go，支持私有 IPv6 与带本机数字接�
 ## T16 补充 · ADB Wi-Fi 开机管理 · feature/astra · 基线 6c895a80 · WAIT-HW
 scripts/envsetup/adb_wifi.py、scripts/smoke_adb_wifi.py、adb-wifi.md 和 deploy/PACKAGE.md。独立管理工具，不改变已交付包和旧桥接。python -B scripts/smoke_adb_wifi.py 六项模拟通过（临时路径断言已修正），ruff check 两文件通过，--install --dry-run 通过。
 2026-12-15 Windows 两个 USB 接口正常。A 机 --check、--post-boot 核实 Magisk 31100、既有外部脚本、本次启动记录和 5555 监听；独立 ADB 15037 --verify 私网 IPv4 身份一致。B 机独立 LIBUSB 与默认后端仅 offline，定向重连后仍未上线。未改手机脚本、重启手机或共享 ADB。待 B 机上线复查；新模板安装、真实重启和卸载仍需空白测试机。工具命令与回退见 [安卓自启说明](adb-wifi.md)。
+
+## T16 双机 USB 与 Wi-Fi 补验 · feature/astra · b15d46c1
+2026-12-15 重新插拔后两台 MI 6 均在线。python -B scripts/envsetup/adb_wifi.py --serial <USB> --post-boot 及 --verify <WLAN_IP> 各两次均通过。两机 Magisk 31100，认证开启，既有脚本摘要一致，本次 boot_id 匹配，5555 监听，Wi-Fi 身份逐台匹配。adb devices -l 显示四条在线连接，tools/device_bridge 下 go test -overlay <证据目录>/mixed_overlay.json -count=1 -v -run TestRealMixedUSB ./internal/adb 连续三轮只返回两台，均优先 USB。证据在工作区 outputs/astra-evidence/mixed-real.log。已断开两条测试 Wi-Fi 连接并复核双 USB 仍在线。未改手机，未验证新模板安装与重启、USB 拔线切换或服务账户。
