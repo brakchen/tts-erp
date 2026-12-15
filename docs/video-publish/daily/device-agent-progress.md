@@ -65,3 +65,7 @@ T14 vet/test 和双平台构建通过；go test -c GOOS=linux 后 WSL 执行 cre
 ## T16 PASS 模拟 · T15 ffc5b7cd
 internal/adb/{list,scan,scan_test}.go、internal/agent/{report,report_test,runtime}.go。USB 和 Wi-Fi 5555 同时枚举，无线通过限定 transport 读取 ro.serialno 去重，优先在线 USB。自动连接仅限本机管理员列出的内网 IPv4 默认端口，不扫描网段。未能确认硬件身份的离线无线地址不绑定。按白名单全量上报，单在途、秒级合并、失败时只传未知原因，退避后取最新状态。local.dat 由 T19 管理。
 E04/E05 模拟双路径、两台→空→失败、429、未纳管过滤、格式损坏。T14 vet/test、双平台构建通过，交付包 check.py 7 通过。5037 仍仅 offline，真机待验证。下一卡 T17。
+
+## T17 PASS 模拟 · T16 2ffc4014
+internal/agentconfig/{pull,pull_test}.go、internal/agent/{runtime,connected_test}.go。移植单节点解析与验收，启动、周期、心跳提示、手动及推送共用容量一的 Trigger；手动入口与信令待 T19/T29。无全量快照路径。首次无缓存 304 强制重拉一次，失败不前推，429 延迟。
+交付包 check.py 7 通过，T14 vet/test 和三构建通过。TLS 实际 connected 循环发 GET /tts/v2/device-agents/me/config，100 并发触发合并、冲突和降级拒绝。下一卡 T18 接完整应用、缓存和回执。
