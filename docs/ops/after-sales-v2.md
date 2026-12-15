@@ -1,0 +1,38 @@
+# 售后管理 V2 上线与核查
+
+入口为 /v2/pages/after-sales。所有时间以越南当地自然日为准。默认进入异常监控，#cohort 直达签收批次。浏览和跟进均要求售后页权限，跟进还要求 readwrite。操作仅改变 ERP 内部记录。
+
+## 发布顺序
+
+1. 让部署流水线执行 0121_after_sales_events。新增 after_sales.monitor_events、monitor_changes、monitor_evidence、monitor_ticks、monitor_outbox。新键 after_sales.reason_alert.v2 仅有关闭的草稿，已有配置不变。保持 API、前端和 Worker 在同一个提交。
+2. 先保持原发送方。每店订单、物流、售后三个任务成功后分别写 tiktok.orders.success、tiktok.logistics.success、tiktok.after_sales.success 到 integration.sync_cursors，scope 为外部店铺 ID。检查三条记录的最小时间。物流关闭跟踪、达到扫描上限、任务失败或使用自定义范围时不推进对应完整性水位。上限持续打满时需先处理物流积压。不要手工补时间。
+3. 选择单店核对签收和申请，再切换全店查看共同水位。没有可靠水位返回 503。超 30 分钟标记滞后，按最后可用水位和当前有效状态回算。连续两个周期未推进时 Worker 也暂停提醒和关闭建议。页面显示的是水位对应窗口的回算值，历史状态快照只在事件证据中保留。
+4. 监控规则页的频次试算为只读。配置管理员在运行配置中编辑上述 v2 键。enabled 默认 false，previewOnly 默认 true，freqSpu 默认 3，freqShop 默认 5，dailyLimit 取 1 或 2，owner 为负责组，reasons 是允许建档和提醒的组。size 表示签收尺码并集，wrong 和 fit 是两种申请原因，description 同时覆盖申请及签收。中文标签仍使用 after_sales.reason_labels.v1。
+5. 明确切换时才发布 enabled=true 且 previewOnly=false。沿用 after_sales.reason_alert 和现有飞书渠道，V2 整体接管发送，未选组不会退回 V1。首次或新版本首次评估只建档。只试算或关闭 V2 时 V1 仍按其原有配置运行。回退时先关闭 V2，保留事件和台账。不要直接降级删表。
+6. 在任务记录查看 configVersion、sent、failed。失败时检查渠道配置及 pending 记录，禁止输出密钥。发送前提交唯一 token，失败后同一信号继续命中时重用 token。预占 15 分钟后允许恢复。网络超时后第三方是否实际送达取决于渠道回执。
+
+## 读接口
+
+路径均相对 /v2/after-sales。外部编号只作字符串。列表使用 limit 和 offset，默认 50，最大 200。筛选或窗口改变后 offset 归零。完整路由参数见 [生成契约](../api/_generated/endpoints.md)。
+
+| 接口 | 核对方法 |
+|---|---|
+| GET shops | 返回有授权的店铺主键与展示名 |
+| GET cases | 用 shopPk、spuPk、spuIdSearch、externalCaseId、reasonGroup、reasonSearch、caseType、createdFrom、createdTo 交叉核对。日期上界含最后一微秒 |
+| GET monitor/overview | summary 跟随筛选。matrix 在同日期按全授权店铺对照，uniqueOrders 独立去重 |
+| GET monitor/groups | from、to 含首尾，默认最近 30 日，最多 90 日。scope 为 spu 或 shop。view 为 recent、history、all、followed。reviews 为另列的最新成熟 7 日复核。settings 返回试算阈值和发送方 |
+| GET monitor/groups/{groupKey}/evidence | 重传分组参数和 revision，返回有效订单、申请、贡献商品和操作记录。groupKey 不能代替权限 |
+| GET cohorts | signedTo 缺省为共同完整日减 14 天。days 为 7、14、28。metric 为 size、description、either。summary 和 shops 始终先于商品搜索和分页计算 |
+| GET cohorts/evidence | 传列表的 revision、signedTo、days、metric、shopPk、可选 spuPk 和 period=current 或 baseline。从全店列表进入时另传 allScope=true |
+| POST events/{eventId}/follow | 提交 expectedVersion、state 和可选 owner、subtype、note、reviewOn。依次 OPEN → IN_PROGRESS → OBSERVING → CLOSED。同一操作重试返回相同版本 |
+
+403 检查页面和写权限。404 检查店铺、商品或分组归属。409 关闭抽屉并刷新后重试。422 检查日期和窗口，过晚的签收日返回 latest。503 检查三项水位。不要将错误当作零单。
+
+## T01 至 T09 验收
+
+- T01、T03、T05、T06 见 tests/reporting/test_after_sales_cohorts.py。多款订单在整店去重，尺码取并集。样本店描述不符 6/218 对 3/240，变化 +1.50 pp，商品 3/29，占问题 50%，占件数 12.78%，差 +37.22 pp。
+- T02、T04、T07 见 tests/api/test_after_sales.py。以签收时刻为左闭端点，336 小时为右开端点。欠缺任一包裹时间时不补签收。查本期、历史时核对 evidence.total 与对应分子。手工标记不参与事实计算。
+- T08 见 tests/jobs/test_after_sales_reason_alert.py。使用合成订单和替代发送函数。验证首轮静默、同单重放、限频、失败重试、预览、水位停滞和关闭后复发。越南 09 点的日报只使用昨天及以前的完整日，按店和原因合并。首次上线后观察一整个日报周期。
+- T09 见 frontend/src/pages/after-sales/index.test.tsx。构建后使用窄屏检查四页、抽屉 Escape、焦点恢复和订单返回；表格只应在自身容器内滚动。生产订单量下的查询延迟和真实飞书送达需要上线后观察。
+
+隔离测试通过 scripts/test_isolated.sh fast 指定 tests/api/test_after_sales.py、tests/reporting/test_after_sales_cohorts.py、tests/reporting/test_after_sales_alerts.py、tests/jobs/test_after_sales_reason_alert.py、tests/jobs_tiktok 下三个相关同步任务及 tests/access/test_route_page_coverage.py。模板必须包含 0121 迁移。前端在 frontend 依次执行 npm run typecheck、npm run test:unit -- src/pages/after-sales 和 npm run build。

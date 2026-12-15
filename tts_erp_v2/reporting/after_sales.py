@@ -27,6 +27,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
+
 CASE_TYPES: frozenset[str] = frozenset({"CANCEL", "REFUND_ONLY", "RETURN_AND_REFUND"})
 
 # 2026-08 v1→v2 迁移写入 CANCELLATION，现行同步任务写 CANCEL；两者视为同一逻辑
@@ -51,16 +53,26 @@ _SQL_PAGE = text(
            c.updated_at_source,
            c.handled_at,
            c.handled_by
-    FROM after_sales.cases c
-    JOIN commerce.sales_orders o ON o.id = c.order_pk
+    FROM after_sales.cases c JOIN commerce.shops auth ON auth.id=c.shop_pk AND auth.platform='tiktok' AND """
+    + authorized_shop_clause("auth")
+    + """
+    JOIN commerce.sales_orders o ON o.id = c.order_pk AND o.shop_pk=c.shop_pk
     WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
       AND (CAST(:case_type AS text) IS NULL
            OR c.case_type = CAST(:case_type AS text)
            OR (CAST(:case_type AS text) = 'CANCEL' AND c.case_type = 'CANCELLATION'))
       AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
       AND (CAST(:reason_search AS text) IS NULL
-           OR coalesce(c.reason_text, c.reason_code, '')
+           OR lower(btrim(c.reason_code))=ANY(CAST(:matched AS text[]))
+           OR concat_ws(' ',c.reason_text,c.reason_code)
               ILIKE '%' || CAST(:reason_search AS text) || '%')
+      AND (CAST(:case_no AS text) IS NULL OR c.external_case_id=:case_no)
+      AND (CAST(:group_key AS text) IS NULL OR lower(btrim(c.reason_code))=ANY(CAST(:codes AS text[])))
+      AND ((CAST(:spu AS bigint) IS NULL AND CAST(:sku AS text) IS NULL) OR EXISTS (
+        SELECT 1 FROM after_sales.case_lines al JOIN commerce.sales_order_lines ol ON ol.id=al.sales_order_line_id
+        JOIN commerce.products_spu pr ON pr.id=ol.spu_pk AND pr.shop_pk=c.shop_pk
+        WHERE al.case_id=c.id AND ol.order_pk=c.order_pk AND (CAST(:spu AS bigint) IS NULL OR pr.id=:spu)
+        AND (CAST(:sku AS text) IS NULL OR strpos(pr.spu_id,:sku)>0)))
       AND (CAST(:order_id_search AS text) IS NULL
            OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
@@ -77,16 +89,26 @@ _SQL_PAGE = text(
 _SQL_TOTAL = text(
     """
     SELECT count(*)
-    FROM after_sales.cases c
-    JOIN commerce.sales_orders o ON o.id = c.order_pk
+    FROM after_sales.cases c JOIN commerce.shops auth ON auth.id=c.shop_pk AND auth.platform='tiktok' AND """
+    + authorized_shop_clause("auth")
+    + """
+    JOIN commerce.sales_orders o ON o.id = c.order_pk AND o.shop_pk=c.shop_pk
     WHERE (CAST(:shop_pk AS bigint) IS NULL OR c.shop_pk = CAST(:shop_pk AS bigint))
       AND (CAST(:case_type AS text) IS NULL
            OR c.case_type = CAST(:case_type AS text)
            OR (CAST(:case_type AS text) = 'CANCEL' AND c.case_type = 'CANCELLATION'))
       AND (CAST(:status AS text) IS NULL OR c.status = CAST(:status AS text))
       AND (CAST(:reason_search AS text) IS NULL
-           OR coalesce(c.reason_text, c.reason_code, '')
+           OR lower(btrim(c.reason_code))=ANY(CAST(:matched AS text[]))
+           OR concat_ws(' ',c.reason_text,c.reason_code)
               ILIKE '%' || CAST(:reason_search AS text) || '%')
+      AND (CAST(:case_no AS text) IS NULL OR c.external_case_id=:case_no)
+      AND (CAST(:group_key AS text) IS NULL OR lower(btrim(c.reason_code))=ANY(CAST(:codes AS text[])))
+      AND ((CAST(:spu AS bigint) IS NULL AND CAST(:sku AS text) IS NULL) OR EXISTS (
+        SELECT 1 FROM after_sales.case_lines al JOIN commerce.sales_order_lines ol ON ol.id=al.sales_order_line_id
+        JOIN commerce.products_spu pr ON pr.id=ol.spu_pk AND pr.shop_pk=c.shop_pk
+        WHERE al.case_id=c.id AND ol.order_pk=c.order_pk AND (CAST(:spu AS bigint) IS NULL OR pr.id=:spu)
+        AND (CAST(:sku AS text) IS NULL OR strpos(pr.spu_id,:sku)>0)))
       AND (CAST(:order_id_search AS text) IS NULL
            OR o.order_id ILIKE '%' || CAST(:order_id_search AS text) || '%')
       AND (CAST(:created_from AS timestamptz) IS NULL
@@ -112,8 +134,9 @@ _SQL_LINES = text(
            cp.spu_id,
            cp.mirror_object_key
     FROM after_sales.case_lines cl
-    JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id
-    LEFT JOIN commerce.products_spu cp ON cp.id = sol.spu_pk
+    JOIN after_sales.cases src ON src.id=cl.case_id
+    JOIN commerce.sales_order_lines sol ON sol.id = cl.sales_order_line_id AND sol.order_pk=src.order_pk
+    LEFT JOIN commerce.products_spu cp ON cp.id = sol.spu_pk AND cp.shop_pk=src.shop_pk
     WHERE cl.case_id = ANY(:case_ids)
     """
 )
@@ -123,7 +146,9 @@ _SQL_SET_HANDLED = text(
     UPDATE after_sales.cases
     SET handled_at = CASE WHEN :handled THEN now() ELSE NULL END,
         handled_by = CASE WHEN :handled THEN :actor ELSE NULL END
-    WHERE id = :case_pk
+    WHERE id = :case_pk AND shop_pk IN (SELECT auth.id FROM commerce.shops auth WHERE auth.platform='tiktok' AND """
+    + authorized_shop_clause("auth")
+    + """)
     RETURNING id
     """
 )
@@ -133,7 +158,9 @@ _SQL_STATUSES = text(
     SELECT CASE WHEN c.case_type = 'CANCELLATION' THEN 'CANCEL'
                 ELSE c.case_type END AS case_type,
            c.status
-    FROM after_sales.cases c
+    FROM after_sales.cases c JOIN commerce.shops auth ON auth.id=c.shop_pk AND auth.platform='tiktok' AND """
+    + authorized_shop_clause("auth")
+    + """
     WHERE c.status IS NOT NULL
     GROUP BY 1, 2
     ORDER BY 1, 2
@@ -146,6 +173,10 @@ class AfterSalesQuery:
     shop_pk: int | None = None
     case_type: str | None = None
     status: str | None = None
+    spu_pk: int | None = None
+    spu_search: str | None = None
+    case_no: str | None = None
+    reason_group: str | None = None
     reason_search: str | None = None
     order_id_search: str | None = None
     created_from: datetime | None = None
@@ -215,7 +246,34 @@ def _params(query: AfterSalesQuery) -> dict[str, Any]:
 def list_after_sales_cases(session: Session, query: AfterSalesQuery) -> AfterSalesPage:
     if query.case_type is not None and query.case_type not in CASE_TYPES:
         raise ValueError(f"unknown case_type: {query.case_type}")
+    from .after_sales_monitor import CODES
+    from .after_sales_reason_labels import load_reason_labels
+
     params = _params(query)
+    term = query.reason_search or ""
+    matched = [
+        k.lower() for k, v in load_reason_labels(session).items() if term and term in v
+    ]
+    for name, words in {
+        "fit": "太大或太小不合身",
+        "wrong": "拍错尺码",
+        "description": "商品描述不符类型不一致",
+        "wrong_product": "发错商品",
+        "variation": "改颜色或尺寸",
+        "pickup_timeout": "超时未揽收",
+    }.items():
+        if term and term in words:
+            matched += CODES[name]
+    if term == "尺码":
+        matched += CODES["wrong"] + CODES["fit"]
+    params.update(
+        matched=matched,
+        case_no=query.case_no,
+        spu=query.spu_pk,
+        sku=query.spu_search,
+        group_key=query.reason_group,
+        codes=CODES.get(query.reason_group or "", []),
+    )
     total = int(session.execute(_SQL_TOTAL, params).scalar_one())
     rows = session.execute(_SQL_PAGE, params).mappings().all()
 
