@@ -2,8 +2,8 @@
 
 from alembic import op
 
-revision = "0119_sync_runs"
-down_revision = "0118_bi_business_daily"
+revision = "0120_sync_runs"
+down_revision = "0119_finance_direct"
 branch_labels = None
 depends_on = None
 
