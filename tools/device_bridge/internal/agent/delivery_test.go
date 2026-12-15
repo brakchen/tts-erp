@@ -1,0 +1,124 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/agentconfig"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestDelivery(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	now := time.Now()
+	version, seconds := 1, 30
+	archive := false
+	lost := false
+	var times []int
+	var acks []Receipt
+	do := func(ctx context.Context, path, etag string, in, out any) (erp.Result, error) {
+		if path == "/me/config-acks" {
+			a := in.(Receipt)
+			acks = append(acks, a)
+			if lost {
+				return erp.Result{}, errors.New("network")
+			}
+			return erp.Result{Status: 200}, json.Unmarshal([]byte(fmt.Sprintf(`{"targetVersion":%d,"receivedAt":"2026-12-15T01:00:00Z"}`, a.Target)), out)
+		}
+		if archive {
+			return erp.Result{Status: 404}, errors.New("archive")
+		}
+		tag := fmt.Sprint(version)
+		if etag == tag {
+			return erp.Result{Status: 304, ETag: tag}, nil
+		}
+		return erp.Result{Status: 200, ETag: tag}, json.Unmarshal([]byte(fmt.Sprintf(`{"items":{"device.agent.v1":{"version":%d,"payload":{"presenceSeconds":%d,"pollSeconds":60,"remoteAllowed":true}}}}`, version, seconds)), out)
+	}
+	r := &Reporter{Epoch: 1, Interval: 30 * time.Second, Scan: func(context.Context) ([]adb.Device, error) { return nil, nil }}
+	d := NewDelivery(dir, "https://test.invalid/tts", "TEST_node", do, r)
+	tick := func(sec int, force bool) {
+		instant := now.Add(time.Duration(sec) * time.Second)
+		if force {
+			d.Trigger()
+		}
+		if err := d.Step(ctx, instant); err != nil {
+			t.Fatal(err)
+		}
+		r.Send = func(context.Context, map[string]any) (erp.Result, error) {
+			times = append(times, sec)
+			return erp.Result{}, nil
+		}
+		if err := r.Step(ctx, instant, Local{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i <= 30; i++ {
+		tick(i, false)
+	}
+	if !d.Remote() || r.Applied != 1 {
+		t.Fatal("initial")
+	}
+	version = 2
+	seconds = 15
+	for i := 31; i <= 61; i++ {
+		tick(i, i == 31)
+	}
+	if fmt.Sprint(times) != "[0 30 46 61]" {
+		t.Fatal(times)
+	}
+	closed := 0
+	d.Disconnect = func() { closed++ }
+	version = 3
+	seconds = 20
+	save := d.Save
+	d.Save = func(Cache) error { return errors.New("disk full") }
+	tick(62, true)
+	if d.Remote() || closed == 0 || r.Applied != 2 || d.ETag != "2" || acks[len(acks)-1].Result != "rejected" {
+		t.Fatal("failure was not atomic")
+	}
+	d.Save = save
+	d.Prepare = func(agentconfig.Revision) error { return errors.New("failed") }
+	tick(66, true)
+	if r.Applied != 2 || d.Remote() {
+		t.Fatal("prepare")
+	}
+	d.Prepare = nil
+	lost = true
+	tick(72, true)
+	if r.Applied != 3 || d.Remote() {
+		t.Fatal("ack missing")
+	}
+	last := acks[len(acks)-1]
+	d = NewDelivery(dir, "https://test.invalid/tts", "TEST_node", do, r)
+	if d.Remote() || r.Interval != 20*time.Second {
+		t.Fatal("restart")
+	}
+	lost = false
+	tick(75, false)
+	if acks[len(acks)-1].ID != last.ID || !d.Remote() {
+		t.Fatal("retry")
+	}
+	d.Pause(true)
+	if d.Remote() {
+		t.Fatal("pause")
+	}
+	d.Pause(false)
+	archive = true
+	tick(80, true)
+	if d.Remote() || d.ETag != "" {
+		t.Fatal("archive")
+	}
+	other := NewDelivery(dir, "https://test.invalid/tts", "TEST_other", do, &Reporter{})
+	if other.Current.Version != 0 {
+		t.Fatal("cache leaked")
+	}
+}

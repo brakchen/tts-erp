@@ -69,3 +69,7 @@ E04/E05 模拟双路径、两台→空→失败、429、未纳管过滤、格式
 ## T17 PASS 模拟 · T16 2ffc4014
 internal/agentconfig/{pull,pull_test}.go、internal/agent/{runtime,connected_test}.go。移植单节点解析与验收，启动、周期、心跳提示、手动及推送共用容量一的 Trigger；手动入口与信令待 T19/T29。无全量快照路径。首次无缓存 304 强制重拉一次，失败不前推，429 延迟。
 交付包 check.py 7 通过，T14 vet/test 和三构建通过。TLS 实际 connected 循环发 GET /tts/v2/device-agents/me/config，100 并发触发合并、冲突和降级拒绝。下一卡 T18 接完整应用、缓存和回执。
+
+## T18 PASS 模拟 · T17 1c0df5e9
+internal/agent/{delivery,delivery_test,runtime,connected_test}.go。按基址和主机隔离原子缓存，重启先恢复采集，在线核对及回执确认后才允许远控。本地暂停、断连钩子由 T19 和流组件接线。配置 GET、实际调度、POST config-acks 与心跳版本通过模拟 TLS 验证。
+E07/E08 假时钟发送时间 0、30、46、61 秒（31 秒切换），磁盘满、准备失败、同版恢复、回执丢失重启同请求重发、归档和缓存隔离通过。T14 vet/test、三构建、交付包 check.py 7 项通过。未与真实 ERP 联调，T25 仍需端到端。下一卡 T19。真机 T02、T03 仍 WAIT-HW。

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
@@ -24,6 +25,7 @@ func TestConnectedPull(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	got := make(chan bool, 1)
+	receipt := make(chan Receipt, 1)
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tts/v2/device-agents/enroll":
@@ -36,8 +38,17 @@ func TestConnectedPull(t *testing.T) {
 			w.Header().Set("ETag", `"TEST_1"`)
 			fmt.Fprint(w, `{"items":{"device.agent.v1":{"version":1,"payload":{"presenceSeconds":15,"pollSeconds":60,"remoteAllowed":false}}}}`)
 		case "/tts/v2/device-agents/me/heartbeat":
+			var h struct{ AppliedVersion int64 }
+			if json.NewDecoder(r.Body).Decode(&h) != nil || h.AppliedVersion != 1 {
+				t.Error("heartbeat not applied")
+			}
 			cancel()
 		case "/tts/v2/device-agents/me/config-acks":
+			var a Receipt
+			if json.NewDecoder(r.Body).Decode(&a) != nil || r.Method != "POST" {
+				t.Error("ack")
+			}
+			receipt <- a
 			fmt.Fprint(w, `{"targetVersion":1,"receivedAt":"2026-12-15T08:00:00Z"}`)
 		default:
 			t.Error("unexpected path")
@@ -56,6 +67,14 @@ func TestConnectedPull(t *testing.T) {
 	connected(ctx, dir, m, &seq)
 	select {
 	case ok := <-got:
+		select {
+		case a := <-receipt:
+			if a.Applied != 1 || a.Target != 1 || a.Result != "applied" || a.ID == "" {
+				t.Fatal("ack fields")
+			}
+		default:
+			t.Fatal("no receipt")
+		}
 		if !ok || seq != 1 {
 			t.Fatal("incorrect request")
 		}

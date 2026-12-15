@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
-	"github.com/brakchen/tts-erp/tools/device_bridge/internal/agentconfig"
+
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/credential"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
 	"log/slog"
@@ -68,8 +68,9 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
 	reporter.Seq = *seq
-	worker := agentconfig.NewWorker(m.Do)
-	worker.Trigger()
+	worker := NewDelivery(dir, m.Base(), m.AgentID(), m.Do, reporter)
+	worker.Pause(cfg.Paused)
+	defer worker.block()
 	defer func() { *seq = reporter.Seq }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -80,21 +81,8 @@ func connected(ctx context.Context, dir string, m *enroll.Manager, seq *int64) e
 			}
 		}
 		now := time.Now()
-		if worker.Due(now) {
-			res, err := worker.Step(ctx, now, func(r agentconfig.Revision, tag string) error {
-				reporter.Interval = time.Duration(r.Payload.PresenceSeconds) * time.Second
-				reporter.Next = now.Add(reporter.Interval)
-				if reporter.LastReport.IsZero() {
-					reporter.Next = time.Time{}
-				}
-				return nil
-			}, backoff)
-			if res.Status == 401 || res.Status == 403 {
-				return m.Disable()
-			}
-			if err != nil {
-				slog.Warn("configuration unavailable", "status", res.Status)
-			}
+		if err := worker.Step(ctx, now); err != nil {
+			return m.Disable()
 		}
 		if err := reporter.Step(ctx, time.Now(), cfg); err != nil {
 			if errors.Is(err, enroll.ErrRepair) {
