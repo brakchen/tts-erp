@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
 	"io"
 	"net/http"
 	"os"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-const scrcpyServerSHA256 = "7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0"
+const scrcpyServerSHA256 = control.SHA256
 
 var scrcpyServerURL = "https://github.com/Genymobile/scrcpy/releases/download/v" +
 	scrcpyServerVersion + "/scrcpy-server-v" + scrcpyServerVersion
