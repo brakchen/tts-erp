@@ -34,17 +34,18 @@ function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, '
     try { await navigator.clipboard.writeText(row.spu_id); notify.success('已复制'); }
     catch { notify.failure('复制失败', '请手动选择 ID'); }
   }
-  return <div className="erp-profit-product">
-    <div className="erp-product-media">
-      {toggle && <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
-        aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
-        onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>}
-      {url && failedUrl !== url
+  const image = url && failedUrl !== url
       ? <button type="button" aria-label={`放大图片 ${row.spu_id}`} onClick={() => onZoom(url)}>
           <img src={url} alt="" width={48} height={48} onError={() => setFailedUrl(url)} />
         </button>
-      : <span className="erp-profit-no-image">无主图</span>}
-    </div>
+      : <span className="erp-profit-no-image">无主图</span>;
+  return <div className="erp-profit-product">
+    {toggle ? <div className="erp-product-media">
+      <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
+        aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
+        onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>
+      {image}
+    </div> : image}
     <div className="erp-profit-product-facts">
       <div className="erp-profit-id-row">
         <span className="erp-table-id">{row.spu_id}</span>

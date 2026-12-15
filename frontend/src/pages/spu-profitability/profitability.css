@@ -110,6 +110,7 @@
 .erp-profit-product-facts { flex: 1 1 0; min-width: 0; }
 .erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
+.erp-profit-product > button { flex: 0 0 48px; }
 
 .erp-profit-title { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
 .erp-profit-no-image { flex: 0 0 48px; color: var(--muted); font-size: 11px; }
@@ -128,6 +129,7 @@
   .erp-profit-metrics dd { font-size: 19px; }
   .erp-profit-product { gap: 6px; }
   .erp-profit-product img { width: 32px; height: 32px; }
+  .erp-profit-product > button { flex-basis: 32px; }
 
   .erp-profit-no-image { flex-basis: 36px; white-space: nowrap; }
 }
@@ -165,7 +167,7 @@
 .erp-product-media button[aria-pressed] { width: 32px; min-width: 32px; padding: 0; font-size: 18px; }
 .erp-product-media img { width: 48px; height: 48px; object-fit: contain; }
 .erp-product-media .erp-profit-no-image { white-space: nowrap; }
-.erp-product-media:has([aria-pressed]) + .erp-profit-product-facts .erp-copy-id { min-width: 0; height: 24px; min-height: 24px; }
+.erp-product-media + .erp-profit-product-facts .erp-copy-id { min-width: 0; height: 24px; min-height: 24px; }
 .erp-focus-empty { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 32px 16px; }
 .erp-focus-empty h2 { flex-basis: 100%; text-align: center; }
 .erp-focus-drawer [role=dialog] { overflow-wrap: anywhere; }

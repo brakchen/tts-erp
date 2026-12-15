@@ -133,6 +133,14 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     }"""), "query control clipped or covered"
     for i in range(2 if slug == "bi-cockpit" else 1):
         target = targets.nth(i)
+        if slug == "spu-roi":
+            # Changes to the filter height can move the table by a fractional pixel.
+            # Align both crops to the pixel grid without changing table dimensions.
+            target.evaluate("""el => {
+                const y = el.getBoundingClientRect().top;
+                el.style.position = "relative";
+                el.style.top = (Math.round(y) - y) + "px";
+            }""")
         path = out / f"region-{i}.png"
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
