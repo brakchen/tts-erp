@@ -59,6 +59,7 @@ Failure mode contract
 from __future__ import annotations
 
 import logging
+import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -265,7 +266,7 @@ def sync_token_refresh(
             except Exception as e:
                 if queued:
                     failed += 1
-                    rejected = isinstance(e, SigningError) or (
+                    rejected = isinstance(e, (SigningError, socket.gaierror, ConnectionRefusedError)) or (
                         isinstance(e, UpstreamHttpError)
                         and type(e.upstream_code) is int and e.upstream_code > 0
                     )
