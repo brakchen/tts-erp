@@ -144,7 +144,7 @@ def test_execution_propagates_failure_to_cli_exit_code(
     dispatch = MagicMock(side_effect=failure)
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", MagicMock())
-    assert main._run_one_job("raw.cold_archive") == 1
+    assert main._run_one_job("analytics.profit_forecast") == 1
     dispatch.assert_called_once()
 
 

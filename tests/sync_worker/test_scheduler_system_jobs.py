@@ -203,4 +203,5 @@ def test_queue_registry():
         "analytics.shop_fee_rate",
         "spu.image_mirror",
         "buy_assistant.supplier_retention",
+        "raw.cold_archive",
     }

@@ -144,6 +144,7 @@ JOBS: dict[str, JobSpec] = {
     # Upload + pointer only; payload NULLing is a separate guarded CLI.
     "raw.cold_archive": JobSpec(
         job_name="raw.cold_archive",
+        queued=True,
         module_path="tts_erp_v2.jobs.raw_cold_archive",
         interval_seconds=1800,
         is_tiktok=False,

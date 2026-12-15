@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tts_erp_v2.jobs import raw_cold_archive as job
+from tts_erp_v2.storage.minio_client import ObjectNotFound
 from tts_erp_v2.storage.raw_archive import (
     ARCHIVE_TABLES,
     DEFAULT_BATCH_SIZE,
@@ -80,6 +81,8 @@ class FakeStore:
         return self.objects[object_key][0]
 
     def stat(self, object_key: str) -> dict[str, Any]:
+        if object_key not in self.objects:
+            raise ObjectNotFound(object_key)
         data, metadata, etag = self.objects[object_key]
         return {"size": len(data), "etag": etag, "content_type": "application/gzip", "metadata": metadata}
 
@@ -258,11 +261,11 @@ def test_upload_writes_pointer_after_put_and_is_idempotent() -> None:
     assert key in store.objects
     assert repo.pointers["raw_records"][7]["key"] == key
 
-    # Repeat: no longer pending, but a direct re-upload overwrites the same key.
+    # Repeat: no longer pending, but a direct retry reuses the verified object.
     _seed(repo, "raw_records", row)
     second = upload_row(table=table, row=row, store=store, session=session, repo=repo)
     assert second is True
-    assert store.put_calls == 2
+    assert store.put_calls == 1
     assert list(store.objects) == [key]
 
 
@@ -288,9 +291,19 @@ def test_pointer_write_failure_keeps_row_pending_for_retry() -> None:
     result = archive_tables(object(), store=store, repo=repo, tables=["ad_raw_log"])
     assert result["rows_failed"] == 1
     assert "ad_raw_log" not in repo.pointers
-    # Object may exist after a successful put; the next tick re-uploads the same key.
+    # The next tick must repair the pointer without a second upload.
     key = build_object_key("ad_raw_log", 9, date(2026, 6, 3))
     assert key in store.objects
+    data, meta, _ = store.objects[key]
+    legacy = data + gzip.compress(b"")
+    store.objects[key] = (legacy, meta, sha256_hex(legacy)[:16])
+    repo.write_fail_ids.clear()
+    assert archive_tables(object(), store=store, repo=repo, tables=["ad_raw_log"])["rows_inserted"] == 1
+    assert store.put_calls == 1
+    data, _, etag = store.objects[key]
+    pointer = repo.pointers["ad_raw_log"][9]
+    assert (pointer["key"], pointer["etag"], pointer["bytes"]) == (key, etag, len(data))
+    assert not repo.nulled
 
 
 def test_archive_processes_only_requested_batch_size() -> None:
@@ -798,3 +811,45 @@ def test_scheduled_partial_failure_is_visible_in_job_status(monkeypatch) -> None
     assert job.run_scheduled(object())["rows_inserted"] == 1
     assert audit.status == "failed"
     assert audit.rows_total == 2 and audit.rows_inserted == 1 and audit.rows_failed == 1
+
+
+@pytest.mark.parametrize("problem", ["hash", "id", "table", "size", "etag", "timeout", "post_put"])
+def test_conflicting_archive_never_registered_or_overwritten(monkeypatch, problem):
+    repo, store = FakeRepo(), FakeStore()
+    key = "raw_records"
+    row = _payload_row(key, 8, date(2026, 1, 1), {"payload": {"id": 8}})
+    _seed(repo, key, row)
+
+    def conflict(*args):
+        if problem == "timeout":
+            raise TimeoutError
+        info = original(*args)
+        if problem in {"size", "etag"}:
+            info[problem] = 0 if problem == "size" else ""
+        else:
+            field = {
+                "hash": "fields-sha256",
+                "id": "archive-id",
+                "table": "archive-table",
+            }[problem]
+            info["metadata"][field] = "wrong"
+        return info
+
+    original = store.stat
+    if problem == "post_put":
+        put = store.put_gzip
+
+        def bad_put(*args):
+            result = put(*args)
+            return ObjectPutResult(result.etag, result.size, {})
+
+        monkeypatch.setattr(store, "put_gzip", bad_put)
+    else:
+        if problem != "timeout":
+            repo.write_fail_ids.add(8)
+            archive_tables(object(), store=store, repo=repo, tables=[key])
+            repo.write_fail_ids.clear()
+        monkeypatch.setattr(store, "stat", conflict)
+    result = archive_tables(object(), store=store, repo=repo, tables=[key])
+    assert result["rows_failed"] == 1 and not repo.pointers and not repo.nulled
+    assert store.put_calls == int(problem != "timeout")

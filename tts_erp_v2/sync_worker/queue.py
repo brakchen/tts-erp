@@ -134,7 +134,7 @@ def _system_status(name: str, result: object) -> str:
         ):
             return "succeeded"
         return "needs_review"
-    if name == "spu.image_mirror" and "status" not in result:
+    if name in {"spu.image_mirror", "raw.cold_archive"} and "status" not in result:
         total = result.get("rows_total")
         inserted = result.get("rows_inserted")
         failed = result.get("rows_failed")
@@ -144,6 +144,9 @@ def _system_status(name: str, result: object) -> str:
             return "needs_review"
         if not failed:
             return "succeeded"
+        # Rows skipped after scanning have no new archive pointer.
+        if name == "raw.cold_archive":
+            return "partial" if inserted else "failed"
         # A partial system target contributes neither a full success nor a full failure.
         return "failed" if failed == total else "partial"
     if name == "analytics.shop_fee_rate" and "status" not in result:

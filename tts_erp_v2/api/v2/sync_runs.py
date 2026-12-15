@@ -58,6 +58,7 @@ class RunPage(BaseModel):
 
 
 class Attempt(BaseModel):
+    display_status: str
     attempt: int
     status: str
     started_at: datetime
@@ -142,6 +143,8 @@ def list_runs(
 
 
 def _reason(job: SyncJob) -> str | None:
+    if job.job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed:
+        return "部分归档失败，原始载荷保留"
     if job.status == "failed":
         return "执行失败，请核查业务审计"
     if job.job_name == "spu.image_mirror" and job.status == "succeeded":
@@ -197,6 +200,15 @@ def run_detail(
             Attempt(
                 attempt=attempt,
                 status=job.status,
+                display_status=(
+                    "partial"
+                    if not shop and row.status == "partial" and (
+                        job.status == "succeeded" or (
+                            job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed
+                        )
+                    )
+                    else job.status
+                ),
                 started_at=job.started_at,
                 finished_at=job.finished_at,
                 rows_inserted=job.rows_inserted,
@@ -369,10 +381,11 @@ def _transition(
     )
     if not changed:
         raise HTTPException(409, "Run changed during review")
-    # The review action confirms the business audit. Its evidence records
-    # the distinct batch outcome (partial is not a review action in the schema).
+    # The action confirms the audit status; evidence retains the batch outcome.
     action = "review" if review else status
-    _record(session, request, row, body, "succeeded" if status == "partial" else action)
+    if status == "partial":
+        action = "failed" if row.job_name == "raw.cold_archive" else "succeeded"
+    _record(session, request, row, body, action)
     return _summary(_row(session, row.job_name, row.id))
 
 
@@ -402,8 +415,9 @@ def resolve_run(
         ):
             raise HTTPException(422, "Outcome and failure count disagree")
         if body.outcome == "partial":
-            if job_name != "spu.image_mirror" or row.targets != ["system"]:
-                raise HTTPException(422, "Partial resolution requires a mirror batch")
+            archive = job_name == "raw.cold_archive"
+            if (not archive and job_name != "spu.image_mirror") or row.targets != ["system"]:
+                raise HTTPException(422, "Unsupported partial resolution")
             job = session.scalar(
                 select(SyncJob)
                 .where(
@@ -416,14 +430,15 @@ def resolve_run(
             )
             if not (
                 job
-                and job.status == "succeeded"
+                and job.status == ("failed" if archive else "succeeded")
+                and (not archive or job.rows_inserted > 0)
                 and job.finished_at
                 and type(job.extra.get("queue_attempt")) is int
                 and job.extra["queue_attempt"] > 0
                 and 0 < job.rows_failed < job.rows_total
                 and 0 <= job.rows_inserted <= job.rows_total - job.rows_failed
             ):
-                raise HTTPException(409, "Missing verified partial mirror audit")
+                raise HTTPException(409, "Missing verified partial system audit")
         return _transition(session, request, row, body, body.outcome, body.failures)
 
 

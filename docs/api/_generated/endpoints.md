@@ -5524,6 +5524,7 @@ size mismatched; the row is kept for operator inspection.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| display_status | string | 是 | — |
 | attempt | integer | 是 | — |
 | status | string | 是 | — |
 | started_at | string(date-time) | 是 | — |
