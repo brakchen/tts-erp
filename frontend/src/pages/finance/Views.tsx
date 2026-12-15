@@ -40,6 +40,7 @@ function SortButton({ title, field, sorting }: { title: string; field: string; s
     <button
       type="button"
       className="fc-sort"
+      data-sort-field={field}
       aria-pressed={!!current}
       aria-label={name + (current ? (current === 'asc' ? '，当前升序' : '，当前降序') : '') + '，点击' + action}
       title={name + ' · 点击' + action}
@@ -107,14 +108,17 @@ export function DailyTrend({ records, all, mode, go }: {
       <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
         {days.map(({ day, totals }) => {
           const v = totals[mode];
+          const empty = v === null && !totals[count];
+          const missing = v === null && !empty;
+          const display = missing ? '金额暂不可用' : amount(v);
           const positive = Number(v) >= 0;
           const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
           return (
-            <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
+            <Tooltip key={day} delay={0} closeDelay={0} isDisabled={empty}>
               <Button
                 variant="ghost"
-                aria-label={day + ' · ' + metric + ' · ' + amount(v)}
-                isDisabled={v === null}
+                aria-label={day + ' · ' + metric + ' · ' + display}
+                isDisabled={empty}
                 onPress={() =>
                   mode === 'paidAmount'
                     ? go('payouts', paid, { start: day, end: day })
@@ -123,10 +127,10 @@ export function DailyTrend({ records, all, mode, go }: {
               >
                 <i
                   style={{
-                    height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
+                    height: missing ? 4 : v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
                     bottom: positive ? '50%' : undefined,
                     top: positive ? undefined : '50%',
-                    background: positive ? '#028477' : '#cb621b',
+                    background: missing ? 'var(--muted)' : positive ? '#028477' : '#cb621b',
                   }}
                 />
                 {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
@@ -138,7 +142,7 @@ export function DailyTrend({ records, all, mode, go }: {
                 <div className="text-xs">
                   {day} · {metric}
                 </div>
-                <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
+                <div className="text-base font-semibold tabular-nums">{display}</div>
               </Tooltip.Content>
             </Tooltip>
           );

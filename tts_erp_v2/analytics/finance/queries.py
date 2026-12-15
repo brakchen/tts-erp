@@ -38,7 +38,8 @@ class Scope:
 # evidence. Ambiguous matches must remain visible for reconciliation.
 _STATEMENT_PAIRS = """
 WITH candidates AS (
- SELECT d.id AS detail_id,h.id AS header_id,
+ SELECT d.id AS detail_id,h.id AS header_id,h.shop_pk,h.external_payout_id,
+        d.external_payout_id IS NOT NULL AS already_linked,
         count(*) OVER (PARTITION BY d.id) AS headers,
         count(*) OVER (PARTITION BY h.id) AS details
  FROM stmt_versions d JOIN stmt_versions h
@@ -52,19 +53,14 @@ WITH candidates AS (
    AND h.details_verified AND h.detail_count=0 AND h.shipping_cost_amount<>0
    AND d.revenue_amount+d.fee_amount+d.adjustment_amount=d.settlement_amount
    AND (
-     (h.payment_status=d.payment_status AND h.payment_status IN ('PROCESSING','PAID')
-      AND h.external_payout_id IS NOT DISTINCT FROM d.external_payout_id)
-     OR (d.payment_status='PROCESSING' AND d.external_payout_id IS NULL
-         AND h.payment_status='PAID' AND h.observed_at>d.observed_at
-         AND EXISTS (SELECT 1 FROM payout_current p WHERE p.shop_pk=h.shop_pk
-           AND p.external_payout_id=h.external_payout_id AND p.status='PAID'
-           AND p.settlement_currency=h.currency AND p.settlement_amount=h.settlement_amount))
+     (h.payment_status='PROCESSING' AND d.payment_status='PROCESSING'
+      AND h.external_payout_id IS NULL AND d.external_payout_id IS NULL)
+     OR (h.payment_status='PAID' AND h.external_payout_id IS NOT NULL AND (
+          (d.payment_status='PAID' AND h.external_payout_id=d.external_payout_id)
+          OR (d.payment_status='PROCESSING' AND d.external_payout_id IS NULL
+              AND h.observed_at>d.observed_at)))
    )
-)
-SELECT c.detail_id,c.header_id
-FROM candidates c JOIN stmt_versions d ON d.id=c.detail_id
-WHERE c.headers=1 AND c.details=1
-  AND EXISTS (
+   AND EXISTS (
     SELECT 1 FROM finance_next.settlement_transactions t
     LEFT JOIN finance_next.settlement_components n ON n.transaction_id=t.id AND n.component_code='SETTLEMENT'
     WHERE t.statement_version_id=d.id
@@ -72,6 +68,24 @@ WHERE c.headers=1 AND c.details=1
        AND bool_and(t.currency=d.currency AND n.currency=d.currency)
        AND sum(n.amount)=d.settlement_amount
   )
+), pairs AS (
+ SELECT * FROM candidates WHERE headers=1 AND details=1
+), balanced AS (
+ -- A payment may cover multiple statements. Reconcile the entire group
+ -- before suppressing anything. A status promotion moves, not drops, the link.
+ SELECT p.shop_pk,p.external_payout_id
+ FROM payout_current p JOIN stmt_versions b USING(shop_pk,external_payout_id)
+ LEFT JOIN pairs x ON x.header_id=b.id
+ WHERE p.status='PAID'
+ GROUP BY p.shop_pk,p.external_payout_id,p.settlement_currency,p.settlement_amount
+ HAVING count(*)=count(b.settlement_amount)
+    AND bool_and(b.currency IS NOT DISTINCT FROM p.settlement_currency)
+    AND sum(b.settlement_amount) FILTER (WHERE x.already_linked IS NOT TRUE)=p.settlement_amount
+    AND (NOT bool_or(coalesce(x.already_linked,false)) OR sum(b.settlement_amount)<>p.settlement_amount)
+)
+SELECT x.detail_id,x.header_id FROM pairs x
+LEFT JOIN balanced p USING(shop_pk,external_payout_id)
+WHERE x.external_payout_id IS NULL OR p.external_payout_id IS NOT NULL
 """
 _CURRENT_STATEMENTS = """
 SELECT d.id,d.shop_pk,d.external_statement_id,d.revision,d.statement_time,d.period_start,d.period_end,

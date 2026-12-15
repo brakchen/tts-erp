@@ -162,6 +162,23 @@ function Center({
     onDenied,
   );
   const data = request.data;
+  const listBox = useRef<HTMLElement>(null);
+  const sortPosition = useRef<{ field: string; left: number; top: number; tab: Tab } | null>(null);
+  useEffect(() => {
+    const saved = sortPosition.current;
+    if (!saved || (!data && !request.error)) return;
+    sortPosition.current = null;
+    if (saved.tab !== tab) return;
+    const button = listBox.current?.querySelector<HTMLButtonElement>(
+      '[data-sort-field="' + saved.field + '"]',
+    );
+    const scroller = button?.closest('.fc-scroll');
+    if (button && scroller) {
+      scroller.scrollLeft = saved.left;
+      window.scrollTo(0, saved.top);
+      button.focus({ preventScroll: true });
+    }
+  }, [data, request.error, tab, filters]);
   const child = useFinance(
     root,
     current?.k || 'lookup',
@@ -507,7 +524,19 @@ function Center({
       ) : 'days' in data ? (
         <Overview data={data} go={go} mode={mode} set={setMode} />
       ) : (
-        <section className="fc-box">
+        <section
+          className="fc-box"
+          ref={listBox}
+          onClickCapture={(event) => {
+            const button = (event.target as Element).closest<HTMLButtonElement>('[data-sort-field]');
+            const scroller = button?.closest('.fc-scroll');
+            if (button?.dataset.sortField && scroller) {
+              sortPosition.current = {
+                field: button.dataset.sortField, left: scroller.scrollLeft, top: window.scrollY, tab,
+              };
+            }
+          }}
+        >
           {listing(data, open, go, filters, filter)}
           <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
         </section>

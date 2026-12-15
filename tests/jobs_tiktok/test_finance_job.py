@@ -1662,9 +1662,22 @@ def test_finance_split_shipping_statements(db_session, promote):
         assert detail["total"] == 1
         assert detail["items"][0]["status"] == "PAID"
 
-    # A different breakdown with the same date and net is not a format change.
-    writer.statement(db_session, shop, dict(split, id="TEST_OTHER", fee_amount="-14"), [], now)
+    if not promote:
+        # Distinct bills are possible even with the same shipping signature.
+        double = dict(money, value="200")
+        writer.payout(db_session, shop, {"id": "TEST_PAY", "amount": double, "status": "PAID",
+                      "settlement_amount": double, "paid_time": 1700001100}, raw_id, now)
+        assert reader().listing("statements")["total"] == 2
+        assert reader(payout_id="TEST_PAY").detail("payout")["item"]["check"] == "MATCH"
+        return
+
+    # A detail with the wrong transaction sum must not block the valid pair.
+    writer.statement(db_session, shop, dict(bill, id="TEST_BAD"),
+                     [dict(tx, id="TEST_BAD_TX", settlement_amount="90")], now - timedelta(minutes=1))
     assert reader().listing("statements")["total"] == 2
+    # A different breakdown with the same date and net is not a format change.
+    writer.statement(db_session, shop, dict(split, id="TEST_OTHER", fee_amount="-14", payment_id="TEST_OTHER_PAY"), [], now)
+    assert reader().listing("statements")["total"] == 3
     # Multiple possible matches are ambiguous, so preserve every original.
     writer.statement(db_session, shop, dict(split, id="TEST_AMBIGUOUS"), [], now)
-    assert reader().listing("statements")["total"] == 4
+    assert reader().listing("statements")["total"] == 5
