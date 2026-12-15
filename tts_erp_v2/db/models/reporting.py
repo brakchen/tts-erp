@@ -167,3 +167,10 @@ class FocusedSpu(Base):
         server_default=text("now()"),
         onupdate=text("now()"),
     )
+
+
+
+class NextShopFeeRateEstimate(Base):
+    """Separate daily rates preserve historical legacy forecast inputs."""
+
+    __table__ = ShopFeeRateEstimate.__table__.to_metadata(Base.metadata, schema="finance_next")

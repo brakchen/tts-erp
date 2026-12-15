@@ -141,7 +141,7 @@ export default function AppShell({ bootstrap, title, description, actions, child
             )}
             {description && <p className="text-muted break-words">{description}</p>}
           </div>
-          {!fullscreen && <div id="erp-header-extra" className="erp-header-extra"><SyncFreshness root={bootstrap.rootPath} /></div>}
+          {!fullscreen && <div id="erp-header-extra" className="erp-header-extra"><SyncFreshness root={bootstrap.rootPath} compact={!isDesktop} /></div>}
           {!fullscreen && actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
         <main className={fullscreen ? 'min-h-dvh min-w-0' : 'erp-main'}>{children}</main>

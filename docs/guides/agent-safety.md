@@ -106,7 +106,7 @@ Forbidden:
 ## 5. Authentication and API boundaries
 
 - Authentication is always enforced; retired auth/page-gate environment variables cannot disable it.
-- Except for documented exemptions, endpoints accept `Authorization: Bearer <key>` or `X-API-Key: <key>`.
+- Where supported, use `Authorization: Bearer <key>` or `X-API-Key: <key>`. Session-only handlers such as finance and 1688 refund reconciliation require a signed-in user with the matching permission. Check handler dependencies as well as the route matrix.
 - Role ordering is `readonly < readwrite < admin`.
 - The role matrix lives in `docs/api/external-api.md` and `tts_erp_v2/access/_policy.py::required_role()`.
 - New endpoints must have an explicit role or an intentional documented exemption.

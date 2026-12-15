@@ -70,11 +70,13 @@ def required_role(method: str, route_path: str) -> Role | None:
 
     normalized_method = method.upper()
     path = route_path.split("?", 1)[0]
+    if normalized_method == "GET" and (path == "/v2/alibaba/refunds" or path.startswith("/v2/alibaba/refunds/")):
+        return Role.READONLY
     if path in _EXEMPT_PATHS or path.startswith("/static/"):
         return None
     if path.startswith(("/v2/analytics/sync", "/v2/order-sync", "/v2/alibaba-sync")):
         return Role.READWRITE
-    if path.startswith("/v2/buy-assistant/"):
+    if path.rstrip("/") == "/v2/buy-assistant/suppliers":
         if normalized_method in {"GET", "HEAD", "OPTIONS"}:
             return Role.READONLY
         return Role.READWRITE
@@ -88,6 +90,13 @@ def required_role(method: str, route_path: str) -> Role | None:
         return Role.READWRITE
     if path == "/v2/config/runtime" or path.startswith("/v2/config/runtime/"):
         return Role.READWRITE
+    if (
+        normalized_method == "POST"
+        and path.startswith("/v2/admin/sync-jobs/")
+        and "/runs/" in path
+        and path.endswith(("/review", "/resolve", "/replay"))
+    ):
+        return Role.ADMIN
     if path.startswith("/v2/admin/shops/"):
         return Role.READWRITE
     if (
@@ -131,6 +140,8 @@ def required_role(method: str, route_path: str) -> Role | None:
     # 显式化用户/角色管理档位，避免依赖「未知路径默认 READWRITE」（方案 §4.3 B）。
     if path.startswith(("/v2/users", "/v2/roles")):
         return Role.READWRITE
+    if path.startswith("/v2/finance/") and normalized_method == "GET":
+        return Role.READONLY
     if path in _READONLY_EXACT or path.startswith(_READONLY_PREFIXES):
         return Role.READONLY
     return Role.READWRITE

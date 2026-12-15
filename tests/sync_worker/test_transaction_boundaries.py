@@ -28,6 +28,13 @@ def clean_this_tests_committed_issues(db_engine):
     # Track exactly this test's inserted issues instead of deleting a shared
     # job namespace that other tests also use.
     inserted_ids = []
+    shops = []
+
+    def capture_shop(mapper, connection, target):
+        if target.shop_id.startswith(("TEST_NO_NETWORK_TRANSACTION_", "TEST_CHILD_CURSOR_", "TEST_CURSOR_MIXED_FAILURE")):
+            shops.append(target.id)
+
+    event.listen(ChannelAccount, "after_insert", capture_shop)
 
     def capture(mapper, connection, target):
         inserted_ids.append(target.id)
@@ -37,6 +44,34 @@ def clean_this_tests_committed_issues(db_engine):
         yield
     finally:
         event.remove(SyncIssue, "after_insert", capture)
+        event.remove(ChannelAccount, "after_insert", capture_shop)
+        if shops:
+            from tts_erp_v2.db.models import Shipment, TrackingEvent
+            from tts_erp_v2.db.models.after_sales import Case, CaseLine
+            from tts_erp_v2.db.models.commerce import SalesOrderLine
+            from tts_erp_v2.db.models.finance import (
+                Payout,
+                SettlementStatement,
+                SettlementTransaction,
+            )
+
+            with Session(db_engine) as cleanup, cleanup.begin():
+                payouts = select(Payout.id).where(Payout.shop_pk.in_(shops))
+                statements = select(SettlementStatement.id).where(SettlementStatement.payout_id.in_(payouts))
+                cleanup.execute(delete(SettlementTransaction).where(
+                    SettlementTransaction.settlement_statement_id.in_(statements)
+                ))
+                cleanup.execute(delete(SettlementStatement).where(SettlementStatement.payout_id.in_(payouts)))
+                cleanup.execute(delete(Payout).where(Payout.shop_pk.in_(shops)))
+                orders = select(SalesOrder.id).where(SalesOrder.shop_pk.in_(shops))
+                cases = select(Case.id).where(Case.order_pk.in_(orders))
+                cleanup.execute(delete(CaseLine).where(CaseLine.case_id.in_(cases)))
+                cleanup.execute(delete(Case).where(Case.order_pk.in_(orders)))
+                cleanup.execute(delete(SalesOrderLine).where(SalesOrderLine.order_pk.in_(orders)))
+                owned = select(Shipment.id).where(Shipment.order_pk.in_(orders))
+                cleanup.execute(delete(TrackingEvent).where(TrackingEvent.shipment_id.in_(owned)))
+                cleanup.execute(delete(Shipment).where(Shipment.order_pk.in_(orders)))
+                cleanup.execute(delete(SalesOrder).where(SalesOrder.id.in_(orders)))
         if inserted_ids:
             with Session(db_engine) as cleanup, cleanup.begin():
                 cleanup.execute(delete(SyncIssue).where(SyncIssue.id.in_(inserted_ids)))
@@ -260,7 +295,7 @@ def test_refresh_uses_exact_snapshot_and_cannot_overwrite_new_authorization(db_e
             )
 
 
-def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch):
+def test_token_commit_failure_reaches_one_shot_exit_code(db_session, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from sqlalchemy import event
@@ -271,7 +306,12 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
     from tts_erp_v2.sync_worker.main import _run_one_job
 
     name = "TEST_TOKEN_COMMIT_FAILURE"
-    factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+    # Keep the deliberately unresolved queue row inside the fixture rollback.
+    factory = sessionmaker(
+        bind=db_session.connection(),
+        join_transaction_mode="create_savepoint",
+        expire_on_commit=False,
+    )
     with factory() as seed, seed.begin():
         upsert_credentials(
             seed,
@@ -291,6 +331,16 @@ def test_token_commit_failure_reaches_one_shot_exit_code(db_engine, monkeypatch)
             state["fail_next_commit"] = False
             raise SQLAlchemyError("TEST_CREDENTIAL_COMMIT_FAILED")
 
+    from tts_erp_v2.sync_worker import queue
+
+    wait = queue.wait_for_run
+
+    def consume(factory, run_id):
+        queue.dispatch(factory, "token.refresh")
+        wait(factory, run_id, timeout=2)
+
+    monkeypatch.setattr(queue, "wait_for_run", consume)
+    monkeypatch.setattr(queue.subprocess, "run", lambda cmd, check: queue.execute(factory,int(cmd[-1]),cmd[-2]))
     event.listen(Session, "before_commit", before_commit)
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
     monkeypatch.setattr(
@@ -415,6 +465,12 @@ def test_image_download_and_upload_run_outside_transactions(db_engine):
             return b"TEST_IMAGE", "image/jpeg"
 
         class Store:
+            def stat(self, key):
+                from tts_erp_v2.storage.minio_client import ObjectNotFound
+
+                assert not session.in_transaction()
+                raise ObjectNotFound(key)
+
             def ensure_bucket(self):
                 assert not session.in_transaction()
 

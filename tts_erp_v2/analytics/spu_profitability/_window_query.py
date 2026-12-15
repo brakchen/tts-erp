@@ -86,6 +86,8 @@ from tts_erp_v2.analytics.spu_profitability._sql import (
     _SQL_SHOP_FEE_TABLE_EXISTS,
 )
 from tts_erp_v2.analytics.spu_profitability._types import (
+    EmptyFocusedOverview,
+    FocusedSelection,
     FormulaStatus,
     ProfitabilityBasis,
     ProfitabilityOverview,
@@ -96,6 +98,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     # 导入注释保留待恢复
     ProjectionBasis,  # noqa: F401
     ProjectionStatus,  # noqa: F401
+    ReportInfo,
     ShopFeeRateEntry,
     SpuProfitability,
     SpuSelection,
@@ -148,18 +151,16 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
+    report_v2: bool = False,
     model_projection: bool = False,
-) -> ProfitabilityOverview:
+) -> ProfitabilityOverview | EmptyFocusedOverview:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
     fee_fresh_before = (
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
-    fx_basis = _context._resolve_fx_basis(sess)
-    fx_usd_cny = fx_basis.usd_cny
-    fx_usd_vnd = fx_basis.usd_vnd
-    vnd_per_cny = fx_usd_vnd / fx_usd_cny
-    catalog_q = q if shop_pk is None else None
+    focus_mode = report_v2 and isinstance(selection, FocusedSelection)
+    catalog_q = q if shop_pk is None and not report_v2 else None
     preflight_queries = {
         "fee_table": ReadQuery(_SQL_SHOP_FEE_TABLE_EXISTS, {}),
         "catalog": selected_spu_query(
@@ -180,6 +181,11 @@ def _query_spu_roi(
         ),
     }
     if shop_pk is not None:
+        if report_v2:
+            preflight_queries["focus_catalog"] = selected_spu_query(
+                selection=FocusedSelection(), shop_pk=shop_pk, catalog_search=None,
+                active_only=False, delisted_only=False, platform="tiktok",
+            )
         preflight_queries["price_table"] = price_stats_capability_query()
         preflight_queries["shop"] = ReadQuery(
             text(
@@ -201,6 +207,14 @@ def _query_spu_roi(
     shop_rows = preflight.get("shop", [])
     if shop_pk is not None and not shop_rows:
         require_authorized_shop(sess, shop_pk=shop_pk)
+    focus_catalog = preflight["focus_catalog"] if report_v2 and shop_pk is not None else []
+    focused_pks = frozenset(int(row["spu_pk"]) for row in focus_catalog)
+    if focus_mode and shop_pk is not None and not focused_pks:
+        return EmptyFocusedOverview(shop_pk, w_start, w_end, calculated_at)
+    fx_basis = _context._resolve_fx_basis(sess)
+    fx_usd_cny = fx_basis.usd_cny
+    fx_usd_vnd = fx_basis.usd_vnd
+    vnd_per_cny = fx_usd_vnd / fx_usd_cny
     reporting_timezone = REPORTING_TIMEZONE
     fee_table_available = bool(next(iter(preflight["fee_table"][0].values())))
     price_table_available = shop_pk is not None and bool(
@@ -231,9 +245,12 @@ def _query_spu_roi(
     cats = preflight["catalog"]
     if only_spu_pk is not None:
         cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
-    # 大盘集合的目录行：同一 shop_pk、同一授权范围，不带状态/spu_ids/focused/q
-    # 过滤。授权是安全边界，不是目录过滤，所以它同样约束大盘集合。
-    wide_cats = preflight["wide_catalog"] if wide_totals else cats
+    # The complete catalog remains available for order-level model evidence.
+    model_catalog = preflight["wide_catalog"] if wide_totals else cats
+    wide_cats = focus_catalog if focus_mode else model_catalog
+    if focus_mode:
+        cats = [row for row in cats if int(row["spu_pk"]) in focused_pks]
+    active_pks: set[int] = set()
 
     # Resolve the selected relation once, then push it into every expensive fact
     # query. This keeps focused scopes bounded without duplicating formulas.
@@ -432,8 +449,15 @@ def _query_spu_roi(
         sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
         from ._model_profit import read_model_profit
 
+        focus_spend = None
+        if focus_mode:
+            focus_spend = sum(
+                (Decimal(ad["spend"] or 0) * fx_usd_cny
+                 for pk, ad in ad_map.items() if pk in focused_pks), Decimal(0)
+            )
         contributions, forecast_total, model_spend = read_model_profit(
-            sess, shop_pk=shop_pk, catalog=wide_cats, start=w_start, end=w_end,
+            focus_pks=focused_pks if focus_mode else None, focus_spend=focus_spend,
+            session=sess, shop_pk=shop_pk, catalog=model_catalog, start=w_start, end=w_end,
             now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
         )
         model_total = forecast_total.profit(model_spend)
@@ -476,7 +500,9 @@ def _query_spu_roi(
             or (model_profit and pk in contributions)
         )
         # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
-        if not has_activity and not (
+        if has_activity:
+            active_pks.add(pk)
+        if not has_activity and not focus_mode and not (
             include_without_activity and pk in detail_pks
         ):
             continue
@@ -498,7 +524,7 @@ def _query_spu_roi(
         projected_profit = None
         if forecast_total is not None:
             projected_profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
-            # Focused rows still rank and display their current trading profit.
+            # Only legacy model_projection retains current profit in net_profit.
             if model_profit:
                 profit = projected_profit
 
@@ -709,7 +735,7 @@ def _query_spu_roi(
     wide_rows = [row for row in all_rows if int(row["spu_pk"]) in wide_pks]
     # 搜索只改变明细行，不改变大盘 totals。
     listing_rows = detail_rows
-    if q and shop_pk is not None:
+    if q and (report_v2 or shop_pk is not None):
         needle = q.casefold()
         listing_rows = [
             row
@@ -720,7 +746,9 @@ def _query_spu_roi(
 
     # 排序（None 沉底；spend 后以 spu_pk ASC 最终决胜，分页稳定）。
     def _key(r: dict) -> tuple[bool, Decimal, Decimal, int]:
-        if is_price_sort_field(sort_field):
+        if sort_field == "current_net_profit":
+            v = current_by_spu[int(r["spu_pk"])].net_profit_cny
+        elif is_price_sort_field(sort_field):
             v = price_sort_value(price_stats, sort_field, int(r["spu_pk"]))
         else:
             v = r[sort_field]
@@ -730,7 +758,7 @@ def _query_spu_roi(
         tie = -r["spend"] if ascending else r["spend"]
         return (False, primary, tie, int(r["spu_pk"]))
 
-    # 投广筛选与目录筛选一样只收窄明细：整店大盘 totals 仍用宽集合。
+    # 投广筛选和目录筛选只收窄明细。
     if ad_delivery != "all":
         listing_rows = [
             row
@@ -756,6 +784,8 @@ def _query_spu_roi(
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
+    if focus_mode and model_spend != money_total["spend"]:
+        raise ValueError("focus advertising spend does not reconcile")
     spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
         "window": ReadQuery(_SQL_ROI_WINDOW, {}),
@@ -779,6 +809,8 @@ def _query_spu_roi(
             },
         ),
     }
+    if focus_mode:
+        del scope_queries["unattributed"]
     if spu_pks_in_scope:
         scope_params = {
             "paid_statuses": paid_statuses,
@@ -910,12 +942,12 @@ def _query_spu_roi(
     # meta（§4 v7）
     window_row = next(iter(scope_facts["window"]), None)
     data_window_row = next(iter(scope_facts["data_window"]), None)
-    unattributed = next(iter(scope_facts["unattributed"]), None)
+    unattributed = next(iter(scope_facts.get("unattributed", [])), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in detail_rows):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in (wide_rows if report_v2 else detail_rows)):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in detail_rows):
+    if any(row["settled_order_count"] < row["order_count"] for row in (wide_rows if report_v2 else detail_rows)):
         warnings.append("unsettled_orders_estimated")
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：投影相关 warning 不再产出。
     # if any(
@@ -923,7 +955,7 @@ def _query_spu_roi(
     #     for row in detail_rows
     # ):
     #     warnings.append("projection_insufficient_sample")
-    # if any(row["unsettled_order_count"] > 0 for row in detail_rows):
+    # if any(row["unsettled_order_count"] > 0 for row in (wide_rows if report_v2 else detail_rows)):
     #     warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -1018,7 +1050,17 @@ def _query_spu_roi(
             )
             for row in items
         }
+    info = None
+    if report_v2:
+        returns = int(refund_scope_row["return_refund_order_count"]) if refund_scope_row else 0
+        info = ReportInfo(
+            kind="focused" if focus_mode else "shop" if shop_pk else "all",
+            focused_pks=focused_pks, active_pks=frozenset(active_pks),
+            base_count=len(wide_rows), return_refund_count=returns,
+            return_refund_rate=_formula_v10.order_rate(returns, dashboard_orders.total_orders),
+        )
     return ProfitabilityOverview(
+        report_info=info,
         items=items,
         total=len(listing_rows),
         totals=totals,

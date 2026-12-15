@@ -4264,7 +4264,7 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     for hook in ("filter-spu-ids", "spu-search-input", "btn-spu-apply", "btn-spu-clear"):
         assert hook in selection
     assert "/v2/commerce/channel-product-options" in selection
-    assert "onPaste=" in selection and "onApply(draft)" in selection and "onApply([])" in selection
+    assert "onPaste=" in selection and "onApply(draft," in selection and "onApply([])" in selection
     assert page.count('id="filter-limit"') == 1
     assert page.index('id="filter-limit"') > page.index("<ProfitabilityTable ")
     assert '<OffsetPagination label="SPU ROI 分页"' in page
@@ -4278,8 +4278,8 @@ def test_spu_roi_page_remembers_filters_and_enhances_date_range():
     query = _react_profitability_source("query.ts")
     page = _react_profitability_source("index.tsx")
     assert "tts-erp:" in query and ":preferences:v1" in query
-    assert "localStorage.getItem(preferenceKey(profile))" in query
-    assert "localStorage.setItem(preferenceKey(profile)" in query
+    assert "localStorage.getItem(key)" in query
+    assert "localStorage.setItem(key," in query
     assert "params.has('shop_pk')" in query and "params.has('w_start')" in query
     assert "explicitDates ?" in query and "saved.datesTouched === true && datesValid" in query
     assert "text(saved.wStart) <= text(saved.wEnd)" in query
@@ -4480,7 +4480,7 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 
 
 def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
-    """Keep the approved cost warning while retired risk badges stay absent."""
+    """V2 shows independent cost and refund warnings."""
     table = _react_profitability_source("ProfitabilityTable.tsx")
     definitions = table.split("const flags:", 1)[1].split("];", 1)[0]
     flags = {
@@ -4490,8 +4490,9 @@ def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
             definitions,
         )
     }
-    # a99e8925 retired loss/refund/unsettled badges, not missing-cost evidence.
-    assert set(flags) == {"listed", "missing-cost"}
+    assert set(flags) == {"listed", "missing-cost", "refund", "idle"}
+    assert flags["idle"] == ("row.hasActivity === false", "当期无活动", "undefined")
+    assert flags["refund"] == ("row.refund_rate_alert === true", "退款率偏高", "presentation.refund_rate_alert_message")
     assert flags["listed"] == ("row.status === 'ACTIVATE'", "已上架", "undefined")
     assert flags["missing-cost"] == (
         "row.uses_default_unit_cost === true", "缺成本", "presentation.default_cost_alert_message",
@@ -4512,7 +4513,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     realtime = _shared_realtime_source()
     assert "requestJson<unknown>(root, path" in realtime and "parseIdentityJson" in realtime
     assert "identity: true" in read
-    assert "focused ? decodeFocusedOverview : decodeModelOverview" in page
+    assert "decodeReportV2(value, params)" in page
     assert "decodeOverview(value)" in _react_profitability_source("contracts.ts")
     assert "DEFAULT_K1" not in page + summary
     assert "/v2/commerce/channel-product-options" in selection
@@ -4520,7 +4521,7 @@ def test_spu_roi_js_targets_dashboard_hooks():
     assert "replaceAll('，', ',')" in query
     assert "resolveIds" in selection and "scope?.signal.aborted" in selection
     assert "controller.abort()" in selection and "controller.abort()" in realtime
-    assert "onApply([])" in selection and "onApply(draft)" in selection
+    assert "onApply([])" in selection and "onApply(draft," in selection
     assert "url.searchParams.set('spu_ids'" in page and "url.searchParams.delete('spu_ids')" in page
     assert "params.get('spu_ids')" in query
     assert "'delivered_unsettled_order_count', 'sum-delivered-unsettled-orders'" in summary
@@ -4556,7 +4557,7 @@ def test_spu_roi_filter_actions_keep_a_stable_mobile_layout():
     assert "flex-wrap: wrap" in css
     actions = selection.split('id="btn-spu-apply"', 1)[1].split("</div>", 1)[0]
     assert 'id="btn-spu-clear"' in actions and "onApply([])" in actions
-    assert "onApply(draft)" in actions
+    assert "onApply(draft," in actions
     assert 'id="spu-search-input"' in selection
     assert "min-w-0" in selection and "break-all" in selection
     assert "按 Ctrl" not in selection
@@ -4630,7 +4631,7 @@ def test_spu_roi_page_d8_no_column_toggles(api_client, readonly_key):
         assert retired not in body + page + table
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     fields = re.findall(r"\['[^']+', '([^']+)'\]", block)
-    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "net_profit", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
+    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "current_net_profit", "net_profit", "refund_rate", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
     assert "columns.map(([title, field])" in table
 
 
@@ -4657,6 +4658,7 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
     assert set(fields) == {
         "spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "effective_sales",
         "total_orders", "effective_order_count", "effective_order_rate", "cancel_rate", "strict_full_loss_rate", "net_profit",
+        "current_net_profit", "refund_rate",
     }
     assert fields
     with Session(db_engine) as sess:
@@ -4669,7 +4671,10 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
             response = api_client.get(
                 "/v2/analytics/spu-roi",
                 headers=h,
-                params={"q": Q, "sort": field, "order": order},
+                params={"q": Q, "sort": field, "order": order, **(
+                    {"report_version": 2, "profit_basis": "model", "scope": "all"}
+                    if field == "current_net_profit" else {}
+                )},
             )
             assert response.status_code == 200, (
                 f"sort={field}&order={order} 应 200,得 {response.status_code}"
@@ -4699,8 +4704,7 @@ def test_spu_roi_js_review_fixes_present():
     # Badge retirement did not remove the server-owned loss state or cost warning.
     assert "row.profit_status === 'loss'" in table
     assert "row.uses_default_unit_cost === true" in table
-    for retired_flag in ("row.refund_rate_alert", "row.has_unsettled_orders"):
-        assert retired_flag not in table
+    assert "row.refund_rate_alert === true" in table and "row.has_unsettled_orders" not in table
     assert "onClick={() => onZoom(url)}" in table
     assert "values[field]" in summary and "'roi_real', 'sum-roi'" in summary
     assert "coverage_first_day" in page and "query.datesTouched" in page
@@ -4736,7 +4740,7 @@ def test_spu_roi_js_shop_switch_listener_before_early_return():
     assert "typeof key === 'string'" in page and "changeShop(key.slice(7))" in page
     assert "Boolean(shops.data && !hasShopScope)" in page and "onPress={() => changeShop(row.id)}" in page
     assert "url.searchParams.set('shop_pk', id)" in page and "url.searchParams.delete('spu_ids')" in page
-    assert "shopPk: id, spuIds: []" in page and "query.datesTouched" in page
+    assert "spuIds: [], shopPk: id" in page and "query.datesTouched" in page
     # 枚举映射请求只服务已删除的行内盈利查证面板，页面不再发起。
     assert "'/v2/config/enum-map'" not in page
     assert "shopRevision" in page and "店铺读取失败" in page
@@ -4868,7 +4872,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     table = _react_profitability_source("ProfitabilityTable.tsx")
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
-    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "净利润", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
+    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "当前净利润", "净利润", "退款率%", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
     assert 'id="spu_id" isRowHeader' in table and '>商品</Table.Column>' in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels

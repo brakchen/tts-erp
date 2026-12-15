@@ -1,5 +1,5 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cases } from './index';
@@ -17,7 +17,7 @@ const page = { items, total: 2, limit: 50, offset: 0 };
 const statuses = { statusesByCaseType: { CANCEL: ['CANCELLATION_REQUEST_COMPLETE'], RETURN_AND_REFUND: ['AWAITING_BUYER_SHIP', 'RETURN_OR_REFUND_REQUEST_COMPLETE'] } };
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const mockFetch = () => vi.fn().mockImplementation((url: string) => Promise.resolve(json(
-  String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
+  String(url).includes('/shops') ? {} : String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
     : String(url).includes('/statuses') ? statuses : page)));
 async function mount() { return render(<><Cases extra="" {...props} /><Toast.Provider /></>); }
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -62,7 +62,7 @@ describe('after-sales page', () => {
   });
   it('surfaces mark failures without touching the row', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(
-      String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
+      String(url).includes('/shops') ? {} : String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
         : json(String(url).includes('/statuses') ? statuses : page))));
     const user = userEvent.setup(); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
@@ -109,10 +109,37 @@ describe('after-sales page', () => {
 
 describe("analysis workspace",()=>{
  afterEach(()=>history.replaceState(null,"","/"))
+ it("preserves case filters across SPU changes and clears both sets on reset", async () => {
+  const {default: Page} = await import("./Workspace")
+  history.replaceState(null, "", "/?afterTab=2")
+  const fetcher = mockFetch()
+  vi.stubGlobal("fetch", fetcher)
+  render(<><Page {...props}/><Toast.Provider/></>)
+  const user = userEvent.setup()
+  await user.selectOptions(screen.getByLabelText("处理"), "false")
+  fireEvent.change(screen.getByLabelText("订单号"), {target:{value:"TEST_ORDER"}})
+  await user.type(screen.getByLabelText("订单号"), "{Enter}")
+  fireEvent.change(screen.getByLabelText("SPU"), {target:{value:"ABC"}})
+  const last = fetcher.mock.calls.map(([url]) => String(url)).filter(url => url.includes("/cases?")).pop()
+  expect(last).toContain("handled=false")
+  expect(last).toContain("orderIdSearch=TEST_ORDER")
+  expect(last).toContain("spuIdSearch=ABC")
+  expect(screen.getAllByRole("button", {name:"刷新"})).toHaveLength(1)
+  await user.click(screen.getByRole("button", {name:"重置"}))
+  expect(screen.getByLabelText("SPU")).toHaveValue("")
+  expect(screen.getByLabelText("处理")).toHaveValue("")
+  fireEvent.change(screen.getByLabelText("订单号"), {target:{value:"TEST_ORDER"}})
+  await user.click(screen.getByRole("button", {name:"重置"}))
+  expect(screen.getByLabelText("订单号")).toHaveValue("")
+ })
  it("opens four tabs and keeps filters when moving between views",async()=>{
   const {default:Page}=await import('./Workspace')
-  const watermark={stale:true,completeThrough:null,revision:"TEST_1"}
-  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("/shops")?json({1:"TEST_shop"}):url.includes("/overview")?json({watermark,summary:{cases:4,withdrawn:0,validOrders:1,monitoredOrders:1},matrix:[]}):url.includes("/cohorts")?json({},503):url.includes("/statuses")?json(statuses):url.includes("/cases")?json(page):json({watermark,items:[],total:0})))
+  const watermark={stale:true,completeThrough:null,revision:"TEST_1",
+    coverage:{mode:"UNAVAILABLE",authorizedCount:1,includedCount:0,includedShopPks:[],
+      shops:[{shopPk:1,state:"MISSING",missingSources:["logistics"],staleSources:[],failedSources:[],
+        sourceTimes:{orders:null,after_sales:null,logistics:null},
+        logistics:{updating:false,lastOutcome:null,failedOrders:null,unprocessedOrders:null}}]}}
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("/shops")?json({shops:{1:"TEST_shop",2:"TEST_ready"},readyShopPks:[2]}):url.includes("/overview")?json({watermark,summary:{cases:4,withdrawn:0,validOrders:1,monitoredOrders:1},matrix:[]}):url.includes("/cohorts")?json({detail:"MISSING_SOURCE_WATERMARK"},503):url.includes("/statuses")?json(statuses):url.includes("/cases")?json(page):json({watermark,items:[],total:0})))
   render(<><Page {...props}/><Toast.Provider/></>)
   expect(await screen.findByText(/同步滞后/)).toBeVisible()
   expect(await screen.findByText("暂无匹配记录")).toBeVisible()
@@ -120,11 +147,14 @@ describe("analysis workspace",()=>{
   await user.click(screen.getByRole("button",{name:/shopPk/}));await user.click(await screen.findByRole("option",{name:"TEST_shop"}))
   await user.click(screen.getByRole("button",{name:"签收批次"}))
   expect(await screen.findByRole("alert")).toHaveTextContent("同步水位不足")
+  expect(await screen.findByText(/缺少物流完整记录/)).toBeVisible()
+  await user.click(screen.getByRole("button",{name:"TEST_ready"}))
+  expect(location.search).toContain("shopPk=2")
   await user.click(screen.getByRole("button",{name:"售后明细"}))
   expect(await screen.findByText("改变主意")).toBeVisible()
   await user.click(screen.getByRole("button",{name:"监控规则"}))
   expect(await screen.findByText(/不改变已发布配置/)).toBeVisible()
-  expect(location.search).toContain("shopPk=1")
+  expect(location.search).toContain("shopPk=2")
  })
  it.each([[403,"无访问权限"],[409,"数据已更新"],[500,"加载失败"]] as const)("handles %s with no fallback",async(code,label)=>{
   const {default:Page}=await import("./Workspace")

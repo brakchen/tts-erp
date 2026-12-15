@@ -6,7 +6,7 @@ import argparse
 import json
 import traceback
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image, ImageChops
 from playwright.sync_api import Page, Route, sync_playwright
@@ -27,6 +27,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
         "pageId": slug,
         "rootPath": "",
         "releaseId": "TEST_visual",
+        "pageCapabilities": {
+            "runtimeConfigs": False, "interceptConfigs": False,
+            "interceptStats": False, "interceptRequests": False,
+            "spuStore": True, "spuFocus": True,
+        },
         "navigation": [
             {"id": k, "label": v, "group": "TEST", "href": "/v2/pages/" + k}
             for k, v in PAGES.items()
@@ -55,6 +60,26 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(content_type="text/html", body=html)
             if key in assets:
                 return route.fulfill(path=assets[key])
+            if key == "/v2/analytics/spu-roi":
+                query = parse_qs(urlsplit(req.url).query)
+                data = {**DATA[key], "meta": {"profit_basis": "model"}}
+                if query.get("report_version") == ["2"]:
+                    assert query["shop_pk"] == ["1"] and "scope" not in query
+                    data = {
+                        **data,
+                        "items": [dict(row, isFocused=False, hasActivity=True, refund_rate="0.0526")
+                                  for row in data["items"]],
+                        "meta": {
+                            "profit_basis": "model",
+                            "window": {"start": query["w_start"][0], "end": query["w_end"][0]},
+                            "reportScope": {
+                                "version": 2, "kind": "shop", "shopPk": "1",
+                                "baseCount": data["total"], "focusedCount": 0,
+                                "emptyFocus": False, "idleCount": None,
+                            },
+                        },
+                    }
+                return route.fulfill(json=data)
             if key in DATA:
                 return route.fulfill(json=DATA[key])
         errors.append(f"unexpected {req.method} {key}")
@@ -108,6 +133,17 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     }"""), "query control clipped or covered"
     for i in range(2 if slug == "bi-cockpit" else 1):
         target = targets.nth(i)
+        if slug == "spu-roi":
+            # Changes to the filter height can move the table by a fractional pixel.
+            # Align both crops to the pixel grid without changing table dimensions.
+            page.evaluate("window.scrollTo(0, 0)")
+            width = target.bounding_box()["width"]
+            target.evaluate("el => { el.style.display = 'none'; void el.offsetHeight; }")
+            pin = page.add_style_tag(content=(
+                "#rows { position: fixed; top: 12px; left: 0; z-index: 1000; transform: translateZ(0);"
+                f"width: {width}px; background: var(--surface) }}"
+            ))
+            target.evaluate("el => el.style.removeProperty('display')")
         path = out / f"region-{i}.png"
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
@@ -117,12 +153,69 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
             ):
+                pin.evaluate("el => el.remove()")
+                if not reference and page.viewport_size["width"] == 390:
+                    check_spu_mobile_controls(page)
+                capture_spu_columns(target, out, reference)
                 target.locator("tbody .erp-profit-pick label").first.click()
                 page.get_by_role("button", name="导出已选的 1 个产品 ID").wait_for()
                 target.locator("thead .erp-profit-pick label").click()
                 page.get_by_role(
                     "button", name="导出产品 ID（请先勾选商品）"
                 ).wait_for()
+
+
+def check_spu_mobile_controls(page: Page) -> None:
+    """Verify complete dates and aligned actions on narrow phones."""
+    original = page.viewport_size
+    try:
+        for width in (320, 360, 390):
+            page.set_viewport_size({"width": width, "height": original["height"]})
+            dates = page.locator(".erp-profit-dates input")
+            assert dates.count() == 2
+            assert dates.evaluate_all("els=>els.every(el=>el.clientWidth >= 124)"), width
+            presets = page.get_by_role("group", name="快捷日期范围").get_by_role("button")
+            boxes = presets.evaluate_all("els=>els.map(el=>el.getBoundingClientRect().toJSON())")
+            assert len(boxes) == 6
+            for index, box in enumerate(boxes):
+                assert abs(box["width"] - boxes[0]["width"]) <= 1
+                assert abs(box["x"] - boxes[index % 3]["x"]) <= 1
+                assert abs(box["y"] - boxes[index // 3 * 3]["y"]) <= 1
+            assert boxes[3]["y"] >= boxes[0]["bottom"]
+            apply = page.locator("#btn-spu-apply").bounding_box()
+            clear = page.locator("#btn-spu-clear").bounding_box()
+            assert abs(apply["y"] - clear["y"]) <= 1 and abs(apply["width"] - clear["width"]) <= 1
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    finally:
+        page.set_viewport_size(original)
+
+
+def capture_spu_columns(target, out: Path, reference: bool):
+    """Keep full native captures and a second pair aligning shared columns across V1/V2."""
+    added = ["current_net_profit", "refund_rate"]
+    fields = target.locator("thead [data-field]").evaluate_all("els=>els.map(el=>el.dataset.field)")
+    if not reference:
+        assert fields[4:8] == ["current_net_profit", "net_profit", "refund_rate", "effective_order_count"], fields
+        for field in added:
+            assert target.locator(f'tbody [data-field="{field}"]').first.is_visible()
+    (out / "columns.json").write_text(json.dumps(fields), encoding="utf8")
+    shared = out / "shared"
+    shared.mkdir(exist_ok=True)
+    width = target.bounding_box()["width"]
+    style = target.page.add_style_tag(content="""
+        #rows [data-field="current_net_profit"], #rows [data-field="refund_rate"] { display: none }
+        #rows .erp-profit-product { line-height: 24px }
+        #rows { position: fixed; top: 12px; left: 0; z-index: 1000; background: var(--surface) }
+    """ + f"#rows {{ width: {width}px }}")
+    try:
+        target.page.evaluate("window.scrollTo(0, 0)")
+        for name, end in (("region-0", False), ("end", True)):
+            target.evaluate("el=>el.scrollLeft=" + ("el.scrollWidth" if end else "0"))
+            target.page.screenshot(
+                path=shared / f"{name}.png", clip=target.bounding_box(), animations="disabled"
+            )
+    finally:
+        style.evaluate("el=>el.remove()")
 
 
 def check_lines(path: Path, index: int):
@@ -180,6 +273,13 @@ def check_table(target, slug: str, out: Path):
 
 
 def compare(out: Path, base: Path):
+    if out.name.startswith("spu-roi-") and (base / "columns.json").exists():
+        before_fields = json.loads((base / "columns.json").read_text())
+        after_fields = json.loads((out / "columns.json").read_text())
+        added = {"current_net_profit", "refund_rate"}
+        if added.isdisjoint(before_fields) and added.issubset(after_fields):
+            assert before_fields == [key for key in after_fields if key not in added]
+            return compare(out / "shared", base / "shared")
     failures = []
     for path in [*out.glob("region-*.png"), *out.glob("end.png")]:
         before = Image.open(base / path.name).convert("RGB")

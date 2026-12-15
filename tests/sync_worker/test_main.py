@@ -25,7 +25,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tts_erp_v2.sync_worker import execution
 from tts_erp_v2.sync_worker import main as main_mod
 from tts_erp_v2.sync_worker.main import main
 
@@ -257,24 +256,17 @@ def test_run_one_job_dispatches_tiktok_job(monkeypatch: pytest.MonkeyPatch) -> N
 def test_run_one_job_dispatches_system_job(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """For a system job (token.refresh), _run_system_job is the target."""
-    fake_factory = MagicMock(name="session_factory")
-    seen: dict = {}
+    """Token refresh must wait for its worker batch, never run in the CLI."""
+    from tts_erp_v2.sync_worker import queue
 
-    def fake_system(spec, sf):
-        seen["spec"] = spec
-        seen["sf"] = sf
-
-    monkeypatch.setattr(execution, "_run_system_job", fake_system)
-    monkeypatch.setattr(execution, "_run_tiktok_job", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "tts_erp_v2.db.base.get_session_factory",
-        lambda *a, **k: fake_factory,
-    )
-
-    rc = main_mod._run_one_job("token.refresh")
-    assert rc == 0
-    assert seen["spec"].job_name == "token.refresh"
+    factory = MagicMock()
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: factory)
+    submit, wait = MagicMock(return_value=42), MagicMock()
+    monkeypatch.setattr(queue, "submit", submit)
+    monkeypatch.setattr(queue, "wait_for_run", wait)
+    assert main_mod._run_one_job("token.refresh") == 0
+    submit.assert_called_once_with(factory, "token.refresh", "cli")
+    wait.assert_called_once_with(factory, 42)
 
 
 # ─── main() dispatch ───────────────────────────────────────────────

@@ -13,7 +13,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
-from tts_erp_v2.db.constants import SHOP_FEE_RATE_CALCULATION_VERSION
+from tts_erp_v2.db.constants import FINANCE_NEXT_READ, SHOP_FEE_RATE_CALCULATION_VERSION
 from tts_erp_v2.db.models.commerce import ChannelProduct as Product
 from tts_erp_v2.db.models.fx import ExchangeRate
 from tts_erp_v2.db.models.fx import ExchangeRateSnapshot as Snap
@@ -21,7 +21,7 @@ from tts_erp_v2.db.models.procurement import ManualProductCost as Manual
 from tts_erp_v2.db.models.profit_forecast import (
     ProfitForecastPurchaseVersion as Version,
 )
-from tts_erp_v2.db.models.reporting import ShopFeeRateEstimate as Fee
+from tts_erp_v2.db.models.reporting import NextShopFeeRateEstimate, ShopFeeRateEstimate
 
 Quote = tuple[Decimal, str, str]
 
@@ -42,6 +42,9 @@ class Prices:
         if shop_pk in self.medians:
             return self.medians[shop_pk], "shop_median", self.cost_version
         return Decimal(40), "default", "missing"
+
+
+Fee = NextShopFeeRateEstimate if FINANCE_NEXT_READ else ShopFeeRateEstimate
 
 
 def load_prices(session: Session, shops: list[int], cutoff: datetime) -> Prices:

@@ -189,3 +189,22 @@ def test_system_job_passes_registry_only_for_token_refresh(monkeypatch):
     )
     execution._run_system_job(spec, factory)
     assert "registry" in seen_kwargs
+
+
+def test_queue_registry():
+    assert {k for k, v in JOBS.items() if v.queued} == {
+        "tiktok.orders",
+        "tiktok.order_detail",
+        "tiktok.products",
+        "tiktok.logistics",
+        "tiktok.after_sales",
+        "tiktok.finance",
+        "fx.sync",
+        "analytics.shop_fee_rate",
+        "spu.image_mirror",
+        "buy_assistant.supplier_retention",
+        "raw.cold_archive",
+        "analytics.profit_forecast",
+        "token.refresh",
+        "after_sales.reason_alert",
+    }

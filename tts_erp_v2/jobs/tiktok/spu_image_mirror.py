@@ -12,7 +12,7 @@ Design (user-approved, minimal):
   (``mirror/<spu_pk>/<sha1(main_image_url)[:16]>.jpg``). The key itself
   IS the dedupe: if the URL is unchanged the derived key matches the
   stored column and the SPU is skipped; if the URL changed the key
-  differs and the job re-downloads + re-puts + UPDATEs the column.
+  differs and the job reuses an existing upload or downloads a new copy.
   No ``status`` column, no multi-row history — this is a system atomic
   operation, not the browser awaiting_upload→confirm flow.
 - Failures: download/put errors write a SyncIssue and leave the column
@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import ChannelProduct, SyncIssue
 from tts_erp_v2.jobs.runner import record_sync_issue, run_job
-from tts_erp_v2.storage.minio_client import MinioClient
+from tts_erp_v2.storage.minio_client import MinioClient, ObjectNotFound
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
 JOB_NAME = "spu.image_mirror"
@@ -97,18 +97,20 @@ def _default_downloader() -> Downloader:
     def _dl(url: str) -> tuple[BinaryIO, int, str]:
         # 8 MiB cap mirrors the spu_images CHECK constraint and the
         # 8 MiB upload cap the page used to enforce for manual uploads.
-        spool = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")
+        spool = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")  # noqa: SIM115 - caller owns the returned stream and closes it after PUT
         try:
-            with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-                with client.stream("GET", url) as resp:
-                    resp.raise_for_status()
-                    length = 0
-                    for chunk in resp.iter_bytes(chunk_size=64 * 1024):
-                        length += len(chunk)
-                        if length > IMAGE_LIMIT_BYTES:
-                            raise RuntimeError(f"image too large: {length} bytes")
-                        spool.write(chunk)
-                    ct = resp.headers.get("content-type") or _content_type_for(url)
+            with (
+                httpx.Client(timeout=30.0, follow_redirects=True) as client,
+                client.stream("GET", url) as resp,
+            ):
+                resp.raise_for_status()
+                length = 0
+                for chunk in resp.iter_bytes(chunk_size=64 * 1024):
+                    length += len(chunk)
+                    if length > IMAGE_LIMIT_BYTES:
+                        raise RuntimeError(f"image too large: {length} bytes")
+                    spool.write(chunk)
+                ct = resp.headers.get("content-type") or _content_type_for(url)
             spool.seek(0)
             return spool, length, ct
         except BaseException:
@@ -140,6 +142,31 @@ def _next_spu_batch(
     ).all()
 
 
+def _ensure_object(minio: MinioClient, key: str, url: str, downloader: Downloader) -> None:
+    """Recover a completed PUT whose subsequent database write rolled back."""
+    try:
+        info = minio.stat(key)
+    except ObjectNotFound:
+        pass
+    else:
+        if not 0 < info["size"] <= IMAGE_LIMIT_BYTES:
+            raise ValueError("invalid mirror object size")
+        return
+
+    downloaded = downloader(url)
+    if len(downloaded) == 2:
+        data, content_type = downloaded
+        if not data:
+            raise ValueError("empty mirror download")
+        minio.put_bytes(key, data, content_type)
+    else:
+        stream, length, content_type = downloaded
+        with closing(stream):
+            if not length:
+                raise ValueError("empty mirror download")
+            minio.put_stream(key, stream, length, content_type)
+
+
 def run(
     session: Session,
     *,
@@ -159,9 +186,12 @@ def run(
     """
     if downloader is None:
         downloader = _default_downloader()
-    if minio is None:
-        minio = MinioClient.from_env()
-    minio.ensure_bucket()
+    try:
+        if minio is None:
+            minio = MinioClient.from_env()
+        minio.ensure_bucket()
+    except Exception as exc:
+        raise ValueError("mirror storage initialization failed") from exc
 
     rows_total = 0
     rows_inserted = 0  # mirrored (or confirmed current)
@@ -179,15 +209,8 @@ def run(
             if existing_key == key:
                 continue
             try:
-                downloaded = downloader(url)
-                if len(downloaded) == 2:
-                    data, content_type = downloaded
-                    minio.put_bytes(key, data, content_type)
-                else:
-                    stream, length, content_type = downloaded
-                    with closing(stream):
-                        minio.put_stream(key, stream, length, content_type)
-            except Exception as exc:
+                _ensure_object(minio, key, url, downloader)
+            except Exception as exc:  # noqa: BLE001 - isolate per-image storage and download failures
                 rows_failed += 1
                 with session.begin():
                     record_sync_issue(
@@ -258,6 +281,8 @@ def run_scheduled(session: Session) -> dict:
         job.rows_total = result.rows_total
         job.rows_inserted = result.rows_inserted
         job.rows_failed = result.rows_failed
+        if result.rows_total and result.rows_failed == result.rows_total:
+            job.status = "failed"
     return {
         "rows_total": result.rows_total,
         "rows_inserted": result.rows_inserted,

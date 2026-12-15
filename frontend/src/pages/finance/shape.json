@@ -1,0 +1,238 @@
+{
+  "Shop": {
+    "shopPk": "Pk",
+    "label": "Text"
+  },
+  "Meta": {
+    "displayCurrency": "CNY",
+    "fxUpdatedAt": "Time?",
+    "fxStale": "Bool",
+    "missingRates": "Text[]",
+    "asOf": "Time",
+    "basis": "Basis",
+    "start": "Day?",
+    "end": "Day?",
+    "currency": "Currency?",
+    "coverage": "Coverage",
+    "observedShops": "Count",
+    "selectedShops": "Count",
+    "verifiedBills": "Count?",
+    "bills": "Count?",
+    "lastPublishedAt": "Time?"
+  },
+  "Bootstrap": {
+    "fxSnapshotId": "Pk?",
+    "asOf": "Time",
+    "shops": "Shop[]",
+    "currencies": "Currency[]",
+    "today": "Day",
+    "latestBillDay": "Day?",
+    "coverage": "Coverage"
+  },
+  "Metrics": {
+    "paidAmount": "Money?",
+    "paidCount": "Count",
+    "billedAmount": "Money?",
+    "billCount": "Count",
+    "processingAmount": "Money?",
+    "processingCount": "Count",
+    "signedDelta": "Money?",
+    "absoluteDelta": "Money?",
+    "mismatchCount": "Count",
+    "incomparableCount": "Count",
+    "unverifiedCount": "Count",
+    "paidNoReferenceCount": "Count",
+    "pendingLinkCount": "Count",
+    "billIssueCount": "Count"
+  },
+  "Trend": {
+    "day": "Day",
+    "totals": "Metrics"
+  },
+  "StoreTotals": {
+    "shop": "Shop",
+    "totals": "Metrics"
+  },
+  "Overview": {
+    "meta": "Meta",
+    "totals": "Metrics?",
+    "days": "Trend[]",
+    "byShop": "StoreTotals[]"
+  },
+  "Payout": {
+    "shop": "Shop",
+    "payoutId": "Id",
+    "paidAt": "Time?",
+    "status": "Payment",
+    "rawStatus": "Text?",
+    "amount": "Money?",
+    "currency": "Currency?",
+    "settlementAmount": "Money?",
+    "settlementCurrency": "Currency?",
+    "billCount": "Count",
+    "openBills": "Count",
+    "billNet": "Money?",
+    "delta": "Money?",
+    "check": "PC",
+    "revision": "Count"
+  },
+  "Statement": {
+    "shop": "Shop",
+    "statementId": "Id",
+    "aliasId": "Id?",
+    "statementTime": "Time",
+    "currency": "Currency",
+    "net": "Money?",
+    "status": "Payment",
+    "rawStatus": "Text?",
+    "link": "Link",
+    "payoutId": "Id?",
+    "check": "BC",
+    "verified": "Bool",
+    "delta": "Money?",
+    "formulaDelta": "Money?",
+    "formulaIssues": "Count?",
+    "revision": "Count"
+  },
+  "Order": {
+    "shop": "Shop",
+    "orderId": "Id",
+    "orderPk": "Pk?",
+    "orderTime": "Time?",
+    "currency": "Currency",
+    "status": "OS",
+    "paidNet": "Money?",
+    "processingNet": "Money?",
+    "allObservedPaidNet": "Money?",
+    "paidCount": "Count",
+    "processingCount": "Count",
+    "otherCount": "Count",
+    "missingCount": "Count",
+    "txCount": "Count"
+  },
+  "Transaction": {
+    "shop": "Shop",
+    "statementId": "Id",
+    "transactionId": "Id",
+    "statementTime": "Time",
+    "transactionTime": "Time?",
+    "orderCreatedAt": "Time?",
+    "currency": "Currency",
+    "type": "Text",
+    "orderId": "Id?",
+    "adjustmentOrderId": "Id?",
+    "adjustmentId": "Id?",
+    "status": "Payment",
+    "net": "Money?",
+    "revenue": "Money?",
+    "fee": "Money?",
+    "adjustment": "Money?",
+    "formulaDelta": "Money?",
+    "selectedAmount": "Money?"
+  },
+  "Component": {
+    "code": "Id",
+    "label": "Text",
+    "category": "Text",
+    "role": "Role",
+    "currency": "Currency",
+    "paid": "Money?",
+    "processing": "Money?",
+    "other": "Money?",
+    "presentCount": "Count",
+    "nonzeroCount": "Count"
+  },
+  "Part": {
+    "code": "Id",
+    "label": "Text",
+    "category": "Text",
+    "role": "Role",
+    "amount": "Money?"
+  },
+  "Hit": {
+    "entity": "Entity",
+    "shop": "Shop",
+    "externalId": "Id",
+    "statementId": "Id?",
+    "currency": "Currency?",
+    "occurredAt": "Time?"
+  },
+  "PaymentInfo": {
+    "beforeExchangeAmount": "Money?",
+    "beforeExchangeCurrency": "Currency?",
+    "reserveAmount": "Money?",
+    "reserveCurrency": "Currency?",
+    "exchangeRate": "Text?"
+  },
+  "PayoutDetail": {
+    "meta": "Meta",
+    "item": "Payout",
+    "info": "PaymentInfo",
+    "items": "Statement[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "StatementDetail": {
+    "meta": "Meta",
+    "item": "Statement",
+    "revenue": "Money?",
+    "fee": "Money?",
+    "adjustment": "Money?",
+    "paymentTime": "Time?",
+    "detailNet": "Money?",
+    "detailCount": "Count?",
+    "items": "Transaction[]",
+    "total": "Count?",
+    "nextCursor": "Text?"
+  },
+  "TransactionDetail": {
+    "meta": "Meta",
+    "item": "Transaction",
+    "parts": "Part[]",
+    "linkedOrderId": "Id?"
+  },
+  "OrderDetail": {
+    "meta": "Meta",
+    "item": "Order",
+    "items": "Transaction[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "ComponentList": {
+    "meta": "Meta",
+    "totals": "Component[]",
+    "items": "Component[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "PayoutList": {
+    "meta": "Meta",
+    "items": "Payout[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "StatementList": {
+    "meta": "Meta",
+    "items": "Statement[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "TransactionList": {
+    "meta": "Meta",
+    "items": "Transaction[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "OrderList": {
+    "meta": "Meta",
+    "items": "Order[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  },
+  "HitList": {
+    "meta": "Meta",
+    "items": "Hit[]",
+    "total": "Count",
+    "nextCursor": "Text?"
+  }
+}

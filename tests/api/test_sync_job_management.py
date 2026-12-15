@@ -161,9 +161,10 @@ def test_readonly_cannot_toggle_job(
         )
 
 
-def test_readonly_cannot_trigger_job(api_client, readonly_key) -> None:
+@pytest.mark.parametrize("name", ["fx.sync", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast", "token.refresh"])
+def test_readonly_cannot_trigger_job(api_client, readonly_key, name) -> None:
     r = api_client.post(
-        "/v2/admin/sync-jobs/fx.sync/trigger",
+        f"/v2/admin/sync-jobs/{name}/trigger",
         headers={
             "Authorization": f"Bearer {readonly_key}",
             "X-Requested-With": "tts-erp",
@@ -178,12 +179,17 @@ def test_readwrite_can_trigger_queues_background_task(
 ) -> None:
     calls: list[tuple[str, str | None]] = []
 
+    from dataclasses import replace
+
+    key = "analytics.profit_forecast"
+    monkeypatch.setitem(admin_module.JOBS, key, replace(admin_module.JOBS[key], queued=False))
+
     def fake_run(job_name: str, *, shop_id: str | None = None) -> None:
         calls.append((job_name, shop_id))
 
     monkeypatch.setattr(admin_module, "run_scheduled_job_once", fake_run)
     r = api_client.post(
-        "/v2/admin/sync-jobs/fx.sync/trigger",
+        "/v2/admin/sync-jobs/analytics.profit_forecast/trigger",
         headers={
             "Authorization": f"Bearer {readwrite_key}",
             "X-Requested-With": "tts-erp",
@@ -192,12 +198,13 @@ def test_readwrite_can_trigger_queues_background_task(
     )
     assert r.status_code == 200, r.text
     assert r.json()["accepted"] is True
-    assert calls == [("fx.sync", None)]
+    assert calls == [("analytics.profit_forecast", None)]
 
 
-def test_trigger_rejects_shop_for_system_job(api_client, admin_key) -> None:
+@pytest.mark.parametrize("name", ["fx.sync", "analytics.shop_fee_rate", "spu.image_mirror", "buy_assistant.supplier_retention", "raw.cold_archive", "analytics.profit_forecast", "token.refresh"])
+def test_trigger_rejects_shop_for_system_job(api_client, admin_key, name) -> None:
     r = api_client.post(
-        "/v2/admin/sync-jobs/fx.sync/trigger",
+        f"/v2/admin/sync-jobs/{name}/trigger",
         headers={"Authorization": f"Bearer {admin_key}", "X-Requested-With": "tts-erp"},
         json={"shop_id": "123"},
     )
@@ -282,6 +289,14 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
         "tiktok.after_sales",
         "tiktok.order_detail",
         "tiktok.finance",
+        "fx.sync",
+        "analytics.shop_fee_rate",
+        "spu.image_mirror",
+        "buy_assistant.supplier_retention",
+        "raw.cold_archive",
+        "analytics.profit_forecast",
+        "token.refresh",
+        "after_sales.reason_alert",
     ],
 )
 def test_pilot_submits_to_worker_without_api_execution(
@@ -313,3 +328,16 @@ def test_pilot_submits_to_worker_without_api_execution(
     assert result.json()["run_id"] == 42
     assert seen == [(name, "manual", None)]
     assert api_client.post(url, headers=headers, json={}).status_code == 409
+
+
+def test_system_trigger_cookie_requires_csrf() -> None:
+    from fastapi import BackgroundTasks, HTTPException, Request
+
+    request = Request({
+        "type": "http", "headers": [], "auth_method": "cookie", "api_key_role": "readwrite",
+    })
+    with pytest.raises(HTTPException, match="X-Requested-With") as error:
+        admin_module.trigger_sync_job(
+            request, "fx.sync", admin_module.SyncJobTriggerBody(), BackgroundTasks()
+        )
+    assert error.value.status_code == 403

@@ -64,6 +64,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, RATE_TABLE, TX_SOURCE
 from tts_erp_v2.db.constants import SHOP_FEE_RATE_CALCULATION_VERSION
 from tts_erp_v2.jobs.runner import run_job
 
@@ -95,10 +96,10 @@ _AMOUNT_Q = Decimal("0.0001")
 # 订单级聚合。一笔订单可能对应多笔结算交易，所以 line_gmv 必须按订单
 # 去重后再汇总（按交易求和会重复计分母）。
 _SQL_SHOP_FEE_RATE = text(
-    """
+    f"""
     WITH settled_orders AS (
         SELECT DISTINCT st.order_pk AS order_pk
-        FROM finance.settlement_transactions st
+        FROM {TX_SOURCE} st
         JOIN commerce.sales_orders so ON so.id = st.order_pk
         WHERE st.order_pk IS NOT NULL
           AND (CAST(:shop_pks AS bigint[]) IS NULL
@@ -106,7 +107,7 @@ _SQL_SHOP_FEE_RATE = text(
           AND COALESCE(st.transaction_time, st.synced_at) >= :window_start
           AND COALESCE(st.transaction_time, st.synced_at) <  :window_end
     ),
-    order_totals AS (
+    order_totals AS MATERIALIZED (
         SELECT st.order_pk AS order_pk,
                SUM(ABS(sc.amount)) FILTER (WHERE sc.component_code = 'FEE')
                    AS total_fee,
@@ -121,8 +122,9 @@ _SQL_SHOP_FEE_RATE = text(
                    AS order_fee_currency_count,
                MAX(sc.currency) FILTER (WHERE sc.component_code = 'FEE')
                    AS fee_currency
-        FROM finance.settlement_transactions st
-        JOIN finance.settlement_components sc ON sc.transaction_id = st.id
+        FROM {TX_SOURCE} st
+        JOIN {COMPONENT_SOURCE} sc ON sc.transaction_id = st.id
+          AND sc.component_code IN ('FEE', 'CUSTOMER_REFUND')
         JOIN settled_orders so ON so.order_pk = st.order_pk
         GROUP BY st.order_pk
     ),
@@ -164,8 +166,8 @@ _SQL_SHOP_FEE_RATE = text(
 )
 
 _SQL_UPSERT = text(
-    """
-    INSERT INTO reporting.shop_fee_rate_estimates
+    f"""
+    INSERT INTO {RATE_TABLE}
         (shop_pk, calculated_on, lookback_days, fee_rate, kept_order_count,
          kept_line_gmv, window_line_gmv, kept_share, total_fee,
          currency, calculation_version, calculated_at)

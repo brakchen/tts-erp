@@ -408,8 +408,8 @@ SQLAlchemy/数据库异常向上抛出，由 adapter 映射为 `500 INTERNAL_ERR
 
 ### §5.2 (历史快照) (b) 结算域：chrome 抓了但 dumps 没收到
 
-| 维度 | 现状（2026-09-15 prod） |
-| --- | --- | --- |
+| 维度 | 历史观察（2026-09-15） |
+| --- | --- |
 | **历史现象（2026-09-15）** | `plugin.settlements` 0 行 / `plugin.settlement_details` 0 行；当时以 `plugin.raw_log` 判断，现已改查 `plugin.plugin_logs` 与运行日志 |
 | Chrome 端采集 | ✅ 抓到了 —— `plugin.intercepted_requests` 含 statement endpoint **148 条**（`/list/detail` × 19、`/transaction/detail` × 13、`/order/list` × 42 等） |
 | Chrome 端 dumps 上传 | 历史快照：当时以 `raw_log` 是否落库判断；当前应结合 `plugin.plugin_logs`、插件 runtime log 和 HTTP 响应判断 |

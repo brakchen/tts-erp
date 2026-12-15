@@ -158,7 +158,7 @@ export function Metrics({ values, metrics = currentMetrics, prefix = '', meta = 
       : field === 'spend' && advertising ? `${advertising}（越南时间）` : undefined;
     const note = missing ? missingNotes[field] : undefined;
     const summary = projected && (field === 'net_profit' || meta.profit_basis === 'model_projection')
-      ? '已结算订单按实际贡献计算，未结清订单用 V15 预测或按订单证据补估。合计扣除整店广告费。'
+      ? optionalRecord(meta.reportScope).kind === 'focused' ? detail : '已结算订单按实际贡献计算，未结清订单用 V15 预测或按订单证据补估。合计扣除整店广告费。'
       : detail;
     return <div key={field}>
       <dt>{label}</dt>
@@ -181,7 +181,7 @@ const costMetrics: typeof currentMetrics = [
   ['含全损成本', 'strict_full_loss_cost', 'sum-full-loss-cost'],
   ...currentMetrics.filter(([, field]) => field === 'spend'),
 ];
-const riskMetrics = currentMetrics.filter(([, field]) => [
+const legacyRiskMetrics = currentMetrics.filter(([, field]) => [
   'refund_order_count', 'refund_rate', 'strict_full_loss_order_count', 'strict_full_loss_rate',
   'domestic_cancelled_order_count', 'cancel_rate',
 ].includes(field));
@@ -189,7 +189,7 @@ const riskMetrics = currentMetrics.filter(([, field]) => [
 function ProfitHeadline({ totals, meta, modelProfit, showMissingNote }: {
   totals: Overview['totals']; meta: RecordValue; modelProfit: boolean; showMissingNote: boolean;
 }) {
-  // Standard uses the V15 headline field. Focused keeps current profit in net_profit.
+  // Both V2 views use the model basis. Older fixtures can still render the legacy basis.
   const current: typeof currentMetrics = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit', 'sum-net-profit'],
     ['净收入', 'net_revenue', 'sum-net-revenue'],
@@ -221,12 +221,13 @@ function ProfitComparison({ totals, meta }: { totals: Overview['totals']; meta: 
 
 function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Overview['totals'] }) {
   const modelProfit = Boolean(modelTotals);
+  const adLabel = optionalRecord(meta.reportScope).kind === 'focused' ? '关注商品广告费' : '整店广告费';
   const presentation = optionalRecord(meta.presentation);
   const hints = optionalRecord(presentation.summary_hints);
   const pnl = optionalRecord(presentation.pnl_hints);
   const items = [
     ['当前净利润', modelProfit ? 'current_net_profit' : 'net_profit'], ['当前净收入', 'net_revenue'],
-    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], ['整店广告费', 'forecast_ad_spend']] : []),
+    ...(modelProfit ? [[modelProfitLabel, 'net_profit'], ['预计货本', 'projected_cogs_total'], [adLabel, 'forecast_ad_spend']] : []),
     // 2026-12-14 恢复 focused 页 V15 预计净利润：口径弹窗恢复预计净利润条目（统计投影其余条目保持下线）
     ...(modelProfit ? [] : [['预计净利润', 'projected_net_profit'] as const]),
     // ...(modelProfit ? [] : projectedRoiMetrics.map(([label, field]) => [label, field])),
@@ -252,7 +253,7 @@ function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Ov
           <div><dt>当前采购成本</dt><dd id="sum-current-cogs">{displayValue(modelTotals.cogs_total)}</dd></div>
           <div><dt>预计货本</dt><dd id="sum-projected-cogs">{displayValue(modelTotals.projected_cogs_total)}</dd></div>
           <div><dt>商品广告费</dt><dd id="sum-current-ad-spend">{displayValue(modelTotals.spend)}</dd></div>
-          <div><dt>整店广告费</dt><dd id="sum-forecast-ad-spend">{displayValue(modelTotals.forecast_ad_spend)}</dd></div>
+          <div><dt>{adLabel}</dt><dd id="sum-forecast-ad-spend">{displayValue(modelTotals.forecast_ad_spend)}</dd></div>
         </dl>}
         <dl className="grid gap-3">{items.map(([label, field]) => <div key={field}>
           <dt className="font-semibold">{label}</dt>
@@ -272,16 +273,29 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   // const exposure = <div className="erp-profit-exposure"><Metrics values={data.totals} meta={data.meta} labels={overviewLabels} showHints={false} metrics={projectedMetrics.filter((item) => profitExposureFields.includes(item[1]) || item[1] === 'projected_future_full_loss_qty')} /></div>;
   const [expanded, setExpanded] = useState(true);
   const { totals, meta } = data;
+  const report = optionalRecord(meta.reportScope);
+  const focused = report.kind === 'focused';
+  const riskMetrics: typeof currentMetrics = report.version === 2 ? [
+    ...legacyRiskMetrics.slice(0, 2),
+    ['其中退货退款', 'returnRefundOrderCount', 'sum-return-count'],
+    ['退货退款率', 'returnRefundRate', 'sum-return-rate', true],
+    ...legacyRiskMetrics.slice(2),
+  ] : legacyRiskMetrics;
+  const hints = focused ? { ...modelHints,
+    net_profit: modelProfitHint.replace('汇总扣除整店广告费，含未关联商品的消耗。', '关注大盘只汇总完整名单在整单中的份额，并扣该范围商品广告费。'),
+    forecast_ad_spend: '仅扣关注商品的广告费，不含未关联消耗。',
+    spend: '所选日期内完整关注清单的商品广告消耗。',
+  } : modelHints;
   const presentation = optionalRecord(meta.presentation);
   const profitMeta = { ...meta, presentation: {
-    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? modelHints : { projected_net_profit: focusedProfitHint(data) }) },
+    ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? hints : { projected_net_profit: focusedProfitHint(data) }) },
   } };
   const { warnings, forecast, incomplete } = forecastSourceDetails(meta.sources, totals.forecast_quality);
   const missingBatch = optionalRecord(meta.sources).basis === 'missing';
   return <section id="summaries" className="erp-overview" aria-label="经营概览" aria-live="polite">
     <header className="erp-overview-heading">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="erp-section-heading">经营概览</h2>
+        <h2 className="erp-section-heading">{focused ? `重点关注（${report.focusedCount} 个 SPU）` : report.kind === 'shop' ? '全店' : report.kind === 'all' ? '全部授权店铺' : ''}经营概览</h2>
         <HintValue label="统计日期" className="erp-report-range" summary={`按${REPORTING_TIME_LABEL}统计，包含截止日。起止日期均为空时，统计全部历史（含今天）。金额单位为人民币。`}>
           {`${scope ?? '—'} · CNY`}
         </HintValue>
@@ -294,6 +308,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         </Button>
       </div>
     </header>
+    {focused && Number(report.idleCount) > 0 && <p className="erp-table-meta">{String(report.idleCount)} 个关注商品当期无活动，已保留在明细中。</p>}
     <Card className="erp-overview-panel">
       <div className="erp-overview-profit" aria-label="利润" role="group">
         <section>
@@ -316,7 +331,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
           {feeFacts}
         </section>
         <section className="erp-order-risk" aria-label="订单风险">
-          <h3>订单风险</h3>
+          <h3>订单风险{report.version === 2 && <small> · 比率按总单量计算</small>}</h3>
           <Metrics values={totals} meta={meta} metrics={riskMetrics} />
         </section>
       </div>

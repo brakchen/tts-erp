@@ -44,11 +44,11 @@ import os
 import pathlib
 import signal
 import sys
-from threading import Thread
+from threading import Event, Thread
 
 from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
-from tts_erp_v2.sync_worker.scheduler import build_scheduler
+from tts_erp_v2.sync_worker.scheduler import _executor_for_job, build_scheduler
 
 log = logging.getLogger("tts_erp_v2.sync_worker.main")
 
@@ -226,12 +226,16 @@ def _run_daemon() -> int:
     from tts_erp_v2.db.base import get_session_factory
 
     session_factory = get_session_factory()
-    sched = build_scheduler(session_factory)
+    draining = Event()
+    sched = build_scheduler(session_factory, draining=draining)
     from .queue import dispatch
     for name, spec in JOBS.items():
         if spec.queued:
-            sched.add_job(dispatch, "interval", seconds=2, args=(session_factory,name),
-                          id=f"dispatch:{name}", executor="tiktok", max_instances=1, coalesce=True)
+            sched.add_job(
+                dispatch, "interval", seconds=2, args=(session_factory, name, draining),
+                id=f"dispatch:{name}", executor=_executor_for_job(spec),
+                max_instances=1, coalesce=True,
+            )
 
     # Never join executor threads inside a signal handler: the interrupted
     # scheduler may still own the lock needed by their completion callbacks.
@@ -239,6 +243,7 @@ def _run_daemon() -> int:
 
     def _shutdown(signum, _frame):
         nonlocal stopping
+        draining.set()
         if stopping is None:
             stopping = Thread(
                 target=sched.shutdown, kwargs={"wait": True}, name="sync-drain"

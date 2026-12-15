@@ -6,23 +6,26 @@ import { optionalRecord, text, type ProfitRow, type RecordValue } from './contra
 import { displayPercent, displayValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 
 export const columns = [
-  ['广告消耗', 'spend'], ['广告实际ROI', 'ad_system_actual_roi'], ['广告保本ROI', 'ad_system_breakeven_roi'], ['总单量', 'total_orders'], ['净利润', 'net_profit'], ['有效单量', 'effective_order_count'], ['单量有效率%', 'effective_order_rate'], ['全损率%', 'strict_full_loss_rate'], ['取消率%', 'cancel_rate'], ['有效销售', 'effective_sales'],
+  ['广告消耗', 'spend'], ['广告实际ROI', 'ad_system_actual_roi'], ['广告保本ROI', 'ad_system_breakeven_roi'], ['总单量', 'total_orders'], ['当前净利润', 'current_net_profit'], ['净利润', 'net_profit'], ['退款率%', 'refund_rate'], ['有效单量', 'effective_order_count'], ['单量有效率%', 'effective_order_rate'], ['全损率%', 'strict_full_loss_rate'], ['取消率%', 'cancel_rate'], ['有效销售', 'effective_sales'],
 ] as const;
 const priceGroups = [['采购价', 'purchase', 'purchasePrice'], ['销售价', 'originalSale', 'originalSalePrice'], ['实付价', 'paid', 'paidPrice']] as const;
 export function sortLabel(field: string, modelProfit = false): string { if (modelProfit && field === 'net_profit') return modelProfitLabel; const metric = columns.find(([, key]) => key === field); if (metric) return metric[0]; if (field === 'roi_real') return '实际ROI'; for (const [label, , prefix] of priceGroups) { if (field === `${prefix}Mean`) return `${label}平均值`; if (field === `${prefix}Median`) return `${label}中位数`; } return field; }
 
 type Props = {
+  toggle?: (id: string, active: boolean) => void; saving?: boolean;
   rows: ProfitRow[]; sort: string; order: 'asc' | 'desc'; prices: boolean; showShops?: boolean; modelProfit?: boolean;
   meta: RecordValue; selected: readonly string[]; onSelect: (spuId: string, selected: boolean) => void;
   onSort: (sort: string, order: 'asc' | 'desc') => void; onZoom: (url: string) => void;
 };
 
-function Product({ row, showShops, meta, onZoom }: Pick<Props, 'showShops' | 'meta' | 'onZoom'> & { row: ProfitRow }) {
+function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, 'showShops' | 'meta' | 'onZoom' | 'toggle' | 'saving'> & { row: ProfitRow }) {
   const notify = useOperationToast();
   const [failedUrl, setFailedUrl] = useState<string>();
   const url = row.main_image_url;
   const presentation = optionalRecord(meta.presentation);
   const flags: [boolean, string, string, unknown][] = [
+    [row.refund_rate_alert === true, 'refund', '退款率偏高', presentation.refund_rate_alert_message],
+    [row.hasActivity === false, 'idle', '当期无活动', undefined],
     [row.status === 'ACTIVATE', 'listed', '已上架', undefined],
     [row.uses_default_unit_cost === true, 'missing-cost', '缺成本', presentation.default_cost_alert_message],
     [optionalRecord(row.ad_delivery).code === 'active', 'ad-delivery', '投广中', undefined],
@@ -31,12 +34,18 @@ function Product({ row, showShops, meta, onZoom }: Pick<Props, 'showShops' | 'me
     try { await navigator.clipboard.writeText(row.spu_id); notify.success('已复制'); }
     catch { notify.failure('复制失败', '请手动选择 ID'); }
   }
-  return <div className="erp-profit-product">
-    {url && failedUrl !== url
+  const image = url && failedUrl !== url
       ? <button type="button" aria-label={`放大图片 ${row.spu_id}`} onClick={() => onZoom(url)}>
           <img src={url} alt="" width={48} height={48} onError={() => setFailedUrl(url)} />
         </button>
-      : <span className="erp-profit-no-image">无主图</span>}
+      : <span className="erp-profit-no-image">无主图</span>;
+  return <div className="erp-profit-product">
+    {toggle ? <div className="erp-product-media">
+      <Button size="sm" variant="ghost" aria-pressed={row.isFocused === true} isDisabled={saving}
+        aria-description="本店共享" aria-label={`${row.isFocused ? '取消关注' : '关注'} ${row.title || row.spu_id}`}
+        onPress={() => toggle(row.spu_id, row.isFocused === true)}>{row.isFocused ? '★' : '☆'}</Button>
+      {image}
+    </div> : image}
     <div className="erp-profit-product-facts">
       <div className="erp-profit-id-row">
         <span className="erp-table-id">{row.spu_id}</span>
@@ -53,9 +62,9 @@ function Product({ row, showShops, meta, onZoom }: Pick<Props, 'showShops' | 'me
 function Metric({ row, field, modelProfit }: { row: ProfitRow; field: string; modelProfit: boolean }) {
   const value = row[field];
   const estimated = field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && value != null;
-  const percent = ['effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field);
+  const percent = ['refund_rate', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field);
   const quality = modelProfit && field === 'net_profit' ? displayForecastQuality(row.forecast_quality) : undefined;
-  return <span className={field === 'net_profit' && row.profit_status === 'loss' ? 'text-danger' : undefined} title={quality?.detail}>
+  return <span className={(field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-')) ? 'text-danger' : undefined} title={quality?.detail}>
     {estimated && '≈'}{percent ? displayPercent(value) : displayValue(value)}
     {quality && [quality.coverage, quality.estimated, quality.missing].map(line => line &&
       <small key={line} className={'block whitespace-normal text-xs ' + (line === quality.missing ? 'font-semibold text-danger' : 'text-muted')}>{line}</small>)}
@@ -68,7 +77,7 @@ const priceColumns = priceGroups.flatMap(([label, metric, prefix]) =>
     title: label + (kind === 'mean' ? '平均值' : '中位数'), metric, kind,
   })));
 
-export function ProfitabilityTable({ rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
+export function ProfitabilityTable({ toggle, saving, rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
   // Selection is keyed by export ID across pages. Only change IDs on this page.
   const picked = new Set(selected);
   const ids = [...new Set(rows.map(row => row.spu_id))];
@@ -94,7 +103,7 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
           {visible.map(({ field, title, sortKey }) =>
             <Table.Column key={field} id={sortKey} data-field={field} allowsSorting className="erp-table-column">
               {({ sortDirection }) => <Table.SortableColumnHeader className="erp-table-action justify-end gap-1" sortDirection={sortDirection}>
-                <span title={modelProfit && field === 'net_profit' ? modelProfitHint : undefined}>{title}</span>
+                <span title={modelProfit && field === 'net_profit' ? (optionalRecord(meta.reportScope).kind === 'focused' ? '按整单分摊贡献，仅扣该商品广告费' : modelProfitHint) : undefined}>{title}</span>
               </Table.SortableColumnHeader>}
             </Table.Column>)}
         </Table.Header>
@@ -106,7 +115,7 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
               </Checkbox>
             </Table.Cell>
             <Table.Cell data-field="spu_id" className="erp-table-cell erp-profit-frozen">
-              <Product row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
+              <Product toggle={toggle} saving={saving} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
             </Table.Cell>
             {visible.map(col => {
               const stats = 'metric' in col ? optionalRecord(optionalRecord(row.priceStats)[col.metric]) : {};

@@ -71,7 +71,14 @@ def _run_tiktok_job_for_shop(
                 _row, result = run_with_sync_job(
                     session,
                     job_name=spec.job_name,
-                    extra={"shop_id": shop_id, **({"run_id": run_id, "attempt": attempt + 1} if run_id is not None else {})},
+                    extra={
+                        "shop_id": shop_id,
+                        **(
+                            {"run_id": run_id, "attempt": attempt + 1}
+                            if run_id is not None
+                            else {}
+                        ),
+                    },
                     inner=inner,
                 )
             log.info(
@@ -127,7 +134,9 @@ def _is_retryable_system_error(exc: BaseException) -> bool:
 def _run_system_job(
     spec: JobSpec,
     session_factory: sessionmaker[Session],
-) -> None:
+    *,
+    run_id: int | None = None,
+) -> object:
     """Execute a system entrypoint without wrapping its business transactions."""
     mod = importlib.import_module(spec.module_path)
 
@@ -141,12 +150,34 @@ def _run_system_job(
         try:
             with session_factory() as session:
                 entrypoint = getattr(mod, spec.entrypoint)
+                if run_id is not None:
+                    previous = session.info.get("system_queue")
+                    session.info["system_queue"] = {
+                        "job_name": spec.job_name,
+                        "queue_run_id": run_id,
+                        "queue_attempt": attempt + 1,
+                    }
+                    try:
+                        return entrypoint(session, **kwargs)
+                    finally:
+                        if previous is None:
+                            session.info.pop("system_queue", None)
+                        else:
+                            session.info["system_queue"] = previous
                 result = entrypoint(session, **kwargs)
                 if isinstance(result, dict) and result.get("status") == "failed":
                     raise RuntimeError(f"{spec.job_name}: job reported failure")
             log.info("[%s] ok result=%s", spec.job_name, result)
             return
         except Exception as exc:
+            if run_id is not None and spec.job_name in (
+                "token.refresh",
+                "after_sales.reason_alert",
+            ):
+                log.error(
+                    "[%s] outcome uncertain (%s)", spec.job_name, type(exc).__name__
+                )
+                raise
             if attempt + 1 >= _SYSTEM_JOB_ATTEMPTS or not _is_retryable_system_error(
                 exc
             ):

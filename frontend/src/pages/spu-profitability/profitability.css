@@ -111,6 +111,7 @@
 .erp-profit-product-facts > .erp-profit-id-row { min-width: 0; }
 .erp-profit-product img { object-fit: contain; }
 .erp-profit-product > button { flex: 0 0 48px; }
+
 .erp-profit-title { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
 .erp-profit-no-image { flex: 0 0 48px; color: var(--muted); font-size: 11px; }
 .erp-profit-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
@@ -129,6 +130,7 @@
   .erp-profit-product { gap: 6px; }
   .erp-profit-product img { width: 32px; height: 32px; }
   .erp-profit-product > button { flex-basis: 32px; }
+
   .erp-profit-no-image { flex-basis: 36px; white-space: nowrap; }
 }
 
@@ -139,3 +141,66 @@
 .erp-copy-id { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 11px; line-height: 18px; cursor: pointer; }
 .erp-copy-id:hover { border-color: var(--muted); color: var(--ink); }
 .erp-copy-id:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.erp-scope-bar { border-bottom: 1px solid var(--rule); padding-block: 6px; }
+.erp-scope-bar [aria-pressed=true] { box-shadow: inset 0 -3px currentColor; border-radius: 0; font-weight: 650; }
+.erp-focus-drawer { justify-content: flex-end; padding: 0; }
+.erp-focus-drawer [role=dialog] { max-width: min(100vw, 30rem); height: 100dvh; max-height: 100dvh; border-radius: 0; }
+.erp-order-risk .erp-profit-metrics > div:has(#sum-return-count) { padding-left: .65rem; }
+.erp-profit-frozen button[aria-pressed=true] { color: #b6770d; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; }
+@media (max-width: 760px) {
+  .erp-overview-grid:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .erp-overview-grid .erp-order-risk { grid-column: 1/-1; }
+  .erp-overview-grid .erp-profit-metrics > div { flex-wrap: wrap; }
+  .erp-overview-grid dd { overflow-wrap: anywhere; }
+}
+
+/* Scope controls and detail filters use the same control height. */
+.erp-detail-filters .erp-spu-selection { min-width: 0; flex: 1 1 32rem; }
+.erp-detail-filters .erp-section-heading { font-size: var(--erp-control-font-size); font-weight: 500; }
+.erp-detail-filters .erp-spu-selection-field { min-height: 32px; padding-block: 0; }
+.erp-detail-search { display: flex; align-items: center; gap: 8px; flex: 1 1 24rem; max-width: 34rem; }
+.erp-detail-search > :first-child { flex: 1; min-width: 0; }
+.erp-detail-filters [data-slot=trigger] { width: auto; }
+.erp-product-media { display: grid; place-items: center; flex: 0 0 48px; gap: 4px; }
+.erp-product-media button[aria-pressed] { width: 32px; min-width: 32px; padding: 0; font-size: 18px; }
+.erp-product-media img { width: 48px; height: 48px; object-fit: contain; }
+.erp-product-media .erp-profit-no-image { white-space: nowrap; }
+.erp-product-media + .erp-profit-product-facts .erp-copy-id { min-width: 0; height: 24px; min-height: 24px; }
+.erp-focus-empty { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 32px 16px; }
+.erp-focus-empty h2 { flex-basis: 100%; text-align: center; }
+.erp-focus-drawer [role=dialog] { overflow-wrap: anywhere; }
+.erp-focus-drawer h2 { padding-inline-end: 32px; }
+.erp-focus-drawer textarea { min-height: 84px; }
+.erp-overview-grid .erp-order-risk .erp-profit-metrics { column-gap: clamp(16px, 2cqi, 32px); }
+.erp-overview-grid .erp-order-risk h3 small { color: var(--muted); font-weight: 400; }
+@container (min-width: 670px) and (max-width: 1010px) {
+  .erp-profit-controls .erp-shop-picker { width: 280px; }
+}
+@container (max-width: 355px) {
+  .erp-profit-toolbar .erp-profit-dates { grid-template-columns: minmax(0,1fr); }
+  .erp-profit-toolbar .erp-profit-dates > label { max-width: none; }
+}
+@container (max-width: 660px) {
+  .erp-profit-toolbar [aria-label="快捷日期范围"] button { width: 100%; }
+  .erp-profit-toolbar [aria-label="快捷日期范围"] { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .erp-profit-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erp-profit-dates > label { width: auto; min-width: 0; }
+  .erp-profit-dates input { min-width: 0; }
+}
+@media (max-width: 760px) {
+  .erp-scope-bar { gap: 4px; }
+  .erp-scope-bar button { padding-inline: 8px; }
+  .erp-product-media { flex-basis: 36px; }
+  .erp-detail-search > button { width: 100%; }
+  .erp-product-media img { width: 32px; height: 32px; }
+  .erp-detail-filters .erp-spu-selection-heading, .erp-detail-search { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .erp-detail-filters .erp-spu-selection-heading > *, .erp-detail-search > :first-child { grid-column: 1/-1; min-width: 0; }
+  .erp-detail-filters .erp-spu-selection-heading h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .erp-detail-filters .erp-spu-selection-heading > div:last-child button { flex: 1; }
+  .erp-detail-filters .erp-spu-pending { flex-basis: 100%; }
+  .erp-detail-heading > div { width: 100%; }
+  .erp-detail-heading #sort-note { margin-inline-end: auto; }
+  .erp-overview-heading > div:first-child { flex: 1; min-width: 0; }
+}

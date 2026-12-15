@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 全库 DDL 快照可对空库重放，含 16 个业务 schema、120 张业务表、2 个视图和 `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 迁移 0127 之前的 DDL 快照，可对空库重放，含 17 个业务 schema、137 张业务表、2 个视图和 `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库，剥掉 `\restrict` 等噪音，保留表、序列、函数和视图。
    快照用于空库，已有库通过迁移升级，以免重建同名视图和约束时报错。
-2. **生成源必须在当前 alembic head**（当前 head：`0114_profit_forecast_compare`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0126_retire_buy_refunds`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,9 +30,9 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0114）
+## 3. 数据结构索引（截至 migration 0127）
 
-领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
+现行模型见 [db/models](../../tts_erp_v2/db/models/)，结构变化见 [Alembic 迁移](../../alembic/versions/)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
 枚举值全集见 [`docs/reference/enums/`](../reference/enums/)。命名约定见
 [`docs/architecture/adr/0003-commerce-naming-refactor.md`](../architecture/adr/0003-commerce-naming-refactor.md)
@@ -53,15 +53,19 @@
 | `settlement_components` | 结算费用分项：`SETTLEMENT`（卖家实际到账，净收入唯一权威）、`FEE`（平台总扣除，费率分子）、`CUSTOMER_REFUND` 等 |
 | `payouts` | 提现记录 |
 
+### finance_next —— 财务中心与费率快照（6 表）
+
+结算单、结算交易、费用分项、分项类型与打款记录。第六张表由 [0127](../../alembic/versions/0127_next_fee_rates.py) 新增，`shop_fee_rate_estimates` 与旧费率快照独立。仓内 SQL 快照尚未包含这张表，核对时以迁移为准。
+
 ### fulfillment —— 物流（2 表）
 `shipments`（包裹）、`tracking_events`（轨迹）；`action_code` 是海外取消/送达/退回的判定依据
 （速查见 [`docs/reference/enums/action-code.md`](../reference/enums/action-code.md)）。
 
-### after_sales —— 售后（2 表）
+### after_sales —— 售后（9 表）
 `cases`（售后单：`RETURN_AND_REFUND` / `REFUND_ONLY` / `CANCELLATION` + 状态机）、
-`case_lines`（退货件数 / 退款额；行级金额可能缺失，缺失不造数）。
+`case_lines`（退货件数和退款额，行级金额可能缺失）。`monitor_events / monitor_changes / monitor_evidence / monitor_ticks / monitor_outbox` 支持[异常监控](../ops/after-sales-v2.md)，`reason_alert_sends / reason_alert_send_cases` 记录通知及关联案件。
 
-### plugin —— Chrome 扩展采集与探活（28 表）
+### plugin —— Chrome 扩展采集与探活（30 表）
 盈利对比的历史观察读取复用 `ad_daily.idx_ad_daily_coverage`；
 `ad_raw_log.ix_ad_raw_log_empty_observation` 覆盖 seller/endpoint/kind/day 筛选及
 advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非空的行，不索引正文。
@@ -76,11 +80,10 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `ad_campaigns` 以 `(seller_id, advertiser_id, campaign_id)` 为主键保存计划的最新原始状态，
 `observed_at` 为源采集时间、`received_at` 为首次接受该观察的入库时间；只接受更新的观察。
 它与日级消耗表分开，不按本轮缺失推断删除，也不参与金额计算。
-`monitor_health` 以 Seller Center 店铺身份为主键，只保留探活当前状态及故障/恢复通知闩锁，
-不保存历史事件或增加实例表；四字段协议见 [`../plugins/monitor/04-health-reporting-requirements.md`](../plugins/monitor/04-health-reporting-requirements.md)。
+`ad_sync_runs` 记录轮次，`ad_sync_snapshot_parts` 暂存分片，`ad_sync_snapshots` 记录快照，`ad_collection_leases` 管理采集租约。`monitor_health` 仅为旧 ERP 探活遗留表。当前探活由 [Zabbix](../plugins/monitor/zabbix-monitor.md) 接收。
 
 增量采集域：`alibaba_orders / alibaba_order_details / alibaba_refunds` 保存 1688 采购与退款采集，
-`buy_assistant_suppliers / buy_assistant_supplier_logs / buy_assistant_refunds` 保存采购助手供应商台账与退款，
+`buy_assistant_suppliers / buy_assistant_supplier_logs` 保存采购助手供应商台账与变更记录，
 `ad_coverage_daily` 保存广告覆盖率的日级物化结果。
 
 ### miaoshou —— 妙手采购采集（8 表）
@@ -92,7 +95,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `procurement_products / procurement_accounts`（货源）、`spu_images`（SPU 图片元数据，DDL 见 `docs/schema/schema_storage.sql`）。
 
 ### reporting —— 报表与派生快照（8 表、2 视图）
-`shop_fee_rate_estimates`（店铺费率 `fee-v2` 日快照）、`focused_spus`（重点关注 SPU 集合）为活动模型。
+`shop_fee_rate_estimates` 为旧读源的 `fee-v2` 日快照。新读源使用 `finance_next` 下的独立快照。`focused_spus` 保存重点关注集合。
 `profit_forecast_purchase_versions`（采购价修订）、`profit_forecast_runs`（批次与版本）、`profit_forecast_orders`（逐单输入和候选预测）、`profit_forecast_outcomes`（历次结算观测）供[未结清利润回溯](../business/profit-forecast-audit.md)使用。
 
 两个普通视图在查询时读取最新结算观测，均只返回汇总值。
@@ -103,27 +106,28 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `product_cost_snapshots` / `product_profit_daily` **仅保留历史物理表及数据**：
 2026-12-03 已删除相关任务、实现、ORM 和查询 API，不再作为成本或盈利来源。
 本次无删表迁移；历史数据清理须另行确认，详见
-[`退役范围与验证`](../plans/2026-12-03-retire-legacy-reporting.md)。
+[`退役范围与验证`](../archive/2026-12-15/plans/2026-12-03-retire-legacy-reporting.md)。
 
 ### fx —— 汇率（2 表）
 `exchange_rate_snapshots / exchange_rates`；盈利换算的唯一汇率来源（快照缺失 = 结果不可计算）。
 
-### integration —— 上游接入与同步（7 表）
+### integration —— 上游接入与同步（10 表）
 `credentials / tiktok_app_credentials / oauth_states`（凭证，只经 `tts_erp_v2.proxy.token_service`）、
-`sync_jobs / sync_cursors / sync_issues`（同步任务/游标/异常）、`raw_records`（原始报文留证）。
+`sync_jobs / sync_cursors / sync_issues`（同步任务/游标/异常）、`raw_records`（原始报文留证）、
+`sync_runs / sync_run_cancellations / sync_run_reviews`（同步运行、取消与复核）。
 
 `tiktok_app_credentials` 使用独立 `id` 主键，`shop_pk` 关联店铺，
 `(shop_pk, service_id)` 唯一；`revision` 标识本店 App 配置版本，OAuth state
 绑定目标店铺、Service ID 和该版本，拒绝过期配置的回调。
 
 ### config —— 运行配置（4 表）
-`enum_map`（枚举翻译）、`runtime_config_items / runtime_config_revisions / runtime_config_secrets`
+`enum_map`（历史映射与导入来源，线上枚举读取 `ui.enum_map.v1` 已发布版本）、`runtime_config_items / runtime_config_revisions / runtime_config_secrets`
 （运行配置下发，见 [`docs/ops/runtime-config-management.md`](../ops/runtime-config-management.md)）。
 
 ### security —— 访问控制（7 表）
 `api_keys`、`users / roles / permissions / role_permissions / user_roles / user_sessions`
 （见 [`docs/design/user-account-authz-design.md`](../design/user-account-authz-design.md)、
-[`docs/design/api-key-auth-design.md`](../design/api-key-auth-design.md)）。
+[访问策略](../design/access-policy-module.md)）。
 
 ### publishing —— TikTok 视频发布（18 表）
 `video_publish_tasks` 保存 upload generation/key/PUT-ticket expiry、每轮 execution generation、任务状态、publish/cleanup 双 owner lease、下载副作用前登记的 generation-scoped `spool_path` 与三类资源清理状态；
@@ -139,11 +143,10 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 人工验证码复查、未知提交核验和跨日恢复都延续原台账。详见[每日控制合同](../video-publish/daily/architecture.md)。
 `daily_device_presence` 是桥接上报的设备在线状态：每台设备一行，只保留最近一次 ADB 观察（`adb_state` 取 device/offline/unauthorized/unknown），是否在线由 `reported_at` 的新鲜度判断，不做历史留存，也不参与每日发布状态机。
 
-### analytics —— 派生分析物化结果（2 表）
-`spu_deterioration_alerts`：SPU 利润劣化预警的物化决策快照，shop × SPU × anchor_date × window_days × layer 唯一，
-含 severity/state、样本充分性与生效配置版本留证；由 sync-worker 的 `spu_deterioration_alert` job 每日物化，API 只读。
-（历史 analytics 4 张僵尸表 0007 drop、0024 并入 plugin；0068 重建该 schema。）
-契约见 [`docs/design/spu-profit-deterioration-alert.md`](../design/spu-profit-deterioration-alert.md)。
+### analytics —— 派生分析物化结果（5 表）
+`spu_deterioration_alerts` 仅保留历史决策快照。页面、读取 API 和评估任务均已退役，见[归档说明](../archive/2026-12-15/spu-profit-deterioration/README.md)。
+`bi_scope_daily / bi_spu_daily` 保存范围与商品的日级汇总。`bi_business_history` 支持经营历史，版本与回退条件见[驾驶舱设计](../design/bi-cockpit.md)。
+
 `bi_shop_daily`：经营驾驶舱的店铺日级预聚合指标，主键 `(shop_pk, report_day)`，另有 `report_day` 索引。作业对窗口内每一天都写一行（没有业务数据的日期写零值），`has_activity` 记录当天是否真的有订单/广告/净利，读侧据此推导有效起止日；`calculation_version` 是口径版本，读侧任一行版本不符即整窗回退利润引擎。0102 追加五个按天 ROI 的分子分母分量列（`roi_nc_prime_cny` / `roi_spend_cny` / `roi_cogs_kept_cny` / `roi_ad_gmv_cny` / `roi_ad_max_spend_cny`）：比值不能跨店相加，读侧先跨店求和再相除。写入方是 `tts_erp_v2.analytics.bi_preagg`（独立 systemd timer，不进 sync_worker 调度器），`shop_pk` 不加外键。契约见 [`docs/design/bi-cockpit.md`](../design/bi-cockpit.md)。
 
 ### media —— 媒体资产库、素材包与数字人（6 表）

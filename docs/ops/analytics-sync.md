@@ -42,6 +42,14 @@ curl --fail-with-body --get "$BASE_URL/v2/analytics/sync/coverage" \
   可按 [coverage 用例](../../tests/api/test_analytics_coverage.py) 或
   [v4 dump 用例](../../tests/api/test_analytics_dumps_v4.py) 选测。
 
+## 如何判断单店是否滞后
+
+AppShell 使用 `GET /v2/sync/freshness-overview`。广告汇总时间取最新有值店铺，多店中一家正常不能证明其他店及时。查看 `shop_summary.shops` 的逐店时间和状态。全部正常为 ok，全部超时为 crit，无可用时间为 unknown，其余为 warn。
+
+- 广告消耗取每店已完成轮次的最大 `observed_at`，从未有完成轮次时回退到该店 `ad_daily.updated_at`。消耗按两小时判灯。
+- 广告状态取 `ad_campaigns.received_at`，阈值来自运行配置。`stale_48h` 与以上判灯分别计算。
+- 若显示延迟，对照插件实例、租约、分片和完成回执。店铺最近观察时间不能证明每个计划都有数据。
+
 ## T+0 小时级指标
 
 T+0 使用 `kind=today` 写 `plugin.ad_daily`，与 T-1 按自然键保存最新 `observed_at`；

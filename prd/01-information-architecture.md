@@ -34,7 +34,7 @@ flowchart TB
     end
     subgraph g4 [数据工具]
       IS[拦截监控]
-      RF[1688 退款同步]
+      AR[1688 退款核对]
       DV[每日发布]
       DB[设备绑定]
     end
@@ -78,7 +78,7 @@ flowchart TB
 | 基础设置 | 定时任务 | sync-jobs | `/v2/pages/sync-jobs` |
 | 基础设置 | 用户管理 | users | `/v2/pages/users` |
 | 数据工具 | 拦截监控（统计与记录） | intercept-stats | `/v2/pages/intercept-stats` |
-| 数据工具 | 1688 退款同步 | buy-assistant-refunds | `/v2/pages/buy-assistant-refunds` |
+| 数据工具 | 1688 退款核对 | alibaba-refunds | `/v2/pages/alibaba-refunds` |
 | 数据工具 | 每日发布 | daily-video | `/v2/pages/daily-video` |
 | 数据工具 | 设备绑定 | daily-video-devices | `/v2/pages/daily-video-devices` |
 | 内容资产 | 资产管理 | media-assets | `/v2/pages/media-assets` |
@@ -126,7 +126,7 @@ flowchart TB
 | 拦截配置（并入运行配置页） | 是 | 是 | 否 | **含 GET/导出均需 readwrite** | 维护规则；路由 302 跳转 |
 | 拦截记录（并入拦截监控页） | 是 | 是 | 否 | 见策略；预置只读无此页 | 以查询详情为主；路由 302 跳转 |
 | 拦截监控（拦截统计） | 是 | 是 | 是 | — | 只读；侧栏入口名「拦截监控」 |
-| 1688 退款同步 | 是 | 是 | 否 | 绑定 `page:buy-assistant-refunds` | 页面只读；`/v2/buy-assistant/*` 写为 readwrite |
+| 1688 退款核对 | 是 | 否 | 否 | 绑定 `page:alibaba-refunds` | 站点会话只读，授权后可见全部采购账号 |
 | 每日发布 | 是 | **否** | 否 | 绑定 `page:daily-video` | 写需 readwrite；`controls` 与 `executor-grants` 强制 readwrite |
 | 设备绑定 | 是 | 是 | 否 | 绑定 `page:daily-video-devices` | 写需 readwrite |
 | 资产管理 | 是 | 是 | 否 | — | 写入需 readwrite |
@@ -155,7 +155,6 @@ flowchart LR
 
 内容侧：媒体资产 → 素材包 → 数字人档案 → 换装批次；每日发布批次、视频事实、人工待办与设备绑定（店铺与设备序列号）另成一条发布链路。
 
-退款侧：buy-assistant 插件上报的退款订单台账，按订单号去重，工作台只读查看。
 
 账号侧：用户、角色、会话；另有独立 API key 与运行配置 / 加密凭证、枚举映射、同步任务记录。
 

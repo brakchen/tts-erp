@@ -37,7 +37,7 @@ def test_single_flight_and_partial_result(db_session, monkeypatch, name):
 
     monkeypatch.setattr(execution, "_run_tiktok_job_for_shop", shop)
     monkeypatch.setattr(
-        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]))
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
     )
     queue.dispatch(factory, name)
     queue.dispatch(factory, name)
@@ -114,3 +114,311 @@ def test_search_caller_is_lazy_and_rejects_repeated_tokens(field):
         list(stream)
     assert calls[1]["next_page_token"] == "TEST_same"
     assert body == {"page_size": 10}
+
+
+FX = "fx.sync"
+FEE = "analytics.shop_fee_rate"
+
+
+@pytest.fixture
+def pilot(monkeypatch, db_session):
+    from dataclasses import replace
+
+    for name in (FX, FEE):
+        monkeypatch.setitem(queue.JOBS, name, replace(queue.JOBS[name], queued=True))
+    monkeypatch.setattr(
+        queue, "_enumerate_tiktok_shops", lambda *a, **kw: pytest.fail("shop lookup")
+    )
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    monkeypatch.setattr(
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
+    )
+    return factory
+
+
+@pytest.mark.parametrize(
+    "name,value,status",
+    [
+        (FX, {"status": "fetched"}, "succeeded"),
+        (FX, {"status": "upstream_unchanged"}, "succeeded"),
+        (FX, {"status": "skipped", "reason": "fresh"}, "skipped"),
+        (FX, {"status": "failed"}, "failed"),
+        (FX, ValueError("TEST_invalid"), "failed"),
+        (FX, RuntimeError("TEST_uncertain"), "needs_review"),
+        (FX, None, "needs_review"),
+        (FX, {"status": "other"}, "needs_review"),
+        (FEE, {"shops_seen": 2, "shops_upserted": 0, "shops_skipped": 2}, "succeeded"),
+        (
+            FEE,
+            {"shops_seen": 2, "shops_upserted": 1, "shops_skipped": 0},
+            "needs_review",
+        ),
+        (
+            FEE,
+            {"shops_seen": True, "shops_upserted": 1, "shops_skipped": 0},
+            "needs_review",
+        ),
+    ],
+)
+def test_system_result(pilot, monkeypatch, name, value, status):
+    from importlib import import_module
+
+    from tts_erp_v2.jobs.runner import run_job
+
+    spec = queue.JOBS[name]
+    with pytest.raises(queue.InvalidScope):
+        queue.submit(pilot, name, "manual", "TEST_bad")
+    rid = queue.submit(pilot, name, "manual")
+    calls = []
+
+    def entry(session):
+        calls.append(session)
+        with run_job(session, job_name=name) as job:
+            with pilot() as reader:
+                extra = reader.scalar(
+                    text("select extra from integration.sync_jobs where id=:id"),
+                    {"id": job.id},
+                )
+                assert (extra["queue_run_id"], extra["queue_attempt"]) == (rid, 1)
+            job.extra = {"run_id": "TEST_business"}
+            if isinstance(value, Exception):
+                raise value
+            if status in ("skipped", "failed"):
+                job.status = status
+            return value
+
+    monkeypatch.setattr(import_module(spec.module_path), spec.entrypoint, entry)
+    queue.dispatch(pilot, name)
+    assert len(calls) == 1 and not calls[0].info
+    with pilot() as s:
+        assert s.execute(
+            text(
+                "select status,successes,failures,finished_at is null,targets from integration.sync_runs where id=:id"
+            ),
+            {"id": rid},
+        ).one() == (
+            status,
+            int(status == "succeeded"),
+            int(status == "failed"),
+            status == "needs_review",
+            ["system"],
+        )
+        assert s.scalars(
+            text(
+                "select extra from integration.sync_jobs where extra->>'queue_run_id'=:id"
+            ),
+            {"id": str(rid)},
+        ).all() == [
+            {"run_id": "TEST_business", "queue_run_id": rid, "queue_attempt": 1}
+        ]
+
+
+@pytest.mark.parametrize(
+    "error,delay,exhaust",
+    [
+        (execution.TransientProxyError, 5, False),
+        (execution.RateLimitedError, 60, True),
+    ],
+)
+def test_retry_audit(pilot, monkeypatch, error, delay, exhaust):
+    from importlib import import_module
+
+    from tts_erp_v2.jobs.runner import run_job
+
+    spec = queue.JOBS[FX]
+    sessions = []
+    waits = []
+
+    def entry(session):
+        sessions.append(session)
+        with run_job(session, job_name=FX) as job:
+            job.extra = {"run_id": "TEST_id"}
+            if exhaust or len(sessions) == 1:
+                raise error("TEST_transient")
+            return {"status": "fetched"}
+
+    monkeypatch.setattr(import_module(spec.module_path), spec.entrypoint, entry)
+    monkeypatch.setattr(execution.time, "sleep", waits.append)
+    rid = queue.submit(pilot, FX, "cli")
+    queue.dispatch(pilot, FX)
+    assert waits == [delay] and len(set(sessions)) == 2
+    assert all(not s.info for s in sessions)
+    with pilot() as s:
+        assert s.execute(
+            text(
+                "select status, extra->>'queue_attempt' from integration.sync_jobs where extra->>'queue_run_id'=:id order by id"
+            ),
+            {"id": str(rid)},
+        ).all() == [("failed", "1"), ("failed" if exhaust else "succeeded", "2")]
+        assert s.scalar(
+            text("select status from integration.sync_runs where id=:id"), {"id": rid}
+        ) == ("failed" if exhaust else "succeeded")
+
+
+def test_corrupt_target(pilot):
+    rid = queue.submit(pilot, FX, "manual")
+    with pilot.begin() as s:
+        s.execute(
+            text(
+                "update integration.sync_runs set targets=ARRAY['system','system'] where id=:id"
+            ),
+            {"id": rid},
+        )
+    queue.dispatch(pilot, FX)
+    with pytest.raises(queue.Busy):
+        queue.submit(pilot, FX, "manual")
+    with pytest.raises(RuntimeError, match="needs_review"):
+        queue.wait_for_run(pilot, rid)
+
+
+@pytest.mark.parametrize("job_name", [FEE, "after_sales.reason_alert"])
+def test_concurrent_system(db_engine, monkeypatch, job_name):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    factory = sessionmaker(bind=db_engine)
+    barrier = Barrier(2)
+
+    def submit(source):
+        with db_engine.connect() as conn:
+            barrier.wait(timeout=10)
+            try:
+                return queue.submit(sessionmaker(bind=conn), job_name, source)
+            except queue.Busy:
+                return None
+
+    calls = []
+
+    def child(cmd, check):
+        calls.append(int(cmd[-1]))
+        with factory.begin() as s:
+            s.execute(
+                text(
+                    "update integration.sync_runs set status='succeeded',finished_at=now() where id=:id and status='running'"
+                ),
+                {"id": calls[-1]},
+            )
+
+    monkeypatch.setattr(queue.subprocess, "run", child)
+
+    def dispatch(_):
+        with db_engine.connect() as conn:
+            barrier.wait(timeout=10)
+            queue.dispatch(sessionmaker(bind=conn), job_name)
+
+    with ThreadPoolExecutor(2) as pool:
+        ids = list(filter(None, pool.map(submit, ["manual", "scheduled"])))
+        assert len(ids) == 1
+        with pytest.raises(queue.Busy):
+            queue.submit(factory, job_name, "cli")
+        list(pool.map(dispatch, range(2)))
+        assert calls == ids
+        queue.wait_for_run(factory, ids[0], 1)
+
+
+@pytest.mark.parametrize("name", [FX, FEE])
+def test_system_switch_and_manual_cli(pilot, monkeypatch, name):
+    from tts_erp_v2.sync_worker import main, scheduler
+
+    monkeypatch.setattr(scheduler, "_is_job_enabled_in_factory", lambda *_: False)
+    scheduler._make_executor(queue.JOBS[name], pilot)()
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: pilot)
+    wait = queue.wait_for_run
+
+    def timeout(factory, rid):
+        wait(factory, rid, timeout=0)
+
+    monkeypatch.setattr(queue, "wait_for_run", timeout)
+    assert main._run_one_job(name) == 1
+    with pilot() as s:
+        assert s.execute(
+            text(
+                "select source,status from integration.sync_runs where job_name=:name and status='queued'"
+            ),
+            {"name": name},
+        ).one() == ("cli", "queued")
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [("succeeded", 0), ("skipped", 0), ("failed", 1), ("needs_review", 1), ("cancelled", 1)],
+)
+def test_cli_wait(pilot, monkeypatch, status, code):
+    from tts_erp_v2.sync_worker import main
+
+    monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", lambda: pilot)
+    submit = queue.submit
+
+    def finish(factory, name, source):
+        rid = submit(factory, name, source)
+        with factory.begin() as s:
+            s.execute(
+                text("update integration.sync_runs set status=:status where id=:id"),
+                {"id": rid, "status": status},
+            )
+        return rid
+
+    monkeypatch.setattr(queue, "submit", finish)
+    assert main._run_one_job(FX) == code
+
+
+def test_shop_eligibility_changes(db_session, monkeypatch):
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    shops = []
+    monkeypatch.setattr(queue, "_enumerate_tiktok_shops", lambda *a, **kw: shops)
+    monkeypatch.setattr(
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
+    )
+    monkeypatch.setattr(
+        execution, "_run_tiktok_job_for_shop", lambda *a, **kw: pytest.fail("revoked")
+    )
+    name = "tiktok.orders"
+    empty = queue.submit(factory, name, "scheduled")
+    shops.append("TEST_revoked")
+    revoked = queue.submit(factory, name, "manual", shops[0])
+    shops.clear()
+    queue.dispatch(factory, name)
+    with factory() as s:
+        assert s.scalars(
+            text(
+                "select status from integration.sync_runs where id in (:a,:b) order by id"
+            ),
+            {"a": empty, "b": revoked},
+        ).all() == ["skipped", "failed"]
+
+
+def test_unrelated_audit_has_no_link(pilot):
+    from tts_erp_v2.jobs.runner import run_job
+
+    with pilot() as s:
+        for context in ({}, {"job_name": FEE, "queue_run_id": 42, "queue_attempt": 1}):
+            s.info["system_queue"] = context
+            with run_job(s, job_name=FX, extra={"run_id": "TEST_only"}) as job:
+                assert job.extra == {"run_id": "TEST_only"}
+            assert job.extra == {"run_id": "TEST_only"}
+
+
+def test_real_fx_configuration_failure(pilot, monkeypatch):
+    from tts_erp_v2.jobs.exchangerate.sync import ENV_API_KEY
+
+    monkeypatch.delenv(ENV_API_KEY, raising=False)
+    rid = queue.submit(pilot, FX, "scheduled")
+    queue.dispatch(pilot, FX)
+    with pilot() as s:
+        assert s.execute(
+            text(
+                "select status,extra->>'queue_attempt' from integration.sync_jobs where extra->>'queue_run_id'=:id"
+            ),
+            {"id": str(rid)},
+        ).all() == [("failed", "1")]
+        assert (
+            s.scalar(
+                text("select status from integration.sync_runs where id=:id"),
+                {"id": rid},
+            )
+            == "failed"
+        )

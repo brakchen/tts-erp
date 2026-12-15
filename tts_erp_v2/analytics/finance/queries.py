@@ -33,6 +33,80 @@ class Scope:
             raise ValueError("起始时间须早于结束时间")
 
 
+# Two statement formats can coexist during the shipping-fee split. Keep
+# the transaction-bearing ID, and use the split header only as payment
+# evidence. Ambiguous matches must remain visible for reconciliation.
+_STATEMENT_PAIRS = """
+WITH candidates AS (
+ SELECT d.id AS detail_id,h.id AS header_id,h.shop_pk,h.external_payout_id,
+        d.external_payout_id IS NOT NULL AS already_linked,
+        count(*) OVER (PARTITION BY d.id) AS headers,
+        count(*) OVER (PARTITION BY h.id) AS details
+ FROM stmt_versions d JOIN stmt_versions h
+   ON h.shop_pk=d.shop_pk AND h.statement_time=d.statement_time AND h.currency=d.currency
+  AND h.period_start IS NOT DISTINCT FROM d.period_start
+  AND h.period_end IS NOT DISTINCT FROM d.period_end
+  AND h.settlement_amount=d.settlement_amount AND h.revenue_amount=d.revenue_amount
+  AND h.net_sales_amount=d.net_sales_amount AND h.adjustment_amount=d.adjustment_amount
+  AND h.fee_amount+h.shipping_cost_amount=d.fee_amount
+ WHERE d.details_verified AND d.detail_count>0 AND d.shipping_cost_amount=0
+   AND h.details_verified AND h.detail_count=0 AND h.shipping_cost_amount<>0
+   AND d.revenue_amount+d.fee_amount+d.adjustment_amount=d.settlement_amount
+   AND (
+     (h.payment_status=d.payment_status AND h.payment_status IN ('PROCESSING','PAID')
+      AND h.external_payout_id IS NULL AND d.external_payout_id IS NULL)
+     OR (h.payment_status='PAID' AND EXISTS (
+          SELECT 1 FROM payout_current p WHERE p.shop_pk=h.shop_pk
+            AND p.external_payout_id=h.external_payout_id AND p.status='PAID'
+            AND p.settlement_currency=h.currency AND p.settlement_amount IS NOT NULL
+        ) AND (
+          (d.payment_status='PAID' AND h.external_payout_id=d.external_payout_id)
+          OR (d.payment_status='PROCESSING' AND d.external_payout_id IS NULL
+              AND h.observed_at>d.observed_at)))
+   )
+   AND EXISTS (
+    SELECT 1 FROM finance_next.settlement_transactions t
+    LEFT JOIN finance_next.settlement_components n ON n.transaction_id=t.id AND n.component_code='SETTLEMENT'
+    WHERE t.statement_version_id=d.id
+    HAVING count(*)=d.detail_count AND count(n.amount)=d.detail_count
+       AND bool_and(t.currency=d.currency AND n.currency=d.currency)
+       AND sum(n.amount)=d.settlement_amount
+  )
+), pairs AS (
+ SELECT * FROM candidates WHERE headers=1 AND details=1
+), balanced AS (
+ -- A payment may cover multiple statements. Reconcile the entire group
+ -- before suppressing anything. A status promotion moves, not drops, the link.
+ SELECT p.shop_pk,p.external_payout_id
+ FROM payout_current p JOIN stmt_versions b USING(shop_pk,external_payout_id)
+ LEFT JOIN pairs x ON x.header_id=b.id
+ WHERE p.status='PAID'
+ GROUP BY p.shop_pk,p.external_payout_id,p.settlement_currency,p.settlement_amount
+ HAVING count(*)=count(b.settlement_amount)
+    AND bool_and(b.currency IS NOT DISTINCT FROM p.settlement_currency)
+    AND sum(b.settlement_amount) FILTER (WHERE x.already_linked IS NOT TRUE)=p.settlement_amount
+    AND (NOT bool_or(coalesce(x.already_linked,false)) OR sum(b.settlement_amount)<>p.settlement_amount)
+)
+SELECT x.detail_id,x.header_id FROM pairs x
+LEFT JOIN balanced p USING(shop_pk,external_payout_id)
+WHERE x.external_payout_id IS NULL OR p.external_payout_id IS NOT NULL
+"""
+_CURRENT_STATEMENTS = """
+SELECT d.id,d.shop_pk,d.external_statement_id,d.revision,d.statement_time,d.period_start,d.period_end,
+       d.currency,d.settlement_amount,d.revenue_amount,d.fee_amount,d.adjustment_amount,
+       d.net_sales_amount,d.shipping_cost_amount,d.details_verified,d.detail_count,
+       d.shop_evidence,d.raw_record_id,d.observed_at,d.source_digest,
+       greatest(d.published_at,h.published_at) AS published_at,
+       h.external_statement_id AS alias_id,
+       coalesce(h.external_payout_id,d.external_payout_id) AS external_payout_id,
+       coalesce(h.payment_status,d.payment_status) AS payment_status,
+       CASE WHEN d.payment_status='PROCESSING' AND h.payment_status='PAID'
+            THEN h.payment_time ELSE d.payment_time END AS payment_time
+FROM stmt_versions d
+LEFT JOIN stmt_pairs pair ON pair.detail_id=d.id
+LEFT JOIN stmt_versions h ON h.id=pair.header_id
+WHERE NOT EXISTS (SELECT 1 FROM stmt_pairs skip WHERE skip.header_id=d.id)
+"""
 _LINK = """
 SELECT s.*, p.id AS payout_version_id, p.status AS payout_status,
  CASE WHEN s.external_payout_id IS NULL THEN 'NO_REFERENCE'
@@ -41,7 +115,7 @@ FROM stmt_current s LEFT JOIN payout_current p USING(shop_pk,external_payout_id)
 """
 _DETAIL = """
 WITH f AS (
- SELECT s.shop_pk,s.external_statement_id,s.statement_time,s.payment_status,
+ SELECT s.shop_pk,s.external_statement_id,s.alias_id,s.statement_time,s.payment_status,
         t.*,
         max(c.amount) FILTER (WHERE component_code='SETTLEMENT') AS settlement_amount,
         max(c.amount) FILTER (WHERE component_code='REVENUE') AS revenue_amount,
@@ -52,7 +126,7 @@ WITH f AS (
         count(c.component_code) AS field_count
  FROM selected_bills s JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
  LEFT JOIN finance_next.settlement_components c ON c.transaction_id=t.id
- GROUP BY s.shop_pk,s.external_statement_id,s.statement_time,s.payment_status,t.id
+ GROUP BY s.shop_pk,s.external_statement_id,s.alias_id,s.statement_time,s.payment_status,t.id
 )
 SELECT f.*,o.id AS order_pk,a.id AS adjustment_order_pk,
        settlement_amount-revenue_amount-fee_amount-adjustment_amount AS formula_delta
@@ -101,7 +175,7 @@ WITH bills AS (
 SELECT result.*,bill_net-settlement_amount AS delta FROM result
 """
 _ORDER_TOTALS = """
-SELECT shop_pk,external_order_id,order_pk,currency,count(*) AS tx_count,
+SELECT shop_pk,external_order_id,order_pk,currency,min(order_time) AS order_time,count(*) AS tx_count,
  count(*) FILTER (WHERE payment_status='PAID') AS paid_count,
  count(*) FILTER (WHERE payment_status='PROCESSING') AS processing_count,
  count(*) FILTER (WHERE payment_status IS NULL OR payment_status NOT IN ('PAID','PROCESSING')) AS other_count,
@@ -113,11 +187,12 @@ SELECT shop_pk,external_order_id,order_pk,currency,count(*) AS tx_count,
  CASE WHEN bool_and(payment_status IS NOT DISTINCT FROM 'PAID' AND settlement_amount IS NOT NULL)
       THEN sum(settlement_amount) END AS all_observed_paid_net
 FROM order_money
+WHERE true {window}
 GROUP BY shop_pk,external_order_id,order_pk,currency
 """
 _FEES = """
 SELECT s.shop_pk,t.currency,s.payment_status,d.category,c.component_code,d.label_zh,
-       d.amount_role,count(*) AS present_count,sum(c.amount) AS signed_amount
+       d.amount_role,count(*) AS present_count,count(*) FILTER (WHERE c.amount<>0) AS nonzero_count,sum(c.amount) AS signed_amount
 FROM selected_bills s
 JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
 JOIN finance_next.settlement_components c ON c.transaction_id=t.id
@@ -168,10 +243,11 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
     def add(name, body):
         parts.append(f"{name} AS (\n{body}\n)")
 
-    if report in ("payouts", "payout_check", "statements", "statement_check"):
-        add("payout_current", latest("payouts", "external_payout_id"))
+    add("payout_current", latest("payouts", "external_payout_id"))
     if report != "payouts":
-        add("stmt_current", latest("settlement_statements", "external_statement_id"))
+        add("stmt_versions", latest("settlement_statements", "external_statement_id"))
+        add("stmt_pairs", _STATEMENT_PAIRS)
+        add("stmt_current", _CURRENT_STATEMENTS)
     if report in ("statements", "statement_check", "payout_check"):
         add("bills_current", _LINK)
     if report in ("payouts", "payout_check"):
@@ -187,7 +263,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
         )
     elif report == "orders":
         # 不用出账日期裁剪同一订单的结算。按交易主键和金额码点查净额。
-        order_filter = window("coalesce(o.order_time,o.paid_at,t.order_created_at)")
+        order_filter = ""
         if scope.order_pks is not None:
             params["orders"] = list(scope.order_pks)
             order_filter += " AND o.id = ANY(CAST(:orders AS bigint[]))"
@@ -195,6 +271,7 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
             "order_money",
             """
 SELECT s.shop_pk,t.external_order_id,o.id AS order_pk,t.currency,
+       coalesce(o.order_time,min(t.order_created_at) OVER (PARTITION BY s.shop_pk,t.external_order_id,t.currency),o.paid_at) AS order_time,
        s.payment_status,c.amount AS settlement_amount
 FROM stmt_current s
 JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
@@ -204,7 +281,7 @@ LEFT JOIN finance_next.settlement_components c
 WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
             + order_filter,
         )
-        body = _ORDER_TOTALS
+        body = _ORDER_TOTALS.format(window=window("order_time"))
     else:
         source = (
             "bills_current"

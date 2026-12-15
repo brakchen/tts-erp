@@ -8,6 +8,35 @@
 - `migrate-v1-to-v2-2026-08-29/`、`sync-cron-legacy-2026-08/`：**冻结的历史代码**（v1→v2 迁移脚本与
   旧 cron 同步脚本），仅供取证，**禁止执行或恢复**（见 `AGENTS.md` §3）。
 
+## 2026-12-15 现行入口与历史资料
+
+[本批资料](2026-12-15/)保留原目录层次。日期为整理日，实际下线时间见各文档和迁移记录。
+
+| 历史资料 | 现在查哪里 |
+| --- | --- |
+| [SPU 利润劣化告警与表现对比](2026-12-15/spu-profit-deterioration/README.md)、[旧设计](2026-12-15/design/)与[旧统计投影](2026-12-15/business/statistical-projection.md) | 专用页面、API 和任务已移除。盈利分析见[业务口径](../business/spu-profitability.md)。 |
+| [原驾驶舱设计](2026-12-15/design/bi-cockpit.md)与[旧趋势图方案](2026-12-15/design/bi-cockpit-zoom-and-roi-trend.md) | [经营概览与兼容接口](../design/bi-cockpit.md)，旧聚合接口仍可用。 |
+| [原 API key 方案](2026-12-15/design/api-key-auth-design.md) | [密钥管理](../design/api-key-auth-design.md)和[用户会话](../design/user-account-authz-design.md) |
+| [旧数据模型与 linkage](2026-12-15/architecture/) | [数据库索引](../schema/README.md)与 Alembic 迁移 |
+| [过往迁移和退役计划](2026-12-15/plans/)、[前端交接](2026-12-15/handoff/) | 涉及旧报表、妙手店铺目录、拦截入口整合、旧调度器、视频处理和页面迁移。查[当前页面](../guides/current-pages.md)与[进程架构](../architecture/process-architecture.md)。 |
+| [旧 Monitor 心跳与直连网关](2026-12-15/plugins/monitor/) | [通过 ERP 转发给 Zabbix](../plugins/monitor/zabbix-monitor.md) |
+| [旧登录、广告存储、价格与盈利设计](2026-12-15/design/) | [账号与页面权限](../design/user-account-authz-design.md)、[广告日事实](../design/daily-sync-with-coverage.md)、[价格统计](../design/spu-price-statistics.md)、[盈利请求](../design/spu-profitability-technical-design.md) |
+| [旧手动店铺升级](2026-12-15/ops/shop-onboarding-upgrade.md)、[旧环境交接](2026-12-15/handoff/dev-env-checklist.md) | [逐店授权](../api/tiktok-shop-oauth.md)、[本地环境指南](../guides/agent-testing.md) |
+| [本机 PostgreSQL 容器备份](2026-12-15/ops/pg-backup-design.md) | 当前生产库在云端，见[部署拓扑](../ops/tts-erp.md#部署拓扑)。 |
+
+旧采购助手退款台账由迁移 `0126_retire_buy_refunds` 退役。采购退款改查 1688 数据。每日发布与已下线的手工视频发布分开维护。
+
+### 从旧文件名查找
+
+早期 PRD、源码注释和第三方声明中记录的路径以当时的仓库为准。下表保留旧路径与归档原稿的对应关系。
+
+| 原路径 | 历史原稿 |
+| --- | --- |
+| `docs/plans/2026-11-13-login-interaction.md` | [登录交互与写操作反馈](2026-12-15/plans/2026-11-13-login-interaction.md) |
+| `docs/design/reuse-evaluation-2026-10.md` | [旧组件复用评估](2026-12-15/design/reuse-evaluation-2026-10.md) |
+| `docs/handoff/p6-retirement-parallel-plan.md` | [P6 退役安排](2026-12-15/handoff/p6-retirement-parallel-plan.md) |
+| `docs/handoff/p6-test-side-retirement-plan.md` | [P6 测试与资产清理](2026-12-15/handoff/p6-test-side-retirement-plan.md) |
+
 ## 2026-12-04 退役资料
 
 [`source-listing-price/`](source-listing-price/retirement.md) 保存已下线采购参考信息的旧设计、数据模型版本、查询指南和历史枚举说明。仅供历史取证，不是运行或恢复依据；当前采购价以统一解析器与文件导入流程为准。

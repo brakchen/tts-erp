@@ -28,3 +28,13 @@
 .erp-sync-list :is(th, td):last-child { text-align: right; }
 .erp-sync-list td:first-child { white-space: normal; overflow-wrap: anywhere; }
 .erp-sync-panel small { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; }
+
+.erp-header:has(.erp-sync-details) { padding: 8px 16px; gap: 4px 10px; }
+.erp-header:has(.erp-sync-details) .erp-header-titles { flex-basis: calc(100% - 60px); }
+.erp-header-extra:has(.erp-sync-details) { flex-basis: auto; justify-content: flex-start; }
+.erp-header-extra:has(.erp-sync-details[open]) { flex-basis: 100%; }
+.erp-sync-details { width: 100%; }
+.erp-sync-details summary { cursor: pointer; color: var(--accent); font-size: 14px; line-height: 1.6; padding-block: 10px; }
+.erp-sync-details .erp-sync-freshness { display: grid; gap: 0; padding-bottom: 6px; }
+.erp-sync-details .erp-sync-freshness-item { width: 100%; min-height: 36px; }
+.erp-sync-details time { margin-left: auto; }

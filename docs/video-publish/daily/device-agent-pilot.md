@@ -4,7 +4,7 @@
 
 ## 运行基线
 
-1. 保留现有旧包、配置、身份与任务状态。确认目标库与备份，先在副本检查单一迁移头和旧租约空字段。分支基线 be37aaee，0122_device_agents → 0123_device_routes 与 origin/master 的 0122_finance_page 有并行分支。集成前按仓库流程协调迁移并重跑全新建库、升级和权限测试。禁止直接修改生产库。
+1. 保留现有旧包、配置、身份与任务状态。确认目标库与备份，先在副本检查单一迁移头和旧租约空字段。0128_merge_device_agents 汇合 0123_device_routes 和 0127_next_fee_rates，保留两条迁移历史。发布由流水线自动执行迁移。禁止直接修改生产库。
 2. 独立网关使用仓库 Python 锁定环境和同一隔离库，单实例单 worker。参照 tools/device_bridge/deploy/ 下 tts-device-gateway.service.example 创建专用无登录账户，核对目录读权限，环境文件仅管理员可读。默认开关关闭。ERP 与网关均设置 TTS_ERP_DEVICE_AGENT_GATEWAY_URL=wss://gateway.example.invalid/tts/v2/device-agents/viewer。网关设置 TTS_ERP_DEVICE_AGENT_ORIGINS=https://erp.example.invalid（多项逗号分隔，不加空格），准备好后设置 TTS_ERP_DEVICE_AGENTS_ENABLED=1 并重启网关。开关只控制独立应用，不关闭 ERP 管理入口。
 3. nginx-device-gateway.conf.example 放在 http 上下文，替换专用域名、证书路径并验证证书链。仅回环可连 15039。代理直接终止 TLS，禁止转发整段 ERP 路径。检查 nginx -t、外部 health 与管理路由均 404、错误来源拒绝、节点能建立 WSS。禁止开启请求日志、调试转储和录屏。
 4. 每 10 秒从网关主机请求 http://127.0.0.1:15039/v2/device-agents/health，超时 3 秒，连续三次异常告警。探针检查路由表可读性和进程连接计数，不能证明设备在线。结合主机最近心跳、通道、授权、扫描状态、目标版本与实际回执监控。关注 429、503、重连、未回执及失联。记录聚合计数，禁止存票、序列号、认证头和帧。单节点当前最多一路活动采集。按并发实测单流码率乘以路数分别预算进出带宽，禁止用模拟数据承诺容量。

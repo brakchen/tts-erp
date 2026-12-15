@@ -5,23 +5,48 @@
 | 位置 | 生产职责 |
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
-| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
+| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份保留期与恢复点须核对云实例配置。原本地容器备份方案已归档，不能据此推断云库可恢复范围。 |
 | HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
 
-> 2026-12-01 核实：生产 PostgreSQL 已迁移到云实例，HP desk 的 `postgres` 容器只剩
-> `tts_erp`(旧本地库,rev 0076)与 `tts_erp_test_template` 等测试库，不再承载生产数据。
-> 本文早期版本"HP desk 承载生产 PostgreSQL"的描述已过期。
+HP desk 的旧 API、Sync Worker 与手工发布 Worker 已停用，不作为回退目标。使用 `tts-erp-prod` 前核对 SSH 指向。主干、已部署版本和运行开关分别核实，见[运行状态与日志](#运行状态与日志)。
 
-发布前请确认本机和 HP desk 的 SSH 配置里，别名 	ts-erp-prod 的 HostName 已指向当前生产 IP 85.189.59.112。
+财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
-HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机自启。
-旧 Sync Worker 的单元、代码和配置不再作为回退资产（2026-12-12 用户确认清除）；
-HP desk 当前离线，待其在线后删除。旧插件地址 `http://207.57.126.199:6007`
-的上游已停止，生产接入使用 HTTPS 公网入口。
+## 中断批次核查与恢复
 
-迁移时核实的版本为 API `0b92d97d`、Sync Worker `723779dd`。前端迁移、调度注册等
-主线代码的状态以 Git 为准，现场运行版本用下面的只读命令查询。
+1. 先暂停该任务未来的定时提交，协调停止手动触发。打开批次详情，记录任务名、批次号、worker_instance（主机、父进程号、实例 UUID）、claim_id、child_pid、最后心跳与进度。子进程约每 15 秒独立写心跳。无心跳、心跳变旧、父进程消失或进度停滞都不能单独证明执行已停止。
+2. 在原主机对照服务、进程树、日志、提交记录，确认领取后未启动或子进程确实退出。旧批次没有标识时须用服务停机记录与现场证据人工核实。服务端检查数据库执行锁及同机子进程。跨主机、连接中断、PID 复用或无法确认时保留阻塞，不尝试用时间阈值恢复。
+3. 管理员填写停机依据，将仍为 running 的批次转到 needs_review。然后分别核对所有目标的尝试审计、业务唯一键和外部请求结果。记录可追溯的编号，禁止提交密钥或原始载荷。不能核实则停止，仍保留同名互斥。
+4. 独立确认成功或失败并填写失败目标数。该步骤解除互斥，未来的定时提交可能立即发生。确认不会自动补跑。历史业务审计不改动。只有已人工确认全部失败、可安全重复的批次才允许另行补跑，原目标须仍符合资格。核对新批次 replay_of 后再恢复周期调度。409 或请求中断时先刷新核对，不重复操作。操作人、时间和依据在 integration.sync_run_reviews 中按 run_id 查询。
+5. 发布前先应用兼容迁移。现有 systemd KillMode=mixed、TimeoutStopSec=600s。收到停止信号后调度与领取入口停止接受新工作，等待已领取子进程。超过窗口后逐一核查残留 running 和 needs_review，禁止按同名批量关闭。回退前排空在途任务，保留所有新增字段和审计表，旧版本无法提供新领取保护。
+
+## 取消排队批次
+
+在定时任务页打开批次记录，按批次号核对目标并填写取消理由。取消与领取竞争同一条 queued 记录。
+如果已经领取，刷新查看进度，不终止进程。若网络中断，先刷新核对原批次。
+取消后 CLI 等待返回非零，同名任务可再次提交。取消不产生业务尝试，不改变业务状态灯或 watchdog 的最近成功时间。
+操作人与首次理由保存在 integration.sync_run_cancellations。回退应用时保留该表和已取消记录。
+
+## 系统批次核查
+
+`fx.sync` 和 `analytics.shop_fee_rate` 每批只有一个目标。按
+`integration.sync_runs.id` 与同名 `integration.sync_jobs.extra->>'queue_run_id'`
+对应，按 `queue_attempt` 核对每次审计。观察排队时长、开始时间、终态和实际产物。
+
+| 结果 | 批次状态与核查 |
+| --- | --- |
+| 汇率 fetched、upstream_unchanged | succeeded，成功 1。核对快照时间与缓存期限 |
+| 汇率 skipped | skipped，计数均为零。查 extra.reason 区分缓存新鲜与上游冷却，进程内冷却不跨批次 |
+| 费率无 status，三项非负整数计数平衡 | succeeded，成功 1。零写入检查 skipped_reasons 和 UTC 当日店铺快照 |
+| 明确失败或瞬时错误重试耗尽 | failed，失败 1。最多尝试两次，普通等待 5 秒，限流 60 秒 |
+| 非预期结果、损坏目标、提交不明或子进程未写终态 | needs_review，计数均为零，无完成时间，继续互斥 |
+
+父子进程均丢失可能遗留 running。遇到长期 running 或 needs_review，先停定时提交，
+保留互斥，检查进程、批次日志、每次业务审计与上述产物，确认提交情况前禁止补跑或清状态。
+关闭开关不会取消排队或阻止手动触发。发布与回退均核对两端 registry 版本，
+版本变化选择 both。回退前暂停新提交、等待在途批次结束并核清未决结果，
+再将两端回退至同一已验证 SHA，保留历史，避免旧入口重复执行。
 
 ## 发布与回退
 
@@ -109,7 +134,7 @@ systemctl list-timers '*logrotate*'
 任务结果；依赖故障分别核对 PostgreSQL、MinIO 和 frp。
 
 采购价同步启停核验（2026-11-26 停用，2026-12-05 恢复）：`miaoshou.purchase_price_clean`
-已重新注册，每小时执行。由人工按上面的 Sync Worker 发布流程切换版本并重启后，确认本次启动的
+已重新注册，每小时执行。Worker 发布完成后，确认本次启动的
 调度器日志重新注册该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出包含该任务；
 该任务没有历史成功记录时会启动补跑一次。若生产库残留该任务的 `disabled` 控制行，通过
 `PATCH /v2/admin/sync-jobs/miaoshou.purchase_price_clean/enabled`（body `{"enabled": true}`）
@@ -122,7 +147,7 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 | 类别 | 并发上限 | 任务 |
 | --- | --- | --- |
 | TK（`tiktok`） | 3 | 订单、订单详情、商品、物流、售后、财务 |
-| 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、raw 冷归档、支揽率清理 |
+| 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、利润预测、售后原因提醒、原文冷归档、供应商保留期清理 |
 | 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、采购价清洗、包裹 |
 
 合计最多 7 个一次性子进程，每个任务保持 `max_instances=1`、合并错过的触发和启动错峰。
@@ -202,7 +227,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
-[测试指南](../guides/agent-testing.md#本地启动与手动验证)。`scripts/test_deploy.sh`
+[测试指南](../guides/agent-testing.md#6-本地启动与手动验证)。`scripts/test_deploy.sh`
 对应退役的 HP desk 测试发布流程。自动化测试、模板刷新和残留临时库处理按测试指南执行。
 
 ## 故障排查
@@ -219,3 +244,56 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 
 当前端点见 [外部 API](../api/external-api.md)，数据库结构见 [schema 索引](../schema/README.md)。
 历史切流材料见 [文档归档](../archive/README.md)。
+
+### 商品主图镜像队列
+
+`spu.image_mirror` 每 30 分钟提交一个 system 目标。上线前确认旧任务退出，上线后按 queue_run_id 和 queue_attempt 核对每次尝试的唯一审计。总行数包含未换图的商品，写入行数统计数据库回写。没有失败行即成功，部分失败记一个部分完成目标，全部失败记一个失败目标。
+
+核对当前 URL 派生键与数据库键的匹配率、未关闭镜像问题及抽样对象可读性。回写中断后先检查对象，已有且大小合法时复用，查询异常时保留问题且不覆盖。结果不明先核查，避免重复执行。回滚前暂停该任务触发，排空批次并处理待核查记录，再一起回退调度、Worker、API 和页面。保留对象及历史审计。
+
+若业务审计已完成而批次落库中断，管理员核对停止依据和对象后可选“核实部分完成”。仅接受最新关联审计已成功结束且行数表明部分失败的镜像任务。核查表 action=succeeded 表示确认该业务审计，evidence.outcome 和批次状态均为 partial，不开放失败批次补跑。
+
+### 采购助手供应商过期清理
+
+`buy_assistant.supplier_retention` 每小时提交一个 system 目标。手动触发保留 readwrite 及以上权限与 Cookie CSRF 校验，拒绝指定店铺，不接受自定义保留期或物理删除指令。只软删未删除且更新时间严格早于 7 天前的记录。恰好 7 天仍有效，重新上报可恢复。每次尝试沿用原业务审计，rows_total 和 rows_updated 都是本次软删量，零行成功。
+
+上线前和上线后连续 7 个完整日，在批次结束后用同一口径记录以下只读统计。核对清理后残留，注意区分扫描后才跨过边界的记录。
+
+```sql
+SELECT count(*) FILTER (WHERE deleted_at IS NULL AND updated_at >= now() - interval '168 hours') AS valid,
+       count(*) FILTER (WHERE deleted_at IS NULL AND updated_at < now() - interval '168 hours') AS expired,
+       count(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted
+FROM plugin.buy_assistant_suppliers;
+```
+
+同值复活不写字段变更日志。若仅本任务软删、仅上报恢复、无物理删除或导入，且区间内无跨界执行、审计完整，则复活次数等于期初 deleted 加期间成功审计 rows_updated 合计减期末 deleted。按实际次数统计，同一供应商可能重复复活。条件不满足时标注未知，核对异常批次及业务记录。
+
+回滚前暂停触发，排空运行中和排队批次，处理待核查记录，再一起回退 Worker 和 API。保留已有软删状态与历史审计。
+
+### 利润预测队列验收与回退
+
+`analytics.profit_forecast` 每 5 分钟检查一次，由系统池处理一个 system 目标。观察越南时间 23 点、次日 00:04、00:05 和 01 点。核对 `integration.sync_runs.id` 与 `integration.sync_jobs.extra` 中的 queue_run_id、queue_attempt、expected_slot。批次详情的 forecast_run_ids 可查询日结、盘中和影子模型的 UUID。只在隔离环境模拟时钟，生产不修改历史数据或时间。
+
+用下列只读查询对照近期审计和实际产物。缺失编号保留为空，按已启用的模型分支判断。
+
+```sql
+SELECT j.extra->>'queue_run_id' AS queue_id, j.extra->>'queue_attempt' AS attempt,
+       j.extra->>'expected_slot' AS slot, j.status, x.kind, x.business_id,
+       r.as_of_date, r.cutoff_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS cutoff_vn,
+       r.model_version, r.strategy, r.valuation_basis, r.manifest->'data_flags' AS flags
+FROM integration.sync_jobs j
+CROSS JOIN LATERAL (VALUES ('daily', j.extra->>'run_id'),
+                           ('intraday', j.extra#>>'{intraday,run_id}'),
+                           ('shadow', j.extra->>'shadow_run_id')) AS x(kind,business_id)
+LEFT JOIN reporting.profit_forecast_runs r ON r.run_id = x.business_id::uuid
+WHERE j.job_name = 'analytics.profit_forecast' AND j.started_at >= now() - interval '26 hours'
+ORDER BY j.started_at, x.kind;
+```
+
+检查 V15 的 stage-eb-v15、age_half、as_of 和产物类型。production_daily 对应越南昨日，cutoff 是今日零点。production_intraday 对应当天，cutoff 为该小时内实际观测时刻。日结重复引用相同 UUID 属正常情况。盘中关闭不要求盘中产物，模型未完整配置时只核对结算。首次模型晚于日结时检查 pending_first_close，不倒填。影子模型单独核对。检查失败阶段和已提交产物，当前时段缺项等待下个 tick，过期时段仅记录缺口。未知结果先核查，不强制重跑。
+
+回退前暂停该任务的触发，排空在途批次并核实待核查项，同步回退 API 和 Worker。保留已发布预测、结算结果、原业务审计和队列记录。
+
+### 系统任务迁移后复查
+
+按[定时任务长期复查清单](system-jobs-followups.md)记录自然批次、换日、负载和外部副作用。未取得发布授权前只做隔离验证。

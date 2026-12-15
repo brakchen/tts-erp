@@ -444,6 +444,8 @@ def test_analysis_roundtrip(api_client, db_engine, readonly_key, readwrite_key):
         == 1
     )
     b = get("cohorts", scope="spu").json()
+    assert b["watermark"]["coverage"]["mode"] == "FULL"
+    assert b["watermark"]["coverage"]["includedShopPks"] == [pk]
     assert b["items"][0]["current"]["size"] == 1
     assert (
         get("cohorts", scope="spu", spuIdSearch="missing", offset=50).json()["summary"]
@@ -560,3 +562,33 @@ def test_cohort_seconds_and_packages(db_engine):
             )
         assert not c.execute(text(COHORT_FACTS_SQL), params).all()
         c.rollback()
+
+
+def test_missing_logistics_diagnostics(api_client, db_engine, readonly_key):
+    pk = _seed_case(db_engine)["shop_pk"]
+    with db_engine.begin() as conn:
+        for source in ("orders", "after_sales", "logistics"):
+            conn.execute(text("""
+                INSERT INTO integration.sync_cursors(job_name, scope, cursor_epoch_ms)
+                VALUES (:job,:shop,extract(epoch FROM now())*1000 + :delta)
+                ON CONFLICT(job_name,scope) DO UPDATE SET cursor_epoch_ms=excluded.cursor_epoch_ms
+            """), {"job": f"tiktok.{source}.success", "shop": SHOP_ID,
+                   "delta": 3600000 if source == "logistics" else 0})
+    response = api_client.get("/v2/after-sales/cohorts", params={"shopPk": pk},
+                              headers={"Authorization": f"Bearer {readonly_key}"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "MISSING_SOURCE_WATERMARK"
+    coverage = response.json()["watermark"]["coverage"]
+    assert coverage["mode"] == "UNAVAILABLE"
+    assert coverage["shops"][0]["missingSources"] == ["logistics"]
+    with Session(db_engine) as session, session.begin():
+        other = "TEST_AFTERSALES_OTHER"
+        other_pk = session.scalar(text("""
+            INSERT INTO commerce.shops(platform,shop_id,status)
+            VALUES ('tiktok',:shop,'active') RETURNING id
+        """), {"shop": other})
+        authorize_test_shop(session, other_pk, other)
+    overview = api_client.get("/v2/after-sales/monitor/overview", params={"shopPk": pk},
+                              headers={"Authorization": f"Bearer {readonly_key}"})
+    assert overview.status_code == 200
+    assert overview.json()["watermark"]["coverage"] == coverage

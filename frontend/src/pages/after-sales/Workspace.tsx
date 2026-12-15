@@ -6,12 +6,14 @@ import { requestJson, ApiError } from "../../shared/api/client";
 import { Cases } from "./index";
 import type {
   CohortPage,
+  Coverage,
   Metric,
   Overview,
   GroupPage,
   EvidencePage,
 } from "./contracts";
 import "./analysis.css";
+const missingWatermark = "同步水位不足，订单、物流或售后数据尚未同步完整。";
 const tabs = ["异常监控", "签收批次", "售后明细", "监控规则"];
 const reasons = {
   wrong: "拍错尺码",
@@ -40,6 +42,29 @@ const pct = (n: number | null) =>
   n == null ? "—" : (n * 100).toFixed(2) + "%";
 const delta = (n: number | null) =>
   n == null ? "—" : (n > 0 ? "+" : "") + n.toFixed(2) + " pp";
+const sources = {orders: "订单", after_sales: "售后", logistics: "物流"};
+function CoverageNote({value, shops}: {value?: Coverage; shops: Record<string,string>}) {
+  if (!value) return null;
+  return <div className="cohort-coverage">
+    <strong>{value.mode === "HISTORICAL" ? "仅供历史查看 · " : ""}
+      签收统计参与 {value.includedCount}/{value.authorizedCount} 店
+    </strong>
+    {value.shops.map(shop => <details key={shop.shopPk} open={shop.state !== "READY"}>
+      <summary>{shops[shop.shopPk] || "店铺 " + shop.shopPk}
+        {shop.logistics.updating && " · 物流更新中"}
+        {shop.missingSources.map(k => " · 缺少" + sources[k] + "完整记录")}
+        {shop.staleSources.map(k => " · " + sources[k] + "同步滞后")}
+        {shop.failedSources.map(k => " · " + sources[k] + "最近一轮未完成")}
+        {shop.completeThrough && " · 完整截至 " + shop.completeThrough}
+      </summary>
+      {Object.entries(shop.sourceTimes).map(([k,t]) =>
+        <div key={k}>{sources[k as keyof typeof sources]}上次成功 {t ?
+          new Date(t).toLocaleString("zh-CN", {timeZone:"Asia/Ho_Chi_Minh"}) : "—"}</div>)}
+      {shop.logistics.failedOrders != null && <div>物流失败 {shop.logistics.failedOrders} 单 · 未处理 {shop.logistics.unprocessedOrders ?? "—"} 单</div>}
+    </details>)}
+  </div>;
+}
+
 function useRead<T>(root: string, path: string, revision: number) {
   return useRealtimeRead<T>({
     root,
@@ -49,7 +74,7 @@ function useRead<T>(root: string, path: string, revision: number) {
       if (
         !data ||
         typeof data !== "object" ||
-        (path !== "shops" &&
+        (!path.startsWith("shops?") &&
           (!("watermark" in data) ||
             (path.startsWith("monitor/overview")
               ? !(
@@ -64,6 +89,16 @@ function useRead<T>(root: string, path: string, revision: number) {
                 ))))
       )
         throw Error("响应格式错误");
+      const coverage = (data as {watermark?: {coverage?: Coverage}}).watermark?.coverage;
+      if (coverage !== undefined && (!coverage || !Array.isArray(coverage.shops) ||
+        !Number.isInteger(coverage.includedCount) || !Number.isInteger(coverage.authorizedCount) ||
+        !Array.isArray(coverage.includedShopPks) || coverage.shops.some(s => !s ||
+          !Number.isInteger(s.shopPk) || !s.logistics || !s.sourceTimes ||
+          ![s.missingSources,s.staleSources,s.failedSources].every(a =>
+            Array.isArray(a) && a.every(k => Object.hasOwn(sources,k))) ||
+          ![s.logistics.failedOrders,s.logistics.unprocessedOrders].every(
+            n => n === null || (Number.isInteger(n) && n >= 0)))))
+        throw Error("响应格式错误");
       return data as T;
     },
     message(e) {
@@ -74,7 +109,9 @@ function useRead<T>(root: string, path: string, revision: number) {
             403: "无访问权限",
             409: "数据已更新，请关闭详情并刷新",
             422: "日期或筛选条件无效",
-            503: "同步水位不足，暂不能计算",
+            503: e.detail === "MISSING_SOURCE_WATERMARK"
+              ? missingWatermark
+              : "服务暂不可用，请稍后刷新。",
           } as Record<number, string>
         )[e.status] || "加载失败"
       );
@@ -99,6 +136,7 @@ export default function Workspace(props: PageProps) {
   const trigger = useRef<HTMLElement | null>(null);
   function showDetail(target: Element, detail: Detail) {
     trigger.current = target instanceof HTMLElement ? target : null;
+    msg("");
     open(detail);
   }
   function closeDetail() {
@@ -110,6 +148,7 @@ export default function Workspace(props: PageProps) {
       }),
     );
   }
+  const [resetId, resetCases] = useState(0);
   const [rev, reload] = useState(0),
     [drawer, open] = useState<Detail | null>(null),
     [message, msg] = useState("");
@@ -129,7 +168,14 @@ export default function Workspace(props: PageProps) {
     scope = get("scope", tab === 1 ? "shop" : "spu"),
     metric = get("metric", "size") as Metric;
   const offset = +get("offset", "0");
-  const shops = useRead<Record<string, string>>(root, "shops", rev).data || {};
+  const options = useRead<
+    { shops: Record<string, string>; readyShopPks: number[] } | Record<string, string>
+  >(root, "shops?includeCohortStatus=true", rev);
+  const data = options.data;
+  // Older API builds return the name map directly.
+  const shops: Record<string, string> =
+    data && typeof data.shops === "object" ? data.shops : (data as Record<string, string>) || {};
+  const ready = Array.isArray(data?.readyShopPks) ? data.readyShopPks : undefined;
   const query = (fields: string[]) => {
     const q = new URLSearchParams();
     for (const f of fields) if (get(f)) q.set(f, get(f));
@@ -142,6 +188,9 @@ export default function Workspace(props: PageProps) {
   common.forEach((v, k) => req.set(k, v));
   req.set("scope", scope);
   co.set("scope", scope);
+  if (tab === 3) {
+    for (const key of ["from", "to", "reason"]) req.delete(key);
+  }
   if (tab !== 3) {
     req.delete("freqSpu");
     req.delete("freqShop");
@@ -160,7 +209,7 @@ export default function Workspace(props: PageProps) {
   );
   const overview = useRead<Overview>(
     root,
-    tab === 0 ? "monitor/overview?" + req : "",
+    tab === 0 || (tab === 1 && batch.error === missingWatermark) ? "monitor/overview?" + req : "",
     rev,
   );
   const list = useRead<GroupPage>(
@@ -231,7 +280,9 @@ export default function Workspace(props: PageProps) {
   );
   const evidence = (orderId: string) => {
     remember(window.scrollY);
-    save(location.search || "?afterTab=0");
+    const source = new URLSearchParams(filter);
+    source.set("afterTab", String(tab));
+    save("?" + source);
     change({
       afterTab: 2,
       from: "",
@@ -265,9 +316,11 @@ export default function Workspace(props: PageProps) {
               variant="ghost"
               key={t}
               aria-pressed={tab === i}
-              onPress={() =>
-                change({ afterTab: i, scope: "", orderLookup: "" })
-              }
+              onPress={() => {
+                if (tab === i) return;
+                save("");
+                change({ afterTab: i, scope: "", orderLookup: "" });
+              }}
             >
               {t}
             </Button>
@@ -319,18 +372,19 @@ export default function Workspace(props: PageProps) {
           )}
           <Button
             variant="ghost"
-            onPress={() =>
+            onPress={() => {
+              resetCases((id) => id + 1);
               change({
                 ...Object.fromEntries(
                   Array.from(filter.keys(), (k) => [k, ""]),
                 ),
                 afterTab: tab,
-              })
-            }
+              });
+            }}
           >
             重置
           </Button>
-          <Button
+          {tab !== 2 && <Button
             variant="ghost"
             isDisabled={
               (tab === 1 && batch.blocked) ||
@@ -341,7 +395,7 @@ export default function Workspace(props: PageProps) {
             onPress={() => reload(rev + 1)}
           >
             刷新
-          </Button>
+          </Button>}
         </div>
         {tab !== 2 && (
           <small>
@@ -351,7 +405,20 @@ export default function Workspace(props: PageProps) {
               : "完整数据截至 " + ((b || g)?.watermark?.completeThrough || "—")}
           </small>
         )}
+        {tab !== 2 && <CoverageNote shops={shops} value={(tab === 1 ? b ?? o : g ?? o)?.watermark?.coverage} />}
         {status && <p role="alert">{status}</p>}
+        {tab === 1 && batch.error === missingWatermark && ready && (
+          <div className="bar">
+            {ready.length ? "可单独查看的店铺" : "暂无数据完整的店铺，请稍后刷新。"}
+            {ready.filter((id) => String(id) !== shop).map((id) => (
+              <Button key={id} variant="ghost" onPress={() => change({
+                shopPk: id, signedTo: "", spuIdSearch: "", scope: "shop",
+              })}>
+                {shops[id]}
+              </Button>
+            ))}
+          </div>
+        )}
         {!status && tab !== 2 && !g && !b && <p>加载中…</p>}
         {tab === 1 && b && (
           <>
@@ -363,6 +430,7 @@ export default function Workspace(props: PageProps) {
                 {(
                   {
                     STALE_SOURCE: "同步滞后",
+                    PARTIAL_COVERAGE: "未纳入签收统计的店铺数",
                     INVALID_UNITS: "件数缺失",
                     UNKNOWN_STATUS: "未知申请状态",
                     UNMAPPED_SPU: "商品关联不全",
@@ -985,7 +1053,7 @@ export default function Workspace(props: PageProps) {
       {tab === 2 && (
         <Cases
           {...props}
-          key={extra.toString() + get("orderLookup")}
+          key={resetId}
           revision={rev}
           extra={extra.toString()}
         />

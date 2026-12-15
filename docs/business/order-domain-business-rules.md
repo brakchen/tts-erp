@@ -163,12 +163,6 @@ def is_logistics_terminal(tracking_events: list[dict]) -> bool:
   不一定包含 action_code 数字编码）
 - **action_code 的可用性取决于 Chrome 扩展实际能拦截到的 response 内容**
 
-### 后续计划
+### 当前插件数据核查
 
-用户正在开发请求拦截插件（Chrome 扩展网络请求拦截），后续基于拦截到的 response
-再次分析：
-
-1. Chrome 扩展实际拦截到的物流 response 中是否包含 `action_code` 字段
-2. 如果不包含 action_code，页面上展示的状态文案是否可以映射到终态（如通过
-   `description` 关键词匹配 "delivered" / "returned" / "canceled"）
-3. 是否需要基于实际拦截数据调整终态判断逻辑
+拦截配置在运行配置页，实际请求在拦截监控中查询。核对采集字段和终态规则时区分平台 API 与插件载荷，按[订单接入契约](../api/dumps-data-contract.md)验证。

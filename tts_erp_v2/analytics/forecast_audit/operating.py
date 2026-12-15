@@ -12,6 +12,7 @@ from sqlalchemy import BigInteger, and_, any_, bindparam, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.analytics.finance.source import added_charge
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.db.models.commerce import SalesOrder
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastOrder as Prediction
@@ -279,6 +280,7 @@ def _value(
     default_cost: bool,
     sales: Decimal | None,
     fx: Decimal,
+    session: Session | None = None,
 ) -> Valuation:
     model = Valuation(row.expected_cny, cost=_model_cost(row))
     if evidence.open_case or (row.open_case and evidence.success_refund is None):
@@ -316,7 +318,7 @@ def _value(
         and row.net_vnd == bill.net_vnd
         and row.prior_outcome == "sale"
         and row.prior_transactions
-        and set(row.prior_transactions) < set(bill.transaction_pks)
+        and added_charge(session, row.prior_transactions, bill.transaction_pks)
         and row.fx_vnd_per_cny is not None
         and not (cancelled or package_lost or evidence.refunded or bill.refund_vnd)
         and (
@@ -478,5 +480,6 @@ def contributions(
                 default_cost=key in default_costs and key not in verified,
                 sales=sales.get(key),
                 fx=vnd_per_cny,
+                session=session,
             )
     return values

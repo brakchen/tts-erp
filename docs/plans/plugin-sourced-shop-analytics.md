@@ -1,6 +1,6 @@
 # 插件数据源店铺的利润计算与展示方案
 
-> 状态：设计已定稿 v2（2026-09-14 用户拍板），待实施
+> 状态：早期数据源提案。不得据此认定插件订单已进入 V15。现行范围见[SPU 请求](../design/spu-profitability-technical-design.md)与[订单接入契约](../api/dumps-data-contract.md)。
 > 关联：`docs/archive/chrome-ext-order-sync-design.md`（plugin schema 采集侧）、
 > `docs/business/spu-profitability.md`（v9 利润口径）
 

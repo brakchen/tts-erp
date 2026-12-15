@@ -138,13 +138,18 @@ def test_execution_propagates_failure_to_cli_exit_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execution = importlib.import_module(f"{PACKAGE}.execution")
+    from dataclasses import replace
+
     from tts_erp_v2.sync_worker import main
+
+    key = "analytics.profit_forecast"
+    monkeypatch.setitem(main.JOBS, key, replace(main.JOBS[key], queued=False))
 
     failure = RuntimeError("TEST_job_failed")
     dispatch = MagicMock(side_effect=failure)
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
     monkeypatch.setattr("tts_erp_v2.db.base.get_session_factory", MagicMock())
-    assert main._run_one_job("fx.sync") == 1
+    assert main._run_one_job("analytics.profit_forecast") == 1
     dispatch.assert_called_once()
 
 

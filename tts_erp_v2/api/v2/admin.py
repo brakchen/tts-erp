@@ -38,6 +38,7 @@ from tts_erp_v2.api.deps import (
     require_role_at_least,
 )
 from tts_erp_v2.api.schemas import ChannelAccountOut, ShopPluginSourceOut
+from tts_erp_v2.api.v2.sync_runs import router as runs_router
 from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.commerce.shop_metadata import plugin_sources, upsert_shop_metadata
 from tts_erp_v2.db.models.commerce import ChannelAccount
@@ -57,6 +58,7 @@ from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
 from tts_erp_v2.sync_worker.registry import JOBS
 
 router = APIRouter()
+router.include_router(runs_router)
 
 
 # ─── Schemas ────────────────────────────────────────────────────────────
@@ -327,7 +329,7 @@ def trigger_sync_job(
     body: SyncJobTriggerBody,
     background_tasks: BackgroundTasks,
 ) -> SyncJobTriggerResponse:
-    """Submit queued shop runs to the worker and keep legacy dispatch otherwise."""
+    """Submit queued shop or system runs to the worker and keep legacy dispatch otherwise."""
     require_role_at_least(request, "readwrite")
     require_cookie_csrf(request)
     _validate_manual_shop_scope(job_name, body.shop_id)

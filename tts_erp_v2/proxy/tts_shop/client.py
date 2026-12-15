@@ -220,24 +220,12 @@ class TiktokShopClient:
         body_str: str,
         extra_params: dict[str, str] | None,
     ) -> TiktokCallResult:
-        url, _ts = self.build_signed_url(
-            path=path, extra_params=extra_params, body=body_str
-        )
-        # Single point of scheme enforcement. http.client accepts the
-        # same URL strings urllib does, but the parsing here is what
-        # we pass to HTTPSConnection; nothing else touches the URL.
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            raise SigningError(
-                f"refused non-http(s) URL scheme: {parsed.scheme!r} (url={url[:120]})"
-            )
-        target_path = parsed.path or "/"
-        if parsed.query:
-            target_path = f"{target_path}?{parsed.query}"
-        host = parsed.hostname or ""
-        if not host:
-            raise SigningError(f"missing host in signed URL: {url[:120]}")
+        from .tracking_pacing import active
 
+        gate = active.get() if (
+            method == "GET" and path.startswith("/fulfillment/202309/orders/")
+            and path.endswith("/tracking")
+        ) else None
         headers = {
             "x-tts-access-token": access_token,
             "Content-Type": "application/json",
@@ -258,6 +246,26 @@ class TiktokShopClient:
         try:
             for attempt in retrying:
                 with attempt:
+                    if gate is not None:
+                        gate.acquire()
+                    url, _ts = self.build_signed_url(
+                        path=path, extra_params=extra_params, body=body_str
+                    )
+                    # Single point of scheme enforcement. http.client accepts the
+                    # same URL strings urllib does, but the parsing here is what
+                    # we pass to HTTPSConnection; nothing else touches the URL.
+                    parsed = urllib.parse.urlparse(url)
+                    if parsed.scheme not in ("http", "https"):
+                        raise SigningError(
+                            f"refused non-http(s) URL scheme: {parsed.scheme!r} (url={url[:120]})"
+                        )
+                    target_path = parsed.path or "/"
+                    if parsed.query:
+                        target_path = f"{target_path}?{parsed.query}"
+                    host = parsed.hostname or ""
+                    if not host:
+                        raise SigningError(f"missing host in signed URL: {url[:120]}")
+
                     return self._attempt_once(
                         method,
                         target_path,
@@ -327,10 +335,14 @@ class TiktokShopClient:
                 f"{parsed_body.get('message', '?')}"
             )
         if status == 429:
+            from .tracking_pacing import retry_delay
+
+            header = getattr(resp, "getheader", lambda _: None)("Retry-After")
             raise RateLimitedError(
                 f"upstream 429: "
                 f"{parsed_body.get('message', '?')}",
                 body_preview=raw[:300],
+                retry_after_seconds=retry_delay(header),
             )
         if not _is_retryable_status(status):
             raise UpstreamHttpError(

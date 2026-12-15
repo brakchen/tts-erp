@@ -64,12 +64,11 @@ fx.exchange_rates             汇率换算表：snapshot_id FK(CASCADE) / base_c
   （Decimal → JSON 字符串，8dp）+ `stale` 标记。
 - `GET /v2/fx/convert?amount&from_code&to_code&base_code=` → 本地换算。
   400 = 币种不在缓存；404 = 该 base 还没拉过。**永不触发上游请求**。
-- 角色：readonly（`middleware/auth.py` `/v2/fx/` 前缀）。
+- 角色：readonly（`access/_policy.py` `/v2/fx/` 前缀）。
 
 ## 5. 运维
 
-- 看 job 是否在跑：`journalctl --user -u tts-erp-sync -n 50 | grep fx.sync`，
-  或 `python -m tts_erp_v2.sync_worker.main list`。
+- 看 job 是否在跑：生产应用机上用 `journalctl -u tts-erp-sync.service --grep=fx.sync`。定时任务列表只能确认注册与调度，实际成功须核对批次与快照。
 - 看数据新鲜度：`curl .../v2/fx/latest` 的 `stale` 字段；
   或 `SELECT base_code, next_update_at, now() > next_update_at AS stale
   FROM fx.exchange_rate_snapshots ORDER BY id DESC LIMIT 1`。

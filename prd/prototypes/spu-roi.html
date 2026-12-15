@@ -1,451 +1,173 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SPU ROI · tts-erp 原型</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="spu-roi-time-scope.css">
-</head>
-<body>
-  <div hidden data-page="spu-roi" data-title="SPU ROI" data-desc="按店铺与经营日期查看全量或指定 SPU 的盈利大盘与明细。">
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPU ROI · 店铺经营与重点关注 | 交互原型</title>
+<style>
+:root{--ink:#203f38;--pine:#174f43;--muted:#647872;--rule:#d9e2dc;--mint:#e8f1eb;--gold:#b17a15}
+*{box-sizing:border-box}body{margin:0;background:#f6f6f1;color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}button,input,select,textarea{font:inherit;color:inherit;border:1px solid #cfdad3;background:#fff;border-radius:8px;padding:7px 12px;min-height:36px}button,select{cursor:pointer}button:hover:not(:disabled){border-color:#699385;background:#f1f7f3}button:disabled{opacity:.5;cursor:default}button.primary,button.primary:hover:not(:disabled){background:var(--pine);color:white;border-color:var(--pine)}:focus-visible{outline:2px solid #bd8c38;outline-offset:2px}small,.muted{font-size:13px;color:var(--muted)}[hidden]{display:none!important}
+nav{position:fixed;inset:0 auto 0 0;background:#183e36;width:186px;padding:24px 14px;color:#d1e5da}nav strong{display:block;font-size:24px;letter-spacing:-.7px;padding:0 10px;margin-bottom:46px}nav em{font-weight:400;font-size:17px;font-style:normal}nav small{color:#a8c6bb;margin:12px;font-size:12px}nav div{padding:11px 15px;margin-top:5px;border-radius:8px}nav .current{color:#f8edb2;background:#2c5148;box-shadow:inset 3px 0 #e0df94;font-weight:650}nav footer{position:absolute;bottom:28px;left:25px;letter-spacing:2px;font-size:10px}
+main{margin-left:186px}.row,header,.spread{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.spread{justify-content:space-between}header{border-bottom:1px solid var(--rule);padding:14px 3%;font-size:13px}article{max-width:1600px;margin:auto;padding:24px 3%}h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.5px}h2{font-size:17px}h1 small{font-weight:400;letter-spacing:0}#shop{font-weight:600;min-width:155px}.seg{border-radius:10px;display:flex;background:#e7ebe5;padding:3px;gap:3px}.seg button,.bare{background:none;border:0;min-height:30px;padding:5px 12px}.seg [aria-pressed=true]{background:white;box-shadow:0 1px 3px #15392b1c;font-weight:600}
+#summary{margin:15px 0 30px;border:1px solid var(--rule);border-radius:12px;overflow:hidden;background:white}.metrics{display:grid;grid-template-columns:repeat(4,1fr);background:#f0f5f0}.kpi{padding:15px 19px}.kpi:nth-child(-n+2){background:#e7efe9}.kpi:nth-child(3){border-left:1px solid var(--rule)}.kpi b{font-size:27px;display:block;color:var(--pine);letter-spacing:-.6px;margin:3px 0}.kpi small b{display:inline;font-size:14px;letter-spacing:0}.stats{display:grid;grid-template-columns:repeat(6,1fr);padding:13px 0;border-top:1px solid var(--rule)}.stats div{padding:0 18px;border-right:1px solid var(--rule)}.stats div:last-child{border:0}.stats b{display:block;font-size:17px;margin-top:2px}
+.panel{background:white;border-radius:12px;border:1px solid var(--rule);overflow:hidden;margin:12px 0}.tabs{border-bottom:1px solid var(--rule);padding:0 18px}.tabs>div{gap:25px}.tab{border:0;background:none;padding:15px 1px;border-radius:0;font-weight:600;color:var(--muted);font-size:15px}.tab[aria-pressed=true]{box-shadow:inset 0 -3px var(--pine);color:var(--pine)}#badge{display:inline-block;color:var(--pine);background:var(--mint);border-radius:6px;font-size:12px;padding:1px 7px;margin-left:5px}.filters{padding:13px 18px}.filters input{width:255px;max-width:100%}.filters select{font-size:13px}.filters button{font-size:13px;padding-inline:5px}#report{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-size:14px}th,td{padding:12px 13px;border-bottom:1px solid #e6ebe7}th{font-weight:500;background:#f0f3ee;font-size:13px}td:first-child,th:first-child{text-align:left;padding-left:16px;position:sticky;left:0;background:#fff}th:first-child{background:#f0f3ee}tr:last-child td{border:0}tbody tr:hover td{background:#f7faf6}.product{display:flex;align-items:center;gap:11px}.product small{display:block;margin-top:3px;font-size:12px}.product strong{font-weight:600}.star{border:0;background:transparent;padding:0 5px;line-height:1;color:#889993;display:inline-flex;align-items:center}.star svg,.tab svg{width:19px;height:19px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}.tab svg{width:16px;height:16px;vertical-align:-2px}.star[aria-pressed=true] svg,.tab svg{fill:#e3aa35;stroke:#ba8115}.money{font-weight:650;color:#18614f}.loss{color:#b83e32}.idle{font-size:12px;color:#846427;background:#f9f2dd;border-radius:5px;padding:2px 6px;margin-left:7px}
+.empty{padding:45px 16px;text-align:center}.empty p{margin:6px 0 16px}.foot{font-size:12px;color:var(--muted)}dialog{inset:0 0 0 auto;margin:0;height:100dvh;max-height:none;max-width:100vw;width:466px;padding:25px;border:0;color:var(--ink);box-shadow:-10px 0 40px #142e2312}dialog::backdrop{background:#122f294a}dialog p{margin:8px 0 22px}textarea{display:block;resize:vertical;width:100%;margin:8px 0}#items{margin-top:10px}#items>div{padding:12px 0;border-bottom:1px solid var(--rule)}#items small{display:block}#items button{font-size:13px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#173e36;color:#fff;padding:10px 17px;border-radius:9px;white-space:nowrap;box-shadow:0 6px 26px #152d2726}#toast button{color:#ffdc78}.warn{color:#a54b21;font-size:13px;margin:5px 0;overflow-wrap:anywhere}
+@media(max-width:1120px){nav{display:none}main{margin:0}}@media(max-width:760px){article{padding:17px 12px}h1{font-size:21px}.metrics{grid-template-columns:1fr 1fr}.kpi{padding:10px 12px}.kpi b{font-size:21px}.kpi:nth-child(3){border:0}.stats{grid-template-columns:repeat(3,1fr);row-gap:12px}.stats div{padding:0 10px}.stats b{font-size:14px}.tabs{padding:0 9px;gap:4px}.tabs>div{gap:14px}.tab{font-size:14px}.tabs button.primary{padding:5px 8px;font-size:13px}.filters{padding:10px}.filters input{width:100%}td,th{padding:10px 8px}td:first-child,th:first-child{padding-left:5px}.product{gap:3px}.product strong{display:block;white-space:normal;max-width:130px}.idle{display:block;margin:3px 0;width:max-content}#shop{min-width:135px}.seg button{padding:5px 9px}dialog{padding:18px}}
 
-<p class="sample-banner"><strong>示例数据</strong> · 金额不随筛选重算</p>
-
-<section class="erp-intro">
-  <div>
-    <p class="erp-eyebrow">PROFITABILITY</p>
-    <h2>看清全店盈利结构</h2>
-    <p class="erp-description">按店铺与经营日期查看全量或指定 SPU 的盈利大盘与明细。</p>
-  </div>
-</section>
-<div class="demo-states" data-demo-group="overview"><span>以下切换仅用于原型演示空态、加载与失败，不请求后端。</span> <button class="btn btn-sm is-active" type="button" data-demo="ok" aria-pressed="true">已加载</button><button class="btn btn-sm" type="button" data-demo="loading" aria-pressed="false">加载中</button><button class="btn btn-sm" type="button" data-demo="error" aria-pressed="false">经营概览加载失败</button><button class="btn btn-sm" type="button" data-demo="noshop" aria-pressed="false">请选择店铺</button></div>
-<div data-demo-panel="overview" data-demo="ok" class="">
-<div id="spu-time-scope">
-<div class="scope-global">
-  <p>金额 CNY</p>
-</div>
-
-<section id="summaries" class="erp-overview scope-report" aria-label="经营概览" aria-live="polite">
-  <header class="scope-heading">
-    <div><div class="scope-kicker"><span class="scope-dot"></span>跟随经营日期</div>
-      <h2>经营概览</h2>
-    </div>
-    <span class="scope-range" data-report-range>2026-11-19 ~ 2026-11-25</span>
-  </header>
-  <div class="erp-overview-grid">
-    
-      <article class="erp-card" aria-label="销售">
-        <h3 class="erp-section-heading">销售</h3>
-        <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-          <div><dt>GMV<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="GMV口径" data-hint="服务端当前经营范围的 GMV，未扣退款。" aria-label="查看GMV口径">?</button></dt><dd id="sum-gmv">128,640.00</dd></div>
-          <div><dt>有效 GMV<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="有效 GMV口径" data-hint="有效销售订单 GMV 减去退款金额，统一 CNY。" aria-label="查看有效 GMV口径">?</button></dt><dd id="sum-sales">112,380.00</dd></div>
-        </dl></div>
-        <dl class="erp-profit-metrics">
-          <div><dt>总单量<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="总单量口径" data-hint="所选店铺、SPU 范围与经营窗口内按订单去重的总单量。汇总不能由当前页 SPU 行相加。" aria-label="查看总单量口径">?</button></dt><dd id="sum-total-orders">486</dd></div>
-          <div><dt>有效单量<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="有效单量口径" data-hint="有效销售订单数减去其中退款订单数，由服务端去重。" aria-label="查看有效单量口径">?</button></dt><dd id="sum-orders">412</dd></div>
-          <div><dt>退款数<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="退款数口径" data-hint="已完结退款关联的有效订单数，按订单去重。" aria-label="查看退款数口径">?</button></dt><dd id="sum-refund-count">28</dd></div>
-          <div><dt>退款率<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="退款率口径" data-hint="退款订单数占当前范围全部订单的比例；无有效分母显示 —。" aria-label="查看退款率口径">?</button></dt><dd id="sum-refund-rate">5.76%</dd></div>
-          <div><dt>国内取消量<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="国内取消量口径" data-hint="国内取消订单数，排除已归入海外全损的取消订单。" aria-label="查看国内取消量口径">?</button></dt><dd id="sum-cancel-count">18</dd></div>
-          <div><dt>国内取消率<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="国内取消率口径" data-hint="国内取消订单数占全部订单的比例，海外取消不重复进入分子。" aria-label="查看国内取消率口径">?</button></dt><dd id="sum-cancel-rate">3.70%</dd></div>
-        </dl>
-        <section id="price-summary" class="erp-overview-prices" aria-label="销售价格">
-  <div class="erp-table-wrap">
-    <table class="erp-table" aria-label="销售价格统计">
-      <thead><tr><th>价格</th><th class="num">均价</th><th class="num">中位数</th><th>覆盖</th></tr></thead>
-      <tbody><tr><td>销售价</td><td class="num">89.90</td><td class="num">79.90</td><td>完整</td></tr><tr><td>实付价</td><td class="num">76.40</td><td class="num">69.90</td><td>完整</td></tr></tbody>
-    </table>
-  </div>
-</section>
-      </article>
-    
-      <article class="erp-card" aria-label="成本">
-        <h3 class="erp-section-heading">成本</h3>
-        <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-          <div><dt>采购成本<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="采购成本口径" data-hint="服务端提供的采购成本汇总；未提供时显示 —，不从分页商品行加总。" aria-label="查看采购成本口径">?</button></dt><dd id="sum-purchase-cost">41,200.00</dd></div>
-          <div><dt>广告成本<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="广告成本口径" data-hint="当前经营窗口的广告消耗，服务端按同一汇率快照换算为 CNY。" aria-label="查看广告成本口径">?</button></dt><dd id="sum-spend">18,640.00</dd></div>
-        </dl></div>
-        <dl class="erp-profit-metrics">
-          <div><dt>全损成本<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="全损成本口径" data-hint="服务端全损成本，为成本拆分信息，不重复加到采购成本。" aria-label="查看全损成本口径">?</button></dt><dd id="sum-full-loss-cost">3,180.00</dd></div>
-          <div><dt>全损量<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="全损量口径" data-hint="服务端当前指标中的全损订单数，保持现有兼容口径；不是独立预测样本的严格全损数。" aria-label="查看全损量口径">?</button></dt><dd id="sum-loss-qty">14</dd></div>
-          <div><dt>全损率<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="全损率口径" data-hint="服务端当前指标的全损率，分母为当前范围全部订单。" aria-label="查看全损率口径">?</button></dt><dd id="sum-loss-rate">2.88%</dd></div>
-        </dl>
-        <section id="price-summary-purchase" class="erp-overview-prices" aria-label="采购价格">
-  <div class="erp-table-wrap">
-    <table class="erp-table" aria-label="采购价格统计">
-      <thead><tr><th>价格</th><th class="num">均价</th><th class="num">中位数</th></tr></thead>
-      <tbody><tr><td>采购价</td><td class="num">≈32.50</td><td class="num">≈31.00</td></tr></tbody>
-    </table>
-  </div>
-</section>
-      </article>
-    
-      <article class="erp-card erp-overview-profit" aria-label="利润">
-        <header class="erp-toolbar" style="justify-content:space-between;width:100%;">
-          <h3 class="erp-section-heading">利润</h3>
-          <div class="gap-2">
-            <span id="sum-projection-status" class="erp-table-meta">可预测</span>
-            <button class="btn btn-sm" type="button" data-open="dlg-profit-help">口径帮助</button>
-          </div>
-        </header>
-        <p class="scope-profit-subtitle">经营日期：<span data-report-range>2026-11-19 ~ 2026-11-25</span> · CNY</p>
-        <div class="erp-overview-comparison">
-          <div class="scope-current">
-            <div class="gap-2"><h4>当前</h4><span class="text-accent">盈利</span></div>
-            <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-              <div><dt>净利润</dt><dd id="sum-net-profit" class="text-accent">12,860.00</dd></div>
-            </dl></div>
-            <dl class="erp-profit-metrics"><div><dt>净收入</dt><dd id="sum-net-revenue">72,700.00</dd></div></dl>
-          </div>
-          <div class="scope-projected">
-            <h4>预计最终</h4>
-            <a class="scope-source-link" href="#projection-basis-card"><span id="scope-sample-link">30 天样本</span> ↓</a>
-            <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-              <div><dt>预计净利润</dt><dd id="sum-projected-net-profit" class="text-accent">11,420.00</dd></div>
-            </dl></div>
-            <dl class="erp-profit-metrics"><div><dt>预计净收入</dt><dd id="sum-projected-net-revenue">70,150.00</dd></div></dl>
-          </div>
-        </div>
-        <div class="erp-overview-roi" role="group" aria-label="ROI对照">
-          <section class="erp-overview-roi-pair" aria-label="实际ROI与实际保本ROI对照">
-            <div id="roi_real">
-              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-                <div><dt>实际ROI</dt><dd id="sum-roi" class="text-accent">0.69</dd></div>
-              </dl></div>
-            </div>
-            <div id="roi_breakeven">
-              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-                <div><dt>实际保本ROI</dt><dd id="sum-roi-breakeven">0.52</dd></div>
-              </dl></div>
-            </div>
-          </section>
-          <section class="erp-overview-roi-pair" aria-label="广告系统实际ROI与广告系统保本ROI对照">
-            <div id="ad_system_actual_roi">
-              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-                <div><dt>广告系统实际ROI</dt><dd id="sum-roi-ad-actual" class="text-accent">1.84</dd></div>
-              </dl></div>
-            </div>
-            <div id="ad_system_breakeven_roi">
-              <div class="erp-overview-primary"><dl class="erp-profit-metrics">
-                <div><dt>广告系统保本ROI</dt><dd id="sum-roi-ad">≈1.20</dd></div>
-              </dl></div>
-            </div>
-          </section>
-        </div>
-        <dl class="erp-profit-metrics scope-exposure">
-          <div><dt>未结算</dt><dd id="sum-unresolved-orders">36</dd></div>
-          <div><dt>已送达未结算</dt><dd id="sum-delivered-unsettled-orders">12</dd></div>
-          <div><dt>待完结风险</dt><dd id="sum-full-loss-exposure-unsettled-orders">24</dd></div>
-          <div><dt>预计新增全损（件）<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="预计新增全损口径" data-hint="服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。" aria-label="查看预计新增全损口径">?</button></dt><dd id="sum-projected-future-loss-qty">3</dd></div>
-        </dl>
-<section id="projection-basis-card" class="scope-reference" aria-label="按计算当天回看的历史预测样本">
-  <header class="scope-heading">
-    <div><div class="scope-kicker"><span class="scope-dot"></span>按当前时间回看</div>
-      <h2>历史预测依据</h2>
-    </div>
-    <span class="scope-range">计算日 2026-11-26</span>
-  </header>
-  <div class="scope-sample-controls">
-    <label>历史样本<select id="filter-projection-lookback-days" aria-label="预测样本天数"><option value="30" selected>30 天</option><option value="90">90 天</option></select></label>
-    <span>样本日期 <strong id="projection-sample-window">2026-10-20 ~ 2026-11-18</strong></span>
-    <span class="scope-note">跳过最近 7 天</span>
-  </div>
-            <dl class="erp-profit-metrics">
-              <div><dt>已完结样本单<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="已完结样本单口径" data-hint="独立成熟样本窗口内的已完结订单数，与当前经营日期窗口分开。" aria-label="查看已完结样本单口径">?</button></dt><dd id="sum-projection-completed-basis-orders">1,204</dd></div>
-              <div><dt>已完结全损单<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="已完结全损单口径" data-hint="独立成熟样本中已确认严格全损的订单数。" aria-label="查看已完结全损单口径">?</button></dt><dd id="sum-projection-completed-loss-orders">38</dd></div>
-              <div><dt>已完结订单全损率<button type="button" class="btn btn-sm erp-metric-hint" data-hint-title="已完结订单全损率口径" data-hint="成熟样本的严格全损订单数占已完结样本订单数的比例。" aria-label="查看已完结订单全损率口径">?</button></dt><dd id="sum-projection-full-loss-rate">3.16%</dd></div>
-            </dl>
-</section>
-      </article>
-  </div>
-</section>
-
-
-
-</div>
-<div class="dialog-backdrop" id="dlg-profit-help" aria-hidden="true" role="dialog" aria-labelledby="dlg-profit-help-title">
-  <div class="dialog">
-    <h2 id="dlg-profit-help-title">利润口径帮助</h2>
-    
-        <ul class="steps">
-          <li>当前净利润：当前净收入减去货本与广告消耗；已结算使用实际到账，未结算估算由服务端标记。</li>
-          <li>当前净收入：服务端当前净收入汇总；未提供时显示 —，不由其他指标反推。</li>
-          <li>预计净利润：当前经营范围的预计最终净利润；货本与广告不重复扣除。</li>
-          <li>预计净收入：服务端提供的预计最终净收入，已结算实际、已送达未结算估算与待完结风险池分开处理。</li>
-          <li>实际ROI / 预计ROI：仅在经营概览大盘展示，不作为单个 SPU 的预测。</li>
-          <li>未结算、已送达未结算、待完结风险：见各指标口径，不在浏览器端重算。</li>
-        </ul>
-        <p class="meta">预测状态「可预测」由服务端决定，不因切换样本天数自动视为可用。</p>
-        
-    <div class="dialog-actions"><button class="btn" type="button" data-close="dlg-profit-help">关闭</button></div>
-  </div>
-</div>
-</div>
-<div data-demo-panel="overview" data-demo="loading" class="hidden"><section class="erp-overview" aria-label="经营概览"><header class="erp-toolbar"><h2 class="erp-section-heading">经营概览</h2></header><p role="status">加载中…</p></section></div>
-<div data-demo-panel="overview" data-demo="error" class="hidden"><section class="erp-overview" aria-label="经营概览"><header class="erp-toolbar"><h2 class="erp-section-heading">经营概览</h2></header><p role="status">经营概览加载失败</p><p><button class="btn" type="button">重试</button></p></section></div>
-<div data-demo-panel="overview" data-demo="noshop" class="hidden"><section class="erp-overview" aria-label="经营概览"><header class="erp-toolbar"><h2 class="erp-section-heading">经营概览</h2></header><p role="status">请选择店铺</p><p>请先选择当前经营店铺。</p></section></div>
-
-
-
-<section class="erp-panel erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
-  <div class="erp-toolbar">
-    <label>当前店铺 <select id="scope-shop" aria-label="当前店铺"><option>示例店铺 A</option><option>示例店铺 B</option></select></label>
-    <label>起始日<input type="date" id="filter-w-start" value="2026-11-19" aria-label="经营起始日期"></label>
-    <label>截止日<input type="date" id="filter-w-end" value="2026-11-25" aria-label="经营截止日期"></label>
-    <div class="gap-2" role="group" aria-label="快捷日期范围">
-      <button class="btn btn-sm" type="button" data-range="2026-11-25/2026-11-25" aria-pressed="false">昨天</button>
-      <button class="btn btn-sm" type="button" data-range="2026-11-19/2026-11-25" aria-pressed="false">近 7 天</button>
-      <button class="btn btn-sm" type="button" data-range="2026-10-27/2026-11-25" aria-pressed="false">近 30 天</button>
-      <button class="btn btn-sm" type="button" data-range="2026-11-01/2026-11-25" aria-pressed="false">本月</button>
-      <button class="btn btn-sm" type="button" data-range="/" aria-pressed="false">不限</button>
-    </div>
-    <button class="btn btn-sm" type="button" data-toggle="toolbar-more-roi" aria-controls="toolbar-more-roi" aria-expanded="false">更多</button>
-  </div>
-  <div id="toolbar-more-roi" class="hidden erp-toolbar" style="margin-top:12px;">
-    <label>临时佣金费率（%）<input id="filter-fee" inputmode="decimal" placeholder="留空使用实测 / 基线" aria-label="临时覆写平台佣金费率（百分比）"></label>
-    <label class="field inline"><input type="checkbox" id="filter-include-all"> 含无活动 SPU</label>
-  </div>
-  <p id="scope-date-error" class="scope-date-error" role="alert"></p>
-  <div class="erp-spu-selection stack">
-  <h2 class="erp-section-heading">SPU 范围</h2>
-  <p class="meta">精确多选一次上限 100 个 SPU（含已选项）。点「查询」后按所选范围查看大盘。</p>
-  <div class="chip-row" aria-label="已选 SPU 标签">
-    <span class="badge">SPU-1001 无线吸尘器 Pro <button class="btn btn-sm" type="button" data-write aria-label="移除 SPU">移除</button></span>
-    <span class="badge">SPU-1002 桌面收纳架 <button class="btn btn-sm" type="button" data-write aria-label="移除 SPU">移除</button></span>
-  </div>
-  <label>输入 SPU ID 或标题
-    <input type="search" placeholder="输入 SPU ID 或标题" class="erp-field-search">
-  </label>
-  <fieldset aria-label="批量选择 SPU">
-    <legend class="sr-only">搜索结果</legend>
-    <label class="field inline"><input type="checkbox" checked data-write> SPU-1001 无线吸尘器 Pro</label>
-    <label class="field inline"><input type="checkbox" checked data-write> SPU-1002 桌面收纳架</label>
-    <label class="field inline"><input type="checkbox" data-write> SPU-2044 露营灯（示例）</label>
-  </fieldset>
-  <label>批量选择 SPU
-    <textarea rows="3" placeholder="粘贴内部编号，逗号或换行分隔"></textarea>
-  </label>
-  <div class="gap-2"><button class="btn btn-primary" type="button">查询</button><button class="btn" type="button">清除选择</button></div>
-  <p class="meta">服务端冷却尚未结束时需手动重试读取或搜索，不会自动重试。保存未确认时原选择保留，需先重新读取关注事实。</p>
-  </div>
-</section>
-
-<section class="stack">
-  <h2 class="erp-section-heading">商品经营明细</h2>
-  <div class="demo-states" data-demo-group="table"><span>以下切换仅用于原型演示空态、加载与失败，不请求后端。</span> <button class="btn btn-sm is-active" type="button" data-demo="ok" aria-pressed="true">已加载</button><button class="btn btn-sm" type="button" data-demo="empty" aria-pressed="false">暂无商品</button><button class="btn btn-sm" type="button" data-demo="loading" aria-pressed="false">加载中</button><button class="btn btn-sm" type="button" data-demo="error" aria-pressed="false">失败可重试</button></div>
-  <div data-demo-panel="table" data-demo="ok" class=""><div class="erp-table-wrap">
-      <table class="erp-table" aria-label="商品经营明细">
-        <thead><tr>
-      <th>商品</th><th>广告消耗</th><th>广告系统实际ROI</th><th>广告系统保本ROI</th>
-      <th>总单量</th><th>净利润</th><th>有效单量</th><th>全损率%</th><th>取消率%</th><th>有效销售</th><th>采购价平均值</th><th>采购价中位数</th><th>销售价平均值</th><th>销售价中位数</th><th>实付价平均值</th><th>实付价中位数</th>
-    </tr></thead>
-        <tbody><tr>
-          <td>
-            <div class="erp-profit-product">
-              <button class="erp-profit-thumb" type="button" data-open="dlg-zoom" aria-label="放大图片 SPU-1001">主图</button>
-              <div>
-                <div class="id">SPU-1001</div>
-                <button class="btn btn-sm" type="button" data-open="dlg-drill-1001" aria-expanded="false" aria-label="查看商品盈利详情 SPU-1001">无线吸尘器 Pro（示例）</button>
-                <div class="erp-profit-flags"><span class="badge badge-warn">≈ 含未结算</span></div>
-              </div>
-            </div>
-          </td>
-          <td class="num">1,280.00</td><td class="num">1.92</td><td class="num">≈1.18</td>
-          <td class="num">42</td><td class="num">745.00</td><td class="num">38</td>
-          <td class="num">2.38%</td><td class="num">2.38%</td><td class="num">4,860.00</td>
-          <td class="num">≈32.50</td><td class="num">≈31.00</td><td class="num">89.90</td><td class="num">79.90</td><td class="num">76.40</td><td class="num">69.90</td>
-        </tr><tr class="erp-profit-loss">
-          <td>
-            <div class="erp-profit-product">
-              <span class="erp-profit-thumb">无主图</span>
-              <div>
-                <div class="id">SPU-1002</div>
-                <button class="btn btn-sm" type="button" data-open="dlg-drill-1002" aria-expanded="false" aria-label="查看商品盈利详情 SPU-1002">桌面收纳架（示例）</button>
-                <div class="erp-profit-flags"><span class="badge badge-danger">亏损</span><span class="badge">缺成本</span></div>
-              </div>
-            </div>
-          </td>
-          <td class="num">640.00</td><td class="num">1.10</td><td class="num">1.25</td>
-          <td class="num">28</td><td class="num">-86.00</td><td class="num">22</td>
-          <td class="num">3.57%</td><td class="num">7.14%</td><td class="num">1,980.00</td>
-          <td class="num">≈32.50</td><td class="num">≈31.00</td><td class="num">89.90</td><td class="num">79.90</td><td class="num">76.40</td><td class="num">69.90</td>
-        </tr></tbody>
-      </table>
-    </div></div>
-  <div data-demo-panel="table" data-demo="empty" class="hidden"><p class="erp-empty">暂无商品</p></div>
-  <div data-demo-panel="table" data-demo="loading" class="hidden"><p role="status">商品经营明细加载中…</p></div>
-  <div data-demo-panel="table" data-demo="error" class="hidden"><div class="alert alert-danger" role="alert"><p>明细加载失败（示例）</p><p><button class="btn" type="button">重试</button></p></div></div>
-  <div class="erp-pagination" aria-label="SPU ROI分页">
-    <p>共 2 条（示例）</p>
-    <label>每页条数
-      <select><option>20</option><option selected>50</option><option>100</option></select>
-    </label>
-    <div class="erp-pages"><button class="btn btn-sm" type="button" aria-current="page">1</button></div>
-  </div>
-</section>
-
-<div class="dialog-backdrop" id="dlg-drill-1001" aria-hidden="true" role="dialog" aria-labelledby="dlg-drill-1001-title">
-  <div class="dialog drawer">
-    <h2 id="dlg-drill-1001-title">商品盈利详情 SPU-1001</h2>
-    
-    <p class="meta">盈利查证明细 · SPU-1001 · 无线吸尘器 Pro（示例）</p>
-    <p class="alert">含未结算订单，使用服务端提供的估算结果。</p>
-    <div class="erp-tabs" data-tabs="dlg-drill-1001-tabs" role="tablist">
-      <button class="btn is-active" type="button" data-tab="profit" aria-pressed="true">利润构成</button>
-      <button class="btn" type="button" data-tab="logistics" aria-pressed="false">订单·物流</button>
-      <button class="btn" type="button" data-tab="settle" aria-pressed="false">结算</button>
-      <button class="btn" type="button" data-tab="aftersale" aria-pressed="false">售后</button>
-      <button class="btn" type="button" data-tab="ads" aria-pressed="false">广告</button>
-    </div>
-    <div data-tab-panel="dlg-drill-1001-tabs" data-panel="profit">
-      <h3 class="erp-section-heading">利润层级</h3>
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="利润构成表格">
-          <thead><tr><th>项目</th><th class="num">金额 CNY</th></tr></thead>
-          <tbody>
-            <tr><td>净收入 · 已结算</td><td class="num">1,280.00</td></tr>
-            <tr><td>净收入 · 未结算</td><td class="num">420.00</td></tr>
-            <tr><td>货本 · 售出件</td><td class="num">610.00</td></tr>
-            <tr><td>货本 · 全损取消件</td><td class="num">85.00</td></tr>
-            <tr><td>广告消耗</td><td class="num">260.00</td></tr>
-            <tr><td>净利润</td><td class="num">745.00</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1001-tabs" data-panel="logistics">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="订单·物流表格">
-          <thead><tr><th>订单号</th><th>状态</th><th>件</th><th>已到海外</th><th>全损</th><th>订单状态</th></tr></thead>
-          <tbody>
-            <tr><td class="id">TTS58110001</td><td>已完成</td><td>2</td><td>是</td><td>否</td><td>COMPLETED</td></tr>
-            <tr><td class="id">TTS58110002</td><td>在途</td><td>1</td><td>否</td><td>否</td><td>IN_TRANSIT</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1001-tabs" data-panel="settle">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="结算表格">
-          <thead><tr><th>订单号</th><th>已结算</th><th>结算金额 CNY</th><th>本 SPU 占单比</th><th>对账单时间</th></tr></thead>
-          <tbody>
-            <tr><td class="id">TTS58110001</td><td>是</td><td class="num">1,280.00</td><td>100%</td><td>2026-11-11 18:00</td></tr>
-            <tr><td class="id">TTS58110002</td><td>否</td><td class="num">—（无入账）</td><td>100%</td><td>—</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1001-tabs" data-panel="aftersale">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="售后表格">
-          <thead><tr><th>售后单号</th><th>订单号</th><th>类型</th><th>退款 CNY</th></tr></thead>
-          <tbody>
-            <tr><td class="id">RF58110001</td><td class="id">TTS58110008</td><td>REFUND（已取消 / 冲销）</td><td class="num">39.90</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1001-tabs" data-panel="ads">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="广告表格">
-          <thead><tr><th>计划 ID</th><th>日期范围</th><th>消耗 CNY</th></tr></thead>
-          <tbody>
-            <tr><td class="id">1789001001</td><td>2026-11-10 ~ 2026-11-11</td><td class="num">260.00</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    
-    <div class="dialog-actions"><button class="btn" type="button" data-close="dlg-drill-1001">关闭</button></div>
-  </div>
-</div>
-<div class="dialog-backdrop" id="dlg-drill-1002" aria-hidden="true" role="dialog" aria-labelledby="dlg-drill-1002-title">
-  <div class="dialog drawer">
-    <h2 id="dlg-drill-1002-title">商品盈利详情 SPU-1002</h2>
-    
-    <p class="meta">盈利查证明细 · SPU-1002 · 桌面收纳架（示例）</p>
-    <p class="alert">含未结算订单，使用服务端提供的估算结果。</p>
-    <div class="erp-tabs" data-tabs="dlg-drill-1002-tabs" role="tablist">
-      <button class="btn is-active" type="button" data-tab="profit" aria-pressed="true">利润构成</button>
-      <button class="btn" type="button" data-tab="logistics" aria-pressed="false">订单·物流</button>
-      <button class="btn" type="button" data-tab="settle" aria-pressed="false">结算</button>
-      <button class="btn" type="button" data-tab="aftersale" aria-pressed="false">售后</button>
-      <button class="btn" type="button" data-tab="ads" aria-pressed="false">广告</button>
-    </div>
-    <div data-tab-panel="dlg-drill-1002-tabs" data-panel="profit">
-      <h3 class="erp-section-heading">利润层级</h3>
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="利润构成表格">
-          <thead><tr><th>项目</th><th class="num">金额 CNY</th></tr></thead>
-          <tbody>
-            <tr><td>净收入 · 已结算</td><td class="num">1,280.00</td></tr>
-            <tr><td>净收入 · 未结算</td><td class="num">420.00</td></tr>
-            <tr><td>货本 · 售出件</td><td class="num">610.00</td></tr>
-            <tr><td>货本 · 全损取消件</td><td class="num">85.00</td></tr>
-            <tr><td>广告消耗</td><td class="num">260.00</td></tr>
-            <tr><td>净利润</td><td class="num">745.00</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1002-tabs" data-panel="logistics">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="订单·物流表格">
-          <thead><tr><th>订单号</th><th>状态</th><th>件</th><th>已到海外</th><th>全损</th><th>订单状态</th></tr></thead>
-          <tbody>
-            <tr><td class="id">TTS58110001</td><td>已完成</td><td>2</td><td>是</td><td>否</td><td>COMPLETED</td></tr>
-            <tr><td class="id">TTS58110002</td><td>在途</td><td>1</td><td>否</td><td>否</td><td>IN_TRANSIT</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1002-tabs" data-panel="settle">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="结算表格">
-          <thead><tr><th>订单号</th><th>已结算</th><th>结算金额 CNY</th><th>本 SPU 占单比</th><th>对账单时间</th></tr></thead>
-          <tbody>
-            <tr><td class="id">TTS58110001</td><td>是</td><td class="num">1,280.00</td><td>100%</td><td>2026-11-11 18:00</td></tr>
-            <tr><td class="id">TTS58110002</td><td>否</td><td class="num">—（无入账）</td><td>100%</td><td>—</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1002-tabs" data-panel="aftersale">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="售后表格">
-          <thead><tr><th>售后单号</th><th>订单号</th><th>类型</th><th>退款 CNY</th></tr></thead>
-          <tbody>
-            <tr><td class="id">RF58110001</td><td class="id">TTS58110008</td><td>REFUND（已取消 / 冲销）</td><td class="num">39.90</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="hidden" data-tab-panel="dlg-drill-1002-tabs" data-panel="ads">
-      <div class="erp-table-wrap">
-        <table class="erp-table" aria-label="广告表格">
-          <thead><tr><th>计划 ID</th><th>日期范围</th><th>消耗 CNY</th></tr></thead>
-          <tbody>
-            <tr><td class="id">1789001001</td><td>2026-11-10 ~ 2026-11-11</td><td class="num">260.00</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    
-    <div class="dialog-actions"><button class="btn" type="button" data-close="dlg-drill-1002">关闭</button></div>
-  </div>
-</div>
-<div class="dialog-backdrop" id="dlg-zoom" aria-hidden="true" role="dialog" aria-labelledby="dlg-zoom-title">
-  <div class="dialog">
-    <h2 id="dlg-zoom-title">商品主图放大</h2>
-    <div class="thumb-lg">示例主图预览（离线占位）</div>
-    <div class="dialog-actions"><button class="btn" type="button" data-close="dlg-zoom">关闭图片</button></div>
-  </div>
-</div>
-
-
-  </div>
-  <script src="shell.js"></script>
-  <script src="proto.js"></script>
-  <script src="spu-roi-time-scope.js"></script>
-</body>
-</html>
+h1{font-size:22px}.top{gap:14px}.tabs{margin:10px 0 18px;padding:0;gap:6px}.tabs>div{gap:28px}.tab{padding:13px 3px;font-size:16px}.tab[aria-pressed=true] #badge{background:#f6e7bf;color:#734b0b}.seg>button{font-size:13px}#summary{margin:11px 0 23px}.kpi{padding:15px 20px}.kpi b.loss{color:#aa392c}
+.breakdown{display:grid;grid-template-columns:1fr 1fr 1.3fr;border-top:1px solid var(--rule)}
+.block{padding:13px 20px 15px;border-right:1px solid var(--rule)}.block:last-child{border:0}.block h3{margin:0 0 6px;font-size:14px}.line{display:flex;align-items:center;justify-content:space-between;gap:10px;line-height:1.95;color:#587168;font-size:13px}.line b{color:var(--ink);font-size:14px}.line .num{min-width:56px;text-align:right}.risk .line b:first-of-type{margin-left:auto}.risk .line b:last-child{width:26%;text-align:right}.scopeTitle{font-weight:600;font-size:17px}.scopeTitle small{font-weight:400}.info{color:var(--pine);font-size:13px;display:flex;align-items:center;gap:6px;padding:4px 5px}.info svg{width:16px;stroke:currentColor;fill:none;stroke-width:1.8}
+#rules{height:auto;max-height:85vh;inset:0;margin:auto;border-radius:14px;width:520px}#rules p{line-height:1.8;margin:13px 0;color:#3b5c51}#rules p:last-child{margin-bottom:0}
+#summary .empty{padding:52px 20px}#summary .empty b{font-size:18px}
+#idleNote{padding:9px 18px;background:#fff9e9;border-top:1px solid #f3e8c9;color:#816426;font-size:13px}
+#filters .primary{padding:6px 12px}.product input{min-height:0;margin:0;width:15px;height:15px;accent-color:var(--pine)}.product{gap:7px}.star{padding:0 3px}th,td{padding:12px 10px}.filters #query{width:265px}.status{min-width:128px}.foot{padding-bottom:14px}
+@media(max-width:900px){.block{padding:13px 12px}.kpi{padding:13px}.tabs>div{gap:15px}.line{gap:4px}}
+@media(max-width:760px){.breakdown{grid-template-columns:1fr 1fr}.risk{grid-column:1/-1;border-top:1px solid var(--rule)!important}.block:nth-child(2){border:0}.kpi b{font-size:21px}.kpi small{font-size:12px}.kpi small b{font-size:12px}.kpi{padding:10px}.scopeTitle{font-size:15px}.filters #query{width:100%}.foot{font-size:11px}.tab{font-size:14px}.tabs{margin:4px 0 13px}.tabs>div{gap:10px}.top>.row{gap:6px}.top h1{font-size:20px}.filters .row{gap:5px}.product{gap:4px}.product strong{max-width:118px}td:first-child{max-width:185px}.product small{white-space:normal}.line{line-height:1.7}.seg button{padding:4px 10px}.scopeTitle small{display:block;font-size:12px;margin-top:2px}#detailHelp{font-size:12px}.block h3{margin-bottom:4px}}
+</style></head><body>
+<nav><strong>⊤ &nbsp;tts <em>/ erp</em></strong><small>经营分析</small><div>·　BI 驾驶舱</div><div class="current">·　SPU ROI</div><div>·　广告日明细</div><footer>SHOP OPERATIONS</footer></nav>
+<main>
+<header><span>经营分析　 /　 <b>SPU ROI</b></span><div class="row"><small>交互原型 · 模拟数据</small><button class="bare" id="reset">重置演示</button></div></header>
+<article>
+<div class="spread top"><div class="row"><h1>SPU ROI</h1><select id="shop" aria-label="当前店铺"><option>越南 · 生活馆</option><option>越南 · 新品店</option><option>全部店铺</option></select></div>
+<div class="seg" aria-label="经营日期"><button id="today">今天</button><button id="yesterday">昨天</button><button id="week">近 7 天</button><button id="month">近 30 天</button></div></div>
+<div class="spread tabs"><div class="row"><button class="tab" id="all">全店经营</button><button class="tab" id="focus"><span id="icon"></span> 重点关注<span id="badge"></span></button></div><button id="edit" class="primary">管理关注</button><small id="single" hidden>选择单店后可查看和管理关注</small></div>
+<div class="spread"><h2 class="scopeTitle"><span id="scope"></span>　<small id="date"></small></h2><button class="bare info" id="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7v2"/></svg>统计口径</button></div>
+<section id="summary" aria-live="polite"></section>
+<div id="detailArea">
+<div class="spread"><h2 id="detail"></h2><small id="detailHelp">下方筛选仅影响明细</small></div>
+<section class="panel">
+<div class="spread filters" id="filters"><div class="row"><input id="query" aria-label="筛选商品" placeholder="搜索标题或输入完整 SPU ID" type="search"><select class="status" id="status" aria-label="投广状态"><option>投广状态 · 全部</option><option>投广中</option><option>未投广</option></select><button class="bare" id="clear">清空筛选</button><button class="primary" id="bulk" hidden></button></div><small id="count"></small></div>
+<div id="report"></div></section></div>
+<div class="spread foot"><span id="sync">本店成员共享关注清单。演示数据仅保存在本机浏览器。</span><span>越南时间 UTC+7　·　金额 CNY</span></div>
+</article></main>
+<dialog id="rules" aria-labelledby="ruleTitle"><div class="spread"><h2 id="ruleTitle">统计口径</h2><button id="dismiss" aria-label="关闭说明" class="bare">✕</button></div><p id="explain"></p>
+<p><b>订单去重</b>　同一笔订单含多个范围内商品时，总单量只计一次。<span id="overlap"></span></p>
+<p><b>订单风险</b>　各项比率按对应订单数除以范围内总单量。退货退款只统计已完结的退货退款单，属于退款的一部分。全损沿用严格全损判定，风险项可能重叠。</p>
+<p><b>利润与 ROI</b>　当前利润和 V15 预测利润分列。关注视图只计关注商品归属的金额和广告消耗，未归属部分仅保留在整店。广告保本 ROI 为估算值。无有效分母时显示“—”。</p>
+<p><small>原型使用预设模拟数据。实际报表由服务端计算，近期订单的退款和全损结果仍可能变化。</small></p></dialog>
+<dialog id="drawer" aria-labelledby="manageTitle"><div class="spread"><h2 id="manageTitle">管理关注</h2><button id="close" class="bare" aria-label="关闭">✕</button></div>
+<p class="muted" id="shopInfo"></p>
+<label for="ids"><b>批量添加 SPU ID</b></label>
+<textarea id="ids" rows="3" placeholder="粘贴本店 ID，用换行、空格或逗号分隔"></textarea>
+<div class="spread"><button class="bare" id="sample">填入示例 ID</button><button class="primary" id="add">添加到关注</button></div>
+<div id="notes" role="status" class="warn"></div>
+<div class="spread" style="margin:26px 0 12px"><b id="listTitle"></b><button id="see" class="bare">查看关注大盘 →</button></div>
+<input type="search" style="width:100%" placeholder="按 ID 或标题查找本店商品" id="find" aria-label="查找本店商品">
+<div id="items"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id), key='tts-demo-favorite-1215-v2'
+const star='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 15 8.5 22 9.5 17 14.5 18.2 22 12 18.3 5.8 22 7 14.5 2 9.5 9 8.5Z"/></svg>'
+$('icon').innerHTML=star
+const names=['轻量防泼水双肩包','旅行收纳袋三件套','折叠防晒晴雨伞','可调节运动腰包','大容量保温杯','便携折叠购物袋','旅行分装瓶套装']
+const fixtures=[[{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[365.25,1201.75,288.31,1124.81,3.16,1.61,4.82,2.46,1960,1730,26,23,456,0,380.5,1,"3.85%",0,"0.00%",0,"0.00%",2,"7.69%",0],[26.81,485.91,-46.24,412.86,1.92,1.73,2.01,1.81,924,705,13,10,216,18,243.1,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[392.06,1687.66,242.07,1537.67,2.68,1.64,3.73,2.29,2884,2435,38,32,672,18,623.6,2,"5.26%",1,"2.63%",1,"2.63%",4,"10.53%",1],[82.4,444.4,50.1,412.1,3.7,2.2,3.61,2.14,732,650,11,10,242,0,120,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[447.65,1646.15,338.41,1536.91,3.29,1.74,4.53,2.39,2692,2380,37,33,698,0,500.5,1,"2.70%",0,"0.00%",0,"0.00%",3,"8.11%",0],[109.21,930.31,3.86,824.96,2.51,1.93,2.54,1.95,1656,1355,24,20,458,18,363.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[474.46,2132.06,292.17,1949.77,2.84,1.74,3.71,2.26,3616,3085,49,42,914,18,743.6,2,"4.08%",1,"2.04%",1,"2.04%",5,"10.20%",1],[118.05,279.05,91.02,252.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[483.3,1480.8,379.33,1376.83,3.89,1.71,4.82,2.12,2436,2135,34,30,617,0,380.5,1,"2.94%",0,"0.00%",0,"0.00%",3,"8.82%",0],[144.86,764.96,44.78,664.88,3.07,1.93,2.01,1.26,1400,1110,21,17,377,18,243.1,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[510.11,1966.71,333.09,1789.69,3.12,1.72,3.73,2.05,3360,2840,46,39,833,18,623.6,2,"4.35%",1,"2.17%",1,"2.17%",5,"10.87%",1],[200.45,723.45,141.12,664.12,6.03,2.26,3.61,1.35,1208,1055,19,17,403,0,120,0,"0.00%",0,"0.00%",0,"0.00%",2,"10.53%",0],[565.7,1925.2,429.43,1788.93,3.85,1.81,4.53,2.13,3168,2785,45,40,859,0,500.5,1,"2.22%",0,"0.00%",0,"0.00%",4,"8.89%",0],[227.26,1209.36,94.88,1076.98,3.28,2.02,2.54,1.56,2132,1760,32,27,619,18,363.1,1,"3.12%",1,"3.12%",1,"3.12%",4,"12.50%",0],[592.51,2411.11,383.19,2201.79,3.22,1.79,3.71,2.06,4092,3490,57,49,1075,18,743.6,2,"3.51%",1,"1.75%",1,"1.75%",6,"10.53%",1],[-10.2,140.8,-25.8,125.2,1.93,2.24,2.32,2.69,273,193,4,3,78,0,73,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[355.05,1342.55,262.51,1250.01,2.96,1.66,4.42,2.48,2233,1923,30,26,534,0,453.5,1,"3.33%",0,"0.00%",0,"0.00%",3,"10.00%",0],[16.61,626.71,-72.04,538.06,1.93,1.83,2.08,1.98,1197,898,17,13,294,18,316.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[381.86,1828.46,216.27,1662.87,2.6,1.68,3.58,2.31,3157,2628,42,35,750,18,696.6,2,"4.76%",1,"2.38%",1,"2.38%",5,"11.90%",1],[72.2,585.2,24.3,537.3,3.03,2.21,3.12,2.27,1005,843,15,13,320,0,193,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[437.45,1786.95,312.61,1662.11,3.12,1.77,4.25,2.41,2965,2573,41,36,776,0,573.5,1,"2.44%",0,"0.00%",0,"0.00%",4,"9.76%",0],[99.01,1071.11,-21.94,950.16,2.41,1.97,2.5,2.04,1929,1548,28,23,536,18,436.1,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[464.26,2272.86,266.37,2074.97,2.76,1.76,3.58,2.28,3889,3278,53,45,992,18,816.6,2,"3.77%",1,"1.89%",1,"1.89%",6,"11.32%",1],[107.85,419.85,65.22,377.22,5.75,2.32,2.32,0.93,749,598,12,10,239,0,73,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[473.1,1621.6,353.53,1502.03,3.58,1.75,4.42,2.16,2709,2328,38,33,695,0,453.5,1,"2.63%",0,"0.00%",0,"0.00%",4,"10.53%",0],[134.66,905.76,18.98,790.08,2.81,1.97,2.08,1.46,1673,1303,25,20,455,18,316.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[499.91,2107.51,307.29,1914.89,3.0,1.75,3.58,2.08,3633,3033,50,42,911,18,696.6,2,"4.00%",1,"2.00%",1,"2.00%",6,"12.00%",1],[190.25,864.25,115.32,789.32,4.48,2.26,3.12,1.57,1481,1248,23,20,481,0,193,0,"0.00%",0,"0.00%",0,"0.00%",3,"13.04%",0],[555.5,2066.0,403.63,1914.13,3.6,1.83,4.25,2.16,3441,2978,49,43,937,0,573.5,1,"2.04%",0,"0.00%",0,"0.00%",5,"10.20%",0],[217.06,1350.16,69.08,1202.18,3.05,2.04,2.5,1.67,2405,1953,36,30,697,18,436.1,1,"2.78%",1,"2.78%",1,"2.78%",5,"13.89%",0],[582.31,2551.91,357.39,2326.99,3.1,1.81,3.58,2.09,4365,3683,61,52,1153,18,816.6,2,"3.28%",1,"1.64%",1,"1.64%",7,"11.48%",1],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[365.25,1201.75,288.31,1124.81,3.16,1.61,4.82,2.46,1960,1730,26,23,456,0,380.5,1,"3.85%",0,"0.00%",0,"0.00%",2,"7.69%",0],[26.81,485.91,-46.24,412.86,1.92,1.73,2.01,1.81,924,705,13,10,216,18,243.1,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[392.06,1687.66,242.07,1537.67,2.68,1.64,3.73,2.29,2884,2435,38,32,672,18,623.6,2,"5.26%",1,"2.63%",1,"2.63%",4,"10.53%",1],[82.4,444.4,50.1,412.1,3.7,2.2,3.61,2.14,732,650,11,10,242,0,120,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[447.65,1646.15,338.41,1536.91,3.29,1.74,4.53,2.39,2692,2380,37,33,698,0,500.5,1,"2.70%",0,"0.00%",0,"0.00%",3,"8.11%",0],[109.21,930.31,3.86,824.96,2.51,1.93,2.54,1.95,1656,1355,24,20,458,18,363.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[474.46,2132.06,292.17,1949.77,2.84,1.74,3.71,2.26,3616,3085,49,42,914,18,743.6,2,"4.08%",1,"2.04%",1,"2.04%",5,"10.20%",1],[118.05,279.05,91.02,252.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[483.3,1480.8,379.33,1376.83,3.89,1.71,4.82,2.12,2436,2135,34,30,617,0,380.5,1,"2.94%",0,"0.00%",0,"0.00%",3,"8.82%",0],[144.86,764.96,44.78,664.88,3.07,1.93,2.01,1.26,1400,1110,21,17,377,18,243.1,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[510.11,1966.71,333.09,1789.69,3.12,1.72,3.73,2.05,3360,2840,46,39,833,18,623.6,2,"4.35%",1,"2.17%",1,"2.17%",5,"10.87%",1],[200.45,723.45,141.12,664.12,6.03,2.26,3.61,1.35,1208,1055,19,17,403,0,120,0,"0.00%",0,"0.00%",0,"0.00%",2,"10.53%",0],[565.7,1925.2,429.43,1788.93,3.85,1.81,4.53,2.13,3168,2785,45,40,859,0,500.5,1,"2.22%",0,"0.00%",0,"0.00%",4,"8.89%",0],[227.26,1209.36,94.88,1076.98,3.28,2.02,2.54,1.56,2132,1760,32,27,619,18,363.1,1,"3.12%",1,"3.12%",1,"3.12%",4,"12.50%",0],[592.51,2411.11,383.19,2201.79,3.22,1.79,3.71,2.06,4092,3490,57,49,1075,18,743.6,2,"3.51%",1,"1.75%",1,"1.75%",6,"10.53%",1],[-10.2,140.8,-25.8,125.2,1.93,2.24,2.32,2.69,273,193,4,3,78,0,73,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[355.05,1342.55,262.51,1250.01,2.96,1.66,4.42,2.48,2233,1923,30,26,534,0,453.5,1,"3.33%",0,"0.00%",0,"0.00%",3,"10.00%",0],[16.61,626.71,-72.04,538.06,1.93,1.83,2.08,1.98,1197,898,17,13,294,18,316.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[381.86,1828.46,216.27,1662.87,2.6,1.68,3.58,2.31,3157,2628,42,35,750,18,696.6,2,"4.76%",1,"2.38%",1,"2.38%",5,"11.90%",1],[72.2,585.2,24.3,537.3,3.03,2.21,3.12,2.27,1005,843,15,13,320,0,193,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[437.45,1786.95,312.61,1662.11,3.12,1.77,4.25,2.41,2965,2573,41,36,776,0,573.5,1,"2.44%",0,"0.00%",0,"0.00%",4,"9.76%",0],[99.01,1071.11,-21.94,950.16,2.41,1.97,2.5,2.04,1929,1548,28,23,536,18,436.1,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[464.26,2272.86,266.37,2074.97,2.76,1.76,3.58,2.28,3889,3278,53,45,992,18,816.6,2,"3.77%",1,"1.89%",1,"1.89%",6,"11.32%",1],[107.85,419.85,65.22,377.22,5.75,2.32,2.32,0.93,749,598,12,10,239,0,73,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[473.1,1621.6,353.53,1502.03,3.58,1.75,4.42,2.16,2709,2328,38,33,695,0,453.5,1,"2.63%",0,"0.00%",0,"0.00%",4,"10.53%",0],[134.66,905.76,18.98,790.08,2.81,1.97,2.08,1.46,1673,1303,25,20,455,18,316.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[499.91,2107.51,307.29,1914.89,3.0,1.75,3.58,2.08,3633,3033,50,42,911,18,696.6,2,"4.00%",1,"2.00%",1,"2.00%",6,"12.00%",1],[190.25,864.25,115.32,789.32,4.48,2.26,3.12,1.57,1481,1248,23,20,481,0,193,0,"0.00%",0,"0.00%",0,"0.00%",3,"13.04%",0],[555.5,2066.0,403.63,1914.13,3.6,1.83,4.25,2.16,3441,2978,49,43,937,0,573.5,1,"2.04%",0,"0.00%",0,"0.00%",5,"10.20%",0],[217.06,1350.16,69.08,1202.18,3.05,2.04,2.5,1.67,2405,1953,36,30,697,18,436.1,1,"2.78%",1,"2.78%",1,"2.78%",5,"13.89%",0],[582.31,2551.91,357.39,2326.99,3.1,1.81,3.58,2.09,4365,3683,61,52,1153,18,816.6,2,"3.28%",1,"1.64%",1,"1.64%",7,"11.48%",1],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[365.25,1201.75,288.31,1124.81,3.16,1.61,4.82,2.46,1960,1730,26,23,456,0,380.5,1,"3.85%",0,"0.00%",0,"0.00%",2,"7.69%",0],[26.81,485.91,-46.24,412.86,1.92,1.73,2.01,1.81,924,705,13,10,216,18,243.1,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[392.06,1687.66,242.07,1537.67,2.68,1.64,3.73,2.29,2884,2435,38,32,672,18,623.6,2,"5.26%",1,"2.63%",1,"2.63%",4,"10.53%",1],[82.4,444.4,50.1,412.1,3.7,2.2,3.61,2.14,732,650,11,10,242,0,120,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[447.65,1646.15,338.41,1536.91,3.29,1.74,4.53,2.39,2692,2380,37,33,698,0,500.5,1,"2.70%",0,"0.00%",0,"0.00%",3,"8.11%",0],[109.21,930.31,3.86,824.96,2.51,1.93,2.54,1.95,1656,1355,24,20,458,18,363.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[474.46,2132.06,292.17,1949.77,2.84,1.74,3.71,2.26,3616,3085,49,42,914,18,743.6,2,"4.08%",1,"2.04%",1,"2.04%",5,"10.20%",1],[118.05,279.05,91.02,252.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[483.3,1480.8,379.33,1376.83,3.89,1.71,4.82,2.12,2436,2135,34,30,617,0,380.5,1,"2.94%",0,"0.00%",0,"0.00%",3,"8.82%",0],[144.86,764.96,44.78,664.88,3.07,1.93,2.01,1.26,1400,1110,21,17,377,18,243.1,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[510.11,1966.71,333.09,1789.69,3.12,1.72,3.73,2.05,3360,2840,46,39,833,18,623.6,2,"4.35%",1,"2.17%",1,"2.17%",5,"10.87%",1],[200.45,723.45,141.12,664.12,6.03,2.26,3.61,1.35,1208,1055,19,17,403,0,120,0,"0.00%",0,"0.00%",0,"0.00%",2,"10.53%",0],[565.7,1925.2,429.43,1788.93,3.85,1.81,4.53,2.13,3168,2785,45,40,859,0,500.5,1,"2.22%",0,"0.00%",0,"0.00%",4,"8.89%",0],[227.26,1209.36,94.88,1076.98,3.28,2.02,2.54,1.56,2132,1760,32,27,619,18,363.1,1,"3.12%",1,"3.12%",1,"3.12%",4,"12.50%",0],[592.51,2411.11,383.19,2201.79,3.22,1.79,3.71,2.06,4092,3490,57,49,1075,18,743.6,2,"3.51%",1,"1.75%",1,"1.75%",6,"10.53%",1],[-10.2,140.8,-25.8,125.2,1.93,2.24,2.32,2.69,273,193,4,3,78,0,73,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[355.05,1342.55,262.51,1250.01,2.96,1.66,4.42,2.48,2233,1923,30,26,534,0,453.5,1,"3.33%",0,"0.00%",0,"0.00%",3,"10.00%",0],[16.61,626.71,-72.04,538.06,1.93,1.83,2.08,1.98,1197,898,17,13,294,18,316.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[381.86,1828.46,216.27,1662.87,2.6,1.68,3.58,2.31,3157,2628,42,35,750,18,696.6,2,"4.76%",1,"2.38%",1,"2.38%",5,"11.90%",1],[72.2,585.2,24.3,537.3,3.03,2.21,3.12,2.27,1005,843,15,13,320,0,193,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[437.45,1786.95,312.61,1662.11,3.12,1.77,4.25,2.41,2965,2573,41,36,776,0,573.5,1,"2.44%",0,"0.00%",0,"0.00%",4,"9.76%",0],[99.01,1071.11,-21.94,950.16,2.41,1.97,2.5,2.04,1929,1548,28,23,536,18,436.1,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[464.26,2272.86,266.37,2074.97,2.76,1.76,3.58,2.28,3889,3278,53,45,992,18,816.6,2,"3.77%",1,"1.89%",1,"1.89%",6,"11.32%",1],[107.85,419.85,65.22,377.22,5.75,2.32,2.32,0.93,749,598,12,10,239,0,73,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[473.1,1621.6,353.53,1502.03,3.58,1.75,4.42,2.16,2709,2328,38,33,695,0,453.5,1,"2.63%",0,"0.00%",0,"0.00%",4,"10.53%",0],[134.66,905.76,18.98,790.08,2.81,1.97,2.08,1.46,1673,1303,25,20,455,18,316.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[499.91,2107.51,307.29,1914.89,3.0,1.75,3.58,2.08,3633,3033,50,42,911,18,696.6,2,"4.00%",1,"2.00%",1,"2.00%",6,"12.00%",1],[190.25,864.25,115.32,789.32,4.48,2.26,3.12,1.57,1481,1248,23,20,481,0,193,0,"0.00%",0,"0.00%",0,"0.00%",3,"13.04%",0],[555.5,2066.0,403.63,1914.13,3.6,1.83,4.25,2.16,3441,2978,49,43,937,0,573.5,1,"2.04%",0,"0.00%",0,"0.00%",5,"10.20%",0],[217.06,1350.16,69.08,1202.18,3.05,2.04,2.5,1.67,2405,1953,36,30,697,18,436.1,1,"2.78%",1,"2.78%",1,"2.78%",5,"13.89%",0],[582.31,2551.91,357.39,2326.99,3.1,1.81,3.58,2.09,4365,3683,61,52,1153,18,816.6,2,"3.28%",1,"1.64%",1,"1.64%",7,"11.48%",1],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[365.25,1201.75,288.31,1124.81,3.16,1.61,4.82,2.46,1960,1730,26,23,456,0,380.5,1,"3.85%",0,"0.00%",0,"0.00%",2,"7.69%",0],[26.81,485.91,-46.24,412.86,1.92,1.73,2.01,1.81,924,705,13,10,216,18,243.1,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[392.06,1687.66,242.07,1537.67,2.68,1.64,3.73,2.29,2884,2435,38,32,672,18,623.6,2,"5.26%",1,"2.63%",1,"2.63%",4,"10.53%",1],[82.4,444.4,50.1,412.1,3.7,2.2,3.61,2.14,732,650,11,10,242,0,120,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[447.65,1646.15,338.41,1536.91,3.29,1.74,4.53,2.39,2692,2380,37,33,698,0,500.5,1,"2.70%",0,"0.00%",0,"0.00%",3,"8.11%",0],[109.21,930.31,3.86,824.96,2.51,1.93,2.54,1.95,1656,1355,24,20,458,18,363.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[474.46,2132.06,292.17,1949.77,2.84,1.74,3.71,2.26,3616,3085,49,42,914,18,743.6,2,"4.08%",1,"2.04%",1,"2.04%",5,"10.20%",1],[118.05,279.05,91.02,252.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[483.3,1480.8,379.33,1376.83,3.89,1.71,4.82,2.12,2436,2135,34,30,617,0,380.5,1,"2.94%",0,"0.00%",0,"0.00%",3,"8.82%",0],[144.86,764.96,44.78,664.88,3.07,1.93,2.01,1.26,1400,1110,21,17,377,18,243.1,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[510.11,1966.71,333.09,1789.69,3.12,1.72,3.73,2.05,3360,2840,46,39,833,18,623.6,2,"4.35%",1,"2.17%",1,"2.17%",5,"10.87%",1],[200.45,723.45,141.12,664.12,6.03,2.26,3.61,1.35,1208,1055,19,17,403,0,120,0,"0.00%",0,"0.00%",0,"0.00%",2,"10.53%",0],[565.7,1925.2,429.43,1788.93,3.85,1.81,4.53,2.13,3168,2785,45,40,859,0,500.5,1,"2.22%",0,"0.00%",0,"0.00%",4,"8.89%",0],[227.26,1209.36,94.88,1076.98,3.28,2.02,2.54,1.56,2132,1760,32,27,619,18,363.1,1,"3.12%",1,"3.12%",1,"3.12%",4,"12.50%",0],[592.51,2411.11,383.19,2201.79,3.22,1.79,3.71,2.06,4092,3490,57,49,1075,18,743.6,2,"3.51%",1,"1.75%",1,"1.75%",6,"10.53%",1],[-10.2,140.8,-25.8,125.2,1.93,2.24,2.32,2.69,273,193,4,3,78,0,73,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[355.05,1342.55,262.51,1250.01,2.96,1.66,4.42,2.48,2233,1923,30,26,534,0,453.5,1,"3.33%",0,"0.00%",0,"0.00%",3,"10.00%",0],[16.61,626.71,-72.04,538.06,1.93,1.83,2.08,1.98,1197,898,17,13,294,18,316.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[381.86,1828.46,216.27,1662.87,2.6,1.68,3.58,2.31,3157,2628,42,35,750,18,696.6,2,"4.76%",1,"2.38%",1,"2.38%",5,"11.90%",1],[72.2,585.2,24.3,537.3,3.03,2.21,3.12,2.27,1005,843,15,13,320,0,193,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[437.45,1786.95,312.61,1662.11,3.12,1.77,4.25,2.41,2965,2573,41,36,776,0,573.5,1,"2.44%",0,"0.00%",0,"0.00%",4,"9.76%",0],[99.01,1071.11,-21.94,950.16,2.41,1.97,2.5,2.04,1929,1548,28,23,536,18,436.1,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[464.26,2272.86,266.37,2074.97,2.76,1.76,3.58,2.28,3889,3278,53,45,992,18,816.6,2,"3.77%",1,"1.89%",1,"1.89%",6,"11.32%",1],[107.85,419.85,65.22,377.22,5.75,2.32,2.32,0.93,749,598,12,10,239,0,73,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[473.1,1621.6,353.53,1502.03,3.58,1.75,4.42,2.16,2709,2328,38,33,695,0,453.5,1,"2.63%",0,"0.00%",0,"0.00%",4,"10.53%",0],[134.66,905.76,18.98,790.08,2.81,1.97,2.08,1.46,1673,1303,25,20,455,18,316.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[499.91,2107.51,307.29,1914.89,3.0,1.75,3.58,2.08,3633,3033,50,42,911,18,696.6,2,"4.00%",1,"2.00%",1,"2.00%",6,"12.00%",1],[190.25,864.25,115.32,789.32,4.48,2.26,3.12,1.57,1481,1248,23,20,481,0,193,0,"0.00%",0,"0.00%",0,"0.00%",3,"13.04%",0],[555.5,2066.0,403.63,1914.13,3.6,1.83,4.25,2.16,3441,2978,49,43,937,0,573.5,1,"2.04%",0,"0.00%",0,"0.00%",5,"10.20%",0],[217.06,1350.16,69.08,1202.18,3.05,2.04,2.5,1.67,2405,1953,36,30,697,18,436.1,1,"2.78%",1,"2.78%",1,"2.78%",5,"13.89%",0],[582.31,2551.91,357.39,2326.99,3.1,1.81,3.58,2.09,4365,3683,61,52,1153,18,816.6,2,"3.28%",1,"1.64%",1,"1.64%",7,"11.48%",1]],"active":[true,true,true,true,true,false,false]},{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[87,263,73,249,3.87,1.7,3.91,1.72,423,371,7,6,108,0,68,0,"0.00%",0,"0.00%",0,"0.00%",1,"14.29%",0],[-18,107,-35,90,1.18,1.54,1.86,2.42,250,167,3,2,48,16,77,1,"33.33%",1,"33.33%",1,"33.33%",0,"0.00%",0],[69,370,38,339,2.44,1.65,2.82,1.91,673,538,10,8,156,16,145,1,"10.00%",1,"10.00%",1,"10.00%",1,"10.00%",0],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[87,263,73,249,3.87,1.7,3.91,1.72,423,371,7,6,108,0,68,0,"0.00%",0,"0.00%",0,"0.00%",1,"14.29%",0],[-18,107,-35,90,1.18,1.54,1.86,2.42,250,167,3,2,48,16,77,1,"33.33%",1,"33.33%",1,"33.33%",0,"0.00%",0],[69,370,38,339,2.44,1.65,2.82,1.91,673,538,10,8,156,16,145,1,"10.00%",1,"10.00%",1,"10.00%",1,"10.00%",0]],"active":[true,true,false]},{"summary":[[651.31,2921.91,395.39,2665.99,3.0,1.79,3.47,2.07,5038,4221,71,60,1309,34,961.6,3,"4.23%",2,"2.82%",2,"2.82%",8,"11.27%",1]]}],[{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[348.75,1192.75,276.31,1120.31,3.07,1.62,4.73,2.49,2025,1730,27,23,456,0,388.0,2,"7.41%",0,"0.00%",0,"0.00%",2,"7.41%",0],[18.81,485.41,-34.24,432.36,1.87,1.73,1.95,1.82,924,705,13,10,216,18,250.6,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[367.56,1678.16,242.07,1552.67,2.6,1.65,3.64,2.31,2949,2435,39,32,672,18,638.6,3,"7.69%",1,"2.56%",1,"2.56%",4,"10.26%",1],[65.9,435.4,38.1,407.6,3.41,2.25,3.4,2.24,797,650,12,10,242,0,127.5,1,"8.33%",0,"0.00%",0,"0.00%",1,"8.33%",0],[414.65,1628.15,314.41,1527.91,3.16,1.75,4.4,2.44,2822,2380,39,33,698,0,515.5,3,"7.69%",0,"0.00%",0,"0.00%",3,"7.69%",0],[84.71,920.81,3.86,839.96,2.39,1.95,2.44,1.99,1721,1355,25,20,458,18,378.1,2,"8.00%",1,"4.00%",1,"4.00%",3,"12.00%",0],[433.46,2113.56,280.17,1960.27,2.74,1.75,3.6,2.3,3746,3085,51,42,914,18,766.1,4,"7.84%",1,"1.96%",1,"1.96%",5,"9.80%",1],[110.05,271.05,103.02,264.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[458.8,1463.8,379.33,1384.33,3.77,1.73,4.73,2.17,2501,2135,35,30,617,0,388.0,2,"5.71%",0,"0.00%",0,"0.00%",3,"8.57%",0],[128.86,756.46,68.78,696.38,2.95,1.95,1.95,1.29,1400,1110,21,17,377,18,250.6,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[477.61,1949.21,345.09,1816.69,3.02,1.73,3.64,2.08,3425,2840,47,39,833,18,638.6,3,"6.38%",1,"2.13%",1,"2.13%",5,"10.64%",1],[175.95,706.45,141.12,671.62,5.54,2.33,3.4,1.43,1273,1055,20,17,403,0,127.5,1,"5.00%",0,"0.00%",0,"0.00%",2,"10.00%",0],[524.7,1899.2,417.43,1791.93,3.68,1.83,4.4,2.18,3298,2785,47,40,859,0,515.5,3,"6.38%",0,"0.00%",0,"0.00%",4,"8.51%",0],[194.76,1191.86,106.88,1103.98,3.1,2.05,2.44,1.61,2197,1760,33,27,619,18,378.1,2,"6.06%",1,"3.03%",1,"3.03%",4,"12.12%",0],[543.51,2384.61,383.19,2224.29,3.09,1.81,3.6,2.1,4222,3490,59,49,1075,18,766.1,4,"6.78%",1,"1.69%",1,"1.69%",6,"10.17%",1],[-26.7,131.8,-37.8,120.7,1.64,2.45,2.1,3.14,273,193,4,3,78,0,80.5,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[322.05,1324.55,238.51,1241.01,2.83,1.68,4.28,2.53,2298,1923,31,26,534,0,468.5,2,"6.45%",0,"0.00%",0,"0.00%",3,"9.68%",0],[-7.89,617.21,-72.04,553.06,1.81,1.85,1.99,2.04,1197,898,17,13,294,18,331.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[340.86,1809.96,204.27,1673.37,2.49,1.69,3.47,2.35,3222,2628,43,35,750,18,719.1,3,"6.98%",1,"2.33%",1,"2.33%",5,"11.63%",1],[39.2,567.2,0.3,528.3,2.73,2.29,2.89,2.44,1070,843,16,13,320,0,208.0,1,"6.25%",0,"0.00%",0,"0.00%",2,"12.50%",0],[387.95,1759.95,276.61,1648.61,2.95,1.79,4.09,2.48,3095,2573,43,36,776,0,596.0,3,"6.98%",0,"0.00%",0,"0.00%",4,"9.30%",0],[58.01,1052.61,-33.94,960.66,2.26,2.0,2.38,2.11,1994,1548,29,23,536,18,458.6,2,"6.90%",1,"3.45%",1,"3.45%",4,"13.79%",0],[406.76,2245.36,242.37,2080.97,2.63,1.78,3.45,2.33,4019,3278,55,45,992,18,846.6,4,"7.27%",1,"1.82%",1,"1.82%",6,"10.91%",1],[83.35,402.85,65.22,384.72,5.0,2.46,2.1,1.03,749,598,12,10,239,0,80.5,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[432.1,1595.6,341.53,1505.03,3.41,1.77,4.28,2.22,2774,2328,39,33,695,0,468.5,2,"5.13%",0,"0.00%",0,"0.00%",4,"10.26%",0],[102.16,888.26,30.98,817.08,2.63,2.01,1.99,1.52,1673,1303,25,20,455,18,331.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[450.91,2081.01,307.29,1937.39,2.87,1.76,3.47,2.13,3698,3033,51,42,911,18,719.1,3,"5.88%",1,"1.96%",1,"1.96%",6,"11.76%",1],[149.25,838.25,103.32,792.32,4.03,2.35,2.89,1.69,1546,1248,24,20,481,0,208.0,1,"4.17%",0,"0.00%",0,"0.00%",3,"12.50%",0],[498.0,2031.0,379.63,1912.63,3.41,1.86,4.09,2.23,3571,2978,51,43,937,0,596.0,3,"5.88%",0,"0.00%",0,"0.00%",5,"9.80%",0],[168.06,1323.66,69.08,1224.68,2.85,2.08,2.38,1.74,2470,1953,37,30,697,18,458.6,2,"5.41%",1,"2.70%",1,"2.70%",5,"13.51%",0],[516.81,2516.41,345.39,2344.99,2.95,1.83,3.45,2.15,4495,3683,63,52,1153,18,846.6,4,"6.35%",1,"1.59%",1,"1.59%",7,"11.11%",1],[31,108.5,47,124.5,3.34,1.71,2.74,1.4,161,161,3,3,45,0,32.5,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[379.75,1301.25,323.31,1244.81,3.09,1.63,4.57,2.4,2186,1891,30,26,501,0,420.5,2,"6.67%",0,"0.00%",0,"0.00%",2,"6.67%",0],[49.81,593.91,12.76,556.86,2.03,1.73,2.04,1.74,1085,866,16,13,261,18,283.1,1,"6.25%",1,"6.25%",1,"6.25%",2,"12.50%",0],[398.56,1786.66,289.07,1677.17,2.64,1.65,3.59,2.25,3110,2596,42,35,717,18,671.1,3,"7.14%",1,"2.38%",1,"2.38%",4,"9.52%",1],[96.9,543.9,85.1,532.1,3.4,2.12,3.26,2.03,958,811,15,13,287,0,160.0,1,"6.67%",0,"0.00%",0,"0.00%",1,"6.67%",0],[445.65,1736.65,361.41,1652.41,3.17,1.75,4.3,2.37,2983,2541,42,36,743,0,548.0,3,"7.14%",0,"0.00%",0,"0.00%",3,"7.14%",0],[115.71,1029.31,50.86,964.46,2.46,1.92,2.46,1.92,1882,1516,28,23,503,18,410.6,2,"7.14%",1,"3.57%",1,"3.57%",3,"10.71%",0],[464.46,2222.06,327.17,2084.77,2.76,1.75,3.56,2.25,3907,3246,54,45,959,18,798.6,4,"7.41%",1,"1.85%",1,"1.85%",5,"9.26%",1],[141.05,379.55,150.02,388.52,11.68,2.19,2.74,0.51,637,566,11,10,206,0,32.5,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[489.8,1572.3,426.33,1508.83,3.74,1.73,4.57,2.11,2662,2296,38,33,662,0,420.5,2,"5.26%",0,"0.00%",0,"0.00%",3,"7.89%",0],[159.86,864.96,115.78,820.88,2.99,1.91,2.04,1.3,1561,1271,24,20,422,18,283.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[508.61,2057.71,392.09,1941.19,3.04,1.73,3.59,2.04,3586,3001,50,42,878,18,671.1,3,"6.00%",1,"2.00%",1,"2.00%",5,"10.00%",1],[206.95,814.95,188.12,796.12,5.09,2.22,3.26,1.42,1434,1216,23,20,448,0,160.0,1,"4.35%",0,"0.00%",0,"0.00%",2,"8.70%",0],[555.7,2007.7,464.43,1916.43,3.66,1.82,4.3,2.13,3459,2946,50,43,904,0,548.0,3,"6.00%",0,"0.00%",0,"0.00%",4,"8.00%",0],[225.76,1300.36,153.88,1228.48,3.12,2.02,2.46,1.59,2358,1921,36,30,664,18,410.6,2,"5.56%",1,"2.78%",1,"2.78%",4,"11.11%",0],[574.51,2493.11,430.19,2348.79,3.1,1.8,3.56,2.07,4383,3651,62,52,1120,18,798.6,4,"6.45%",1,"1.61%",1,"1.61%",6,"9.68%",1],[4.3,240.3,9.2,245.2,2.13,2.05,2.28,2.2,434,354,7,6,123,0,113.0,0,"0.00%",0,"0.00%",0,"0.00%",1,"14.29%",0],[353.05,1433.05,285.51,1365.51,2.86,1.68,4.18,2.45,2459,2084,34,29,579,0,501.0,2,"5.88%",0,"0.00%",0,"0.00%",3,"8.82%",0],[23.11,725.71,-25.04,677.56,1.95,1.83,2.05,1.93,1358,1059,20,16,339,18,363.6,1,"5.00%",1,"5.00%",1,"5.00%",3,"15.00%",0],[371.86,1918.46,251.27,1797.87,2.53,1.69,3.43,2.3,3383,2789,46,38,795,18,751.6,3,"6.52%",1,"2.17%",1,"2.17%",5,"10.87%",1],[70.2,675.7,47.3,652.8,2.81,2.17,2.87,2.22,1231,1004,19,16,365,0,240.5,1,"5.26%",0,"0.00%",0,"0.00%",2,"10.53%",0],[418.95,1868.45,323.61,1773.11,2.97,1.78,4.02,2.41,3256,2734,46,39,821,0,628.5,3,"6.52%",0,"0.00%",0,"0.00%",4,"8.70%",0],[89.01,1161.11,13.06,1085.16,2.33,1.97,2.4,2.03,2155,1709,32,26,581,18,491.1,2,"6.25%",1,"3.12%",1,"3.12%",4,"12.50%",0],[437.76,2353.86,289.37,2205.47,2.66,1.77,3.43,2.29,4180,3439,58,48,1037,18,879.1,4,"6.90%",1,"1.72%",1,"1.72%",6,"10.34%",1],[114.35,511.35,112.22,509.22,4.53,2.25,2.28,1.13,910,759,15,13,284,0,113.0,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[463.1,1704.1,388.53,1629.53,3.4,1.77,4.18,2.17,2935,2489,42,36,740,0,501.0,2,"4.76%",0,"0.00%",0,"0.00%",4,"9.52%",0],[133.16,996.76,77.98,941.58,2.69,1.97,2.05,1.5,1834,1464,28,23,500,18,363.6,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[481.91,2189.51,354.29,2061.89,2.89,1.76,3.43,2.09,3859,3194,54,45,956,18,751.6,3,"5.56%",1,"1.85%",1,"1.85%",6,"11.11%",1],[180.25,946.75,150.32,916.82,3.94,2.25,2.87,1.64,1707,1409,27,23,526,0,240.5,1,"3.70%",0,"0.00%",0,"0.00%",3,"11.11%",0],[529.0,2139.5,426.63,2037.13,3.4,1.85,4.02,2.18,3732,3139,54,46,982,0,628.5,3,"5.56%",0,"0.00%",0,"0.00%",5,"9.26%",0],[199.06,1432.16,116.08,1349.18,2.88,2.05,2.4,1.71,2631,2114,40,33,742,18,491.1,2,"5.00%",1,"2.50%",1,"2.50%",5,"12.50%",0],[547.81,2624.91,392.39,2469.49,2.97,1.83,3.43,2.11,4656,3844,66,55,1198,18,879.1,4,"6.06%",1,"1.52%",1,"1.52%",7,"10.61%",1],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[348.75,1192.75,276.31,1120.31,3.07,1.62,4.73,2.49,2025,1730,27,23,456,0,388.0,2,"7.41%",0,"0.00%",0,"0.00%",2,"7.41%",0],[18.81,485.41,-34.24,432.36,1.87,1.73,1.95,1.82,924,705,13,10,216,18,250.6,1,"7.69%",1,"7.69%",1,"7.69%",2,"15.38%",0],[367.56,1678.16,242.07,1552.67,2.6,1.65,3.64,2.31,2949,2435,39,32,672,18,638.6,3,"7.69%",1,"2.56%",1,"2.56%",4,"10.26%",1],[65.9,435.4,38.1,407.6,3.41,2.25,3.4,2.24,797,650,12,10,242,0,127.5,1,"8.33%",0,"0.00%",0,"0.00%",1,"8.33%",0],[414.65,1628.15,314.41,1527.91,3.16,1.75,4.4,2.44,2822,2380,39,33,698,0,515.5,3,"7.69%",0,"0.00%",0,"0.00%",3,"7.69%",0],[84.71,920.81,3.86,839.96,2.39,1.95,2.44,1.99,1721,1355,25,20,458,18,378.1,2,"8.00%",1,"4.00%",1,"4.00%",3,"12.00%",0],[433.46,2113.56,280.17,1960.27,2.74,1.75,3.6,2.3,3746,3085,51,42,914,18,766.1,4,"7.84%",1,"1.96%",1,"1.96%",5,"9.80%",1],[110.05,271.05,103.02,264.02,null,null,null,null,476,405,8,7,161,0,0,0,"0.00%",0,"0.00%",0,"0.00%",1,"12.50%",0],[458.8,1463.8,379.33,1384.33,3.77,1.73,4.73,2.17,2501,2135,35,30,617,0,388.0,2,"5.71%",0,"0.00%",0,"0.00%",3,"8.57%",0],[128.86,756.46,68.78,696.38,2.95,1.95,1.95,1.29,1400,1110,21,17,377,18,250.6,1,"4.76%",1,"4.76%",1,"4.76%",3,"14.29%",0],[477.61,1949.21,345.09,1816.69,3.02,1.73,3.64,2.08,3425,2840,47,39,833,18,638.6,3,"6.38%",1,"2.13%",1,"2.13%",5,"10.64%",1],[175.95,706.45,141.12,671.62,5.54,2.33,3.4,1.43,1273,1055,20,17,403,0,127.5,1,"5.00%",0,"0.00%",0,"0.00%",2,"10.00%",0],[524.7,1899.2,417.43,1791.93,3.68,1.83,4.4,2.18,3298,2785,47,40,859,0,515.5,3,"6.38%",0,"0.00%",0,"0.00%",4,"8.51%",0],[194.76,1191.86,106.88,1103.98,3.1,2.05,2.44,1.61,2197,1760,33,27,619,18,378.1,2,"6.06%",1,"3.03%",1,"3.03%",4,"12.12%",0],[543.51,2384.61,383.19,2224.29,3.09,1.81,3.6,2.1,4222,3490,59,49,1075,18,766.1,4,"6.78%",1,"1.69%",1,"1.69%",6,"10.17%",1],[-26.7,131.8,-37.8,120.7,1.64,2.45,2.1,3.14,273,193,4,3,78,0,80.5,0,"0.00%",0,"0.00%",0,"0.00%",1,"25.00%",0],[322.05,1324.55,238.51,1241.01,2.83,1.68,4.28,2.53,2298,1923,31,26,534,0,468.5,2,"6.45%",0,"0.00%",0,"0.00%",3,"9.68%",0],[-7.89,617.21,-72.04,553.06,1.81,1.85,1.99,2.04,1197,898,17,13,294,18,331.1,1,"5.88%",1,"5.88%",1,"5.88%",3,"17.65%",0],[340.86,1809.96,204.27,1673.37,2.49,1.69,3.47,2.35,3222,2628,43,35,750,18,719.1,3,"6.98%",1,"2.33%",1,"2.33%",5,"11.63%",1],[39.2,567.2,0.3,528.3,2.73,2.29,2.89,2.44,1070,843,16,13,320,0,208.0,1,"6.25%",0,"0.00%",0,"0.00%",2,"12.50%",0],[387.95,1759.95,276.61,1648.61,2.95,1.79,4.09,2.48,3095,2573,43,36,776,0,596.0,3,"6.98%",0,"0.00%",0,"0.00%",4,"9.30%",0],[58.01,1052.61,-33.94,960.66,2.26,2.0,2.38,2.11,1994,1548,29,23,536,18,458.6,2,"6.90%",1,"3.45%",1,"3.45%",4,"13.79%",0],[406.76,2245.36,242.37,2080.97,2.63,1.78,3.45,2.33,4019,3278,55,45,992,18,846.6,4,"7.27%",1,"1.82%",1,"1.82%",6,"10.91%",1],[83.35,402.85,65.22,384.72,5.0,2.46,2.1,1.03,749,598,12,10,239,0,80.5,0,"0.00%",0,"0.00%",0,"0.00%",2,"16.67%",0],[432.1,1595.6,341.53,1505.03,3.41,1.77,4.28,2.22,2774,2328,39,33,695,0,468.5,2,"5.13%",0,"0.00%",0,"0.00%",4,"10.26%",0],[102.16,888.26,30.98,817.08,2.63,2.01,1.99,1.52,1673,1303,25,20,455,18,331.1,1,"4.00%",1,"4.00%",1,"4.00%",4,"16.00%",0],[450.91,2081.01,307.29,1937.39,2.87,1.76,3.47,2.13,3698,3033,51,42,911,18,719.1,3,"5.88%",1,"1.96%",1,"1.96%",6,"11.76%",1],[149.25,838.25,103.32,792.32,4.03,2.35,2.89,1.69,1546,1248,24,20,481,0,208.0,1,"4.17%",0,"0.00%",0,"0.00%",3,"12.50%",0],[498.0,2031.0,379.63,1912.63,3.41,1.86,4.09,2.23,3571,2978,51,43,937,0,596.0,3,"5.88%",0,"0.00%",0,"0.00%",5,"9.80%",0],[168.06,1323.66,69.08,1224.68,2.85,2.08,2.38,1.74,2470,1953,37,30,697,18,458.6,2,"5.41%",1,"2.70%",1,"2.70%",5,"13.51%",0],[516.81,2516.41,345.39,2344.99,2.95,1.83,3.45,2.15,4495,3683,63,52,1153,18,846.6,4,"6.35%",1,"1.59%",1,"1.59%",7,"11.11%",1],[31,108.5,47,124.5,3.34,1.71,2.74,1.4,161,161,3,3,45,0,32.5,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[379.75,1301.25,323.31,1244.81,3.09,1.63,4.57,2.4,2186,1891,30,26,501,0,420.5,2,"6.67%",0,"0.00%",0,"0.00%",2,"6.67%",0],[49.81,593.91,12.76,556.86,2.03,1.73,2.04,1.74,1085,866,16,13,261,18,283.1,1,"6.25%",1,"6.25%",1,"6.25%",2,"12.50%",0],[398.56,1786.66,289.07,1677.17,2.64,1.65,3.59,2.25,3110,2596,42,35,717,18,671.1,3,"7.14%",1,"2.38%",1,"2.38%",4,"9.52%",1],[96.9,543.9,85.1,532.1,3.4,2.12,3.26,2.03,958,811,15,13,287,0,160.0,1,"6.67%",0,"0.00%",0,"0.00%",1,"6.67%",0],[445.65,1736.65,361.41,1652.41,3.17,1.75,4.3,2.37,2983,2541,42,36,743,0,548.0,3,"7.14%",0,"0.00%",0,"0.00%",3,"7.14%",0],[115.71,1029.31,50.86,964.46,2.46,1.92,2.46,1.92,1882,1516,28,23,503,18,410.6,2,"7.14%",1,"3.57%",1,"3.57%",3,"10.71%",0],[464.46,2222.06,327.17,2084.77,2.76,1.75,3.56,2.25,3907,3246,54,45,959,18,798.6,4,"7.41%",1,"1.85%",1,"1.85%",5,"9.26%",1],[141.05,379.55,150.02,388.52,11.68,2.19,2.74,0.51,637,566,11,10,206,0,32.5,0,"0.00%",0,"0.00%",0,"0.00%",1,"9.09%",0],[489.8,1572.3,426.33,1508.83,3.74,1.73,4.57,2.11,2662,2296,38,33,662,0,420.5,2,"5.26%",0,"0.00%",0,"0.00%",3,"7.89%",0],[159.86,864.96,115.78,820.88,2.99,1.91,2.04,1.3,1561,1271,24,20,422,18,283.1,1,"4.17%",1,"4.17%",1,"4.17%",3,"12.50%",0],[508.61,2057.71,392.09,1941.19,3.04,1.73,3.59,2.04,3586,3001,50,42,878,18,671.1,3,"6.00%",1,"2.00%",1,"2.00%",5,"10.00%",1],[206.95,814.95,188.12,796.12,5.09,2.22,3.26,1.42,1434,1216,23,20,448,0,160.0,1,"4.35%",0,"0.00%",0,"0.00%",2,"8.70%",0],[555.7,2007.7,464.43,1916.43,3.66,1.82,4.3,2.13,3459,2946,50,43,904,0,548.0,3,"6.00%",0,"0.00%",0,"0.00%",4,"8.00%",0],[225.76,1300.36,153.88,1228.48,3.12,2.02,2.46,1.59,2358,1921,36,30,664,18,410.6,2,"5.56%",1,"2.78%",1,"2.78%",4,"11.11%",0],[574.51,2493.11,430.19,2348.79,3.1,1.8,3.56,2.07,4383,3651,62,52,1120,18,798.6,4,"6.45%",1,"1.61%",1,"1.61%",6,"9.68%",1],[4.3,240.3,9.2,245.2,2.13,2.05,2.28,2.2,434,354,7,6,123,0,113.0,0,"0.00%",0,"0.00%",0,"0.00%",1,"14.29%",0],[353.05,1433.05,285.51,1365.51,2.86,1.68,4.18,2.45,2459,2084,34,29,579,0,501.0,2,"5.88%",0,"0.00%",0,"0.00%",3,"8.82%",0],[23.11,725.71,-25.04,677.56,1.95,1.83,2.05,1.93,1358,1059,20,16,339,18,363.6,1,"5.00%",1,"5.00%",1,"5.00%",3,"15.00%",0],[371.86,1918.46,251.27,1797.87,2.53,1.69,3.43,2.3,3383,2789,46,38,795,18,751.6,3,"6.52%",1,"2.17%",1,"2.17%",5,"10.87%",1],[70.2,675.7,47.3,652.8,2.81,2.17,2.87,2.22,1231,1004,19,16,365,0,240.5,1,"5.26%",0,"0.00%",0,"0.00%",2,"10.53%",0],[418.95,1868.45,323.61,1773.11,2.97,1.78,4.02,2.41,3256,2734,46,39,821,0,628.5,3,"6.52%",0,"0.00%",0,"0.00%",4,"8.70%",0],[89.01,1161.11,13.06,1085.16,2.33,1.97,2.4,2.03,2155,1709,32,26,581,18,491.1,2,"6.25%",1,"3.12%",1,"3.12%",4,"12.50%",0],[437.76,2353.86,289.37,2205.47,2.66,1.77,3.43,2.29,4180,3439,58,48,1037,18,879.1,4,"6.90%",1,"1.72%",1,"1.72%",6,"10.34%",1],[114.35,511.35,112.22,509.22,4.53,2.25,2.28,1.13,910,759,15,13,284,0,113.0,0,"0.00%",0,"0.00%",0,"0.00%",2,"13.33%",0],[463.1,1704.1,388.53,1629.53,3.4,1.77,4.18,2.17,2935,2489,42,36,740,0,501.0,2,"4.76%",0,"0.00%",0,"0.00%",4,"9.52%",0],[133.16,996.76,77.98,941.58,2.69,1.97,2.05,1.5,1834,1464,28,23,500,18,363.6,1,"3.57%",1,"3.57%",1,"3.57%",4,"14.29%",0],[481.91,2189.51,354.29,2061.89,2.89,1.76,3.43,2.09,3859,3194,54,45,956,18,751.6,3,"5.56%",1,"1.85%",1,"1.85%",6,"11.11%",1],[180.25,946.75,150.32,916.82,3.94,2.25,2.87,1.64,1707,1409,27,23,526,0,240.5,1,"3.70%",0,"0.00%",0,"0.00%",3,"11.11%",0],[529.0,2139.5,426.63,2037.13,3.4,1.85,4.02,2.18,3732,3139,54,46,982,0,628.5,3,"5.56%",0,"0.00%",0,"0.00%",5,"9.26%",0],[199.06,1432.16,116.08,1349.18,2.88,2.05,2.4,1.71,2631,2114,40,33,742,18,491.1,2,"5.00%",1,"2.50%",1,"2.50%",5,"12.50%",0],[547.81,2624.91,392.39,2469.49,2.97,1.83,3.43,2.11,4656,3844,66,55,1198,18,879.1,4,"6.06%",1,"1.52%",1,"1.52%",7,"10.61%",1]],"active":[true,true,true,true,true,true,false]},{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[70.5,254.0,61,244.5,3.36,1.74,3.52,1.82,488,371,8,6,108,0,75.5,1,"12.50%",0,"0.00%",0,"0.00%",1,"12.50%",0],[-26,106.5,-23,109.5,1.07,1.55,1.69,2.44,250,167,3,2,48,16,84.5,1,"33.33%",1,"33.33%",1,"33.33%",0,"0.00%",0],[44.5,360.5,38,354.0,2.15,1.68,2.56,2.0,738,538,11,8,156,16,160.0,2,"18.18%",1,"9.09%",1,"9.09%",1,"9.09%",0],[25.5,65.5,23,63,null,null,null,null,185,120,3,2,40,0,0,1,"33.33%",0,"0.00%",0,"0.00%",0,"0.00%",0],[96.0,319.5,84,307.5,4.23,1.86,3.52,1.55,673,491,11,8,148,0,75.5,2,"18.18%",0,"0.00%",0,"0.00%",1,"9.09%",0],[-0.5,172.0,0,172.5,1.85,1.86,1.69,1.7,435,287,6,4,88,16,84.5,2,"33.33%",1,"16.67%",1,"16.67%",0,"0.00%",0],[70.0,426.0,61,417.0,2.56,1.78,2.56,1.78,923,658,14,10,196,16,160.0,3,"21.43%",1,"7.14%",1,"7.14%",1,"7.14%",0]],"active":[true,true,true]},{"summary":[[617.81,3050.91,453.39,2886.49,2.9,1.82,3.29,2.07,5579,4502,80,65,1394,34,1039.1,7,"8.75%",2,"2.50%",2,"2.50%",8,"10.00%",1]]}],[{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[2092.5,7156.5,1657.86,6721.86,3.07,1.61,4.73,2.49,11955,10380,159,138,2736,18,2328.0,9,"5.66%",1,"0.63%",1,"0.63%",12,"7.55%",0],[112.86,2912.46,-205.44,2594.16,1.87,1.73,1.95,1.82,5544,4230,78,60,1296,108,1503.6,6,"7.69%",6,"7.69%",6,"7.69%",12,"15.38%",0],[2205.36,10068.96,1452.42,9316.02,2.59,1.65,3.64,2.31,17499,14610,232,193,4032,126,3831.6,15,"6.47%",7,"3.02%",7,"3.02%",24,"10.34%",5],[395.4,2612.4,228.6,2445.6,3.39,2.24,3.4,2.24,4587,3900,69,60,1452,18,765.0,3,"4.35%",1,"1.45%",1,"1.45%",6,"8.70%",0],[2487.9,9768.9,1886.46,9167.46,3.15,1.74,4.4,2.44,16542,14280,228,198,4188,36,3093.0,12,"5.26%",2,"0.88%",2,"0.88%",18,"7.89%",0],[508.26,5524.86,23.16,5039.76,2.38,1.94,2.44,1.99,10131,8130,147,120,2748,126,2268.6,9,"6.12%",7,"4.76%",7,"4.76%",18,"12.24%",0],[2600.76,12681.36,1681.02,11761.62,2.73,1.74,3.6,2.3,22086,18510,301,253,5484,144,4596.6,18,"5.98%",8,"2.66%",8,"2.66%",30,"9.97%",5],[660.3,1626.3,618.12,1584.12,null,null,null,null,2856,2430,48,42,966,0,0,0,"0.00%",0,"0.00%",0,"0.00%",6,"12.50%",0],[2752.8,8782.8,2275.98,8305.98,3.76,1.73,4.73,2.17,14811,12810,207,180,3702,18,2328.0,9,"4.35%",1,"0.48%",1,"0.48%",18,"8.70%",0],[773.16,4538.76,412.68,4178.28,2.95,1.95,1.95,1.29,8400,6660,126,102,2262,108,1503.6,6,"4.76%",6,"4.76%",6,"4.76%",18,"14.29%",0],[2865.66,11695.26,2070.54,10900.14,3.02,1.73,3.64,2.08,20355,17040,280,235,4998,126,3831.6,15,"5.36%",7,"2.50%",7,"2.50%",30,"10.71%",5],[1055.7,4238.7,846.72,4029.72,5.52,2.32,3.4,1.43,7443,6330,117,102,2418,18,765.0,3,"2.56%",1,"0.85%",1,"0.85%",12,"10.26%",0],[3148.2,11395.2,2504.58,10751.58,3.67,1.82,4.4,2.18,19398,16710,276,240,5154,36,3093.0,12,"4.35%",2,"0.72%",2,"0.72%",24,"8.70%",0],[1168.56,7151.16,641.28,6623.88,3.1,2.04,2.44,1.61,12987,10560,195,162,3714,126,2268.6,9,"4.62%",7,"3.59%",7,"3.59%",24,"12.31%",0],[3261.06,14307.66,2299.14,13345.74,3.08,1.8,3.6,2.1,24942,20940,349,295,6450,144,4596.6,18,"5.16%",8,"2.29%",8,"2.29%",36,"10.32%",5],[-160.2,790.8,-226.8,724.2,1.64,2.45,2.1,3.14,1638,1158,24,18,468,0,483.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"25.00%",0],[1932.3,7947.3,1431.06,7446.06,2.82,1.67,4.28,2.53,13593,11538,183,156,3204,18,2811.0,9,"4.92%",1,"0.55%",1,"0.55%",18,"9.84%",0],[-47.34,3703.26,-432.24,3318.36,1.81,1.85,1.99,2.04,7182,5388,102,78,1764,108,1986.6,6,"5.88%",6,"5.88%",6,"5.88%",18,"17.65%",0],[2045.16,10859.76,1225.62,10040.22,2.49,1.69,3.47,2.35,19137,15768,256,211,4500,126,4314.6,15,"5.86%",7,"2.73%",7,"2.73%",30,"11.72%",5],[235.2,3403.2,1.8,3169.8,2.71,2.28,2.89,2.44,6225,5058,93,78,1920,18,1248.0,3,"3.23%",1,"1.08%",1,"1.08%",12,"12.90%",0],[2327.7,10559.7,1659.66,9891.66,2.94,1.78,4.09,2.48,18180,15438,252,216,4656,36,3576.0,12,"4.76%",2,"0.79%",2,"0.79%",24,"9.52%",0],[348.06,6315.66,-203.64,5763.96,2.25,2.0,2.38,2.11,11769,9288,171,138,3216,126,2751.6,9,"5.26%",7,"4.09%",7,"4.09%",24,"14.04%",0],[2440.56,13472.16,1454.22,12485.82,2.62,1.77,3.45,2.33,23724,19668,325,271,5952,144,5079.6,18,"5.54%",8,"2.46%",8,"2.46%",36,"11.08%",5],[500.1,2417.1,391.32,2308.32,5.0,2.46,2.1,1.03,4494,3588,72,60,1434,0,483.0,0,"0.00%",0,"0.00%",0,"0.00%",12,"16.67%",0],[2592.6,9573.6,2049.18,9030.18,3.4,1.77,4.28,2.22,16449,13968,231,198,4170,18,2811.0,9,"3.90%",1,"0.43%",1,"0.43%",24,"10.39%",0],[612.96,5329.56,185.88,4902.48,2.63,2.01,1.99,1.52,10038,7818,150,120,2730,108,1986.6,6,"4.00%",6,"4.00%",6,"4.00%",24,"16.00%",0],[2705.46,12486.06,1843.74,11624.34,2.86,1.76,3.47,2.13,21993,18198,304,253,5466,126,4314.6,15,"4.93%",7,"2.30%",7,"2.30%",36,"11.84%",5],[895.5,5029.5,619.92,4753.92,4.02,2.34,2.89,1.69,9081,7488,141,120,2886,18,1248.0,3,"2.13%",1,"0.71%",1,"0.71%",18,"12.77%",0],[2988.0,12186.0,2277.78,11475.78,3.4,1.85,4.09,2.23,21036,17868,300,258,5622,36,3576.0,12,"4.00%",2,"0.67%",2,"0.67%",30,"10.00%",0],[1008.36,7941.96,414.48,7348.08,2.84,2.08,2.38,1.74,14625,11718,219,180,4182,126,2751.6,9,"4.11%",7,"3.20%",7,"3.20%",30,"13.70%",0],[3100.86,15098.46,2072.34,14069.94,2.94,1.83,3.45,2.15,26580,22098,373,313,6918,144,5079.6,18,"4.83%",8,"2.14%",8,"2.14%",42,"11.26%",5],[186,651.0,282,747.0,3.34,1.71,2.74,1.4,966,966,18,18,270,0,195.0,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[2278.5,7807.5,1939.86,7468.86,3.09,1.62,4.57,2.4,12921,11346,177,156,3006,18,2523.0,9,"5.08%",1,"0.56%",1,"0.56%",12,"6.78%",0],[298.86,3563.46,76.56,3341.16,2.03,1.73,2.04,1.74,6510,5196,96,78,1566,108,1698.6,6,"6.25%",6,"6.25%",6,"6.25%",12,"12.50%",0],[2391.36,10719.96,1734.42,10063.02,2.63,1.65,3.59,2.25,18465,15576,250,211,4302,126,4026.6,15,"6.00%",7,"2.80%",7,"2.80%",24,"9.60%",5],[581.4,3263.4,510.6,3192.6,3.38,2.11,3.26,2.03,5553,4866,87,78,1722,18,960.0,3,"3.45%",1,"1.15%",1,"1.15%",6,"6.90%",0],[2673.9,10419.9,2168.46,9914.46,3.16,1.74,4.3,2.37,17508,15246,246,216,4458,36,3288.0,12,"4.88%",2,"0.81%",2,"0.81%",18,"7.32%",0],[694.26,6175.86,305.16,5786.76,2.46,1.92,2.46,1.92,11097,9096,165,138,3018,126,2463.6,9,"5.45%",7,"4.24%",7,"4.24%",18,"10.91%",0],[2786.76,13332.36,1963.02,12508.62,2.75,1.74,3.56,2.25,23052,19476,319,271,5754,144,4791.6,18,"5.64%",8,"2.51%",8,"2.51%",30,"9.40%",5],[846.3,2277.3,900.12,2331.12,11.68,2.19,2.74,0.51,3822,3396,66,60,1236,0,195.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"9.09%",0],[2938.8,9433.8,2557.98,9052.98,3.73,1.72,4.57,2.11,15777,13776,225,198,3972,18,2523.0,9,"4.00%",1,"0.44%",1,"0.44%",18,"8.00%",0],[959.16,5189.76,694.68,4925.28,2.99,1.91,2.04,1.3,9366,7626,144,120,2532,108,1698.6,6,"4.17%",6,"4.17%",6,"4.17%",18,"12.50%",0],[3051.66,12346.26,2352.54,11647.14,3.03,1.73,3.59,2.04,21321,18006,298,253,5268,126,4026.6,15,"5.03%",7,"2.35%",7,"2.35%",30,"10.07%",5],[1241.7,4889.7,1128.72,4776.72,5.07,2.21,3.26,1.42,8409,7296,135,120,2688,18,960.0,3,"2.22%",1,"0.74%",1,"0.74%",12,"8.89%",0],[3334.2,12046.2,2786.58,11498.58,3.65,1.81,4.3,2.13,20364,17676,294,258,5424,36,3288.0,12,"4.08%",2,"0.68%",2,"0.68%",24,"8.16%",0],[1354.56,7802.16,923.28,7370.88,3.12,2.01,2.46,1.59,13953,11526,213,180,3984,126,2463.6,9,"4.23%",7,"3.29%",7,"3.29%",24,"11.27%",0],[3447.06,14958.66,2581.14,14092.74,3.09,1.8,3.56,2.07,25908,21906,367,313,6720,144,4791.6,18,"4.90%",8,"2.18%",8,"2.18%",36,"9.81%",5],[25.8,1441.8,55.2,1471.2,2.13,2.05,2.28,2.2,2604,2124,42,36,738,0,678.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"14.29%",0],[2118.3,8598.3,1713.06,8193.06,2.85,1.67,4.18,2.45,14559,12504,201,174,3474,18,3006.0,9,"4.48%",1,"0.50%",1,"0.50%",18,"8.96%",0],[138.66,4354.26,-150.24,4065.36,1.95,1.83,2.05,1.93,8148,6354,120,96,2034,108,2181.6,6,"5.00%",6,"5.00%",6,"5.00%",18,"15.00%",0],[2231.16,11510.76,1507.62,10787.22,2.52,1.69,3.43,2.3,20103,16734,274,229,4770,126,4509.6,15,"5.47%",7,"2.55%",7,"2.55%",30,"10.95%",5],[421.2,4054.2,283.8,3916.8,2.8,2.17,2.87,2.22,7191,6024,111,96,2190,18,1443.0,3,"2.70%",1,"0.90%",1,"0.90%",12,"10.81%",0],[2513.7,11210.7,1941.66,10638.66,2.96,1.78,4.02,2.41,19146,16404,270,234,4926,36,3771.0,12,"4.44%",2,"0.74%",2,"0.74%",24,"8.89%",0],[534.06,6966.66,78.36,6510.96,2.32,1.97,2.4,2.03,12735,10254,189,156,3486,126,2946.6,9,"4.76%",7,"3.70%",7,"3.70%",24,"12.70%",0],[2626.56,14123.16,1736.22,13232.82,2.65,1.77,3.43,2.29,24690,20634,343,289,6222,144,5274.6,18,"5.25%",8,"2.33%",8,"2.33%",36,"10.50%",5],[686.1,3068.1,673.32,3055.32,4.53,2.25,2.28,1.13,5460,4554,90,78,1704,0,678.0,0,"0.00%",0,"0.00%",0,"0.00%",12,"13.33%",0],[2778.6,10224.6,2331.18,9777.18,3.4,1.76,4.18,2.17,17415,14934,249,216,4440,18,3006.0,9,"3.61%",1,"0.40%",1,"0.40%",24,"9.64%",0],[798.96,5980.56,467.88,5649.48,2.69,1.97,2.05,1.5,11004,8784,168,138,3000,108,2181.6,6,"3.57%",6,"3.57%",6,"3.57%",24,"14.29%",0],[2891.46,13137.06,2125.74,12371.34,2.89,1.76,3.43,2.09,22959,19164,322,271,5736,126,4509.6,15,"4.66%",7,"2.17%",7,"2.17%",36,"11.18%",5],[1081.5,5680.5,901.92,5500.92,3.92,2.24,2.87,1.64,10047,8454,159,138,3156,18,1443.0,3,"1.89%",1,"0.63%",1,"0.63%",18,"11.32%",0],[3174.0,12837.0,2559.78,12222.78,3.39,1.84,4.02,2.18,22002,18834,318,276,5892,36,3771.0,12,"3.77%",2,"0.63%",2,"0.63%",30,"9.43%",0],[1194.36,8592.96,696.48,8095.08,2.87,2.04,2.4,1.71,15591,12684,237,198,4452,126,2946.6,9,"3.80%",7,"2.95%",7,"2.95%",30,"12.66%",0],[3286.86,15749.46,2354.34,14816.94,2.96,1.82,3.43,2.11,27546,23064,391,331,7188,144,5274.6,18,"4.60%",8,"2.05%",8,"2.05%",42,"10.74%",5],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[2092.5,7156.5,1657.86,6721.86,3.07,1.61,4.73,2.49,11955,10380,159,138,2736,18,2328.0,9,"5.66%",1,"0.63%",1,"0.63%",12,"7.55%",0],[112.86,2912.46,-205.44,2594.16,1.87,1.73,1.95,1.82,5544,4230,78,60,1296,108,1503.6,6,"7.69%",6,"7.69%",6,"7.69%",12,"15.38%",0],[2205.36,10068.96,1452.42,9316.02,2.59,1.65,3.64,2.31,17499,14610,232,193,4032,126,3831.6,15,"6.47%",7,"3.02%",7,"3.02%",24,"10.34%",5],[395.4,2612.4,228.6,2445.6,3.39,2.24,3.4,2.24,4587,3900,69,60,1452,18,765.0,3,"4.35%",1,"1.45%",1,"1.45%",6,"8.70%",0],[2487.9,9768.9,1886.46,9167.46,3.15,1.74,4.4,2.44,16542,14280,228,198,4188,36,3093.0,12,"5.26%",2,"0.88%",2,"0.88%",18,"7.89%",0],[508.26,5524.86,23.16,5039.76,2.38,1.94,2.44,1.99,10131,8130,147,120,2748,126,2268.6,9,"6.12%",7,"4.76%",7,"4.76%",18,"12.24%",0],[2600.76,12681.36,1681.02,11761.62,2.73,1.74,3.6,2.3,22086,18510,301,253,5484,144,4596.6,18,"5.98%",8,"2.66%",8,"2.66%",30,"9.97%",5],[660.3,1626.3,618.12,1584.12,null,null,null,null,2856,2430,48,42,966,0,0,0,"0.00%",0,"0.00%",0,"0.00%",6,"12.50%",0],[2752.8,8782.8,2275.98,8305.98,3.76,1.73,4.73,2.17,14811,12810,207,180,3702,18,2328.0,9,"4.35%",1,"0.48%",1,"0.48%",18,"8.70%",0],[773.16,4538.76,412.68,4178.28,2.95,1.95,1.95,1.29,8400,6660,126,102,2262,108,1503.6,6,"4.76%",6,"4.76%",6,"4.76%",18,"14.29%",0],[2865.66,11695.26,2070.54,10900.14,3.02,1.73,3.64,2.08,20355,17040,280,235,4998,126,3831.6,15,"5.36%",7,"2.50%",7,"2.50%",30,"10.71%",5],[1055.7,4238.7,846.72,4029.72,5.52,2.32,3.4,1.43,7443,6330,117,102,2418,18,765.0,3,"2.56%",1,"0.85%",1,"0.85%",12,"10.26%",0],[3148.2,11395.2,2504.58,10751.58,3.67,1.82,4.4,2.18,19398,16710,276,240,5154,36,3093.0,12,"4.35%",2,"0.72%",2,"0.72%",24,"8.70%",0],[1168.56,7151.16,641.28,6623.88,3.1,2.04,2.44,1.61,12987,10560,195,162,3714,126,2268.6,9,"4.62%",7,"3.59%",7,"3.59%",24,"12.31%",0],[3261.06,14307.66,2299.14,13345.74,3.08,1.8,3.6,2.1,24942,20940,349,295,6450,144,4596.6,18,"5.16%",8,"2.29%",8,"2.29%",36,"10.32%",5],[-160.2,790.8,-226.8,724.2,1.64,2.45,2.1,3.14,1638,1158,24,18,468,0,483.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"25.00%",0],[1932.3,7947.3,1431.06,7446.06,2.82,1.67,4.28,2.53,13593,11538,183,156,3204,18,2811.0,9,"4.92%",1,"0.55%",1,"0.55%",18,"9.84%",0],[-47.34,3703.26,-432.24,3318.36,1.81,1.85,1.99,2.04,7182,5388,102,78,1764,108,1986.6,6,"5.88%",6,"5.88%",6,"5.88%",18,"17.65%",0],[2045.16,10859.76,1225.62,10040.22,2.49,1.69,3.47,2.35,19137,15768,256,211,4500,126,4314.6,15,"5.86%",7,"2.73%",7,"2.73%",30,"11.72%",5],[235.2,3403.2,1.8,3169.8,2.71,2.28,2.89,2.44,6225,5058,93,78,1920,18,1248.0,3,"3.23%",1,"1.08%",1,"1.08%",12,"12.90%",0],[2327.7,10559.7,1659.66,9891.66,2.94,1.78,4.09,2.48,18180,15438,252,216,4656,36,3576.0,12,"4.76%",2,"0.79%",2,"0.79%",24,"9.52%",0],[348.06,6315.66,-203.64,5763.96,2.25,2.0,2.38,2.11,11769,9288,171,138,3216,126,2751.6,9,"5.26%",7,"4.09%",7,"4.09%",24,"14.04%",0],[2440.56,13472.16,1454.22,12485.82,2.62,1.77,3.45,2.33,23724,19668,325,271,5952,144,5079.6,18,"5.54%",8,"2.46%",8,"2.46%",36,"11.08%",5],[500.1,2417.1,391.32,2308.32,5.0,2.46,2.1,1.03,4494,3588,72,60,1434,0,483.0,0,"0.00%",0,"0.00%",0,"0.00%",12,"16.67%",0],[2592.6,9573.6,2049.18,9030.18,3.4,1.77,4.28,2.22,16449,13968,231,198,4170,18,2811.0,9,"3.90%",1,"0.43%",1,"0.43%",24,"10.39%",0],[612.96,5329.56,185.88,4902.48,2.63,2.01,1.99,1.52,10038,7818,150,120,2730,108,1986.6,6,"4.00%",6,"4.00%",6,"4.00%",24,"16.00%",0],[2705.46,12486.06,1843.74,11624.34,2.86,1.76,3.47,2.13,21993,18198,304,253,5466,126,4314.6,15,"4.93%",7,"2.30%",7,"2.30%",36,"11.84%",5],[895.5,5029.5,619.92,4753.92,4.02,2.34,2.89,1.69,9081,7488,141,120,2886,18,1248.0,3,"2.13%",1,"0.71%",1,"0.71%",18,"12.77%",0],[2988.0,12186.0,2277.78,11475.78,3.4,1.85,4.09,2.23,21036,17868,300,258,5622,36,3576.0,12,"4.00%",2,"0.67%",2,"0.67%",30,"10.00%",0],[1008.36,7941.96,414.48,7348.08,2.84,2.08,2.38,1.74,14625,11718,219,180,4182,126,2751.6,9,"4.11%",7,"3.20%",7,"3.20%",30,"13.70%",0],[3100.86,15098.46,2072.34,14069.94,2.94,1.83,3.45,2.15,26580,22098,373,313,6918,144,5079.6,18,"4.83%",8,"2.14%",8,"2.14%",42,"11.26%",5],[186,651.0,282,747.0,3.34,1.71,2.74,1.4,966,966,18,18,270,0,195.0,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[2278.5,7807.5,1939.86,7468.86,3.09,1.62,4.57,2.4,12921,11346,177,156,3006,18,2523.0,9,"5.08%",1,"0.56%",1,"0.56%",12,"6.78%",0],[298.86,3563.46,76.56,3341.16,2.03,1.73,2.04,1.74,6510,5196,96,78,1566,108,1698.6,6,"6.25%",6,"6.25%",6,"6.25%",12,"12.50%",0],[2391.36,10719.96,1734.42,10063.02,2.63,1.65,3.59,2.25,18465,15576,250,211,4302,126,4026.6,15,"6.00%",7,"2.80%",7,"2.80%",24,"9.60%",5],[581.4,3263.4,510.6,3192.6,3.38,2.11,3.26,2.03,5553,4866,87,78,1722,18,960.0,3,"3.45%",1,"1.15%",1,"1.15%",6,"6.90%",0],[2673.9,10419.9,2168.46,9914.46,3.16,1.74,4.3,2.37,17508,15246,246,216,4458,36,3288.0,12,"4.88%",2,"0.81%",2,"0.81%",18,"7.32%",0],[694.26,6175.86,305.16,5786.76,2.46,1.92,2.46,1.92,11097,9096,165,138,3018,126,2463.6,9,"5.45%",7,"4.24%",7,"4.24%",18,"10.91%",0],[2786.76,13332.36,1963.02,12508.62,2.75,1.74,3.56,2.25,23052,19476,319,271,5754,144,4791.6,18,"5.64%",8,"2.51%",8,"2.51%",30,"9.40%",5],[846.3,2277.3,900.12,2331.12,11.68,2.19,2.74,0.51,3822,3396,66,60,1236,0,195.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"9.09%",0],[2938.8,9433.8,2557.98,9052.98,3.73,1.72,4.57,2.11,15777,13776,225,198,3972,18,2523.0,9,"4.00%",1,"0.44%",1,"0.44%",18,"8.00%",0],[959.16,5189.76,694.68,4925.28,2.99,1.91,2.04,1.3,9366,7626,144,120,2532,108,1698.6,6,"4.17%",6,"4.17%",6,"4.17%",18,"12.50%",0],[3051.66,12346.26,2352.54,11647.14,3.03,1.73,3.59,2.04,21321,18006,298,253,5268,126,4026.6,15,"5.03%",7,"2.35%",7,"2.35%",30,"10.07%",5],[1241.7,4889.7,1128.72,4776.72,5.07,2.21,3.26,1.42,8409,7296,135,120,2688,18,960.0,3,"2.22%",1,"0.74%",1,"0.74%",12,"8.89%",0],[3334.2,12046.2,2786.58,11498.58,3.65,1.81,4.3,2.13,20364,17676,294,258,5424,36,3288.0,12,"4.08%",2,"0.68%",2,"0.68%",24,"8.16%",0],[1354.56,7802.16,923.28,7370.88,3.12,2.01,2.46,1.59,13953,11526,213,180,3984,126,2463.6,9,"4.23%",7,"3.29%",7,"3.29%",24,"11.27%",0],[3447.06,14958.66,2581.14,14092.74,3.09,1.8,3.56,2.07,25908,21906,367,313,6720,144,4791.6,18,"4.90%",8,"2.18%",8,"2.18%",36,"9.81%",5],[25.8,1441.8,55.2,1471.2,2.13,2.05,2.28,2.2,2604,2124,42,36,738,0,678.0,0,"0.00%",0,"0.00%",0,"0.00%",6,"14.29%",0],[2118.3,8598.3,1713.06,8193.06,2.85,1.67,4.18,2.45,14559,12504,201,174,3474,18,3006.0,9,"4.48%",1,"0.50%",1,"0.50%",18,"8.96%",0],[138.66,4354.26,-150.24,4065.36,1.95,1.83,2.05,1.93,8148,6354,120,96,2034,108,2181.6,6,"5.00%",6,"5.00%",6,"5.00%",18,"15.00%",0],[2231.16,11510.76,1507.62,10787.22,2.52,1.69,3.43,2.3,20103,16734,274,229,4770,126,4509.6,15,"5.47%",7,"2.55%",7,"2.55%",30,"10.95%",5],[421.2,4054.2,283.8,3916.8,2.8,2.17,2.87,2.22,7191,6024,111,96,2190,18,1443.0,3,"2.70%",1,"0.90%",1,"0.90%",12,"10.81%",0],[2513.7,11210.7,1941.66,10638.66,2.96,1.78,4.02,2.41,19146,16404,270,234,4926,36,3771.0,12,"4.44%",2,"0.74%",2,"0.74%",24,"8.89%",0],[534.06,6966.66,78.36,6510.96,2.32,1.97,2.4,2.03,12735,10254,189,156,3486,126,2946.6,9,"4.76%",7,"3.70%",7,"3.70%",24,"12.70%",0],[2626.56,14123.16,1736.22,13232.82,2.65,1.77,3.43,2.29,24690,20634,343,289,6222,144,5274.6,18,"5.25%",8,"2.33%",8,"2.33%",36,"10.50%",5],[686.1,3068.1,673.32,3055.32,4.53,2.25,2.28,1.13,5460,4554,90,78,1704,0,678.0,0,"0.00%",0,"0.00%",0,"0.00%",12,"13.33%",0],[2778.6,10224.6,2331.18,9777.18,3.4,1.76,4.18,2.17,17415,14934,249,216,4440,18,3006.0,9,"3.61%",1,"0.40%",1,"0.40%",24,"9.64%",0],[798.96,5980.56,467.88,5649.48,2.69,1.97,2.05,1.5,11004,8784,168,138,3000,108,2181.6,6,"3.57%",6,"3.57%",6,"3.57%",24,"14.29%",0],[2891.46,13137.06,2125.74,12371.34,2.89,1.76,3.43,2.09,22959,19164,322,271,5736,126,4509.6,15,"4.66%",7,"2.17%",7,"2.17%",36,"11.18%",5],[1081.5,5680.5,901.92,5500.92,3.92,2.24,2.87,1.64,10047,8454,159,138,3156,18,1443.0,3,"1.89%",1,"0.63%",1,"0.63%",18,"11.32%",0],[3174.0,12837.0,2559.78,12222.78,3.39,1.84,4.02,2.18,22002,18834,318,276,5892,36,3771.0,12,"3.77%",2,"0.63%",2,"0.63%",30,"9.43%",0],[1194.36,8592.96,696.48,8095.08,2.87,2.04,2.4,1.71,15591,12684,237,198,4452,126,2946.6,9,"3.80%",7,"2.95%",7,"2.95%",30,"12.66%",0],[3286.86,15749.46,2354.34,14816.94,2.96,1.82,3.43,2.11,27546,23064,391,331,7188,144,5274.6,18,"4.60%",8,"2.05%",8,"2.05%",42,"10.74%",5]],"active":[true,true,true,true,true,true,false]},{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[423.0,1524.0,366,1467.0,3.32,1.72,3.52,1.82,2733,2226,45,36,648,18,453.0,3,"6.67%",1,"2.22%",1,"2.22%",6,"13.33%",0],[-156,639.0,-138,657.0,1.07,1.55,1.69,2.44,1500,1002,18,12,288,96,507.0,6,"33.33%",6,"33.33%",6,"33.33%",0,"0.00%",0],[267.0,2163.0,228,2124.0,2.13,1.67,2.56,2.0,4233,3228,63,48,936,114,960.0,9,"14.29%",7,"11.11%",7,"11.11%",6,"9.52%",0],[153.0,393.0,138,378,null,null,null,null,915,720,15,12,240,18,0,3,"20.00%",1,"6.67%",1,"6.67%",0,"0.00%",0],[576.0,1917.0,504,1845.0,4.15,1.83,3.52,1.55,3648,2946,60,48,888,36,453.0,6,"10.00%",2,"3.33%",2,"3.33%",6,"10.00%",0],[-3.0,1032.0,0,1035.0,1.81,1.82,1.69,1.7,2415,1722,33,24,528,114,507.0,9,"27.27%",7,"21.21%",7,"21.21%",0,"0.00%",0],[420.0,2556.0,366,2502.0,2.52,1.76,2.56,1.78,5148,3948,78,60,1176,132,960.0,12,"15.38%",8,"10.26%",8,"10.26%",6,"7.69%",0]],"active":[true,true,true]},{"summary":[[3706.86,18305.46,2720.34,17318.94,2.89,1.81,3.29,2.07,32694,27012,469,391,8364,276,6234.6,30,"6.40%",16,"3.41%",16,"3.41%",48,"10.23%",5]]}],[{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[9067.5,31011.5,7184.06,29128.06,3.06,1.61,4.73,2.49,51740,44980,688,598,11856,108,10088.0,38,"5.52%",6,"0.87%",6,"0.87%",52,"7.56%",0],[489.06,12620.66,-890.24,11241.36,1.87,1.73,1.95,1.82,24024,18330,338,260,5616,468,6515.6,26,"7.69%",26,"7.69%",26,"7.69%",52,"15.38%",0],[9556.56,43632.16,6293.82,40369.42,2.59,1.65,3.64,2.31,75764,63310,1006,838,17472,576,16603.6,64,"6.36%",32,"3.18%",32,"3.18%",104,"10.34%",20],[1713.4,11320.4,990.6,10597.6,3.38,2.23,3.4,2.24,19812,16900,298,260,6292,108,3315.0,12,"4.03%",6,"2.01%",6,"2.01%",26,"8.72%",0],[10780.9,42331.9,8174.66,39725.66,3.14,1.74,4.4,2.44,71552,61880,986,858,18148,216,13403.0,50,"5.07%",12,"1.22%",12,"1.22%",78,"7.91%",0],[2202.46,23941.06,100.36,21838.96,2.38,1.94,2.44,1.99,43836,35230,636,520,11908,576,9830.6,38,"5.97%",32,"5.03%",32,"5.03%",78,"12.26%",0],[11269.96,54952.56,7284.42,50967.02,2.72,1.74,3.6,2.3,95576,80210,1304,1098,23764,684,19918.6,76,"5.83%",38,"2.91%",38,"2.91%",130,"9.97%",20],[2861.3,7047.3,2678.52,6864.52,null,null,null,null,12376,10530,208,182,4186,0,0,0,"0.00%",0,"0.00%",0,"0.00%",26,"12.50%",0],[11928.8,38058.8,9862.58,35992.58,3.76,1.72,4.73,2.17,64116,55510,896,780,16042,108,10088.0,38,"4.24%",6,"0.67%",6,"0.67%",78,"8.71%",0],[3350.36,19667.96,1788.28,18105.88,2.95,1.95,1.95,1.29,36400,28860,546,442,9802,468,6515.6,26,"4.76%",26,"4.76%",26,"4.76%",78,"14.29%",0],[12417.86,50679.46,8972.34,47233.94,3.02,1.73,3.64,2.08,88140,73840,1214,1020,21658,576,16603.6,64,"5.27%",32,"2.64%",32,"2.64%",130,"10.71%",20],[4574.7,18367.7,3669.12,17462.12,5.51,2.31,3.4,1.43,32188,27430,506,442,10478,108,3315.0,12,"2.37%",6,"1.19%",6,"1.19%",52,"10.28%",0],[13642.2,49379.2,10853.18,46590.18,3.67,1.82,4.4,2.18,83928,72410,1194,1040,22334,216,13403.0,50,"4.19%",12,"1.01%",12,"1.01%",104,"8.71%",0],[5063.76,30988.36,2778.88,28703.48,3.09,2.04,2.44,1.61,56212,45760,844,702,16094,576,9830.6,38,"4.50%",32,"3.79%",32,"3.79%",104,"12.32%",0],[14131.26,61999.86,9962.94,57831.54,3.08,1.8,3.6,2.1,107952,90740,1512,1280,27950,684,19918.6,76,"5.03%",38,"2.51%",38,"2.51%",156,"10.32%",20],[-694.2,3426.8,-982.8,3138.2,1.64,2.45,2.1,3.14,7098,5018,104,78,2028,0,2093.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"25.00%",0],[8373.3,34438.3,6201.26,32266.26,2.82,1.67,4.28,2.53,58838,49998,792,676,13884,108,12181.0,38,"4.80%",6,"0.76%",6,"0.76%",78,"9.85%",0],[-205.14,16047.46,-1873.04,14379.56,1.81,1.85,1.99,2.04,31122,23348,442,338,7644,468,8608.6,26,"5.88%",26,"5.88%",26,"5.88%",78,"17.65%",0],[8862.36,47058.96,5311.02,43507.62,2.49,1.69,3.47,2.35,82862,68328,1110,916,19500,576,18696.6,64,"5.77%",32,"2.88%",32,"2.88%",130,"11.71%",20],[1019.2,14747.2,7.8,13735.8,2.71,2.28,2.89,2.44,26910,21918,402,338,8320,108,5408.0,12,"2.99%",6,"1.49%",6,"1.49%",52,"12.94%",0],[10086.7,45758.7,7191.86,42863.86,2.94,1.78,4.09,2.48,78650,66898,1090,936,20176,216,15496.0,50,"4.59%",12,"1.10%",12,"1.10%",104,"9.54%",0],[1508.26,27367.86,-882.44,24977.16,2.25,1.99,2.38,2.11,50934,40248,740,598,13936,576,11923.6,38,"5.14%",32,"4.32%",32,"4.32%",104,"14.05%",0],[10575.76,58379.36,6301.62,54105.22,2.62,1.77,3.45,2.33,102674,85228,1408,1176,25792,684,22011.6,76,"5.40%",38,"2.70%",38,"2.70%",156,"11.08%",20],[2167.1,10474.1,1695.72,10002.72,5.0,2.46,2.1,1.03,19474,15548,312,260,6214,0,2093.0,0,"0.00%",0,"0.00%",0,"0.00%",52,"16.67%",0],[11234.6,41485.6,8879.78,39130.78,3.4,1.77,4.28,2.22,71214,60528,1000,858,18070,108,12181.0,38,"3.80%",6,"0.60%",6,"0.60%",104,"10.40%",0],[2656.16,23094.76,805.48,21244.08,2.63,2.01,1.99,1.52,43498,33878,650,520,11830,468,8608.6,26,"4.00%",26,"4.00%",26,"4.00%",104,"16.00%",0],[11723.66,54106.26,7989.54,50372.14,2.86,1.76,3.47,2.13,95238,78858,1318,1098,23686,576,18696.6,64,"4.86%",32,"2.43%",32,"2.43%",156,"11.84%",20],[3880.5,21794.5,2686.32,20600.32,4.01,2.33,2.89,1.69,39286,32448,610,520,12506,108,5408.0,12,"1.97%",6,"0.98%",6,"0.98%",78,"12.79%",0],[12948.0,52806.0,9870.38,49728.38,3.39,1.85,4.09,2.23,91026,77428,1298,1118,24362,216,15496.0,50,"3.85%",12,"0.92%",12,"0.92%",130,"10.02%",0],[4369.56,34415.16,1796.08,31841.68,2.84,2.08,2.38,1.74,63310,50778,948,780,18122,576,11923.6,38,"4.01%",32,"3.38%",32,"3.38%",130,"13.71%",0],[13437.06,65426.66,8980.14,60969.74,2.94,1.83,3.45,2.15,115050,95758,1616,1358,29978,684,22011.6,76,"4.70%",38,"2.35%",38,"2.35%",182,"11.26%",20],[806,2821.0,1222,3237.0,3.34,1.71,2.74,1.4,4186,4186,78,78,1170,0,845.0,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[9873.5,33832.5,8406.06,32365.06,3.08,1.62,4.57,2.4,55926,49166,766,676,13026,108,10933.0,38,"4.96%",6,"0.78%",6,"0.78%",52,"6.79%",0],[1295.06,15441.66,331.76,14478.36,2.03,1.73,2.04,1.74,28210,22516,416,338,6786,468,7360.6,26,"6.25%",26,"6.25%",26,"6.25%",52,"12.50%",0],[10362.56,46453.16,7515.82,43606.42,2.63,1.65,3.59,2.25,79950,67496,1084,916,18642,576,17448.6,64,"5.90%",32,"2.95%",32,"2.95%",104,"9.59%",20],[2519.4,14141.4,2212.6,13834.6,3.37,2.1,3.26,2.03,23998,21086,376,338,7462,108,4160.0,12,"3.19%",6,"1.60%",6,"1.60%",26,"6.91%",0],[11586.9,45152.9,9396.66,42962.66,3.15,1.74,4.3,2.37,75738,66066,1064,936,19318,216,14248.0,50,"4.70%",12,"1.13%",12,"1.13%",78,"7.33%",0],[3008.46,26762.06,1322.36,25075.96,2.45,1.91,2.46,1.92,48022,39416,714,598,13078,576,10675.6,38,"5.32%",32,"4.48%",32,"4.48%",78,"10.92%",0],[12075.96,57773.56,8506.42,54204.02,2.75,1.74,3.56,2.25,99762,84396,1382,1176,24934,684,20763.6,76,"5.50%",38,"2.75%",38,"2.75%",130,"9.41%",20],[3667.3,9868.3,3900.52,10101.52,11.68,2.19,2.74,0.51,16562,14716,286,260,5356,0,845.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"9.09%",0],[12734.8,40879.8,11084.58,39229.58,3.73,1.72,4.57,2.11,68302,59696,974,858,17212,108,10933.0,38,"3.90%",6,"0.62%",6,"0.62%",78,"8.01%",0],[4156.36,22488.96,3010.28,21342.88,2.99,1.91,2.04,1.3,40586,33046,624,520,10972,468,7360.6,26,"4.17%",26,"4.17%",26,"4.17%",78,"12.50%",0],[13223.86,53500.46,10194.34,50470.94,3.03,1.73,3.59,2.04,92326,78026,1292,1098,22828,576,17448.6,64,"4.95%",32,"2.48%",32,"2.48%",130,"10.06%",20],[5380.7,21188.7,4891.12,20699.12,5.07,2.21,3.26,1.42,36374,31616,584,520,11648,108,4160.0,12,"2.05%",6,"1.03%",6,"1.03%",52,"8.90%",0],[14448.2,52200.2,12075.18,49827.18,3.65,1.81,4.3,2.13,88114,76596,1272,1118,23504,216,14248.0,50,"3.93%",12,"0.94%",12,"0.94%",104,"8.18%",0],[5869.76,33809.36,4000.88,31940.48,3.11,2.01,2.46,1.59,60398,49946,922,780,17264,576,10675.6,38,"4.12%",32,"3.47%",32,"3.47%",104,"11.28%",0],[14937.26,64820.86,11184.94,61068.54,3.09,1.8,3.56,2.07,112138,94926,1590,1358,29120,684,20763.6,76,"4.78%",38,"2.39%",38,"2.39%",156,"9.81%",20],[111.8,6247.8,239.2,6375.2,2.13,2.05,2.28,2.2,11284,9204,182,156,3198,0,2938.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"14.29%",0],[9179.3,37259.3,7423.26,35503.26,2.85,1.67,4.18,2.45,63024,54184,870,754,15054,108,13026.0,38,"4.37%",6,"0.69%",6,"0.69%",78,"8.97%",0],[600.86,18868.46,-651.04,17616.56,1.95,1.83,2.05,1.93,35308,27534,520,416,8814,468,9453.6,26,"5.00%",26,"5.00%",26,"5.00%",78,"15.00%",0],[9668.36,49879.96,6533.02,46744.62,2.52,1.69,3.43,2.3,87048,72514,1188,994,20670,576,19541.6,64,"5.39%",32,"2.69%",32,"2.69%",130,"10.94%",20],[1825.2,17568.2,1229.8,16972.8,2.79,2.16,2.87,2.22,31096,26104,480,416,9490,108,6253.0,12,"2.50%",6,"1.25%",6,"1.25%",52,"10.83%",0],[10892.7,48579.7,8413.86,46100.86,2.96,1.78,4.02,2.41,82836,71084,1168,1014,21346,216,16341.0,50,"4.28%",12,"1.03%",12,"1.03%",104,"8.90%",0],[2314.26,30188.86,339.56,28214.16,2.32,1.96,2.4,2.03,55120,44434,818,676,15106,576,12768.6,38,"4.65%",32,"3.91%",32,"3.91%",104,"12.71%",0],[11381.76,61200.36,7523.62,57342.22,2.65,1.77,3.43,2.29,106860,89414,1486,1254,26962,684,22856.6,76,"5.11%",38,"2.56%",38,"2.56%",156,"10.50%",20],[2973.1,13295.1,2917.72,13239.72,4.53,2.25,2.28,1.13,23660,19734,390,338,7384,0,2938.0,0,"0.00%",0,"0.00%",0,"0.00%",52,"13.33%",0],[12040.6,44306.6,10101.78,42367.78,3.39,1.76,4.18,2.17,75400,64714,1078,936,19240,108,13026.0,38,"3.53%",6,"0.56%",6,"0.56%",104,"9.65%",0],[3462.16,25915.76,2027.48,24481.08,2.69,1.97,2.05,1.5,47684,38064,728,598,13000,468,9453.6,26,"3.57%",26,"3.57%",26,"3.57%",104,"14.29%",0],[12529.66,56927.26,9211.54,53609.14,2.88,1.76,3.43,2.09,99424,83044,1396,1176,24856,576,19541.6,64,"4.58%",32,"2.29%",32,"2.29%",156,"11.17%",20],[4686.5,24615.5,3908.32,23837.32,3.92,2.24,2.87,1.64,43472,36634,688,598,13676,108,6253.0,12,"1.74%",6,"0.87%",6,"0.87%",78,"11.34%",0],[13754.0,55627.0,11092.38,52965.38,3.39,1.84,4.02,2.18,95212,81614,1376,1196,25532,216,16341.0,50,"3.63%",12,"0.87%",12,"0.87%",130,"9.45%",0],[5175.56,37236.16,3018.08,35078.68,2.87,2.04,2.4,1.71,67496,54964,1026,858,19292,576,12768.6,38,"3.70%",32,"3.12%",32,"3.12%",130,"12.67%",0],[14243.06,68247.66,10202.14,64206.74,2.96,1.82,3.43,2.11,119236,99944,1694,1436,31148,684,22856.6,76,"4.49%",38,"2.24%",38,"2.24%",182,"10.74%",20],[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[9067.5,31011.5,7184.06,29128.06,3.06,1.61,4.73,2.49,51740,44980,688,598,11856,108,10088.0,38,"5.52%",6,"0.87%",6,"0.87%",52,"7.56%",0],[489.06,12620.66,-890.24,11241.36,1.87,1.73,1.95,1.82,24024,18330,338,260,5616,468,6515.6,26,"7.69%",26,"7.69%",26,"7.69%",52,"15.38%",0],[9556.56,43632.16,6293.82,40369.42,2.59,1.65,3.64,2.31,75764,63310,1006,838,17472,576,16603.6,64,"6.36%",32,"3.18%",32,"3.18%",104,"10.34%",20],[1713.4,11320.4,990.6,10597.6,3.38,2.23,3.4,2.24,19812,16900,298,260,6292,108,3315.0,12,"4.03%",6,"2.01%",6,"2.01%",26,"8.72%",0],[10780.9,42331.9,8174.66,39725.66,3.14,1.74,4.4,2.44,71552,61880,986,858,18148,216,13403.0,50,"5.07%",12,"1.22%",12,"1.22%",78,"7.91%",0],[2202.46,23941.06,100.36,21838.96,2.38,1.94,2.44,1.99,43836,35230,636,520,11908,576,9830.6,38,"5.97%",32,"5.03%",32,"5.03%",78,"12.26%",0],[11269.96,54952.56,7284.42,50967.02,2.72,1.74,3.6,2.3,95576,80210,1304,1098,23764,684,19918.6,76,"5.83%",38,"2.91%",38,"2.91%",130,"9.97%",20],[2861.3,7047.3,2678.52,6864.52,null,null,null,null,12376,10530,208,182,4186,0,0,0,"0.00%",0,"0.00%",0,"0.00%",26,"12.50%",0],[11928.8,38058.8,9862.58,35992.58,3.76,1.72,4.73,2.17,64116,55510,896,780,16042,108,10088.0,38,"4.24%",6,"0.67%",6,"0.67%",78,"8.71%",0],[3350.36,19667.96,1788.28,18105.88,2.95,1.95,1.95,1.29,36400,28860,546,442,9802,468,6515.6,26,"4.76%",26,"4.76%",26,"4.76%",78,"14.29%",0],[12417.86,50679.46,8972.34,47233.94,3.02,1.73,3.64,2.08,88140,73840,1214,1020,21658,576,16603.6,64,"5.27%",32,"2.64%",32,"2.64%",130,"10.71%",20],[4574.7,18367.7,3669.12,17462.12,5.51,2.31,3.4,1.43,32188,27430,506,442,10478,108,3315.0,12,"2.37%",6,"1.19%",6,"1.19%",52,"10.28%",0],[13642.2,49379.2,10853.18,46590.18,3.67,1.82,4.4,2.18,83928,72410,1194,1040,22334,216,13403.0,50,"4.19%",12,"1.01%",12,"1.01%",104,"8.71%",0],[5063.76,30988.36,2778.88,28703.48,3.09,2.04,2.44,1.61,56212,45760,844,702,16094,576,9830.6,38,"4.50%",32,"3.79%",32,"3.79%",104,"12.32%",0],[14131.26,61999.86,9962.94,57831.54,3.08,1.8,3.6,2.1,107952,90740,1512,1280,27950,684,19918.6,76,"5.03%",38,"2.51%",38,"2.51%",156,"10.32%",20],[-694.2,3426.8,-982.8,3138.2,1.64,2.45,2.1,3.14,7098,5018,104,78,2028,0,2093.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"25.00%",0],[8373.3,34438.3,6201.26,32266.26,2.82,1.67,4.28,2.53,58838,49998,792,676,13884,108,12181.0,38,"4.80%",6,"0.76%",6,"0.76%",78,"9.85%",0],[-205.14,16047.46,-1873.04,14379.56,1.81,1.85,1.99,2.04,31122,23348,442,338,7644,468,8608.6,26,"5.88%",26,"5.88%",26,"5.88%",78,"17.65%",0],[8862.36,47058.96,5311.02,43507.62,2.49,1.69,3.47,2.35,82862,68328,1110,916,19500,576,18696.6,64,"5.77%",32,"2.88%",32,"2.88%",130,"11.71%",20],[1019.2,14747.2,7.8,13735.8,2.71,2.28,2.89,2.44,26910,21918,402,338,8320,108,5408.0,12,"2.99%",6,"1.49%",6,"1.49%",52,"12.94%",0],[10086.7,45758.7,7191.86,42863.86,2.94,1.78,4.09,2.48,78650,66898,1090,936,20176,216,15496.0,50,"4.59%",12,"1.10%",12,"1.10%",104,"9.54%",0],[1508.26,27367.86,-882.44,24977.16,2.25,1.99,2.38,2.11,50934,40248,740,598,13936,576,11923.6,38,"5.14%",32,"4.32%",32,"4.32%",104,"14.05%",0],[10575.76,58379.36,6301.62,54105.22,2.62,1.77,3.45,2.33,102674,85228,1408,1176,25792,684,22011.6,76,"5.40%",38,"2.70%",38,"2.70%",156,"11.08%",20],[2167.1,10474.1,1695.72,10002.72,5.0,2.46,2.1,1.03,19474,15548,312,260,6214,0,2093.0,0,"0.00%",0,"0.00%",0,"0.00%",52,"16.67%",0],[11234.6,41485.6,8879.78,39130.78,3.4,1.77,4.28,2.22,71214,60528,1000,858,18070,108,12181.0,38,"3.80%",6,"0.60%",6,"0.60%",104,"10.40%",0],[2656.16,23094.76,805.48,21244.08,2.63,2.01,1.99,1.52,43498,33878,650,520,11830,468,8608.6,26,"4.00%",26,"4.00%",26,"4.00%",104,"16.00%",0],[11723.66,54106.26,7989.54,50372.14,2.86,1.76,3.47,2.13,95238,78858,1318,1098,23686,576,18696.6,64,"4.86%",32,"2.43%",32,"2.43%",156,"11.84%",20],[3880.5,21794.5,2686.32,20600.32,4.01,2.33,2.89,1.69,39286,32448,610,520,12506,108,5408.0,12,"1.97%",6,"0.98%",6,"0.98%",78,"12.79%",0],[12948.0,52806.0,9870.38,49728.38,3.39,1.85,4.09,2.23,91026,77428,1298,1118,24362,216,15496.0,50,"3.85%",12,"0.92%",12,"0.92%",130,"10.02%",0],[4369.56,34415.16,1796.08,31841.68,2.84,2.08,2.38,1.74,63310,50778,948,780,18122,576,11923.6,38,"4.01%",32,"3.38%",32,"3.38%",130,"13.71%",0],[13437.06,65426.66,8980.14,60969.74,2.94,1.83,3.45,2.15,115050,95758,1616,1358,29978,684,22011.6,76,"4.70%",38,"2.35%",38,"2.35%",182,"11.26%",20],[806,2821.0,1222,3237.0,3.34,1.71,2.74,1.4,4186,4186,78,78,1170,0,845.0,0,"0.00%",0,"0.00%",0,"0.00%",0,"0.00%",0],[9873.5,33832.5,8406.06,32365.06,3.08,1.62,4.57,2.4,55926,49166,766,676,13026,108,10933.0,38,"4.96%",6,"0.78%",6,"0.78%",52,"6.79%",0],[1295.06,15441.66,331.76,14478.36,2.03,1.73,2.04,1.74,28210,22516,416,338,6786,468,7360.6,26,"6.25%",26,"6.25%",26,"6.25%",52,"12.50%",0],[10362.56,46453.16,7515.82,43606.42,2.63,1.65,3.59,2.25,79950,67496,1084,916,18642,576,17448.6,64,"5.90%",32,"2.95%",32,"2.95%",104,"9.59%",20],[2519.4,14141.4,2212.6,13834.6,3.37,2.1,3.26,2.03,23998,21086,376,338,7462,108,4160.0,12,"3.19%",6,"1.60%",6,"1.60%",26,"6.91%",0],[11586.9,45152.9,9396.66,42962.66,3.15,1.74,4.3,2.37,75738,66066,1064,936,19318,216,14248.0,50,"4.70%",12,"1.13%",12,"1.13%",78,"7.33%",0],[3008.46,26762.06,1322.36,25075.96,2.45,1.91,2.46,1.92,48022,39416,714,598,13078,576,10675.6,38,"5.32%",32,"4.48%",32,"4.48%",78,"10.92%",0],[12075.96,57773.56,8506.42,54204.02,2.75,1.74,3.56,2.25,99762,84396,1382,1176,24934,684,20763.6,76,"5.50%",38,"2.75%",38,"2.75%",130,"9.41%",20],[3667.3,9868.3,3900.52,10101.52,11.68,2.19,2.74,0.51,16562,14716,286,260,5356,0,845.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"9.09%",0],[12734.8,40879.8,11084.58,39229.58,3.73,1.72,4.57,2.11,68302,59696,974,858,17212,108,10933.0,38,"3.90%",6,"0.62%",6,"0.62%",78,"8.01%",0],[4156.36,22488.96,3010.28,21342.88,2.99,1.91,2.04,1.3,40586,33046,624,520,10972,468,7360.6,26,"4.17%",26,"4.17%",26,"4.17%",78,"12.50%",0],[13223.86,53500.46,10194.34,50470.94,3.03,1.73,3.59,2.04,92326,78026,1292,1098,22828,576,17448.6,64,"4.95%",32,"2.48%",32,"2.48%",130,"10.06%",20],[5380.7,21188.7,4891.12,20699.12,5.07,2.21,3.26,1.42,36374,31616,584,520,11648,108,4160.0,12,"2.05%",6,"1.03%",6,"1.03%",52,"8.90%",0],[14448.2,52200.2,12075.18,49827.18,3.65,1.81,4.3,2.13,88114,76596,1272,1118,23504,216,14248.0,50,"3.93%",12,"0.94%",12,"0.94%",104,"8.18%",0],[5869.76,33809.36,4000.88,31940.48,3.11,2.01,2.46,1.59,60398,49946,922,780,17264,576,10675.6,38,"4.12%",32,"3.47%",32,"3.47%",104,"11.28%",0],[14937.26,64820.86,11184.94,61068.54,3.09,1.8,3.56,2.07,112138,94926,1590,1358,29120,684,20763.6,76,"4.78%",38,"2.39%",38,"2.39%",156,"9.81%",20],[111.8,6247.8,239.2,6375.2,2.13,2.05,2.28,2.2,11284,9204,182,156,3198,0,2938.0,0,"0.00%",0,"0.00%",0,"0.00%",26,"14.29%",0],[9179.3,37259.3,7423.26,35503.26,2.85,1.67,4.18,2.45,63024,54184,870,754,15054,108,13026.0,38,"4.37%",6,"0.69%",6,"0.69%",78,"8.97%",0],[600.86,18868.46,-651.04,17616.56,1.95,1.83,2.05,1.93,35308,27534,520,416,8814,468,9453.6,26,"5.00%",26,"5.00%",26,"5.00%",78,"15.00%",0],[9668.36,49879.96,6533.02,46744.62,2.52,1.69,3.43,2.3,87048,72514,1188,994,20670,576,19541.6,64,"5.39%",32,"2.69%",32,"2.69%",130,"10.94%",20],[1825.2,17568.2,1229.8,16972.8,2.79,2.16,2.87,2.22,31096,26104,480,416,9490,108,6253.0,12,"2.50%",6,"1.25%",6,"1.25%",52,"10.83%",0],[10892.7,48579.7,8413.86,46100.86,2.96,1.78,4.02,2.41,82836,71084,1168,1014,21346,216,16341.0,50,"4.28%",12,"1.03%",12,"1.03%",104,"8.90%",0],[2314.26,30188.86,339.56,28214.16,2.32,1.96,2.4,2.03,55120,44434,818,676,15106,576,12768.6,38,"4.65%",32,"3.91%",32,"3.91%",104,"12.71%",0],[11381.76,61200.36,7523.62,57342.22,2.65,1.77,3.43,2.29,106860,89414,1486,1254,26962,684,22856.6,76,"5.11%",38,"2.56%",38,"2.56%",156,"10.50%",20],[2973.1,13295.1,2917.72,13239.72,4.53,2.25,2.28,1.13,23660,19734,390,338,7384,0,2938.0,0,"0.00%",0,"0.00%",0,"0.00%",52,"13.33%",0],[12040.6,44306.6,10101.78,42367.78,3.39,1.76,4.18,2.17,75400,64714,1078,936,19240,108,13026.0,38,"3.53%",6,"0.56%",6,"0.56%",104,"9.65%",0],[3462.16,25915.76,2027.48,24481.08,2.69,1.97,2.05,1.5,47684,38064,728,598,13000,468,9453.6,26,"3.57%",26,"3.57%",26,"3.57%",104,"14.29%",0],[12529.66,56927.26,9211.54,53609.14,2.88,1.76,3.43,2.09,99424,83044,1396,1176,24856,576,19541.6,64,"4.58%",32,"2.29%",32,"2.29%",156,"11.17%",20],[4686.5,24615.5,3908.32,23837.32,3.92,2.24,2.87,1.64,43472,36634,688,598,13676,108,6253.0,12,"1.74%",6,"0.87%",6,"0.87%",78,"11.34%",0],[13754.0,55627.0,11092.38,52965.38,3.39,1.84,4.02,2.18,95212,81614,1376,1196,25532,216,16341.0,50,"3.63%",12,"0.87%",12,"0.87%",130,"9.45%",0],[5175.56,37236.16,3018.08,35078.68,2.87,2.04,2.4,1.71,67496,54964,1026,858,19292,576,12768.6,38,"3.70%",32,"3.12%",32,"3.12%",130,"12.67%",0],[14243.06,68247.66,10202.14,64206.74,2.96,1.82,3.43,2.11,119236,99944,1694,1436,31148,684,22856.6,76,"4.49%",38,"2.24%",38,"2.24%",182,"10.74%",20]],"active":[true,true,true,true,true,true,false]},{"summary":[[0,0,0,0,null,null,null,null,0,0,0,0,0,0,0,0,"\u2014",0,"\u2014",0,"\u2014",0,"\u2014",0],[1833.0,6604.0,1586,6357.0,3.31,1.71,3.52,1.82,11778,9646,194,156,2808,108,1963.0,12,"6.19%",6,"3.09%",6,"3.09%",26,"13.40%",0],[-676,2769.0,-598,2847.0,1.07,1.55,1.69,2.44,6500,4342,78,52,1248,416,2197.0,26,"33.33%",26,"33.33%",26,"33.33%",0,"0.00%",0],[1157.0,9373.0,988,9204.0,2.13,1.66,2.56,2.0,18278,13988,272,208,4056,524,4160.0,38,"13.97%",32,"11.76%",32,"11.76%",26,"9.56%",0],[663.0,1703.0,598,1638,null,null,null,null,3900,3120,64,52,1040,108,0,12,"18.75%",6,"9.38%",6,"9.38%",0,"0.00%",0],[2496.0,8307.0,2184,7995.0,4.12,1.81,3.52,1.55,15678,12766,258,208,3848,216,1963.0,24,"9.30%",12,"4.65%",12,"4.65%",26,"10.08%",0],[-13.0,4472.0,0,4485.0,1.8,1.81,1.69,1.7,10400,7462,142,104,2288,524,2197.0,38,"26.76%",32,"22.54%",32,"22.54%",0,"0.00%",0],[1820.0,11076.0,1586,10842.0,2.51,1.75,2.56,1.78,22178,17108,336,260,5096,632,4160.0,50,"14.88%",38,"11.31%",38,"11.31%",26,"7.74%",0]],"active":[true,true,true]},{"summary":[[16063.06,79323.66,11788.14,75048.74,2.89,1.81,3.29,2.07,141414,117052,2030,1696,36244,1316,27016.6,126,"6.21%",76,"3.74%",76,"3.74%",208,"10.25%",20]]}]]
+const initial=()=>[['91001','91002','91006'],[]]
+const dates=['today','yesterday','week','month'],labels=['12 月 15 日','12 月 14 日','12 月 9 日 – 15 日','11 月 16 日 – 12 月 15 日']
+let s=0,d=0,f=false,saved=initial(),timer,preferred=false,picked=new Set()
+try{
+ const p=JSON.parse(localStorage.getItem(key))
+ if(p){saved=p.saved;preferred=p.preferred;s=p.s;f=s!==2&&preferred}
+ d=Number(sessionStorage.getItem(key+'period'))||0
+}catch{}
+function remember(){try{localStorage.setItem(key,JSON.stringify({saved,preferred,s}));sessionStorage.setItem(key+'period',String(d))}catch{$('sync').textContent='浏览器禁用了本地保存，本次修改仅在当前页面有效。'}}
+const list=()=>saved[s]||[]
+function rows(shop=s){
+ if(shop===2)return [...rows(0),...rows(1)]
+ const tab=fixtures[d][shop]
+ return tab.active.map((active,i)=>({active,shop,mask:1<<i,id:String((91+shop)*1000+i+1),title:names[i+shop*2],v:tab.summary[1<<i]}))
+}
+const fmt=x=>x==null?'—':typeof x=='number'?x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):x
+const mark=(id,b)=>$(id).setAttribute('aria-pressed',b)
+function summary(){
+ const pool=rows().filter(r=>!f||list().includes(r.id))
+ const a=fixtures[d][s].summary[s===2?0:pool.reduce((m,x)=>m|x.mask,0)]
+ dates.forEach((id,i)=>mark(id,d===i))
+ const title=f?'重点关注（'+list().length+' 个 SPU）':s===2?'全部授权店铺':'全店'
+ $('scope').textContent=title+'经营概览'
+ $('detail').textContent='商品经营明细 · '+(f?'重点关注':s===2?'全部店铺':'全店')
+ $('date').textContent=labels[d]+' · CNY'
+ $('explain').textContent=f?'当前统计本店完整关注清单。修改名单后，大盘和明细同时更新。':'当前统计'+(s===2?'全部授权店铺。':'整家店铺。')+'明细搜索和投广筛选不会改变总览。'
+ $('overlap').textContent=a[23]?'本例有 '+a[23]+' 笔订单包含两款商品，因此明细单量之和比大盘多 '+a[23]+' 单。':''
+ const empty=f&&!pool.length
+ $('detailArea').hidden=empty
+ if(empty){
+ $('summary').innerHTML='<div class="empty"><b>本店还没有重点关注的 SPU</b><p class="muted">添加商品后，这里将显示它们的利润、ROI、销售、成本和订单风险。</p><div class="row" style="justify-content:center"><button class="primary" id="recover">添加关注</button><button id="back">回到全店经营</button></div></div>'
+ $('recover').onclick=openEditor;$('back').onclick=()=>view(false);return
+ }
+ const line=(name,val,rate)=>'<div class="line"><span>'+name+'</span><b>'+val+'</b>'+(rate?'<b>'+rate+'</b>':'')+'</div>'
+ const idle=pool.filter(x=>!x.active).length
+ $('summary').innerHTML='<div class="metrics">'+['当前净利润','预测净利润 · V15','实际 ROI','广告实际 ROI'].map((label,i)=>'<div class="kpi">'+label+'<b class="'+(a[i*2]<0?'loss':'')+'">'+fmt(a[i*2])+'</b><small>'+['当前净收入','预计净收入','实际保本 ROI','广告保本 ROI'][i]+'　<b>'+(i===3&&a[7]!=null?'≈ ':'')+fmt(a[i*2+1])+'</b></small></div>').join('')+'</div>'+
+ '<div class="breakdown"><div class="block"><h3>销售</h3>'+line('GMV',fmt(a[8]))+line('有效 GMV',fmt(a[9]))+line('总单量',a[10])+line('有效单量',a[11])+'</div>'+
+ '<div class="block"><h3>成本</h3>'+line('采购成本',fmt(a[12]))+line('其中全损成本',fmt(a[13]))+line('广告消耗',fmt(a[14]))+line('店铺佣金率',s===2?'按店铺':s?'25.00%':'29.55%')+'</div>'+
+ '<div class="block risk"><div class="spread"><h3>订单风险</h3><small>单量 / 占总单量</small></div>'+line('退款',a[15],a[16])+line('其中退货退款',a[17],a[18])+line('全损',a[19],a[20])+line('国内取消',a[21],a[22])+'</div></div>'+
+ (f&&idle?'<div id="idleNote">'+idle+' 个关注商品当期无活动，已保留在明细中。</div>':'')
+}
+function resetFilters(){$('query').value='';$('status').selectedIndex=0;picked.clear()}
+function view(next){if(f!==next)resetFilters();f=preferred=next;remember();show()}
+function show(){
+ const multi=s===2
+ $('all').textContent=multi?'全部店铺经营':'全店经营'
+ $('focus').hidden=$('edit').hidden=multi;$('single').hidden=!multi
+ mark('all',!f);mark('focus',f);$('badge').textContent=list().length
+ summary()
+ $('report').innerHTML=''
+ if(f&&!list().length)return
+ const q=$('query').value.trim().toLowerCase(),st=$('status').selectedIndex
+ const exact=multi?[]:q.split(/[\s,，]+/).filter(Boolean)
+ const base=rows().filter(x=>f?list().includes(x.id):x.active||exact.includes(x.id))
+ const filtered=base.filter(x=>(!q||exact.includes(x.id)||x.title.toLowerCase().includes(q)||x.id.includes(q))&&(!st||st===(x.v[14]>0?1:2)))
+ $('count').textContent='显示 '+filtered.length+' / '+base.length+' 个 SPU'+(f?' · 本店关注':base.some(r=>!r.active)?' · 含指定商品':' · 当期有记录')
+ $('query').placeholder=f?'在关注清单中搜索 ID 或标题':multi?'在明细中搜索 ID 或标题':'搜索标题或输入完整 SPU ID'
+ $('bulk').hidden=!picked.size||multi||f
+ $('bulk').textContent='关注已选 '+picked.size+' 个'
+ $('report').innerHTML=filtered.length?'<table><thead><tr>'+['商品 / SPU ID','广告消耗','广告实际 ROI','广告保本 ROI','总单量','当前净利润','预测净利润 · V15','有效单量','退款率','全损率'].map(t=>'<th>'+t+'</th>').join('')+'</tr></thead><tbody>'+filtered.map(({id,title,v,active,shop})=>{
+ const on=list().includes(id),act=on?'取消关注':'加入关注'
+ const box=!multi&&!f?'<input type="checkbox" data-pick="'+id+'" aria-label="选择 '+title+'" '+(picked.has(id)?'checked':'')+' '+(on?'disabled title="已关注"':'')+'>':''
+ const btn=multi?'':'<button class="star" data-id="'+id+'" aria-label="'+act+title+'" title="'+act+' · 本店共享" aria-pressed="'+on+'">'+star+'</button>'
+ return '<tr><td><div class="product">'+box+btn+'<div><strong>'+title+'</strong><small>'+id+(multi?' · '+(shop?'新品店':'生活馆'):'')+(!active?'<span class="idle">当期无活动</span>':'')+'</small></div></div></td>'+[14,6,7,10,0,2,11,16,20].map(i=>'<td class="'+([0,2].includes(i)&&active?'money '+(v[i]<0?'loss':''):'')+'">'+([10,11].includes(i)?v[i]:fmt(v[i]))+'</td>').join('')+'</tr>'
+ }).join('')+'</tbody></table>':'<div class="empty"><b>没有符合筛选条件的商品</b><p class="muted">清空筛选即可恢复列表，经营概览和关注清单未改变。</p><button id="restore">清空筛选</button></div>'
+ if($('restore'))$('restore').onclick=()=>{resetFilters();show()}
+}
+function persist(){picked.clear();remember();show();if($('drawer').open)editor()}
+$('report').onchange=e=>{const id=e.target.dataset.pick;if(!id)return;if(e.target.checked)picked.add(id);else picked.delete(id);$('bulk').textContent='关注已选 '+picked.size+' 个';$('bulk').hidden=!picked.size}
+$('bulk').onclick=()=>{hide();saved[s]=[...new Set([...list(),...picked])];persist()}
+$('help').onclick=()=>$('rules').showModal();$('dismiss').onclick=()=>$('rules').close()
+function hide(){clearTimeout(timer);$('toast').hidden=true}
+function change(id){
+ const prev=list(),remove=prev.includes(id)
+ saved[s]=remove?prev.filter(x=>x!==id):[...prev,id]
+ persist();hide()
+ if($('drawer').open){$('notes').textContent=id+(remove?' 已取消关注':' 已加入关注');return}
+ $('toast').hidden=false;$('toast').innerHTML=id+(remove?' 已取消关注':' 已加入本店关注')+' <button id="undo" class="bare">撤销</button>'
+ $('undo').onclick=()=>{saved[s]=prev;persist();hide()}
+ timer=setTimeout(hide,5000)
+}
+function openEditor(){
+ hide();$('find').value=$('ids').value=$('notes').textContent=''
+ $('shopInfo').textContent=$('shop').selectedOptions[0].text+' · 本店共享，添加或移除后立即保存。'
+ editor();$('drawer').showModal()
+}
+function editor(){
+ $('listTitle').textContent='本店已关注 '+list().length+' 个'
+ const term=$('find').value.trim()
+ $('items').innerHTML=rows().filter(x=>(x.title+x.id).includes(term)).sort((a,b)=>Number(list().includes(b.id))-Number(list().includes(a.id))).map(x=>'<div class="spread"><span>'+x.title+'<small>'+x.id+(x.active?'':' · 当期无活动')+'</small></span><button data-id="'+x.id+'">'+(list().includes(x.id)?'取消关注':'＋ 关注')+'</button></div>').join('')||'没有匹配的本店商品'
+}
+$('sample').onclick=()=>{$('ids').value=s?'92001, 92002, 92002, 91003':'91001, 91003, 91004, 91004, 92001'}
+$('add').onclick=()=>{
+ const ids=$('ids').value.split(/[\s,，]+/).filter(Boolean), uniq=[...new Set(ids)]
+ if(!ids.length||uniq.length>500){$('notes').textContent='请填写 1 至 500 个不同的 SPU ID';return}
+ const absent=uniq.filter(x=>!rows().some(row=>row.id===x)),add=uniq.filter(x=>!list().includes(x)&&!absent.includes(x))
+ saved[s]=list().concat(add);persist()
+ $('notes').textContent='新增 '+add.length+' 个，重复或已关注 '+(ids.length-absent.length-add.length)+' 个。'+(absent.length?'本店未匹配 '+absent.join('、'):'')
+ $('ids').value=absent.join(', ')
+}
+for(const el of ['report','items'])$(el).onclick=e=>{const b=e.target.closest('[data-id]');if(b)change(b.dataset.id)}
+$('shop').onchange=()=>{hide();s=$('shop').selectedIndex;f=s!==2&&preferred;resetFilters();remember();show()}
+dates.forEach((id,i)=>$(id).onclick=()=>{d=i;picked.clear();remember();show()})
+$('all').onclick=()=>{if(s!==2)view(false)};$('focus').onclick=()=>view(true)
+$('edit').onclick=openEditor;$('find').oninput=editor;$('close').onclick=()=>$('drawer').close()
+$('see').onclick=()=>{$('drawer').close();resetFilters();view(true)}
+$('query').oninput=$('status').onchange=()=>{picked.clear();show()};$('clear').onclick=()=>{resetFilters();show()}
+$('reset').onclick=()=>{hide();saved=initial();s=d=$('shop').selectedIndex=0;f=preferred=false;resetFilters();persist()}
+if(new URLSearchParams(location.search).get('scope')==='focused'){s=0;preferred=f=true}
+$('shop').selectedIndex=s;resetFilters();show()
+</script></body></html>

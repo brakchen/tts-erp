@@ -205,29 +205,98 @@ def groups(rows, start, end, freq_spu=3, freq_shop=5):
 
 _SHOPS = text(
     """SELECT s.id,coalesce(nullif(s.shop_alias,''),s.account_name,s.shop_id) AS name,
- count(distinct c.job_name) filter(where c.cursor_epoch_ms>0) AS sources,min(c.cursor_epoch_ms) AS ms,max(c.updated_at) AS modified
- FROM commerce.shops s LEFT JOIN integration.sync_cursors c ON c.scope=s.shop_id AND c.job_name IN ('tiktok.orders.success','tiktok.logistics.success','tiktok.after_sales.success')
- WHERE s.platform='tiktok' AND """
-    + authorized_shop_clause("s")
-    + " GROUP BY s.id ORDER BY s.id"
+    s.shop_id FROM commerce.shops s WHERE s.platform='tiktok' AND """
+    + authorized_shop_clause("s") + " ORDER BY s.id"
 )
+
+_HEALTH = text("""
+SELECT x.shop, src.key, c.cursor_epoch_ms AS ms, j.status, j.rows_failed,
+       floor(extract(epoch FROM j.started_at)*1000) AS started, j.audit,
+       EXISTS (
+          SELECT 1 FROM integration.sync_runs u
+          WHERE u.job_name='tiktok.'||src.key AND x.shop=ANY(u.targets)
+            AND u.status IN ('failed','partial','needs_review')
+            AND u.started_at >= now()-interval '30 minutes'
+            AND (c.cursor_epoch_ms IS NULL OR floor(extract(epoch FROM u.started_at)*1000) >= c.cursor_epoch_ms
+                 OR j.run_id IS DISTINCT FROM u.id::text OR j.status <> 'succeeded')
+            AND (j.started_at IS NULL OR j.started_at <= u.started_at OR j.run_id = u.id::text)
+            AND NOT (j.run_id IS NOT DISTINCT FROM u.id::text AND j.status='succeeded'
+                     AND coalesce(j.rows_failed,0)=0)
+       ) AS interrupted,
+       EXISTS (SELECT 1 FROM integration.sync_jobs r
+               WHERE r.job_name='tiktok.logistics' AND r.extra->>'shop_id'=x.shop
+               AND r.status='running') AS updating
+FROM unnest(CAST(:shops AS text[])) x(shop)
+CROSS JOIN (VALUES ('orders'), ('after_sales'), ('logistics')) src(key)
+LEFT JOIN integration.sync_cursors c ON c.scope=x.shop AND c.job_name='tiktok.'||src.key||'.success'
+LEFT JOIN LATERAL (
+    SELECT status,rows_failed,started_at,extra->>'run_id' AS run_id,extra->'logisticsV2' AS audit
+    FROM integration.sync_jobs
+    WHERE job_name='tiktok.'||src.key AND extra->>'shop_id'=x.shop
+      AND status NOT IN ('queued','running')
+      AND coalesce(extra->'logisticsV2'->>'outcome','') <> 'SKIPPED'
+    ORDER BY started_at DESC,id DESC LIMIT 1
+) j ON true
+ORDER BY x.shop,src.key
+""")
+
+
+def source_health(pk, rows, now):
+    times = {}
+    missing, stale, failed = [], [], []
+    logistics = {}
+    for r in rows:
+        valid = r.ms and 0 < r.ms <= int(now.timestamp()*1000)
+        stamp = datetime.fromtimestamp(r.ms/1000, UTC) if valid else None
+        times[r.key] = stamp
+        if not stamp:
+            missing.append(r.key)
+        elif int(now.timestamp()*1000) - r.ms > 1800000:
+            stale.append(r.key)
+        audit = r.audit or {}
+        started = audit.get("startedMs") or r.started
+        bad = r.status == "failed" or r.rows_failed or (
+            r.audit is not None and (
+                audit.get("outcome") != "COMPLETE" or audit.get("published") is not True
+                or audit.get("startedMs") != r.ms
+            )
+        )
+        if r.interrupted or (bad and (not valid or not started or started >= r.ms)):
+            failed.append(r.key)
+        if r.key == "logistics":
+            logistics = {"updating": r.updating, "lastOutcome": audit.get("outcome"),
+                         "failedOrders": audit.get("failedOrders"),
+                         "unprocessedOrders": audit.get("unprocessedOrders")}
+    state = "MISSING" if missing else ("STALE" if stale or failed else "READY")
+    through = None if missing else min(times.values()).astimezone(VN).date() - timedelta(days=1)
+    return {"shopPk": pk, "sourceTimes": times, "completeThrough": through,
+            "missingSources": missing, "staleSources": stale, "failedSources": failed,
+            "state": state, "logistics": logistics}
 
 
 def context(db, shop=None):
     rows = [x for x in db.execute(_SHOPS) if shop is None or x.id == shop]
     if not rows:
         raise HTTPException(404, "Shop is not authorized")
+    sources = defaultdict(list)
+    for row in db.execute(_HEALTH, {"shops": [r.shop_id for r in rows]}):
+        sources[row.shop].append(row)
     now = datetime.now(UTC)
-    stamp = min(r.ms or 0 for r in rows)
-    t = (
-        datetime.fromtimestamp(stamp / 1000, UTC)
-        if all(r.sources == 3 for r in rows)
-        else None
-    )
-    complete = min(t, now).astimezone(VN).date() - timedelta(days=1) if t else None
+    health = [source_health(r.id, sources[r.shop_id], now) for r in rows]
+    included = [h for h in health if h["state"] == "READY"]
+    if included:
+        mode = "FULL" if len(included) == len(rows) else "PARTIAL"
+    else:
+        included = [h for h in health if h["state"] == "STALE"]
+        mode = "HISTORICAL" if included else "UNAVAILABLE"
+    coverage = {"mode": mode, "authorizedCount": len(rows), "includedCount": len(included),
+                "includedShopPks": [h["shopPk"] for h in included], "shops": health}
+    revision = [(h["shopPk"], h["sourceTimes"], h["state"], h["failedSources"],
+                 h["staleSources"]) for h in health]
     return {x.id: x.name for x in rows}, {
         "generatedAt": now,
-        "completeThrough": complete,
-        "stale": not t or now - t > timedelta(minutes=30),
-        "revision": hashlib.sha256(str(rows).encode()).hexdigest(),
+        "completeThrough": min((h["completeThrough"] for h in included), default=None),
+        "stale": mode in ("HISTORICAL", "UNAVAILABLE"),
+        "coverage": coverage,
+        "revision": hashlib.sha256(str(revision).encode()).hexdigest(),
     }

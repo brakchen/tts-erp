@@ -16,8 +16,7 @@ preserves the `/tts` prefix when forwarding to `127.0.0.1:9878` on the productio
 For a developer's local instance, use its configured loopback base URL.
 See the [deployment runbook](../ops/tts-erp.md#部署拓扑) for environment details.
 
-Every endpoint other than the explicitly-public ones requires one of two
-credential kinds:
+Most ERP endpoints accept the credential types below. Some routes require a site user, a device credential or additional checks. The route role alone does not establish access. See [access rules](../design/access-policy-module.md).
 
 - **Programmatic access (unchanged)** — an API key via
   `Authorization: Bearer <key>` or `X-API-Key: <key>` (Chrome extension,
@@ -31,7 +30,7 @@ credential kinds:
 | --- | --- | --- |
 | Service liveness / fingerprint | `GET /healthz` | public |
 | Discover every route | `GET /endpoints` | public |
-| Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | public |
+| Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
 | List shops (→ internal `shop_pk`) | `GET /v2/commerce/channel-accounts` | readonly |
 | Look up shop by upstream shop_id | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | readonly — see [`docs/api/channel-accounts-by-external.md`](channel-accounts-by-external.md) |
@@ -53,9 +52,10 @@ credential kinds:
 | Operator console (HTML) | `GET /v2/pages/manual-costs` | readonly (browser → 302 login) |
 | SPU 盈利看板主表 | `GET /v2/analytics/spu-roi` | readonly — 实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)；业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
 | SPU 实际 ROI 页面 (HTML) | `GET /v2/pages/spu-roi` | readonly (browser → 302 login) |
-| 经营驾驶舱聚合 | `GET /v2/bi/cockpit` | readonly — 窗口汇总和 Top SPU 复用 SPU 盈利引擎。页面传 `profit_basis=shop_comparison` 时，日趋势另含 V15 预测净利。详见[驾驶舱设计](../design/bi-cockpit.md)。 |
+| 经营驾驶舱概览 | `GET /v2/bi/business`、`GET /v2/bi/roi-daily` | readonly，站点会话需 `page:bi-cockpit`。页面并行读取[经营趋势与 ROI](#经营驾驶舱概览) |
+| 兼容聚合与店铺对比 | `GET /v2/bi/cockpit`、`GET /v2/bi/shop-comparison` | readonly。聚合窗口、Top SPU 和独立店铺对比见[驾驶舱设计](../design/bi-cockpit.md) |
 | 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
-| 重点关注 SPU 页面 (HTML) | `GET /v2/pages/focused-spus` | readonly (browser → 302 login) |
+| 重点关注旧书签 | `GET /v2/pages/focused-spus` | 已授权会话 307 转至统一 SPU ROI 关注视图 |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
@@ -69,18 +69,37 @@ credential kinds:
 | Analytics coverage / dump ingest (Chrome ext) | `GET /v2/analytics/sync/coverage`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
-| buy-assistant 退款管理台账（妙手采购助手插件） | `GET\|POST /v2/buy-assistant/refunds`, `PATCH\|DELETE /v2/buy-assistant/refunds/{orderNo}` | GET readonly；写 readwrite；全站共享一份列表 |
+| [财务中心](#财务中心) | `GET /v2/pages/finance`、`GET /v2/finance/*` | 站点会话，readonly 及以上并持有 `page:finance`。API key 单独访问被拒绝 |
+| [售后管理](#售后管理) | `/v2/after-sales/*` | 读取 readonly，跟进 readwrite，站点会话需 `page:after-sales` |
+| 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`（后两项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
+| Monitor 遥测 | `POST /v2/plugin/shops/{shop_id}/telemetry` | readwrite、店铺范围和 Monitor 登记，见 [ERP 转发至 Zabbix](../plugins/monitor/zabbix-monitor.md) |
 | buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
 | TikTok OAuth redirect target (new-shop onboarding) | `GET /v2/oauth/tiktok/callback?code&state` | **public** — see [`docs/api/tiktok-shop-oauth.md`](tiktok-shop-oauth.md) |
 
 店铺展示优先使用非空 `shop_alias`，否则使用 `account_name`。店铺接口继续分别返回这两个字段；广告明细/筛选的 `shop_name` 及盈利接口 `meta.fee.per_shop[].shop_name` 返回按此规则解析的展示名，广告店铺排序也采用该名称。
 
-SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
+### SPU ROI 报表 V2
 
-传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+页面使用 `GET /v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model`，另选下表一组参数。版本号属于报表契约，仅凭路径前缀 `/v2` 无法启用新版。下表权限针对站点会话，另须满足店铺授权。
 
-> **2026-12-13 统计投影下线（逻辑保留待恢复）：** SPU ROI 响应中的统计投影已从主流程解耦。其余全部 `projected_*` 与行级 `projection_*` 字段仍返回但值为 `null`；basis 计数与未结算/风险敞口当前事实键不受影响；`meta.projection` 固定为 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。`projection_lookback_days` 仍接受 `30|90`（非法值 422），但对统计投影不再产生作用。`profit_basis=model` 的 `projected_net_profit` 不受影响。口径与恢复步骤见 `docs/business/spu-profitability.md` §6。
+| 范围 | 追加参数 | 页面权限 | `totals` 统计对象 |
+| --- | --- | --- | --- |
+| 单店全店 | `shop_pk=7` | `page:spu-roi` | 该店完整经营范围，临时 `spu_ids` 只筛明细 |
+| 单店关注 | `shop_pk=7&scope=focused` | `page:spu-roi` 或 `page:focused-spus` | 按当前完整关注名单回看指定日期 |
+| 全部店铺 | `scope=all`，省略 `shop_pk` | `page:spu-roi` | 全部获授权的适用店铺 |
+
+`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数及 V2 中的 `view=table`、`profit_basis=model_projection` 或 `through_yesterday=true` 返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
+
+响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店的 `shopPk`、`focusedCount` 和行级 `isFocused` 为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
+
+`current_net_profit` 是当前净利润。传 `profit_basis=model` 时，明细与汇总的 `net_profit` 和 `projected_net_profit` 是同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，以人民币四位小数字符串返回。用 `forecast_quality` 核对覆盖，有订单但全部缺估值时金额为 null，`profit_status=unavailable`。V2 当前利润排序用 `sort=current_net_profit`，预测排序用 `sort=net_profit`，均先排序再分页。30/90 天历史样本影响风险指标，不改变 V15 预计收支。
+
+**兼容调用。** 省略 `report_version` 时保留旧契约，站点会话必须有 `page:spu-roi`。例如 `shop_pk=7&profit_basis=model` 可读整店预测。旧 `scope=focused&shop_pk=7&profit_basis=model_projection` 保留整店预测汇总，不能用于复现新版关注大盘。精简 `view=table` 与模型参数互斥。
+
+SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。非空概览响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（旧统计投影已下线，V15 估值覆盖另查 `forecast_quality`）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
+
+> 旧统计投影已下线。V15 预测与历史样本指标按[盈利契约](../business/spu-profitability.md)分别解释，不要把所有 `projected_*` 字段一律当成空值。
 
 Key gotchas (read these before writing code):
 
@@ -140,9 +159,11 @@ path classification lives in `tts_erp_v2.access` — unmatched paths default
 to **readwrite**. Handler-level mutation gates consume the same typed
 `AccessGrant`; middleware and handler role checks both enforce the resolved role.
 
+The [generated endpoint list](_generated/endpoints.md) shows route policy only. Handler checks can require a higher tier (for example, TikTok authorization and sync job controls), a user session, or a scoped credential.
+
 Public (API-key auth-exempt) paths: `/healthz`, `/endpoints`, `/openapi.json`,
 `/docs`, `/redoc`, `/docs/oauth2-redirect`, `/v2/auth/login`,
-`/v2/auth/logout`, `/v2/auth/me`, `/static/*`. Docs paths can still be protected
+`/v2/auth/logout`, `/v2/auth/me`, `/v2/oauth/tiktok/callback`, `/static/*`. Docs paths can still be protected
 by `TTS_ERP_DOCS_USER` / `TTS_ERP_DOCS_PASSWORD`; classification uses the
 route-relative path and therefore also covers `/tts/docs` deployments.
 
@@ -156,7 +177,7 @@ route-relative path and therefore also covers `/tts/docs` deployments.
   `page:users`, and — since P1 — every data endpoint mapped in
   `tts_erp_v2/accounts/route_pages.py`); shared endpoints list every
   consuming page as **any-of**, so holding one listed point is enough;
-  API-key credentials are not subject to page permission points
+  API keys do not carry page permissions. Session-only handlers still reject an API key even when its tier meets the route minimum.
 
 Authentication and page permissions are always enforced. The retired
 `TTS_ERP_AUTH_MODE` and `TTS_ERP_PAGE_GATE_MODE` variables are ignored, including
@@ -307,9 +328,11 @@ require valid storage settings. Other query and processing errors remain failure
 | `GET /v2/reporting/purchase-prices` | readonly | `shop_pk`, `q`, `limit`, `offset` → `{total, items}`；`q` 在服务端过滤 `spu_id/title`，`total` 是过滤后、分页前的提交记录数 |
 | `POST /v2/reporting/purchase-prices` | readwrite | body `{"spu_pk"?: int, "spu_id": str, "unit_cost": decimal>0, "currency": str(3 uppercase letters), "valid_from"?: datetime, "note"?: str}` → 201 `PurchasePriceOut`; new callers provide matching `spu_pk` / `spu_id`; external-only identity must be unambiguous; auto-closes the previous effective row for the SPU |
 | `GET /v2/reporting/focused-spus/{shop_pk}` | readonly | `q`, `limit` (default 50), `offset` → `{shopPk, items:[{spuPk,spuId,title,status,createdAt,updatedAt}], total, matchedTotal, limit, offset}`；按 `updated_at DESC, spu_id ASC` 稳定排序 |
-| `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
+| `PATCH /v2/reporting/focused-spus/{shop_pk}` | readwrite | body `{"addSpuIds": [...], "removeSpuIds": [...]}`；单次最多 500 个 ID、整批原子校验、移除为软删除；返回有界 `{shopPk,total,addedSpuIds,removedSpuIds,changes}`。Cookie mutation 必须带 `X-Requested-With: tts-erp` |
 
-Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [`analytics/focused-spus.md`](../design/focused-spus.md)。
+`changes` 仅含实际变化的 `{spuId, active, updatedAt}`。单个反向操作可通过 `undoIfUpdatedAt` 原样传回时间戳，状态或时间不匹配返回 409 `FOCUSED_SPU_CHANGED`。重复增删不刷新更新时间。
+
+Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [关注名单与报表](../design/focused-spus.md)。
 
 采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：当前维护记录
 （`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
@@ -319,8 +342,8 @@ Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数�
 
 商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的历史表名返回 `MANUAL_ENTRY`。
 `/v2/reporting/manual-costs` 的 GET/POST 保留为 `/v2/reporting/purchase-prices`
-的兼容别名。妙手采购价**同步任务**已停用，但已保存的有效历史成交价仍参与上述解析；
-后续采购价由工作台维护，详见[部署手册](../ops/tts-erp.md)。
+的兼容别名。妙手 `miaoshou.purchase_price_clean` 已恢复注册，周期为一小时，人工维护价仍优先。
+实际执行需核对 Worker 版本、任务开关和最近成功记录，详见[部署手册](../ops/tts-erp.md)。
 
 2026-12-03：旧成本快照与粗毛利日报任务、重算实现及其 GET
 `/v2/reporting/cost-snapshots`、`/v2/reporting/profit-daily` 接口已退役；
@@ -366,12 +389,19 @@ sync-worker 周期作业健康展示（dashboard「数据同步状态」卡片�
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.scheduler.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= cycleCritThreshold × interval_seconds` → `severity="crit"`；≥ `cycleWarnThreshold` 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。阈值读运行配置 `sync.status_lights.v1`（默认 2 / 1 个周期，2026-12-11 起）。只读、零上游外呼。 |
-| `GET /v2/sync/freshness?shop_pk=` | readonly | SPU ROI 页头四类同步时间。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：优先取已完成 T+0 轮次（`plugin.ad_sync_runs`）最大 `observed_at`，无轮次回退 `max(plugin.ad_daily.updated_at)`（`seller_id = shop_id`）。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起按最近同步时间判灯：订单 / 物流 / 妙手以 `server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）判 `severity="crit"`；广告消耗用独立 2 小时阈值（2026-12-13 起 T+0 小时级同步）。阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变，且与各源 severity 阈值解耦：距最近同步超过 48h 才为 `true`（广告滞后 2~48h 时 `severity="crit"` 但 `stale_48h=false`）。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
+| `GET /v2/sync/status` | readonly | → `{server_time, jobs: [{job_name, interval_seconds, last_run_at, last_finished_at, last_status, last_error, next_expected_at, lag_seconds, cycles_late, severity}]}`。周期取自 `sync_worker.registry.JOBS` 注册表（单一真相源），运行记录取自 `integration.sync_jobs`（tiktok 作业按 shop 扇出多行，按 job_name 聚合取最新一行）。红灯规则：`now - last_run_at >= cycleCritThreshold × interval_seconds` → `severity="crit"`；≥ `cycleWarnThreshold` 周期 `"warn"`；周期内 `"ok"`；从未运行或注册表外 job `"unknown"`。阈值读运行配置 `sync.status_lights.v1`（默认 2 / 1 个周期，2026-12-11 起）。只读、零上游外呼。 |
+| `GET /v2/sync/freshness-overview` | readonly | [全局与分店判灯](../ops/analytics-sync.md#如何判断单店是否滞后)。AppShell 全局同步进度。广告消耗、广告状态、订单、售后与汇率分别判灯。可展开核对广告采集的店铺明细。时间和严重度由服务端返回。 |
+| `GET /v2/sync/freshness?shop_pk=` | readonly | 单店四类同步时间，与全局进度的来源集合不同。→ `{server_time, shop_pk, shop_id, sources: [{key, label, synced_at, scope, basis, job_name, last_status, severity, detail, stale_48h}]}`，`sources` 固定为 `ads` / `orders` / `logistics` / `miaoshou`。广告：优先取已完成 T+0 轮次（`plugin.ad_sync_runs`）最大 `observed_at`，无轮次回退 `max(plugin.ad_daily.updated_at)`（`seller_id = shop_id`）。订单 / 物流：该店 `integration.sync_jobs` 中 `extra.shop_id` 归因的最近成功 `finished_at`（`tiktok.orders` / `tiktok.logistics`）；尚无归因行时回退 `integration.sync_cursors.updated_at`（`scope=shop_id`）。妙手：注册表内 `miaoshou.*` 最近一次成功，`scope="system"`。2026-12-04 起按最近同步时间判灯：订单 / 物流 / 妙手以 `server_time - synced_at > defaultStaleHours`（运行配置 `sync.status_lights.v1`，默认 48h，2026-12-11 起可配）判 `severity="crit"`；广告消耗用独立 2 小时阈值（2026-12-13 起 T+0 小时级同步）。阈值及以内为 `ok`；`synced_at=null` 为 `unknown`。`stale_48h` 字段保持字面 48 小时口径不变，且与各源 severity 阈值解耦：距最近同步超过 48h 才为 `true`（广告滞后 2~48h 时 `severity="crit"` 但 `stale_48h=false`）。不返回 `warn`，最近失败只反映在 `last_status` / `detail`，不改变颜色。未知 `shop_pk` 为 404。只读、零上游外呼。前端不得自行计算阈值，只按字段渲染颜色和滞后提醒；控制台 `/v2/sync/status` 仍按作业周期判灯（阈值同源配置）。 |
 | `GET /v2/sync/jobs` | readwrite | 周期任务管理页的数据源：返回 `JOBS` 定义、`enabled` 启停状态、最近运行状态，以及可手动选择的 TikTok 店铺列表（保留 `account_name`，附带可空 `shop_alias` 供页面优先展示）。启停状态持久化在 `integration.sync_cursors` 的保留命名空间 `scheduler.job_controls`。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理 HTML 页面（侧边栏入口）。页面可查看任务；readwrite 会话可立即执行任务、切换周期启停。 |
+| `GET /v2/admin/sync-jobs/{job_name}/runs` | readwrite | 仅对任务列表中 queued 为真的任务开放。按批次 ID 倒序，limit 默认 20，最大 100。将 next_cursor 用作下一页 cursor，空值表示末页。 |
+| `GET /v2/admin/sync-jobs/{job_name}/runs/{run_id}` | readwrite | 按目标和尝试查看安全摘要。利润预测每次尝试的 forecast_run_ids 仅列出已有的 daily、intraday、shadow 业务 UUID，顶层 run_id 仍是队列号。任务与批次不匹配返回 404。运行中只能查看进度。 |
+| `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/review` | admin | 携带详情中的 claim_id（旧批次显式传 null）与 stop_evidence，把已核实停止的 running 转为 needs_review。 |
+| `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/resolve` | admin | 仅 needs_review。提交 claim_id、stop_evidence、audit_evidence、business_evidence、external_evidence、outcome（succeeded 或 failed）和 failures。确认终态不提交新批次。 |
+| `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/replay` | admin | 提交 claim_id、reason。仅对已人工确认全量失败的原批次创建一个关联批次，返回新 run_id 和 replay_of。三项操作均要求 Cookie CSRF，状态、领取标识冲突或执行仍活跃返回 409，任务不匹配返回 404。 |
+| `POST /v2/admin/sync-jobs/{job_name}/runs/{run_id}/cancel` | readwrite | Cookie 请求需 CSRF 头。提交 reason（去除首尾空白后 1–300 字），仅排队中可取消。已取消返回原终态，其余状态 409。操作人与理由写入独立审计，不在详情公开。 |
 | `PATCH /v2/admin/sync-jobs/{job_name}/enabled` | readwrite | body `{"enabled": false}`：启用/停用周期 tick。只影响 APScheduler 自动触发；手动触发仍可执行。Cookie mutation 必须带 `X-Requested-With: tts-erp`。 |
-| `POST /v2/admin/sync-jobs/{job_name}/trigger` | readwrite | body 可选 `{"shop_id": "..."}`。TikTok 店铺级任务传 `shop_id` 时只跑该店，省略则按当前授权店铺 fan-out；系统级任务不接受 `shop_id`。返回 200 accepted。订单、商品、物流、售后、订单详情及财务提交到 Worker，返回 run_id，同名活动批次或待核对返回 409。其余任务提交 API 后台，run_id 为空。最终运行结果异步写 `integration.sync_jobs`，调用方需稍后刷新状态查看。 |
+| `POST /v2/admin/sync-jobs/{job_name}/trigger` | readwrite | body 可选 `{"shop_id": "..."}`。TikTok 店铺级任务传 `shop_id` 时只跑该店，省略则按当前授权店铺 fan-out；系统级任务不接受 `shop_id`。返回 200 accepted。订单、商品、物流、售后、订单详情、财务、汇率、店铺费率、商品主图镜像、采购助手供应商过期软删除、原始数据冷归档和利润预测提交到 Worker，返回 run_id，同名活动批次或待核对返回 409。其余任务提交 API 后台，run_id 为空。最终运行结果异步写 `integration.sync_jobs`，调用方需稍后刷新状态查看。 |
 
 ```bash
 curl -sS -H "X-API-Key: $TTS_ERP_RO_KEY" \
@@ -421,10 +451,10 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
-| `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API。标准页默认越南今天。「今天」将 `w_start` 和 `w_end` 都设为越南当天。 |
-| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与正式 V15 订单贡献。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
-| `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。与 SPU ROI 共用 React 盈利汇总、表格和分页。关注清单由既有 focused API 持久化。默认「全部历史」含越南当天。「今天」与 SPU ROI 使用相同的越南日期。 |
+| `GET /v2/pages/manual-costs` | readonly | React 采购工作台。查缺失成本、维护与导入采购价。未登录浏览器跳转登录页。 |
+| `GET /v2/pages/spu-roi` | readonly | 统一入口。按授权开放全店经营和重点关注。没有日期偏好或指定日期时默认越南今天。 |
+| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 默认最近 7 日，含越南今天。经营概览使用成对日期或全部时间，未结清利润另选收盘日与批次。原 `/v2/bi/cockpit` 的单边日期能力仅适用于兼容接口。 |
+| `GET /v2/pages/focused-spus` | readonly | 旧书签以 307 跳到 `spu-roi?scope=focused`，保留部署前缀、店铺和日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
 | `GET /v2/pages/runtime-configs` | readwrite | 运行配置台：创建草稿、发布/恢复版本及加密 secret 引用。 |
@@ -604,17 +634,53 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view`。查询参数 `ad_delivery`（`all` 默认 / `active` 只看投放中 / `inactive` 看其余全部）只收窄明细行与明细总数，不改变整店大盘 `totals` |
-| `GET /v2/pages/spu-roi` | readonly HTML | 标准 SPU 盈利页面 |
-| `GET /v2/pages/focused-spus` | readonly HTML | 重点关注 SPU 页面 |
+| `GET /v2/analytics/spu-roi` | readonly | SPU 盈利主表、完整范围 `totals` 与 meta。支持 `scope=all`（省略 `shop_pk`）查询全部授权店铺，经营日期和预测窗口统一使用越南时间（`Asia/Ho_Chi_Minh`），与单店查询保持一致。默认明细查询不限制商品状态（含精确 `spu_ids`、搜索与关注范围）；`listed_only=true` 才只返回 ACTIVATE（已上架），`delisted_only=true` 只返回下架白名单（含 SELLER_DEACTIVATED），两者互斥。不再接受 `include_all` / `fee_rate` 作为查询条件；默认活动范围排除无活动商品，精确 `spu_ids` 与关注范围保留无活动商品，费率统一使用店铺实测 / 基线。带 `shop_pk` 时同一响应额外返回件数加权的 `items[].priceStats`/`priceCoverage` 与 `totals.priceStats`/`totals.priceCoverage`（采购/原价/实付 × 均值/中位数，CNY 四位小数或 `null`），并接受六个独立排序标识 `purchasePriceMean`、`purchasePriceMedian`、`originalSalePriceMean`、`originalSalePriceMedian`、`paidPriceMean`、`paidPriceMedian`；契约见 [`../design/spu-price-statistics.md`](../design/spu-price-statistics.md)。每行另附当前广告投放状态 `ad_delivery`：`code` ∈ `active`（投放中）/`inactive`（未投放）/`unobserved`（尚未同步）/`none`（无投放记录），含 `activeCampaignCount`、`linkedCampaignCount`、`observedCampaignCount`、`detail`、`observedAt`、`isStale`；这是与报表日期窗口无关的当前态，campaign→SPU 链接取 ad_daily 每个完整归属键的最新日报商品状态，`excluded` 的链接不计入在投，per-campaign 状态解释唯一出口为 `campaign_status_view`。查询参数 `ad_delivery`（`all` 默认 / `active` 只看投放中 / `inactive` 看其余全部）只收窄明细行与明细总数，不改变[所选经营范围](#spu-roi-报表-v2)的 `totals` |
+| `GET /v2/pages/spu-roi` | readonly HTML | 统一经营与关注视图 |
+| `GET /v2/pages/focused-spus` | 307 | 已授权的旧入口跳转至重点关注视图 |
 
 主端点的 `totals` 返回完整入选范围的 `net_revenue`（当前净收入）和
 `cogs_total`（总采购成本），均为 CNY 四位小数字符串，不受分页影响；
 空范围为 `"0.0000"`。`strict_full_loss_cost` 是总采购成本的其中项。
-字段矩阵见 [技术契约 §6.7](../design/spu-profitability-technical-design.md)，
+字段矩阵见 [技术契约的响应说明](../design/spu-profitability-technical-design.md)，
 成本口径与示例见 [业务 §5.4](../business/spu-profitability.md#54-当前成本利润与-roi)。
 
 鉴权沿用本文件前文的 readonly 角色矩阵、API key/session 方式、限流和标准错误；盈利 GET 不写入数据。`/v2/analytics/sync/*` 是 Chrome 扩展 ingest 的另一组 readwrite+scope API，不属于盈利查询契约。
+
+### 财务中心
+
+`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询昨天结束的七天，可选「全部」或跨日期查单。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
+
+| GET 子路径 | 查询目的 |
+| --- | --- |
+| `bootstrap`、`overview` | 筛选项与概览 |
+| `lookup`、`orders`、`order` | 跨日期定位、订单列表与明细 |
+| `transactions`、`transaction`、`components` | 交易及费用构成 |
+| `statements`、`statement`、`payouts`、`payout` | 账单与打款列表、详情 |
+
+调用时先取 `bootstrap`，后续读取复用其 `as_of`。自定义日期最多 93 天。`all_time=true` 时省略 `start` 和 `end`。财务中心读取 `finance_next`，金额由服务端换算为人民币。不同报表的日期轴、账单修订与经营报表读源见[财务直查与并行核对](../design/finance-direct.md)。
+
+账单详情中 `statementId` 指向保留交易明细的账单，`aliasId` 是归并的运费单列账单号，未归并时为 null。两个编号都可查，金额只计一次。归并限财务中心，详见[归并条件](../design/finance-direct.md#运费分列期间的账单核对)。
+
+### 售后管理
+
+`GET /v2/pages/after-sales` 默认进入异常监控。`GET /v2/after-sales/cohorts` 与 `GET /v2/after-sales/cohorts/evidence` 分别查询签收批次与证据。查看需要售后页权限，跟进还需 readwrite。签收统计先按店判断订单、物流和售后来源，再按实际参与店铺计算共同水位。提醒规则和切换条件见[售后运维](../ops/after-sales-v2.md)。
+
+#### 售后签收统计覆盖范围
+
+`GET /v2/after-sales/shops` 默认返回有授权的店铺。加 `includeCohortStatus=true` 时返回 `shops` 和 `readyShopPks`，后者只包含 `READY` 店铺。全店签收批次缺少水位时可切换单店，清除原截止日与 SPU，核对该店最新成熟窗口。
+
+核对 `watermark.coverage` 的 `mode`、`authorizedCount`、`includedCount`、`includedShopPks` 和 `shops`。全店选择覆盖授权店铺，实际进入签收统计的范围由数据完整性决定。申请监控仍保留授权集合。
+
+| 模式 | 签收批次如何解释 |
+| --- | --- |
+| `FULL` | 授权范围全部新鲜 |
+| `PARTIAL` | 仅纳入新鲜店，返回 `PARTIAL_COVERAGE` 警告。不能当作全部店铺的统计 |
+| `HISTORICAL` | 没有新鲜店，仅返回有完整历史的店，`stale=true`。仅用于查看历史 |
+| `UNAVAILABLE` | 列表无可用水位，返回 HTTP 503，响应保留 `detail` 并附 `watermark` |
+
+每店包含 `shopPk`、`state`、`completeThrough`、`sourceTimes`、`missingSources`、`staleSources`、`failedSources` 和 `logistics`。三路键为 `orders`、`after_sales`、`logistics`。来源时间为带时区时间或 null。任一缺失或无效时为 `MISSING`，否则超过 30 分钟或存在未恢复失败时为 `STALE`，其余为 `READY`。物流更新中标记不改变 `revision`。
+
+证据请求须带目标 `shopPk`、原 `revision`、`signedTo` 和相同的 `days`、`metric`，用 `period=current` 或 `baseline` 区分本期与基线。从全店列表进入证据时加 `allScope=true`。店铺不再参与或快照已变时返回 409 `SNAPSHOT_CHANGED`，先刷新列表。列表本身不接受 `allScope=true`。
 
 ### 已退役：SPU 利润劣化告警
 
@@ -758,55 +824,12 @@ SPU 盈利主表每行的 `ad_delivery` 是同一状态解释按 SPU 关联计�
 生产上线先由人工执行 `0078_ad_campaign_status` 迁移及 API 发布，再发布插件。
 旧插件 `daily/today` 无需同步升级；新插件遇旧服务端拒绝须保留失败，不得记录成功。
 
-### buy-assistant 退款管理（`/v2/buy-assistant/refunds`）
-
-buy-assistant（妙手 ERP 采购助手）插件「退款管理」tab 的后台留存。
-记录是**运营手工维护的台账**（点「取消出货信息」自动记录或手工录入订单号），
-与 TikTok 抓取的售后事实（plugin.after_sales）无关。全站共享一份列表：
-ERP 数据查看页（cookie 会话）与插件（API key）读写同一份台账；
-`createdBy` 记录创建者（`user:<用户名>` 或 `key:<哈希前缀>`），仅用于展示溯源。
-GET 需 **readonly**，写需 **readwrite**。
-
-#### `GET /v2/buy-assistant/refunds?limit=1000`
-
-按创建时间倒序返回记录（上限 5000）。响应 `data.records[]`：
-
-```json
-{"orderNo": "5789...", "returned": false, "source": "hook",
- "createdBy": "key:<哈希前8位>",
- "createdAt": "2026-11-30T08:00:00+00:00", "updatedAt": "..."}
-```
-
-`source` ∈ `{hook, manual}`：hook = 「取消出货信息」点击自动记录。
-
-#### `POST /v2/buy-assistant/refunds`
-
-批量添加，按 `order_no` 幂等去重；已存在的订单号跳过，
-不覆盖其 `returned` 状态。Body：
-
-```json
-{"records": [{"orderNo": "5789...", "source": "hook",
-              "createdAt": "2026-11-30T08:00:00Z"}]}
-```
-
-- `records` 1–500 条；`createdAt` 可选（须带时区，缺省为服务器时间），
-  用于插件本地历史记录迁移时保留原始时间
-- 响应 `data`：`{"added": [...], "existing": [...]}`（按输入顺序）
-
-#### `PATCH /v2/buy-assistant/refunds/{orderNo}`
-
-Body `{"returned": true}`；记录不存在返回 404 `NOT_FOUND`。
-
-#### `DELETE /v2/buy-assistant/refunds/{orderNo}`
-
-删除一条记录；不存在返回 404 `NOT_FOUND`。
-
 ### buy-assistant 支揽率供应商台账（`/v2/buy-assistant/suppliers`）
 
 buy-assistant 插件在 1688 以图搜款结果页为每张卡片注入「支揽率」按钮，
 点击后调详情页 shopcard 接口拿到支揽率等店铺指标并上报本端点留存；
 图搜页扫描时按店铺名批量 GET，有记录直接展示，没有才显示按钮。
-全站共享一份台账（与退款台账同策略），GET 需 **readonly**，写需 **readwrite**。
+全站共享一份台账（站点会话需 `page:buy-assistant-suppliers`，仅继承已有供应商访问授权，插件凭据沿用原档位），GET 需 **readonly**，写需 **readwrite**。
 
 身份键是稳定的卖家身份：有数字 `sellerUserId` 时用 user:<sellerUserId>（同一卖家
 `b2b-...` 后缀变化不会新增行），否则用登录名 member:<sellerMemberId>。
@@ -1131,7 +1154,7 @@ The analytics_sync sub-API uses its own envelope
 
 ## Creating / managing API keys
 
-Use `api_keys.py` (talks to PG directly, table `security.api_keys`):
+Use [`api_keys.py`](../../api_keys.py) with the intended database configured. It connects directly to `security.api_keys`. See [key lifecycle and supported options](../design/api-key-auth-design.md) before making changes.
 
 ```bash
 # create a readonly key
@@ -1285,7 +1308,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | --- | --- | --- |
 | `GET /healthz` | public | stable |
 | `GET /endpoints` | public | stable |
-| `GET /openapi.json`, `/docs`, `/redoc` | public | stable (consider proxy-restricting in prod) |
+| `GET /openapi.json`, `/docs`, `/redoc` | ERP key exempt | HTTP Basic Auth when `TTS_ERP_DOCS_USER` and `TTS_ERP_DOCS_PASSWORD` are configured |
 | `GET /v2/commerce/*` | readonly | v2 |
 | `GET /v2/reporting/*` | readonly | v2 |
 | `POST /v2/reporting/purchase-prices` | readwrite | v2 |
@@ -1392,22 +1415,33 @@ current price even when it comes from retained transaction history.
 偏差为正表示高估。核对只按原批次订单取最新观测，重新打开的账单会退出已确认集合。
 任一范围内缺少对应 V14 预测时，该范围的 V14 指标为 null。部分确认的差额不代表整批误差。
 
+### 经营驾驶舱概览
+
+现行[页面](../../frontend/src/pages/bi-cockpit/index.tsx)并行请求下列两个只读接口。均可传 `shop_pk`。`start_date` 和 `end_date` 按越南自然日计算且包含首尾，两端须同时提供或同时省略。只传一端或起始晚于截止返回 422，店铺不存在或未获授权返回 404。页面首次选「最近 7 日」，含今天。选择「全部时间」时省略两端。
+
+| 请求 | 主要返回 | 如何核对 |
+| --- | --- | --- |
+| `GET /v2/bi/business` | `range`、`series`、`comparison`、`empty`、`sources`、`forecast_quality`、`history_at`、`calculated_at` | 对比表不含逐店 `days`。每日趋势取 `series`。选单店后趋势只计该店，对比表仍保留对比范围合计。 |
+| `GET /v2/bi/roi-daily` | `range`、`series`、`data_source`、`calculated_at` | 四个 ROI 按日计算。`preagg` 取日级汇总，`engine` 走实时引擎。与经营接口各自使用只读快照。 |
+
+「3 至 8 店」指店名起始的店号，详见[对比名单](../design/bi-cockpit.md#对比名单和趋势范围)。全部店铺模式下，当前经营趋势覆盖授权范围，预测趋势取对比名单。比较时先核对店铺范围、日期与估值覆盖。
+
 ### 经营驾驶舱店铺对比
 
 经营驾驶舱的 `GET /v2/bi/shop-comparison` 使用与原驾驶舱相同的只读页面权限。
 除 `period` 外可传 `start_date` 与 `end_date`（必须成对出现，起始不得晚于截止，否则 422）：
 两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 `week`）按越南自然日切分。`week` 和 `month` 分别取含今天的 7 日和 30 日，`today` 取当天已有数据。
-点击「今天」时，页面向 `shop-comparison` 和 `cockpit` 传入相同的 `start_date` 和 `end_date`，两者都取点击时的越南日期。
-经营概览 `profit_basis=shop_comparison` 返回 `sources` 和 `forecast_quality`，SPU ROI 和重点关注的模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
+「今天」对应 `start_date`、`end_date` 均为越南当天。独立对比接口仍供兼容调用，页面的对比表直接取 `business.comparison`。
+经营概览 `business` 与兼容聚合 `cockpit?profit_basis=shop_comparison` 均 返回 `sources` 和 `forecast_quality`，SPU ROI 两个视图的非空模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
 
-页面选择「全部时间」时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。旧客户端显式传 `through_yesterday=true` 时仍可截到昨日，显式日期优先。
+兼容接口查询全部时间时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。旧客户端显式传 `through_yesterday=true` 时仍可截到昨日，显式日期优先。
 本期截止日不早于越南当天时，`rangeLabel` 追加「本期含今日截至当前」。
 接口只计算本期窗口，不返回上期指标、上期计数或上期差额。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
-3 店至 8 店店号开头的店铺。`current` 为期间指标，`days` 按日期排列。
+3 至 8 店店号开头的 TikTok 店铺。别名为空时使用账号名称。`current` 为期间指标，`days` 按日期排列。
 金额为人民币十进制字符串。已确认结算沿用留档成本和汇率，已确认回收的货本为零。
-其余订单优先采用可核实的成本，通常取所属商品的当前人民币维护价，缺价的出单件数以
+其余订单优先采用可核实的成本。采购单价先查有效维护价，再查同店同 SPU 已核实的成交价。仍缺价的出单件数以
 `defaultPurchaseUnitCost`（默认 40 元/件）估算。采购成本按已付款订单计算。总成本另含取消全损货本
 和广告成本，净利与广告保本 ROI 使用该成本口径。
 无解的比率为 null。
@@ -1437,10 +1471,10 @@ current price even when it comes from retained transaction history.
 `total_count` 等于已核算或正式预测的 `covered_count`、补估的 `estimated_count` 及未计入的 `missing_count` 之和。
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
-驾驶舱页面向 `GET /v2/bi/cockpit` 传 `profit_basis=shop_comparison`。净收入、净利、
-广告花费与每日净利使用与店铺对比相同的实时计算、店铺当地日界和人工维护采购价。日期及店铺范围
-相同的情况下，两块净利采用相同口径。`series[].forecast_profit` 为上述每日预测净利（四位小数的人民币字符串或 null）。
-全店预测覆盖对比表内有权查看的 3 至 8 店，单店请求仅计该店。省略参数时保留原接口，不附加预测字段。
+兼容接口 `GET /v2/bi/cockpit` 允许单边日期。显式传 `profit_basis=shop_comparison` 时返回 `series[].forecast_profit`（四位小数的人民币字符串或 null）。经营日统一按越南时间，全部店铺的预测取对比名单，单店只计所选店铺。不传该参数时保留旧聚合响应。当前概览请求和日期规则见[经营驾驶舱概览](#经营驾驶舱概览)。
 
+### 管理页批次摘要
 
-SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（统计投影下线期间 `meta.projection` 为 offline 占位，不再携带 `timezone`，见上文 2026-12-13 标注）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
+`GET /v2/sync/jobs` 仍需 readwrite。每项 latest_run 可为空，有值时仅含 run_id、source、status，优先返回同名排队、执行或待核查批次，否则返回最近批次。last_status 是独立业务审计，next_expected_at 不能证明实际调度时间。暂停定时不撤回已排队任务。手动触发以返回的 run_id 核对，409 重新读取，网络中断后先核对再决定，禁止自动重提。
+
+批次详情 reviews 仅管理员可见动作与时间，其他角色收到空数组。核查证据、凭据及消息正文不对外返回。续期和售后提醒不接受店铺参数。未确认的外部结果进入 needs_review，详见[复查清单](../ops/system-jobs-followups.md)。

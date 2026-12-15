@@ -38,7 +38,7 @@
 
 - `tts_erp_v2/commerce/shop_access.py:8–34`：credential/provider/external ID/service/App/revision 资格；`tests/_job_invocation.py::authorize_test_shop` 已是现有复用入口。
 - `tts_erp_v2/api/v2/commerce.py:87`、`ad_daily.py:29–35`、`reporting.py:100–103`、`intercept.py:828–836`：授权查询范围；未命中不等于 ingestion 或金额公式错误。
-- `tts_erp_v2/api/v2/admin.py:619–650`、`docs/plans/2026-10-31-shop-onboarding-design.md:119`：名称/地区只读及管理视图合同。
+- `tts_erp_v2/api/v2/admin.py:619–650`、`docs/archive/2026-12-15/plans/2026-10-31-shop-onboarding-design.md:119`：名称/地区只读及管理视图合同。
 - `tts_erp_v2/api/v2/oauth.py:119–141`、`proxy/tiktok_oauth.py:156–197`：逐店 App 与单目标 state；`proxy/token_service.py:137`：shop_pk 参数。
 - `tests/api/test_style_tokens.py:70–94` 对比 `tts_erp_v2/static/css/common.css:32–44`：只扫描 root 的检查器遗漏局部属性。
 

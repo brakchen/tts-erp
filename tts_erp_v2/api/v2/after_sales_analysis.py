@@ -5,6 +5,8 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -27,8 +29,16 @@ DB = Annotated[Session, Depends(get_session)]
 
 
 @router.get("/shops")
-def shops(db: DB):
-    return context(db)[0]
+def shops(db: DB, includeCohortStatus: bool = False):
+    names, watermark = context(db)
+    if includeCohortStatus:
+        return {
+            "shops": names,
+            "readyShopPks": [
+                row["shopPk"] for row in watermark["coverage"]["shops"] if row["state"] == "READY"
+            ],
+        }
+    return names
 
 
 @router.get("/cohorts")
@@ -57,8 +67,22 @@ def cohorts(
     through = wm["completeThrough"]
     if allScope and not request.url.path.endswith("/evidence"):
         raise HTTPException(422, "INVALID_SCOPE")
+    if spuPk is not None and not db.scalar(
+        text("SELECT 1 FROM commerce.products_spu WHERE id=:p AND shop_pk=ANY(:shops)"),
+        {"p": spuPk, "shops": [shopPk] if shopPk else list(shops)},
+    ):
+        raise HTTPException(404)
+    evidence = request.url.path.endswith("/evidence")
+    if evidence and (not shopPk or not signedTo or not revision):
+        raise HTTPException(422, "Missing scope")
+    coverage = wm["coverage"]
+    shops = {pk: shops[pk] for pk in coverage["includedShopPks"]}
+    if evidence and shopPk not in shops:
+        raise HTTPException(409, "SNAPSHOT_CHANGED")
     if not through:
-        raise HTTPException(503, "MISSING_SOURCE_WATERMARK")
+        return JSONResponse(status_code=503, content=jsonable_encoder(
+            {"detail": "MISSING_SOURCE_WATERMARK", "watermark": wm}
+        ))
     last = through - timedelta(days=14)
     end = signedTo or last
     if days not in (7, 14, 28) or end > last:
@@ -92,11 +116,6 @@ def cohorts(
             )
         ).encode()
     ).hexdigest()
-    if spuPk is not None and not db.scalar(
-        text("SELECT 1 FROM commerce.products_spu WHERE id=:p AND shop_pk=ANY(:shops)"),
-        {"p": spuPk, "shops": [shopPk] if shopPk else list(shops)},
-    ):
-        raise HTTPException(404)
     if request.url.path.endswith("/evidence"):
         if not shopPk or not signedTo or not revision:
             raise HTTPException(422, "Missing scope")
@@ -169,6 +188,9 @@ def cohorts(
         )
     )
     warnings = [{"code": "STALE_SOURCE", "count": None}] if wm["stale"] else []
+    excluded = coverage["authorizedCount"] - coverage["includedCount"]
+    if excluded:
+        warnings.append({"code": "PARTIAL_COVERAGE", "count": excluded})
     warnings.extend(
         {"code": k, "count": v} for k, v in db.execute(text(QUALITY_SQL), params) if v
     )
@@ -225,6 +247,8 @@ def monitor_data(
         raise HTTPException(422, "INVALID_FILTER")
     rows = monitor.read_cases(db, shops, start, end)
     if overview:
+        if shopPk is not None:
+            _, wm = context(db, shopPk)
         return dict(
             watermark=wm,
             **monitor.overview(rows, shops, shopPk, reason, spuPk, spuIdSearch),
@@ -248,9 +272,11 @@ def monitor_data(
         )
     }
     reviews = []
-    if wm["completeThrough"] and not groupKey:
-        for shop in shops:
-            for rate in rate_groups(db, shop, wm["completeThrough"]):
+    ready = {h["shopPk"]: h["completeThrough"] for h in wm["coverage"]["shops"]
+             if h["state"] == "READY"}
+    if not groupKey:
+        for shop, through in ready.items():
+            for rate in rate_groups(db, shop, through):
                 rate.pop("facts")
                 ev = events.get(rate["groupKey"])
                 if ev:
@@ -326,7 +352,7 @@ def monitor_data(
                 version=ev.version,
                 owner=ev.owner,
                 reviewOn=ev.review_on,
-                closeSuggested=ev.close_suggested and not wm["stale"],
+                closeSuggested=ev.close_suggested and ev.shop_pk in ready,
             )
         if groupKey == g["groupKey"]:
             if revision != wm["revision"]:

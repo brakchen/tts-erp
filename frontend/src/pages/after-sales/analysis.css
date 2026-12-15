@@ -183,3 +183,7 @@
     scroll-margin-block: 100px;
   }
 }
+
+.cohort-coverage { margin-block: .75rem; font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }
+.cohort-coverage summary { cursor: pointer; }
+.cohort-coverage details[open] { border-inline-start: 3px solid currentColor; padding-inline-start: .75rem; }

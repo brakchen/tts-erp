@@ -291,6 +291,19 @@ def test_v2_cycle_and_delivery(db_session):
 
         token, _ = send(range(5))
         assert send(range(5)) is None
+        assert (
+            reserve(
+                db,
+                shop,
+                "TEST_shop",
+                "fit",
+                2,
+                set(range(5)),
+                now + timedelta(hours=1),
+                config,
+            )
+            is None
+        )
         db.execute(
             text(
                 "UPDATE after_sales.monitor_outbox SET status='failed' WHERE token=:token"
@@ -410,3 +423,132 @@ def test_v2_published_switch(db_session, monkeypatch, alert_config):
     assert job.run_scheduled(db_session, sender=fake)["failed"] == 1
     assert job.run_scheduled(db_session, sender=fake)["sent"] == 1
     assert attempts == ["TEST_idempotent", "TEST_idempotent"]
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("lost", "needs_review"),
+        ("ledger", "needs_review"),
+        ("rejected", "failed"),
+        ("oversize", "failed"),
+        ("success", "succeeded"),
+        ("empty", "skipped"),
+        ("preview", "skipped"),
+        ("outbox_lost", "needs_review"),
+    ],
+)
+def test_queued_alert_boundaries(db_session, monkeypatch, alert_config, case, expected):
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.sync_worker import queue
+
+    if case != "empty":
+        _seed_hits(db_session, 2)
+    db_session.commit()
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    calls = []
+
+    def fake(*args):
+        calls.append(args[-1])
+        if case in ("lost", "outbox_lost"):
+            raise TimeoutError("TEST_private")
+        if case == "oversize":
+            raise NotificationError("WEBHOOK_PAYLOAD_TOO_LARGE")
+        if case == "rejected":
+            raise NotificationError("FEISHU_SIGNATURE_REJECTED")
+        return 200
+
+    if case == "ledger":
+
+        def fail(**kwargs):
+            raise RuntimeError("TEST_private")
+
+        monkeypatch.setattr(job, "_record_send", lambda *args, **kwargs: fail())
+    if case == "preview":
+        monkeypatch.setattr(job, "load_alert_config", lambda s: None)
+    if case in ("preview", "outbox_lost"):
+        monkeypatch.setattr(
+            job, "load_v2", lambda s: {"previewOnly": case == "preview", "version": 2}
+        )
+        monkeypatch.setattr(
+            job,
+            "evaluate",
+            lambda *args: (
+                [] if case == "preview" else [("TEST_notice", "TEST_private")]
+            ),
+        )
+        if case == "outbox_lost":
+            with factory.begin() as s:
+                s.execute(
+                    text("""INSERT INTO after_sales.monitor_outbox(token,shop_pk,reason,level,orders,status,reserved_at,message)
+                    VALUES ('TEST_notice',1,'TEST',1,'{}','sending',now(),'TEST_private')""")
+                )
+    original = job.run_scheduled
+    monkeypatch.setattr(
+        job, "run_scheduled", lambda s: original(s, sender=fake, now=_NOW)
+    )
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    rid = queue.submit(factory, job.JOB_NAME, "scheduled")
+    with pytest.raises(queue.Busy):
+        queue.submit(factory, job.JOB_NAME, "manual")
+    queue.dispatch(factory, job.JOB_NAME)
+    with factory() as s:
+        assert (
+            s.scalar(
+                text("select status from integration.sync_runs where id=:rid"),
+                {"rid": rid},
+            )
+            == expected
+        )
+        audit = s.execute(
+            text(
+                "select status,extra from integration.sync_jobs where extra->>'queue_run_id'=:rid"
+            ),
+            {"rid": str(rid)},
+        ).one()
+        assert audit.extra["queue_attempt"] == 1 and "TEST_private" not in str(audit)
+        assert audit.status == ("failed" if expected == "needs_review" else expected)
+        if case == "outbox_lost":
+            assert (
+                s.scalar(
+                    text(
+                        "select status from after_sales.monitor_outbox where token='TEST_notice'"
+                    )
+                )
+                == "unknown"
+            )
+    if expected == "needs_review":
+        with pytest.raises(queue.Busy):
+            queue.submit(factory, job.JOB_NAME, "scheduled")
+        with factory.begin() as s:
+            assert job.reconcile_delivery(s, rid, delivered=True)
+            if case == "outbox_lost":
+                assert (
+                    s.scalar(
+                        text(
+                            "select status from after_sales.monitor_outbox where token='TEST_notice'"
+                        )
+                    )
+                    == "sent"
+                )
+            else:
+                assert (
+                    s.scalar(
+                        text("""SELECT count(*) FROM after_sales.reason_alert_send_cases c
+                               JOIN after_sales.reason_alert_sends s ON s.id=c.send_id
+                               WHERE s.sent_at=:attempted"""), {"attempted":_NOW}
+                    )
+                    >= 2
+                )
+    if case == "success":
+        queue.submit(factory, job.JOB_NAME, "scheduled")
+        queue.dispatch(factory, job.JOB_NAME)
+    assert len(calls) == int(case not in ("empty", "preview"))

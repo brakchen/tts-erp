@@ -30,9 +30,9 @@ MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
     "dashboard", "intercept-stats", "shops",
     "ad-daily", "sync-jobs", "users", "runtime-configs",
     "manual-costs", "login",
-    "spu-roi", "focused-spus", "bi-cockpit",
+    "spu-roi", "focused-spus", "bi-cockpit", "finance",
     "media-assets", "digital-humans",
-    "runninghub", "daily-video", "daily-video-devices", "buy-assistant-refunds",
+    "runninghub", "daily-video", "daily-video-devices", "alibaba-refunds",
     "after-sales",
 })
 _FRONTEND_DIR = Path(__file__).resolve().parents[2] / "static" / "frontend"
@@ -282,6 +282,8 @@ def render_frontend_page(
             if public_login else _role_capabilities(request)
         ),
     }
+    if not public_login and request.scope.get("user_id") is not None:
+        bootstrap["preferenceSubject"] = str(request.scope["user_id"])
     if public_login:
         bootstrap["loginNextPath"] = login_next_path
     return _render_document(bootstrap, assets, origin, page_id=page_id)

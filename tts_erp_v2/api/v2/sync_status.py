@@ -44,7 +44,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
@@ -103,17 +103,35 @@ class SyncStatusOut(BaseModel):
     jobs: list[SyncJobStatusOut]
 
 
+class LatestRunOut(BaseModel):
+    run_id: int
+    source: str
+    status: str
+
+
 class SyncJobDefinitionOut(BaseModel):
     """Registered scheduler job plus operator control state."""
+
+    latest_run: LatestRunOut | None = None
 
     job_name: str
     module_path: str
     entrypoint: str
     interval_seconds: int
+    queued: bool
     is_tiktok: bool
     enabled: bool
     scope_type: str
     last_status: SyncJobStatusOut
+
+    @computed_field
+    @property
+    def is_exception(self) -> bool:
+        return (
+            (self.latest_run is not None and self.latest_run.status in {"failed", "partial", "needs_review"})
+            or self.last_status.severity in {"warn", "crit"}
+            or self.last_status.last_status == "failed"
+        )
 
 
 class SyncJobShopOut(BaseModel):
@@ -133,11 +151,10 @@ class SyncJobsOut(BaseModel):
 
 
 def _as_utc(ts: datetime) -> datetime:
-    """sync_jobs 时间列是 TIMESTAMP WITHOUT TIME ZONE（UTC 语义）；
-    读出来可能是 naive——统一按 UTC 解释再参与比较。"""
+    """Normalize aware database timestamps and interpret legacy naive values as UTC."""
     if ts.tzinfo is None:
         return ts.replace(tzinfo=UTC)
-    return ts
+    return ts.astimezone(UTC)
 
 
 def _latest_sync_jobs(session: Session) -> dict[str, SyncJob]:
@@ -260,6 +277,14 @@ def sync_status(session: SessionDep) -> SyncStatusOut:
 )
 def sync_jobs(session: SessionDep) -> SyncJobsOut:
     """返回周期任务定义、启停状态、最近运行状态和可选店铺。"""
+    runs = {
+        row.job_name: LatestRunOut(run_id=row.id, source=row.source, status=row.status)
+        for row in session.execute(text("""
+            SELECT DISTINCT ON (job_name) job_name,id,source,status
+            FROM integration.sync_runs
+            ORDER BY job_name,(status IN ('queued','running','needs_review')) DESC,id DESC
+        """))
+    }
     latest_by_name = _latest_sync_jobs(session)
     controls = get_job_control_values(session)
     thresholds = load_status_light_thresholds(session)
@@ -270,6 +295,8 @@ def sync_jobs(session: SessionDep) -> SyncJobsOut:
             module_path=spec.module_path,
             entrypoint=spec.entrypoint,
             interval_seconds=spec.interval_seconds,
+            queued=spec.queued,
+            latest_run=runs.get(name),
             is_tiktok=spec.is_tiktok,
             enabled=controls.get(name) != CONTROL_DISABLED,
             scope_type="tiktok_shop" if spec.is_tiktok else "system",
