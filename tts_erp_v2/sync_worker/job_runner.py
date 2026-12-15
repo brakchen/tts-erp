@@ -43,6 +43,7 @@ class JobResult:
     rows_failed: int = 0
     rows_image_fetch_failed: int = 0
     cursor: int | str | None = None  # watermark value to write post-run
+    logistics_summary: dict[str, Any] | None = None
 
 
 def start_sync_job(
@@ -116,6 +117,10 @@ def run_with_sync_job(
         sync_row.rows_inserted = result.rows_inserted
         sync_row.rows_updated = result.rows_updated
         sync_row.rows_failed = result.rows_failed
+        if getattr(result, "logistics_summary", None) is not None:
+            sync_row.extra = {**(sync_row.extra or {}), "logisticsV2": result.logistics_summary}
+            if result.rows_failed:
+                sync_row.status = "failed"
     return sync_row, result
 
 

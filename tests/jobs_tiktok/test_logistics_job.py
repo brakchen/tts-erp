@@ -886,3 +886,156 @@ def test_targets_are_oldest_first_and_deduplicated_by_order(db_session):
     assert logistics_job._select_tracking_targets(
         db_session, account_id=account.id, limit=4
     ).exhausted
+
+
+@pytest.mark.parametrize("count", [100, 101, 178])
+def test_full_sweep_publishes_after_last_order(db_session, count):
+    ids = [f"TEST_SWEEP_{i}" for i in range(count)]
+    account = _make_account_with_order(db_session, order_id=ids[0])
+    db_session.add_all([
+        SalesOrder(shop_pk=account.id, order_id=oid, status="SHIPPED")
+        for oid in ids[1:]
+    ])
+    for oid in ids:
+        _seed_orders_raw_record(db_session, order_id=oid, tracking_number=oid, package_id=oid)
+    expected = ids
+    if count == 178:
+        now = datetime.now(UTC)
+        for i, oid in enumerate(ids[:70]):
+            order = db_session.scalar(select(SalesOrder).where(SalesOrder.order_id == oid))
+            order.status = "CANCELED" if i % 2 else "CANCELLED"
+            order.shipped_at = order.cancelled_at = now
+            shipment = db_session.scalar(select(Shipment).where(Shipment.order_pk == order.id))
+            shipment.status = "AWAITING_PICKUP"
+            for code in ([110101, 100101] if i == 69 else [110101]):
+                db_session.add(TrackingEvent(
+                    shipment_id=shipment.id, external_event_key=f"TEST_{code}",
+                    action_code=code, event_at=now,
+                ))
+        expected = ids[69:]
+    proxy = FakeProxy(tracking_by_order={
+        oid: _tracking_payload({
+            "action_code": 50101 if oid == ids[-1] else 20101,
+            "description": "TEST_EVENT",
+            "update_time_millis": 1_700_002_100_000,
+        }) for oid in ids
+    })
+    result = invoke_seeded_job(
+        logistics_job.run, db_session, proxy_call=proxy, shop_id=account.shop_id
+    )
+    assert result.rows_failed == 0
+    assert result.rows_inserted == len(proxy.calls) == len(expected)
+    assert {path.split("/")[-2] for _, path in proxy.calls} == set(expected)
+    assert watermarks.get_cursor(
+        db_session, job_name="tiktok.logistics.success", scope=account.shop_id
+    )
+    assert db_session.scalar(
+        select(Shipment.status).where(Shipment.external_package_id == ids[-1])
+    ) == "DELIVERED"
+
+
+@pytest.mark.parametrize("variant", [
+    "safe", "alternate", "open", "no_time", "no_event", "order_delivered",
+    "shipped", "delivered", "sibling", "untracked", "repacked", "unknown",
+    "lost", "transport", "arrival", "failed", "blank", "terminal", "unknown_status",
+])
+def test_snapshot_cancellation_requires_all_evidence(db_session, variant):
+    account = _make_account_with_order(db_session)
+    _seed_orders_raw_record(db_session, order_id="TEST_SO_L", package_id="TEST_PACKAGE")
+    order = db_session.scalar(select(SalesOrder).where(SalesOrder.shop_pk == account.id))
+    shipment = db_session.scalar(select(Shipment).where(Shipment.order_pk == order.id))
+    now = datetime.now(UTC)
+    order.status = {"alternate": "CANCELED", "open": "SHIPPED"}.get(variant, "CANCELLED")
+    order.shipped_at = now
+    order.cancelled_at = None if variant == "no_time" else now
+    order.delivered_at = now if variant == "order_delivered" else None
+    shipment.shipped_at = now if variant == "shipped" else None
+    shipment.delivered_at = now if variant == "delivered" else None
+    shipment.status = {"terminal": "DELIVERED", "unknown_status": None}.get(
+        variant, "AWAITING_PICKUP"
+    )
+    if variant == "blank":
+        shipment.tracking_number = "   "
+    if variant in ("sibling", "untracked"):
+        db_session.add(Shipment(
+            order_pk=order.id, external_package_id="TEST_SIBLING",
+            tracking_number=None if variant == "untracked" else "TEST_NUMBER",
+            status="DELIVERED" if variant == "sibling" else "AWAITING_PICKUP",
+        ))
+    if variant != "no_event":
+        db_session.add(TrackingEvent(
+            shipment_id=shipment.id, external_event_key="TEST_CANCEL",
+            action_code=110101, event_at=now.replace(microsecond=0),
+        ))
+    extra = {"lost": 100101, "transport": 30201, "arrival": 40101,
+             "unknown": 999999, "failed": 70101, "repacked": 20101}
+    if variant in extra:
+        db_session.add(TrackingEvent(
+            shipment_id=shipment.id, external_event_key="TEST_EXTRA",
+            action_code=extra[variant], event_at=now.replace(microsecond=999999),
+        ))
+    db_session.flush()
+    targets = logistics_job._select_tracking_targets(db_session, account_id=account.id, limit=None)
+    assert targets.candidates == int(variant not in ("blank", "terminal"))
+    assert len(targets) == int(variant not in ("safe", "alternate", "blank", "terminal"))
+
+
+@pytest.mark.parametrize("payload", [
+    None, {}, {"code": 0}, {"code": 0, "data": {}},
+    {"code": 0, "data": {"tracking": None}},
+    {"code": 0, "data": {"tracking": "bad"}},
+    _tracking_payload({"description": "TEST_VALID", "update_time_millis": 3000}, {}),
+])
+def test_invalid_tracking_never_publishes(db_session, payload):
+    account = _make_account_with_order(db_session)
+    _seed_orders_raw_record(db_session, order_id="TEST_SO_L", package_id="TEST_P")
+    result = invoke_seeded_job(
+        logistics_job.run, db_session, proxy_call=lambda *a, **k: payload, shop_id=account.shop_id
+    )
+    assert result.rows_failed == 1
+    assert result.rows_inserted == 0
+    assert not watermarks.get_cursor(
+        db_session, job_name="tiktok.logistics.success", scope=account.shop_id
+    )
+    assert result.logistics_summary["published"] is False
+
+
+@pytest.mark.parametrize(("delays", "success"), [([3], True), ([3, 3], False), ([900], False)])
+def test_rate_limit_audit(db_session, delays, success):
+    from tts_erp_v2.proxy.errors import RateLimitedError
+    from tts_erp_v2.proxy.tts_shop.tracking_pacing import Gate, active, round_gate
+
+    account = _make_account_with_order(db_session)
+    _seed_orders_raw_record(db_session, order_id="TEST_SO_L", package_id="TEST_P")
+    now = [0.0]
+
+    def sleep(seconds):
+        assert not db_session.in_transaction()
+        now[0] += seconds
+
+    gate = Gate(lambda: now[0], sleep)
+
+    def proxy(*args, **kwargs):
+        assert not db_session.in_transaction()
+        active.get().acquire()
+        if delays:
+            raise RateLimitedError("TEST_LIMIT", retry_after_seconds=delays.pop(0))
+        return _tracking_payload()
+
+    marker = round_gate.set(gate)
+    try:
+        row, result = invoke_seeded_job(
+            run_with_sync_job, db_session, job_name="tiktok.logistics",
+            extra={"run_id": 10, "attempt": 1, "shop_id": account.shop_id},
+            inner=logistics_job.run, inner_kwargs={"proxy_call": proxy, "shop_id": account.shop_id},
+        )
+        saved = db_session.get(type(row), row.id)
+        assert saved.extra["run_id"] == 10
+        stats = saved.extra["logisticsV2"]
+        assert stats["published"] is success
+        assert stats["httpAttempts"] == gate.attempts
+        assert stats["retryAttempts"] == gate.attempts - 1
+        assert bool(stats["cooldownUntil"]) != success
+        assert result.rows_failed == int(not success)
+    finally:
+        round_gate.reset(marker)

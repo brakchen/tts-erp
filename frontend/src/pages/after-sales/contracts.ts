@@ -65,7 +65,30 @@ export interface CohortWindow {
   observationHours: 336;
   timezone: "Asia/Ho_Chi_Minh";
 }
+type Source = "orders" | "after_sales" | "logistics";
+export interface Coverage {
+  mode: "FULL" | "PARTIAL" | "HISTORICAL" | "UNAVAILABLE";
+  includedCount: number;
+  authorizedCount: number;
+  includedShopPks: number[];
+  shops: {
+    shopPk: number;
+    state: "READY" | "STALE" | "MISSING";
+    missingSources: Source[];
+    staleSources: Source[];
+    failedSources: Source[];
+    sourceTimes: Record<Source, string | null>;
+    completeThrough: Day | null;
+    logistics: {
+      updating: boolean;
+      lastOutcome: string | null;
+      failedOrders: number | null;
+      unprocessedOrders: number | null;
+    };
+  }[];
+}
 export interface Watermark {
+  coverage?: Coverage;
   generatedAt: string;
   completeThrough: Day | null;
   stale: boolean;
