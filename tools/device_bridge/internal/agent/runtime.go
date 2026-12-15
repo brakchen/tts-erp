@@ -20,10 +20,15 @@ func Serve(ctx context.Context, dir string) error {
 	if err := credential.Load(dir, "local.dat", &c.Local); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if c.Local.LogDays == 0 {
+		c.Local.LogDays = 7
+	}
 	l, err := localapi.Listen()
 	if err != nil {
 		return err
 	}
+	c.record("start")
+	defer func() { c.mu.Lock(); defer c.mu.Unlock(); c.record("stop") }()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {

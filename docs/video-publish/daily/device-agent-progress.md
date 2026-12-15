@@ -77,3 +77,7 @@ E07/E08 假时钟发送时间 0、30、46、61 秒（31 秒切换），磁盘满
 ## T19 PASS 本地模拟 · T18 c1397ad9
 cmd/agentctl、internal/localapi、internal/agent/{controller,controller_test,report,runtime}.go、internal/enroll/manager.go、go.mod/sum、CI 增 Linux CLI。Windows 复用 https://github.com/Microsoft/go-winio v0.6.2（MIT，兼容 Go 1.24，拒绝远程连接），组 TtsDeviceAgentUsers 与管理员，管道客户端身份校验。Linux 0660 套接字由服务组控制，SO_PEERCRED 验 root。写入版本化，注册和设备参数用 stdin，移除先触发停止再唤醒快照。日志仅含受控本地事件，诊断固定文件。ADB 目录仅允许随包 platform-tools，查询使用本机端口，不重启共享 ADB。
 T14 vet/test 和三构建加 GOOS=linux GOARCH=amd64 go build -o 临时文件 ./cmd/agentctl 均通过。Windows 实际临时管道取身份和非法写测试，WSL 交叉编译测试二进制 localapi、agent、adb、agentconfig 12 项通过。真实安装账户矩阵、服务断开及活动流停止仍待验证。下一卡 T20 软件部分，T02 真机门未过。
+
+## T20 WAIT-HW · T19 df3e2993，T02 待真机
+cmd/agent、internal/service、internal/agent/{controller,runtime}.go、internal/localapi/pipe_windows.go 和 scripts/envsetup/install-device-agent.ps1。SCM 自动启动、服务虚拟账户与 ACL、恢复间隔 10/30/60 秒、15 秒停止超时，旧任务不动。
+E09/E10 模拟 SCM Stop/Shutdown、异常返回通过。T19 vet/test 与四构建通过。pwsh -File scripts/envsetup/install-device-agent.ps1 -Mode Check 返回 1（AGENT_NOT_INSTALLED、SERVICE_MISSING、DATA_MISSING），-DryRun 返回 0。未 Apply、重启或修改系统。待干净 Windows 验 DPAPI、断网冷启、服务身份双机、主动停服与崩溃恢复。下一卡 T21 软件部分。

@@ -244,7 +244,7 @@ func (c *Controller) diagnostics(op string) (any, error) {
 	if op == "logs" {
 		lines := []string{}
 		files, _ := filepath.Glob(filepath.Join(c.Dir, "events-????-??-??.log"))
-		safe := regexp.MustCompile(`^[0-9T:Z-]{20} (pause|resume|enroll|device\.set|settings\.set)$`)
+		safe := regexp.MustCompile(`^[0-9T:Z-]{20} (start|stop|pause|resume|enroll|device\.set|settings\.set)$`)
 		for _, file := range files {
 			if info, e := os.Lstat(file); e == nil && info.Mode().IsRegular() && info.Size() < 70000 {
 				data, _ := os.ReadFile(file)

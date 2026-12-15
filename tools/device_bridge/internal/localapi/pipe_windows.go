@@ -14,6 +14,11 @@ const endpoint = `\\.\pipe\TtsDeviceAgent.v1`
 // github.com/Microsoft/go-winio v0.6.2 (MIT) rejects remote pipe clients.
 func Listen() (net.Listener, error) {
 	acl := "D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+	self, e := windows.GetCurrentProcessToken().GetTokenUser()
+	if e != nil {
+		return nil, e
+	}
+	acl += "(A;;GA;;;" + self.User.Sid.String() + ")"
 	if sid, _, _, e := windows.LookupSID("", `TtsDeviceAgentUsers`); e == nil {
 		acl += "(A;;0x12019b;;;" + sid.String() + ")"
 	}
