@@ -310,6 +310,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       <p role="status">已选 {selectedRows.length} 条</p>
       <Button variant="danger" className="h-11" isDisabled={!canWrite || pending || selectedRows.length === 0} onPress={() => openDelete(selectedRows)}>批量删除</Button>
     </div>
+    <ReadToast loading={pending} title="正在更新设备绑定…" />
     <ReadToast loading={shops.loading} title="正在读取店铺…" />
     <ReadToast title="店铺列表读取失败" error={shops.error && `${shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。`} />
     <section aria-label="设备绑定列表" aria-busy={list.loading}>
@@ -373,7 +374,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       </>}</Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" isDisabled={pending} onPress={closeDialog}>取消</Button>
-        <Button variant={toggle?.enabled ? 'danger' : 'primary'} isDisabled={pending} onPress={() => { void confirmToggle(); }}>{pending ? '提交中…' : toggle?.enabled ? '确认停用' : '确认启用'}</Button>
+        <Button variant={toggle?.enabled ? 'danger' : 'primary'} isDisabled={pending} onPress={() => { void confirmToggle(); }}>{toggle?.enabled ? '确认停用' : '确认启用'}</Button>
       </Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
     <Modal.Backdrop isOpen={deleteTargets !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="sm"><Modal.Dialog>
@@ -387,7 +388,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       </>}</Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" isDisabled={pending} onPress={closeDialog}>取消</Button>
-        <Button variant="danger" isDisabled={pending} onPress={() => { void confirmDelete(); }}>{pending ? '删除中…' : '确认删除'}</Button>
+        <Button variant="danger" isDisabled={pending} onPress={() => { void confirmDelete(); }}>确认删除</Button>
       </Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
     <DeviceControlDialog rootPath={bootstrap.rootPath} open={control !== undefined} target={control ? { deviceSerial: control.deviceSerial } : undefined} title={control?.title} onClose={() => setControl(undefined)} />
@@ -438,7 +439,7 @@ function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel
     {editing === undefined && <p className="erp-table-meta">新设备默认启用；序列号创建后只读。</p>}
     <div className="flex flex-wrap gap-3">
       <Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button>
-      <Button type="submit" className="h-11" isDisabled={pending}>{pending ? '保存中…' : '保存'}</Button>
+      <Button type="submit" className="h-11" isDisabled={pending}>保存</Button>
     </div>
   </form>;
 }

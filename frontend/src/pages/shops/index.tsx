@@ -200,7 +200,7 @@ export default function Shops({ bootstrap }: PageProps) {
       {failure && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{failure.message}</Alert.Description></Alert.Content></Alert>}
       {cooldown[key] && <p role="status">请求冷却中，请稍后再操作当前店铺。</p>}
       {recovery && <div className="space-y-2">
-        <Button variant="secondary" size="sm" isDisabled={recovery.phase === 'checking' || readBlocked} onPress={() => { void verify(key); }}>{recovery.phase === 'checking' ? '核对中…' : '读取当前记录核对'}</Button>
+        <Button variant="secondary" size="sm" isDisabled={recovery.phase === 'checking' || readBlocked} onPress={() => { void verify(key); }}>读取当前记录核对</Button>
         {recovery.message && <p role="status">{recovery.message}</p>}
         <p className="erp-table-meta">{recovery.attempt.appPair ? '读取结果不会显示密钥；再次保存会重新写入配置。' : recovery.attempt.kind === 'authorize' ? '重新获取会生成新的授权链接。' : '查询当前记录不能证明原请求的提交结果。'}</p>
         {recovery.snapshot && <p className="erp-table-meta">当前记录：{displayShopName(recovery.snapshot, recovery.snapshot.shop_id)} · {recovery.snapshot.opened_date ?? '未填开店日期'} · Service {recovery.snapshot.service_id ?? '未配置'}</p>}
@@ -228,6 +228,8 @@ export default function Shops({ bootstrap }: PageProps) {
     {!canWrite && <p className="erp-table-meta">当前为只读权限，配置和授权需要写入权限。</p>}
     {!dialog && Object.keys(failures).map((key) => <div key={key}>{feedback(key)}</div>)}
     <section className="shops-list" aria-labelledby="shops-list-heading" aria-busy={list.loading}>
+    <ReadToast loading={Object.values(pending).some(Boolean)} title="正在处理店铺操作…" />
+    <ReadToast loading={Object.values(recoveries).some(item => item?.phase === 'checking')} title="正在核对店铺记录…" />
     <header className="shops-list-header"><div><h3 id="shops-list-heading" className="erp-section-heading">店铺列表</h3><p className="erp-table-meta">已登记 {list.total ?? '—'} 家店铺 · 未授权店铺仅在此页展示</p></div><ReadToast loading={list.loading} title="正在读取店铺…" /></header>
     <ReadToast title="列表读取失败" error={list.error} blocked={readBlocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试" />
     {list.shops && <Table variant="secondary" className="erp-table shops-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="店铺表格"><Table.Content aria-label="店铺接入列表" className="erp-table-content shops-table-content"><Table.Header className="erp-table-head">
@@ -238,7 +240,7 @@ export default function Shops({ bootstrap }: PageProps) {
       <Table.Cell className="erp-table-cell">{shop.plugin_sources?.length ? shop.plugin_sources.map((source) => <div key={source.source} className="mb-2 last:mb-0"><p>{sourceLabels[source.source] ?? source.source}</p><p className="erp-table-meta">{localTime(source.last_received_at)}</p></div>) : <span className="erp-table-meta">尚无插件上报</span>}</Table.Cell>
       <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={shop.app_credentials_configured ? 'success' : 'default'}>{shop.app_credentials_configured ? '已配置' : '未配置'}</Chip><p className="erp-table-meta">Service ID</p><p className="erp-table-id">{shop.service_id ?? '未填 Service ID'}</p></Table.Cell>
       <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={shop.auth_state === 'authorized' ? 'success' : shop.auth_state === 'reauthorize' ? 'warning' : 'default'}>{authLabels[shop.auth_state ?? 'unknown']}</Chip>{shop.auth_state === 'authorized' && <p className="erp-table-meta">自动同步已接入</p>}{shop.auth_state === 'reauthorize' && <p className="erp-table-meta">请重新完成店铺授权</p>}</Table.Cell>
-      <Table.Cell className="erp-table-cell" focusMode="child"><div className="shops-row-actions"><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('edit', shop)}>编辑信息</Button><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('app', shop)}>配置 App</Button><Button className="shops-authorize" variant="tertiary" size="sm" isDisabled={blocked(shopKey(shop)) || !shop.app_credentials_configured || !shop.service_id} onPress={() => { void authorize(shop); }}>{pending[shopKey(shop)] ? '处理中…' : '获取授权链接'}</Button></div></Table.Cell>
+      <Table.Cell className="erp-table-cell" focusMode="child"><div className="shops-row-actions"><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('edit', shop)}>编辑信息</Button><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('app', shop)}>配置 App</Button><Button className="shops-authorize" variant="tertiary" size="sm" isDisabled={blocked(shopKey(shop)) || !shop.app_credentials_configured || !shop.service_id} onPress={() => { void authorize(shop); }}>获取授权链接</Button></div></Table.Cell>
     </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
     <footer className="shops-list-footer">
       <OffsetPagination label="店铺分页" offset={offset} pageSize={pageSize} total={list.total}

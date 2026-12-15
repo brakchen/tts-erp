@@ -1,3 +1,4 @@
+import { useProgressToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Input, Label, Modal, TextArea, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
@@ -47,6 +48,7 @@ export default function HumanEditor({ root, mode, human, onClose, onSaved }: {
   const canSave = dirty && photoReady && (mode === 'portrait' ? Boolean(file) : Boolean(name.trim()));
   const title = mode === 'create' ? '新建数字人' : mode === 'edit' ? '编辑档案'
     : human?.portraitUrl ? '更换形象照片' : '上传形象照片';
+  useProgressToast(action.pending ? stage : '');
   useLeaveGuard(dirty || action.pending);
   useEffect(() => () => transfer.current?.abort(), []);
   useEffect(() => {
@@ -147,7 +149,6 @@ export default function HumanEditor({ root, mode, human, onClose, onSaved }: {
           {mode !== 'portrait' && <TextField value={description} isDisabled={action.pending} onChange={setDescription}>
             <Label>人设说明</Label><TextArea rows={3} maxLength={2000} />
           </TextField>}
-          {action.pending && <p role="status">{stage}</p>}
           <ActionError message={action.error} />
           {mode === 'create' && action.uncertain && writeStarted.current && <p>再次提交前，请先核对是否已创建同名档案。</p>}
           <div className="media-actions justify-end">

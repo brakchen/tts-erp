@@ -1,3 +1,4 @@
+import { useProgressToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Label, Modal, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
@@ -61,6 +62,7 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
   const dirty = Boolean(name.trim() || total);
   const locked = action.pending || uncertainSave;
   const canSave = !action.pending && !overLimit && Boolean(total && (target || name.trim()));
+  useProgressToast(action.pending ? transferStatus : '');
   useLeaveGuard(dirty || action.pending);
   useEffect(() => () => transfer.current?.abort(), []);
 
@@ -158,7 +160,6 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
             </li>)}</ul>}
           </div>
           <ActionError message={fileError || (overLimit ? '每次最多添加 ' + maximumVideosPerWrite + ' 段视频。' : '')} />
-          {transferStatus && <p role="status">{transferStatus}</p>}
           <ActionError message={uncertainSave ? '保存结果尚未确认。重试会继续同一次建包。' : action.error} />
           {readyCount > 0 && <p className="text-muted">已入库 {readyCount} 段。重试会保留这些视频。</p>}
         </Modal.Body>

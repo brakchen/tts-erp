@@ -93,7 +93,7 @@ export default function AppShell({ bootstrap, title, description, actions, child
 
   return (
     <div className="erp-shell flex min-h-dvh min-w-0">
-      <Toast.Provider />
+      <Toast.Provider placement={isDesktop ? 'bottom' : 'top'} />
       {hasNavigation && isDesktop && !collapsed && (
         <aside id={navigationId} className="erp-sidebar sticky top-0 max-h-dvh shrink-0 overflow-y-auto">
           <AppBrand />

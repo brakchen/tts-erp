@@ -60,11 +60,11 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
         for p in navigation_pages(None)
     ]
     assert 'id="frontend-root"' in body
-    # The startup placeholder ships inline critical styles: the splash must
+    # The startup placeholder ships inline critical styles: the pre-React toast must
     # render styled before the external CSS arrives (or without it, when the
     # entry bundle is broken and the watchdog failure copy takes over).
     assert "<style>" in body
-    assert "#frontend-startup{" in body
+    assert "position:fixed" in body.split("#frontend-startup{", 1)[1].split("}", 1)[0]
     assert "正在加载页面" in body
     for name in ("main.js", "shared.js", "main.css", "shared.css"):
         assert f"{prefix}/static/frontend/TEST_release/assets/{name}" in body

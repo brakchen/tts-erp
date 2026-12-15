@@ -40,6 +40,6 @@ export default function ShopForm({ kind, shop, pending, blocked, errors, submitL
         maxLength={key === 'app_secret' ? 512 : key === 'app_key' ? 128 : key === 'account_name' || key === 'shop_alias' ? 200 : key === 'region' ? 16 : 64} />
       <FieldError>{errors[key]}</FieldError>
     </TextField>)}</div>
-    <div className="shops-form-actions"><Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button><Button type="submit" className="h-11" isDisabled={pending || blocked}>{pending ? '保存中…' : submitLabel}</Button></div>
+    <div className="shops-form-actions"><Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button><Button type="submit" className="h-11" isDisabled={pending || blocked}>{submitLabel}</Button></div>
   </form>;
 }

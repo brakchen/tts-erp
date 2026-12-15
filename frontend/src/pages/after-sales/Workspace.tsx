@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { Button, Input, Modal, Table, Select, ListBox } from "@heroui/react";
 import { useRealtimeRead } from "../../shared/realtime/useRealtimeRead";
 import { useRef, useState, useEffect } from "react";
@@ -419,7 +420,7 @@ export default function Workspace(props: PageProps) {
             ))}
           </div>
         )}
-        {!status && tab !== 2 && !g && !b && <p>加载中…</p>}
+        <ReadToast loading={overview.loading || list.loading || batch.loading} title="正在加载售后数据…" />
         {tab === 1 && b && (
           <>
             <small>
@@ -1021,10 +1022,7 @@ export default function Workspace(props: PageProps) {
                         {c.spuId} · {c.orders} 单
                       </p>
                     ))}
-                    {drawer.path &&
-                      !detail.data &&
-                      !detail.error &&
-                      "正在加载证据…"}
+                    <ReadToast loading={detail.loading} title="正在加载证据…" />
                     {detail.error ||
                       detail.data?.items.map((x) => (
                         <p key={x.orderPk}>
