@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0121_finance_page"
-down_revision = "0120_sync_runs"
+revision = "0122_finance_page"
+down_revision = "0121_after_sales_events"
 
 
 def upgrade() -> None:
