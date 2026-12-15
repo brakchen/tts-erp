@@ -13,8 +13,13 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
 from tts_erp_v2.jobs.runner import run_job
+from tts_erp_v2.sync_worker import forecast_schedule
 
 JOB_NAME = "analytics.profit_forecast"
+
+
+class ForecastStageError(RuntimeError):
+    """The business audit recorded which independently committed stages failed."""
 
 
 def _forecast(
@@ -57,7 +62,38 @@ def run_scheduled(session: Session) -> dict[str, Any]:
         "run_id": None,
         "outcomes_inserted": 0,
     }
-    with run_job(session, job_name=JOB_NAME) as job:
+    context = session.info.get("system_queue")
+    expected = None
+    if context and context["job_name"] == JOB_NAME:
+        with session.begin():
+            expected, eligible = forecast_schedule.queued_slot(
+                session, context["queue_run_id"]
+            )
+        result["expected_slot"] = expected.isoformat()
+    with run_job(
+        session,
+        job_name=JOB_NAME,
+        extra={"expected_slot": expected.isoformat()} if expected else None,
+    ) as job:
+        if expected is not None:
+            now = datetime.now(UTC)
+            reason = None
+            if not eligible or now < expected:
+                reason = "before_slot"
+            elif forecast_schedule.slot_start(now) != expected:
+                reason = "slot_expired"
+            else:
+                with session.begin():
+                    if not forecast_schedule.due(session, now):
+                        reason = "already_complete"
+                now = datetime.now(UTC)
+                if forecast_schedule.slot_start(now) != expected:
+                    reason = "slot_expired"
+            if reason:
+                result.update(status="skipped", skip_reason=reason)
+                job.status = "skipped"
+                job.extra = result
+                return result
         if result["forecast_enabled"]:
             try:
                 with session.begin():
@@ -92,7 +128,13 @@ def run_scheduled(session: Session) -> dict[str, Any]:
         ):
             try:
                 with session.begin():
-                    hourly = _forecast(session, now, path, digest, intraday=True)
+                    observed = datetime.now(UTC) if expected is not None else now
+                    if (
+                        expected is not None
+                        and forecast_schedule.slot_start(observed) != expected
+                    ):
+                        raise ForecastStageError("intraday slot expired")
+                    hourly = _forecast(session, observed, path, digest, intraday=True)
                 result["intraday"] = hourly
             except Exception:  # noqa: BLE001 - isolate hourly failures and redact SQL
                 failures.append("intraday")
@@ -112,5 +154,7 @@ def run_scheduled(session: Session) -> dict[str, Any]:
             result["failed_stages"] = failures
             # Raise after leaving the handlers so the logged traceback has no
             # implicit exception chain containing SQL parameters or order data.
-            raise RuntimeError("profit forecast stage failed: " + ", ".join(failures))
+            raise ForecastStageError(
+                "profit forecast stage failed: " + ", ".join(failures)
+            )
     return result

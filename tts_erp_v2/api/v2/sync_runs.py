@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,6 +68,7 @@ class Attempt(BaseModel):
     rows_total: int
     rows_failed: int
     reason: str | None
+    forecast_run_ids: dict[str, UUID] | None = None
 
 
 class Target(BaseModel):
@@ -142,9 +144,33 @@ def list_runs(
     )
 
 
+def _forecast_ids(job: SyncJob) -> dict[str, UUID] | None:
+    if job.job_name != "analytics.profit_forecast":
+        return None
+    extra = job.extra or {}
+    hourly = extra.get("intraday")
+    keys = {"daily": extra.get("run_id"), "shadow": extra.get("shadow_run_id")}
+    if isinstance(hourly, dict):
+        keys["intraday"] = hourly.get("run_id")
+    ids = {}
+    for kind, value in keys.items():
+        if isinstance(value, str):
+            try:
+                ids[kind] = UUID(value)
+            except ValueError:
+                continue
+    return ids
+
+
 def _reason(job: SyncJob) -> str | None:
     if job.job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed:
         return "部分归档失败，原始载荷保留"
+    if job.job_name == "analytics.profit_forecast" and job.status == "skipped":
+        return {
+            "before_slot": "尚未到预测时段",
+            "slot_expired": "预测时段已过",
+            "already_complete": "本时段已完成",
+        }.get((job.extra or {}).get("skip_reason"))
     if job.status == "failed":
         return "执行失败，请核查业务审计"
     if job.job_name == "spu.image_mirror" and job.status == "succeeded":
@@ -215,6 +241,7 @@ def run_detail(
                 rows_total=job.rows_total,
                 rows_failed=job.rows_failed,
                 reason=_reason(job),
+                forecast_run_ids=_forecast_ids(job),
             )
         )
     for item in targets.values():

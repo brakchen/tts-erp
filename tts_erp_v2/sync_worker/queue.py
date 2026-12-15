@@ -6,6 +6,7 @@ import logging
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 from sqlalchemy import text
 
@@ -24,7 +25,21 @@ class InvalidScope(ValueError):
     pass
 
 
-def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
+def submit(
+    factory,
+    name: str,
+    source: str,
+    shop_id: str | None = None,
+    *,
+    forecast_tick: datetime | None = None,
+) -> int:
+    # Freeze the instant used by due(), even if its queries span an hour.
+    if forecast_tick is not None and (
+        name != "analytics.profit_forecast"
+        or source != "scheduled"
+        or forecast_tick.utcoffset() is None
+    ):
+        raise ValueError("invalid forecast tick")
     if not JOBS[name].queued:
         raise ValueError(name)
     with factory() as session, session.begin():
@@ -40,8 +55,9 @@ def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
             targets = ["system"]
         run_id = session.scalar(
             text("""
-            INSERT INTO integration.sync_runs(job_name, source, targets, status, finished_at)
-            VALUES (:name, :source, :targets, :status, CASE WHEN :empty THEN now() END)
+            INSERT INTO integration.sync_runs(job_name, source, targets, status, finished_at, queued_at)
+            VALUES (:name, :source, :targets, :status, CASE WHEN :empty THEN now() END,
+                    COALESCE(:forecast_tick, now()))
             ON CONFLICT DO NOTHING RETURNING id
         """),
             {
@@ -50,6 +66,7 @@ def submit(factory, name: str, source: str, shop_id: str | None = None) -> int:
                 "targets": targets,
                 "status": "queued" if targets else "skipped",
                 "empty": not targets,
+                "forecast_tick": forecast_tick,
             },
         )
         if run_id is None:
@@ -116,6 +133,10 @@ def _system_status(name: str, result: object) -> str:
     status = result.get("status")
     if status == "failed":
         return "failed"
+    if name == "analytics.profit_forecast":
+        from .forecast_schedule import result_status
+
+        return result_status(result)
     if name == "fx.sync":
         if status in ("fetched", "upstream_unchanged"):
             return "succeeded"
@@ -175,6 +196,11 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
     try:
         result = _run_system_job(spec, factory, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - unknown outcomes must block replay
+        if spec.job_name == "analytics.profit_forecast":
+            from tts_erp_v2.jobs.profit_forecast import ForecastStageError
+
+            if isinstance(exc, ForecastStageError):
+                return "failed"
         if isinstance(
             exc, (ValueError, ExchangeRateAPIError, MissingAPIKeyError)
         ) or _is_retryable_system_error(exc):
