@@ -653,7 +653,7 @@ class MinioRawArchiveStore:
         info = self._client.stat(object_key)
         return ObjectPutResult(
             etag=normalize_etag(info.get("etag")),
-            size=int(info.get("size") or length),
+            size=int(info["size"]),
             metadata=normalize_metadata(info.get("metadata")),
         )
 
@@ -669,6 +669,33 @@ class MinioRawArchiveStore:
         }
 
 
+def _ensure_archive_object(
+    store: RawArchiveStore,
+    key: str,
+    stream: BinaryIO,
+    length: int,
+    metadata: dict[str, str],
+) -> ObjectPutResult:
+    """Repair missing pointers only when the existing object matches this row."""
+    from tts_erp_v2.storage.minio_client import ObjectNotFound
+
+    try:
+        info = store.stat(key)
+    except ObjectNotFound:
+        result = store.put_gzip(key, stream, length, metadata)
+    else:
+        result = ObjectPutResult(
+            etag=normalize_etag(info.get("etag")),
+            size=int(info["size"]),
+            metadata=normalize_metadata(info.get("metadata")),
+        )
+    if not result.etag or result.size != length or any(
+        result.metadata.get(field) != value for field, value in metadata.items()
+    ):
+        raise ValueError("raw archive object does not match the expected row")
+    return result
+
+
 def upload_row(
     *,
     table: ArchiveTable,
@@ -682,7 +709,7 @@ def upload_row(
 
     Returns True when the pointer was written. Failures leave the hot
     payload in place for a later retry. The same id always uses the same
-    object key, so a repeat upload is idempotent.
+    object key, so a retry can verify an existing object without overwriting it.
     """
     object_key = build_object_key(table.key, row.id, row.archive_date)
     try:
@@ -697,7 +724,7 @@ def upload_row(
                 "archive-table": table.key,
                 "archive-id": str(row.id),
             }
-            put = store.put_gzip(object_key, compressed, length, metadata)
+            put = _ensure_archive_object(store, object_key, compressed, length, metadata)
     except Exception:
         log.exception(
             "raw archive upload failed table=%s id=%s key=%s",

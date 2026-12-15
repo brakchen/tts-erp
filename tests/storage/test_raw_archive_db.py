@@ -72,3 +72,65 @@ def test_sql_withholds_toasted_oversized_bodies_and_preserves_small_rows(db_sess
         repo.load_payload(db_session, table, PendingMeta(2, now.date()), max_payload_bytes=exact - 1)
     loaded = repo.load_payload(db_session, table, PendingMeta(2, now.date()), max_payload_bytes=exact)
     assert loaded.fields[table.payload_columns[0]]["TEST_value"] == "中" * 100000
+
+
+@pytest.mark.parametrize(
+    "counts,status",
+    [
+        ((0, 0, 0), "succeeded"),
+        ((500, 500, 0), "succeeded"),
+        ((500, 490, 10), "partial"),
+        ((3, 0, 3), "failed"),
+        ((2, 2, 1), "needs_review"),
+    ],
+)
+def test_archive_queue(db_session, monkeypatch, counts, status):
+    from sqlalchemy.orm import sessionmaker
+
+    from tts_erp_v2.jobs import raw_cold_archive as job
+    from tts_erp_v2.sync_worker import queue
+
+    factory = sessionmaker(
+        bind=db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    calls = []
+
+    def upload(session):
+        calls.append(session)
+        return dict(
+            zip(("rows_total", "rows_inserted", "rows_failed"), counts, strict=True)
+        )
+
+    monkeypatch.setattr(job, "run", upload)
+    monkeypatch.setattr(job, "purge_tables", lambda *a, **kw: pytest.fail("purge"))
+    monkeypatch.setattr(
+        queue,
+        "_enumerate_tiktok_shops",
+        lambda *a, **kw: pytest.fail("shop enumeration"),
+    )
+    monkeypatch.setattr(
+        queue.subprocess,
+        "run",
+        lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2]),
+    )
+    rid = queue.submit(factory, job.JOB_NAME, "scheduled")
+    queue.dispatch(factory, job.JOB_NAME)
+    assert len(calls) == 1
+    with factory() as s:
+        assert s.execute(
+            text(
+                "select targets,status,successes,failures from integration.sync_runs where id=:id"
+            ),
+            {"id": rid},
+        ).one() == (
+            ["system"],
+            status,
+            int(status == "succeeded"),
+            int(status == "failed"),
+        )
+        audit = s.execute(
+            text("""select status,rows_total,rows_inserted,rows_failed,extra->>'queue_attempt'
+          from integration.sync_jobs where job_name=:job and extra->>'queue_run_id'=:rid"""),
+            {"job": job.JOB_NAME, "rid": str(rid)},
+        ).one()
+        assert audit == ("failed" if counts[2] else "succeeded", *counts, "1")

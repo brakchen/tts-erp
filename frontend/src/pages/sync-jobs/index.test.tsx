@@ -239,21 +239,24 @@ it('核查确认单独提交，不自动补跑', async () => {
   expect(JSON.parse(String(posted[0][1].body))).toMatchObject({ claim_id: 'TEST_token', failures: 1, outcome: 'failed' });
 });
 
-it('镜像部分失败分别展示一个目标和行计数', async () => {
+it.each([
+  ['spu.image_mirror', 'succeeded'],
+  ['raw.cold_archive', 'failed'],
+])('%s 部分失败分别展示一个目标和行计数', async (name, auditStatus) => {
   const user = userEvent.setup();
   const batch = { run_id: 61, source: 'scheduled', status: 'partial', queued_at: stamp, started_at: stamp, finished_at: stamp, target_count: 1, successes: 0, failures: 0, actions: [] };
   const api = vi.fn(async (url: string) => {
-    if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job('spu.image_mirror', false), queued: true }] });
+    if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(name, false), queued: true }] });
     if (url.endsWith('/runs')) return json({ items: [batch], next_cursor: null });
     if (url.endsWith('/61')) return json({ ...batch, targets: [{ target: 'system', attempts: [
-      { attempt: 1, status: 'succeeded', rows_total: 10, rows_inserted: 3, rows_failed: 2, reason: '部分图片镜像失败' },
+      { attempt: 1, status: auditStatus, rows_total: 10, rows_inserted: 3, rows_failed: 2, reason: null },
     ] }] });
     return json({}, 404);
   });
   vi.stubGlobal('fetch', api);
   await mount();
-  await user.click(await screen.findByRole('button', { name: '查看批次 spu.image_mirror' }));
+  await user.click(await screen.findByRole('button', { name: `查看批次 ${name}` }));
   expect(await screen.findByText('部分完成目标 1')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '查看批次 #61' }));
-  expect(await screen.findByText(/总行数 10 · 写入行 3 · 失败行 2/)).toBeVisible();
+  expect(await screen.findByText(/第 1 次 · 部分失败 · 总行数 10 · 写入行 3 · 失败行 2/)).toBeVisible();
 });
