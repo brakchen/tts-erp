@@ -94,3 +94,6 @@ internal/tray/{index.html,check_ui.py}、internal/agent/{controller,controller_t
 
 ## T24 PASS · feature/astra · T23 5078ca5d
 frontend/src/pages/daily-video-devices/{index,index.test,AgentsPanel}.tsx、api.ts 和 frontend/scripts/check-agents-mobile.py。客户机分页、详情、配对、审批移机和撤销。npm ci 后 npm run typecheck、npm run test:unit（88 文件 949 通过，含设备页 10 项）、npm run build 通过（分包大小提示）。python scripts/check-agents-mobile.py 用 Edge 375×812 模拟触控检查七步无溢出。管理员、只读、跨店、冲突、超时、空态、一次性码、原绑定增停删均为模拟 API，未接生产。下一卡 T25。
+
+## T25 PASS · feature/astra · T24 4cdbde1d
+frontend/src/pages/daily-video-devices、tests/device_agents/test_policy_loop.py、internal/agent/policy_loop_test.go、device-agent-policy-loop.md。已接模板指派、配置入口、回执和禁用原因。npm run typecheck、npm run build、npm run test:unit（88 文件 950 项）、python scripts/check-agents-mobile.py、go vet ./...、go test -count=1 ./...、T21 五构建通过。隔离 fast 参数及脱敏结果见同目录 device-agent-policy-loop.md，95 项通过。两 Go 进程模拟时钟及设备，ASGI 和数据库实际写回。未验证真实公网或真机。下一卡 T26。

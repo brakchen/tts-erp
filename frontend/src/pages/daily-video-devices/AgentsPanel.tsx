@@ -1,5 +1,6 @@
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
+import { pathFor } from '../../shared/api/paths';
 import { ApiError } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { agents, type Detail, type Hosts, type Phone, type Ticket } from './api';
@@ -7,10 +8,10 @@ import type { ShopOption } from './contracts';
 
 const limit = 20;
 const time = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN') : '暂无';
-type Action = { kind: 'pair' } | { kind: 'revoke'; host: Detail } | { kind: 'route'; host: Detail; phone: Phone };
+type Action = { kind: 'policy'; host: Detail; sourceKey: string } | { kind: 'pair' } | { kind: 'revoke'; host: Detail } | { kind: 'route'; host: Detail; phone: Phone };
 
-export default function AgentsPanel({ root, shops, changed }: {
-  root: string; shops: ShopOption[]; changed: () => void;
+export default function AgentsPanel({ root, shops, changed, editConfig }: {
+  editConfig: boolean; root: string; shops: ShopOption[]; changed: () => void;
 }) {
   const [offset, setOffset] = useState(0);
   const [id, setId] = useState('');
@@ -70,7 +71,11 @@ export default function AgentsPanel({ root, shops, changed }: {
         setTicket(result);
       } else {
         const path = '/' + encodeURIComponent(action.host.agentId);
-        if (action.kind === 'revoke') {
+        if (action.kind === 'policy') {
+          await agents(root, path + '/policy', 'PUT', {
+            sourceKey: action.sourceKey, expectedAssignmentVersion: action.host.assignmentVersion,
+          });
+        } else if (action.kind === 'revoke') {
           if (name !== action.host.displayName) return;
           await agents(root, path + '/revoke', 'POST', { reason: 'ADMIN_REVOKE' });
         } else {
@@ -118,7 +123,8 @@ export default function AgentsPanel({ root, shops, changed }: {
             {label(s.id)} #{s.id}
           </label>)}
         </fieldset><p>确认名称和店铺后生成注册码，同一授权的旧码将失效。</p>
-      </> : action.kind === 'revoke' ? <>
+      </> : action.kind === 'policy' ? <p>确认将 {host?.displayName} 指派到 {action.sourceKey}？实际生效以客户机回执为准。</p>
+        : action.kind === 'revoke' ? <>
         <p>将断开会话并撤销 {host?.displayName} 的凭证，保留绑定记录。</p>
         <TextField value={name} onChange={setName}><Label>输入完整主机名称确认</Label><Input /></TextField>
       </> : <p>确认将 {label(action.phone.shopPk)} 的设备 {action.phone.deviceSerial}
@@ -128,7 +134,7 @@ export default function AgentsPanel({ root, shops, changed }: {
         <Button variant={action.kind === 'revoke' ? 'danger' : 'primary'} isDisabled={pending ||
           (action.kind === 'pair' && (!name.trim() || !scope.length)) ||
           (action.kind === 'revoke' && name !== host?.displayName)} onPress={() => void submit()}>
-          {action.kind === 'pair' ? '确认生成注册码' : action.kind === 'route' ? '确认归属' : '确认撤销'}
+          {action.kind === 'pair' ? '确认生成注册码' : action.kind === 'policy' ? '确认指派' : action.kind === 'route' ? '确认归属' : '确认撤销'}
         </Button>
       </div>
     </article>}
@@ -137,6 +143,21 @@ export default function AgentsPanel({ root, shops, changed }: {
       <h2>{detail.displayName} · {detail.os} {detail.agentVersion}</h2>
       <p>授权店铺　{detail.shopPks.map(label).join('、')}</p>
       <p>最近心跳　{time(detail.lastHeartbeatAt)} · 扫描 {detail.scan} · 配置 {detail.configState} v{detail.appliedVersion} / v{detail.targetVersion}</p>
+      <section className="space-y-2 border-t py-3" aria-label="配置策略">
+        <h3>配置策略 · {detail.sourceKey || '未指派'}</h3>
+        <p>目标 v{detail.targetVersion} · 已应用 v{detail.appliedVersion} · {detail.configState}</p>
+        <p>最后回执 {time(detail.lastAckAt)} · 最近成功 {time(detail.lastAppliedAt)}</p>
+        {detail.reasonCode && <p>失败原因　{detail.reasonCode}</p>}
+        {editConfig && <a className="underline" href={pathFor(root, '/v2/pages/runtime-configs?section=business')}>编辑与发布运行配置</a>}
+        {!detail.templates?.length && <p>暂无已发布模板</p>}
+        {detail.templates?.map(t => <div key={t.sourceKey} className="flex flex-wrap items-center justify-between gap-2">
+          <span>{t.sourceKey} · 发布版 v{t.sourceVersion}</span>
+          <Button variant="secondary" isDisabled={locked || detail.status === 'revoked' || detail.sourceKey === t.sourceKey}
+            onPress={() => setAction({ kind: 'policy', host: detail, sourceKey: t.sourceKey })}>
+            {detail.sourceKey === t.sourceKey ? '当前模板' : '指派模板'}
+          </Button>
+        </div>)}
+      </section>
       <Button variant="danger" isDisabled={locked || detail.status === 'revoked'} onPress={() => {
         setName(''); setAction({ kind: 'revoke', host: detail });
       }}>撤销客户机</Button>

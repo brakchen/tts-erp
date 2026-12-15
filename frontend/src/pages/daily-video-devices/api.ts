@@ -9,7 +9,11 @@ export interface Phone {
   deviceSerial: string; shopPk: number; routeGeneration: number; bindingVersion: number;
   routeState: string; adbState: string; present: boolean; remoteAllowed: boolean;
 }
-export interface Detail extends Host { devices: Phone[]; shopPks: number[] }
+export interface Detail extends Host {
+  devices: Phone[]; shopPks: number[]; sourceKey?: string; assignmentVersion: number;
+  lastAckAt: string | null; lastAppliedAt: string | null; reasonCode: string | null;
+  templates: { sourceKey: string; sourceVersion: number }[];
+}
 export interface Hosts { items: Host[]; total: number }
 export interface Ticket { code: string; expiresAt: string }
 

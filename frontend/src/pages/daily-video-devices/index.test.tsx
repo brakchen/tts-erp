@@ -195,3 +195,24 @@ describe('客户机管理', () => {
     expect(screen.getByText('确认撤销')).toBeEnabled();
   });
 });
+
+it('指派只提交已发布模板和指派版本，回执由详情刷新', async () => {
+  const user = userEvent.setup();
+  const host = { agentId: 'TEST01', displayName: 'TEST', devices: [], shopPks: [],
+    assignmentVersion: 5, targetVersion: 8, appliedVersion: 7, reasonCode: 'CACHE_WRITE_FAILED',
+    templates: [{ sourceKey: 'device.agent.v1', sourceVersion: 4 }] };
+  const writes: string[] = [];
+  api(async (url, init) => {
+    if (init.method === 'PUT') { writes.push(String(init.body)); return json({ targetVersion: 9 }); }
+    return json(url.endsWith('/TEST01') ? host : { items: [host], total: 1 });
+  });
+  mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } }} />);
+  await user.click(screen.getByText('客户机'));
+  await user.click(await screen.findByText('查看详情'));
+  await screen.findByText(/CACHE_WRITE_FAILED/);
+  await user.click(screen.getByText('指派模板'));
+  await user.click(screen.getByText('确认指派'));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(JSON.parse(writes[0])).toMatchObject({ expectedAssignmentVersion: 5, sourceKey: 'device.agent.v1' });
+  await screen.findByText(/目标 v8 · 已应用 v7/);
+});
