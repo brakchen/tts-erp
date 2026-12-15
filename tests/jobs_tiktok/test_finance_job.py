@@ -258,7 +258,12 @@ def _test_account_transactions(
 # ─── Existing happy-path coverage (updated to new endpoints) ───────
 
 
-def test_finance_payouts_statements_transactions_components(db_session) -> None:
+@pytest.mark.parametrize("parallel", [False, True])
+def test_finance_payouts_statements_transactions_components(db_session, monkeypatch, parallel) -> None:
+    from scripts.oneoff_seed_finance_next import seed
+    from tts_erp_v2.analytics.finance.acceptance import audit
+
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1" if parallel else "0")
     account = _make_account(db_session)
     proxy = FakeProxy(
         payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY1")]}}],
@@ -321,6 +326,18 @@ def test_finance_payouts_statements_transactions_components(db_session) -> None:
     assert len(components) == 1
     assert components[0].component_code == "FEE"
     assert components[0].amount == pytest.approx(2.50)
+    counts = audit(db_session, (account.id,))["counts"]
+    assert counts["statements"] == int(parallel)
+    if not parallel:
+        assert seed(db_session)["candidate_statements"] == 1
+        assert audit(db_session, (account.id,))["counts"] == counts
+        seed(db_session, apply=True)
+        from tts_erp_v2.analytics.finance.queries import Scope, query
+        assert query(db_session, "statement_check", Scope((account.id,))).one().check_state == "UNVERIFIED"
+    assert seed(db_session, apply=True)["candidate_statements"] == 0
+    assert audit(db_session, (account.id,))["counts"] == {
+        "payouts": 1, "statements": 1, "transactions": int(parallel), "components": int(parallel)
+    }
 
 
 def test_finance_zero_amount_component_written(db_session) -> None:
@@ -1394,3 +1411,67 @@ def test_finance_payout_cursor_falls_back_to_create_time(db_session) -> None:
     )
     # create_time = 1_700_001_000 (seconds) → epoch ms.
     assert cursor == 1_700_001_000_000
+
+
+def test_parallel_snapshot_replay(db_session):
+    from datetime import UTC, datetime
+
+    from tts_erp_v2.analytics.finance.acceptance import audit
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    scope = Scope((shop,))
+    header = {**_statement_payload("TEST_NEXT"), "payment_status": "PROCESSING"}
+    item = {"order_create_time": 1700000000, "id":"TEST_TX", "type":"ORDER", "order_id":"TEST_ORDER", "settlement_amount":"0"}
+    def publish():
+        writer.statement(db_session, shop, header, [item], datetime.now(UTC))
+    publish()
+    publish()
+    assert query(db_session,"statements",scope).one().revision == 1
+    assert query(db_session,"orders",scope).one().processing_net == 0
+    header.update(payment_status="PAID", payment_id="TEST_PAYOUT")
+    item["settlement_amount"]="-11"
+    publish()
+    assert query(db_session,"statements",scope).one().link_state == "WAITING"
+    assert query(db_session,"orders",scope).one().paid_net == -11
+    from sqlalchemy import text
+    assert not db_session.scalar(text("""
+        SELECT count(*) FROM integration.raw_records WHERE external_id IN ('TEST_NEXT','TEST_TX')
+        AND endpoint LIKE '/finance/%'"""))
+    dated = Scope((shop,), start=datetime(2023, 1, 1, tzinfo=UTC))
+    assert query(db_session, "orders", dated).one().paid_net == -11
+    assert not writer.capture(db_session, shop, "TEST_NEXT", writer.statement, header, [], datetime.now(UTC))
+    assert query(db_session,"statements",scope).one().revision == 2
+    assert audit(db_session,(shop,))["counts"]["components"] == 1
+
+
+def test_parallel_requires_transaction_list(monkeypatch):
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+    pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
+                                      "next_page_token": "more"}},
+                  {"code": 0, "data": {}}])
+    with pytest.raises(finance_job.UpstreamJobError, match="transaction list"):
+        list(finance_job._walk_pages(
+            lambda *a, **kw: next(pages),
+            endpoint=finance_job.STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id="TEST_BILL"),
+            base_body={}, items_key="statement_transactions",
+        ))
+
+
+def test_parallel_bad_recheck_does_not_block_next(db_session, monkeypatch):
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+    shop = _make_account(db_session).id
+    headers = [_statement_payload(f"TEST_SCAN_{i}") for i in range(2)]
+    ids = [finance_job._save_statement_header(
+        db_session, finance_job._parse_statement(h, None), h
+    ) for h in headers]
+    db_session.commit()
+    pages = iter([{"code": 0, "data": {}}, {"code": 0, "data": {
+        "statement_transactions": [_transaction_payload("TEST_SECOND")]
+    }}])
+    result = finance_job._apply_statements(
+        db_session, proxy_call=lambda *a, **kw: next(pages), account_id=shop, page_size=100,
+        statements=zip(headers, ids, strict=True), watermark_ms=None,
+    )
+    assert (result.rows_failed, result.rows_inserted) == (1, 1)

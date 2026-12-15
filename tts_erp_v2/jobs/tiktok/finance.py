@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -102,6 +103,8 @@ from tts_erp_v2.db.models import (
     SyncIssue,
 )
 from tts_erp_v2.sync_worker.job_runner import JobResult
+
+from . import finance_snapshots as snapshots
 
 # Umbrella job_name: kept ONLY as the sync_jobs.job_name (so operators
 # see one row per tick in the UI) and as the SyncIssue.job_name (so
@@ -203,6 +206,10 @@ class UpstreamJobError(RuntimeError):
     pass
 
 
+class InvalidTransactionPage(UpstreamJobError):
+    """A successful response lacks a usable detail list."""
+
+
 class ParseError(ValueError):
     pass
 
@@ -302,6 +309,11 @@ def _walk_pages(
                 f"{endpoint} non-zero code={code} message={resp.get('message')!r}"
             )
         data = resp.get("data") or {}
+        if items_key == "statement_transactions" and os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1":
+            if not isinstance(data, dict) or not isinstance(data.get(items_key), list):
+                raise InvalidTransactionPage("Missing or invalid finance transaction list")
+            if any(not isinstance(item, dict) for item in data[items_key]):
+                raise InvalidTransactionPage("Invalid finance transaction row")
         yield from data.get(items_key) or []
         next_token = data.get("next_page_token") or None
         if not next_token:
@@ -488,9 +500,7 @@ def _store_raw(
             RawRecord.external_id == external_id,
         )
     )
-    if endpoint == STATEMENTS_ENDPOINT or endpoint.startswith(
-        STATEMENTS_ENDPOINT + "/"
-    ):
+    if endpoint.startswith(("finance_next/", STATEMENTS_ENDPOINT + "/")) or endpoint == STATEMENTS_ENDPOINT:
         lookup = lookup.order_by(RawRecord.captured_at.desc(), RawRecord.id.desc())
     else:
         lookup = lookup.where(RawRecord.payload_hash == payload_hash).order_by(
@@ -628,6 +638,7 @@ def _sync_payouts(
     max_cursor_ms: int | None = watermark_ms
 
     for raw_p in raw_payouts:
+        observed = datetime.now(UTC)
         with session.begin():
             total += 1
             ext_payout_id = str(
@@ -660,6 +671,10 @@ def _sync_payouts(
                 raw_record_id=raw_row.id,
             )
 
+            if os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1" and not snapshots.capture(
+                session, account_id, ext_payout_id, snapshots.payout, raw_p, raw_row.id, observed
+            ):
+                failed += 1
             inserted += 1
             # Live 202309 /payments payloads carry NO ``update_time`` (audit
             # 2026-09-06) → source_updated_at is always None and the watermark
@@ -1000,6 +1015,8 @@ def _apply_statements(
     for raw_s, prior_id in statements:
         statements_total += 1
         external_id = str(raw_s.get("id") or raw_s.get("statement_id") or "<unknown>")
+        parallel = os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1"
+        observed = datetime.now(UTC)
         payment_id = raw_s.get("payment_id")
         with session.begin():
             payout_id = None
@@ -1024,7 +1041,8 @@ def _apply_statements(
                             },
                         )
                     )
-                    continue
+                    if not parallel:
+                        continue
             else:
                 session.add(
                     SyncIssue(
@@ -1050,7 +1068,8 @@ def _apply_statements(
                     )
                 )
                 continue
-            stmt_id = prior_id or _save_statement_header(session, fields, raw_s)
+            unmatched = bool(payment_id and payout_id is None)
+            stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
         # Statement headers and each transaction (raw + components) are atomic
         # source facts. No business row lock is held across child pagination.
         raw_txns = _walk_pages(
@@ -1069,11 +1088,32 @@ def _apply_statements(
                         SettlementTransaction.settlement_statement_id == prior_id
                     )
                 ))
-            raw_txns = list(raw_txns)
+            try:
+                raw_txns = list(raw_txns)
+            except InvalidTransactionPage:
+                # Leave this header open but let the recheck feed checkpoint.
+                failed += 1
+                with session.begin():
+                    session.add(SyncIssue(
+                        job_name=JOB_NAME,
+                        issue_type="INVALID_TRANSACTION_PAGE",
+                        external_id=external_id,
+                        details={"shop_pk": account_id},
+                    ))
+                continue
             seen_ids = {str(t.get("transaction_id") or t.get("id") or "") for t in raw_txns}
             if not raw_txns or not expected_ids.issubset(seen_ids):
                 failed += 1
                 continue
+        if parallel:
+            raw_txns = list(raw_txns)
+            with session.begin():
+                if not snapshots.capture(
+                    session, account_id, external_id, snapshots.statement, raw_s, raw_txns, observed
+                ):
+                    failed += 1
+        if stmt_id is None:
+            continue
         child_failures = _persist_statement_transactions(
             session,
             raw_txns=raw_txns,
