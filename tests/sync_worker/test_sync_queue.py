@@ -37,7 +37,7 @@ def test_single_flight_and_partial_result(db_session, monkeypatch, name):
 
     monkeypatch.setattr(execution, "_run_tiktok_job_for_shop", shop)
     monkeypatch.setattr(
-        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]))
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
     )
     queue.dispatch(factory, name)
     queue.dispatch(factory, name)
@@ -133,7 +133,7 @@ def pilot(monkeypatch, db_session):
         bind=db_session.connection(), join_transaction_mode="create_savepoint"
     )
     monkeypatch.setattr(
-        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]))
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
     )
     return factory
 
@@ -370,7 +370,7 @@ def test_shop_eligibility_changes(db_session, monkeypatch):
     shops = []
     monkeypatch.setattr(queue, "_enumerate_tiktok_shops", lambda *a, **kw: shops)
     monkeypatch.setattr(
-        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]))
+        queue.subprocess, "run", lambda cmd, check: queue.execute(factory, int(cmd[-1]), cmd[-2])
     )
     monkeypatch.setattr(
         execution, "_run_tiktok_job_for_shop", lambda *a, **kw: pytest.fail("revoked")

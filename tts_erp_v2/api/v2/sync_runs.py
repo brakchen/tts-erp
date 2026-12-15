@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.access import Role
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
@@ -41,6 +42,13 @@ class Run(BaseModel):
     target_count: int
     successes: int
     failures: int
+    replay_of: int | None
+    claim_id: str | None
+    worker_instance: str | None
+    child_pid: int | None
+    heartbeat_at: datetime | None
+    progress_at: datetime | None
+    progress: str | None
     actions: list[Literal["cancel"]]
 
 
@@ -65,6 +73,7 @@ class Target(BaseModel):
 
 
 class Detail(Run):
+    recovery_action: Literal["review", "resolve", "replay"] | None
     targets: list[Target]
 
 
@@ -84,13 +93,21 @@ def _summary(row) -> Run:
         target_count=row.target_count,
         successes=row.successes,
         failures=row.failures,
+        replay_of=row.replay_of,
+        claim_id=row.claim_id,
+        worker_instance=row.worker_instance,
+        child_pid=row.child_pid,
+        heartbeat_at=row.heartbeat_at,
+        progress_at=row.progress_at,
+        progress=row.progress,
         actions=["cancel"] if row.status == "queued" else [],
     )
 
 
 def _row(session: Session, name: str, rid: int):
     row = session.execute(
-        text("""SELECT id,source,status,queued_at,started_at,finished_at,
+        text("""SELECT id,job_name,source,status,queued_at,started_at,finished_at,
+        replay_of,claim_id,worker_instance,child_pid,heartbeat_at,progress_at,progress,
         successes,failures,targets,cardinality(targets) AS target_count
         FROM integration.sync_runs WHERE job_name=:name AND id=:id"""),
         {"name": name, "id": rid},
@@ -109,7 +126,8 @@ def list_runs(
 ) -> RunPage:
     """按批次号倒序读取，下一页不重复游标所在行。"""
     rows = session.execute(
-        text("""SELECT id,source,status,queued_at,started_at,finished_at,
+        text("""SELECT id,job_name,source,status,queued_at,started_at,finished_at,
+        replay_of,claim_id,worker_instance,child_pid,heartbeat_at,progress_at,progress,
         successes,failures,cardinality(targets) AS target_count
         FROM integration.sync_runs WHERE job_name=:name
         AND (CAST(:cursor AS bigint) IS NULL OR id<:cursor)
@@ -141,7 +159,9 @@ def _reason(job: SyncJob) -> str | None:
 
 
 @router.get("/{run_id}")
-def run_detail(job_name: str, run_id: RunId, session: SessionDep) -> Detail:
+def run_detail(
+    request: Request, job_name: str, run_id: RunId, session: SessionDep
+) -> Detail:
     """按快照目标列出业务尝试，只返回安全摘要。"""
     row = _row(session, job_name, run_id)
     targets = {key: Target(target=key) for key in row.targets}
@@ -180,7 +200,38 @@ def run_detail(job_name: str, run_id: RunId, session: SessionDep) -> Detail:
         )
     for item in targets.values():
         item.attempts.sort(key=lambda a: a.attempt)
-    return Detail(**_summary(row).model_dump(), targets=list(targets.values()))
+    grant = request.scope.get("access_grant")
+    action = None
+    if grant and grant.allows(Role.ADMIN):
+        if row.status == "running":
+            action = "review"
+        elif row.status == "needs_review":
+            action = "resolve"
+        elif (
+            row.status == "failed"
+            and row.failures == row.target_count
+            and session.scalar(
+                text("""
+            SELECT EXISTS(SELECT 1 FROM integration.sync_run_reviews WHERE run_id=:id AND action='failed')
+               AND NOT EXISTS(SELECT 1 FROM integration.sync_runs WHERE replay_of=:id)
+        """),
+                {"id": run_id},
+            )
+        ):
+            action = "replay"
+    return Detail(
+        **_summary(row).model_dump(),
+        recovery_action=action,
+        targets=list(targets.values()),
+    )
+
+
+def _actor(request: Request) -> str:
+    username = request.scope.get("username")
+    key = request.scope.get("api_key_hash")
+    if not username and not key:
+        raise HTTPException(403, "Missing operator identity")
+    return f"user:{username}" if username else f"key:{str(key)[:16]}"
 
 
 @router.post("/{run_id}/cancel")
@@ -189,11 +240,7 @@ def cancel_run(
 ) -> Run:
     """只取消尚未领取的批次。重复取消保留首次操作记录。"""
     require_cookie_csrf(request)
-    username = request.scope.get("username")
-    key = request.scope.get("api_key_hash")
-    if not username and not key:
-        raise HTTPException(403, "Missing operator identity")
-    actor = f"user:{username}" if username else f"key:{str(key)[:16]}"
+    actor = _actor(request)
     with session.begin():
         changed = session.scalar(
             text("""UPDATE integration.sync_runs
@@ -211,3 +258,173 @@ def cancel_run(
         if row.status != "cancelled":
             raise HTTPException(409, "Only queued runs can be cancelled")
         return _summary(row)
+
+
+Evidence = Annotated[str, Field(min_length=1, max_length=600)]
+
+
+class RecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    claim_id: str | None
+
+
+class StopProof(RecoveryRequest):
+    stop_evidence: Evidence
+
+
+class Resolution(StopProof):
+    outcome: Literal["succeeded", "failed"]
+    failures: int = Field(ge=0, strict=True)
+    audit_evidence: Evidence
+    business_evidence: Evidence
+    external_evidence: Evidence
+
+
+class Replay(RecoveryRequest):
+    reason: Evidence
+
+
+def _inspect(
+    session: Session,
+    request: Request,
+    name: str,
+    rid: int,
+    body: RecoveryRequest,
+    expected: str,
+):
+    import socket
+    import sys
+    from pathlib import Path as FilePath
+
+    require_role_at_least(request, "admin")
+    require_cookie_csrf(request)
+    if not session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(-CAST(:id AS bigint))"), {"id": rid}
+    ):
+        raise HTTPException(409, "Execution still owns the run")
+    row = _row(session, name, rid)
+    if row.status != expected or row.claim_id != body.claim_id:
+        raise HTTPException(409, "Run state or claim changed")
+    if (
+        row.child_pid
+        and row.worker_instance
+        and row.worker_instance.rsplit(":", 2)[0] == socket.gethostname()
+    ):
+        if not sys.platform.startswith("linux") or not FilePath("/proc/self").exists():
+            raise HTTPException(409, "Cannot verify local process state")
+        if FilePath(f"/proc/{row.child_pid}").exists():
+            raise HTTPException(409, "Child process still present")
+    return row
+
+
+def _record(
+    session: Session, request: Request, row, body: RecoveryRequest, action: str
+) -> None:
+    session.execute(
+        text("""INSERT INTO integration.sync_run_reviews
+        (run_id,claim_id,actor,action,evidence)
+        VALUES (:id,:claim,:actor,:action,cast(:evidence as jsonb))"""),
+        {
+            "id": row.id,
+            "claim": row.claim_id,
+            "actor": _actor(request),
+            "action": action,
+            "evidence": body.model_dump_json(exclude={"claim_id"}),
+        },
+    )
+
+
+def _transition(
+    session: Session,
+    request: Request,
+    row,
+    body: StopProof,
+    status: str,
+    failures: int = 0,
+) -> Run:
+    review = status == "needs_review"
+    changed = session.scalar(
+        text("""UPDATE integration.sync_runs
+        SET status=:dest,finished_at=CASE WHEN :review THEN NULL ELSE now() END,
+            successes=:ok,failures=:bad
+        WHERE id=:id AND job_name=:name AND status=:expected
+        AND claim_id IS NOT DISTINCT FROM :claim RETURNING id"""),
+        {
+            "id": row.id,
+            "name": row.job_name,
+            "claim": row.claim_id,
+            "expected": row.status,
+            "dest": status,
+            "review": review,
+            "ok": 0 if review else row.target_count - failures,
+            "bad": failures,
+        },
+    )
+    if not changed:
+        raise HTTPException(409, "Run changed during review")
+    _record(session, request, row, body, "review" if review else status)
+    return _summary(_row(session, row.job_name, row.id))
+
+
+@router.post("/{run_id}/review")
+def review_run(
+    request: Request, job_name: str, run_id: RunId, body: StopProof, session: SessionDep
+) -> Run:
+    """管理员核实旧执行已停止后转待核查，继续阻止同名提交。"""
+    with session.begin():
+        row = _inspect(session, request, job_name, run_id, body, "running")
+        return _transition(session, request, row, body, "needs_review")
+
+
+@router.post("/{run_id}/resolve")
+def resolve_run(
+    request: Request,
+    job_name: str,
+    run_id: RunId,
+    body: Resolution,
+    session: SessionDep,
+) -> Run:
+    """按审计、业务键和外部结果确认终态，不启动新执行。"""
+    with session.begin():
+        row = _inspect(session, request, job_name, run_id, body, "needs_review")
+        if body.failures > row.target_count or (body.outcome == "failed") != bool(
+            body.failures
+        ):
+            raise HTTPException(422, "Outcome and failure count disagree")
+        return _transition(session, request, row, body, body.outcome, body.failures)
+
+
+@router.post("/{run_id}/replay")
+def replay_run(
+    request: Request, job_name: str, run_id: RunId, body: Replay, session: SessionDep
+) -> Run:
+    """仅对已人工确认全部失败的批次单独补跑一次，重新核实目标资格。"""
+    from tts_erp_v2.sync_worker.shops import _enumerate_tiktok_shops
+
+    with session.begin():
+        row = _inspect(session, request, job_name, run_id, body, "failed")
+        if not row.targets or row.failures != row.target_count:
+            raise HTTPException(409, "Cannot replay partially completed targets")
+        if JOBS[job_name].is_tiktok:
+            eligible = set(_enumerate_tiktok_shops(session, strict=True))
+            if (
+                len(set(row.targets)) != len(row.targets)
+                or not set(row.targets) <= eligible
+            ):
+                raise HTTPException(409, "Target eligibility changed")
+        elif row.targets != ["system"]:
+            raise HTTPException(409, "Invalid target snapshot")
+        new_id = session.scalar(
+            text("""INSERT INTO integration.sync_runs(job_name,source,targets,replay_of)
+            SELECT r.job_name,'replay',r.targets,r.id FROM integration.sync_runs r
+            JOIN integration.sync_run_reviews a ON a.run_id=r.id AND a.action='failed'
+            AND a.claim_id IS NOT DISTINCT FROM r.claim_id
+            WHERE r.id=:id AND r.job_name=:name AND r.status='failed'
+            AND r.claim_id IS NOT DISTINCT FROM :claim
+            ON CONFLICT DO NOTHING RETURNING id"""),
+            {"name": job_name, "id": run_id, "claim": body.claim_id},
+        )
+        if new_id is None:
+            raise HTTPException(409, "Not reviewed, active or already replayed")
+        _record(session, request, row, body, "replay")
+        return _summary(_row(session, job_name, new_id))

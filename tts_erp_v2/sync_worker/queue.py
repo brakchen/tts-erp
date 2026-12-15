@@ -9,6 +9,7 @@ import time
 
 from sqlalchemy import text
 
+from .ownership import claim, execution_guard, progress
 from .registry import JOBS, JobSpec
 from .shops import _enumerate_tiktok_shops
 
@@ -72,33 +73,41 @@ def wait_for_run(factory, run_id: int, timeout: int = 3600) -> None:
     raise TimeoutError(f"run {run_id} still pending; check sync worker before retrying")
 
 
-def dispatch(factory, name: str) -> None:
-    with factory() as session, session.begin():
-        run_id = session.scalar(
-            text("""
-            UPDATE integration.sync_runs SET status='running', started_at=now()
-            WHERE job_name=:name AND status='queued' RETURNING id
-        """),
-            {"name": name},
-        )
-    if run_id is None:
+def dispatch(factory, name: str, stopping=None) -> None:
+    if stopping is not None and stopping.is_set():
         return
+    acquired = claim(factory, name)
+    if not acquired:
+        return
+    run_id, token = acquired
     try:
         subprocess.run(
-            [sys.executable, "-m", "tts_erp_v2.sync_worker.execute_run", str(run_id)],
+            [
+                sys.executable,
+                "-m",
+                "tts_erp_v2.sync_worker.execute_run",
+                token,
+                str(run_id),
+            ],
             check=True,
         )
     finally:
+        # An interrupted parent cannot release a live child. The session lock
+        # also serializes this transition with child startup.
         with factory() as session, session.begin():
-            unresolved = session.scalar(
-                text("""
-                UPDATE integration.sync_runs SET status='needs_review'
-                WHERE id=:id AND status='running' RETURNING id
-            """),
+            if session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(-CAST(:id AS bigint))"),
                 {"id": run_id},
-            )
-            if unresolved:
-                log.error("run %s needs review; further dispatch blocked", run_id)
+            ):
+                unresolved = session.scalar(
+                    text("""
+                    UPDATE integration.sync_runs SET status='needs_review'
+                    WHERE id=:id AND status='running' AND claim_id=:token RETURNING id
+                """),
+                    {"id": run_id, "token": token},
+                )
+                if unresolved:
+                    log.error("run %s needs review; further dispatch blocked", run_id)
 
 
 def _system_status(name: str, result: object) -> str:
@@ -151,12 +160,14 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
 
 
 def _execute_shops(
-    spec: JobSpec, factory, run_id: int, targets: list[str]
+    spec: JobSpec, factory, run_id: int, targets: list[str], token: str
 ) -> tuple[str, int, int]:
     from .execution import _run_tiktok_job_for_shop
 
     successes = 0
-    for shop in targets:
+    for index, shop in enumerate(targets, 1):
+        if not progress(factory, run_id, token, f"shop {index}/{len(targets)}"):
+            raise RuntimeError("Lost run ownership")
         with factory() as session:
             eligible = _enumerate_tiktok_shops(session, strict=True)
         if shop not in eligible:
@@ -174,34 +185,44 @@ def _execute_shops(
     return status, successes, failures
 
 
-def execute(factory, run_id: int) -> None:
-    with factory() as session:
-        name, targets = session.execute(
-            text("""
-            SELECT job_name, targets FROM integration.sync_runs
-            WHERE id=:id AND status='running'
-        """),
-            {"id": run_id},
-        ).one()
-    spec = JOBS[name]
-    if not spec.queued:
-        raise ValueError(name)
-    if spec.is_tiktok:
-        status, successes, failures = _execute_shops(spec, factory, run_id, targets)
-    else:
-        status = _execute_system(spec, factory, run_id, targets)
-        successes = int(status == "succeeded")
-        failures = int(status == "failed")
+def execute(factory, run_id: int, token: str) -> None:
+    with execution_guard(factory, run_id, token) as (name, targets):
+        spec = JOBS[name]
+        if not spec.queued:
+            raise ValueError(name)
+        if spec.is_tiktok:
+            status, successes, failures = _execute_shops(
+                spec, factory, run_id, targets, token
+            )
+        else:
+            if not progress(factory, run_id, token, "system"):
+                raise RuntimeError("Lost run ownership")
+            status = _execute_system(spec, factory, run_id, targets)
+            successes = int(status == "succeeded")
+            failures = int(status == "failed")
+        finish(factory, run_id, token, status, successes, failures)
+
+
+def finish(
+    factory, run_id: int, token: str, status: str, successes: int, failures: int
+) -> bool:
     with factory() as session, session.begin():
         updated = session.scalar(
             text("""
             UPDATE integration.sync_runs SET status=:status,
                 finished_at=CASE WHEN :status='needs_review' THEN NULL ELSE now() END,
-                successes=:ok, failures=:bad WHERE id=:id AND status='running' RETURNING id
+                successes=:ok, failures=:bad WHERE id=:id AND status='running' AND claim_id=:token RETURNING id
         """),
-            {"status": status, "ok": successes, "bad": failures, "id": run_id},
+            {
+                "status": status,
+                "ok": successes,
+                "bad": failures,
+                "token": token,
+                "id": run_id,
+            },
         )
     if updated is None:
         log.warning("run %s no longer running", run_id)
     elif failures:
         log.error("run %s: %s failures", run_id, failures)
+    return updated is not None

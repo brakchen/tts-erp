@@ -206,3 +206,35 @@ it('查看排队批次并填写理由取消', async () => {
   expect(await screen.findByText('已取消')).toBeVisible();
   expect(api.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ reason: 'TEST_cancel' }));
 });
+
+
+it('核查确认单独提交，不自动补跑', async () => {
+  const user = userEvent.setup();
+  const batch = { run_id: 51, source: 'manual', status: 'needs_review', queued_at: stamp, started_at: stamp, finished_at: null, target_count: 1, successes: 0, failures: 0, actions: [] };
+  let resolved = false;
+  const api = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(), queued: true }] });
+    if (url.endsWith('/runs')) return json({ items: [batch], next_cursor: null });
+    if (url.endsWith('/51')) return json({ ...batch, targets: [], claim_id: 'TEST_token',
+      status: resolved ? 'failed' : 'needs_review', recovery_action: resolved ? 'replay' : 'resolve' });
+    if (url.endsWith('/51/resolve') && init.method === 'POST') {
+      resolved = true;
+      return json({ ...batch, status: 'failed' });
+    }
+    return json({}, 404);
+  });
+  vi.stubGlobal('fetch', api);
+  await mount({ ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } });
+  await user.click(await screen.findByRole('button', { name: '查看批次 tiktok.orders' }));
+  await user.click(await screen.findByRole('button', { name: '查看批次 #51' }));
+  const confirm = await screen.findByRole('button', { name: '确认结果并解除阻塞' });
+  expect(confirm).toBeDisabled();
+  for (const field of screen.getAllByRole('textbox')) await user.type(field, 'TEST');
+  await user.click(screen.getByRole('button', { name: '核实失败' }));
+  await user.type(screen.getByRole('textbox', { name: /失败目标数/ }), '1');
+  await user.click(confirm);
+  expect(await screen.findByRole('button', { name: '新建补跑批次' })).toBeDisabled();
+  const posted = api.mock.calls.filter(([, init]) => init.method === 'POST');
+  expect(posted).toHaveLength(1);
+  expect(JSON.parse(String(posted[0][1].body))).toMatchObject({ claim_id: 'TEST_token', failures: 1, outcome: 'failed' });
+});
