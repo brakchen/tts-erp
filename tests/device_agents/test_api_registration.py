@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import secrets
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -68,6 +68,36 @@ def test_token_registration(db_session):
         )
     )
     assert db.get(DeviceAgentShop, (cred.agent_id, shop))
+    # Older clients may only narrow the token's grant. New clients omit shopPks.
+    second = db.scalar(
+        text(
+            "INSERT INTO commerce.shops (platform,shop_id) VALUES ('miaoshou','TEST_reg212') RETURNING id"
+        )
+    )
+    auto = dict(
+        body,
+        requestId=str(uuid4()),
+        installationId=str(uuid4()),
+        tokenHash=secrets.token_hex(32),
+    )
+    del auto["shopPks"]
+    auth.update(api_key_scopes=("seller:other",))
+    assert client.post(url, json=auto).status_code == 403
+    auth.update(api_key_scopes=("seller:TEST_reg208",))
+    assert client.post(url, json=auto | {"shopPks": [second]}).status_code == 403
+    auth.update(api_key_scopes=("seller:TEST_reg208", "seller:TEST_reg212"))
+    registered = client.post(url, json=auto)
+    assert registered.status_code == 201
+    assert client.post(url, json=auto).json() == registered.json()
+    assert set(
+        db.scalars(
+            select(DeviceAgentShop.shop_pk).where(
+                DeviceAgentShop.agent_id == UUID(registered.json()["agentId"])
+            )
+        )
+    ) == {shop, second}
+    auth.update(api_key_scopes=("seller:TEST_reg208",))
+    assert client.post(url, json=auto).status_code == 403
     cred.revoked_at = cred.expires_at
     db.flush()
     assert client.post(url, json=body).status_code == 409

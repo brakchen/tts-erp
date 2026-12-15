@@ -143,6 +143,10 @@ def registration_shops(
 
 
 class TokenRegistration(EnrollmentCreate):
+    # Only legacy clients send a subset. Explicit empty lists remain invalid.
+    shop_pks: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(
+        alias="shopPks", default_factory=list, min_length=1
+    )
     installation_id: UUID = Field(alias="installationId")
     os: Literal["windows", "linux"]
     agent_version: str = Field(alias="agentVersion", pattern=r"^[a-zA-Z0-9.+_-]{1,64}$")
@@ -155,7 +159,8 @@ def register_by_token(
 ) -> dict:
     actor = _registration_actor(request, session)
     response.headers["Cache-Control"] = "no-store"
-    if not set(body.shop_pks).issubset(_registration_shops(request, session)):
+    allowed = _registration_shops(request, session)
+    if not allowed or not set(body.shop_pks).issubset(allowed):
         raise HTTPException(403, {"code": "SHOP_DENIED"})
     fingerprint = hashlib.sha256(
         json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
@@ -184,6 +189,12 @@ def register_by_token(
             )
         ):
             raise conflict
+        # A retry must neither expand the original grant nor bypass a scope reduction.
+        existing = session.scalars(
+            select(DeviceAgentShop.shop_pk).where(DeviceAgentShop.agent_id == node.id)
+        )
+        if not set(existing).issubset(allowed):
+            raise HTTPException(403, {"code": "SHOP_DENIED"})
         return prior.reply_json
     agent_id = uuid4()
     expires = now + timedelta(days=90)
@@ -204,7 +215,8 @@ def register_by_token(
         )
         session.flush()
         session.add_all(
-            DeviceAgentShop(agent_id=agent_id, shop_pk=pk) for pk in body.shop_pks
+            DeviceAgentShop(agent_id=agent_id, shop_pk=pk)
+            for pk in (body.shop_pks or allowed)
         )
         session.add(
             DeviceAgentCredential(
