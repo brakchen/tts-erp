@@ -61,7 +61,7 @@ def test_focused_spus_page_uses_shared_profitability_kernel(api_client, readonly
     assert bootstrap["roleCapabilities"] == {"readwrite": False, "admin": False}
     active = [item for item in bootstrap["navigation"] if item["id"] == "spu-roi"]
     assert len(active) == 1
-    assert active[0]["label"] == "SPU ROI"
+    assert active[0]["label"] == "SPU 管理"
     assert active[0]["href"] == bootstrap["rootPath"] + "/v2/pages/spu-roi"
     assert 'id="frontend-root"' in response.text
     assert "/static/frontend/" in response.text
@@ -110,7 +110,7 @@ def test_both_profitability_pages_keep_the_full_roi_dashboard(api_client, readon
     assert "{focused && <Summary " not in page
     assert "PriceSummary" not in page and "PriceSummary" not in summary
     assert 'id="rows"' in table and 'id="filter-limit"' in page
-    assert '<OffsetPagination label="SPU ROI 分页"' in page
+    assert '<OffsetPagination label="SPU 管理 分页"' in page
     for retired in ("sum-unresolved-qty", "sum-projected-terminal-loss-qty"):
         assert retired not in summary and retired not in page
 

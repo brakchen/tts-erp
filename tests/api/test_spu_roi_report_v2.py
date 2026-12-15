@@ -21,6 +21,9 @@ def pair(db_session):
 
 @pytest.mark.parametrize("query", [
     "report_version=3&shop_pk=1",
+    "scope=all&focus=only&profit_basis=model",
+    "report_version=2&profit_basis=model&shop_pk=1&focus=only",
+    "report_version=2&profit_basis=model&scope=all&focus=only&stage=rows&batch=1234567890123456",
     "report_version=2&profit_basis=model",
     "report_version=2&shop_pk=1",
     "report_version=2&profit_basis=model&shop_pk=1&through_yesterday=true",
@@ -57,6 +60,34 @@ def test_scope(pair, roi, db_session):
         assert roi(**params, **filters)["totals"] == focus["totals"]
 
 
+def test_all_shops_focus(pair, roi, db_session):
+    a, b, outside, idle = pair
+    other = model.book._store(db_session, 5)
+    blocked = model._shop(db_session, "TEST_FOCUS_BLOCKED", authorized=False)
+    model._focus(db_session, other, model._extra(db_session, blocked, "hidden"))
+    for product in (a, b, outside, other):
+        model.book._order(db_session, product, model.book.BEFORE)
+    params = {"scope": "all", "report_version": 2}
+    assert roi(**params)["meta"]["reportScope"]["focusedCount"] is None
+    for extra in ({}, {"stage": "forecast", "batch": "TEST_ALL_FOCUS_1234"}):
+        result = roi(**params, focus="include", **extra)
+        assert result["meta"]["reportScope"]["focusedCount"] == 4
+        assert result["totals"]["total_orders"] == 4
+        assert {int(row["spu_pk"]): row["isFocused"] for row in result["items"]} == {
+            a[1]: True, b[1]: True, outside[1]: False, other[1]: True,
+        }
+    result = roi(**params, focus="only")
+    assert result["meta"]["reportScope"] == {
+        "version": 2, "kind": "focused", "shopPk": None, "baseCount": 4,
+        "focusedCount": 4, "idleCount": 1, "emptyFocus": False,
+    }
+    assert {(int(r["shopPk"]), int(r["spu_pk"])) for r in result["items"]} == {a, b, idle, other}
+    assert all(row["isFocused"] for row in result["items"])
+    assert result["totals"]["total_orders"] == 3
+    filtered = roi(**params, focus="only", q="TEST_NO_MATCH")
+    assert filtered["items"] == [] and filtered["totals"] == result["totals"]
+
+
 def test_empty_and_large(db_session, roi, monkeypatch):
     from tts_erp_v2.analytics.spu_profitability import _context
 
@@ -65,6 +96,9 @@ def test_empty_and_large(db_session, roi, monkeypatch):
     with monkeypatch.context() as guard:
         guard.setattr(_context, "_resolve_fx_basis", lambda _: pytest.fail("empty scope needs no FX"))
         empty = roi(**params)
+        cross = roi(report_version=2, scope="all", focus="only")
+        assert cross["meta"]["reportScope"]["shopPk"] is None
+        assert cross["meta"]["reportScope"]["emptyFocus"] and cross["totals"] == {}
     assert empty["meta"]["reportScope"]["emptyFocus"] and empty["totals"] == {}
     model._focus(db_session, (shop, pk), *(model._extra(db_session, shop, str(i)) for i in range(500)))
     result = roi(**params)
