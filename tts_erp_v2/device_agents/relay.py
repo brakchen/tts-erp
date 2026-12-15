@@ -422,7 +422,11 @@ async def video(s, frames):
     rate = Rate(8 << 20)
     version = 0
     while True:
-        packet = await asyncio.wait_for(s.node.receive(), 20)
+        # A still screen has no new frames. After the initial keyframe,
+        # disconnect, transport liveness and the lease monitor own teardown.
+        packet = await asyncio.wait_for(
+            s.node.receive(), 20 if frames.waiting else None
+        )
         if packet["type"] == "websocket.disconnect":
             raise WebSocketDisconnect(packet["code"])
         text = packet.get("text")

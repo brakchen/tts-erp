@@ -221,3 +221,5 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - T22 补充修复（基线 edcc1946）隔离日志错误并保留设置草稿。按权限禁用管理操作，三档 Edge 缩放和 WebView2 渲染通过。下一项 T26。
 
 - T26 补充修复（基线 548b0828）静止画面由租约与传输关闭管理。保留首帧和半帧读取超时，control 和 channel 测试通过。下一项 T30。
+
+- T30 补充修复（基线 eb766431）网关静帧等待保留租约与断线机制。独立模拟静止 21 秒后恢复视频并断开通过，Ruff、Go vet/test 通过，WSL scripts/test_isolated.sh fast tests/device_agents/test_gateway.py 排队待回收。下一项 T33。

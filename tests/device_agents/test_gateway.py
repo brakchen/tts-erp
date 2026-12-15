@@ -272,3 +272,30 @@ def test_bounded_video():
     with pytest.raises(ValueError):
         for _ in range(400):
             frames.push(KEY)
+
+
+def test_still_frame_waits_for_lease(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents.relay import Frames, video
+
+    timeouts = []
+
+    async def wait_for(coro, timeout):
+        timeouts.append(timeout)
+        return await coro
+
+    async def receive():
+        return {"type": "websocket.disconnect", "code": 1000}
+
+    monkeypatch.setattr(asyncio, "wait_for", wait_for)
+    stream = SimpleNamespace(node=SimpleNamespace(receive=receive))
+    frames = Frames()
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(video(stream, frames))
+    frames.push(CONFIG)
+    frames.push(KEY)
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(video(stream, frames))
+    assert timeouts == [20, None]
