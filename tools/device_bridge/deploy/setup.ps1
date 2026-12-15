@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Wizard','Check','DryRun','Apply','Repair','Rollback','Uninstall')][string]$Mode='Wizard',
+    [switch]$Relocate,
     [switch]$LaunchTray,
     [switch]$AllowDevelopment,
     [string]$TrustedThumbprint,
@@ -179,7 +180,7 @@ function Invoke-AgentSwitch([string]$Dir) {
         Stop-Service -Name $name
         $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(15))
     }
-    & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir $root -AgentPath "$Dir/agent.exe"
+    & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -InstallDir ([IO.Directory]::GetParent($Dir).Parent.FullName) -AgentPath "$Dir/agent.exe"
     Start-Sleep -Seconds 2
     $health=& "$Dir/agentctl.exe" status
     if ($LASTEXITCODE) { throw 'SERVICE_HEALTH_FAILED' }
@@ -192,14 +193,28 @@ if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$') { throw 'INVA
 $webview=Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients','HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.name -like '*WebView2*' -and $_.pv -and $_.pv -ne '0.0.0.0' }
 $service=Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'"
 $current=$null
+$moving=$false
 if ($service) {
     $path=[IO.Path]::GetFullPath($service.PathName.Trim('"'))
     if ($path -notmatch '^(.+\\TtsDeviceAgent)\\versions\\[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}\\agent\.exe$' -or
         $service.StartName -ne "NT SERVICE\$name") { throw 'SERVICE_CONFLICT' }
     $installed=$Matches[1]
-    if ($InstallDir -and (Resolve-AgentRoot $InstallDir) -ne $installed) { throw 'INSTALL_LOCATION_CONFLICT' }
-    $InstallDir=$installed
     $current=[IO.Path]::GetDirectoryName($path)
+    if (!$InstallDir) { $InstallDir=$installed }
+    $target=Resolve-AgentRoot $InstallDir
+    $moving=$target -ne $installed
+    if ($moving) {
+        if (!$Relocate -or $Mode -notin 'DryRun','Apply','Wizard') { throw 'INSTALL_LOCATION_CONFLICT' }
+        if ($target.StartsWith("$installed\",[StringComparison]::OrdinalIgnoreCase) -or
+            $installed.StartsWith("$target\",[StringComparison]::OrdinalIgnoreCase)) { throw 'INVALID_INSTALL_DIR' }
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw 'SOURCE_MISSING' }
+        $null=Resolve-AgentRoot $installed
+        Assert-AgentRoot $installed
+        foreach ($folder in (Join-Path $installed versions),$current) {
+            if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+        }
+        Confirm-AgentPackage $current
+    }
 }
 if (!$InstallDir) { $InstallDir=Join-Path $env:ProgramFiles $name }
 $root=Resolve-AgentRoot $InstallDir
@@ -208,6 +223,19 @@ $versions=Join-Path $root versions
 $prior=Join-Path $root previous.txt
 if (Test-Path -LiteralPath $root) {
     Assert-AgentRoot $root
+    if ($moving) {
+        # Permit a return to an earlier location only if it contains verified agent versions.
+        foreach ($entry in Get-ChildItem -LiteralPath $root -Force) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+            if ($entry.Name -eq 'previous.txt' -and !$entry.PSIsContainer) { continue }
+            if ($entry.Name -ne 'versions' -or !$entry.PSIsContainer) { throw 'INSTALL_DIR_OCCUPIED' }
+            foreach ($old in Get-ChildItem -LiteralPath $entry.FullName -Force) {
+                if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    $old.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$') { throw 'INSTALL_DIR_OCCUPIED' }
+                Confirm-AgentPackage $old.FullName
+            }
+        }
+    }
     if (!$current -and (Get-ChildItem -Force -LiteralPath $root | Select-Object -First 1)) { throw 'INSTALL_DIR_OCCUPIED' }
 }
 foreach ($entry in $versions,$prior,$current) {
@@ -266,9 +294,17 @@ if ($Mode -eq 'Rollback') {
     $next=Join-Path $versions "$version-$([guid]::NewGuid().ToString('N'))"
     Copy-Item -LiteralPath $PSScriptRoot -Destination $next -Recurse
 }
+$previous=$current
+if ($moving) {
+    # Keep rollback local to the destination even if the old disk goes offline.
+    $leaf=[IO.Path]::GetFileName($current) -replace '-[0-9a-f]{32}$',''
+    $previous=Join-Path $versions "$leaf-$([guid]::NewGuid().ToString('N'))"
+    Copy-Item -LiteralPath $current -Destination $previous -Recurse -Force
+    Confirm-AgentPackage $previous
+}
 try {
     Invoke-AgentSwitch $next
-    if ($current) { Set-Content -LiteralPath $prior -Value $current -Encoding UTF8 }
+    if ($current) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
     if ($current) { Invoke-AgentSwitch $current }
     throw

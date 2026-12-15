@@ -195,3 +195,8 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 按 status.data.register 决定是否显示管理员注册窗口，允许稍后配对。复用 agentctl enroll 标准输入提交，不记录注册码。保留管理员与操作员权限边界。桌面启动或配对失败单独提示，不回退健康服务。
 - Windows-EXE-2.0.3 下 EXE SHA-256 为 6597f98934933a3781f5001539fa34362441aea20c01648a5b472b2815560433。最终解包后在 Windows PowerShell 5.1 运行 smoke_device_agent_desktop.ps1 -InteractiveTest，通过桌面调用测试替身、真实 WinForms 表单模拟提交及标准输入检查，已配对、跳过、故障分支通过。目录回归通过。EXE 状态提示及入口 2、2、0、3 通过。
 - 未改动本机服务，未提交实际注册。仍待干净 Windows 实际提权安装与升级、真实图标及 ERP 配对验证。仅限未签名内部隔离测试，未合并或部署。
+
+### T33 补充验收 · 2.0.4 已安装时可浏览并迁移
+- 基于 4e21c3c3。已安装时开放浏览，提权保留选择，迁移确认显示原址与新址。使用显式 -Relocate 和已验证的源版本，复制回退版本到目标，启动失败尝试切回原目录。原文件保留，当前目录以外的备份不随卸载删除。保留 ProgramData 与托盘流程。
+- Windows-EXE-2.0.4 EXE SHA-256 fd57bc3ab3c03d0a46c54638a5d52fc6bee6880a756d44c26a9bb41a13d8fcba。已安装 2.0.0 环境下 smoke_device_agent_browse.ps1 实际触发编译后浏览按钮并检测到子对话框，取消后退出。5.1 最终包 D 盘中文路径迁移 DryRun 通过。smoke_device_agent_location.ps1 目录保护及模拟迁移成功、失败恢复通过。EXE 冒烟 2、2、0、3 通过。
+- 本机未改路径、未停服务；仍待隔离 Windows 提权跨盘切换、真实失败回滚及托盘配对。未签名内部测试版，未合并或部署。
