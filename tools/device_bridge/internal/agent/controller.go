@@ -20,6 +20,7 @@ import (
 )
 
 type Controller struct {
+	nextRecovery                            time.Time
 	ChannelID                               string
 	Actor                                   string
 	targets                                 map[string]string

@@ -38,6 +38,7 @@ type Scanner struct {
 	WiFi      []string
 	Targets   map[string]string
 	reconnect time.Time
+	cursor    int
 }
 
 func Endpoint(address string) (string, error) {
@@ -106,27 +107,33 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 			connected[d.Serial] = d.State == "device"
 		}
 		changed := false
-		for _, addr := range s.WiFi {
+		// Bound reconnect work so one missing peer cannot starve USB or other addresses.
+		retry, stop := context.WithTimeout(ctx, time.Second)
+		defer stop()
+		for i := 0; i < len(s.WiFi) && retry.Err() == nil; i++ {
+			s.cursor %= len(s.WiFi)
+			addr := s.WiFi[s.cursor]
+			s.cursor++
 			ep, e := Endpoint(addr)
 			if e != nil {
 				return nil, e
 			}
 			if !connected[ep] {
-				if _, e = s.request(ctx, "host:connect:"+ep); e != nil {
-					return nil, errScan
+				if _, e = s.request(retry, "host:connect:"+ep); e != nil {
+					continue
 				}
 				changed = true
 			}
 		}
 		if changed {
-			list, err = query(ctx, "127.0.0.1", s.Port, true)
-			if err != nil {
-				return nil, errScan
+			if updated, e := query(ctx, "127.0.0.1", s.Port, true); e == nil {
+				list = updated
 			}
 		}
 	}
 	targets := map[string]string{}
 	devices := map[string]Device{}
+	unresolved := false
 	for _, d := range list {
 		target := d.Serial
 		ep, e := netip.ParseAddrPort(target)
@@ -135,9 +142,12 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 			if d.State != "device" {
 				continue
 			}
-			serial, e := s.request(ctx, "host:transport:"+target, "shell:getprop ro.serialno")
+			probe, done := context.WithTimeout(ctx, 750*time.Millisecond)
+			serial, e := s.request(probe, "host:transport:"+target, "shell:getprop ro.serialno")
+			done()
 			if e != nil || !hardware.MatchString(serial) {
-				return nil, errScan
+				unresolved = true
+				continue
 			}
 			d.Serial = serial
 		} else if !hardware.MatchString(target) {
@@ -148,6 +158,9 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 		}
 		targets[d.Serial] = target
 		devices[d.Serial] = d
+	}
+	if unresolved && len(devices) == 0 {
+		return nil, errScan
 	}
 	out := make([]Device, 0, len(devices))
 	for _, v := range devices {

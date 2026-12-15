@@ -209,3 +209,5 @@ smoke_device_agent_exe.ps1 -Installer <exe> 中文空格路径、缺确认 / 非
 - 基于 c97379c1，本机 2.0.4 正在运行。真实 WebView2 复现 NavigateToString 的初始 data URI 被拒，5 秒未收到任何 UI 请求。仅允许与内嵌 HTML 完全匹配的初始文档，消息来源仍限 about:blank，外部导航、篡改内容与弹窗仍阻止。拒绝连接时区分权限不足与离线。
 - 隔离 WebView2 缓存，实际运行消息循环并验证 status、devices、config.show 请求和 DOM 中的页头及状态或诊断反馈。TTS_AGENT_TRAY_SMOKE=1 下 go test -count=1 ./...、go vet ./...、Edge 三种缩放、EXE 2/2/0/3 通过。Windows-EXE-2.0.6 中 EXE SHA-256 95bbac2201f2b160a484300a469bc88018d05ee4fd9d3b434cd3faeb7aeece55。
 - 服务运行中，本机普通令牌管道拒绝，操作员组无成员。未调整权限，未覆盖本机安装，仍待授权用户升级和联机验证。仅限未签名内部测试，未合并、未部署。
+
+- T16 补充修复（基线 44d5cc07）隔离 Wi-Fi 故障并补齐配对前扫描与限频恢复。agent/adb 测试通过，模拟单台失败不影响 USB，未操作共享 ADB。下一项 T18。

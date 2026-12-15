@@ -40,6 +40,7 @@ func Serve(ctx context.Context, dir string) error {
 		}
 	}()
 	m := enroll.New(dir, HTTPClient())
+	waiting := &adb.Scanner{}
 	var retry int
 	var seq int64
 	for ctx.Err() == nil {
@@ -66,7 +67,10 @@ func Serve(ctx context.Context, dir string) error {
 				c.State = "attention"
 				c.Register = errors.Is(err, enroll.ErrUnpaired) || errors.Is(err, enroll.ErrRepair)
 				c.mu.Unlock()
+				c.scanWaiting(ctx, waiting)
 				select {
+				case <-time.After(3 * time.Second):
+					continue
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-c.Wake:
@@ -92,6 +96,28 @@ func Serve(ctx context.Context, dir string) error {
 		}
 	}
 	return ctx.Err()
+}
+
+func recoverADB(ctx context.Context, s *adb.Scanner, next *time.Time, now time.Time, start func(context.Context, int)) {
+	if ctx.Err() != nil || now.Before(*next) || (s.Port != 0 && s.Port != 5037) {
+		return
+	}
+	*next = now.Add(30 * time.Second)
+	start(ctx, s.Port)
+}
+
+// Unpaired machines may discover locally, but never publish or authorize streams.
+func (c *Controller) scanWaiting(ctx context.Context, s *adb.Scanner) {
+	c.mu.Lock()
+	s.Port, s.WiFi = c.Local.Port, c.Local.WiFi
+	c.mu.Unlock()
+	list, err := s.Scan(ctx)
+	if err != nil {
+		recoverADB(ctx, s, &c.nextRecovery, time.Now(), startPackagedADB)
+	}
+	c.mu.Lock()
+	c.Seen = list
+	c.mu.Unlock()
 }
 
 func backoff(attempt int) time.Duration {
@@ -127,6 +153,14 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	}()
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
+	var nextRecovery time.Time
+	reporter.Scan = func(ctx context.Context) ([]adb.Device, error) {
+		list, err := scanner.Scan(ctx)
+		if err != nil {
+			recoverADB(ctx, scanner, &nextRecovery, time.Now(), startPackagedADB)
+		}
+		return list, err
+	}
 	reporter.Seq = *seq
 	worker := NewDelivery(dir, m.Base(), m.AgentID(), m.Do, reporter)
 	c.mu.Lock()
