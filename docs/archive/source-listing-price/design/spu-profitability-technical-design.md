@@ -3,7 +3,7 @@
 > **归档于 2026-12-04：旧版历史技术方案，不能作为当前实现、验收或恢复依据。**
 > 当前维护入口：[`docs/design/spu-profitability-technical-design.md`](../../../design/spu-profitability-technical-design.md)。
 >
-> **2026-11-01 页面所有者更新：** 两页现已迁移到 `frontend/src/pages/spu-profitability/`，共用 React、HeroUI 与 AppShell。本文旧模板、Bootstrap/Tom Select、全局 kernel 的实现描述由 [React 迁移记录](../../../plans/spu-react-migration-2026-11-01.md) 的页面所有权和布局章节取代；HTTP/领域/业务契约不变。维护页面请从该 React 目录开始，不能恢复旧整页 mount。
+> **2026-11-01 页面所有者更新：** 两页现已迁移到 `frontend/src/pages/spu-profitability/`，共用 React、HeroUI 与 AppShell。本文旧模板、Bootstrap/Tom Select、全局 kernel 的实现描述由 [React 迁移记录](../../2026-12-15/plans/spu-react-migration-2026-11-01.md) 的页面所有权和布局章节取代；HTTP/领域/业务契约不变。维护页面请从该 React 目录开始，不能恢复旧整页 mount。
 >
 > 本文是页面、HTTP adapter、领域 module、查询和部署的技术事实；业务口径、公式、日期边界、字段业务含义和验收口径的唯一权威仍是 [`../business/spu-profitability.md`](../../../business/spu-profitability.md)。本文只引用该文，不复制公式。30/90 独立预测、basis metadata 和竞态保护是当前代码行为；当前全损字段统一采用严格口径。
 >

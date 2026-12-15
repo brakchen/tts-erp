@@ -2,10 +2,10 @@
 
 > **已退役（2026-12-11）**：用户已要求删除本功能前后端代码。本文仅供历史追溯，不再是现行功能或保留实现的要求；生产历史表、配置和权限记录未删除。
 
-> 主线实现使用 [两期对比路由](../../tts_erp_v2/api/v2/spu_deterioration_alert.py) 和
-> [React 页面](../../frontend/src/pages/spu-profit-deterioration/index.tsx)。
-> [PRD v3](01-product-proposal.md) 定义功能，[盈利计算契约](../business/spu-profitability.md) 定义业务口径。
-> 生产部署版本见 [运维手册](../ops/tts-erp.md)。
+> 主线实现使用 两期对比路由（已移除，原路径 `tts_erp_v2/api/v2/spu_deterioration_alert.py`） 和
+> React 页面（已移除，原路径 `frontend/src/pages/spu-profit-deterioration/index.tsx`）。
+> [PRD v3](01-product-proposal.md) 定义功能，[盈利计算契约](../../../business/spu-profitability.md) 定义业务口径。
+> 生产部署版本见 [运维手册](../../../ops/tts-erp.md)。
 
 ## 1. 所有权与最小边界
 

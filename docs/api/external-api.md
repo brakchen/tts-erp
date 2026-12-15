@@ -78,9 +78,9 @@ credential kinds:
 
 SPU ROI 标准页读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。未传 `profit_basis` 的消费者（含重点关注 SPU）保留既有口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
+传入 `profit_basis=model` 时，`meta.profit_basis` 为 `model`。`items[]` 和 `totals` 的 `net_profit` 与 `projected_net_profit` 均为同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，单位为人民币，返回四位小数字符串。两处均附带与[驾驶舱](#经营驾驶舱店铺对比)同结构的 `forecast_quality`。有订单且全部无法估值时金额为 null、`profit_status=unavailable`。按 `sort=net_profit` 在分页前排序，空值始终排在末尾。30/90 天历史样本参数仍作用于原有预计净收入和风险指标。重点关注 SPU 显式传 `profit_basis=model_projection`，仅替换预计净利润，当前利润与排序保持原口径。精简 `view=table` 保留原兼容行为，与 `profit_basis=model` 同时传入返回 422。
 
-> **2026-12-13 统计投影下线（逻辑保留待恢复）：** SPU ROI 响应中的统计投影已从主流程解耦。其余全部 `projected_*` 与行级 `projection_*` 字段仍返回但值为 `null`；basis 计数与未结算/风险敞口当前事实键不受影响；`meta.projection` 固定为 `{"status": "offline", "note": "统计投影已下线，逻辑保留待恢复"}`。`projection_lookback_days` 仍接受 `30|90`（非法值 422），但对统计投影不再产生作用。`profit_basis=model` 的 `projected_net_profit` 不受影响。口径与恢复步骤见 `docs/business/spu-profitability.md` §6。
+> 旧统计投影已下线。V15 预测与历史样本指标按[盈利契约](../business/spu-profitability.md)分别解释，不要把所有 `projected_*` 字段一律当成空值。
 
 Key gotchas (read these before writing code):
 
@@ -429,7 +429,7 @@ Candidate preview/publication validation returns HTTP `422` with a controlled `d
 | --- | --- | --- |
 | `GET /v2/pages/manual-costs` | readonly | Server-rendered operator console（店铺切换、全部 SPU / 最近提交、仅展示未登记 SPU 的后端筛选、采购价录入）。Browser without a session → 302 to `/v2/auth/login`. Static assets under `/static/*` are readonly-classified too. |
 | `GET /v2/pages/spu-roi` | readonly | SPU 实际 ROI 看板。与重点关注页共享 `frontend/src/pages/spu-profitability/` React 模块、AppShell 和现有数据 API。标准页默认越南今天。「今天」将 `w_start` 和 `w_end` 都设为越南当天。 |
-| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与正式 V15 订单贡献。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
+| `GET /v2/pages/bi-cockpit` | readonly + `page:bi-cockpit` | 经营驾驶舱。**服务端没有默认窗口，也没有跨度上限**。开始、结束日期可单边或都不传，两端都不传即全历史。单店、全部店铺、现算与预聚合均使用越南日界，返回 `timezone=Asia/Ho_Chi_Minh`、`timezone_source=vietnam`。净利和 ROI 复用共享盈利引擎，店铺对比和每日趋势的预测净利共用结算与 V15 订单贡献，未结清优先使用今日盘中预测。每日趋势图与四个 ROI 图的日期轴、金额轴支持滚轮与滑块缩放（订单数轴不参与）。 |
 | `GET /v2/pages/focused-spus` | readonly | 重点关注 SPU。与 SPU ROI 共用 React 盈利汇总、表格和分页。关注清单由既有 focused API 持久化。默认「全部历史」含越南当天。「今天」与 SPU ROI 使用相同的越南日期。 |
 | `GET /v2/pages/shops` | readonly | 店铺注册台。人工注册插件同步店铺（`commerce.shops` 补登记）；写入走 `POST /v2/admin/shops/register`（含 App Key/Secret 均 readwrite）；行内元信息编辑走 `PATCH /v2/admin/shops/{shop_pk}`；App pair 按 service_id 加密保存；「获取授权链接」按钮走 `GET /v2/oauth/tiktok/authorize?format=json`（readwrite）。 |
 | `GET /v2/pages/sync-jobs` | readwrite | 定时任务管理页。读取 `/v2/sync/jobs`；readwrite 会话可调用 `/v2/admin/sync-jobs/{job_name}/trigger` 立即提交后台执行，也可调用 `/v2/admin/sync-jobs/{job_name}/enabled` 启停周期 tick。 |
@@ -621,6 +621,23 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 成本口径与示例见 [业务 §5.4](../business/spu-profitability.md#54-当前成本利润与-roi)。
 
 鉴权沿用本文件前文的 readonly 角色矩阵、API key/session 方式、限流和标准错误；盈利 GET 不写入数据。`/v2/analytics/sync/*` 是 Chrome 扩展 ingest 的另一组 readwrite+scope API，不属于盈利查询契约。
+
+### 财务中心
+
+`GET /v2/pages/finance` 和 `GET /v2/finance/*` 要求 readonly 及以上，站点会话还需 `page:finance`。页面默认查询昨天结束的七天，可选「全部」或跨日期查单。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
+
+| GET 子路径 | 查询目的 |
+| --- | --- |
+| `bootstrap`、`overview` | 筛选项与概览 |
+| `lookup`、`orders`、`order` | 跨日期定位、订单列表与明细 |
+| `transactions`、`transaction`、`components` | 交易及费用构成 |
+| `statements`、`statement`、`payouts`、`payout` | 账单与打款列表、详情 |
+
+财务中心直接读取 `finance_next`，金额按服务端汇率展示为 CNY。核对原币时保留币种和原业务键。盈利与费率估算另由 [source.py](../../tts_erp_v2/analytics/finance/source.py) 选择来源。进程环境 `TTS_ERP_FINANCE_NEXT_READ=1` 时使用版本化账单和独立的 `finance_next.shop_fee_rate_estimates`，其余情况使用 `finance` 与 `reporting.shop_fee_rate_estimates`。按店铺和外部账单号先取适用的最新修订，再判断状态，历史核对还受截止时点约束。禁止把多版账单或两套费率快照相加。
+
+### 售后管理
+
+`GET /v2/pages/after-sales` 默认进入异常监控。`GET /v2/after-sales/cohorts` 与 `GET /v2/after-sales/cohorts/evidence` 分别查询签收批次与证据。查看需要售后页权限，跟进还需 readwrite。数据完整性取订单、物流、售后三条成功水位的最小值。无可靠水位时返回 503。提醒规则和切换条件见[售后运维](../ops/after-sales-v2.md)。
 
 ### 已退役：SPU 利润劣化告警
 

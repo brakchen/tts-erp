@@ -8,6 +8,19 @@
 - `migrate-v1-to-v2-2026-08-29/`、`sync-cron-legacy-2026-08/`：**冻结的历史代码**（v1→v2 迁移脚本与
   旧 cron 同步脚本），仅供取证，**禁止执行或恢复**（见 `AGENTS.md` §3）。
 
+## 2026-12-15 现行入口与历史资料
+
+[本批资料](2026-12-15/)保留原目录层次。日期为整理日，实际下线时间见各文档和迁移记录。
+
+| 历史资料 | 现在查哪里 |
+| --- | --- |
+| [SPU 利润劣化告警与表现对比](2026-12-15/spu-profit-deterioration/README.md)、[旧设计](2026-12-15/design/)与[旧统计投影](2026-12-15/business/statistical-projection.md) | 专用页面、API 和任务已移除。盈利分析见[业务口径](../business/spu-profitability.md)。 |
+| [旧数据模型与 linkage](2026-12-15/architecture/) | [数据库索引](../schema/README.md)与 Alembic 迁移 |
+| [过往迁移和退役计划](2026-12-15/plans/)、[前端交接](2026-12-15/handoff/) | 涉及旧报表、妙手店铺目录、拦截入口整合、旧调度器、视频处理和页面迁移。查[当前页面](../guides/current-pages.md)与[进程架构](../architecture/process-architecture.md)。 |
+| [本机 PostgreSQL 容器备份](2026-12-15/ops/pg-backup-design.md) | 当前生产库在云端，见[部署拓扑](../ops/tts-erp.md#部署拓扑)。 |
+
+旧采购助手退款台账由迁移 `0126_retire_buy_refunds` 退役。采购退款改查 1688 数据。每日发布与已下线的手工视频发布分开维护。
+
 ## 2026-12-04 退役资料
 
 [`source-listing-price/`](source-listing-price/retirement.md) 保存已下线采购参考信息的旧设计、数据模型版本、查询指南和历史枚举说明。仅供历史取证，不是运行或恢复依据；当前采购价以统一解析器与文件导入流程为准。

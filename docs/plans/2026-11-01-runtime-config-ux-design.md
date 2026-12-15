@@ -27,7 +27,7 @@
 | 依据 | 本方案使用方式 |
 | --- | --- |
 | [前端开发规范](../guides/frontend-development.md) | 免费 HeroUI 优先、共享 AppShell、服务端拥有业务校验 |
-| [前端迁移方案](frontend-progressive-migration.md) | 复用同源 MPA 工程，不另建 SPA 或设计系统 |
+| [前端迁移方案](../archive/2026-12-15/plans/frontend-progressive-migration.md) | 复用同源 MPA 工程，不另建 SPA 或设计系统 |
 | [运行配置现行契约](../ops/runtime-config-management.md) | 不可变 revision、Schema、secret 引用、归档及恢复语义 |
 | [外部 API 契约](../api/external-api.md#runtime-configuration-v2configruntime) | readwrite 角色、现有 endpoint 与兼容边界；实施时更新该权威文档 |
 | [架构概览](../architecture/architecture-overview.md) | 配置存储、同源路径、凭证单一实现 |

@@ -1,7 +1,7 @@
 # 前端 P0/P1 实施计划与检查点
 
 > 状态：实施中 · 2026-10-23。用户已授权开发和 agent 并行。
-> 父方案：[渐进式迁移技术方案](frontend-progressive-migration.md)；标准：[前端开发规范](../guides/frontend-development.md)。
+> 父方案：[渐进式迁移技术方案](frontend-progressive-migration.md)；标准：[前端开发规范](../../../guides/frontend-development.md)。
 > 本片交付 P0 工程地基和 P1 的 `intercept-requests`、`dashboard` 两个完整试点，不宣称 P2–P6 或生产上线完成。
 
 ## 1. 目标、架构、技术栈

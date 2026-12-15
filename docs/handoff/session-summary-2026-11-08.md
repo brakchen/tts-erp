@@ -49,7 +49,7 @@ P6 退役与收口全部落地：**21 个提交，60 个文件，净删 8800 行
 
 - **路由收敛**：`pages.py` 14 处 + `ad_daily.py` 1 处双路分支 → 单一 `render_frontend_page`。
 - **测试侧清理**：19 个测试文件、39 处读旧文件内容的断言，分三类处置（详见
-  `docs/handoff/p6-test-side-retirement-plan.md`）。
+  `docs/archive/2026-12-15/handoff/p6-test-side-retirement-plan.md`）。
 - **退役护栏**：新增 `tests/support/retired_frontend_assets.py` 集中维护退役名单。
 
 ### 顺带修掉的真实缺陷
@@ -165,10 +165,10 @@ P6 退役与收口全部落地：**21 个提交，60 个文件，净删 8800 行
 | 文档 | 内容 |
 | --- | --- |
 | `docs/handoff/bot-team-setup-2026-11-08.md` | Bot 团队构成、协作流程、环境要点、并发限制 |
-| `docs/handoff/p6-retirement-parallel-plan.md` | P6 并行方案、写域切分、语义变化 |
-| `docs/handoff/p6-test-side-retirement-plan.md` | 19 个测试文件的三类分类与处置、旧 CSS 未清理的原因 |
+| `docs/archive/2026-12-15/handoff/p6-retirement-parallel-plan.md` | P6 并行方案、写域切分、语义变化 |
+| `docs/archive/2026-12-15/handoff/p6-test-side-retirement-plan.md` | 19 个测试文件的三类分类与处置、旧 CSS 未清理的原因 |
 | `docs/handoff/dev-env-checklist.md` | 开发环境自检清单（22 条实测记录、7 类故障排查） |
 | `docs/handoff/test-baseline-verify-2026-11-08.md` | 测试链路独立复核 + 基线失败分类 |
 | `docs/handoff/architecture-review-scope-2026-11-08.md` | 架构评审结论的适用范围核实（v1 vs v2） |
-| `docs/handoff/topic-directory-index.md` | 190 个文档的四段式主题目录索引 |
+| `docs/archive/2026-12-15/handoff/topic-directory-index.md` | 190 个文档的四段式主题目录索引 |
 | `docs/guides/agent-testing.md` | 已补充：共享主机容量、worktree 准备、conftest 冲突、renderer 切换清单 |

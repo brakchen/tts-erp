@@ -10,10 +10,10 @@
 > 测试侧旧实现断言退役、旧 CSS 与无消费者 vendor 副本清理、退役护栏补齐，全部通过隔离测试验证。
 > 本状态行只描述代码与文档现状，**不等于生产环境已上线同一版本**，也不扩大后续部署授权。
 > P0/P1 原始证据见[实施计划](frontend-p01-implementation.md)；P2 之后的逐批实施记录见
-> [P2 实现计划](frontend-p2-implementation.md)与[剩余控制台页面迁移实施计划](../archive/frontend-remaining-implementation.md)；
+> [P2 实现计划](frontend-p2-implementation.md)与[剩余控制台页面迁移实施计划](../../frontend-remaining-implementation.md)；
 > P6 退役执行记录见[并行执行方案](../handoff/p6-retirement-parallel-plan.md)与
-> [本期工作总结](../handoff/session-summary-2026-11-08.md)。
-> 开发标准唯一入口：[前端开发规范](../guides/frontend-development.md)。
+> [本期工作总结](../../../handoff/session-summary-2026-11-08.md)。
+> 开发标准唯一入口：[前端开发规范](../../../guides/frontend-development.md)。
 > **2026-11-29 测试策略更新：用户批准退役本地 mock 浏览器回归层及专属设施。当前自动门禁保留前端组件/构建契约和后端页面/API 测试；显式 `tests/e2e/`、Playwright 依赖与手动 UI 巡检保留。下述迁移阶段的 browser 证据仅为历史记录，不要求恢复已退役层或补建同等替代套件。**
 > **2026-10-24 用户更新交付口径：本次不做灰度、分批放量或流量观察等待。改造与必要验收完成后直接合并 `master` 启用；下述 P0–P6 是开发分解，不是放量流程。此口径覆盖旧版逐页放量/回退期等待要求。**
 
@@ -62,21 +62,21 @@
 
 ### 2.2 已读取的权威与实现依据
 
-- 根目录 [AGENTS.md](../../AGENTS.md)：安全、前端计算和协作边界。
-- [架构概览](../architecture/architecture-overview.md)、[External API](../api/external-api.md)
+- 根目录 [AGENTS.md](../../../../AGENTS.md)：安全、前端计算和协作边界。
+- [架构概览](../../../architecture/architecture-overview.md)、[External API](../../../api/external-api.md)
   的会话、页面、CORS、错误和路径契约。
 - `tts_erp_v2/accounts/pages.py`：页面标识、分组和页面权限的唯一目录。**2026-11-08 更正：当前为 18 个页面**（原记 15 个；后增 `media-assets`、`digital-humans`、`runninghub` 三个「内容资产」组页面）。
 - `tts_erp_v2/api/v2/pages.py`：共享侧边栏与页面路由入口。**2026-11-08 更正：旧 Jinja renderer 已退役**（原记「13 个 Jinja 模板的渲染入口」；`master` 此刻仍保有 12 个旧模板待 P6 分支合入，但 `_render_page` 已零调用，已迁移页一律走 `render_frontend_page`）。
 - `tts_erp_v2/api/v2/ad_daily.py`：广告日明细的旧 HTML 曾内联在 Python 里。**2026-11-08 更正：该内联 HTML 已删除**（`53a98372`），该页现走 `render_frontend_page`；扫描旧实现时仍须包含本文件。
 - `tts_erp_v2/api/v2/auth.py`：登录展示已迁到 React（`frontend/src/pages/login/`）。**2026-11-08 更正：**`_LOGIN_HTML` 仅作为 `MIGRATED_PAGE_IDS` 不含 `login` 时的回落分支保留（`auth.py:132`），不再是主路径；`/auth/me` 仍提供会话信息。
 - 旧 ROI/重点 SPU 内核（曾为 `static/js/spu-profitability-page.js` 等约 3200 行页面脚本）：**2026-11-08 更正：这些旧脚本文件已不存在**，共享内核的所有权已迁到 `frontend/src/pages/spu-profitability/`；Tabulator 仍被该模块的 `ProfitabilityTable.tsx` 直接复用。「共享内核不重新分叉」的设计约束仍然有效。
-- [vendored assets](../../tts_erp_v2/static/vendor/NOTICE.md)：**2026-11-08 更正：现只剩
+- [vendored assets](../../../../tts_erp_v2/static/vendor/NOTICE.md)：**2026-11-08 更正：现只剩
   Bootstrap 与 Tabulator 有固定版本和许可证**（分别为 `auth.py` 回落登录页与
   `ProfitabilityTable.tsx`）。Tom Select / JSONEditor / uPlot 的 vendored 副本已删除，
   React 侧改用 npm 依赖 `uplot`/`uplot-react`/`vanilla-jsoneditor`/`lossless-json` 与
   HeroUI `Select`。
-- [测试指南](../guides/agent-testing.md)、[测试域](../guides/test-domains.md)、
-  [浏览器布局巡检](../guides/browser-ui-layout-audit.md)；迁移期的本地 mock 浏览器夹具现已退役。
+- [测试指南](../../../guides/agent-testing.md)、[测试域](../../../guides/test-domains.md)、
+  [浏览器布局巡检](../../../guides/browser-ui-layout-audit.md)；迁移期的本地 mock 浏览器夹具现已退役。
 
 现状还没有根级前端 package.json、TypeScript/Vite 工程。新工程是新的展示/构建 owner，不是
 新增业务规则 owner。禁止把当前源码注释中的“no SPA framework”“旧皮肤”等历史选择当成
@@ -97,7 +97,7 @@
 7/3 天对比契约迁入 `frontend/src/pages/spu-profit-deterioration/`，**未恢复旧阈值告警**；
 `video-publish` 迁入 `frontend/src/pages/video-publish/`，发布权限、状态机、确认、取消与失败恢复
 按原契约保留，未新增店铺写 API。逐条实施记录见
-[剩余控制台页面迁移实施计划](../archive/frontend-remaining-implementation.md)。
+[剩余控制台页面迁移实施计划](../../frontend-remaining-implementation.md)。
 
 **2026-12-08 Artemis 下线更新：手工视频发布子系统整体下线。** `video-publish` 页面（`frontend/src/pages/video-publish/`）、`tts_erp_v2/static/css/video-publish.css` 与 `/v2/video-publish*` API 已删除，原来直接读取 `video-publish.css` 的契约测试随 `tests/publishing/**` 一并删除。本节关于 `video-publish` 的迁移记录是历史事实，不再代表现状；`daily-video` 每日发布链路不受影响。
 
@@ -359,7 +359,7 @@ P0/P1 建工程，P4 以前另做小范围、可丢弃的真实能力验证；�
 `npm ci/typecheck/build` 是安装/静态构建，不是测试入口替代品。
 
 现有可用窄选择包括 `bash scripts/test_isolated.sh frontend`、`api`；代码/测试变更最终按
-[测试指南](../guides/agent-testing.md)执行 baseline，不另跑整套 fast 去重建 baseline。只对新失败最小重跑一次。
+[测试指南](../../../guides/agent-testing.md)执行 baseline，不另跑整套 fast 去重建 baseline。只对新失败最小重跑一次。
 前端组件、构建和页面/API 契约继续纳入对应自动门禁；构建失败应使测试失败而非跳过。
 
 `tests/e2e/` 当前部分用例默认连接 live `:9877`，wrapper 创建 DB clone **不等于那个 live 服务

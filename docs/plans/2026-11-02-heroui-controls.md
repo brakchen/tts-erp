@@ -6,7 +6,7 @@
 
 TaskStartSnapshot：`origin/master` / `bda08512009390d3d87aeb3a684963183178af0e`；任务分支 `codex/heroui-controls`；Codex 原生创建工作树 `C:/Users/chen/.codex/worktrees/heroui-controls/tts-erp`，初始干净。原主工作树的插件与 `uv.lock` 非本任务所有。主执行器仍默认旧 cwd，所有命令显式指定原生工具返回的新工作树。用户明确要求新 worktree；完成后保留任务工作树供查看，未经本次要求不部署或重启服务。
 
-依据：根 AGENTS.md、`docs/guides/frontend-development.md`、`agent-testing.md`、`agent-safety.md`、`agent-git-workflow.md`，以及 `docs/plans/spu-react-migration-2026-11-01.md`。已有页面只导入 HeroUI 不能证明基础控件都已迁移，因此需改源组件，单改样式不能完成目标。
+依据：根 AGENTS.md、`docs/guides/frontend-development.md`、`agent-testing.md`、`agent-safety.md`、`agent-git-workflow.md`，以及 `docs/archive/2026-12-15/plans/spu-react-migration-2026-11-01.md`。已有页面只导入 HeroUI 不能证明基础控件都已迁移，因此需改源组件，单改样式不能完成目标。
 
 ## 兼容边界与验收
 

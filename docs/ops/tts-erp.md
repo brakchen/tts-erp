@@ -5,7 +5,7 @@
 | 位置 | 生产职责 |
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
-| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份策略见 [pg-backup-design](pg-backup-design.md)。 |
+| 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份保留期与恢复点须核对云实例配置。原本地容器备份方案已归档，不能据此推断云库可恢复范围。 |
 | HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
 
@@ -13,7 +13,7 @@
 > `tts_erp`(旧本地库,rev 0076)与 `tts_erp_test_template` 等测试库，不再承载生产数据。
 > 本文早期版本"HP desk 承载生产 PostgreSQL"的描述已过期。
 
-发布前请确认本机和 HP desk 的 SSH 配置里，别名 	ts-erp-prod 的 HostName 已指向当前生产 IP 85.189.59.112。
+发布前请确认本机和 HP desk 的 SSH 配置里，别名 `tts-erp-prod` 的 HostName 已指向当前生产 IP 85.189.59.112。
 
 HP desk 上的旧 API、Sync Worker、Publish Worker 均已停止并关闭开机自启。
 旧 Sync Worker 的单元、代码和配置不再作为回退资产（2026-12-12 用户确认清除）；
@@ -237,7 +237,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 ## 本地验证
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
-[测试指南](../guides/agent-testing.md#本地启动与手动验证)。`scripts/test_deploy.sh`
+[测试指南](../guides/agent-testing.md#6-本地启动与手动验证)。`scripts/test_deploy.sh`
 对应退役的 HP desk 测试发布流程。自动化测试、模板刷新和残留临时库处理按测试指南执行。
 
 ## 故障排查

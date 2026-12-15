@@ -4,7 +4,7 @@
 
 > 历史方案与回测记录。现行功能和主线、生产的任务状态见 [SPU 盈利表现对比](../spu-profit-deterioration/01-product-proposal.md)。回测阈值保留为暂定证据。
 >
-> 业务口径权威仍为 [`../business/spu-profitability.md`](../business/spu-profitability.md)；本设计只定义告警的比较、配置、展示和运维边界。
+> 业务口径权威仍为 [`../business/spu-profitability.md`](../../../business/spu-profitability.md)；本设计只定义告警的比较、配置、展示和运维边界。
 
 ## 1. TaskStartSnapshot 与交付边界
 

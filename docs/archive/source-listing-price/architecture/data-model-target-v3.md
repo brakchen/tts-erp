@@ -1,7 +1,7 @@
 # TikTok Shop 销售与妙手采购数据模型重构方案
 
 > 2026-12-04 归档的旧版本，仅供历史取证，不得作为当前实现或恢复依据。
-> 现行维护版本见 [数据模型](../../../architecture/data-model-target-v3.md)。
+> 现行维护版本见 [数据模型](../../2026-12-15/architecture/data-model-target-v3.md)。
 
 版本：V3
 状态：领域模型方案（**已落地并持续收敛**；2026-09-30 migration 0044 删除未接通的 linkage 层）

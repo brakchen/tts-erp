@@ -83,7 +83,7 @@ current and projected metrics, nested price statistics and five evidence views. 
 filters, requests and detail content; the HeroUI Table shared by both SPU views uses the same slots as ad daily,
 with sticky product and checkbox columns, page selection and server sorting. It does not
 mount the retired whole-page kernel. Dates and scope controls precede summaries; detailed
-metrics remain available through disclosures. See the [SPU migration record](../docs/plans/spu-react-migration-2026-11-01.md).
+metrics remain available through disclosures. See the [SPU migration record](../docs/archive/2026-12-15/plans/spu-react-migration-2026-11-01.md).
 
 Focused SPUs remain visible as removable tags inside the search field, as requested by the user.
 The existing HeroUI 3.2.6 / MIT [TagGroup](https://heroui.com/en/docs/react/components/tag-group)
@@ -92,6 +92,6 @@ handler and changes the displayed membership only after its receipt; readonly, f
 readback and Retry-After guards remain in that handler. No separate collapsed selected list.
 
 - [Frontend standard](../docs/guides/frontend-development.md)
-- [Migration design](../docs/plans/frontend-progressive-migration.md)
-- [P0/P1 implementation](../docs/plans/frontend-p01-implementation.md)
+- [Migration design](../docs/archive/2026-12-15/plans/frontend-progressive-migration.md)
+- [P0/P1 implementation](../docs/archive/2026-12-15/plans/frontend-p01-implementation.md)
 - [Dependencies and licenses](NOTICE.md)

@@ -56,8 +56,8 @@ $ git rev-list --count --first-parent 83bbede..0b92d97
 ```
 $ git status --porcelain
 A  docs/handoff/bot-team-setup-2026-11-08.md
-A  docs/handoff/p6-retirement-parallel-plan.md
-A  docs/handoff/topic-directory-index.md
+A  docs/archive/2026-12-15/handoff/p6-retirement-parallel-plan.md
+A  docs/archive/2026-12-15/handoff/topic-directory-index.md
  M plugins/ads-data-sync
  M plugins/monitor
 A  scripts/envsetup/prepare-worktree.sh

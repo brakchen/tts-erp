@@ -1,12 +1,14 @@
 # SPU 盈利技术方案
 
+> 2026-12-15 阅读说明。标准页与关注页使用不同的 `profit_basis`，当前契约见[盈利口径](../business/spu-profitability.md)与[关注集合](focused-spus.md)。下文早期统计投影和旧页面实现只用于追溯设计。
+
 > **2026-12-13 标准页利润更新**　标准 SPU ROI 使用 `profit_basis=model` 的完整 overview。「全部历史」传 `through_yesterday=true`，在同一读取快照中按越南昨日截断经营窗口。经营概览对照展示当前收支与 V15 预计最终收支。`forecast_audit/cohort.py` 与驾驶舱共享订单和广告事实，`spu_profitability/_model_profit.py` 按相同权重分摊订单贡献与估值所用货本。`_window_query.py` 在排序与分页前写入模型利润，单独保留当前净利润。口径见[标准页的 V15 预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)。
 >
 > 重点关注页使用 `scope=focused&profit_basis=model_projection`。「全部历史」同样传 `through_yesterday=true`，整店汇总和商品明细共用越南昨日截止日。相同窗口下只替换 `projected_net_profit`，保留当前利润、排序和历史风险样本。常规 v10 调用、预聚合及精简列表保持原有口径。
 
 > **文档状态：当前实现契约（30/90 独立预测已交付）；可用于维护和验收。**
 >
-> **2026-11-01 页面所有者更新：** 两页现已迁移到 `frontend/src/pages/spu-profitability/`，共用 React、HeroUI 与 AppShell。本文旧模板、Bootstrap/Tom Select、全局 kernel 的实现描述由 [React 迁移记录](../plans/spu-react-migration-2026-11-01.md) 的页面所有权和布局章节取代；HTTP/领域/业务契约不变。维护页面请从该 React 目录开始，不能恢复旧整页 mount。
+> **2026-11-01 页面所有者更新：** 两页现已迁移到 `frontend/src/pages/spu-profitability/`，共用 React、HeroUI 与 AppShell。本文旧模板、Bootstrap/Tom Select、全局 kernel 的实现描述由 [React 迁移记录](../archive/2026-12-15/plans/spu-react-migration-2026-11-01.md) 的页面所有权和布局章节取代；HTTP/领域/业务契约不变。维护页面请从该 React 目录开始，不能恢复旧整页 mount。
 >
 > 本文是页面、HTTP adapter、领域 module、查询和部署的技术事实；业务口径、公式、日期边界、字段业务含义和验收口径的唯一权威仍是 [`../business/spu-profitability.md`](../business/spu-profitability.md)。本文只引用该文，不复制公式。30/90 独立预测、basis metadata 和竞态保护是当前代码行为；当前全损字段统一采用严格口径。
 >
@@ -18,7 +20,7 @@
 
 > **2026-12-10 筛选精简：** SPU ROI 移除快捷日期按钮；两页均删除临时费率和“含无活动”控件。接口删除 `fee_rate` / `include_all` 请求参数，旧参数按普通未知参数忽略，不再影响计算或行范围。移除费率覆写专用 `_compat.py`，直接复用 `read_overview()`；引擎不再支持手动费率覆写。
 
-> **2026-12-10 标准列表精简（2026-12-12 已回退）：** 标准 SPU ROI 页曾改用 `view=table` 只读商品经营明细；2026-12-12 用户确认恢复经营概览，标准页重新读取完整 overview（`totals`、预测及覆盖统计、预测样本控件），两页再次共用同一汇总/预测协议。后端 `view=table` 选项保留兼容。[列表查询方案](../plans/spu-roi-list-query-2026-12-10.md) 仅作历史记录。
+> **2026-12-10 标准列表精简（2026-12-12 已回退）：** 标准 SPU ROI 页曾改用 `view=table` 只读商品经营明细；2026-12-12 用户确认恢复经营概览，标准页重新读取完整 overview（`totals`、预测及覆盖统计、预测样本控件），两页再次共用同一汇总/预测协议。后端 `view=table` 选项保留兼容。[列表查询方案](../archive/2026-12-15/plans/spu-roi-list-query-2026-12-10.md) 仅作历史记录。
 
 ## 1. 权威边界、目标与非目标
 

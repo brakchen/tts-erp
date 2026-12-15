@@ -30,9 +30,9 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0126）
+## 3. 数据结构索引（截至 migration 0127）
 
-领域模型与表间关系见 [`docs/architecture/data-model-target-v3.md`](../architecture/data-model-target-v3.md)；
+现行模型见 [db/models](../../tts_erp_v2/db/models/)，结构变化见 [Alembic 迁移](../../alembic/versions/)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
 枚举值全集见 [`docs/reference/enums/`](../reference/enums/)。命名约定见
 [`docs/architecture/adr/0003-commerce-naming-refactor.md`](../architecture/adr/0003-commerce-naming-refactor.md)
@@ -53,9 +53,9 @@
 | `settlement_components` | 结算费用分项：`SETTLEMENT`（卖家实际到账，净收入唯一权威）、`FEE`（平台总扣除，费率分子）、`CUSTOMER_REFUND` 等 |
 | `payouts` | 提现记录 |
 
-### finance_next —— 财务中心（5 表）
+### finance_next —— 财务中心与费率快照（6 表）
 
-结算单、结算交易、费用分项、分项类型与打款记录。
+结算单、结算交易、费用分项、分项类型与打款记录。第六张表由 [0127](../../alembic/versions/0127_next_fee_rates.py) 新增，`shop_fee_rate_estimates` 与旧费率快照独立。仓内 SQL 快照尚未包含这张表，核对时以迁移为准。
 
 ### fulfillment —— 物流（2 表）
 `shipments`（包裹）、`tracking_events`（轨迹）；`action_code` 是海外取消/送达/退回的判定依据
@@ -107,7 +107,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `product_cost_snapshots` / `product_profit_daily` **仅保留历史物理表及数据**：
 2026-12-03 已删除相关任务、实现、ORM 和查询 API，不再作为成本或盈利来源。
 本次无删表迁移；历史数据清理须另行确认，详见
-[`退役范围与验证`](../plans/2026-12-03-retire-legacy-reporting.md)。
+[`退役范围与验证`](../archive/2026-12-15/plans/2026-12-03-retire-legacy-reporting.md)。
 
 ### fx —— 汇率（2 表）
 `exchange_rate_snapshots / exchange_rates`；盈利换算的唯一汇率来源（快照缺失 = 结果不可计算）。
@@ -145,10 +145,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `daily_device_presence` 是桥接上报的设备在线状态：每台设备一行，只保留最近一次 ADB 观察（`adb_state` 取 device/offline/unauthorized/unknown），是否在线由 `reported_at` 的新鲜度判断，不做历史留存，也不参与每日发布状态机。
 
 ### analytics —— 派生分析物化结果（5 表）
-`spu_deterioration_alerts`：SPU 利润劣化预警的物化决策快照，shop × SPU × anchor_date × window_days × layer 唯一，
-含 severity/state、样本充分性与生效配置版本留证；由 sync-worker 的 `spu_deterioration_alert` job 每日物化，API 只读。
-（历史 analytics 4 张僵尸表 0007 drop、0024 并入 plugin；0068 重建该 schema。）
-契约见 [`docs/design/spu-profit-deterioration-alert.md`](../design/spu-profit-deterioration-alert.md)。
+`spu_deterioration_alerts` 仅保留历史决策快照。页面、读取 API 和评估任务均已退役，见[归档说明](../archive/2026-12-15/spu-profit-deterioration/README.md)。
 `bi_shop_daily`：经营驾驶舱的店铺日级预聚合指标，主键 `(shop_pk, report_day)`，另有 `report_day` 索引。作业对窗口内每一天都写一行（没有业务数据的日期写零值），`has_activity` 记录当天是否真的有订单/广告/净利，读侧据此推导有效起止日；`calculation_version` 是口径版本，读侧任一行版本不符即整窗回退利润引擎。0102 追加五个按天 ROI 的分子分母分量列（`roi_nc_prime_cny` / `roi_spend_cny` / `roi_cogs_kept_cny` / `roi_ad_gmv_cny` / `roi_ad_max_spend_cny`）：比值不能跨店相加，读侧先跨店求和再相除。写入方是 `tts_erp_v2.analytics.bi_preagg`（独立 systemd timer，不进 sync_worker 调度器），`shop_pk` 不加外键。契约见 [`docs/design/bi-cockpit.md`](../design/bi-cockpit.md)。
 
 ### media —— 媒体资产库、素材包与数字人（6 表）

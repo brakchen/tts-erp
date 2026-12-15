@@ -1,7 +1,7 @@
 # 前端 P2 实现计划：普通页面与首个隔离写闭环
 
 > 状态：安全/共享契约、三页内容、当前clone child/数据探针/账号cookie支持已验证并分别通过源审，P2-READBACK-01保持关闭。fresh61路径范围内已在本任务候选接通三P2真实路由，Chromium双前缀/三内置角色/375–1440下店铺与枚举真实提交、独立API/DB读回、刷新与commit后丢响应恢复已通过。邻居215通过/1旧导航断言失败已按新边界单例修复验证通过；没有重跑整套冒称exit0。aecdb8d接线/浏览器增量源审已PASS（无C/I，Minor loss-oracle已补）；§5.5后继双前缀真实422/409/401及明确wire429/500恢复已补并通过107项聚焦回归，过程中修复两表单旧错误阻止修正重提的问题。后继实现b27181e已push，并以d2960ce合入当前origin/master=34e356c（仅既已集成的调度/物流5文件，无冲突）；仍待本后继增量源审与固定/精确prospective候选baseline，不是P2交付声明。
-> 权威父方案：[渐进迁移方案](frontend-progressive-migration.md)；组件标准：[前端开发规范](../guides/frontend-development.md)。
+> 权威父方案：[渐进迁移方案](frontend-progressive-migration.md)；组件标准：[前端开发规范](../../../guides/frontend-development.md)。
 > 用户在 P0/P1 交付后连续要求继续开发、直到任务完成。2026-10-24 明确本次不需要灰度逻辑或放量过程：完成改造与必要验收后直接合并 `master` 启用，不做灰度开关、逐页/流量分批放量或观察等待。P0–P6 仅为开发任务分解；权限/隔离数据安全及并行 owner 边界不变。
 
 ## 1. TaskStartSnapshot、必要性与边界
