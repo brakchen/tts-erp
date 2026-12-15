@@ -136,11 +136,14 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         if slug == "spu-roi":
             # Changes to the filter height can move the table by a fractional pixel.
             # Align both crops to the pixel grid without changing table dimensions.
-            target.evaluate("""el => {
-                const y = el.getBoundingClientRect().top;
-                el.style.position = "relative";
-                el.style.top = (Math.round(y) - y) + "px";
-            }""")
+            page.evaluate("window.scrollTo(0, 0)")
+            width = target.bounding_box()["width"]
+            target.evaluate("el => { el.style.display = 'none'; void el.offsetHeight; }")
+            pin = page.add_style_tag(content=(
+                "#rows { position: fixed; top: 12px; left: 0; z-index: 1000; transform: translateZ(0);"
+                f"width: {width}px; background: var(--surface) }}"
+            ))
+            target.evaluate("el => el.style.removeProperty('display')")
         path = out / f"region-{i}.png"
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
@@ -150,7 +153,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
             ):
-                target.evaluate("el => { el.style.removeProperty('position'); el.style.removeProperty('top'); }")
+                pin.evaluate("el => el.remove()")
                 if not reference and page.viewport_size["width"] == 390:
                     check_spu_mobile_controls(page)
                 capture_spu_columns(target, out, reference)
