@@ -250,6 +250,12 @@ def read(
     q["resource"] = resource
     if any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
         raise HTTPException(422, "重复参数")
+    if isinstance(params, models.WindowParams):
+        if params.all_time:
+            if "start" in q or "end" in q:
+                raise HTTPException(422, "全部日期不能同时指定起止日期")
+        elif "start" not in q or "end" not in q:
+            raise HTTPException(422, "请选择起止日期或全部")
     if "start" in q:
         if not 0 <= (q["end"] - q["start"]).days < 93 or q["end"] == date.max:
             raise HTTPException(422, "日期范围须为 1–93 天")

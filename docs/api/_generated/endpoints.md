@@ -2527,10 +2527,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 | limit | query | 否 | integer nullable | min=1, max=100 |
 | cursor | query | 否 | string nullable | — |
@@ -2609,10 +2610,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 | limit | query | 否 | integer nullable | min=1, max=100 |
 | cursor | query | 否 | string nullable | — |
@@ -2639,10 +2641,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 
 响应：
@@ -2687,10 +2690,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 | limit | query | 否 | integer nullable | min=1, max=100 |
 | cursor | query | 否 | string nullable | — |
@@ -2743,10 +2747,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 | limit | query | 否 | integer nullable | min=1, max=100 |
 | cursor | query | 否 | string nullable | — |
@@ -2798,10 +2803,11 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | --- | --- | --- | --- | --- |
 | fx_snapshot_id | query | 否 | integer nullable | min=0, max=9223372036854775807 |
 | display_currency | query | 否 | string const='CNY' nullable | — |
+| all_time | query | 否 | boolean | default=False |
+| start | query | 否 | string(date) nullable | — |
+| end | query | 否 | string(date) nullable | — |
 | shop_pk | query | 否 | string nullable | pattern='^[1-9][0-9]{0,18}$' |
 | as_of | query | 是 | string(date-time) | — |
-| start | query | 是 | string(date) | — |
-| end | query | 是 | string(date) | — |
 | currency | query | 是 | string | pattern='^[A-Z]{3}$' |
 | limit | query | 否 | integer nullable | min=1, max=100 |
 | cursor | query | 否 | string nullable | — |

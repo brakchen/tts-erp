@@ -1,4 +1,4 @@
-import { Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
+import { Button, Tooltip, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
 import { type ReactNode } from 'react';
 import { amount, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
@@ -102,7 +102,7 @@ export function Overview({
       <div className="fc-split">
         <section className="fc-box">
           <div className="fc-row">
-            <h3>每日趋势</h3>
+            <h3>每日趋势{!data.meta.start && ' · 仅有记录日期'}</h3>
             <Picker
               title="趋势指标"
               value={mode}
@@ -117,28 +117,39 @@ export function Overview({
             {data.days.map(({ day, totals }) => {
               const v = totals[mode];
               const positive = Number(v) >= 0;
+              const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
               return (
-                <button
-                  key={day}
-                  title={day + ' · ' + amount(v)}
-                  aria-label={day + ' · ' + amount(v)}
-                  disabled={v === null}
-                  onClick={() =>
-                    mode === 'paidAmount'
-                      ? go('payouts', paid, { start: day, end: day })
-                      : go('statements', {}, { start: day, end: day })
-                  }
-                >
-                  <i
-                    style={{
-                      height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
-                      bottom: positive ? '50%' : undefined,
-                      top: positive ? undefined : '50%',
-                      background: positive ? '#028477' : '#cb621b',
-                    }}
-                  />
-                  <small>{day.slice(5)}</small>
-                </button>
+                <Tooltip key={day} delay={0} closeDelay={0} isDisabled={v === null}>
+                  <Button
+                    variant="ghost"
+                    aria-label={day + ' · ' + metric + ' · ' + amount(v)}
+                    isDisabled={v === null}
+                    onPress={() =>
+                      mode === 'paidAmount'
+                        ? go('payouts', paid, { start: day, end: day })
+                        : go('statements', {}, { start: day, end: day })
+                    }
+                  >
+                    <i
+                      style={{
+                        height: v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
+                        bottom: positive ? '50%' : undefined,
+                        top: positive ? undefined : '50%',
+                        background: positive ? '#028477' : '#cb621b',
+                      }}
+                    />
+                    <small>{data.meta.start ? day.slice(5) : day.slice(2)}</small>
+                  </Button>
+                  <Tooltip.Content
+                    placement={positive ? 'top' : 'bottom'}
+                    className="pointer-events-none px-3 py-2"
+                  >
+                    <div className="text-xs">
+                      {day} · {metric}
+                    </div>
+                    <div className="text-base font-semibold tabular-nums">{amount(v)}</div>
+                  </Tooltip.Content>
+                </Tooltip>
               );
             })}
           </div>
@@ -180,7 +191,7 @@ export function bills(items: F.Statement[], open: Open, range?: Query) {
             {b.statementId}
           </button>,
           b.shop.label,
-          d + (range && (d < range.start || d > range.end) ? ' · 跨期' : ''),
+          d + (range?.start && (d < range.start || d > range.end) ? ' · 跨期' : ''),
           amount(b.net),
           label(b.status),
           label(b.link),

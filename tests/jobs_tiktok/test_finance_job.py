@@ -1512,6 +1512,14 @@ def test_finance_center_read_models(db_session):
     assert len(overview["byShop"]) == 2
     assert overview["totals"]["signedDelta"] == "20.0000"
     assert overview["totals"]["billedAmount"] == "300.0000"
+    all_dates = Reader(db_session, shops, {
+        "resource": "overview", "as_of": q["as_of"], "currency": "USD", "all_time": True,
+    }, 1)
+    history = all_dates.overview()
+    assert history["totals"] == overview["totals"]
+    assert len(history["days"]) == 2
+    assert all_dates.metadata()[0]["bills"] == 2
+    assert all_dates.listing("statements")["total"] == 2
     detail_params = {"as_of": q["as_of"], "resource": "payout", "payout_id": "TEST_PAY", "limit": 1}
     first = Reader(db_session, shops, detail_params, 1).detail("payout")
     assert first["total"] == 2

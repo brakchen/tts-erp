@@ -273,19 +273,21 @@ class DisplayParams(BaseModel):
     )
 
 
-class OverviewParams(DisplayParams):
+class WindowParams(DisplayParams):
+    all_time: bool = Field(default=False, description="All observed dates. Omit start and end when true.")
+    start: date | None = None
+    end: date | None = None
+
+
+class OverviewParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
 
 
-class PayoutsParams(DisplayParams):
+class PayoutsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
@@ -311,11 +313,9 @@ class PayoutsParams(DisplayParams):
     currency_basis: Literal["SETTLEMENT", "PAYMENT"] | None = Field(default=None)
 
 
-class StatementsParams(DisplayParams):
+class StatementsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
@@ -374,11 +374,9 @@ class LookupParams(DisplayParams):
     cursor: str | None = Field(default=None)
 
 
-class OrdersParams(DisplayParams):
+class OrdersParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
@@ -400,11 +398,9 @@ class OrderParams(DisplayParams):
     cursor: str | None = Field(default=None)
 
 
-class TransactionsParams(DisplayParams):
+class TransactionsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
@@ -419,11 +415,9 @@ class TransactionsParams(DisplayParams):
     sort: Literal["statementTime", "net", "selectedAmount"] | None = Field(default=None)
 
 
-class ComponentsParams(DisplayParams):
+class ComponentsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
-    start: date
-    end: date
     currency: str = Field(pattern="^[A-Z]{3}$")
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
