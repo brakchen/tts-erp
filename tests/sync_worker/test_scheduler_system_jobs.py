@@ -201,4 +201,5 @@ def test_queue_registry():
         "tiktok.finance",
         "fx.sync",
         "analytics.shop_fee_rate",
+        "spu.image_mirror",
     }

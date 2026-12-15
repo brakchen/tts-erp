@@ -12,7 +12,7 @@ Design (user-approved, minimal):
   (``mirror/<spu_pk>/<sha1(main_image_url)[:16]>.jpg``). The key itself
   IS the dedupe: if the URL is unchanged the derived key matches the
   stored column and the SPU is skipped; if the URL changed the key
-  differs and the job re-downloads + re-puts + UPDATEs the column.
+  differs and the job reuses an existing upload or downloads a new copy.
   No ``status`` column, no multi-row history — this is a system atomic
   operation, not the browser awaiting_upload→confirm flow.
 - Failures: download/put errors write a SyncIssue and leave the column
@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import ChannelProduct, SyncIssue
 from tts_erp_v2.jobs.runner import record_sync_issue, run_job
-from tts_erp_v2.storage.minio_client import MinioClient
+from tts_erp_v2.storage.minio_client import MinioClient, ObjectNotFound
 from tts_erp_v2.sync_worker.job_runner import JobResult
 
 JOB_NAME = "spu.image_mirror"
@@ -140,6 +140,31 @@ def _next_spu_batch(
     ).all()
 
 
+def _ensure_object(minio: MinioClient, key: str, url: str, downloader: Downloader) -> None:
+    """Recover a completed PUT whose subsequent database write rolled back."""
+    try:
+        info = minio.stat(key)
+    except ObjectNotFound:
+        pass
+    else:
+        if not 0 < info["size"] <= IMAGE_LIMIT_BYTES:
+            raise ValueError("invalid mirror object size")
+        return
+
+    downloaded = downloader(url)
+    if len(downloaded) == 2:
+        data, content_type = downloaded
+        if not data:
+            raise ValueError("empty mirror download")
+        minio.put_bytes(key, data, content_type)
+    else:
+        stream, length, content_type = downloaded
+        with closing(stream):
+            if not length:
+                raise ValueError("empty mirror download")
+            minio.put_stream(key, stream, length, content_type)
+
+
 def run(
     session: Session,
     *,
@@ -179,14 +204,7 @@ def run(
             if existing_key == key:
                 continue
             try:
-                downloaded = downloader(url)
-                if len(downloaded) == 2:
-                    data, content_type = downloaded
-                    minio.put_bytes(key, data, content_type)
-                else:
-                    stream, length, content_type = downloaded
-                    with closing(stream):
-                        minio.put_stream(key, stream, length, content_type)
+                _ensure_object(minio, key, url, downloader)
             except Exception as exc:
                 rows_failed += 1
                 with session.begin():
@@ -258,6 +276,8 @@ def run_scheduled(session: Session) -> dict:
         job.rows_total = result.rows_total
         job.rows_inserted = result.rows_inserted
         job.rows_failed = result.rows_failed
+        if result.rows_total and result.rows_failed == result.rows_total:
+            job.status = "failed"
     return {
         "rows_total": result.rows_total,
         "rows_inserted": result.rows_inserted,

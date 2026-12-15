@@ -415,6 +415,12 @@ def test_image_download_and_upload_run_outside_transactions(db_engine):
             return b"TEST_IMAGE", "image/jpeg"
 
         class Store:
+            def stat(self, key):
+                from tts_erp_v2.storage.minio_client import ObjectNotFound
+
+                assert not session.in_transaction()
+                raise ObjectNotFound(key)
+
             def ensure_bucket(self):
                 assert not session.in_transaction()
 

@@ -62,6 +62,7 @@ class Attempt(BaseModel):
     status: str
     started_at: datetime
     finished_at: datetime | None
+    rows_inserted: int
     rows_total: int
     rows_failed: int
     reason: str | None
@@ -143,6 +144,11 @@ def list_runs(
 def _reason(job: SyncJob) -> str | None:
     if job.status == "failed":
         return "执行失败，请核查业务审计"
+    if job.job_name == "spu.image_mirror" and job.status == "succeeded":
+        if job.rows_failed:
+            return "部分图片镜像失败"
+        if not job.rows_inserted:
+            return "本批无镜像写入"
     extra = job.extra or {}
     if job.job_name == "fx.sync":
         if extra.get("status") == "upstream_unchanged":
@@ -193,6 +199,7 @@ def run_detail(
                 status=job.status,
                 started_at=job.started_at,
                 finished_at=job.finished_at,
+                rows_inserted=job.rows_inserted,
                 rows_total=job.rows_total,
                 rows_failed=job.rows_failed,
                 reason=_reason(job),

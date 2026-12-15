@@ -121,6 +121,18 @@ def _system_status(name: str, result: object) -> str:
             return "succeeded"
         if status == "skipped":
             return "skipped"
+    if name == "spu.image_mirror" and "status" not in result:
+        total = result.get("rows_total")
+        inserted = result.get("rows_inserted")
+        failed = result.get("rows_failed")
+        if not all(type(n) is int and n >= 0 for n in (total, inserted, failed)):
+            return "needs_review"
+        if inserted + failed > total:
+            return "needs_review"
+        if not failed:
+            return "succeeded"
+        # A partial system target contributes neither a full success nor a full failure.
+        return "failed" if failed == total else "partial"
     if name == "analytics.shop_fee_rate" and "status" not in result:
         seen = result.get("shops_seen")
         written = result.get("shops_upserted")

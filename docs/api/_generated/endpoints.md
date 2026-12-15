@@ -5514,6 +5514,7 @@ size mismatched; the row is kept for operator inspection.
 | status | string | 是 | — |
 | started_at | string(date-time) | 是 | — |
 | finished_at | string(date-time) nullable | 是 | — |
+| rows_inserted | integer | 是 | — |
 | rows_total | integer | 是 | — |
 | rows_failed | integer | 是 | — |
 | reason | string nullable | 是 | — |
