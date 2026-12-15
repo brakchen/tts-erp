@@ -57,11 +57,15 @@ def test_focused_spus_profile_uses_realtime_inline_multi_select() -> None:
 
     assert 'id={focused ? \'focused-spu-select\' : \'filter-spu-ids\'}' in selection
     assert "<Checkbox" in selection and "isSelected={draft.includes(item.spu_id)}" in selection
-    assert "addSpuIds: add" in selection and "removeSpuIds: remove" in selection
-    assert "/v2/reporting/focused-spus/" in selection and "method: 'PATCH'" in selection
+    source = root / "frontend/src/pages/spu-profitability"
+    manager = (source / "FocusManager.tsx").read_text(encoding="utf-8")
+    writer = (source / "useFocusedSpus.ts").read_text(encoding="utf-8")
+    assert "save={save}" in manager and "await save?.(add, remove, 'manager')" in selection
+    assert "addSpuIds:add" in writer and "removeSpuIds:remove" in writer
+    assert "/v2/reporting/focused-spus/" in writer and "method: 'PATCH'" in writer
     assert "onPaste=" in selection and "resolveIds(ids, true)" in selection
     assert "focused && !canWrite" in selection
-    assert "已实时保存" in selection
+    assert "实际变更 ${changes.length}" in selection
     assert "{!focused &&" in selection and 'id="btn-spu-apply"' in selection
     assert "focusedCallback.current(total)" in selection
     assert "focusedCount !== null" in page
