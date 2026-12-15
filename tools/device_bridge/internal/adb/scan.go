@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strconv"
@@ -40,11 +41,23 @@ type Scanner struct {
 }
 
 func Endpoint(address string) (string, error) {
-	ip := net.ParseIP(strings.TrimSuffix(address, ":5555"))
-	if ip == nil || ip.To4() == nil || !ip.IsPrivate() {
+	ip, err := netip.ParseAddr(address)
+	if err != nil {
+		ep, e := netip.ParseAddrPort(address)
+		if e != nil || ep.Port() != 5555 {
+			return "", errScan
+		}
+		ip = ep.Addr()
+	}
+	if ip.Is6() && ip.IsLinkLocalUnicast() {
+		index, e := strconv.ParseUint(ip.Zone(), 10, 32)
+		if e != nil || index == 0 || strconv.FormatUint(index, 10) != ip.Zone() {
+			return "", errScan
+		}
+	} else if !ip.IsPrivate() || ip.Is4In6() || ip.Zone() != "" {
 		return "", errScan
 	}
-	return ip.String() + ":5555", nil
+	return netip.AddrPortFrom(ip, 5555).String(), nil
 }
 func (s *Scanner) request(ctx context.Context, commands ...string) (string, error) {
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)))
@@ -116,8 +129,8 @@ func (s *Scanner) Scan(parent context.Context) ([]Device, error) {
 	devices := map[string]Device{}
 	for _, d := range list {
 		target := d.Serial
-		host, port, e := net.SplitHostPort(target)
-		wifi := e == nil && net.ParseIP(host) != nil && port == "5555"
+		ep, e := netip.ParseAddrPort(target)
+		wifi := e == nil && ep.Port() == 5555
 		if wifi {
 			if d.State != "device" {
 				continue

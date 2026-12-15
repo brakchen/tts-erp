@@ -78,3 +78,15 @@ func TestWiFiScope(t *testing.T) {
 		}
 	}
 }
+func TestIPv6Endpoint(t *testing.T) {
+	for raw, want := range map[string]string{"fd12::1": "[fd12::1]:5555", "[fd12::1]:5555": "[fd12::1]:5555", "fd12::5555": "[fd12::5555]:5555", "fe80::1%14": "[fe80::1%14]:5555", "[fe80::1%14]:5555": "[fe80::1%14]:5555"} {
+		if got, e := Endpoint(raw); e != nil || got != want {
+			t.Errorf("%s: %s %v", raw, got, e)
+		}
+	}
+	for _, raw := range []string{"fe80::1", "fe80::1%0", "fe80::1%abc", "fd12::1%14", "[fd12::1]:5037", "::1", "2001:db8::1", "::ffff:192.168.1.1"} {
+		if _, e := Endpoint(raw); e == nil {
+			t.Error(raw)
+		}
+	}
+}

@@ -139,3 +139,6 @@ ruff check tts_erp_v2/device_agents/app.py tests/device_agents/test_pilot.py
 生成物与 Ruff 通过。tools/device_bridge 的 go vet ./...、go test -count=1 ./... 与 T21 五构建通过。frontend 的 npm run typecheck、npm run build、npm run test:unit 通过（89 文件 954 项）。Edge 基于 scripts/check-agents-mobile.py 通过 stdin 临时替换宽度 390/1366/1920，桌面改 click，七步无横向溢出。Get-FileHash 复核两份 T33 开发包一致。WSL 解包 nginx-core 1.18.0，nginx -t 使用临时证书，443 无权限后改 127.0.0.1:24443 通过（默认日志目录缺失告警）。systemd-analyze verify 样例部署路径未安装，临时替换为隔离副本路径后无该单元诊断，未实际启动。
 
 E12–16 模拟与缺项见[试点表](device-agent-pilot.md)。adb devices -l 仍仅一条 offline。未做双主机物理断网、四机真控、干净虚机、正式签名、24 小时、远端 CI、真实部署或合并。下一卡无。后续补 WAIT 项，集成前协调 0122_finance_page 并行迁移并复测。T34 实际 SHA 由 git log -1 --format=%H -- tests/device_agents/test_pilot.py 查询，外部交接文件同步记录。
+
+## T16 补验 IPv6 · feature/astra · 基线 47db062c · WAIT-HW
+internal/adb/scan.go 与 scan_test.go，支持私有 IPv6 与带本机数字接口索引的链路本地地址，限 5555。go test ./internal/adb -run TestIPv6Endpoint 先失败，修复后 go test -count=1 ./... 与 go vet ./... 通过。开发包未重打。独立 ADB 15037 三轮实测两台 USB offline，拔一台后三轮一台 offline。当前 WLAN 2 禁用 IPv6，待手机地址与网络条件就绪后验证无线连接及双通道去重。
