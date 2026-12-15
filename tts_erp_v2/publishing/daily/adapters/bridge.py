@@ -21,7 +21,7 @@ from ..execution_client import (
 from .process_tree import ProcessTree
 
 STEPS = {
-    "precheck_device": {"observe"}, "publish_one": {"prepare", "submit", "observe"},
+    "precheck_device": {"roster", "observe"}, "publish_one": {"ensure_account", "prepare", "submit", "observe"},
     "verify_submission": {"observe"}, "closeout_device": {"closeout"},
     "verify_human_resolution": {"human_resolution"},
 }

@@ -145,3 +145,7 @@ DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHO
 ### 清单写入
 
 在 /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/ 下依次 POST scan-start（expectedVersion）、inventory（attempt、schemaVersion=1、manifestHash、items），失败时 POST scan-failed（attempt、code）。每次均携带 requestId，重放保持请求体一致。服务端按规范 JSON 重算摘要，已冻结内容不可替换。DAILY_INVENTORY_MAX_BYTES 为解析后 JSON 大小上限，离线默认 1048576 字节，部署前与网关限制核对。超限 413，客户端需登记失败。重试间隔 30、120、300 秒，之后维持 300 秒直至截止。
+
+### 手机 v2 适配
+
+每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。未通过独立指针评审前，当前子模块缺能力会拒绝新流程。

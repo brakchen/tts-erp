@@ -21,8 +21,8 @@ OPERATIONS = frozenset({
     "closeout_device", "verify_human_resolution",
 })
 STEPS = {
-    "precheck_device": {"observe", "read"},
-    "publish_one": {"prepare", "submit", "observe"},
+    "precheck_device": {"roster", "observe", "read"},
+    "publish_one": {"ensure_account", "prepare", "submit", "observe"},
     "verify_submission": {"observe", "read", "verify"},
     "closeout_device": {"closeout", "observe"},
     "verify_human_resolution": {"human_resolution", "observe"},

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..manifest import contained_file, file_hash
+from . import inventory_phone
 from .phone_controls import (
     CaptchaStop,
     capture_screenshot,
@@ -113,6 +114,9 @@ def main() -> int:
             # Guard this actual cleanup exit in the isolated child, never its source.
             phone_api.configure(
                 restore_editor=lambda ui, nodes: restore_editor(ui, tree_has_auth_challenge, nodes))
+            inventory = payload.get("executionMode") == "inventory_v2"
+            if inventory:
+                inventory_phone.negotiate(phone_api)
             serial = payload["deviceSerial"]
             stage = "open_phone"
             phone = phone_api.open_phone(serial)
@@ -166,6 +170,11 @@ def main() -> int:
                 if file_hash(video) != payload["sha256"]:
                     raise RuntimeError("MATERIAL_HASH_CHANGED")
                 remote = "erp_" + hashlib.sha256(payload["publicationKey"].encode()).hexdigest()[:32] + ".mp4"
+                if inventory:
+                    facts.update(step("ensure_account", lambda: inventory_phone.ensure(
+                        phone, adb, serial, payload["expectedAccount"])))
+                    if not facts.get("accountVerified"):
+                        raise RuntimeError("ACCOUNT_IDENTITY_MISMATCH")
                 def prepare() -> dict[str, Any]:
                     _, captcha = read_tree(phone)
                     if captcha:
@@ -183,6 +192,8 @@ def main() -> int:
                     return {**facts, "runId": state["run_id"], "prepared": True}
                 facts.update(step("prepare", prepare))
                 run_id = facts["runId"]
+                if inventory:
+                    raise RuntimeError("INVENTORY_SUBMISSION_DISABLED")
                 # The phone tree records its submission marker BEFORE it clicks
                 # publish, so this grant checkpoint is the only place that click runs.
                 def before_submit(perform: Callable[[], Any]) -> Any:
@@ -213,6 +224,8 @@ def main() -> int:
                 result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
             elif operation in {"precheck_device", "verify_human_resolution"}:
                 def inspect() -> dict[str, Any]:
+                    if inventory:
+                        inventory_phone.hardware(adb, serial)
                     tree, captcha = read_tree(phone)
                     if captcha:
                         return {**facts, "captchaDetected": True, "deviceReady": False,
@@ -237,6 +250,9 @@ def main() -> int:
                     texts = {str(n.get("text", "")).strip().casefold() for n in tree.iter()}
                     return {**facts, "captchaAbsent": True, **human_identity(payload, texts)}
                 observed = step("human_resolution" if operation == "verify_human_resolution" else "observe", inspect)
+                if inventory and operation == "precheck_device" and observed.get("deviceReady"):
+                    originals = observed["screenOriginals"]
+                    observed = step("roster", lambda: inventory_phone.roster(phone, adb, serial, originals))
                 passed = observed.get("deviceReady") if operation == "precheck_device" else observed.get("noInFlight")
                 result = {"outcome": ("precheck_passed" if operation == "precheck_device" else "human_verified") if passed else "blocked",
                           "facts": observed, "reasonCode": observed.get("reasonCode")}
