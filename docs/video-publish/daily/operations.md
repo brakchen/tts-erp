@@ -157,3 +157,5 @@ POST 同店路径 commit-plan 提交 requestId、manifestHash、probeRound。仍
 v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取时竞争设备资源，10 秒心跳，租约期限以服务端响应为准。控制被撤销或心跳失败后停止执行，禁止从其他会话重放点击。
 
 v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_account、prepare 和 submit 的 observation。许可最长 5 秒，执行端预留 250 毫秒并在点击前复核心跳。进程重启或许可不确定时不重用。submitted_at 采用服务端收到可信点击回执的时间，不能作为作品确认凭证。
+
+失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。核验必须有匹配运行、账号、标记、平台作品 ID 和证据引用；未能确认时保留待核，按 15、60、180 秒有界复查。

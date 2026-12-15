@@ -36,7 +36,7 @@ def advance_device(db: Session, batch: DailyBatch, row: DailyShopRun, serial: st
                        .where(DailyVideoTask.batch_id == batch.id, DailyVideoTask.shop_pk == row.shop_pk,
                               DailyVideoTask.device_serial == serial).order_by(DailyInventoryItem.device_order))
     for task in tasks:
-        if task.publish_status in {"published_verified", "expired"}:
+        if task.publish_status in {"published_verified", "expired", "unknown", "submitted_unconfirmed"}:
             continue
         if task.publish_status != "queued":
             return None
@@ -60,6 +60,8 @@ def allowed(db: Session, batch: DailyBatch, row: DailyShopRun, action: DailyActi
         return False
     binding = db.get(DailyDeviceBinding, serial, populate_existing=True)
     if not binding or not binding.enabled or binding.deleted_at or binding.shop_pk != action.shop_pk:
+        return False
+    if action.operation == "verify_submission" and now < datetime.fromisoformat(action.input["notBefore"]):
         return False
     if action.operation == "precheck_device":
         return (not row.assigned_at and row.probe_deadline > now and action.input["probeRound"] == row.probe_round
@@ -173,7 +175,16 @@ def event(db: Session, actor: str, params: dict) -> dict:
     from .allocation import username_key
     from .domain import require_text
 
-    action, batch, row, _, _, now = owned(db, actor, params)
+    owner = execution_session(db, actor, params, protocol="2")
+    action = db.get(DailyAction, identifier(params.get("actionId")), with_for_update=True, populate_existing=True)
+    if (not action or action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration")
+            or action.resources != owner.resources or action.shop_pk not in owner.shop_pks):
+        raise DailyError("ACTION_OWNER_MISMATCH", 403)
+    batch = db.get(DailyBatch, action.batch_id)
+    now = database_now(db)
+    late = action.status != "leased" or not action.lease_expires_at or action.lease_expires_at <= now
+    if not late:
+        owned(db, actor, params)
     event_id = require_text(params, "eventId", max_length=200)
     sequence = params.get("sequence")
     if params.get("inputHash") != action.input_hash or params.get("controlVersion") != action.control_version:
@@ -186,6 +197,12 @@ def event(db: Session, actor: str, params: dict) -> dict:
         facts = params.get("facts")
         if kind not in {"observation", "captcha.detected", "progress"} or not isinstance(facts, dict):
             raise DailyError("INVALID_EVENT", 422)
+        if late:
+            queue_event(db, actor=actor, kind="inventory.late_evidence", batch_id=batch.id, action_id=action.id,
+                        event_key=f"client:{event_id}", sequence=sequence,
+                        payload={"facts": facts, "evidenceRefs": params.get("evidenceRefs", []), "stale": True})
+            action.last_sequence = sequence
+            return {"accepted": True, "stale": True, "lastSequence": sequence, "eventId": event_id}
         if kind == "observation":
             step, result = facts.get("stepId"), facts.get("result")
             if not isinstance(step, str) or step not in action.permits or not isinstance(result, dict):
@@ -223,3 +240,116 @@ def event(db: Session, actor: str, params: dict) -> dict:
         return {"accepted": True, "eventId": event_id, "lastSequence": sequence}
 
     return idempotent(db, actor, "inventory_event", params, execute)
+
+def expire(db: Session, batch: DailyBatch) -> None:
+    now = database_now(db)
+    for action in db.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id,
+            DailyAction.status == "leased", DailyAction.lease_expires_at <= now).with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)):
+        action.status = "orphaned"
+        service._release(db, action, quarantine=True)
+        if action.video_task_id and action.write_intent:
+            task = db.get(DailyVideoTask, action.video_task_id, with_for_update=True)
+            if task.publish_status != "published_verified":
+                task.publish_status = "unknown"
+        queue_event(db, actor="system", batch_id=batch.id, action_id=action.id, kind="action.orphaned", payload={})
+    db.flush()
+
+
+def _settle(db: Session, actor: str, action: DailyAction, batch: DailyBatch, params: dict, recovery: bool) -> dict:
+    from sqlalchemy.exc import IntegrityError
+    from .domain import published_evidence, require_evidence
+
+    facts = params.get("facts", {})
+    refs = require_evidence(params)
+    if not isinstance(facts, dict):
+        raise DailyError("INVALID_RESULT_FACTS", 422)
+    now = database_now(db)
+    idle = facts.get("noInFlight") is True and facts.get("executorStopped") is True
+    if recovery and (not idle or facts.get("controlReturned") is not True or facts.get("deviceSerial") != action.device_serial):
+        raise DailyError("OLD_EXECUTOR_NOT_PROVEN_STOPPED")
+    if facts.get("captchaDetected"):
+        service._captcha(db, actor, action, batch, facts, refs)
+    prior = action.result or {}
+    row = db.get(DailyShopRun, (batch.id, action.shop_pk), with_for_update=True)
+    action.status = "settled" if idle else "orphaned"
+    action.finished_at = now
+    action.result = {**prior, "outcome": params.get("outcome"), "facts": facts, "evidenceRefs": refs}
+    service._release(db, action, quarantine=not idle)
+    if action.video_task_id:
+        task = db.get(DailyVideoTask, action.video_task_id, with_for_update=True)
+        run = prior.get("prepareFacts", {}).get("runId") or action.input.get("runId")
+        pending = action.write_intent or action.operation == "verify_submission"
+        if task.publish_status != "published_verified" and pending:
+            try:
+                platform = published_evidence(facts, {**task.snapshot, "runId": run}, params)
+            except DailyError:
+                if task.publish_status != "submitted_unconfirmed":
+                    task.publish_status = "unknown"
+            else:
+                try:
+                    with db.begin_nested():
+                        task.platform_video_id, task.verified_at = platform, now
+                        task.publish_status = "published_verified"
+                        db.flush()
+                except IntegrityError:
+                    task.publish_status = "unknown"
+                    task.last_error = "PLATFORM_ID_CONFLICT"
+                    action.status = "blocked"
+            if (task.publish_status != "published_verified" and idle and run and action.status == "settled"
+                    and now < datetime.fromisoformat(batch.policy["stopAt"])):
+                attempt = action.input.get("verifyAttempt", 0) + 1
+                if attempt <= 3:
+                    original = action.input.get("originalActionId", str(action.id))
+                    when = now + timedelta(seconds=(15, 60, 180)[attempt - 1])
+                    enqueue(db, batch=batch, operation="verify_submission", shop_pk=row.shop_pk,
+                            resources=action.resources, device_serial=task.device_serial, video_task_id=task.id,
+                            logical_key=f"verify:{original}:{attempt}", inputs={**task.snapshot, "runId": run,
+                            "originalActionId": original, "verifyAttempt": attempt, "notBefore": when.isoformat()})
+        elif task.publish_status != "published_verified" and idle:
+            task.publish_status = "failed_unsubmitted"
+            if now >= datetime.fromisoformat(batch.policy["stopAt"]):
+                task.publish_status = "expired"
+            elif task.recovery_round < 3 and not facts.get("captchaDetected"):
+                task.recovery_round += 1
+                task.publish_status = "queued"
+        db.flush()
+        if idle and not facts.get("captchaDetected") and now < datetime.fromisoformat(batch.policy["stopAt"]):
+            advance_device(db, batch, row, action.device_serial)
+    db.flush()
+    queue_event(db, actor=actor, batch_id=batch.id, action_id=action.id, kind="action.finished",
+                payload={"status": action.status, "evidenceRefs": refs})
+    return {"actionId": str(action.id), "status": action.status, "result": action.result}
+
+
+def finish(db: Session, actor: str, params: dict) -> dict:
+    owner = execution_session(db, actor, params, protocol="2")
+    action = db.get(DailyAction, identifier(params.get("actionId")))
+    if (not action or action.execution_session_id != owner.id or action.owner_generation != params.get("ownerGeneration")
+            or params.get("inputHash") != action.input_hash or params.get("controlVersion") != action.control_version):
+        raise DailyError("ACTION_OWNER_MISMATCH", 403)
+
+    def execute() -> dict:
+        current, batch, _, _, _, _ = owned(db, actor, params)
+        if current.last_sequence != params.get("lastSequence"):
+            raise DailyError("EVENT_SEQUENCE_CONFLICT")
+        return _settle(db, actor, current, batch, params, False)
+
+    return idempotent(db, actor, "inventory_finish", params, execute)
+
+
+def reconcile(db: Session, actor: str, params: dict) -> dict:
+    action = db.get(DailyAction, identifier(params["actionId"]), with_for_update=True)
+    grant = db.get(service.DailyExecutorGrant, actor, populate_existing=True)
+    if (not grant or not grant.enabled or action.shop_pk not in grant.shop_pks
+            or "coordinate_daily" not in grant.operations):
+        raise DailyError("RECOVERY_FORBIDDEN", 403)
+
+    def execute() -> dict:
+        batch = db.get(DailyBatch, action.batch_id)
+        if action.status != "orphaned" or any(r.state != "quarantined" or r.action_id != action.id
+                                              for r in lock_resources(db, action.resources)):
+            raise DailyError("ACTION_NOT_RECOVERABLE")
+        return _settle(db, actor, action, batch, params, True)
+
+    return idempotent(db, actor, "inventory_reconcile", params, execute)

@@ -648,6 +648,8 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
 
 def _expire(session: Session, batch: DailyBatch) -> None:
     if "executionMode" in batch.policy:
+        from .dispatch_v2 import expire
+        expire(session, batch)
         return
     now = database_now(session)
     expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased"]), DailyAction.lease_expires_at <= now)))
@@ -1267,6 +1269,10 @@ def _last_facts(session: Session, action: DailyAction, params: dict) -> dict:
 
 
 def finish_action(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.finish(session, actor, params)
     # Authenticate even a replay. An old session cannot use another session's
     # valid action ID to replay a successful response.
     execution_session(session, actor, params)
@@ -1429,7 +1435,8 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
 
 
 def get_action(session: Session, actor: str, params: dict) -> dict:
-    owner = execution_session(session, actor, params)
+    from .dispatch_v2 import is_v2
+    owner = execution_session(session, actor, params, protocol="2" if is_v2(session, params) else "1")
     action = session.get(DailyAction, identifier(params.get("actionId"), "actionId"))
     if action is None:
         raise DailyError("ACTION_NOT_FOUND", 404)
@@ -1709,6 +1716,11 @@ def retry_eligible(session: Session, actor: str, params: dict) -> dict:
 
 def reconcile_action(session: Session, actor: str, params: dict) -> dict:
     """Operator evidence gate; API exposes this only to the recovery role/readwrite."""
+    from .dispatch_v2 import reconcile
+    target = session.get(DailyAction, identifier(params.get("actionId")))
+    if target and target.input.get("executionMode") == "inventory_v2":
+        return reconcile(session, actor, params)
+
     def execute() -> dict:
         action, batch = action_get(session, params.get("actionId"))
         if action.status not in {"orphaned", "blocked", "settled"}:

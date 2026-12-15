@@ -72,6 +72,18 @@ def require_identity(facts: dict, snapshot: dict) -> None:
 def published_evidence(facts: dict, snapshot: dict, params: dict) -> str:
     require_evidence(params)
     require_identity(facts, snapshot)
+    if snapshot.get("executionMode") == "inventory_v2":
+        from .allocation import username_key
+        try:
+            matches = username_key(facts.get("observedAccount")) == username_key(snapshot.get("expectedAccount"))
+        except ValueError:
+            matches = False
+        if (not matches or not snapshot.get("runId") or not snapshot.get("publicationMarker")
+                or any(facts.get(k) != snapshot[k] for k in ("runId", "deviceSerial", "publicationMarker"))
+                or facts.get("uniqueMatch") is not True or facts.get("evidenceRunId") != snapshot["runId"]
+                or facts.get("evidenceRefs") != params["evidenceRefs"]
+                or facts.get("platformVideoId") in (snapshot["runId"], snapshot["publicationMarker"], snapshot.get("relativePath"))):
+            raise DailyError("INVALID_PUBLICATION_EVIDENCE")
     if facts.get("verdict") != "published":
         raise DailyError("PUBLICATION_NOT_VERIFIED")
     return require_text(facts, "platformVideoId", max_length=200)

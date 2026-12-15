@@ -159,6 +159,12 @@ def main() -> int:
                     return {**facts, "verdict": "inconclusive",
                             "reasonCode": "RUN_ID_REQUIRED", **idle}
                 try:
+                    if inventory:
+                        inventory_phone.hardware(adb, serial)
+                        proof = phone.verify_by_run_id(run_id, expected_account=payload["expectedAccount"],
+                                                       publication_marker=payload["publicationMarker"])
+                        return {**facts, **proof, "evidenceRunId": proof["runId"],
+                                "verdict": "published" if proof.get("status") == "verified" else "inconclusive"}
                     code, state = phone.verify(run_id)
                 except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
                     # A missing submission marker, a dead run directory or a legacy
