@@ -15,3 +15,7 @@
 ## 离线组件
 
 平台工具 37.0.3 的 adb、所需库和 NOTICE 位于 platform-tools。只使用本机 ADB 服务，已有共享服务不重启。设备需在服务账户下完成 USB 授权，或配置经授权内网 IP 的 5555 端口。不要把 ADB 端口暴露到公网。scrcpy-server 3.3.3 位于 assets，许可证及 Go 依赖许可位于 licenses。离线不要求 Go、Node 或外部下载。保留各组件的使用和再分发条款，正式交付前须完成许可审查。
+
+## 安卓端准备
+
+已授权的 Magisk 测试机可参阅[ADB Wi-Fi 自启检查、安装和卸载](../../../docs/video-publish/daily/adb-wifi.md)。管理工具独立于开发包。

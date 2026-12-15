@@ -142,3 +142,7 @@ E12–16 模拟与缺项见[试点表](device-agent-pilot.md)。adb devices -l �
 
 ## T16 补验 IPv6 · feature/astra · 基线 47db062c · WAIT-HW
 internal/adb/scan.go 与 scan_test.go，支持私有 IPv6 与带本机数字接口索引的链路本地地址，限 5555。go test ./internal/adb -run TestIPv6Endpoint 先失败，修复后 go test -count=1 ./... 与 go vet ./... 通过。开发包未重打。独立 ADB 15037 三轮实测两台 USB offline，拔一台后三轮一台 offline。当前 WLAN 2 禁用 IPv6，待手机地址与网络条件就绪后验证无线连接及双通道去重。
+
+## T16 补充 · ADB Wi-Fi 开机管理 · feature/astra · 基线 6c895a80 · WAIT-HW
+scripts/envsetup/adb_wifi.py、scripts/smoke_adb_wifi.py、adb-wifi.md 和 deploy/PACKAGE.md。独立管理工具，不改变已交付包和旧桥接。python -B scripts/smoke_adb_wifi.py 六项模拟通过（临时路径断言已修正），ruff check 两文件通过，--install --dry-run 通过。
+2026-12-15 Windows 两个 USB 接口正常。A 机 --check、--post-boot 核实 Magisk 31100、既有外部脚本、本次启动记录和 5555 监听；独立 ADB 15037 --verify 私网 IPv4 身份一致。B 机独立 LIBUSB 与默认后端仅 offline，定向重连后仍未上线。未改手机脚本、重启手机或共享 ADB。待 B 机上线复查；新模板安装、真实重启和卸载仍需空白测试机。工具命令与回退见 [安卓自启说明](adb-wifi.md)。
