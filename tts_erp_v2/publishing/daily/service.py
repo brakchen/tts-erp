@@ -885,7 +885,7 @@ def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
 
 _REASON_PRIORITY = (
     "RESOURCE_QUARANTINED", "STORE_PRECONDITION_NOT_PASSED", "MANUAL_DEVICE_BUSY",
-    "PUBLISH_WINDOW_CLOSED", "BATCH_LINKING", "RESOURCE_BUSY",
+    "PUBLISH_WINDOW_CLOSED", "RESOURCE_BUSY",
 )
 # Bounded optimistic scan: losers of a race move on instead of retrying the
 # same row, so one poll never walks a whole day's queue.
@@ -1303,7 +1303,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             if facts.get("verdict") != "published":
                 raise DailyError("PUBLICATION_NOT_VERIFIED")
             # Phone UI can prove publication while exposing no item ID. Keep
-            # the identity unresolved until the strict marker scan supplies it.
+            # the identity unresolved until there is evidence of the item ID.
             platform_id = facts.get("platformVideoId") or video.platform_video_id
             if platform_id is not None:
                 platform_id = published_evidence({**facts, "platformVideoId": platform_id}, video.snapshot, params)

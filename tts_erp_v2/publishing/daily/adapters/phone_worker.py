@@ -209,7 +209,7 @@ def main() -> int:
             elif operation == "verify_submission":
                 observed = step("observe", observe)
                 # This outcome reports UI evidence only. The server keeps identity
-                # unresolved until a strict marker scan supplies platformVideoId.
+                # unresolved without a verified platformVideoId.
                 result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
             elif operation in {"precheck_device", "verify_human_resolution"}:
                 def inspect() -> dict[str, Any]:

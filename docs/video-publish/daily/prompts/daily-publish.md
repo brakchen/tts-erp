@@ -106,7 +106,7 @@
 3. 跳过与未发的逐条说明：`posted` 是重复跳过，`pending` 是"已占位但结果未定"，`failed_limit` 是补救轮次用完。
 4. 失败条目：`videoPath` + 设备 + 报错串。
 5. 收尾：批次 `closeout` 是否"收尾已核实"（手机已关 TikTok 并回桌面）。
-6. 平台作品身份：`publishedVerified` 才有平台 ID；`submittedUnconfirmed` 是"已发出、待标记扫描确认"，不要当成没发。
+6. 平台作品身份：`publishedVerified` 才有平台 ID；`submittedUnconfirmed` 是"已提交待核实"，不要当成没发。
 
 ---
 
@@ -118,8 +118,8 @@
 | `ACTION_OWNER_MISMATCH` / `LEASE_LOST` | runner 重启后自愈（recover + reconcile）；等下一档 |
 | `EXECUTOR_GRANT_REVOKED` | 管理员改了执行授权；runner 会自动重新注册。若持续失败，报告授权需要恢复 |
 | `PUBLICATION_IN_PROGRESS` | 同一条正在另一台机/另一会话发；不要重发 |
-| `PUBLICATION_UNRESOLVED` | 上次结果未知；等标记扫描或人工核对，**不要**重新点发布 |
-| `ADAPTER_RESULT_MISSING` / `ADAPTER_TIMEOUT` | 手机动作没有回执，按"结果未知"处理：**不重发**，等 `verify_submission` 或标记扫描 |
+| `PUBLICATION_UNRESOLVED` | 上次结果未知；等待核验或人工核对，**不要**重新点发布 |
+| `ADAPTER_RESULT_MISSING` / `ADAPTER_TIMEOUT` | 手机动作没有回执，按"结果未知"处理：**不重发**，等 `verify_submission` 或人工核对 |
 | 手机掉线 | 报告 serial；它那份留着，不要转给别的机 |
 | 验证码 | 人工处理，系统保持 hold，处理完走"已处理，请检查" |
 | 账号退登（`ACCOUNT_LOGGED_OUT`） | 人工重新登录；系统不切号 |
