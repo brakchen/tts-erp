@@ -202,4 +202,5 @@ def test_queue_registry():
         "fx.sync",
         "analytics.shop_fee_rate",
         "spu.image_mirror",
+        "buy_assistant.supplier_retention",
     }
