@@ -4630,7 +4630,7 @@ def test_spu_roi_page_d8_no_column_toggles(api_client, readonly_key):
         assert retired not in body + page + table
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     fields = re.findall(r"\['[^']+', '([^']+)'\]", block)
-    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "net_profit", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
+    assert fields == ["spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "total_orders", "current_net_profit", "net_profit", "refund_rate", "effective_order_count", "effective_order_rate", "strict_full_loss_rate", "cancel_rate", "effective_sales"]
     assert "columns.map(([title, field])" in table
 
 
@@ -4657,6 +4657,7 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
     assert set(fields) == {
         "spend", "ad_system_actual_roi", "ad_system_breakeven_roi", "effective_sales",
         "total_orders", "effective_order_count", "effective_order_rate", "cancel_rate", "strict_full_loss_rate", "net_profit",
+        "current_net_profit", "refund_rate",
     }
     assert fields
     with Session(db_engine) as sess:
@@ -4669,7 +4670,10 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
             response = api_client.get(
                 "/v2/analytics/spu-roi",
                 headers=h,
-                params={"q": Q, "sort": field, "order": order},
+                params={"q": Q, "sort": field, "order": order, **(
+                    {"report_version": 2, "profit_basis": "model", "scope": "all"}
+                    if field == "current_net_profit" else {}
+                )},
             )
             assert response.status_code == 200, (
                 f"sort={field}&order={order} 应 200,得 {response.status_code}"
@@ -4867,7 +4871,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     table = _react_profitability_source("ProfitabilityTable.tsx")
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
-    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "净利润", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
+    assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "当前净利润", "净利润", "退款率%", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
     assert 'id="spu_id" isRowHeader' in table and '>商品</Table.Column>' in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels
