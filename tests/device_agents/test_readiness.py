@@ -360,6 +360,7 @@ def test_auto_control_on_connect(db_session, monkeypatch):
     for obj, attr, value in (
         (phone, "remote_allowed", False),
         (node, "local_remote_allowed", False),
+        (node, "channel_id", None),
         (policy, "applied_version", 0),
         (binding, "enabled", False),
     ):
@@ -371,6 +372,17 @@ def test_auto_control_on_connect(db_session, monkeypatch):
         assert db.get(DeviceRoute, serial) is None
         setattr(obj, attr, old)
         db.flush()
+    from tts_erp_v2.db.models.publishing_daily import DailyDevicePresence
+
+    legacy = DailyDevicePresence(
+        device_serial=serial, adb_state="offline", reported_at=now
+    )
+    db.add(legacy)
+    db.flush()
+    with pytest.raises(HTTPException):
+        connect()
+    legacy.reported_at = now - timedelta(minutes=2)
+    db.flush()
     assert connect()["routeGeneration"] == 1
     db.flush()
     assert not auto_candidates(db, node.id, [serial])

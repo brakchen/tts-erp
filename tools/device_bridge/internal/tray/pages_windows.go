@@ -209,11 +209,11 @@ func (p *panel) event(k string, code int) {
 		p.check("managed", d.Managed)
 		p.check("remote", d.RemoteAllowed)
 		p.put("policy", p.state.why())
-		p.enable(d.Managed && p.state.PolicyAllowed, "remote")
+		p.enable(d.Managed && (p.state.PolicyAllowed || d.RemoteAllowed), "remote")
 		p.navigate("edit")
 		p.changed()
 	case "managed":
-		p.enable(p.checked("managed") && p.state.PolicyAllowed, "remote")
+		p.enable(p.checked("managed") && (p.state.PolicyAllowed || p.checked("remote")), "remote")
 	case "cancel":
 		p.navigate("devices")
 		p.changed()

@@ -9,7 +9,7 @@ from typing import Any
 _SECRET_NAME = re.compile(r"^[a-z0-9_.-]+$")
 _UNSET = object()
 DEVICE_KEY = "device.agent.v1"
-DEVICE_DEFAULT_KEY = DEVICE_KEY + ".auto_default"
+DEVICE_DEFAULT_KEY = DEVICE_KEY + ".auto_control"
 DEVICE_PATTERN = r"^device[.]agent[.]v1([.][a-z0-9_]{1,32})?$"
 DEVICE_SCHEMA = {
   "type": "object",
@@ -148,6 +148,8 @@ def validate_runtime_mutation(
             raise ConfigValidationError("device policies require the fixed device.agent.v1 schema")
         if payload is not _UNSET:
             validate_payload(payload, DEVICE_SCHEMA)
+            if config_key == "device.agent.v1.auto_default" and payload["remoteAllowed"]:
+                raise ConfigValidationError("原上报模板不支持远控，请使用自动远控模板")
     enum_arguments: dict[str, Any] = {"rollout": rollout}
     if json_schema is not _UNSET:
         enum_arguments["json_schema"] = json_schema

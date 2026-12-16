@@ -30,7 +30,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyResourceLease,
 )
 from tts_erp_v2.device_agents.boots import Command
-from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
+from tts_erp_v2.publishing.daily.device_presence import PRESENCE_TTL, presence_for
 from tts_erp_v2.publishing.daily.repository import (
     advisory_lock,
     database_now,
@@ -349,16 +349,13 @@ def _assign_route(
             or (route.state == "active" and route.binding_version == binding.version)
         ):
             raise HTTPException(409, {"code": "ROUTE_RESERVED"})
-        if (
-            not route
-            and presence_wire(presence_for(session, [serial]).get(serial), now=now)[
-                "online"
-            ]
-        ):
+        legacy = presence_for(session, [serial]).get(serial) if not route else None
+        if legacy and legacy.reported_at > now - PRESENCE_TTL:
             raise HTTPException(409, {"code": "LEGACY_ONLINE"})
         node = session.get(Agent, agent_id)
         if (
-            not phone.remote_allowed
+            not gateway(node, now)
+            or not phone.remote_allowed
             or not node.local_remote_allowed
             or not _policy_ready(session, agent_id)
         ):
