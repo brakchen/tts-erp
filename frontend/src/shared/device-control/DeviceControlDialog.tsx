@@ -116,7 +116,10 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 async function fetchServer(session: LegacySession, signal: AbortSignal): Promise<Uint8Array> {
-  const response = await fetch(scrcpyServerUrl(session.bridgeUrl, session.token), { signal });
+  const response = await fetch(scrcpyServerUrl(session.bridgeUrl), {
+    signal,
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
   if (!response.ok) {
     throw new Error(response.status === 503
       ? '主机桥接服务未安装 scrcpy-server，请先运行 bridge.exe -fetch-server。'
@@ -233,7 +236,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
 
     async function runPipeline(current: LegacySession): Promise<void> {
       const connector = new WebSocketServerConnector(
-        deviceBridgeUrl(current.bridgeUrl, current.token),
+        deviceBridgeUrl(current.bridgeUrl),
+        current.token,
         preempt,
       );
       const client = new AdbServerClient(connector);

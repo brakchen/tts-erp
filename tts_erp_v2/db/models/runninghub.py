@@ -149,5 +149,7 @@ class GenerationArtifact(Record, Base):
     kind: Mapped[str] = mapped_column(Text)
     bucket: Mapped[str] = mapped_column(Text)
     object_key: Mapped[str] = mapped_column(Text)
+    caption_object_key: Mapped[str | None] = mapped_column(Text)
+    caption_language: Mapped[str | None] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(Text)
     spec: Mapped[dict[str, Any]] = mapped_column(JSONB)

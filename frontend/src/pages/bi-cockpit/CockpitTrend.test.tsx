@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CockpitTrend from './CockpitTrend';
 import { buildTrendOption } from './trend-option';
@@ -50,6 +50,11 @@ describe('cockpit trend chart', () => {
     expect(option.series[3]).toMatchObject({ name: '广告花费', type: 'line', yAxisIndex: 0, data: [8, 9] });
     expect(option.series[4]).toMatchObject({ name: '订单数', type: 'line', yAxisIndex: 1, data: [1, 2] });
     expect(new Set(option.color.slice(0, 5)).size).toBe(5);
+    const alternative = screen.getByRole('table', { name: '每日经营趋势数据' });
+    expect(within(alternative).getByText('2026-11-01')).toBeInTheDocument();
+    expect(within(alternative).getByText('¥100.00')).toBeInTheDocument();
+    expect(within(alternative).getByText('¥-17.25')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /净利、预测净利/ })).toHaveAttribute('aria-details', alternative.id);
   });
 
   it('shows isolated forecast points and keeps missing days distinct from a real zero', () => {

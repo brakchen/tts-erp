@@ -116,16 +116,22 @@ export const metricHints: Record<string, string> = {
   projection_status: '预测可用性由服务端决定，不因切换样本天数自动视为可用。', projection_delivered_basis_order_count: '独立成熟样本窗口内有送达/签收证据的已付款订单数，包含已结算和已送达未结算，与当前经营日期窗口分开。', projection_delivered_full_loss_order_count: '同一已送达样本中全损的订单数：终局物流全损、到达海外/送达后最终全额退款，或完结退货退款（RETURN_AND_REFUND）的订单。', delivered_full_loss_rate: '全损订单数（已送达全损+退货退款）占已送达样本订单数的比例。', unsettled_order_count: '当前经营范围内尚未结算的订单数。', delivered_unsettled_order_count: '未结算但已送达或已完成的订单，不再预测未来拒收或配送失败。', full_loss_exposure_unsettled_order_count: '当前经营范围内尚未送达、尚未确认终局全损的未结算风险订单。', projected_future_full_loss_qty: '服务端按成熟样本风险率预测未来新增全损件数，不重复计入已经确认的损失。',
   projected_net_revenue: '服务端提供的预计最终净收入，已结算实际、已送达未结算估算与待完结风险池分开处理。', projected_net_profit: '当前经营范围的预计最终净利润；货本与广告不重复扣除。', projected_roi_real: '预计最终 ROI，仅在大盘展示，不作为单个 SPU 的预测。', projected_roi_breakeven: '服务端按预计净收入与保留货本给出的保本 ROI；样本不足或无解显示 —。', projected_ad_system_actual_roi: '预计广告 ROI 使用服务端归因 GMV 与广告消耗；不由浏览器调整归因金额。', projected_ad_system_breakeven_roi: '服务端给出的预计广告保本 ROI；分母不可用时显示 —。',
 };
-function HintValue({ label, children, summary, detail = summary, context, className }: {
-  label: string; children: string; summary: string; detail?: string; context?: string; className?: string;
+export function HintValue({ label, children, summary, detail = summary, context, className, textTrigger = false }: {
+  label: string; children: string; summary: string; detail?: string; context?: string; className?: string; textTrigger?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const openDialog = () => setOpen(true);
   return <>
     <Tooltip delay={240} closeDelay={100} isDisabled={open}>
-      <Button variant="ghost" className={`erp-metric-hint ${className ?? ''}`} aria-label={`查看${label}口径，${children}`}
-        aria-haspopup="dialog" onPress={() => setOpen(true)}>
-        {children}
-      </Button>
+      {textTrigger ? <span role="button" tabIndex={0} className={`erp-metric-hint ${className ?? ''}`}
+        aria-label={`查看${label}口径，${children}`} aria-haspopup="dialog" onClick={openDialog}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDialog(); }
+        }}>{children}</span>
+        : <Button variant="ghost" className={`erp-metric-hint ${className ?? ''}`} aria-label={`查看${label}口径，${children}`}
+          aria-haspopup="dialog" onPress={openDialog}>
+          {children}
+        </Button>}
       <Tooltip.Content placement="top" offset={8} className="erp-value-tooltip">
         <strong>{label}</strong>
         <span>{summary}</span>

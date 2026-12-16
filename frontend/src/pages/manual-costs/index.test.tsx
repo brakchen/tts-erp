@@ -49,6 +49,14 @@ describe('purchase-price workbench', () => {
   it('keeps missing purchase prices blank and defaults their currency to CNY', () => {
     expect(initialFields({ ...product(), unit_cost: null, currency: null })).toMatchObject({ unit_cost: '', currency: 'CNY' });
   });
+  it('lazy-loads table thumbnails without changing their dimensions', async () => {
+    setup(undefined, [{ ...product(), image_url: '/TEST_product.jpg' }]);
+    render(<ManualCosts {...props} />);
+    const image = await screen.findByRole('img', { name: 'TEST 商品 主图' });
+    expect(image).toHaveAttribute('loading', 'lazy');
+    expect(image).toHaveAttribute('width', '64');
+    expect(image).toHaveAttribute('height', '64');
+  });
   it('defaults to all shops and can filter and return to all without changing identity', async () => {
     const other = { ...product('9007199254740996', 'TEST 跨店商品'), shop_pk: otherShop.id };
     const fetcher = setup(undefined, [product(), other]); render(<ManualCosts {...props} />); const user = userEvent.setup();

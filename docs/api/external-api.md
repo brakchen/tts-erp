@@ -30,6 +30,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | --- | --- | --- |
 | Service liveness / fingerprint | `GET /healthz` | public |
 | Discover every route | `GET /endpoints` | public |
+| Browser CSP violation reports | `POST /v2/browser-security/reports` | public，限制 16 KiB 并限流；只记录脱敏指令和来源，不保存原始报告或查询串 |
 | Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
 | Register an Android device agent or list eligible shops | `POST /v2/device-agents/register`, `GET /v2/device-agents/register/shops` | **readwrite** or admin API key only. Existing seller scope applies. Agent administration still requires an admin session and device page access. |
@@ -59,6 +60,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | 重点关注旧书签 | `GET /v2/pages/focused-spus` | 已授权会话 307 转至统一 SPU 管理关注视图 |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
 | Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
+| Media video captions | `POST /v2/media/assets/{id}/caption/upload-url`, `POST /v2/media/assets/{id}/caption/confirm` | readwrite；单份 WebVTT ≤1 MiB，读取资产返回 `captionUrl` / `captionLanguage` |
+| RunningHub artifact captions | `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/upload-url`, `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/confirm` | readwrite；仅当前 attempt 的 `final` 成片，契约同 WebVTT 字幕 |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |

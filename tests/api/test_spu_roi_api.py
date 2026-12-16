@@ -4497,8 +4497,9 @@ def test_spu_roi_cost_and_refund_warnings_use_distinct_badges():
     assert flags["missing-cost"] == (
         "row.uses_default_unit_cost === true", "缺成本", "presentation.default_cost_alert_message",
     )
-    assert "data-flag={key}" in table and "{label}</span>" in table
-    assert "title={tip ? text(tip) : undefined}" in table
+    assert "data-flag={key}" in table
+    assert "<HintValue label={label} summary={text(tip)}>{label}</HintValue>" in table
+    assert "title={tip" not in table
     assert "'⚠'" not in table and '"⚠"' not in table
 
 

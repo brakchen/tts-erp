@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Button, Checkbox, Table } from '@heroui/react';
+import { Button, Checkbox, Table, Tooltip } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
-import { displayPercent, displayValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
+import { displayPercent, displayValue, HintValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 
 export const columns = [
   ['广告消耗', 'spend'], ['广告实际ROI', 'ad_system_actual_roi'], ['广告保本ROI', 'ad_system_breakeven_roi'], ['总单量', 'total_orders'], ['当前净利润', 'current_net_profit'], ['净利润', 'net_profit'], ['退款率%', 'refund_rate'], ['有效单量', 'effective_order_count'], ['单量有效率%', 'effective_order_rate'], ['全损率%', 'strict_full_loss_rate'], ['取消率%', 'cancel_rate'], ['有效销售', 'effective_sales'],
@@ -36,7 +36,7 @@ function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, '
   }
   const image = url && failedUrl !== url
       ? <button type="button" aria-label={`放大图片 ${row.spu_id}`} onClick={() => onZoom(url)}>
-          <img src={url} alt="" width={48} height={48} onError={() => setFailedUrl(url)} />
+          <img src={url} alt="" width={48} height={48} loading="lazy" onError={() => setFailedUrl(url)} />
         </button>
       : <span className="erp-profit-no-image">无主图</span>;
   return <div className="erp-profit-product">
@@ -51,10 +51,12 @@ function Product({ row, showShops, meta, onZoom, toggle, saving }: Pick<Props, '
         <span className="erp-table-id">{row.spu_id}</span>
         <Button size="sm" variant="ghost" className="erp-copy-id" aria-label={`复制商品 ID ${row.spu_id}`} onPress={copyId}>复制</Button>
       </div>
-      <span className="erp-profit-title" title={row.title ?? row.spu_id}>{row.title ?? row.spu_id}</span>
+      <HintValue label="商品标题" summary={row.title ?? row.spu_id} className="erp-profit-title" textTrigger>{row.title ?? row.spu_id}</HintValue>
       {showShops && <span className="erp-table-meta">{text(row.shop_name ?? row.shop_id)}</span>}
       <div className="erp-profit-flags">{flags.map(([show, key, label, tip]) => show &&
-        <span key={key} data-flag={key} title={tip ? text(tip) : undefined}>{label}</span>)}</div>
+        <span key={key} data-flag={key}>{tip
+          ? <HintValue label={label} summary={text(tip)}>{label}</HintValue>
+          : label}</span>)}</div>
     </div>
   </div>;
 }
@@ -64,8 +66,10 @@ function Metric({ row, field, modelProfit }: { row: ProfitRow; field: string; mo
   const estimated = field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && value != null;
   const percent = ['refund_rate', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field);
   const quality = modelProfit && field === 'net_profit' ? displayForecastQuality(row.forecast_quality) : undefined;
-  return <span className={(field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-')) ? 'text-danger' : undefined} title={quality?.detail}>
-    {estimated && '≈'}{percent ? displayPercent(value) : displayValue(value)}
+  const displayed = `${estimated ? '≈' : ''}${percent ? displayPercent(value) : displayValue(value)}`;
+  const danger = (field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-'));
+  return <span className={danger ? 'text-danger' : undefined}>
+    {quality ? <HintValue label="预测净利润" summary={quality.detail} className={danger ? 'text-danger' : undefined}>{displayed}</HintValue> : displayed}
     {quality && [quality.coverage, quality.estimated, quality.missing].map(line => line &&
       <small key={line} className={'block whitespace-normal text-xs ' + (line === quality.missing ? 'font-semibold text-danger' : 'text-muted')}>{line}</small>)}
   </span>;
@@ -102,9 +106,15 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
           <Table.Column id="spu_id" isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
           {visible.map(({ field, title, sortKey }) =>
             <Table.Column key={field} id={sortKey} data-field={field} allowsSorting className="erp-table-column">
-              {({ sortDirection }) => <Table.SortableColumnHeader className="erp-table-action justify-end gap-1" sortDirection={sortDirection}>
-                <span title={modelProfit && field === 'net_profit' ? (optionalRecord(meta.reportScope).kind === 'focused' ? '按整单分摊贡献，仅扣该商品广告费' : modelProfitHint) : undefined}>{title}</span>
-              </Table.SortableColumnHeader>}
+              {({ sortDirection }) => {
+                const hint = modelProfit && field === 'net_profit'
+                  ? optionalRecord(meta.reportScope).kind === 'focused' ? '按整单分摊贡献，仅扣该商品广告费' : modelProfitHint
+                  : undefined;
+                const header = <Table.SortableColumnHeader className="erp-table-action justify-end gap-1" sortDirection={sortDirection} aria-description={hint}>
+                  <span>{title}</span>
+                </Table.SortableColumnHeader>;
+                return hint ? <Tooltip>{header}<Tooltip.Content className="erp-value-tooltip">{hint}</Tooltip.Content></Tooltip> : header;
+              }}
             </Table.Column>)}
         </Table.Header>
         <Table.Body className="erp-table-body">

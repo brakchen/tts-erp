@@ -126,22 +126,23 @@ go build -trimpath -ldflags "-s -w -H=windowsgui" -o bridge.exe .
 
 无需鉴权，返回 `200 {"status":"ok","service":"tts-erp-device-bridge"}`。安装器与监控用它判断存活。
 
-### `WS /bridge?token=<HMAC>`
+### `WS /bridge`
 
 浏览器与 ADB Server 的原始字节通道。
 
-- 令牌：query `token`，或 `Authorization: Bearer <token>`；
-- Origin：请求带 Origin 且不在允许列表 → `403`；不带 Origin（脚本/测试）→ 放行；
-- 先连接 ADB Server，再完成 upgrade：ADB 不可达 → `502`，不会出现“握手成功马上断开”；
+- 新客户端：upgrade 后首条文本帧发送 `{"type":"authenticate","token":"<HMAC>"}`；桥接在 5 秒 / 4 KiB 限制内验证，返回 `{"type":"authenticated"}` 后才连接 ADB；失败关闭 code `4003`；
+- 过渡兼容：旧客户端仍可使用 query `token`，或 `Authorization: Bearer <token>`；该兼容路径只保留一个发布过渡期，新前端不再生成 query 令牌；
+- Origin：缺失或不在允许列表 → `403`；
+- 旧 query/Bearer 路径先连接 ADB Server，再完成 upgrade：ADB 不可达 → `502`，不会出现“握手成功马上断开”；
 - 帧：只转发二进制帧，文本帧忽略；单帧上限 8 MiB；
 - 关闭：ADB 端 EOF 时先把已读数据写回浏览器（最多 1 秒排空）再正常关闭，避免
   frp/Nginx 截断最后一段响应（`host:devices` 曾出现截断）；浏览器关闭时立即断开 ADB；
 - 强抢：ERP 调用 `/sessions/close` 后，旧连接收到 close code **4001**、reason `control preempted`。
 
-### `GET /scrcpy-server?token=<HMAC>`
+### `GET /scrcpy-server`
 
 下发固定版本的 scrcpy-server，`Content-Type: application/octet-stream`、`Cache-Control: no-store`。
-令牌无效 `401`；文件缺失 `503`（用 `bridge.exe -fetch-server` 补齐）。
+新客户端使用 `Authorization: Bearer <HMAC>`；旧 query `token` 仅在过渡期兼容。令牌无效 `401`；文件缺失 `503`（用 `bridge.exe -fetch-server` 补齐）。
 当前固定 **3.3.3**，SHA-256
 `7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0`。
 

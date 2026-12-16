@@ -64,6 +64,8 @@ class MediaAsset(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     bucket: Mapped[str] = mapped_column(Text, nullable=False)
     object_key: Mapped[str] = mapped_column(Text, nullable=False)
+    caption_object_key: Mapped[str | None] = mapped_column(Text)
+    caption_language: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'awaiting_upload'")
     )

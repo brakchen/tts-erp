@@ -358,6 +358,20 @@ class MemoryStore:
     def url(self, bucket, key):
         return "https://example.com/TEST.mp4"
 
+    def presign_put(self, bucket, key):
+        return f"https://example.com/{bucket}/{key}?upload=TEST"
+
+    def stat(self, bucket, key):
+        path = self.root / key
+        return {"size": path.stat().st_size, "content_type": "text/vtt", "etag": "TEST"}
+
+    def get_bytes(self, bucket, key):
+        return (self.root / key).read_bytes()
+
+    @property
+    def default_expiry(self):
+        return timedelta(minutes=15)
+
 
 @pytest.fixture()
 def memory_store(tmp_path: Path) -> MemoryStore:
@@ -468,6 +482,46 @@ def test_create_timeout_never_resubmits_and_poll_failure_keeps_reservation(
         assert attempt.reserved
         assert session.get(GenerationJob, attempt.job_id).status == "RUNNING"
         assert fake.create.call_count == 1
+
+
+def test_artifact_caption_upload_confirm_and_readback(readwrite_key, setup, memory_store, monkeypatch):
+    from tts_erp_v2.middleware.auth import AuthMiddleware
+
+    artifact_id = "TEST_artifact_caption"
+    with setup["sessions"]() as session, session.begin():
+        job = session.get(GenerationJob, setup["jobs"][0])
+        session.add(CloudQuota(id="TEST_quota_caption", limit_count=1))
+        session.add(GenerationAttempt(
+            id="TEST_attempt_caption", job_id=job.id, number=1, quota_id="TEST_quota_caption",
+        ))
+        job.current_attempt_id = "TEST_attempt_caption"
+        session.flush()
+        artifact = GenerationArtifact(
+            id=artifact_id, attempt_id=job.current_attempt_id, kind="final",
+            bucket="TEST_outputs", object_key=artifact_id + ".mp4", spec={},
+        )
+        artifact.sha256 = hashlib.sha256(b"TEST_final").hexdigest()
+        session.add(artifact)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.add_middleware(AuthMiddleware)
+    monkeypatch.setattr(api, "get_store", lambda: memory_store)
+    client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
+    content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTEST artifact caption"
+    body = {"sizeBytes": len(content), "language": "zh-CN"}
+    path = f"/v2/runninghub/jobs/{setup['jobs'][0]}/artifacts/{artifact_id}/caption"
+    ticket = client.post(path + "/upload-url", json=body)
+    assert ticket.status_code == 201, ticket.text
+    assert ticket.json()["artifactId"] == artifact_id
+    key = ticket.json()["object_key"]
+    destination = memory_store.root / key
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(content)
+    confirmed = client.post(path + "/confirm", json=body)
+    assert confirmed.status_code == 200, confirmed.text
+    items = client.get(f"/v2/runninghub/jobs/{setup['jobs'][0]}/artifacts").json()["items"]
+    assert items[0]["captionLanguage"] == "zh-CN"
+    assert items[0]["captionUrl"]
 
 
 def test_api_roles_idempotency_resolve_retry_and_export(

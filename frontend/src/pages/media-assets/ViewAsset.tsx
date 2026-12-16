@@ -15,7 +15,7 @@ export default function ViewAsset({ bootstrap, id, onClose }: { bootstrap: Front
       <Modal.Body className="media-stack">
         <ReadStatus title="素材详情" loading={read.loading} error={read.error} onRetry={read.retry} />
         {asset && <>
-          <AssetPreview asset={asset} root={root} />
+          <AssetPreview asset={asset} root={root} canWrite={bootstrap.roleCapabilities?.readwrite === true} />
           <p>{assetType(asset)}{asset.status !== 'ready' && ' · ' + assetStatus(asset.status)}</p>
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{asset.description || '暂无说明'}</p>
           <AssetTags tags={asset.tags} />

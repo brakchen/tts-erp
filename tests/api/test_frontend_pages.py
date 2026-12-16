@@ -63,7 +63,7 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
     # The startup placeholder ships inline critical styles: the pre-React toast must
     # render styled before the external CSS arrives (or without it, when the
     # entry bundle is broken and the watchdog failure copy takes over).
-    assert "<style>" in body
+    assert re.search(r'<style nonce="[^"]+">', body)
     assert "position:fixed" in body.split("#frontend-startup{", 1)[1].split("}", 1)[0]
     assert "正在加载页面" in body
     for name in ("main.js", "shared.js", "main.css", "shared.css"):
@@ -80,6 +80,30 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
     # P6: no served document may reference a retired per-page script.
     for retired in RETIRED_PAGE_SCRIPTS:
         assert retired not in body
+
+
+def test_document_enforces_browser_security_with_fresh_nonces(release):
+    first = frontend_pages.render_frontend_page(_request("/tts"), "dashboard")
+    second = frontend_pages.render_frontend_page(_request("/tts"), "dashboard")
+    csp = first.headers["content-security-policy"]
+    assert "script-src 'nonce-" in csp
+    assert "'strict-dynamic'" in csp
+    assert "object-src 'none'" in csp
+    assert "base-uri 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "form-action 'self'" in csp
+    assert "script-src 'unsafe-inline'" not in csp
+    assert first.headers["x-frame-options"] == "DENY"
+    assert "camera=()" in first.headers["permissions-policy"]
+    assert "/tts/v2/browser-security/reports" in first.headers["reporting-endpoints"]
+    assert "require-trusted-types-for 'script'" in first.headers["content-security-policy-report-only"]
+    first_nonce = re.search(r"script-src 'nonce-([^']+)'", csp).group(1)
+    second_nonce = re.search(r"script-src 'nonce-([^']+)'", second.headers["content-security-policy"]).group(1)
+    assert first_nonce != second_nonce
+    body = bytes(first.body).decode()
+    assert f'<style nonce="{first_nonce}">' in body
+    assert re.search(fr'<script nonce="{first_nonce}"[^>]*>\s*\(function \(\)', body)
+    assert re.search(fr'<script\b[^>]*\btype="module"[^>]*\bnonce="{first_nonce}"', body)
 
 
 def _page_chunks_path(release) -> Path:

@@ -67,32 +67,34 @@ export function decodeDeviceControlSession(raw: unknown): DeviceControlSession {
   };
 }
 
-function bridgePath(base: string, path: string, token: string): string {
+function bridgePath(base: string, path: string): string {
   const url = new URL(base);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = `${url.pathname.replace(/\/+$/, '')}${path}`;
-  url.search = `?token=${encodeURIComponent(token)}`;
+  url.search = '';
   return url.toString();
 }
 
-export function deviceBridgeUrl(base: string, token: string): string {
-  return bridgePath(base, '/bridge', token);
+export function deviceBridgeUrl(base: string): string {
+  return bridgePath(base, '/bridge');
 }
 
-export function scrcpyServerUrl(base: string, token: string): string {
+export function scrcpyServerUrl(base: string): string {
   const url = new URL(base);
   url.pathname = `${url.pathname.replace(/\/+$/, '')}/scrcpy-server`;
-  url.search = `?token=${encodeURIComponent(token)}`;
+  url.search = '';
   return url.toString();
 }
 
 export class WebSocketServerConnector implements AdbServerClient.ServerConnector {
   readonly #url: string;
+  readonly #token: string;
   readonly #connections = new Set<WebSocket>();
   readonly #onPreempted: (() => void) | undefined;
 
-  constructor(url: string, onPreempted?: () => void) {
+  constructor(url: string, token: string, onPreempted?: () => void) {
     this.#url = url;
+    this.#token = token;
     this.#onPreempted = onPreempted;
   }
 
@@ -102,6 +104,34 @@ export class WebSocketServerConnector implements AdbServerClient.ServerConnector
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error('连接主机桥接服务失败'));
+    });
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.close();
+        reject(new Error('主机桥接认证超时'));
+      }, 5_000);
+      socket.onclose = () => {
+        clearTimeout(timeout);
+        reject(new Error('主机桥接认证失败'));
+      };
+      socket.onerror = () => {
+        clearTimeout(timeout);
+        reject(new Error('主机桥接认证失败'));
+      };
+      socket.onmessage = (event) => {
+        try {
+          if (typeof event.data !== 'string') throw new Error('invalid acknowledgement');
+          const message = JSON.parse(event.data) as { type?: string };
+          if (message.type !== 'authenticated') throw new Error('invalid acknowledgement');
+          clearTimeout(timeout);
+          resolve();
+        } catch {
+          clearTimeout(timeout);
+          socket.close();
+          reject(new Error('主机桥接认证响应无效'));
+        }
+      };
+      socket.send(JSON.stringify({ type: 'authenticate', token: this.#token }));
     });
     this.#connections.add(socket);
 

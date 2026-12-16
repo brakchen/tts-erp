@@ -71,7 +71,7 @@ export default function DigitalHumans({ bootstrap }: PageProps) {
       <HumanPackWorkspace key={selected} bootstrap={bootstrap} id={selected} revision={revision} canWrite={canWrite}
         onBack={() => { returning.current = selected; select(null); }} onLegacy={() => setLegacy(true)} />) : <>
       <div className="media-list-toolbar">
-        <h1 ref={listHeading} tabIndex={-1}>档案 {feed.data && <span className="media-count">{feed.data.total} 个</span>}</h1>
+        <h2 ref={listHeading} tabIndex={-1}>档案 {feed.data && <span className="media-count">{feed.data.total} 个</span>}</h2>
         <div className="media-actions">
           <div className="media-status-filter"><MediaSelect label="状态" value={status} options={statusOptions}
             onChange={(next) => { setStatus(next); action.clearError(); }} /></div>

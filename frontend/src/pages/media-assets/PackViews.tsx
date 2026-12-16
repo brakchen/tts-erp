@@ -154,7 +154,7 @@ export function PackDetail({ bootstrap, id, canWrite, backLabel, onBack }: {
       <div className="media-list-toolbar">
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="text-muted">公共素材包</p>
-          <h1>{pack?.name ?? '素材包'}</h1>
+          <h2>{pack?.name ?? '素材包'}</h2>
           {pack && <p>{pack.videoCount} 段视频</p>}
         </div>
         {canWrite && pack && <Button aria-haspopup="dialog" onPress={() => setAdding(true)}>添加视频</Button>}

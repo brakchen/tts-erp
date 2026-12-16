@@ -26,7 +26,7 @@ export default function HumanPackWorkspace({ bootstrap, id, revision, canWrite, 
       <Button variant="ghost" className="media-back self-start" onPress={onBack}>← 数字人</Button>
       {human && <div className="media-person-identity">
         <PortraitTile url={human.portraitUrl} label={human.name + '的形象照片'} />
-        <h1 className="min-w-0 self-center">{human.name}</h1>
+        <h2 className="min-w-0 self-center">{human.name}</h2>
       </div>}
     </header>
     <ReadStatus title="数字人档案" loading={read.loading} error={read.error} onRetry={read.retry} />

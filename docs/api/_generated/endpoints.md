@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 243 |
-| 操作（method × path） | 268 |
-| 模型（components.schemas） | 156 |
+| 路径 | 248 |
+| 操作（method × path） | 273 |
+| 模型（components.schemas） | 159 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 117 / readwrite 136 / admin 9
+角色分布：公开 7 / readonly 117 / readwrite 140 / admin 9
 
 ## 端点
 
@@ -1146,6 +1146,17 @@ Preset windows, or one explicitly chosen range.
 ``start_date`` and ``end_date`` must be sent together; they replace
 ``period`` with an absolute window shared by every shop.
 ```
+
+### `POST /v2/browser-security/reports` — Receive Report
+
+- 角色：公开（豁免）
+- 标签：browser-security
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 204 | Successful Response | — |
 
 ### `GET /v2/buy-assistant/suppliers` — Get Suppliers
 
@@ -3734,6 +3745,46 @@ Edit the human-readable metadata of one asset.
 Reject referenced assets, otherwise delete their metadata and object.
 ```
 
+### `POST /v2/media/assets/{asset_id}/caption/confirm` — Confirm Caption
+
+- 角色：`readwrite`
+- 标签：media
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| asset_id | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → `CaptionUploadIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `AssetOut` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/media/assets/{asset_id}/caption/upload-url` — Create Caption Upload Url
+
+- 角色：`readwrite`
+- 标签：media
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| asset_id | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → `CaptionUploadIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → `CaptionUploadOut` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/media/assets/{asset_id}/confirm` — Confirm Upload
 
 - 角色：`readwrite`
@@ -5234,6 +5285,48 @@ already a deliberate cross-site call.
 | 200 | Successful Response | `application/json` → object |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `POST /v2/runninghub/jobs/{job_id}/artifacts/{artifact_id}/caption/confirm` — Confirm Artifact Caption
+
+- 角色：`readwrite`
+- 标签：runninghub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_id | path | 是 | string | — |
+| artifact_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `CaptionUploadIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/runninghub/jobs/{job_id}/artifacts/{artifact_id}/caption/upload-url` — Create Artifact Caption Upload Url
+
+- 角色：`readwrite`
+- 标签：runninghub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_id | path | 是 | string | — |
+| artifact_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `CaptionUploadIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → `ArtifactCaptionUploadOut` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/runninghub/jobs/{job_id}/recover` — Recover
 
 - 角色：`readwrite`
@@ -5784,6 +5877,16 @@ Live read-through to TikTok Shop Partner API's
 | expectedBindingVersion | integer | 是 | exclusiveMin=0.0 |
 | reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
 
+### `ArtifactCaptionUploadOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| artifactId | string | 是 | — |
+| object_key | string | 是 | — |
+| upload_url | string | 是 | — |
+| upload_expires_at | string(date-time) | 是 | — |
+| required_headers | object | 是 | — |
+
 ### `AssetDetailOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5802,6 +5905,8 @@ Live read-through to TikTok Shop Partner API's
 | created_at | string(date-time) | 是 | — |
 | url | string nullable | 否 | — |
 | url_expires_at | string(date-time) nullable | 否 | — |
+| captionUrl | string nullable | 否 | — |
+| captionLanguage | string nullable | 否 | — |
 | usageCount | integer nullable | 否 | — |
 | used_by | array<`DigitalHumanReferenceOut`> | 是 | — |
 | usedByPacks | array<`PackReferenceOut`> | 是 | — |
@@ -5834,6 +5939,8 @@ Live read-through to TikTok Shop Partner API's
 | created_at | string(date-time) | 是 | — |
 | url | string nullable | 否 | — |
 | url_expires_at | string(date-time) nullable | 否 | — |
+| captionUrl | string nullable | 否 | — |
+| captionLanguage | string nullable | 否 | — |
 | usageCount | integer nullable | 否 | — |
 
 ### `AssetStatus`
@@ -5908,6 +6015,23 @@ size mismatched; the row is kept for operator inspection.
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | reason | string | 是 | minLength=1, maxLength=300 |
+
+### `CaptionUploadIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| sizeBytes | integer | 是 | min=1.0, max=1048576.0 |
+| language | string | 否 | default='zh-CN', minLength=2, maxLength=35, pattern='^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$' |
+
+### `CaptionUploadOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| asset_id | integer | 是 | — |
+| object_key | string | 是 | — |
+| upload_url | string | 是 | — |
+| upload_expires_at | string(date-time) | 是 | — |
+| required_headers | object | 是 | — |
 
 ### `CaseHandledIn`
 

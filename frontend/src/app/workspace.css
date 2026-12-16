@@ -1,5 +1,7 @@
 /* Owned layout classes only. HeroUI retains component internals and interactions. */
 body { font-family: var(--sans); background: var(--paper); color: var(--ink); }
+.erp-skip-link { position: fixed; z-index: 1000; inset-block-start: 8px; inset-inline-start: 8px; max-inline-size: calc(100vw - 16px); padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--paper); clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; }
+.erp-skip-link:focus-visible { clip-path: none; inline-size: auto; block-size: auto; overflow: visible; outline: 3px solid var(--focus); outline-offset: 3px; }
 .erp-shell { background: var(--paper); }
 .erp-main { width: 100%; max-width: 1680px; min-width: 0; margin-inline: auto; padding: 28px 32px 48px; }
 .erp-page { display: grid; min-width: 0; gap: 24px; font-size: 14px; line-height: 1.7; }
@@ -141,6 +143,14 @@ body .button:not(.button--icon-only, .erp-metric-hint, :has(> img)) {
   line-height: var(--erp-control-line-height);
 }
 input[type=date]::-webkit-datetime-edit { font-family: inherit; }
+
+@media (pointer: coarse) {
+  :root { --erp-control-height: 44px; }
+  body .button, body .erp-table-action, body .erp-navigation-toggle, body .erp-copy-id, body .erp-profit-title {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
 
 /* Daily-video device bindings: stacked labels and full-width controls on phones. */
 @media (max-width: 767px) {
