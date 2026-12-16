@@ -1,12 +1,14 @@
 package tray
 
 type Status struct {
-	State, ActiveSession string
-	Paused               bool
+	State, ActiveSession, SyncError string
+	Paused                          bool
 }
 
 func (s Status) Label() string {
 	switch {
+	case s.State == "retrying" && s.SyncError != "":
+		return s.SyncError
 	case s.ActiveSession != "":
 		return "远控中"
 	case s.State == "":

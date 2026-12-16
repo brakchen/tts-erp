@@ -113,3 +113,25 @@ func TestExplicitDevicesTakePriority(t *testing.T) {
 		t.Fatal("exceeded ERP capacity")
 	}
 }
+
+func TestSyncFailureRecovery(t *testing.T) {
+	r := Reporter{}
+	err := errors.New("TEST_private")
+	r.result("配置拉取", erp.Result{Status: 404, Code: "POLICY_UNAVAILABLE"}, err, time.Now())
+	r.result("心跳上报", erp.Result{}, errors.New("ERP_NETWORK"), time.Now())
+	if r.syncError() != "配置拉取 · 策略不可用" {
+		t.Fatal(r.syncError())
+	}
+	r.result("配置拉取", erp.Result{Status: 200}, nil, time.Time{})
+	if r.syncError() != "心跳上报 · 网络连接失败" {
+		t.Fatal(r.syncError())
+	}
+	r.result("心跳上报", erp.Result{Status: 200}, nil, time.Time{})
+	if r.syncError() != "" {
+		t.Fatal(r.syncError())
+	}
+	r.result("配置回执", erp.Result{Status: 503}, err, time.Now())
+	if r.syncError() != "配置回执 · HTTP 503" {
+		t.Fatal(r.syncError())
+	}
+}

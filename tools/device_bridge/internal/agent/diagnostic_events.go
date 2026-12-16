@@ -77,7 +77,72 @@ func (r *Reporter) logScan(list []adb.Device, devices []map[string]any, snapshot
 	r.trace("ADB 扫描", msg)
 }
 
+// Keep the status short enough for the device table. Never show raw errors.
+func syncReason(res erp.Result, err error) string {
+	switch res.Code {
+	case "POLICY_UNAVAILABLE":
+		return "策略不可用"
+	case "STALE_EPOCH":
+		return "实例已失效"
+	case "AGENT_REVOKED":
+		return "主机已撤销"
+	case "INVALID_CREDENTIAL":
+		return "凭证失效"
+	case "VERSION_CONFLICT":
+		return "版本冲突"
+	}
+	switch err.Error() {
+	case "ERP_NETWORK":
+		return "网络连接失败"
+	case "TLS_CERT_OR_CLOCK":
+		return "证书或时间异常"
+	case "CACHE_WRITE_FAILED":
+		return "缓存写入失败"
+	case "SCHEDULE_FAILED":
+		return "调度参数异常"
+	case "CONFIG_HEADERS", "CONFIG_UNEXPECTED_304":
+		return "响应头异常"
+	case "REVISION_CONFLICT":
+		return "版本冲突"
+	case "invalid device policy":
+		return "配置格式错误"
+	case "INVALID_HEARTBEAT", "INVALID_RESPONSE":
+		return "响应校验失败"
+	}
+	switch res.Status {
+	case 401:
+		return "凭证失效"
+	case 403:
+		return "权限不足"
+	case 404:
+		return "接口不存在"
+	case 429:
+		return "请求过于频繁"
+	case 0:
+		return "请求未完成"
+	default:
+		return fmt.Sprintf("HTTP %d", res.Status)
+	}
+}
+
+func (r *Reporter) syncError() string {
+	for _, stage := range []string{"配置拉取", "配置回执", "心跳上报"} {
+		if msg := r.failures[stage]; msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
 func (r *Reporter) result(stage string, res erp.Result, err error, retry time.Time) {
+	if err == nil {
+		delete(r.failures, stage)
+	} else {
+		if r.failures == nil {
+			r.failures = make(map[string]string)
+		}
+		r.failures[stage] = stage + " · " + syncReason(res, err)
+	}
 	if r.trace == nil {
 		return
 	}

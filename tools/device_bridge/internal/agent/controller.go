@@ -20,6 +20,7 @@ import (
 )
 
 type Controller struct {
+	SyncError                               string
 	recent                                  []string
 	latest                                  map[string]string
 	nextRecovery                            time.Time
@@ -90,7 +91,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	switch r.Op {
 	case "status":
 		host, _ := os.Hostname()
-		return map[string]any{"state": c.State, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
+		return map[string]any{"state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
 			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
 		exe, _ := os.Executable()

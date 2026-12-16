@@ -168,6 +168,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	c.State = "retrying"
 	c.Policy = false
 	c.LastError = ""
+	c.SyncError = ""
 	c.Register = false
 	c.MaskedID = "..." + m.AgentID()[len(m.AgentID())-6:]
 	c.mu.Unlock()
@@ -178,6 +179,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		}
 		c.Trigger = nil
 		c.State = "disconnected"
+		c.SyncError = ""
 		c.mu.Unlock()
 	}()
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
@@ -253,6 +255,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		}
 		c.mu.Lock()
 		c.State = "connected"
+		c.SyncError = reporter.syncError()
 		if reporter.retries > 0 || worker.Failures > 0 || worker.failures > 0 {
 			c.State = "retrying"
 		}

@@ -21,6 +21,7 @@ from tts_erp_v2.db.models.device_agents import (
 )
 from tts_erp_v2.db.models.device_routes import DeviceAgentCredential
 from tts_erp_v2.device_agents.auth import invalid
+from tts_erp_v2.device_agents.policy import materialize
 from tts_erp_v2.publishing.daily.repository import database_now
 
 router = APIRouter()
@@ -109,6 +110,7 @@ def enroll(body: Pair, request: Request, session: SessionDep) -> dict:
         try:
             session.add(agent)
             session.flush()
+            materialize(session, agent)
             session.add_all(
                 DeviceAgentShop(agent_id=agent.id, shop_pk=shop)
                 for shop in row.shop_pks

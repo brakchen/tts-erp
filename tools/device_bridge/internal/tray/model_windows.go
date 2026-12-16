@@ -27,11 +27,17 @@ type state struct {
 
 func (s state) why() string {
 	if !s.PolicyAllowed {
+		if s.State == "retrying" {
+			if s.SyncError != "" {
+				return s.SyncError
+			}
+			if s.LastError != "" {
+				return explain(s.LastError)
+			}
+			return "正在连接 ERP"
+		}
 		if s.Pending > 0 {
 			return "等待配置回执"
-		}
-		if s.State == "retrying" {
-			return "同步重试中，请查看运行日志"
 		}
 		if !s.Verified {
 			return "等待策略确认"
@@ -263,7 +269,11 @@ func (p *panel) reply(raw []byte) {
 }
 func explain(code string) string {
 	labels := map[string]string{
-		"STALE_EPOCH": "启动代次已失效，请检查重复实例后重启服务", "ERP_HTTP_404": "接口不存在，请核对 ERP 地址和服务部署", "INVALID_TOKEN_INPUT": "请核对 ERP 地址和 Token",
+		"ERP_NETWORK":       "连接 ERP 失败",
+		"TLS_CERT_OR_CLOCK": "证书或系统时间异常",
+		"CHECK_CLOCK":       "本机时间偏差过大",
+		"INVALID_RESPONSE":  "服务器响应异常",
+		"STALE_EPOCH":       "启动代次已失效，请检查重复实例后重启服务", "ERP_HTTP_404": "接口不存在，请核对 ERP 地址和服务部署", "INVALID_TOKEN_INPUT": "请核对 ERP 地址和 Token",
 		"ERP_TOKEN_INVALID":        "Token 已失效或填写错误",
 		"READWRITE_TOKEN_REQUIRED": "需要具有读写或管理员权限的 ERP API Token",
 		"REGISTRATION_UNAVAILABLE": "未找到连接接口，请检查 ERP 地址或更新服务端",

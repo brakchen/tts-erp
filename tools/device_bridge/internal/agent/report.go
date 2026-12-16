@@ -61,7 +61,8 @@ func (cfg Local) reporting(list []adb.Device) (map[string]bool, int) {
 }
 
 type Reporter struct {
-	trace func(string, string)
+	trace    func(string, string)
+	failures map[string]string
 
 	Epoch, Seq, Applied    int64
 	Interval               time.Duration

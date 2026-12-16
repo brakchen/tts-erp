@@ -178,3 +178,13 @@ func TestNativeAddressChange(t *testing.T) {
 		t.Fatal("defer")
 	}
 }
+
+func TestSyncReasonVisible(t *testing.T) {
+	var s state
+	if err := json.Unmarshal([]byte(`{"state":"retrying","syncError":"配置回执 · 版本冲突","pending":1}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Label() != "配置回执 · 版本冲突" || s.why() != s.Label() {
+		t.Fatal(s.Label(), s.why())
+	}
+}
