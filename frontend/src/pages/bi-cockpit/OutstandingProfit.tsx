@@ -3,6 +3,7 @@ import { Button, Card, Chip, Input, Label, ListBox, Select, TextField, toast } f
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
+import { openDatePicker } from '../../shared/date-input';
 import { reportingDate, formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import { decodeOutstandingProfit, type ForecastRun, type OutstandingProfitSnapshot, type ShopOption } from './contracts';
 import { ComparisonSkeleton } from './LoadingSkeleton';
@@ -79,7 +80,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
 }) {
   const [query, setQuery] = useState<Query>({ day: '', shopPk: initialShopPk, runId: null });
   const [draftShop, setDraftShop] = useState(initialShopPk);
-  const [draftDay, setDraftDay] = useState<string>();
+  const [draftDay, setDraftDay] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<OutstandingProfitSnapshot>();
   const [loading, setLoading] = useState(true);
   const [blocked, setBlocked] = useState(false);
@@ -87,7 +88,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
 
   useEffect(() => {
     if (!dateError) return;
-    const id = toast.warning('请选择越南收盘日期，或直接查询昨日', { timeout: 0 });
+    const id = toast.warning('请选择越南收盘日期，或选择昨日后点击查询', { timeout: 0 });
     return () => { toast.close(id); };
   }, [dateError]);
 
@@ -146,7 +147,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
       setDateError(true);
       return;
     }
-    setQuery({ day: draftDay ?? query.day, shopPk: draftShop, runId: changed ? null : query.runId });
+    setQuery({ day: draftDay ?? '', shopPk: draftShop, runId: changed ? null : query.runId });
   };
 
   return <section className="grid min-w-0 gap-5" aria-label="未结清利润">
@@ -157,19 +158,16 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
           <TextField className="min-w-36">
             <Label>越南收盘日期</Label>
             <Input type="date" fullWidth className="h-11 min-w-0" value={draftDay ?? ''}
-              aria-invalid={dateError} onChange={event => { setDateError(false); setDraftDay(event.target.value); }} />
+              aria-invalid={dateError} onClick={openDatePicker} onChange={event => { setDateError(false); setDraftDay(event.target.value); }} />
           </TextField>
           <Button isDisabled={blocked} onPress={submit}>查询</Button>
           <Button variant="secondary" isDisabled={blocked} onPress={() => {
             setDateError(false);
-            setDraftDay(undefined);
-            setQuery({ day: '', shopPk: draftShop, runId: null });
+            setDraftDay(null);
           }}>昨日收盘</Button>
           <Button variant="secondary" isDisabled={blocked} onPress={() => {
-            const day = reportingDate(new Date());
             setDateError(false);
-            setDraftDay(day);
-            setQuery({ day, shopPk: draftShop, runId: null });
+            setDraftDay(reportingDate(new Date()));
           }}>今日动态预测</Button>
           {snapshot && snapshot.runs.length > 0 && <BatchPicker snapshot={snapshot} disabled={changed || blocked}
             onChange={runId => setQuery({ ...query, day: snapshot.asOfDate, runId })} />}

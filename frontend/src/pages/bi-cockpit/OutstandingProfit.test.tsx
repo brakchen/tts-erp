@@ -60,8 +60,10 @@ describe('未结清利润', () => {
     page();
     await screen.findByText('正式批次');
     fireEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(await screen.findByText('盘中批次')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(await screen.findByText('正式批次')).toBeVisible();
   });
   it('keeps partial-order reconciliation separate from full-batch values', async () => {

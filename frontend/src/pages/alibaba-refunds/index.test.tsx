@@ -47,6 +47,22 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
   await waitFor(()=>expect(fetcher.mock.calls[9][0]).toBe(fetcher.mock.calls[8][0]));
 });
 
+it('applies pickup dates only on query and re-reads an unchanged date',async()=>{
+  const user=userEvent.setup();
+  const fetcher=vi.fn(async(_url:string)=>json(data));
+  vi.stubGlobal('fetch',fetcher);
+  mount();
+  await screen.findByText(row.productTitle);
+  const count=fetcher.mock.calls.length;
+  fireEvent.change(screen.getByLabelText('取件日'),{target:{value:'2026-12-14'}});
+  expect(fetcher).toHaveBeenCalledTimes(count);
+  await user.click(screen.getByRole('button',{name:'查询'}));
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(count+1));
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain('pickupDate=2026-12-14');
+  await user.click(screen.getByRole('button',{name:'查询'}));
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(count+2));
+});
+
 it('discards late results when account changes and never shows a denied list as empty',async()=>{
   let finish!: (r:Response)=>void;
   const fetcher=vi.fn().mockResolvedValueOnce(json(data)).mockImplementationOnce(()=>new Promise<Response>(r=>{finish=r;}))

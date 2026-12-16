@@ -26,11 +26,27 @@ it('ignores late previous date and retains the latest successful read on error',
   vi.stubGlobal('fetch', get);
   const {rerender} = render(<Inventory root="/tts" auto={false} visible revision={0} />);
   fireEvent.change(screen.getByLabelText('业务日期'), {target: {value: '2026-12-16'}});
+  expect(get).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', {name: '查询'}));
   expect(await screen.findByText(/已知应发 19/)).toBeVisible();
   await act(async () => complete(new Response(JSON.stringify(view))));
   rerender(<Inventory root="/tts" auto={false} visible revision={1} />);
   expect(await screen.findByText(/数据可能过期/)).toBeVisible();
   expect(screen.getByText(/已知应发 19/)).toBeVisible();
+});
+
+it('keeps 今天 in the draft and re-reads an unchanged business date on every query', async () => {
+  const get = vi.fn(async (_url: string) => new Response(JSON.stringify(view)));
+  vi.stubGlobal('fetch', get);
+  render(<Inventory root="/tts" auto={false} visible revision={0} />);
+  expect(await screen.findByText(/已知应发 0/)).toBeVisible();
+  await act(async () => fireEvent.click(screen.getByRole('button', {name: '今天'})));
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => fireEvent.click(screen.getByRole('button', {name: '查询'})));
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get.mock.calls.at(-1)?.[0]).toBe('/tts/v2/daily-video/days');
+  await act(async () => fireEvent.click(screen.getByRole('button', {name: '查询'})));
+  expect(get).toHaveBeenCalledTimes(3);
 });
 
 it('controls an idle device by serial only with write access', async () => {

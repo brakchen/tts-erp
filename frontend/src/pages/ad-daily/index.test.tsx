@@ -114,6 +114,17 @@ it('applies draft filters explicitly, resets offset and dependent advertiser, su
   await user.click(screen.getByRole('button', { name: '重置筛选' }));
   await vi.waitFor(() => expect(new URLSearchParams(location.search).has('seller_id')).toBe(false));
 });
+it('re-reads unchanged ad filters on every apply without refetching options', async () => {
+  const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const reads = () => fetcher.mock.calls.filter(([url]) => !url.endsWith('/options'));
+  expect(reads()).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: '应用筛选' }));
+  await vi.waitFor(() => expect(reads()).toHaveLength(2));
+  await screen.findByText('TEST_CAMPAIGN');
+  await user.click(screen.getByRole('button', { name: '应用筛选' }));
+  await vi.waitFor(() => expect(reads()).toHaveLength(3));
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/options'))).toHaveLength(1);
+});
 it('rejects reversed dates without a request and preserves the draft', async () => {
   const fetcher = api(); await mount(); await screen.findByText('TEST_CAMPAIGN');
   fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-09-04' } });

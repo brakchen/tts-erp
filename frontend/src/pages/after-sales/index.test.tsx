@@ -156,6 +156,28 @@ describe("analysis workspace",()=>{
   expect(await screen.findByText(/不改变已发布配置/)).toBeVisible()
   expect(location.search).toContain("shopPk=2")
  })
+ it("keeps date filters in a draft and re-reads both views on every query",async()=>{
+  const {default:Page}=await import('./Workspace')
+  const watermark={stale:false,completeThrough:null,revision:'TEST_1'}
+  const fetcher=vi.fn(async(url:string)=>json(
+    url.includes('/shops')?{}:url.includes('/overview')?{watermark,summary:{cases:0,withdrawn:0,validOrders:0,monitoredOrders:0},matrix:[]}:{watermark,items:[],total:0}
+  ))
+  vi.stubGlobal('fetch',fetcher)
+  render(<><Page {...props}/><Toast.Provider/></>)
+  await screen.findByText('暂无匹配记录')
+  const reads=(path:string)=>fetcher.mock.calls.filter(([url])=>String(url).includes(path))
+  const before=reads('/overview').length
+  const count=fetcher.mock.calls.length
+  fireEvent.change(screen.getByLabelText('从'),{target:{value:'2026-12-01'}})
+  expect(fetcher).toHaveBeenCalledTimes(count)
+  await userEvent.click(screen.getByRole('button',{name:'查询'}))
+  await waitFor(()=>expect(reads('/overview')).toHaveLength(before+1))
+  expect(reads('/groups')).toHaveLength(before+1)
+  expect(reads('/overview').at(-1)?.[0]).toContain('from=2026-12-01')
+  await userEvent.click(screen.getByRole('button',{name:'查询'}))
+  await waitFor(()=>expect(reads('/overview')).toHaveLength(before+2))
+  expect(reads('/groups')).toHaveLength(before+2)
+ })
  it("shows slow reads only in a toast and dismisses it on failure", async () => {
   const {default:Page}=await import("./Workspace")
   let finish!: () => void

@@ -1,5 +1,5 @@
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
-import { useReportingDay } from '../../shared/useReportingDay';
+import { openDatePicker } from '../../shared/date-input';
 import { ForecastSources } from '../../shared/ForecastSources';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Input, Label, Tabs, TextField, toast } from '@heroui/react';
@@ -41,25 +41,11 @@ function resolvePreset(period: Period) {
 }
 
 export default function BiCockpit({ bootstrap }: PageProps) {
-  // 一条筛选栏驱动整页：预设周期与自选区间互斥（appliedRange 非空时覆盖 appliedPeriod），
-  // 店铺与日期都只改草稿，点「查询」统一提交；预设按钮即点即生效。
   const [preset, setPreset] = useState(() => resolvePreset('week'));
-  const appliedPeriod = preset.period;
+  const [draftPeriod, setDraftPeriod] = useState<Period | null>('week');
   const [appliedRange, setAppliedRange] = useState<{ start: string; end: string } | null>(null);
   // 「全部时间」由服务端确定历史起点，保持自选输入为空。
   const [draftRange, setDraftRange] = useState(() => preset.range ?? { start: '', end: '' });
-  const day = useReportingDay();
-  const priorDay = useRef(day);
-  useEffect(() => {
-    if (day === priorDay.current) return;
-    priorDay.current = day;
-    if (appliedRange) return;
-    const next = resolvePreset(appliedPeriod);
-    setPreset(next);
-    setDraftRange(old => old.start === preset.range?.start && old.end === preset.range?.end
-      ? next.range ?? old : old);
-    setRefresh(value => value + 1);
-  }, [day, appliedPeriod, appliedRange, preset.range]);
   const [dateError, setDateError] = useState('');
   const [shopPk, setShopPk] = useState<number | null>(null);
   const [draftShopPk, setDraftShopPk] = useState<number | null>(null);
@@ -212,10 +198,12 @@ export default function BiCockpit({ bootstrap }: PageProps) {
       return;
     }
     setDateError('');
-    // 草稿与当前预设的换算区间一致时保持预设模式，避免点「查询」反而取消预设高亮。
-    const selected = resolvePreset(appliedPeriod);
-    if (!draftRange.start || (appliedRange === null && selected.range?.start === draftRange.start && selected.range.end === draftRange.end)) {
-      setPreset(selected);
+    if (draftPeriod) {
+      setPreset(resolvePreset(draftPeriod));
+      setAppliedRange(null);
+    } else if (!draftRange.start) {
+      setPreset(resolvePreset('all'));
+      setDraftPeriod('all');
       setAppliedRange(null);
     } else {
       setAppliedRange({ start: draftRange.start, end: draftRange.end });
@@ -224,12 +212,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setRefresh((value) => value + 1);
   };
 
-  // 预设周期与自选区间互斥：点预设即点即生效，并把换算后的区间回填到自选输入。
   const usePreset = (next: Period) => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
     const selected = resolvePreset(next);
-    setPreset(selected);
-    setAppliedRange(null);
+    setDraftPeriod(next);
     setDraftRange(selected.range ?? { start: '', end: '' });
     setDateError('');
   };
@@ -251,17 +237,17 @@ export default function BiCockpit({ bootstrap }: PageProps) {
               <ShopPicker shops={shops} shopPk={draftShopPk} onChange={setDraftShopPk} />
               <div className="flex flex-wrap items-end gap-1" role="group" aria-label="对比周期">
                 {(Object.keys(presets) as Period[]).map((p) => <Button key={p}
-                  variant={appliedRange === null && p === appliedPeriod ? 'primary' : 'ghost'}
-                  aria-pressed={appliedRange === null && p === appliedPeriod}
+                  variant={p === draftPeriod ? 'primary' : 'ghost'}
+                  aria-pressed={p === draftPeriod}
                   isDisabled={retryBlocked} onPress={() => usePreset(p)}>{presets[p]}</Button>)}
               </div>
               <TextField className="min-w-36">
                 <Label>开始日期</Label>
-                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDateError(''); }} />
+                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onClick={openDatePicker} onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDraftPeriod(null); setDateError(''); }} />
               </TextField>
               <TextField className="min-w-36">
                 <Label>结束日期</Label>
-                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDateError(''); }} />
+                <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onClick={openDatePicker} onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDraftPeriod(null); setDateError(''); }} />
               </TextField>
               <Button isDisabled={retryBlocked} onPress={runQuery}>查询</Button>
               <p className="ml-auto text-sm text-muted">

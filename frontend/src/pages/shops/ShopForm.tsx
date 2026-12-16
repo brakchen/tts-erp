@@ -1,4 +1,5 @@
 import { displayShopName } from '../../shared/shop-name';
+import { openDatePicker } from '../../shared/date-input';
 import { useState } from 'react';
 import { Button, FieldError, Input, Label, TextField } from '@heroui/react';
 import type { Shop } from './contracts';
@@ -37,6 +38,7 @@ export default function ShopForm({ kind, shop, pending, blocked, errors, submitL
       <Label>{fieldLabels[key]}</Label>
       <Input fullWidth className="h-11" type={key === 'app_secret' ? 'password' : key === 'opened_date' ? 'date' : 'text'}
         autoComplete={key === 'app_secret' ? 'new-password' : 'off'} inputMode={key === 'shop_id' ? 'numeric' : undefined}
+        onClick={key === 'opened_date' ? openDatePicker : undefined}
         maxLength={key === 'app_secret' ? 512 : key === 'app_key' ? 128 : key === 'account_name' || key === 'shop_alias' ? 200 : key === 'region' ? 16 : 64} />
       <FieldError>{errors[key]}</FieldError>
     </TextField>)}</div>
