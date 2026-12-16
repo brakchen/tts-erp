@@ -130,7 +130,7 @@ describe('客户机管理', () => {
     api(async () => json({ items: [], total: 0 }), shops);
     const user = await open();
     await user.click(await screen.findByText('连接客户机'));
-    expect(await screen.findByText(/管理员 API Token.*连接 ERP.*后台管理手机和店铺绑定/)).toBeVisible();
+    expect(await screen.findByText(/读写或管理员 API Token.*连接 ERP.*后台管理手机和店铺绑定/)).toBeVisible();
     expect(document.querySelector('input[type=password]')).toBeNull();
   });
   it('原绑定新增和停用仍使用绑定版本', async () => {

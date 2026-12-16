@@ -23,8 +23,8 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   const [externalDirty, setExternalDirty] = useState(false);
   const [enumRemovals, setEnumRemovals] = useState<EnumRemoval[]>([]);
   const { state, dispatch, dirty } = useConfigWorkflow(externalDirty);
-  const [items, setItems] = useState<Item[]>([]);
-  const [secrets, setSecrets] = useState<Secret[]>([]);
+  const [items, setItems] = useState<Item[]>();
+  const [secrets, setSecrets] = useState<Secret[]>();
   const [history, setHistory] = useState<Revision[]>([]);
   const [configRetired, setConfigRetired] = useState(false);
   const [secretRetired, setSecretRetired] = useState(false);
@@ -86,6 +86,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   function edited() { setReadRetry(undefined); commands.edited(); }
   async function loadList(retired = configRetired) {
     await reading(async () => {
+      setItems(undefined);
       const { data } = await commands.read<unknown>(`/items${retired ? '?includeRetired=true' : ''}`, {}, parseRuntime);
       const rows = decodeList(data, decodeItem); if (alive.current) setItems(rows);
     });
@@ -108,6 +109,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   }
   async function loadSecrets(retired = secretRetired) {
     await reading(async () => {
+      setSecrets(undefined);
       const { data } = await commands.read<unknown>(`/secrets${retired ? '?includeRetired=true' : ''}`, {}, parseRuntime);
       const rows = decodeList(data, decodeSecret); if (alive.current) setSecrets(rows);
     });
@@ -265,7 +267,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       </div>
     </div>
     {!leave && feedback}
-    {state.view === 'list' && <ConfigList items={items} disabled={disabled} open={(item) => { void openItem(item); }} />}
+    {state.view === 'list' && items && <ConfigList items={items} disabled={disabled} open={(item) => { void openItem(item); }} />}
     {detail && (state.view === 'overview' || editing) && <ConfigWorkspace detail={detail} editing={editing} text={state.text} disabled={disabled} dirty={dirty} latest={state.latest} conflict={conflict}
       onText={(value) => { edited(); dispatch({ type: 'text', value }); }} edit={() => { setReadRetry(undefined); commands.clear(); dispatch({ type: 'edit' }); }} save={() => { void saveDraft(); }} check={() => { void check(); }} history={() => { void loadHistory(); }} lifecycle={() => protect(() => confirmLifecycle())}
       loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} back={() => protect(() => navigate(editing ? 'overview' : 'list'))} backDisabled={commands.pending || loading} onExternalDirty={setExternalDirty} enumRemovals={enumRemovals} onEnumRemovals={setEnumRemovals} />}

@@ -1,6 +1,6 @@
 import { Button, Tooltip, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
 import { type ReactNode } from 'react';
-import { amount, day, label, type Query, type Resources } from './api';
+import { amount, dateTime, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
 export type Tab = 'overview' | 'payouts' | 'statements' | 'orders' | 'transactions' | 'components';
 export type Entity = 'payout' | 'statement' | 'transaction' | 'order' | 'lookup';
@@ -23,7 +23,7 @@ export const mismatch = {
 export const paid = { status: 'PAID', currency_basis: 'PAYMENT' };
 type Sorting = { query: Query; update: (patch: Query) => void };
 const sortFields: Record<string, string> = {
-  付款日: 'paidAt', 结算金额: 'settlementAmount', 差额: 'delta',
+  付款时间: 'paidAt', 结算金额: 'settlementAmount', 差额: 'delta',
   出账日: 'statementTime', 结算净额: 'net', 净额: 'net', 所选分项: 'selectedAmount',
   下单日: 'orderTime', 已付净额: 'paidNet', 处理中净额: 'processingNet',
   金额项: 'sourceOrder', 已付款: 'paid', 处理中: 'processing', 非零笔数: 'nonzeroCount',
@@ -347,13 +347,13 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
   if ('payoutId' in first)
     return (
       <Grid
-        sorting={sorting} titles="打款号|店铺|付款日|平台状态|实际打款|账单合计|结算金额|差额|核对"
+        sorting={sorting} titles="打款号|店铺|付款时间|平台状态|实际打款|账单合计|结算金额|差额|核对"
         rows={(data.items as F.Payout[]).map((p) => [
           <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
           </button>,
           p.shop.label,
-          day(p.paidAt),
+          dateTime(p.paidAt),
           label(p.status),
           amount(p.amount),
           amount(p.billNet),
@@ -437,7 +437,7 @@ export function detail(
     body = (
       <>
         <p>
-          {day(p.paidAt)} · {label(p.check)}
+          {dateTime(p.paidAt)} · {label(p.check)}
         </p>
         <Grid titles="账单合计|结算金额|差额" rows={[[p.billNet, p.settlementAmount, p.delta].map(amount)]} />
         <p>实际打款 {amount(p.amount)}</p>

@@ -240,14 +240,16 @@ export default function RunningHub({ bootstrap }: PageProps) {
   let imageRows: Asset[] = [];
   let decodeError = '';
   try {
-    if (assets.data) imageRows = decodeAssetList(assets.data).items;
+    if (assets.data !== undefined) imageRows = decodeAssetList(assets.data).items;
   } catch { decodeError = '素材列表格式错误，请刷新重试。'; }
 
   const disabled = busy || !canWrite;
   const profile = config.data;
-  const templateRows = templates.data?.items ?? [];
+  const templateError = templates.error || (templates.data !== undefined && !Array.isArray(templates.data?.items) ? '模板列表格式错误，请刷新重试。' : '');
+  const templateRows = templateError ? [] : templates.data?.items ?? [];
   const selectedTemplateRows = templateRows.filter((template) => selectedTemplates.includes(template.id));
-  const batchRows = batches.data?.items ?? [];
+  const batchError = batches.error || (batches.data !== undefined && !Array.isArray(batches.data?.items) ? '批次列表格式错误，请刷新重试。' : '');
+  const batchRows = batchError ? [] : batches.data?.items ?? [];
   const selectionHint = single && (selected.length !== 1 || selectedTemplates.length !== 1)
     ? '仅跑首段时，请选择一张图和一个人物模板。'
     : !selected.length || !selectedTemplates.length
@@ -287,7 +289,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
     <ReadToast loading={config.loading} title="正在读取工作流…" />
     <ReadToast title="工作流读取失败" error={config.error} />
     <ReadToast title="图片读取失败" error={assets.error} />
-    <ReadToast title="模板读取失败" error={templates.error} />
+    <ReadToast title="模板读取失败" error={templateError} />
     <ReadToast title="数据解析失败" error={decodeError} />
     {profile?.dispatchPausedReason && <p className="rh-empty" role="status">
       账户新任务派发已暂停：{profile.dispatchPausedReason}。已受理任务继续跟踪。
@@ -316,7 +318,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
                 : <span>图片素材</span>}</span>
               <span className="rh-tile-name" title={asset.filename}>{asset.filename}</span>
             </SelectTile>
-          ))}</div> : assets.loading || assets.error ? null : <p className="rh-empty">
+          ))}</div> : assets.loading || assets.error || decodeError || assets.data === undefined ? null : <p className="rh-empty">
             {search ? '没有匹配的就绪图片。' : <>没有就绪图片。请先到 <a className="underline" href={pathFor(root, '/v2/pages/media-assets')}>资产管理</a> 上传服装图。</>}
           </p>}
           {(offset > 0 || imageRows.length === imagePageSize) &&
@@ -351,7 +353,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
               </span>
               <span className="block px-1 text-xs text-muted">{template.clips.length} 段 · {template.version ? 'v' + template.version : template.id.slice(0, 8)}</span>
             </SelectTile>
-          ))}</div> : templates.loading || templates.error ? null : <p className="rh-empty">暂无人物模板。可使用数字人素材库中已挂载的参考视频新建模板。</p>}
+          ))}</div> : templates.loading || templateError || !templates.data ? null : <p className="rh-empty">暂无人物模板。可使用数字人素材库中已挂载的参考视频新建模板。</p>}
         </section>
         <div className="border-t pt-3"><Check label="仅跑首段" selected={single} onChange={setSingle} disabled={disabled} /></div>
       </section>
@@ -380,7 +382,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
     </div>
 
     <ReadToast loading={batches.loading && !batches.background} title="正在读取批次记录…" />
-    <BatchRecords batches={batchRows} loading={batches.loading} error={batches.error ?? ''}
+    <BatchRecords batches={batchRows} loading={batches.loading} error={batchError}
       canWrite={canWrite} busy={busy} offset={batchOffset} onPage={setBatchOffset} onDetail={openBatch}
       onStart={prepareStart} onPause={(current) => { void run('/batches/' + current.id + '/pause'); }} />
 

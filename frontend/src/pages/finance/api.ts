@@ -98,8 +98,9 @@ export function shift(day: string, n: number) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
-export const day = (v: string | null) =>
-  v ? new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(0, 10) : '—';
+export const dateTime = (v: string | null) =>
+  v ? new Date(Date.parse(v) + 7 * 3600000).toISOString().slice(0, 19).replace('T', ' ') : '—';
+export const day = (v: string | null) => dateTime(v).slice(0, 10);
 export const labels: Query = {
   PAID: '已付款',
   PROCESSING: '处理中',

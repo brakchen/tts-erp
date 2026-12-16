@@ -28,7 +28,7 @@
 | 模型（components.schemas） | 156 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 117 / readwrite 134 / admin 11
+角色分布：公开 6 / readonly 117 / readwrite 136 / admin 9
 
 ## 端点
 
@@ -2745,7 +2745,7 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 ### `POST /v2/device-agents/register` — Register By Token
 
-- 角色：`admin`
+- 角色：`readwrite`
 
 请求体（必填）：`application/json` → `TokenRegistration`
 
@@ -2758,7 +2758,7 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 
 ### `GET /v2/device-agents/register/shops` — Registration Shops
 
-- 角色：`admin`
+- 角色：`readwrite`
 
 响应：
 

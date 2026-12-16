@@ -800,6 +800,27 @@ it('queries a shop with an unknown region using the fixed Vietnam calendar', asy
   expect(screen.queryByText('当前店铺地区无法确定报表时区')).toBeNull();
 });
 
+it('waits for the final report before showing an empty result', async () => {
+  const fetcher = vi.mocked(fetch);
+  const original = fetcher.getMockImplementation()!;
+  let finish!: () => void;
+  fetcher.mockImplementation((input, init) => {
+    const params = new URL(String(input), location.origin).searchParams;
+    const stage = params.get('stage');
+    if (!stage) return original(input, init);
+    const result = { ...payload(), items: [], total: 0, meta: { forecast_pending: stage === 'current', batch: params.get('batch') } };
+    const report = response(asReport(result, params));
+    if (stage === 'current') return Promise.resolve(report);
+    return new Promise<Response>(resolve => { finish = () => resolve(report); });
+  });
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  await screen.findByText(/正在计算预计利润/);
+  expect(screen.queryByText(/没有符合筛选条件的商品/)).toBeNull();
+  await act(async () => finish());
+  expect(await screen.findByText(/没有符合筛选条件的商品/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '清空筛选' })).toBeEnabled();
+});
+
 it('renders the current report while the same batch is waiting for model profit', async () => {
   const fetcher = vi.mocked(fetch);
   const original = fetcher.getMockImplementation()!;

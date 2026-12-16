@@ -8,6 +8,12 @@ const first: ProfitRow = { spu_pk: '101', spu_id: 'TEST_FIRST', title: 'TEST 商
 const second: ProfitRow = { ...first, spu_pk: '102', spu_id: 'TEST_SECOND' };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+it('空行本身不能证明本次查询没有商品', () => {
+  const table = render(<ProfitabilityTable rows={[]} sort="roi_real" order="desc" prices={false}
+    meta={{}} selected={[]} onSelect={() => {}} onSort={() => {}} onZoom={() => {}} />);
+  expect(table.queryByText(/暂无商品/)).toBeNull();
+});
+
 it('原生表格仅复选框改变勾选，翻页返回可恢复，表头全选与清空可用', async () => {
   function Harness({ rows }: { rows: ProfitRow[] }) {
     const [selected, setSelected] = useState<string[]>([]);

@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
@@ -14,10 +15,11 @@ from tts_erp_v2.db.models.device_routes import DeviceAgentCredential
 from tts_erp_v2.db.models.security import ApiKey
 
 
-def test_token_registration(db_session):
+@pytest.mark.parametrize("role", ["readwrite", "admin"])
+def test_token_registration(db_session, role):
     db = db_session
     key = secrets.token_hex(32)
-    db.add(ApiKey(key_hash=key, key_prefix="TEST", role="admin", status="active"))
+    db.add(ApiKey(key_hash=key, key_prefix="TEST", role=role, status="active"))
     shop = db.scalar(
         text(
             "INSERT INTO commerce.shops (platform,shop_id) VALUES ('miaoshou','TEST_reg208') RETURNING id"
@@ -46,9 +48,21 @@ def test_token_registration(db_session):
         "tokenHash": secrets.token_hex(32),
     }
     assert client.post(url, json=body).status_code == 403
-    auth.update(auth_method="bearer", api_key_role="readwrite")
+    auth.update(auth_method="bearer", api_key_role="readonly")
+    assert client.get(url + "/shops").status_code == 403
     assert client.post(url, json=body).status_code == 403
-    auth.update(api_key_role="admin", api_key_scopes=("seller:other",))
+    auth.update(api_key_role=role, api_key_scopes=("seller:other",))
+    # A cached grant cannot override a database downgrade or revocation.
+    stored_key = db.scalar(select(ApiKey).where(ApiKey.key_hash == key))
+    stored_key.role = "readonly"
+    db.flush()
+    assert client.get(url + "/shops").status_code == 403
+    stored_key.role = role
+    stored_key.status = "disabled"
+    db.flush()
+    assert client.post(url, json=body).json()["detail"]["code"] == "READWRITE_TOKEN_REQUIRED"
+    stored_key.status = "active"
+    db.flush()
     assert client.post(url, json=body).status_code == 403
     auth.update(api_key_scopes=("seller:TEST_reg208",))
     assert [s["id"] for s in client.get(url + "/shops").json()["items"]] == [shop]

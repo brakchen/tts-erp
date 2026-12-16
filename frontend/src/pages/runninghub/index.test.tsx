@@ -36,6 +36,21 @@ function api(command: (path: string, init: RequestInit) => Promise<Response> = a
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('RunningHub workbench and write boundaries', () => {
+  it('does not present malformed image data as an empty library', async () => {
+    vi.stubGlobal('fetch', api(undefined, undefined, path => path.includes('/media/assets?') ? json({ items: 'invalid' }) : undefined));
+    render(<><RunningHub {...props} /><Toast.Provider /></>);
+    await screen.findByText('数据解析失败');
+    expect(screen.queryByText(/没有就绪图片/)).toBeNull();
+  });
+
+  it('does not present invalid template and batch responses as empty lists', async () => {
+    vi.stubGlobal('fetch', api(undefined, undefined, path => /\/templates$|\/batches\?/.test(path) ? json({}) : undefined));
+    render(<><RunningHub {...props} /><Toast.Provider /></>);
+    await screen.findByText(/模板列表格式错误/);
+    await screen.findByText(/批次列表格式错误/);
+    expect(screen.queryByText(/暂无人物模板|当前页暂无批次/)).toBeNull();
+  });
+
   it('renders readonly progress and configuration facts without mutation controls', async () => {
     const user = userEvent.setup();
     const fetcher = api();
