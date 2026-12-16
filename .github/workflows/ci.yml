@@ -165,6 +165,10 @@ jobs:
           go-version-file: tools/device_bridge/go.mod
           cache-dependency-path: tools/device_bridge/go.sum
 
+      - name: 检查安卓设备助手合并版本规则
+        shell: pwsh
+        run: ./tests/scripts/device-agent-release.ps1
+
       - name: Go vet 与测试
         working-directory: tools/device_bridge
         run: |
