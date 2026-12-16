@@ -14,7 +14,7 @@ import (
 
 func execute() error {
 	if len(os.Args) != 2 {
-		return fmt.Errorf("usage: agentctl status|devices|config.show|config.sync|pause|resume|device.set|settings.set|enroll|disconnect|logs|diagnose")
+		return fmt.Errorf("usage: agentctl status|update.check|devices|config.show|config.sync|pause|resume|device.set|settings.set|enroll|disconnect|logs|diagnose")
 	}
 	op := os.Args[1]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

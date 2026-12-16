@@ -106,7 +106,11 @@ func (c *Controller) updateLoop(ctx context.Context, base, auth string) {
 		}
 		normal := time.Duration(27+rand.IntN(7)) * time.Minute
 		if result, id := updateResult(); result != "" {
-			c.updateMessage(result)
+			if result == "已更新" {
+				c.updateMessage("已自动更新至 v" + version)
+			} else {
+				c.updateMessage(result + "，当前版本 v" + version)
+			}
 			b := body()
 			b["stage"] = result
 			b["requestId"] = id

@@ -162,6 +162,25 @@ function Get-PendingDesktopOperator {
     return $sid
 }
 
+# agentctl always writes UTF-8 JSON. Windows PowerShell otherwise uses the
+# machine OEM code page when the installer has no console.
+function Get-AgentStatus([string]$Dir) {
+    $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $Dir 'agentctl.exe'),'status')
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true
+    $info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
+    $proc=[Diagnostics.Process]::Start($info)
+    try {
+        $reply=$proc.StandardOutput.ReadToEndAsync()
+        if (!$proc.WaitForExit(6500)) { $proc.Kill(); throw 'STATUS_TIMEOUT' }
+        if ($proc.ExitCode -ne 0) { throw "STATUS_EXIT_$($proc.ExitCode)" }
+        $data=($reply.Result | ConvertFrom-Json -ErrorAction Stop).data
+        if (!$data.state) { throw 'SERVICE_STATUS_INVALID' }
+        return $data
+    } finally { $proc.Dispose() }
+}
+
 function Stop-InstalledTray([string]$Dir) {
     if (!$Dir) { return }
     $target=Join-Path $Dir 'tray.exe'
@@ -172,10 +191,8 @@ function Stop-InstalledTray([string]$Dir) {
         $active=$false
         if ((Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
             try {
-                $state=& "$PSScriptRoot/agentctl.exe" status 2>$null
-                $failed=$LASTEXITCODE -ne 0
-                $info=($state | ConvertFrom-Json).data
-                $active=$failed -or !$info.state -or $info.activeSession -or $info.sessions.Count
+                $info=Get-AgentStatus $PSScriptRoot
+                $active= $info.activeSession -or $info.sessions.Count
             } catch { $active=$true }
         }
         $oldUI=($running | Where-Object {$_.MainWindowHandle -ne 0})
@@ -253,18 +270,19 @@ function Invoke-AgentSwitch([string]$Dir,[bool]$SkipLogin) {
     & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -NoLoginTray:$SkipLogin -InstallDir ([IO.Directory]::GetParent($Dir).Parent.FullName) -AgentPath "$Dir/agent.exe"
     # SCM Running precedes the first IPC accept on cold ADB startup.
     $timer=[Diagnostics.Stopwatch]::StartNew()
-    $status=$null
+    $reason='SERVICE_STARTING'
     do {
         Start-Sleep -Milliseconds 500
         try {
-            $health=& "$Dir/agentctl.exe" status 2>$null
-            if (!$LASTEXITCODE) {
-                $status=($health | ConvertFrom-Json).data
-                if ($status.state -and $status.state -ne 'starting') { break }
-            }
-        } catch { $status=$null }
+            $status=Get-AgentStatus $Dir
+            if ($status.state -ne 'starting') { break }
+        } catch {
+            $status=$null
+            $reason=$_.Exception.GetType().Name
+            if ($_.Exception.Message -match '^STATUS_(TIMEOUT|EXIT_[0-9]+)$') { $reason=$_.Exception.Message }
+        }
     } while ($timer.Elapsed.TotalSeconds -lt 25)
-    if (!$status -or !$status.state -or $status.state -eq 'starting') { throw 'SERVICE_HEALTH_FAILED' }
+    if (!$status -or $status.state -eq 'starting') { throw "SERVICE_HEALTH_FAILED $reason" }
     $script:needsPairing=$status.register
     if ($script:needsPairing -isnot [bool]) { throw 'SERVICE_STATUS_INVALID' }
 }
@@ -425,19 +443,26 @@ Confirm-AgentPackage $next
     if ($internal) { Install-UpdateTask }
     if ($current -and !($internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT"))) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
-    if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }
-    if ($attempted) {
-        if ($current) {
-            if ($internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT")) {
-                # Restore only the already installed SCM path on failed initial migration.
-                Stop-Service -Name $name -ErrorAction SilentlyContinue
-                & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -NoLoginTray:$previouslyDisabled -InstallDir $installed -AgentPath "$current/agent.exe"
-            } else { Invoke-AgentSwitch $current $previouslyDisabled }
+    $failure=$_
+    try {
+        if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }
+        if ($attempted -and $current -and $internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT")) {
+            # The previous development build cannot be a signed rollback target.
+            # Keep the registered service available instead of stopping it before verification.
+            $registered=(Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'").PathName.Trim('"')
+            if ($registered -eq (Join-Path $next 'agent.exe')) {
+                if ((Get-Service $name).Status -eq 'Stopped') { Start-Service $name }
+                if ($LaunchTray) { $null=Start-AgentTray $next }
+            }
+        } else {
+            if ($attempted) {
+                if ($current) { Invoke-AgentSwitch $current $previouslyDisabled }
+                else { Undo-FirstInstall $next }
+            }
+            if ($restoreTray -and $current) { $null=Start-AgentTray $current }
         }
-        else { Undo-FirstInstall $next }
-    }
-    if ($restoreTray -and $current) { $null=Start-AgentTray $current }
-    throw
+    } catch { throw "INSTALL_FAILED $($failure.Exception.Message) / RECOVERY_FAILED $($_.Exception.Message)" }
+    throw $failure
 }
 Write-Output "ACTIVE $next"
 # Desktop failures must never roll back a healthy service.
