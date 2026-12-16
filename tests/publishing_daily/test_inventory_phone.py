@@ -38,47 +38,21 @@ def test_identity():
     assert ip.ensure(phone, lambda *args: (0, "TEST01"), "TEST01", "A")["observedAccount"] == "@a"
 
 
-def test_phone_display_contract(tmp_path):
-    import json
-    from pathlib import Path
-
-    import httpx
-
-    from tts_erp_v2.publishing.daily.domain import published_evidence
-    from tts_erp_v2.publishing.daily.evidence_archive import export_receipt
-
-    from .test_execution_client import action, client
-
-    # Produced by test_publication_proof.ProofTests.check in the separate phone tree.
-    receipt = json.loads(Path(__file__).with_name("TEST_display_receipt.json").read_text())
+@pytest.mark.parametrize("first", [True, False])
+def test_ui_receipt(first):
+    payload = {"deviceSerial": "TEST01", "expectedAccount": "a", "publicationMarker": "#tkd" + "a" * 32}
     phone = Mock()
-    phone.verify_by_run_id.return_value = receipt
-    snapshot = {"executionMode": "inventory_v2", "expectedAccount": "@One", "deviceSerial": "TEST01",
-                "runId": "TEST_run", "publicationMarker": "#tkd" + "a" * 32}
-    facts = ip.display_observation(phone, snapshot)
-    assert "noInFlight" not in facts
-    assert published_evidence(facts, snapshot, facts) == "7123456789012345678"
-    with pytest.raises(RuntimeError):
-        ip.display_observation(phone, {**snapshot, "deviceSerial": "TEST_other"})
-
-    sent = []
-
-    def handler(request):
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"status": "settled"})
-
-    api = client(tmp_path, handler)
-    current = action(operation="verify_submission", input=snapshot)
-    ctx = api.context("session", current)
-    ctx.finish("published_verified", facts=facts, evidence_refs=facts["evidenceRefs"])
-    ref = facts["evidenceRefs"][0]
-    assert export_receipt(api.journal, ref)["receipt"] == receipt["platformProof"]
-    original = action(input=snapshot)
-    with api.journal.transaction() as data:
-        data["actions"][original["actionId"]] = {"action": original}
-        data["steps"][original["actionId"] + ":1:prepare"] = {"status": "finished", "result": {"runId": "TEST_run"}}
-    api.submit_proof(original["actionId"], ref)
-    assert sent[-1]["evidenceOnly"] is True
-    assert "controlReturned" not in sent[-1]["facts"]
-    assert published_evidence(sent[-1]["facts"], snapshot, sent[-1]) == receipt["platformVideoId"]
-    api.close()
+    method = phone.ui_publication_result if first else phone.verify_by_run_id
+    method.return_value = {"serial": "TEST01", "runId": "TEST_run", "observedAccount": "a", "status": "verified",
+                               "publicationMarker": payload["publicationMarker"], "posted": True, "uniqueMatch": True}
+    def read():
+        return ip.ui_observation(phone, payload, "TEST_run", published=(0, {}) if first else None)
+    assert read()["verdict"] == "published"
+    assert "platformVideoId" not in read()
+    method.return_value["posted"] = False
+    assert read()["verdict"] == "inconclusive"
+    method.return_value["serial"] = "other"
+    with pytest.raises(RuntimeError, match="IDENTITY"):
+        read()
+    (phone.verify_by_run_id if first else phone.ui_publication_result).assert_not_called()
+    phone.publish.assert_not_called()

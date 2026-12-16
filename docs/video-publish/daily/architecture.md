@@ -28,7 +28,7 @@
 
 注册执行会话前，管理员必须授予 principal 的资源、店铺和操作范围。`GET /me` 返回该 principal 的稳定 actor 标识。客户端注册声明必须全部属于持久授权的子集；任一资源、店铺或操作越界都会被拒绝，不会静默取交集。会话 token 存 hash；executor 请求必须同时带执行会话身份、token 与当前 generation。服务端冻结输入 hash、controlVersion、步骤许可。客户端在不可逆动作前持久化 journal；重启后先同步事实。
 
-资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；手机界面可提交 published_verified 观察，但缺少平台作品 ID 时服务端仍保留身份未确认，不能计为平台已确认。
+**历史 v1**　资源租约有效期只由服务器决定。模型失联、旧 owner 回报、网络超时均不能无证据产生新的发布动作。API 的“已受理”不等于平台已发布；手机界面可提交 published_verified 观察，但缺少平台作品 ID 时服务端仍保留身份未确认，不能计为平台已确认。
 
 ## 领取并发模型
 
@@ -130,3 +130,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 回退先停止新领取、核对在途与 hold，保留数据库证据和补发预算。禁止通过删表、重建当天批次或重开旧 cron 从头发布来回退。新迁移 downgrade 故意拒绝自动删除控制台账。
 
 每日入口 prompt 和 memory 迁移见 [instruction-migration.md](instruction-migration.md)；执行 skill 的安装与适配要求见 [skill-integration.md](skill-integration.md)。
+
+### 每日清单 inventory_v2
+
+按手机原有发布成功回执核验，无需作品 ID 或 TikTok 官方接口。点击、发布成功和设备空闲分别判断，详见 [运行手册](operations.md)。

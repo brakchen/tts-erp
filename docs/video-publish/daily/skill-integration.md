@@ -72,11 +72,11 @@ prepare 默认只预览；Apply 产出 `<root>/<date>/{planner,runner,adapter,no
 
 - 手机：`legacyPhoneRoot` 指向现有手机动作树，子进程只固定导入该树的唯一对外入口 `phone_api`，不执行 API 提供的任何代码。导入后先比对 `phone_api.API_VERSION` 与本子进程的 `PHONE_API_VERSION`，不一致直接拒绝，不进入任何步骤。`phone_api` 负责适配器安装、设备 profile、无线手机的实时地址与两处许可回调；ERP 侧不再导入 `run_tk_post_win` / `publish_pipeline`，也不再替换该树的任何类方法。`node_setup check` 只读 `phone_api.py` 里的版本声明，不导入手机模块，也不维护手机模块文件清单；手机树自身缺模块时由它在导入那一刻失败，不再由节点侧清单提前拦截。子进程使用启动 CLI 的同一 Python，该环境必须同时安装 ERP 客户端与手机动作依赖；设置 legacyPhoneRoot 不会自动切换到旧虚拟环境。`sources` 映射 sourceId 到素材日期目录；建议使用含日期的 sourceId，旧批次完成前保留原映射和文件，不得把昨天的 sourceId 重新绑定今天的目录。手机树与 ERP 必须同窗口更换：新的 `phone_worker` 只认 `phone_api.py`，旧的手机树没有该文件时子进程启动即失败。
 
-每台手机先领取 `publish_device`（当天租约），runner 扫描本地目录后逐条向 `/executor/actions/<run>/publication` 声明 `(店铺, 设备, 视频 hash, 路径, 文案)`：服务端以 `(日期, 店铺, 视频 hash)` 占位并返回一个已租给本会话的 `publish_one` 动作，重复声明返回 `posted`/`pending` 而不新建。手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，需核实作品 ID。
+**历史 v1**　每台手机先领取 `publish_device`（当天租约），runner 扫描本地目录后逐条向 `/executor/actions/<run>/publication` 声明 `(店铺, 设备, 视频 hash, 路径, 文案)`：服务端以 `(日期, 店铺, 视频 hash)` 占位并返回一个已租给本会话的 `publish_one` 动作，重复声明返回 `posted`/`pending` 而不新建。手机 publish_one 分成 prepare、点击前 submit、观察前 observe 许可，占有设备。原 CLI 的提交标记保护保留。发布动作报告 submitted；后续 UI 核验若给出 posted 证据，可报告 published_verified 观察，即使平台 ID 暂缺。服务端此时仍保持身份未确认，需核实作品 ID。
 
 预检读取账号列表并保存屏幕原值（`screenOriginals:{timeout,stayOn}`，Android 的显式 `null` 保存成字符串，读取失败不当成 null）。收尾先检查验证码，再恢复设置并读回、关闭 App 并查进程、返回默认 launcher 并查前台 Activity、发送单向 SLEEP 并读取电源状态；任一证据缺失都不能报告 closed_out。人工复查还要求服务端冻结的 noInFlight 证明和当前界面的明确账号，单凭无验证码页面不解除 hold。
 
-服务端不能把 blocked/unknown 当完成。手机 UI 回执通常没有平台作品 ID，平台只读扫描仍需服务端裁定精确候选；不由本客户端选 canonical。部署前须通过真机受控验收；默认 dry-run 不触发外部进程，也不 finish 成功。
+**历史 v1**　服务端不能把 blocked/unknown 当完成。手机 UI 回执通常没有平台作品 ID，平台只读扫描仍需服务端裁定精确候选；不由本客户端选 canonical。部署前须通过真机受控验收；默认 dry-run 不触发外部进程，也不 finish 成功。
 
 ## 协议和恢复
 
@@ -97,3 +97,7 @@ events/finish 的 evidenceRefs 指向实际写入 journal 的观察 JSON（动�
 验收通过仓库 isolated runner 使用 MockTransport/Fake Adapter，覆盖领取回执丢失、授权拒绝、执行中续租、写后异常不重做、manifest身份/越界、固定命令与本机资源锁。真实 ADB 操作和投稿不是健康检查；本交付不修改线上skill或cron。
 
 只读运维检查见 [operations.md](operations.md#只读健康检查与预检)；部署、停旧 cron、首次受控实发和回退须逐项记录 [rollout.md](rollout.md)。未完成的外部步骤保持“待人工”，不得以代码验收代替上线。
+
+### 每日清单 inventory_v2
+
+按手机原有发布成功回执核验，无需作品 ID 或 TikTok 官方接口。点击、发布成功和设备空闲分别判断，详见 [运行手册](operations.md)。

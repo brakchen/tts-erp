@@ -13,9 +13,6 @@ const labels: Record<string, string> = {
   material_blocked: '素材受阻', publishing: '发布中', finished: '已结束', verifying: '待核对',
   confirmed: '已确认', unsent: '未发', pendingVerification: '待核对', ORIGINAL_DEVICE_OFFLINE: '原机离线',
   BINDING_CHANGED: '绑定已变更', HUMAN_REQUIRED: '需要人工处理', PENDING_VERIFICATION: '等待作品核验',
-  DISPLAY_NOT_CONFIGURED: '缺少作品查询授权', DISPLAY_UNAVAILABLE: '作品查询暂不可用',
-  DISPLAY_NOT_UNIQUE_OR_MISSING: '未找到唯一公开作品', PLATFORM_ID_CONFLICT: '作品 ID 已归属其他视频',
-  PLATFORM_PROOF_REQUIRED: '等待平台凭据', PLATFORM_PROOF_TIME_MISMATCH: '作品时间与原运行不符',
   INVALID_PUBLICATION_EVIDENCE: '凭据与原运行不符',
   DUPLICATE_CONTENT: '内容重复', SPU_BLOCKED: '同商品有异常', SCAN_FAILED: '读取素材失败',
 };
@@ -60,7 +57,6 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
       <strong>SPU {i.productId}</strong><span className="break-all">{i.relativePath}</span>
       <span>{i.deviceSerial ?? '尚未分配'} {i.expectedAccount} {i.deviceOrder != null && '第 ' + i.deviceOrder + ' 条'}</span>
       <span>{labels[i.bucket]}</span>
-      {i.platformVideoId && <span>作品 ID <code>{i.platformVideoId}</code></span>}
       {i.verifiedAt && <span>核验时间 <time dateTime={i.verifiedAt}>{new Date(i.verifiedAt).toLocaleString('zh-CN')}</time></span>}
       {!!i.evidenceRefs?.length && <details><summary>核验凭据</summary>
         {i.evidenceRefs.map(ref => <code key={ref} className="block break-all">{ref}</code>)}</details>}

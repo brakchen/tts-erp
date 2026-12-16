@@ -18,7 +18,6 @@ from tts_erp_v2.publishing.daily.manifest import CAPTION_FILES
 from tts_erp_v2.publishing.daily.repository import database_now
 
 from .test_inventory_probes import online, params
-from .test_inventory_recovery import fake_proof
 from .test_inventory_scope import ACTOR, begin
 from .test_submit_boundary import observe, permit
 
@@ -124,8 +123,8 @@ def test_shop_seven(db_session, scope, tmp_path, monkeypatch, overnight):
             permit(db, owner, step)
             observe(db, owner, seq, step, facts)
         grant = permit(db, owner, "submit")
-        proof = fake_proof(facts, f"7123456789012345{product:02}{index}", int(database_now(db).timestamp()))
-        receipt = dict(facts, **idle, **proof, clickReturned=True, grantId=grant["grantId"])
+        receipt = dict(facts, **idle, uniqueMatch=True, posted=True, verdict="published",
+                       evidenceRunId=run, evidenceRefs=[run], clickReturned=True, grantId=grant["grantId"])
         if disconnect:
             action = db.get(DailyAction, UUID(owner["actionId"]))
             action.lease_expires_at = database_now(db) - timedelta(seconds=1)
@@ -158,12 +157,12 @@ def test_shop_seven(db_session, scope, tmp_path, monkeypatch, overnight):
                 inv.inventory(db, ACTOR, dict(next_body, requestId=str(uuid4()), attempt=1,
                               **{k: fresh[k] for k in ("schemaVersion", "items", "manifestHash")}))
             service.reconcile_action(db, ACTOR, {"actionId": owner["actionId"], "requestId": str(uuid4()),
-                                     "facts": dict(receipt, controlReturned=True), "evidenceRefs": proof["evidenceRefs"]})
+                                     "facts": dict(receipt, controlReturned=True), "evidenceRefs": [run]})
             assert counts() == [15, 0, 5]
         else:
             observe(db, owner, 3, "submit", receipt)
             service.finish_action(db, ACTOR, dict(owner, requestId=str(uuid4()), lastSequence=3, facts=receipt,
-                                                 outcome="published_verified", evidenceRefs=proof["evidenceRefs"]))
+                                                 outcome="published_verified", evidenceRefs=[run]))
 
     for serial, groups, order in [(phones[0], [1, 7, 3, 9, 5], "aabbc"), (phones[1], [2, 8, 4, 10, 6], "ddeef")]:
         for product, account in zip(groups, order, strict=True):

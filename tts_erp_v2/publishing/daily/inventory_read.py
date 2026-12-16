@@ -36,7 +36,7 @@ def visible(db: Session, actor: str) -> set[int]:
 
 def bucket(task: DailyVideoTask | None) -> str:
     if task:
-        if task.publish_status == "published_verified" and task.verified_at and task.platform_video_id:
+        if task.publish_status == "published_verified" and task.verified_at:
             return "confirmed"
         if task.publish_status in {"published_verified", "unknown", "submitted_unconfirmed"}:
             return "pendingVerification"
@@ -198,7 +198,7 @@ def items(db, actor, batch_id, shop, *, serial=None, slot=None, product=None, ca
                      "deviceOrder": i.device_order, "bucket": bucket(t), "issueCode": i.issue_code or (t.last_error if t else None),
                      "publishStatus": t.publish_status if t else None, "musicStatus": t.music_status if t else None,
                      "verifiedAt": t.verified_at.isoformat() if t and t.verified_at else None,
-                     "evidenceRefs": [], "platformVideoId": t.platform_video_id if t else None})
+                     "evidenceRefs": []})
         if t and t.verified_at:
             page_tasks[t.id] = rows[-1]
         if len(rows) > limit:

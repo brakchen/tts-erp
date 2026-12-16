@@ -7,7 +7,7 @@ from typing import Any
 from ..allocation import username_key
 from .phone_controls import closeout
 
-REQUIRED = ("roster", "switch_by_username", "expected_identity", "click_receipt", "verify_by_run_id", "display_proof")
+REQUIRED = ("roster", "switch_by_username", "expected_identity", "click_receipt", "verify_by_run_id", "ui_publication_result")
 
 
 def negotiate(api: Any) -> None:
@@ -64,14 +64,17 @@ def roster(phone: Any, adb: Any, serial: str, originals: dict) -> dict:
     return result
 
 
-def display_observation(phone: Any, payload: dict) -> dict:
-    """Keep platform identity separate from the leased device's idle observation."""
-    serial, run = payload["deviceSerial"], payload["runId"]
-    proof = phone.verify_by_run_id(run, expected_account=payload["expectedAccount"],
-                                   publication_marker=payload["publicationMarker"])
-    if proof.get("serial") != serial or proof.get("runId") != run:
-        raise RuntimeError("PROOF_IDENTITY_MISMATCH")
-    fields = ("runId", "observedAccount", "publicationMarker", "platformVideoId", "uniqueMatch",
-              "platformProof", "evidenceRunId", "evidenceRefs", "reasonCode")
-    return {"deviceSerial": serial, **{k: proof[k] for k in fields if k in proof},
-            "verdict": "published" if proof.get("status") == "verified" else "inconclusive"}
+def ui_observation(phone: Any, payload: dict, run: str, *, published=None) -> dict:
+    """Consume the original CLI result, or recheck the same run without submitting."""
+    identity = {"expected_account": payload["expectedAccount"], "publication_marker": payload["publicationMarker"]}
+    if published is None:
+        receipt = phone.verify_by_run_id(run, **identity)
+    else:
+        receipt = phone.ui_publication_result(*published, run, **identity)
+    if receipt.get("serial") != payload["deviceSerial"] or receipt.get("runId") != run:
+        raise RuntimeError("RECEIPT_IDENTITY_MISMATCH")
+    observed = {"deviceSerial": receipt["serial"], "runId": run, "observedAccount": receipt.get("observedAccount"),
+                "publicationMarker": receipt.get("publicationMarker"), "verdict": "inconclusive"}
+    if receipt.get("status") == "verified" and receipt.get("posted") is True and receipt.get("uniqueMatch") is True:
+        observed.update(verdict="published", posted=True, uniqueMatch=True, evidenceRunId=run)
+    return observed

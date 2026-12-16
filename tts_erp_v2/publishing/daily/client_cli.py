@@ -43,57 +43,6 @@ def _store_plans(config: dict[str, Any], business_date: str) -> list[dict[str, A
     return plans
 
 
-def _lookup_api(root: str):
-    import importlib
-
-    path = Path(root).resolve(strict=True)
-    if not (path / "phone_api.py").is_file():
-        raise ExecutionError("PHONE_API_UNAVAILABLE")
-    sys.path.insert(0, str(path))
-    try:
-        api = importlib.import_module("phone_api")
-        if (Path(api.__file__).resolve() != path / "phone_api.py" or api.API_VERSION != 1
-                or api.capabilities().get("lookup_saved_proof") != 1):
-            raise ExecutionError("PHONE_CAPABILITY_MISSING")
-        return api
-    except (ImportError, AttributeError) as exc:
-        raise ExecutionError("PHONE_API_UNAVAILABLE") from exc
-    finally:
-        sys.path.pop(0)
-
-
-def _lookup_proof(args):
-    from uuid import UUID
-
-    from .domain import published_evidence
-    from .execution_client import input_hash
-
-    if not args.journal or not args.journal.is_file():
-        raise ExecutionError("JOURNAL_NOT_FOUND")
-    journal = DurableJournal(args.journal)
-    identity = str(UUID(args.action_id))
-    with journal.transaction() as data:
-        action = data["actions"].get(identity, {}).get("action") or {}
-        prepare = data["steps"].get(f"{identity}:{action.get('ownerGeneration')}:prepare", {})
-    snapshot = action.get("input", {})
-    run = prepare.get("result", {}).get("runId")
-    if (action.get("operation") != "publish_one" or snapshot.get("executionMode") != "inventory_v2"
-            or action.get("inputHash") != input_hash(snapshot) or not run or prepare.get("status") != "finished"):
-        raise ExecutionError("ORIGINAL_PUBLICATION_REQUIRED")
-    if not args.live:
-        return {"dryRun": True, "actionId": identity}
-    api = _lookup_api(_read(args.config)["legacyPhoneRoot"])
-    proof = api.lookup_saved_proof(snapshot["deviceSerial"], run, expected_account=snapshot["expectedAccount"],
-                                   publication_marker=snapshot["publicationMarker"])
-    if proof.get("status") != "verified":
-        return {"ok": False, "status": "inconclusive", "reasonCode": proof.get("reasonCode")}
-    if proof.get("serial") != snapshot["deviceSerial"]:
-        raise ExecutionError("PROOF_IDENTITY_MISMATCH")
-    facts = {**proof, "deviceSerial": proof["serial"], "verdict": "published"}
-    published_evidence(facts, {**snapshot, "runId": run}, facts)
-    return {"actionId": identity, "ref": journal.save_evidence(proof["platformProof"])}
-
-
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -113,13 +62,6 @@ def main(argv: list[str] | None = None) -> int:
     bundle.add_argument("--attachments", help="JSON object with attachments list; explicitly selected operator images")
     verify_bundle = commands.add_parser("verify-evidence", help="verify a local evidence ZIP without API access or extraction")
     verify_bundle.add_argument("--archive", type=Path, required=True)
-    lookup = commands.add_parser("lookup-proof", help="check the original journal, optionally query public videos")
-    lookup.add_argument("--config", required=True, help="local adapter config")
-    lookup.add_argument("--action-id", required=True)
-    lookup.add_argument("--live", action="store_true", help="read only from Display API and save a local receipt")
-    proof = commands.add_parser("submit-proof", help="send only a verified journal receipt, never release or publish")
-    proof.add_argument("--ref", required=True)
-    proof.add_argument("--action-id", required=True)
     register = commands.add_parser("register")
     register.add_argument("--config", required=True)
     register.add_argument("--key", required=True, help="stable request key; reuse after a lost response")
@@ -151,9 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     client: ExecutionClient | None = None
     try:
-        if args.command == "lookup-proof":
-            result = _lookup_proof(args)
-        elif args.command == "inventory-run":
+        if args.command == "inventory-run":
             from .coordinator import dry_run
             from .coordinator import run as coordinate
             settings = _read(args.config)
@@ -201,9 +141,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ExecutionError("JOURNAL_REQUIRED")
             journal = DurableJournal(args.journal)
             client = ExecutionClient(os.environ["TTS_ERP_URL"], os.environ["TTS_ERP_EXECUTOR_TOKEN"], journal)
-            if args.command == "submit-proof":
-                result = client.submit_proof(args.action_id, args.ref)
-            elif args.command == "register":
+            if args.command == "register":
                 settings = _read(args.config)
                 result = client.register(request_key=args.key,
                     clientInstance=settings["clientInstance"], protocolVersion="1",

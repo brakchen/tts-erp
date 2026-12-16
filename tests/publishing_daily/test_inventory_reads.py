@@ -34,7 +34,7 @@ def test_a13(db_session, scope):
         task = DailyVideoTask(batch_id=run.batch_id, shop_pk=run.shop_pk, device_serial="TEST0",
                               product_id=product, snapshot={"accountSlot": 1}, publish_status="queued")
         if key in fixture["confirmedAtDisconnect"]:
-            task.publish_status, task.platform_video_id, task.verified_at = "published_verified", "TEST" + key, database_now(db)
+            task.publish_status, task.verified_at = "published_verified", database_now(db)
         if key == fixture["uncertain"]:
             task.publish_status = "unknown"
             uncertain = task
@@ -56,7 +56,7 @@ def test_a13(db_session, scope):
         shop, other = result["shops"]
         assert shop["expected"] == 20 and other["expected"] is None
         assert [shop[k] for k in ("confirmed", "pendingVerification", "unsent")] == fixture["expected"][state]
-        uncertain.publish_status, uncertain.platform_video_id, uncertain.verified_at = "published_verified", "TEST_unique", database_now(db)
+        uncertain.publish_status, uncertain.verified_at = "published_verified", database_now(db)
         db.flush()
     page = read.items(db, ACTOR, batch["batchId"], 97121, limit=10)
     assert len(page["items"]) == 10

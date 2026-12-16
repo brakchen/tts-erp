@@ -14,7 +14,6 @@ from tts_erp_v2.db.models.publishing_daily import (
 from tts_erp_v2.publishing.daily import service
 from tts_erp_v2.publishing.daily.domain import (
     DailyError,
-    canonical_hash,
     published_evidence,
 )
 from tts_erp_v2.publishing.daily.repository import database_now
@@ -46,28 +45,17 @@ def test_disconnect(db_session, scope, monkeypatch):
     assert task.publish_status == "unknown"
 
 
-def fake_proof(facts, video_id, timestamp):
-    data = {"source": "tiktok_display_v1", "deviceSerial": facts["deviceSerial"], "runId": facts["runId"],
-            "observedAccount": facts["expectedAccount"].lower(), "publicationMarker": facts["publicationMarker"],
-            "platformVideoId": video_id, "attemptedAt": timestamp, "createdAt": timestamp}
-    return {"platformProof": data, "platformVideoId": video_id, "uniqueMatch": True, "verdict": "published",
-            "evidenceRunId": facts["runId"], "evidenceRefs": ["urn:tts-daily:evidence:sha256:" + canonical_hash(data)]}
+def fake_proof(facts):
+    return {"posted": True, "uniqueMatch": True, "verdict": "published",
+            "evidenceRunId": facts["runId"], "evidenceRefs": ["TEST_receipt"]}
 
 
 def test_required_evidence():
     snapshot = {"executionMode": "inventory_v2", "deviceSerial": "TEST0", "expectedAccount": "A",
                 "publicationMarker": "#tkd" + "a" * 32, "runId": "TEST_run"}
-    facts = {**snapshot, "observedAccount": "@a", **fake_proof(snapshot, "7123456789012345678", 1000)}
-    assert published_evidence(facts, snapshot, facts) == "7123456789012345678"
-    for field in facts["platformProof"]:
-        altered = {**facts["platformProof"], field: "other"}
-        with pytest.raises(DailyError):
-            published_evidence({**facts, "platformProof": altered}, snapshot, facts)
-    for bogus in ("TEST_run", "0", "1.mp4", snapshot["publicationMarker"], "123 ", 123, None):
-        invalid = {**facts, **fake_proof(snapshot, bogus, 1000)}
-        with pytest.raises(DailyError):
-            published_evidence(invalid, snapshot, invalid)
-    for key in ("deviceSerial", "observedAccount", "platformVideoId", "publicationMarker",
+    facts = {**snapshot, "observedAccount": "@a", **fake_proof(snapshot)}
+    assert published_evidence(facts, snapshot, facts) is None
+    for key in ("deviceSerial", "observedAccount", "posted", "publicationMarker", "verdict",
                 "uniqueMatch", "evidenceRunId", "evidenceRefs", "runId"):
         with pytest.raises(DailyError):
             published_evidence({**facts, key: None}, snapshot, facts)
@@ -89,19 +77,17 @@ def test_late_evidence_does_not_release(db_session, scope, monkeypatch):
     assert db.get(DailyResourceLease, "device:" + task.device_serial).state == "quarantined"
 
 
-def test_unbound_id_is_not_platform_proof():
+def test_missing_posted_is_not_success():
     data = {"executionMode": "inventory_v2", "deviceSerial": "TEST0", "expectedAccount": "one",
             "publicationMarker": "#tkd" + "b" * 32, "runId": "TEST_run"}
-    facts = {**data, "observedAccount": "one", "platformVideoId": "7123456789012345678",
+    facts = {**data, "observedAccount": "one",
              "verdict": "published", "uniqueMatch": True, "evidenceRunId": "TEST_run",
              "evidenceRefs": ["TEST_unrelated"]}
     with pytest.raises(DailyError):
         published_evidence(facts, data, facts)
 
 
-@pytest.mark.parametrize("conflict", [False, True])
-def test_late_platform_proof(db_session, scope, monkeypatch, conflict):
-    from tts_erp_v2.db.models.publishing_daily import DailyVideoTask
+def test_late_phone_receipt(db_session, scope, monkeypatch):
     from tts_erp_v2.publishing.daily import inventory_read
 
     db = db_session
@@ -114,13 +100,7 @@ def test_late_platform_proof(db_session, scope, monkeypatch, conflict):
     db.flush()
     service._expire(db, db.get(DailyBatch, task.batch_id))
     resource = db.get(DailyResourceLease, "device:" + task.device_serial)
-    video_id = "7123456789012345600"
-    if conflict:
-        first = DailyVideoTask(batch_id=task.batch_id, shop_pk=task.shop_pk, device_serial="TEST_other",
-                               product_id="02", snapshot={}, platform_video_id=video_id, publish_status="published_verified")
-        db.add(first)
-        db.flush()
-    proof = fake_proof(data, video_id, int(database_now(db).timestamp()))
+    proof = fake_proof(data)
     request = {"actionId": str(action.id), "requestId": str(uuid4()), "evidenceOnly": True,
                "facts": {**data, **proof}, "evidenceRefs": proof["evidenceRefs"]}
     with pytest.raises(DailyError):
@@ -130,15 +110,10 @@ def test_late_platform_proof(db_session, scope, monkeypatch, conflict):
     result = service.reconcile_action(db, ACTOR, request)
     assert service.reconcile_action(db, ACTOR, request) == result
     assert resource.state == "quarantined" and action.status == "orphaned"
-    if conflict:
-        assert task.platform_video_id is None and task.last_error == "PLATFORM_ID_CONFLICT"
-        assert first.platform_video_id == video_id and task.publish_status == "unknown"
-    else:
-        assert task.platform_video_id == video_id and task.publish_status == "published_verified"
-        item = inventory_read.items(db, ACTOR, str(task.batch_id), task.shop_pk)["items"][0]
-        assert item["verifiedAt"] and item["evidenceRefs"] == proof["evidenceRefs"]
-        assert item["platformVideoId"] == video_id
-        assert "platformProof" not in item
+    assert task.platform_video_id is None and task.publish_status == "published_verified"
+    item = inventory_read.items(db, ACTOR, str(task.batch_id), task.shop_pk)["items"][0]
+    assert item["verifiedAt"] and item["evidenceRefs"] == proof["evidenceRefs"]
+    assert "platformVideoId" not in item
 
 
 def test_verify_action_after_disabled_submit(db_session, scope, monkeypatch):
@@ -170,13 +145,13 @@ def test_verify_action_after_disabled_submit(db_session, scope, monkeypatch):
     assert action["operation"] == "verify_submission" and action["input"]["runId"] == data["runId"]
     payload = {**owner, **{k: action[k] for k in ("actionId", "ownerGeneration", "inputHash", "controlVersion")}}
     permit(db, payload, "observe")
-    proof = fake_proof(data, "7123456789012345601", int(database_now(db).timestamp()))
+    proof = fake_proof(data)
     result = {**proof, **idle, **{k: data[k] for k in ("runId", "observedAccount", "deviceSerial", "publicationMarker")}}
     observe(db, payload, 1, "observe", result)
     finish = {**payload, "lastSequence": 1, "requestId": str(uuid4()), "facts": result,
               "outcome": "published_verified", "evidenceRefs": proof["evidenceRefs"]}
     service.finish_action(db, ACTOR, finish)
-    assert task.platform_video_id == proof["platformVideoId"] and task.publish_status == "published_verified"
+    assert task.platform_video_id is None and task.publish_status == "published_verified"
     with pytest.raises(DailyError):
         service.finish_action(db, ACTOR, {**finish, "requestId": str(uuid4()), "facts": idle})
-    assert task.platform_video_id == proof["platformVideoId"]
+    assert task.platform_video_id is None

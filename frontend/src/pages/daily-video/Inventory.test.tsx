@@ -49,19 +49,18 @@ it('controls an idle device by serial only with write access', async () => {
   expect(screen.queryByText('远控 TEST_IDLE')).toBeNull();
 });
 
-it('preserves exact platform ID and shows only the evidence reference', async () => {
+it('shows phone evidence without a video ID', async () => {
   const shop = {shopPk: 7, shopName: 'TEST_7', devices: {}, closeout: {}, deviceRuns: []};
-  const items = [{publicationKey: 'k', bucket: 'confirmed', platformVideoId: '7123456789012345678',
+  const items = [{publicationKey: 'k', bucket: 'confirmed',
     verifiedAt: view.updatedAt, evidenceRefs: ['urn:tts-daily:evidence:sha256:TEST']},
-    {publicationKey: 'k2', bucket: 'pendingVerification', issueCode: 'PLATFORM_ID_CONFLICT'}];
+    {publicationKey: 'k2', bucket: 'pendingVerification', issueCode: 'INVALID_PUBLICATION_EVIDENCE'}];
   vi.stubGlobal('fetch', vi.fn(async url => new Response(JSON.stringify(String(url).includes('/items')
     ? {items, nextCursor: null, asOf: view.updatedAt} : String(url).includes('/shops/') ? shop
     : {...view, batchId: 'TEST', shops: [shop]}))));
   render(<Inventory root="/tts" auto={false} visible revision={0} />);
   fireEvent.click(await screen.findByText('查看清单'));
-  expect(await screen.findByText('7123456789012345678')).toBeVisible();
-  fireEvent.click(screen.getByText('核验凭据'));
+  fireEvent.click(await screen.findByText('核验凭据'));
   expect(screen.getByText('urn:tts-daily:evidence:sha256:TEST')).toBeVisible();
-  expect(screen.getByText(/作品 ID 已归属其他视频/)).toBeVisible();
+  expect(screen.getByText(/凭据与原运行不符/)).toBeVisible();
   expect(screen.getByText(/请勿重发/)).toBeVisible();
 });

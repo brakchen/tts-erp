@@ -161,7 +161,7 @@ def main() -> int:
                 try:
                     if inventory:
                         inventory_phone.hardware(adb, serial)
-                        proof = inventory_phone.display_observation(phone, payload)
+                        proof = inventory_phone.ui_observation(phone, payload, run_id)
                         return {**facts, **proof, **idle_observation()}
                     code, state = phone.verify(run_id)
                 except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
@@ -231,20 +231,17 @@ def main() -> int:
                 code, state = phone.publish(run_id, before_submit=before_submit,
                                             before_observe=before_observe)
                 facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
-                observation = publication_observation(state, payload.get("expectedAccount") if inventory else None, code)
                 if inventory:
-                    observation.pop("uiReceipt", None)
-                    observation.update(verdict="inconclusive", platformVideoId=None, **idle_observation())
-                facts.update(observation)
-                # A UI receipt without a platform ID cannot establish exact platform identity.
-                result = {"outcome": "submitted" if facts["submissionAttempted"] else "unknown", "facts": facts}
+                    facts.update(inventory_phone.ui_observation(phone, payload, run_id, published=(code, state)))
+                    facts.update(idle_observation())
+                    outcome = "published_verified" if facts["verdict"] == "published" else "unknown"
+                else:
+                    facts.update(publication_observation(state, None, code))
+                    outcome = "submitted" if facts["submissionAttempted"] else "unknown"
+                result = {"outcome": outcome, "facts": facts}
             elif operation == "verify_submission":
                 observed = step("observe", observe)
-                # This outcome reports UI evidence only. The server keeps identity
-                # unresolved without a verified platformVideoId.
                 result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
-                if inventory and observed.get("evidenceRefs"):
-                    result["evidenceRefs"] = observed["evidenceRefs"]
             elif operation in {"precheck_device", "verify_human_resolution"}:
                 def inspect() -> dict[str, Any]:
                     if inventory:

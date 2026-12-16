@@ -108,7 +108,7 @@ export interface DeviceRun extends InventoryCounts {
 }
 export interface InventoryItem {
   publicationKey: string; productId: string; relativePath: string; deviceSerial: string | null;
-  expectedAccount: string | null; bucket: string; issueCode: string | null; platformVideoId: string | null;
+  expectedAccount: string | null; bucket: string; issueCode: string | null;
   verifiedAt?: string | null; evidenceRefs?: string[];
   musicStatus: string | null; deviceOrder: number | null;
 }

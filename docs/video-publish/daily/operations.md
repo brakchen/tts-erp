@@ -148,7 +148,7 @@ DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHO
 
 ### 手机 v2 适配
 
-每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。未通过独立指针评审前，当前子模块缺能力会拒绝新流程。
+每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id、ui_publication_result 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。未通过独立指针评审前，当前子模块缺能力会拒绝新流程。
 
 POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90 秒内 ADB 在线报告作为线索，预检等待 120 秒，无候选 30 秒后复查。运行主机需具备 precheck_device 与 publish_one 的设备授权。已领取动作到期不强制释放设备。
 
@@ -158,7 +158,7 @@ v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取
 
 v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_account、prepare 和 submit 的 observation。许可最长 5 秒，执行端预留 250 毫秒并在点击前复核心跳。进程重启或许可不确定时不重用。submitted_at 采用服务端收到可信点击回执的时间，不能作为作品确认凭证。
 
-失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。核验必须有匹配运行、账号、标记、平台作品 ID 和证据引用；未能确认时保留待核，按 15、60、180 秒有界复查。
+失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。首次发布直接读取手机 CLI 原有 published_verified 状态和 posted 成功回执，复查只运行原机 verify。原提交、运行、账号、唯一文案标记和日志引用一致才计入已确认。核验无需视频 ID、TikTok 官方接口或相关授权。仅点击或核验失败保留待核，确认设备空闲后按 15、60、180 秒有界复查，禁止自动重发。evidenceOnly 补证保留设备隔离。
 
 停用、改绑或删除后，已分配的设备当日阻断，即使重新绑定也不解除。ack 只记接手。交还后提交 request-recheck 时带 expectedVersion、controlReturned=true，观察当前账号并独立检查在途状态。远控不强占 v2 租约。
 
@@ -178,18 +178,4 @@ python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.js
 
 在独立观察事务调用 notifications.inventory_summary，按未知分母、待核、原机等待、未发原因和收尾失败排查，结合 operations_status 查看失联和积压。inventory_alerts 仅注入假接收器，未配置直接跳过。提醒时限、渠道、对象待定。
 
-离线验收见 tests/publishing_daily/test_inventory_flow.py，覆盖三店并行清点、7 号店两机顺序、原机恢复和隔日补证。test_inventory_plan.py 用独立事务竞争提交和远控。协调进程通过 scanConcurrency 和 concurrency 分开限制扫描与设备执行。重启仅重放未确认事件和结束回执，不据此证明原机已空闲。真实作品证据、设备助手及 Windows 无人值守仍需单独验收。
-
-### 作品 ID 与迟到凭据
-
-T22 依赖独立手机仓库提交 b1c04b6d4f524b4cc591d1c0be8a046af000284e。ERP 子模块仍由原指针管理，另行评审。新适配器须识别 display_proof 版本 1。实际执行机须使用受信任的手机项目目录和原有受保护日志。只读核验使用 TikTok Display API 的 user.info.profile 和 video.list，按手机项目 DAILY_PHONE_API.md 在执行主机配置 TK_DISPLAY_TOKENS_FILE。缺授权、私密或未公开、缺标记、翻页不完整或结果不唯一均保持待核，绝不使用本地媒体 ID。确保执行主机和 ERP 时钟准确。
-
-核验核对本地原运行、设备、授权用户名和精确发布标记，分页读取提交后公开作品。ID 始终按字符串传递。最小回执不含完整文案和令牌。SHA-256 保证本地内容与引用一致，不是 TikTok 签名。服务端信任获授权的执行器，复核时间、原运行、字段绑定和数据库唯一约束。未经授权的客户端不得持有执行凭据。无法通过该链证明非公开作品。
-
-以下子命令均使用 python -m tts_erp_v2.publishing.daily.client_cli --journal <原日志文件>，后接下列参数。只读补查使用原发布 actionId，不使用核验动作 ID。
-
-1. lookup-proof --config <适配器配置> --action-id <原动作> 默认仅检查本地记录。另加 --live 才向 Display API 只读查询，不启动手机、不连接 ERP，成功后返回本地 ref。配置中的 legacyPhoneRoot 必须指向已审核的原执行项目。
-2. export-evidence --ref <ref> 离线核对摘要。原机运行目录的同摘要 JSON 可供比对。不要上传整个日志或令牌。
-3. submit-proof --action-id <原动作> --ref <ref> 会向 ERP 提交已有凭据，仅在授权对账时运行。沿用原 reconcile 路由且 evidenceOnly 为真。必须有原店和设备范围、coordinate_daily 权限。此模式只补证，不释放租约、不清除暂停、不重发。平台 ID 冲突时核对原记录，保留待核，严禁手工改 ID。
-
-离线契约样本 tests/publishing_daily/TEST_display_receipt.json 来自手机 test_publication_proof.ProofTests 的模拟传输，不可用于真实验收。
+离线验收见 tests/publishing_daily/test_inventory_flow.py，覆盖三店并行清点、7 号店两机顺序、原机恢复和隔日补证。test_inventory_plan.py 用独立事务竞争提交和远控。协调进程通过 scanConcurrency 和 concurrency 分开限制扫描与设备执行。重启仅重放未确认事件和结束回执，不据此证明原机已空闲。真机回执、设备助手及 Windows 无人值守仍需单独验收。
