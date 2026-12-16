@@ -3,6 +3,7 @@ import { Toast, toastQueue } from '@heroui/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeOutstandingProfit, type ForecastMetrics, type ForecastRun } from './contracts';
+import { reportingDate } from '../../shared/reporting-time';
 import OutstandingProfit from './OutstandingProfit';
 
 const shop = { id: 7, shop_id: 'TEST_7', account_name: 'TEST_甲店', shop_alias: null, platform: 'tiktok', region: 'VN' };
@@ -48,23 +49,91 @@ function shopRow(table: RegExp) {
   return within(within(screen.getByRole('table', { name: table })).getByRole('row', { name: /TEST_甲店/ }));
 }
 
-afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('未结清利润', () => {
-  it('selects the current Vietnam hourly pool and returns to the close', async () => {
+  it('selects the current Vietnam hourly pool and returns to the close immediately', async () => {
     const hourly = { ...official, isOfficial: false, isIntraday: true };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string) => {
       const day = new URL(url, location.origin).searchParams.get('as_of_date');
       return Response.json(day ? { ...response(partial, hourly), runs: [hourly], asOfDate: day } : response());
-    }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
     page();
     await screen.findByText('正式批次');
-    fireEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
-    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+    const today = reportingDate(new Date());
+    await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
     expect(await screen.findByText('盘中批次')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
-    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+    expect(screen.getByLabelText('越南收盘日期')).toHaveValue(today);
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(`as_of_date=${today}`);
+    await userEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
     expect(await screen.findByText('正式批次')).toBeVisible();
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe('/tts/v2/bi/outstanding-profit');
+  });
+
+  it('uses one Vietnam day across midnight for the today shortcut', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-31T16:59:59Z'));
+    const hourly = { ...official, isOfficial: false, isIntraday: true };
+    const fetchMock = vi.fn(async (url: string) => {
+      const day = new URL(url, location.origin).searchParams.get('as_of_date');
+      return Response.json(day ? { ...response(partial, hourly), runs: [hourly], asOfDate: day } : response());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    page();
+    await screen.findByText('正式批次');
+    const checkDay = async (day: string) => {
+      await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+      await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(`as_of_date=${day}`));
+      expect(await screen.findByText('盘中批次')).toBeVisible();
+      expect(screen.getByLabelText('越南收盘日期')).toHaveValue(day);
+    };
+    await checkDay('2026-12-31');
+    vi.setSystemTime(new Date('2026-12-31T17:00:00Z'));
+    await checkDay('2027-01-01');
+  });
+
+  it('resets an inapplicable run on shortcuts and keeps the uncommitted shop draft', async () => {
+    const secondShop = { ...shop, id: 8, shop_id: 'TEST_8', account_name: 'TEST_乙店' };
+    const fetchMock = vi.fn(async (url: string) => {
+      const params = new URL(url, location.origin).searchParams;
+      const day = params.get('as_of_date');
+      const runId = params.get('run_id');
+      const shopPk = params.get('shop_pk');
+      const withShop = (data: ReturnType<typeof response>) => shopPk
+        ? { ...data, rows: [{ ...partial, shopPk: Number(shopPk), shopName: 'TEST_乙店' }] }
+        : data;
+      if (runId === restated.runId) {
+        return Response.json(withShop({ ...response(partial, restated), asOfDate: day ?? base.asOfDate }));
+      }
+      if (day) return Response.json(withShop({ ...response(), asOfDate: day }));
+      return Response.json(base);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<><OutstandingProfit rootPath="/tts" shops={[shop, secondShop]} initialShopPk={null} /><Toast.Provider /></>);
+    expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /预测批次/ }));
+    await userEvent.click(screen.getByRole('option', { name: /重估/ }));
+    expect(await screen.findByText('重估批次')).toBeVisible();
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain(`run_id=${restated.runId}`);
+
+    // 只改店铺草稿，不提交。
+    await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /TEST_乙店/ }));
+    const today = reportingDate(new Date());
+    const before = fetchMock.mock.calls.length;
+    await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(before + 1));
+    const shortcutUrl = String(fetchMock.mock.calls.at(-1)?.[0]);
+    expect(shortcutUrl).toContain(`as_of_date=${today}`);
+    expect(shortcutUrl).not.toContain('run_id=');
+    expect(shortcutUrl).not.toContain('shop_pk=');
+    expect(await screen.findByText('正式批次')).toBeVisible();
+
+    // 未提交的店铺草稿仍保留，点「查询」才应用。
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(before + 2));
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('shop_pk=8');
   });
   it('keeps partial-order reconciliation separate from full-batch values', async () => {
     const fetchMock = vi.fn(async (_url: string) => Response.json(response()));
@@ -223,6 +292,9 @@ describe('未结清利润', () => {
     await userEvent.click(await screen.findByRole('button', { name: '重试' }));
     expect(await screen.findByText(/60 秒后重试/)).toBeVisible();
     expect(screen.getByRole('button', { name: '查询' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '昨日收盘' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '今日动态预测' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

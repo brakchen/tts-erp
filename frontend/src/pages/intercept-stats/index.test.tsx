@@ -59,20 +59,59 @@ describe('combined interception monitoring', () => {
   it('fails closed on missing visibility hints', async () => {
     const fetcher = api(); render(<InterceptMonitor bootstrap={{ ...bootstrap, pageCapabilities: undefined }} />); await act(async () => {}); expect(fetcher).not.toHaveBeenCalled();
   });
-  it('restores URL filters, unbounded range and pagination on browser back', async () => {
+  it('applies quick date ranges immediately and restores URL state on browser back', async () => {
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.old&offset=100');
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     expect(screen.getByLabelText('起始（UTC）')).toHaveValue(''); expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(true);
     const count = fetcher.mock.calls.length;
     await user.click(screen.getByRole('button', { name: '今日' }));
-    expect(fetcher).toHaveBeenCalledTimes(count);
-    expect(window.location.search).not.toContain('range=1');
-    await user.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(window.location.search).toContain('range=1'));
-    expect(fetcher).toHaveBeenCalledTimes(count + 2);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(count + 2));
+    expect(window.location.search).toContain('range=1');
+    expect(window.location.search).toContain('endpoint_host=TEST.old');
+    expect(window.location.search).not.toContain('offset=100');
+    expect(fetcher.mock.calls.slice(-2).every(([url]) => {
+      const params = new URL(url, 'https://test.invalid').searchParams;
+      return params.get('from') === params.get('to') && params.get('endpoint_host') === 'TEST.old' && Number(params.get('offset') ?? 0) === 0;
+    })).toBe(true);
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.restored&offset=100');
     act(() => window.dispatchEvent(new PopStateEvent('popstate')));
     expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.restored'); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('offset=100'));
+  });
+  it('applies quick date ranges on click while keeping applied filters and uncommitted drafts', async () => {
+    window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?range=7&endpoint_host=TEST.applied&offset=100');
+    const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
+    fireEvent.change(screen.getByLabelText('域名（精确）'), { target: { value: 'TEST.draft' } });
+    fireEvent.change(screen.getByLabelText('状态码'), { target: { value: '404' } });
+    const count = fetcher.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '最近 30 天' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(count + 2));
+    expect(window.location.search).toContain('range=30'); expect(window.location.search).toContain('endpoint_host=TEST.applied');
+    expect(window.location.search).not.toContain('TEST.draft'); expect(window.location.search).not.toContain('status=404');
+    expect(window.location.search).not.toContain('offset=100');
+    expect(fetcher.mock.calls.slice(-2).every(([url]) => {
+      const params = new URL(url, 'https://test.invalid').searchParams;
+      return params.get('endpoint_host') === 'TEST.applied' && params.get('status') === null && Boolean(params.get('from')) && Boolean(params.get('to')) && Number(params.get('offset') ?? 0) === 0;
+    })).toBe(true);
+    expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.draft');
+    expect(screen.getByLabelText('状态码')).toHaveValue('404');
+    expect(screen.getByLabelText('截止（UTC）')).toHaveValue(new Date().toISOString().slice(0, 10));
+
+    const after30 = fetcher.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '不限时间' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(after30 + 2));
+    expect(window.location.search).toContain('allTime=true'); expect(window.location.search).not.toContain('range=');
+    expect(window.location.search).not.toContain('from='); expect(window.location.search).not.toContain('to=');
+    expect(screen.getByLabelText('起始（UTC）')).toHaveValue(''); expect(screen.getByLabelText('截止（UTC）')).toHaveValue('');
+    expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.draft'); expect(screen.getByLabelText('状态码')).toHaveValue('404');
+    expect(window.location.search).not.toContain('endpoint_host=TEST.draft'); expect(window.location.search).not.toContain('status=404');
+
+    const afterAllTime = fetcher.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '今日' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(afterAllTime + 2));
+    await user.click(screen.getByRole('button', { name: '今日' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(afterAllTime + 4));
+    expect(window.location.search).toContain('range=1');
+    expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.draft');
   });
   it('rejects reversed dates without changing query or fetching', async () => {
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');

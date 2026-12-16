@@ -44,11 +44,17 @@ export default function InterceptMonitor({ bootstrap }: PageProps) {
     setDraft(trimmed); setDraftRelativeDays(relativeDays); commit({ filters: trimmed, offset: 0, requestId: null, relativeDays }); setRefresh((value) => value + 1);
     if (records) { const region = document.getElementById('records'); region?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); region?.focus({ preventScroll: true }); }
   }
+  function applyDate(days: RelativeDays) {
+    const nextFilters = { ...query.filters, ...(days === null ? { from: '', to: '' } : dateRange(days)) };
+    if (!validFilters(nextFilters)) { notify.warning('请检查筛选条件', '起止日期须有效且起始不晚于截止；状态码填写三位数字。'); return; }
+    setDraft((previous) => ({ ...previous, from: nextFilters.from, to: nextFilters.to })); setDraftRelativeDays(days);
+    commit({ filters: nextFilters, offset: 0, requestId: null, relativeDays: days }); setRefresh((value) => value + 1);
+  }
   if (!canStats && !canRecords) return <p>当前没有拦截监控的页面权限，请联系管理员。</p>;
   return <div className="erp-page">
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">按 UTC 查询采集请求，统计与记录共用筛选范围。</p><Button variant="secondary" onPress={() => { refreshRange(); setRefresh((value) => value + 1); }}>刷新全部</Button></div>
     <form aria-label="拦截监控筛选" className="erp-panel space-y-3" onSubmit={(event) => { event.preventDefault(); apply(draft, false, draftRelativeDays); }}>
-      <div className="flex flex-wrap gap-2">{([1, 7, 30] as const).map((days) => <Button type="button" key={days} size="sm" variant="secondary" onPress={() => { setDraft({ ...draft, ...dateRange(days) }); setDraftRelativeDays(days); }}>{days === 1 ? '今日' : `最近 ${days} 天`}</Button>)}<Button type="button" size="sm" variant="secondary" onPress={() => { setDraft({ ...draft, from: '', to: '' }); setDraftRelativeDays(null); }}>不限时间</Button></div>
+      <div className="flex flex-wrap gap-2">{([1, 7, 30] as const).map((days) => <Button type="button" key={days} size="sm" variant="secondary" onPress={() => applyDate(days)}>{days === 1 ? '今日' : `最近 ${days} 天`}</Button>)}<Button type="button" size="sm" variant="secondary" onPress={() => applyDate(null)}>不限时间</Button></div>
       <div className="flex flex-wrap items-end gap-3">
         {([{ key: 'from', label: '起始（UTC）', type: 'date' }, { key: 'to', label: '截止（UTC）', type: 'date' },
           { key: 'endpoint_host', label: '域名（精确）' }, { key: 'endpoint_path', label: '路径（包含）' }, { key: 'status', label: '状态码' }] as const).map((field) =>

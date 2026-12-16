@@ -88,7 +88,7 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
 
   useEffect(() => {
     if (!dateError) return;
-    const id = toast.warning('请选择越南收盘日期，或选择昨日后点击查询', { timeout: 0 });
+    const id = toast.warning('请选择越南收盘日期，或直接选择昨日收盘', { timeout: 0 });
     return () => { toast.close(id); };
   }, [dateError]);
 
@@ -149,6 +149,19 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
     }
     setQuery({ day: draftDay ?? '', shopPk: draftShop, runId: changed ? null : query.runId });
   };
+  // 日期快捷按钮直接按目标日期查询，只应用自身日期并保留已生效店铺筛选，
+  // 不改动未提交的店铺草稿；目标日期离开当前快照时重设不再适用的批次。
+  const applyShortcut = (day: string | null) => {
+    if (blocked) return;
+    setDateError(false);
+    setDraftDay(day);
+    const targetDay = day ?? '';
+    setQuery({
+      day: targetDay,
+      shopPk: query.shopPk,
+      runId: targetDay === snapshot?.asOfDate ? query.runId : null,
+    });
+  };
 
   return <section className="grid min-w-0 gap-5" aria-label="未结清利润">
     <Card>
@@ -161,14 +174,8 @@ export default function OutstandingProfit({ rootPath, shops, initialShopPk }: {
               aria-invalid={dateError} onClick={openDatePicker} onChange={event => { setDateError(false); setDraftDay(event.target.value); }} />
           </TextField>
           <Button isDisabled={blocked} onPress={submit}>查询</Button>
-          <Button variant="secondary" isDisabled={blocked} onPress={() => {
-            setDateError(false);
-            setDraftDay(null);
-          }}>昨日收盘</Button>
-          <Button variant="secondary" isDisabled={blocked} onPress={() => {
-            setDateError(false);
-            setDraftDay(reportingDate(new Date()));
-          }}>今日动态预测</Button>
+          <Button variant="secondary" isDisabled={blocked} onPress={() => applyShortcut(null)}>昨日收盘</Button>
+          <Button variant="secondary" isDisabled={blocked} onPress={() => applyShortcut(reportingDate(new Date()))}>今日动态预测</Button>
           {snapshot && snapshot.runs.length > 0 && <BatchPicker snapshot={snapshot} disabled={changed || blocked}
             onChange={runId => setQuery({ ...query, day: snapshot.asOfDate, runId })} />}
         </div>

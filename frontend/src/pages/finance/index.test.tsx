@@ -52,16 +52,122 @@ it('removes header lookup and refresh controls and re-reads unchanged filters on
   expect(revisions()).toEqual([0, 1, 2]);
 });
 
-it('keeps shortcut dates in the draft until query applies them', () => {
+it('applies shortcut dates immediately, re-reads on repeat, and keeps all_time for all dates', () => {
   const props = { bootstrap: { rootPath: '' } } as PageProps;
   render(<Finance {...props} />);
-  const ranges = () => reads.mock.calls.filter(([call]) => call.tab === 'overview').map(([call]) => call.query);
-  const initialRange = ranges().at(-1);
-  fireEvent.click(screen.getByRole('button', { name: '昨日' }));
+  const calls = () => reads.mock.calls.filter(([call]) => call.tab === 'overview').map(([call]) => call);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-12-08', end: '2026-12-14', all_time: '' },
+    revision: 0,
+  });
+  click('昨日');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-12-14', end: '2026-12-14', all_time: '' },
+    revision: 1,
+  });
   expect(screen.getByLabelText('开始日期')).toHaveValue('2026-12-14');
   expect(screen.getByLabelText('结束日期')).toHaveValue('2026-12-14');
-  expect(ranges().at(-1)).toEqual(initialRange);
+  expect(screen.queryByText('筛选未应用')).toBeNull();
+  const count = calls().length;
+  click('昨日');
+  expect(calls()).toHaveLength(count + 1);
+  expect(calls().at(-1)).toMatchObject({ revision: 2 });
+  click('近7天');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-12-08', end: '2026-12-14' },
+    revision: 3,
+  });
+  expect(screen.queryByText('筛选未应用')).toBeNull();
+  click('近30天');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-11-15', end: '2026-12-14' },
+    revision: 4,
+  });
+  click('本月');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-12-01', end: '2026-12-15' },
+    revision: 5,
+  });
+  click('上月');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-11-01', end: '2026-11-30' },
+    revision: 6,
+  });
+  expect(screen.queryByText('筛选未应用')).toBeNull();
+  click('全部');
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '', end: '', all_time: 'true' },
+    revision: 7,
+  });
+  expect(screen.getByLabelText('开始日期')).toHaveValue('');
+  expect(screen.getByLabelText('结束日期')).toHaveValue('');
+  expect(screen.queryByText('筛选未应用')).toBeNull();
+});
+
+it('shortcut dates reset the cursor, keep applied filters, and leave other draft fields untouched', () => {
+  const props = { bootstrap: { rootPath: '' } } as PageProps;
+  render(<Finance {...props} />);
+  const readings = () => reads.mock.calls.map(([call]) => call).filter((call) => call.tab === 'statements');
+  const last = () => readings().at(-1);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const shopValue = () => document.querySelector('.select__value')?.textContent;
+  const pickShop = (value: string) => {
+    const select = document.querySelector('[data-testid="hidden-select-container"] select')!;
+    fireEvent.change(select, { target: { value } });
+  };
+  click('账单');
+  fireEvent.change(screen.getByLabelText('列表检索'), { target: { value: 'TEST_1' } });
+  click('搜索');
+  expect(last()).toMatchObject({ query: { q: 'TEST_1' } });
+  click('下一页');
+  expect(last()).toMatchObject({ query: { cursor: 'next' } });
+  expect(screen.getByText(/第 2 页/)).toBeTruthy();
+  pickShop('1');
+  click('昨日');
+  expect(last()).toMatchObject({
+    query: {
+      q: 'TEST_1',
+      start: '2026-12-14',
+      end: '2026-12-14',
+      shop_pk: '',
+      cursor: '',
+    },
+  });
+  expect(screen.getByText(/第 1 页/)).toBeTruthy();
+  expect(shopValue()).toBe('TEST_shop');
+  expect(screen.queryByText('筛选未应用')).toBeTruthy();
+  click('查询');
+  expect(last()).toMatchObject({ query: { shop_pk: '1', q: 'TEST_1' } });
+  expect(screen.queryByText('筛选未应用')).toBeNull();
+  pickShop('__all');
+  click('近7天');
+  expect(last()).toMatchObject({
+    query: {
+      shop_pk: '1',
+      q: 'TEST_1',
+      start: '2026-12-08',
+      end: '2026-12-14',
+      cursor: '',
+    },
+  });
+  expect(shopValue()).toBe('全部店铺');
   expect(screen.getByText('筛选未应用')).toBeTruthy();
+});
+
+it('free date fields still require the query submit to apply', () => {
+  const props = { bootstrap: { rootPath: '' } } as PageProps;
+  render(<Finance {...props} />);
+  const calls = () => reads.mock.calls.filter(([call]) => call.tab === 'overview').map(([call]) => call);
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
+  expect(screen.getByText('筛选未应用')).toBeTruthy();
+  expect(calls().at(-1)).toMatchObject({
+    query: { start: '2026-12-08', end: '2026-12-14' },
+    revision: 0,
+  });
   fireEvent.click(screen.getByRole('button', { name: '查询' }));
-  expect(ranges().at(-1)).toMatchObject({ start: '2026-12-14', end: '2026-12-14' });
+  expect(calls().at(-1)?.query).toMatchObject({ start: '2026-11-05', end: '2026-11-10' });
+  expect(calls().at(-1)?.revision).toBe(1);
+  expect(screen.queryByText('筛选未应用')).toBeNull();
 });

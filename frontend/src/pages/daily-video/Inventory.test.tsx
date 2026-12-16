@@ -35,18 +35,19 @@ it('ignores late previous date and retains the latest successful read on error',
   expect(screen.getByText(/已知应发 19/)).toBeVisible();
 });
 
-it('keeps 今天 in the draft and re-reads an unchanged business date on every query', async () => {
+it('queries immediately when 今天 is clicked and re-reads on every click', async () => {
   const get = vi.fn(async (_url: string) => new Response(JSON.stringify(view)));
   vi.stubGlobal('fetch', get);
   render(<Inventory root="/tts" auto={false} visible revision={0} />);
   expect(await screen.findByText(/已知应发 0/)).toBeVisible();
-  await act(async () => fireEvent.click(screen.getByRole('button', {name: '今天'})));
   expect(get).toHaveBeenCalledTimes(1);
-  await act(async () => fireEvent.click(screen.getByRole('button', {name: '查询'})));
+  await act(async () => fireEvent.click(screen.getByRole('button', {name: '今天'})));
   expect(get).toHaveBeenCalledTimes(2);
   expect(get.mock.calls.at(-1)?.[0]).toBe('/tts/v2/daily-video/days');
-  await act(async () => fireEvent.click(screen.getByRole('button', {name: '查询'})));
+  expect(screen.getByLabelText('业务日期')).toHaveValue('');
+  await act(async () => fireEvent.click(screen.getByRole('button', {name: '今天'})));
   expect(get).toHaveBeenCalledTimes(3);
+  expect(get.mock.calls.at(-1)?.[0]).toBe('/tts/v2/daily-video/days');
 });
 
 it('controls an idle device by serial only with write access', async () => {

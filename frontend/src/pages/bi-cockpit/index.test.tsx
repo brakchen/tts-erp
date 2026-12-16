@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
+import { reportingDate } from '../../shared/reporting-time';
 import BiCockpit from './index';
 import { presetToRange } from './comparison';
 
@@ -45,10 +46,10 @@ const payload = {
     { date: '2026-11-02', gmv: '200.0000', order_count: 2, ad_spend: '9.0000', net_profit: '15.0000', roi_real: '1.6667', roi_breakeven: '2.4000', ad_system_actual_roi: '1.5000', ad_system_breakeven_roi: '1.9000' },
   ],
   shops: [
-    { shop_pk: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', gmv: '1000.0000', order_count: 12, ad_spend: '80.0000' },
+    { shop_pk: 1, shop_id: 'TEST_SHOP', account_name: 'TEST_店铺', shop_alias: null, region: 'VN', gmv: '1000.0000', order_count: 12, ad_spend: '80.0000' },
   ],
   top_spus: [
-    { spu_pk: 9, spu_id: 'SPU-9', title: '测试商品', shop_pk: 1, shop_id: 'TEST_SHOP', shop_name: '测试店铺', net_profit: '120.5000', gmv: '500.0000', ad_spend: '20.0000', roi_real: '1.5000', refund_rate: '0.0100', order_count: 3 },
+    { spu_pk: 9, spu_id: 'SPU-9', title: '测试商品', shop_pk: 1, shop_id: 'TEST_SHOP', shop_name: 'TEST_店铺', net_profit: '120.5000', gmv: '500.0000', ad_spend: '20.0000', roi_real: '1.5000', refund_rate: '0.0100', order_count: 3 },
   ],
 };
 
@@ -58,7 +59,7 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 
 function responses(url: string) {
   if (url.includes('/v2/bi/roi-daily')) return json(payload);
-  if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: '测试店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
+  if (url.includes('/v2/commerce/channel-accounts')) return json([{ id: 1, shop_id: 'TEST_SHOP', account_name: 'TEST_店铺', shop_alias: null, region: 'VN', platform: 'tiktok' }]);
   if (url.includes('/v2/bi/business')) return json(payload);
   throw new Error(`Unexpected request ${url}`);
 }
@@ -144,7 +145,7 @@ describe('business cockpit page', () => {
       ...payload,
       shops: [
         payload.shops[0],
-        { ...payload.shops[0], shop_pk: 2, shop_id: 'TEST_SHOP_2', account_name: '第二店铺' },
+        { ...payload.shops[0], shop_pk: 2, shop_id: 'TEST_SHOP_2', account_name: 'TEST_第二店铺' },
       ],
     };
     const fetchMock = vi.fn(async (url: string) => (url.includes('/v2/bi/business') ? json(twoShops) : responses(url)));
@@ -154,7 +155,7 @@ describe('business cockpit page', () => {
     await screen.findByRole('img', { name: '趋势图占位' });
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
-    expect(screen.queryByRole('button', { name: '切换到 第二店铺' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '切换到 TEST_第二店铺' })).toBeNull();
   });
 
   it('applies an explicit start and end date only after 查询', async () => {
@@ -376,69 +377,136 @@ describe('business cockpit page', () => {
     const buttons = within(screen.getByRole('group', { name: '对比周期' })).getAllByRole('button');
     expect(buttons[0]).toHaveAccessibleName('今天');
     expect(buttons[1]).toHaveAccessibleName('昨天');
+    const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes(path));
+    const requestParams = (path: string) => {
+      const request = reads(path).at(-1);
+      return new URL(request ?? '', location.origin).searchParams;
+    };
     const checkDay = async (day: string) => {
-      const count = fetchMock.mock.calls.length;
+      const business = reads('/v2/bi/business').length;
+      const roi = reads('/v2/bi/roi-daily').length;
       await userEvent.click(buttons[0]);
-      expect(fetchMock).toHaveBeenCalledTimes(count);
+      await waitFor(() => {
+        expect(reads('/v2/bi/business')).toHaveLength(business + 1);
+        expect(reads('/v2/bi/roi-daily')).toHaveLength(roi + 1);
+      });
       expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByLabelText('开始日期')).toHaveValue(day);
       expect(screen.getByLabelText('结束日期')).toHaveValue(day);
-      await userEvent.click(screen.getByRole('button', { name: '查询' }));
+      for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
+        const params = requestParams(path);
+        expect(params.get('start_date')).toBe(day);
+        expect(params.get('end_date')).toBe(day);
+        expect(params.has('through_yesterday')).toBe(false);
+      }
+      // 重复点击同一个快捷周期仍重新读取两个接口。
+      const businessAfter = reads('/v2/bi/business').length;
+      const roiAfter = reads('/v2/bi/roi-daily').length;
+      await userEvent.click(buttons[0]);
       await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledTimes(count + 2);
-        for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
-          const request = fetchMock.mock.calls.filter(([url]) => url.includes(path)).at(-1);
-          const params = new URL(request?.[0] ?? '', location.origin).searchParams;
-          expect(params.get('start_date')).toBe(day);
-          expect(params.get('end_date')).toBe(day);
-          expect(params.has('through_yesterday')).toBe(false);
-        }
+        expect(reads('/v2/bi/business')).toHaveLength(businessAfter + 1);
+        expect(reads('/v2/bi/roi-daily')).toHaveLength(roiAfter + 1);
       });
+      for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
+        const params = requestParams(path);
+        expect(params.get('start_date')).toBe(day);
+        expect(params.get('end_date')).toBe(day);
+      }
     };
     await checkDay('2026-12-31');
     vi.setSystemTime(new Date('2026-12-31T17:00:00Z'));
     await checkDay('2027-01-01');
   });
 
-  it('backfills preset drafts and applies them to both sections only after 查询', async () => {
+  it('applies preset buttons immediately to both sections without waiting for 查询', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
+    const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes(path));
+    const clickPreset = async (name: string) => {
+      const business = reads('/v2/bi/business').length;
+      const roi = reads('/v2/bi/roi-daily').length;
+      await userEvent.click(screen.getByRole('button', { name }));
+      await waitFor(() => {
+        expect(reads('/v2/bi/business')).toHaveLength(business + 1);
+        expect(reads('/v2/bi/roi-daily')).toHaveLength(roi + 1);
+      });
+    };
 
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => url.includes('start_date=2026-11-05'))).toBe(true));
-    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('start_date=2026-11-05'))
+    await waitFor(() => expect(reads('/v2/bi/business').at(-1)).toContain('start_date=2026-11-05'));
+    expect(reads('/v2/bi/business').filter(url => url.includes('start_date=2026-11-05'))
       .every(url => !url.includes('through_yesterday'))).toBe(true);
 
-    let count = fetchMock.mock.calls.length;
-    await userEvent.click(screen.getByRole('button', { name: '全部时间' }));
-    expect(fetchMock).toHaveBeenCalledTimes(count);
+    await clickPreset('全部时间');
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
-    await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(count + 2));
-    const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
-    expect(cockpitCalls.at(-1)).not.toContain('start_date=');
-    expect(cockpitCalls.at(-1)).not.toContain('end_date=');
-    const comparisonCalls = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
-    expect(comparisonCalls().at(-1)).not.toContain('start_date=');
-    expect(comparisonCalls().at(-1)).not.toContain('through_yesterday');
+    expect(reads('/v2/bi/business').at(-1)).not.toContain('start_date=');
+    expect(reads('/v2/bi/business').at(-1)).not.toContain('end_date=');
+    expect(reads('/v2/bi/roi-daily').at(-1)).not.toContain('start_date=');
+    expect(reads('/v2/bi/roi-daily').at(-1)).not.toContain('through_yesterday');
 
-    count = fetchMock.mock.calls.length;
-    await userEvent.click(screen.getByRole('button', { name: '最近一个月' }));
-    expect(fetchMock).toHaveBeenCalledTimes(count);
+    await clickPreset('最近一个月');
     const month = presetToRange('month');
     expect(screen.getByLabelText('开始日期')).toHaveValue(month?.start);
     expect(screen.getByLabelText('结束日期')).toHaveValue(month?.end);
-    await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(count + 2));
-    expect(comparisonCalls().at(-1)).toContain('start_date=');
+    for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
+      expect(reads(path).at(-1)).toContain(`start_date=${month?.start}`);
+      expect(reads(path).at(-1)).toContain(`end_date=${month?.end}`);
+    }
     expect(screen.getByRole('button', { name: '最近一个月' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('applies a preset only to its date while keeping the applied shop and the uncommitted shop draft', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/v2/commerce/channel-accounts')) {
+        return json([
+          { id: 1, shop_id: 'TEST_SHOP', account_name: 'TEST_店铺', shop_alias: null, region: 'VN', platform: 'tiktok' },
+          { id: 2, shop_id: 'TEST_SHOP_2', account_name: 'TEST_第二店铺', shop_alias: null, region: 'VN', platform: 'tiktok' },
+        ]);
+      }
+      return responses(url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Cockpit {...props} />);
+    await screen.findByRole('img', { name: '趋势图占位' });
+    const reads = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes(path));
+
+    await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /TEST_店铺/ }));
+    expect(reads('/v2/bi/business').every(url => !url.includes('shop_pk='))).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(reads('/v2/bi/business').at(-1)).toContain('shop_pk=1'));
+
+    // 只改店铺草稿，不点查询提交。
+    await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /TEST_第二店铺/ }));
+    const yesterday = presetToRange('yesterday');
+    const business = reads('/v2/bi/business').length;
+    const roi = reads('/v2/bi/roi-daily').length;
+    await userEvent.click(screen.getByRole('button', { name: '昨天' }));
+    await waitFor(() => {
+      expect(reads('/v2/bi/business')).toHaveLength(business + 1);
+      expect(reads('/v2/bi/roi-daily')).toHaveLength(roi + 1);
+    });
+    for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
+      const latest = reads(path).at(-1) ?? '';
+      expect(latest).toContain(`start_date=${yesterday?.start}`);
+      expect(latest).toContain(`end_date=${yesterday?.end}`);
+      expect(latest).toContain('shop_pk=1');
+      expect(latest).not.toContain('shop_pk=2');
+    }
+
+    // 未提交的店铺草稿仍保留，点「查询」才应用。
+    const beforeBusiness = reads('/v2/bi/business').length;
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(reads('/v2/bi/business')).toHaveLength(beforeBusiness + 1));
+    expect(reads('/v2/bi/business').at(-1)).toContain('shop_pk=2');
   });
 
   it('applies the shop filter to the cockpit request and the comparison rows', async () => {
@@ -447,18 +515,18 @@ describe('business cockpit page', () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes('/v2/bi/business')) return json({ ...payload, comparison: { defaultPurchaseUnitCost: '40', rows: [
         { ...row, name: '全部店铺', shopPk: null },
-        { ...row, name: '测试店铺', shopPk: 1 },
-        { ...row, name: '第二店铺', shopPk: 2 },
+        { ...row, name: 'TEST_店铺', shopPk: 1 },
+        { ...row, name: 'TEST_第二店铺', shopPk: 2 },
       ] } });
       return responses(url);
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
-    await screen.findByRole('rowheader', { name: '第二店铺' });
+    await screen.findByRole('rowheader', { name: 'TEST_第二店铺' });
 
     await userEvent.click(screen.getByRole('button', { name: /店铺/ }));
-    await userEvent.click(screen.getByRole('option', { name: /测试店铺/ }));
+    await userEvent.click(screen.getByRole('option', { name: /TEST_店铺/ }));
     // 改店铺只动草稿，点「查询」才提交。
     expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => !url.includes('shop_pk='))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
@@ -469,8 +537,8 @@ describe('business cockpit page', () => {
     });
     // 对比表只保留总计行与选中店铺行。
     expect(screen.getByRole('rowheader', { name: '全部店铺' })).toBeVisible();
-    expect(screen.getByRole('rowheader', { name: '测试店铺' })).toBeVisible();
-    expect(screen.queryByRole('rowheader', { name: '第二店铺' })).toBeNull();
+    expect(screen.getByRole('rowheader', { name: 'TEST_店铺' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'TEST_第二店铺' })).toBeNull();
   });
 });
 
@@ -492,27 +560,33 @@ it('loads the independent Vietnam-close forecast tab on demand and preserves the
   expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
 });
 
-it('keeps outstanding-profit date shortcuts in the draft until 查询', async () => {
-  const fetchMock = vi.fn(async (url: string) => url.includes('/v2/bi/outstanding-profit')
-    ? json({ asOfDate: '2026-12-11', knownAt: '2026-12-12T02:00:00Z', currency: 'CNY', timeZone: 'Asia/Ho_Chi_Minh',
-      run: null, runs: [], totals: null, rows: [] })
-    : responses(url));
+it('queries outstanding-profit date shortcuts immediately', async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (!url.includes('/v2/bi/outstanding-profit')) return responses(url);
+    const day = new URL(url, location.origin).searchParams.get('as_of_date') ?? '2026-12-11';
+    return json({ asOfDate: day, knownAt: '2026-12-12T02:00:00Z', currency: 'CNY', timeZone: 'Asia/Ho_Chi_Minh',
+      run: null, runs: [], totals: null, rows: [] });
+  });
   vi.stubGlobal('fetch', fetchMock);
   render(<Cockpit {...props} />);
   await userEvent.click(screen.getByRole('tab', { name: '未结清利润' }));
   expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
   const reads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/outstanding-profit'));
   let count = reads().length;
+  const today = reportingDate(new Date());
   await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
-  expect(reads()).toHaveLength(count);
-  const day = (screen.getByLabelText('越南收盘日期') as HTMLInputElement).value;
-  await userEvent.click(screen.getByRole('button', { name: '查询' }));
   await waitFor(() => expect(reads()).toHaveLength(count + 1));
-  expect(reads().at(-1)).toContain(`as_of_date=${day}`);
+  expect(reads().at(-1)).toContain(`as_of_date=${today}`);
+  expect(screen.getByLabelText('越南收盘日期')).toHaveValue(today);
+  expect(await screen.findByText(new RegExp(`${today}.*暂无.*预测`))).toBeVisible();
+  // 重复点击仍重新读取。
+  count = reads().length;
+  await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+  await waitFor(() => expect(reads()).toHaveLength(count + 1));
+  expect(reads().at(-1)).toContain(`as_of_date=${today}`);
   count = reads().length;
   await userEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
-  expect(reads()).toHaveLength(count);
-  await userEvent.click(screen.getByRole('button', { name: '查询' }));
   await waitFor(() => expect(reads()).toHaveLength(count + 1));
   expect(reads().at(-1)).not.toContain('as_of_date=');
+  expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
 });

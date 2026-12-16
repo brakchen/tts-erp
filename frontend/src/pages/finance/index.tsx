@@ -258,6 +258,17 @@ function Center({
     change({ ...screen, range: r, cursors: [] });
     setReadRevision((value) => value + 1);
   };
+  const pickRange = (start: string, end: string) => {
+    pastRef.current = [];
+    scrolls.current = [];
+    remember([]);
+    const next: Screen = { ...screen, range: { ...range, start, end }, cursors: [] };
+    set(next);
+    edit((d) => ({ ...d, start, end }));
+    frames([]);
+    save(next);
+    setReadRevision((value) => value + 1);
+  };
   const filter = (update: Query) => change({ ...screen, filters: { ...filters, ...update }, cursors: [] });
   const dirty = JSON.stringify(draft) !== JSON.stringify(range);
   const choose = (key: string, title: string, values: string) => (
@@ -368,7 +379,7 @@ function Center({
             key={name}
             aria-pressed={draft.start === start && draft.end === end}
             variant={draft.start === start && draft.end === end ? 'secondary' : 'ghost'}
-            onPress={() => edit({ ...draft, start, end })}
+            onPress={() => pickRange(start, end)}
           >
             {name}
           </Button>

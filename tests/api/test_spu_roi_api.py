@@ -5143,26 +5143,41 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
 
 
 def test_spu_roi_all_date_preset_clears_both_bounds():
-    """A preset clears both draft inputs; explicit query applies the empty bounds."""
+    """A preset applies its clicked snapshot immediately and clears both bounds for all history."""
     page = _react_profitability_source("index.tsx")
-    preset = re.search(r"function preset\([^)]*\)\s*\{([^}]+)\}", page)
+    preset = re.search(r"function preset\([^)]*\)\s*\{(.*?)\n  \}", page, re.DOTALL)
     assert preset is not None
     compact_preset = re.sub(r"\s+", "", preset[1])
-    for call in ("setDateStart(start)", "setDateEnd(end)", "setDatePreset(presetId)"):
+    for call in (
+        "setDateStart(start)",
+        "setDateEnd(end)",
+        "setDatePreset(presetId)",
+        "applyReport(query.spuIds,query.keyword??'',{start,end,presetId})",
+    ):
         assert call in compact_preset
     assert "flushDates" not in compact_preset and "scheduleDates" not in compact_preset
     assert "setTimeout" not in compact_preset
     assert "function flushDates" not in page and "dateTimer" not in page
+    today_fn = re.search(r"function selectToday\(\)\s*\{([^}]+)\}", page)
+    assert today_fn is not None
+    compact_today = re.sub(r"\s+", "", today_fn[1])
+    assert "constday=reportingDate(newDate())" in compact_today
+    assert "preset(day,day,'today')" in compact_today
     compact_page = re.sub(r"\s+", "", page)
     for call in (
-        "url.searchParams.set('w_start',dateStart)",
-        "url.searchParams.set('w_end',dateEnd)",
-        "wStart:dateStart,wEnd:dateEnd",
-        "datesTouched:true,presetId:datePreset",
+        "conststart=dates?dates.start:dateStart;",
+        "constend=dates?dates.end:dateEnd;",
+        "constpresetId=dates?dates.presetId:datePreset;",
+        "if(blocked||invertedDates(start,end))return;",
+        "url.searchParams.set('w_start',start)",
+        "url.searchParams.set('w_end',end)",
+        "wStart:start,wEnd:end",
+        "datesTouched:true,presetId,offset:0",
         "setRevision((value)=>value+1)",
         "onApply={applyReport}",
     ):
         assert call in compact_page
+    assert "blocked||dateInverted" not in compact_page
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '全部历史', start: '', end: ''" in query
     assert "id === 'today' ? selectToday : () => preset(start, end, id)" in page
