@@ -80,6 +80,12 @@ func (p *panel) buildPages() {
 	p.button("config", "save", "保存本机设置", 176, 486, 146)
 	p.button("config", "discard", "放弃修改", 330, 486, 110)
 	p.label("config", "draft", "", 455, 492, -14)
+	p.label("updates", "software", "", 24, 150, -22)
+	p.label("updates", "progress", "", 24, 195, -22)
+	p.label("updates", "checked", "", 24, 240, -22)
+	p.button("updates", "checkUpdate", "检查更新", 24, 295, 146)
+	p.button("updates", "deferUpdate", "推迟一小时", 185, 295, 146)
+	p.label("updates", "hint", "后台自动安装。远控进行中或有未保存的设置时自动等待。", 24, 360, -22)
 	p.label("logs", "logTitle", "运行日志", 24, 148, -190)
 	p.button("logs", "export", "导出诊断", -172, 138, 150)
 	p.add("logs", "events", "EDIT", "", 22, 190, -22, -52, win.ES_READONLY|win.ES_MULTILINE|win.WS_VSCROLL|win.ES_AUTOVSCROLL)
@@ -106,7 +112,7 @@ func (p *panel) navigate(page string) {
 		p.fields["again"].ShowWindow(co.SW_HIDE)
 	}
 	if page == "pair" {
-		for _, key := range []string{"devicesTab", "logsTab", "configTab", "host", "refresh"} {
+		for _, key := range []string{"devicesTab", "updatesTab", "logsTab", "configTab", "host", "refresh"} {
 			p.fields[key].ShowWindow(co.SW_HIDE)
 		}
 		if enterPair {
@@ -114,7 +120,7 @@ func (p *panel) navigate(page string) {
 		}
 	}
 	if page == "edit" {
-		p.enable(false, "devicesTab", "configTab", "logsTab", "refresh", "again")
+		p.enable(false, "devicesTab", "configTab", "updatesTab", "logsTab", "refresh", "again")
 	} else {
 		p.enable(true, "refresh", "again")
 	}
@@ -168,6 +174,10 @@ func (p *panel) event(k string, code int) {
 		return
 	}
 	switch k {
+	case "checkUpdate":
+		p.ask("update.check", nil, nil)
+	case "deferUpdate":
+		p.ask("update.defer", nil, nil)
 	case "refresh":
 		p.start()
 	case "again":
@@ -331,6 +341,9 @@ func (p *panel) render() {
 	}
 	p.put("live", fmt.Sprintf("当前远控    %d 路", len(rows)))
 	p.list("sessions", rows, sel)
+	p.put("software", "当前版本  "+s.ClientVersion+"    ·    内部稳定版")
+	p.put("progress", s.UpdateMessage)
+	p.put("checked", "上次检查  "+s.LastCheck)
 	p.put("source", fmt.Sprintf("%s     当前 v%d / 目标 v%d", p.cfg.Source, s.AppliedVersion, s.TargetVersion))
 	p.put("period", fmt.Sprintf("实际状态上报 %d 秒    ·    配置轮询 %d 秒    %s", s.PresenceSeconds, s.PollSeconds, s.why()))
 	result := ""

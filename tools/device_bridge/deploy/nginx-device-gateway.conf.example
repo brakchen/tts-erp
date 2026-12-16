@@ -21,7 +21,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_next_upstream off;
     }
-    location ~ ^/tts/v2/device-agents/(enroll|viewer|me/(boots|credentials/rotate|heartbeat|config|config-acks|channel|stream))$ {
+    location ~ ^/tts/v2/device-agents/(enroll|viewer|me/(boots|credentials/rotate|heartbeat|config|config-acks|updates(/(prepare|events|package))?|channel|stream))$ {
         access_log off;
         error_log /dev/null;
         if ($args != "") { return 400; }

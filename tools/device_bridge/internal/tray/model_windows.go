@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 	"github.com/lxn/win"
@@ -104,6 +105,10 @@ func (p *panel) start() {
 	p.ask("status", nil, nil)
 }
 func (p *panel) tick() {
+	if p.unsaved && time.Since(p.editPulse) > 3*time.Second {
+		p.editPulse = time.Now()
+		go localapi.Call(context.Background(), localapi.Request{ID: "draft", Op: "update.editing"})
+	}
 	now := time.Now()
 	if !p.expiry.IsZero() && !now.Before(p.expiry) {
 		p.forget()
@@ -226,6 +231,10 @@ func (p *panel) reply(raw []byte) {
 			p.ask("logs", nil, nil)
 			return
 		}
+	case "update.check":
+		p.note("已请求检查更新")
+	case "update.defer":
+		p.note("已请求推迟一小时")
 	case "logs":
 		var lines []string
 		if !decode(&lines) {

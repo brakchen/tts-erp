@@ -1,5 +1,7 @@
 # TTS 设备助手 x64
 
+Windows x64 从 2.0.18 内部版起支持空闲更新。首次覆盖安装后沿用原有连接。ERP 客户机的「软件更新」提供发布和撤回，撤回不会降级已经安装的版本。
+
 本目录只含设备助手。保留原桥接，禁止让两个上报源同时管理同一部设备。发行前由组织独立核对安装脚本、签名和外部校验值。DEVELOPMENT 表示未签名，仅限隔离测试。包内无 ERP Key、配对码、机器身份或管理员密码。首次使用时粘贴读写或管理员 API Token，点击「连接 ERP」。ERP 自动按注册时的 Token 权限确定店铺范围。请在 ERP 后台管理手机与店铺绑定。后续使用独立的主机凭证。首次连接需先更新 ERP 服务端。
 
 ## 自动上报与排查
@@ -10,7 +12,7 @@
 
 ## Windows
 
-安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略和管理员权限。设备助手使用 Windigo 原生 Windows 控件，无需额外安装浏览器运行时。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。正式包需验证安装脚本 Authenticode、可信证书链和 SHA256SUMS.p7s 分离签名。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
+安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略和管理员权限。设备助手使用 Windigo 原生 Windows 控件，无需额外安装浏览器运行时。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。内部版通过固定的发布者证书验证签名清单和文件，首次安装可能出现 Windows 未知发布者提示。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
 
 默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，EXE 可取消登录启动和安装后打开窗口。未注册时同账户提权可直接进入管理窗口，也可稍后注册。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。交互安装或更新默认将当前桌面用户加入本机 TtsDeviceAgentUsers，无需单独确认。静默安装未指定 -LaunchTray 时不自动授权。服务启动时读取直接用户成员，若组无法枚举或使用嵌套组，需重新登录。组成员变动后重启服务并重新登录以刷新访问权限。操作员能查看、暂停和断开。管理操作需右键托盘并选「以管理员身份打开管理窗口」，使用结束后关闭该窗口。
 

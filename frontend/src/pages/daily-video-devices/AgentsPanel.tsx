@@ -1,3 +1,4 @@
+import { AgentUpdates } from './AgentUpdates';
 import { ReadToast } from '../../shared/read-toast';
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
@@ -146,6 +147,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         </div>)}
     </article>}
     {!id && page && <>
+      <AgentUpdates root={root} />
       {!page.items.length && <p>暂无客户机</p>}
       {page.items.map(h => <article key={h.agentId} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
         <div><h2>{h.displayName} · {h.os}</h2>

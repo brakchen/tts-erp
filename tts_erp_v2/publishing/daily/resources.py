@@ -6,15 +6,17 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyHold,
     DailyResourceLease,
 )
-from tts_erp_v2.publishing.daily.repository import database_now
+from tts_erp_v2.publishing.daily.repository import database_now, maintenance
 
 
-def device_blocked(session, serial: str) -> bool:
+def device_blocked(session, serial: str, *, owner=None) -> bool:
     """Caller holds publishing.device_lock._lock_device_slot before checking.
 
     Expired leases remain occupied until reconciled. A human hold survives both
     process restarts and the worker relinquishing its lease.
     """
+    if maintenance(session, serial, owner):
+        return True
     resource = session.get(DailyResourceLease, "device:" + serial)
     if resource and resource.state != "idle":
         return True

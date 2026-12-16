@@ -1,8 +1,9 @@
 package tray
 
 type Status struct {
-	State, ActiveSession, SyncError string
-	Paused                          bool
+	ClientVersion, UpdateMessage, LastCheck string
+	State, ActiveSession, SyncError         string
+	Paused                                  bool
 }
 
 func (s Status) Label() string {

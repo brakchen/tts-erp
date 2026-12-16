@@ -4,6 +4,7 @@ import (
 	"github.com/lxn/win"
 	"github.com/rodrigocfd/windigo/co"
 	native "github.com/rodrigocfd/windigo/win"
+	"time"
 )
 
 type control struct {
@@ -12,6 +13,7 @@ type control struct {
 	x, y, w, height int // negative origins anchor to right/bottom, negative dimensions specify margins
 }
 type panel struct {
+	editPulse time.Time
 	*shell
 	dpi        int
 	font, bold native.HFONT
@@ -83,7 +85,7 @@ func (p *panel) show(page string) {
 			c.h.ShowWindow(co.SW_HIDE)
 		}
 	}
-	for _, tab := range []string{"devices", "config", "logs"} {
+	for _, tab := range []string{"devices", "config", "logs", "updates"} {
 		p.fields[tab+"Tab"].EnableWindow(page != tab)
 	}
 }
@@ -114,6 +116,7 @@ func newPanel(s *shell, dpi int) (*panel, error) {
 	p.button("", "hide", "收起", -120, 12, 96)
 	p.button("", "devicesTab", "设备管理", 22, 60, 122)
 	p.button("", "configTab", "参数配置", 152, 60, 122)
+	p.button("", "updatesTab", "软件更新", 412, 60, 122)
 	p.button("", "logsTab", "运行日志", 282, 60, 122)
 	p.label("", "feedback", "", 22, 106, -18)
 	p.label("", "host", "", 22, -31, -18)

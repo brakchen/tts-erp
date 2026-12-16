@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 248 |
-| 操作（method × path） | 273 |
-| 模型（components.schemas） | 159 |
+| 路径 | 249 |
+| 操作（method × path） | 275 |
+| 模型（components.schemas） | 160 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 7 / readonly 117 / readwrite 140 / admin 9
+角色分布：公开 7 / readonly 117 / readwrite 140 / admin 11
 
 ## 端点
 
@@ -2776,6 +2776,29 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → object |
+
+### `GET /v2/device-agents/updates` — Release Status
+
+- 角色：`admin`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
+### `POST /v2/device-agents/updates` — Release Control
+
+- 角色：`admin`
+
+请求体（必填）：`application/json` → `Rollout`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/device-agents/{agentId}` — Detail
 
@@ -6951,6 +6974,15 @@ admin that triggered a particular change.
 | name | string nullable | 否 | maxLength=64 |
 | apiTier | string nullable | 否 | — |
 | permissions | array<string> nullable | 否 | — |
+
+### `Rollout`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| generation | integer | 是 | min=0.0, exclusiveMax=9.223372036854776e+18 |
+| version | string | 是 | pattern='^(?:0\|[1-9][0-9]{0,3})(?:\\.(?:0\|[1-9][0-9]{0,3})){2}$' |
+| state | string enum[active, withdrawn] | 是 | — |
 
 ### `Run`
 

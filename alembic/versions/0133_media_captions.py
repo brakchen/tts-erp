@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0132_media_captions"
-down_revision = "0131_agent_auto_control"
+revision = "0133_media_captions"
+down_revision = "0132_agent_updates"
 branch_labels = None
 depends_on = None
 
