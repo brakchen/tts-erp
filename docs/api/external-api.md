@@ -32,6 +32,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Discover every route | `GET /endpoints` | public |
 | Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
+| Register an Android device agent or list eligible shops | `POST /v2/device-agents/register`, `GET /v2/device-agents/register/shops` | **readwrite** or admin API key only. Existing seller scope applies. Agent administration still requires an admin session and device page access. |
 | List shops (→ internal `shop_pk`) | `GET /v2/commerce/channel-accounts` | readonly |
 | Look up shop by upstream shop_id | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | readonly — see [`docs/api/channel-accounts-by-external.md`](channel-accounts-by-external.md) |
 | List / get TikTok products (SPU) | `GET /v2/commerce/channel-products[/{id}[/variants]]` | readonly |

@@ -256,7 +256,7 @@ func explain(code string) string {
 	labels := map[string]string{
 		"STALE_EPOCH": "启动代次已失效，请检查重复实例后重启服务", "ERP_HTTP_404": "接口不存在，请核对 ERP 地址和服务部署", "INVALID_TOKEN_INPUT": "请核对 ERP 地址和 Token",
 		"ERP_TOKEN_INVALID":        "Token 已失效或填写错误",
-		"ADMIN_TOKEN_REQUIRED":     "需要具有管理员权限的 ERP API Token",
+		"READWRITE_TOKEN_REQUIRED": "需要具有读写或管理员权限的 ERP API Token",
 		"REGISTRATION_UNAVAILABLE": "未找到连接接口，请检查 ERP 地址或更新服务端",
 		"REGISTRATION_CONFLICT":    "本机注册记录冲突，请核对 ERP 主机记录",
 		"SHOP_DENIED":              "此 Token 没有可用店铺，请在 ERP 后台检查权限",

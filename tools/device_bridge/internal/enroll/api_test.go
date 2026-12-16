@@ -11,6 +11,23 @@ import (
 	"time"
 )
 
+func TestRegistrationPermissionErrors(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"detail":"requires readwrite"}`, "READWRITE_TOKEN_REQUIRED"},
+		{`{"detail":{"code":"SHOP_DENIED"}}`, "SHOP_DENIED"},
+	} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		defer server.Close()
+		err := exchange(t.Context(), server.Client(), server.URL, "TEST_token", struct{}{}, nil)
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("got %v, want %s", err, tc.want)
+		}
+	}
+}
+
 func TestRegisterERP(t *testing.T) {
 	key := "TEST_ERP_API_SECRET"
 	dir := t.TempDir()

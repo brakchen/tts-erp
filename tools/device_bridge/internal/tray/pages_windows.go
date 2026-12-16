@@ -88,7 +88,7 @@ func (p *panel) buildPages() {
 	p.put("base", "https://chen.daqiangplatform.com/tts")
 	p.input("pair", "token", "ERP API Token", 231, 2048, win.ES_PASSWORD)
 	p.input("pair", "machine", "电脑名称", 277, 64, 0)
-	p.label("pair", "privacy", "使用管理员 API Token 连接。手机与店铺的绑定在 ERP 后台管理。", 176, 332, -22)
+	p.label("pair", "privacy", "使用读写或管理员 API Token 连接。手机与店铺绑定在 ERP 后台管理。", 176, 332, -22)
 	p.button("pair", "register", "连接 ERP", 176, 394, 160)
 	p.button("pair", "later", "稍后连接", 350, 394, 128)
 	p.send = p.dispatch

@@ -109,6 +109,11 @@ def required_role(method: str, route_path: str) -> Role | None:
         return Role.READWRITE
     if path.startswith("/miaoshou/callback"):
         return None
+    if (normalized_method, path) in {
+        ("POST", "/v2/device-agents/register"),
+        ("GET", "/v2/device-agents/register/shops"),
+    }:
+        return Role.READWRITE
     if path == "/v2/device-agents" or path.startswith("/v2/device-agents/"):
         return Role.ADMIN
     if path.startswith("/v2/daily-video/"):

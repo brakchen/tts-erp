@@ -26,7 +26,7 @@ func exchange(ctx context.Context, h *http.Client, base, key string, body, out a
 		if r.Code == "SHOP_DENIED" {
 			return errors.New("SHOP_DENIED")
 		}
-		return errors.New("ADMIN_TOKEN_REQUIRED")
+		return errors.New("READWRITE_TOKEN_REQUIRED")
 	case 404:
 		return errors.New("REGISTRATION_UNAVAILABLE")
 	case 409:
