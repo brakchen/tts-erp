@@ -12,6 +12,22 @@ param(
 )
 $ErrorActionPreference='Stop'
 $name='TtsDeviceAgent'
+$internal=$TrustedThumbprint -eq '82CB06564E9ED24193124DE9B2C890BEA83F3FB0'
+$taskName='TtsDeviceAgentUpdate'
+$taskRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'TtsDeviceUpdater'
+function Install-UpdateTask {
+    if (!(Test-Path -LiteralPath $taskRoot)) { New-AgentRoot $taskRoot }
+    if ((Get-Item -LiteralPath $taskRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+    Assert-AgentRoot $taskRoot
+    $path=Join-Path $taskRoot 'updater.exe'
+    Copy-Item -LiteralPath "$PSScriptRoot/updater.exe" -Destination $path -Force
+    & $path --bind
+    if ($LASTEXITCODE -ne 0) { throw 'INSTALL_ROOT_CHANGED' }
+    $action=New-ScheduledTaskAction -Execute $path -WorkingDirectory $taskRoot
+    $timer=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName $taskName -Action $action -User SYSTEM -RunLevel Highest -Settings $settings -Trigger @($timer,(New-ScheduledTaskTrigger -AtStartup)) -Force | Out-Null
+}
 function Resolve-AgentRoot([string]$Path) {
     $Path=$Path.TrimEnd('\')
     if ($Path -notmatch '^[a-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|\x00-\x1F]' -or
@@ -59,11 +75,13 @@ function Confirm-AgentPackage([string]$Dir) {
         else { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
         $cms=[Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($manifest)),$true)
         $cms.Decode([IO.File]::ReadAllBytes("$manifest.p7s"))
-        $cms.CheckSignature($false)
+        $cms.CheckSignature($internal)
         if ($cms.SignerInfos.Count -ne 1 -or $cms.SignerInfos[0].Certificate.Thumbprint -ne $TrustedThumbprint) { throw 'PUBLISHER_MISMATCH' }
-        foreach($file in 'setup.ps1','install-device-agent.ps1','agent.exe','agentctl.exe','tray.exe'){
+        $signedFiles=@('setup.ps1','install-device-agent.ps1','agent.exe','agentctl.exe','tray.exe')
+        if ($internal) { $signedFiles+='updater.exe' }
+        foreach($file in $signedFiles){
             $signed=Get-AuthenticodeSignature -LiteralPath "$Dir/$file"
-            if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.Thumbprint -ne $TrustedThumbprint) { throw 'SIGNATURE_INVALID' }
+            if ((!$internal -and $signed.Status -ne 'Valid') -or $signed.SignerCertificate.Thumbprint -ne $TrustedThumbprint) { throw 'SIGNATURE_INVALID' }
         }
     }
     $files=@{}
@@ -77,6 +95,7 @@ function Confirm-AgentPackage([string]$Dir) {
     foreach($file in 'agent.exe','agentctl.exe','tray.exe','setup.ps1','install-device-agent.ps1','VERSION','platform-tools/adb.exe','platform-tools/AdbWinApi.dll','platform-tools/AdbWinUsbApi.dll','assets/scrcpy-server-v3.3.3'){
         if (!$files[$file]) { throw "MISSING $file" }
     }
+    if ($internal -and !$AllowDevelopment -and !$files['updater.exe']) { throw 'MISSING_UPDATER' }
     foreach($item in Get-ChildItem -LiteralPath $Dir -Recurse -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_POINT' }
         $rel=$item.FullName.Substring($Dir.TrimEnd('\').Length+1).Replace('\','/')
@@ -153,8 +172,7 @@ function Stop-InstalledTray([string]$Dir) {
         $active=$false
         if ((Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
             try {
-                Confirm-AgentPackage $Dir
-                $state=& "$Dir/agentctl.exe" status 2>$null
+                $state=& "$PSScriptRoot/agentctl.exe" status 2>$null
                 $failed=$LASTEXITCODE -ne 0
                 $info=($state | ConvertFrom-Json).data
                 $active=$failed -or !$info.state -or $info.activeSession -or $info.sessions.Count
@@ -183,7 +201,10 @@ function Get-VerifiedVersions([string]$Dir) {
     foreach ($item in Get-ChildItem -LiteralPath $Dir -Force) {
         if (!$item.PSIsContainer -or $item.Name -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+)?-[0-9a-f]{32}$' -or
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
-        Confirm-AgentPackage $item.FullName
+        # Legacy files may be inventoried for removal, never used as an automatic rollback target.
+        if ($internal -and (Test-Path -LiteralPath "$($item.FullName)/DEVELOPMENT")) {
+            & { $AllowDevelopment=$true; Confirm-AgentPackage $item.FullName }
+        } else { Confirm-AgentPackage $item.FullName }
         $item.FullName
     }
 }
@@ -290,7 +311,7 @@ if (Test-Path -LiteralPath $root) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
             # Never execute, enumerate or delete abandoned transactions on retry.
             if ($entry.PSIsContainer -and $entry.Name -match '^\.(staging|uninstall)-[0-9a-f]{32}$') { continue }
-            if ($entry.Name -eq 'previous.txt' -and !$entry.PSIsContainer) { continue }
+            if ($entry.Name -in 'previous.txt','update.lock' -and !$entry.PSIsContainer) { continue }
             if ($entry.Name -ne 'versions' -or !$entry.PSIsContainer) { throw 'INSTALL_DIR_OCCUPIED' }
             $null=Get-VerifiedVersions $versions
         }
@@ -317,6 +338,10 @@ if (!$user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { t
 foreach($dir in $root,$versions) {
     if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'UNTRUSTED_PATH' }
 }
+if (!(Test-Path -LiteralPath $root)) { New-AgentRoot $root }
+Assert-AgentRoot $root
+$guard=[IO.File]::Open((Join-Path $root 'update.lock'),'OpenOrCreate','ReadWrite','None')
+try {
 if ($Mode -eq 'Uninstall') {
     $owned=@(Get-VerifiedVersions $versions)
     $detached=Join-Path $root ('.uninstall-'+[guid]::NewGuid().ToString('N'))
@@ -339,6 +364,18 @@ if ($Mode -eq 'Uninstall') {
         throw
     }
     Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $name -ErrorAction SilentlyContinue
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    }
+    if (Test-Path -LiteralPath $taskRoot) {
+        Assert-AgentRoot $taskRoot
+        foreach ($extra in 'updater.exe','installation.id') {
+            Remove-Item -LiteralPath (Join-Path $taskRoot $extra) -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($extra in 'update.json','update.json.tmp') {
+        Remove-Item -LiteralPath (Join-Path $root $extra) -ErrorAction SilentlyContinue
+    }
     Remove-Item -LiteralPath $prior -ErrorAction SilentlyContinue
     if ($staged) {
         try {
@@ -385,11 +422,18 @@ Confirm-AgentPackage $next
     }
     $attempted=$true
     Invoke-AgentSwitch $next $NoLoginTray
-    if ($current) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
+    if ($internal) { Install-UpdateTask }
+    if ($current -and !($internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT"))) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
     if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }
     if ($attempted) {
-        if ($current) { Invoke-AgentSwitch $current $previouslyDisabled }
+        if ($current) {
+            if ($internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT")) {
+                # Restore only the already installed SCM path on failed initial migration.
+                Stop-Service -Name $name -ErrorAction SilentlyContinue
+                & "$PSScriptRoot/install-device-agent.ps1" -Mode Apply -NoLoginTray:$previouslyDisabled -InstallDir $installed -AgentPath "$current/agent.exe"
+            } else { Invoke-AgentSwitch $current $previouslyDisabled }
+        }
         else { Undo-FirstInstall $next }
     }
     if ($restoreTray -and $current) { $null=Start-AgentTray $current }
@@ -401,3 +445,5 @@ if ($Mode -eq 'Wizard' -or ($Mode -eq 'Apply' -and $LaunchTray)) {
     $desktopResult=Start-AgentDesktop $next $script:needsPairing
     Write-Output $desktopResult
 }
+
+} finally { $guard.Dispose() }

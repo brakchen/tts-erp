@@ -49,6 +49,12 @@ func Serve(ctx context.Context, dir string) error {
 		c.mu.Unlock()
 		stage := "身份同步"
 		err := m.Resume(ctx)
+		// A network outage during boot must not invalidate the local installation.
+		if id := m.AgentID(); err == nil && len(id) >= 6 {
+			c.mu.Lock()
+			c.MaskedID = "..." + id[len(id)-6:]
+			c.mu.Unlock()
+		}
 		if err == nil && m.Due() {
 			stage = "凭证轮换"
 			err = m.Rotate(ctx)
@@ -225,8 +231,11 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 				c.stopAll()
 			}
 		}}
+		base, auth := m.Base(), m.ChannelAuthorization()()
+		updated := make(chan struct{})
+		go func() { defer close(updated); c.updateLoop(child, base, auth) }()
 		go func() { defer close(done); client.Run(child) }()
-		return func() { stop(); <-done }
+		return func() { stop(); <-done; <-updated }
 	}
 	stopChannel := startChannel()
 	defer func() { stopChannel() }()

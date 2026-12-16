@@ -3,12 +3,22 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$CacheDirectory,
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version='2.0.17',
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+)?$')][string]$Version,
+    [switch]$InternalRelease,
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot/../..").Path
 $bridge=Join-Path $repo tools/device_bridge
+if (!$Version) {
+    $Version=[regex]::Match((Get-Content "$bridge/internal/enroll/manager.go" -Raw),'var Version = "([0-9.]+)"').Groups[1].Value
+    if (!$Version) { throw 'VERSION_MISSING' }
+}
+if ($InternalRelease) {
+    $cert=Get-Item 'Cert:/CurrentUser/My/82CB06564E9ED24193124DE9B2C890BEA83F3FB0'
+    if (!$cert.HasPrivateKey -or $cert.NotAfter -lt (Get-Date)) { throw 'SIGNER_UNAVAILABLE' }
+    Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+}
 $out=[IO.Path]::GetFullPath($OutputDirectory)
 if (!$CacheDirectory) { $CacheDirectory=Join-Path $out cache }
 $cache=[IO.Path]::GetFullPath($CacheDirectory)
@@ -33,11 +43,13 @@ try {
     if ($Offline) { $env:GOPROXY='off' }
     $env:GOARCH='amd64'
     foreach($os in 'win','linux') {
+        if ($InternalRelease -and $os -ne 'win') { continue }
         $env:GOOS=if($os -eq 'win'){'windows'}else{'linux'}
         $suffix=if($os -eq 'win'){'.exe'}else{''}
         $file="platform-tools_r37.0.3-$os.zip"
         $zip=Get-AgentAsset "https://dl.google.com/android/repository/$file" $hashes[$os] $file
         $name="tts-device-agent-$Version-$os-x64-DEVELOPMENT"
+        if ($InternalRelease) { $name="tts-device-agent-$Version-win-x64" }
         $dir=Join-Path $stage $name
         foreach($sub in 'assets','platform-tools','licenses') { [IO.Directory]::CreateDirectory("$dir/$sub") | Out-Null }
         Copy-Item -LiteralPath $jar -Destination "$dir/assets"
@@ -48,6 +60,7 @@ try {
         $cmds=@('agent','agentctl')
         if ($os -eq 'win') {
             $cmds+='tray'
+            if ($InternalRelease) { $cmds+='updater' }
             $tools+=@('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll')
             Copy-Item -LiteralPath "$PSScriptRoot/install-device-agent.ps1","$bridge/deploy/setup.ps1" -Destination $dir
         } else {
@@ -81,12 +94,24 @@ try {
             Copy-Item -LiteralPath $notice.FullName -Destination "$dir/licenses/$($mod.Replace('/','_')).txt"
         }
         [IO.File]::WriteAllText("$dir/VERSION","$Version`n")
-        [IO.File]::WriteAllText("$dir/DEVELOPMENT","UNSIGNED - INTERNAL TEST ONLY`n")
+        if ($InternalRelease) {
+            foreach ($file in 'agent.exe','tray.exe','agentctl.exe','updater.exe','setup.ps1','install-device-agent.ps1') {
+                $sig=Set-AuthenticodeSignature -LiteralPath "$dir/$file" -Certificate $cert -HashAlgorithm SHA256
+                if ($sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "SIGN_FAILED $file" }
+            }
+        } else { [IO.File]::WriteAllText("$dir/DEVELOPMENT","UNSIGNED - INTERNAL TEST ONLY`n") }
         $lines=Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
             $relative=[IO.Path]::GetRelativePath($dir,$_.FullName).Replace('\','/')
             (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()+"  "+$relative
         }
         [IO.File]::WriteAllText("$dir/SHA256SUMS",($lines -join "`n")+"`n")
+        if ($InternalRelease) {
+            $cms=[Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes("$dir/SHA256SUMS")),$true)
+            $cms.ComputeSignature([Security.Cryptography.Pkcs.CmsSigner]::new($cert))
+            [IO.File]::WriteAllBytes("$dir/SHA256SUMS.p7s",$cms.Encode())
+            & powershell.exe -NoProfile -File "$dir/setup.ps1" -Mode DryRun -TrustedThumbprint $cert.Thumbprint
+            if ($LASTEXITCODE) { throw 'SIGNATURE_CHECK_FAILED' }
+        }
         $target="$out/$name.zip"
         if (Test-Path -LiteralPath $target) { throw "OUTPUT_EXISTS $target" }
         [IO.Compression.ZipFile]::CreateFromDirectory($dir,$target)

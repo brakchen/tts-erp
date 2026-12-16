@@ -182,6 +182,7 @@ jobs:
         working-directory: tools/device_bridge
         run: |
           bash -n ../../scripts/envsetup/install-device-agent.sh
+          GOOS=windows GOARCH=amd64 go build -o /tmp/updater.exe ./cmd/updater
           GOOS=windows GOARCH=amd64 go build -o /tmp/agentctl.exe ./cmd/agentctl
           GOOS=windows GOARCH=amd64 go build -o /tmp/agent.exe ./cmd/agent
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/tray.exe ./cmd/tray

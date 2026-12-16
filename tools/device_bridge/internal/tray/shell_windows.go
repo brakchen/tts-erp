@@ -10,9 +10,11 @@ import (
 	"github.com/rodrigocfd/windigo/co"
 	"github.com/rodrigocfd/windigo/ui"
 
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/updates"
 	native "github.com/rodrigocfd/windigo/win"
 	"golang.org/x/sys/windows"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -241,6 +243,12 @@ func Run() error {
 		}
 		suffix = ".Management"
 	}
+	restart := ""
+	defer func() {
+		if restart != "" {
+			_ = exec.Command(restart, "--background").Start()
+		}
+	}()
 	mutex, err := windows.CreateMutex(nil, false, wide("Local\\TtsDeviceAgent.Tray.v1"+suffix))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
@@ -298,6 +306,14 @@ func Run() error {
 		}
 		win.TranslateMessage(&m)
 		win.DispatchMessage(&m)
+		if !windowOnly && m.Message == update {
+			j := updates.Installed()
+			self, _ := os.Executable()
+			if j.Result == "已更新" && filepath.Dir(self) == j.Previous {
+				restart = filepath.Join(j.Target, "tray.exe")
+				win.PostMessage(s.hwnd, win.WM_CLOSE, 0, 0)
+			}
+		}
 	}
 	return nil
 }
