@@ -33,6 +33,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Browser CSP violation reports | `POST /v2/browser-security/reports` | public，限制 16 KiB 并限流；只记录脱敏指令和来源，不保存原始报告或查询串 |
 | Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
+| List queryable database tables | `GET /v2/db/tables` | readonly — 白名单表与列元数据，敏感表和敏感列已排除；见[通用只读表查询](#通用只读表查询v2db)与 [MCP 服务器](../guides/mcp-server.md) |
+| Query one database table | `GET /v2/db/query/{schema}/{table}` | readonly — 单表等值过滤、排序、分页（默认 100 / 最大 500）；不支持 raw SQL 或写操作；见[通用只读表查询](#通用只读表查询v2db) |
 | Register an Android device agent or list eligible shops | `POST /v2/device-agents/register`, `GET /v2/device-agents/register/shops` | **readwrite** or admin API key only. Existing seller scope applies. Agent administration still requires an admin session and device page access. |
 | List shops (→ internal `shop_pk`) | `GET /v2/commerce/channel-accounts` | readonly |
 | Look up shop by upstream shop_id | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | readonly — see [`docs/api/channel-accounts-by-external.md`](channel-accounts-by-external.md) |
@@ -625,6 +627,31 @@ until submission.
 for LLM agents, generated from the live PG schema. `?format=md` (default)
 returns `text/markdown`; `?format=json` returns
 `{schema_version, generated_at, key_role, markdown, sections}`.
+
+### 通用只读表查询（`/v2/db/*`）
+
+供外部 MCP 服务器（`tts_erp_v2/mcp_server`）及 readonly 客户端按白名单浏览和查询数据库表。详细说明、MCP 工具、Nginx 与客户端配置见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md)。
+
+| Endpoint | Role | Notes |
+| --- | --- | --- |
+| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列。 |
+| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{items, total, limit, offset}`。`limit` 默认 100、最大 500；支持 `offset`、`order_by`、`order`（`asc`/`desc`）。其余查询参数为列值等值过滤。 |
+
+安全边界：
+
+- 仅支持白名单内的单表查询、等值过滤、排序与分页；**不支持 raw SQL、任意表达式或任何写操作**。
+- 以下表被排除，不可列出或查询：`integration.credentials`、`integration.tiktok_app_credentials`、`security.api_keys`、`security.user_sessions`、`security.users`。
+- 列名含 `password`、`token`、`api key`、`secret`、`credential`、`cipher`、`encrypted` 等敏感词的列会同时从表和元数据与查询结果中隐藏（大小写不敏感）。
+- 凭证访问仍只通过 `tts_erp_v2/proxy/token_service.py`；该端点不提供解密或读取凭证的旁路。
+- 金额等字段沿用后端字符串格式；调用方不要在本地重算财务公式。
+
+```bash
+curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
+  "http://127.0.0.1:9877/v2/db/tables"
+
+curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
+  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&offset=0"
+```
 
 ### TikTok Shop Partner API read-through (`/v2/tiktok-shop/*`)
 
@@ -1335,6 +1362,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/analytics/spu-roi` | readonly | stable 只读；实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)，业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
 | `GET /v2/spu-images`, upload/confirm/delete | readonly / readwrite | v2 |
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
+| `GET /v2/db/tables`, `GET /v2/db/query/{schema}/{table}` | readonly | v2 — 通用只读表查询；白名单表/列、等值过滤与分页，敏感表列排除，无 raw SQL/写操作；详见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
 | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
 | `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |

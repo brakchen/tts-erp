@@ -55,6 +55,7 @@ from tts_erp_v2.api.v2 import (
     buy_assistant,
     commerce,
     daily_video,
+    db_query,
     device_agents,
     finance,
     focused_spus,
@@ -100,6 +101,8 @@ DEFAULT_CORS_ALLOW_HEADERS = [
 def _build_routes(app: FastAPI) -> None:
     app.include_router(browser_security.router)
     app.include_router(commerce.router)
+    # 通用只读数据库表查询（GET /v2/db/*，readonly；供 MCP 服务器调用）。
+    app.include_router(db_query.router)
     app.include_router(reporting.router)
     # Read-only source-shaped browser for plugin.ad_daily advertising facts.
     app.include_router(ad_daily.router)
