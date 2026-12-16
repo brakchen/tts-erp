@@ -27,7 +27,7 @@ const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', 
 const Cockpit = (properties: PageProps) => <><BiCockpit {...properties} /><Toast.Provider /></>;
 
 const payload = {
-  empty: false, comparison: { rows: [], defaultPurchaseUnitCost: '40' },
+  empty: false, comparison: { rows: [], defaultPurchaseUnitCost: '40' }, historyAt: '2026-12-15T00:00:00Z',
   range: {
     start: '2026-11-01', end: '2026-11-30', days: 30, preset: 'custom',
     timezone: 'Asia/Ho_Chi_Minh', timezone_source: 'shop',
@@ -85,13 +85,17 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('business cockpit page', () => {
-  it('renders the trend cards without the data quality card', async () => {
+  it('renders the trend cards without redundant explanatory copy', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getByText(/虚线为预测净利.*订单创建日.*结算后.*断线/)).toBeVisible();
+    expect(screen.queryByText(/虚线为预测净利/)).toBeNull();
+    expect(screen.queryByText(/历史数据更新于/)).toBeNull();
+    expect(screen.queryByText(/点击图例可隐藏/)).toBeNull();
+    expect(screen.queryByText(/滚轮或拖动滑块/)).toBeNull();
+    expect(screen.queryByText(/2026-11-01 — 2026-11-30 · 越南时间/)).toBeNull();
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
@@ -198,7 +202,7 @@ describe('business cockpit page', () => {
     expect(fetchMock.mock.calls.length).toBe(before);
   });
 
-  it('renders an unrestricted payload with the open range label', async () => {
+  it('renders an unrestricted payload without range copy', async () => {
     const unrestricted = {
       ...payload,
       range: { ...payload.range, start: null, end: null, days: 0, preset: 'all', previous_start: null, previous_end: null },
@@ -210,7 +214,7 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getAllByText(/不限/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/不限/)).toBeNull();
   });
 
   it('rejects a reversed date range before sending a request', async () => {

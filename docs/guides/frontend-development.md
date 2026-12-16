@@ -81,6 +81,7 @@
 共享组件和骨架不得反向依赖页面；网络客户端不得导入 UI 组件。
 
 - React 管展示状态、用户交互和请求生命周期，FastAPI 继续拥有业务规则、精度、查询范围和授权。
+- 采集状态、覆盖率、缺失数量、数据时间和汇总范围等事实文案必须直接消费当前 API 响应。编写前核对处理器与契约，不从字段名、历史文档或示例猜测状态；同页已有相反事实时先消除冲突。Toast、抽屉和弹窗同样遵守这一边界。
 - 前端计算严格遵守根目录 `AGENTS.md` 的 **Frontend calculation boundary**；本规范不另立公式。
 - 金额字符串、长 ID、`null`、零和负数按现有 API 契约处理，不经 `Number` 粗暴转换后当成权威值。
 - 页面、API 与资产路径通过同一个路径工具消费服务端 `root_path`；不在页面写死 `/tts`、端口或域名。
@@ -143,6 +144,8 @@
 #### 操作结果与其他提示
 
 写操作的一次性结果反馈统一使用 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`。成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失。流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+
+经营驾驶舱的预测批次、广告采集、覆盖率和部分汇总说明共用「预测与广告更新情况」Toast，10 秒自动关闭，不在正文重复渲染。所有条目继续直接消费 `business.sources` 与 `forecast_quality`，不得另造采集状态。
 
 冷却中、校验未通过等持续性状态使用不自动消失的 Toast（`timeout: 0`），状态解除时在 effect cleanup 中关闭。写请求等待时也可用 `pending()`（带加载指示，请求结束后调用返回的关闭句柄）。表单字段校验提醒走 toast，字段仅保留标红。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
 

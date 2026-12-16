@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { toast } from '@heroui/react';
 import { displayForecastQuality, type ForecastQuality } from './forecast-quality';
 import { formatReportingTimestamp } from './reporting-time';
 
@@ -31,16 +33,24 @@ export function forecastSourceDetails(value: unknown, quality?: ForecastQuality)
 }
 
 export function ForecastSources({ value, quality }: { value: unknown; quality?: ForecastQuality }) {
-  if (!value || typeof value !== 'object') return null;
   const { forecast, advertising, coverage, warnings, incomplete } = forecastSourceDetails(value, quality);
-  return <section aria-label="预测与广告更新情况" className="grid gap-1 text-sm">
-    <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
-      <span>{forecast}</span>
-      {coverage && <span>{coverage.detail} · 补估 {quality?.estimated_count} 单</span>}
-      {advertising && <span>{advertising}</span>}
-      <span>越南时间</span>
-    </div>
-    {warnings && <p className="font-medium text-danger">{warnings}</p>}
-    {incomplete && <p className="font-medium text-danger">{incomplete}</p>}
-  </section>;
+  const summary = [
+    forecast,
+    coverage && `${coverage.detail} · 补估 ${quality?.estimated_count} 单`,
+    advertising,
+    '越南时间',
+  ].filter(Boolean).join(' · ');
+  const lines = [summary, warnings, incomplete].filter(Boolean);
+  useEffect(() => {
+    if (!value || typeof value !== 'object') return;
+    const options = {
+      description: <div className="grid gap-1">{lines.map((line, index) => <p key={index}>{line}</p>)}</div>,
+      timeout: 10_000,
+    };
+    const id = warnings || incomplete
+      ? toast.warning('预测与广告更新情况', options)
+      : toast('预测与广告更新情况', options);
+    return () => { toast.close(id); };
+  }, [value, quality]);
+  return null;
 }
