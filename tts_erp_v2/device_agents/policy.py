@@ -22,12 +22,11 @@ from tts_erp_v2.device_agents.boots import Command
 from tts_erp_v2.publishing.daily.repository import advisory_lock
 from tts_erp_v2.runtime_config.repository import get_item, published_revision
 from tts_erp_v2.runtime_config.validation import (
+    DEVICE_DEFAULT_KEY,
     DEVICE_PATTERN,
     ConfigValidationError,
     validate_runtime_mutation,
 )
-
-DEFAULT_SOURCE = "device.agent.v1.auto_default"
 
 
 class Assignment(Command):
@@ -113,7 +112,7 @@ def materialize(
     if automatic:
         if node.status != "active":
             return None
-        key = DEFAULT_SOURCE
+        key = DEVICE_DEFAULT_KEY
         session.scalar(
             select(RuntimeConfigItem.config_key)
             .where(RuntimeConfigItem.config_key == key)

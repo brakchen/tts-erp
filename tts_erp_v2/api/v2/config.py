@@ -43,6 +43,7 @@ from tts_erp_v2.runtime_config.repository import (
     upsert_secret,
 )
 from tts_erp_v2.runtime_config.validation import (
+    DEVICE_DEFAULT_KEY,
     ConfigValidationError,
     infer_schema,
     validate_payload,
@@ -620,6 +621,8 @@ def retire_runtime_config_item(
     item = get_item(sess, config_key)
     if item is None:
         raise HTTPException(status_code=404, detail="runtime config not found")
+    if config_key == DEVICE_DEFAULT_KEY:
+        raise HTTPException(status_code=409, detail="设备助手默认配置不能归档")
     if item.retired_at is None:
         # Optimistic CAS: a concurrent retire already retired the key when the
         # predicate misses; both outcomes are identical, so the request stays
