@@ -410,6 +410,7 @@ $operatorSid=$null
 if ($Mode -in 'Apply','Wizard') { $operatorSid=Get-PendingDesktopOperator }
 $added=$false
 $attempted=$false
+$wasRunning=$service -and $service.State -eq 'Running'
 try {
     Stop-InstalledTray $current
 if ($Mode -eq 'Rollback') {
@@ -453,7 +454,11 @@ Confirm-AgentPackage $next
             if ($registered -eq (Join-Path $next 'agent.exe')) {
                 if ((Get-Service $name).Status -eq 'Stopped') { Start-Service $name }
                 if ($LaunchTray) { $null=Start-AgentTray $next }
-            }
+            } elseif ($registered -eq (Join-Path $current 'agent.exe')) {
+                # A failure before the SCM change needs no reconfiguration.
+                if ($wasRunning -and (Get-Service $name).Status -eq 'Stopped') { Start-Service $name }
+                if ($restoreTray) { $null=Start-AgentTray $current }
+            } else { throw 'SERVICE_PATH_CHANGED' }
         } else {
             if ($attempted) {
                 if ($current) { Invoke-AgentSwitch $current $previouslyDisabled }
