@@ -58,7 +58,7 @@ describe('login content', () => {
     const [url, init] = fetcher.mock.calls[0]; expect(url).toBe(`${rootPath}/v2/auth/login`);
     expect(init.credentials).toBe('same-origin'); expect(new Headers(init.headers).get('X-Requested-With')).toBe('tts-erp');
     expect(JSON.parse(init.body as string)).toEqual({ username: 'TEST_User', password: 'TEST_password', next });
-    expect(screen.getByRole('button', { name: '登录中…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '登录' })).toBeDisabled();
     expect(screen.getByText('正在等待登录响应…')).toBeVisible();
     await act(async () => release(json({ ok: true, ...identity })));
     expect(screen.queryByText('正在等待登录响应…')).toBeNull();

@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 235 |
-| 操作（method × path） | 260 |
-| 模型（components.schemas） | 150 |
+| 路径 | 243 |
+| 操作（method × path） | 268 |
+| 模型（components.schemas） | 156 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 6 / readonly 117 / readwrite 134 / admin 3
+角色分布：公开 6 / readonly 117 / readwrite 134 / admin 11
 
 ## 端点
 
@@ -774,9 +774,12 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | w_end | query | 否 | string(date) nullable | — |
 | projection_lookback_days | query | 否 | integer | default=30 |
 | report_version | query | 否 | string const='2' nullable | — |
+| focus | query | 否 | string enum[include, only] nullable | — |
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
 | through_yesterday | query | 否 | boolean | default=False |
+| stage | query | 否 | string enum[current, forecast, rows] nullable | — |
+| batch | query | 否 | string nullable | minLength=16, maxLength=64 |
 
 响应：
 
@@ -2708,6 +2711,135 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
+
+### `GET /v2/device-agents` — Hosts
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| limit | query | 否 | integer | default=50, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/device-agents/enrollments` — Create Enrollment
+
+- 角色：`admin`
+
+请求体（必填）：`application/json` → `EnrollmentCreate`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → `EnrollmentIssued` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/device-agents/register` — Register By Token
+
+- 角色：`admin`
+
+请求体（必填）：`application/json` → `TokenRegistration`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/device-agents/register/shops` — Registration Shops
+
+- 角色：`admin`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
+### `GET /v2/device-agents/{agentId}` — Detail
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/device-agents/{agentId}/policy` — Assign Policy
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+请求体（必填）：`application/json` → `Assignment`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/device-agents/{agentId}/revoke` — Revoke
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+
+请求体（必填）：`application/json` → `Revoke`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/device-agents/{agentId}/routes/{serial}` — Assign Route
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+| serial | path | 是 | string | pattern='^[A-Za-z0-9]{4,64}$' |
+
+请求体（必填）：`application/json` → `Approval`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/finance/bootstrap` — Bootstrap
 
@@ -5643,6 +5775,15 @@ Live read-through to TikTok Shop Partner API's
 | --- | --- | --- | --- |
 | statusesByCaseType | object | 是 | — |
 
+### `Approval`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| expectedGeneration | integer | 是 | min=0.0 |
+| expectedBindingVersion | integer | 是 | exclusiveMin=0.0 |
+| reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
+
 ### `AssetDetailOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -5715,6 +5856,14 @@ size mismatched; the row is kept for operator inspection.
 | filename | string nullable | 否 | minLength=1, maxLength=255 |
 | description | string nullable | 否 | maxLength=2000 |
 | tags | array<string> nullable | 否 | — |
+
+### `Assignment`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| sourceKey | string | 是 | pattern='^device[.]agent[.]v1([.][a-z0-9_]{1,32})?$' |
+| expectedAssignmentVersion | integer | 是 | min=0.0 |
 
 ### `Attempt`
 
@@ -5998,6 +6147,22 @@ Lifecycle of one digital-human (persona) record.
 | description | string nullable | 否 | maxLength=2000 |
 | status | `DigitalHumanStatus` | 否 | — |
 | portraitAssetId | integer nullable | 否 | min=1.0 |
+
+### `EnrollmentCreate`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| displayName | string | 是 | minLength=1, maxLength=64 |
+| shopPks | array<integer> | 是 | minItems=1 |
+
+### `EnrollmentIssued`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| enrollmentId | string(uuid) | 是 | — |
+| code | string | 是 | — |
+| expiresAt | string(date-time) | 是 | — |
 
 ### `FocusChangeOut`
 
@@ -6639,6 +6804,13 @@ admin that triggered a particular change.
 | action | string | 是 | — |
 | created_at | string(date-time) | 是 | — |
 
+### `Revoke`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
+
 ### `RoleCreate`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7143,6 +7315,18 @@ TikTok shop that can be selected for a per-shop manual run.
 | requestId | string nullable | 否 | minLength=1, maxLength=128 |
 | scope | `ScopeIn` | 是 | — |
 | run | `TodayRunStartIn` | 是 | — |
+
+### `TokenRegistration`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| displayName | string | 是 | minLength=1, maxLength=64 |
+| shopPks | array<integer> | 否 | minItems=1 |
+| installationId | string(uuid) | 是 | — |
+| os | string enum[windows, linux] | 是 | — |
+| agentVersion | string | 是 | pattern='^[a-zA-Z0-9.+_-]{1,64}$' |
+| tokenHash | string | 是 | pattern='^[0-9a-f]{64}$' |
 
 ### `Transaction`
 

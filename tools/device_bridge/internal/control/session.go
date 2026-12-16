@@ -1,0 +1,261 @@
+package control
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
+)
+
+var errTarget = errors.New("DEVICE_UNAVAILABLE")
+var serialPattern = regexp.MustCompile("^[A-Za-z0-9]{4,64}$")
+
+type transport struct{ addr, id string }
+
+func (t transport) open(ctx context.Context, service string) (net.Conn, error) {
+	c, e := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", t.addr)
+	if e != nil {
+		return nil, errTarget
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	commands := []string{service}
+	if t.id != "" {
+		commands = []string{"host:transport-id:" + t.id, service}
+	}
+	for _, cmd := range commands {
+		var reply [4]byte
+		if _, e = fmt.Fprintf(c, "%04x%s", len(cmd), cmd); e == nil {
+			_, e = io.ReadFull(c, reply[:])
+		}
+		if e != nil || string(reply[:]) != "OKAY" {
+			c.Close()
+			return nil, errTarget
+		}
+	}
+	return c, nil
+}
+
+func pin(ctx context.Context, port int, serial, target string) (transport, error) {
+	var t transport
+	if !serialPattern.MatchString(serial) {
+		return t, errTarget
+	}
+	if target != serial {
+		if addr, e := adb.Endpoint(target); e != nil || addr != target {
+			return t, errTarget
+		}
+	}
+	if port == 0 {
+		port = 5037
+	}
+	t.addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	c, e := t.open(ctx, "host:devices-l")
+	if e != nil {
+		return t, e
+	}
+	defer c.Close()
+	var raw [4]byte
+	if _, e = io.ReadFull(c, raw[:]); e != nil {
+		return t, errTarget
+	}
+	size, e := strconv.ParseUint(string(raw[:]), 16, 16)
+	if e != nil {
+		return t, errTarget
+	}
+	data := make([]byte, size)
+	if _, e = io.ReadFull(c, data); e != nil {
+		return t, errTarget
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[0] != target || fields[1] != "device" {
+			continue
+		}
+		for _, v := range fields[2:] {
+			if id, ok := strings.CutPrefix(v, "transport_id:"); ok {
+				n, e := strconv.ParseUint(id, 10, 64)
+				if e != nil || n == 0 || t.id != "" {
+					return t, errTarget
+				}
+				t.id = strconv.FormatUint(n, 10)
+			}
+		}
+	}
+	if t.id == "" {
+		return t, errTarget
+	}
+	check, e := t.open(ctx, "shell:getprop ro.serialno")
+	if e != nil {
+		return t, e
+	}
+	defer check.Close()
+	actual, e := io.ReadAll(io.LimitReader(check, 128))
+	if e != nil || strings.TrimSpace(string(actual)) != serial {
+		return t, errTarget
+	}
+	return t, nil
+}
+
+func (t transport) push(ctx context.Context, path string, data []byte) error {
+	c, e := t.open(ctx, "sync:")
+	if e != nil {
+		return e
+	}
+	defer c.Close()
+	write := func(id string, b []byte) error {
+		h := binary.LittleEndian.AppendUint32([]byte(id), uint32(len(b)))
+		_, e := c.Write(append(h, b...))
+		return e
+	}
+	if e = write("SEND", []byte(path+",33152")); e != nil {
+		return errTarget
+	}
+	for len(data) > 0 {
+		n := min(len(data), 65536)
+		if e = write("DATA", data[:n]); e != nil {
+			return errTarget
+		}
+		data = data[n:]
+	}
+	if _, e = c.Write(binary.LittleEndian.AppendUint32([]byte("DONE"), uint32(time.Now().Unix()))); e != nil {
+		return errTarget
+	}
+	var status [8]byte
+	if _, e = io.ReadFull(c, status[:]); e != nil || string(status[:4]) != "OKAY" {
+		return errTarget
+	}
+	return nil
+}
+
+type Session struct {
+	inputState
+	video, input, process net.Conn
+	closeOnce             sync.Once
+	decoder               Decoder
+	frames                *bufio.Reader
+	done                  chan struct{}
+}
+
+func (s *Session) Close() {
+	s.closed.Store(true)
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+		_ = s.release()
+		s.mu.Unlock()
+		close(s.done)
+		for _, c := range []net.Conn{s.input, s.video, s.process} {
+			if c != nil {
+				c.Close()
+			}
+		}
+	})
+}
+func (s *Session) Read() (*Meta, []byte, error) {
+	if s.frames == nil {
+		s.frames = bufio.NewReader(s.video)
+	}
+	// After a keyframe scrcpy may stay silent on a static screen. Lease expiry,
+	// cancellation and device removal close the socket independently.
+	if s.decoder.meta.DisplayVersion > 0 && !s.decoder.waiting {
+		s.video.SetReadDeadline(time.Time{})
+		if _, err := s.frames.Peek(1); err != nil {
+			s.Close()
+			return nil, nil, err
+		}
+	}
+	s.video.SetReadDeadline(time.Now().Add(15 * time.Second))
+	m, b, e := s.decoder.Read(s.frames)
+	if e == nil && m != nil {
+		e = s.changeDisplay(*m)
+	}
+	if e != nil {
+		s.Close()
+	}
+	return m, b, e
+}
+
+// Open uses only the authorized serial and the scanner's local snapshot.
+// No device enumeration or fallback takes place after the transport is pinned.
+func Open(parent context.Context, port int, serial string, targets map[string]string) (*Session, error) {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	t, e := pin(ctx, port, serial, targets[serial])
+	if e != nil {
+		return nil, e
+	}
+	exe, e := os.Executable()
+	if e != nil {
+		return nil, errTarget
+	}
+	jar, e := os.ReadFile(filepath.Join(filepath.Dir(exe), "assets", "scrcpy-server-v"+Version))
+	if e != nil || fmt.Sprintf("%x", sha256.Sum256(jar)) != SHA256 {
+		return nil, errors.New("SERVER_ASSET_INVALID")
+	}
+	var seed [4]byte
+	rand.Read(seed[:])
+	seed[0] &= 127
+	id := fmt.Sprintf("%x", seed)
+	path := "/data/local/tmp/tts-" + id + ".jar"
+	if e = t.push(ctx, path, jar); e != nil {
+		return nil, e
+	}
+	cmd := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
+	proc, e := t.open(ctx, cmd)
+	if e != nil {
+		return nil, e
+	}
+	proc.SetDeadline(time.Time{})
+	s := &Session{inputState: inputState{serial: serial}, process: proc, done: make(chan struct{})}
+	socket := "localabstract:scrcpy_" + id
+	for ctx.Err() == nil {
+		video, e := t.open(ctx, socket)
+		if e == nil {
+			var dummy [1]byte
+			if _, e = io.ReadFull(video, dummy[:]); e == nil && dummy[0] == 0 {
+				s.video = video
+				break
+			}
+			video.Close()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if s.video == nil {
+		s.Close()
+		return nil, errTarget
+	}
+	s.input, e = t.open(ctx, socket)
+	if e != nil || ctx.Err() != nil {
+		s.Close()
+		return nil, errTarget
+	}
+	s.video.SetDeadline(time.Time{})
+	s.input.SetDeadline(time.Time{})
+	go func() { io.Copy(io.Discard, proc); s.Close() }()
+	go func() {
+		select {
+		case <-parent.Done():
+			s.Close()
+		case <-s.done:
+		}
+	}()
+	return s, nil
+}

@@ -31,7 +31,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyShopRun,
     DailyVideoTask,
 )
-from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
+from tts_erp_v2.device_agents.readiness import binding_status
 from tts_erp_v2.publishing.daily.device_presence import report as presence_report
 from tts_erp_v2.publishing.daily.domain import (
     ACTIVE_ACTIONS,
@@ -122,7 +122,7 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     rows = list(session.scalars(query))
     aliases = _shop_aliases(session, {row.shop_pk for row in rows})
     now = database_now(session)
-    presence = presence_for(session, [row.device_serial for row in rows])
+    statuses = binding_status(session, rows, now, params.get("mayControl") is True)
     from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
 
     from .device_control import _config
@@ -135,27 +135,28 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     serials = [r.device_serial for r in rows]
     controlled = set(session.scalars(select(DailyDeviceControlLease.device_serial).where(
         DailyDeviceControlLease.device_serial.in_(serials), DailyDeviceControlLease.expires_at > now)))
-    leases = {r.resource_key: (r.state, operation) for r, operation in session.execute(
-        select(DailyResourceLease, DailyAction.operation).outerjoin(DailyAction, DailyAction.id == DailyResourceLease.action_id)
+    leases = {r.resource_key: (r.state, operation, mode) for r, operation, mode in session.execute(
+        select(DailyResourceLease, DailyAction.operation, DailyAction.input["executionMode"].astext).outerjoin(DailyAction, DailyAction.id == DailyResourceLease.action_id)
         .where(DailyResourceLease.resource_key.in_(["device:" + x for x in serials])))}
     grants = list(session.scalars(select(DailyExecutorGrant).where(DailyExecutorGrant.enabled.is_(True))))
     items = []
     for row in rows:
         item = _binding_wire(row, aliases.get(row.shop_pk))
-        item.update(presence_wire(presence.get(row.device_serial), now=now))
+        item.update(statuses[row.device_serial])
         resource = "device:" + row.device_serial
-        state, operation = leases.get(resource, ("idle", None))
+        state, operation, mode = leases.get(resource, ("idle", None, None))
         granted = any(row.shop_pk in g.shop_pks and {"precheck_device", "publish_one"}.issubset(g.operations)
                       and {resource, f"daily-shop:{row.shop_pk}"}.intersection(g.resources) for g in grants)
-        busy = row.device_serial in controlled or state != "idle"
-        reason = ("DEVICE_BRIDGE_NOT_CONFIGURED" if not bridge else "DISABLED" if not row.enabled
-                  else "OCCUPIED" if busy else "OFFLINE" if not item["online"] else None)
-        item.update(connectionHost=None, canControl=reason is None, controlReason=reason,
+        if mode == "inventory_v2" and state != "idle":
+            item.update(canControl=False, canForce=False, controlReason="INVENTORY_BUSY")
+        elif item["transport"] == "legacy" and item["canControl"] and (not bridge or not item["online"]):
+            item.update(canControl=False, controlReason="OFFLINE" if bridge else "DEVICE_BRIDGE_NOT_CONFIGURED")
+        item.update(connectionHost=item.get("agentName"),
                     canPublish=False, publishAuthorized=bool(granted), currentOperation=operation,
                     resourceState="remote" if row.device_serial in controlled else state,
                     publishReason="UNAUTHORIZED" if not granted else "PRECHECK_REQUIRED")
         items.append(item)
-    return {"items": items, **_time(session)}
+    return {"items": items, "serverTime": iso(now)}
 
 
 def report_device_presence(session: Session, actor: str, params: dict) -> dict:

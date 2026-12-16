@@ -60,11 +60,11 @@ def test_document_bootstrap_and_recursive_assets(release, prefix):
         for p in navigation_pages(None)
     ]
     assert 'id="frontend-root"' in body
-    # The startup placeholder ships inline critical styles: the splash must
+    # The startup placeholder ships inline critical styles: the pre-React toast must
     # render styled before the external CSS arrives (or without it, when the
     # entry bundle is broken and the watchdog failure copy takes over).
     assert "<style>" in body
-    assert "#frontend-startup{" in body
+    assert "position:fixed" in body.split("#frontend-startup{", 1)[1].split("}", 1)[0]
     assert "正在加载页面" in body
     for name in ("main.js", "shared.js", "main.css", "shared.css"):
         assert f"{prefix}/static/frontend/TEST_release/assets/{name}" in body
@@ -552,7 +552,11 @@ def test_spu_access(api_client, ua_user_factory, ua_role_factory, release, grant
     assert old.status_code == 307
     assert old.headers["location"] == "/v2/pages/spu-roi?scope=focused&shop_pk=42&w_start=2026-12-15"
     if grant == "focused-spus":
-        for query in ["scope=all", "scope=focused&shop_pk=1", "shop_pk=1"]:
+        for query in [
+            "scope=all", "scope=focused&shop_pk=1", "shop_pk=1",
+            "scope=all&report_version=2&profit_basis=model&focus=only",
+            "scope=all&report_version=2&profit_basis=model&focus=include",
+        ]:
             assert api_client.get("/v2/analytics/spu-roi?" + query).status_code == 403
         assert api_client.get("/v2/analytics/spu-roi?scope=focused&report_version=2").status_code == 422
 

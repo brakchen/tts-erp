@@ -5,7 +5,7 @@ import { useEffect } from 'react';
  * Presentation only: no request, no business rule and no page-specific branch.
  * The shape mirrors a typical page (title area, metric blocks, table) so the
  * Suspense fallback reads as the incoming page instead of one spinner line.
- * The loading state is announced by the persistent status region that the
+ * The loading state is announced by the toast controller that the
  * caller keeps outside Suspense: a busy live region here would be deferred and
  * then removed with the fallback before assistive technology announces it.
  */

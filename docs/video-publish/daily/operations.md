@@ -148,7 +148,7 @@ DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHO
 
 ### 手机 v2 适配
 
-每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id、ui_publication_result 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。未通过独立指针评审前，当前子模块缺能力会拒绝新流程。
+每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id、ui_publication_result 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。手机子模块固定在 59473499224a5f06e59fc64c42365dc3fb5e8f53。旧执行端缺少上述能力时拒绝新流程。
 
 POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90 秒内 ADB 在线报告作为线索，预检等待 120 秒，无候选 30 秒后复查。运行主机需具备 precheck_device 与 publish_one 的设备授权。已领取动作到期不强制释放设备。
 
@@ -170,7 +170,7 @@ GET /v2/daily-video/days 可传 businessDate、shopPk、exceptions、incomplete�
 
 python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.json --date 2026-12-15 只做离线扫描。local.json 含 hostId、sources 数组，每个来源配置 sourceId、allowedRoot、datePattern、directoryTemplate、shopFolders，不配置手机。默认 concurrency 为 8。常驻模式必须额外指定全局 --journal 私有持久路径和子命令 --live，配置 allowCoordinator=true 及 adapter，沿用 TTS_ERP_URL 和受保护的 TTS_ERP_EXECUTOR_TOKEN。每环境统一日志目录以使单实例锁生效。由 Windows 独立任务托管，退出聊天不影响常驻进程；本次未安装或启动常驻任务。每台设备的授权应覆盖预检、发布、核验、人工复查及收尾。关闭协调与提交开关直至指针、实机和审核通过。
 
-当日详情和绑定页按 serial 使用同一远控租约。未上报主机时显示未知，桥接可达仍须通过发布预检。历史详情不提供当前远控入口。
+当日详情和绑定页按 serial 使用同一远控租约。已迁移设备按设备助手的当前绑定、主机心跳和设备上报判断在线。助手断线或路由冲突时不回退旧桥接。旧桥接设备未上报主机时显示未知。在线仍须通过发布预检，清单执行或隔离期间禁止强抢。历史详情不提供当前远控入口。
 
 ### 停发与恢复演练
 
@@ -179,3 +179,7 @@ python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.js
 在独立观察事务调用 notifications.inventory_summary，按未知分母、待核、原机等待、未发原因和收尾失败排查，结合 operations_status 查看失联和积压。inventory_alerts 仅注入假接收器，未配置直接跳过。提醒时限、渠道、对象待定。
 
 离线验收见 tests/publishing_daily/test_inventory_flow.py，覆盖三店并行清点、7 号店两机顺序、原机恢复和隔日补证。test_inventory_plan.py 用独立事务竞争提交和远控。协调进程通过 scanConcurrency 和 concurrency 分开限制扫描与设备执行。重启仅重放未确认事件和结束回执，不据此证明原机已空闲。真机回执、设备助手及 Windows 无人值守仍需单独验收。
+
+## 安卓助手试点
+
+见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。

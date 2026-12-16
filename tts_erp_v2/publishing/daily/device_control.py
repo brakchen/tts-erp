@@ -29,6 +29,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyHold,
     DailyResourceLease,
 )
+from tts_erp_v2.device_agents import tickets
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.repository import (
     database_now,
@@ -67,7 +68,7 @@ def _config() -> tuple[str, str]:
 def _binding(session: Session, serial: str) -> DailyDeviceBinding:
     if not _SERIAL.fullmatch(serial):
         raise DailyError("DEVICE_SERIAL_INVALID", 422)
-    row = session.get(DailyDeviceBinding, serial)
+    row = session.get(DailyDeviceBinding, serial, populate_existing=True)
     if row is None or row.deleted_at is not None:
         raise DailyError("DEVICE_NOT_BOUND", 404)
     if not row.enabled:
@@ -80,7 +81,7 @@ def _from_incident(session: Session, incident_id: str) -> str:
         identifier = UUID(str(incident_id))
     except (TypeError, ValueError):
         raise DailyError("INCIDENT_NOT_FOUND", 404) from None
-    hold = session.get(DailyHold, identifier)
+    hold = session.get(DailyHold, identifier, populate_existing=True)
     if hold is None:
         raise DailyError("INCIDENT_NOT_FOUND", 404)
     if hold.kind != "captcha" or hold.status == "resolved" or hold.scope_type != "device":
@@ -157,9 +158,9 @@ def _issue_token(secret: str, *, actor: str, serial: str, sid: UUID,
 
 
 def issue_session(session: Session, actor: str, params: dict) -> dict:
-    base, secret = _config()
     serial, source = _target(session, params)
-    _binding(session, serial)
+    if not _SERIAL.fullmatch(serial):
+        raise DailyError("DEVICE_SERIAL_INVALID", 422)
     force = params.get("force", False)
     if type(force) is not bool:
         raise DailyError("INVALID_FORCE", 422)
@@ -167,7 +168,20 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     # Same per-device advisory slot as automated claim/cleanup. It serializes
     # this short transaction; the persisted control row then blocks later claims.
     _lock_device_slot(session, serial)
+    from tts_erp_v2.db.models.device_routes import DeviceRoute
+
+    if _target(session, params) != (serial, source):
+        raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
+    route = session.get(DeviceRoute, serial, populate_existing=True)
+    agent = route is not None and route.state != "legacy"
+    if not agent:
+        base, secret = _config()
+    _binding(session, serial)
     now = database_now(session)
+    connection = tickets.resolve(session, serial, now) if agent else (None, None, None, None)
+    if agent:
+        # Fail before acquiring or preempting a lease when the gateway is disabled.
+        tickets.gateway_url()
     hold = _active_hold(session, serial)
     from tts_erp_v2.db.models.publishing_daily import DailyAction
     lease = session.get(DailyResourceLease, f"device:{serial}")
@@ -176,7 +190,7 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
         if active and active.input.get("executionMode") == "inventory_v2":
             raise DailyError("DEVICE_BUSY")
     automation_busy = _automation_busy(session, serial, hold)
-    existing = session.get(DailyDeviceControlLease, serial)
+    existing = session.get(DailyDeviceControlLease, serial, populate_existing=True)
     active_existing = existing is not None and existing.expires_at > now
     previous_sid = existing.session_id if existing is not None else None
 
@@ -187,6 +201,8 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     if automation_busy and not force and hold is None:
         raise DailyError("DEVICE_BUSY", 409)
 
+    if existing and existing.agent_id and active_existing:
+        tickets.close_event(session, existing, "PREEMPTED", actor)
     sid = uuid4()
     generation = existing.generation + 1 if existing is not None else 1
     expires_at = now + _CONTROL_TTL
@@ -210,6 +226,7 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
         else:
             existing.forced_from_session_id = None
             existing.forced_at = None
+    existing.agent_id, existing.agent_epoch, existing.route_generation, existing.channel_id = connection
     session.flush()
 
     queue_event(
@@ -225,6 +242,9 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
         },
     )
 
+    if agent:
+        return tickets.issue(session, existing, now, "hold" if hold or source == "incident" else "idle",
+                             bool(automation_busy and hold is None))
     token = _issue_token(secret, actor=actor, serial=serial, sid=sid,
                          generation=generation, now=now)
     return {
@@ -250,7 +270,8 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
         raise DailyError("DEVICE_SERIAL_INVALID", 422)
     if not isinstance(session_id, str) or type(generation) is not int:
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
-    lease = session.get(DailyDeviceControlLease, serial)
+    _lock_device_slot(session, serial)
+    lease = session.get(DailyDeviceControlLease, serial, populate_existing=True)
     if (
         lease is None
         or str(lease.session_id) != session_id
@@ -259,6 +280,7 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
     ):
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
     now = database_now(session)
+    tickets.validate(session, lease, now, ongoing=True)
     lease.heartbeat_at = now
     lease.expires_at = now + _CONTROL_TTL
     return {
@@ -276,9 +298,15 @@ def release(session: Session, actor: str, params: dict) -> dict:
         raise DailyError("DEVICE_SERIAL_INVALID", 422)
     if not isinstance(session_id, str):
         return {"released": False}
-    lease = session.get(DailyDeviceControlLease, serial)
+    _lock_device_slot(session, serial)
+    lease = session.get(DailyDeviceControlLease, serial, populate_existing=True)
     if lease is None or str(lease.session_id) != session_id or lease.holder_actor != actor:
         return {"released": False}
+    if lease.agent_id:
+        generation = params.get("generation")
+        if type(generation) is not int or generation != lease.generation or lease.expires_at <= database_now(session):
+            return {"released": False}
+        tickets.close_event(session, lease, "RELEASED", actor)
     session.delete(lease)
     queue_event(
         session, actor=actor, kind="device.control_released",
@@ -306,7 +334,8 @@ def refresh_token(session: Session, actor: str, params: dict) -> dict:
     except ValueError:
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409) from None
 
-    lease = session.get(DailyDeviceControlLease, serial)
+    _lock_device_slot(session, serial)
+    lease = session.get(DailyDeviceControlLease, serial, populate_existing=True)
     if (
         lease is None
         or lease.session_id != sid
@@ -315,8 +344,13 @@ def refresh_token(session: Session, actor: str, params: dict) -> dict:
     ):
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
 
-    base, secret = _config()
     now = database_now(session)
+    tickets.validate(session, lease, now)
+    if lease.agent_id:
+        hold = _active_hold(session, serial)
+        return tickets.issue(session, lease, now, "hold" if hold else "idle",
+                             bool(_automation_busy(session, serial, hold)))
+    base, secret = _config()
     token = _issue_token(secret, actor=actor, serial=serial, sid=sid,
                          generation=generation, now=now)
     hold = _active_hold(session, serial)

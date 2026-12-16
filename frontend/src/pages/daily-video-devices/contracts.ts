@@ -14,6 +14,8 @@ export interface DeviceBinding {
   currentOperation?: string | null;
   publishAuthorized?: boolean;
   resourceState?: string;
+  canForce?: boolean;
+  transport?: 'legacy' | 'agent-stream-v1';
   adbState?: string | null;
   lastSeenAt?: string | null;
 }
@@ -49,6 +51,8 @@ export function decodeBinding(value: unknown): DeviceBinding {
     currentOperation: typeof value.currentOperation === 'string' ? value.currentOperation : null,
     publishAuthorized: value.publishAuthorized === true,
     resourceState: typeof value.resourceState === 'string' ? value.resourceState : undefined,
+    canForce: value.canForce === true,
+    transport: value.transport === 'agent-stream-v1' ? value.transport : 'legacy',
     adbState: typeof value.adbState === 'string' ? value.adbState : null,
     lastSeenAt: typeof value.lastSeenAt === 'string' ? value.lastSeenAt : null,
   };

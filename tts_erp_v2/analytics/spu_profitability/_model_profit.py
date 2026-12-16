@@ -63,6 +63,19 @@ def _allocate(
     return parts
 
 
+def order_groups(session, shop_pk, start, end):
+    for pk, seller in session.execute(_SHOPS, {"shop_pk": shop_pk}):
+        orders = read_orders(
+            session,
+            shop_pk=pk,
+            start=start,
+            end=end,
+            zone=REPORTING_TIMEZONE,
+            products=True,
+        )
+        yield pk, seller, orders
+
+
 def _record_order(
     overall: ForecastTotal,
     order: RowMapping,
@@ -93,6 +106,7 @@ def read_model_profit(
     *,
     shop_pk: int | None,
     catalog: list[dict],
+    groups=None,
     start: date | None,
     end: date | None,
     now: datetime,
@@ -114,15 +128,9 @@ def read_model_profit(
     overall = ForecastTotal()
     spend = ZERO
     ws, we = _window_dates(start, end, REPORTING_TIMEZONE)
-    for pk, seller in session.execute(_SHOPS, {"shop_pk": shop_pk}):
-        orders = read_orders(
-            session,
-            shop_pk=pk,
-            start=start,
-            end=end,
-            zone=REPORTING_TIMEZONE,
-            products=True,
-        )
+    if groups is None:
+        groups = order_groups(session, shop_pk, start, end)
+    for pk, seller, orders in groups:
         losses: set[int] = set()
         if products[pk] and any(o["status"] == "CANCELLED" for o in orders):
             params = daily_projection_params(

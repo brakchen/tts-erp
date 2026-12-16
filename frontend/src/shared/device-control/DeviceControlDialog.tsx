@@ -1,4 +1,6 @@
-import { Alert, Button, Spinner } from '@heroui/react';
+import { AgentStream, terminal } from './AgentStream';
+import { useLoadingToast } from '../read-toast';
+import { Alert, Button } from '@heroui/react';
 import { AdbServerClient, type Adb } from '@yume-chan/adb';
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy';
 import {
@@ -25,7 +27,7 @@ import {
   decodeDeviceControlSession,
   deviceBridgeUrl,
   scrcpyServerUrl,
-  type DeviceControlSession,
+  type DeviceControlSession, type LegacySession, type AgentSession,
 } from './websocket-adb';
 
 export type DeviceControlTarget =
@@ -113,7 +115,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
-async function fetchServer(session: DeviceControlSession, signal: AbortSignal): Promise<Uint8Array> {
+async function fetchServer(session: LegacySession, signal: AbortSignal): Promise<Uint8Array> {
   const response = await fetch(scrcpyServerUrl(session.bridgeUrl, session.token), { signal });
   if (!response.ok) {
     throw new Error(response.status === 503
@@ -150,6 +152,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const [occupied, setOccupied] = useState<Occupied>();
   const [attempt, setAttempt] = useState<{ force: boolean; nonce: number; key: string }>({ force: false, nonce: 0, key: '' });
   const [text, setText] = useState('');
+  const agent = useRef<AgentStream | undefined>(undefined);
   const runtime = useRef<Runtime | undefined>(undefined);
   const viewport = useRef<HTMLDivElement | null>(null);
   const preempted = useRef(false);
@@ -180,6 +183,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       preempted.current = true;
       setPhase('error');
       setError('设备已被其他会话接管');
+      agent.current?.close();
+      agent.current = undefined;
       const active = runtime.current;
       runtime.current = undefined;
       void dispose(active);
@@ -221,12 +226,12 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
           }),
         }).catch((reason: unknown) => {
           if (!here || preempted.current) return;
-          if (reason instanceof ApiError && reason.status === 409) preempt();
+          if (reason instanceof ApiError && [401, 403, 409].includes(reason.status)) preempt();
         });
       }, 20_000);
     }
 
-    async function runPipeline(current: DeviceControlSession): Promise<void> {
+    async function runPipeline(current: LegacySession): Promise<void> {
       const connector = new WebSocketServerConnector(
         deviceBridgeUrl(current.bridgeUrl, current.token),
         preempt,
@@ -337,7 +342,55 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         },
       );
       const refreshed = decodeDeviceControlSession(response.data);
+      if (refreshed.sessionId !== current.sessionId || refreshed.generation !== current.generation ||
+          refreshed.deviceSerial !== current.deviceSerial || refreshed.transport !== current.transport) throw new Error('会话信息已变更');
       return { ...refreshed, mode: current.mode, automationBusy: refreshed.automationBusy ?? current.automationBusy };
+    }
+
+    async function runAgent(first: AgentSession) {
+      let current = first;
+      while (here && !preempted.current) {
+        try {
+          if (failures) {
+            setPhase('reconnecting');
+            await new Promise(resolve => setTimeout(resolve, reconnectDelay(failures - 1)));
+            if (!here || preempted.current) return;
+            const next = await refresh(current);
+            if (!here || preempted.current || next.transport !== 'agent-stream-v1') return;
+            current = next;
+            setSession(current);
+          }
+          if (!viewport.current) return;
+          const stream = agent.current = new AgentStream();
+          setPhase(failures ? 'reconnecting' : 'connecting');
+          let stable: ReturnType<typeof setTimeout> | undefined;
+          const code = await stream.run(current, viewport.current, () => {
+            if (!here || preempted.current) return;
+            setPhase('streaming');
+            if (!stable) stable = setTimeout(() => { failures = 0; }, 5000);
+          });
+          if (stable) clearTimeout(stable);
+          if (!here || preempted.current) return;
+          if (terminal[code]) {
+            setError(terminal[code]);
+            break;
+          }
+        } catch (reason) {
+          if (!here || preempted.current) return;
+          if (reason instanceof ApiError && [401, 403, 404, 409].includes(reason.status)) {
+            setError(controlError(reason));
+            break;
+          }
+        }
+        if (++failures > RECONNECT_MAX_ATTEMPTS) {
+          setError('连接中断，自动重连失败，请关闭后重试。');
+          break;
+        }
+      }
+      if (here && !preempted.current) {
+        clearInterval(heartbeatTimer);
+        setPhase('error');
+      }
     }
 
     async function connectWithRetry() {
@@ -359,11 +412,13 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       setSession(current);
       startHeartbeat(current);
 
+      if (current.transport === 'agent-stream-v1') return runAgent(current);
       let streamed = false;
       let lastError: unknown;
       while (here && !preempted.current) {
         setPhase(streamed || failures > 0 ? 'reconnecting' : 'connecting');
         try {
+          if (current.transport === 'agent-stream-v1') return;
           await runPipeline(current);
           streamed = true;
         } catch (reason) {
@@ -416,13 +471,14 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
 
     void connectWithRetry();
 
-    return () => {
+    function shutdown() {
+      if (!here) return;
       here = false;
       abort.abort();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (acquired) {
         void requestJson(rootPath, `/v2/daily-video/device-control/session/${encodeURIComponent(acquired.sessionId)}/release`, {
-          method: 'POST',
+          method: 'POST', keepalive: true,
           body: JSON.stringify({
             deviceSerial: acquired.deviceSerial,
             generation: acquired.generation,
@@ -430,9 +486,16 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
           }),
         }).catch(() => undefined);
       }
+      agent.current?.close();
+      agent.current = undefined;
       const active = runtime.current;
       runtime.current = undefined;
       void dispose(active);
+    }
+    window.addEventListener('pagehide', shutdown);
+    return () => {
+      window.removeEventListener('pagehide', shutdown);
+      shutdown();
     };
   }, [attempt, key, open, rootPath, sessionOverride]);
 
@@ -460,6 +523,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     return () => node.removeEventListener('wheel', wheel);
   }, [open]);
 
+  const connecting = phase === 'idle' || phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting';
+  useLoadingToast(open && connecting, PHASE_LABEL[phase]);
   if (!open) return null;
 
   function pointOf(event: ReactPointerEvent<HTMLDivElement>) {
@@ -469,6 +534,11 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
 
   function touch(action: AndroidMotionEventAction, event: ReactPointerEvent<HTMLDivElement>) {
     const current = runtime.current;
+    if (agent.current) {
+      const phase = action === AndroidMotionEventAction.Down ? 'down' : action === AndroidMotionEventAction.Move ? 'move' : action === AndroidMotionEventAction.Up ? 'up' : undefined;
+      if (phase) agent.current.touch(phase, event.pointerId, event.clientX, event.clientY);
+      return;
+    }
     const point = pointOf(event);
     if (!current || !point) return;
     event.preventDefault();
@@ -487,6 +557,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   }
 
   function press(keyCode: AndroidKeyCode) {
+    if (agent.current) { agent.current.key(keyCode === AndroidKeyCode.AndroidHome ? 'home' : 'recent'); return; }
     const current = runtime.current;
     if (!current) return;
     void current.controller.injectKeyCode({
@@ -503,6 +574,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   }
 
   function back() {
+    if (agent.current) { agent.current.key('back'); return; }
     const current = runtime.current;
     if (!current) return;
     void current.controller.backOrScreenOn(AndroidKeyEventAction.Down)
@@ -527,12 +599,12 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   return <div className="fixed inset-0 z-50 flex min-h-0 flex-col gap-2 bg-black/95 p-3 text-white" role="dialog" aria-modal="true" aria-label={title ?? '远程操控设备'}>
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold">{title ?? '远程操控设备'}</h2>
-      {session && <span className="text-sm text-white/70">{session.deviceSerial} · {session.mode === 'hold' ? '人工处理' : '空闲设备'}</span>}
-      <span className="text-sm text-white/60">{PHASE_LABEL[phase]}</span>
+      {session && <span className="text-sm text-white/70">{session.transport === 'agent-stream-v1' && '操作者为当前账号 · '}{session.deviceSerial} · {session.mode === 'hold' ? '人工处理' : '空闲设备'}</span>}
+      <span className="text-sm text-white/60">{!connecting && PHASE_LABEL[phase]}</span>
       <div className="ml-auto flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={back}>返回</Button>
         <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.AndroidHome)}>主页</Button>
-        <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.Enter)}>回车</Button>
+        <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming'} onPress={() => press(AndroidKeyCode.Enter)}>{session?.transport === 'agent-stream-v1' ? '最近任务' : '回车'}</Button>
         <Button size="sm" variant="danger" onPress={onClose}>关闭</Button>
       </div>
     </div>
@@ -558,13 +630,13 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       }}
       onPointerMove={(event) => touch(event.buttons === 0 ? AndroidMotionEventAction.HoverMove : AndroidMotionEventAction.Move, event)}
       onPointerUp={(event) => touch(AndroidMotionEventAction.Up, event)}
-      onPointerCancel={(event) => touch(AndroidMotionEventAction.Up, event)}
+      onPointerCancel={(event) => agent.current ? agent.current.cancel() : touch(AndroidMotionEventAction.Up, event)}
+      onLostPointerCapture={() => agent.current?.cancel()}
       onPointerLeave={(event) => {
         if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
       }}
     />
-    {(phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting') && <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="flex items-center gap-3 rounded-lg bg-black/70 px-4 py-3"><Spinner /><span>{PHASE_LABEL[phase]}</span></div></div>}
-    <div className="flex flex-wrap items-center gap-2">
+    {session?.transport !== 'agent-stream-v1' && <div className="flex flex-wrap items-center gap-2">
       <input
         className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"
         value={text}
@@ -576,7 +648,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       />
       <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming' || !text.trim()} onPress={sendText}>发送文字</Button>
       <span className="text-xs text-white/50">触控直接操作画面；返回/主页/回车在工具栏。</span>
-    </div>
+    </div>}
   </div>;
 }
 

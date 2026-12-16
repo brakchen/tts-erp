@@ -192,6 +192,18 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     book._ad(db_session, a, 11, 1)
 
     single = roi(shop_pk=a[0])
+    batch = f"TEST_report_scope_{a[0]}"
+    staged = roi(shop_pk=a[0], stage="forecast", batch=batch)
+    assert staged["totals"] == single["totals"]
+    for row, original in zip(staged["items"], single["items"], strict=True):
+        assert row == {key: original[key] for key in row}
+    for sort in ("net_profit", "roi_real", "effective_order_count", "purchasePriceMean"):
+        for direction in ("asc", "desc"):
+            params = {"shop_pk": a[0], "sort": sort, "order": direction, "offset": 1, "limit": 1}
+            expected = roi(**params)
+            page = roi(**params, stage="rows", batch=batch)
+            assert page["total"] == expected["total"]
+            assert [r["spu_pk"] for r in page["items"]] == [r["spu_pk"] for r in expected["items"]]
     products = {item["spu_pk"]: item for item in single["items"]}
     # 80 CNY allocated 1:3 by sales, minus product ads of 21 and 7.
     _profit(products[a[1]], "-1.0000", "loss")
@@ -683,3 +695,51 @@ def test_focused_projection_requires_authorized_shop_and_overview(
     params.update(scope="focused", shop_pk=blocked)
     assert api_client.get(URL, params=params, headers=headers).status_code == 404
     assert api_client.get(URL, params=params).status_code == 401
+
+
+@pytest.mark.parametrize("version", [None, 2])
+def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monkeypatch, version):
+    from tts_erp_v2.analytics.spu_profitability import _model_profit
+
+    store = book._store(db_session, 5)
+    idle = _extra(db_session, store[0], "IDLE")
+    order = book._order(db_session, store, book.BEFORE)
+    book._predict(db_session, _run(db_session, [store[0]], count=1), order, 19)
+    original = _model_profit.order_amounts
+    calls = []
+    previews = []
+
+    def count(*args, **kw):
+        calls.append(kw["shop_pk"])
+        # The current view is available before the first order valuation.
+        previews.append(roi(**params, stage="current"))
+        assert not roi(**params, stage="current", sort="net_profit")["items"]
+        return original(*args, **kw)
+
+    monkeypatch.setattr(_model_profit, "order_amounts", count)
+    params = {"shop_pk": store[0], "batch": f"TEST_shared_report_{store[0]}"}
+    if version:
+        params["report_version"] = version
+    full = roi(**params, stage="forecast")
+    assert full["total"] == 1
+    assert previews[0]["meta"]["forecast_pending"] is True
+    assert previews[0]["items"][0]["net_profit"] is None
+    if version:
+        assert previews[0]["meta"]["reportScope"] == full["meta"]["reportScope"]
+        assert previews[0]["meta"]["window"] == full["meta"]["window"]
+        assert previews[0]["items"][0]["current_net_profit"] == full["items"][0]["current_net_profit"]
+    assert previews[0]["items"][0]["spu_pk"] == full["items"][0]["spu_pk"]
+    assert previews[0]["totals"]["current_net_profit"] == full["totals"]["current_net_profit"]
+    assert full["meta"]["forecast_pending"] is False
+    assert roi(**params, stage="rows", offset=1)["items"] == []
+    assert roi(**params, stage="rows", ad_delivery="active")["items"] == []
+    selected = roi(**params, stage="rows", spu_ids="TEST_MODEL_IDLE")
+    assert [r["spu_pk"] for r in selected["items"]] == [idle[1]]
+    assert selected["totals"] == full["totals"]
+    if version:
+        filters = {"spu_ids": "TEST_MODEL_IDLE", "ad_delivery": "active"}
+        filtered = roi(**params, stage="rows", **filters)
+        assert filtered["items"] == []
+        assert filtered["meta"]["reportScope"]["baseCount"] == selected["meta"]["reportScope"]["baseCount"] == 2
+        assert filtered["totals"] == full["totals"]
+    assert calls == [store[0]]

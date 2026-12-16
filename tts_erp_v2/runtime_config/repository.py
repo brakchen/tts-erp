@@ -142,6 +142,9 @@ def publish(
         comment=comment,
         created_by=actor,
     )
+    from tts_erp_v2.device_agents.policy import invalidate
+
+    invalidate(session, item.config_key)
     session.add(revision)
     session.flush()
     return revision

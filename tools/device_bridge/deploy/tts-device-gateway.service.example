@@ -1,0 +1,22 @@
+[Unit]
+Description=TTS ERP device agent gateway (single worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tts-gateway
+Group=tts-gateway
+WorkingDirectory=/srv/tts-erp
+EnvironmentFile=/etc/tts-erp/device-gateway.env
+ExecStart=/srv/tts-erp/.venv/bin/uvicorn tts_erp_v2.device_agents.app:app --host 127.0.0.1 --port 15039 --workers 1 --ws websockets --ws-max-size 4194304 --ws-max-queue 2 --no-access-log --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,7 @@ from tts_erp_v2.db.models.config import (
     RuntimeConfigSecret,
 )
 from tts_erp_v2.db.optimistic import OptimisticConflictError
+from tts_erp_v2.device_agents.policy import invalidate
 from tts_erp_v2.runtime_config.enum_map import (
     ENUM_MAP_CONFIG_KEY,
     project_enum_map,
@@ -634,6 +635,7 @@ def retire_runtime_config_item(
                 retired_by=_runtime_actor(request),
             )
         )
+        invalidate(sess, config_key)
         sess.commit()
     return {"configKey": item.config_key, "status": "retired"}
 
@@ -674,14 +676,17 @@ def restore_runtime_config_item(
             )
     # Optimistic CAS: restore only while still retired; a concurrent restore
     # already produced the same active state (replaces the former row lock).
-    sess.execute(
+    restored = sess.scalar(
         update(RuntimeConfigItem)
         .where(
             RuntimeConfigItem.config_key == config_key,
             RuntimeConfigItem.retired_at.is_not(None),
         )
         .values(retired_at=None, retired_by=None)
+        .returning(RuntimeConfigItem.config_key)
     )
+    if restored:
+        invalidate(sess, config_key)
     sess.commit()
     return {"configKey": item.config_key, "status": "active"}
 

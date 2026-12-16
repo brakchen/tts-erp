@@ -12,7 +12,6 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyBatch,
     DailyDeviceBinding,
     DailyDeviceControlLease,
-    DailyDevicePresence,
     DailyExecutorGrant,
     DailyInventoryItem,
     DailyResourceLease,
@@ -20,15 +19,27 @@ from tts_erp_v2.db.models.publishing_daily import (
 )
 
 from .allocation import Device, username_key
-from .device_presence import presence_wire
 from .domain import DailyError
 from .repository import enqueue, holds_for_action, manual_task_busy
 
 
+def inventory_presence(db: Session, bindings: list[DailyDeviceBinding], now: datetime) -> dict[str, bool]:
+    """Only consume scoped connectivity, never expose agent identity or inherit remote permissions."""
+    from tts_erp_v2.device_agents.readiness import binding_status
+
+    states = binding_status(db, bindings, now, True)
+    return {serial: bool(item["online"] and item.get("lastSeenAt")
+                         and datetime.fromisoformat(item["lastSeenAt"]) <= now
+                         and item.get("routeState") in {"legacy", "active"}
+                         and item.get("controlReason") not in {"ROUTE_PENDING", "ROUTE_CONFLICT"})
+            for serial, item in states.items()}
+
+
 def candidates(db: Session, row: DailyShopRun, now: datetime) -> tuple[dict, dict]:
-    bindings = db.scalars(select(DailyDeviceBinding).where(DailyDeviceBinding.shop_pk == row.shop_pk,
+    bindings = list(db.scalars(select(DailyDeviceBinding).where(DailyDeviceBinding.shop_pk == row.shop_pk,
                           DailyDeviceBinding.deleted_at.is_(None)).order_by(DailyDeviceBinding.device_serial)
-                          .with_for_update().execution_options(populate_existing=True))
+                          .with_for_update().execution_options(populate_existing=True)))
+    online = inventory_presence(db, bindings, now)
     grants = list(db.scalars(select(DailyExecutorGrant).where(DailyExecutorGrant.enabled.is_(True))))
     taken = {d["deviceSerial"] for plan in db.scalars(select(DailyShopRun.plan_snapshot).where(
         DailyShopRun.batch_id == row.batch_id, DailyShopRun.shop_pk != row.shop_pk,
@@ -39,13 +50,12 @@ def candidates(db: Session, row: DailyShopRun, now: datetime) -> tuple[dict, dic
         resource = "device:" + serial
         control = db.get(DailyDeviceControlLease, serial, populate_existing=True)
         lease = db.get(DailyResourceLease, resource, populate_existing=True)
-        presence = db.get(DailyDevicePresence, serial, populate_existing=True)
         probe = DailyAction(batch_id=row.batch_id, shop_pk=row.shop_pk, device_serial=serial, operation="precheck_device")
         if not binding.enabled:
             reason = "DISABLED"
         elif serial in taken or serial in row.device_blocks:
             reason = "BINDING_BLOCKED"
-        elif not presence_wire(presence, now=now)["online"] or presence.reported_at > now:
+        elif not online[serial]:
             reason = "OFFLINE"
         elif not any(row.shop_pk in g.shop_pks and "precheck_device" in g.operations
                      and "publish_one" in g.operations and {resource, f"daily-shop:{row.shop_pk}"}.intersection(g.resources)

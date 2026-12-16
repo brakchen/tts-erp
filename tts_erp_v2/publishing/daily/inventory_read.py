@@ -13,7 +13,6 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
     DailyDeviceBinding,
-    DailyDevicePresence,
     DailyExecutorGrant,
     DailyHold,
     DailyInventoryItem,
@@ -21,8 +20,8 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyVideoTask,
 )
 
-from .device_presence import presence_wire
 from .domain import DailyError, identifier
+from .inventory_probes import inventory_presence
 from .repository import database_now
 from .service import WORKFLOW_KEY, _hold_wire, _shop_aliases
 
@@ -63,7 +62,7 @@ def _rows(batch_id, shops):
 
 
 def overview(db: Session, actor: str, business_date: str | None = None, shop: int | None = None,
-             exceptions: bool = False, incomplete: bool = False) -> dict:
+             exceptions: bool = False, incomplete: bool = False, *, may_control: bool = False) -> dict:
     now = database_now(db)
     try:
         day = date.fromisoformat(business_date) if business_date else now.astimezone(
@@ -92,11 +91,12 @@ def overview(db: Session, actor: str, business_date: str | None = None, shop: in
     for item, task in db.execute(_rows(batch_id, scope)):
         material[item.shop_pk].append((item, task))
     live = defaultdict(dict)
-    for binding, presence in db.execute(select(DailyDeviceBinding, DailyDevicePresence).outerjoin(
-            DailyDevicePresence, DailyDevicePresence.device_serial == DailyDeviceBinding.device_serial).where(
-            DailyDeviceBinding.shop_pk.in_(scope), DailyDeviceBinding.deleted_at.is_(None))):
+    bindings = list(db.scalars(select(DailyDeviceBinding).where(
+        DailyDeviceBinding.shop_pk.in_(scope), DailyDeviceBinding.deleted_at.is_(None))))
+    online = inventory_presence(db, bindings, now)
+    for binding in bindings:
         live[binding.shop_pk][binding.device_serial] = {"enabled": binding.enabled,
-            "machineLabel": binding.machine_label, **presence_wire(presence, now=now)}
+            "machineLabel": binding.machine_label, "online": online[binding.device_serial]}
     holds = defaultdict(list)
     for hold, pk in db.execute(select(DailyHold, DailyAction.shop_pk).join(
             DailyAction, DailyAction.id == DailyHold.source_action_id).where(DailyHold.batch_id == batch_id,
@@ -150,7 +150,7 @@ def overview(db: Session, actor: str, business_date: str | None = None, shop: in
             from .service import list_device_bindings
 
             today = now.astimezone(ZoneInfo(os.getenv("DAILY_INVENTORY_TZ", "Asia/Shanghai"))).date()
-            result["currentDevices"] = (list_device_bindings(db, actor, {"shopPk": pk})["items"]
+            result["currentDevices"] = (list_device_bindings(db, actor, {"shopPk": pk, "mayControl": may_control})["items"]
                                         if day == today else [])
             result["holds"] = holds[pk]
             result["unassigned"] = sum(t is None for _, t in material[pk])

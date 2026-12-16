@@ -115,7 +115,7 @@ export default function Login({ bootstrap }: PageProps) {
                   </InputGroup.Suffix>
                 </InputGroup>
               </TextField>
-              <Button type="submit" fullWidth size="lg" isDisabled={blocked}>{pending ? '登录中…' : '登录'}<span aria-hidden="true">↗</span></Button>
+              <Button type="submit" fullWidth size="lg" isDisabled={blocked}>登录<span aria-hidden="true">↗</span></Button>
             </form>
           </div>
           <p className="login-account-help">账号由管理员分配。<br />如需开通账号或重置密码，请联系管理员。</p>

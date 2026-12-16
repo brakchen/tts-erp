@@ -1,0 +1,3 @@
+/scripts/envsetup/install-device-agent.sh text eol=lf
+/tools/device_bridge/deploy/*.sh text eol=lf
+/tools/device_bridge/deploy/*.service text eol=lf

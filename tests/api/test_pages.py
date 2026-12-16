@@ -49,8 +49,8 @@ def test_sidebar_groups_match_operator_workflow():
     assert body.index("总览</h2>") < body.index("控制台")
     assert body.index("控制台") < body.index("经营分析</h2>")
     assert "重点关注 SPU" not in body
-    assert body.index("经营分析</h2>") < body.index("SPU ROI")
-    assert body.index("SPU ROI") < body.index("广告日明细")
+    assert body.index("经营分析</h2>") < body.index("SPU 管理")
+    assert body.index("SPU 管理") < body.index("广告日明细")
     assert body.index("基础设置</h2>") < body.index("采购工作台")
 
 

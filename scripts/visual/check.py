@@ -14,7 +14,7 @@ from playwright.sync_api import Page, Route, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 DATA = json.loads(Path(__file__).with_name("data.json").read_text(encoding="utf8"))
 DATA["/v2/sync/freshness"] = {}
-PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU ROI", "ad-daily": "广告日明细"}
+PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU 管理", "ad-daily": "广告日明细"}
 ORIGIN = "https://test.invalid"
 
 

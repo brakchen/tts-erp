@@ -279,7 +279,8 @@ def reconcile(action_id: str, body: Payload, request: Request, session: SessionD
 
 @router.get("/device-bindings")
 def device_bindings(request: Request, session: SessionDep, shopPk: int | None = None):
-    return call(session, request, "list_device_bindings", {"shopPk": shopPk})
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    return call(session, request, "list_device_bindings", {"shopPk": shopPk, "mayControl": allowed})
 
 
 @router.put("/device-bindings/{serial}")
@@ -430,14 +431,17 @@ def _inventory_response(request: Request, data: dict):
 def inventory_days(request: Request, session: SessionDep, businessDate: str | None = None,
                    shopPk: int | None = None, exceptions: bool = False, incomplete: bool = False):
     from tts_erp_v2.publishing.daily.inventory_read import overview
-    return _inventory_response(request, overview(session, actor(request), businessDate, shopPk, exceptions, incomplete))
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    return _inventory_response(request, overview(session, actor(request), businessDate, shopPk, exceptions, incomplete,
+                                                 may_control=allowed))
 
 
 @router.get("/days/{batch_id}/shops/{shop_pk}")
 def inventory_shop(batch_id: str, shop_pk: int, request: Request, session: SessionDep, deviceSerial: str | None = None):
     from tts_erp_v2.publishing.daily.inventory_read import check_shop, overview
     batch = check_shop(session, actor(request), batch_id, shop_pk)
-    data = overview(session, actor(request), batch.business_date.isoformat(), shop_pk)["shops"][0]
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    data = overview(session, actor(request), batch.business_date.isoformat(), shop_pk, may_control=allowed)["shops"][0]
     if deviceSerial:
         data["deviceRuns"] = [d for d in data["deviceRuns"] if d["deviceSerial"] == deviceSerial]
     return _inventory_response(request, data)

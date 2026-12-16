@@ -10,7 +10,8 @@
 | --- | --- |
 | 单店全店，指定一天 | `report_version=2&view=overview&profit_basis=model&shop_pk=7&w_start=2026-12-15&w_end=2026-12-15` |
 | 同店同日，完整关注名单 | `report_version=2&view=overview&profit_basis=model&shop_pk=7&scope=focused&w_start=2026-12-15&w_end=2026-12-15` |
-| 全部授权店铺，全部历史 | `report_version=2&view=overview&profit_basis=model&scope=all` |
+| 全部授权店铺，全部历史 | `report_version=2&view=overview&profit_basis=model&scope=all&focus=include` |
+| 全部授权店铺的关注商品 | `report_version=2&view=overview&profit_basis=model&scope=all&focus=only` |
 
 - 两个视图的初始日期均为越南今天。清空日期后不传两端，含今天。只传店铺时服务端不会替调用方补今天。
 - `scope=all` 与 `shop_pk` 互斥。`scope=focused` 需要 `shop_pk`。临时 `spu_ids` 只用于单店全店明细，不得与 `q` 同传。明细筛选不改变汇总。

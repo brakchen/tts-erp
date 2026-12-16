@@ -4267,7 +4267,7 @@ def test_spu_roi_page_toolbar_shop_and_date_filters(api_client, readonly_key):
     assert "onPaste=" in selection and "onApply(draft," in selection and "onApply([])" in selection
     assert page.count('id="filter-limit"') == 1
     assert page.index('id="filter-limit"') > page.index("<ProfitabilityTable ")
-    assert '<OffsetPagination label="SPU ROI 分页"' in page
+    assert '<OffsetPagination label="SPU 管理 分页"' in page
     assert "tom-select" not in body and "bootstrap.min" not in body
     for forbidden in ("onchange=", "onclick=", "onsubmit="):
         assert forbidden not in body
@@ -4566,7 +4566,7 @@ def test_spu_roi_filter_actions_keep_a_stable_mobile_layout():
 def test_spu_roi_pagination_uses_shared_heroui_navigation():
     """SPU applies offsets and page size through the shared HeroUI pager."""
     page = _react_profitability_source("index.tsx")
-    assert '<OffsetPagination label="SPU ROI 分页"' in page
+    assert '<OffsetPagination label="SPU 管理 分页"' in page
     assert "offset={query.offset} pageSize={query.limit} total={data?.total}" in page
     assert "onPage={(offset) => update({ offset })}" in page
     assert page.count('id="filter-limit"') == 1
@@ -4723,7 +4723,9 @@ def test_spu_roi_frontend_only_displays_backend_profitability():
     assert "汇率数据缺失，无法计算结果" in read
     assert "message: spuMessage" in read
     assert "setState({ key, error: messageRef.current?.(error) ?? defaultCopy(error), loading: false" in realtime
-    assert "data={data ?? emptyOverview}" in page
+    assert "data={summary ?? emptyOverview}" in page
+    assert "const data = overview.data ?? preview" in page
+    assert "lastComplete?.meta.batch === batch.id" in page
     assert "totals: {}, meta: {}" in page
     assert "ad_system_breakeven_roi_status === 'estimated_known_costs'" in summary
     assert "optionalRecord(meta.fx).as_of_at" in page

@@ -26,9 +26,10 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const datesValid = (!saved.wStart || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wStart))) && (!saved.wEnd || /^\d{4}-\d{2}-\d{2}$/.test(text(saved.wEnd))) && (!saved.wStart || !saved.wEnd || text(saved.wStart) <= text(saved.wEnd));
   const touched = saved.datesTouched === true && datesValid;
-  const focusLink = profile === 'focused-spus' || params.get('scope') === 'focused';
+  const all = profile === 'spu-roi' && params.get('scope') === 'all';
+  const focusLink = profile === 'focused-spus' || params.get('scope') === 'focused' || (all && params.get('focus') === 'only');
   const savedShop = focusLink && saved.shopPk === ALL_SHOPS ? '' : text(saved.shopPk);
-  const shopPk = profile === 'spu-roi' && params.get('scope') === 'all' ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : savedShop;
+  const shopPk = all ? ALL_SHOPS : params.has('shop_pk') ? params.get('shop_pk')! : savedShop;
   const preset = !explicitDates && touched ? rollingRange(text(saved.presetId), reportingDate(new Date())) : undefined;
   const requestedSort = params.get('sort') ?? text(saved.sort);
   const sort = sortable.has(requestedSort) ? requestedSort : 'roi_real';
@@ -37,7 +38,7 @@ export function initialQuery(profile: Profile, search: string, saved: Record<str
     shopPk,
     keyword: params.has('spu_ids') ? '' : params.get('q') ?? '',
     singleShopView: focusLink ||
-      (!params.has('spu_ids') && saved.singleShopView === 'focused') ? 'focused' : 'shop',
+      (!all && !params.has('spu_ids') && saved.singleShopView === 'focused') ? 'focused' : 'shop',
     spuIds: params.get('scope') !== 'focused' && profile === 'spu-roi' && shopPk !== ALL_SHOPS ? parseIds(params.get('spu_ids') ?? '') : [],
     presetId: preset?.id,
     wStart: preset?.start ?? (explicitDates ? params.get('w_start') ?? '' : touched ? text(saved.wStart) : ''),
@@ -81,8 +82,12 @@ export function queryParams(q: Query, focused: boolean): URLSearchParams {
   params.set('report_version', '2');
   params.set('view', 'overview');
   if (q.keyword && !q.spuIds.length) params.set('q', q.keyword);
-  if (!focused && q.shopPk === ALL_SHOPS) { params.delete('shop_pk'); params.set('scope', 'all'); }
-  if (focused) params.set('scope', 'focused'); else if (q.shopPk !== ALL_SHOPS && q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
+  if (q.shopPk === ALL_SHOPS) {
+    params.delete('shop_pk');
+    params.set('scope', 'all');
+    params.set('focus', focused ? 'only' : 'include');
+  } else if (focused) params.set('scope', 'focused');
+  else if (q.spuIds.length) params.set('spu_ids', q.spuIds.join(','));
   if (q.wStart) params.set('w_start', q.wStart); if (q.wEnd) params.set('w_end', q.wEnd);
   return params;
 }

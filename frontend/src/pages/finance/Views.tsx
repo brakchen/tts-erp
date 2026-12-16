@@ -91,89 +91,94 @@ export function Grid({ titles, rows, sorting }: { titles: string; rows: ReactNod
     <p className="fc-muted">当前条件下无记录</p>
   );
 }
-export type TrendMode = 'paidAmount' | 'billedAmount';
-export function DailyTrend({ records, all, mode, go }: {
+const series = [
+  { key: 'billedAmount', count: 'billCount', label: '账单结算额', date: '出账日' },
+  { key: 'paidAmount', count: 'paidCount', label: '平台已打款', date: '付款日' },
+] as const;
+
+export function DailyTrend({ records, all, go }: {
   records: F.Trend[];
   all: boolean;
-  mode: TrendMode;
   go: Go;
 }) {
-  const count = mode === 'paidAmount' ? 'paidCount' : 'billCount';
-  const days = all ? records.filter(({ totals }) => totals[count] > 0) : records;
-  if (!days.length) return <p className="fc-muted">当前指标暂无记录</p>;
-  const max = Math.max(...days.map(({ totals }) => Math.abs(Number(totals[mode])))) || 1;
+  const days = all ? records.filter(({ totals }) => totals.billCount || totals.paidCount) : records;
+  if (!days.length) return <p className="fc-muted">当前条件下无记录</p>;
+  const max = days.reduce((peak, { totals }) =>
+    Math.max(peak, Math.abs(Number(totals.billedAmount)), Math.abs(Number(totals.paidAmount))), 0) || 1;
   const compact = all && days.length > 5;
   return (
-    <>
-      <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
-        {days.map(({ day, totals }) => {
-          const v = totals[mode];
-          const empty = v === null && !totals[count];
-          const missing = v === null && !empty;
-          const display = missing ? '金额暂不可用' : amount(v);
-          const positive = Number(v) >= 0;
-          const metric = mode === 'paidAmount' ? '平台已打款' : '账单结算额';
-          return (
-            <Tooltip key={day} delay={0} closeDelay={0} isDisabled={empty}>
-              <Button
-                variant="ghost"
-                aria-label={day + ' · ' + metric + ' · ' + display}
-                isDisabled={empty}
-                onPress={() =>
-                  mode === 'paidAmount'
-                    ? go('payouts', paid, { start: day, end: day })
-                    : go('statements', {}, { start: day, end: day })
-                }
-              >
-                <i
-                  style={{
-                    height: missing ? 4 : v === null ? 0 : Math.max(1, (Math.abs(Number(v)) / max) * 74),
-                    bottom: positive ? '50%' : undefined,
-                    top: positive ? undefined : '50%',
-                    background: missing ? 'var(--muted)' : positive ? '#028477' : '#cb621b',
-                  }}
-                />
-                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
-              </Button>
-              <Tooltip.Content
-                placement={positive ? 'top' : 'bottom'}
-                className="pointer-events-none px-3 py-2"
-              >
-                <div className="text-xs">
-                  {day} · {metric}
-                </div>
-                <div className="text-base font-semibold tabular-nums">{display}</div>
-              </Tooltip.Content>
-            </Tooltip>
-          );
-        })}
-      </div>
-      {compact && (
-        <div className="fc-axis" aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((tick) => {
-            const index = Math.round((days.length - 1) * tick / 4);
+    <div className="fc-trend-scroll">
+      <div style={compact ? { minWidth: days.length * 40 } : undefined}>
+        <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
+          {days.map(({ day, totals }) => {
+            const values = series.map((item) => {
+              const value = totals[item.key];
+              const missing = value === null && totals[item.count] > 0;
+              const display = missing ? '金额暂不可用' : amount(value);
+              return { ...item, value, missing, display };
+            });
+            const range = { start: day, end: day };
             return (
-              <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
-                {days[index].day.slice(2)}
-              </span>
+              <div className="fc-day" key={day}>
+                {values.map(({ key, label, value, missing, display }) => {
+                  if (value === null && !missing) return null;
+                  const positive = Number(value) >= 0;
+                  return (
+                    <Tooltip key={key} delay={0} closeDelay={0}>
+                      <Button
+                        variant="ghost"
+                        className={key}
+                        aria-label={day + ' · ' + label + ' · ' + display}
+                        onPress={() => key === 'paidAmount'
+                          ? go('payouts', paid, range)
+                          : go('statements', {}, range)}
+                      >
+                        <i style={{
+                          height: missing ? 4 : Math.max(1, Math.abs(Number(value)) / max * 74),
+                          bottom: positive ? '50%' : undefined,
+                          top: positive ? undefined : '50%',
+                          background: missing ? 'var(--muted)' : 'var(--bar)',
+                        }} />
+                      </Button>
+                      <Tooltip.Content placement="top" className="pointer-events-none px-3 py-2">
+                        <div className="text-xs">{day}</div>
+                        {values.map((item) => (
+                          <div key={item.key} className="tabular-nums">
+                            {item.label}（{item.date}） <strong>{item.display}</strong>
+                          </div>
+                        ))}
+                      </Tooltip.Content>
+                    </Tooltip>
+                  );
+                })}
+                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
+              </div>
             );
           })}
         </div>
-      )}
-    </>
+        {compact && (
+          <div className="fc-axis" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((tick) => {
+              const index = Math.round((days.length - 1) * tick / 4);
+              return (
+                <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
+                  {days[index].day.slice(2)}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
 export function Overview({
   data,
   go,
-  mode,
-  set,
 }: {
   data: F.Overview;
   go: Go;
-  mode: TrendMode;
-  set: (m: TrendMode) => void;
 }) {
   const m = data.totals;
   if (!m) return <p>当前条件下无记录</p>;
@@ -209,17 +214,11 @@ export function Overview({
         <section className="fc-box">
           <div className="fc-row">
             <h3>每日趋势{!data.meta.start && ' · 仅有记录日期'}</h3>
-            <Picker
-              title="趋势指标"
-              value={mode}
-              onChange={(v) => set(v as TrendMode)}
-              options={[
-                ['paidAmount', '平台已打款'],
-                ['billedAmount', '账单结算额'],
-              ]}
-            />
+            {series.map(({ key, label, date }) => (
+              <span key={key} className={'fc-legend ' + key}>{label}（{date}）</span>
+            ))}
           </div>
-          <DailyTrend records={data.days} all={!data.meta.start} mode={mode} go={go} />
+          <DailyTrend records={data.days} all={!data.meta.start} go={go} />
         </section>
         <section className="fc-box">
           <h3>待核对</h3>

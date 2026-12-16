@@ -1,3 +1,4 @@
+import { ReadToast } from '../../shared/read-toast';
 import { Button, Input, Label, Modal, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, requestJson } from '../../shared/api/client';
@@ -98,7 +99,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
       <Modal.Body>
         <p>停用周期调度只阻止后续定时提交，已排队批次仍会执行。</p>
         {error && <p role="alert">{error}</p>}
-        {!error && !page && !detail && <p role="status">正在读取批次…</p>}
+        <ReadToast loading={!error && !page && !detail} title="正在读取批次…" />
         {page && <div className="divide-y divide-separator">
           {!page.items.length && <p>暂无批次</p>}
           {page.items.map(run => <div className="flex flex-wrap items-center justify-between gap-2 py-3" key={run.run_id}>
