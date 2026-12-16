@@ -180,6 +180,67 @@ with sync_playwright() as p:
             messages[-1]["phase"] == "up" and messages[-1]["displayVersion"] == version
         )
         assert abs(messages[-1]["x"] - 0.5) < 0.02
+        page.keyboard.type("a")
+        page.wait_for_timeout(100)
+        assert messages[-1]["type"] == "text" and messages[-1]["text"] == "a"
+        page.keyboard.type("A ")
+        assert messages[-1]["type"] == "text" and messages[-1]["text"] == " "
+        page.keyboard.press("Backspace")
+        assert messages[-1]["key"] == "backspace"
+        page.keyboard.press("Enter")
+        assert messages[-1]["key"] == "enter"
+        before = len(messages)
+        page.evaluate(
+            """() => {
+                const input = document.querySelector('input[aria-label="手机键盘输入"]');
+                input.dispatchEvent(new KeyboardEvent('keydown', {
+                    key: 'n', isComposing: true, bubbles: true, cancelable: true,
+                }));
+            }"""
+        )
+        page.wait_for_timeout(50)
+        assert len(messages) == before
+        page.evaluate(
+            """() => {
+                const input = document.querySelector('input[aria-label="手机键盘输入"]');
+                input.value = '闹';
+                input.dispatchEvent(new CompositionEvent('compositionend', {
+                    data: '闹', bubbles: true,
+                }));
+            }"""
+        )
+        assert messages[-1]["type"] == "text" and messages[-1]["text"] == "闹"
+        assert page.locator("input[aria-label='手机键盘输入']").input_value() == ""
+        page.evaluate(
+            """() => {
+                const input = document.querySelector('input[aria-label="手机键盘输入"]');
+                const transfer = new DataTransfer();
+                transfer.setData('text/plain', '粘贴 文字');
+                input.dispatchEvent(new ClipboardEvent('paste', {
+                    clipboardData: transfer, bubbles: true, cancelable: true,
+                }));
+            }"""
+        )
+        assert messages[-1]["type"] == "text" and messages[-1]["text"] == "粘贴 文字"
+        before = len(messages)
+        long_text = "🙂" * 301
+        page.evaluate(
+            """(text) => {
+                const input = document.querySelector('input[aria-label="手机键盘输入"]');
+                const transfer = new DataTransfer();
+                transfer.setData('text/plain', text);
+                input.dispatchEvent(new ClipboardEvent('paste', {
+                    clipboardData: transfer, bubbles: true, cancelable: true,
+                }));
+            }""",
+            long_text,
+        )
+        page.wait_for_timeout(100)
+        chunks = [m["text"] for m in messages[before:] if m.get("type") == "text"]
+        assert chunks == ["🙂" * 300, "🙂"], chunks
+        page.get_by_label("发送文字到手机").fill("批量 文字")
+        page.get_by_role("button", name="发送文字", exact=True).click()
+        assert messages[-1]["type"] == "text" and messages[-1]["text"] == "批量 文字"
         page.get_by_role("button", name="返回", exact=True).first.tap()
         page.wait_for_timeout(100)
         assert messages[-1]["key"] == "back"

@@ -1,4 +1,5 @@
 import type { AgentSession } from './websocket-adb';
+import { textChunks, type AgentKey } from './keyboard';
 
 interface Meta { type: 'meta'; width: number; height: number; rotation: number; codec: string; displayVersion: number }
 type Point = { x: number; y: number };
@@ -100,7 +101,10 @@ export class AgentStream {
       this.socket.send(JSON.stringify({ ...msg, seq: ++this.seq }));
     }
   }
-  key(key: 'home' | 'back' | 'recent') { this.send({ type: 'key', key }); }
+  key(key: AgentKey) { this.send({ type: 'key', key }); }
+  text(text: string) {
+    for (const chunk of textChunks(text)) this.send({ type: 'text', text: chunk });
+  }
   cancel = () => {
     if (this.pointer) this.send({ type: 'touch', phase: 'cancel', ...this.pointer.point, displayVersion: this.meta?.displayVersion });
     this.pointer = undefined;

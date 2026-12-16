@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,6 +62,83 @@ func TestWhitelist(t *testing.T) {
 		t.Fatal("queued input")
 	}
 }
+func TestKeyboardAndTextInput(t *testing.T) {
+	c := &sink{}
+	s := Session{inputState: inputState{serial: "TEST01"}, input: c, done: make(chan struct{})}
+	defer s.Close()
+	id := Identity{"sid", "stream", "TEST01"}
+	if err := s.Bind(id, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.changeDisplay(Meta{Width: 640, Height: 360, DisplayVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Input(id, []byte(`{"type":"key","key":"enter","seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.buf.Bytes(); len(got) != 28 || binary.BigEndian.Uint32(got[2:]) != 66 || binary.BigEndian.Uint32(got[16:]) != 66 || got[15] != 1 {
+		t.Fatal("enter key pair")
+	}
+	text := "A闹🙂"
+	if err := s.Input(id, []byte(`{"type":"text","text":"`+text+`","seq":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := c.buf.Bytes()[28:]
+	if len(got) != 5+len(text) || got[0] != 1 || binary.BigEndian.Uint32(got[1:]) != uint32(len(text)) || string(got[5:]) != text {
+		t.Fatal("text message")
+	}
+	for _, raw := range []string{
+		`{"type":"key","key":"power","seq":3}`,
+		`{"type":"text","text":"","seq":4}`,
+		`{"type":"text","text":"` + strings.Repeat("A", 301) + `","seq":5}`,
+		`{"type":"text","text":"TEST\u0000","seq":6}`,
+		`{"type":"key","key":"back","text":"TEST","seq":7}`,
+		`{"type":"key","key":"back","text":"","seq":8}`,
+		`{"type":"text","text":"TEST","key":"back","seq":9}`,
+		`{"type":"key","key":"back","text":null,"seq":10}`,
+		`{"type":"text","text":null,"seq":11}`,
+	} {
+		before := c.buf.Len()
+		if s.Input(id, []byte(raw)) == nil || c.buf.Len() != before {
+			t.Fatal("invalid keyboard input", raw)
+		}
+	}
+	longText := strings.Repeat("🙂", 300)
+	before := c.buf.Len()
+	if err := s.Input(id, []byte(`{"type":"text","text":"`+longText+`","seq":12}`)); err != nil {
+		t.Fatal("max text", err)
+	}
+	got = c.buf.Bytes()[before:]
+	if len(got) != 5+len(longText) || got[0] != 1 || binary.BigEndian.Uint32(got[1:]) != uint32(len(longText)) || string(got[5:]) != longText {
+		t.Fatal("max text message")
+	}
+}
+
+func TestKeyWhitelist(t *testing.T) {
+	keys := map[string]uint32{
+		"back": 4, "home": 3, "recent": 187, "enter": 66, "backspace": 67,
+		"delete": 112, "tab": 61, "escape": 111, "up": 19, "down": 20,
+		"left": 21, "right": 22, "cursorHome": 122, "cursorEnd": 123,
+		"pageUp": 92, "pageDown": 93, "insert": 124,
+	}
+	for key, code := range keys {
+		c := &sink{}
+		s := Session{inputState: inputState{serial: "TEST01"}, input: c, done: make(chan struct{})}
+		id := Identity{"sid", "stream", "TEST01"}
+		if s.Bind(id, time.Now().Add(time.Minute)) != nil || s.changeDisplay(Meta{Width: 640, Height: 360, DisplayVersion: 1}) != nil {
+			t.Fatal("setup")
+		}
+		if err := s.Input(id, []byte(`{"type":"key","key":"`+key+`","seq":1}`)); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		got := c.buf.Bytes()
+		if len(got) != 28 || got[15] != 1 || binary.BigEndian.Uint32(got[2:]) != code || binary.BigEndian.Uint32(got[16:]) != code {
+			t.Fatalf("%s: %x", key, got)
+		}
+		s.Close()
+	}
+}
+
 func TestHardExpiry(t *testing.T) {
 	s := Session{inputState: inputState{serial: "TEST01"}, input: &sink{}, done: make(chan struct{})}
 	id := Identity{"sid", "stream", "TEST01"}
