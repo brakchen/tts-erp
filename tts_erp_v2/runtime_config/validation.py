@@ -148,8 +148,6 @@ def validate_runtime_mutation(
             raise ConfigValidationError("device policies require the fixed device.agent.v1 schema")
         if payload is not _UNSET:
             validate_payload(payload, DEVICE_SCHEMA)
-            if config_key == DEVICE_DEFAULT_KEY and payload["remoteAllowed"]:
-                raise ConfigValidationError("默认模板不能开启远控，请由管理员指派独立模板")
     enum_arguments: dict[str, Any] = {"rollout": rollout}
     if json_schema is not _UNSET:
         enum_arguments["json_schema"] = json_schema

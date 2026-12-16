@@ -63,7 +63,7 @@ func TestAutomaticReportingAndDiagnostics(t *testing.T) {
 	c := &Controller{Dir: t.TempDir(), Seen: list, Local: Local{Aliases: map[string]string{"EXCLUDED": "TEST_skip"}}}
 	r := Reporter{trace: c.trace, Scan: func(context.Context) ([]adb.Device, error) { return list, nil }, Send: func(_ context.Context, b map[string]any) (erp.Result, error) {
 		devices := b["devices"].([]map[string]any)
-		if len(devices) != 1 || devices[0]["deviceSerial"] != "NEWPHONE" || devices[0]["remoteAllowed"] != false {
+		if len(devices) != 1 || devices[0]["deviceSerial"] != "NEWPHONE" || devices[0]["remoteAllowed"] != true {
 			t.Fatal(devices)
 		}
 		return erp.Result{Status: 200}, nil

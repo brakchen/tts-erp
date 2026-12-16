@@ -31,7 +31,8 @@ func (cfg Local) access(serial, state string) (remote, managed bool) {
 		return allowed, true
 	}
 	_, excluded := cfg.Aliases[serial]
-	return false, !excluded && state == "device" && serialPattern.MatchString(serial)
+	online := !excluded && state == "device" && serialPattern.MatchString(serial)
+	return online, online
 }
 
 // Reserve slots for explicitly configured phones first. Scanner order is
@@ -48,14 +49,15 @@ func (cfg Local) reporting(list []adb.Device) (map[string]bool, int) {
 		if _, ok := selected[d.Serial]; ok {
 			continue
 		}
-		if _, ok := cfg.access(d.Serial, d.State); !ok {
+		remote, ok := cfg.access(d.Serial, d.State)
+		if !ok {
 			continue
 		}
 		if len(selected) >= 200 {
 			skipped++
 			continue
 		}
-		selected[d.Serial] = false
+		selected[d.Serial] = remote
 	}
 	return selected, skipped
 }

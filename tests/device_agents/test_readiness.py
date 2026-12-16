@@ -155,7 +155,11 @@ def test_readiness(db_session: Session, monkeypatch):
     )
     assert all(x["connectionHost"] == node.display_name for x in result)
     denied = items(False)[0]
-    assert "agentId" not in denied and denied["connectionHost"] is None and not denied["canControl"]
+    assert (
+        "agentId" not in denied
+        and denied["connectionHost"] is None
+        and not denied["canControl"]
+    )
     phone = db.get(DeviceAgentObservation, (node.id, "TESTPHONE0"))
     route = db.get(DeviceRoute, "TESTPHONE0")
     binding = db.get(DailyDeviceBinding, "TESTPHONE0")
@@ -292,7 +296,9 @@ def test_readiness(db_session: Session, monkeypatch):
         issue_session(db, actor, {"deviceSerial": "TESTNONE", "force": True})
 
 
-def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(db_session, monkeypatch):
+def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(
+    db_session, monkeypatch
+):
     from tts_erp_v2.db.models.publishing_daily import DailyDevicePresence
     from tts_erp_v2.publishing.daily.inventory_probes import inventory_presence
 
@@ -301,7 +307,9 @@ def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(db_sessi
     serial = "TESTPHONE0"
     binding = db.get(DailyDeviceBinding, serial)
     assert inventory_presence(db, [binding], now)[serial]
-    db.add(DailyDevicePresence(device_serial=serial, adb_state="device", reported_at=now))
+    db.add(
+        DailyDevicePresence(device_serial=serial, adb_state="device", reported_at=now)
+    )
     route = db.get(DeviceRoute, serial)
     for state in ("blocked", "conflict"):
         route.state = state
@@ -311,3 +319,70 @@ def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(db_sessi
     node.last_heartbeat_at = now - timedelta(seconds=91)
     db.flush()
     assert not inventory_presence(db, [binding], now)[serial]
+
+
+def test_auto_control_on_connect(db_session, monkeypatch):
+    from fastapi import HTTPException
+
+    from tts_erp_v2.device_agents.routes import _assign_route, auto_candidates
+
+    db = db_session
+    now, shop, node, policy = seed_ready(db, monkeypatch)
+    serial = "TESTPHONE100"
+    binding = DailyDeviceBinding(
+        device_serial=serial,
+        shop_pk=shop,
+        machine_label=serial,
+        machine_index=101,
+        version=1,
+        enabled=True,
+        created_by="TEST",
+        updated_by="TEST",
+    )
+    phone = DeviceAgentObservation(
+        agent_id=node.id,
+        device_serial=serial,
+        epoch=node.epoch,
+        seq=1,
+        present=True,
+        adb_state="device",
+        remote_allowed=True,
+        observed_at=now,
+    )
+    node.last_heartbeat_at = node.channel_seen_at = now
+    db.add_all([binding, phone])
+    db.flush()
+
+    def connect():
+        return _assign_route(db, "TEST_auto", node.id, serial, None)
+
+    assert auto_candidates(db, node.id, [serial, "TESTPHONE1"]) == [serial]
+    for obj, attr, value in (
+        (phone, "remote_allowed", False),
+        (node, "local_remote_allowed", False),
+        (policy, "applied_version", 0),
+        (binding, "enabled", False),
+    ):
+        old = getattr(obj, attr)
+        setattr(obj, attr, value)
+        db.flush()
+        with pytest.raises(HTTPException):
+            connect()
+        assert db.get(DeviceRoute, serial) is None
+        setattr(obj, attr, old)
+        db.flush()
+    assert connect()["routeGeneration"] == 1
+    db.flush()
+    assert not auto_candidates(db, node.id, [serial])
+    route = db.get(DeviceRoute, serial)
+    assert route.agent_id == node.id and route.state == "active"
+    for state in ("blocked", "legacy"):
+        route.state = state
+        db.flush()
+        assert not auto_candidates(db, node.id, [serial])
+        with pytest.raises(HTTPException):
+            connect()
+    route.state = "conflict"
+    db.flush()
+    assert connect()["routeGeneration"] == 2
+    assert route.state == "active"

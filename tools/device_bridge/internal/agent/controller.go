@@ -179,7 +179,8 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		if localapi.Decode(a, &args) != nil || !serialPattern.MatchString(args.Serial) || args.Managed == nil || args.RemoteAllowed == nil || strings.TrimSpace(args.Alias) == "" || utf8.RuneCountInString(args.Alias) > 32 {
 			return nil, bad
 		}
-		if *args.RemoteAllowed && !cfg.Managed[args.Serial] && (!c.Policy || c.State != "connected") {
+		selected, _ := cfg.reporting(c.Seen)
+		if *args.RemoteAllowed && !selected[args.Serial] && !cfg.Managed[args.Serial] && (!c.Policy || c.State != "connected") {
 			return nil, errors.New("POLICY_DISABLED")
 		}
 		cfg.Aliases[args.Serial] = strings.TrimSpace(args.Alias)

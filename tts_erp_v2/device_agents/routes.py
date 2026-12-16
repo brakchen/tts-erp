@@ -22,6 +22,7 @@ from tts_erp_v2.db.models.device_routes import (
     DeviceAgentEvent,
 )
 from tts_erp_v2.db.models.device_routes import DeviceAgentPolicy as Policy
+from tts_erp_v2.db.models.device_routes import DeviceAgentRevision as Revision
 from tts_erp_v2.db.models.device_routes import DeviceRoute as Route
 from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding as Binding
 from tts_erp_v2.db.models.publishing_daily import (
@@ -29,6 +30,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyResourceLease,
 )
 from tts_erp_v2.device_agents.boots import Command
+from tts_erp_v2.publishing.daily.device_presence import presence_for, presence_wire
 from tts_erp_v2.publishing.daily.repository import (
     advisory_lock,
     database_now,
@@ -269,6 +271,47 @@ def approve(
         ):
             raise HTTPException(409, {"code": "IDEMPOTENCY_CONFLICT"})
         return prior.reply_json
+    result = _assign_route(session, actor, agent_id, serial, body)
+    session.add(
+        DeviceAdminRequest(
+            actor=actor,
+            operation="approve",
+            request_id=body.request_id,
+            body_hash=body.digest(),
+            reply_json=result,
+        )
+    )
+    session.commit()
+    return result
+
+
+def _policy_ready(session: Session, agent_id: UUID) -> bool:
+    policy = session.get(Policy, agent_id)
+    if (
+        not policy
+        or not policy.is_available
+        or not policy.target_version
+        or policy.applied_version != policy.target_version
+    ):
+        return False
+    revision = session.get(Revision, (agent_id, policy.target_version))
+    source = (
+        session.get(RuntimeConfigItem, policy.source_key) if policy.source_key else None
+    )
+    return bool(
+        revision
+        and source
+        and not source.retired_at
+        and revision.assignment_version == policy.assignment_version
+        and revision.source_key == policy.source_key
+        and revision.source_version == source.published_version
+        and revision.payload.get("remoteAllowed") is True
+    )
+
+
+def _assign_route(
+    session: Session, actor: str, agent_id: UUID, serial: str, body: Approval | None
+) -> dict:
     _lock_device_slot(session, serial)
     advisory_lock(session, f"device-binding:{serial}")
     binding = session.get(Binding, serial)
@@ -286,7 +329,7 @@ def approve(
         select(Agent).where(Agent.id.in_(ids)).order_by(Agent.id).with_for_update()
     ).all()
     route = session.get(Route, serial, with_for_update=True)
-    if (
+    if body and (
         body.expected_generation != (route.generation if route else 0)
         or binding.version != body.expected_binding_version
     ):
@@ -296,6 +339,30 @@ def approve(
     phone = session.get(Observation, (agent_id, serial))
     if owners != {agent_id} or not phone or phone.adb_state != "device":
         raise HTTPException(409, {"code": "ROUTE_CONFLICT"})
+    if body is None:
+        # A new reporter cannot move an existing route, override a block,
+        # or replace a live legacy bridge. Recheck after the device locks.
+        if route and (
+            route.agent_id != agent_id
+            or route.shop_pk != binding.shop_pk
+            or route.state not in {"active", "conflict"}
+            or (route.state == "active" and route.binding_version == binding.version)
+        ):
+            raise HTTPException(409, {"code": "ROUTE_RESERVED"})
+        if (
+            not route
+            and presence_wire(presence_for(session, [serial]).get(serial), now=now)[
+                "online"
+            ]
+        ):
+            raise HTTPException(409, {"code": "LEGACY_ONLINE"})
+        node = session.get(Agent, agent_id)
+        if (
+            not phone.remote_allowed
+            or not node.local_remote_allowed
+            or not _policy_ready(session, agent_id)
+        ):
+            raise HTTPException(409, {"code": "CONTROL_DISABLED"})
     if route and route.agent_id != agent_id:
         old = session.get(Agent, route.agent_id)
         if online(old, now) and old.scan_state != "ok":
@@ -316,7 +383,7 @@ def approve(
     route.agent_id = agent_id
     route.shop_pk = binding.shop_pk
     route.binding_version = binding.version
-    route.generation = body.expected_generation + 1
+    route.generation = (route.generation or 0) + 1
     route.state = "active"
     route.changed_by = actor
     route.updated_at = now
@@ -328,28 +395,18 @@ def approve(
     }
     session.add(
         DeviceAgentEvent(
-            event_type="route_approved",
+            event_type="route_approved" if body else "route_auto_assigned",
             target=serial,
             actor=actor,
-            request_id=body.request_id,
-            reason_code=body.reason,
+            request_id=body.request_id if body else None,
+            reason_code=body.reason if body else "AUTO_CONNECT",
         )
     )
-    session.add(
-        DeviceAdminRequest(
-            actor=actor,
-            operation="approve",
-            request_id=body.request_id,
-            body_hash=body.digest(),
-            reply_json=result,
-        )
-    )
-    session.commit()
     return result
 
 
 def mark_conflicts(session: Session, serials: list[str]) -> None:
-    """Persist a live, in-scope collision. Only explicit approval clears it."""
+    """Persist a live, in-scope collision. Only the original owner may recover automatically."""
     candidates = reporters(session, serials, database_now(session))
     for serial in sorted(
         serial for serial, agents in candidates.items() if len(agents) > 1
@@ -375,8 +432,51 @@ def mark_conflicts(session: Session, serials: list[str]) -> None:
         )
 
 
-def reconcile(serials: list[str]) -> None:
+def auto_candidates(session: Session, agent_id: UUID, serials: list[str]) -> list[str]:
+    # Filter in one query. Only transitions need per-phone transaction locks.
+    return list(
+        session.scalars(
+            visible()
+            .outerjoin(Route, Route.device_serial == Observation.device_serial)
+            .where(
+                Observation.agent_id == agent_id,
+                Observation.device_serial.in_(serials),
+                Observation.present.is_(True),
+                Observation.remote_allowed.is_(True),
+                Observation.adb_state == "device",
+                Binding.enabled.is_(True),
+                (Route.device_serial.is_(None))
+                | (
+                    (Route.agent_id == agent_id)
+                    & (Route.shop_pk == Binding.shop_pk)
+                    & (
+                        (Route.state == "conflict")
+                        | (
+                            (Route.state == "active")
+                            & (Route.binding_version != Binding.version)
+                        )
+                    )
+                ),
+            )
+            .with_only_columns(Observation.device_serial, maintain_column_froms=True)
+        )
+    )
+
+
+def reconcile(agent_id: UUID, serials: list[str]) -> None:
     from tts_erp_v2.db.base import get_session_factory
 
-    with get_session_factory().begin() as session:
+    factory = get_session_factory()
+    with factory.begin() as session:
         mark_conflicts(session, serials)
+        candidates = auto_candidates(session, agent_id, serials)
+    for serial in candidates:
+        try:
+            with factory.begin() as session:
+                _assign_route(
+                    session, f"system:agent:{agent_id}", agent_id, serial, None
+                )
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409):
+                raise
+            # Busy, out of scope or conflicting. Retry on the next heartbeat.

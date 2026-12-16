@@ -20,15 +20,15 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 
 响应包含 epoch、acceptedSeq、serverTime、targetVersion、syncRequired。重试保留原正文，完全相同的最后一笔返回原响应。STALE_EPOCH 需停止旧实例，STALE_SEQ 和 SEQ_CONFLICT 不得覆盖既有状态。心跳的 appliedVersion 仅作同步提示依据，不能充当配置回执。
 
-## 主机审批
+## 自动归属与移机
 
-管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
+心跳提交后自动建立首个远控归属。要求唯一在线来源、有效店铺绑定及授权范围、已生效的远控策略、本机和手机均允许、设备空闲且无在线旧桥接。已有归属不能由另一台主机自动接管。管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
 
-已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，解除后重新审批。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。
+已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，仅原主机继续上报且满足接入条件时自动恢复。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。
 
 ## 配置源和分发版本
 
-服务器内置已发布的 device.agent.v1.auto_default。Token 注册与配对注册均自动指派此模板。升级时补齐未指派的有效主机，心跳和拉取也会补齐遗漏的主机。已有指派保持不变，模板归档后不会自动切换。默认 30 秒上报、60 秒拉取、关闭远控。内置模板不能归档或开启远控，远控需管理员指派独立模板。若需自定义，使用 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的草稿。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，使用客户机详情返回的 assignmentVersion，自动指派后通常为 1。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。
+服务器内置已发布的 device.agent.v1.auto_default。Token 注册与配对注册均自动指派此模板。升级时补齐未指派的有效主机，心跳和拉取也会补齐遗漏的主机。已有指派保持不变，模板归档后不会自动切换。默认 30 秒上报、60 秒拉取、开启远控。内置模板不能归档。升级只更新未修改的内置初始模板。若需自定义，使用 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的草稿。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，使用客户机详情返回的 assignmentVersion，自动指派后通常为 1。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。
 
 ## 节点配置
 

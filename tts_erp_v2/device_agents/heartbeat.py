@@ -144,7 +144,8 @@ def heartbeat(
         or not policy.is_available,
     }
     node.last_reply_json = {"response": reply, "reasonCode": body.reason_code}
+    agent_id = node.id
     session.commit()
     if body.devices:
-        background.add_task(reconcile, [p.device_serial for p in body.devices])
+        background.add_task(reconcile, agent_id, [p.device_serial for p in body.devices])
     return reply

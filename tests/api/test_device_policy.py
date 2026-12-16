@@ -28,8 +28,7 @@ ROOT = "/v2/config/runtime/items"
 
 def test_reserved_contract():
     validate_runtime_mutation(DEVICE_DEFAULT_KEY, payload=DEFAULT)
-    with pytest.raises(ConfigValidationError):
-        validate_runtime_mutation(DEVICE_DEFAULT_KEY, payload=DEFAULT | {"remoteAllowed": True})
+    validate_runtime_mutation(DEVICE_DEFAULT_KEY, payload=DEFAULT | {"remoteAllowed": True})
     validate_runtime_mutation("device.agent.v1.test_custom", payload=DEFAULT | {"remoteAllowed": True})
     for patch in (
         {"presenceSeconds": True},
