@@ -106,6 +106,23 @@ func TestNativePermissionsAndResults(t *testing.T) {
 			t.Fatal("operator permission", key)
 		}
 	}
+	click("logsTab")
+	if req.Op != "logs" {
+		t.Fatal("operator cannot open logs", req.Op)
+	}
+	reply(`["TEST_心跳上报"]`)
+	if !strings.Contains(p.text("events"), "TEST_心跳上报") {
+		t.Fatal(p.text("events"))
+	}
+	refresh("false")
+	if req.Op != "logs" {
+		t.Fatal("operator cannot refresh logs", req.Op)
+	}
+	reply(`["TEST_配置拉取"]`)
+	if !strings.Contains(p.text("events"), "TEST_配置拉取") || win.IsWindowEnabled(win.HWND(p.fields["export"])) {
+		t.Fatal("operator logs or export permission")
+	}
+	click("devicesTab")
 	click("pause")
 	if req.Op != "pause" || req.Version == nil {
 		t.Fatal(req.Op)
@@ -159,5 +176,15 @@ func TestNativeAddressChange(t *testing.T) {
 	p.msg("later", win.BM_CLICK, 0, 0)
 	if p.page != "devices" || p.text("token") != "" {
 		t.Fatal("defer")
+	}
+}
+
+func TestSyncReasonVisible(t *testing.T) {
+	var s state
+	if err := json.Unmarshal([]byte(`{"state":"retrying","syncError":"配置回执 · 版本冲突","pending":1}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Label() != "配置回执 · 版本冲突" || s.why() != s.Label() {
+		t.Fatal(s.Label(), s.why())
 	}
 }

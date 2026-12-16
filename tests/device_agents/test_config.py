@@ -69,7 +69,14 @@ def test_projection_and_ack(db_session: Session):
         clients.append(TestClient(app, headers={"Authorization": "Bearer " + token}))
     db.commit()
     a, b, c = clients
-    assert c.get(URL).status_code == 404
+    default = c.get(URL)
+    assert default.status_code == 200
+    assert default.json()["items"]["device.agent.v1"] == {
+        "version": 1,
+        "payload": {"presenceSeconds": 30, "pollSeconds": 60, "remoteAllowed": False},
+    }
+    assert c.get(URL).json() == default.json()
+    assert db.get(DeviceAgentPolicy, ids[2]).assignment_version == 1
     first = a.get(URL)
     assert first.json() == {
         "items": {"device.agent.v1": {"version": 1, "payload": payload}}
@@ -138,3 +145,52 @@ def test_projection_and_ack(db_session: Session):
     item.retired_at = datetime.now(UTC)
     db.commit()
     assert b.get(URL, headers=headers).status_code == 404
+
+
+def test_upgrade_assigns_only_missing_active_hosts(db_session: Session):
+    import runpy
+    from pathlib import Path
+
+    from tts_erp_v2.db.models.device_routes import DeviceAgentRevision
+
+    db = db_session
+    nodes = [
+        DeviceAgent(
+            installation_id=uuid4(),
+            display_name=f"TEST_default_{i}",
+            os="windows",
+            agent_version="TEST_old",
+            status="revoked" if i == 3 else "active",
+        )
+        for i in range(4)
+    ]
+    db.add_all(nodes)
+    db.flush()
+    db.add(DeviceAgentPolicy(agent_id=nodes[1].id))
+    db.add(
+        DeviceAgentPolicy(
+            agent_id=nodes[2].id,
+            source_key="device.agent.v1.test_existing",
+            assignment_version=4,
+        )
+    )
+    db.flush()
+    path = (
+        Path(__file__).resolve().parents[2] / "alembic/versions/0130_agent_default.py"
+    )
+    backfill = runpy.run_path(str(path))["_backfill"]
+    backfill(db.connection())
+    backfill(db.connection())
+    db.expire_all()
+    for host in nodes[:2]:
+        policy = db.get(DeviceAgentPolicy, host.id)
+        assert policy.source_key == "device.agent.v1.auto_default"
+        assert policy.assignment_version == policy.target_version == 1
+        assert policy.is_available and policy.applied_version == 0
+        assert (
+            db.get(DeviceAgentRevision, (host.id, 1)).payload["remoteAllowed"] is False
+        )
+    preserved = db.get(DeviceAgentPolicy, nodes[2].id)
+    assert preserved.source_key == "device.agent.v1.test_existing"
+    assert preserved.assignment_version == 4
+    assert db.get(DeviceAgentPolicy, nodes[3].id) is None

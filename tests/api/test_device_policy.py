@@ -16,6 +16,7 @@ from tts_erp_v2.db.models.device_agents import DeviceAgent
 from tts_erp_v2.db.models.device_routes import DeviceAgentRevision
 from tts_erp_v2.device_agents.policy import materialize
 from tts_erp_v2.runtime_config.validation import (
+    DEVICE_DEFAULT_KEY,
     DEVICE_SCHEMA,
     ConfigValidationError,
     validate_runtime_mutation,
@@ -26,6 +27,10 @@ ROOT = "/v2/config/runtime/items"
 
 
 def test_reserved_contract():
+    validate_runtime_mutation(DEVICE_DEFAULT_KEY, payload=DEFAULT)
+    with pytest.raises(ConfigValidationError):
+        validate_runtime_mutation(DEVICE_DEFAULT_KEY, payload=DEFAULT | {"remoteAllowed": True})
+    validate_runtime_mutation("device.agent.v1.test_custom", payload=DEFAULT | {"remoteAllowed": True})
     for patch in (
         {"presenceSeconds": True},
         {"pollSeconds": 15},
@@ -88,6 +93,10 @@ def test_publish(api_client, readwrite_key, db_engine):
         "Authorization": "Bearer " + readwrite_key,
         "X-Requested-With": "tts-erp",
     }
+
+    assert api_client.post(
+        f"{ROOT}/{DEVICE_DEFAULT_KEY}/retire", json={}, headers=headers
+    ).status_code == 409
 
     def post(path, body):
         response = api_client.post(ROOT + path, json=body, headers=headers)

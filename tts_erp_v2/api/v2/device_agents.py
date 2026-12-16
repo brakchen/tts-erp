@@ -31,7 +31,7 @@ from tts_erp_v2.db.models.device_routes import (
 )
 from tts_erp_v2.db.models.security import ApiKey
 from tts_erp_v2.device_agents.boots import Command, clear_channel
-from tts_erp_v2.device_agents.policy import Assignment, assign
+from tts_erp_v2.device_agents.policy import Assignment, assign, materialize
 from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
@@ -207,16 +207,16 @@ def register_by_token(
         "credentialExpiresAt": expires.isoformat(),
     }
     try:
-        session.add(
-            DeviceAgent(
-                id=agent_id,
-                installation_id=body.installation_id,
-                display_name=body.display_name,
-                os=body.os,
-                agent_version=body.agent_version,
-            )
+        node = DeviceAgent(
+            id=agent_id,
+            installation_id=body.installation_id,
+            display_name=body.display_name,
+            os=body.os,
+            agent_version=body.agent_version,
         )
+        session.add(node)
         session.flush()
+        materialize(session, node)
         session.add_all(
             DeviceAgentShop(agent_id=agent_id, shop_pk=pk)
             for pk in (body.shop_pks or allowed)

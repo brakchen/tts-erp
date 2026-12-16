@@ -18,7 +18,7 @@ import (
 )
 
 // Overridden with the package version by the release builder.
-var Version = "2.0.12"
+var Version = "2.0.16"
 
 const file = "identity.dat"
 

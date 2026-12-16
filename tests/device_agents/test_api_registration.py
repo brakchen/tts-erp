@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2 import device_agents
 from tts_erp_v2.db.models.device_agents import DeviceAgentEnrollment, DeviceAgentShop
-from tts_erp_v2.db.models.device_routes import DeviceAgentCredential
+from tts_erp_v2.db.models.device_routes import DeviceAgentCredential, DeviceAgentPolicy
 from tts_erp_v2.db.models.security import ApiKey
 
 
@@ -69,6 +69,10 @@ def test_token_registration(db_session, role):
     assert client.post(url, json=body | {"shopPks": []}).status_code == 422
     response = client.post(url, json=body)
     assert response.status_code == 201
+    policy = db.get(DeviceAgentPolicy, UUID(response.json()["agentId"]))
+    assert policy.source_key == "device.agent.v1.auto_default"
+    assert policy.is_available and policy.target_version == policy.assignment_version == 1
+    assert policy.applied_version == 0
     assert client.post(url, json=body).json() == response.json()
     assert client.post(url, json=body | {"displayName": "TEST_NEW"}).status_code == 409
     assert not db.scalar(

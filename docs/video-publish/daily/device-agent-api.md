@@ -28,7 +28,7 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 
 ## 配置源和分发版本
 
-使用现有 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的首份草稿。默认 30 秒上报、60 秒拉取、关闭远控。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，首次为 0。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。
+服务器内置已发布的 device.agent.v1.auto_default。Token 注册与配对注册均自动指派此模板。升级时补齐未指派的有效主机，心跳和拉取也会补齐遗漏的主机。已有指派保持不变，模板归档后不会自动切换。默认 30 秒上报、60 秒拉取、关闭远控。内置模板不能归档或开启远控，远控需管理员指派独立模板。若需自定义，使用 POST /v2/config/runtime/items 创建 device-agent-draft.json 中的草稿。按配置中心现有流程预览和发布。模板键仅可在 device.agent.v1 后追加点和 1–32 个小写字母、数字或下划线，Schema 固定。管理员 PUT /v2/device-agents/{agentId}/policy，提交 requestId、sourceKey、expectedAssignmentVersion，使用客户机详情返回的 assignmentVersion，自动指派后通常为 1。返回 assignmentVersion 和 targetVersion。发布、归档时即时暂停远控资格，心跳或拉取时按当前发布源生成不可变分发记录。还原历史内容也会增加分发版本。
 
 ## 节点配置
 

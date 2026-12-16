@@ -22,6 +22,7 @@ from tts_erp_v2.device_agents.boots import Command
 from tts_erp_v2.publishing.daily.repository import advisory_lock
 from tts_erp_v2.runtime_config.repository import get_item, published_revision
 from tts_erp_v2.runtime_config.validation import (
+    DEVICE_DEFAULT_KEY,
     DEVICE_PATTERN,
     ConfigValidationError,
     validate_runtime_mutation,
@@ -103,9 +104,22 @@ def materialize(
         policy.assignment_version if policy else 0
     ):
         raise HTTPException(409, {"code": "VERSION_CONFLICT"})
-    if not policy and not assignment:
-        return None
-    key = assignment.source_key if assignment else policy.source_key
+    # Covers older installations and registrations during rolling deployment.
+    # An explicitly selected but retired template must never silently fall back.
+    automatic = not assignment and (
+        not policy or (policy.source_key is None and policy.target_version == 0)
+    )
+    if automatic:
+        if node.status != "active":
+            return None
+        key = DEVICE_DEFAULT_KEY
+        session.scalar(
+            select(RuntimeConfigItem.config_key)
+            .where(RuntimeConfigItem.config_key == key)
+            .with_for_update(read=True)
+        )
+    else:
+        key = assignment.source_key if assignment else policy.source_key
     item = get_item(session, key) if key and re.fullmatch(DEVICE_PATTERN, key) else None
     source = published_revision(session, item) if item and not item.retired_at else None
     if source:
@@ -121,6 +135,8 @@ def materialize(
     if not source:
         if assignment:
             raise HTTPException(409, {"code": "POLICY_UNAVAILABLE"})
+        if not policy:
+            return None
         policy.is_available = False
         return policy
     if not policy:
@@ -128,7 +144,7 @@ def materialize(
             agent_id=node.id, target_version=0, applied_version=0, assignment_version=0
         )
         session.add(policy)
-    if assignment and key != policy.source_key:
+    if (assignment or automatic) and key != policy.source_key:
         policy.source_key = key
         policy.assignment_version += 1
     previous = (

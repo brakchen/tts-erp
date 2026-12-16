@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
@@ -22,7 +23,47 @@ type Local struct {
 	Port    int
 	WiFi    []string
 }
+
+// A saved alias without a Managed entry is a device explicitly removed
+// through device.set, including exclusions saved by older clients.
+func (cfg Local) access(serial, state string) (remote, managed bool) {
+	if allowed, ok := cfg.Managed[serial]; ok {
+		return allowed, true
+	}
+	_, excluded := cfg.Aliases[serial]
+	return false, !excluded && state == "device" && serialPattern.MatchString(serial)
+}
+
+// Reserve slots for explicitly configured phones first. Scanner order is
+// stable by hardware serial. Do not mutate persisted remote permissions.
+func (cfg Local) reporting(list []adb.Device) (map[string]bool, int) {
+	selected := make(map[string]bool)
+	for _, d := range list {
+		if remote, ok := cfg.Managed[d.Serial]; ok {
+			selected[d.Serial] = remote
+		}
+	}
+	skipped := 0
+	for _, d := range list {
+		if _, ok := selected[d.Serial]; ok {
+			continue
+		}
+		if _, ok := cfg.access(d.Serial, d.State); !ok {
+			continue
+		}
+		if len(selected) >= 200 {
+			skipped++
+			continue
+		}
+		selected[d.Serial] = false
+	}
+	return selected, skipped
+}
+
 type Reporter struct {
+	trace    func(string, string)
+	failures map[string]string
+
 	Epoch, Seq, Applied    int64
 	Interval               time.Duration
 	Scan                   func(context.Context) ([]adb.Device, error)
@@ -41,9 +82,10 @@ var ErrStale = errors.New("STALE_EPOCH")
 func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 	list, err := r.Scan(ctx)
 	r.Seen = list
-	devices := make([]map[string]any, 0, len(list))
+	selected, skipped := cfg.reporting(list)
+	devices := make([]map[string]any, 0, len(selected))
 	for _, d := range list {
-		if remote, ok := cfg.Managed[d.Serial]; ok {
+		if remote, ok := selected[d.Serial]; ok {
 			devices = append(devices, map[string]any{"deviceSerial": d.Serial, "adbState": d.State, "remoteAllowed": remote})
 		}
 	}
@@ -58,6 +100,7 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 		snapshot["scan"] = "ok"
 		snapshot["devices"] = devices
 	}
+	r.logScan(list, devices, snapshot, skipped)
 	encoded, _ := json.Marshal(snapshot)
 	if string(encoded) != r.previous {
 		r.previous = string(encoded)
@@ -77,6 +120,9 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 	snapshot["appliedVersion"] = r.Applied
 	res, err := r.Send(ctx, snapshot)
 	if err != nil {
+		if res.Code == "STALE_EPOCH" || res.Status == 401 || res.Status == 403 {
+			r.result("心跳上报", res, err, time.Time{})
+		}
 		if res.Code == "STALE_EPOCH" {
 			return ErrStale
 		}
@@ -84,10 +130,15 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 			return enroll.ErrRepair
 		}
 		r.retryAt = now.Add(max(backoff(r.retries), res.RetryAfter))
+		r.result("心跳上报", res, err, r.retryAt)
 		r.retries++
 		r.Next = r.retryAt
 		slog.Warn("heartbeat deferred", "status", res.Status)
 		return nil
+	}
+	r.result("心跳上报", res, nil, time.Time{})
+	if r.trace != nil {
+		r.trace("版本同步", fmt.Sprintf("ERP 目标 v%d，本机已应用 v%d", r.Target, r.Applied))
 	}
 	r.changed = time.Time{}
 	r.retryAt = time.Time{}

@@ -19,6 +19,7 @@ func TestBoundary(t *testing.T) {
 		{`{"id":"TEST_1","op":"resume","expectedVersion":0}`, false, "FORBIDDEN"},
 		{`{"id":"TEST_1","op":"resume","admin":true}`, false, "INVALID_REQUEST"},
 		{`{"id":"TEST_1","op":"status"}`, false, "running"},
+		{`{"id":"TEST_1","op":"logs"}`, false, "running"},
 		{`{"id":"TEST_1","op":"diagnose"}`, false, "FORBIDDEN"},
 		{`{"id":"TEST_1","op":"config.sync"}`, true, "running"},
 		{strings.Repeat("A", 131073), true, "INVALID_REQUEST"},

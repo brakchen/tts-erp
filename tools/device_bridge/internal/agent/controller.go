@@ -20,6 +20,9 @@ import (
 )
 
 type Controller struct {
+	SyncError                               string
+	recent                                  []string
+	latest                                  map[string]string
 	nextRecovery                            time.Time
 	ChannelID                               string
 	Actor                                   string
@@ -88,13 +91,14 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	switch r.Op {
 	case "status":
 		host, _ := os.Hostname()
-		return map[string]any{"state": c.State, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
+		return map[string]any{"state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
 			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
 		exe, _ := os.Executable()
 		cfg.ADBDir = filepath.Join(filepath.Dir(exe), "platform-tools")
 		return map[string]any{"localVersion": cfg.Version, "logDays": cfg.LogDays, "adbPort": cfg.Port, "adbDirectory": cfg.ADBDir, "wifi": cfg.WiFi, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "source": "device.agent.v1", "paused": cfg.Paused}, nil
 	case "devices":
+		selected, _ := cfg.reporting(c.Seen)
 		all := map[string]string{}
 		for k := range cfg.Managed {
 			all[k] = "offline"
@@ -104,7 +108,10 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		}
 		list := make([]map[string]any, 0, len(all))
 		for k, v := range all {
-			remote, managed := cfg.Managed[k]
+			remote, managed := selected[k]
+			if !managed {
+				remote, managed = cfg.Managed[k]
+			}
 			list = append(list, map[string]any{"serial": k, "alias": cfg.Aliases[k], "managed": managed, "remoteAllowed": remote, "adbState": v})
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i]["serial"].(string) < list[j]["serial"].(string) })
@@ -291,7 +298,7 @@ func (c *Controller) record(op string) {
 
 func (c *Controller) diagnostics(op string) (any, error) {
 	// Fixed fields only. Never copy raw process output or arbitrary files.
-	summary := map[string]any{"state": c.State, "version": enroll.Version, "managedCount": len(c.Local.Managed), "lastReport": c.Last, "appliedVersion": c.Applied, "paused": c.Local.Paused}
+
 	if op == "logs" {
 		lines := []string{}
 		files, _ := filepath.Glob(filepath.Join(c.Dir, "events-????-??-??.log"))
@@ -301,14 +308,33 @@ func (c *Controller) diagnostics(op string) (any, error) {
 				data, _ := os.ReadFile(file)
 				for _, line := range strings.Split(string(data), "\n") {
 					if safe.MatchString(line) {
-						lines = append(lines, line)
+						lines = append(lines, localEvent(line))
 					}
 				}
 			}
 		}
-		return lines[max(0, len(lines)-100):], nil
+		lines = append(lines, c.recent...)
+		sort.SliceStable(lines, func(i, j int) bool { return lines[i][:19] > lines[j][:19] })
+		return lines[:min(100, len(lines))], nil
 	}
-	data, _ := json.Marshal(summary)
+	summary := map[string]any{
+		"state":           c.State,
+		"version":         enroll.Version,
+		"managedCount":    c.managedCount(),
+		"scannedCount":    len(c.Seen),
+		"targetVersion":   c.Target,
+		"policyVerified":  c.Verified,
+		"policyAllowed":   c.Policy,
+		"pendingReceipts": c.Pending,
+		"gatewayOnline":   c.ChannelID != "",
+		"nextConfigSync":  c.Next,
+		"latest":          c.latest,
+		"recentEvents":    c.recent,
+		"lastReport":      c.Last,
+		"appliedVersion":  c.Applied,
+		"paused":          c.Local.Paused,
+	}
+	data, _ := json.MarshalIndent(summary, "", "  ")
 	f, e := os.CreateTemp(c.Dir, ".export-*")
 	if e != nil {
 		return nil, credential.ErrAccess
@@ -319,5 +345,5 @@ func (c *Controller) diagnostics(op string) (any, error) {
 	if e != nil || closed != nil || os.Rename(f.Name(), filepath.Join(c.Dir, "diagnostics.json")) != nil {
 		return nil, credential.ErrAccess
 	}
-	return map[string]string{"file": "diagnostics.json"}, nil
+	return map[string]string{"file": filepath.Join(c.Dir, "diagnostics.json")}, nil
 }
