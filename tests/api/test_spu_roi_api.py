@@ -5142,20 +5142,26 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
 
 
 def test_spu_roi_all_date_preset_clears_both_bounds():
-    """A preset clears both inputs and flushes any pending typed-date update."""
+    """A preset clears both draft inputs; explicit query applies the empty bounds."""
     page = _react_profitability_source("index.tsx")
     preset = re.search(r"function preset\([^)]*\)\s*\{([^}]+)\}", page)
-    flush = re.search(r"function flushDates\([^)]*\)\s*\{([^}]+)\}", page)
-    assert preset is not None and flush is not None
-    for call in ("setDateStart(start)", "setDateEnd(end)", "flushDates(start,end,presetId)"):
-        assert call in re.sub(r"\s+", "", preset[1])
-    assert "scheduleDates" not in preset[1] and "setTimeout" not in preset[1]
-    # 403199cc routes presets through the immediate flush so an old timer cannot
-    # restore a previously typed range after the user has selected "全部历史".
-    compact_flush = re.sub(r"\s+", "", flush[1])
-    assert compact_flush.index("clearTimeout(dateTimer.current)") < compact_flush.index("commitDates(start,end,presetId)")
-    assert "start!==query.wStart||end!==query.wEnd" in compact_flush
-    assert re.search(r"update\(\{\s*wStart:\s*start,\s*wEnd:\s*end,\s*datesTouched:\s*true,\s*presetId\s*\}\)", page)
+    assert preset is not None
+    compact_preset = re.sub(r"\s+", "", preset[1])
+    for call in ("setDateStart(start)", "setDateEnd(end)", "setDatePreset(presetId)"):
+        assert call in compact_preset
+    assert "flushDates" not in compact_preset and "scheduleDates" not in compact_preset
+    assert "setTimeout" not in compact_preset
+    assert "function flushDates" not in page and "dateTimer" not in page
+    compact_page = re.sub(r"\s+", "", page)
+    for call in (
+        "url.searchParams.set('w_start',dateStart)",
+        "url.searchParams.set('w_end',dateEnd)",
+        "wStart:dateStart,wEnd:dateEnd",
+        "datesTouched:true,presetId:datePreset",
+        "setRevision((value)=>value+1)",
+        "onApply={applyReport}",
+    ):
+        assert call in compact_page
     query = _react_profitability_source("query.ts")
     assert "id: 'all', label: '全部历史', start: '', end: ''" in query
     assert "id === 'today' ? selectToday : () => preset(start, end, id)" in page
