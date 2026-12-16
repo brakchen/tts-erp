@@ -9,11 +9,12 @@ import (
 
 func (c *Controller) managedCount() int {
 	n := len(c.Local.Managed)
+	selected, _ := c.Local.reporting(c.Seen)
 	for _, d := range c.Seen {
 		if _, saved := c.Local.Managed[d.Serial]; saved {
 			continue
 		}
-		if _, ok := c.Local.access(d.Serial, d.State); ok {
+		if _, ok := selected[d.Serial]; ok {
 			n++
 		}
 	}
@@ -50,7 +51,7 @@ func (c *Controller) traceLocked(stage, detail string) {
 	}
 }
 
-func (r *Reporter) logScan(list []adb.Device, devices []map[string]any, snapshot map[string]any) {
+func (r *Reporter) logScan(list []adb.Device, devices []map[string]any, snapshot map[string]any, skipped int) {
 	if r.trace == nil {
 		return
 	}
@@ -64,6 +65,9 @@ func (r *Reporter) logScan(list []adb.Device, devices []map[string]any, snapshot
 		}
 	}
 	msg := fmt.Sprintf("发现 %d 台，在线 %d 台，待授权 %d 台，计划上报 %d 台", len(list), online, pending, len(devices))
+	if skipped > 0 {
+		msg += fmt.Sprintf("，达到 200 台上限，跳过 %d 台自动发现设备", skipped)
+	}
 	switch snapshot["reasonCode"] {
 	case "DEVICE_LIMIT":
 		msg += "，超过 200 台，本次不报设备"

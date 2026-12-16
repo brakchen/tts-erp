@@ -97,6 +97,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		cfg.ADBDir = filepath.Join(filepath.Dir(exe), "platform-tools")
 		return map[string]any{"localVersion": cfg.Version, "logDays": cfg.LogDays, "adbPort": cfg.Port, "adbDirectory": cfg.ADBDir, "wifi": cfg.WiFi, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "source": "device.agent.v1", "paused": cfg.Paused}, nil
 	case "devices":
+		selected, _ := cfg.reporting(c.Seen)
 		all := map[string]string{}
 		for k := range cfg.Managed {
 			all[k] = "offline"
@@ -106,7 +107,10 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		}
 		list := make([]map[string]any, 0, len(all))
 		for k, v := range all {
-			remote, managed := cfg.access(k, v)
+			remote, managed := selected[k]
+			if !managed {
+				remote, managed = cfg.Managed[k]
+			}
 			list = append(list, map[string]any{"serial": k, "alias": cfg.Aliases[k], "managed": managed, "remoteAllowed": remote, "adbState": v})
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i]["serial"].(string) < list[j]["serial"].(string) })

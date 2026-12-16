@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
 	"os"
@@ -14,7 +15,7 @@ import (
 
 func TestSnapshots(t *testing.T) {
 	now := time.Now()
-	cfg := Local{Aliases: map[string]string{"TESTPRIVATE": "excluded"}, Managed: map[string]bool{"TESTPHONE01": true, "TESTPHONE02": false}}
+	cfg := Local{Aliases: map[string]string{"TESTPRIVATE": "TEST_excluded"}, Managed: map[string]bool{"TESTPHONE01": true, "TESTPHONE02": false}}
 	list := []adb.Device{{Serial: "TESTPHONE01", State: "device"}, {Serial: "TESTPHONE02", State: "offline"}, {Serial: "TESTPRIVATE", State: "device"}}
 	var sent []string
 	var fail error
@@ -59,7 +60,7 @@ func TestSnapshots(t *testing.T) {
 
 func TestAutomaticReportingAndDiagnostics(t *testing.T) {
 	list := []adb.Device{{Serial: "NEWPHONE", State: "device"}, {Serial: "PENDING", State: "unauthorized"}, {Serial: "OFFLINE", State: "offline"}, {Serial: "EXCLUDED", State: "device"}}
-	c := &Controller{Dir: t.TempDir(), Seen: list, Local: Local{Aliases: map[string]string{"EXCLUDED": "skip"}}}
+	c := &Controller{Dir: t.TempDir(), Seen: list, Local: Local{Aliases: map[string]string{"EXCLUDED": "TEST_skip"}}}
 	r := Reporter{trace: c.trace, Scan: func(context.Context) ([]adb.Device, error) { return list, nil }, Send: func(_ context.Context, b map[string]any) (erp.Result, error) {
 		devices := b["devices"].([]map[string]any)
 		if len(devices) != 1 || devices[0]["deviceSerial"] != "NEWPHONE" || devices[0]["remoteAllowed"] != false {
@@ -70,8 +71,8 @@ func TestAutomaticReportingAndDiagnostics(t *testing.T) {
 	if err := r.Step(t.Context(), time.Now(), c.Local); err != nil || c.managedCount() != 1 || c.Local.Managed["NEWPHONE"] {
 		t.Fatal(err)
 	}
-	r.result("配置拉取", erp.Result{Status: 404, Code: "POLICY_UNAVAILABLE"}, errors.New("SECRET"), time.Now())
-	r.result("配置回执", erp.Result{Status: 503, Code: "SECRET"}, errors.New("SECRET"), time.Now())
+	r.result("配置拉取", erp.Result{Status: 404, Code: "POLICY_UNAVAILABLE"}, errors.New("TEST_SECRET"), time.Now())
+	r.result("配置回执", erp.Result{Status: 503, Code: "TEST_SECRET"}, errors.New("TEST_SECRET"), time.Now())
 	logs, err := c.diagnostics("logs")
 	if err != nil || len(logs.([]string)) < 4 {
 		t.Fatal(logs, err)
@@ -89,9 +90,26 @@ func TestAutomaticReportingAndDiagnostics(t *testing.T) {
 			t.Fatal(string(raw))
 		}
 	}
-	for _, s := range []string{"SECRET", "NEWPHONE", "EXCLUDED"} {
+	for _, s := range []string{"TEST_SECRET", "NEWPHONE", "EXCLUDED"} {
 		if strings.Contains(string(raw), s) {
 			t.Fatal("sensitive information")
 		}
+	}
+}
+
+func TestExplicitDevicesTakePriority(t *testing.T) {
+	cfg := Local{Managed: map[string]bool{}}
+	list := []adb.Device{{Serial: "TESTextra", State: "device"}}
+	for i := 0; i < 200; i++ {
+		serial := fmt.Sprintf("TESTphone%03d", i)
+		cfg.Managed[serial] = true
+		list = append(list, adb.Device{Serial: serial, State: "device"})
+	}
+	selected, skipped := cfg.reporting(list)
+	if len(selected) != 200 || skipped != 1 || !selected["TESTphone199"] {
+		t.Fatal("existing phones displaced")
+	}
+	if _, ok := selected["TESTextra"]; ok {
+		t.Fatal("exceeded ERP capacity")
 	}
 }

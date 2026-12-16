@@ -34,6 +34,32 @@ func (cfg Local) access(serial, state string) (remote, managed bool) {
 	return false, !excluded && state == "device" && serialPattern.MatchString(serial)
 }
 
+// Reserve slots for explicitly configured phones first. Scanner order is
+// stable by hardware serial. Do not mutate persisted remote permissions.
+func (cfg Local) reporting(list []adb.Device) (map[string]bool, int) {
+	selected := make(map[string]bool)
+	for _, d := range list {
+		if remote, ok := cfg.Managed[d.Serial]; ok {
+			selected[d.Serial] = remote
+		}
+	}
+	skipped := 0
+	for _, d := range list {
+		if _, ok := selected[d.Serial]; ok {
+			continue
+		}
+		if _, ok := cfg.access(d.Serial, d.State); !ok {
+			continue
+		}
+		if len(selected) >= 200 {
+			skipped++
+			continue
+		}
+		selected[d.Serial] = false
+	}
+	return selected, skipped
+}
+
 type Reporter struct {
 	trace func(string, string)
 
@@ -55,9 +81,10 @@ var ErrStale = errors.New("STALE_EPOCH")
 func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 	list, err := r.Scan(ctx)
 	r.Seen = list
-	devices := make([]map[string]any, 0, len(list))
+	selected, skipped := cfg.reporting(list)
+	devices := make([]map[string]any, 0, len(selected))
 	for _, d := range list {
-		if remote, ok := cfg.access(d.Serial, d.State); ok {
+		if remote, ok := selected[d.Serial]; ok {
 			devices = append(devices, map[string]any{"deviceSerial": d.Serial, "adbState": d.State, "remoteAllowed": remote})
 		}
 	}
@@ -72,7 +99,7 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 		snapshot["scan"] = "ok"
 		snapshot["devices"] = devices
 	}
-	r.logScan(list, devices, snapshot)
+	r.logScan(list, devices, snapshot, skipped)
 	encoded, _ := json.Marshal(snapshot)
 	if string(encoded) != r.previous {
 		r.previous = string(encoded)
