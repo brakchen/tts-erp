@@ -90,6 +90,12 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 - 前端 release 资源放在生产机代码树之外的 `/var/www/tts-erp-frontend/`（Nginx 直发，部署只增不删），详见 [部署手册](docs/ops/tts-erp.md)。
 - 部署需要的仓库 secrets：`PROD_SSH_KEY`、`PROD_KNOWN_HOSTS`；可选 vars：`PROD_HOST`。详见 `deploy.yml` 注释与部署手册。
 
+### 安卓设备助手自动更新发布（强制）
+
+- Windows 安卓设备助手交付物发生变化时，执行开发的 agent 必须在合并 `master` 后继续完成[自动更新发布流程](docs/guides/device-agent-release.md)，无需用户另行催发。仅修改文档、测试、发布编排或无关 ERP 功能时不发助手版。用户明确指定暂不发布时遵从用户指令。
+- 从本次合并提交自动递增补丁版本、签名打包、校验并上传，然后通过 ERP「设备绑定 → 客户机 → 软件更新」发布。发布前检查主干 CI，发布后核对在线主机实际版本、更新回执和设备状态，再清理工作树。只有合并、ERP 部署或安装包生成时，不能报助手已发布。
+- 保留已注册主机身份和设置。不得用手动覆盖安装冒充自动升级。用户无需逐台配对或确认。遇到登录失效、签名失败、回退或设备离线，按流程报告具体阶段与恢复办法。
+
 ## 6. Development workflow
 
 1. **Worktree-first（强制）**：agent 开始任何开发前，先从当前 `origin/master` 创建独立 worktree 并在其中切出任务分支，所有编辑、提交、测试都在 worktree 内完成后推送分支并开 PR 到 `master`；主仓（master checkout）永远保持在 `master`，禁止在主仓新建或切换分支、禁止直接在主仓写代码：
@@ -137,6 +143,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 | --- | --- |
 | 架构、目录结构、进程托管 | `docs/architecture/architecture-overview.md`;`docs/architecture/process-architecture.md` |
 | 破坏性操作、迁移、生产、鉴权、凭证 | `docs/guides/agent-safety.md` |
+| 安卓设备助手、Windows 客户端更新与发布 | `docs/guides/device-agent-release.md` |
 | 测试与门禁 | `docs/guides/agent-testing.md`;已知常见失败见 `docs/guides/common-bugs.md` |
 | dumps 端点与 HTTP envelope | `docs/api/dumps-data-contract.md` |
 | 对外 API、角色、分页、schema | `docs/api/external-api.md`；端点清单（method/path/角色/参数/状态码/响应字段）见生成物 `docs/api/_generated/endpoints.md` |

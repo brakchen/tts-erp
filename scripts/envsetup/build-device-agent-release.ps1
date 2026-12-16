@@ -1,17 +1,22 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory,[string]$CacheDirectory,[switch]$Offline,[switch]$DryRun)
+param([Parameter(Mandatory)][string]$OutputDirectory,[string]$CacheDirectory,[switch]$Offline,[switch]$DryRun,
+    [ValidatePattern('^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){2}$')][string]$Version)
 $ErrorActionPreference='Stop'
 $out=[IO.Path]::GetFullPath($OutputDirectory)
 $cert=Get-Item 'Cert:/CurrentUser/My/82CB06564E9ED24193124DE9B2C890BEA83F3FB0'
 $pin=(Get-Content "$PSScriptRoot/../../tools/device_bridge/internal/updates/publisher.b64" -Raw).Trim()
 if ([Convert]::ToBase64String($cert.RawData) -ne $pin) {throw 'PUBLISHER_MISMATCH'}
 if ($DryRun) { Write-Output "Ready: $out"; return }
-& "$PSScriptRoot/build-device-agent-package.ps1" -InternalRelease -Offline:$Offline -CacheDirectory $CacheDirectory -OutputDirectory $out
+$overrides=@{}
+if ($Version) { $overrides.Version=$Version }
+& "$PSScriptRoot/build-device-agent-package.ps1" -InternalRelease @overrides -Offline:$Offline -CacheDirectory $CacheDirectory -OutputDirectory $out
 $files=@(Get-ChildItem -LiteralPath $out -Filter 'tts-device-agent-*-win-x64.zip')
 if ($files.Count -ne 1) {throw 'USE_EMPTY_OUTPUT_DIRECTORY'}
 $zip=$files[0]
-$version=$zip.Name.Split('-')[3]
+$built=$zip.Name.Split('-')[3]
+if ($Version -and $Version -ne $built) { throw 'VERSION_MISMATCH' }
+$version=$built
 $v=[version]$version
 $hash=(Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
 & "$PSScriptRoot/build-device-agent-test-exe.ps1" -Package $zip.FullName -ExpectedSHA256 $hash -OutputDirectory $out -InternalRelease
@@ -24,6 +29,9 @@ $meta=[ordered]@{
     version=$version;sequence=([long]$v.Major*100000000+$v.Minor*10000+$v.Build)
     size=$zip.Length;sha256=$hash;issued=$issued.ToUnixTimeSeconds();expires=$issued.AddYears(1).ToUnixTimeSeconds()
 }
+$commit=git -C "$PSScriptRoot/../.." rev-parse HEAD
+if ($LASTEXITCODE -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'SOURCE_COMMIT_REQUIRED' }
+$meta.commit=$commit
 $raw=[Text.Encoding]::UTF8.GetBytes(($meta|ConvertTo-Json -Compress))
 $key=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
 try {
