@@ -106,6 +106,23 @@ func TestNativePermissionsAndResults(t *testing.T) {
 			t.Fatal("operator permission", key)
 		}
 	}
+	click("logsTab")
+	if req.Op != "logs" {
+		t.Fatal("operator cannot open logs", req.Op)
+	}
+	reply(`["TEST_心跳上报"]`)
+	if !strings.Contains(p.text("events"), "TEST_心跳上报") {
+		t.Fatal(p.text("events"))
+	}
+	refresh("false")
+	if req.Op != "logs" {
+		t.Fatal("operator cannot refresh logs", req.Op)
+	}
+	reply(`["TEST_配置拉取"]`)
+	if !strings.Contains(p.text("events"), "TEST_配置拉取") || win.IsWindowEnabled(win.HWND(p.fields["export"])) {
+		t.Fatal("operator logs or export permission")
+	}
+	click("devicesTab")
 	click("pause")
 	if req.Op != "pause" || req.Version == nil {
 		t.Fatal(req.Op)

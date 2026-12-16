@@ -216,7 +216,7 @@ func (p *panel) reply(raw []byte) {
 		p.online = true
 		p.manage = s.CanManage
 		p.render()
-		if p.page == "logs" && p.manage {
+		if p.page == "logs" {
 			p.ask("logs", nil, nil)
 			return
 		}

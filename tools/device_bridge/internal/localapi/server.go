@@ -64,7 +64,7 @@ func Handle(parent context.Context, c net.Conn, peer func(net.Conn) (bool, error
 	}
 	if !admin {
 		switch r.Op {
-		case "status", "devices", "config.show", "pause", "disconnect":
+		case "status", "devices", "config.show", "logs", "pause", "disconnect":
 		default:
 			send(nil, "FORBIDDEN")
 			return

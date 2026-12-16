@@ -118,9 +118,6 @@ func (p *panel) navigate(page string) {
 	} else {
 		p.enable(true, "refresh", "again")
 	}
-	if page == "logs" && !p.manage {
-		p.put("events", "查看运行日志需要管理员权限。")
-	}
 }
 func (p *panel) changed() { p.unsaved = p.dirty || p.page == "edit" || !p.expiry.IsZero() }
 func (p *panel) forget() {
@@ -165,7 +162,7 @@ func (p *panel) event(k string, code int) {
 			p.deferred = true
 		}
 		p.navigate(strings.TrimSuffix(k, "Tab"))
-		if p.page == "logs" && p.manage {
+		if p.page == "logs" {
 			p.ask("logs", nil, nil)
 		}
 		return
