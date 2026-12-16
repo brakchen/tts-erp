@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 249 |
-| 操作（method × path） | 275 |
+| 路径 | 251 |
+| 操作（method × path） | 277 |
 | 模型（components.schemas） | 160 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 7 / readonly 117 / readwrite 140 / admin 11
+角色分布：公开 7 / readonly 119 / readwrite 140 / admin 11
 
 ## 端点
 
@@ -2722,6 +2722,52 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
+
+### `GET /v2/db/query/{schema}/{table}` — Query Database Table
+
+- 角色：`readonly`
+- 标签：db
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| schema | path | 是 | string | — |
+| table | path | 是 | string | — |
+| limit | query | 否 | integer | default=100, min=1, max=500 |
+| offset | query | 否 | integer | default=0, min=0 |
+| order_by | query | 否 | string nullable | — |
+| order | query | 否 | string enum[asc, desc] | default='asc' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+读取单表的白名单列，支持精确等值过滤、排序与分页。
+```
+
+### `GET /v2/db/tables` — List Database Tables
+
+- 角色：`readonly`
+- 标签：db
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
+说明：
+
+```text
+列出可查询的用户 schema BASE TABLE 与可见列元数据。
+```
 
 ### `GET /v2/device-agents` — Hosts
 
