@@ -107,7 +107,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
               </Table.SortableColumnHeader>}
             </Table.Column>)}
         </Table.Header>
-        <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无商品</div>}>
+        <Table.Body className="erp-table-body">
           {rows.map(row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row">
             <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child">
               <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(row.spu_id)} onChange={next => onSelect(row.spu_id, next)}>

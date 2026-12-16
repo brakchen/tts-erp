@@ -42,6 +42,51 @@ async function review() { fireEvent.click(screen.getByRole('button', { name: '�
 beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/runtime-configs'); });
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('runtime config guided workflow', () => {
+  it('keeps missing lists distinct from successful empty lists', async () => {
+    const fetcher = api();
+    let finish!: (response: Response) => void;
+    const hold = () => fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    hold();
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    expect(screen.queryByText(/暂无配置/)).toBeNull();
+    await act(async () => finish(json({ items: [] })));
+    expect(await screen.findByText(/暂无配置/)).toBeVisible();
+    hold();
+    await userEvent.click(screen.getByRole('button', { name: '管理凭证' }));
+    expect(screen.queryByText('暂无凭证')).toBeNull();
+    await act(async () => finish(json({}, 500)));
+    await screen.findByText('读取未完成');
+    expect(screen.queryByText('暂无凭证')).toBeNull();
+    fetcher.mockResolvedValueOnce(json({ items: [] }));
+    await userEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    expect(await screen.findByText('暂无凭证')).toBeVisible();
+  });
+
+  it('preserves a credential draft but blocks submission until names are reloaded', async () => {
+    const fetcher = api();
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    await screen.findByText('TEST 配置');
+    await userEvent.click(screen.getByRole('button', { name: '管理凭证' }));
+    await screen.findByText(secret.ref);
+    await userEvent.click(screen.getByRole('button', { name: '新增凭证' }));
+    fireEvent.change(screen.getByLabelText('凭证名称'), { target: { value: secret.name } });
+    fireEvent.change(screen.getByLabelText('凭证明文'), { target: { value: 'TEST_draft' } });
+    fetcher.mockResolvedValueOnce(json({}, 500));
+    await userEvent.click(screen.getByRole('button', { name: '列表选项' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: '刷新列表' }));
+    await screen.findByText('读取未完成');
+    expect(screen.getByRole('button', { name: '加密保存新凭证' })).toBeDisabled();
+    const form = screen.getByRole('form', { name: '凭证写入' });
+    fireEvent.submit(form);
+    expect(writes(fetcher)).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    await screen.findByText(secret.ref);
+    expect(screen.getByLabelText('凭证明文')).toHaveValue('TEST_draft');
+    fireEvent.submit(form);
+    await screen.findByText(/名称已存在/);
+    expect(writes(fetcher)).toHaveLength(0);
+  });
+
   it('shows published content before editing without unrelated forms', async () => {
     api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); expect(screen.queryByLabelText('配置内容 JSON 文本')).toBeNull(); expect(screen.queryByRole('form')).toBeNull(); fireEvent.click(screen.getByRole('button', { name: '继续编辑草稿' })); await revealJsonText(); expect(text()).not.toHaveAttribute('readonly'); expect(text()).toHaveValue('{\n  "enabled": false\n}');
   });

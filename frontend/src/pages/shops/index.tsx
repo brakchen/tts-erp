@@ -40,8 +40,11 @@ export default function Shops({ bootstrap }: PageProps) {
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  const [list, setList] = useState<{ loading: boolean; shops?: Shop[]; total?: number | null; error?: string }>({ loading: true });
+  const path = listPath(filters, offset);
+  const [result, setList] = useState<{ path: string; loading: boolean; shops?: Shop[]; total?: number | null; error?: string }>({ path, loading: true });
   const [readBlocked, setReadBlocked] = useState(false);
+  // 冷却期间切换查询不会发请求，只有实际启动读取时才显示加载状态。
+  const list = result.path === path ? result : { path, loading: false, error: result.error };
   const [dialog, setDialog] = useState<{ kind: ShopFormKind; shop?: Shop }>();
   const [discardOpen, setDiscardOpen] = useState(false);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -72,10 +75,12 @@ export default function Shops({ bootstrap }: PageProps) {
   useEffect(() => {
     if (performance.now() < readNotBefore.current) return;
     const controller = new AbortController();
-    setList((previous) => ({ ...previous, loading: true, error: undefined }));
-    requestJson<unknown>(bootstrap.rootPath, listPath(filters, offset), { signal: controller.signal })
+    setList(previous => previous.path === path && previous.shops?.length
+      ? { ...previous, loading: true, error: undefined }
+      : { path, loading: true });
+    requestJson<unknown>(bootstrap.rootPath, path, { signal: controller.signal })
       .then(({ data, headers }) => {
-        if (!controller.signal.aborted) setList({ loading: false, shops: decodeShopList(data), total: decodeTotal(headers.get('X-Total-Count')) });
+        if (!controller.signal.aborted) setList({ path, loading: false, shops: decodeShopList(data), total: decodeTotal(headers.get('X-Total-Count')) });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -83,7 +88,7 @@ export default function Shops({ bootstrap }: PageProps) {
         if (error instanceof ApiError) blockReads((error.retryAfter ?? 0) * 1000);
       });
     return () => controller.abort();
-  }, [bootstrap.rootPath, filters, offset, refresh, blockReads]);
+  }, [bootstrap.rootPath, filters, offset, path, refresh, blockReads]);
   function blocked(key: string) {
     return !canWrite || pending[key] || cooldown[key] || (recoveries[key] !== undefined && recoveries[key]?.phase !== 'checked');
   }
