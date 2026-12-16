@@ -1,4 +1,5 @@
 import { ReadToast } from '../../shared/read-toast';
+import { openDatePicker } from '../../shared/date-input';
 import { Button, Input, Modal, Table, Select, ListBox } from "@heroui/react";
 import { useRealtimeRead } from "../../shared/realtime/useRealtimeRead";
 import { useRef, useState, useEffect } from "react";
@@ -134,6 +135,10 @@ export default function Workspace(props: PageProps) {
     Number(filter.get("afterTab") ?? (location.hash === "#cohort" ? 1 : 0)) ||
     0;
   const get = (k: string, d = "") => filter.get(k) || d;
+  const [dateDraft, setDateDraft] = useState({ from: get("from"), to: get("to"), signedTo: get("signedTo") });
+  useEffect(() => {
+    setDateDraft({ from: get("from"), to: get("to"), signedTo: get("signedTo") });
+  }, [filter]);
   const trigger = useRef<HTMLElement | null>(null);
   function showDetail(target: Element, detail: Detail) {
     trigger.current = target instanceof HTMLElement ? target : null;
@@ -274,8 +279,12 @@ export default function Workspace(props: PageProps) {
                 .slice(0, 10)
             : undefined
         }
-        value={get(k)}
-        onChange={(e) => change({ [k]: e.target.value })}
+        value={type === "date" ? dateDraft[k as keyof typeof dateDraft] : get(k)}
+        onClick={type === "date" ? openDatePicker : undefined}
+        onChange={(e) => {
+          if (type === "date") setDateDraft((previous) => ({ ...previous, [k]: e.target.value }));
+          else change({ [k]: e.target.value });
+        }}
       />
     </label>
   );
@@ -371,6 +380,10 @@ export default function Workspace(props: PageProps) {
               )}
             </>
           )}
+          {tab !== 3 && <Button onPress={() => {
+            change(dateDraft);
+            reload((value) => value + 1);
+          }}>查询</Button>}
           <Button
             variant="ghost"
             onPress={() => {
@@ -960,7 +973,7 @@ export default function Workspace(props: PageProps) {
                           <Input name="owner" placeholder="负责人" />
                           <Input name="subtype" placeholder="复核子原因" />
                           <Input name="note" placeholder="证据和备注" />
-                          <Input name="reviewOn" type="date" />
+                          <Input name="reviewOn" type="date" onClick={openDatePicker} />
                           <Button variant="ghost" type="submit">
                             记录
                           </Button>

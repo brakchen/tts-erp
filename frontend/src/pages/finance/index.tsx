@@ -1,5 +1,6 @@
 import { pushPageEntry } from '../../app/router';
 import { ReadToast } from '../../shared/read-toast';
+import { openDatePicker } from '../../shared/date-input';
 import { Picker, Toggle } from './Views';
 import { Button, Input, Drawer } from '@heroui/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -83,7 +84,6 @@ export default function Finance({ bootstrap }: PageProps) {
       ) : !b.shops.length || !b.currencies.length ? (
         <div className="fc-row">
           {!b.shops.length ? '暂无可用店铺' : '尚未观察到新财务数据'}
-          <Button onPress={refresh}>刷新</Button>
         </div>
       ) : (
         <Center
@@ -124,8 +124,8 @@ function Center({
   );
   const { tab, range, filters, cursors } = screen;
   const [draft, edit] = useState(range),
-    [word, type] = useState(filters.q || ''),
-    [query, search] = useState('');
+    [word, type] = useState(filters.q || '');
+  const [readRevision, setReadRevision] = useState(0);
   const [past, remember] = useState<Screen[]>([]);
   const pastRef = useRef<Screen[]>([]);
   const scrolls = useRef<number[]>([]);
@@ -143,8 +143,7 @@ function Center({
   };
   const [stack, frames] = useState<Frame[]>([]);
   const current = stack.at(-1);
-  const dialog = useRef<HTMLDivElement>(null),
-    lookup = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const request = useFinance(
     root,
     tab,
@@ -156,7 +155,7 @@ function Center({
       fx_snapshot_id: b.fxSnapshotId ?? '0',
       cursor: cursors.at(-1) || '',
     },
-    0,
+    readRevision,
     onDenied,
   );
   const data = request.data;
@@ -207,21 +206,9 @@ function Center({
       frames((old) => old.slice(0, e.state?.financeDepth || 0));
       previous(e.state?.financePast || 0);
     };
-    function key(e: KeyboardEvent) {
-      if (
-        e.key === '/' &&
-        !dialog.current &&
-        !(e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')
-      ) {
-        e.preventDefault();
-        lookup.current?.focus();
-      }
-    }
     window.addEventListener('popstate', pop);
-    window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('popstate', pop);
-      window.removeEventListener('keydown', key);
     };
   }, []);
   useEffect(() => {
@@ -254,7 +241,6 @@ function Center({
     set(s);
     edit(s.range);
     type(s.filters.q || '');
-    search('');
     frames([]);
     save({ ...s, cursors: [] });
   };
@@ -270,6 +256,7 @@ function Center({
     scrolls.current = [];
     remember([]);
     change({ ...screen, range: r, cursors: [] });
+    setReadRevision((value) => value + 1);
   };
   const filter = (update: Query) => change({ ...screen, filters: { ...filters, ...update }, cursors: [] });
   const dirty = JSON.stringify(draft) !== JSON.stringify(range);
@@ -305,28 +292,6 @@ function Center({
       <div className="fc-row">
         <h2>财务中心</h2>
         <small>越南时间 · 最新出账 {b.latestBillDay || '—'}</small>
-        <form
-          className="fc-row fc-end"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (query.trim()) open('lookup', { q: query.trim(), shop_pk: range.shop_pk });
-          }}
-        >
-          <Input
-            ref={lookup}
-            aria-label="跨日期查单"
-            placeholder="输入完整单号  /"
-            value={query}
-            maxLength={128}
-            onChange={(e) => search(e.target.value)}
-          />
-          <Button type="submit" variant="secondary">
-            查单
-          </Button>
-          <Button variant="secondary" isDisabled={request.blocked || child.blocked} onPress={reload}>
-            刷新
-          </Button>
-        </form>
       </div>
       <nav className="fc-row" aria-label="财务报表">
         {(Object.keys(tabs) as Tab[]).map((k) => (
@@ -382,6 +347,7 @@ function Center({
             min={k === 'end' ? draft.start : undefined}
             max={k === 'end' && draft.start ? shift(draft.start, 92) : undefined}
             value={draft[k]}
+            onClick={openDatePicker}
             onChange={(e) => edit({ ...draft, [k]: e.target.value })}
           />
         ))}
@@ -397,12 +363,12 @@ function Center({
           ['全部', '', ''],
         ].map(([name, start, end]) => (
           <Button
+            type="button"
             size="sm"
             key={name}
-            aria-pressed={range.start === start && range.end === end}
-            variant={range.start === start && range.end === end ? 'secondary' : 'ghost'}
-            isDisabled={draft.shop_pk !== range.shop_pk || draft.currency !== range.currency}
-            onPress={() => apply({ ...range, start, end })}
+            aria-pressed={draft.start === start && draft.end === end}
+            variant={draft.start === start && draft.end === end ? 'secondary' : 'ghost'}
+            onPress={() => edit({ ...draft, start, end })}
           >
             {name}
           </Button>
