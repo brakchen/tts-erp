@@ -47,14 +47,19 @@ func Serve(ctx context.Context, dir string) error {
 		c.mu.Lock()
 		c.Register = false
 		c.mu.Unlock()
+		stage := "身份同步"
 		err := m.Resume(ctx)
 		if err == nil && m.Due() {
+			stage = "凭证轮换"
 			err = m.Rotate(ctx)
 		}
 		if err == nil && m.Epoch == 0 {
+			stage = "启动握手"
 			err = m.Boot(ctx)
 		}
 		if err == nil {
+			c.trace("服务连接", "握手完成")
+			stage = "运行连接"
 			err = runConnected(ctx, dir, m, &seq, c)
 		}
 		if errors.Is(err, ErrStale) {
@@ -96,6 +101,7 @@ func Serve(ctx context.Context, dir string) error {
 			c.mu.Unlock()
 			slog.Warn("identity sync failed", "code", err.Error())
 			delay = max(backoff(retry), m.RetryAfter)
+			c.trace("服务连接", stage+"失败，下次重试 "+time.Now().Add(delay).Format(localTime))
 			retry++
 		} else {
 			retry = 0
@@ -176,6 +182,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	}()
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
+	reporter.trace = c.trace
 	var nextRecovery time.Time
 	reporter.Scan = func(ctx context.Context) ([]adb.Device, error) {
 		list, err := scanner.Scan(ctx)
@@ -207,6 +214,11 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.ChannelID = id
+			if id == "" {
+				c.traceLocked("远控通道", "未连接")
+			} else {
+				c.traceLocked("远控通道", "已连接")
+			}
 			if id == "" && c.Stop != nil {
 				c.stopAll()
 			}

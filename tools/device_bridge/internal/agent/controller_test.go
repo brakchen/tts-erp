@@ -54,4 +54,7 @@ func TestLocalChanges(t *testing.T) {
 	if _, err := call(`{"op":"device.set","expectedVersion":2,"args":{"serial":"TESTPHONE01","alias":"TEST_one","managed":false,"remoteAllowed":false}}`); err != nil || !closed || len(c.Local.Managed) != 0 || len(c.Wake) != 1 {
 		t.Fatal("unmanage", err)
 	}
+	if _, managed := c.Local.access("TESTPHONE01", "device"); managed {
+		t.Fatal("excluded phone automatically rejoined")
+	}
 }

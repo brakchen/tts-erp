@@ -45,7 +45,7 @@ func (p *panel) table() {
 		return
 	}
 	p.msg("devices", win.LVM_SETEXTENDEDLISTVIEWSTYLE, 0, win.LVS_EX_FULLROWSELECT|win.LVS_EX_DOUBLEBUFFER|win.LVS_EX_LABELTIP)
-	for i, name := range []string{"设备别名 / 序列号", "ADB 状态", "纳管状态", "远控权限"} {
+	for i, name := range []string{"设备别名 / 序列号", "ADB 状态", "ERP 上报", "远控权限"} {
 		c := win.LVCOLUMN{Mask: win.LVCF_WIDTH | win.LVCF_TEXT, Cx: int32(p.px([]int{318, 140, 110, 208}[i])), PszText: wide(name)}
 		p.msg("devices", win.LVM_INSERTCOLUMN, uintptr(i), uintptr(unsafe.Pointer(&c)))
 		runtime.KeepAlive(c)

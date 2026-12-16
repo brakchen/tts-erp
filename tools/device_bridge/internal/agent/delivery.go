@@ -124,6 +124,7 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 	}
 	if d.Due(now) {
 		res, err := d.Worker.Step(ctx, now, func(rev agentconfig.Revision, tag string) error { return d.apply(now, rev, tag) }, backoff)
+		d.reporter.result("配置拉取", res, err, d.Retry)
 		if err != nil {
 			d.block()
 			if res.Status == 401 || res.Status == 403 {
@@ -143,6 +144,9 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 			slog.Warn("configuration not applied", "status", res.Status)
 		} else {
 			d.verified = true
+			if d.reporter.trace != nil {
+				d.reporter.trace("策略验证", fmt.Sprintf("已应用 v%d，服务器允许远控 %t，心跳间隔 %d 秒", d.Current.Version, d.Current.Payload.RemoteAllowed, d.Current.Payload.PresenceSeconds))
+			}
 		}
 	}
 	if len(d.cache.Pending) == 0 || now.Before(d.ackNext) {
@@ -155,14 +159,20 @@ func (d *Delivery) Step(ctx context.Context, now time.Time) error {
 	}
 	res, err := d.Do(ctx, "/me/config-acks", "", ack, &reply)
 	if res.Status == 401 || res.Status == 403 {
+		d.reporter.result("配置回执", res, enroll.ErrRepair, time.Time{})
 		d.block()
 		return enroll.ErrRepair
 	}
 	if err != nil || res.Status != 200 || reply.ReceivedAt.IsZero() || reply.TargetVersion != ack.Target {
 		d.ackNext = now.Add(max(backoff(d.failures), res.RetryAfter))
+		if err == nil {
+			err = errors.New("INVALID_RESPONSE")
+		}
+		d.reporter.result("配置回执", res, err, d.ackNext)
 		d.failures++
 		return nil
 	}
+	d.reporter.result("配置回执", res, nil, time.Time{})
 	d.cache.LastAck, d.cache.ReceivedAt = ack, reply.ReceivedAt
 	d.cache.Pending = d.cache.Pending[1:]
 	d.failures = 0

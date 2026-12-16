@@ -16,7 +16,7 @@ func (s Status) Label() string {
 	case s.State == "connected":
 		return "已连接"
 	case s.State == "retrying":
-		return "网络重试中"
+		return "同步重试中"
 	default:
 		return "需要处理"
 	}

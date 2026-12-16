@@ -17,7 +17,7 @@ type device struct {
 }
 type state struct {
 	Status
-	CanManage, Register, PolicyAllowed                                                    bool
+	Verified, CanManage, Register, PolicyAllowed                                          bool
 	Sessions                                                                              []session
 	SessionDevice, ActorLabel, Hostname, AgentID, LastError, ReceiptReason, ReceiptResult string
 	LastReport, ReceiptAt, NextSync                                                       time.Time
@@ -27,7 +27,16 @@ type state struct {
 
 func (s state) why() string {
 	if !s.PolicyAllowed {
-		return "服务器禁用或策略未确认"
+		if s.Pending > 0 {
+			return "等待配置回执"
+		}
+		if s.State == "retrying" {
+			return "同步重试中，请查看运行日志"
+		}
+		if !s.Verified {
+			return "等待策略确认"
+		}
+		return "服务器未开启远控"
 	}
 	if s.Paused {
 		return "本机已暂停"
@@ -232,7 +241,7 @@ func (p *panel) reply(raw []byte) {
 		p.note("操作成功")
 		switch p.op {
 		case "diagnose":
-			p.note("已导出至服务数据目录 " + result.File)
+			p.note("已导出至 " + result.File)
 		case "config.sync":
 			p.note("同步已排队，请查看服务器回执")
 		case "settings.set":

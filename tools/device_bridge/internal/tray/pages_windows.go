@@ -62,7 +62,7 @@ func (p *panel) buildPages() {
 	p.add("devices", "sessions", "LISTBOX", "", 22, -144, -22, 88, list)
 	p.label("edit", "serial", "", 24, 152, -22)
 	p.input("edit", "alias", "本机别名", 204, 32, 0)
-	p.add("edit", "managed", "BUTTON", "纳管设备", 176, 260, 180, 32, win.BS_AUTOCHECKBOX)
+	p.add("edit", "managed", "BUTTON", "上报到 ERP", 176, 260, 180, 32, win.BS_AUTOCHECKBOX)
 	p.add("edit", "remote", "BUTTON", "允许远控", 382, 260, 210, 32, win.BS_AUTOCHECKBOX)
 	p.label("edit", "policy", "", 176, 310, -26)
 	p.button("edit", "cancel", "取消", 176, 374, 106)
@@ -315,9 +315,9 @@ func (p *panel) render() {
 		}
 		permission := s.why()
 		if permission == "" {
-			permission = map[bool]string{true: "允许", false: "本机禁用"}[d.RemoteAllowed]
+			permission = map[bool]string{true: "允许", false: "本机未授权"}[d.RemoteAllowed]
 		}
-		rows = append(rows, strings.Join([]string{name, state, map[bool]string{true: "已纳管", false: "未纳管"}[d.Managed], permission}, "\t"))
+		rows = append(rows, strings.Join([]string{name, state, map[bool]string{true: "已开启", false: "未开启"}[d.Managed], permission}, "\t"))
 	}
 	p.put("summary", fmt.Sprintf("%d 台在线，共 %d 台     %s", count, len(rows), s.why()))
 	if len(rows) == 0 {
