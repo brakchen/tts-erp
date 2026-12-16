@@ -42,7 +42,7 @@ function Readiness({binding}: {binding: DeviceBinding}) {
 
 const reasons: Record<string, string> = {
   INVENTORY_BUSY: '每日发布占用，等待安全交还', DEVICE_BUSY: '自动任务占用，可申请强抢', DEVICE_CONTROL_OCCUPIED: '有人操控，可申请强抢',
-  NO_PERMISSION: '无远控权限', BINDING_DISABLED: '绑定已停用', ROUTE_PENDING: '归属待审批',
+  NO_PERMISSION: '无远控权限', BINDING_DISABLED: '绑定已停用', ROUTE_PENDING: '等待设备归属同步',
   ROUTE_CONFLICT: '归属冲突', HOST_OFFLINE: '主机离线', SCAN_FAILED: '扫描失败',
   DEVICE_UNAUTHORIZED: '设备未授权', DEVICE_OFFLINE: '设备离线', POLICY_PENDING: '等待策略生效',
   POLICY_DISABLED: '策略已禁用', LOCAL_PAUSED: '本机暂停', CHANNEL_OFFLINE: '通道离线',

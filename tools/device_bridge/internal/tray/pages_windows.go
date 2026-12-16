@@ -88,7 +88,7 @@ func (p *panel) buildPages() {
 	p.put("base", "https://chen.daqiangplatform.com/tts")
 	p.input("pair", "token", "ERP API Token", 231, 2048, win.ES_PASSWORD)
 	p.input("pair", "machine", "电脑名称", 277, 64, 0)
-	p.label("pair", "privacy", "使用读写或管理员 API Token 连接。手机与店铺绑定在 ERP 后台管理。", 176, 332, -22)
+	p.label("pair", "privacy", "已授权的在线手机将自动上报，绑定店铺后默认允许 ERP 远控。", 176, 332, -22)
 	p.button("pair", "register", "连接 ERP", 176, 394, 160)
 	p.button("pair", "later", "稍后连接", 350, 394, 128)
 	p.send = p.dispatch
@@ -209,11 +209,11 @@ func (p *panel) event(k string, code int) {
 		p.check("managed", d.Managed)
 		p.check("remote", d.RemoteAllowed)
 		p.put("policy", p.state.why())
-		p.enable(d.Managed && p.state.PolicyAllowed, "remote")
+		p.enable(d.Managed && (p.state.PolicyAllowed || d.RemoteAllowed), "remote")
 		p.navigate("edit")
 		p.changed()
 	case "managed":
-		p.enable(p.checked("managed") && p.state.PolicyAllowed, "remote")
+		p.enable(p.checked("managed") && (p.state.PolicyAllowed || p.checked("remote")), "remote")
 	case "cancel":
 		p.navigate("devices")
 		p.changed()

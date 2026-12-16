@@ -181,9 +181,9 @@ describe('客户机管理', () => {
       : json({ items: [host], total: 1 }));
     const user = await open();
     await user.click(await screen.findByText('查看详情'));
-    expect(await screen.findByText('重新审批归属')).toBeEnabled();
+    expect(await screen.findByText('修复归属')).toBeEnabled();
     expect(screen.getByText('移机')).toBeDisabled();
-    await user.click(screen.getByText('重新审批归属'));
+    await user.click(screen.getByText('修复归属'));
     expect(screen.getByText('确认归属')).toBeVisible();
   });
   it('跨店过滤、移机版本冲突重载、撤销须输入名称', async () => {

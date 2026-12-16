@@ -32,6 +32,16 @@ func TestNativeActions(t *testing.T) {
 		t.Fatal("policy bypass")
 	}
 	p.event("cancel", 0)
+	p.devices[0].RemoteAllowed = true
+	p.msg("edit", win.BM_CLICK, 0, 0)
+	if !p.checked("remote") || !win.IsWindowEnabled(win.HWND(p.fields["remote"])) {
+		t.Fatal("cannot opt out before policy sync")
+	}
+	p.msg("remote", win.BM_CLICK, 0, 0)
+	if p.checked("remote") {
+		t.Fatal("remote opt-out failed")
+	}
+	p.event("cancel", 0)
 	p.event("configTab", 0)
 	p.put("wifi", "192.168.0.2，192.168.0.3")
 	if !p.dirty {

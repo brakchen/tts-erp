@@ -137,7 +137,7 @@ func (p *panel) fail(code string) {
 		p.enable(p.manage, "port", "wifi", "days")
 	case "device.set":
 		p.enable(true, "alias", "managed", "apply")
-		p.enable(p.checked("managed") && p.state.PolicyAllowed, "remote")
+		p.enable(p.checked("managed") && (p.state.PolicyAllowed || p.checked("remote")), "remote")
 	}
 	p.note(explain(code))
 }

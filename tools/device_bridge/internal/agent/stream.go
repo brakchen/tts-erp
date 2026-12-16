@@ -10,7 +10,11 @@ import (
 )
 
 func (c *Controller) allowed(serial string) bool {
-	if c.State != "connected" || !c.Policy || c.Local.Paused || !c.Local.Managed[serial] || c.targets[serial] == "" {
+	if c.State != "connected" || !c.Policy || c.Local.Paused || c.targets[serial] == "" {
+		return false
+	}
+	selected, _ := c.Local.reporting(c.Seen)
+	if !selected[serial] {
 		return false
 	}
 	for _, device := range c.Seen {

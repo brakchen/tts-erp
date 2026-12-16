@@ -141,7 +141,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
           <span>{label(d.shopPk)} · {d.deviceSerial} · {d.adbState} · {d.routeState}</span>
           <Button isDisabled={locked || detail.status === 'revoked' || !d.present || d.adbState !== 'device' ||
             (d.routeState === 'conflict' && !d.canReapprove) || d.routeState === 'active'} onPress={() => setAction({ kind: 'route', host: detail, phone: d })}>
-            {d.canReapprove ? '重新审批归属' : d.routeGeneration ? '移机' : '审批归属'}
+            {d.canReapprove ? '修复归属' : d.routeGeneration ? '移机' : '手动分配'}
           </Button>
         </div>)}
     </article>}

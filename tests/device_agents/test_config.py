@@ -73,7 +73,7 @@ def test_projection_and_ack(db_session: Session):
     assert default.status_code == 200
     assert default.json()["items"]["device.agent.v1"] == {
         "version": 1,
-        "payload": {"presenceSeconds": 30, "pollSeconds": 60, "remoteAllowed": False},
+        "payload": {"presenceSeconds": 30, "pollSeconds": 60, "remoteAllowed": True},
     }
     assert c.get(URL).json() == default.json()
     assert db.get(DeviceAgentPolicy, ids[2]).assignment_version == 1

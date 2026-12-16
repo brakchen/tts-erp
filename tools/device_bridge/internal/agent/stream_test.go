@@ -35,3 +35,19 @@ func TestStreamGate(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRemoteGate(t *testing.T) {
+	c := Controller{State: "connected", Policy: true, Seen: []adb.Device{{Serial: "TEST0101", State: "device"}}, targets: map[string]string{"TEST0101": "TEST0101"}}
+	if !c.allowed("TEST0101") {
+		t.Fatal("automatic access missing")
+	}
+	c.Local.Managed = map[string]bool{"TEST0101": false}
+	if c.allowed("TEST0101") {
+		t.Fatal("manual deny ignored")
+	}
+	c.Local.Managed = nil
+	c.Local.Aliases = map[string]string{"TEST0101": "TEST_excluded"}
+	if c.allowed("TEST0101") {
+		t.Fatal("excluded device enabled")
+	}
+}

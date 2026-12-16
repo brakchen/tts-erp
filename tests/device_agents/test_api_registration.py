@@ -70,7 +70,7 @@ def test_token_registration(db_session, role):
     response = client.post(url, json=body)
     assert response.status_code == 201
     policy = db.get(DeviceAgentPolicy, UUID(response.json()["agentId"]))
-    assert policy.source_key == "device.agent.v1.auto_default"
+    assert policy.source_key == "device.agent.v1.auto_control"
     assert policy.is_available and policy.target_version == policy.assignment_version == 1
     assert policy.applied_version == 0
     assert client.post(url, json=body).json() == response.json()
