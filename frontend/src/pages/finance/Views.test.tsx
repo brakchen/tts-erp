@@ -1,7 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { dateTime, day } from './api';
 import type { Trend } from './contracts';
 import { DailyTrend, Grid } from './Views';
+
+it('shows payout seconds in Vietnam time and keeps daily dates separate', () => {
+  const paidAt = '2026-12-15T17:03:09Z';
+  expect(dateTime(paidAt)).toBe('2026-12-16 00:03:09');
+  expect(day(paidAt)).toBe('2026-12-16');
+  expect(dateTime(null)).toBe('—');
+});
 
 it('switches payout sort fields and restores default ordering', () => {
   const update = vi.fn();
