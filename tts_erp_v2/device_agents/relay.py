@@ -289,19 +289,48 @@ async def monitor(ws, hub):
         hub.watcher = None
 
 
+KEYS = frozenset(
+    {
+        "back",
+        "home",
+        "recent",
+        "enter",
+        "backspace",
+        "delete",
+        "tab",
+        "escape",
+        "up",
+        "down",
+        "left",
+        "right",
+        "cursorHome",
+        "cursorEnd",
+        "pageUp",
+        "pageDown",
+        "insert",
+    }
+)
+
+
 def allow_input(msg):
     seq = msg.get("seq")
     if type(seq) is not int or not 0 < seq <= 2**53 - 1:
         return False
-    if msg.get("type") == "key":
-        return set(msg) == {"type", "seq", "key"} and msg["key"] in (
-            "back",
-            "home",
-            "recent",
+    kind = msg.get("type")
+    if kind == "key":
+        return set(msg) == {"type", "seq", "key"} and msg["key"] in KEYS
+    if kind == "text":
+        value = msg.get("text")
+        return (
+            set(msg) == {"type", "seq", "text"}
+            and type(value) is str
+            and 1 <= len(value) <= 300
+            and "\x00" not in value
+            and not any(0xD800 <= ord(c) <= 0xDFFF for c in value)
         )
     return (
         set(msg) == {"type", "seq", "phase", "x", "y", "displayVersion"}
-        and msg["type"] == "touch"
+        and kind == "touch"
         and msg["phase"] in ("down", "move", "up", "cancel")
         and type(msg["displayVersion"]) is int
         and msg["displayVersion"] > 0

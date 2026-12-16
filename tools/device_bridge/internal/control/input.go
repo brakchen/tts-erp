@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -123,6 +124,7 @@ func (s *Session) Input(id Identity, raw []byte) error {
 	}
 	var msg struct {
 		Type, Key, Phase    string
+		Text                json.RawMessage
 		X, Y                *float64
 		DisplayVersion, Seq uint64
 	}
@@ -140,8 +142,13 @@ func (s *Session) Input(id Identity, raw []byte) error {
 	var err error
 	switch msg.Type {
 	case "key":
-		code := map[string]uint32{"back": 4, "home": 3, "recent": 187}[msg.Key]
-		if code == 0 || msg.Phase != "" || msg.X != nil || msg.Y != nil || msg.DisplayVersion != 0 {
+		code := map[string]uint32{
+			"back": 4, "home": 3, "recent": 187, "enter": 66, "backspace": 67,
+			"delete": 112, "tab": 61, "escape": 111, "up": 19, "down": 20,
+			"left": 21, "right": 22, "cursorHome": 122, "cursorEnd": 123,
+			"pageUp": 92, "pageDown": 93, "insert": 124,
+		}[msg.Key]
+		if code == 0 || msg.Phase != "" || msg.Text != nil || msg.X != nil || msg.Y != nil || msg.DisplayVersion != 0 {
 			s.mu.Unlock()
 			return ErrInput
 		}
@@ -152,7 +159,7 @@ func (s *Session) Input(id Identity, raw []byte) error {
 		err = s.write(pair[:])
 	case "touch":
 		action, ok := map[string]byte{"down": 0, "move": 2, "up": 1, "cancel": 3}[msg.Phase]
-		if !ok || msg.Key != "" || msg.DisplayVersion != s.display.DisplayVersion || msg.X == nil || msg.Y == nil || (action == 0) == s.down {
+		if !ok || msg.Key != "" || msg.Text != nil || msg.DisplayVersion != s.display.DisplayVersion || msg.X == nil || msg.Y == nil || (action == 0) == s.down {
 			s.mu.Unlock()
 			return ErrInput
 		}
@@ -168,6 +175,26 @@ func (s *Session) Input(id Identity, raw []byte) error {
 			s.y = uint32(math.Round(y * float64(s.display.Height-1)))
 		}
 		err = s.touch(action)
+	case "text":
+		if msg.Text == nil || msg.Key != "" || msg.Phase != "" || msg.X != nil || msg.Y != nil || msg.DisplayVersion != 0 {
+			s.mu.Unlock()
+			return ErrInput
+		}
+		var text string
+		if json.Unmarshal(msg.Text, &text) != nil {
+			s.mu.Unlock()
+			return ErrInput
+		}
+		n := utf8.RuneCountInString(text)
+		if n < 1 || n > 300 || strings.IndexByte(text, 0) >= 0 {
+			s.mu.Unlock()
+			return ErrInput
+		}
+		payload := make([]byte, 5+len(text))
+		payload[0] = 1
+		binary.BigEndian.PutUint32(payload[1:], uint32(len(text)))
+		copy(payload[5:], text)
+		err = s.write(payload)
 	default:
 		err = ErrInput
 	}
