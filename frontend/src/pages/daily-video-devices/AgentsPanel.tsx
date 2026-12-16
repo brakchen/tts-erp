@@ -90,7 +90,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
   const host = action?.host;
   return <section aria-label="客户机管理" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap gap-2">
-      <Button isDisabled={locked} onPress={() => { setNotice('在设备助手管理窗口粘贴管理员 API Token，点击「连接 ERP」。刷新客户机列表后，在 ERP 后台管理手机和店铺绑定。'); }}>连接客户机</Button>
+      <Button isDisabled={locked} onPress={() => { setNotice('在设备助手管理窗口粘贴读写或管理员 API Token，点击「连接 ERP」。刷新客户机列表后，在 ERP 后台管理手机和店铺绑定。'); }}>连接客户机</Button>
       <Button variant="secondary" isDisabled={locked || loading} onPress={() => refresh(n => n + 1)}>刷新客户机</Button>
       {id && <Button variant="secondary" isDisabled={locked} onPress={() => setId('')}>返回列表</Button>}
     </div>

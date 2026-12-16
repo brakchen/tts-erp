@@ -92,25 +92,28 @@ class EnrollmentCreate(BaseModel):
 registration = APIRouter(prefix="/v2/device-agents/register")
 
 
+_REGISTRATION_ROLES = {"readwrite", "admin"}
+
+
 def _registration_actor(request: Request, session: SessionDep) -> str:
     scope = request.scope
     digest = scope.get("api_key_hash")
     if (
         scope.get("auth_method") != "bearer"
-        or scope.get("api_key_role") != "admin"
+        or scope.get("api_key_role") not in _REGISTRATION_ROLES
         or not digest
     ):
-        raise HTTPException(403, {"code": "ADMIN_TOKEN_REQUIRED"})
+        raise HTTPException(403, {"code": "READWRITE_TOKEN_REQUIRED"})
     api_key = session.scalar(
         select(ApiKey).where(ApiKey.key_hash == digest).with_for_update(read=True)
     )
     if (
         not api_key
         or api_key.status != "active"
-        or api_key.role != "admin"
+        or api_key.role not in _REGISTRATION_ROLES
         or (api_key.last_used_at and api_key.last_used_at.year < 1970)
     ):
-        raise HTTPException(403, {"code": "ADMIN_TOKEN_REQUIRED"})
+        raise HTTPException(403, {"code": "READWRITE_TOKEN_REQUIRED"})
     return f"key:{digest}"
 
 
