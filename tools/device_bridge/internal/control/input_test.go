@@ -25,6 +25,7 @@ func TestWhitelist(t *testing.T) {
 	if s.Bind(other, time.Now().Add(time.Minute)) == nil || s.Bind(id, time.Now().Add(-time.Second)) == nil || s.Bind(id, time.Now().Add(time.Minute)) != nil {
 		t.Fatal("identity")
 	}
+	c.buf.Reset()
 	s.changeDisplay(Meta{Width: 640, Height: 360, DisplayVersion: 1})
 	down := []byte(`{"type":"touch","phase":"down","x":0.5,"y":1,"displayVersion":1,"seq":1}`)
 	if s.Input(other, down) == nil || c.buf.Len() != 0 || s.Input(id, down) != nil || s.Input(id, down) == nil {
@@ -61,6 +62,19 @@ func TestWhitelist(t *testing.T) {
 		t.Fatal("queued input")
 	}
 }
+func TestBindWakesDisplay(t *testing.T) {
+	c := &sink{}
+	s := Session{inputState: inputState{serial: "TEST01"}, input: c, done: make(chan struct{})}
+	defer s.Close()
+	id := Identity{"sid", "stream", "TEST01"}
+	if err := s.Bind(id, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(c.buf.Bytes(), []byte{10, 1}) {
+		t.Fatalf("display power message = %v", c.buf.Bytes())
+	}
+}
+
 func TestHardExpiry(t *testing.T) {
 	s := Session{inputState: inputState{serial: "TEST01"}, input: &sink{}, done: make(chan struct{})}
 	id := Identity{"sid", "stream", "TEST01"}
