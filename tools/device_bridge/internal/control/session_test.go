@@ -98,6 +98,50 @@ func TestPin(t *testing.T) {
 		}
 	}
 }
+func TestWakeAndroid(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		ok    bool
+	}{
+		{"TTS_WAKEUP_OK\n", true},
+		{"Permission denied\n", false},
+	} {
+		listener, e := net.Listen("tcp", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		done := make(chan bool, 1)
+		go func() {
+			defer listener.Close()
+			c, e := listener.Accept()
+			if e != nil {
+				done <- false
+				return
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(time.Second))
+			if command(c) != "host:transport-id:9" {
+				done <- false
+				return
+			}
+			io.WriteString(c, "OKAY")
+			if command(c) != "shell:su -c 'input keyevent 224; wm dismiss-keyguard' && echo TTS_WAKEUP_OK" {
+				done <- false
+				return
+			}
+			io.WriteString(c, "OKAY"+tc.reply)
+			done <- true
+		}()
+		target := transport{addr: listener.Addr().String(), id: "9"}
+		if e = target.wake(t.Context()); (e == nil) != tc.ok {
+			t.Fatal(tc, e)
+		}
+		if ok := <-done; !ok {
+			t.Fatal("wrong wake command")
+		}
+	}
+}
+
 func TestTruncatedDisconnect(t *testing.T) {
 	video, peer := net.Pipe()
 	input, other := net.Pipe()

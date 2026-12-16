@@ -405,3 +405,5 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 ## 安卓助手试点
 
 见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。
+
+新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。

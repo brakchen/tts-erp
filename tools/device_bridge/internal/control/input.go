@@ -37,7 +37,10 @@ func (s *Session) Bind(id Identity, until time.Time) error {
 		return ErrInput
 	}
 	s.identity = id
-	return s.schedule(until)
+	if err := s.schedule(until); err != nil {
+		return err
+	}
+	return s.wakeDisplay()
 }
 func (s *Session) schedule(until time.Time) error {
 	delay := time.Until(until)
@@ -76,6 +79,9 @@ func (s *Session) write(b []byte) error {
 		return errTarget
 	}
 	return nil
+}
+func (s *Session) wakeDisplay() error {
+	return s.write([]byte{10, 1})
 }
 func (s *Session) touch(action byte) error {
 	var b [32]byte
