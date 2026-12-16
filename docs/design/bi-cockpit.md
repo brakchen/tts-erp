@@ -4,10 +4,12 @@
 
 ## 经营概览的读取顺序
 
-1. 先确定店铺与日期。[快捷日期](../../frontend/src/pages/bi-cockpit/comparison.ts)默认「最近 7 日」，包括越南今天。「最近一个月」取含今天的 30 日。「全部时间」省略日期边界。自定义查询须同时提供起止日期，且开始不晚于结束。
+1. 先确定店铺与日期。[快捷日期](../../frontend/src/pages/bi-cockpit/comparison.ts)默认「最近 7 日」，包括越南今天。「最近一个月」取含今天的 30 日。「全部时间」省略日期边界。快捷日期与手工输入都只更新草稿，点击「查询」才并行读取；相同条件重复点击也会重查。自定义查询须同时提供起止日期，且开始不晚于结束。
 2. 页面并行请求 `GET /v2/bi/business` 与 `GET /v2/bi/roi-daily`，共用可选 `shop_pk` 和成对的 `start_date`、`end_date`。例如核对 12 月 14 日单店数据时，在两个请求上都使用 `?shop_pk=7&start_date=2026-12-14&end_date=2026-12-14`，将 7 换成目标店铺内部主键。
 3. 两个接口各自使用只读事务。比较前核对响应中的 `range`、`calculated_at` 和数据来源，不能假设跨请求共享同一快照。接口状态码和字段见[概览契约](../api/external-api.md#经营驾驶舱概览)。
-4. 店铺对比取 `business.comparison`，每日趋势取 `business.series`，四个 ROI 取 `roi-daily` 的 `series`。日期均按 `Asia/Ho_Chi_Minh`，首尾两天都包含。滚动日期随越南日历更新，手动区间保持固定。
+4. 店铺对比取 `business.comparison`，每日趋势取 `business.series`，四个 ROI 取 `roi-daily` 的 `series`。日期均按 `Asia/Ho_Chi_Minh`，首尾两天都包含。快捷日期在点击时按当时越南日历换算，已应用区间不随零点自动重查，手动区间保持固定。
+
+筛选卡片和图表不重复展示日期范围、时区、公式、缩放说明或历史快照时间。预测批次、广告采集、覆盖率和部分汇总信息直接取 `business.sources` 与 `forecast_quality`，合并为一个「预测与广告更新情况」Toast，10 秒自动关闭；正文不再保留相同状态区。
 
 ## 对比名单和趋势范围
 
@@ -39,7 +41,7 @@
 
 ## 未结清利润契约
 
-该只读页签，沿用 `page:bi-cockpit`。进入该页签时请求 `GET /v2/bi/outstanding-profit`。可选参数 `as_of_date` 为越南收盘日，省略时由服务端取越南昨日。`shop_pk` 为单店内部主键，省略时返回授权范围内且被该批次覆盖的店铺。`run_id` 为明确选择的批次 UUID，切换店铺或日期时清除。无此批次或无权读取时返回 404。
+该只读页签，沿用 `page:bi-cockpit`。进入该页签时请求 `GET /v2/bi/outstanding-profit`。可选参数 `as_of_date` 为越南收盘日，省略时由服务端取越南昨日。手工日期、「昨日收盘」和「今日动态预测」只更新草稿，点击「查询」才应用并重读。`shop_pk` 为单店内部主键，省略时返回授权范围内且被该批次覆盖的店铺。`run_id` 为明确选择的批次 UUID，切换店铺或日期时清除。无此批次或无权读取时返回 404。
 
 响应为裸 JSON。前端在 [contracts.ts](../../frontend/src/pages/bi-cockpit/contracts.ts) 校验，使用 [OutstandingProfit.tsx](../../frontend/src/pages/bi-cockpit/OutstandingProfit.tsx) 与 [ForecastTables.tsx](../../frontend/src/pages/bi-cockpit/ForecastTables.tsx) 展示。业务依据见[预测留档与复盘](../business/profit-forecast-audit.md)。
 

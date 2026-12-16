@@ -4,6 +4,7 @@ import type { PageProps } from '../../shared/contracts';
 import PageIntro from '../../shared/PageIntro';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { ReadToast } from '../../shared/read-toast';
+import { openDatePicker } from '../../shared/date-input';
 import { useOperationToast } from '../../shared/operation-toast';
 import { useRealtimeRead, type RealtimeReadResult } from '../../shared/realtime';
 import { decodeList, decodeDetail, decodeLogs, results, type Refund } from './decode';
@@ -41,6 +42,8 @@ const pickup = (r:Refund) => r.pickup ? r.pickup.date+' '+r.pickup.start+'–'+r
 export default function AlibabaRefunds({bootstrap}:PageProps) {
   const root=bootstrap.rootPath;
   const [filters,set]=useState(defaults);
+  const [pickupDraft,setPickupDraft]=useState('');
+  const [revision,setRevision]=useState(0);
   const [input,type]=useState('');
   const [selected,select]=useState<{accountId:string;refundId:string}|null>(null);
   const [showLogs,show]=useState(false);
@@ -50,7 +53,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   const {accountId,scope,offset,q}=filters;
   const params=new URLSearchParams();
   for(const [k,v] of Object.entries(filters)) if(v!=='' && v!==false) params.set(k,String(v));
-  const list=useRealtimeRead({root,path:base+'?'+params,decode:decodeList});
+  const list=useRealtimeRead({root,path:base+'?'+params,revision,decode:decodeList});
   const detail=useRealtimeRead({root,path:selected ? base+'/detail?'+new URLSearchParams(selected):null,decode:decodeDetail});
   const logs=useRealtimeRead({root,path:showLogs ? base+'/logs'+(logAccount?'?'+new URLSearchParams({accountId:logAccount}):''):null,decode:decodeLogs});
   const data=list.data, d=detail.data;
@@ -58,7 +61,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   useEffect(()=>{if(data) catalog.current=data.accounts;},[data]);
   function change(patch:Partial<typeof defaults>) { set(f=>({...f,offset:0,...patch})); }
   function reset(next=accountId,range='today') {
-    type(''); select(null); show(false); set({...defaults,accountId:next,scope:range});
+    type(''); select(null); show(false); setPickupDraft(''); set({...defaults,accountId:next,scope:range});
   }
   useEffect(()=>{
     if(input.trim()===q) return;
@@ -95,8 +98,9 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
           <option value="">全部平台状态</option>
           {(data?.statusOptions??(filters.titleType?[filters.titleType]:[])).map(t=><option key={t}>{t}</option>)}
         </select>
-        <label>取件日 <Input type="date" value={filters.pickupDate} onChange={e=>change({pickupDate:e.target.value})}/></label>
+        <label>取件日 <Input type="date" value={pickupDraft} onClick={openDatePicker} onChange={e=>setPickupDraft(e.target.value)}/></label>
         <label><input type="checkbox" checked={filters.multipleOnly} onChange={e=>change({multipleOnly:e.target.checked})}/> 一单多退</label>
+        <Button onPress={()=>{change({pickupDate:pickupDraft});setRevision(value=>value+1);}}>查询</Button>
         <Button variant="ghost" onPress={()=>reset()}>重置</Button>
       </div>
       <Feedback read={list} name="退款列表"/>

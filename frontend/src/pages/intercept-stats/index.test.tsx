@@ -63,7 +63,13 @@ describe('combined interception monitoring', () => {
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.old&offset=100');
     const fetcher = api(); const user = userEvent.setup(); mount(); await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     expect(screen.getByLabelText('起始（UTC）')).toHaveValue(''); expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(true);
-    await user.click(screen.getByRole('button', { name: '今日' })); await waitFor(() => expect(window.location.search).toContain('range=1'));
+    const count = fetcher.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '今日' }));
+    expect(fetcher).toHaveBeenCalledTimes(count);
+    expect(window.location.search).not.toContain('range=1');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(window.location.search).toContain('range=1'));
+    expect(fetcher).toHaveBeenCalledTimes(count + 2);
     window.history.replaceState(null, '', '/tts/v2/pages/intercept-stats?allTime=true&endpoint_host=TEST.restored&offset=100');
     act(() => window.dispatchEvent(new PopStateEvent('popstate')));
     expect(screen.getByLabelText('域名（精确）')).toHaveValue('TEST.restored'); await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('offset=100'));

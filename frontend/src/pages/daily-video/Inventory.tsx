@@ -1,4 +1,5 @@
 import { Button, Table } from '@heroui/react';
+import { openDatePicker } from '../../shared/date-input';
 import { useState } from 'react';
 import { Pagination } from './Facts';
 import type { DailyOverview, DeviceRun, InventoryItem, Page, ShopRow } from './contracts';
@@ -70,20 +71,26 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
 
 export function Inventory(props: Props) {
   const [day, setDay] = useState('');
+  const [draftDay, setDraftDay] = useState<string>();
+  const [queryRevision, setQueryRevision] = useState(0);
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<number>();
   const query = new URLSearchParams();
   if (day) query.set('businessDate', day);
   if (filter) query.set(filter, 'true');
   const base = '/v2/daily-video/days';
-  const result = useVideoRead(props.root, base + (query.size ? '?' + query : ''), decode, props.revision, props.auto, props.visible);
+  const result = useVideoRead(props.root, base + (query.size ? '?' + query : ''), decode, props.revision + queryRevision, props.auto, props.visible);
   const data = result.data;
   const shop = data?.shops.find(s => s.shopPk === selected);
   return <section aria-label="店铺发布进度" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="text-xl font-semibold">店铺发布进度</h2>
-      <label>业务日期 <input type="date" value={day || data?.businessDate || ''} onChange={e => {setDay(e.target.value); setSelected(undefined);}} /></label>
-      <Button variant="tertiary" size="sm" onPress={() => setDay('')}>今天</Button>
+      <label>业务日期 <input type="date" value={draftDay ?? data?.businessDate ?? ''} onClick={openDatePicker} onChange={e => setDraftDay(e.target.value)} /></label>
+      <Button size="sm" onPress={() => {
+        const next = draftDay ?? '';
+        setDay(next); setDraftDay(next); setSelected(undefined); setQueryRevision(value => value + 1);
+      }}>查询</Button>
+      <Button variant="tertiary" size="sm" onPress={() => setDraftDay('')}>今天</Button>
       {[['', '全部店铺'], ['exceptions', '仅异常'], ['incomplete', '未完成']].map(([k, text]) =>
         <Button size="sm" key={k} variant={filter === k ? 'primary' : 'secondary'} onPress={() => setFilter(k)}>{text}</Button>)}
     </div>

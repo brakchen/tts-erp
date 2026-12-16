@@ -1,4 +1,5 @@
 import { useLoadingToast, useProgressToast } from '../../shared/read-toast';
+import { openDatePicker } from '../../shared/date-input';
 import { useReportingDay } from '../../shared/useReportingDay';
 import { displayShopName } from '../../shared/shop-name';
 import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { decodeReportV2, decodeShops, optionalRecord, record, text, type ProfitRow, type RecordValue } from './contracts';
-import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, rollingRange, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, type Profile, type Query } from './query';
+import { AD_DELIVERY_OPTIONS, ALL_SHOPS, datePresets, initialQuery, LISTING_STATUS_OPTIONS, parseAdDelivery, parseListingStatus, persistQuery, queryParams, readPreferences, reportingDate, type Profile, type Query } from './query';
 import { useRead } from './useRead';
 import FocusManager, { FocusStatus } from './FocusManager';
 import { useFocusedSpus } from './useFocusedSpus';
@@ -39,8 +40,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   });
   const focused = query.singleShopView === 'focused';
   const [dateStart, setDateStart] = useState(query.wStart); const [dateEnd, setDateEnd] = useState(query.wEnd);
-  const dateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(dateTimer.current), []);
+  const [datePreset, setDatePreset] = useState(query.presetId);
   const [revision, setRevision] = useState(0); const [feeDismissed, setFeeDismissed] = useState(false);
   const [shopRevision, setShopRevision] = useState(0);
   const selectionFence = useRef(0);
@@ -55,22 +55,13 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const hasShopScope = Boolean(shop) || allShops;
   const day = useReportingDay();
   const today = hasShopScope ? day : null;
-  useEffect(() => {
-    if (!query.presetId || !today) return;
-    const next = rollingRange(query.presetId, today);
-    if (!next || (next.start === query.wStart && next.end === query.wEnd)) return;
-    setQuery(old => ({ ...old, wStart: next.start, wEnd: next.end, offset: 0 }));
-    setDateStart(next.start);
-    setDateEnd(next.end);
-  }, [today, query.presetId, query.wStart, query.wEnd]);
-  // Reflect inversion from the inputs being edited, not the committed query, so
-  // the alert is immediate even while the debounced commit below is pending.
   const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
+  const appliedDateInverted = /^\d{4}-\d{2}-\d{2}$/.test(query.wStart) && /^\d{4}-\d{2}-\d{2}$/.test(query.wEnd) && query.wStart > query.wEnd;
   const automaticDatesReady = query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
-  const basePath = hasShopScope && !dateInverted && automaticDatesReady ? `/v2/analytics/spu-roi?${params}` : null;
+  const basePath = hasShopScope && !appliedDateInverted && automaticDatesReady ? `/v2/analytics/spu-roi?${params}` : null;
   // Tie both reads to one scope. A new view reuses the server's immutable report.
-  const scopeKey = JSON.stringify([root, profile, focused, query.shopPk, query.wStart, query.wEnd, query.projectionLookbackDays, today, revision]);
+  const scopeKey = JSON.stringify([root, profile, focused, query.shopPk, query.wStart, query.wEnd, query.projectionLookbackDays, revision]);
   const [batch, setBatch] = useState(() => newBatch(scopeKey, basePath));
   if (batch.scope !== scopeKey || (basePath && !batch.firstPath)) setBatch(newBatch(scopeKey, basePath));
   else if (basePath && batch.firstPath !== basePath && !batch.changed) setBatch({ ...batch, changed: true });
@@ -115,7 +106,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }, [blocked]);
   useEffect(() => {
     if (!dateInverted) return;
-    const id = toast.warning('起始日期不能晚于截止日期', { description: '输入已保留，修正日期后自动生效。', timeout: 0 });
+    const id = toast.warning('起始日期不能晚于截止日期', { description: '输入已保留，修正日期后点击查询。', timeout: 0 });
     return () => { toast.close(id); };
   }, [dateInverted]);
   const staleSources = useMemo(() => freshnessSources(freshness.data).filter((source) => source.stale_48h === true), [freshness.data]);
@@ -136,7 +127,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   useEffect(() => {
     if (query.datesTouched || !today) return;
     setQuery(old => old.shopPk !== query.shopPk || old.datesTouched ? old : { ...old, wStart: today, wEnd: today, presetId: "today" });
-    setDateStart(today); setDateEnd(today);
+    setDateStart(today); setDateEnd(today); setDatePreset('today');
   }, [today, query.shopPk, focused, query.datesTouched]);
   useEffect(() => { if (data && !optionalRecord(data.meta.reportScope).emptyFocus) setPriceCapability(Boolean(data.totals.priceStats || data.items.some((row) => row.priceStats))); }, [data]);
   function update(patch: Partial<Query>) {
@@ -157,7 +148,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     history.replaceState(null, '', url);
   }
   function changeShop(id: string) {
-    clearTimeout(dateTimer.current);
     setPriceCapability(undefined);
     update({ ...clearFilters, spuIds: [], shopPk: id,
       ...(id === ALL_SHOPS && /Price(Mean|Median)$/.test(query.sort) ? { sort: 'roi_real' } : {}) });
@@ -178,31 +168,25 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
     if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
-  function commitDates(start: string, end: string, presetId?: string) {
+  function applyReport(ids: string[], keyword = "") {
+    if (blocked || dateInverted) return;
     const url = new URL(location.href);
-    if (presetId && presetId !== 'all') {
+    if (datePreset && datePreset !== 'all') {
       url.searchParams.delete('w_start'); url.searchParams.delete('w_end');
     } else {
-      url.searchParams.set('w_start', start); url.searchParams.set('w_end', end);
+      url.searchParams.set('w_start', dateStart); url.searchParams.set('w_end', dateEnd);
     }
+    if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
+    if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids');
     history.replaceState(null, '', url);
-    update({ wStart: start, wEnd: end, datesTouched: true, presetId }); }
-  // Typing a date range is one gesture; commit once after the input settles
-  // instead of firing a full recompute per keystroke. Blur commits immediately.
-  function scheduleDates(start: string, end: string) {
-    clearTimeout(dateTimer.current);
-    dateTimer.current = setTimeout(() => commitDates(start, end), 400);
-  }
-  function flushDates(start: string, end: string, presetId?: string) {
-    clearTimeout(dateTimer.current);
-    if (start !== query.wStart || end !== query.wEnd || (presetId && presetId !== query.presetId)) commitDates(start, end, presetId);
+    setQuery(old => ({ ...old, spuIds: ids, keyword, wStart: dateStart, wEnd: dateEnd,
+      datesTouched: true, presetId: datePreset, offset: 0 }));
+    setRevision((value) => value + 1);
   }
   function preset(start: string, end: string, presetId: string) {
-    setDateStart(start); setDateEnd(end);
-    flushDates(start, end, presetId);
+    setDateStart(start); setDateEnd(end); setDatePreset(presetId);
   }
   function selectToday() {
-    // The page may have stayed open across Vietnam midnight.
     const day = reportingDate(new Date());
     preset(day, day, 'today');
   }
@@ -226,12 +210,14 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const reportRange = !query.wStart && !query.wEnd
     ? '全部历史'
     : query.wStart === query.wEnd ? query.wStart : `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`;
+  const datesDirty = dateStart !== query.wStart || dateEnd !== query.wEnd || datePreset !== query.presetId;
   const filterBar = <section className="erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
       <div className="erp-profit-toolbar">
       <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${allShops ? ALL_SHOPS : shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{canStore && <ListBox.Item id={`choice:${ALL_SHOPS}`} textValue="全部店铺">全部店铺</ListBox.Item>}{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
-      <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateStart(value); if (value) scheduleDates(value, dateEnd); }} onBlur={(event) => flushDates(event.target.value, dateEnd)} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onChange={(event) => { const value = event.target.value; setDateEnd(value); if (value) scheduleDates(dateStart, value); }} onBlur={(event) => flushDates(dateStart, event.target.value)} /></label>
+      <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateStart(event.target.value); setDatePreset(undefined); }} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateEnd(event.target.value); setDatePreset(undefined); }} /></label>
       </div>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={query.wStart === start && query.wEnd === end} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={datePreset === id} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
+      {datesDirty && <span className="erp-table-meta">日期未应用，点击查询生效</span>}
       </div>
     </section>;
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数选择控件随统计投影下线隐藏
@@ -270,7 +256,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       {hasShopScope && (focused || allShops ?
         <form className="erp-detail-search" key={query.shopPk + String(focused) + revision} onSubmit={event => {
-          event.preventDefault(); applyIds([], String(new FormData(event.currentTarget).get('keyword') ?? '').trim());
+          event.preventDefault(); applyReport([], String(new FormData(event.currentTarget).get('keyword') ?? '').trim());
         }}>
           <Input name="keyword" aria-label="按 SPU ID / 标题搜索" maxLength={200} defaultValue={query.keyword}
             placeholder={focused ? '搜索关注商品 ID 或标题' : '搜索 ID 或标题'} />
@@ -278,7 +264,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
           <Button variant="secondary" onPress={() => applyIds([])}>清空</Button>
         </form> :
         <Selection key={query.shopPk + filterKey} root={root} shopPk={shop?.id ?? ''} keyword={query.keyword}
-          blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyIds} />)}
+          blocked={blocked} fence={selectionFence} applied={query.spuIds} onApply={applyReport} />)}
       </div>
     <section className="min-w-0 space-y-2" aria-label="商品经营明细"><div className="erp-detail-heading flex flex-wrap items-center justify-between gap-3"><h2 className="erp-section-heading">商品经营明细 · {focused ? '重点关注' : allShops ? '全部店铺' : '全店'}</h2><div className="flex flex-wrap items-center gap-2"><span id="sort-note" className="erp-table-meta">排序：{sortLabel(query.sort, true)} {query.order === 'asc' ? '↑' : '↓'} · {data?.total ?? '—'} / {text(report.baseCount)} 个 SPU</span>{pickedIds.length > 0 && <Button size="sm" variant="ghost" onPress={() => setPickedIds([])}>清空已选</Button>}<Button size="sm" variant="secondary" isDisabled={pickedIds.length === 0 || exporting} aria-label={pickedIds.length > 0 ? `导出已选的 ${pickedIds.length} 个产品 ID` : '导出产品 ID（请先勾选商品）'} onPress={() => { void exportPickedIds(); }}>{pickedIds.length > 0 ? `导出产品 ID（${pickedIds.length}）` : '导出产品 ID'}</Button></div></div>
 

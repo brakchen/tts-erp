@@ -27,7 +27,7 @@ const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'bi-cockpit', 
 const Cockpit = (properties: PageProps) => <><BiCockpit {...properties} /><Toast.Provider /></>;
 
 const payload = {
-  empty: false, comparison: { rows: [], defaultPurchaseUnitCost: '40' },
+  empty: false, comparison: { rows: [], defaultPurchaseUnitCost: '40' }, historyAt: '2026-12-15T00:00:00Z',
   range: {
     start: '2026-11-01', end: '2026-11-30', days: 30, preset: 'custom',
     timezone: 'Asia/Ho_Chi_Minh', timezone_source: 'shop',
@@ -85,13 +85,17 @@ function childIn(node: HTMLElement, container: HTMLElement): HTMLElement {
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('business cockpit page', () => {
-  it('renders the trend cards without the data quality card', async () => {
+  it('renders the trend cards without redundant explanatory copy', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getByText(/虚线为预测净利.*订单创建日.*结算后.*断线/)).toBeVisible();
+    expect(screen.queryByText(/虚线为预测净利/)).toBeNull();
+    expect(screen.queryByText(/历史数据更新于/)).toBeNull();
+    expect(screen.queryByText(/点击图例可隐藏/)).toBeNull();
+    expect(screen.queryByText(/滚轮或拖动滑块/)).toBeNull();
+    expect(screen.queryByText(/2026-11-01 — 2026-11-30 · 越南时间/)).toBeNull();
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();
@@ -198,7 +202,7 @@ describe('business cockpit page', () => {
     expect(fetchMock.mock.calls.length).toBe(before);
   });
 
-  it('renders an unrestricted payload with the open range label', async () => {
+  it('renders an unrestricted payload without range copy', async () => {
     const unrestricted = {
       ...payload,
       range: { ...payload.range, start: null, end: null, days: 0, preset: 'all', previous_start: null, previous_end: null },
@@ -210,7 +214,7 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getAllByText(/不限/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/不限/)).toBeNull();
   });
 
   it('rejects a reversed date range before sending a request', async () => {
@@ -373,11 +377,15 @@ describe('business cockpit page', () => {
     expect(buttons[0]).toHaveAccessibleName('今天');
     expect(buttons[1]).toHaveAccessibleName('昨天');
     const checkDay = async (day: string) => {
+      const count = fetchMock.mock.calls.length;
       await userEvent.click(buttons[0]);
+      expect(fetchMock).toHaveBeenCalledTimes(count);
       expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByLabelText('开始日期')).toHaveValue(day);
       expect(screen.getByLabelText('结束日期')).toHaveValue(day);
+      await userEvent.click(screen.getByRole('button', { name: '查询' }));
       await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(count + 2);
         for (const path of ['/v2/bi/business', '/v2/bi/roi-daily']) {
           const request = fetchMock.mock.calls.filter(([url]) => url.includes(path)).at(-1);
           const params = new URL(request?.[0] ?? '', location.origin).searchParams;
@@ -392,13 +400,12 @@ describe('business cockpit page', () => {
     await checkDay('2027-01-01');
   });
 
-  it('applies a preset immediately to both sections and backfills the range inputs', async () => {
+  it('backfills preset drafts and applies them to both sections only after 查询', async () => {
     const fetchMock = vi.fn(async (url: string) => responses(url));
     vi.stubGlobal('fetch', fetchMock);
     render(<Cockpit {...props} />);
     await screen.findByRole('img', { name: '趋势图占位' });
 
-    // 先应用一个自选区间，再点预设：预设即点即生效，自选草稿与区间同时作废。
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-11-05' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
@@ -406,36 +413,31 @@ describe('business cockpit page', () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('start_date=2026-11-05'))
       .every(url => !url.includes('through_yesterday'))).toBe(true);
 
+    let count = fetchMock.mock.calls.length;
     await userEvent.click(screen.getByRole('button', { name: '全部时间' }));
-    await waitFor(() => {
-      const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
-      const latest = cockpitCalls.at(-1) ?? '';
-      expect(latest).not.toContain('through_yesterday');
-      expect(latest).not.toContain('start_date=');
-      expect(latest).not.toContain('end_date=');
-    });
-    const comparisonCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
-    expect(comparisonCalls.at(-1)).not.toContain('start_date=');
-    expect(comparisonCalls.at(-1)).not.toContain('through_yesterday');
+    expect(fetchMock).toHaveBeenCalledTimes(count);
     expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '最近 7 日' })).toHaveAttribute('aria-pressed', 'false');
-    // 「全部时间」含越南当天，自选输入清空。
     expect(screen.getByLabelText('开始日期')).toHaveValue('');
     expect(screen.getByLabelText('结束日期')).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(count + 2));
+    const cockpitCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/business'));
+    expect(cockpitCalls.at(-1)).not.toContain('start_date=');
+    expect(cockpitCalls.at(-1)).not.toContain('end_date=');
+    const comparisonCalls = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
+    expect(comparisonCalls().at(-1)).not.toContain('start_date=');
+    expect(comparisonCalls().at(-1)).not.toContain('through_yesterday');
 
-    // 选有界预设时回填换算区间到自选输入。
+    count = fetchMock.mock.calls.length;
     await userEvent.click(screen.getByRole('button', { name: '最近一个月' }));
+    expect(fetchMock).toHaveBeenCalledTimes(count);
     const month = presetToRange('month');
     expect(screen.getByLabelText('开始日期')).toHaveValue(month?.start);
     expect(screen.getByLabelText('结束日期')).toHaveValue(month?.end);
-
-    // 回填后直接点「查询」仍是预设模式：对比请求发 period，不自选区间。
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
-    await waitFor(() => {
-      const calls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/v2/bi/roi-daily'));
-      expect(calls.at(-1)).toContain('start_date=');
-      expect(calls.at(-1)).not.toContain('through_yesterday');
-    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(count + 2));
+    expect(comparisonCalls().at(-1)).toContain('start_date=');
     expect(screen.getByRole('button', { name: '最近一个月' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -488,4 +490,29 @@ it('loads the independent Vietnam-close forecast tab on demand and preserves the
   await userEvent.click(screen.getByRole('tab', { name: '经营概览' }));
   expect(screen.getByLabelText('开始日期')).toHaveValue('2026-11-04');
   expect(screen.getByRole('img', { name: '趋势图占位' })).toBeVisible();
+});
+
+it('keeps outstanding-profit date shortcuts in the draft until 查询', async () => {
+  const fetchMock = vi.fn(async (url: string) => url.includes('/v2/bi/outstanding-profit')
+    ? json({ asOfDate: '2026-12-11', knownAt: '2026-12-12T02:00:00Z', currency: 'CNY', timeZone: 'Asia/Ho_Chi_Minh',
+      run: null, runs: [], totals: null, rows: [] })
+    : responses(url));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<Cockpit {...props} />);
+  await userEvent.click(screen.getByRole('tab', { name: '未结清利润' }));
+  expect(await screen.findByText(/暂无正式预测/)).toBeVisible();
+  const reads = () => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/outstanding-profit'));
+  let count = reads().length;
+  await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
+  expect(reads()).toHaveLength(count);
+  const day = (screen.getByLabelText('越南收盘日期') as HTMLInputElement).value;
+  await userEvent.click(screen.getByRole('button', { name: '查询' }));
+  await waitFor(() => expect(reads()).toHaveLength(count + 1));
+  expect(reads().at(-1)).toContain(`as_of_date=${day}`);
+  count = reads().length;
+  await userEvent.click(screen.getByRole('button', { name: '昨日收盘' }));
+  expect(reads()).toHaveLength(count);
+  await userEvent.click(screen.getByRole('button', { name: '查询' }));
+  await waitFor(() => expect(reads()).toHaveLength(count + 1));
+  expect(reads().at(-1)).not.toContain('as_of_date=');
 });
