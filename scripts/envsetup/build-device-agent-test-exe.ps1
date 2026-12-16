@@ -40,6 +40,8 @@ try {
         $template=$template.Replace('DEVELOPMENT','SHA256SUMS.p7s').Replace('需要内部测试包','需要签名包').Replace('未签名内部测试版，请核对来源和摘要后仅在测试机使用。','空闲时自动更新，保留已连接的 ERP 和本机设置。').Replace('内部测试','内部').Replace(' TEST','').Replace('-AllowDevelopment',"-TrustedThumbprint $($cert.Thumbprint)").Replace('--allow-development','--internal')
         if ($template.Contains('AllowDevelopment')) { throw 'INVALID_TEMPLATE' }
     }
+    $policy=if ($InternalRelease) { '-ExecutionPolicy RemoteSigned ' } else { '' }
+    $template=$template.Replace('@POLICY@',$policy)
     [IO.File]::WriteAllText($src,$template.Replace('@HASH@',$hash).Replace('@VERSION@',$version),[Text.UTF8Encoding]::new($true))
     & $csc /nologo /target:winexe /platform:x64 /optimize+ /r:System.IO.Compression.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$zip,agent.zip" "/out:$exe" $src
     if ($LASTEXITCODE) { throw "CSC_FAILED $LASTEXITCODE" }
