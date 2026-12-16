@@ -14,10 +14,16 @@ $ErrorActionPreference='Stop'
 $name='TtsDeviceAgent'
 $internal=$TrustedThumbprint -eq '82CB06564E9ED24193124DE9B2C890BEA83F3FB0'
 $taskName='TtsDeviceAgentUpdate'
-function Install-UpdateTask([string]$Dir) {
-    $path=Join-Path $root 'updater.exe'
-    Copy-Item -LiteralPath "$Dir/updater.exe" -Destination $path -Force
-    $action=New-ScheduledTaskAction -Execute $path -WorkingDirectory $root
+$taskRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'TtsDeviceUpdater'
+function Install-UpdateTask {
+    if (!(Test-Path -LiteralPath $taskRoot)) { New-AgentRoot $taskRoot }
+    if ((Get-Item -LiteralPath $taskRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'UNTRUSTED_PATH' }
+    Assert-AgentRoot $taskRoot
+    $path=Join-Path $taskRoot 'updater.exe'
+    Copy-Item -LiteralPath "$PSScriptRoot/updater.exe" -Destination $path -Force
+    & $path --bind
+    if ($LASTEXITCODE -ne 0) { throw 'INSTALL_ROOT_CHANGED' }
+    $action=New-ScheduledTaskAction -Execute $path -WorkingDirectory $taskRoot
     $timer=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
     Register-ScheduledTask -TaskName $taskName -Action $action -User SYSTEM -RunLevel Highest -Settings $settings -Trigger @($timer,(New-ScheduledTaskTrigger -AtStartup)) -Force | Out-Null
@@ -361,7 +367,13 @@ if ($Mode -eq 'Uninstall') {
     if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     }
-    foreach ($extra in 'updater.exe','update.json','update.json.tmp') {
+    if (Test-Path -LiteralPath $taskRoot) {
+        Assert-AgentRoot $taskRoot
+        foreach ($extra in 'updater.exe','installation.id') {
+            Remove-Item -LiteralPath (Join-Path $taskRoot $extra) -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($extra in 'update.json','update.json.tmp') {
         Remove-Item -LiteralPath (Join-Path $root $extra) -ErrorAction SilentlyContinue
     }
     Remove-Item -LiteralPath $prior -ErrorAction SilentlyContinue
@@ -410,7 +422,7 @@ Confirm-AgentPackage $next
     }
     $attempted=$true
     Invoke-AgentSwitch $next $NoLoginTray
-    if ($internal) { Install-UpdateTask $next }
+    if ($internal) { Install-UpdateTask }
     if ($current -and !($internal -and (Test-Path -LiteralPath "$current/DEVELOPMENT"))) { Set-Content -LiteralPath $prior -Value $previous -Encoding UTF8 }
 } catch {
     if ($added) { Remove-LocalGroupMember -Group TtsDeviceAgentUsers -Member $operatorSid.Value }

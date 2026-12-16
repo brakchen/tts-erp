@@ -18,8 +18,9 @@ from pydantic import Field
 from sqlalchemy import select, text
 
 from tts_erp_v2.api.deps import SessionDep
-from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observation
+from tts_erp_v2.db.models.device_agents import DeviceAgentShop as Scope
 from tts_erp_v2.db.models.device_routes import DeviceRoute
+from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding as Binding
 from tts_erp_v2.device_agents.boots import Command, Node
 from tts_erp_v2.publishing.daily.repository import (
     manual_task_busy,
@@ -108,10 +109,11 @@ def console(db):
         .mappings()
         .all()
     )
+    policy = latest(db)
     return {
         "versions": sorted(versions, key=sequence, reverse=True),
-        "policy": latest(db),
-        "hosts": hosts,
+        "policy": dict(policy) if policy else None,
+        "hosts": [dict(row) for row in hosts],
     }
 
 
@@ -232,9 +234,17 @@ def prepare(body: Attempt, node: Node, session: SessionDep):
     ):
         return {"allowed": False, "withdrawn": True}
     serials = session.scalars(
-        select(Observation.device_serial)
-        .where(Observation.agent_id == node.id, Observation.present.is_(True))
-        .union(select(DeviceRoute.device_serial).where(DeviceRoute.agent_id == node.id))
+        select(DeviceRoute.device_serial)
+        .join(Binding, Binding.device_serial == DeviceRoute.device_serial)
+        .join(Scope, (Scope.shop_pk == Binding.shop_pk) & (Scope.agent_id == node.id))
+        .where(
+            DeviceRoute.agent_id == node.id,
+            DeviceRoute.state == "active",
+            DeviceRoute.shop_pk == Binding.shop_pk,
+            DeviceRoute.binding_version == Binding.version,
+            Binding.deleted_at.is_(None),
+            Binding.enabled.is_(True),
+        )
     )
     for serial in sorted(serials):
         if (

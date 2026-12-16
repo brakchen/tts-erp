@@ -1,4 +1,4 @@
-// Fixed scheduled task. No command line, URL, target directory or executable
+// Fixed scheduled task. No URL, target directory or executable
 // name is accepted from the caller. ProgramData is untrusted input.
 package main
 
@@ -121,12 +121,32 @@ func login(dir string) bool {
 	return run.SetStringValue(name, "\""+filepath.Join(dir, "tray.exe")+"\" --background") == nil
 }
 func main() {
-	exe, e := os.Executable()
+	bind := len(os.Args) == 2 && os.Args[1] == "--bind"
+	manager, e := mgr.Connect()
 	if e != nil {
-		return
+		os.Exit(1)
 	}
-	root := filepath.Dir(exe)
-	if filepath.Base(root) != name {
+	defer manager.Disconnect()
+	s, e := manager.OpenService(name)
+	if e != nil {
+		os.Exit(1)
+	}
+	defer s.Close()
+	cfg, e := s.Config()
+	if e != nil || !strings.EqualFold(cfg.ServiceStartName, "NT SERVICE\\"+name) {
+		os.Exit(1)
+	}
+	current := filepath.Dir(strings.Trim(cfg.BinaryPathName, "\""))
+	root := filepath.Dir(filepath.Dir(current))
+	if !strings.EqualFold(filepath.Dir(current), filepath.Join(root, "versions")) {
+		os.Exit(1)
+	}
+	release, ok := holdRoot(root, bind)
+	if !ok {
+		os.Exit(1)
+	}
+	defer release()
+	if bind {
 		return
 	}
 	lock, e := windows.CreateFile(windows.StringToUTF16Ptr(filepath.Join(root, "update.lock")), windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
@@ -143,24 +163,7 @@ func main() {
 	if !recovering && !call("update.pending", &pending) {
 		return
 	}
-	manager, e := mgr.Connect()
-	if e != nil {
-		return
-	}
-	defer manager.Disconnect()
-	s, e := manager.OpenService(name)
-	if e != nil {
-		return
-	}
-	defer s.Close()
-	cfg, e := s.Config()
-	if e != nil || !strings.EqualFold(cfg.ServiceStartName, "NT SERVICE\\"+name) {
-		return
-	}
-	current := filepath.Dir(strings.Trim(cfg.BinaryPathName, "\""))
-	if !strings.EqualFold(filepath.Dir(current), filepath.Join(root, "versions")) {
-		return
-	}
+
 	activateDir := func(dir string, j updates.Journal) bool {
 		if dir == j.Previous && healthy(s, dir, j) {
 			return login(dir)
